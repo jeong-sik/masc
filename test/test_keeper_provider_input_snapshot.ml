@@ -67,20 +67,22 @@ let tool =
     (fun _ -> Ok { Agent_core.Types.content = "ok"; content_blocks = None; _meta = None })
 ;;
 
-let write_for config keeper absolute_turn =
+let write_for ?reply_request_node_id config keeper absolute_turn =
   Snapshot.write_best_effort
     ~config
     ~keeper
     ~trace_id:"trace-provider-input"
     ~absolute_turn
     ~runtime_profile:"local"
+    ~reply_request_node_id
     ~wire
     ~system_prompt:"exact system prompt"
     ~messages:[ message ]
     ~tools:[ tool ]
 ;;
 
-let write config absolute_turn = write_for config keeper absolute_turn
+let write ?reply_request_node_id config absolute_turn =
+  write_for ?reply_request_node_id config keeper absolute_turn
 
 let turn_ref absolute_turn =
   Ids.Turn_ref.make ~trace_id:"trace-provider-input" ~absolute_turn
@@ -262,6 +264,7 @@ let test_shared_pool_and_nested_worker_round_trip () =
           ~trace_id:"trace-provider-input"
           ~absolute_turn:8
           ~runtime_profile:"local"
+          ~reply_request_node_id:None
           ~wire
           ~system_prompt:"new prompt from the worker"
           ~messages:[ message ]
@@ -432,6 +435,41 @@ let test_new_owner_repairs_missing_corrupt_and_nonstrict_blobs () =
        || ordinary_identity.Unix.st_ino <> strict_identity.Unix.st_ino))
 ;;
 
+let test_reply_link_stays_with_its_turn () =
+  with_workspace (fun config ->
+    let node_id = "execution-node-final-provider-request" in
+    write ~reply_request_node_id:node_id config 7;
+    write config 8;
+    let link ?include_reply_evidence manifest =
+      match Snapshot.manifest_to_json ?include_reply_evidence manifest with
+      | `Assoc fields -> List.assoc_opt "reply_request" fields
+      | _ -> fail "expected provider-input manifest object"
+    in
+    let original = read config 7 in
+    check bool "the default manifest keeps the original response shape" true
+      (link original = None);
+    check bool "opting in to the exact older turn identifies its reply request" true
+      (link ~include_reply_evidence:true original = Some (`Assoc [ "node_id", `String node_id ]));
+    check bool "an unbound newer snapshot does not claim a reply request" true
+      (link ~include_reply_evidence:true (read config 8) = None);
+    let prior_schema =
+      match Snapshot.to_json original.mf_snapshot with
+      | `Assoc fields ->
+        `Assoc
+          (( "schema", `String "masc.provider-input-snapshot.v1" )
+           :: List.filter
+                (fun (key, _) ->
+                   not (String.equal key "schema" || String.equal key "reply_request_node_id"))
+                fields)
+      | _ -> fail "expected durable provider-input snapshot object"
+    in
+    match Snapshot.of_json prior_schema with
+    | Ok historical ->
+      check (option string) "an older retained snapshot has no claimed reply request"
+        None historical.reply_request_node_id
+    | Error error -> failf "could not read an older provider-input snapshot: %s" error)
+;;
+
 let test_wrong_turn_is_not_substituted () =
   with_workspace (fun config ->
     write config 7;
@@ -484,6 +522,7 @@ let test_another_trace_does_not_end_the_scan () =
       ~trace_id:"trace-provider-input-restarted"
       ~absolute_turn:1
       ~runtime_profile:"local"
+      ~reply_request_node_id:None
       ~wire
       ~system_prompt:"exact system prompt"
       ~messages:[ message ]
@@ -519,8 +558,8 @@ let test_a_snapshot_keeps_its_history_media_live () =
         ]
     in
     Snapshot.write_best_effort ~config ~keeper ~trace_id:"trace-provider-input"
-      ~absolute_turn:1 ~runtime_profile:"local" ~wire ~system_prompt:""
-      ~messages:[ image_message ] ~tools:[];
+      ~absolute_turn:1 ~runtime_profile:"local" ~reply_request_node_id:None
+      ~wire ~system_prompt:"" ~messages:[ image_message ] ~tools:[];
     let manifest = read_for config keeper 1 in
     (match manifest.Snapshot.mf_snapshot.messages with
      | [ { Snapshot.msg_media = [ ("image/png", listed) ]; _ } ] ->
@@ -595,6 +634,10 @@ let () =
         ] )
     ; ( "turn boundary"
       , [ test_case
+            "a reply link remains attached to its exact turn"
+            `Quick
+            test_reply_link_stays_with_its_turn
+        ; test_case
             "a missing turn is not substituted"
             `Quick
             test_wrong_turn_is_not_substituted

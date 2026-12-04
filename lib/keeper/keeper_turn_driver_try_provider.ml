@@ -358,6 +358,11 @@ type try_provider_ctx =
        projected_messages:Agent_core.Types.message list option ->
        unit)
         option
+  ; on_reply_request :
+      (node_id:string ->
+       provider_turn:int ->
+       wire:Llm_provider.Request_wire_observer.observation ->
+       unit) option
   ; on_model_input_window_observation :
       (measurement:Turn_record.model_input_measurement
        -> Runtime_model_input_tail_window.window_observation
@@ -3227,6 +3232,11 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
   let saved_provider_turn_ordinal = ref None in
   let retained_results_projected = ref false in
   let final_projected_messages = ref None in
+  let request_invocation_evidence = ref None in
+  let preparing_provider_turn = ref None in
+  let serialized_request = ref None in
+  let observe_requests =
+    Option.is_some ctx.on_request_evidence || Option.is_some ctx.on_reply_request in
   let capture_provider_ordinal (config : Runtime_agent.config) =
     let capture = { Agent_core.Hooks.empty with after_turn = Some (function
       | Agent_core.Hooks.AfterTurn { turn; _ } ->
@@ -3242,7 +3252,18 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
     let hooks = match config.hooks with
       | None -> capture
       | Some outer -> Agent_core.Hooks.compose ~outer ~inner:capture in
-    { config with hooks = Some hooks }
+    let before_turn = { Agent_core.Hooks.empty with before_turn = Some (function
+      | Agent_core.Hooks.BeforeTurn { turn; _ } ->
+        preparing_provider_turn := Some turn;
+        Agent_core.Hooks.Continue
+      | Agent_core.Hooks.BeforeTurnParams _ | Agent_core.Hooks.AfterTurn _
+      | Agent_core.Hooks.AfterRestoredTurn _
+      | Agent_core.Hooks.PreToolUse _ | Agent_core.Hooks.PostToolUse _
+      | Agent_core.Hooks.PostToolUseFailure _ | Agent_core.Hooks.OnStop _
+      | Agent_core.Hooks.OnError _ | Agent_core.Hooks.OnToolError _ ->
+        Agent_core.Hooks.Continue) } in
+    (* Observe the pipeline's own ordinal before the hooks may adjust its input. *)
+    { config with hooks = Some (Agent_core.Hooks.compose ~outer:before_turn ~inner:hooks) }
   in
   let last_request = state.last_request in
   (* Named so the trace attributes runs during the provider attempt (request
@@ -3490,6 +3511,8 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
           ; pre_dispatch_serialization_observer =
               Some
                 (fun observation ->
+                   serialized_request :=
+                     Option.map (fun turn -> turn, observation) !preparing_provider_turn;
                    Option.iter
                      (Keeper_request_start.record
                         ~config:(Workspace.default_config ctx.base_path)
@@ -3839,9 +3862,9 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
         let run_fn () =
           Eio_guard.check_if_ready ();
           let module Native = Keeper_direct_native_continuation in
-          let boundary = match ctx.native_binding, ctx.on_request_evidence with
-            | Some binding, Some _ -> Some (Native.capture_request_boundary binding)
-            | None, _ | Some _, None -> None in
+          let boundary = match ctx.native_binding with
+            | Some binding when observe_requests -> Some (Native.capture_request_boundary binding)
+            | Some _ | None -> None in
           let input, checkpoint = match continuation_checkpoint with
             | Some checkpoint -> Native.Continue_from_checkpoint, Some checkpoint
             | None ->
@@ -3849,8 +3872,8 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                 | Some blocks -> blocks
                 | None -> [Agent_core.Types.Text ctx.goal] in
               Native.New_input { blocks; metadata = ctx.goal_metadata }, ctx.agent_core_checkpoint in
-          let journal_required = Option.is_some ctx.on_request_evidence
-            || Option.is_some ctx.on_request_execution_ready in
+          let journal_required =
+            observe_requests || Option.is_some ctx.on_request_execution_ready in
           let prepared, request_execution = match ctx.native_binding, journal_required with
             | None, false -> Ok (config, checkpoint, input), None
             | None, true ->
@@ -3873,6 +3896,8 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
             (fun (config, checkpoint, input) ->
               observed_provider_turn_ordinal := None;
               saved_provider_turn_ordinal := None;
+              preparing_provider_turn := None;
+              serialized_request := None;
               retained_results_projected := false;
               capture_provider_ordinal config, checkpoint, input)
             prepared in
@@ -3921,18 +3946,23 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                   blocks
 
           in
-          (match ctx.on_request_evidence, ctx.native_binding, request_execution with
-           | Some observe, Some binding, _ ->
-             let evidence = match boundary with
-               | Some (Ok boundary) -> Native.request_evidence binding ~boundary ~runtime_id:ctx.runtime_id
-               | Some (Error detail) -> Request_observation.Read_failed detail
-               | None -> Request_observation.Read_failed "native request boundary was not captured" in
-             observe evidence
-           | Some observe, None, Some (Ok execution) ->
-             observe (Keeper_request_execution.request_evidence execution)
-           | Some observe, None, Some (Error detail) ->
-             observe (Request_observation.Read_failed detail)
-           | None, _, _ | Some _, None, None -> ());
+          let evidence =
+            if not observe_requests then None
+            else
+              match ctx.native_binding, request_execution with
+              | Some binding, _ ->
+                Some
+                  (match boundary with
+                   | Some (Ok boundary) ->
+                     Native.request_evidence binding ~boundary ~runtime_id:ctx.runtime_id
+                   | Some (Error detail) -> Request_observation.Read_failed detail
+                   | None -> Request_observation.Read_failed "native request boundary was not captured")
+              | None, Some (Ok execution) ->
+                Some (Keeper_request_execution.request_evidence execution)
+              | None, Some (Error detail) -> Some (Request_observation.Read_failed detail)
+              | None, None -> None in
+          request_invocation_evidence := evidence;
+          Option.iter (fun observe -> Option.iter observe evidence) ctx.on_request_evidence;
           result
         in
         run_fn ())
@@ -4048,6 +4078,24 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
       | Ok {Runtime_agent.stop_reason=(Yielded_to_durable_stimulus _
           | InputRequired _);_}
       | Error _ -> false in
+    (* [Completed] identifies the provider turn that actually returned this
+       response. Earlier refused requests, tool rounds, restored responses
+       without a fresh wire capture, and separate retries do not stand in for
+       that request, even when their serialized bodies happen to match. *)
+    let reply_request =
+      match result, !serialized_request, !request_invocation_evidence with
+      | Ok { Runtime_agent.stop_reason; response; _ },
+        Some (observed_turn, wire), Some evidence ->
+        (match stop_reason with
+         | Completed { provider_turn_ordinal } ->
+           if observed_turn = provider_turn_ordinal
+              && response.stop_reason <> Agent_core.Types.StopToolUse
+           then
+             Keeper_attempt_request_evidence.reply_request
+               ~provider_turn:provider_turn_ordinal ~wire evidence
+           else None
+         | Yielded_to_durable_stimulus _ | InputRequired _ -> None)
+      | Ok _, _, _ | Error _, _, _ -> None in
     let execution =
       match result with
       | Ok (run_result : Runtime_agent.run_result) ->
@@ -4122,6 +4170,10 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
         |> Result.map (fun () -> run_result)
         |> Result.map_error (fun detail -> Agent_core.Error.Internal detail)
       | Some _ | None -> Ok run_result) in
+    (match result, reply_request, ctx.on_reply_request with
+     | Ok _, Some { node_id; provider_turn; wire }, Some observe ->
+       observe ~node_id ~provider_turn ~wire
+     | Ok _, None, _ | Ok _, Some _, None | Error _, _, _ -> ());
     result, checkpoint_after, None
 ;;
 

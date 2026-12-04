@@ -34,6 +34,33 @@ type wire_evidence =
   ; wire_tools : Agent_core.Tool.t list
   }
 
+type reply_request =
+  { node_id : string
+  ; provider_turn : int
+  ; wire : Llm_provider.Request_wire_observer.observation
+  }
+
+let reply_request ~provider_turn ~(wire : Llm_provider.Request_wire_observer.observation)
+    evidence =
+  match evidence with
+  | Request_observation.Recorded { requests; _ } ->
+    (match List.filter
+             (fun (request : Request_observation.provider_request) ->
+                request.turn = provider_turn)
+             requests with
+     | [ { node_id; provenance; _ } ] ->
+       (match provenance with
+        | Some (Llm_provider.Completion_outcome.Serialized request) ->
+          if request.body_bytes = wire.body_bytes
+             && String.equal request.body_sha256 wire.body_sha256
+          then Some { node_id; provider_turn; wire }
+          else None
+        | Some (Not_serialized | Cache_reused _ | External_unobserved | Interrupted_unobserved)
+        | None -> None)
+     | [] | _ :: _ :: _ -> None)
+  | Not_dispatched | No_durable_scope | No_matching_call | Read_failed _ -> None
+;;
+
 type projection =
   | Unprojected
   | Projected of

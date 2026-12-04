@@ -5,9 +5,8 @@
 (** What the boot reads for {!Authz_boot_mode.judge}, and what it does with the
     answer.
 
-    It reads three things: the [account_mode] member and the other fields of
-    [config.json], the authorization log ([authz.jsonl]), and the external store
-    that the install record names. A file that is not there and a file that is
+    It reads three things: [config.json], the authorization log
+    ([authz.jsonl]), and the external store that the install record names. A file that is not there and a file that is
     there and cannot be read are different answers. Every read happens on each
     boot, so a base path that was restored to before its bootstrap is noticed.
 
@@ -27,22 +26,14 @@
     Eio event loop, because the zones of the log and the store are
     [Eio.Mutex]es. [config_dir] is {!Env_config_core.masc_config_dir_opt}. *)
 
-(** The [account_mode] member of a [config.json] that parsed as JSON. A value
-    that is not an object has no member. A member that appears twice is
-    {!Authz_boot_mode.Unknown_value}, whatever the two values are. *)
-val requested_of_json : Yojson.Safe.t -> Authz_boot_mode.requested
+(** Whether [config.json] under [base_path] decodes. A missing file decodes.
+    A file that cannot be read, is not a JSON object, or is refused by the
+    decoder is [Not_decoded]; a warning goes to the log for the first
+    two. *)
+val read_config : base_path:string -> Authz_boot_mode.config
 
-(** What [config.json] under [base_path] asks for, and its other fields as the
-    full decoder reads them. A missing file asks for nothing and has the
-    default settings. A file that cannot be read, or is not JSON, asks for
-    nothing and has unreadable settings; a warning goes to the log. A JSON
-    object gives its member even when the full decoder refuses its other
-    fields. *)
-val read_config : base_path:string -> Authz_boot_mode.requested * Authz_boot_mode.settings
-
-(** Checks the [account_mode] field of [config.json] under [base_path] for
-    commands that hold no lease. [Error] for any value other than absent or
-    ["Multi_account"]. *)
+(** Checks that [config.json] under [base_path] decodes, for commands that
+    hold no lease. *)
 val check_config : base_path:string -> (unit, Authz_boot_mode.refusal) result
 
 (** The mode that the last mode event of the log made, and the external
@@ -69,11 +60,11 @@ type stop =
 (** What the boot does. *)
 type decision =
   | Boot_auto_bootstrap
-      (** Fresh workspace ([No_mode_event] + [Authz_high_water.Absent]) with
-          valid auth settings: ready for {!Authz_activation.auto_bootstrap}. *)
+      (** Fresh workspace ([No_mode_event] + [Authz_high_water.Absent]) with a
+          [config.json] that decodes: ready for {!Authz_activation.auto_bootstrap}. *)
   | Boot_multi_account
-      (** The log made [Multi_account], the external store matches it, and auth
-          settings are valid. The server boots ({!multi_account}). *)
+      (** The log made [Multi_account], the external store matches it, and
+          [config.json] decodes. The server boots ({!multi_account}). *)
   | Stop of stop
 
 val decide : Authz_boot_mode.input -> decision

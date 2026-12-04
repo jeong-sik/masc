@@ -9,30 +9,6 @@ module L = Authz_log
 module P = Authz_presence
 module S = Authz_external_store
 
-let member_name = "account_mode"
-
-let requested_of_json : Yojson.Safe.t -> B.requested = function
-  | `Assoc fields ->
-    let values =
-      List.filter_map
-        (fun (name, value) -> if String.equal name member_name then Some value else None)
-        fields
-    in
-    (match values with
-     | [] -> B.Not_set
-     | [ value ] ->
-       (match Masc_domain.account_mode_of_json value with
-        | Some mode -> B.Requested mode
-        | None -> B.Unknown_value (Yojson.Safe.to_string value))
-     | _ :: _ :: _ ->
-       B.Unknown_value (String.concat ", " (List.map Yojson.Safe.to_string values)))
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> B.Not_set
-;;
-
-let settings_of (config : Masc_domain.auth_config) =
-  B.Settings_read { enabled = config.enabled; require_token = config.require_token }
-;;
-
 type login_clients =
   { google : Masc_domain.login_client option
   ; github : Masc_domain.login_client option
@@ -54,44 +30,37 @@ let members_of (config : Masc_domain.auth_config) =
   { login_clients = login_clients_of config }
 ;;
 
-(* The file is read once, and the member and the other fields come from the
-   same bytes. *)
+(* The file is read once: whether it decodes and its login clients come from
+   the same bytes. *)
 let read_config_and_members ~base_path =
   let file = Auth_credential_base.auth_config_file base_path in
-  let absent detail =
-    Log.Auth.warn "%s is read as absent for the account mode: %s" file detail;
-    B.Not_set, B.Settings_unreadable detail, no_members
+  let unreadable detail =
+    Log.Auth.warn "%s cannot be read for the account mode: %s" file detail;
+    B.Not_decoded detail, no_members
   in
   match P.of_path file with
-  | P.Cannot_check detail -> absent detail
-  | P.Not_there ->
-    B.Not_set, settings_of Masc_domain.default_auth_config, no_members
+  | P.Cannot_check detail -> unreadable detail
+  | P.Not_there -> B.Decoded, no_members
   | P.There ->
     (match Auth_credential_base.read_regular_auth_file file with
-     | Error error -> absent (Masc_domain.masc_error_to_string error)
+     | Error error -> unreadable (Masc_domain.masc_error_to_string error)
      | Ok content ->
        (match Yojson.Safe.from_string content with
-        | exception Yojson.Json_error detail -> absent ("not JSON: " ^ detail)
+        | exception Yojson.Json_error detail -> unreadable ("not JSON: " ^ detail)
         | `Assoc _ as json ->
-          let settings, members =
-            match Masc_domain.auth_config_of_yojson json with
-            | Ok config -> settings_of config, members_of config
-            | Error detail -> B.Settings_unreadable detail, no_members
-          in
-          requested_of_json json, settings, members
+          (match Masc_domain.auth_config_of_yojson json with
+           | Ok config -> B.Decoded, members_of config
+           | Error detail -> B.Not_decoded detail, no_members)
         | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as json ->
-          absent ("not a JSON object: " ^ Yojson.Safe.to_string json)))
+          unreadable ("not a JSON object: " ^ Yojson.Safe.to_string json)))
 ;;
 
 let read_config ~base_path =
-  let requested, settings, (_ : members) = read_config_and_members ~base_path in
-  requested, settings
+  let config, (_ : members) = read_config_and_members ~base_path in
+  config
 ;;
 
-let check_config ~base_path =
-  let requested, (_ : B.settings) = read_config ~base_path in
-  B.check_requested requested
-;;
+let check_config ~base_path = B.check_config (read_config ~base_path)
 
 type store_read =
   | Store_unreadable of string
@@ -183,8 +152,8 @@ let input_and_members_of_files
       ~anonymous_mutations
       { store = _; log_mode; high_water }
   =
-  let requested, settings, members = read_config_and_members ~base_path in
-  { B.requested; log_mode; high_water; settings; anonymous_mutations }, members
+  let config, members = read_config_and_members ~base_path in
+  { B.config; log_mode; high_water; anonymous_mutations }, members
 ;;
 
 let input ~base_path ~config_dir ~anonymous_mutations =
@@ -302,12 +271,10 @@ let tool ~base_path ~config_dir =
   match I.locate ~config_dir ~base_path with
   | Error error -> Error (I.locate_error_to_string error, [])
   | Ok (_ : I.located) ->
-    let requested, settings = read_config ~base_path in
     let input =
-      { B.requested
+      { B.config = read_config ~base_path
       ; log_mode = B.No_mode_event
       ; high_water = B.Judged H.Absent
-      ; settings
       ; anonymous_mutations = false
       }
     in

@@ -1,11 +1,6 @@
 (* This module decides the account mode a server boots in.
    Every workspace runs in Multi_account mode. *)
 
-type requested =
-  | Not_set
-  | Requested of Masc_domain.account_mode
-  | Unknown_value of string
-
 type log_mode =
   | Log_unreadable of string
   | No_mode_event
@@ -23,18 +18,14 @@ type high_water =
   | Store_unreadable of string
   | Judged of Authz_high_water.t
 
-type settings =
-  | Settings_read of
-      { enabled : bool
-      ; require_token : bool
-      }
-  | Settings_unreadable of string
+type config =
+  | Decoded
+  | Not_decoded of string
 
 type input =
-  { requested : requested
+  { config : config
   ; log_mode : log_mode
   ; high_water : high_water
-  ; settings : settings
   ; anonymous_mutations : bool
   }
 
@@ -44,15 +35,12 @@ type mode =
   | Multi_account_uncertain
 
 type refusal =
-  | Unknown_account_mode of string
   | Authorization_log_unreadable of string
   | Rewound_before_bootstrap
   | Accounts_turned_off
   | External_store_unreadable of string
-  | Auth_disabled_in_multi_account
-  | Token_not_required_in_multi_account
   | Anonymous_mutations_in_multi_account
-  | Auth_settings_unreadable_in_multi_account of string
+  | Config_unreadable of string
 
 type high_water_column =
   | Absent
@@ -67,9 +55,9 @@ let column = function
   | Store_unreadable detail -> Unreadable detail
 ;;
 
-let check_requested = function
-  | Not_set | Requested Masc_domain.Multi_account -> Ok ()
-  | Unknown_value text -> Error (Unknown_account_mode text)
+let check_config = function
+  | Decoded -> Ok ()
+  | Not_decoded detail -> Error (Config_unreadable detail)
 ;;
 
 type readable_log =
@@ -94,32 +82,23 @@ let multi_account_row : readable_log -> mode = function
   | Made_multi (Absent | Mismatch_found | Unreadable _) -> Multi_account_uncertain
 ;;
 
-let settings_reasons input =
-  let settings =
-    match input.settings with
-    | Settings_unreadable detail -> [ Auth_settings_unreadable_in_multi_account detail ]
-    | Settings_read { enabled; require_token } ->
-      (if enabled then [] else [ Auth_disabled_in_multi_account ])
-      @ if require_token then [] else [ Token_not_required_in_multi_account ]
-  in
-  settings
+let other_reasons input =
+  (match check_config input.config with
+   | Ok () -> []
+   | Error refusal -> [ refusal ])
   @ if input.anonymous_mutations then [ Anonymous_mutations_in_multi_account ] else []
 ;;
 
 let judge input =
-  let config = check_requested input.requested in
-  let high_water = column input.high_water in
   let by_table =
-    match config, readable_log input.log_mode high_water with
-    | Error unknown, Ok (No_event | Made_multi _) -> Error (unknown, [])
-    | Error unknown, Error by_log -> Error (unknown, [ by_log ])
-    | Ok (), Error by_log -> Error (by_log, [])
-    | Ok (), Ok log -> Ok (multi_account_row log)
+    match readable_log input.log_mode (column input.high_water) with
+    | Error by_log -> Error (by_log, [])
+    | Ok log -> Ok (multi_account_row log)
   in
-  match by_table, settings_reasons input with
+  match by_table, other_reasons input with
   | Ok mode, [] -> Ok mode
   | Ok (_ : mode), first :: rest -> Error (first, rest)
-  | Error (first, rest), settings -> Error (first, rest @ settings)
+  | Error (first, rest), others -> Error (first, rest @ others)
 ;;
 
 let mode_to_string = function
@@ -129,10 +108,6 @@ let mode_to_string = function
 ;;
 
 let refusal_to_string = function
-  | Unknown_account_mode text ->
-    Printf.sprintf
-      "config.json account_mode is %s; it must be the string \"Multi_account\""
-      text
   | Authorization_log_unreadable detail ->
     "the authorization log cannot be read: " ^ detail
   | Rewound_before_bootstrap ->
@@ -144,11 +119,7 @@ let refusal_to_string = function
   | External_store_unreadable detail ->
     "the install record or the external store cannot be read, so the boot cannot tell whether \
      the base path was restored to before its bootstrap: " ^ detail
-  | Auth_disabled_in_multi_account -> "Multi_account needs auth enabled (config.json enabled=true)"
-  | Token_not_required_in_multi_account ->
-    "Multi_account needs require_token=true in config.json"
   | Anonymous_mutations_in_multi_account ->
     "Multi_account refuses MASC_ALLOW_ANONYMOUS_MUTATIONS=true"
-  | Auth_settings_unreadable_in_multi_account detail ->
-    "Multi_account needs a config.json that decodes: " ^ detail
+  | Config_unreadable detail -> "Multi_account needs a config.json that decodes: " ^ detail
 ;;

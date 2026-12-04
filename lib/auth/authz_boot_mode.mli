@@ -5,25 +5,14 @@
 
 (** The boot judgment of the account mode (unified Multi_account model).
 
-    Every workspace runs in [Multi_account] mode. The [account_mode] of
-    [config.json] may be absent or ["Multi_account"]; any other value is
-    refused. The mode is decided once at boot from three things read before it:
-    the request, the mode that the last mode event of the authorization log
-    made, and the external high-water mark ({!Authz_high_water}). Every reason
-    to refuse is returned, not only the first.
+    Every workspace runs in [Multi_account] mode. The mode is decided once at
+    boot from what was read before it: the mode that the last mode event of the
+    authorization log made, the external high-water mark ({!Authz_high_water}),
+    whether [config.json] decodes, and whether anonymous mutations are on.
+    Every reason to refuse is returned, not only the first.
 
     It reads no file and writes none. {!Authz_boot_mode_read} reads the files,
     builds an {!input}, and says what the boot does with the answer. *)
-
-(** The [account_mode] member of [config.json], read on its own so that a file
-    whose other fields are wrong still says which mode it asks for. *)
-type requested =
-  | Not_set  (** No member, no file, or a file that is not a JSON object. *)
-  | Requested of Masc_domain.account_mode
-  | Unknown_value of string
-      (** The member holds another value: [null], a number, an object, another
-          case (including legacy ["Single_user"]), or it appears twice. The text
-          is the JSON of the value, for the message only. *)
 
 (** What the authorization log says about the mode. *)
 type log_mode =
@@ -48,20 +37,16 @@ type high_water =
           opened or read. *)
   | Judged of Authz_high_water.t
 
-(** The other fields of [config.json], as the full decoder reads them. *)
-type settings =
-  | Settings_read of
-      { enabled : bool
-      ; require_token : bool
-      }
-  | Settings_unreadable of string
-      (** The full decoder refused the file. *)
+(** [config.json], as the decoder reads it. *)
+type config =
+  | Decoded  (** The file decodes, or it is absent. *)
+  | Not_decoded of string
+      (** The file is there and cannot be read, or the decoder refused it. *)
 
 type input =
-  { requested : requested
+  { config : config
   ; log_mode : log_mode
   ; high_water : high_water
-  ; settings : settings
   ; anonymous_mutations : bool
         (** [MASC_ALLOW_ANONYMOUS_MUTATIONS] is on. Always refused at boot. *)
   }
@@ -69,7 +54,7 @@ type input =
 type mode =
   | Auto_bootstrap_ready
       (** Fresh workspace ([No_mode_event] + [Authz_high_water.Absent]) with
-          valid auth settings and anonymous mutations off. Ready for
+          a [config.json] that decodes and anonymous mutations off. Ready for
           {!Authz_activation.auto_bootstrap} or host-local
           [masc auth bootstrap]. *)
   | Multi_account
@@ -78,7 +63,6 @@ type mode =
           or cannot be read: [AuthorizationUncertain] (design 8.2, 8.4). *)
 
 type refusal =
-  | Unknown_account_mode of string
   | Authorization_log_unreadable of string
   | Rewound_before_bootstrap
       (** No mode event, while the external store says that one was answered:
@@ -89,15 +73,12 @@ type refusal =
   | External_store_unreadable of string
       (** The install record or the external store cannot be read where the
           table needs to know whether the store holds an installation. *)
-  | Auth_disabled_in_multi_account
-  | Token_not_required_in_multi_account
   | Anonymous_mutations_in_multi_account
-  | Auth_settings_unreadable_in_multi_account of string
+  | Config_unreadable of string
 
-(** Checks the [account_mode] field of [config.json] for callers that hold no
-    lease. [Not_set] and [Requested Multi_account] are [Ok ()]; any other value
-    is [Error (Unknown_account_mode _)]. *)
-val check_requested : requested -> (unit, refusal) result
+(** Checks [config.json] for callers that hold no lease: [Ok ()] when it
+    decodes, [Error (Config_unreadable _)] when it does not. *)
+val check_config : config -> (unit, refusal) result
 
 val judge : input -> (mode, refusal * refusal list) result
 val mode_to_string : mode -> string

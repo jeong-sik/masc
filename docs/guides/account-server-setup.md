@@ -98,6 +98,56 @@ with `masc dashboard --base-path <base>`. Every way in is in
   log stops (`AuthorizationUncertain`), and this build has no procedure
   that makes the two agree again.
 
+### Create the login client
+
+You make a login client once per server, at the provider, before step 1. The
+people you invite need no client of their own: they sign in with the GitHub or
+Google account they already have. You need one client ID and one client secret
+per provider you turn on. A provider's pages change, so these steps name only
+what the provider's own pages state. Where a label differs, follow the page.
+
+**GitHub** ([Creating an OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app)):
+
+1. Click your profile picture, then Settings, Developer settings, OAuth apps,
+   and New OAuth App. Before your first app the button reads "Register a new
+   application".
+2. Fill in "Application name" and "Homepage URL". The homepage is the https
+   address people open.
+3. In "Authorization callback URL" enter `https://<host>/auth/github/callback`.
+   An OAuth App takes up to 10 callback URLs, so one app can serve more than one
+   address.
+4. Click "Register application".
+5. Take the Client ID and the client secret from the app's configuration page
+   ([Authenticating to the REST API with an OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authenticating-to-the-rest-api-with-an-oauth-app)).
+
+**Google** ([Manage OAuth Clients](https://support.google.com/cloud/answer/6158849),
+[Branding](https://support.google.com/cloud/answer/15549049),
+[App Audience](https://support.google.com/cloud/answer/15549945),
+[OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)):
+
+1. In a Google Cloud project, open the Branding page and fill in the app name,
+   user support email and developer contact information. The app's user type
+   says who can use it: External is available to any Google Account once the
+   publishing status is "In production", and Internal limits it to the members
+   of your Google Cloud organization.
+2. Open the Clients page, click "Create client" and choose the web application
+   type.
+3. Under "Authorized redirect URIs" add `https://<host>/auth/oidc/callback`.
+   Google takes https for every address except localhost, compares the value
+   exactly (scheme, case and a trailing `/`), and can need from five minutes to
+   a few hours to apply a change.
+4. Google shows the full client secret only once, when the client is created.
+   Later only its last four characters show. If you lose it, rotate the secret.
+
+MASC asks Google for the `openid` scope only. While the publishing status of the
+app is "Testing", Google states that an app which asks only for the sign-in
+scopes (`openid`, `email`, `profile`) needs no test users and its authorizations
+do not expire after seven days.
+
+Keep the client secret out of Git and out of `config.json`. Export it in the
+shell that starts the server, under the name that `client_secret_env` gives in
+step 1.
+
 ## 1. Configure OAuth login clients in config.json
 
 Write `<base>/.masc/auth/config.json`, or add the members to the file that is

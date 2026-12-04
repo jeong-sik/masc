@@ -2,18 +2,24 @@
     (inference, rate limit, autonomy, agent selection, timeouts,
     dashboard, model defaults, anti-rationalization).
 
-    All values cached at module-init from env vars; the cache
-    means a runtime env-var change does not propagate without
-    process restart. *)
+    Values other than the rate limit cleanup settings are cached at
+    module-init from env vars; the cache means a runtime env-var change
+    does not propagate without process restart. *)
 
 (** {1 Rate limit cleanup} *)
 
+(** Read when used: the variable, then the workspace's runtime.toml, then the
+    runtime.toml of this masc build ({!Shipped_runtime_toml}). *)
 module RateLimit : sig
-  val cleanup_interval_seconds : float
-  (** [MASC_RATE_LIMIT_CLEANUP_INTERVAL_SEC] (default [300.0]). *)
+  val cleanup_interval_env : string
+  val cleanup_interval_toml_key : string
+  val cleanup_interval_seconds : unit -> float
+  (** Seconds between the passes that drop stale rate limit buckets. *)
 
-  val entry_max_age_seconds : float
-  (** [MASC_RATE_LIMIT_ENTRY_MAX_AGE_SEC] (default [3600.0]). *)
+  val entry_max_age_env : string
+  val entry_max_age_toml_key : string
+  val entry_max_age_seconds : unit -> float
+  (** Seconds a bucket may sit unused before a pass drops it. *)
 end
 
 (** {1 Timeouts} *)

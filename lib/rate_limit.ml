@@ -2,12 +2,13 @@
 
     Provides token bucket rate limiting per client/agent.
 
-    The numbers live in [Env_config.Rate_bucket] and nowhere else. This
+    The numbers live in the runtime.toml this masc build carries, under
+    [transport], and nowhere else; [Env_config.Rate_bucket] reads them. This
     module used to restate them, and the three copies drifted: the doc here
     said 20 while the module constant said 60 and the environment default
     said 100. Whichever one a reader trusted, two of them were wrong.
 
-    - MASC_RATE_LIMIT / MASC_RATE_BURST — process-wide bucket
+    - MASC_RATE_LIMIT / MASC_RATE_BURST — one bucket per client address
     - MASC_AGENT_RATE_LIMIT / MASC_AGENT_RATE_BURST — per-agent bucket
 
     @since 0.4.0
@@ -31,13 +32,13 @@ type t = {
 
 (** {1 Configuration} *)
 
-let rate_of_config () = Env_config.Rate_bucket.rate
+let rate_of_config () = Env_config.Rate_bucket.rate ()
 
-let burst_of_config () = Env_config.Rate_bucket.burst
+let burst_of_config () = Env_config.Rate_bucket.burst ()
 
-let agent_rate_of_config () = Env_config.Rate_bucket.agent_rate
+let agent_rate_of_config () = Env_config.Rate_bucket.agent_rate ()
 
-let agent_burst_of_config () = Env_config.Rate_bucket.agent_burst
+let agent_burst_of_config () = Env_config.Rate_bucket.agent_burst ()
 
 (** {1 Limiter Creation} *)
 
@@ -176,13 +177,13 @@ let remaining_agent_global ~key =
 (** Start a background fiber that periodically cleans up stale rate limit buckets.
     Call this once at server startup with the main switch. *)
 let start_cleanup_loop ~sw ~clock ?(label = "rate-limit")
-    ?(interval=Env_config.RateLimit.cleanup_interval_seconds) limiter =
+    ?(interval=Env_config.RateLimit.cleanup_interval_seconds ()) limiter =
   Eio.Fiber.fork ~sw (fun () ->
     let rec loop () =
       Eio.Time.sleep clock interval;
       (try
          let older_than_seconds =
-           int_of_float Env_config.RateLimit.entry_max_age_seconds
+           int_of_float (Env_config.RateLimit.entry_max_age_seconds ())
          in
          let removed = cleanup limiter ~older_than_seconds in
          if removed > 0 then

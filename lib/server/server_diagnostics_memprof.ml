@@ -6,6 +6,30 @@ let report_json () =
   Alloc_profile.report_to_yojson (Alloc_profile.report ~top:rows_per_table)
 ;;
 
+(* The stack holds [Alloc_profile.max_pending_events] events and a sampled
+   block pushes at most three (allocated, promoted, freed). At the highest
+   allocation rate recorded for this server, 1,103 MB/s (RFC
+   main-domain-scheduler-latency §8.6), that is at most about 4,100 events a
+   second, so the stack takes about four minutes to fill. The interval is an
+   eighth of that. The stack still fills when allocation stays above eight
+   times that rate for a whole interval, or when the shared executor keeps a
+   fold waiting for as long as the stack takes to fill. [dropped_samples]
+   then counts what was refused. *)
+let drain_interval_s = 30.0
+
+let run_drain_loop ~sw ~clock =
+  Eio.Fiber.fork ~sw (fun () ->
+    let rec loop () =
+      Eio.Time.sleep clock drain_interval_s;
+      Eio.Switch.run ~name:"alloc-profile-drain" (fun _ ->
+        try Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ Alloc_profile.drain_pending) with
+        | Eio.Cancel.Cancelled _ as exn -> raise exn
+        | exn -> Log.Server.warn "alloc profile drain failed: %s" (Printexc.to_string exn));
+      loop ()
+    in
+    loop ())
+;;
+
 type request_error = Invalid_query | Instance_changed | Profile_changed | Unknown_site
 
 let error_status = function

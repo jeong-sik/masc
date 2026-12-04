@@ -9,6 +9,17 @@
 
 val report_json : unit -> Yojson.Safe.t
 
+val drain_interval_s : float
+(** Seconds {!run_drain_loop} sleeps between two folds. *)
+
+val run_drain_loop : sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> unit
+(** Fork a fiber on [sw] that folds the profile's event stack into its tables
+    every {!drain_interval_s} seconds, on the shared CPU executor with its
+    inline fallback. Whatever starts the profile for the life of a process
+    starts this beside it. Without it the stack is folded only when a report
+    is read: left unread it fills, and the profile stops tracking new
+    blocks. *)
+
 type request_error = Invalid_query | Instance_changed | Profile_changed | Unknown_site
 val error_json : request_error -> Yojson.Safe.t
 val error_status : request_error -> [ `Bad_request | `Conflict | `Not_found ]

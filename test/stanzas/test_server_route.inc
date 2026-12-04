@@ -4,4 +4,4 @@
  (name test_server_route)
  (modules test_server_route)
  (action (run %{test}))
- (libraries masc_test_deps masc.server alcotest yojson bigstringaf httpun eio eio_main))
+ (libraries masc_test_deps masc.server alcotest yojson bigstringaf httpun eio eio_main eio.mock))

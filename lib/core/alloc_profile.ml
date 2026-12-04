@@ -270,6 +270,8 @@ let drain () =
   List.iter apply (List.rev events)
 ;;
 
+let drain_pending () = Stdlib.Mutex.protect sites_mutex drain
+
 type site_totals =
   { key : string
   ; samples : int
@@ -483,6 +485,10 @@ module For_testing = struct
     let block = { site_key = key; n_samples; on_starting_domain = false } in
     push (Allocated_in_major block);
     block
+  ;;
+
+  let admit_alloc ~key ~n_samples =
+    admit (fun block -> Allocated block) { site_key = key; n_samples; on_starting_domain = false }
   ;;
 
   let observe_promote block = push (Promoted block)

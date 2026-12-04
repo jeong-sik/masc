@@ -1,0 +1,119 @@
+(** A Keeper's checkout, listed and searched where it lives (#57136).
+
+    The host's file finder and content search ask Git about a checkout on
+    this host. A microVM or remote_ssh Keeper's checkout is on its endpoint,
+    so the same Git commands run there, through the read lane
+    {!Keeper_sandbox_read_backend} reads files with: a microVM guest only if
+    it is already running, an SSH endpoint read-only.
+
+    The checkout is the nearest directory holding [.git] from the one asked
+    about up to the Keeper's root, never above it, as on the host. Every
+    file Git names is then checked on the endpoint: only a regular file
+    counts, with its size and the physical path it resolves to, as
+    components under the root. A caller drops a file whose physical path
+    names a secret the host would refuse ({!Keeper_sandbox_tree_read}). *)
+
+(** Why the endpoint answered nothing, each with its own exit code. *)
+type refusal =
+  | Directory_missing  (** Nothing at the path. *)
+  | Not_a_directory  (** The path names something other than a directory. *)
+  | Enter_failed  (** The directory could not be entered. *)
+  | Outside_root  (** The directory entered lies outside the Keeper's root. *)
+  | Unresolved  (** The root or the directory could not be resolved. *)
+  | Root_moved  (** The root no longer resolves to the directory it was configured as. *)
+  | Git_missing  (** The endpoint has no [git]. *)
+  | No_repository  (** No [.git] between the directory and the Keeper's root. *)
+  | Git_failed  (** Git exited with an error. *)
+
+val exit_of_refusal : refusal -> int
+val refusal_of_exit : int -> refusal option
+val refusal_to_string : refusal -> string
+
+(** A regular file Git named, as the endpoint sees it. *)
+type regular_file = {
+  path : string;  (** As Git printed it, relative to the checkout. *)
+  size : int;  (** Bytes, after following a symlink. *)
+  physical : string list option;
+      (** Where the name resolves, as components under the root; [None] when
+          it resolves outside it. *)
+}
+
+(** {1 The file finder} *)
+
+type catalog = {
+  checkout : string list;  (** The checkout, as physical components under the root. *)
+  files : regular_file list;  (** Git's tracked and non-ignored untracked regular files. *)
+}
+
+(** The [sh] argv that finds the checkout owning [dir] under [root], lists
+    its files with [git ls-files] and checks each on the endpoint. The
+    output is the checkout's physical path and a NUL, then batches
+    [b NUL count NUL] followed by [count] paths, [count] sizes and [count]
+    physical paths, each ended by NUL. The batches stop at [max_bytes]. *)
+val files_argv : root:string -> dir:string -> max_bytes:int -> string list
+
+(** Read {!files_argv}'s output. Output that reached [max_bytes] is an
+    [Error]: a cut list would read as a complete one. *)
+val parse_catalog : root:string -> max_bytes:int -> string -> (catalog, string) result
+
+val files :
+  config:Workspace.config ->
+  meta:Keeper_meta_contract.keeper_meta ->
+  host_path:string ->
+  max_bytes:int ->
+  timeout_sec:float ->
+  unit ->
+  (catalog, refusal Keeper_sandbox_tree_read.error) result
+
+(** {1 The content search} *)
+
+type scope =
+  | Tracked
+  | Untracked_not_ignored
+
+type found = {
+  checkout : string list;  (** As in {!catalog}. *)
+  result : Repo_git.grep_result;
+      (** Both scopes joined, paths relative to the checkout. *)
+  files : regular_file list;  (** The regular files among the matched paths. *)
+}
+
+(** The [sh] argv that finds the checkout owning [dir] under [root] and runs
+    one [git grep] scope over [dir] there, as {!Repo_git.grep_at} runs it:
+    fixed string, line numbers, text files only, NUL-framed rows,
+    {!Repo_git.grep_max_matches_per_file} per file. The output is the
+    checkout's physical path and a NUL, then Git's rows, stopped at
+    [max_bytes]. No match is not a failure. *)
+val grep_argv :
+  root:string ->
+  dir:string ->
+  scope:scope ->
+  pattern:string ->
+  ignore_case:bool ->
+  max_bytes:int ->
+  string list
+
+(** The [sh] argv that checks [paths], relative to [checkout] (a physical
+    directory under [root]), on the endpoint: the batch format of
+    {!files_argv}, for the regular files among them. *)
+val check_argv : root:string -> checkout:string -> string list -> string list
+
+(** Read the batches {!files_argv} and {!check_argv} print after their
+    first field. *)
+val parse_batches : root:string -> string -> (regular_file list, string) result
+
+(** Search [host_path], a directory under the Keeper's playground: the
+    tracked scope and the untracked one, then the matched files checked in
+    groups of 200 paths, one command each, so no command's arguments grow
+    with the answer. *)
+val search :
+  config:Workspace.config ->
+  meta:Keeper_meta_contract.keeper_meta ->
+  host_path:string ->
+  pattern:string ->
+  ignore_case:bool ->
+  max_matches:int ->
+  max_bytes:int ->
+  timeout_sec:float ->
+  unit ->
+  (found, refusal Keeper_sandbox_tree_read.error) result

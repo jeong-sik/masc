@@ -371,12 +371,6 @@ let turn_timeout_issue doc =
     Some (validation_issue ~key:budget_key ~kind:Out_of_range ~severity:Error detail)
 ;;
 
-let is_retired_shipped_setting key value =
-  (* Older shipped runtime.toml files include this now-unused address. *)
-  String.equal key "web_search.bing_url"
-  && type_matches Keeper_runtime_setting_registry.String value
-;;
-
 let validate_doc doc =
   let schema_version, schema_issues = schema_version_of_doc doc in
   let forward_schema = schema_version > current_schema_version in
@@ -391,7 +385,6 @@ let validate_doc doc =
              (match validate_setting_value key row value with
               | Some issue -> issue :: issues
               | None -> issues)
-           | None when is_retired_shipped_setting key value -> issues
            | None ->
              validation_issue
                ~key
@@ -703,8 +696,8 @@ let first_rejecting_reader () =
 let apply_sequence_mutex = Eio.Mutex.create ()
 
 (* The workspace's runtime.toml read and parsed, not judged or applied:
-   [Ok None] when there is no file. The two readers below report a file that
-   does not read or parse alike. *)
+   [Ok None] when there is no file. The readers below report a file that does
+   not read or parse alike. *)
 let read_document ~base_path =
   let path = toml_path ~base_path in
   if not (Sys.file_exists path) then
@@ -743,10 +736,12 @@ let workspace_string ~base_path key =
        Result.Error
          { kind = Validate; message = Printf.sprintf "%s: %s: expected a string" path key })
 
-let load_and_apply_document ~base_path =
+(* The file [load_and_apply] reads, judged as it judges the file before storing
+   any value: [Ok None] when there is no file. *)
+let admitted_document ~base_path =
   match read_document ~base_path with
   | Result.Error failure -> Result.Error failure
-  | Ok None -> Ok 0
+  | Ok None -> Ok None
   | Ok (Some (path, doc)) ->
     let report = validate_doc doc in
     (match List.find_opt (fun issue -> issue.severity = Error) report.issues with
@@ -755,32 +750,43 @@ let load_and_apply_document ~base_path =
          { kind = Validate
          ; message = Printf.sprintf "%s: %s: %s" path issue.key issue.detail
          }
-     | None ->
-       Eio_guard.with_mutex apply_sequence_mutex (fun () ->
-         let typed_pairs =
-           List.filter_map
-             (resolve_typed_row doc)
-             Keeper_runtime_setting_registry.toml_settings
-         in
-         Config_boot_overrides.set_typed_batch typed_pairs;
-         let count = List.length typed_pairs in
-         let next_shadow =
-           List.fold_left
-             (fun acc (toml_key, env_name) ->
-                (* Populate shadow registry for every known key that has a
-                   TOML value, regardless of whether env preempts it. *)
-                match List.assoc_opt toml_key doc with
+     | None -> Ok (Some doc))
+
+let judge_file ~base_path =
+  Result.map
+    (fun (_ : Keeper_toml_loader.toml_doc option) -> ())
+    (admitted_document ~base_path)
+
+let load_and_apply_document ~base_path =
+  match admitted_document ~base_path with
+  | Result.Error failure -> Result.Error failure
+  | Ok None -> Ok 0
+  | Ok (Some doc) ->
+    Eio_guard.with_mutex apply_sequence_mutex (fun () ->
+      let typed_pairs =
+        List.filter_map
+          (resolve_typed_row doc)
+          Keeper_runtime_setting_registry.toml_settings
+      in
+      Config_boot_overrides.set_typed_batch typed_pairs;
+      let count = List.length typed_pairs in
+      let next_shadow =
+        List.fold_left
+          (fun acc (toml_key, env_name) ->
+             (* Populate shadow registry for every known key that has a
+                TOML value, regardless of whether env preempts it. *)
+             match List.assoc_opt toml_key doc with
+             | None -> acc
+             | Some v ->
+               (match value_to_string v with
                 | None -> acc
-                | Some v ->
-                  (match value_to_string v with
-                   | None -> acc
-                   | Some _ -> String_map.add env_name v acc))
-             String_map.empty
-             key_to_env
-         in
-         Atomic.set toml_shadow next_shadow;
-         Atomic.set last_applied_at (Some (Time_compat.now ()));
-         Ok count))
+                | Some _ -> String_map.add env_name v acc))
+          String_map.empty
+          key_to_env
+      in
+      Atomic.set toml_shadow next_shadow;
+      Atomic.set last_applied_at (Some (Time_compat.now ()));
+      Ok count)
 
 let load_and_apply ~base_path : (int, load_failure) result =
   (* First, so the validation below and every later read of these names leave

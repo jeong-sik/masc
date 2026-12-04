@@ -209,22 +209,47 @@ let test_removed_keeper_key_is_unknown () =
       (issue.severity = Keeper_runtime_config.Error)
   | issues -> failf "expected one issue, got %d" (List.length issues)
 
-let test_shipped_bing_address_is_ignored_after_provider_removal () =
+(* masc restart asks this before it stops a running server, so it refuses what
+   the replacement's load would refuse and stores nothing in the asking
+   process. *)
+let test_judge_file_refuses_what_the_load_refuses_and_stores_nothing () =
   with_clean_boot_overrides @@ fun () ->
   with_base_path @@ fun base_path ->
-  let old_config = "[web_search]\nbing_url = \"https://api.bing.microsoft.com\"\n" in
-  write_toml base_path old_config;
-  (match Keeper_runtime_config.load_and_apply ~base_path with
-   | Ok count -> check int "retired key produces no boot override" 0 count
+  (match Keeper_runtime_config.judge_file ~base_path with
+   | Ok () -> ()
    | Error failure ->
-     failf "old shipped config failed to load: %s"
+     failf "an absent file was refused: %s"
        (Keeper_runtime_config.load_failure_to_string failure));
-  let typo =
-    Keeper_runtime_config.validate_doc
-      (parse_or_fail "[web_search]\nbing_urll = \"https://api.bing.microsoft.com\"\n")
-  in
-  check bool "an unrelated key still fails validation" false
-    (Keeper_runtime_config.validation_report_is_valid typo)
+  write_toml base_path "[turn]\ntemperatur = 0.4\n";
+  (match Keeper_runtime_config.judge_file ~base_path with
+   | Ok () -> fail "a key this build does not have passed"
+   | Error failure ->
+     check bool "the judgment is a validation refusal" true
+       (failure.Keeper_runtime_config.kind = Keeper_runtime_config.Validate);
+     check bool "the judgment names the key" true
+       (String_util.contains_substring failure.Keeper_runtime_config.message
+          "turn.temperatur"));
+  (match Keeper_runtime_config.load_and_apply ~base_path with
+   | Ok (_ : int) -> fail "the load accepted what the judgment refused"
+   | Error failure ->
+     check bool "the load refuses it the same way" true
+       (failure.Keeper_runtime_config.kind = Keeper_runtime_config.Validate));
+  write_toml base_path "[heartbeat]\nsnapshot_sec = 1234\n";
+  let before = Env_config_keeper.KeeperRuntime.snapshot_sec () in
+  (match Keeper_runtime_config.judge_file ~base_path with
+   | Ok () -> ()
+   | Error failure ->
+     failf "a file the load accepts was refused: %s"
+       (Keeper_runtime_config.load_failure_to_string failure));
+  check int "judging stores nothing" before
+    (Env_config_keeper.KeeperRuntime.snapshot_sec ());
+  match Keeper_runtime_config.load_and_apply ~base_path with
+  | Ok (_ : int) ->
+    check int "loading the same file stores its value" 1234
+      (Env_config_keeper.KeeperRuntime.snapshot_sec ())
+  | Error failure ->
+    failf "the load refused what the judgment accepted: %s"
+      (Keeper_runtime_config.load_failure_to_string failure)
 
 let test_future_schema_unknown_keeper_key_is_warning () =
   let report =
@@ -1482,8 +1507,8 @@ let () =
             test_current_schema_unknown_keeper_key_is_rejected
         ; test_case "removed Keeper key is unknown" `Quick
             test_removed_keeper_key_is_unknown
-        ; test_case "the old shipped Bing address is ignored" `Quick
-            test_shipped_bing_address_is_ignored_after_provider_removal
+        ; test_case "judging the file refuses what the load refuses and stores nothing"
+            `Quick test_judge_file_refuses_what_the_load_refuses_and_stores_nothing
         ; test_case "future schema preserves unknown key as warning" `Quick
             test_future_schema_unknown_keeper_key_is_warning
         ; test_case "unrelated namespaces remain separately owned" `Quick

@@ -5,7 +5,7 @@
     main entry point ({!status_summary_string}) renders the
     full operator-visible terminal block (project header,
     snapshot line, you-line, task-binding line, planning state,
-    credential state, attention items, players,
+    attention items, players,
     quest board, messages).
 
     Two additional helpers
@@ -34,8 +34,6 @@ val status_summary_string :
   ctx:Workspace_types.context ->
   bound:bool ->
   actual_name:string ->
-  credential_state:Workspace_types.credential_state ->
-  credential_blocked:bool ->
   current_task:string option ->
   agents:Masc_domain.agent list ->
   active_tasks:Masc_domain.task list ->

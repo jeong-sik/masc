@@ -131,8 +131,6 @@ let status_summary_string
     ~(ctx : context)
     ~(bound : bool)
     ~(actual_name : string)
-    ~(credential_state : credential_state)
-    ~credential_blocked:_
     ~(current_task : string option)
     ~(agents : Masc_domain.agent list)
     ~(active_tasks : Masc_domain.task list)
@@ -176,11 +174,6 @@ let status_summary_string
        (option_or_dash binding.effective_current)
        (option_or_dash binding.drift_reason)
        (bool_flag binding.claim_first_suppressed));
-  if credential_state.credential_required then
-    Buffer.add_string buf
-      (Printf.sprintf "Credential: required=yes | available=%s | candidates=%s\n"
-         (bool_flag credential_state.credential_available)
-         (String.concat "," credential_state.credential_candidates));
   (match attention_items with
   | [] -> ()
   | _ ->

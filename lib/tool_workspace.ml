@@ -19,61 +19,6 @@ type assertion_kind = Workspace_assertions.assertion_kind =
 
 (* Handlers *)
 
-(* Trims before comparing, so [" a"] and ["a"] are one value, and drops
-   what is blank after trimming. [Json_util.dedupe_keep_order] does
-   neither; naming this one [unique_strings] hid that difference. *)
-let unique_trimmed_nonblank items =
-  List.fold_left
-    (fun acc item ->
-       let item = String.trim item in
-       if String.equal item "" || List.exists (String.equal item) acc
-       then acc
-       else item :: acc)
-    []
-    items
-  |> List.rev
-;;
-
-let credential_state (ctx : context) ~actual_name =
-  let auth_cfg = Auth.load_auth_config ctx.config.base_path in
-  let credential_required = auth_cfg.enabled && auth_cfg.require_token in
-  let credential_candidates =
-    unique_trimmed_nonblank [ ctx.agent_name; actual_name ]
-  in
-  let internal_keeper_credential_available name =
-    (* Typed in-process read: this used to getenv the token
-       the process itself had putenv'd at boot — its own environment as an
-       in-memory channel, re-read per tool call. Whether [name]
-       is a keeper is a registry lookup, not a name-shape parse. *)
-    match
-      ( (Atomic.get Workspace_hooks.keeper_registered_fn)
-          ~base_path:ctx.config.base_path
-          ~agent_name:name
-      , Auth.internal_keeper_token () )
-    with
-    | true, Some raw ->
-      let token = String.trim raw in
-      (not (String.equal token ""))
-      && Auth.verify_internal_keeper_token ctx.config.base_path ~token
-    | _ -> false
-  in
-  let is_initial_admin name =
-    match Auth.read_initial_admin ctx.config.base_path with
-    | Some admin -> String.equal name admin
-    | None -> false
-  in
-  let credential_available =
-    (not credential_required)
-    || List.exists
-         (fun name ->
-            is_initial_admin name
-            || internal_keeper_credential_available name
-            || Option.is_some (Auth.load_credential ctx.config.base_path name))
-         credential_candidates
-  in
-  { credential_required; credential_available; credential_candidates }
-;;
-
 (* Asymmetric silent-failure unification: previously [Sys_error _ |
    Yojson.Json_error _] (the *more common* read-side failure class —
    missing file, malformed JSON) returned the default silently while
@@ -229,10 +174,6 @@ let status_summary_string (ctx : context) =
       , [ "session binding read for " ^ ctx.agent_name ^ ": " ^ detail ] )
   in
   let actual_name, resolve_failures = safe_resolve_agent_name ctx ~session_bound in
-  let credential_state = credential_state ctx ~actual_name in
-  let credential_blocked =
-    credential_state.credential_required && not credential_state.credential_available
-  in
   let current_task, task_failures = safe_current_task ctx ~session_bound in
   let prepared = Workspace_backlog.prepare_backlog backlog in
   let active_assignees_by_task_id = prepared.active_assignees_by_task_id in
@@ -336,16 +277,6 @@ let status_summary_string (ctx : context) =
       else items
     in
     let items =
-      if credential_blocked
-      then
-        items
-        @ [ Printf.sprintf
-              "Lifecycle actions are credential-blocked for %s."
-              (String.concat "/" credential_state.credential_candidates)
-          ]
-      else items
-    in
-    let items =
       if Option.is_some binding.primary_owned && not binding.current_task_set
       then
         items
@@ -377,8 +308,6 @@ let status_summary_string (ctx : context) =
        ~ctx
        ~bound:session_bound
        ~actual_name
-       ~credential_state
-       ~credential_blocked
        ~current_task
        ~agents
        ~active_tasks

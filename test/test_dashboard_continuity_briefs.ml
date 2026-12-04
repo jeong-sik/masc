@@ -260,6 +260,36 @@ let test_unreadable_row_does_not_change_the_others () =
     (row_of "gamma").json;
   check string "the unreadable row is critical" "critical" (state_of (row_of "beta"))
 
+(* RFC keeper-events-reach-their-readers D5. A Member reads the execution route
+   ([Public_read]), and only an Admin session reads an Operator Keeper's private
+   fields. The operator view row this row is built from carries them for an
+   Operator Keeper, so the row leaves them out whatever it is given. *)
+let test_row_carries_no_private_field () =
+  let private_values =
+    [ ("latest_tool_names", `List [ `String "secret-tool" ]);
+      ("recent_tool_names", `List [ `String "secret-tool" ]);
+      ("last_proactive_reason", `String "unified:tools=[secret-tool]");
+      ("last_proactive_preview", `String "secret preview");
+      ("recent_activity", `List [ `Assoc [ ("tools_used", `List [ `String "secret-tool" ]) ] ]);
+      ("recent_input_preview", `String "secret input");
+      ("recent_output_preview", `String "secret output") ]
+  in
+  let given =
+    match keeper ~health:"healthy" ~status:"active" () with
+    | `Assoc fields ->
+      `Assoc (List.filter (fun (key, _) -> not (List.mem_assoc key private_values)) fields
+              @ private_values)
+    | other -> other
+  in
+  let row = build_one given in
+  let fields = Yojson.Safe.Util.to_assoc row.json in
+  List.iter
+    (fun (field, _) ->
+      check bool (Printf.sprintf "the row leaves out %s" field) false (List.mem_assoc field fields))
+    private_values;
+  check bool "no part of the row carries what the Keeper did or said" false
+    (contains (Yojson.Safe.to_string row.json) "secret")
+
 let () =
   run "dashboard_continuity_briefs"
     [
@@ -301,5 +331,10 @@ let () =
         [
           test_case "an unreadable row leaves the others as they are" `Quick
             test_unreadable_row_does_not_change_the_others;
+        ] );
+      ( "private fields",
+        [
+          test_case "the row carries no private field of the Keeper" `Quick
+            test_row_carries_no_private_field;
         ] );
     ]

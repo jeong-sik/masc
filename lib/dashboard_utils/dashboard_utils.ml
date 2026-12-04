@@ -4,15 +4,6 @@ let parse_iso_opt = function
 
 let first_some a b = match a with Some _ as v -> v | None -> b
 
-let string_list_of_json json =
-  match json with
-  | `List items ->
-      items
-      |> List.filter_map (function
-             | `String value -> String_util.trim_nonempty value
-             | _ -> None)
-  | _ -> []
-
 let member_assoc key json =
   match json with
   | `Assoc fields -> (match List.assoc_opt key fields with Some v -> v | None -> `Null)

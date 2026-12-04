@@ -20,10 +20,6 @@ type continuity_context = {
   json : Yojson.Safe.t;
 }
 
-let option_or_else fallback = function
-  | Some _ as value -> value
-  | None -> fallback ()
-
 let member_assoc = Dashboard_utils.member_assoc
 let string_field = Dashboard_utils.string_field
 let take = List.take
@@ -44,14 +40,6 @@ let latest_iso_timestamp values =
   values
   |> List.fold_left pick_latest None
   |> Option.map fst
-
-let string_list_of_field key json =
-  member_assoc key json |> Dashboard_utils.string_list_of_json
-
-let execution_tool_preview_limit = 8
-
-let cap_string_list ?(limit = execution_tool_preview_limit) values =
-  take limit values
 
 (** The identity emoji every agent shows on dashboard surfaces. *)
 let agent_emoji = "🤖"

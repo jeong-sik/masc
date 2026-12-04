@@ -59,21 +59,25 @@ let read_state = function
   | Unreadable _ -> Tool_audit_unreadable
 ;;
 
+let tool_name_fields = function
+  | Read { recent_tool_names; latest } ->
+    [ "latest_tool_names", json_of_strings latest.latest_tool_names
+    ; "recent_tool_names", json_of_strings recent_tool_names
+    ]
+  | Unreadable _ -> [ "latest_tool_names", `Null; "recent_tool_names", `Null ]
+;;
+
 let row_fields read =
   let audit_fields =
     match read with
-    | Read { recent_tool_names; latest } ->
-      [ "latest_tool_names", json_of_strings latest.latest_tool_names
-      ; "recent_tool_names", json_of_strings recent_tool_names
-      ; "latest_tool_call_count", json_of_int_opt latest.latest_tool_call_count
+    | Read { latest; recent_tool_names = _ } ->
+      [ "latest_tool_call_count", json_of_int_opt latest.latest_tool_call_count
       ; "latest_action_source", json_of_string_opt latest.latest_action_source
       ; "tool_audit_source", json_of_string_opt latest.tool_audit_source
       ; "tool_audit_at", json_of_string_opt latest.tool_audit_at
       ]
     | Unreadable _ ->
-      [ "latest_tool_names", `Null
-      ; "recent_tool_names", `Null
-      ; "latest_tool_call_count", `Null
+      [ "latest_tool_call_count", `Null
       ; "latest_action_source", `Null
       ; "tool_audit_source", `Null
       ; "tool_audit_at", `Null

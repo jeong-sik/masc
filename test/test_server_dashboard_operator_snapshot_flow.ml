@@ -476,6 +476,79 @@ let test_actual_context_tail_failure_retries_after_quiet_raw_repair () =
       Eio.Fiber.yield ();
       check bool "successful context repair leaves no healthy timer" false (Eio_mock.Clock.try_advance mock_clock)))
 
+(* RFC keeper-events-reach-their-readers D5. Every Admin session reads the same
+   operator view, and an Admin does not read a Person Keeper's private fields.
+   The Admin route's own read and the default summary the publisher sends over
+   SSE both leave them out of a Person Keeper row and keep them in an Operator
+   Keeper row. A name the access state does not register names no reader, so
+   its row leaves them out too. The row still names the Person Keeper and its
+   stage, so an Admin can find it and stop it. *)
+let private_field_names =
+  [ "latest_tool_names"; "recent_tool_names"; "last_proactive_reason";
+    "last_proactive_preview"; "recent_activity" ]
+
+let test_operator_view_carries_private_fields_only_for_an_operator_keeper () =
+  with_runtime (fun ~env:_ ~sw ~clock ~mock_clock:_ ~state ~scope ->
+    let operator_keeper = "op-d5-fleet-keeper" and person_keeper = "kp-d5-person-keeper"
+    and unregistered_keeper = "d5-unregistered-keeper" in
+    Masc_test_rbac_fixture.with_fixture ~base_path:scope.config.base_path
+      ~operator_keepers:[ operator_keeper ] (fun fx ->
+      Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+        ~keeper_id:"d5-person" ~engine_name:person_keeper;
+      let write_keeper name ~work =
+        let meta = match Masc_test_deps.meta_of_json_fixture (`Assoc [
+            "name", `String name; "total_turns", `Int 1; "activation_mode", `String "autonomous";
+            "last_proactive_reason", `String ("unified:tools=[" ^ work ^ "-tool]");
+            "last_proactive_preview", `String (work ^ " preview")]) with
+          | Ok meta -> {meta with paused = false} | Error detail -> fail detail in
+        (match Keeper_meta_store.replace_snapshot scope.config meta with
+         | Ok () -> () | Error detail -> fail detail);
+        Keeper_types_support.append_keeper_metrics scope.config name
+          (`Assoc (Keeper_metrics_record.fields Keeper_metrics_record.Turn
+             @ [ "tools_used", `List [`String (work ^ "-tool")]; "tool_call_count", `Int 1;
+                 "ts", `String "2026-12-04T00:00:00Z" ])) in
+      write_keeper operator_keeper ~work:"operator-work";
+      write_keeper person_keeper ~work:"person-work";
+      write_keeper unregistered_keeper ~work:"unregistered-work";
+      let admin_read = Http.operator_snapshot_for_actor_http_json ~state ~sw ~clock
+          ~actor:(Masc_test_rbac_fixture.admin_actor fx)
+          (Httpun.Request.create `GET "/api/v1/operator") in
+      let published = read ~state ~sw ~clock "" in
+      List.iter (fun (label, payload) ->
+        let keepers = Yojson.Safe.Util.member "keepers" payload in
+        let row name =
+          match Yojson.Safe.Util.(keepers |> member "items" |> to_list)
+            |> List.find_opt (fun row -> Yojson.Safe.Util.member "name" row = `String name) with
+          | Some (`Assoc fields) -> fields
+          | Some _ | None ->
+            failf "%s has no row for %s; unread: %s" label name
+              (Yojson.Safe.to_string (Yojson.Safe.Util.member Keeper_snapshot_unread.section_field keepers)) in
+        let operator_row = row operator_keeper and person_row = row person_keeper
+        and unregistered_row = row unregistered_keeper in
+        List.iter (fun field ->
+          check bool (Printf.sprintf "%s: the Operator Keeper row carries %s" label field) true
+            (List.mem_assoc field operator_row);
+          check bool (Printf.sprintf "%s: the Person Keeper row leaves out %s" label field) false
+            (List.mem_assoc field person_row);
+          check bool (Printf.sprintf "%s: the unregistered Keeper row leaves out %s" label field) false
+            (List.mem_assoc field unregistered_row))
+          private_field_names;
+        check string (label ^ ": the Operator Keeper row keeps its preview")
+          {|"operator-work preview"|}
+          (Yojson.Safe.to_string (List.assoc "last_proactive_preview" operator_row));
+        check string (label ^ ": the Operator Keeper row keeps its tool names")
+          {|["operator-work-tool"]|}
+          (Yojson.Safe.to_string (List.assoc "latest_tool_names" operator_row));
+        List.iter (fun field ->
+          check bool (Printf.sprintf "%s: the Person Keeper row keeps %s" label field) true
+            (List.mem_assoc field person_row))
+          [ "status"; "pipeline_stage"; "phase"; "paused" ];
+        List.iter (fun work ->
+          check bool (Printf.sprintf "%s: no part of the view carries %s" label work) false
+            (String_util.contains_substring (Yojson.Safe.to_string payload) work))
+          [ "person-work"; "unregistered-work" ])
+        [ "the Admin route's read", admin_read; "the published summary", published ]))
+
 let () = Alcotest.run "operator_snapshot_feature_flow" ["production", [
   test_case "cold HTTP and original input reach exact semantic expiry" `Quick
     test_actual_initial_source_change_and_semantic_deadline;
@@ -490,4 +563,6 @@ let () = Alcotest.run "operator_snapshot_feature_flow" ["production", [
   test_case "actual no-result failure remains owed only to failure retry" `Quick
     test_actual_no_result_failure_does_not_repeat_cold_reads;
   test_case "actual context-tail failure repairs through failure-only retry" `Quick
-    test_actual_context_tail_failure_retries_after_quiet_raw_repair]]
+    test_actual_context_tail_failure_retries_after_quiet_raw_repair;
+  test_case "the operator view carries private fields only for an Operator Keeper" `Quick
+    test_operator_view_carries_private_fields_only_for_an_operator_keeper]]

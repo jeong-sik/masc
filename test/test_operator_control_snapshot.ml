@@ -1001,7 +1001,11 @@ let test_current_nested_reads_observe_actual_commits_inside_the_request_ttl () =
 ;;
 
 let tool_audit_row_field read field =
-  match List.assoc_opt field (Operator_control_snapshot_tool_audit.row_fields read) with
+  match
+    List.assoc_opt field
+      (Operator_control_snapshot_tool_audit.tool_name_fields read
+       @ Operator_control_snapshot_tool_audit.row_fields read)
+  with
   | Some json -> json
   | None -> Alcotest.failf "tool audit row has no %s field" field
 ;;

@@ -71,6 +71,8 @@ export interface RackModule {
   /** The record run and wiring were read from. */
   readonly instance: LaneAddonInstanceRow | null
   readonly live: boolean
+  /** The declaration names a running worker whose record this session is not given: it runs, and cannot be read here. */
+  readonly workerHidden: boolean
   readonly runId: string | null
   /** null when no record states the wiring; an error when a record does and this dashboard cannot read it. */
   readonly wiring: Result<RackWiring, string> | null
@@ -211,7 +213,7 @@ function configurationOf(instance: LaneAddonInstanceRow): { readonly id: string;
 
 const isLive = (instance: LaneAddonInstanceRow): boolean => instance.runtime_presence === 'live'
 
-function lampOf(line: DeclarationLine | null, live: LaneAddonInstanceRow | null): RackLamp {
+function lampOf(line: DeclarationLine | null, live: LaneAddonInstanceRow | null, workerHidden: boolean): RackLamp {
   if (live !== null) {
     switch (live.phase.kind) {
       case 'attached':
@@ -226,16 +228,22 @@ function lampOf(line: DeclarationLine | null, live: LaneAddonInstanceRow | null)
   }
   if (line === null) return 'off'
   if (line.state === 'starting' || line.state === 'cleaning') return 'busy'
-  return line.state === 'failed' || line.reasons.length > 0 ? 'trouble' : 'off'
+  if (line.state === 'failed' || line.reasons.length > 0) return 'trouble'
+  return workerHidden ? 'on' : 'off'
 }
 
 function moduleOf(
-  identity: { readonly id: string; readonly declaration: LaneAddonDeclaration | null; readonly line: DeclarationLine | null },
+  identity: {
+    readonly id: string
+    readonly declaration: LaneAddonDeclaration | null
+    readonly line: DeclarationLine | null
+    readonly workerHidden: boolean
+  },
   record: LaneAddonInstanceRow | null,
   instances: readonly LaneAddonInstanceRow[],
   asks: readonly LaneAddonAskRow[],
 ): RackModule {
-  const { id, declaration, line } = identity
+  const { id, declaration, line, workerHidden } = identity
   const live = record !== null && isLive(record) ? record : null
   const installationId = declaration !== null ? id : record === null ? null : configurationOf(record)?.id ?? null
   const phaseMessage = live !== null && live.phase.kind === 'failed' && live.phase.message !== undefined ? [live.phase.message] : []
@@ -246,10 +254,11 @@ function moduleOf(
     title: declaration?.title ?? record?.title ?? id,
     sourcePath: declaration?.source_path ?? null,
     enabled: declaration?.enabled ?? null,
-    lamp: lampOf(line, live),
+    lamp: lampOf(line, live, workerHidden),
     reasons: [...new Set([...(line?.reasons ?? []), ...phaseMessage])],
     instance: record,
     live: live !== null,
+    workerHidden,
     runId: record?.run_id ?? null,
     wiring: record === null ? null : decodeWiring(record),
     uiCategory: declaration?.ui_category ?? null,
@@ -312,12 +321,15 @@ export function rackOf(payload: LaneAddonsPayload, asks: readonly LaneAddonAskRo
           return configuration?.id === declaration.id && configuration.revision === declaration.desired_revision
         }).at(-1))
     if (record !== undefined) claimed.add(record.instance_id)
-    return moduleOf({ id: declaration.id, declaration, line: lines.get(declaration.id) ?? null }, record ?? null, instances, asks)
+    // The server names an instance only while one worker of the declaration runs, and lists records by the
+    // caller's read access: a named instance that is not listed is running out of this session's sight.
+    const workerHidden = declaration.instance_id !== null && named === undefined
+    return moduleOf({ id: declaration.id, declaration, line: lines.get(declaration.id) ?? null, workerHidden }, record ?? null, instances, asks)
   })
   // A live worker no declaration names: a manual attach, or one whose declaration this session cannot read.
   const undeclared = instances
     .filter((instance) => isLive(instance) && !claimed.has(instance.instance_id))
-    .map((instance) => moduleOf({ id: instance.instance_id, declaration: null, line: null }, instance, instances, asks))
+    .map((instance) => moduleOf({ id: instance.instance_id, declaration: null, line: null, workerHidden: false }, instance, instances, asks))
   const modules = [...declared, ...undeclared]
 
   const byRun = new Map<string, RackModule[]>()

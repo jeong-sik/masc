@@ -184,6 +184,15 @@ describe('rackOf', () => {
     expect(module.openAsks).toBe(1)
   })
 
+  it('lights a module whose running worker this session is not given the record of', () => {
+    const rack = rackOf(payload([declaration('private', { instance_id: 'i-unlisted' }), declaration('idle')], []), [])
+    expect(find(rack, 'private').lamp).toBe('on')
+    expect(find(rack, 'private').workerHidden).toBe(true)
+    expect(find(rack, 'private').live).toBe(false)
+    expect(find(rack, 'idle').lamp).toBe('off')
+    expect(find(rack, 'idle').workerHidden).toBe(false)
+  })
+
   it('lights a worker by its phase and keeps the message of a failed one', () => {
     const lit = (phase: LaneAddonInstanceRow['phase']) => find(rackOf(payload(
       [declaration('m', { instance_id: 'i-m' })], [worker({ instanceId: 'i-m', declarationId: 'm', run: 'm', phase })],

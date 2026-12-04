@@ -1222,10 +1222,10 @@ let append_at t ~ts json =
 
 exception Append_guard_skipped
 
-let append_notifying_commit t json ~on_committed =
+let append_notifying_commit ?ts t json ~on_committed =
   let committed = ref false in
   (Atomic.get append_guard) (fun () ->
-    append_unlocked t json ~on_committed:(fun () ->
+    append_unlocked ?ts t json ~on_committed:(fun () ->
       committed := true;
       on_committed ()));
   if not !committed then raise Append_guard_skipped

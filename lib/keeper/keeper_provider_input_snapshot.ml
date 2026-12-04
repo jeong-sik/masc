@@ -952,7 +952,7 @@ let write_best_effort
       ; tool_schemas
       }
     in
-    Dated_jsonl.append_notifying_commit
+    Dated_jsonl.append_notifying_commit ~ts:snapshot.captured_at
       (Keeper_types_support.keeper_provider_input_store config keeper)
       (to_json snapshot)
       ~on_committed:(fun () -> committed_reply := reply_capture_id);

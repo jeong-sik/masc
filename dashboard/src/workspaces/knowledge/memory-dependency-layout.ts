@@ -1,4 +1,5 @@
-import { makeEdgePath, toneForCategory, type GraphClusterBox, type GraphNode, type GraphNodeBox, type GraphTone, type MemoryGraphLayout, type WorldMemoryTopology } from './memory-graph-model'
+import { makeEdgePath, toneForCategory, type GraphClusterBox, type GraphNode, type GraphNodeBox, type GraphTone, type MemoryGraphLayout, type WorldAtlasPlacementNode, type WorldAtlasPlacementTopology, type WorldMemoryTopology } from './memory-graph-model'
+import { WorldAtlasPlacedRelation } from './memory-atlas-relation-path'
 import { indexWorldMemoryBundles } from './world-memory-bundles'
 
 const PADDING = 18
@@ -25,7 +26,7 @@ interface RankedNode {
   rank: number
 }
 
-function rankDependencies(layout: MemoryGraphLayout | WorldMemoryTopology, orderedNodes: readonly GraphNode[]) {
+function rankDependencies(layout: Pick<WorldAtlasPlacementTopology, 'mode' | 'edges'>, orderedNodes: readonly Pick<GraphNode, 'id'>[]) {
   const nodes = new Map<string, RankedNode>()
   for (const { id } of orderedNodes) {
     nodes.set(id, { id, nextSuccessor: 0, connected: false, discovered: false, ranked: false, rank: 0 })
@@ -85,17 +86,22 @@ function routeDependencies(layout: MemoryGraphLayout | WorldMemoryTopology, node
   for (const edge of layout.edges) {
     const from = nodeById.get(edge.fromId)
     const to = nodeById.get(edge.toId)
-    if (from && to) paths.push({ ...edge, ...makeEdgePath(from, to, true) })
+    if (!from || !to) continue
+    paths.push(layout.mode === 'world'
+      ? new WorldAtlasPlacedRelation(edge, from, to)
+      : { ...edge, ...makeEdgePath(from, to, true) })
   }
   return paths
 }
 
-function layoutWorldTerritories(layout: MemoryGraphLayout | WorldMemoryTopology, compact: boolean): MemoryGraphLayout {
+export function placeWorldTerritories<Node extends WorldAtlasPlacementNode>(
+  layout: Omit<WorldAtlasPlacementTopology, 'nodes'> & { readonly nodes: readonly Node[] }, compact: boolean,
+) {
   const orderedNodes = [...layout.nodes].sort((a, b) => a.id.localeCompare(b.id))
   const ranks = rankDependencies(layout, orderedNodes)
   const { bundles, bundleByClaim } = indexWorldMemoryBundles(layout)
-  const columnsByBundle = new Map<string, GraphNode[][]>()
-  const isolated: GraphNode[] = []
+  const columnsByBundle = new Map<string, Node[][]>()
+  const isolated: Node[] = []
   for (const node of orderedNodes) {
     const ranked = ranks.get(node.id)
     if (!ranked?.connected) {
@@ -112,8 +118,8 @@ function layoutWorldTerritories(layout: MemoryGraphLayout | WorldMemoryTopology,
     column.push(node)
   }
 
-  const territories: { id: string; label: string; count: number; columns: GraphNode[][]; w: number; h: number; tone: GraphTone }[] = []
-  const addTerritory = (id: string, label: string, count: number, columns: GraphNode[][], tone: GraphTone) => {
+  const territories: { id: string; label: string; count: number; columns: Node[][]; w: number; h: number; tone: GraphTone }[] = []
+  const addTerritory = (id: string, label: string, count: number, columns: Node[][], tone: GraphTone) => {
     const rowCount = columns.reduce((last, column) => Math.max(last, column.length), 0)
     const w = (columns.length - 1) * COLUMN_PITCH + CARD_W + 2 * TERRITORY_PAD
     const h = TERRITORY_HEADER + (rowCount - 1) * ROW_PITCH + CARD_H + TERRITORY_PAD
@@ -127,7 +133,7 @@ function layoutWorldTerritories(layout: MemoryGraphLayout | WorldMemoryTopology,
   }
   if (isolated.length > 0) {
     const columnCount = Math.min(ISOLATED_COLUMNS, Math.ceil(Math.sqrt(isolated.length)))
-    const columns = Array.from({ length: columnCount }, (): GraphNode[] => [])
+    const columns = Array.from({ length: columnCount }, (): Node[] => [])
     for (const [index, node] of isolated.entries()) columns[index % columnCount]!.push(node)
     addTerritory('territory:isolated', '연결 없는 기억', isolated.length, columns, 'stalled')
   }
@@ -139,7 +145,7 @@ function layoutWorldTerritories(layout: MemoryGraphLayout | WorldMemoryTopology,
   // can overflow the row target without stretching the rows of shorter groups.
   const targetWidth = Math.max(Math.sqrt(area * (compact ? 0.58 : 2)),
     compact ? typicalWidth : 2 * typicalWidth + TERRITORY_COLUMN_GAP)
-  const nodes: GraphNodeBox[] = []
+  const nodes: (Node & Pick<GraphNodeBox, 'x' | 'y' | 'w' | 'h'>)[] = []
   const clusters: GraphClusterBox[] = []
   let width = 0
   let rowX = 0
@@ -172,16 +178,19 @@ function layoutWorldTerritories(layout: MemoryGraphLayout | WorldMemoryTopology,
     rowHeight = Math.max(rowHeight, h)
     width = Math.max(width, x + w)
   }
-  return {
-    mode: 'world', title: layout.title, subtitle: layout.subtitle, notes: layout.notes,
-    nodes, edges: routeDependencies(layout, nodes), clusters,
-    width: width + PADDING, height: top + rowHeight + PADDING,
-    stats: { ...layout.stats, clusters: clusters.length },
-  }
+  return { nodes, clusters, width: width + PADDING, height: top + rowHeight + PADDING }
 }
 
 export function layoutMemoryDependencies(layout: MemoryGraphLayout | WorldMemoryTopology, compact = false): MemoryGraphLayout {
-  if (layout.mode === 'world') return layout.nodes.length === 0 ? { ...layout, nodes: [], edges: [] } : layoutWorldTerritories(layout, compact)
+  if (layout.mode === 'world') {
+    if (layout.nodes.length === 0) return { ...layout, nodes: [], edges: [] }
+    const placed = placeWorldTerritories(layout, compact)
+    return {
+      mode: 'world', title: layout.title, subtitle: layout.subtitle, notes: layout.notes,
+      ...placed, edges: routeDependencies(layout, placed.nodes),
+      stats: { ...layout.stats, clusters: placed.clusters.length },
+    }
+  }
   if (layout.mode === 'merge' || layout.nodes.length === 0) return layout
 
   const ranks = rankDependencies(layout, layout.nodes)

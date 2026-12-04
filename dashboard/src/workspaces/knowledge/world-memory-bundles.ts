@@ -1,4 +1,4 @@
-import type { GraphEdge, GraphNode } from './memory-graph-model'
+import type { WorldAtlasPlacementEdge, WorldAtlasPlacementNode } from './memory-graph-model'
 
 export interface WorldMemoryBundle {
   readonly id: string
@@ -7,24 +7,28 @@ export interface WorldMemoryBundle {
 }
 
 interface BundleNode {
-  readonly node: GraphNode
+  readonly node: WorldAtlasPlacementNode
   readonly neighbors: BundleNode[]
   hasIncoming: boolean
 }
 
 interface BundleTopology {
-  readonly nodes: readonly GraphNode[]
-  readonly edges: readonly GraphEdge[]
+  readonly nodes: readonly WorldAtlasPlacementNode[]
+  readonly edges: readonly WorldAtlasPlacementEdge[]
 }
 
-interface BundleIndex {
+export interface WorldMemoryBundleIndex {
   readonly bundles: readonly WorldMemoryBundle[]
   readonly bundleByClaim: ReadonlyMap<string, string>
 }
 
-const bundleIndexes = new WeakMap<BundleTopology, BundleIndex>()
+const bundleIndexes = new WeakMap<BundleTopology, WorldMemoryBundleIndex>()
 
-export function indexWorldMemoryBundles(layout: BundleTopology): BundleIndex {
+export function rememberWorldMemoryBundles(layout: BundleTopology, index: WorldMemoryBundleIndex) {
+  if (!bundleIndexes.has(layout)) bundleIndexes.set(layout, index)
+}
+
+export function indexWorldMemoryBundles(layout: BundleTopology): WorldMemoryBundleIndex {
   const cached = bundleIndexes.get(layout)
   if (cached) return cached
   const nodes = new Map<string, BundleNode>(layout.nodes.map((node) => [
@@ -47,8 +51,8 @@ export function indexWorldMemoryBundles(layout: BundleTopology): BundleIndex {
     const members = [seed]
     visited.add(seed)
     let first = seed.node
-    let firstTitled: GraphNode | undefined
-    let titledRoot: GraphNode | undefined
+    let firstTitled: WorldAtlasPlacementNode | undefined
+    let titledRoot: WorldAtlasPlacementNode | undefined
     // Each discovered neighbor is appended once to the traversal queue.
     for (const member of members) {
       const { node, neighbors, hasIncoming } = member

@@ -30,6 +30,10 @@ import {
   viewportWithinTerritory,
 } from './memory-atlas-overview'
 import { prepareMemoryGraph } from './memory-graph-scene'
+import { rememberWorldMemoryBundles } from './world-memory-bundles'
+import {
+  hydrateWorldAtlasLayout, isWorldAtlasPacket, packWorldAtlasRequest, unpackWorldAtlasBundles, type WorldAtlasPacket,
+} from './world-memory-atlas-packet'
 import { GraphPageControls, MemoryRelationshipFlow, OffscreenMemoryRelations, type ReplacementRecords } from './memory-graph-relations'
 import type { WorldMemoryScope } from './world-memory-scope'
 import {
@@ -44,6 +48,7 @@ import {
   type GraphNodeBox,
   type MemoryGraphLayout,
   type WorldMemoryTopology,
+  type WorldSynthesisSnapshot,
 } from './memory-graph-model'
 
 export type MemoryGraphTab = 'chronology' | 'browse' | 'matrix' | 'categories' | 'merge' | 'mermaid' | 'tree'
@@ -71,6 +76,7 @@ export interface MemoryGraphViewProps {
   readonly chronologyPane?: ComponentChildren
   /** Optional first stage of idle preparation for the World snapshot. */
   readonly prewarmWorldBundles?: () => void
+  readonly worldAtlasSnapshot?: WorldSynthesisSnapshot | null
   readonly overviewSubtitle?: string
   readonly chronologyRequest?: number
   readonly onSelectView?: () => void
@@ -887,38 +893,131 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const claimRef = useRef<HTMLElement>(null)
   const focusInspectorRef = useRef(false)
   const overviewTab = tab === 'chronology' || tab === 'browse' || tab === 'matrix'
-  const readPrimaryMap = useMemo(() => {
+  const primaryMap = useMemo(() => {
+    const { primaryLayout } = props
     let map: MemoryGraphLayout | undefined
-    return () => map ??= layoutMemoryDependencies(props.primaryLayout, compactAtlas)
-  }, [props.primaryLayout, compactAtlas])
-  const prewarmWorldBundles = props.prewarmWorldBundles
-  useLayoutEffect(() => {
-    if (!prewarmWorldBundles || tab !== 'chronology' || typeof window.requestIdleCallback !== 'function') return
-    let idle: number | undefined
-    const cameraModeMatchesShell = () => {
-      const width = shellRef.current?.clientWidth
-      return width !== undefined && width > 0 && (width < ATLAS_COMPACT_WIDTH) === compactAtlas
+    let captured: {
+      readonly snapshot: WorldSynthesisSnapshot
+      readonly packet: WorldAtlasPacket
+      readonly hydration: ReturnType<typeof hydrateWorldAtlasLayout>
+    } | undefined
+    const advance = () => {
+      if (!captured) return false
+      try {
+        const step = captured.hydration.next()
+        if (!step.done) return true
+        const bundles = unpackWorldAtlasBundles(captured.snapshot, captured.packet)
+        rememberWorldMemoryBundles(primaryLayout, bundles)
+        map = step.value
+      } catch { /* The direct map remains available if the worker's packet cannot be joined. */ }
+      captured = undefined
+      return false
     }
-    // Let the chronology paint first. Each idle task warms the same snapshot
-    // cache used by a direct map open, without changing the selected view.
+    return {
+      read: () => {
+        while (advance()) { /* Finish work already performed in idle callbacks. */ }
+        return map ??= layoutMemoryDependencies(primaryLayout, compactAtlas)
+      },
+      ready: () => map !== undefined,
+      hasHydration: () => captured !== undefined,
+      warm: (deadline: IdleDeadline, schedule: (callback: IdleRequestCallback) => void) => {
+        while (captured && deadline.timeRemaining() > 0) advance()
+        if (captured) return true
+        if (map) {
+          const prepared = prepareMemoryGraph(map)
+          const warmViewport: IdleRequestCallback = (idle) => {
+            const hasTime = () => idle.timeRemaining() > 0
+            if (!hasTime() || prepared.spatialIndex.warmEndpoints(hasTime)) schedule(warmViewport)
+          }
+          schedule(warmViewport)
+        }
+        return false
+      },
+      accept: (snapshot: WorldSynthesisSnapshot, packet: unknown) => {
+        if (map === undefined && isWorldAtlasPacket(packet, snapshot)) {
+          captured = { snapshot, packet, hydration: hydrateWorldAtlasLayout(snapshot, primaryLayout, packet) }
+          return true
+        }
+        return false
+      },
+    }
+  }, [props.primaryLayout, compactAtlas])
+  const { prewarmWorldBundles, worldAtlasSnapshot } = props
+  const pendingAtlasWork = useRef<Worker | null>(null)
+  const activeTab = useRef(tab)
+  activeTab.current = tab
+  useLayoutEffect(() => () => {
+    pendingAtlasWork.current?.terminate()
+    pendingAtlasWork.current = null
+  }, [prewarmWorldBundles, primaryMap, worldAtlasSnapshot, tab])
+  useLayoutEffect(() => {
+    if (!prewarmWorldBundles || tab !== 'chronology' || primaryMap.ready() || pendingAtlasWork.current !== null
+      || typeof window.requestIdleCallback !== 'function') return
+    let idle: number | undefined
+    const measuredCompactMode = () => {
+      const width = shellRef.current?.clientWidth ?? 0
+      return width > 0 ? width < ATLAS_COMPACT_WIDTH : null
+    }
+    const mayWarmLocally = () => activeTab.current === 'chronology' && measuredCompactMode() === compactAtlas
+    const warmLocally = () => {
+      prewarmWorldBundles()
+      idle = window.requestIdleCallback(() => {
+        if (!mayWarmLocally()) return
+        const prepared = prepareMemoryGraph(primaryMap.read())
+        idle = window.requestIdleCallback(() => {
+          if (mayWarmLocally()) void prepared.spatialIndex
+        })
+      })
+    }
+    const scheduleOnChronology = (callback: IdleRequestCallback) => {
+      idle = window.requestIdleCallback(deadline => {
+        if (mayWarmLocally()) callback(deadline)
+      })
+    }
+    const warmAtlas: IdleRequestCallback = (deadline) => {
+      if (primaryMap.warm(deadline, scheduleOnChronology)) scheduleOnChronology(warmAtlas)
+    }
+    if (primaryMap.hasHydration()) {
+      scheduleOnChronology(warmAtlas)
+      return () => { if (idle !== undefined) window.cancelIdleCallback(idle) }
+    }
     const frame = window.requestAnimationFrame(() => {
       idle = window.requestIdleCallback(() => {
-        prewarmWorldBundles()
-        idle = window.requestIdleCallback(() => {
-          // A split pane can be narrower than the window before a stage is mounted.
-          if (!cameraModeMatchesShell()) return
-          const prepared = prepareMemoryGraph(readPrimaryMap())
-          idle = window.requestIdleCallback(() => {
-            if (cameraModeMatchesShell()) void prepared.spatialIndex
-          })
-        })
+        if (activeTab.current !== 'chronology' || pendingAtlasWork.current !== null) return
+        if (!worldAtlasSnapshot || typeof Worker !== 'function') {
+          warmLocally()
+          return
+        }
+        // A split pane can be narrower than the window before a stage is mounted.
+        if (measuredCompactMode() !== compactAtlas) return
+        try {
+          const worker = new Worker(new URL('./world-memory-atlas-worker.ts', import.meta.url), { type: 'module' })
+          pendingAtlasWork.current = worker
+          const settle = (result?: unknown) => {
+            if (pendingAtlasWork.current !== worker) return
+            pendingAtlasWork.current = null
+            worker.terminate()
+            if (activeTab.current === 'chronology' && result !== undefined
+              && measuredCompactMode() === compactAtlas && primaryMap.accept(worldAtlasSnapshot, result)) {
+              scheduleOnChronology(warmAtlas)
+            }
+          }
+          worker.onmessage = ({ data }: MessageEvent<unknown>) => settle(data)
+          worker.onerror = () => settle()
+          worker.onmessageerror = () => settle()
+          const request = packWorldAtlasRequest(worldAtlasSnapshot, compactAtlas)
+          worker.postMessage(request, [request.relationInputs.buffer, request.sequences.buffer])
+        } catch {
+          pendingAtlasWork.current?.terminate()
+          pendingAtlasWork.current = null
+        }
       })
     })
     return () => {
       window.cancelAnimationFrame(frame)
       if (idle !== undefined) window.cancelIdleCallback(idle)
     }
-  }, [prewarmWorldBundles, readPrimaryMap, compactAtlas, tab])
+  }, [prewarmWorldBundles, primaryMap, worldAtlasSnapshot, compactAtlas, tab])
   const lastHandledFocusSeqRef = useRef<number | null>(null)
   const lastMapFrame = useRef<MapFrame | null>(null)
 
@@ -940,6 +1039,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   useEffect(() => () => cancelMotionRafs(), [])
 
   const selectTab = (next: MemoryGraphTab) => {
+    if (next !== 'chronology') {
+      pendingAtlasWork.current?.terminate()
+      pendingAtlasWork.current = null
+    }
     setTab(next)
     if (next === 'chronology') setChronologyVisited(true)
     if (next === 'categories' || next === 'merge') {
@@ -957,7 +1060,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const activeSourceLayout = activeSource === 'merge' && props.mergeLayout
     ? props.mergeLayout
     : props.primaryLayout
-  const activeMapLayout = overviewTab ? null : isDependencyMap ? readPrimaryMap() : props.mergeLayout ?? null
+  const activeMapLayout = overviewTab ? null : isDependencyMap ? primaryMap.read() : props.mergeLayout ?? null
   const activeGraphLayout = activeMapLayout ?? activeSourceLayout
   const preparedGraph = activeMapLayout ? prepareMemoryGraph(activeMapLayout) : null
   const isAtlas = activeGraphLayout.mode === 'world'

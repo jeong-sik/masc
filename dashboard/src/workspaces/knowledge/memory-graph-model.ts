@@ -1264,10 +1264,43 @@ export function buildKeeperMergePipelineLayout(input: {
   }
 }
 
-interface WorldSynthesisSnapshot {
+export interface WorldSynthesisSnapshot {
   readonly claims: readonly WorldClaimRow[]
   readonly edges: readonly WorldMemoryEdge[]
   readonly activeConflicts: readonly MemoryConflictRow[]
+}
+
+export function worldAtlasGraphNode(c: WorldClaimRow, ordinal: number, cat = normalizeCategory(c.category ?? 'fact')): GraphNode {
+  const stageLower = c.stage.toLowerCase()
+  const status: GraphNodeStatus = stageLower === 'canonical'
+    ? 'canonical'
+    : stageLower === 'working'
+      ? 'working'
+      : 'consolidated'
+  const tone: GraphTone = status === 'canonical' ? 'ok' : status === 'working' ? 'warn' : 'info'
+  return {
+    id: `wc:${c.claimId}`,
+    rawId: c.claimId,
+    kind: 'claim',
+    clusterId: `wcat:${cat}`,
+    category: cat,
+    tag: `W${ordinal}`,
+    title: worldAtlasClaimTitle(c.claim),
+    subtitle: `${c.scope ?? 'workspace'} · 지지 ${c.supportCount}${c.hasSourceBound ? ' · Source-Bound' : ''}`,
+    fullClaim: c.claim,
+    status,
+    tone,
+    badge: c.stage,
+    keepers: c.supportingKeepers,
+    revision: c.revision,
+    recordedAt: null,
+    retrievedCount: null,
+    basisLabel: c.hasSourceBound ? 'Source-Bound' : 'Ordinary',
+    mergedFrom: [],
+    revisedFrom: [],
+    hasSourceBound: c.hasSourceBound,
+    evidence: c.provenance ? { kind: 'world', provenance: c.provenance } : undefined,
+  }
 }
 
 function groupWorldSynthesisClaims(claims: readonly WorldClaimRow[]) {
@@ -1281,38 +1314,7 @@ function groupWorldSynthesisClaims(claims: readonly WorldClaimRow[]) {
   let seq = 1
   return [...grouped.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([cat, claims]) => {
     const cid = `wcat:${cat}`
-    const items = claims.map((c): GraphNode => {
-      const stageLower = c.stage.toLowerCase()
-      const status: GraphNodeStatus = stageLower === 'canonical'
-        ? 'canonical'
-        : stageLower === 'working'
-          ? 'working'
-          : 'consolidated'
-      const tone: GraphTone = status === 'canonical' ? 'ok' : status === 'working' ? 'warn' : 'info'
-      return {
-        id: `wc:${c.claimId}`,
-        rawId: c.claimId,
-        kind: 'claim',
-        clusterId: cid,
-        category: cat,
-        tag: `W${seq++}`,
-        title: truncateText(c.claim, 68),
-        subtitle: `${c.scope ?? 'workspace'} · 지지 ${c.supportCount}${c.hasSourceBound ? ' · Source-Bound' : ''}`,
-        fullClaim: c.claim,
-        status,
-        tone,
-        badge: c.stage,
-        keepers: c.supportingKeepers,
-        revision: c.revision,
-        recordedAt: null,
-        retrievedCount: null,
-        basisLabel: c.hasSourceBound ? 'Source-Bound' : 'Ordinary',
-        mergedFrom: [],
-        revisedFrom: [],
-        hasSourceBound: c.hasSourceBound,
-        evidence: c.provenance ? { kind: 'world', provenance: c.provenance } : undefined,
-      }
-    })
+    const items = claims.map((claim) => worldAtlasGraphNode(claim, seq++, cat))
     return { cat, cid, items }
   })
 }
@@ -1356,76 +1358,165 @@ function layoutWorldSynthesisClaims(groups: ReturnType<typeof groupWorldSynthesi
   return { width, height, clusters, nodes }
 }
 
-function worldConflictEndpoints(activeConflicts: WorldSynthesisSnapshot['activeConflicts']) {
-  return activeConflicts.flatMap((conflict) => {
-    const [fromId, toId] = conflict.conflictId.split(':')
-    return fromId && toId ? [{ conflict, fromId, toId }] : []
-  })
-}
-
 interface EncodedWorldNodeId {
   readonly id: string
   readonly quoted: string
+}
+
+export function worldAtlasClaimTitle(claim: string): string {
+  return truncateText(claim, 68)
+}
+
+export function worldAtlasSubtitle(claims: number, relations: number, conflicts: number): string {
+  return `주장 ${claims}건 · 관계 ${relations}건 · 충돌 ${conflicts}건`
+}
+
+export type WorldAtlasPlacementNode = Pick<GraphNode, 'id' | 'rawId' | 'title' | 'category' | 'clusterId'>
+export type WorldAtlasPlacementEdge = Pick<GraphEdge, 'fromId' | 'toId' | 'kind'>
+export interface WorldAtlasPlacementTopology {
+  readonly mode: MemoryGraphLayout['mode']
+  readonly nodes: readonly WorldAtlasPlacementNode[]
+  readonly edges: readonly WorldAtlasPlacementEdge[]
+}
+
+type WorldAtlasClaim = Pick<WorldClaimRow, 'claimId' | 'category'> & { readonly title: string }
+type WorldRelationInput = Pick<WorldMemoryEdge, 'kind' | 'fromFactId' | 'toFactId' | 'createdSeq'>
+type WorldConflictInput = Pick<MemoryConflictRow, 'conflictId'>
+
+export interface WorldAtlasGeometrySnapshot {
+  readonly claims: readonly WorldAtlasClaim[]
+  readonly edges: readonly WorldRelationInput[]
+  readonly activeConflicts: readonly WorldConflictInput[]
+}
+
+function encodeWorldNodeId(claimId: string): EncodedWorldNodeId {
+  const id = `wc:${claimId}`
+  return { id, quoted: JSON.stringify(id) }
 }
 
 function worldConflictKey(from: EncodedWorldNodeId, to: EncodedWorldNodeId): string {
   return from.id < to.id ? `[${from.quoted},${to.quoted}]` : `[${to.quoted},${from.quoted}]`
 }
 
-function admitWorldRelations(
-  claims: readonly WorldClaimRow[],
-  relations: WorldSynthesisSnapshot['edges'],
-  conflicts: ReturnType<typeof worldConflictEndpoints>,
+function worldRelationKey(from: EncodedWorldNodeId, to: EncodedWorldNodeId, kind: WorldEdgeKind): string {
+  return `[${from.quoted},${to.quoted},"${kind}"]`
+}
+
+function worldRecordedEdge(
+  relation: WorldMemoryEdge, from: EncodedWorldNodeId, to: EncodedWorldNodeId, key: string,
+): GraphEdge {
+  const { kind, createdSeq, reason } = relation
+  return {
+    id: `we:${key}`,
+    fromId: from.id,
+    toId: to.id,
+    kind,
+    label: labelForWorldEdgeKind(kind),
+    reason: reason || undefined,
+    ...(kind === 'supersedes' && createdSeq !== null && Number.isSafeInteger(createdSeq) && createdSeq > 0
+      ? { replacementRevision: { seq: createdSeq, factId: relation.fromFactId } }
+      : {}),
+    dashed: kind === 'contradicts',
+    tone: kind === 'contradicts' ? 'err' : kind === 'synthesizes_from' ? 'brass' : 'info',
+  }
+}
+
+function worldArchivedConflict(
+  conflict: MemoryConflictRow, from: EncodedWorldNodeId, to: EncodedWorldNodeId, key: string,
+): GraphEdge {
+  return {
+    id: `we-cf:${key}`,
+    fromId: from.id,
+    toId: to.id,
+    kind: 'contradicts',
+    label: '충돌',
+    reason: conflict.description || undefined,
+    dashed: true,
+    tone: 'err',
+  }
+}
+
+function relationSourceId(relation: WorldRelationInput): string {
+  return relation.kind === 'contradicts' ? relation.fromFactId : relation.toFactId
+}
+
+function relationTargetId(relation: WorldRelationInput): string {
+  return relation.kind === 'contradicts' ? relation.toFactId : relation.fromFactId
+}
+
+function archivedConflictEndpoints(conflict: WorldConflictInput) {
+  return conflict.conflictId.split(':')
+}
+
+export function matchesWorldAtlasEndpoints(
+  snapshot: WorldSynthesisSnapshot, ordinal: number, from: string, to: string,
+): boolean {
+  if (ordinal < 0) {
+    const conflict = snapshot.activeConflicts[-ordinal - 1]
+    if (!conflict) return false
+    const [source, target] = archivedConflictEndpoints(conflict)
+    return source === from && target === to
+  }
+  const relation = snapshot.edges[ordinal]
+  return relation !== undefined && relationSourceId(relation) === from && relationTargetId(relation) === to
+}
+
+/** A nonnegative ordinal addresses a recorded relation. A negative one addresses a fallback conflict. */
+export function readWorldAtlasRelation(
+  snapshot: WorldSynthesisSnapshot, ordinal: number, fromClaimId: string, toClaimId: string,
+): GraphEdge {
+  const from = encodeWorldNodeId(fromClaimId)
+  const to = encodeWorldNodeId(toClaimId)
+  if (ordinal < 0) return worldArchivedConflict(snapshot.activeConflicts[-ordinal - 1]!, from, to, worldConflictKey(from, to))
+  const relation = snapshot.edges[ordinal]!
+  return worldRecordedEdge(relation, from, to, worldRelationKey(from, to, relation.kind))
+}
+
+function admitWorldRelationPlan<Relation>(
+  { claims, edges: relations, activeConflicts }: Omit<WorldAtlasGeometrySnapshot, 'claims'>
+    & { readonly claims: readonly Pick<WorldAtlasClaim, 'claimId'>[] },
+  edge: (ordinal: number, from: EncodedWorldNodeId, to: EncodedWorldNodeId, key: string, kind: WorldEdgeKind) => Relation,
 ) {
   // The graph ID remains the JSON tuple of the endpoints and kind. Encode
   // each endpoint once even when many relations refer to it.
-  const claimsById = new Map<string, EncodedWorldNodeId>()
-  for (const { claimId } of claims) {
-    const id = `wc:${claimId}`
-    claimsById.set(claimId, { id, quoted: JSON.stringify(id) })
-  }
-  const edges: GraphEdge[] = []
+  const claimsById = new Map(claims.map(({ claimId }) => [claimId, encodeWorldNodeId(claimId)]))
+  const plan: Relation[] = []
   const seen = new Set<string>()
   const declaredConflicts = new Set<string>()
   let conflictsCount = 0
 
+  const sourceOrder = relations.map((_, ordinal) => ordinal)
   // The ledger presents edges in recorded order. Keep that order stable across refreshed snapshots.
-  const recordedEdges = [...relations].sort((left, right) =>
-    (left.createdSeq ?? Number.MAX_SAFE_INTEGER) - (right.createdSeq ?? Number.MAX_SAFE_INTEGER)
-    || left.fromFactId.localeCompare(right.fromFactId)
-    || left.toFactId.localeCompare(right.toFactId)
-    || left.kind.localeCompare(right.kind))
-  for (const e of recordedEdges) {
+  sourceOrder.sort((leftOrdinal, rightOrdinal) => {
+    const left = relations[leftOrdinal]!
+    const right = relations[rightOrdinal]!
+    return (left.createdSeq ?? Number.MAX_SAFE_INTEGER) - (right.createdSeq ?? Number.MAX_SAFE_INTEGER)
+      || left.fromFactId.localeCompare(right.fromFactId)
+      || left.toFactId.localeCompare(right.toFactId)
+      || left.kind.localeCompare(right.kind)
+  })
+  for (const ordinal of sourceOrder) {
+    const e = relations[ordinal]!
     const isConflict = e.kind === 'contradicts'
     // World records which fact refines, supersedes or synthesizes another.
     // The map points from the earlier/source fact to the resulting fact.
-    const from = claimsById.get(isConflict ? e.fromFactId : e.toFactId)
-    const to = claimsById.get(isConflict ? e.toFactId : e.fromFactId)
+    const from = claimsById.get(relationSourceId(e))
+    const to = claimsById.get(relationTargetId(e))
     if (!from || !to) continue
-    const key = `[${from.quoted},${to.quoted},"${e.kind}"]`
+    const key = worldRelationKey(from, to, e.kind)
     if (seen.has(key)) continue
     seen.add(key)
     if (isConflict) {
       declaredConflicts.add(worldConflictKey(from, to))
       conflictsCount += 1
     }
-    edges.push({
-      id: `we:${key}`,
-      fromId: from.id,
-      toId: to.id,
-      kind: e.kind,
-      label: labelForWorldEdgeKind(e.kind),
-      reason: e.reason || undefined,
-      ...(e.kind === 'supersedes' && e.createdSeq !== null && Number.isSafeInteger(e.createdSeq) && e.createdSeq > 0
-        ? { replacementRevision: { seq: e.createdSeq, factId: e.fromFactId } }
-        : {}),
-      dashed: isConflict,
-      tone: isConflict ? 'err' : e.kind === 'synthesizes_from' ? 'brass' : 'info',
-    })
+    plan.push(edge(ordinal, from, to, key, e.kind))
   }
 
   // Fallback for legacy ledgers without MVCC edges: link competing claims from activeConflicts
-  for (const { conflict, fromId, toId } of conflicts) {
+  for (const [ordinal, conflict] of activeConflicts.entries()) {
+    const [fromId, toId] = archivedConflictEndpoints(conflict)
+    if (!fromId || !toId) continue
     const from = claimsById.get(fromId)
     const to = claimsById.get(toId)
     if (!from || !to) continue
@@ -1433,19 +1524,36 @@ function admitWorldRelations(
     if (declaredConflicts.has(key)) continue
     declaredConflicts.add(key)
     conflictsCount += 1
-    edges.push({
-      id: `we-cf:${key}`,
-      fromId: from.id,
-      toId: to.id,
-      kind: 'contradicts',
-      label: '충돌',
-      reason: conflict.description || undefined,
-      dashed: true,
-      tone: 'err',
-    })
+    plan.push(edge(-ordinal - 1, from, to, key, 'contradicts'))
   }
 
+  return { plan, conflictsCount }
+}
+
+function admitWorldRelations(snapshot: WorldSynthesisSnapshot) {
+  const { plan: edges, conflictsCount } = admitWorldRelationPlan(snapshot, (ordinal, from, to, key) => ordinal < 0
+    ? worldArchivedConflict(snapshot.activeConflicts[-ordinal - 1]!, from, to, key)
+    : worldRecordedEdge(snapshot.edges[ordinal]!, from, to, key))
   return { edges, conflictsCount }
+}
+
+/** Geometry needs only the ordering coordinates and compact claim headers. */
+export function prepareWorldAtlasTopology(snapshot: WorldAtlasGeometrySnapshot) {
+  const { plan: edges, conflictsCount } = admitWorldRelationPlan(snapshot, (ordinal, from, to, _key, kind) =>
+    ({ ordinal, fromId: from.id, toId: to.id, kind }))
+  const categories = new Map<string, WorldAtlasPlacementNode[]>()
+  for (const { claimId, title, category } of snapshot.claims) {
+    const normalized = normalizeCategory(category ?? 'fact')
+    const node = { id: `wc:${claimId}`, rawId: claimId, title, category: normalized, clusterId: `wcat:${normalized}` }
+    const group = categories.get(normalized)
+    if (group) group.push(node)
+    else categories.set(normalized, [node])
+  }
+  const nodes = [...categories.entries()].sort(([left], [right]) => left.localeCompare(right)).flatMap(([, group]) => group)
+  return {
+    mode: 'world' as const, nodes, conflictsCount, categoryCount: categories.size,
+    edges,
+  }
 }
 
 function formatWorldTopology(
@@ -1462,7 +1570,7 @@ function formatWorldTopology(
     title: '월드 메모리 종합 · 충돌 그래프',
     get subtitle() {
       const { edges, conflictsCount } = readRelations()
-      return `주장 ${claims.length}건 · 관계 ${edges.length}건 · 충돌 ${conflictsCount}건`
+      return worldAtlasSubtitle(claims.length, edges.length, conflictsCount)
     },
     get width() { return readGeometry().width },
     get height() { return readGeometry().height },
@@ -1514,9 +1622,7 @@ export function buildWorldSynthesisGraphLayout(input: WorldSynthesisSnapshot & {
 export function prepareWorldSynthesisGraph(snapshot: WorldSynthesisSnapshot) {
   const { claims } = snapshot
   let admitted: ReturnType<typeof admitWorldRelations> | undefined
-  const layout = formatWorldTopology(claims, () => admitted ??= admitWorldRelations(
-    claims, snapshot.edges, worldConflictEndpoints(snapshot.activeConflicts),
-  ))
+  const layout = formatWorldTopology(claims, () => admitted ??= admitWorldRelations(snapshot))
   return {
     layout,
     project(visible: ReadonlySet<string>): WorldMemoryTopology {

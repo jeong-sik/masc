@@ -195,11 +195,91 @@ let receipts_belong_to_requested_turn () = with_source (fun config ->
    | _ -> fail "expected just the requested turn receipt");
   check int "trace-only lookup also returns its unnumbered receipt" 3 (List.length (query 10)))
 
+let retained_trace_window () = with_source (fun config ->
+  let selection = enqueue config in
+  start config 7 selection;
+  terminalize config selection;
+  let path = Manifest.path_for_trace config ~keeper_name ~trace_id in
+  Unix.rename path (path ^ ".10");
+  let row turn event =
+    Manifest.make ~keeper_name ~trace_id ~keeper_turn_id:turn ~event ()
+    |> Manifest.to_json |> Yojson.Safe.to_string in
+  let write file line count =
+    Out_channel.with_open_bin file (fun out ->
+      for _ = 1 to count do output_string out line; output_char out '\n' done) in
+  let query ?cursor turn limit =
+    let status, body = Server_dashboard_http_keeper_api.keeper_runtime_trace_json
+        config keeper_name ~trace_id ~turn_id:turn ?cursor ~limit () in
+    check bool "trace request available" true (status = `OK); body in
+  let events body = body |> member "manifest_rows" |> to_list |> List.map (fun row -> row |> member "event" |> to_string) in
+  let older body = body |> member "older_cursor" |> to_string in
+  let refused ~status ~kind ?(owner=keeper_name) ?(trace=trace_id) ?(turn=7) ?(limit=500) cursor =
+    let actual, body = Server_dashboard_http_keeper_api.keeper_runtime_trace_json
+        config owner ~trace_id:trace ~turn_id:turn ~limit ~cursor () in
+    check bool kind true (actual = status); check string kind kind (body |> member "error_kind" |> to_string) in
+  write (path ^ ".2") (row 7 Manifest.Turn_finished) 1;
+  (* A different trace's directory is outside this observation. *)
+  Unix.mkdir (Filename.concat (Filename.dirname path) "unrelated.jsonl") 0o700;
+  let newest = query 7 1 in
+  check bool "both retained segments fit the physical scan" true
+    (newest |> member "manifest_total_rows_exact" |> to_bool);
+  check string "only the newest event is displayed" "turn_finished"
+    (newest |> member "manifest_rows" |> to_list |> List.hd |> member "event" |> to_string);
+  check int "the start still proves the selection after it leaves the display queue" 1
+    (List.length (receipts (newest |> member "source_outcomes")));
+  let older_match = query ~cursor:(older newest) 7 1 in
+  check (list string) "the display cap has a continuation even if every physical row was read"
+    ["turn_started"] (events older_match);
+  check bool "oldest matching page has no older cursor" true (member "older_cursor" older_match = `Null);
+  let max_scan = (Server_dashboard_http_keeper_runtime_manifest_scan.read_runtime_manifest_scan
+      ~config ~keeper_name ~trace_id ~turn_id:7 ~limit:500 ()).scan_line_limit in
+  write path (row 8 Manifest.Runtime_completed) max_scan;
+  let latest = query 7 500 in
+  check (list string) "target is older than the maximum window" [] (events latest);
+  let boundary = older latest in
+  Out_channel.with_open_gen [Open_wronly; Open_append; Open_binary] 0o600 path (fun out ->
+    output_string out (row 7 Manifest.Runtime_failed); output_char out '\n');
+  let history = query ~cursor:boundary 7 500 in
+  check (list string) "numeric generations, exclusive boundary and later append" ["turn_started"; "turn_finished"] (events history);
+  check bool "older page cannot assert coverage of the whole trace" false
+    (history |> member "manifest_total_rows_exact" |> to_bool);
+  check bool "all retained generations reached" true (member "older_cursor" history = `Null);
+  check (list string) "re-reading the boundary repeats the same page" (events history) (events (query ~cursor:boundary 7 500));
+  refused ~status:`Bad_request ~kind:"invalid_runtime_trace_cursor" ~owner:"other-owner" boundary;
+  refused ~status:`Bad_request ~kind:"invalid_runtime_trace_cursor" ~trace:"other-trace" boundary;
+  refused ~status:`Bad_request ~kind:"invalid_runtime_trace_cursor" ~turn:8 boundary;
+  refused ~status:`Bad_request ~kind:"invalid_runtime_trace_cursor" ~limit:1 boundary;
+  refused ~status:`Bad_request ~kind:"invalid_runtime_trace_cursor" "broken";
+  Unix.rename path (path ^ ".1");
+  write path (row 8 Manifest.Runtime_completed) 1;
+  refused ~status:`Conflict ~kind:"runtime_trace_changed" boundary;
+  Unix.unlink (path ^ ".1");
+  let limit = (Server_dashboard_http_keeper_runtime_manifest_scan.read_runtime_manifest_scan
+        ~config ~keeper_name ~trace_id ~turn_id:9 ~limit:1 ()).scan_line_limit in
+  write path (row 8 Manifest.Runtime_completed) limit;
+  let clipped = query 7 1 in
+  check bool "older retained rows exist" false (clipped |> member "manifest_total_rows_exact" |> to_bool);
+  check string "a turn beyond the window is not known to be empty" "partial"
+    (clipped |> member "health" |> to_string);
+  check string "a missing start outside the window is unproven" "incomplete_manifest"
+    (clipped |> member "source_outcomes" |> member "reason" |> to_string);
+  Unix.unlink (path ^ ".10"); Unix.unlink (path ^ ".2");
+  let exact = query 7 1 in
+  check bool "exactly the limit fits" true (exact |> member "manifest_total_rows_exact" |> to_bool);
+  check string "a fully checked trace can establish absence" "empty" (exact |> member "health" |> to_string);
+  Unix.mkdir (path ^ ".1") 0o700;
+  let unreadable = query 7 1 in
+  check bool "a damaged segment cannot certify totals" false
+    (unreadable |> member "manifest_total_rows_exact" |> to_bool);
+  check string "storage failure reaches the endpoint" "manifest_read_failed"
+    (unreadable |> member "stale_reason" |> to_string))
+
 let () = run "keeper turn source outcomes"
   [ "exact source lifecycle",
       [ test_case "reinsertion and reprioritization retain exact selection fences" `Quick exact_source_incarnation
       ; test_case "partial reads preserve positives and repeated starts remain ambiguous" `Quick partial_ledger_and_manifest
       ; test_case "receipts match the requested turn within its trace" `Quick receipts_belong_to_requested_turn
+      ; test_case "retained trace evidence has one bounded window" `Quick retained_trace_window
       ; test_case "cancelled source is not a completed turn" `Quick cancelled_source
       ; test_case "storage and manifest gaps remain unavailable" `Quick storage_and_manifest_gaps
       ]

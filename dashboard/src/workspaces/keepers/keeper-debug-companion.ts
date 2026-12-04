@@ -32,6 +32,7 @@ import {
   isPersonKeeper,
   keeperOwnershipKey,
 } from './keeper-access'
+import { KeeperRuntimeTrace } from './keeper-runtime-trace'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
 import type { TurnRecordEntry, TurnRecordsResponse } from '../../api/dashboard-turn-records'
 import type { Result } from '../../lib/result'
@@ -219,7 +220,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
       </aside>
     `
   }
-  return html`<${KeeperDebugCompanionView} ...${props} />`
+  return html`<${KeeperDebugCompanionView} key=${sessionEpoch.value} ...${props} />`
 }
 
 function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
@@ -793,6 +794,13 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   const segUncachedW = cacheBarKnown ? (cacheSegs.uncachedInput / cacheW) * 100 : 0
   const segOutputW = cacheBarKnown ? (cacheSegs.output / cacheW) * 100 : 0
 
+  const tracePane = canTokenReadDebug && selectedTurnRecord?.keeper === keeperName
+    && selectedTurnRecord.turn_ref === effectiveTurnRef
+    ? html`<${KeeperRuntimeTrace}
+        key=${JSON.stringify([ownershipKey, tab])}
+        keeper=${keeperName} trace=${selectedTurnRecord.trace_id} turn=${selectedTurnRecord.absolute_turn} epoch=${epoch}
+      />` : null
+
   return html`
     <aside class="kp-companion" aria-label="Debug Companion (⌘.)" data-companion-tab=${tab}>
       <div class="kp-companion-head">
@@ -878,6 +886,8 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                 })}
           </div>
 
+          ${tracePane}
+
           <div class="kp-card">
             <div class="kp-card-head">
               <h3>Recent Tool Calls (${toolCalls?.count ?? 0})</h3>
@@ -942,6 +952,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
         `}
 
         ${tab === 'context' && html`
+          ${tracePane}
           ${contextError && html`<div class="ap-error" role="alert">${contextError}</div>`}
           ${!canTokenReadDebug
             ? html`

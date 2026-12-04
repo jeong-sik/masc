@@ -3730,7 +3730,17 @@ let apply_http_reply ~now (m : Model.t) reply =
               m.keeper_context
       in
       ({ m with keeper_context }, [])
-  | Msg.Reply_keeper_turn_flow { keeper; turn_ref; result = Ok flow } ->
+  | Msg.Reply_keeper_turn_flow { keeper; turn_ref; generation; _ }
+    when not (Keeper_context_store.flow_request_current ~keeper ~turn_ref ~generation m.keeper_context) ->
+      (m, [])
+  | Msg.Reply_keeper_turn_flow { keeper; result = Error (Msg.Http_error { status = 409; _ }); _ }
+    when Option.is_some (Keeper_context_store.get_keeper ~keeper m.keeper_context).flow_cursor ->
+      let keeper_context = Keeper_context_store.restart_turn_flow ~keeper m.keeper_context in
+      let next = Model.with_toast ~now ~level:Model.Toast_info
+          (Say.make ~ko:"보관 파일이 바뀌어 최신 실행 기록을 다시 조회합니다."
+                    ~en:"Trace files changed. Reloading the latest page.") { m with keeper_context } in
+      (next, View_fetches.fetches_for_current_view next)
+  | Msg.Reply_keeper_turn_flow { keeper; turn_ref; result = Ok flow; _ } ->
       ( {
           m with
           keeper_context =
@@ -3738,7 +3748,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               ~turn_ref flow m.keeper_context;
         }
       , [] )
-  | Msg.Reply_keeper_turn_flow { keeper; turn_ref; result = Error err } -> (
+  | Msg.Reply_keeper_turn_flow { keeper; turn_ref; result = Error err; _ } -> (
       match err with
       | Msg.Http_error { status = 404; _ } ->
           ( {

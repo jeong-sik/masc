@@ -1096,16 +1096,16 @@ let bindings : binding list =
         ~hint_label:(Say.make ~ko:"이전 문서 탭" ~en:"Prev Doc Tab")
         ~help_desc:
           (Say.make
-             ~ko:"[위키/산출물] 열린 이전 문서 탭으로 전환"
-             ~en:"[Wiki/Artifacts] Switch to previous open document tab")
+             ~ko:"[위키/산출물] 이전 문서 탭 · [턴 흐름] 이전 실행 기록"
+             ~en:"Previous Wiki/Artifact tab or older turn flow records")
         ~footer_priority:0 (bare_char '(');
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_navigation
         ~action:(Cycle_doc_tab Next) ~key_display:")"
         ~hint_label:(Say.make ~ko:"다음 문서 탭" ~en:"Next Doc Tab")
         ~help_desc:
           (Say.make
-             ~ko:"[위키/산출물] 열린 다음 문서 탭으로 전환"
-             ~en:"[Wiki/Artifacts] Switch to next open document tab")
+             ~ko:"[위키/산출물] 다음 문서 탭 · [턴 흐름] 다음 실행 기록"
+             ~en:"Next Wiki/Artifact tab or newer turn flow records")
         ~footer_priority:0 (bare_char ')');
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_navigation
         ~action:Close_doc_tab ~key_display:"w"

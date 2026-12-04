@@ -536,6 +536,7 @@ type http_reply =
       result : (Wire_keeper_context.tool_result_response, http_error) result;
     }
   | Reply_keeper_turn_flow of {
+      generation : int;
       keeper : string;
       turn_ref : string;
       result : (Wire_keeper_context.turn_flow, http_error) result;

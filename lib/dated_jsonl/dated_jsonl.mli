@@ -709,6 +709,12 @@ val map_tail_rows : string -> max_lines:int -> f:(tail_row -> 'a) -> 'a list
     domain between the read and the parse. [f] must not touch state owned by
     the calling fiber. *)
 
+val read_file_snapshot_tail_result :
+  ?before:int -> string -> captured:Unix.stats -> max_lines:int -> (tail_row list, read_error) result
+(** Chronological tail of the captured regular file, bounded at its observed
+    size or the earlier exclusive row boundary [before]. An unterminated row at
+    that boundary or a changed file is a read error. *)
+
 val map_tail_rows_result :
   string -> max_lines:int -> f:(tail_row -> 'a) -> ('a list, read_error) result
 (** {!map_tail_rows} with open and read failures as values. A missing file is

@@ -418,8 +418,8 @@ let turn_identity_summary_json =
 ;;
 
 let keeper_runtime_trace_json (config : Workspace.config) (name : string)
-    ?trace_id ?turn_id ?(limit = 200) ()
-    : [ `OK | `Not_found ] * Yojson.Safe.t =
+    ?trace_id ?turn_id ?cursor ?(limit = 200) ()
+    : [ `OK | `Not_found | `Bad_request | `Conflict ] * Yojson.Safe.t =
   if not (Keeper_config.validate_name name) then
     ( `Not_found,
       `Assoc
@@ -461,14 +461,27 @@ let keeper_runtime_trace_json (config : Workspace.config) (name : string)
           | Ok None -> Error missing_trace_id_json
           | Error msg -> Error (meta_read_failed_json msg))
     in
-    match effective_trace_id with
-    | Error json -> (`Not_found, json)
-    | Ok trace_id ->
+    let invalid_cursor () =
+      `Bad_request, `Assoc ["error_kind", `String "invalid_runtime_trace_cursor";
+                             "error", `String "Invalid cursor for this runtime trace query"] in
+    let cursor = match cursor with
+      | None -> Ok None
+      | Some text -> Result.map Option.some (Keeper_log_history.cursor_of_string text) in
+    match effective_trace_id, cursor with
+    | Error json, _ -> (`Not_found, json)
+    | Ok _, Error _ -> invalid_cursor ()
+    | Ok trace_id, Ok cursor ->
         let limit = max 1 (min 500 limit) in
         let manifest_scan =
           read_runtime_manifest_scan ~config ~keeper_name:name ~trace_id
-            ?turn_id ~limit ()
+            ?turn_id ?cursor ~limit ()
         in
+        match manifest_scan.window with
+        | Error Keeper_log_history.Invalid_cursor -> invalid_cursor ()
+        | Error Source_changed ->
+          `Conflict, `Assoc ["error_kind", `String "runtime_trace_changed";
+                             "error", `String "The trace files changed. Restart from the latest page."]
+        | Ok _ | Error (Read_error _) ->
         let manifest_rows = queue_to_list manifest_scan.returned_rows in
         let receipt_paths =
           manifest_rows
@@ -496,12 +509,16 @@ let keeper_runtime_trace_json (config : Workspace.config) (name : string)
             ?keeper_turn_id:selected_turn_id
             manifest_scan
         in
+        let rows_exact = Server_dashboard_http_keeper_runtime_manifest_scan.manifest_total_rows_exact manifest_scan in
         let health, stale_reason =
-          if manifest_scan.total_rows = 0 then ("empty", Some "no_manifest_rows")
-          else if not selected_terminal_event_present then
-            ("incomplete", Some "missing_turn_finished")
-          else if receipts = [] then ("partial", Some "no_matching_receipt_rows")
-          else ("ok", None)
+          match manifest_scan.window with
+          | Error _ -> ("partial", Some "manifest_read_failed")
+          | Ok _ when not rows_exact && not selected_terminal_event_present ->
+            ("partial", Some "manifest_scan_incomplete")
+          | Ok _ when manifest_scan.total_rows = 0 -> ("empty", Some "no_manifest_rows")
+          | Ok _ when not selected_terminal_event_present -> ("incomplete", Some "missing_turn_finished")
+          | Ok _ when receipts = [] -> ("partial", Some "no_matching_receipt_rows")
+          | Ok _ -> ("ok", None)
         in
         ( `OK,
           `Assoc
@@ -513,9 +530,11 @@ let keeper_runtime_trace_json (config : Workspace.config) (name : string)
               ("manifest_path", `String manifest_scan.path);
               ("manifest_path_present", `Bool (Fs_compat.file_exists manifest_scan.path));
               ( "manifest_total_rows_exact",
-                `Bool (manifest_scan.scanned_lines < manifest_scan.scan_line_limit) );
+                `Bool rows_exact );
               ( "manifest_scan_diagnostics"
               , runtime_manifest_scan_diagnostics_json manifest_scan );
+              ("older_cursor", Json_util.string_opt_to_json
+                   (Option.map Keeper_log_history.cursor_to_string manifest_scan.older_cursor));
               ("manifest_returned_rows", `Int (List.length manifest_rows));
               ("receipt_returned_rows", `Int (List.length receipts));
               ( "turn_identity",

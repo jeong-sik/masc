@@ -51,9 +51,10 @@ val keeper_runtime_trace_json :
   string ->
   ?trace_id:string ->
   ?turn_id:int ->
+  ?cursor:string ->
   ?limit:int ->
   unit ->
-  [ `Not_found | `OK ] * Yojson.Safe.t
+  [ `Not_found | `OK | `Bad_request | `Conflict ] * Yojson.Safe.t
 
 val handle_keeper_checkpoints_post :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit

@@ -214,6 +214,8 @@ type get_request =
   | Get_connector_names of { connector : string; scope : Wire_runtime.connector_name_scope }
   (* Wave 4 Layer 1: Per-Turn Flow, Checkpoints, Operator Note *)
   | Get_keeper_turn_flow of {
+      cursor : string option;
+      generation : int;
       keeper : string;
       trace_id : string;
       turn_id : int;

@@ -33,8 +33,7 @@ let runtime_lens_json ~config ~keeper_name ~trace_id ?turn_id scan =
     match (turn_id, keeper_turn_id) with
     | Some _, _ | _, None -> scan
     | None, Some selected_turn_id ->
-      read_runtime_manifest_scan ~config ~keeper_name ~trace_id
-        ~turn_id:selected_turn_id ~limit:scan.limit ()
+      selected_turn_scan ~keeper_name ~trace_id ~turn_id:selected_turn_id scan
   in
   let config_drift =
     Server_dashboard_http_keeper_runtime_lens_summaries.config_drift_summary_json

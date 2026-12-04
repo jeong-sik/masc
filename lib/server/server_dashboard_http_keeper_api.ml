@@ -123,35 +123,34 @@ let cached_assoc_body_or_self cached fields =
   | None -> cached
 ;;
 
-let cached_keeper_runtime_trace_json config name ?trace_id ?turn_id ~limit () =
-  let cache_key =
-    keeper_runtime_trace_cache_key config name ?trace_id ?turn_id ~limit ()
+let cached_keeper_runtime_trace_json config name ?trace_id ?turn_id ?cursor ~limit () =
+  let read () =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      keeper_runtime_trace_json config name ?trace_id ?turn_id ?cursor ~limit ()) in
+  let status, body =
+    match cursor with
+    | Some _ -> read ()
+    | None ->
+      let key = keeper_runtime_trace_cache_key config name ?trace_id ?turn_id ~limit () in
+      let cached = Dashboard_cache.get_or_compute key ~ttl:Limits.keeper_hot_path_cache_ttl_s @@
+        Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+          let status, body = read () in
+          let wire = match status with
+            | `OK -> "ok" | `Not_found -> "not_found" | `Conflict -> "conflict"
+            | `Bad_request -> "bad_request" in
+          `Assoc ["status", `String wire; "body", body]) in
+      (match cached with
+       | `Assoc fields ->
+         let status = match List.assoc_opt "status" fields with
+           | Some (`String "not_found") -> `Not_found | Some (`String "conflict") -> `Conflict
+           | Some (`String "bad_request") -> `Bad_request | _ -> `OK in
+         status, cached_assoc_body_or_self cached fields
+       | other -> `OK, other)
   in
-  let cached =
-    Dashboard_cache.get_or_compute cache_key ~ttl:Limits.keeper_hot_path_cache_ttl_s @@ Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-      let status, body =
-        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-          keeper_runtime_trace_json config name ?trace_id ?turn_id ~limit ())
-      in
-      `Assoc
-        [ ( "status"
-          , `String
-              (match status with
-               | `OK -> "ok"
-               | `Not_found -> "not_found") )
-        ; "body", body
-        ])
-  in
-  match cached with
-  | `Assoc fields ->
-    let status =
-      match List.assoc_opt "status" fields with
-      | Some (`String "not_found") -> `Not_found
-      | _ -> `OK
-    in
-    let body = cached_assoc_body_or_self cached fields in
-    status, body
-  | other -> `OK, other
+  (match status with
+   | `Conflict -> invalidate_keeper_runtime_traces ~base_path:config.Workspace.base_path ~name
+   | `OK | `Not_found | `Bad_request -> ());
+  status, body
 ;;
 
 let cached_keeper_config_json config name =
@@ -418,22 +417,24 @@ let handle_keeper_get_subroutes state req request reqd =
     Server_dashboard_http_keeper_paused_work.handle_get state req reqd
   | Some Route.(Keeper (Runtime_trace, name)) -> (
     let trace_id = Server_utils.query_param req "trace_id" in
-    let turn_id =
-      match Server_utils.query_param req "turn_id" with
-      | Some raw -> int_of_string_opt (String.trim raw)
-      | None -> None
-    in
+    let turn_id = match Server_utils.query_param req "turn_id" with
+      | None -> Ok None
+      | Some raw ->
+        (match int_of_string_opt (String.trim raw) with
+         | Some id -> Ok (Some id)
+         | None -> Error "turn_id must be an integer") in
+    let cursor = Server_utils.query_param req "cursor" in
     let limit =
       Server_utils.int_query_param req "limit" ~default:200
       |> max 1 |> min Limits.trajectory_max_limit
     in
-    let st, json =
-      cached_keeper_runtime_trace_json (Mcp_server.workspace_config state) name
-        ?trace_id ?turn_id ~limit ()
-    in
+    let st, json = match turn_id with
+      | Error detail -> `Bad_request, `Assoc ["error_kind", `String "invalid_turn_id"; "error", `String detail]
+      | Ok turn_id -> cached_keeper_runtime_trace_json (Mcp_server.workspace_config state) name
+          ?trace_id ?turn_id ?cursor ~limit () in
     let status : Httpun.Status.t =
-      match st with `OK -> `OK | `Not_found -> `Not_found
-    in
+      match st with
+      | `OK -> `OK | `Not_found -> `Not_found | `Bad_request -> `Bad_request | `Conflict -> `Conflict in
     Http.Response.json_value ~status ~compress:true ~request:req json reqd)
   | Some Route.(Keeper (Config, name)) -> (
     let config = (Mcp_server.workspace_config state) in

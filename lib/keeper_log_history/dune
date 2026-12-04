@@ -1,0 +1,7 @@
+(include_subdirs no)
+
+(library
+ (name keeper_log_history)
+ (public_name masc.keeper_log_history)
+ (private_modules keeper_log_cursor)
+ (libraries base64 yojson masc.agent_core.digest unix masc.dated_jsonl masc.fs_compat masc.keeper_contract))

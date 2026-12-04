@@ -33,6 +33,10 @@ type runtime_manifest_scan =
   ; context_injected_count : int
   ; latest_context_injected_row : Keeper_runtime_manifest.t option
   ; dag_edges : (string * string) list
+  ; start_row : Keeper_runtime_manifest.t option
+  ; window : (Keeper_log_history.extent, Keeper_log_history.page_error) result
+  ; older_cursor : Keeper_log_history.cursor option
+  ; unscoped_lines : Keeper_log_history.line list
   ; scanned_lines : int
   ; scan_line_limit : int
   ; scan_scope : string
@@ -52,6 +56,8 @@ val make_runtime_manifest_scan :
   runtime_manifest_scan
 
 val queue_to_list : 'a Queue.t -> 'a list
+val all_retained_rows_read : runtime_manifest_scan -> bool
+val manifest_total_rows_exact : runtime_manifest_scan -> bool
 val runtime_manifest_scan_diagnostics_json : runtime_manifest_scan -> Yojson.Safe.t
 val runtime_manifest_scan_event_count :
   runtime_manifest_scan -> Keeper_runtime_manifest.event_kind -> int
@@ -62,11 +68,15 @@ val runtime_manifest_scan_event_count :
 val update_runtime_manifest_scan :
   runtime_manifest_scan -> Keeper_runtime_manifest.t -> runtime_manifest_scan
 
+val selected_turn_scan :
+  keeper_name:string -> trace_id:string -> turn_id:int -> runtime_manifest_scan -> runtime_manifest_scan
+
 val read_runtime_manifest_scan :
   config:Workspace.config ->
   keeper_name:string ->
   trace_id:string ->
   ?turn_id:int ->
+  ?cursor:Keeper_log_history.cursor ->
   limit:int ->
   unit ->
   runtime_manifest_scan

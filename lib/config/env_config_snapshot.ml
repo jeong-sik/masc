@@ -97,18 +97,6 @@ let runtime_entries =
        stale_after is derived as interval x4";
   ]
 
-let rate_limiting_entries =
-  [
-    entry ~default:"100.0" "MASC_RATE_LIMIT" "Requests per second (per-client global bucket)";
-    entry ~default:"150" "MASC_RATE_BURST" "Burst capacity (per-client global bucket)";
-    entry ~default:"20.0" "MASC_AGENT_RATE_LIMIT" "Requests per second per resolved agent/token";
-    entry ~default:"50" "MASC_AGENT_RATE_BURST" "Burst capacity per resolved agent/token";
-    entry ~default:"300.0" "MASC_RATE_LIMIT_CLEANUP_INTERVAL_SEC"
-      "Stale bucket cleanup interval (seconds)";
-    entry ~default:"3600.0" "MASC_RATE_LIMIT_ENTRY_MAX_AGE_SEC"
-      "Max age for rate limit entries (seconds)";
-  ]
-
 let storage_entries =
   [
     (* Named through Env_config_core's own constants rather than restated here.
@@ -283,7 +271,6 @@ let category_specs () =
       @ tool_entries
       @ host_pressure_entries
       @ declared_entries "runtime" );
-    "rate_limiting", rate_limiting_entries;
     "inference", local_runtime_entries;
     ( "keeper"
     , registry_entries Keeper_section @ keeper_entries

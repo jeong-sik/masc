@@ -59,6 +59,22 @@ https_port = 8938
 # Blank allows none. MASC_HTTP_DEV_MUTATION_ORIGINS in the environment comes
 # before it.
 dev_mutation_origins = "http://127.0.0.1:5173,http://localhost:5173,http://[::1]:5173"
+# Request rate limits, as token buckets: a bucket refills at its rate per
+# second up to its burst, and a request takes one token. One bucket per client
+# address, and one per resolved agent or token, so an agent cannot starve
+# others that share an address. MASC_RATE_LIMIT, MASC_RATE_BURST,
+# MASC_AGENT_RATE_LIMIT and MASC_AGENT_RATE_BURST in the environment come
+# before these keys.
+rate_limit_per_sec = 100.0
+rate_burst = 150
+agent_rate_limit_per_sec = 20.0
+agent_rate_burst = 50
+# Every rate_limit_cleanup_interval_sec seconds, buckets unused for
+# rate_limit_entry_max_age_sec seconds are dropped.
+# MASC_RATE_LIMIT_CLEANUP_INTERVAL_SEC and MASC_RATE_LIMIT_ENTRY_MAX_AGE_SEC in
+# the environment come before these keys.
+rate_limit_cleanup_interval_sec = 300.0
+rate_limit_entry_max_age_sec = 3600.0
 
 # OpenTelemetry export. No collector ships with masc, so export starts off.
 # endpoint is the OTLP/HTTP collector's base address; the exporter appends

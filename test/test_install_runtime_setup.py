@@ -149,11 +149,6 @@ class PresentationPrerequisites(unittest.TestCase):
         readiness['status'] = 'unavailable'
         self.assertFalse(SETUP.decode_presentation_tools_readiness(readiness).available)
 
-    def test_presentation_timeout_returns_to_setup(self):
-        with patch.object(SETUP.subprocess, 'run', side_effect=subprocess.TimeoutExpired('masc', 20)):
-            with self.assertRaisesRegex(SETUP.SetupError, 'in time'):
-                SETUP.presentation_tools_status('masc', '/tmp/workspace')
-
     @unittest.skipUnless(BINARY, 'requires CI-built native executable')
     def test_impress_readiness_requires_generated_pdf(self):
         for output, expected in [(None, 'failed'), ('not a PDF', 'failed'), ('%PDF-1.7\n', 'started')]:

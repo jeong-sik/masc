@@ -242,12 +242,11 @@ bash /tmp/masc-install.sh --version "$TAG" \
   --base-path "$HOME/masc-workspace" --wizard
 ```
 
-`masc setup` checks the selected model again before preparing imp. A successful
-model/tool check is not proof that Docker or the full Keeper sandbox is ready;
-setup reports those stages separately. In scripted provider selection,
-`MASC_INSTALL_NO_PING=1` skips the provider connectivity probe. It does not turn a
-model into a verified connection. `--sandbox` is used with `--team` and does not
-change existing Keeper configurations in bulk.
+`masc setup` checks the selected model before preparing imp's sandbox. A
+scripted install with `--provider` checks connectivity for that provider.
+`--dry-run` previews the selection, and `MASC_INSTALL_NO_PING=1` skips that
+connectivity check on a non-interactive install. `--sandbox` is used with
+`--team` to configure the new team's Keepers.
 
 ## Default installed contents
 
@@ -458,13 +457,11 @@ row, the z.ai row and the SearXNG row do not.
 Nothing is installed or written until you confirm it. Unmark every row to continue without any of them (on a terminal
 that shows numbers, type `0`).
 
-- **GitHub.** If `gh` on this computer is logged in, the journey shows the
-  account, the token's scopes and where the token lives, and asks whether `imp`
-  may use that login. `imp` then pushes and opens pull requests as that account.
-  It gets a copy of the token, so revoking or refreshing the token on this
-  computer disconnects `imp`. Without a login, `masc keeper-github login` shows
-  a one-time code for you to approve. This row runs after `masc setup`, because
-  the login needs `imp` to exist.
+- **GitHub.** Once `masc setup` creates `imp`, approve a one-time code or choose
+  **Use a login from gh**. That choice checks the existing login and shows the
+  account, the token's scopes and where it is stored before asking you to share
+  it. `imp` then pushes and opens pull requests as that account. Revoking or
+  refreshing the copied token on this computer disconnects `imp`.
 - **Web search.** Runs `masc web-search-setup --base-path <workspace>`, which
   writes nothing. It prints each provider's state, the search order a call would
   use now, and the variable to export for a provider that has no key. A key is
@@ -499,24 +496,11 @@ that shows numbers, type `0`).
   key, and behind a provider named in `web_search.provider`. An explicit
   `web_search.provider_order` outranks both.
 
-  Besides when Docker is not running, the row is not shown in these cases, and
-  setup prints what it found:
-  - A `masc-searxng` container is paused, restarting, or in a state Docker
-    will not start from. Setup names the Docker command to run next
-    (`docker unpause`, `docker logs` or `docker inspect`).
-  - A `masc-searxng` container is running and does not answer at the saved
-    address. Setup points to `docker logs`.
-  - The saved address does not answer and is not on this computer, so there
-    is nothing to start for it.
-
-  masc does not look for an instance at an address that is not saved. To use
-  a SearXNG you run some other way, save its address with
-  `masc web-search-setup --searxng-url`.
-- **ego lite (not marked).** When `ego-browser` answers on `PATH` or in
-  `~/.local/bin`, where ego lite's onboarding puts it, one more row connects
-  your [ego lite](https://lite.ego.app/). Confirming it runs
-  `masc browser-lane-setup --mode ego`, which writes the `[browser.live.ego]`
-  table of `runtime.toml`. The browser Add-on then opens a task space named
+- **ego lite (not marked).** Selecting this row runs
+  `masc browser-lane-setup --mode ego`. It uses the browser saved in
+  `[browser.live.ego]` or discovers `ego-browser` for a new connection. If
+  setup cannot connect, you can choose **Install or update ego lite**.
+  The browser Add-on then opens a task space named
   `masc-keepers` in ego lite and serves it as a live connection. Setup refuses
   that name when a task space you made in ego lite already has it, and writes
   nothing when ego lite does not list its spaces, so keep ego lite open. `imp` sees only the
@@ -525,11 +509,7 @@ that shows numbers, type `0`).
   acts as you on the sites you are logged in to. The server reads the table when it starts, so a server that is
   already running needs a restart, and the journey says so.
 
-Quick setup lists every row with the command for each and whether it would be
-marked. It only looks: it runs the programs' `--version` and `gh auth status`,
-asks Docker about the `masc-searxng` container, asks the saved SearXNG
-address, when there is one, for an answer, and installs and writes nothing.
-To run them later:
+Quick setup shows the optional tools and their commands for later.
 
 ```bash
 # ego lite row: a task space in your ego lite
@@ -541,9 +521,9 @@ masc web-search-setup --provider zai --base-path "$HOME/masc-workspace"
 # Connect and check an existing SearXNG endpoint
 masc web-search-setup --searxng-url https://search.example.com --base-path "$HOME/masc-workspace"
 masc web-search-setup --check-searxng --base-path "$HOME/masc-workspace"
-# GitHub row, with a login: gives imp the login gh already has (token on standard input)
+# GitHub row: share a chosen gh login with imp (token on standard input)
 gh auth token | masc keeper-github set-token --keeper imp --base-path "$HOME/masc-workspace"
-# GitHub row, without a login: a one-time code you approve
+# GitHub row: a one-time code you approve
 masc keeper-github login --keeper imp --base-path "$HOME/masc-workspace"
 ```
 

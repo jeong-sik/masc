@@ -1085,29 +1085,6 @@ def decode_pdf_tools_readiness(value):
         checks=tuple(PdfToolCheck(command=row['command'], status=row['status']) for row in checks))
 
 
-# The sandbox menu asks this before every draw, so an answer that never comes
-# holds the whole setup screen. A readiness probe either answers at once or is
-# no use, and a probe that ran out of time is the same to the operator as tools
-# that are not there.
-PDF_TOOLS_PROBE_TIMEOUT_SECONDS = 20
-
-
-def pdf_tools_status(binary):
-    try:
-        result = subprocess.run([str(binary), 'prerequisite-actions', 'pdf-tools'],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                timeout=PDF_TOOLS_PROBE_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
-        raise SetupError('MASC did not answer about PDF tool availability in time')
-    try:
-        catalog = json.loads(result.stdout)
-        if result.returncode or not isinstance(catalog, dict) or catalog.get('schema') != 'masc.prerequisite_actions.v1':
-            raise ValueError('invalid catalog')
-        return decode_pdf_tools_readiness(catalog.get('dependency_readiness'))
-    except (ValueError, TypeError):
-        raise SetupError('MASC could not inspect PDF tool availability')
-
-
 @dataclass(frozen=True)
 class PresentationToolsReadiness:
     available: bool
@@ -1137,24 +1114,6 @@ def decode_presentation_tools_readiness(value, base_path=None):
     return PresentationToolsReadiness(available=available, checks=tuple(checks), pdf=pdf)
 
 
-def presentation_tools_status(binary, base_path):
-    try:
-        result = subprocess.run([str(binary), 'prerequisite-actions', 'presentation-tools',
-                                 '--base-path', str(base_path)],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                timeout=PDF_TOOLS_PROBE_TIMEOUT_SECONDS,
-                                env=workspace_child_env())
-    except subprocess.TimeoutExpired:
-        raise SetupError('MASC did not answer about presentation tool availability in time')
-    try:
-        catalog = json.loads(result.stdout)
-        if result.returncode or not isinstance(catalog, dict) or catalog.get('schema') != 'masc.prerequisite_actions.v1':
-            raise ValueError('invalid catalog')
-        return decode_presentation_tools_readiness(catalog.get('dependency_readiness'), base_path)
-    except (ValueError, TypeError):
-        raise SetupError('MASC could not inspect presentation tool availability')
-
-
 def show_presentation_readiness(readiness):
     print('Presentation tools are available on this workspace host; document inspection has not run.'
           if readiness.available else
@@ -1170,8 +1129,7 @@ def show_presentation_readiness(readiness):
             print(terminal_text(detail), file=sys.stderr)
 
 
-# ego lite's command, by the name `masc prerequisite-actions` takes: looked
-# for by its own row (ego_row).
+# ego lite's command, by the name the prerequisite catalog takes.
 EGO_PROGRAM = 'ego-browser'
 BROWSER_TOOL_NAMES = {EGO_PROGRAM: 'ego-browser'}
 
@@ -2414,8 +2372,9 @@ def sandbox_catalog(binary, base_path):
 def select_sandbox(binary, base_path, port=8945):
     advanced = False
     names = SANDBOX_NAMES
+    document_tools = (('pdf-tools', 'PDF document inspection'), ('presentation-tools', 'Presentation tools'))
+    catalog = sandbox_catalog(binary, base_path)
     while True:
-        catalog = sandbox_catalog(binary, base_path)
         error = catalog.get('configuration_error')
         if error is not None:
             # {kind, detail}: kind is the closed reason class, detail the OS or parse message.
@@ -2425,38 +2384,31 @@ def select_sandbox(binary, base_path, port=8945):
         labels = [names.get(row['id'], row['id']) + (' · recommended' if row['recommended'] else '')
                   + ' — ' + ('service found; guest still needs preparation' if row['state'] == 'service_ready' else row['reason'])
                   for row in rows]
-        try:
-            pdf = pdf_tools_status(binary)
-            pdf_label = ('PDF document inspection · tools available' if pdf.available
-                         else 'PDF document inspection · install missing tools')
-        except SetupError:
-            pdf_label = 'PDF document inspection · could not check tools'
-        try:
-            presentation = presentation_tools_status(binary, base_path)
-            presentation_label = ('Presentation tools · available on workspace host' if presentation.available
-                                  else 'Presentation tools · install missing dependencies')
-        except SetupError:
-            presentation_label = 'Presentation tools · could not check dependencies'
         action = pick('4 · Prepare imp’s workspace', labels + [
             'Refresh after installing or starting a service',
-            'Show common choices' if advanced else 'Advanced sandbox choices', pdf_label, presentation_label, 'Finish later'])[0]
+            'Show common choices' if advanced else 'Advanced sandbox choices',
+            *(label for _, label in document_tools), 'Finish later'])[0]
         if action == len(rows):
+            catalog = sandbox_catalog(binary, base_path)
             continue
         if action == len(rows) + 1:
             advanced = not advanced
             continue
-        if action == len(rows) + 2:
-            prerequisite_menu(binary, 'pdf-tools', base_path=base_path, port=port)
+        document_choice = action - len(rows) - 2
+        if 0 <= document_choice < len(document_tools):
+            dependency, _ = document_tools[document_choice]
+            try:
+                prerequisite_menu(binary, dependency, base_path=base_path, port=port)
+            except (SetupError, OSError, subprocess.SubprocessError) as error:
+                print(terminal_text(str(error)), file=sys.stderr)
             continue
-        if action == len(rows) + 3:
-            prerequisite_menu(binary, 'presentation-tools', base_path=base_path, port=port)
-            continue
-        if action == len(rows) + 4:
+        if document_choice == len(document_tools):
             return None
         row = rows[action]
         if row['state'] != 'service_ready':
             print(terminal_text(row['reason']), file=sys.stderr)
             prerequisite_menu(binary, row['id'], base_path=base_path, port=port)
+            catalog = sandbox_catalog(binary, base_path)
             continue
         arguments = list(row['setup_args'])
         configured = catalog.get('configured_selection')
@@ -2773,8 +2725,8 @@ class ToolRow:
     setup prints instead of running it. [checked] says whether it starts
     marked and has no default: a row that forgot to say would start marked, and
     the rows that open a port or copy a token must be the ones that never do.
-    [notice] is what the reader is told before marking it. [host_login] is set
-    on the GitHub row when the login on this computer is the one offered."""
+    [notice] describes the option. [host_login] is set when offering a
+    specific GitHub account for the reader to confirm."""
     key: str
     label: str
     command: str
@@ -2843,22 +2795,7 @@ def github_command(base, login):
     return '{} | masc keeper-github set-token {}'.format(' '.join(shlex.quote(word) for word in token_argv(login)), options)
 
 
-def browser_tool(binary, program):
-    """What MASC found for one program, and the actions it offers on this host."""
-    catalog = prerequisite_catalog(binary, program)
-    return decode_browser_tools_readiness(catalog.get('dependency_readiness'), program), catalog['actions']
-
-
-def ego_row(binary, base):
-    """The ego lite route, shown only when ego-browser answers (RFC-browser-live-ego section 7).
-
-    It starts unmarked: imp acts there with the cookies of the reader's ego lite
-    profile. Recommending a browser is not this step's job, so with no
-    ego-browser there is nothing to ask.
-    """
-    readiness, _ = browser_tool(binary, EGO_PROGRAM)
-    if not readiness.available:
-        return None
+def ego_row(base):
     notice = ('\nThe ego lite route has MASC open a task space of its own in your ego lite. imp sees '
               'only the tabs in that space, and clicks and types only on the pages it opened there. Those pages '
               'share the cookies of your ego lite profile, so imp reads and acts as you on the sites you are '
@@ -2884,14 +2821,13 @@ def host_github_login():
         hosts = json.loads(result.stdout)['hosts']
         accounts = hosts.get(GITHUB_HOST, [])
     except subprocess.TimeoutExpired:
-        print('gh did not answer in time, so imp signs in with a one-time code instead.', file=sys.stderr)
+        print('gh did not answer in time.', file=sys.stderr)
         return None
     except OSError:
-        print('gh could not be started, so imp signs in with a one-time code instead.', file=sys.stderr)
+        print('gh could not be started.', file=sys.stderr)
         return None
     except (ValueError, KeyError, TypeError, AttributeError):
-        print("Could not read gh's login (gh auth status --json), so imp signs in with a one-time code instead.",
-              file=sys.stderr)
+        print("Could not read gh's login (gh auth status --json).", file=sys.stderr)
         return None
     for account in accounts if isinstance(accounts, list) else []:
         if (isinstance(account, dict) and account.get('active') is True and account.get('state') == 'success'
@@ -2901,10 +2837,9 @@ def host_github_login():
     return None
 
 
-def github_row(base):
-    login = host_github_login()
+def github_row(base, login=None):
     if login is None:
-        return ToolRow(GITHUB_TOOL, 'Sign imp into GitHub with a one-time code you approve in the browser',
+        return ToolRow(GITHUB_TOOL, 'Connect imp to GitHub · one-time code or a login from gh',
                        github_command(base, None), checked=True)
     notice = ("\nimp can use the GitHub login on this computer: account {} on {}, token from {}, scopes {}.\n"
               'imp then pushes and opens pull requests as {}. With the workflow scope it can change workflow files too.\n'
@@ -2914,6 +2849,25 @@ def github_row(base):
                   terminal_text(login.login))
     return ToolRow(GITHUB_TOOL, 'Let imp use the GitHub login on this computer · account ' + terminal_text(login.login),
                    github_command(base, login), checked=True, notice=notice, host_login=login)
+
+
+def choose_github_login(base):
+    device = github_row(base)
+    if shutil.which('gh') is None:
+        return device
+    choice = pick('Connect imp to GitHub', ['Use a one-time code', 'Use a login from gh', 'Skip GitHub'])[0]
+    if choice != 1:
+        return device if choice == 0 else None
+    login = host_github_login()
+    if login is None:
+        print('No active GitHub login is available from gh.', file=sys.stderr)
+        choice = pick('Sign in to GitHub', ['Use a one-time code', 'Skip GitHub'])[0]
+        return device if choice == 0 else None
+    offered = github_row(base, login)
+    print(offered.notice, file=sys.stderr)
+    choice = pick('Share this GitHub login with imp?', [
+        'Use a one-time code', 'Share the login for ' + terminal_text(login.login), 'Skip GitHub'])[0]
+    return (device, offered, None)[choice]
 
 
 def web_search_row(base, port=None):
@@ -3006,20 +2960,8 @@ def searxng_row(base, port=None):
                    checked=False, notice=SEARXNG_NOTICE)
 
 
-def imp_tool_rows(binary, base, port=None):
-    """The checklist's rows. Each is looked up on its own: a binary that cannot
-    inspect the browser tools still offers the web search check and the GitHub login."""
-    rows = []
-    try:
-        ego = ego_row(binary, base)
-    except (SetupError, OSError) as error:
-        print(terminal_text(str(error)) + '\nRun ' + browser_lane_command(base, (EGO_TOOL,))
-              + ' to connect ego lite later.', file=sys.stderr)
-        ego = None
-    if ego is not None:
-        rows.append(ego)
-    rows.append(github_row(base))
-    rows.append(web_search_row(base, port))
+def imp_tool_rows(base, port=None):
+    rows = [ego_row(base), github_row(base), web_search_row(base, port)]
     zai = zai_row(base, port)
     if zai is not None:
         rows.append(zai)
@@ -3027,88 +2969,24 @@ def imp_tool_rows(binary, base, port=None):
     return rows
 
 
-SETUP_SERVER_PROBE_TIMEOUT_SECONDS = 20
-
-
-def note_running_server(binary, base, port):
-    """Say that a server which is already running keeps the old browser setting.
-
-    The server reads the browser table when it starts, and `masc setup` starts
-    one only when none answers. A reader who chose "Continue with this running
-    workspace" would otherwise be told nothing and find the lane off. An
-    observation this cannot read gets the conditional sentence: it does not
-    know there is no server.
-    """
-    try:
-        response = subprocess.run([str(binary), 'setup-server', '--base-path', str(base), '--port', str(port)],
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                  timeout=SETUP_SERVER_PROBE_TIMEOUT_SECONDS,
-                                  env=workspace_child_env())
-        status = json.loads(response.stdout).get('status')
-    except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
-        status = None
-    if status in ('free', 'unknown_server'):
-        return
-    print(('A workspace server is already running. It'
-           if status in ('same_workspace', 'same_workspace_on_another_port')
-           else 'If a workspace server is already running, it')
-          + " reads the browser setting only when it starts, so restart it for imp's browser to turn on.",
-          file=sys.stderr)
-
-
-def ensure_program(binary, base, program, command):
-    """True once [program] answers, offering the install menu while it does not.
-
-    False when the reader leaves the menu: nothing is installed and the
-    sentence says which command to run once it is.
-    """
-    name = BROWSER_TOOL_NAMES[program]
-    readiness, _ = browser_tool(binary, program)
-    while not readiness.available:
-        print(name + ' was not found on this computer.', file=sys.stderr)
-        if not prerequisite_menu(binary, program, base_path=base):
-            print(name + ' is missing, so this is left out. Run ' + command + ' once it is installed.',
-                  file=sys.stderr)
-            return False
-        readiness, _ = browser_tool(binary, program)
-    return True
-
-
 def prepare_browser_lane(binary, base, modes, port=None):
-    """Bring the programs the chosen routes need up, then write them all with one command.
-
-    One `masc browser-lane-setup` call takes every chosen route, so the command
-    plans them together and a route refused while planning writes none. Its
-    tables are then committed one after another; one refused at that point
-    leaves the tables before it, and the command lists them. A reader who
-    leaves the ego-browser install menu loses the ego route.
-    """
-    remaining = list(modes)
-    if EGO_TOOL in remaining and not ensure_program(
-            binary, base, EGO_PROGRAM, browser_lane_command(base, (EGO_TOOL,))):
-        remaining.remove(EGO_TOOL)
-    if not remaining:
-        return
-    modes = tuple(remaining)
+    """Let the native command read the workspace and connect its selected browser."""
     command = browser_lane_command(base, modes)
     argv = [str(binary), 'browser-lane-setup']
     for mode in modes:
         argv += ['--mode', mode]
-    result = subprocess.run(argv + ['--base-path', str(base)], stdout=sys.stderr, env=workspace_child_env())
-    if result.returncode != 0:
-        # The writer already said why, and listed each table it wrote before the
-        # refusal: the tables are committed one after another. A second run
-        # keeps a table that is already there. The browser is optional, so
-        # this does not end setup.
-        print("imp's browser was not saved completely. The lines above list each route written before "
-              'the refusal, and a second run keeps those as they are. '
-              'Run ' + command + ' to try again' + (
-                  ', or one route at a time: ' + '; '.join(browser_lane_command(base, (mode,)) for mode in modes)
-                  if len(modes) > 1 else '') + '.', file=sys.stderr)
-        return
-    # Every route writes a table of runtime.toml, which the server reads when it starts.
+    env = workspace_child_env()
     if port is not None:
-        note_running_server(binary, base, port)
+        env['MASC_HTTP_PORT'] = str(port)
+    while True:
+        result = subprocess.run(argv + ['--base-path', str(base)], stdout=sys.stderr, env=env)
+        if result.returncode == 0:
+            return
+        print("imp's browser could not be set up. Run " + terminal_text(command) + ' to try again.',
+              file=sys.stderr)
+        choice = pick('ego lite setup', ['Continue setup', 'Install or update ego lite'])[0]
+        if choice == 0 or not prerequisite_menu(binary, EGO_PROGRAM, base_path=base):
+            return
 
 
 def check_web_search(binary, base, port=None):
@@ -3273,9 +3151,9 @@ def choose_searxng(binary, base, port):
         print(terminal_text(str(error)), file=sys.stderr)
 
 
-def choose_imp_tools(binary, base, port=None):
+def choose_imp_tools(base, port=None):
     """The rows the reader leaves marked. Nothing runs here."""
-    rows = imp_tool_rows(binary, base, port)
+    rows = imp_tool_rows(base, port)
     for row in rows:
         if row.notice:
             print(row.notice, file=sys.stderr)
@@ -3292,10 +3170,8 @@ def choose_imp_tools(binary, base, port=None):
 def read_host_github_token(login):
     """The token `gh` holds for [login] on github.com, read at the moment it is handed over.
 
-    The account is named because the hand-over happens after `masc setup`,
-    which can take minutes, and `gh auth switch` in another terminal in the
-    meantime would otherwise give imp another account's token than the one
-    the reader agreed to.
+    A named account stays selected if another terminal changes the active
+    gh login after the reader confirms it.
     """
     result = subprocess.run(token_argv(login),
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -3333,7 +3209,9 @@ def finish_imp_tools(binary, base, confirmed):
     for row in confirmed:
         if row.key == GITHUB_TOOL:
             try:
-                connect_imp_github(binary, base, row)
+                chosen = choose_github_login(base)
+                if chosen is not None:
+                    connect_imp_github(binary, base, chosen)
             except (SetupError, OSError, subprocess.SubprocessError) as error:
                 print(terminal_text(str(error)) + "\nimp's GitHub login was not saved. Run "
                       + github_command(base, None) + ' to sign in with a one-time code.', file=sys.stderr)
@@ -3356,7 +3234,7 @@ def select_imp_tools(binary, base, port=None):
     footing, so a failure there cannot take the confirmed GitHub login with it.
     """
     try:
-        confirmed = choose_imp_tools(binary, base, port)
+        confirmed = choose_imp_tools(base, port)
     except SetupError as error:
         print(terminal_text(str(error)) + '\nContinuing without them. Later: ' + browser_lane_command(base, ())
               + ' shows the routes that give imp a browser, ' + web_search_command(base, port=port)
@@ -3381,14 +3259,9 @@ def select_imp_tools(binary, base, port=None):
     return confirmed
 
 
-def show_imp_tools(binary, base, port=None):
-    """What a quick setup leaves for later: each line with the command that does it.
-
-    Quick setup has no screen where the reader marks anything, so nothing here
-    is installed or written. MASC checks the browser programs and asks
-    GitHub about the login. SearXNG is listed as an address to configure.
-    """
-    rows = imp_tool_rows(binary, base, port)
+def show_imp_tools(base, port=None):
+    """Print quick setup's optional tools and their commands."""
+    rows = imp_tool_rows(base, port)
     print("\n5 · imp's tools (quick setup leaves them for later; each line is followed by its command)\n"
           "[x] would start marked in the full setup, [ ] would start unmarked. Nothing here has been run.",
           file=sys.stderr)
@@ -3525,7 +3398,7 @@ def sandbox_journey(binary, base, port, refresh_owner=False, quick_backend=None,
     # is running (select_imp_tools says so when one already is).
     confirmed = ()
     if quick:
-        show_imp_tools(binary, base, port)
+        show_imp_tools(base, port)
     else:
         confirmed = select_imp_tools(binary, base, port)
     print('\n6 · Open your first conversation', file=sys.stderr)

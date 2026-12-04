@@ -54,7 +54,11 @@ function EditDiffBlock(props: {
  * text as code in the file's language. A Read result numbers its rows from
  * the line it starts at.
  */
-export function SourcePayloadView(props: { readonly payload: DecodedSourcePayload }) {
+export function SourcePayloadView(props: {
+  readonly payload: DecodedSourcePayload
+  /** A file line to show and mark in a file's text; an edit has no lines. */
+  readonly highlightLine?: number | null
+}) {
   const { source, rest } = props.payload
   const rawLang = languageTagOfPath(source.path)
   return html`
@@ -71,6 +75,7 @@ export function SourcePayloadView(props: { readonly payload: DecodedSourcePayloa
             source=${sourceBody(source.text)}
             rawLang=${rawLang ?? ''}
             firstLine=${source.firstLine}
+            highlightLine=${props.highlightLine ?? null}
           />`
         : html`<${EditDiffBlock} oldText=${source.oldText} newText=${source.newText} rawLang=${rawLang} />`}
     </div>

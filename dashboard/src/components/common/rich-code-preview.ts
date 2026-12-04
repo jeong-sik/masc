@@ -497,16 +497,41 @@ export function HighlightedCodeBlock({
   source,
   rawLang,
   firstLine = 1,
+  highlightLine = null,
 }: {
   readonly source: string
   readonly rawLang: string
   readonly firstLine?: number | null
+  /** A file line to show and mark, numbered as the gutter numbers rows. A
+   *  block whose rows carry no number has no line to find. */
+  readonly highlightLine?: number | null
 }) {
   const normalized = useMemo(() => source.replace(/\r\n/g, '\n'), [source])
   const plainLines = useMemo(() => normalized.split('\n'), [normalized])
   const bytes = useMemo(() => codeEncoder.encode(source).length, [source])
   const foldable = plainLines.length > CODE_FOLD_LINES || bytes > CODE_FOLD_BYTES
   const [expanded, setExpanded] = useState(false)
+  const targetRow =
+    highlightLine !== null && firstLine !== null
+    && highlightLine >= firstLine && highlightLine - firstLine < plainLines.length
+      ? highlightLine - firstLine
+      : null
+  // A newly marked row opens a folded block once; folding it again stays
+  // the reader's choice. Adjusted while rendering, as a prop change asks.
+  const [revealedRow, setRevealedRow] = useState<number | null>(null)
+  if (targetRow !== revealedRow) {
+    setRevealedRow(targetRow)
+    if (targetRow !== null) setExpanded(true)
+  }
+  const preRef = useRef<HTMLPreElement>(null)
+  // The marked row is brought into view: a DOM position, not app state.
+  useEffect(() => {
+    if (targetRow === null) return
+    const row = preRef.current?.querySelector(`[data-row="${targetRow}"]`)
+    if (row instanceof HTMLElement && typeof row.scrollIntoView === 'function') {
+      row.scrollIntoView({ block: 'nearest' })
+    }
+  }, [targetRow, expanded])
   const tokens = useCodeTokens(normalized, rawLang === '' ? null : rawLang)
   const [wrapped, setWrapped] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -558,11 +583,12 @@ export function HighlightedCodeBlock({
           </button>
         </div>
       </div>
-      <pre class="rich-code-pre mono"><code>${plainLines.map((line, idx) => {
+      <pre class="rich-code-pre mono" ref=${preRef}><code>${plainLines.map((line, idx) => {
         const diffKind = classifyDiffLineRow(line, isDiff)
-        const cls = diffKind ? `rich-code-row is-diff-${diffKind}` : 'rich-code-row'
+        const base = diffKind ? `rich-code-row is-diff-${diffKind}` : 'rich-code-row'
+        const cls = idx === targetRow ? `${base} is-marked` : base
         return html`
-          <span key=${idx} class=${cls}>
+          <span key=${idx} class=${cls} data-row=${idx}>
             <span class="rich-code-gutter" aria-hidden="true">${firstLine === null ? '' : idx + firstLine}</span>
             <span class="rich-code-line">${tokens === null ? (line || ' ') : codeLineContent(tokens, idx, line)}</span>
           </span>

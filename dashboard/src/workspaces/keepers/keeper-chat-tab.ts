@@ -16,9 +16,9 @@ import { html } from 'htm/preact'
 import { ErrorBoundary } from '../../components/common/error-boundary'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { decodeSourcePayload } from '../../components/common/source-payload'
-import { SourcePayloadView } from '../../components/common/source-payload-view'
 import { KeeperWaitingStrip } from './keeper-waiting-strip'
 import { KeeperChatQueueStrip } from './keeper-chat-queue-strip'
+import { KeeperSourcePayload } from './keeper-code-outline'
 import { keeperChatDraftScope, useKeeperChatDraft, type KeeperChatDraft } from './keeper-chat-draft'
 import {
   AttachmentComposer,
@@ -3227,7 +3227,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                 />
               `
             : sourceView !== null
-              ? html`<${SourcePayloadView} payload=${sourceView} />`
+              ? html`<${KeeperSourcePayload} keeper=${keeper.name} payload=${sourceView} />`
               : raw}
       ${showPager && html`
         <div class="kp-tool-result-pager" data-testid="tool-result-pager">

@@ -1,9 +1,10 @@
 (** The reply text one Keeper chat operation's journal holds, rebuilt for the
     failure row of a reply that was cut (steer or Ctrl+X) while it streamed.
 
-    The text follows the fold the server's channel connectors apply to the
-    same events when they turn them into a channel message
-    (lib/keeper/keeper_chat_discord.ml, lib/keeper/keeper_chat_slack.ml):
+    The text is every byte the operation streamed that the server's response
+    ownership admits, in order. The operator sees the whole stream here; a
+    channel connector delivers only the turn's answer
+    (lib/keeper/keeper_chat_reply_draft.mli):
     - [run_started] starts the text over, with fresh ownership;
     - [agent_core_runtime_attempt_started] retires the admitted response and
       starts the text over;

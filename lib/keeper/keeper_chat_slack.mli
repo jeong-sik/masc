@@ -1,12 +1,14 @@
 (** Keeper_chat_slack — Slack delivery adapter for keeper chat events.
 
-    Subscribes to a [Keeper_chat_events] stream, accumulates assistant
-    text deltas and rich Block Kit blocks, and incrementally edits one Slack
-    reply before committing the final content when the run finishes. Text
-    from each provider message starts its own paragraph
-    ({!Keeper_chat_reply_text}). When the reply
-    belongs to a thread, the production adapter projects active work through
-    Slack's native assistant thread status.
+    The channel keeps the turn's answer and nothing else
+    (docs/rfc/RFC-a-connector-reply-is-the-turns-answer.md). While the run is
+    live, one draft shows the open provider response with the tool trail
+    under it ({!Keeper_chat_reply_draft}); when that response turns into a
+    tool call its text leaves the draft. When the run finishes the draft
+    becomes the answer Reply_details names, with rich Block Kit blocks, or is
+    deleted when the turn left nothing here. When the reply belongs to a
+    thread, the production adapter projects active work through Slack's
+    native assistant thread status.
 
     @since 2.145.0 *)
 
@@ -56,14 +58,19 @@ val adapter_loop :
   unit ->
   unit
 (** [adapter_loop ~token ~channel ~events ?base_url ?on_send_result ()]
-    blocks on the event stream until [Run_finished] or [Error]. Stable text
-    creates one Slack message and updates that same message no more frequently
-    than Slack's documented streaming interval; terminal delivery commits the
-    complete text and rich blocks to the same message.
+    blocks on the event stream until [Run_finished] or [Error]. Stable
+    preview text creates one Slack message and updates that same message no
+    more frequently than Slack's documented streaming interval. When Slack
+    holds narration at a tool call start, the edit taking it out waits the
+    interval out instead of being skipped. Terminal delivery commits the
+    answer, or the status of a checkpointed or pending turn, with rich blocks
+    to the same message.
 
-    Rich events ([Link_block], [Image_block], [Status_block], [Audio_block])
-    are rendered as Slack Block Kit sections and included alongside the final
-    message. [Tool_call_start], [Tool_call_args], [Tool_call_args_snapshot],
+    Rich events ([Link_block], [Image_block], [Audio_block]) are rendered as
+    Slack Block Kit sections and included alongside the final message. They
+    go out on their own when the turn has no answer, unless an external
+    effect settled the turn. A status outcome is a block in place of the
+    text, under the tool trail. [Tool_call_start], [Tool_call_args], [Tool_call_args_snapshot],
     and [Tool_call_end] create no message of their own: they show as native
     activity while the run is open, and {!Keeper_chat_tool_trail} collects them
     into one fenced block appended to the terminal reply, so the delivered
@@ -79,9 +86,9 @@ val adapter_loop :
     [on_send_result] is invoked exactly once for the terminal
     [Run_finished]/[Event_error] delivery. Interim protocol diagnostics do not
     settle the callback, so an earlier diagnostic cannot hide a later final
-    send failure. A turn that finishes legitimately with no text or blocks
-    settles [Ok ()] without sending an empty message. The callback defaults to a
-    no-op.
+    send failure. A turn that finishes with no answer and no blocks to send
+    deletes its draft and settles with that delete's result, or [Ok ()] when
+    it posted none. The callback defaults to a no-op.
 
     The loop exits after one turn. *)
 
@@ -114,6 +121,11 @@ module For_testing : sig
     content:string -> event_blocks:Yojson.Safe.t list -> Yojson.Safe.t list
   (** Merge text-derived blocks with explicitly emitted rich event blocks in
       final delivery order. *)
+
+  val live_content : preview:string -> trail:string option -> string
+  (** Redacted, escaped draft text: the stable part of [preview] with the
+      fenced [trail] under it, cut to Slack's limit by shortening the text
+      only. *)
 
   val build_message_body :
     channel:string ->

@@ -366,14 +366,14 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       .sort((a, b) => b.count - a.count || a.category.localeCompare(b.category))
   }, [world])
 
-  const worldGraphSnapshot = useMemo(() => {
-    if (!world) return null
-    return prepareWorldSynthesisGraph({
-      claims: world.claims,
-      edges: worldEdges,
-      activeConflicts: world.activeConflicts,
-    })
-  }, [world, worldEdges])
+  const worldAtlasSnapshot = useMemo(() => world && ({
+    claims: world.claims,
+    edges: worldEdges,
+    activeConflicts: world.activeConflicts,
+  }), [world, worldEdges])
+  const worldGraphSnapshot = useMemo(
+    () => worldAtlasSnapshot && prepareWorldSynthesisGraph(worldAtlasSnapshot), [worldAtlasSnapshot],
+  )
   const fullWorldGraph = worldGraphSnapshot?.layout ?? null
   const readWorldBundles = useMemo(() => fullWorldGraph ? () => indexWorldMemoryBundles(fullWorldGraph) : null,
     [fullWorldGraph])
@@ -870,6 +870,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
           primaryLayout=${worldGraphLayout}
           chronologyPane=${chronologyPane}
           prewarmWorldBundles=${hasFreshWorld && diffObs.kind === 'value' && !diffObs.stale ? readWorldBundles : undefined}
+          worldAtlasSnapshot=${graphProjection === null ? worldAtlasSnapshot : null}
           overviewSubtitle=${`공개 기억 ${world.claims.length.toLocaleString('ko-KR')}건`}
           chronologyRequest=${chronologyRequest.sequence}
           onSelectView=${() => { revealLinkedChange.current = false }}

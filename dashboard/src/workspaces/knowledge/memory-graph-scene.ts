@@ -110,9 +110,12 @@ export function indexMemoryGraphScene(layout: MemoryGraphLayout) {
     return edge.pathBounds ?? enclosingBounds([{ bounds: from }, { bounds: to }])
   })
   type OrderedEdge = { readonly edge: GraphEdgePath; readonly order: number }
-  function buildEndpointPairs() {
-    const outgoing = new Map<string, Map<string, OrderedEdge[]>>()
-    layout.edges.forEach((edge, order) => {
+  const outgoing = new Map<string, Map<string, OrderedEdge[]>>()
+  let nextEndpoint = 0
+  function warmEndpoints(hasTime: () => boolean): boolean {
+    while (nextEndpoint < layout.edges.length && hasTime()) {
+      const order = nextEndpoint++
+      const edge = layout.edges[order]!
       let targets = outgoing.get(edge.fromId)
       if (!targets) {
         targets = new Map()
@@ -121,22 +124,22 @@ export function indexMemoryGraphScene(layout: MemoryGraphLayout) {
       const pair = targets.get(edge.toId)
       if (pair) pair.push({ edge, order })
       else targets.set(edge.toId, [{ edge, order }])
-    })
-    return outgoing
+    }
+    return nextEndpoint < layout.edges.length
   }
   let findIntersectingEdges: ReturnType<typeof buildIntersectingEdges> | undefined
-  let edgesByEndpoints: ReturnType<typeof buildEndpointPairs> | undefined
 
   return {
     visibleClusters: findClusters,
     visibleNodes: findNodes,
+    warmEndpoints,
     visible(bounds: GraphBounds) {
       const findEdges = findIntersectingEdges ??= buildIntersectingEdges()
       return { nodes: findNodes(bounds), edges: findEdges(bounds), clusters: findClusters(bounds) }
     },
     visibleWithEndpoints(bounds: GraphBounds, overscan: GraphBounds) {
       const endpoints = new Set(findNodes(bounds).map(({ id }) => id))
-      const outgoing = edgesByEndpoints ??= buildEndpointPairs()
+      warmEndpoints(() => true)
       const visibleEdges: OrderedEdge[] = []
       for (const source of endpoints) {
         const targets = outgoing.get(source)

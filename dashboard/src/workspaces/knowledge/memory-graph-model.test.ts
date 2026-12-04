@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { layoutMemoryDependencies } from './memory-dependency-layout'
+import { buildWorldAtlasPacket, isWorldAtlasPacket, packWorldAtlasRequest, unpackWorldAtlasBundles, unpackWorldAtlasLayout } from './world-memory-atlas-packet'
+import { indexWorldMemoryBundles } from './world-memory-bundles'
 import {
   buildCategoryDistribution,
   buildKeeperCategoryGraphLayout,
@@ -16,7 +18,17 @@ import {
   prepareWorldSynthesisGraph,
   type KeeperGraphEvent,
   type KeeperGraphFact,
+  type MemoryGraphLayout,
 } from './memory-graph-model'
+
+function observedLayout(layout: MemoryGraphLayout) {
+  return { ...layout, edges: layout.edges.map(edge => ({
+    id: edge.id, fromId: edge.fromId, toId: edge.toId, kind: edge.kind, label: edge.label,
+    reason: edge.reason, ...edge.replacementRevision && { replacementRevision: edge.replacementRevision },
+    tone: edge.tone, dashed: edge.dashed, pathD: edge.pathD, pathBounds: edge.pathBounds,
+    labelX: edge.labelX, labelY: edge.labelY,
+  })) }
+}
 
 const BASE_FACTS: readonly KeeperGraphFact[] = [
   {
@@ -255,7 +267,9 @@ describe('memory-graph-model', () => {
     const snapshot = prepareWorldSynthesisGraph(input)
     const visible = new Set(['a', 'b', quotedId, 'unknown'])
     const projected = snapshot.project(visible)
-    expect(layoutMemoryDependencies(projected)).toEqual(layoutMemoryDependencies(buildWorldSynthesisGraphLayout({ ...input, claimIds: visible })))
+    expect(observedLayout(layoutMemoryDependencies(projected))).toEqual(
+      observedLayout(layoutMemoryDependencies(buildWorldSynthesisGraphLayout({ ...input, claimIds: visible }))),
+    )
     expect(projected.edges).toMatchObject([
       { fromId: 'wc:a', toId: 'wc:b', reason: 'Original reason' },
       { id: 'we:' + JSON.stringify(['wc:' + quotedId, 'wc:a', 'contradicts']),
@@ -274,6 +288,54 @@ describe('memory-graph-model', () => {
     })
     expect(refreshed.project(visible).edges[0]?.reason).toBe('Refreshed reason')
     expect(snapshot.project(visible).edges[0]?.reason).toBe('Original reason')
+  })
+
+  it('preserves placement, relation evidence, and fallback conflicts through a transferred atlas packet', () => {
+    const quotedId = 'c"\\눈'
+    const claims = ['a', 'b', quotedId, 'isolated', 'other-one', 'other-two'].map((claimId) => ({
+      claimId, claim: `Original ${claimId}`.repeat(5), category: claimId === 'b' ? 'decision' : 'fact',
+      stage: 'canonical', supportingKeepers: ['atlas'], supportCount: 1,
+      hasSourceBound: true, scope: 'workspace', facets: [], revision: 1,
+      provenance: { kind: 'proposed_by' as const, keeperId: 'atlas', sourceFactIds: [`source-${claimId}`] },
+    }))
+    const edges = decodeWorldMemoryEdges({ edges: [
+      { from_fact_id: 'b', to_fact_id: 'a', kind: 'supersedes', created_seq: 22, reason: 'Later duplicate' },
+      { from_fact_id: quotedId, to_fact_id: 'a', kind: 'contradicts', created_seq: 7, reason: 'Recorded contradiction' },
+      { from_fact_id: 'b', to_fact_id: 'a', kind: 'supersedes', created_seq: 3, reason: 'Original reason' },
+      { from_fact_id: 'unknown', to_fact_id: 'b', kind: 'refines', created_seq: 4 },
+      { from_fact_id: 'other-two', to_fact_id: 'other-one', kind: 'refines', created_seq: 5 },
+    ] })
+    const activeConflicts = [
+      { conflictId: 'a:' + quotedId, description: 'Suppressed fallback', memberCount: 2, competingClaims: [] },
+      { conflictId: 'b:' + quotedId, description: 'Legacy evidence', memberCount: 2, competingClaims: [] },
+    ]
+    const source = { claims, edges, activeConflicts }
+    for (const snapshot of [source, { ...source, claims: [] }]) {
+      const topology = prepareWorldSynthesisGraph(snapshot).layout
+      for (const compact of [false, true]) {
+        const request = packWorldAtlasRequest(snapshot, compact)
+        const packet = buildWorldAtlasPacket(structuredClone(request, {
+          transfer: [request.relationInputs.buffer, request.sequences.buffer],
+        }))
+        const received = structuredClone(packet, {
+          transfer: [packet.positions.buffer, packet.relations.buffer, packet.memberships.buffer],
+        })
+        expect(isWorldAtlasPacket(received, snapshot)).toBe(true)
+        const restored = unpackWorldAtlasLayout(snapshot, topology, received)
+        const baseline = layoutMemoryDependencies(topology, compact)
+        expect(observedLayout(restored)).toEqual(observedLayout(baseline))
+        expect(unpackWorldAtlasBundles(snapshot, received)).toEqual(indexWorldMemoryBundles(topology))
+        if (received.relations.length > 0) {
+          expect(isWorldAtlasPacket({ ...received, relations: new Int32Array(1) }, snapshot)).toBe(false)
+          const wrongEnd = received.relations.slice()
+          wrongEnd[1] = wrongEnd[2]!
+          expect(() => unpackWorldAtlasLayout(snapshot, topology, { ...received, relations: wrongEnd })).toThrow()
+          const wrongBundle = received.memberships.slice()
+          wrongBundle[0] = received.bundles.length
+          expect(() => unpackWorldAtlasBundles(snapshot, { ...received, memberships: wrongBundle })).toThrow()
+        }
+      }
+    }
   })
 
   it('classifies facts created then absorbed or retracted as consumed (never retained) regardless of input order or snapshot absence', () => {

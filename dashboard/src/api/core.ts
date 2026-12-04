@@ -2,7 +2,8 @@
 // All fetch calls go through this module for consistent auth and typing
 
 import type { OperatorActionRequest, OperatorActionResult } from '../types'
-import { getActiveCsrfToken } from '../core/auth'
+import { currentSessionEpoch, getActiveCsrfToken, isEpochCurrent, refreshSessionCsrf } from '../core/auth'
+import { classifyHttpError } from '../core/transport'
 import { sanitizeDashboardActorName } from '../lib/dashboard-actor'
 import { credentiallessRequest, noteRefusal, replayedRefusal } from './credentialless-refusal'
 import { isAbortError } from '../lib/async-state'
@@ -344,20 +345,52 @@ function staysOnThisOrigin(path: string): boolean {
   }
 }
 
+interface SessionCsrfRequest {
+  readonly init: RequestInit
+  /** The session token this request carries; `null` when it carries none, or the caller set its own. */
+  readonly token: string | null
+}
+
 /**
  * A signed-in browser sends its session cookie with every same-origin request, and the server
  * refuses a change that carries the cookie without the session's CSRF token. Every legacy
  * writer sends through `credentialedFetch`, so the header is added here once.
  */
-function withSessionCsrf(path: string, init: RequestInit): RequestInit {
-  if (READ_METHODS.has((init.method ?? 'GET').toUpperCase())) return init
-  if (!staysOnThisOrigin(path)) return init // the token never leaves this origin
+function withSessionCsrf(path: string, init: RequestInit): SessionCsrfRequest {
+  const unchanged = { init, token: null }
+  if (READ_METHODS.has((init.method ?? 'GET').toUpperCase())) return unchanged
+  if (!staysOnThisOrigin(path)) return unchanged // the token never leaves this origin
   const token = getActiveCsrfToken()
-  if (token === null) return init
+  if (token === null) return unchanged
   const headers = new Headers(init.headers)
-  if (headers.has(CSRF_HEADER)) return init
+  if (headers.has(CSRF_HEADER)) return unchanged
   headers.set(CSRF_HEADER, token)
-  return { ...init, headers: Object.fromEntries(headers) }
+  return { init: { ...init, headers: Object.fromEntries(headers) }, token }
+}
+
+/** The 403 the server gives a change whose CSRF token is missing or is not the session's. */
+async function refusedForCsrfToken(response: Response): Promise<boolean> {
+  if (response.status !== 403) return false
+  const body: unknown = await response.clone().json().catch(() => null)
+  return classifyHttpError(403, body).kind === 'csrf_rejected'
+}
+
+/**
+ * A page keeps the token it read at sign-in. Once another tab replaces the session, the token is
+ * stale and the server refuses the change before it runs, so sending it once more with the token
+ * the session holds now cannot repeat it. Only a body that can be sent twice, a string, is.
+ */
+async function fetchWithSessionCsrf(path: string, init: RequestInit): Promise<Response> {
+  const epoch = currentSessionEpoch()
+  const first = withSessionCsrf(path, init)
+  const response = await fetch(path, first.init)
+  const replayable = init.body === undefined || init.body === null || typeof init.body === 'string'
+  if (first.token === null || !replayable || !(await refusedForCsrfToken(response))) return response
+  // A change made under a session that is gone has no session to read the token of.
+  if (!isEpochCurrent(epoch)) return response
+  const fresh = await refreshSessionCsrf()
+  if (fresh === null || fresh === first.token || !isEpochCurrent(epoch)) return response
+  return fetch(path, withSessionCsrf(path, init).init)
 }
 
 async function credentialedFetch(path: string, init: CredentialedRequestInit): Promise<Response> {
@@ -372,7 +405,7 @@ async function credentialedFetch(path: string, init: CredentialedRequestInit): P
     const replayed = replayedRefusal(credentialless)
     if (replayed !== null) return replayed
   }
-  const response = await fetch(path, withSessionCsrf(path, requestInit))
+  const response = await fetchWithSessionCsrf(path, requestInit)
   if (requestInit.signal?.aborted) throw new DOMException('Request cancelled', 'AbortError')
   //Auth refusal path; when a credentialless 401 is kept moved off the caller's path.
   // The refusal is kept from a copy of the body while the caller already has

@@ -15,9 +15,15 @@
 (* Route every publish to the MASC-owned bus. This closes the AGENT_CORE boundary
    violation where MASC was publishing Custom("masc:...") onto AGENT_CORE's shared
    bus. *)
-let masc_publish event =
+let masc_publish ?caller_scope event =
   match Event_bus_slots.get_masc () with
-  | Some mb -> Runtime_event_bus.publish mb event
+  | Some mb ->
+    let bus =
+      match caller_scope with
+      | Some scope -> Agent_core.Event_bus.with_caller_scope mb scope
+      | None -> mb
+    in
+    Runtime_event_bus.publish bus event
   | None ->
     Log.Misc.warn "MASC observation event was not published: event bus is not initialized"
 
@@ -128,7 +134,24 @@ let publish_audit_event ~id ~ts ~actor ~kind ?target ~summary ~severity
     ("severity", `String severity);
     ("payload", payload_json);
   ] in
-  masc_publish (Agent_core.Event_bus.mk_event (Custom ("masc.audit_event", event_payload)))
+  (* An entry a Keeper caused carries that Keeper in the event's caller scope,
+     which the bridge decodes as a type (RFC keeper-events-reach-their-readers
+     D1); the actor string alone names no reader. An untrusted access state
+     scopes the entry too when the actor is an engine name, so only that
+     Keeper's readers can get it. *)
+  let caller_scope =
+    match Runtime_account_access.engine_keeper_admission actor with
+    | Runtime_account_access.Registered_operator_keeper
+    | Runtime_account_access.Active_person_keeper _
+    | Runtime_account_access.Owner_disabled _
+    | Runtime_account_access.Authz_uncertain ->
+      (match Authz_types.Engine_name.of_string actor with
+       | Ok keeper -> Some (Keeper_turn_scope.actor_scope keeper)
+       | Error (_ : Authz_id.error) -> None)
+    | Runtime_account_access.Unregistered_keeper -> None
+  in
+  masc_publish ?caller_scope
+    (Agent_core.Event_bus.mk_event (Custom ("masc.audit_event", event_payload)))
 
 (** {1 Runtime Execution Telemetry Events} *)
 

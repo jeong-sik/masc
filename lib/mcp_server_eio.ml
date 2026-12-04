@@ -40,11 +40,7 @@ let tool_schema_component_bytes ~name ~description ~input_schema =
 ;;
 
 module For_testing = struct
-  let create_state ~base_path () =
-    let state = Mcp_server.For_testing.create_state ~base_path in
-    Auth.disable_auth base_path;
-    state
-  ;;
+  let create_state ~base_path () = Mcp_server.For_testing.create_state ~base_path
 end
 
 let create_state_eio ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~base_path =

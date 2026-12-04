@@ -122,15 +122,3 @@ let authorize_tool_for_principal ~agent_name ~role ~pat_binding ~tool_name
          (Auth_error.Forbidden
             { agent = agent_name; action = "use unregistered tool: " ^ tool_name }))
 ;;
-
-(** Disable authentication *)
-let disable_auth config =
-  let cfg = load_auth_config_uncached config in
-  save_auth_config config { cfg with enabled = false }
-;;
-
-(** Check if auth is enabled *)
-let is_auth_enabled config : bool =
-  let cfg = load_auth_config config in
-  cfg.enabled
-;;

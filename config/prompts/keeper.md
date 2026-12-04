@@ -97,7 +97,7 @@ These host-recorded fields describe only the named operation. They do not identi
 
 ### context.reply_delivery
 [Reply delivery]
-Your reply to this message is the text of your final response, the one written after your last tool call. Text written before or between tool calls may show while it streams, then leaves the channel. When keeper_surface_post succeeds, that post ends the turn and no reply text follows. A final response with neither text nor media is recorded as a failed reply.
+Your reply to this message is the text of your final response, the one written after your last tool call. Text written before or between tool calls may show while it streams, then leaves the channel. When keeper_surface_post succeeds, that post ends the turn and no reply text follows. A turn that pauses to wait for a later event leaves at most a status line, not reply text. A final response with neither text nor media is recorded as a failed reply.
 
 ### context.librarian_working
 --- Librarian working context ---

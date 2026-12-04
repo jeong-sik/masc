@@ -186,8 +186,10 @@ let operator_disposition (receipt : t)
            accept rejections on record. This arm names the remaining case
            instead of calling it an unclassified state. Not pageable: the
            provider was healthy, MASC's own accept contract refused the
-           answer, and the keeper takes its next turn. *)
-        Disp_fail_open_next_runtime, Reason_accept_rejected
+           answer, and the keeper takes its next turn. Neither label above
+           applied, so nothing is lined up on another runtime and the kind
+           names none. *)
+        Disp_retry_later, Reason_accept_rejected
       | _ ->
         Otel_metric_store.inc_counter Keeper_metrics.(to_string ReceiptUnmappedDisposition) ();
         Otel_metric_store.inc_counter
@@ -299,18 +301,30 @@ let operator_disposition (receipt : t)
        else if fallback_on_the_receipt
        then Disp_pass_next_model, Reason_runtime_fallback
        else (
-         (* This terminal receipt has already excluded both same-turn degraded
-            retry and cross-runtime fallback. The Keeper remains live and its
-            keepalive cadence may run another turn later, but this turn did not
-            move to a next runtime, so the receipt claims no same-turn lane
-            transition. *)
+         (* Neither a degraded-retry lane nor a fallback is on this terminal
+            receipt, so nothing is lined up on another runtime and the kind
+            names none. The Keeper remains live and its keepalive cadence may
+            run another turn later. The walk inside the turn may still have
+            routed to more than one candidate: [runtime_lane_attempt_count]
+            carries that, and the kind does not read it. *)
          match retry with
          | Keeper_terminal_reason.Transient ->
            Disp_retry_later, Reason_transient_runtime_retry
          | Keeper_terminal_reason.Persistent ->
            Disp_retry_later, Reason_provider_runtime_error)
      | Keeper_terminal_reason.Internal_error ->
-       Disp_fail_open_next_runtime, Reason_internal_error
+       (* A degraded-retry lane on the receipt gets the kind [by_outcome] and
+          the provider arm above give it; the reason stays
+          [Reason_internal_error], so the lane does not relabel the cause.
+          With no such lane the turn left nothing for a later one:
+          [Keeper_runtime_failure_route] answers every internal error with
+          [Exhausted_visible_alive], so the Keeper stays live and a later
+          keepalive cycle may run its lane again. A fallback is not read
+          here: a failed turn never carries one
+          ([Keeper_agent_run_receipt.lane_attempt_facts]). *)
+       if degraded_retry_on_the_receipt
+       then Disp_fail_open_next_runtime, Reason_internal_error
+       else Disp_retry_later, Reason_internal_error
      | Keeper_terminal_reason.Accept_rejected -> by_outcome ~accept_rejected:true
      | Keeper_terminal_reason.No_failure_policy -> by_outcome ~accept_rejected:false)
 ;;

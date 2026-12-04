@@ -874,6 +874,12 @@ invalid request or response parse failure, also use `retry_later`; their reason
 remains `provider_runtime_error` so they do not masquerade as transient network
 recovery.
 
+A terminal internal error or accept rejection also uses `retry_later` when the
+receipt has no retry lane on it (`degraded_retry_applied`,
+`degraded_retry_deferred`); the reason stays `internal_error` or
+`accept_rejected`. The current turn ended; the Keeper remains live and may try
+again on a later keepalive cycle.
+
 The failures were not mostly bugs. The largest reason codes were
 `config_error`, `api_error_invalid_request`, `api_error_payment_required`, and
 `api_error_rate_limited`. Those are the states a single-candidate lane cannot

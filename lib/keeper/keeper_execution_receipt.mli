@@ -136,9 +136,19 @@ val degraded_retry_json :
 type operator_disposition_kind =
   | Disp_pass
   | Disp_fail_open_next_runtime
+  (** Returned on two grounds only. A degraded-retry lane is on the receipt:
+      the turn took up one an earlier turn deferred, or deferred one itself.
+      Or the terminal reason is a fact of one runtime alone, which another
+      runtime does not share: [Reason_runtime_exhausted], and the
+      official-client refusals bound to one candidate. A receipt with neither
+      does not use this kind. *)
   | Disp_retry_later
-  (** The terminal turn did not fall through to another runtime. The Keeper
-      remains live and may retry on a later keepalive cycle. *)
+  (** The turn failed; the Keeper remains live and may retry on a later
+      keepalive cycle. A provider failure, an internal error and an accept
+      rejection read this kind only with no degraded-retry lane on the
+      receipt. The kind does not read the lane walk inside the turn:
+      [runtime_lane_attempt_count] says how many candidates that walk routed
+      to. *)
   | Disp_pass_next_model
   | Disp_operator_action_required
   (** The turn is terminal and names a known operator-only repair. No runtime
@@ -190,6 +200,12 @@ type operator_disposition_reason =
       [Disp_retry_later]: a later keepalive cycle may retry, but the receipt
       does not claim same-turn lane continuation. *)
   | Reason_internal_error
+  (** An internal error without a MASC envelope, an unhandled or bridge
+      exception, a contract rejection, or a host stop
+      ({!Keeper_terminal_reason.Internal_error}). Paired with
+      [Disp_retry_later], or with [Disp_fail_open_next_runtime] when a
+      degraded-retry lane is on the receipt. No operator broadcast in either
+      case. *)
   | Reason_input_required
   | Reason_cancelled
   | Reason_phase_skipped
@@ -226,11 +242,11 @@ type operator_disposition_reason =
       correction from an ordinary fenced provider failure. *)
   | Reason_accept_rejected
   (** The provider answered and MASC's own accept contract found nothing
-      usable in the response. Paired with [Disp_fail_open_next_runtime]: no
-      operator broadcast, because the keeper carries on and the action this
-      points at is a lane's output budget, not an incident. Reached only when
-      no degraded retry or runtime fallback claimed the receipt first — those
-      say what the system did about it, which is the more specific fact. *)
+      usable in the response. Paired with [Disp_retry_later]: no operator
+      broadcast, because the keeper carries on and the action this points at
+      is a lane's output budget, not an incident. Reached only when no
+      degraded retry or runtime fallback claimed the receipt first — those say
+      what the system did about it, which is the more specific fact. *)
   | Reason_terminal_effect_failed
   (** The tool that ends the turn by producing an external artifact failed, or
       returned no typed receipt for what it did. Paired with

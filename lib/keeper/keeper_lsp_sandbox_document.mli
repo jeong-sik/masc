@@ -4,8 +4,8 @@
     One command on the endpoint opens the file the way Read does
     ({!Keeper_sandbox_read_backend.confined_open_prelude}: a regular file,
     reached under the Keeper root, the root still spelled as configured),
-    walks up from the opened file for the language's root markers the way
-    {!Lsp_project_root.resolve} walks a host tree, looks for the reference
+    walks up from the opened file to the Keeper root inclusive for the
+    language's root markers, nearest first, looks for the reference
     index when the question needs one, checks that the session could start
     the server, and prints the file.
 

@@ -24,71 +24,7 @@ let with_path path f =
     f
 ;;
 
-(* --- where a language server gets rooted ------------------------------- *)
-
-let test_root_is_the_clone_not_the_sandbox () =
-  (* A Keeper's sandbox holds its clones under repos/<id>/. Rooting a language
-     server at the sandbox root puts it one level above every project in it. *)
-  let sandbox = temp_dir "masc-sandbox" in
-  let clone = Filename.concat sandbox "repos/some-repo" in
-  touch (Filename.concat clone "dune-project");
-  let file = Filename.concat clone "lib/thing.ml" in
-  touch file;
-  match Lsp_project_root.resolve ~language:Lsp_process_manager.Ocaml ~file ~boundary:sandbox with
-  | Lsp_project_root.Project_root root -> check string "rooted at the clone" clone root
-  | Lsp_project_root.No_project_root _ -> fail "found no root"
-  | Lsp_project_root.Outside_boundary _ -> fail "called the file outside the sandbox"
-;;
-
-let test_root_is_the_nearest_marker () =
-  let sandbox = temp_dir "masc-sandbox" in
-  touch (Filename.concat sandbox "dune-project");
-  let inner = Filename.concat sandbox "vendor/dep" in
-  touch (Filename.concat inner "dune-project");
-  let file = Filename.concat inner "src/dep.ml" in
-  touch file;
-  match Lsp_project_root.resolve ~language:Lsp_process_manager.Ocaml ~file ~boundary:sandbox with
-  | Lsp_project_root.Project_root root -> check string "nearest wins" inner root
-  | Lsp_project_root.No_project_root _ -> fail "found no root"
-  | Lsp_project_root.Outside_boundary _ -> fail "called the file outside the sandbox"
-;;
-
-let test_no_marker_is_not_the_boundary () =
-  (* Answering the sandbox root here would start a server that indexes a
-     directory of unrelated clones and answers every question badly. *)
-  let sandbox = temp_dir "masc-sandbox" in
-  let file = Filename.concat sandbox "loose/script.ml" in
-  touch file;
-  match Lsp_project_root.resolve ~language:Lsp_process_manager.Ocaml ~file ~boundary:sandbox with
-  | Lsp_project_root.No_project_root { markers; _ } ->
-    check bool "names the markers it looked for" true (List.mem "dune-project" markers)
-  | Lsp_project_root.Project_root root -> failf "rooted at %s with no marker anywhere" root
-  | Lsp_project_root.Outside_boundary _ -> fail "called the file outside the sandbox"
-;;
-
-let test_marker_above_the_boundary_is_not_reached () =
-  let outer = temp_dir "masc-outer" in
-  touch (Filename.concat outer "dune-project");
-  let sandbox = Filename.concat outer "sandbox" in
-  let file = Filename.concat sandbox "a.ml" in
-  touch file;
-  match Lsp_project_root.resolve ~language:Lsp_process_manager.Ocaml ~file ~boundary:sandbox with
-  | Lsp_project_root.No_project_root _ -> ()
-  | Lsp_project_root.Project_root root -> failf "walked past the boundary to %s" root
-  | Lsp_project_root.Outside_boundary _ -> fail "called the file outside the sandbox"
-;;
-
-let test_file_outside_the_boundary_says_so () =
-  let sandbox = temp_dir "masc-sandbox" in
-  let elsewhere = temp_dir "masc-elsewhere" in
-  let file = Filename.concat elsewhere "a.ml" in
-  touch file;
-  match Lsp_project_root.resolve ~language:Lsp_process_manager.Ocaml ~file ~boundary:sandbox with
-  | Lsp_project_root.Outside_boundary { boundary; _ } ->
-    check string "names the boundary" sandbox boundary
-  | Lsp_project_root.Project_root root -> failf "answered %s for a file outside" root
-  | Lsp_project_root.No_project_root _ -> fail "read it as a rootless file inside"
-;;
+(* --- what every language declares --------------------------------------- *)
 
 let test_markers_cover_every_language () =
   (* The variant makes this exhaustive at compile time; the assertion is that
@@ -107,81 +43,6 @@ let test_markers_cover_every_language () =
         true
         (fst (Lsp_process_manager.command_of_language language) <> ""))
     Lsp_process_manager.all_languages
-;;
-
-(* RFC keeper-lsp-runs-inside-the-sandbox D8: a language with no project file
-   of its own is rooted at its checkout, not at the Keeper root above every
-   clone. [.git] is a directory in a clone and a file in a git worktree. *)
-let checkout_rooted_languages =
-  Lsp_process_manager.[ Bash, "run.sh"; Json, "data.json"; Yaml, "config.yaml"; Csharp, "App.cs"; Markdown, "README.md" ]
-
-let resolved_root ~language ~file ~boundary =
-  touch file;
-  match Lsp_project_root.resolve ~language ~file ~boundary with
-  | Lsp_project_root.Project_root root -> Some root
-  | Lsp_project_root.No_project_root _ -> None
-  | Lsp_project_root.Outside_boundary _ -> fail "called the file outside the sandbox"
-;;
-
-let test_a_language_without_a_project_file_is_rooted_at_its_checkout () =
-  let sandbox = temp_dir "masc-sandbox" in
-  let clone = Filename.concat sandbox "repos/clone" in
-  Fs_compat.mkdir_p (Filename.concat clone ".git");
-  let worktree = Filename.concat sandbox "repos/clone-worktree" in
-  touch (Filename.concat worktree ".git");
-  List.iter
-    (fun (language, name) ->
-      let lang_id = Lsp_process_manager.lang_id_of_language language in
-      List.iter
-        (fun (kind, checkout) ->
-          check
-            (option string)
-            (Printf.sprintf "%s in a %s is rooted at it" lang_id kind)
-            (Some checkout)
-            (resolved_root ~language ~file:(Filename.concat checkout ("docs/deep/" ^ name)) ~boundary:sandbox))
-        [ "clone", clone; "git worktree", worktree ])
-    checkout_rooted_languages
-;;
-
-let test_a_file_outside_every_checkout_has_no_root () =
-  (* Rooting it at the Keeper root would give its server every clone at
-     once, so it is refused like a Python file with no project. *)
-  let sandbox = temp_dir "masc-sandbox" in
-  Fs_compat.mkdir_p (Filename.concat sandbox "repos/clone/.git");
-  List.iter
-    (fun (language, name) ->
-      let file = Filename.concat sandbox ("deploy/" ^ name) in
-      touch file;
-      match Lsp_project_root.resolve ~language ~file ~boundary:sandbox with
-      | Lsp_project_root.No_project_root { markers; _ } ->
-        check (list string) "names the checkout marker" [ ".git" ] markers
-      | Lsp_project_root.Project_root root -> failf "rooted %s at %s with no checkout above it" name root
-      | Lsp_project_root.Outside_boundary _ -> fail "called the file outside the sandbox")
-    checkout_rooted_languages
-;;
-
-let test_python_is_rooted_at_its_project_or_else_its_checkout () =
-  let sandbox = temp_dir "masc-sandbox" in
-  let clone = Filename.concat sandbox "repos/clone" in
-  Fs_compat.mkdir_p (Filename.concat clone ".git");
-  let language = Lsp_process_manager.Python in
-  check
-    (option string)
-    "a checkout with no Python project file is the root"
-    (Some clone)
-    (resolved_root ~language ~file:(Filename.concat clone "scripts/tool.py") ~boundary:sandbox);
-  let package = Filename.concat clone "packages/svc" in
-  touch (Filename.concat package "pyproject.toml");
-  check
-    (option string)
-    "a nearer pyproject.toml wins over the checkout"
-    (Some package)
-    (resolved_root ~language ~file:(Filename.concat package "svc/main.py") ~boundary:sandbox);
-  check
-    (option string)
-    "a Python file with neither is refused"
-    None
-    (resolved_root ~language ~file:(Filename.concat sandbox "loose/tool.py") ~boundary:sandbox)
 ;;
 
 (* --- what the pool answers when there is no server --------------------- *)
@@ -867,32 +728,8 @@ let test_answer_that_never_arrives_is_a_timeout () =
 let () =
   run
     "lsp_workspace_pool"
-    [ ( "project root"
-      , [ test_case "the clone, not the sandbox" `Quick test_root_is_the_clone_not_the_sandbox
-        ; test_case "the nearest marker" `Quick test_root_is_the_nearest_marker
-        ; test_case "no marker is not the boundary" `Quick test_no_marker_is_not_the_boundary
-        ; test_case
-            "a marker above the boundary is out of reach"
-            `Quick
-            test_marker_above_the_boundary_is_not_reached
-        ; test_case
-            "a file outside the boundary says so"
-            `Quick
-            test_file_outside_the_boundary_says_so
-        ; test_case "every language has both" `Quick test_markers_cover_every_language
-        ; test_case
-            "a language without a project file is rooted at its checkout"
-            `Quick
-            test_a_language_without_a_project_file_is_rooted_at_its_checkout
-        ; test_case
-            "a file outside every checkout has no root"
-            `Quick
-            test_a_file_outside_every_checkout_has_no_root
-        ; test_case
-            "python is rooted at its project or else its checkout"
-            `Quick
-            test_python_is_rooted_at_its_project_or_else_its_checkout
-        ] )
+    [ ( "languages"
+      , [ test_case "every language has both" `Quick test_markers_cover_every_language ] )
     ; ( "no server"
       , [ test_case
             "a missing command is typed"

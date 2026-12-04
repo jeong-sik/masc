@@ -49,9 +49,8 @@ let capture_limit = document_limit + Common.max_process_capture_head_bytes + 1
    after those a root marker.
 
    Any marker makes a directory the root, nearest first, and the walk stops
-   at the Keeper root inclusive: the rule [Lsp_project_root.resolve] applies
-   on a host. A symlinked index directory is not one, and [find] does not
-   follow links below it, as on a host. Eight fields end in NUL, then at
+   at the Keeper root inclusive. A symlinked index directory is not one, and
+   [find] does not follow links below it. Eight fields end in NUL, then at
    most [$6] of the opened file's bytes. *)
 let walk_and_print =
   {|keeper=$1; ask_index=$3; index_dir=$4; index_suffix=$5; byte_count=$6; program=$7; header_limit=$8; shift 8; dir=${o%/*}; [ -n "$dir" ] || dir=/; state=none; found=; d=$dir; while :; do for m do if [ -e "$d/$m" ]; then found=$d; state=root; break 2; fi; done; [ "$d" = "$keeper" ] && break; p=${d%/*}; [ -n "$p" ] || p=/; [ "$p" = "$d" ] && break; d=$p; done; index=unasked; if [ "$ask_index" = 1 ] && [ "$state" = root ]; then index=missing; s=$found/$index_dir; if [ -d "$s" ] && [ ! -h "$s" ] && [ -n "$(find "$s" -name "*$index_suffix" 2>/dev/null | head -n 1)" ]; then index=present; fi; fi; |}

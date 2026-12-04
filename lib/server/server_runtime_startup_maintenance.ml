@@ -56,7 +56,7 @@ let pruned_store ~masc_root location =
   | Some
       ( _
       , Dated_jsonl.Store.Keeper.(
-          ( Metrics | Execution_receipts | Provider_inputs | Prompt_captures
+          ( Metrics | Execution_receipts | Provider_inputs | Provider_input_message_rows | Prompt_captures
           | Memory_recall_artifacts | Crash_events )) )
   | None -> ()
 ;;

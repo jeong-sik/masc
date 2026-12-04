@@ -1049,11 +1049,16 @@ let with_request_metadata ~body run =
     | Error _ -> unavailable) run
 ;;
 
-let observe_pre_dispatch_serialization ?request_wire_observer observation =
+let observe_pre_dispatch_serialization ?request_wire_observer ~messages observation =
   match request_wire_observer with
   | None -> ()
   | Some try_observe ->
-    (match Request_wire_observer.observe try_observe observation with
+    let result =
+      match observation.Request_wire_observer.message_rows with
+      | None -> Request_wire_observer.observe try_observe observation
+      | Some _ -> Request_wire_observer.observe_input ~messages try_observe observation
+    in
+    (match result with
      | Ok () -> ()
      | Error failure ->
        (* Request observation is diagnostic. A full caller-owned queue or an

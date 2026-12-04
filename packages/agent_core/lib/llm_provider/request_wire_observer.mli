@@ -77,3 +77,17 @@ val observation
 (** Offer one observation exactly once. Reserved exceptions propagate;
     rejection and ordinary exceptions become typed failure evidence. *)
 val observe : try_observe -> observation -> (unit, failure) result
+
+(** Offer the observation from a native HTTP request. The source-list identity
+    can be checked during the callback without retaining the request input in
+    the observation. *)
+val observe_input
+  :  messages:Types.message list
+  -> try_observe
+  -> observation
+  -> (unit, failure) result
+
+(** Check the live callback's exact source list and observation identities.
+    This runs in the observer's Eio context. Equal content on another
+    candidate cannot bind an archive to this request. *)
+val matches_input : observation -> Types.message list -> bool

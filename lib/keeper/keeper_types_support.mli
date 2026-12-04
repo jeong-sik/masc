@@ -51,6 +51,7 @@ val keeper_turn_record_store : Workspace.config -> string -> Dated_jsonl.t
     one TurnRecord through [turn_ref] and owns content-addressed references to
     the system prompt, transmitted messages, and tool schemas. *)
 val keeper_provider_input_store : Workspace.config -> string -> Dated_jsonl.t
+val keeper_provider_input_message_rows_store : Workspace.config -> string -> Dated_jsonl.t
 
 (** Date-split per-turn assembled prompt capture store:
     [.masc/keepers/<name>/prompt-captures/YYYY-MM/DD.jsonl]. Each row joins to

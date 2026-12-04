@@ -745,6 +745,7 @@ let complete_http
                      same way: these bytes, under this request's capture_id. *)
                   observe_pre_dispatch_serialization
                     ?request_wire_observer
+                    ~messages
                     (serialization_observation
                        ~capture_id
                        ~config

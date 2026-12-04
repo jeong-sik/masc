@@ -70,6 +70,24 @@ let observe try_observe observation =
       }
 ;;
 
+let observed_input : (observation * Types.message list) option Atomic.t Eio.Fiber.key =
+  Eio.Fiber.create_key ()
+;;
+
+let observe_input ~messages try_observe observation =
+  let live = Atomic.make (Some (observation, messages)) in
+  Eio.Fiber.with_binding observed_input live (fun () ->
+    Fun.protect
+      ~finally:(fun () -> Atomic.set live None)
+      (fun () -> observe try_observe observation))
+;;
+
+let matches_input observation messages =
+  match Option.bind (Eio.Fiber.get observed_input) Atomic.get with
+  | Some (offered, input) -> observation == offered && messages == input
+  | None -> false
+;;
+
 let%test "observation measures the exact serialized body" =
   let body = {|{"model":"m","messages":[]}|} in
   let actual =

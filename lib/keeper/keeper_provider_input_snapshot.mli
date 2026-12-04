@@ -197,6 +197,13 @@ val read_reply_manifest :
 (** Resolve only the immutable snapshot named on the delivered reply.
     Other snapshots of the same turn never satisfy this read. *)
 
+val read_reply_message_rows :
+  config:Workspace.config ->
+  manifest ->
+  Llm_provider.Request_wire_observer.message_rows option
+(** The serialized positions for a bound reply's exact archive. Missing or
+    invalid supplemental evidence leaves the archive itself readable. *)
+
 val read_part :
   config:Workspace.config ->
   keeper:string ->
@@ -227,10 +234,12 @@ val part_schema : string
 val manifest_to_json
   :  ?include_reply_evidence:bool
   -> ?include_message_origin:bool
+  -> ?wire_message_rows:Llm_provider.Request_wire_observer.message_rows
   -> manifest
   -> Yojson.Safe.t
-(** The existing manifest shape is the default. Clients may request reply
-    evidence and the recorded message origin explicitly. *)
+(** The existing manifest shape is the default. The opt-in wire rows are
+    only for bound reply evidence and refer to zero-based archived message
+    ordinals, excluding system prompt and tool-schema parts. *)
 
 val part_content_to_json
   :  ?memory_search_tool_use_id:string

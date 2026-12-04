@@ -5,6 +5,7 @@ const getMock = vi.hoisted(() => vi.fn())
 vi.mock('./core', () => ({ get: getMock }))
 
 import {
+  decodeKeeperReplyEvidence,
   decodeProviderInputPart,
   decodeReplyProviderInputPart,
   decodeProviderInputSnapshot,
@@ -99,6 +100,32 @@ describe('keeper provider input', () => {
       .toEqual({ nodeId: 'request-3' })
     expect(decodeProviderInputSnapshot(payload({ reply_request: { node_id: '' } }))).toBeNull()
     expect(decodeProviderInputSnapshot(payload({ reply_request: { node_id: 'request-3', guessed: true } }))).toBeNull()
+  })
+
+  it('accepts serialized row evidence only from an exact captured reply', () => {
+    const [system, message, tool] = payload().parts
+    const parts = [system, message, { ...message, index: 2, role: 'tool' }, { ...tool, index: 3 }]
+    const manifest = payload({ parts, reply_request: { node_id: 'request-3' } })
+    const exact = (input: ReturnType<typeof payload>) => decodeKeeperReplyEvidence({
+      schema: 'masc.keeper-reply-evidence.v1',
+      keeper: manifest.keeper,
+      reply_id: 'reply-9',
+      turn_ref: manifest.turn_ref,
+      status: 'captured',
+      manifest: input,
+    }, manifest.keeper, 'reply-9')
+    const withRows = (wire_message_rows: unknown) => ({ ...manifest, wire_message_rows })
+
+    expect(exact(withRows([[0, 1]]))).toMatchObject({ snapshot: { wireMessageRows: [[0, 1]] } })
+    expect(exact(withRows([[0], [1]]))).toMatchObject({ snapshot: { wireMessageRows: [[0], [1]] } })
+    expect(exact(withRows([]))).toMatchObject({ snapshot: { wireMessageRows: [] } })
+    expect(decodeProviderInputSnapshot(withRows([[0, 1]]))).toBeNull()
+    const malformed = [null, {}, [0], [[]], [[0, 0]], [[0], [0]], [[1], [0]], [[-1]], [[1.5]], [[2]]]
+    for (const input of [manifest, ...malformed.map(withRows)]) {
+      const decoded = exact(input)
+      expect(decoded?.status).toBe('captured')
+      expect(decoded?.status === 'captured' && decoded.snapshot).not.toHaveProperty('wireMessageRows')
+    }
   })
 
   it('keeps recorded message origin separate from role and checks it on exact part read', () => {

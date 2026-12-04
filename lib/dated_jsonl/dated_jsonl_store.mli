@@ -39,6 +39,7 @@ module Keeper : sig
     | Execution_receipts
     | Turn_records
     | Provider_inputs
+    | Provider_input_message_rows
     | Prompt_captures
     | Memory_recall_artifacts
     | Crash_events

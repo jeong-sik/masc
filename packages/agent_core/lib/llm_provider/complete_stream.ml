@@ -515,6 +515,7 @@ let complete_stream_http
                  way: these bytes, under this request's capture_id. *)
               observe_pre_dispatch_serialization
                 ?request_wire_observer
+                ~messages
                 (serialization_observation ~capture_id ~config ~stream:true serialized))
           in
           if (not allow_cached_fallback) && not allow_auth_retry

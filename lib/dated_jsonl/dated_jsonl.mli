@@ -126,16 +126,21 @@ val append : t -> Yojson.Safe.t -> unit
     handler for, killing the thread before the row lands.
     Writer failures carry the original evidence in [Fs_compat.Append_io_error]. *)
 
+val append_at : t -> ts:float -> Yojson.Safe.t -> unit
+(** As {!append}, using the UTC day of a timestamp already recorded by the
+    owner. Readers can open that same day without scanning other days. *)
+
 exception Append_guard_skipped
 (** The append guard returned without allowing a commit-aware append. *)
 
-val append_notifying_commit : t -> Yojson.Safe.t -> on_committed:(unit -> unit) -> unit
+val append_notifying_commit : ?ts:float -> t -> Yojson.Safe.t -> on_committed:(unit -> unit) -> unit
 (** Same as {!append}, and calls [on_committed] once the row is in the file,
     before retention and byte-budget pruning run. An exception raised after
     [on_committed] returned leaves the row durable; one raised before it
     leaves nothing written. A caller that retries a failed append uses this to
     tell the two apart, so it does not write the same row twice.
-    Raises [Append_guard_skipped] when the guard declines the callback. *)
+    Raises [Append_guard_skipped] when the guard declines the callback.
+    With [ts], choose the UTC day as in {!append_at}. *)
 
 type append_outcome =
   | Appended_to_current
@@ -303,6 +308,11 @@ val find_latest_entry_result :
     keeps only one reverse-I/O chunk in memory, and stops immediately after a
     match. Malformed rows are delivered to the callback. Missing stores return
     [Ok None]; layout and I/O failures remain explicit. *)
+
+val find_latest_entry_on_day_result :
+  t -> ts:float -> (recent_entry -> 'a option) -> ('a option, read_error) result
+(** Read the unrotated day file used by {!append_at}, checking the store and
+    month directories before opening the file. *)
 
 (** {1 Facts kept in memory}
 

@@ -1185,7 +1185,7 @@ let removing_files t removal =
     forget_kept entry;
     result)
 
-let append_unlocked ~on_committed t json =
+let append_unlocked ?ts ~on_committed t json =
   (* [Fs_compat.append_jsonl_rows] provides per-path cross-domain atomicity
      through its own mutex registry and cached descriptor. *)
   (* [append] reaches here from OS threads too: the audit log is written from
@@ -1198,7 +1198,10 @@ let append_unlocked ~on_committed t json =
   changing_files t (fun entry ->
     let rendered = render entry json in
     Cross_context_mutex.with_lock entry.mutex (fun () ->
-      let dated = Store.dated_path_now t.location in
+      let dated = match ts with
+        | None -> Store.dated_path_now t.location
+        | Some ts -> Store.dated_path t.location ~ts
+      in
       let before = see_kept entry in
       Fs_compat.append_jsonl_rows dated.path rendered.rows;
       (* The facts first, then the caller's acknowledgement: whoever the
@@ -1214,12 +1217,15 @@ let append_inner t json = append_unlocked ~on_committed:ignore t json
 let append t json =
   (Atomic.get append_guard) (fun () -> append_inner t json)
 
+let append_at t ~ts json =
+  (Atomic.get append_guard) (fun () -> append_unlocked ~ts ~on_committed:ignore t json)
+
 exception Append_guard_skipped
 
-let append_notifying_commit t json ~on_committed =
+let append_notifying_commit ?ts t json ~on_committed =
   let committed = ref false in
   (Atomic.get append_guard) (fun () ->
-    append_unlocked t json ~on_committed:(fun () ->
+    append_unlocked ?ts t json ~on_committed:(fun () ->
       committed := true;
       on_committed ()));
   if not !committed then raise Append_guard_skipped
@@ -1664,6 +1670,20 @@ let find_latest_entry_with_its_file_result t f =
 
 let find_latest_entry_result t f =
   Result.map (Option.map fst) (find_latest_entry_with_its_file_result t f)
+;;
+
+let find_latest_entry_on_day_result t ~ts f =
+  let open Result.Syntax in
+  let dated = Store.dated_path t.location ~ts in
+  let* root = inspect_directory_result ~missing_is_empty:true dated.base_dir in
+  match root with
+  | Directory_missing -> Ok None
+  | Directory_present _ ->
+    let month_path = Filename.concat dated.base_dir dated.month_dir in
+    let* month = inspect_directory_result ~missing_is_empty:true month_path in
+    (match month with
+     | Directory_missing -> Ok None
+     | Directory_present _ -> find_latest_entry_in_file_result dated.path f)
 ;;
 
 let read_recent_lines ?(offset=0) t n =

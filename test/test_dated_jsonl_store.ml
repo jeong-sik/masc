@@ -41,6 +41,8 @@ let expected_dir = function
   | Store.Keeper Execution_receipts -> "/ws/.masc/keepers/alice/execution-receipts"
   | Store.Keeper Turn_records -> "/ws/.masc/keepers/alice/turn-records"
   | Store.Keeper Provider_inputs -> "/ws/.masc/keepers/alice/provider-inputs"
+  | Store.Keeper Provider_input_message_rows ->
+    "/ws/.masc/keepers/alice/provider-input-message-rows"
   | Store.Keeper Prompt_captures -> "/ws/.masc/keepers/alice/prompt-captures"
   | Store.Keeper Memory_recall_artifacts ->
     "/ws/.masc/keepers/alice/memory-recall-artifacts"
@@ -161,6 +163,7 @@ let expected_rule = function
   | Store.Keeper Execution_receipts -> Window
   | Store.Keeper Turn_records -> Window
   | Store.Keeper Provider_inputs -> Window
+  | Store.Keeper Provider_input_message_rows -> Window
   | Store.Keeper Prompt_captures -> Window
   | Store.Keeper Memory_recall_artifacts -> Window
   | Store.Keeper Crash_events -> Window

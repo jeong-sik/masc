@@ -1,0 +1,318 @@
+/**
+ * Runtime → Add-ons: the rack model.
+ *
+ * One module per installation, grouped by `run_id`, with the connections its
+ * binding names. `run_id` is the group because the server joins outputs only
+ * inside one run (`Lane_addon_runtime.depends_on`), so a group is exactly the
+ * set of modules that can be patched to each other.
+ *
+ * A module's run and wiring are read from a worker record, never guessed: the
+ * live worker, or for a stopped declaration a retained record whose
+ * configuration revision equals the declaration's `desired_revision`. That
+ * revision covers id, run, package and binding, so such a record states what
+ * the declaration says today. Without one the module is `unplaced`.
+ */
+
+import { err, ok, type Result } from '../../lib/result'
+import { describeWireType, isJsonRecord } from '../../lib/wire-decode'
+import { configurationView, type DeclarationLine, type RefusedFileLine } from './addon-configuration'
+import type { LaneAddonAskRow, LaneAddonDeclaration, LaneAddonInstanceRow, LaneAddonsPayload } from './types'
+
+/** Mirrors `Lane_addon_sources.kind_to_string`. */
+const SOURCE_KINDS = ['lane_output', 'snapshot_file', 'msx_capture', 'dos_capture', 'browser_document', 'fusion_run'] as const
+/** Mirrors the kinds `Lane_addon_records` reads from `binding.records`. */
+const RECORD_KINDS = ['board', 'repository', 'wiki', 'github_pulls'] as const
+const CONTRIBUTIONS = ['observe', 'derive', 'act'] as const
+const REFRESH_POLICIES = ['every_hint', 'source_changes'] as const
+/** Mirrors `Lane_addon_runtime.visibility_to_json`. */
+const VISIBILITIES = ['shared', 'operator', 'keeper'] as const
+
+export type RackSourceKind = (typeof SOURCE_KINDS)[number]
+export type RackRecordKind = (typeof RECORD_KINDS)[number]
+export type RackContribution = (typeof CONTRIBUTIONS)[number]
+
+export type RackInput =
+  | { readonly kind: 'lane_output'; readonly sourceId: string; readonly installationId: string; readonly outputId: string | null }
+  | { readonly kind: Exclude<RackSourceKind, 'lane_output'>; readonly sourceId: string }
+
+export interface RackRecord {
+  readonly kind: RackRecordKind
+  readonly sourceId: string
+}
+
+export interface RackWiring {
+  readonly inputs: readonly RackInput[]
+  readonly records: readonly RackRecord[]
+  readonly outputs: readonly string[]
+  readonly exportedTools: readonly string[]
+  readonly contributions: readonly RackContribution[]
+  readonly exactOutputs: readonly string[]
+  readonly refreshPolicy: (typeof REFRESH_POLICIES)[number]
+  readonly visibility: (typeof VISIBILITIES)[number]
+}
+
+export type RackLamp = 'on' | 'busy' | 'off' | 'trouble'
+
+export interface RackModule {
+  /** Declaration id; the instance id for a worker no declaration names. */
+  readonly id: string
+  readonly declared: boolean
+  readonly title: string
+  readonly sourcePath: string | null
+  /** The declaration's `enabled`; null for a worker no declaration names. */
+  readonly enabled: boolean | null
+  readonly lamp: RackLamp
+  readonly reasons: readonly string[]
+  /** The record run and wiring were read from. */
+  readonly instance: LaneAddonInstanceRow | null
+  readonly live: boolean
+  readonly runId: string | null
+  /** null when no record states the wiring; an error when a record does and this dashboard cannot read it. */
+  readonly wiring: Result<RackWiring, string> | null
+  readonly uiCategory: string | null
+  readonly openAsks: number
+  readonly pastRecords: number
+}
+
+export interface RackGroup {
+  readonly runId: string
+  readonly modules: readonly RackModule[]
+}
+
+export type RackCable =
+  | {
+      readonly kind: 'lane_output'
+      readonly toModuleId: string
+      readonly sourceId: string
+      readonly installationId: string
+      readonly outputId: string | null
+      /** `other_run` and `producer_missing` are what the server refuses; `producer_unplaced` is a producer whose run no record states. */
+      readonly state: 'connected' | 'other_run' | 'producer_unplaced' | 'producer_missing'
+    }
+  | { readonly kind: 'source'; readonly toModuleId: string; readonly sourceId: string; readonly source: Exclude<RackSourceKind, 'lane_output'> }
+  | { readonly kind: 'record'; readonly toModuleId: string; readonly sourceId: string; readonly record: RackRecordKind }
+
+export interface Rack {
+  /** Runs two or more modules name: outputs can be joined inside each. */
+  readonly shared: readonly RackGroup[]
+  /** Modules alone in their run. */
+  readonly solo: readonly RackModule[]
+  /** Modules whose run no worker record states. */
+  readonly unplaced: readonly RackModule[]
+  readonly refusedFiles: readonly RefusedFileLine[]
+  readonly cables: readonly RackCable[]
+}
+
+function oneOf<T extends string>(allowed: readonly T[], value: unknown): T | null {
+  return typeof value === 'string' && (allowed as readonly string[]).includes(value) ? (value as T) : null
+}
+
+function each<T>(items: readonly unknown[], decode: (raw: unknown) => Result<T, string>): Result<readonly T[], string> {
+  const values: T[] = []
+  for (const item of items) {
+    const decoded = decode(item)
+    if (!decoded.ok) return decoded
+    values.push(decoded.value)
+  }
+  return ok(values)
+}
+
+function names<T extends string>(what: string, allowed: readonly T[], raw: unknown): Result<readonly T[], string> {
+  if (!Array.isArray(raw)) return err(`${what} is ${describeWireType(raw)}, not a list`)
+  return each(raw, (item) => {
+    const name = oneOf(allowed, item)
+    return name === null ? err(`${what} names ${JSON.stringify(item)}, which this dashboard does not know`) : ok(name)
+  })
+}
+
+function strings(what: string, raw: unknown): Result<readonly string[], string> {
+  if (!Array.isArray(raw) || !raw.every((item): item is string => typeof item === 'string')) {
+    return err(`${what} is not a list of names`)
+  }
+  return ok(raw)
+}
+
+function decodeInput(raw: unknown): Result<RackInput, string> {
+  if (!isJsonRecord(raw)) return err('a binding source is not an object')
+  const kind = oneOf(SOURCE_KINDS, raw.kind)
+  if (kind === null) return err(`binding source kind ${JSON.stringify(raw.kind)} is not one this dashboard knows`)
+  const sourceId = raw.source_id
+  if (typeof sourceId !== 'string') return err(`a ${kind} source has no source_id`)
+  if (kind !== 'lane_output') return ok({ kind, sourceId })
+  const installationId = raw.installation_id
+  if (typeof installationId !== 'string') return err(`lane_output source ${sourceId} names no installation`)
+  const outputId = raw.output_id
+  if (outputId !== undefined && typeof outputId !== 'string') return err(`lane_output source ${sourceId} has an unreadable output_id`)
+  return ok({ kind, sourceId, installationId, outputId: outputId ?? null })
+}
+
+function decodeRecord(raw: unknown): Result<RackRecord, string> {
+  if (!isJsonRecord(raw)) return err('a binding record is not an object')
+  const kind = oneOf(RECORD_KINDS, raw.kind)
+  if (kind === null) return err(`binding record kind ${JSON.stringify(raw.kind)} is not one this dashboard knows`)
+  const sourceId = raw.source_id
+  return typeof sourceId === 'string' ? ok({ kind, sourceId }) : err(`a ${kind} record has no source_id`)
+}
+
+/** The connections one worker record states. An unknown kind is an error, not an empty list. */
+export function decodeWiring(instance: LaneAddonInstanceRow): Result<RackWiring, string> {
+  const binding = instance.binding
+  const pkg = instance.package
+  if (!isJsonRecord(binding)) return err(`binding is ${describeWireType(binding)}`)
+  if (pkg === undefined) return err('the record carries no package')
+  if (!Array.isArray(binding.sources)) return err('binding.sources is not a list')
+  const inputs = each(binding.sources, decodeInput)
+  if (!inputs.ok) return inputs
+  // `records` is absent from a binding that reads none.
+  const rawRecords = binding.records ?? []
+  if (!Array.isArray(rawRecords)) return err('binding.records is not a list')
+  const records = each(rawRecords, decodeRecord)
+  if (!records.ok) return records
+  if (!isJsonRecord(pkg.outputs)) return err('package.outputs is not an object')
+  const exportedTools = strings('package.exported_tools', pkg.exported_tools)
+  if (!exportedTools.ok) return exportedTools
+  const contributions = names('package.contributions', CONTRIBUTIONS, pkg.contributions)
+  if (!contributions.ok) return contributions
+  // A package that asks the host for no model answer sends null.
+  const exact = pkg.exact_outputs ?? {}
+  if (!isJsonRecord(exact)) return err('package.exact_outputs is not an object')
+  const refreshPolicy = oneOf(REFRESH_POLICIES, pkg.refresh_policy)
+  if (refreshPolicy === null) return err(`refresh policy ${JSON.stringify(pkg.refresh_policy)} is not one this dashboard knows`)
+  const visibility = isJsonRecord(instance.visibility) ? oneOf(VISIBILITIES, instance.visibility.kind) : null
+  if (visibility === null) return err('the read visibility is not one this dashboard knows')
+  return ok({
+    inputs: inputs.value,
+    records: records.value,
+    outputs: Object.keys(pkg.outputs),
+    exportedTools: exportedTools.value,
+    contributions: contributions.value,
+    exactOutputs: Object.keys(exact),
+    refreshPolicy,
+    visibility,
+  })
+}
+
+/** The declaration a worker record was started from. */
+function configurationOf(instance: LaneAddonInstanceRow): { readonly id: string; readonly revision: string } | null {
+  const configuration = instance.configuration
+  if (!isJsonRecord(configuration)) return null
+  const { id, revision } = configuration
+  return typeof id === 'string' && typeof revision === 'string' ? { id, revision } : null
+}
+
+const isLive = (instance: LaneAddonInstanceRow): boolean => instance.runtime_presence === 'live'
+
+function lampOf(line: DeclarationLine | null, live: LaneAddonInstanceRow | null): RackLamp {
+  if (live !== null) {
+    switch (live.phase.kind) {
+      case 'attached':
+      case 'observing':
+        return 'on'
+      case 'detaching':
+        return 'busy'
+      default:
+        return 'trouble'
+    }
+  }
+  if (line === null) return 'off'
+  if (line.state === 'starting' || line.state === 'cleaning') return 'busy'
+  return line.state === 'failed' || line.reasons.length > 0 ? 'trouble' : 'off'
+}
+
+function moduleOf(
+  identity: { readonly id: string; readonly declaration: LaneAddonDeclaration | null; readonly line: DeclarationLine | null },
+  record: LaneAddonInstanceRow | null,
+  instances: readonly LaneAddonInstanceRow[],
+  asks: readonly LaneAddonAskRow[],
+): RackModule {
+  const { id, declaration, line } = identity
+  const live = record !== null && isLive(record) ? record : null
+  const phaseMessage = live !== null && live.phase.kind === 'failed' && live.phase.message !== undefined ? [live.phase.message] : []
+  return {
+    id,
+    declared: declaration !== null,
+    title: declaration?.title ?? record?.title ?? id,
+    sourcePath: declaration?.source_path ?? null,
+    enabled: declaration?.enabled ?? null,
+    lamp: lampOf(line, live),
+    reasons: [...new Set([...(line?.reasons ?? []), ...phaseMessage])],
+    instance: record,
+    live: live !== null,
+    runId: record?.run_id ?? null,
+    wiring: record === null ? null : decodeWiring(record),
+    uiCategory: declaration?.ui_category ?? null,
+    openAsks: asks.filter((ask) => ask.declaration_id === id).length,
+    pastRecords: instances.filter((instance) => !isLive(instance) && configurationOf(instance)?.id === id).length,
+  }
+}
+
+function cablesOf(modules: readonly RackModule[]): readonly RackCable[] {
+  const byId = new Map(modules.map((module) => [module.id, module]))
+  return modules.flatMap((module): readonly RackCable[] => {
+    const wiring = module.wiring
+    if (wiring === null || !wiring.ok) return []
+    const inputs = wiring.value.inputs.map((input): RackCable => {
+      if (input.kind !== 'lane_output') {
+        return { kind: 'source', toModuleId: module.id, sourceId: input.sourceId, source: input.kind }
+      }
+      const producer = byId.get(input.installationId)
+      const state =
+        producer === undefined ? 'producer_missing'
+          : producer.runId === null ? 'producer_unplaced'
+            : producer.runId === module.runId ? 'connected'
+              : 'other_run'
+      return {
+        kind: 'lane_output', toModuleId: module.id, sourceId: input.sourceId,
+        installationId: input.installationId, outputId: input.outputId, state,
+      }
+    })
+    const records = wiring.value.records.map((record): RackCable => ({
+      kind: 'record', toModuleId: module.id, sourceId: record.sourceId, record: record.kind,
+    }))
+    return [...inputs, ...records]
+  })
+}
+
+export function rackOf(payload: LaneAddonsPayload, asks: readonly LaneAddonAskRow[]): Rack {
+  const instances = payload.instances
+  const view = payload.configuration === null
+    ? { declarations: [], refusedFiles: [] }
+    : configurationView(payload.configuration)
+  const lines = new Map(view.declarations.map((line) => [line.id, line]))
+  const declarations = payload.configuration?.declarations ?? []
+  const claimed = new Set<string>()
+  const declared = declarations.map((declaration) => {
+    const named = declaration.instance_id === null
+      ? undefined
+      : instances.find((instance) => instance.instance_id === declaration.instance_id)
+    const record = named ?? (declaration.desired_revision === null
+      ? undefined
+      : instances.find((instance) => {
+          const configuration = configurationOf(instance)
+          return configuration?.id === declaration.id && configuration.revision === declaration.desired_revision
+        }))
+    if (record !== undefined) claimed.add(record.instance_id)
+    return moduleOf({ id: declaration.id, declaration, line: lines.get(declaration.id) ?? null }, record ?? null, instances, asks)
+  })
+  // A live worker no declaration names: a manual attach, or one whose declaration this session cannot read.
+  const undeclared = instances
+    .filter((instance) => isLive(instance) && !claimed.has(instance.instance_id))
+    .map((instance) => moduleOf({ id: instance.instance_id, declaration: null, line: null }, instance, instances, asks))
+  const modules = [...declared, ...undeclared]
+
+  const byRun = new Map<string, RackModule[]>()
+  for (const module of modules) {
+    if (module.runId === null) continue
+    const group = byRun.get(module.runId) ?? []
+    group.push(module)
+    byRun.set(module.runId, group)
+  }
+  const groups = Array.from(byRun, ([runId, members]): RackGroup => ({ runId, modules: members }))
+  return {
+    shared: groups.filter((group) => group.modules.length > 1),
+    solo: groups.filter((group) => group.modules.length === 1).flatMap((group) => group.modules),
+    unplaced: modules.filter((module) => module.runId === null),
+    refusedFiles: view.refusedFiles,
+    cables: cablesOf(modules),
+  }
+}

@@ -486,8 +486,8 @@ let permissions_for_role = function
   | Player -> [ CanPlayMachine ]
 
 (* Direct (role, permission) variant match — O(1), no per-call list
-   allocation.  Hot path: [Auth.check_permission] runs this on every
-   protected operation; [auth diagnostics] runs it 10+ times per snapshot.
+   allocation.  Hot path: the dispatcher's permission check runs this on
+   every protected operation.
    The previous [List.mem permission (permissions_for_role role)] form
    built a fresh 12-element (Worker) / 15-element (Admin) list each
    call.

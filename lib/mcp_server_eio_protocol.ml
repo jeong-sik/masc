@@ -353,9 +353,7 @@ let addon_exports_for_request ~profile ~(bearer : Auth.request_principal) state 
       Config.raw_all_tool_schemas in
   let permitted ~agent_name ~principal ~role ?(pat_binding = Authz_types.Pat_binding.Not_pat) access =
       let reading = Lane_addon_runtime.tool_export_snapshot ~config ~access ~reserved in
-      (* One role answers every name below. [Auth.authorize_tool] resolved it
-         again for each name, reading the auth store once per exported tool;
-         under a congested owner domain each read costs seconds. *)
+      (* One role, the one the gate admitted, answers every name below. *)
       (* Retained tool metadata owns known permissions even when execution is
          supplied by an Add-on. Unknown package tools use the generic Lane
          action permission; package-provided annotations grant no role. *)

@@ -499,101 +499,149 @@ describe('workspaces/work', () => {
     expect(container.textContent).toContain('목표 목록 불러오는 중')
   })
 
-  it.each(['fresh connection', 'projection change', 'changes after mount', 'duplicate frames', 'leave before refresh'] as const)(
-    'follows Goal observer changes across the first read: %s', async (visit) => {
+  describe('Goals observer changes', () => {
+    let reads: { goals: number; verification: number }
+    let releaseMount: () => void
+    let nextGoalReply: Promise<void> | undefined
+    let releaseUpdate: (() => void) | undefined
+    let verificationStatus: number
+    let events: ReadableStreamDefaultController<Uint8Array>
+    let stream: ReadableStream<Uint8Array>
+    let observer: Promise<void> | undefined
+
+    beforeEach(() => {
       authSession.value = makeSignedInSession({ role: 'worker' })
-      let release!: () => void
-      const firstReads = new Promise<void>((resolve) => { release = resolve })
-      const reads = { goals: 0, verification: 0 }
+      reads = { goals: 0, verification: 0 }
+      nextGoalReply = undefined
+      releaseUpdate = undefined
+      verificationStatus = 200
+      observer = undefined
+      stream = new ReadableStream({ start: controller => { events = controller } })
+      const firstReads = new Promise<void>(resolve => { releaseMount = resolve })
       globalThis.fetch = vi.fn(async (input) => {
         const url = String(input)
         if (url.startsWith('/api/v1/dashboard/goals')) {
           const revision = ++reads.goals
           if (revision === 1) await firstReads
+          else if (nextGoalReply) {
+            const reply = nextGoalReply
+            nextGoalReply = undefined
+            await reply
+          }
           return jsonResponse({ tree: [{ id: 'g', title: `Goal revision ${revision}`, phase: 'Executing',
             priority: 1, measure: { kind: 'done_when', condition: 'Updated' }, procedure: 'Read the revision', tasks: [] }] })
         }
         if (url.startsWith('/api/v1/verification/requests')) {
           if (++reads.verification === 1) await firstReads
-          if (visit === 'duplicate frames' && reads.verification > 1) return jsonResponse({}, 404)
-          return jsonResponse({ requests: [] })
+          return jsonResponse({ requests: [] }, verificationStatus)
         }
         return jsonResponse({}, 404)
       })
-      let events!: ReadableStreamDefaultController<Uint8Array>
-      const stream = new ReadableStream<Uint8Array>({ start: (controller) => { events = controller } })
-      let observer: Promise<void> | undefined
-      const connect = async () => {
-        let markConnected!: () => void
-        const connected = new Promise<void>((resolve) => { markConnected = resolve })
-        const off = observerConnected.subscribe((live) => { if (live) markConnected() })
-        observer = startObserverStream({ autoReconnect: false,
-          fetchImpl: async () => new Response(stream, { headers: observerHeaders }) })
-        await connected
-        off()
-      }
-      const notify = async (...eventsInBurst: string[]) => {
-        const delivered = new Promise<void>((resolve) => {
-          const off = subscribeObserverFrames(() => { off(); resolve() })
-        })
-        const names = eventsInBurst.length ? eventsInBurst : ['goal_projection_changed']
-        events.enqueue(new TextEncoder().encode(names.map(name => `event: ${name}\ndata: {}\n\n`).join('')))
-        await delivered
-      }
-      try {
+    })
+
+    afterEach(async () => {
+      releaseMount()
+      releaseUpdate?.()
+      stopObserverStream()
+      await observer
+      vi.useRealTimers()
+    })
+
+    async function connect() {
+      let markConnected!: () => void
+      const connected = new Promise<void>(resolve => { markConnected = resolve })
+      const off = observerConnected.subscribe(live => { if (live) markConnected() })
+      observer = startObserverStream({ autoReconnect: false,
+        fetchImpl: async () => new Response(stream, { headers: observerHeaders }) })
+      await connected
+      off()
+    }
+
+    async function notify(...names: string[]) {
+      const delivered = new Promise<void>(resolve => {
+        const off = subscribeObserverFrames(() => { off(); resolve() })
+      })
+      events.enqueue(new TextEncoder().encode(names.map(name => `event: ${name}\ndata: {}\n\n`).join('')))
+      await delivered
+    }
+
+    function mount() {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      expect(reads).toEqual({ goals: 1, verification: 1 })
+    }
+
+    async function openGoals() {
+      await connect()
+      mount()
+      releaseMount()
+      await vi.waitFor(() => expect(container.textContent).toContain('Goal revision 1'))
+      await vi.waitFor(() => expect(resourceCache.peek('work:goals:verification')).toMatchObject({ kind: 'value' }))
+    }
+
+    it.each(['fresh connection', 'projection change', 'leave before refresh'] as const)(
+      'observes changes during the first read: %s', async (visit) => {
         if (visit !== 'fresh connection') await connect()
-        // Hold the passive-effect timers and first responses while the Observer delivers the change.
-        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-        render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
-        expect(reads).toEqual({ goals: 1, verification: 1 })
-        if (visit === 'changes after mount' || visit === 'duplicate frames') {
-          release()
-          await vi.waitFor(() => expect(container.textContent).toContain('Goal revision 1'))
-          await vi.waitFor(() => expect(resourceCache.peek('work:goals:verification')).toMatchObject({ kind: 'value' }))
-          if (visit === 'duplicate frames') {
-            await notify('verification', 'verification')
-            await vi.waitFor(() => expect(resourceCache.peek('work:goals:verification')).toMatchObject({ kind: 'absent' }))
-            await vi.runOnlyPendingTimersAsync()
-            expect(reads).toEqual({ goals: 1, verification: 2 })
-            return
-          }
-          await notify('goals')
-          expect(reads).toEqual({ goals: 2, verification: 1 })
-          await notify('verification')
-          expect(reads).toEqual({ goals: 2, verification: 2 })
-          await notify('goals')
-          await notify('goals')
-          expect(reads).toEqual({ goals: 2, verification: 2 })
-          await vi.runOnlyPendingTimersAsync()
-          await vi.waitFor(() => expect(container.textContent).toContain('Goal revision 3'))
-          expect(reads).toEqual({ goals: 3, verification: 2 })
-          return
-        }
+        mount()
         if (visit === 'fresh connection') await connect()
-        else await notify()
+        else await notify('goal_projection_changed')
         if (visit === 'leave before refresh') {
           render(null, container)
-          await notify()
-        }
-        release()
-        if (visit === 'leave before refresh') {
+          await notify('goal_projection_changed')
+          releaseMount()
           stopObserverStream()
           await observer
           await vi.runOnlyPendingTimersAsync()
           expect(reads).toEqual({ goals: 1, verification: 1 })
         } else {
+          releaseMount()
           await vi.waitFor(() => expect(container.textContent).toContain('Goal revision 2'))
           expect(reads).toEqual({ goals: 2, verification: 2 })
           expect(resourceCache.peek('work:goals:list')).toMatchObject({ kind: 'value', stale: false })
         }
-      } finally {
-        release()
-        stopObserverStream()
-        await observer
-        vi.useRealTimers()
-      }
-    },
-  )
+      },
+    )
+
+    it('refreshes each visible list on its first change and coalesces repeated changes', async () => {
+      await openGoals()
+      await notify('goals')
+      expect(reads).toEqual({ goals: 2, verification: 1 })
+      await notify('verification')
+      expect(reads).toEqual({ goals: 2, verification: 2 })
+      await notify('goals')
+      await notify('goals')
+      expect(reads).toEqual({ goals: 2, verification: 2 })
+      await vi.runOnlyPendingTimersAsync()
+      await vi.waitFor(() => expect(container.textContent).toContain('Goal revision 3'))
+      expect(reads).toEqual({ goals: 3, verification: 2 })
+    })
+
+    it('makes one verification read for duplicate frames when the response is absent', async () => {
+      await openGoals()
+      verificationStatus = 404
+      await notify('verification', 'verification')
+      await vi.waitFor(() => expect(resourceCache.peek('work:goals:verification')).toMatchObject({ kind: 'absent' }))
+      await vi.runOnlyPendingTimersAsync()
+      expect(reads).toEqual({ goals: 1, verification: 2 })
+    })
+
+    it('shows a slow Goal read while the next change is waiting to refresh it', async () => {
+      await openGoals()
+      nextGoalReply = new Promise<void>(resolve => { releaseUpdate = resolve })
+      await notify('goals')
+      await vi.advanceTimersByTimeAsync(400)
+      await notify('goals')
+      await vi.advanceTimersByTimeAsync(200)
+      expect(reads.goals).toBe(2)
+      releaseUpdate!()
+      await vi.waitFor(() => expect(container.textContent).toContain('Goal revision 2'))
+      expect(resourceCache.peek('work:goals:list')).toMatchObject({ kind: 'value', stale: true })
+      await vi.waitFor(() => {
+        expect(container.textContent).toContain('Goal revision 3')
+        expect(resourceCache.peek('work:goals:list')).toMatchObject({ kind: 'value', stale: false })
+      })
+    })
+  })
 
   it('Goals shows independent verification progress without treating a failed or partial queue as empty', async () => {
     const goal = {

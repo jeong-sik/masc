@@ -186,35 +186,35 @@ function refreshVerificationList(reason: FetchReason) {
 }
 
 function goalObserverRead(key: string, epoch: number, refresh: (reason: FetchReason) => Promise<unknown>) {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let pending = false
   let active = true
+  let queued = false
+  let lastNotice: number | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
 
   function read() {
-    pending = false
-    timer = setTimeout(endWindow, WORK_READ_COALESCE_MS)
-    void refresh('sse')
-  }
-
-  function endWindow() {
     timer = undefined
-    if (!active || !pending || !isEpochCurrent(epoch)) return
-    pending = false
-    const current = resourceCache.peek(key)
-    if (current?.kind !== 'value' || current.stale) read()
+    if (active && isEpochCurrent(epoch)) void refresh('sse')
   }
 
   return {
     schedule() {
-      if (!active || pending || !isEpochCurrent(epoch)) return
-      pending = true
-      if (timer !== undefined) return
+      if (!active || !isEpochCurrent(epoch)) return
+      const now = performance.now()
+      const idle = lastNotice === undefined || now - lastNotice >= WORK_READ_COALESCE_MS
+      lastNotice = now
+      if (queued || timer !== undefined) return
+      queued = true
       // The Observer invalidates a whole burst before delivering its frames.
-      // Start one read for that burst after every listener has run.
       queueMicrotask(() => {
+        queued = false
         if (!active || !isEpochCurrent(epoch)) return
-        if (resourceCache.peek(key)?.kind === 'value') read()
-        else timer = setTimeout(endWindow, WORK_READ_COALESCE_MS)
+        if (idle && resourceCache.peek(key)?.kind === 'value' && !resourceCache.isFetching(key)) {
+          read()
+          return
+        }
+        // A burst keeps the window anchored to its first pending change, so a
+        // slow read can settle before the next one replaces it.
+        timer = setTimeout(read, WORK_READ_COALESCE_MS)
       })
     },
     cancel() {

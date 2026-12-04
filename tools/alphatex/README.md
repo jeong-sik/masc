@@ -409,8 +409,9 @@ project's time signatures, the tempo curve, markers, and every audio event,
 audio part and MIDI part at its place. A MIDI part shows its notes over the
 part's pitch range. Pointing at an event shows its bar position, clock time
 and, for audio, its file and length, or for a MIDI part its note count and
-lowest and highest note, named as Cubase names them (middle C is C3). Chord track events
-are not read yet; a project with a chord track says so under the arrangement.
+lowest and highest note, named as Cubase names them (middle C is C3). Chord
+events are not read yet; a project whose chord track holds chords says so under
+the arrangement.
 Choose **프로젝트 폴더에서 파형 읽기** and pick the project folder to draw the
 waveforms. Each clip's file is found by name, preferring the folder Cubase
 stored; the files are read in the browser and are not uploaded. Uncompressed

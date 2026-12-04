@@ -297,7 +297,11 @@ export function readArrangement(archive, width) {
         if (node.name === 'MTrackList') stack.push(children(node.body))
         else if (node.name === 'MListNode') {
           try { entry.events = timedEvents(node.body, trackEvent) } catch (error) { partial(error) }
-        } else result.timelineComplete = false // chord events are not read
+        } else {
+          // A chord track lists its events like the others. Chord events are
+          // not read, so a chord track with any makes the timeline partial.
+          try { timedEvents(node.body, () => null) } catch (error) { partial(error) }
+        }
       } catch (error) {
         if (!(error instanceof UnreadableLayout)) throw error
         result.trackListComplete = false

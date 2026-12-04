@@ -52,14 +52,54 @@ class Reader {
   string() { return this.text(this.u32()) }
 }
 
+// Class names are ASCII identifiers. Reading one backwards stops at the first
+// byte that cannot belong to such a name.
+const classNameByte = byte => byte > 0x20 && byte < 0x7f
+
+// An archive token is one of:
+//   all ones minus one  declares a base class; the object's own token follows
+//   all ones            declares the object's class inline
+//   high bit set        names a class declared earlier, by offset from origin
+//   high bit clear      points back at an object already written, by the
+//                       offset of its length field from origin
 function archiveReader(chunk, width) {
   const origin = chunk.pos
+  const bytes = chunk.bytes
   const highBit = 1n << BigInt(width * 8 - 1)
   const inline = (highBit << 1n) - 1n
   function declaration(input) {
     const name = input.string()
     const version = Number(input.number(2))
     return { name, version }
+  }
+  function declared(at, end, markers) {
+    const symbol = new Reader(bytes, at, end)
+    if (!markers.includes(symbol.number(width))) throw new UnreadableLayout('Invalid Cubase class reference')
+    return { type: declaration(symbol), end: symbol.pos }
+  }
+  function classAt(token, before) {
+    const target = origin + Number(token ^ highBit)
+    if (target < origin || target >= before) throw new UnreadableLayout('Unknown Cubase class reference')
+    return declared(target, before, [inline, inline - 1n]).type
+  }
+  // The type of an earlier object sits right before its length field: either
+  // a class reference or the tail of an inline declaration.
+  function classBefore(length) {
+    if (length - width >= origin) {
+      const token = new Reader(bytes, length - width, length).number(width)
+      if (token & highBit && token !== inline && token !== inline - 1n) return classAt(token, length - width)
+    }
+    // The declaration ends with the name's NUL and a two-byte version.
+    const last = length - 3
+    if (last < origin || bytes[last] !== 0) throw new UnreadableLayout('Unknown Cubase object reference')
+    for (let name = last - 1; name - 4 - width >= origin && classNameByte(bytes[name]); name--) {
+      const head = new Reader(bytes, name - 4 - width, name)
+      if (head.number(width) === inline && head.u32() === last - name + 1) {
+        const found = declared(name - 4 - width, length, [inline])
+        if (found.end === length) return found.type
+      }
+    }
+    throw new UnreadableLayout('Unknown Cubase object reference')
   }
   return function record(input) {
     const start = input.pos
@@ -68,17 +108,12 @@ function archiveReader(chunk, width) {
       declaration(input)
       token = input.number(width)
     }
-    let type
-    if (token === inline) type = declaration(input)
-    else {
-      const target = origin + Number(token ^ highBit)
-      if (!(token & highBit) || target < origin || target >= start) throw new UnreadableLayout('Unknown Cubase class reference')
-      const symbol = new Reader(input.bytes, target, start)
-      const marker = symbol.number(width)
-      if (marker !== inline && marker !== inline - 1n) throw new UnreadableLayout('Invalid Cubase class reference')
-      type = declaration(symbol)
-    }
-    return { ...type, body: input.block(Number(input.number(width))) }
+    if (token === inline) return { ...declaration(input), body: input.block(Number(input.number(width))) }
+    if (token & highBit) return { ...classAt(token, start), body: input.block(Number(input.number(width))) }
+    const length = origin + Number(token)
+    if (length >= start) throw new UnreadableLayout('Unknown Cubase object reference')
+    const object = new Reader(bytes, length, start)
+    return { ...classBefore(length), body: object.block(Number(object.number(width))), shared: length }
   }
 }
 
@@ -86,7 +121,11 @@ const kinds = new Map([
   ['MFolderTrack', 'Folder'], ['MMidiTrackEvent', 'MIDI'], ['MAudioTrackEvent', 'Audio'],
   ['MInstrumentTrackEvent', 'Instrument'], ['MDrumTrackEvent', 'Drums'], ['MSamplerTrackEvent', 'Sampler'],
   ['MDeviceTrackEvent', 'Channel'], ['MGroupTrackEvent', 'Group'], ['MFxTrackEvent', 'FX'],
+  ['MMarkerTrackEvent', 'Marker'], ['MChordTrackEvent', 'Chord'],
 ])
+
+// Track nodes that begin with the track name.
+const namedNodes = new Set(['MTrackList', 'MListNode', 'MChordTrackNode'])
 
 function trackInventory(archive, width, tracks) {
   const record = archiveReader(archive, width)
@@ -104,6 +143,9 @@ function trackInventory(archive, width, tracks) {
     return { body, remaining: body.u32() }
   }
   const stack = [children(list.body)]
+  // A list may name a track that was archived elsewhere. Each object is
+  // listed once; a second reference would mean the list loops back on itself.
+  const listed = new Set()
   let complete = true
   while (stack.length) {
     const parent = stack.at(-1)
@@ -114,18 +156,23 @@ function trackInventory(archive, width, tracks) {
     }
     parent.remaining--
     const track = record(parent.body)
+    const depth = stack.length - 1
+    if (track.shared !== undefined) {
+      if (listed.has(track.shared)) { complete = false; continue }
+      listed.add(track.shared)
+    }
     // These conductor tracks store their own event structures in place of
     // the name-bearing list node used by the musical and folder tracks.
     if (track.name === 'MTempoTrackEvent' || track.name === 'MSignatureTrackEvent') {
-      tracks.push({ name: '', kind: track.name === 'MTempoTrackEvent' ? 'Tempo' : 'Time signature' })
+      tracks.push({ name: '', kind: track.name === 'MTempoTrackEvent' ? 'Tempo' : 'Time signature', depth })
       continue
     }
     try {
       track.body.take(2 + 3 * 8)
       const node = record(track.body)
-      if (!['MTrackList', 'MListNode'].includes(node.name)) { complete = false; continue }
+      if (!namedNodes.has(node.name)) { complete = false; continue }
       const name = node.body.string()
-      tracks.push({ name, kind: kinds.get(track.name) ?? track.name })
+      tracks.push({ name, kind: kinds.get(track.name) ?? track.name, depth })
       if (node.name === 'MTrackList') stack.push(children(node.body))
     } catch (error) {
       if (!(error instanceof UnreadableLayout)) throw error

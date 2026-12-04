@@ -3111,13 +3111,19 @@ let dashboard_bridge_rbac_and_sse_matrix () =
        | Masc_board_handlers.Board_access.Operator ->
          Alcotest.fail "multi-account Worker must get Workspace_member board access");
       (* Per-principal SSE visibility filtering (P1-2) *)
-      let check_sse label ~admin_sees ~worker_sees payload =
+      let keeper_about name =
+        match Engine_name.of_string name with
+        | Ok engine_name -> Masc.Sse.About.Keeper engine_name
+        | Error err -> Alcotest.fail (Authz_id.error_to_string err)
+      in
+      let check_sse label ~about ~admin_sees ~worker_sees payload =
         Alcotest.(check bool)
           (label ^ " (Admin)")
           admin_sees
           (Server_account_dashboard_bridge.observer_event_visible_to
              ~state:admin_auth.Server_account_dashboard_bridge.state
              admin_auth.Server_account_dashboard_bridge.caller
+             ~about
              payload);
         Alcotest.(check bool)
           (label ^ " (Worker owner)")
@@ -3125,10 +3131,12 @@ let dashboard_bridge_rbac_and_sse_matrix () =
           (Server_account_dashboard_bridge.observer_event_visible_to
              ~state:member_auth.Server_account_dashboard_bridge.state
              member_auth.Server_account_dashboard_bridge.caller
+             ~about
              payload)
       in
       check_sse
         "private keeper_chat_operation_event"
+        ~about:(keeper_about "member-owned-keeper")
         ~admin_sees:false
         ~worker_sees:true
         (`Assoc
@@ -3137,11 +3145,13 @@ let dashboard_bridge_rbac_and_sse_matrix () =
            ]);
       check_sse
         "private keeper_chat_appended"
+        ~about:(keeper_about "member-owned-keeper")
         ~admin_sees:false
         ~worker_sees:true
         (`Assoc [ "type", `String "keeper_chat_appended"; "name", `String "member-owned-keeper" ]);
       check_sse
         "private keeper_turn_preview_changed"
+        ~about:(keeper_about "member-owned-keeper")
         ~admin_sees:false
         ~worker_sees:true
         (`Assoc
@@ -3154,6 +3164,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
            ]);
       check_sse
         "a person's Keeper turn progress is owner-only"
+        ~about:(keeper_about "member-owned-keeper")
         ~admin_sees:false
         ~worker_sees:true
         (`Assoc
@@ -3164,11 +3175,13 @@ let dashboard_bridge_rbac_and_sse_matrix () =
            ]);
       check_sse
         "operator_snapshot is Admin-only"
+        ~about:Masc.Sse.About.Operators
         ~admin_sees:true
         ~worker_sees:false
         (`Assoc [ "type", `String "operator_snapshot" ]);
       check_sse
         "lane_addons operator visibility"
+        ~about:Masc.Sse.About.Workspace
         ~admin_sees:true
         ~worker_sees:false
         (`Assoc
@@ -3178,6 +3191,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
            ]);
       check_sse
         "lane_addons shared visibility"
+        ~about:Masc.Sse.About.Workspace
         ~admin_sees:true
         ~worker_sees:true
         (`Assoc
@@ -3187,13 +3201,15 @@ let dashboard_bridge_rbac_and_sse_matrix () =
            ]);
       check_sse
         "shared tui_v2_dataset_changed"
+        ~about:Masc.Sse.About.Workspace
         ~admin_sees:true
         ~worker_sees:true
         (`Assoc [ "type", `String "tui_v2_dataset_changed"; "dataset", `String "wiki" ]);
       check_sse
-        "approval:pending is Admin-only"
-        ~admin_sees:true
-        ~worker_sees:false
+        "approval:pending reaches the Keeper's readers"
+        ~about:(keeper_about "member-owned-keeper")
+        ~admin_sees:false
+        ~worker_sees:true
         (`Assoc
            [ "type", `String "approval:pending"
            ; "keeper_name", `String "member-owned-keeper"
@@ -3201,15 +3217,49 @@ let dashboard_bridge_rbac_and_sse_matrix () =
            ]);
       check_sse
         "keeper_tool_call is owner-only"
+        ~about:(keeper_about "member-owned-keeper")
         ~admin_sees:false
         ~worker_sees:true
         (`Assoc
            [ "type", `String "keeper_tool_call"
            ; "keeper_name", `String "member-owned-keeper"
            ]);
+      (* RFC keeper-events-reach-their-readers §6-2: the owner now reads the
+         Keeper's state events and agent_core events the name lists left out. *)
+      List.iter
+        (fun (label, payload) ->
+          check_sse label ~about:(keeper_about "member-owned-keeper") ~admin_sees:false
+            ~worker_sees:true payload)
+        [ ( "keeper_row_changed reaches the Keeper's readers"
+          , `Assoc [ "type", `String "keeper_row_changed"; "name", `String "member-owned-keeper" ] )
+        ; ( "fusion_run_status reaches the Keeper's readers"
+          , `Assoc
+              [ "type", `String "fusion_run_status"
+              ; "keeper", `String "member-owned-keeper"
+              ; "summary", `String "private fusion answer"
+              ] )
+        ; ( "a Keeper-scoped dataset change reaches the Keeper's readers"
+          , `Assoc
+              [ "type", `String "workspace_dataset_changed"
+              ; "dataset", `String "keeper_metrics"
+              ; "keeper", `String "member-owned-keeper"
+              ] )
+        ; ( "an agent_core event reaches the Keeper's readers"
+          , `Assoc
+              [ "type", `String "agent_core:tool_called"
+              ; "agent_name", `String "member-owned-keeper"
+              ] )
+        ];
+      check_sse
+        "runtime_param_changed reaches Admin sessions alone"
+        ~about:Masc.Sse.About.Operators
+        ~admin_sees:true
+        ~worker_sees:false
+        (`Assoc [ "type", `String "runtime_param_changed"; "param_key", `String "turn.timeout" ]);
       (* D4 / #55931: lane_addons keeper visibility for a Person Keeper is Owner-only (Admin denied). *)
       check_sse
         "lane_addons Person keeper visibility is Owner-only"
+        ~about:Masc.Sse.About.Workspace
         ~admin_sees:false
         ~worker_sees:true
         (`Assoc
@@ -3303,11 +3353,13 @@ let dashboard_bridge_rbac_and_sse_matrix () =
         (Server_account_dashboard_bridge.observer_event_visible_to
            ~state:state_with_op
            admin_auth.Server_account_dashboard_bridge.caller
+           ~about:(keeper_about "op-fleet-keeper")
            (`Assoc [ "type", `String "keeper_chat_appended"; "name", `String "op-fleet-keeper" ])
          && not
               (Server_account_dashboard_bridge.observer_event_visible_to
                  ~state:state_with_op
                  member_auth.Server_account_dashboard_bridge.caller
+                 ~about:(keeper_about "op-fleet-keeper")
                  (`Assoc [ "type", `String "keeper_chat_appended"; "name", `String "op-fleet-keeper" ])));
       (match
          Server_account_dashboard_bridge.board_reader_of
@@ -3375,6 +3427,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
         (Server_account_dashboard_bridge.observer_event_visible_to
            ~state:state_with_op
            admin_pat_auth.Server_account_dashboard_bridge.caller
+           ~about:Masc.Sse.About.Workspace
            (`Assoc
               [ "type", `String "workspace_dataset_changed"
               ; "dataset", `String "lane_addons"
@@ -3396,6 +3449,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
          Alcotest.fail "Admin PAT must remain Workspace_member");
       check_sse
         "unknown SSE event fails closed"
+        ~about:Masc.Sse.About.Workspace
         ~admin_sees:false
         ~worker_sees:false
         (`Assoc [ "type", `String "future_unclassified_event" ]);
@@ -3440,15 +3494,16 @@ let dashboard_bridge_rbac_and_sse_matrix () =
             , `Assoc [ "type", `String "board_changed"; "event_type", `String "board.changed" ] )
           ]
       in
-      check_sse "raw Direct notifications/board is blocked fail-closed" ~admin_sees:false ~worker_sees:false direct_board_payload;
-      check_sse "raw comment_added notifications/board is blocked fail-closed" ~admin_sees:false ~worker_sees:false comment_board_payload;
-      check_sse "already-opaque board_changed is visible" ~admin_sees:true ~worker_sees:true opaque_board_payload;
+      check_sse "raw Direct notifications/board is blocked fail-closed" ~about:Masc.Sse.About.Workspace ~admin_sees:false ~worker_sees:false direct_board_payload;
+      check_sse "raw comment_added notifications/board is blocked fail-closed" ~about:Masc.Sse.About.Workspace ~admin_sees:false ~worker_sees:false comment_board_payload;
+      check_sse "already-opaque board_changed is visible" ~about:Masc.Sse.About.Workspace ~admin_sees:true ~worker_sees:true opaque_board_payload;
       List.iter
         (fun (label, (auth : Server_account_dashboard_bridge.authorized)) ->
           match
             Server_account_dashboard_bridge.project_observer_event
               ~state:auth.state
               auth.caller
+              ~about:Masc.Sse.About.Workspace
               ~event_id:42
               ~frame:"raw-direct-frame-must-not-escape"
               ~payload:direct_board_payload
@@ -3478,6 +3533,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
         (Server_account_dashboard_bridge.project_observer_event
            ~state:admin_auth.state
            admin_auth.caller
+           ~about:(keeper_about "member-owned-keeper")
            ~event_id:43
            ~frame:"id: 43\ndata: {}\n\n"
            ~payload:
@@ -3491,6 +3547,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
         (Server_account_dashboard_bridge.project_observer_event
            ~state:member_auth.state
            member_auth.caller
+           ~about:(keeper_about "member-owned-keeper")
            ~event_id:43
            ~frame:"id: 43\ndata: {}\n\n"
            ~payload:
@@ -3625,11 +3682,6 @@ let account_observer_retires_with_workspace () =
       let marker = "account-observer-resumed-event" in
       Masc.Sse.broadcast_to ~about:Masc.Sse.About.Workspace (Masc.Sse.Instance_observers first.instance_id)
         (`Assoc [ "type", `String "workspace_dataset_changed"; "dataset", `String marker ]);
-      (* No hub session receives this one; the account observer replays it
-         and judges it for its caller. *)
-      let unsessioned = "private-row-replayed-to-the-account-observer" in
-      Masc.Sse.broadcast_to ~about:Masc.Sse.About.Workspace Masc.Sse.Account_observers
-        (`Assoc [ "type", `String "workspace_dataset_changed"; "dataset", `String unsessioned ]);
       let headers = Sse_wire.observer_cursor_headers (Some cursor) in
       let resumed, output, close_resumed = open_observer ~headers in
       Alcotest.(check bool) "matching cursor resumes" true (resumed.replay = Sse_wire.Resumed);
@@ -3643,7 +3695,6 @@ let account_observer_retires_with_workspace () =
           wait ())
       in
       await_frame output close_resumed marker;
-      await_frame output close_resumed unsessioned;
       let unscoped, reset_output, close_unscoped =
         open_observer ~headers:[ "Last-Event-ID", string_of_int cursor.event_id ]
       in
@@ -3651,8 +3702,7 @@ let account_observer_retires_with_workspace () =
         (unscoped.replay = Sse_wire.Reset Sse_wire.Unscoped_cursor);
       await_frame reset_output close_unscoped "observer_resync_required";
       Alcotest.(check bool) "no unscoped replay" false
-        (contains ~sub:marker (Buffer.contents reset_output)
-         || contains ~sub:unsessioned (Buffer.contents reset_output));
+        (contains ~sub:marker (Buffer.contents reset_output));
       replace_workspace ();
       await_close close_first;
       await_close close_resumed;
@@ -5571,8 +5621,8 @@ let hub_keeper_events_reach_only_their_readers () =
           in
           (* The events, each from the producer that sends it in production. *)
           let cursor_id = Masc.Sse.current_id () in
-          Masc.Keeper_chat_broadcast.chat_appended ~target:Masc.Sse.Observers ~keeper_name:owned_name ();
-          Masc.Keeper_chat_broadcast.chat_appended ~target:Masc.Sse.Observers ~keeper_name:fleet_name ();
+          Masc.Keeper_chat_broadcast.chat_appended ~keeper_name:owned_name ();
+          Masc.Keeper_chat_broadcast.chat_appended ~keeper_name:fleet_name ();
           ignore
             (Masc.Keeper_approval_queue_projection.record_pending
                ~call_summary:None
@@ -5705,7 +5755,7 @@ let hub_keeper_events_reach_only_their_readers () =
               ~body:{|{"cause":"operational"}|}
           in
           Alcotest.(check int) ("the second Admin lowers the first: " ^ lowered.body) 200 lowered.status;
-          Masc.Keeper_chat_broadcast.chat_appended ~target:Masc.Sse.Observers ~keeper_name:fleet_name ();
+          Masc.Keeper_chat_broadcast.chat_appended ~keeper_name:fleet_name ();
           let after_lowering = "hub-topic-after-lowering" in
           sentinel after_lowering;
           await admin_observer after_lowering;

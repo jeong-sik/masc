@@ -8,6 +8,7 @@
 
 import { html } from 'htm/preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { isLoopbackHostname } from '../../api/core'
 import {
   fetchPublishedArtifact,
   fetchWorkspacePublishedArtifact,
@@ -34,11 +35,16 @@ export type ArtifactShareOutcome =
 const REACH_OF_A_SHARE =
   '링크를 아는 사람은 로그인 없이, 지금 있는 모든 버전과 앞으로 올라오는 버전을 JSON 으로 읽습니다.'
 
-const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]'])
+const NEWER_REVISION_ON = '새 버전이 올라와서 공유를 켜지 않았습니다. 다시 누르면 새 버전도 함께 공개됩니다.'
+const NEWER_REVISION_OFF = '새 버전이 올라와서 공유를 끄지 않았습니다. 다시 누르면 끕니다.'
+const CHANGE_UNCONFIRMED = '공유 변경 결과를 확인하지 못했습니다. 서버의 현재 상태를 다시 읽습니다.'
+
+/** A refusal this module words for the reader. Any other failure is a transport detail, which goes to the console. */
+class ShareNotSent extends Error {}
 
 /** A link on such a host opens only on the computer that copied it. */
 export function opensOnlyOnThisComputer(hostname: string): boolean {
-  return LOOPBACK_HOSTS.has(hostname) || hostname.endsWith('.localhost')
+  return isLoopbackHostname(hostname) || hostname.endsWith('.localhost')
 }
 
 /** The link a reader without an account uses. It answers the document as JSON. */
@@ -57,14 +63,14 @@ export async function changeArtifactShare(
   const workspace = { basePath: precondition.value.base_path, mascRoot: precondition.value.masc_root }
   const latest = await fetchWorkspacePublishedArtifact(id, undefined, workspace)
   if (latest.shared === undefined || latest.share_version === undefined) {
-    throw new Error('서버가 이 문서의 공유 상태를 알려 주지 않았습니다.')
+    throw new ShareNotSent('서버가 이 문서의 공유 상태를 알려 주지 않았습니다.')
   }
   if (latest.shared === shared) {
     return { kind: 'unchanged', current: { shared: latest.shared, version: latest.share_version } }
   }
   const sha256 = latest.artifact.body._blob.sha256
   if (shared) {
-    if (latestShown === null) throw new Error('이 문서의 본문 해시를 읽지 못해 공유를 켜지 않았습니다.')
+    if (latestShown === null) throw new ShareNotSent('이 문서의 본문 해시를 읽지 못해 공유를 켜지 않았습니다.')
     // Sharing covers every revision, so turning it on stops when one was published after the page read the document.
     if (latest.artifact.revision !== latestShown.revision || sha256 !== latestShown.sha256) {
       return { kind: 'newer_revision' }
@@ -96,14 +102,18 @@ async function readArtifactShare(id: string): Promise<ArtifactShareState> {
   }
 }
 
-function outcomeNotice(outcome: Exclude<ArtifactShareOutcome, { kind: 'newer_revision' }>): {
+function outcomeNotice(
+  outcome: Exclude<ArtifactShareOutcome, { kind: 'newer_revision' }>,
+  turningOn: boolean,
+): {
   readonly message: string
   readonly tone: 'success' | 'warning'
 } {
   if (outcome.kind === 'conflict') {
-    return outcome.publicationMoved
-      ? { message: '새 버전이 올라와서 공유를 바꾸지 않았습니다. 새 버전을 확인한 뒤 다시 눌러 주세요.', tone: 'warning' }
-      : { message: '다른 변경이 먼저 적용되어 요청을 적용하지 않았습니다.', tone: 'warning' }
+    if (!outcome.publicationMoved) {
+      return { message: '다른 변경이 먼저 적용되어 요청을 적용하지 않았습니다.', tone: 'warning' }
+    }
+    return { message: turningOn ? NEWER_REVISION_ON : NEWER_REVISION_OFF, tone: 'warning' }
   }
   if (outcome.current.shared) {
     return { message: `외부 공유가 켜져 있습니다. ${REACH_OF_A_SHARE}`, tone: 'success' }
@@ -114,16 +124,25 @@ function outcomeNotice(outcome: Exclude<ArtifactShareOutcome, { kind: 'newer_rev
 export function ArtifactShareControl(props: {
   readonly artifactId: string
   readonly latestShown: ArtifactRevisionRef | null
-  /** `'unknown'` when the server's answer did not say. */
-  readonly initial: ArtifactShareState
+  /**
+   * What the server last said, `'unknown'` when it did not say. The page holds it, not the control:
+   * the draft editor takes this control's place while it is open, and the control that comes back
+   * must show what the server holds, not what the page read before the change.
+   */
+  readonly share: ArtifactShareState
   readonly canManage: boolean
+  /**
+   * The control learned the server's state, from an answer or a read. The page keeps it for the control that
+   * is drawn next, if it still shows that artifact. The control reports also after it is gone.
+   */
+  readonly onShare: (artifactId: string, share: ArtifactShareState) => void
   /**
    * The page's own copy of the document may be older than the server's: read it again. The control
    * calls this also after it is gone, when it can no longer show what the server answered.
    */
   readonly onReread: (artifactId: string) => void
 }) {
-  const [share, setShare] = useState<ArtifactShareState>(props.initial)
+  const share = props.share
   const [busy, setBusy] = useState(false)
   // Two clicks can arrive before the render that disables the button.
   const inFlight = useRef(false)
@@ -137,7 +156,6 @@ export function ArtifactShareControl(props: {
   const toggle = async () => {
     if (inFlight.current || share === 'unknown') return
     const turningOn = !share.shared
-    if (turningOn && props.latestShown === null) return
     const epoch = currentSessionEpoch()
     const sameSession = () => isEpochCurrent(epoch)
     inFlight.current = true
@@ -148,25 +166,31 @@ export function ArtifactShareControl(props: {
       if (!sameSession()) return
       if (outcome.kind === 'newer_revision') {
         reread = true
-        pushShellToast('새 버전이 올라와서 공유를 켜지 않았습니다. 새 버전을 확인한 뒤 다시 눌러 주세요.', 'warning')
+        pushShellToast(NEWER_REVISION_ON, 'warning')
         return
       }
       reread = outcome.kind === 'conflict'
-      if (mounted.current) setShare(outcome.current)
-      const notice = outcomeNotice(outcome)
+      props.onShare(props.artifactId, outcome.current)
+      const notice = outcomeNotice(outcome, turningOn)
       pushShellToast(notice.message, notice.tone)
     } catch (error) {
       if (!sameSession()) return
-      pushShellToast(error instanceof Error ? error.message : '외부 공유를 바꾸지 못했습니다.', 'error')
+      if (error instanceof ShareNotSent) {
+        pushShellToast(error.message, 'error')
+      } else {
+        // A transport error names the request and its status. The reader gets what to expect next.
+        console.warn('[artifact-share] the change could not be confirmed', error)
+        pushShellToast(CHANGE_UNCONFIRMED, 'error')
+      }
       // The request may have reached the server, so show what it holds now.
       const now = await readArtifactShare(props.artifactId)
-      if (mounted.current && sameSession()) setShare(now)
+      if (sameSession()) props.onShare(props.artifactId, now)
     } finally {
       inFlight.current = false
       if (mounted.current) setBusy(false)
       // Gone before the answer came: the page may show the document as it was before the change.
       else if (sameSession()) reread = true
-      if (reread && sameSession()) props.onReread(props.artifactId)
+      if (reread) props.onReread(props.artifactId)
     }
   }
 
@@ -178,7 +202,7 @@ export function ArtifactShareControl(props: {
     const now = await readArtifactShare(props.artifactId)
     inFlight.current = false
     if (!mounted.current || !isEpochCurrent(epoch)) return
-    setShare(now)
+    props.onShare(props.artifactId, now)
     setBusy(false)
   }
 

@@ -396,6 +396,12 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     void loadDocument(artifactId, shown.revision, ctrl.signal)
   }, [loadDocument])
 
+  // The share state is the artifact's, not the revision's. The control reports each answer of the server here,
+  // so the document keeps it when the draft editor takes the control's place and gives it back later.
+  const adoptShare = useCallback((artifactId: string, share: ArtifactShareState) => {
+    setDoc((current) => (current !== null && current.artifact.id === artifactId ? { ...current, share } : current))
+  }, [])
+
   useEffect(() => {
     shownRef.current = { id: selectedId, revision: selectedRevision }
     docAbortRef.current?.abort()
@@ -418,14 +424,17 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const needsHtmlMediaHydration = doc !== null
     && doc.artifact.format === 'html'
     && containsWorkspaceMediaRef(doc.content)
+  // The effect below reads the body, not the document: a new `doc` that holds the same body, as when
+  // the share state changes, must not hydrate it again.
+  const htmlContent = doc !== null && doc.artifact.format === 'html' ? doc.content : null
 
   useEffect(() => {
-    if (!doc || !htmlDocKey || !needsHtmlMediaHydration) {
+    if (htmlContent === null || !htmlDocKey || !needsHtmlMediaHydration) {
       setHtmlHydration(null)
       return undefined
     }
     const controller = new AbortController()
-    void hydrateSandboxedHtmlMedia(doc.content, {
+    void hydrateSandboxedHtmlMedia(htmlContent, {
       epoch,
       signal: controller.signal,
     }).then((res) => {
@@ -443,7 +452,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     return () => {
       controller.abort()
     }
-  }, [doc, epoch, htmlDocKey, needsHtmlMediaHydration])
+  }, [htmlContent, epoch, htmlDocKey, needsHtmlMediaHydration])
 
   const resolveCheckState = useCallback((item: PublishedArtifactItem): ArtifactCheckState | null => {
     if (!checksList || !item.sha256) return null
@@ -961,6 +970,11 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const detailContent = activeEditorId && activeArtifact
     ? html`
         <div class="kn-detail-pad">
+          ${doc !== null && doc.share !== 'unknown' && doc.share.shared && html`
+            <div class="kn-notice kn-notice--warn" role="status" data-testid="artifact-editor-share-notice">
+              외부 공유 중입니다. 발행하면 새 버전이 로그인 없이 바로 공개됩니다.
+            </div>
+          `}
           <${ArtifactDraftEditor}
             key=${activeArtifact.id}
             artifactId=${activeArtifact.id}
@@ -997,11 +1011,12 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
               </div>
               <div class="kn-actions">
                 <${ArtifactShareControl}
-                  key=${`${doc.artifact.id}:${doc.share === 'unknown' ? 'unknown' : `${doc.share.version}:${doc.share.shared}`}`}
+                  key=${doc.artifact.id}
                   artifactId=${doc.artifact.id}
                   latestShown=${latestShownRevision(doc)}
-                  initial=${doc.share}
+                  share=${doc.share}
                   canManage=${canManageArtifacts}
+                  onShare=${adoptShare}
                   onReread=${rereadShown}
                 />
                 ${canManageArtifacts && activeCheckState && activeCheckState.kind === 'known' && html`

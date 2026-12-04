@@ -8,13 +8,6 @@ let operator_severity_to_string = function
   | Sev_warn -> "warn"
   | Sev_info -> "info"
 
-let operator_severity_of_string_opt = function
-  | "critical" -> Some Sev_critical
-  | "bad" -> Some Sev_bad
-  | "warn" -> Some Sev_warn
-  | "info" -> Some Sev_info
-  | _ -> None
-
 let operator_severity_of_failure_envelope
     (sev : Failure_envelope.severity) : operator_severity =
   match sev with
@@ -43,24 +36,12 @@ type recommended_action = {
   suggested_payload : Yojson.Safe.t;
 }
 
-(* Every level ranks above 0, which [severity_rank_of_string] keeps for a
-   string that is not a severity at all. An informational row that ranked with
-   the unrecognized ones would sort as if the wire had said nothing. *)
+(* Higher is more severe; comparators sort descending by this rank. *)
 let severity_rank = function
   | Sev_critical -> 4
   | Sev_bad -> 3
   | Sev_warn -> 2
   | Sev_info -> 1
-
-(* The wire carries [operator_severity_to_string]'s output, so ranking a
-   serialized severity means decoding it first. Ranking the raw string
-   instead used to collapse "critical" and "bad" onto the same value. An
-   unrecognized string ranks 0 — it is not an [operator_severity]. *)
-let severity_rank_of_string raw =
-  match operator_severity_of_string_opt (String.lowercase_ascii (String.trim raw)) with
-  | Some severity -> severity_rank severity
-  | None -> 0
-;;
 
 let compare_attention (a : attention_item) (b : attention_item) =
   let by_severity = Int.compare (severity_rank b.severity) (severity_rank a.severity) in

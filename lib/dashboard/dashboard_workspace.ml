@@ -73,6 +73,10 @@ let unique_preserving_order xs =
   loop [] [] xs
 ;;
 
+(* Every agent name this message mentions: the typed [mention] field first,
+   then [@word] tokens parsed from the body, deduplicated in order. Private to
+   this module. A dashboard read model that needs mentions adds this to the
+   [.mli] rather than growing its own content scanner (#27324). *)
 let mentions_of_message (msg : Masc_domain.message) =
   let body_mentions =
     msg.content |> words |> List.filter_map mention_of_word

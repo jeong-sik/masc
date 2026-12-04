@@ -9,9 +9,6 @@ type operator_severity = Sev_critical | Sev_bad | Sev_warn | Sev_info
 
 val operator_severity_to_string : operator_severity -> string
 
-(** Safe reverse: [None] on unknown input. *)
-val operator_severity_of_string_opt : string -> operator_severity option
-
 val operator_severity_of_failure_envelope :
   Failure_envelope.severity -> operator_severity
 
@@ -43,13 +40,8 @@ type recommended_action = {
 (** {1 Thresholds and ranking} *)
 
 (** [Sev_critical → 4], [Sev_bad → 3], [Sev_warn → 2], [Sev_info → 1]. Used
-    for descending-severity comparators; 0 is reserved for a string that is
-    not a severity. *)
+    for descending-severity comparators. *)
 val severity_rank : operator_severity -> int
-
-(** [severity_rank_of_string raw] decodes a serialized severity and ranks it.
-    Anything that is not an [operator_severity] ranks 0. *)
-val severity_rank_of_string : string -> int
 
 (** Compare attention items: primary by descending severity rank,
     then by [target_id] (None last), then by [kind]. *)
@@ -83,10 +75,7 @@ val summary_of_recommendations :
 
 (** {1 Target type normalisation} *)
 
-(** [true] for the canonical ["workspace"] target type. *)
-val is_workspace_target_type : string -> bool
-
-(** Accepts [None] → [Ok "workspace"]; [Some raw] is trimmed + lowercased, then
-    checked via {!is_workspace_target_type}. Otherwise returns the canonical
-    workspace-target validation error. *)
+(** Accepts [None] → [Ok "workspace"]; [Some raw] is trimmed + lowercased, and
+    is accepted only when the result is the canonical ["workspace"] target
+    type. Otherwise returns the canonical workspace-target validation error. *)
 val normalize_digest_target_type : string option -> (string, string) result

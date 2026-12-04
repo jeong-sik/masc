@@ -140,12 +140,6 @@ let dashboard_entries =
       "Execution-trust surface compute timeout (floor 1)";
     entry ~default:"3600.0" "MASC_DASHBOARD_KEEPER_ACTION_STALE_SEC"
       "Keeper action-age threshold (seconds, 1 hour)";
-    entry ~default:"300.0" "MASC_DASHBOARD_SIGNAL_LIVE_SEC"
-      "Duration for signal to count as live (seconds, 5 min)";
-    entry ~default:"600.0" "MASC_DASHBOARD_SIGNAL_QUIET_SEC"
-      "Duration for borderline quiet warning (seconds, 10 min)";
-    entry ~default:"1200.0" "MASC_DASHBOARD_SIGNAL_STALE_SEC"
-      "Duration after which a signal is stale (seconds, 20 min)";
     entry ~default:"8" "MASC_DASHBOARD_SHELL_LIGHT_TIMEOUT_SEC"
       "Shell render timeout — light path (floor 0.5)";
     entry ~default:"30" "MASC_DASHBOARD_SHELL_PREWARM_TIMEOUT_SEC"

@@ -200,9 +200,11 @@ def run(args):
                         and health["build"]["binary_commit_source"] == "embedded"
                         and health["build"]["executable_sha256"] == identity["sha256"][binary.name]
                         and health["keeper_fibers"] == 0, "server identity or isolation mismatch")
-                # Persist ordinary agent records in this owned workspace. The
-                # fixed old signal makes every worker visible as needing
-                # attention, without launching Keeper fibers or model calls.
+                # Persist ordinary agent records in this owned workspace: the
+                # execution payload then carries one agent row per record,
+                # without launching Keeper fibers or model calls. The server
+                # copies the timestamps into the row as written; nothing
+                # classifies a row by their age.
                 workers = [{"id": None, "name": f"fixture-worker-{n:04d}",
                             "agent_type": "fixture", "status": "active", "capabilities": [],
                             "current_task": None, "session_bound_at": "2001-09-09T01:46:40Z",

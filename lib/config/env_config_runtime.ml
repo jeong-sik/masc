@@ -470,24 +470,9 @@ module Agent_core_sse = struct
   let drain_interval_sec = 2.0
 end
 
-(** {1 Dashboard Signal Thresholds} *)
+(** {1 Dashboard thresholds + render budgets} *)
 
 module Dashboard = struct
-  (** Signal-age guardrail thresholds (seconds).
-      Configurable via environment for runtime tuning without recompilation. *)
-
-  (** Duration (seconds) after which a signal is considered stale. Default: 1200 (20 min). *)
-  let signal_stale_sec =
-    get_float ~default:1200.0 "MASC_DASHBOARD_SIGNAL_STALE_SEC"
-
-  (** Duration (seconds) for borderline "quiet" warning. Default: 600 (10 min). *)
-  let signal_quiet_sec =
-    get_float ~default:600.0 "MASC_DASHBOARD_SIGNAL_QUIET_SEC"
-
-  (** Duration (seconds) for a signal to count as "live". Default: 300 (5 min). *)
-  let signal_live_sec =
-    get_float ~default:300.0 "MASC_DASHBOARD_SIGNAL_LIVE_SEC"
-
   (** Keeper action-age threshold (seconds). Default: 3600 (1 hour). *)
   let keeper_action_stale_sec =
     get_float ~default:3600.0 "MASC_DASHBOARD_KEEPER_ACTION_STALE_SEC"

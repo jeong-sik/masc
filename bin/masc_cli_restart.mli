@@ -10,7 +10,11 @@ val run :
     host-UID kernel lease + port announcement authority. Any other holder of
     the port or the workspace is refused untouched, an owner that announces
     nothing is refused by its pid, and so is a [host] that is not an IP address
-    or that 127.0.0.1 cannot reach. The replacement is
+    or that 127.0.0.1 cannot reach. Before the running server is asked to stop,
+    this build reads the stores whose policy can refuse boot and judges the
+    runtime.toml the replacement would read as an install does
+    ({!Runtime_toml_judgment.judge}); either refusal leaves the server running.
+    The replacement is
     [masc start --wait-for-previous-owner] when a server was asked to stop and
     plain [masc start] when none ran, spawned in a session of its own (no
     controlling terminal, so it serves rather than supervises) with its output

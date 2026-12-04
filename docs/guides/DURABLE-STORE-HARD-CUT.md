@@ -17,7 +17,9 @@ _build/default/bin/deployment_preflight_helper.exe validate-stores \
 the full deployment gate under the workspace writer lease. The container
 entrypoint uses that gate. Before asking a running server to stop, `masc restart`
 uses the replacement build to read the stores whose policy can refuse boot.
-On refusal it reports the files and leaves the server running. The scan observes
+On refusal it reports the files and leaves the server running. It judges the
+`runtime.toml` the replacement would read as `install-local-build.sh` does, and
+a refusal there also leaves the server running. The scan observes
 the state at that moment while writers are active. Boot checks again under the
 workspace lease. The full audit remains an explicit command and also covers
 `Preflight_only` stores. These checks leave stored data where it is.

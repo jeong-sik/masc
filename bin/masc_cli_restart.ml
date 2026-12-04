@@ -19,6 +19,7 @@ type refusal =
   | Server_without_answer of { pid : int }
   | Owner_unverifiable of string
   | Replacement_stores_refused of Store_boot.refusal list
+  | Replacement_runtime_config_refused of Runtime_toml_judgment.refusal
   | Stop_refused of { pid : int; error : Upgrade.error }
   | Log_unopenable of { path : string; reason : string }
   | Spawn_failed of string
@@ -143,6 +144,12 @@ let refusal_message ~run_dir ~base_path ~port = function
     "Restart left the running server in place because the replacement cannot read its stores.\n"
     ^ Store_boot.refusal_to_string failures
     ^ "\nSee the changelog's Fresh state required entry for the affected store."
+  | Replacement_runtime_config_refused refusal ->
+    "Restart left the running server in place because this build refuses the runtime.toml \
+     the replacement would read, as an install would.\n"
+    ^ Runtime_toml_judgment.refusal_to_string refusal
+    ^ "\nEdit the file and run restart again. The changelog's Upgrade notes name the keys \
+       a release stops reading."
   | Stop_refused { pid = (_ : int); error = Upgrade.Not_confirmed { listener; departure } } ->
     Upgrade.departure_sentence listener departure ^ " Nothing was stopped or started."
   | Stop_refused { pid; error = Upgrade.Admin_required } ->
@@ -270,6 +277,16 @@ let check_replacement_stores ~base_path =
   |> Result.map (fun (_ : Store_boot.examination) -> ())
   |> Result.map_error (fun refusals -> Replacement_stores_refused refusals)
 
+(* The replacement is spawned with this process's environment and BasePath, so
+   the file judged here is the one it reads. Removing a key from the build is a
+   hard cut, and a workspace file written by an older build may still hold it:
+   boot would then refuse to start after the running server had already
+   stopped. *)
+let check_replacement_runtime_config ~base_path =
+  Runtime_toml_judgment.judge ~base_path ~allow_empty_workspace:false
+  |> Result.map (fun (_ : Runtime_toml_judgment.acceptance) -> ())
+  |> Result.map_error (fun refusal -> Replacement_runtime_config_refused refusal)
+
 let replace ~clock ~run_dir ~base_path ~port ~host ~log_path =
   let open Result.Syntax in
   let* () = check_host host in
@@ -282,6 +299,7 @@ let replace ~clock ~run_dir ~base_path ~port ~host ~log_path =
       Ok []
     | This_workspace { version; pid } ->
       let* () = check_replacement_stores ~base_path in
+      let* () = check_replacement_runtime_config ~base_path in
       let* () =
         Upgrade.stop_account_server ~run_dir ~base_path ~port ~expected_pid:pid ()
         |> Result.map_error (fun error -> Stop_refused { pid; error })

@@ -2337,13 +2337,22 @@ type 'a appended_read =
 
 let inspect_snapshot_result paths =
   let open Result.Syntax in
+  let paths_by_identity = Hashtbl.create 16 in
   let rec inspect acc = function
     | [] -> Ok (List.rev acc)
     | path :: rest ->
       let* stats = inspect_path_result path in
       (match non_regular_file_kind_of_stats stats with
        | Some kind -> Error (Non_regular_file { path; kind })
-       | None -> inspect ((path, stats) :: acc) rest)
+       | None ->
+         let identity = stats.Unix.st_dev, stats.Unix.st_ino in
+         match Hashtbl.find_opt paths_by_identity identity with
+         | Some other ->
+           Error (Io_error { operation = Inspect; path;
+                             detail = "same dated JSONL file as " ^ other })
+         | None ->
+           Hashtbl.add paths_by_identity identity path;
+           inspect ((path, stats) :: acc) rest)
   in
   inspect [] paths
 ;;

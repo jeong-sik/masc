@@ -43,6 +43,17 @@ def check_dated_evidence(binary, base):
         *(f"1 [tool {segment}] ok duration_ms=1" for segment in ordered),
     ], result.stdout
 
+    # Two regular names can point at one physical receipt or tool-call file.
+    for store, hidden, visible in ((receipts, "[receipt ", "[tool "),
+                                   (tools, "[tool ", "[receipt ")):
+        alias = store / "03.998.jsonl"
+        alias.hardlink_to(store / "03.jsonl")
+        duplicate = trace(binary, base)
+        assert duplicate.returncode == 1 and hidden not in duplicate.stdout, duplicate.stdout
+        assert visible in duplicate.stdout and "03.998.jsonl" in duplicate.stderr
+        assert "03.jsonl" in duplicate.stderr and "same dated JSONL file" in duplicate.stderr
+        alias.unlink()
+
     (receipts / "03.jsonl").write_text("broken json\n")
     result = trace(binary, base)
     assert result.returncode == 1 and "03.jsonl" in result.stderr, result.stderr

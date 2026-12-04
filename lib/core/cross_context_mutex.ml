@@ -87,3 +87,27 @@ let try_with_lock t f =
   then Some (Fun.protect ~finally:(fun () -> release t) f)
   else None
 ;;
+
+(* [holds] is set in the same scheduler step as the acquisition, with no
+   suspension between the two, so it is the truth about the lock whatever
+   [Eio.Fiber.first] reports: the waiting fiber may acquire after
+   [stop_waiting] has already returned, and a cancelled caller raises even
+   though the waiting fiber acquired. *)
+let with_lock_until t ~stop_waiting f =
+  let holds = ref (try_acquire t) in
+  if not !holds
+  then (
+    match
+      Eio.Fiber.first
+        (fun () ->
+           acquire_eio t;
+           holds := true)
+        stop_waiting
+    with
+    | () -> ()
+    | exception exn ->
+      let backtrace = Printexc.get_raw_backtrace () in
+      if !holds then release t;
+      Printexc.raise_with_backtrace exn backtrace);
+  if !holds then Some (Fun.protect ~finally:(fun () -> release t) f) else None
+;;

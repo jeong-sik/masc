@@ -23,6 +23,13 @@ val try_with_lock : t -> (unit -> 'a) -> 'a option
     it, without waiting. Cancellation and callback exceptions release the lock
     before propagating. *)
 
+val with_lock_until : t -> stop_waiting:(unit -> unit) -> (unit -> 'a) -> 'a option
+(** {!with_lock} for an Eio fiber that waits no longer than [stop_waiting]
+    takes to return. [None] means [stop_waiting] returned while another holder
+    still held the lock: [f] did not run and the lock is not held. When the
+    lock is free at the call, [stop_waiting] is not called. Cancellation and
+    callback exceptions release the lock before propagating. *)
+
 val with_durable_lock : t -> (unit -> 'a) -> 'a
 (** Serialize a durable transaction across Eio fibers, system threads, and
     Domains.

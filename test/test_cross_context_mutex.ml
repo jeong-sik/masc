@@ -210,6 +210,153 @@ let test_durable_callback_completes_before_cancellation_surfaces () =
     (Lock.with_lock lock (fun () -> 9))
 ;;
 
+type held =
+  { release : unit Eio.Promise.u
+  ; left : unit Eio.Promise.t
+  }
+
+(* Forks a fiber that holds [lock] until [release] is resolved, and returns
+   once it holds. *)
+let hold ~sw lock =
+  let entered, resolve_entered = Eio.Promise.create () in
+  let released, release = Eio.Promise.create () in
+  let left, resolve_left = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+    Lock.with_lock lock (fun () ->
+      Eio.Promise.resolve resolve_entered ();
+      Eio.Promise.await released);
+    Eio.Promise.resolve resolve_left ());
+  Eio.Promise.await entered;
+  { release; left }
+;;
+
+let leave held =
+  Eio.Promise.resolve held.release ();
+  Eio.Promise.await held.left
+;;
+
+let free_now lock = Lock.try_with_lock lock (fun () -> ()) |> Option.is_some
+
+let test_bounded_wait_does_not_ask_on_a_free_lock () =
+  Eio_main.run @@ fun _env ->
+  let lock = Lock.create () in
+  let asked = ref false in
+  let result =
+    Lock.with_lock_until lock ~stop_waiting:(fun () -> asked := true) (fun () -> 5)
+  in
+  Alcotest.(check (option int)) "callback ran" (Some 5) result;
+  Alcotest.(check bool) "stop_waiting was not called" false !asked;
+  Alcotest.(check bool) "lock is free again" true (free_now lock)
+;;
+
+let test_bounded_wait_ends_when_told () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let lock = Lock.create () in
+  let owner = hold ~sw lock in
+  let stop, resolve_stop = Eio.Promise.create () in
+  let entered = ref false in
+  let waiter =
+    Eio.Fiber.fork_promise ~sw (fun () ->
+      Lock.with_lock_until
+        lock
+        ~stop_waiting:(fun () -> Eio.Promise.await stop)
+        (fun () -> entered := true))
+  in
+  Eio.Promise.resolve resolve_stop ();
+  Alcotest.(check (option unit))
+    "waiter is told the lock is still held"
+    None
+    (Eio.Promise.await_exn waiter);
+  Alcotest.(check bool) "callback did not run" false !entered;
+  Alcotest.(check bool) "owner still holds the lock" false (free_now lock);
+  leave owner;
+  Alcotest.(check bool) "lock is free after the owner leaves" true (free_now lock)
+;;
+
+let test_bounded_wait_gets_the_lock_when_the_owner_leaves_first () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let lock = Lock.create () in
+  let owner = hold ~sw lock in
+  let never, _ = Eio.Promise.create () in
+  let waiter =
+    Eio.Fiber.fork_promise ~sw (fun () ->
+      Lock.with_lock_until
+        lock
+        ~stop_waiting:(fun () -> Eio.Promise.await never)
+        (fun () -> 3))
+  in
+  leave owner;
+  Alcotest.(check (option int)) "callback ran" (Some 3) (Eio.Promise.await_exn waiter);
+  Alcotest.(check bool) "lock is free again" true (free_now lock)
+;;
+
+(* The owner leaves and the wait ends in one scheduler step. Whichever the
+   waiter sees first, the callback runs exactly when the lock was given, and
+   the lock is free afterwards. *)
+let test_bounded_wait_and_release_together_leave_the_lock_free () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let lock = Lock.create () in
+  let owner = hold ~sw lock in
+  let stop, resolve_stop = Eio.Promise.create () in
+  let entered = ref false in
+  let waiter =
+    Eio.Fiber.fork_promise ~sw (fun () ->
+      Lock.with_lock_until
+        lock
+        ~stop_waiting:(fun () -> Eio.Promise.await stop)
+        (fun () -> entered := true))
+  in
+  Eio.Promise.resolve owner.release ();
+  Eio.Promise.resolve resolve_stop ();
+  let result = Eio.Promise.await_exn waiter in
+  Eio.Promise.await owner.left;
+  Alcotest.(check bool)
+    "callback ran exactly when the lock was given"
+    (Option.is_some result)
+    !entered;
+  Alcotest.(check bool) "lock is free" true (free_now lock)
+;;
+
+let test_bounded_wait_cancelled_leaves_the_lock_to_its_owner () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let lock = Lock.create () in
+  let owner = hold ~sw lock in
+  let never, _ = Eio.Promise.create () in
+  let entered = ref false in
+  let context, resolve_context = Eio.Promise.create () in
+  let result, resolve_result = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+    let outcome =
+      try
+        Eio.Cancel.sub (fun cancel_context ->
+          Eio.Promise.resolve resolve_context cancel_context;
+          ignore
+            (Lock.with_lock_until
+               lock
+               ~stop_waiting:(fun () -> Eio.Promise.await never)
+               (fun () -> entered := true)
+             : unit option);
+          Returned)
+      with
+      | Eio.Cancel.Cancelled _ -> Cancelled
+      | exn -> Raised (Printexc.to_string exn)
+    in
+    Eio.Promise.resolve resolve_result outcome);
+  Eio.Cancel.cancel (Eio.Promise.await context) Requested_cancel;
+  (match Eio.Promise.await result with
+   | Cancelled -> ()
+   | Returned -> Alcotest.fail "cancelled waiter returned"
+   | Raised detail -> Alcotest.failf "cancelled waiter raised: %s" detail);
+  Alcotest.(check bool) "callback did not run" false !entered;
+  Alcotest.(check bool) "owner still holds the lock" false (free_now lock);
+  leave owner;
+  Alcotest.(check bool) "lock is free after the owner leaves" true (free_now lock)
+;;
+
 let () =
   Alcotest.run
     "cross-context-mutex"
@@ -226,6 +373,17 @@ let () =
             "durable callback completes before cancellation"
             `Quick
             test_durable_callback_completes_before_cancellation_surfaces
+        ] )
+    ; ( "bounded wait"
+      , [ Alcotest.test_case "free lock is taken without asking" `Quick
+            test_bounded_wait_does_not_ask_on_a_free_lock
+        ; Alcotest.test_case "wait ends when told" `Quick test_bounded_wait_ends_when_told
+        ; Alcotest.test_case "owner leaving first gives the lock" `Quick
+            test_bounded_wait_gets_the_lock_when_the_owner_leaves_first
+        ; Alcotest.test_case "release and end of wait together" `Quick
+            test_bounded_wait_and_release_together_leave_the_lock_free
+        ; Alcotest.test_case "cancelled wait leaves the lock to its owner" `Quick
+            test_bounded_wait_cancelled_leaves_the_lock_to_its_owner
         ] )
     ]
 ;;

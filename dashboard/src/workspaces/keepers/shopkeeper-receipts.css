@@ -20,7 +20,8 @@
   justify-items: center;
   gap: var(--sp-3);
   margin: 0;
-  padding: var(--sp-5) var(--sp-3) 0;
+  /* Room for the nail, whatever the density scale does to --sp-5. */
+  padding: max(var(--sp-5), 1.75rem) var(--sp-3) 0;
   overflow: hidden;
   /* Sampled from the painting's corners so its square edge disappears. */
   background:
@@ -84,7 +85,7 @@ button.kp-shopkeeper-wall:hover .kp-shopkeeper-frame { transform: rotate(-1.5deg
   background: linear-gradient(#3b1a16, #261010);
   border-block-start: 1px solid rgb(255 255 255 / 9%);
   color: #e3c27c;
-  font: 600 .78rem / 1.3 Georgia, var(--font-sans);
+  font: 600 var(--fs-12) / 1.3 Georgia, var(--font-sans);
   letter-spacing: .04em;
 }
 
@@ -116,16 +117,16 @@ button.kp-shopkeeper-wall:hover .kp-shopkeeper-drawer { color: #f4d996; }
 .kp-shopkeeper-profile h4 {
   margin: 0;
   color: var(--fg-1);
-  font: 600 1.35rem / 1.25 Georgia, var(--font-sans);
+  font: 600 var(--fs-20) / 1.25 Georgia, var(--font-sans);
 }
 
 .kp-shopkeeper-profile p {
   margin: 0;
   color: var(--fg-2);
-  font: .85rem / 1.6 Georgia, var(--font-sans);
+  font: var(--fs-13) / 1.6 Georgia, var(--font-sans);
 }
 
-.kp-shopkeeper-profile .kp-grid-2 { margin-block-start: var(--sp-2); }
+.kp-shopkeeper > .kp-grid-2 { margin-block-start: var(--sp-4); }
 
 .kp-shop-receipt-book {
   display: grid;

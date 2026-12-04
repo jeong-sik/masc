@@ -37,21 +37,21 @@ const PROFILE = [
 
 interface ShopkeeperProps {
   readonly keeper: Buyer
-  /** The shop's own facts, shown beside his story. */
+  /** The shop's own facts, shown under the counter. */
   readonly children?: ComponentChildren
 }
 
 /** The shop counter: his portrait on the wall, the receipt drawer under it, his story beside it. */
 export function ShopkeeperPortrait({ keeper, children }: ShopkeeperProps) {
-  const profile = html`<${Profile}>${children}</${Profile}>`
   return html`<div class="kp-shopkeeper">
     ${canAccessKeeperPrivateContent(keeper.ownership, authSession.value)
       ? html`<${ReceiptDrawer} key=${JSON.stringify([sessionEpoch.value, keeper.name, keeperOwnershipKey(keeper.ownership)])}
-          keeper=${keeper}>${profile}</${ReceiptDrawer}>`
+          keeper=${keeper} />`
       : html`<div class="kp-shopkeeper-counter">
           <figure class="kp-shopkeeper-wall"><${HungPortrait} alt="Candle 상점 주인의 초상화" /></figure>
-          ${profile}
+          <${Profile} />
         </div>`}
+    ${children}
   </div>`
 }
 
@@ -59,25 +59,25 @@ function HungPortrait({ alt }: { readonly alt: string }) {
   return html`<span class="kp-shopkeeper-frame"><img src=${shopPortrait} alt=${alt} /></span>`
 }
 
-function Profile({ children }: { readonly children?: ComponentChildren }) {
+function Profile() {
   return html`<section class="kp-shopkeeper-profile" aria-label="상점 주인 소개">
     <header><small>상점 주인</small><h4>잠든 상인</h4></header>
     ${PROFILE.map(line => html`<p key=${line}>${line}</p>`)}
-    ${children}
   </section>`
 }
 
-function ReceiptDrawer({ keeper, children }: { readonly keeper: Buyer; readonly children: ComponentChildren }) {
+function ReceiptDrawer({ keeper }: { readonly keeper: Buyer }) {
   const [open, setOpen] = useState(false)
   const id = useId()
+  // The portrait inside the button is decorative; the drawer front names it.
   return html`
     <div class="kp-shopkeeper-counter">
       <button type="button" class="kp-shopkeeper-wall" aria-expanded=${open} aria-controls=${id}
         onClick=${() => setOpen(!open)}>
-        <${HungPortrait} alt="상점 주인" />
+        <${HungPortrait} alt="" />
         <span class="kp-shopkeeper-drawer">${open ? '영수증 서랍 닫기' : '영수증 서랍 열기'}</span>
       </button>
-      ${children}
+      <${Profile} />
     </div>
     <div id=${id}>${open && html`<${ReceiptBook} keeper=${keeper} />`}</div>`
 }

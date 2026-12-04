@@ -12,7 +12,7 @@ const crown = { seq: 7, item: 'crown', amount_milli: '2450', at: '2026-11-30T23:
 const another = { ...crown, seq: 12, amount_milli: '97000' }
 const lantern = { ...crown, seq: 18, item: 'lantern', amount_milli: '0' }
 const path = '/api/v1/keepers/lumen/shop-receipts'
-const trigger = { name: /상점 주인.*영수증 서랍/ }
+const trigger = { name: /^영수증 서랍 (열기|닫기)$/ }
 const page = (keeper = lumen) => html`<${ShopkeeperPortrait} keeper=${keeper} />`
 const reply = (receipts: unknown[], keeper = lumen.name as string) => Response.json({ keeper, receipts, next_before_seq: null })
 
@@ -202,6 +202,21 @@ describe('shopkeeper receipt drawer', () => {
       expect(view.queryByRole('article')).toBeNull()
     })
     expect(receipts).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps the shop facts under the counter whether or not the viewer may open the drawer', () => {
+    vi.stubGlobal('fetch', vi.fn())
+    const facts = html`<p data-testid="facts">가격 정책 fixed</p>`
+    const owner = render(html`<${ShopkeeperPortrait} keeper=${lumen}>${facts}</${ShopkeeperPortrait}>`)
+    expect(owner.getByRole('button', trigger)).toBeTruthy()
+    expect(owner.getByTestId('facts')).toBeTruthy()
+    owner.unmount()
+    const stranger = { name: 'vela', ownership: { kind: 'person', ownerAccountId: 'different' } } as const
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    const visitor = render(html`<${ShopkeeperPortrait} keeper=${stranger}>${facts}</${ShopkeeperPortrait}>`)
+    expect(visitor.queryByRole('button', trigger)).toBeNull()
+    expect(visitor.getByRole('img', { name: 'Candle 상점 주인의 초상화' })).toBeTruthy()
+    expect(visitor.getByTestId('facts')).toBeTruthy()
   })
 
   it('clears the previous drawer on session change and ignores late reads', async () => {

@@ -120,7 +120,15 @@ function placement(body) {
 export function readArrangement(archive, width) {
   const next = archiveReader(archive, width)
   const result = { tracks: [], tempo: null, signatures: null, trackListComplete: true, timelineComplete: true }
-  const listed = new Set(), nodes = new Set(), events = new Set(), conductors = new Set()
+  // Every track, event and hit point belongs to one list. A list that names
+  // one another list already holds is broken and stops there: lists whose
+  // bytes overlap would otherwise walk the same members once per list.
+  const members = new Set(), nodes = new Set(), conductors = new Set()
+  function member(object) {
+    if (members.has(object.at)) return false
+    members.add(object.at)
+    return true
+  }
   const clips = new Map(), parts = new Map()
   function partial(error) {
     if (!(error instanceof UnreadableLayout)) throw error
@@ -156,8 +164,7 @@ export function readArrangement(archive, width) {
     const count = body.u32(), out = []
     for (let i = 0; i < count; i++) {
       const object = next(body)
-      if (events.has(object.at)) { result.timelineComplete = false; continue }
-      events.add(object.at)
+      if (!member(object)) { result.timelineComplete = false; break }
       try {
         const event = accept(object)
         if (event) out.push(event)
@@ -180,7 +187,7 @@ export function readArrangement(archive, width) {
     if (body.u32() !== 10) unreadable('Unknown Cubase clip time domain')
     const secondsPerSample = f64(body)
     if (!(secondsPerSample > 0) || !Number.isFinite(secondsPerSample)) unreadable('Invalid Cubase sample period')
-    for (let hits = body.u32(); hits; hits--) next(body)
+    for (let hits = body.u32(); hits; hits--) if (!member(next(body))) unreadable('Repeated Cubase hit point')
     const path = next(body)
     if (path.name !== 'FNPath') unreadable('Unknown Cubase file path')
     const file = path.body.string()
@@ -251,8 +258,11 @@ export function readArrangement(archive, width) {
       parent.remaining--
       const track = next(parent.body)
       const depth = stack.length - 1
-      if (listed.has(track.at)) { result.trackListComplete = false; continue }
-      listed.add(track.at)
+      if (!member(track)) {
+        result.trackListComplete = false
+        parent.remaining = 0
+        continue
+      }
       // The tempo and signature tracks hold their own events in place of the
       // name-bearing node of the other tracks.
       const conductorKind = conductorKinds.get(track.name)

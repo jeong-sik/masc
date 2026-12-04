@@ -116,18 +116,19 @@ for (const width of [4, 8]) {
     twice.fill(2, twice.tempo)
     twice.fill(3, twice.guide)
     twice.fill(4, twice.guide)
+    // A track named twice stops the list there.
     const repeated = inspectCubaseProject(twice.bytes, 'twice.cpr')
     assert.equal(repeated.trackListComplete, false)
-    assert.deepEqual(repeated.tracks.map(t => t.name), ['Input/Output', 'Stereo Out', '', 'Guide', 'Markers'])
+    assert.deepEqual(repeated.tracks.map(t => t.name), ['Input/Output', 'Stereo Out', '', 'Guide'])
 
-    // An object the list already read inline cannot be listed again.
+    // So does an object the list already read inline.
     const again = sharedProject(width)
     again.fill(2, again.tempo)
     again.fill(3, again.folder)
     again.fill(4, again.click)
     const relisted = inspectCubaseProject(again.bytes, 'again.cpr')
     assert.equal(relisted.trackListComplete, false)
-    assert.deepEqual(relisted.tracks.map(t => t.name), ['Input/Output', 'Stereo Out', '', 'Click', 'Markers'])
+    assert.deepEqual(relisted.tracks.map(t => t.name), ['Input/Output', 'Stereo Out', ''])
 
     // Nor can a track borrow the node of a track already read.
     const borrowed = sharedProject(width, 'borrowed')

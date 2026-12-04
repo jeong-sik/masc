@@ -90,7 +90,10 @@ let test_seat_tools_require_the_seat () =
     seat_tools
 
 let authorized role tool_name =
-  match Auth.authorize_tool_for_role ~agent_name:"guest" ~role ~tool_name with
+  match
+    Auth.authorize_tool_for_principal ~agent_name:"guest" ~role
+      ~pat_binding:Authz_types.Pat_binding.Not_pat ~tool_name
+  with
   | Ok () -> true
   | Error _ -> false
 

@@ -29,12 +29,11 @@ let perform ~base_path ~who ~role body =
   in
   Result.bind action (Server_play_room_events.perform_http ~base_path ~agent_name:who ~role)
 
-let role_of_request ~base_path request =
-  match request_credential_standing ~base_path request with
-  | Operator_credential -> Ok Masc_domain.Admin
-  | Agent_credential -> Ok Masc_domain.Worker
-  | Player_credential | No_credential -> Ok Masc_domain.Player
-  | Unreadable_credential -> Error (Play_room.Unavailable "play room credential store is unavailable")
+let role_of_caller () =
+  match request_credential_standing () with
+  | Operator_credential -> Masc_domain.Admin
+  | Agent_credential -> Masc_domain.Worker
+  | Player_credential | No_credential -> Masc_domain.Player
 
 let perform_bound ~config ~who ~role body =
   match Yojson.Safe.from_string body with
@@ -52,9 +51,7 @@ let add_routes router =
       respond ~viewer:name request reqd (read ~base_path:config.base_path request))
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanPlayMachine) path (fun state name request reqd ->
       let config = Mcp_server.workspace_config state in
-      match role_of_request ~base_path:config.base_path request with
-      | Error error -> respond ~viewer:name request reqd (Error error)
-      | Ok role ->
-        Http.Request.read_body_async reqd (fun body ->
-          let status, json = perform_bound ~config ~who:name ~role body in
-          respond_json_value_with_cors ~status request reqd json))
+      let role = role_of_caller () in
+      Http.Request.read_body_async reqd (fun body ->
+        let status, json = perform_bound ~config ~who:name ~role body in
+        respond_json_value_with_cors ~status request reqd json))

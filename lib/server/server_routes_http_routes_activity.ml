@@ -144,28 +144,17 @@ let schedule_write_schema tool =
 ;;
 
 (* Who a schedule route is acting for. [with_tool_actor_auth] admits a
-   request and names it, but a same-origin request with no bearer and a
-   keeper holding the internal token are admitted too, and neither is the
-   operator. Only an operator credential makes the operator. *)
-(* Route errors share [Server_auth.request_error] with the lane routes. *)
-let schedule_caller ~state ~agent_name request
-  : (Tool_schedule.caller, Server_auth.request_error) result =
-  let base_path = (Mcp_server.workspace_config state).base_path in
-  match Server_auth.request_credential_standing ~base_path request with
-  | Server_auth.Operator_credential -> Ok (Tool_schedule.Operator_caller agent_name)
-  | Server_auth.Agent_credential -> Ok (Tool_schedule.Named_caller agent_name)
+   request and names it; only an admitted Admin is the operator. *)
+let schedule_caller ~agent_name : Tool_schedule.caller =
+  match Server_auth.request_credential_standing () with
+  | Server_auth.Operator_credential -> Tool_schedule.Operator_caller agent_name
+  | Server_auth.Agent_credential -> Tool_schedule.Named_caller agent_name
   (* The schedule tools need CanReadState or CanBroadcast, which a Player
      does not hold, so [with_tool_actor_auth] refuses it before
      this runs. Were one admitted, it is a named caller who is not the
      operator. *)
-  | Server_auth.Player_credential ->
-    Ok (Tool_schedule.Named_caller agent_name)
-  | Server_auth.No_credential -> Ok Tool_schedule.Unnamed_caller
-  (* The request passed admission on an earlier read, so the role lookup
-     failed after it. Recording the write under a guessed caller would
-     misattribute a mutation; the handler answers 503 so the client
-     retries. *)
-  | Server_auth.Unreadable_credential -> Error Credential_store_unreadable
+  | Server_auth.Player_credential -> Tool_schedule.Named_caller agent_name
+  | Server_auth.No_credential -> Tool_schedule.Unnamed_caller
 ;;
 
 let handle_schedule_write_request
@@ -183,10 +172,6 @@ let handle_schedule_write_request
       | Error (Bad_request_detail message) ->
         respond_json_value_with_cors ~status:`Bad_request request reqd
           (activity_result_json ~ok:false ~message)
-      | Error Credential_store_unreadable ->
-        respond_json_value_with_cors ~status:`Service_unavailable request reqd
-          (activity_result_json ~ok:false
-             ~message:"credential store is unavailable; retry")
     in
     let* args =
       try Ok (Yojson.Safe.from_string body_str) with
@@ -208,7 +193,7 @@ let handle_schedule_write_request
       |> Result.map_error (fun error ->
         Bad_request_detail (Tool_result.message error))
     in
-    let* caller = schedule_caller ~state ~agent_name request in
+    let caller = schedule_caller ~agent_name in
     let config = (Mcp_server.workspace_scope state).Mcp_server.config in
     let context : Tool_schedule.context =
       { config
@@ -1011,9 +996,7 @@ let add_routes ~sw ~clock router =
        )
 
   |> Server_route.get Server_route.Public_read "/api/v1/board" (fun state req reqd ->
-         Server_auth.with_board_access
-           ~base_path:(Mcp_server.workspace_config state).base_path
-           req reqd (fun reader board_reader_actor ->
+         Server_auth.with_board_access (fun reader board_reader_actor ->
          let config = Mcp_server.workspace_config state in
          let reaction_actor = board_reader_actor in
               let payload =
@@ -1031,9 +1014,7 @@ let add_routes ~sw ~clock router =
      first. One page of the board asks about its rows here instead of once per
      row. *)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState) "/api/v1/board/reactions/batch" (fun state actor req reqd ->
-         Server_auth.with_board_access
-           ~base_path:(Mcp_server.workspace_config state).base_path
-           req reqd (fun reader _board_reader_actor ->
+         Server_auth.with_board_access (fun reader _board_reader_actor ->
             let request = req in let actor = String.trim actor in
             let result =
               Server_board_reaction_http.targets_of_strings
@@ -1044,9 +1025,7 @@ let add_routes ~sw ~clock router =
             respond_board_reaction_result request reqd result))
 
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState) "/api/v1/board/reactions" (fun state actor req reqd ->
-         Server_auth.with_board_access
-           ~base_path:(Mcp_server.workspace_config state).base_path
-           req reqd (fun reader _board_reader_actor ->
+         Server_auth.with_board_access (fun reader _board_reader_actor ->
             let request = req in let actor = String.trim actor in
             let result =
               Result.bind
@@ -1058,9 +1037,7 @@ let add_routes ~sw ~clock router =
             respond_board_reaction_result request reqd result))
 
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanVote) "/api/v1/board/reactions" (fun state actor request reqd ->
-         Server_auth.with_board_access
-           ~base_path:(Mcp_server.workspace_config state).base_path
-           request reqd (fun reader _board_reader_actor ->
+         Server_auth.with_board_access (fun reader _board_reader_actor ->
             let actor = String.trim actor in
             Http.Request.read_body_async reqd (fun body ->
               let parsed =
@@ -1078,9 +1055,7 @@ let add_routes ~sw ~clock router =
 
   |> Server_route.get Server_route.Public_read "/api/v1/board/hearths" (fun state req reqd ->
          let run () =
-           Server_auth.with_board_access
-             ~base_path:(Mcp_server.workspace_config state).base_path
-             req reqd (fun reader _board_reader_actor ->
+           Server_auth.with_board_access (fun reader _board_reader_actor ->
            respond_board_hearths ~reader ~config:(Mcp_server.workspace_config state) req reqd)
          in
          Server_auth_gate_wrappers.with_human_member
@@ -1088,9 +1063,7 @@ let add_routes ~sw ~clock router =
            ~on_member:(fun _ _ -> run ()))
 
   |> Server_route.get Server_route.Public_read "/api/v1/board/curation" (fun state req reqd ->
-         Server_auth.with_board_access
-           ~base_path:(Mcp_server.workspace_config state).base_path
-           req reqd (fun reader _board_reader_actor ->
+         Server_auth.with_board_access (fun reader _board_reader_actor ->
          respond_board_json reqd (board_curation_json ~reader ())
        ))
 
@@ -1101,9 +1074,7 @@ let add_routes ~sw ~clock router =
 
   |> Server_route.get Server_route.Public_read "/api/v1/board/sub-boards" (fun state req reqd ->
          let run () =
-           Server_auth.with_board_access
-             ~base_path:(Mcp_server.workspace_config state).base_path
-             req reqd (fun reader _board_reader_actor ->
+           Server_auth.with_board_access (fun reader _board_reader_actor ->
            respond_board_sub_boards reqd ~reader)
          in
          Server_auth_gate_wrappers.with_human_member
@@ -1111,17 +1082,13 @@ let add_routes ~sw ~clock router =
            ~on_member:(fun _ _ -> run ()))
 
   |> Server_route.post (Server_route.Tool_actor { tool_name = Keeper_tool_name.(to_string Keeper_delegate) }) "/api/v1/board/context-inference" (fun state submitted_by request reqd ->
-         Server_auth.with_board_access
-           ~base_path:(Mcp_server.workspace_config state).base_path
-           request reqd (fun reader _board_reader_actor ->
+         Server_auth.with_board_access (fun reader _board_reader_actor ->
          Http.Request.read_body_async reqd
            (handle_board_context_inference_request ~reader ~state ~sw ~clock
               ~submitted_by ~request reqd)))
 
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_board_sub_board_create" }) "/api/v1/board/sub-boards" (fun state agent_name req reqd ->
-         Server_auth.with_board_access
-           ~base_path:(Mcp_server.workspace_config state).base_path
-           req reqd (fun reader _board_reader_actor ->
+         Server_auth.with_board_access (fun reader _board_reader_actor ->
          Http.Request.read_body_async reqd (fun body ->
            try
              let args = Yojson.Safe.from_string body in
@@ -1157,9 +1124,7 @@ let add_routes ~sw ~clock router =
 
   |> Server_route.prefix_get Server_route.Public_read board_sub_board_detail_prefix (fun state request reqd ->
          let run () =
-           Server_auth.with_board_access
-             ~base_path:(Mcp_server.workspace_config state).base_path
-             request reqd (fun reader _board_reader_actor ->
+           Server_auth.with_board_access (fun reader _board_reader_actor ->
            let status, json =
              board_sub_board_detail_json ~reader ~path:(Http.Request.path request)
            in
@@ -1170,9 +1135,7 @@ let add_routes ~sw ~clock router =
            ~on_member:(fun _ _ -> run ()))
 
   |> Server_route.prefix_delete (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/board/sub-boards/" (fun state agent_name request reqd ->
-         Server_auth.with_board_access
-           ~base_path:(Mcp_server.workspace_config state).base_path
-           request reqd (fun reader _board_reader_actor ->
+         Server_auth.with_board_access (fun reader _board_reader_actor ->
          let path = Http.Request.path request in
          (match extract_path_param ~prefix:"/api/v1/board/sub-boards/" path with
           | None ->
@@ -1215,9 +1178,7 @@ let add_routes ~sw ~clock router =
          ))
 
   |> Server_route.prefix_put (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/board/sub-boards/" (fun state agent_name request reqd ->
-         Server_auth.with_board_access
-           ~base_path:(Mcp_server.workspace_config state).base_path
-           request reqd (fun reader _board_reader_actor ->
+         Server_auth.with_board_access (fun reader _board_reader_actor ->
          Http.Request.read_body_async reqd (fun body ->
            try
              let args = Yojson.Safe.from_string body in
@@ -1265,9 +1226,7 @@ let add_routes ~sw ~clock router =
 
   |> Server_route.prefix_get Server_route.Public_read "/api/v1/board/" (fun state req reqd ->
          let run () =
-           Server_auth.with_board_access
-             ~base_path:(Mcp_server.workspace_config state).base_path
-             req reqd (fun reader board_reader_actor ->
+           Server_auth.with_board_access (fun reader board_reader_actor ->
            let request = req in let path = Http.Request.path request in
            (match extract_path_param ~prefix:"/api/v1/board/" path with
             | None ->
@@ -1294,9 +1253,7 @@ let add_routes ~sw ~clock router =
      token-less same-origin request keeps its supplied local attribution.
      These routes do not re-read the identity headers. *)
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_board_vote" }) "/api/v1/tools/masc_board_vote" (fun state agent_name request reqd ->
-         Server_auth.with_board_access
-           ~base_path:(Mcp_server.workspace_config state).base_path
-           request reqd (fun reader _board_reader_actor ->
+         Server_auth.with_board_access (fun reader _board_reader_actor ->
          Http.Request.read_body_async reqd (fun body_str ->
            respond_json_tool_request ~request reqd body_str
              (board_actor_write ~reader ~state ~agent_name ~tool_name:"masc_board_vote"
@@ -1305,9 +1262,7 @@ let add_routes ~sw ~clock router =
        ))
 
   |> Server_route.post (Server_route.Tool_actor { tool_name = (Tool_name.Board_name.to_string Tool_name.Board_name.Board_post) }) "/api/v1/tools/masc_board_post" (fun state agent_name request reqd ->
-         Server_auth.with_board_access
-           ~base_path:(Mcp_server.workspace_config state).base_path
-           request reqd (fun reader _board_reader_actor ->
+         Server_auth.with_board_access (fun reader _board_reader_actor ->
          Http.Request.read_body_async reqd (fun body_str ->
            let tool_name = Tool_name.Board_name.to_string Tool_name.Board_name.Board_post in
            let start_time = Tool_timing.start () in
@@ -1366,9 +1321,7 @@ let add_routes ~sw ~clock router =
        ))
 
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_board_comment" }) "/api/v1/tools/masc_board_comment" (fun state agent_name request reqd ->
-         Server_auth.with_board_access
-           ~base_path:(Mcp_server.workspace_config state).base_path
-           request reqd (fun reader _board_reader_actor ->
+         Server_auth.with_board_access (fun reader _board_reader_actor ->
          Http.Request.read_body_async reqd (fun body_str ->
            respond_json_tool_request ~request reqd body_str
              (board_actor_write ~reader ~state ~agent_name ~tool_name:"masc_board_comment"
@@ -1380,9 +1333,7 @@ let add_routes ~sw ~clock router =
      resolver: the ordinary bearer credential's owner, or the attribution
      supplied by an admitted token-less same-origin request. *)
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_board_comment_vote" }) "/api/v1/tools/masc_board_comment_vote" (fun state agent_name request reqd ->
-         Server_auth.with_board_access
-           ~base_path:(Mcp_server.workspace_config state).base_path
-           request reqd (fun reader _board_reader_actor ->
+         Server_auth.with_board_access (fun reader _board_reader_actor ->
          Http.Request.read_body_async reqd (fun body_str ->
            respond_json_tool_request ~request reqd body_str
              (board_actor_write ~reader ~state ~agent_name
@@ -1440,17 +1391,13 @@ let add_routes ~sw ~clock router =
                | Error (Bad_request_detail msg) ->
                    respond_json_value_with_cors ~status:`Bad_request request reqd
                      (activity_result_json ~ok:false ~message:msg)
-               | Error Credential_store_unreadable ->
-                   respond_json_value_with_cors ~status:`Service_unavailable request reqd
-                     (activity_result_json ~ok:false
-                        ~message:"credential store is unavailable; retry")
              in
              let* args =
                try Ok (Yojson.Safe.from_string body_str)
                with Yojson.Json_error msg ->
                  Error (Bad_request_detail ("Invalid JSON: " ^ msg))
              in
-             let* caller = schedule_caller ~state ~agent_name request in
+             let caller = schedule_caller ~agent_name in
              let config = (Mcp_server.workspace_scope state).Mcp_server.config in
              let context : Tool_schedule.context =
                { config
@@ -1483,9 +1430,7 @@ let add_routes ~sw ~clock router =
        )
 
   |> Server_route.get Server_route.Public_read "/api/v1/board/karma/ledger" (fun state req reqd ->
-         Server_auth.with_board_access
-           ~base_path:(Mcp_server.workspace_config state).base_path
-           req reqd (fun reader _board_reader_actor ->
+         Server_auth.with_board_access (fun reader _board_reader_actor ->
          respond_board_json reqd (board_karma_ledger_json ~reader req)
        ))
 
@@ -1668,7 +1613,7 @@ let add_routes ~sw ~clock router =
            | Ok runtime_param_request ->
              let base_path = (Mcp_server.workspace_config state).base_path in
              let actor =
-               sanitized_dashboard_actor_for_request ~base_path request
+               sanitized_dashboard_actor_for_request request
                |> Option.value ~default:"dashboard"
              in
              let param_key =
@@ -1731,7 +1676,7 @@ let add_routes ~sw ~clock router =
              in
              let base_path = (Mcp_server.workspace_config state).base_path in
              let actor =
-               sanitized_dashboard_actor_for_request ~base_path request
+               sanitized_dashboard_actor_for_request request
                |> Option.value ~default:"dashboard"
              in
              (match

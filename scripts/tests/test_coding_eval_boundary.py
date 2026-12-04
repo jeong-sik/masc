@@ -196,8 +196,9 @@ class CodingBoundary(unittest.TestCase):
                 return memory.verify(case, run, keeper, directory, "source-bound")["source_change"]
 
             for status in ("complete", "incomplete"):
-                self.assertEqual(score(dict(receipt, status=status)),
-                                 {"kind": "search_invalidation", "search_call_id": "lookup"})
+                self.assertEqual(score(dict(receipt, status=status, invalidated_sources_total=4)),
+                                 {"kind": "search_invalidation", "search_call_id": "lookup",
+                                  "source_verification_status": status, "invalidated_sources_total": 4})
             save("memory-source-invalidated.json", {"trace_id": "turn", "invalidations": [row]})
             self.assertEqual(score(receipt)["kind"], "search_invalidation")
             with self.assertRaises(ValueError):
@@ -220,6 +221,8 @@ class CodingBoundary(unittest.TestCase):
                     score(invalid)
             other = Path(temp) / "other-keeper" / "raw-traces"
             other.mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, "belongs to a different Keeper"):
+                memory.verify(case, run, keeper, other, "source-bound")
             for options in ({"session": "another"}, {"assistant": "another"}, {"directory": other}):
                 with self.subTest(options=options), self.assertRaises(ValueError):
                     score(receipt, **options)

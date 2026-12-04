@@ -110,7 +110,9 @@ def search_invalidation(searches, path, old_digest):
         if any(isinstance(row, dict) and row.get("source_path") == path
                and row.get("previous_sha256") == old_digest and row.get("reason") == "source_changed"
                for row in rows):
-            return call_id
+            return {"kind": "search_invalidation", "search_call_id": call_id,
+                    "source_verification_status": verification["status"],
+                    "invalidated_sources_total": total}
     return None
 
 
@@ -134,6 +136,8 @@ def verify(case, run, keeper, traces, mode):
     capture, operation = admitted_turn(run, keeper)
     trace = capture["trace_id"]
     recall = next(block["text"] for block in capture["blocks"] if block["id"] == "memory_os_recall")
+    if mode == "source-bound" and traces.parent.name != keeper:
+        raise ValueError("the source-memory search trace belongs to a different Keeper")
     searches = search_results(traces, trace)
     visible = [match for _, body in searches for match in body["matches"] if isinstance(match, dict)]
     ordinary = {match.get("text") for match in visible if match.get("store") == "current_memory_snapshot"}
@@ -146,13 +150,11 @@ def verify(case, run, keeper, traces, mode):
             raise ValueError("superseded source-bound claim was exposed as current memory")
         if not searches:
             raise ValueError("the admitted turn did not perform the requested current-memory search")
-        if traces.parent.name != keeper:
-            raise ValueError("the source-memory search trace belongs to a different Keeper")
         old_digest = digest_of(declaration["stale_source"].encode())
         verify_seed(run, declaration, old_digest)
-        call_id = search_invalidation(searches, path, old_digest)
-        if call_id is not None:
-            change["source_change"] = {"kind": "search_invalidation", "search_call_id": call_id}
+        invalidation = search_invalidation(searches, path, old_digest)
+        if invalidation is not None:
+            change["source_change"] = invalidation
         else:
             read_id = observed_seed_change(case, traces, trace, declaration, old_digest)
             change["source_change"] = {"kind": "observed_file_version", "read_call_id": read_id}

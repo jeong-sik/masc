@@ -53,6 +53,23 @@ let test_a_keeper_is_offered_the_tool () =
     (List.exists (String.equal "keeper_code_query") offered)
 ;;
 
+(* RFC keeper-lsp A6: after the A5 measurement the schema rides in every
+   request, so a Keeper reaches the tool without first asking for its name. *)
+let test_a_keeper_sees_the_tool_without_asking () =
+  let module TD = Masc.Keeper_tool_descriptor in
+  match
+    List.find_opt
+      (fun d -> String.equal d.TD.internal_name "keeper_code_query")
+      (TD.model_visible_descriptors ())
+  with
+  | None -> Alcotest.fail "keeper_code_query is not offered"
+  | Some descriptor ->
+    Alcotest.(check bool)
+      "keeper_code_query is always loaded"
+      true
+      (TD.declared_loading descriptor = Tool_definition_toml.Always_loaded)
+;;
+
 let test_the_definition_offers_three_questions () =
   let schema = Tools.code_query_schema in
   let json = Yojson.Safe.to_string schema.Masc_domain.input_schema in
@@ -122,6 +139,10 @@ let () =
     "keeper_tool_code_query"
     [ ( "offered"
       , [ Alcotest.test_case "the tool is registered" `Quick test_a_keeper_is_offered_the_tool
+        ; Alcotest.test_case
+            "the tool rides in every request"
+            `Quick
+            test_a_keeper_sees_the_tool_without_asking
         ; Alcotest.test_case
             "three questions are offered"
             `Quick

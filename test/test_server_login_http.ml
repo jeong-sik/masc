@@ -3623,12 +3623,12 @@ let account_observer_retires_with_workspace () =
         { instance_id = first.instance_id; event_id = Masc.Sse.current_id () }
       in
       let marker = "account-observer-resumed-event" in
-      Masc.Sse.broadcast_to (Masc.Sse.Instance_observers first.instance_id)
+      Masc.Sse.broadcast_to ~about:Masc.Sse.About.Workspace (Masc.Sse.Instance_observers first.instance_id)
         (`Assoc [ "type", `String "workspace_dataset_changed"; "dataset", `String marker ]);
       (* No hub session receives this one; the account observer replays it
          and judges it for its caller. *)
       let unsessioned = "private-row-replayed-to-the-account-observer" in
-      Masc.Sse.broadcast_to Masc.Sse.Account_observers
+      Masc.Sse.broadcast_to ~about:Masc.Sse.About.Workspace Masc.Sse.Account_observers
         (`Assoc [ "type", `String "workspace_dataset_changed"; "dataset", `String unsessioned ]);
       let headers = Sse_wire.observer_cursor_headers (Some cursor) in
       let resumed, output, close_resumed = open_observer ~headers in

@@ -2111,7 +2111,7 @@ let test_body_text_reaches_notification_activity_and_mention () =
   let config = Mcp_server.workspace_config state in
   let agent_name = "body-writer" in
   let broadcasts = ref [] in
-  Mcp_server.set_sse_callback state (fun json -> broadcasts := json :: !broadcasts);
+  Mcp_server.set_sse_callback state (fun ~about:_ json -> broadcasts := json :: !broadcasts);
   let runtime name arguments =
     match Mcp_tool_runtime_board.dispatch
         ~reader:Masc_board_handlers.Board_access.Operator ~config ~agent_name

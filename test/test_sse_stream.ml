@@ -65,11 +65,11 @@ let test_failed_broadcast_keeps_reconnected_successor ~credential:auth () =
           reconnected := true));
       (* The configured stream capacity is clamped to at most 1024. *)
       for _ = 0 to 1024 do
-        if not !reconnected then Sse.broadcast_to Observers (`Assoc ["type", `String "fill"])
+        if not !reconnected then Sse.broadcast_to ~about:Sse.About.Workspace Observers (`Assoc ["type", `String "fill"])
       done;
       Alcotest.(check bool) "old transport reconnected its peer" true !reconnected;
       Alcotest.(check bool) "the replacement remains registered" true (Sse.exists successor_session);
-      Sse.broadcast_to Observers (`Assoc ["type", `String "after-reconnect"]);
+      Sse.broadcast_to ~about:Sse.About.Workspace Observers (`Assoc ["type", `String "after-reconnect"]);
       Alcotest.(check bool) "the replacement receives later events" true
         (Option.is_some (Sse.try_pop successor_session)))
 ;;
@@ -93,7 +93,7 @@ let test_try_pop_no_events ~credential:auth () =
 let test_broadcast_popable ~credential:auth () =
   reset ();
   ignore (register_exn ~credential:auth ~kind:Observer "s-pop-bc" ~last_event_id:0);
-  Sse.broadcast (`Assoc [("key", `String "val")]);
+  Sse.broadcast ~about:Sse.About.Workspace (`Assoc [("key", `String "val")]);
   let ev = Sse.try_pop "s-pop-bc" in
   Alcotest.(check bool) "got event from stream" true (ev <> None);
   (* Verify no more events queued *)
@@ -106,7 +106,7 @@ let test_broadcast_multiple_clients_streams ~credential:auth () =
   ignore (register_exn ~credential:auth ~kind:Observer "s-mc-1" ~last_event_id:0);
   ignore (register_exn ~credential:auth ~kind:Observer "s-mc-2" ~last_event_id:0);
   ignore (register_exn ~credential:auth ~kind:Observer "s-mc-3" ~last_event_id:0);
-  Sse.broadcast (`Assoc [("multi", `Bool true)]);
+  Sse.broadcast ~about:Sse.About.Workspace (`Assoc [("multi", `Bool true)]);
   let got1 = Sse.try_pop "s-mc-1" in
   let got2 = Sse.try_pop "s-mc-2" in
   let got3 = Sse.try_pop "s-mc-3" in
@@ -162,8 +162,8 @@ let test_agent_stream_replay_filters_non_jsonrpc ~credential:auth () =
       Sse.set_event_buffer_for_test [];
       ignore (register_exn ~credential:auth ~kind:Agent_stream "s-replay-filter" ~last_event_id:0);
       let before_id = Sse.current_id () in
-      Sse.broadcast (jsonrpc_notification "notifications/replay_test");
-      Sse.broadcast (`Assoc [ ("type", `String "activity"); ("detail", `String "not jsonrpc") ]);
+      Sse.broadcast ~about:Sse.About.Workspace (jsonrpc_notification "notifications/replay_test");
+      Sse.broadcast ~about:Sse.About.Workspace (`Assoc [ ("type", `String "activity"); ("detail", `String "not jsonrpc") ]);
       let replayed =
         (Sse.replay_after_for_session ~may_read:(fun _ -> true) ~session_id:"s-replay-filter"
           ~kind:Agent_stream before_id).Sse.deliveries
@@ -185,7 +185,7 @@ let test_pop_blocks_then_receives ~credential:auth () =
     (fun () ->
       (* Small yield so the pop fiber starts waiting *)
       Eio.Fiber.yield ();
-      Sse.broadcast (`Assoc [("wakeup", `Bool true)]));
+      Sse.broadcast ~about:Sse.About.Workspace (`Assoc [("wakeup", `Bool true)]));
   Sse.unregister "s-block"
 
 (* After a restart the counter starts again at 0 while the MCP session is
@@ -195,7 +195,7 @@ let test_pop_blocks_then_receives ~credential:auth () =
 let test_a_cursor_from_an_earlier_process_does_not_hold_back_events ~credential:auth () =
   reset ();
   ignore (register_exn ~credential:auth ~kind:Observer "s-earlier-process" ~last_event_id:999_999_999);
-  Sse.broadcast (`Assoc [("after_restart", `Bool true)]);
+  Sse.broadcast ~about:Sse.About.Workspace (`Assoc [("after_restart", `Bool true)]);
   let ev = Sse.try_pop "s-earlier-process" in
   Alcotest.(check bool) "the new event arrives" true (ev <> None);
   Sse.unregister "s-earlier-process"
@@ -203,7 +203,7 @@ let test_a_cursor_from_an_earlier_process_does_not_hold_back_events ~credential:
 let test_broadcast_event_contains_data ~credential:auth () =
   reset ();
   ignore (register_exn ~credential:auth ~kind:Observer "s-data" ~last_event_id:0);
-  Sse.broadcast (`Assoc [("payload", `Int 42)]);
+  Sse.broadcast ~about:Sse.About.Workspace (`Assoc [("payload", `Int 42)]);
   match Sse.try_pop "s-data" with
   | None -> Alcotest.fail "expected an event"
   | Some ev ->
@@ -226,7 +226,7 @@ let test_broadcast_to_observers_only ~credential:auth () =
   reset ();
   ignore (register_exn ~credential:auth ~kind:Observer "s-obs" ~last_event_id:0);
   ignore (register_exn ~credential:auth ~kind:Agent_stream "s-workspace" ~last_event_id:0);
-  Sse.broadcast_to Observers (`Assoc [("target", `String "observers")]);
+  Sse.broadcast_to ~about:Sse.About.Workspace Observers (`Assoc [("target", `String "observers")]);
   let got_obs = Sse.try_pop "s-obs" in
   let got_workspace = Sse.try_pop "s-workspace" in
   Alcotest.(check bool) "observer got event" true (got_obs <> None);
@@ -238,7 +238,7 @@ let test_broadcast_to_all ~credential:auth () =
   reset ();
   ignore (register_exn ~credential:auth ~kind:Observer "s-all-obs" ~last_event_id:0);
   ignore (register_exn ~credential:auth ~kind:Agent_stream "s-all-workspace" ~last_event_id:0);
-  Sse.broadcast_to All (jsonrpc_notification "notifications/test");
+  Sse.broadcast_to ~about:Sse.About.Workspace All (jsonrpc_notification "notifications/test");
   let got_obs = Sse.try_pop "s-all-obs" in
   let got_workspace = Sse.try_pop "s-all-workspace" in
   Alcotest.(check bool) "observer got event" true (got_obs <> None);
@@ -251,7 +251,7 @@ let test_broadcast_equals_broadcast_to_all ~credential:auth () =
   ignore (register_exn ~credential:auth ~kind:Observer "s-eq-obs" ~last_event_id:0);
   ignore (register_exn ~credential:auth ~kind:Agent_stream "s-eq-workspace" ~last_event_id:0);
   (* broadcast (no target) should reach everyone, same as broadcast_to All *)
-  Sse.broadcast (jsonrpc_notification "notifications/test");
+  Sse.broadcast ~about:Sse.About.Workspace (jsonrpc_notification "notifications/test");
   let got_obs = Sse.try_pop "s-eq-obs" in
   let got_workspace = Sse.try_pop "s-eq-workspace" in
   Alcotest.(check bool) "observer got broadcast" true (got_obs <> None);
@@ -263,7 +263,7 @@ let test_broadcast_all_excludes_presence_sessions ~credential:auth () =
   reset ();
   ignore (register_exn ~credential:auth ~kind:Presence "s-all-presence" ~last_event_id:0);
   ignore (register_exn ~credential:auth ~kind:Observer "s-all-observer-only" ~last_event_id:0);
-  Sse.broadcast (`Assoc [("durable", `Bool true)]);
+  Sse.broadcast ~about:Sse.About.Workspace (`Assoc [("durable", `Bool true)]);
   let got_presence = Sse.try_pop "s-all-presence" in
   let got_observer = Sse.try_pop "s-all-observer-only" in
   Alcotest.(check bool) "presence did not get durable all" true
@@ -285,7 +285,7 @@ let test_broadcast_presence_is_live_only ~credential:auth () =
       ignore (register_exn ~credential:auth ~kind:Presence "s-presence" ~last_event_id:0);
       ignore (register_exn ~credential:auth ~kind:Observer "s-observer" ~last_event_id:0);
       let before_id = Sse.current_id () in
-      Sse.broadcast_presence (`Assoc [("type", `String "keeper_heartbeat")]);
+      Sse.broadcast_presence ~about:Sse.About.Workspace (`Assoc [("type", `String "keeper_heartbeat")]);
       let got_presence = Sse.try_pop "s-presence" in
       let got_observer = Sse.try_pop "s-observer" in
       Alcotest.(check bool) "presence got event" true (got_presence <> None);
@@ -314,7 +314,7 @@ let test_presence_broadcast_skipped_without_a_presence_session ~credential:auth 
     (fun () ->
       ignore (register_exn ~credential:auth ~kind:Observer "s-skip-observer" ~last_event_id:0);
       let before_id = Sse.current_id () in
-      Sse.broadcast_presence (`Assoc [("type", `String "keeper_heartbeat")]);
+      Sse.broadcast_presence ~about:Sse.About.Workspace (`Assoc [("type", `String "keeper_heartbeat")]);
       Alcotest.(check int) "no event id consumed" before_id (Sse.current_id ());
       Alcotest.(check bool) "observer got nothing" true
         (Sse.try_pop "s-skip-observer" = None))
@@ -329,7 +329,7 @@ let test_presence_broadcast_not_skipped_with_a_presence_session ~credential:auth
       ignore (register_exn ~credential:auth ~kind:Presence "s-noskip-presence" ~last_event_id:0);
       ignore (register_exn ~credential:auth ~kind:Observer "s-noskip-observer" ~last_event_id:0);
       let before_id = Sse.current_id () in
-      Sse.broadcast_presence (`Assoc [("type", `String "keeper_heartbeat")]);
+      Sse.broadcast_presence ~about:Sse.About.Workspace (`Assoc [("type", `String "keeper_heartbeat")]);
       Alcotest.(check bool) "event id advanced" true (Sse.current_id () > before_id);
       Alcotest.(check bool) "presence session got the event" true
         (Sse.try_pop "s-noskip-presence" <> None);
@@ -341,7 +341,7 @@ let test_non_jsonrpc_broadcast_does_not_reach_agent_stream_sessions ~credential:
   let before_id = Sse.current_id () in
   ignore (register_exn ~credential:auth ~kind:Observer "s-nonjson-obs" ~last_event_id:0);
   ignore (register_exn ~credential:auth ~kind:Agent_stream "s-nonjson-workspace" ~last_event_id:0);
-  Sse.broadcast (`Assoc [("type", `String "keeper_tool_call")]);
+  Sse.broadcast ~about:Sse.About.Workspace (`Assoc [("type", `String "keeper_tool_call")]);
   let got_obs = Sse.try_pop "s-nonjson-obs" in
   let got_workspace = Sse.try_pop "s-nonjson-workspace" in
   Alcotest.(check bool) "observer got dashboard event" true (got_obs <> None);
@@ -369,7 +369,7 @@ let test_register_defaults_to_agent_stream ~credential:auth () =
   Alcotest.(check int) "default kind is not Observer" 0
     (Sse.client_count_by_kind Observer);
   (* Should not receive Observers-targeted broadcast *)
-  Sse.broadcast_to Observers (`Assoc [("observer_only", `Bool true)]);
+  Sse.broadcast_to ~about:Sse.About.Workspace Observers (`Assoc [("observer_only", `Bool true)]);
   let got2 = Sse.try_pop "s-default" in
   Alcotest.(check bool) "default does not receive Observers" true (got2 = None);
   Sse.unregister "s-default"
@@ -404,12 +404,12 @@ let test_queue_metrics_follow_delivery ~credential:auth () =
   let _, stream =
     register_exn ~credential:auth ~kind:Observer "queue-metrics-drain" ~last_event_id:0 in
   Fun.protect ~finally:(fun () -> Sse.unregister "queue-metrics-drain") (fun () ->
-    Sse.broadcast_to Observers (`Assoc ["type", `String "queued"]);
+    Sse.broadcast_to ~about:Sse.About.Workspace Observers (`Assoc ["type", `String "queued"]);
     check_queue ~label:"enqueued" ~max_depth:1 ~hot_count:1;
     Alcotest.(check bool) "nonblocking take received the event" true
       (Option.is_some (Sse.take_delivery_nonblocking stream));
     check_queue ~label:"after nonblocking take" ~max_depth:0 ~hot_count:0;
-    Sse.broadcast_to Observers (`Assoc ["type", `String "queued again"]);
+    Sse.broadcast_to ~about:Sse.About.Workspace Observers (`Assoc ["type", `String "queued again"]);
     ignore (Sse.take_delivery stream);
     check_queue ~label:"after blocking take" ~max_depth:0 ~hot_count:0)
 
@@ -419,11 +419,11 @@ let test_retired_stream_cannot_change_successor_metrics ~credential:auth () =
   let old_id, old_stream =
     register_exn ~credential:auth ~kind:Observer session_id ~last_event_id:0 in
   Fun.protect ~finally:(fun () -> Sse.unregister session_id) (fun () ->
-    Sse.broadcast_to Observers (`Assoc ["type", `String "old"]);
+    Sse.broadcast_to ~about:Sse.About.Workspace Observers (`Assoc ["type", `String "old"]);
     let new_id, new_stream =
       register_exn ~credential:auth ~kind:Observer session_id ~last_event_id:0 in
     Alcotest.(check bool) "replacement has a new owner" true (old_id <> new_id);
-    Sse.broadcast_to Observers (`Assoc ["type", `String "new"]);
+    Sse.broadcast_to ~about:Sse.About.Workspace Observers (`Assoc ["type", `String "new"]);
     check_queue ~label:"successor queued" ~max_depth:1 ~hot_count:1;
     ignore (Sse.take_delivery old_stream);
     check_queue ~label:"after retired stream drains" ~max_depth:1 ~hot_count:1;
@@ -441,7 +441,7 @@ let test_concurrent_enqueue_and_drain_metrics ~credential:auth () =
     try
       for n = 1 to 200 do
         if not (Atomic.get stop) then begin
-          Sse.broadcast_to Observers (`Assoc ["type", `String "domain-race"]);
+          Sse.broadcast_to ~about:Sse.About.Workspace Observers (`Assoc ["type", `String "domain-race"]);
           Atomic.set produced n;
           while Atomic.get acknowledged < n && not (Atomic.get stop) do
             Domain.cpu_relax ()
@@ -482,7 +482,7 @@ let test_observer_instance_scope ~credential:auth () =
       ignore (register_exn ~credential:auth ~kind:Agent_stream ~observer_instance_id:"old"
                 "scope-agent" ~last_event_id:0);
       let before = Sse.current_id () in
-      Sse.broadcast_to (Sse.Instance_observers "old") (`Assoc ["type", `String "scope-change"]);
+      Sse.broadcast_to ~about:Sse.About.Workspace (Sse.Instance_observers "old") (`Assoc ["type", `String "scope-change"]);
       let received id = Option.is_some (Sse.try_pop id) in
       Alcotest.(check (list bool)) "only the exact instance receives the live event"
         [true; false; false; false] (List.map received sessions);
@@ -498,7 +498,7 @@ let test_observer_instance_scope ~credential:auth () =
       Alcotest.(check int) "agent streams cannot replay Observer events" 0
         (List.length (Sse.replay_after_for_session ~may_read:(fun _ -> true)
           ~observer_instance_id:"old" ~session_id:"scope-agent" ~kind:Agent_stream before).deliveries);
-      Sse.broadcast_to Sse.Observers (`Assoc ["type", `String "workspace-change"]);
+      Sse.broadcast_to ~about:Sse.About.Workspace Sse.Observers (`Assoc ["type", `String "workspace-change"]);
       Alcotest.(check (list bool)) "workspace-wide events reach every observer"
         [true; true; true; false] (List.map received sessions))
 ;;

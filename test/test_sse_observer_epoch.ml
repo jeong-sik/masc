@@ -54,11 +54,11 @@ let test_same_instance_replays_disconnected_tool_result () =
     in
     check bool "first connection is live only" true (first.replay = Wire.Fresh);
     check (option int) "no invented initial replay cursor" None cursor;
-    Sse.broadcast_to Sse.Observers (tool_result "before disconnect");
+    Sse.broadcast_to ~about:Sse.About.Workspace Sse.Observers (tool_result "before disconnect");
     let delivered = take stream in
     Sse.unregister session_id;
     let missed = tool_result "while disconnected" in
-    Sse.broadcast_to Sse.Observers missed;
+    Sse.broadcast_to ~about:Sse.About.Workspace Sse.Observers missed;
     let missed_id = Sse.current_id () in
     let headers =
       Wire.observer_cursor_headers
@@ -82,7 +82,7 @@ let test_same_instance_replays_disconnected_tool_result () =
     check bool "replay preserves tool input/output JSON" true
       ((List.hd replayed).payload = missed);
     let live = tool_result "after reconnect" in
-    Sse.broadcast_to Sse.Observers live;
+    Sse.broadcast_to ~about:Sse.About.Workspace Sse.Observers live;
     check bool "subsequent live delivery retained" true ((take stream).payload = live))
 ;;
 
@@ -94,7 +94,7 @@ let test_unusable_epoch_cannot_suppress_new_live expected headers =
     check bool "explicit reset reason" true (handshake.replay = Wire.Reset expected);
     check (option int) "old high cursor discarded before registration" None cursor;
     let payload = tool_result "new process event with lower numeric ID" in
-    Sse.broadcast_to Sse.Observers payload;
+    Sse.broadcast_to ~about:Sse.About.Workspace Sse.Observers payload;
     let received = take stream in
     check bool "new lower ID reaches live subscriber" true
       (received.event_id < max_int && received.payload = payload);
@@ -113,7 +113,7 @@ let test_future_cursor_cannot_claim_resume () =
       (handshake.replay = Wire.Reset Wire.Cursor_ahead);
     check (option int) "a future cursor is not used for replay" None cursor;
     let payload = tool_result "live after rejecting the future cursor" in
-    Sse.broadcast_to Sse.Observers payload;
+    Sse.broadcast_to ~about:Sse.About.Workspace Sse.Observers payload;
     check bool "live events are still delivered" true ((take stream).payload = payload))
 ;;
 
@@ -138,9 +138,9 @@ let test_account_observers_reach_no_session () =
           ();
         let before = Sse.current_id () in
         let private_row = tool_result "a person's private row" in
-        Sse.broadcast_to Sse.Account_observers private_row;
+        Sse.broadcast_to ~about:Sse.About.Workspace Sse.Account_observers private_row;
         let shared = tool_result "a shared row" in
-        Sse.broadcast_to Sse.Observers shared;
+        Sse.broadcast_to ~about:Sse.About.Workspace Sse.Observers shared;
         check bool "the session receives the Observers event" true ((take stream).payload = shared);
         check bool "and nothing else" true (Option.is_none (Sse.take_delivery_nonblocking stream));
         check bool "the publication input receives both, in order" true
@@ -156,7 +156,7 @@ let test_account_observers_reach_no_session () =
         check bool "the account observer replay has both" true
           (payloads (Sse.replay_after_for_account_observer ~observer_instance_id:"instance-a" before)
            = [ private_row; shared ]);
-        Sse.broadcast_to (Sse.Instance_observers "instance-b") (tool_result "another instance");
+        Sse.broadcast_to ~about:Sse.About.Workspace (Sse.Instance_observers "instance-b") (tool_result "another instance");
         check bool "another instance's event is not replayed to this one" true
           (payloads (Sse.replay_after_for_account_observer ~observer_instance_id:"instance-a" before)
            = [ private_row; shared ])))

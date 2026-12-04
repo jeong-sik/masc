@@ -65,7 +65,7 @@ let test_broadcast_notifies_external () =
     Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"test-broadcast"
       ~callback:(fun (ev : Masc.Sse.external_event) ->
         received_events := ev.Masc.Sse.ext_frame :: !received_events) ();
-    Masc.Sse.broadcast (`Assoc [("test", `String "hello")]);
+    Masc.Sse.broadcast ~about:Masc.Sse.About.Workspace (`Assoc [("test", `String "hello")]);
     Alcotest.(check int) "received 1 event" 1 (List.length !received_events);
     let event = List.hd !received_events in
     Alcotest.(check bool) "event contains data"
@@ -89,10 +89,10 @@ let test_scoped_observer_external_delivery () =
           ~id:"scope-current" ~callback:(fun _ -> incr current) ();
         Sse.subscribe_external ~may_read:(fun _ -> true)
           ~id:"scope-unbound" ~callback:(fun _ -> incr unbound) ();
-        Sse.broadcast_to (Sse.Instance_observers "old") (`Assoc ["type", `String "change"]);
+        Sse.broadcast_to ~about:Sse.About.Workspace (Sse.Instance_observers "old") (`Assoc ["type", `String "change"]);
         Alcotest.(check (list int)) "only the matching instance receives it"
           [1; 0; 0] [!old; !current; !unbound];
-        Sse.broadcast_to Sse.Observers (`Assoc ["type", `String "broad"]);
+        Sse.broadcast_to ~about:Sse.About.Workspace Sse.Observers (`Assoc ["type", `String "broad"]);
         Alcotest.(check (list int)) "workspace-wide broadcasts reach every subscriber"
           [2; 1; 1] [!old; !current; !unbound]))
 ;;
@@ -151,10 +151,10 @@ let test_broadcast_skips_after_unsubscribe () =
     Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"test-skip"
       ~callback:(fun (ev : Masc.Sse.external_event) ->
         received_events := ev.Masc.Sse.ext_frame :: !received_events) ();
-    Masc.Sse.broadcast (`Assoc [("msg", `String "first")]);
+    Masc.Sse.broadcast ~about:Masc.Sse.About.Workspace (`Assoc [("msg", `String "first")]);
     Alcotest.(check int) "got first" 1 (List.length !received_events);
     Masc.Sse.unsubscribe_external "test-skip";
-    Masc.Sse.broadcast (`Assoc [("msg", `String "second")]);
+    Masc.Sse.broadcast ~about:Masc.Sse.About.Workspace (`Assoc [("msg", `String "second")]);
     Alcotest.(check int) "no second after unsub" 1 (List.length !received_events))
 
 let test_callback_error_does_not_crash_broadcast () =
@@ -168,7 +168,7 @@ let test_callback_error_does_not_crash_broadcast () =
       ~callback:(fun (ev : Masc.Sse.external_event) ->
         received_events := ev.Masc.Sse.ext_frame :: !received_events) ();
     (* Broadcast should not raise despite the failing subscriber *)
-    Masc.Sse.broadcast (`Assoc [("msg", `String "resilient")]);
+    Masc.Sse.broadcast ~about:Masc.Sse.About.Workspace (`Assoc [("msg", `String "resilient")]);
     Alcotest.(check int) "healthy subscriber still got event"
       1 (List.length !received_events);
     Masc.Sse.unsubscribe_external "test-fail";
@@ -187,7 +187,7 @@ let test_callback_cancellation_does_not_skip_other_subscribers () =
         Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"cancel-b"
           ~callback:(fun _ -> incr received) ();
         let before = Masc.Sse.current_id () in
-        Masc.Sse.broadcast_to Masc.Sse.Observers
+        Masc.Sse.broadcast_to ~about:Masc.Sse.About.Workspace Masc.Sse.Observers
           (`Assoc [ "type", `String "cancellation-test" ]);
         Alcotest.(check bool) "event was buffered" true (Masc.Sse.current_id () > before);
         Alcotest.(check int) "later subscriber receives the event" 1 !received))
@@ -205,7 +205,7 @@ let test_publisher_cancellation_still_propagates () =
             Eio.Cancel.cancel context reason;
             raise (Eio.Cancel.Cancelled Exit)) ();
           Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"scope-cancel-b" ~callback:(fun _ -> ()) ();
-          Masc.Sse.broadcast (`Assoc [ "type", `String "caller-cancel" ])) with
+          Masc.Sse.broadcast ~about:Masc.Sse.About.Workspace (`Assoc [ "type", `String "caller-cancel" ])) with
         | () -> Alcotest.fail "publisher cancellation did not propagate"
         | exception Eio.Cancel.Cancelled actual when actual == reason -> ()
         | exception exn ->
@@ -224,10 +224,10 @@ let test_liveness_failure_does_not_skip_other_subscribers () =
           ~is_alive:(fun () -> raise !failure) ~callback:(fun _ -> ()) ();
         Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"liveness-b"
           ~callback:(fun _ -> incr received) ();
-        Masc.Sse.broadcast_to Masc.Sse.Observers
+        Masc.Sse.broadcast_to ~about:Masc.Sse.About.Workspace Masc.Sse.Observers
           (`Assoc [ "type", `String "liveness-exception" ]);
         failure := Eio.Cancel.Cancelled Exit;
-        Masc.Sse.broadcast_to Masc.Sse.Observers
+        Masc.Sse.broadcast_to ~about:Masc.Sse.About.Workspace Masc.Sse.Observers
           (`Assoc [ "type", `String "liveness-cancellation" ]);
         Alcotest.(check int) "later subscriber receives both events" 2 !received))
 
@@ -246,7 +246,7 @@ let test_non_eio_callback_cancellation_does_not_skip_other_subscribers () =
         let outside = match Fs_compat.execution_context () with
           | Non_eio -> true
           | Eio_fiber -> false in
-        Masc.Sse.broadcast (`Assoc [ "type", `String "non-eio-cancel" ]);
+        Masc.Sse.broadcast ~about:Masc.Sse.About.Workspace (`Assoc [ "type", `String "non-eio-cancel" ]);
         outside) |> Domain.join in
       Alcotest.(check bool) "publisher was outside Eio" true outside_eio;
       Alcotest.(check int) "later subscriber receives the event" 1 (Atomic.get received))
@@ -260,7 +260,7 @@ let test_multiple_subscribers () =
       ~callback:(fun _ev -> incr counter_a) ();
     Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"multi-b"
       ~callback:(fun _ev -> incr counter_b) ();
-    Masc.Sse.broadcast (`Assoc [("msg", `String "fanout")]);
+    Masc.Sse.broadcast ~about:Masc.Sse.About.Workspace (`Assoc [("msg", `String "fanout")]);
     Alcotest.(check int) "sub-a got event" 1 !counter_a;
     Alcotest.(check int) "sub-b got event" 1 !counter_b;
     Masc.Sse.unsubscribe_external "multi-a";
@@ -289,7 +289,7 @@ let test_reap_dead_subscribers () =
     let after = Masc.Sse.external_subscriber_count () in
     Alcotest.(check int) "count decreased by 1" (before - 1) after;
     (* Alive subscriber still works *)
-    Masc.Sse.broadcast (`Assoc [("msg", `String "post-reap")]);
+    Masc.Sse.broadcast ~about:Masc.Sse.About.Workspace (`Assoc [("msg", `String "post-reap")]);
     Alcotest.(check int) "alive subscriber still receives" 1 !alive_counter;
     Masc.Sse.unsubscribe_external "reap-alive")
 
@@ -322,7 +322,7 @@ let test_reap_does_not_evict_replacement_with_same_id () =
           ~callback:(fun _ -> ()) ();
         let reaped = Masc.Sse.reap_dead_external_subscribers () in
         Alcotest.(check int) "replacement not evicted" 0 reaped;
-        Masc.Sse.broadcast (`Assoc [ "msg", `String "after-replace" ]);
+        Masc.Sse.broadcast ~about:Masc.Sse.About.Workspace (`Assoc [ "msg", `String "after-replace" ]);
         Alcotest.(check int) "replacement still receives broadcast" 1 !replacement_received))
 
 let test_external_subscriber_count_linearized_under_domain_contention () =

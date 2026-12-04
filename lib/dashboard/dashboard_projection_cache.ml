@@ -85,15 +85,8 @@ let keeper_names_in_snapshot snapshot =
                 | _ -> state)
               state
               section_fields
-          | ("keepers" | "keeper_briefs" | "continuity_briefs"), `List rows ->
+          | ("keepers" | "continuity_briefs"), `List rows ->
             note_rows state rows
-          | "operator_targets", `Assoc target_fields ->
-            List.fold_left
-              (fun state -> function
-                | "keepers", `List rows -> note_rows state rows
-                | _ -> state)
-              state
-              target_fields
           | _ -> state)
         (String_set.empty, [])
         fields
@@ -221,12 +214,8 @@ let project_keeper_observations ~(request_sequence : int option) ~candle ~(confi
                 | Some (`List rows) -> rows_already_match rows
                 | Some _ | None -> true)
              | Some _ | None -> false)
-          | ("keepers" | "keeper_briefs" | "continuity_briefs"), `List rows ->
+          | ("keepers" | "continuity_briefs"), `List rows ->
             rows_already_match rows
-          | "operator_targets", `Assoc tfields ->
-            (match List.assoc_opt "keepers" tfields with
-             | Some (`List rows) -> rows_already_match rows
-             | Some _ | None -> true)
           | _ -> true)
         fields
     in
@@ -243,12 +232,8 @@ let project_keeper_observations ~(request_sequence : int option) ~candle ~(confi
             (match List.assoc_opt "items" sfields with
              | Some (`List rows) -> List.iter note_row_obs rows
              | Some _ | None -> ())
-          | ("keepers" | "keeper_briefs" | "continuity_briefs"), `List rows ->
+          | ("keepers" | "continuity_briefs"), `List rows ->
             List.iter note_row_obs rows
-          | "operator_targets", `Assoc tfields ->
-            (match List.assoc_opt "keepers" tfields with
-             | Some (`List rows) -> List.iter note_row_obs rows
-             | Some _ | None -> ())
           | _ -> ())
         fields
     end;
@@ -287,11 +272,7 @@ let project_keeper_observations ~(request_sequence : int option) ~candle ~(confi
     else begin
       let projected = List.map (function
         | "keepers", `Assoc fields -> "keepers", `Assoc (section fields)
-        | ("keepers" | "keeper_briefs" | "continuity_briefs") as key, `List rows -> key, `List (List.map row rows)
-        | "operator_targets", `Assoc fields ->
-          "operator_targets", `Assoc (List.map (function
-            | "keepers", `List rows -> "keepers", `List (List.map row rows)
-            | field -> field) fields)
+        | ("keepers" | "continuity_briefs") as key, `List rows -> key, `List (List.map row rows)
         | field -> field) fields in
       let projected =
         match observation_sequence_opt with

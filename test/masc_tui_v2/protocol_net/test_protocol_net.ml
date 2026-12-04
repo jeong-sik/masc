@@ -741,7 +741,9 @@ let test_verification_outcome_and_evidence () =
     Alcotest.(check bool) state true
       (verification_outcome (request (Some state) [aggregate]) = Verification_without_verdict))
     ["failed"; "commit_failed"; "execution_repair_required"; "unavailable"; "not_reviewed";
-     "cancelled"; "superseded"]
+     "cancelled"];
+  Alcotest.(check bool) "a verdict that came after the Task was closed is not a stopped review" true
+    (verification_outcome (request (Some "superseded") [aggregate]) = Verification_superseded)
 
 let test_wire_work () =
   let valid_goal =

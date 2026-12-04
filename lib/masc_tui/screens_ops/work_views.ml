@@ -501,7 +501,13 @@ let render_linked_tasks_card ?precomputed_linked ?precomputed_verifs grid
         model.work.planning
     in
     let verification_notice = verification_notice model in
-    let passed_v, failed_v, _ =
+    let {
+      Work_store.passed = passed_v;
+      rejected = failed_v;
+      pending = _;
+      without_verdict = _;
+      superseded = _;
+    } =
       Work_store.count_verification_outcomes related_verifs
     in
     let badge =
@@ -2423,7 +2429,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
     else
     let bg = Color.of_rgb theme.surface_0 in
     let all_tasks = Work_store.tasks model.work in
-    let v_pass, v_rej, v_wait = Work_store.verification_pass_summary model.work in
+    let verification_counts = Work_store.verification_pass_summary model.work in
     (* Each chip counts the rows it would show: the same list and the same
        predicate as the rows below. The planning read also carries totals for
        the whole backlog. The task list is a separate read and can hold fewer
@@ -2544,21 +2550,47 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
         ]
     in
     let pill_adv = Ops_common.draw_pills grid ~rect:pill_rect ~theme ~bg pills in
-    if Option.is_none (verification_notice model) && v_pass + v_rej + v_wait > 0 then begin
-      let summary =
+    if Option.is_none (verification_notice model) then begin
+      let {
+        Work_store.passed = v_pass;
+        rejected = v_rej;
+        pending = v_wait;
+        without_verdict = v_stopped;
+        superseded = _;
+      } =
+        verification_counts
+      in
+      let three =
         Printf.sprintf "%s%d  %s%d  %s%d"
           (Glyph.to_utf8 Glyph.Check_mark) v_pass
           (Glyph.to_utf8 Glyph.Live_failing) v_rej
           (Glyph.to_utf8 Glyph.Action_required) v_wait
       in
-      let sw = Grapheme.display_width summary in
-      if pill_rect.w - pill_adv >= sw + 2 then
-        ignore
-          (Ops_common.put_line ~clip:pill_rect grid
-             ~x:(Rect.right pill_rect - sw - 1)
-             ~y:pill_rect.y ~max_w:sw
-             ~style:(Typography.whisper ~bg theme)
-             summary)
+      (* A review that stopped before a decision was committed is in none of
+         the three. The store says which lines these counts may draw; the
+         first that fits the room beside the chips is drawn. *)
+      let line = function
+        | Work_store.Decided_counts -> three
+        | Work_store.Decided_and_stopped_counts ->
+            Printf.sprintf "%s  %s%d" three
+              (Glyph.to_utf8 Glyph.Warning_triangle) v_stopped
+      in
+      let room = pill_rect.w - pill_adv - 2 in
+      match
+        List.find_opt
+          (fun summary -> Grapheme.display_width summary <= room)
+          (List.map line
+             (Work_store.verification_summary_forms verification_counts))
+      with
+      | Some summary ->
+          let sw = Grapheme.display_width summary in
+          ignore
+            (Ops_common.put_line ~clip:pill_rect grid
+               ~x:(Rect.right pill_rect - sw - 1)
+               ~y:pill_rect.y ~max_w:sw
+               ~style:(Typography.whisper ~bg theme)
+               summary)
+      | None -> ()
     end;
     if Rect.is_empty body_rect then ()
     else

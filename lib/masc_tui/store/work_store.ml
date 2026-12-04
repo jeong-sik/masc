@@ -627,20 +627,44 @@ let verification_diff_text ~lang (v : Wire_work.verification_request) =
   in
   (String.concat "\n" expected_lines, String.concat "\n" observed_lines)
 
+type verification_counts = {
+  passed : int;
+  rejected : int;
+  pending : int;
+  without_verdict : int;
+  superseded : int;
+}
+
+let no_verifications =
+  { passed = 0; rejected = 0; pending = 0; without_verdict = 0; superseded = 0 }
+
 let count_verification_outcomes requests =
   List.fold_left
-    (fun (passed, rejected, awaiting) request ->
+    (fun counts request ->
       match Wire_work.verification_outcome request with
-      | Verification_passed -> (passed + 1, rejected, awaiting)
-      | Verification_rejected -> (passed, rejected + 1, awaiting)
-      | Verification_pending -> (passed, rejected, awaiting + 1)
-      | Verification_without_verdict -> (passed, rejected, awaiting))
-    (0, 0, 0) requests
+      | Verification_passed -> { counts with passed = counts.passed + 1 }
+      | Verification_rejected -> { counts with rejected = counts.rejected + 1 }
+      | Verification_pending -> { counts with pending = counts.pending + 1 }
+      | Verification_without_verdict ->
+          { counts with without_verdict = counts.without_verdict + 1 }
+      | Verification_superseded -> { counts with superseded = counts.superseded + 1 })
+    no_verifications requests
 
 let verification_pass_summary t =
   match Observed.to_option t.verifications with
-  | None -> (0, 0, 0)
+  | None -> no_verifications
   | Some snapshot -> count_verification_outcomes snapshot.requests
+
+type verification_summary_form = Decided_counts | Decided_and_stopped_counts
+
+let verification_summary_forms counts =
+  let decided = counts.passed + counts.rejected + counts.pending > 0 in
+  let stopped = counts.without_verdict > 0 in
+  match decided, stopped with
+  | true, true -> [ Decided_and_stopped_counts; Decided_counts ]
+  | true, false -> [ Decided_counts ]
+  | false, true -> [ Decided_and_stopped_counts ]
+  | false, false -> []
 
 let record_decision ~at_unix ~kind ~target_id ~keeper ~summary t =
   let entry = { at_unix; kind; target_id; keeper; summary } in

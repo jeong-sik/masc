@@ -1184,6 +1184,7 @@ type verification_outcome =
   | Verification_rejected
   | Verification_pending
   | Verification_without_verdict
+  | Verification_superseded
 
 type verification_request = {
   request_id : string;
@@ -1205,8 +1206,9 @@ let verification_outcome request =
   | None | Some (Review_unobserved | Review_running | Review_execution_pending) ->
       Verification_pending
   | Some (Review_unavailable | Review_not_reviewed | Review_commit_failed
-         | Review_execution_repair_required | Review_failed | Review_cancelled
-         | Review_superseded) -> Verification_without_verdict
+         | Review_execution_repair_required | Review_failed | Review_cancelled) ->
+      Verification_without_verdict
+  | Some Review_superseded -> Verification_superseded
 
 let submitted_evidence_json = function
   | Submitted lines -> `List (List.map (fun s -> `String s) lines)

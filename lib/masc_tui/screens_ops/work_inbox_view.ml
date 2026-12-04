@@ -74,16 +74,45 @@ let draw_inbox_queue_status ~(model : Model.t) ~banner_rect
   Cell_grid.fill_rect ~clip:banner_rect grid ~rect:banner_rect ~style:banner_st ();
   Card.draw_left_rail ~bg ~tone:banner_tone grid ~x:banner_rect.x
     ~y:banner_rect.y ~h:1 ~theme;
-  let vp, vr, vw = Work_store.verification_pass_summary model.work in
+  let verification_counts = Work_store.verification_pass_summary model.work in
+  let {
+    Work_store.passed = vp;
+    rejected = vr;
+    pending = _;
+    without_verdict = v_stopped;
+    superseded = _;
+  } =
+    verification_counts
+  in
+  (* Narrower than this, the banner keeps its whole width for the left text. *)
+  let summary_min_banner_w = 72 in
   let verify_summary =
     if show_verifications && Option.is_none (Work_views.verification_notice model)
-       && vp + vr + vw > 0 && banner_rect.w >= 72 then
-      let vs =
+       && banner_rect.w >= summary_min_banner_w then
+      let two =
         Printf.sprintf "%s %d  ·  %s %d"
           (Ops_common.say model ~ko:"검증 통과" ~en:"Verify pass") vp
           (Ops_common.say model ~ko:"반려" ~en:"rej") vr
       in
-      Some (vs, Grapheme.display_width vs)
+      let two_w = Grapheme.display_width two in
+      let three =
+        Printf.sprintf "%s  ·  %s %d" two
+          (Ops_common.say model ~ko:"심사 중단" ~en:"review stopped") v_stopped
+      in
+      let three_w = Grapheme.display_width three in
+      (* The left text names the queues that could not be read. The third
+         count is drawn only in a banner wider than the minimum by the
+         count's own width, so that text keeps at least the room it has in a
+         banner of the minimum width. *)
+      let fitting = function
+        | Work_store.Decided_counts -> Some (two, two_w)
+        | Work_store.Decided_and_stopped_counts ->
+            if banner_rect.w >= summary_min_banner_w + (three_w - two_w) then
+              Some (three, three_w)
+            else None
+      in
+      List.find_map fitting
+        (Work_store.verification_summary_forms verification_counts)
     else None
   in
   let left_max_w =

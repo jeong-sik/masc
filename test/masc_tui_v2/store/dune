@@ -150,3 +150,11 @@
   masc_tui_screens_core
   yojson
   alcotest))
+
+(test
+ (name test_verification_counts)
+ (modules test_verification_counts)
+ (libraries
+  masc_tui_protocol
+  masc_tui_store
+  alcotest))

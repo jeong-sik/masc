@@ -41,10 +41,16 @@ function ticksAcross(a, b, seconds) {
   return a.bpm * Math.expm1(seconds * slope / 60) / slope * ticksPerQuarter
 }
 
+// The last point at or before `value`, found by halving, as a view asks this
+// for every pixel column.
 function segment(points, key, value) {
-  let index = 0
-  while (index + 1 < points.length && points[index + 1][key] <= value) index++
-  return index
+  let low = 0, high = points.length - 1
+  while (low < high) {
+    const middle = (low + high + 1) >> 1
+    if (points[middle][key] <= value) low = middle
+    else high = middle - 1
+  }
+  return low
 }
 
 export function secondsAtTick(tempo, tick) {

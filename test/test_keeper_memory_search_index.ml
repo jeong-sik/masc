@@ -93,6 +93,26 @@ let test_pool_and_inline_rank_the_same () =
   let pooled = with_pool env (fun () -> rank_batch batch) in
   Alcotest.(check (list (list int))) "pooled ranking equals inline ranking" inline pooled
 
+let test_row_projection_runs_with_sqlite_on_the_worker () =
+  Eio_main.run @@ fun env ->
+  with_pool env @@ fun () ->
+  let caller = Domain.self () in
+  let called_on_caller = Atomic.make false in
+  let projected = Atomic.make 0 in
+  let claim_of text =
+    if Domain.self () = caller then Atomic.set called_on_caller true;
+    Atomic.incr projected;
+    text in
+  let run query =
+    match Index.rank_by ~query ~claim_of ["release east"; "release west"] with
+    | Ok rows -> List.map fst rows
+    | Error error -> Alcotest.fail (Index.error_to_string error) in
+  Alcotest.(check (list int)) "blank query does not rank" [] (run " ");
+  Alcotest.(check int) "blank query avoids projection" 0 (Atomic.get projected);
+  Alcotest.(check (list int)) "projected claim finds its original ordinal" [1] (run "west");
+  Alcotest.(check int) "each row was projected once" 2 (Atomic.get projected);
+  Alcotest.(check bool) "the Keeper domain did not walk the rows" false (Atomic.get called_on_caller)
+
 let test_the_calling_domain_keeps_running () =
   Eio_main.run @@ fun env ->
   Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
@@ -225,5 +245,7 @@ let () =
       test_short_queries_and_pooled_close];
      "domain pool", [Alcotest.test_case "pooled and inline rankings agree" `Quick
       test_pool_and_inline_rank_the_same;
+      Alcotest.test_case "row projection runs on the SQLite worker" `Quick
+      test_row_projection_runs_with_sqlite_on_the_worker;
       Alcotest.test_case "the calling domain keeps running" `Quick
       test_the_calling_domain_keeps_running]]

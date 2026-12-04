@@ -332,20 +332,27 @@ module Tools = struct
   let web_search_fallbacks_opt () =
     raw_value_opt "MASC_WEB_SEARCH_FALLBACKS" |> trim_opt
 
-  let web_search_timeout_sec () =
-    let v = get_int ~default:15 "MASC_WEB_SEARCH_TIMEOUT_SEC" in
-    max 1 (min 60 v)
+  let web_search_timeout_env = "MASC_WEB_SEARCH_TIMEOUT_SEC"
+  let web_search_timeout_toml_key = "web_search.timeout_sec"
+  let web_search_cache_ttl_env = "MASC_WEB_SEARCH_CACHE_TTL_SEC"
+  let web_search_cache_ttl_toml_key = "web_search.cache_ttl_sec"
 
-  (* 15 min, matching the Hermes/OpenClaw web-tool cache window. The
-     previous 30 s default expired before a keeper research loop could
-     even repeat a query inside one turn. *)
-  let web_search_cache_ttl_default_sec = 900.0
+  (* The defaults live in the runtime.toml this masc build carries, under
+     [web_search], with the reason for the cache window. The workspace's
+     runtime.toml comes first. *)
+  let web_search_timeout_sec () =
+    let v =
+      get_int
+        ~default:(Shipped_runtime_toml.int web_search_timeout_toml_key)
+        web_search_timeout_env
+    in
+    max 1 (min 60 v)
 
   let web_search_cache_ttl_sec () =
     let v =
       get_float
-        ~default:web_search_cache_ttl_default_sec
-        "MASC_WEB_SEARCH_CACHE_TTL_SEC"
+        ~default:(Shipped_runtime_toml.float web_search_cache_ttl_toml_key)
+        web_search_cache_ttl_env
     in
     if v < 0.0 then 0.0 else v
   end

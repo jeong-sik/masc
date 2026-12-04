@@ -62,11 +62,15 @@ const classNameByte = byte => byte > 0x20 && byte < 0x7f
 //   high bit set        names a class declared earlier, by offset from origin
 //   high bit clear      points back at an object already written, by the
 //                       offset of its length field from origin
+// The reader enters each object once. A second way into an object it has
+// already entered comes back as { repeated: true }, unread, so a reference
+// can neither list a track twice nor make a folder hold itself.
 function archiveReader(chunk, width) {
   const origin = chunk.pos
   const bytes = chunk.bytes
   const highBit = 1n << BigInt(width * 8 - 1)
   const inline = (highBit << 1n) - 1n
+  const entered = new Set()
   function declaration(input) {
     const name = input.string()
     const version = Number(input.number(2))
@@ -95,8 +99,7 @@ function archiveReader(chunk, width) {
     for (let name = last - 1; name - 4 - width >= origin && classNameByte(bytes[name]); name--) {
       const head = new Reader(bytes, name - 4 - width, name)
       if (head.number(width) === inline && head.u32() === last - name + 1) {
-        const found = declared(name - 4 - width, length, [inline])
-        if (found.end === length) return found.type
+        return declared(name - 4 - width, length, [inline]).type
       }
     }
     throw new UnreadableLayout('Unknown Cubase object reference')
@@ -108,12 +111,17 @@ function archiveReader(chunk, width) {
       declaration(input)
       token = input.number(width)
     }
-    if (token === inline) return { ...declaration(input), body: input.block(Number(input.number(width))) }
-    if (token & highBit) return { ...classAt(token, start), body: input.block(Number(input.number(width))) }
+    if (token === inline || token & highBit) {
+      const type = token === inline ? declaration(input) : classAt(token, start)
+      entered.add(input.pos)
+      return { ...type, body: input.block(Number(input.number(width))) }
+    }
     const length = origin + Number(token)
     if (length >= start) throw new UnreadableLayout('Unknown Cubase object reference')
+    if (entered.has(length)) return { repeated: true }
+    entered.add(length)
     const object = new Reader(bytes, length, start)
-    return { ...classBefore(length), body: object.block(Number(object.number(width))), shared: length }
+    return { ...classBefore(length), body: object.block(Number(object.number(width))) }
   }
 }
 
@@ -143,9 +151,6 @@ function trackInventory(archive, width, tracks) {
     return { body, remaining: body.u32() }
   }
   const stack = [children(list.body)]
-  // A list may name a track that was archived elsewhere. Each object is
-  // listed once; a second reference would mean the list loops back on itself.
-  const listed = new Set()
   let complete = true
   while (stack.length) {
     const parent = stack.at(-1)
@@ -157,10 +162,7 @@ function trackInventory(archive, width, tracks) {
     parent.remaining--
     const track = record(parent.body)
     const depth = stack.length - 1
-    if (track.shared !== undefined) {
-      if (listed.has(track.shared)) { complete = false; continue }
-      listed.add(track.shared)
-    }
+    if (track.repeated) { complete = false; continue }
     // These conductor tracks store their own event structures in place of
     // the name-bearing list node used by the musical and folder tracks.
     if (track.name === 'MTempoTrackEvent' || track.name === 'MSignatureTrackEvent') {
@@ -170,7 +172,7 @@ function trackInventory(archive, width, tracks) {
     try {
       track.body.take(2 + 3 * 8)
       const node = record(track.body)
-      if (!namedNodes.has(node.name)) { complete = false; continue }
+      if (node.repeated || !namedNodes.has(node.name)) { complete = false; continue }
       const name = node.body.string()
       tracks.push({ name, kind: kinds.get(track.name) ?? track.name, depth })
       if (node.name === 'MTrackList') stack.push(children(node.body))

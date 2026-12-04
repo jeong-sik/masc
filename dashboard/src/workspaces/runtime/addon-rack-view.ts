@@ -19,8 +19,9 @@ const RECORD_LABEL: Readonly<Record<RackRecordKind, string>> = { board: 'Board',
 const JOIN_LABEL: Readonly<Record<JoinState, string>> = {
   connected: '이어짐',
   other_run: '다른 묶음이라 받지 못함',
-  producer_unplaced: '보내는 모듈이 붙은 기록이 없음',
+  producer_stopped: '보내는 모듈이 꺼져 있음',
   producer_missing: '보내는 모듈이 없음',
+  producer_ambiguous: '같은 이름으로 도는 worker 가 여럿이라 받지 못함',
 }
 const REFRESH_LABEL: Readonly<Record<RackWiring['refreshPolicy'], string>> = { every_hint: '신호가 올 때마다', source_changes: '소스가 바뀐 때만' }
 const VISIBILITY_LABEL: Readonly<Record<RackWiring['visibility'], string>> = { shared: '모두', operator: '운영자만', keeper: 'Keeper 하나만' }
@@ -39,7 +40,7 @@ function ModulePanel(props: { readonly module: RackModule; readonly selected: bo
   const wiring = readableWiring(module)
   return html`
     <button type="button" class="rack-module" data-module-id=${module.id} data-instance-id=${module.instance?.instance_id}
-      data-lamp=${module.lamp} aria-pressed=${props.selected} onClick=${() => props.onSelect(module.id)}>
+      data-lamp=${module.lamp} aria-pressed=${props.selected} data-opens-detail onClick=${() => props.onSelect(module.id)}>
       <span class="rack-module-top">
         <span class="rack-lamp" aria-hidden="true"></span>
         <span>${LAMP_LABEL[module.lamp]}</span>
@@ -102,7 +103,7 @@ export function AddonRackView(props: AddonRackViewProps) {
 function incomingLine(cable: RackCable) {
   switch (cable.kind) {
     case 'lane_output':
-      return html`<span class="mono">${cable.installationId}${cable.outputId === null ? '' : `.${cable.outputId}`}</span> · ${JOIN_LABEL[cable.state]}`
+      return html`<span data-from=${cable.installationId} data-join=${cable.state}><span class="mono">${cable.installationId}${cable.outputId === null ? '' : `.${cable.outputId}`}</span> · ${JOIN_LABEL[cable.state]}</span>`
     case 'source':
       return html`${SOURCE_LABEL[cable.source]} <span class="mono">${cable.sourceId}</span>`
     case 'record':
@@ -114,10 +115,14 @@ export function AddonModuleFacts({ module, rack }: { readonly module: RackModule
   const wiring = readableWiring(module)
   const peers = rack.shared.find((group) => group.runId === module.runId)?.modules.filter((peer) => peer.id !== module.id) ?? []
   const incoming = rack.cables.filter((cable) => cable.toModuleId === module.id)
+  // A reader the server refuses for its run, or cannot tell from another worker, is not listed.
   const readers = (output: string) => rack.cables.flatMap((cable) =>
-    cable.kind === 'lane_output' && cable.installationId === module.id && (cable.outputId === output || cable.outputId === null)
+    cable.kind === 'lane_output' && cable.installationId === module.installationId
+      && (cable.state === 'connected' || cable.state === 'producer_stopped')
+      && (cable.outputId === output || cable.outputId === null)
       ? [cable.toModuleId]
       : [])
+  const worker = module.instance
   return html`
     <section class="wka-card rack-facts" aria-label=${`${module.title} 모듈`} data-testid="addon-module-facts" data-lamp=${module.lamp}>
       <div class="wka-h">
@@ -129,7 +134,9 @@ export function AddonModuleFacts({ module, rack }: { readonly module: RackModule
         <dt>선언</dt>
         <dd title=${module.sourcePath ?? undefined}>
           ${module.sourcePath === null
-            ? '없음 · 직접 붙인 worker'
+            ? module.installationId === null
+              ? '없음 · 직접 붙인 worker'
+              : html`목록에 없음 · <span class="mono">${module.installationId}</span> 로 붙은 worker`
             : html`<span class="mono">${fileName(module.sourcePath)}</span>${module.application !== null && ` · ${DECLARATION_STATE_LABEL[module.application]}`}${module.enabled === false && ' · enabled = false'}`}
         </dd>
         <dt>묶음</dt>
@@ -138,6 +145,13 @@ export function AddonModuleFacts({ module, rack }: { readonly module: RackModule
             ? '모름'
             : html`<span class="mono">${module.runId}</span>${peers.length > 0 && html` · 같이 있는 모듈 ${peers.map((peer) => peer.id).join(', ')}`}`}
         </dd>
+        ${worker !== null && html`
+          <dt>worker</dt>
+          <dd>
+            <span class="mono">${worker.instance_id}</span>
+            ${` · ${module.live ? '도는 중' : '지난 기록'} · ${worker.phase.kind} · seq ${worker.observation_seq} · ${worker.rows_count}행`}
+          </dd>
+        `}
         ${module.wiring !== null && !module.wiring.ok && html`
           <dt>연결</dt><dd class="rack-reason">읽지 못함 · ${module.wiring.error}</dd>
         `}

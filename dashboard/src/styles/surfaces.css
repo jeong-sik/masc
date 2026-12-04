@@ -1218,3 +1218,4 @@ body[data-resizing="row"] {
 .rack-facts-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-1) var(--sp-3); margin: 0; font-size: var(--fs-12); }
 .rack-facts-list dt { color: var(--fg-3); }
 .rack-facts-list dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.rack-facts-list [data-join]:not([data-join="connected"]) { color: var(--warn-fg); }

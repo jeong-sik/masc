@@ -138,6 +138,12 @@ type BrowserLaneState =
   | { readonly kind: 'failed'; readonly message: string }
   | { readonly kind: 'ready'; readonly data: BrowserClientsPayload }
 
+/**
+ * What the detail pane is of while nothing is picked: the cards of the whole rack (asks, catalog, Machine
+ * streams, Browser Lane). It is never `null`, so a narrow container can always open that pane.
+ */
+const WHOLE_RACK_KEY = ''
+
 export function AddonsTab(props: WorkspaceViewProps) {
   const music = useMusicInstallation()
   const session = authSession.value
@@ -369,7 +375,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const selectedModule = showPast
     ? null
     : modules.find((module) => module.id === selectedModuleId)
-      ?? modules.find((module) => module.id === props.entityId)
+      ?? modules.find((module) => module.installationId === props.entityId)
+      ?? modules.find((module) => module.instance !== null && module.instance.instance_id === addressedInstanceId)
       ?? modules.find((module) => module.live)
       ?? modules[0]
       ?? null
@@ -558,6 +565,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
     })
   }
 
+  // A catalog or preview still on its way must not reopen what was closed.
+  const closeCatalog = () => {
+    catalogAbortRef.current?.abort()
+    previewAbortRef.current?.abort()
+    setCatalog(null)
+    setPreview(null)
+  }
+
   const selectedSource = machineStreamSources.find((source) => source.addonId === selectedInstance?.addon_id)
 
   const openSpectator = (source: MachineStreamSource, opener: HTMLButtonElement) => {
@@ -579,7 +594,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       <div class="wka-h">
         <h3>Add-on 랙 · 모듈 ${modules.length}</h3>
         <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-          <button type="button" class="btn-ghost" onClick=${() => void loadCatalog()}>패키지 탐색</button>
+          <button type="button" class="btn-ghost" data-opens-detail onClick=${() => void loadCatalog()}>패키지 탐색</button>
           <${RefreshButton} onRefresh=${() => loadAddons('manual')} />
         </div>
       </div>
@@ -603,7 +618,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
         ? html`<div class="ap-error" role="alert">Lane-Addons 조회 실패: ${addonsObs.error.message}</div>`
         : !showPast
           ? rack === null
-            ? html`<div class="dtable-absent">불러오는 중…</div>`
+            ? html`<div class="dtable-absent">${addonsObs.kind === 'loading' ? '불러오는 중…' : '선언된 Add-on 이 없습니다.'}</div>`
             : html`<${AddonRackView} rack=${rack} configuration=${configuration}
                 selectedModuleId=${selectedModule?.id ?? null} onSelect=${setSelectedModuleId} />`
           : past.length === 0
@@ -622,6 +637,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                     type="button"
                     data-instance-id=${inst.instance_id}
                     aria-pressed=${isSel}
+                    data-opens-detail
                     onClick=${() => setSelectedId(inst.instance_id)}
                     style=${{
                       width: '100%',
@@ -661,7 +677,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
         <div class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
           <div class="wka-h">
             <h3>설치된 패키지 (${catalogPackages(catalog).length})</h3>
-            <button type="button" class="btn-ghost" onClick=${() => { setCatalog(null); setPreview(null) }}>닫기</button>
+            <button type="button" class="btn-ghost" onClick=${closeCatalog}>닫기</button>
           </div>
           <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
             ${catalogPackages(catalog).map((entry) => html`
@@ -984,6 +1000,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 detailLabel="고른 모듈과 랙 전체"
                 defaultMasterWidth=${560}
                 maxMasterWidth=${1100}
+                selectionKey=${selectedModule?.id ?? selectedInstance?.instance_id ?? WHOLE_RACK_KEY}
+                linkedKey=${props.entityId ?? null}
                 master=${masterPane}
                 detail=${detailPane}
               />

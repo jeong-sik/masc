@@ -414,6 +414,10 @@ let handle_web_search_with_outcome
   let start_time = Tool_timing.start () in
   Tool_misc_web_enrichment.handle
     ~base_path:config.Workspace_utils.base_path
+    ~host:
+      (Lane_addon_sources.host_account_for
+         (Lane_addon_sources.Keeper meta.name)
+         Runtime_account_access.Web_search)
     ~tool_name
     ~start_time
     args
@@ -2822,12 +2826,12 @@ let masc_file_failure message =
     (Yojson.Safe.to_string (`Assoc [ "ok", `Bool false; "error", `String message ]))
 ;;
 
-let handle_masc_file_with_outcome ~name ~args () =
+let handle_masc_file_with_outcome ~account_request ~name ~args () =
   let start_time = Tool_timing.start () in
   (* The Files API is called with DEEPSEEK_API_KEY, an
      account of the host, which a multi-account process shares with no person
      (plan D4b). The key is read only with the proof that the access allows
-     it. *)
+     it for the turn that calls the tool. *)
   let require_env (_ : Runtime_account_access.host_account) key =
     (* The key is the caller's, but the floor is the same: a value set in
        runtime.toml has to answer here too, or masc_file refuses a variable the
@@ -2839,7 +2843,9 @@ let handle_masc_file_with_outcome ~name ~args () =
   match
     ( Eio_context.get_root_switch_opt ()
     , Eio_context.get_net_opt ()
-    , Runtime_account_access.authorize_host Runtime_account_access.Files_api )
+    , Runtime_account_access.authorize_host_for
+        account_request
+        Runtime_account_access.Files_api )
   with
   | _, _, Error refusal -> masc_file_failure (Runtime_account_access.refusal_to_string refusal)
   | Some sw, Some net, Ok host -> (
@@ -3127,6 +3133,7 @@ let handle_masc_local_runtime_with_outcome
   Tool_local_runtime.dispatch
     { Tool_local_runtime_core.config
     ; agent_name = meta.name
+    ; caller = Lane_addon_sources.Keeper meta.name
     ; authorize_external_effect = Some authorize_external_effect
     }
     ~name

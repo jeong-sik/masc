@@ -1888,7 +1888,7 @@ let search_result search : Lane_addon_search_result.result = {
 }
 
 let install_search_runner calls result _clock _config =
-  Runtime.register_web_search_runner (fun ~query ~limit ->
+  Runtime.register_web_search_runner (fun ~access:_ ~query ~limit ->
     calls := (query, limit) :: !calls;
     Ok result);
   fun () -> ()

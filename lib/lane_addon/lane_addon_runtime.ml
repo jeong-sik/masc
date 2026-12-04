@@ -303,7 +303,7 @@ let register_exact_runner ~authorize_request runner = exact_runner := Some (runn
 (* Secret-free web-search port (task-2527 E11): the injected runner wraps the
    host tool's provider chain; no key, cache key or provider plan crosses
    this seam — the envelope carries only what the tool already published. *)
-let web_search_runner : (query:string -> limit:int option ->
+let web_search_runner : (access:Lane_addon_sources.access -> query:string -> limit:int option ->
   (Lane_addon_search_result.result, string) result) option ref = ref None
 let register_web_search_runner runner = web_search_runner := Some runner
 let github_reader : Lane_addon_records.github ref = ref (fun ~repository_id:_ -> Error "this host has no GitHub reader")
@@ -1430,7 +1430,7 @@ let run_host_cycle m e (port : host_port) =
              Ok (not_allowed "the package manifest does not declare [world] web_search = true")
          | true, None -> Error No_web_search_runner
          | true, Some run ->
-             (match run ~query ~limit with
+             (match run ~access:e.source_access ~query ~limit with
               | Ok envelope ->
                   Ok (Deliver (Lane_addon_search_result.result_to_json envelope))
               | Error detail ->

@@ -76,6 +76,14 @@ type access = Operator_configuration | Keeper of string | Unauthenticated
 (** Native Fusion reads require the installation's authenticated Keeper owner,
     or an operator-owned persistent configuration. This value is host-owned. *)
 val access_to_json : access -> Yojson.Safe.t
+val host_account_for
+  :  access
+  -> Runtime_account_access.host_client
+  -> (Runtime_account_access.host_account, Runtime_account_access.refusal) result
+(** Whether [access] may use the account of the host for [client]: the
+    operator's configuration asks as an {!Runtime_account_access.Operator_call},
+    a Keeper as its turn ({!Runtime_account_access.keeper_tool_request}), and a
+    caller with neither is refused. *)
 val access_of_json : Yojson.Safe.t -> (access, string) result
 val fusion_owner : access:access -> run_id:string -> (string, string) result
 (** Read the authoritative registry owner only after the same Fusion access

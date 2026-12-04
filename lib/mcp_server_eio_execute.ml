@@ -354,6 +354,7 @@ let execute_tool_eio
                    Tool_local_runtime.dispatch
                      ({ Tool_local_runtime_core.config
                       ; agent_name
+                      ; caller = lane_access_for_caller caller_identity
                       ; authorize_external_effect = None
                       }
                       : Tool_local_runtime_core.context)

@@ -258,6 +258,16 @@ let unavailable source message = envelope ~id:(source_id source) ~incarnation:"u
 
 type access = Operator_configuration | Keeper of string | Unauthenticated
 
+let host_account_for access client =
+  match access with
+  | Operator_configuration ->
+    Runtime_account_access.authorize_host_for Runtime_account_access.Operator_call client
+  | Keeper keeper_name ->
+    Runtime_account_access.authorize_host_for
+      (Runtime_account_access.keeper_tool_request ~keeper_name)
+      client
+  | Unauthenticated -> Error (Runtime_account_access.Host_account client)
+
 let access_to_json = function
   | Operator_configuration -> `Assoc ["kind",`String "operator_configuration"]
   | Keeper keeper -> `Assoc ["kind",`String "keeper";"keeper",`String keeper]

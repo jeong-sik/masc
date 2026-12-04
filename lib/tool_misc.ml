@@ -189,9 +189,10 @@ let handle_tool_help ~schemas ~tool_name ~start_time _ctx args : Tool_result.res
 (* PR-1b.8 / PR-1b.9 web_* handlers are already typed at the source.
    With dispatch lifting internally now, these wrappers can pass
    the typed result straight through. *)
-let handle_web_search ~tool_name ~start_time ctx args : Tool_result.result =
+let handle_web_search ~lane_access ~tool_name ~start_time ctx args : Tool_result.result =
   Tool_misc_web_enrichment.handle
     ~base_path:ctx.config.Workspace_utils.base_path
+    ~host:(Lane_addon_sources.host_account_for lane_access Runtime_account_access.Web_search)
     ~tool_name
     ~start_time
     args
@@ -379,7 +380,7 @@ let dispatch ?ask_source_turn_ref ?(lane_access = Lane_addon_sources.Unauthentic
       Mcp_tool_runtime_ask.handle_ask_withdraw ~tool_name:name ~start_time:start
         (ask_context ctx args)
   | Some Tool_schemas_misc.Misc_web_search ->
-      Some (handle_web_search ~tool_name:name ~start_time:start ctx args)
+      Some (handle_web_search ~lane_access ~tool_name:name ~start_time:start ctx args)
   | Some Tool_schemas_misc.Misc_web_fetch ->
       Some (handle_web_fetch ~tool_name:name ~start_time:start ctx args)
   | Some Tool_schemas_misc.Misc_browser_tabs ->

@@ -649,6 +649,8 @@ let handle_in_process ctx descriptor args =
        — fusion과 같은 이유로 업로드가 턴 스코프에 묶이면 안 된다. *)
     Some
       (Keeper_tool_in_process_runtime.handle_masc_file_with_outcome
+         ~account_request:
+           (Runtime_account_access.keeper_tool_request ~keeper_name:ctx.meta.name)
          ~name
          ~args
          ())

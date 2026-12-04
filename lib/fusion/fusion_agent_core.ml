@@ -269,8 +269,15 @@ let agent_core_tool_of_descriptor (d : Keeper_tool_descriptor.t) : (Agent_core.T
     match d.Keeper_tool_descriptor.internal_name with
     | "masc_web_search" ->
       (* The descriptor offers [includeContent]; the other two entry points
-         honour it through the same enrichment, so a panelist does too. *)
-      Tool_misc_web_enrichment.handle ~tool_name:d.internal_name ~start_time args
+         honour it through the same enrichment, so a panelist does too.
+         A panelist is a call of the operator, as its CLI is
+         ({!Runtime_account_access.Operator_call}). *)
+      Tool_misc_web_enrichment.handle
+        ~host:
+          (Runtime_account_access.authorize_host_for
+             Runtime_account_access.Operator_call
+             Runtime_account_access.Web_search)
+        ~tool_name:d.internal_name ~start_time args
     | "masc_web_fetch" ->
       Tool_misc_web_fetch.handle ~tool_name:d.internal_name ~start_time args
     | _ ->

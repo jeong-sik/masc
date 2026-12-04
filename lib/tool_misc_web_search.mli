@@ -192,8 +192,17 @@ val clean_search_text : string -> string
 
 (** {1 Tool dispatch + simulation} *)
 
-val handle : tool_name:string -> start_time:Tool_timing.started -> Yojson.Safe.t -> Tool_result.result
-(** [handle ~tool_name ~start_time args] handles [masc_web_search] tool dispatch.
+val handle
+  :  host:(Runtime_account_access.host_account, Runtime_account_access.refusal) result
+  -> tool_name:string
+  -> start_time:Tool_timing.started
+  -> Yojson.Safe.t
+  -> Tool_result.result
+(** [handle ~host ~tool_name ~start_time args] handles [masc_web_search] tool dispatch.
+    [host] is the caller's answer from
+    {!Runtime_account_access.authorize_host_for} [Web_search]: a keyed
+    provider sends only with [Ok]. An answer kept in the cache is served
+    only to a caller with the same answer.
     Required: [query] (string).  Optional: [limit] (int,
     clamped to [\[1, 10\]], default 5).
     [Tool_misc_web_enrichment.handle] also accepts [includeContent=true] to
@@ -216,12 +225,12 @@ val handle : tool_name:string -> start_time:Tool_timing.started -> Yojson.Safe.t
     - [Dependency_unavailable]: no configured provider.
     - [Runtime_failure]: every provider failed. A valid empty result is
       successful and keeps any failed providers in [provider_errors].
-    - [Policy_rejection]: a multi-account process sends nothing with the keys
-      of its host, and no provider of the order needs none. SearXNG needs
-      none, so it still searches there; a provider with a key fails in the
-      chain with an [account:] error. *)
+    - [Policy_rejection]: [host] is a refusal, and no provider of the order needs none. SearXNG needs none, so it
+      still searches then; a provider with a key fails in the chain with an
+      [account:] error. *)
 
 val handle_with_rows :
+  host:(Runtime_account_access.host_account, Runtime_account_access.refusal) result ->
   on_rows:(normalized_hit list -> Yojson.Safe.t -> Yojson.Safe.t) ->
   tool_name:string ->
   start_time:Tool_timing.started ->
@@ -234,10 +243,15 @@ val handle_with_rows :
     rows and is served as it is; a failure never reaches [on_rows]. *)
 
 val addon_search_runner :
-  query:string -> limit:int option -> (Lane_addon_search_result.result, string) result
+  access:Lane_addon_sources.access ->
+  query:string ->
+  limit:int option ->
+  (Lane_addon_search_result.result, string) result
 (** The Lane Add-on web-search port's server-side runner (task-2527 E11).
     Same validation, cache identity/window and provider fallback plan as
-    {!handle}; returns the secret-free port envelope — the serving
+    {!handle}, with {!Lane_addon_sources.host_account_for} the
+    installation's source;
+    returns the secret-free port envelope — the serving
     provider's own typed result data, its name and every per-provider error
     the chain kept. No credential or cache key is exposed. The server
     registers this once via

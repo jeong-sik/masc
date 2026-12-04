@@ -436,6 +436,7 @@ let test_ollama_probe_leaf_requests_exact_authorization () =
     Tool_local_runtime.dispatch
       { Tool_local_runtime_core.config = Workspace.default_config "/tmp"
       ; agent_name = "leaf-probe"
+      ; caller = Lane_addon_sources.Operator_configuration
       ; authorize_external_effect = Some authorize_external_effect
       }
       ~name:ollama_probe_name

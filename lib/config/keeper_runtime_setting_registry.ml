@@ -932,6 +932,35 @@ let all =
       ~consumers:[ "Rate_limit.start_cleanup_loop" ]
       ~category:Transport
       "Seconds a rate limit bucket may sit unused before a pass drops it"
+  (* The two rows below are file-owned ([Toml_only]) and take their default
+     from the runtime.toml of this build, so no variable sets them. *)
+  ; row
+      ~range:(int_range ~min:1 ())
+      ~effective:
+        (Reader
+           (fun () -> display_int (Env_config_runtime_services.RateLimit.max_entries ())))
+      ~env_name:Env_config_runtime_services.RateLimit.max_entries_env
+      ~exposure:(Toml_only Env_config_runtime_services.RateLimit.max_entries_toml_key)
+      ~value_kind:Integer
+      ~default:(Shipped Env_config_runtime_services.RateLimit.max_entries_toml_key)
+      ~consumers:[ "Rate_limit.create" ]
+      ~category:Transport
+      "Rate limit buckets one limiter holds at most"
+  ; row
+      ~range:(float_range ~min:0.0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_runtime_services.RateLimit.full_entry_max_age_seconds ())))
+      ~env_name:Env_config_runtime_services.RateLimit.full_entry_max_age_env
+      ~exposure:
+        (Toml_only Env_config_runtime_services.RateLimit.full_entry_max_age_toml_key)
+      ~value_kind:Float
+      ~default:(Shipped Env_config_runtime_services.RateLimit.full_entry_max_age_toml_key)
+      ~consumers:[ "Rate_limit.create" ]
+      ~category:Transport
+      "Seconds a rate limit bucket may sit unused before a full table drops it"
   ;(* The workspace default for a microVM guest's size. A keeper's own
        [microvm_memory] / [microvm_cpus] wins per dimension. runtime.toml is
        the only input and the process environment is not read: [masc restart]

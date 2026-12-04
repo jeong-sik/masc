@@ -3,12 +3,19 @@ open Env_config_core
 (** {1 Rate Limit Cleanup Configuration} *)
 
 (* Read in the order Env_config_runtime.Rate_bucket reads: the variable, the
-   workspace's runtime.toml, then the runtime.toml this build carries. *)
+   workspace's runtime.toml, then the runtime.toml this build carries. The
+   table bound and the age a full table drops at are file-owned rows: once the
+   boot load declares them, the process environment is not read for them, and
+   their names only key the boot override store. *)
 module RateLimit = struct
   let cleanup_interval_env = "MASC_RATE_LIMIT_CLEANUP_INTERVAL_SEC"
   let cleanup_interval_toml_key = "transport.rate_limit_cleanup_interval_sec"
   let entry_max_age_env = "MASC_RATE_LIMIT_ENTRY_MAX_AGE_SEC"
   let entry_max_age_toml_key = "transport.rate_limit_entry_max_age_sec"
+  let max_entries_env = "MASC_RATE_LIMIT_MAX_ENTRIES"
+  let max_entries_toml_key = "transport.rate_limit_max_entries"
+  let full_entry_max_age_env = "MASC_RATE_LIMIT_FULL_ENTRY_MAX_AGE_SEC"
+  let full_entry_max_age_toml_key = "transport.rate_limit_full_entry_max_age_sec"
 
   let cleanup_interval_seconds () =
     get_float
@@ -18,6 +25,16 @@ module RateLimit = struct
 
   let entry_max_age_seconds () =
     get_float ~default:(Shipped_runtime_toml.float entry_max_age_toml_key) entry_max_age_env
+  ;;
+
+  let max_entries () =
+    get_int ~default:(Shipped_runtime_toml.int max_entries_toml_key) max_entries_env
+  ;;
+
+  let full_entry_max_age_seconds () =
+    get_float
+      ~default:(Shipped_runtime_toml.float full_entry_max_age_toml_key)
+      full_entry_max_age_env
   ;;
 end
 

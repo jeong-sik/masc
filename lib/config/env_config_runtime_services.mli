@@ -9,7 +9,9 @@
 (** {1 Rate limit cleanup} *)
 
 (** Read when used: the variable, then the workspace's runtime.toml, then the
-    runtime.toml of this masc build ({!Shipped_runtime_toml}). *)
+    runtime.toml of this masc build ({!Shipped_runtime_toml}). [max_entries]
+    and [full_entry_max_age_seconds] are file-owned: after the boot load the
+    variable is not read for them. *)
 module RateLimit : sig
   val cleanup_interval_env : string
   val cleanup_interval_toml_key : string
@@ -20,6 +22,18 @@ module RateLimit : sig
   val entry_max_age_toml_key : string
   val entry_max_age_seconds : unit -> float
   (** Seconds a bucket may sit unused before a pass drops it. *)
+
+  val max_entries_env : string
+  val max_entries_toml_key : string
+  val max_entries : unit -> int
+  (** Buckets one limiter holds at most. A new key that finds the table full
+      first drops the buckets unused for {!full_entry_max_age_seconds}, then
+      the bucket unused longest. *)
+
+  val full_entry_max_age_env : string
+  val full_entry_max_age_toml_key : string
+  val full_entry_max_age_seconds : unit -> float
+  (** Seconds a bucket may sit unused before a full table drops it. *)
 end
 
 (** {1 Timeouts} *)

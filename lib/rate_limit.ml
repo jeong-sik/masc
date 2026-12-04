@@ -10,6 +10,9 @@
 
     - MASC_RATE_LIMIT / MASC_RATE_BURST — one bucket per client address
     - MASC_AGENT_RATE_LIMIT / MASC_AGENT_RATE_BURST — per-agent bucket
+    - [transport] rate_limit_max_entries / rate_limit_full_entry_max_age_sec —
+      the bucket table bound, read from [Env_config.RateLimit] when a limiter
+      is made
 
     @since 0.4.0
 *)
@@ -26,6 +29,8 @@ type bucket = {
 type t = {
   rate: float;
   burst: int;
+  max_entries: int;
+  full_entry_max_age_s: float;
   buckets: bucket StringMap.t ref;
   mutex: Eio.Mutex.t;
 }
@@ -43,11 +48,15 @@ let agent_burst_of_config () = Env_config.Rate_bucket.agent_burst ()
 (** {1 Limiter Creation} *)
 
 (* [rate] and [burst] are required: a default here would be a second place
-   declaring the numbers, which is how the three copies drifted apart. *)
+   declaring the numbers, which is how the three copies drifted apart. The
+   table bound is read here, when the limiter is made: the global limiters are
+   made on first use, after the boot load, so the workspace's file reaches it. *)
 let create ~rate ~burst () =
   {
     rate;
     burst;
+    max_entries = Env_config.RateLimit.max_entries ();
+    full_entry_max_age_s = Env_config.RateLimit.full_entry_max_age_seconds ();
     buckets = ref StringMap.empty;
     mutex = Eio.Mutex.create ();
   }
@@ -66,18 +75,15 @@ let create_agent_of_config () =
 let with_lock limiter f =
   Eio.Mutex.use_rw ~protect:true limiter.mutex (fun () -> f ())
 
-let max_buckets = 10_000
-let stale_eviction_age_s = 60.0
-
-let evict_if_full ~now buckets =
-  if StringMap.cardinal buckets < max_buckets then buckets
+let evict_if_full limiter ~now buckets =
+  if StringMap.cardinal buckets < limiter.max_entries then buckets
   else
     let pruned =
       StringMap.filter
-        (fun _ bucket -> now -. bucket.last_update <= stale_eviction_age_s)
+        (fun _ bucket -> now -. bucket.last_update <= limiter.full_entry_max_age_s)
         buckets
     in
-    if StringMap.cardinal pruned < max_buckets then pruned
+    if StringMap.cardinal pruned < limiter.max_entries then pruned
     else
       let oldest =
         StringMap.fold
@@ -113,7 +119,7 @@ let check limiter ~key =
     let base_map =
       match existing with
       | Some _ -> !(limiter.buckets)
-      | None -> evict_if_full ~now !(limiter.buckets)
+      | None -> evict_if_full limiter ~now !(limiter.buckets)
     in
     limiter.buckets :=
       StringMap.add key { tokens; last_update = now } base_map;

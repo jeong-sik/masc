@@ -73,6 +73,8 @@ let file_owned_keys =
   ; "transport.h2_max_concurrent_streams"
   ; "transport.h2_max_pending_response_bytes"
   ; "transport.h2_initial_window_size"
+  ; "transport.rate_limit_max_entries"
+  ; "transport.rate_limit_full_entry_max_age_sec"
   ; "sandbox.microvm_memory"
   ; "sandbox.microvm_cpus"
   ; "sandbox.microvm_dns"

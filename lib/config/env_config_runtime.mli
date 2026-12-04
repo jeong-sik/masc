@@ -182,13 +182,29 @@ end
 
 (** {1 Rate limit bucket} *)
 
+(** The request rate limits, read when a limiter is made: the variable, then
+    the workspace's runtime.toml, then the runtime.toml of this masc build
+    ({!Shipped_runtime_toml}). *)
 module Rate_bucket : sig
-  val rate : float
-  val burst : int
-  val agent_rate : float
-  (** Per-agent requests per second ([MASC_AGENT_RATE_LIMIT], default [20.0]). *)
-  val agent_burst : int
-  (** Per-agent burst capacity ([MASC_AGENT_RATE_BURST], default [50]). *)
+  val rate_env : string
+  val rate_toml_key : string
+  val rate : unit -> float
+  (** Requests per second of one client address's bucket. *)
+
+  val burst_env : string
+  val burst_toml_key : string
+  val burst : unit -> int
+  (** Burst capacity of one client address's bucket. *)
+
+  val agent_rate_env : string
+  val agent_rate_toml_key : string
+  val agent_rate : unit -> float
+  (** Requests per second of one resolved agent's or token's bucket. *)
+
+  val agent_burst_env : string
+  val agent_burst_toml_key : string
+  val agent_burst : unit -> int
+  (** Burst capacity of one resolved agent's or token's bucket. *)
 end
 
 (** {1 AGENT_CORE SSE bridge} *)
@@ -221,7 +237,6 @@ module InternalTimers : sig
   val label_stuck_threshold_sec : float
   val sse_buffer_ttl_sec : float
   val repo_sync_interval_sec : float
-  val rate_limit_bucket_ttl_sec : int
 end
 
 (** {1 Lane add-on process control} *)

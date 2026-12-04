@@ -268,6 +268,62 @@ let test_a_ceiling_below_one_refuses () =
   | exception Env_config_core.Config_error (_ : string) -> ()
 ;;
 
+(* The request rate limits take the variable, then the workspace's
+   runtime.toml, then the value the runtime.toml of this build holds. The
+   bucket table bound is file-owned: after the load, no variable changes it.
+   Each row's registry default names its key in that file. *)
+let test_the_rate_limits_come_from_runtime_toml () =
+  let module Bucket = Env_config_runtime.Rate_bucket in
+  let module Limits = Env_config_runtime_services.RateLimit in
+  List.iter
+    (fun toml_key ->
+      match Keeper_runtime_setting_registry.find_by_toml_key toml_key with
+      | None -> failf "no registry row holds %s" toml_key
+      | Some row ->
+        (match row.default with
+         | Keeper_runtime_setting_registry.Shipped key ->
+           check string "the default names the shipped key" toml_key key
+         | Keeper_runtime_setting_registry.Shown text ->
+           failf "%s restates its default as %s" toml_key text))
+    [ Bucket.rate_toml_key
+    ; Bucket.burst_toml_key
+    ; Bucket.agent_rate_toml_key
+    ; Bucket.agent_burst_toml_key
+    ; Limits.cleanup_interval_toml_key
+    ; Limits.entry_max_age_toml_key
+    ; Limits.max_entries_toml_key
+    ; Limits.full_entry_max_age_toml_key
+    ];
+  with_workspace
+    (Some "[transport]\nrate_limit_per_sec = 7.0\nrate_limit_max_entries = 2\n")
+  @@ fun base_path ->
+  with_listener_env ~host:None
+  @@ fun () ->
+  with_env Bucket.rate_env None
+  @@ fun () ->
+  with_env Limits.max_entries_env None
+  @@ fun () ->
+  check
+    (float 0.)
+    "before the workspace's file loads, the shipped rate"
+    (Shipped_runtime_toml.float Bucket.rate_toml_key)
+    (Bucket.rate ());
+  check
+    int
+    "before the workspace's file loads, the shipped table bound"
+    (Shipped_runtime_toml.int Limits.max_entries_toml_key)
+    (Limits.max_entries ());
+  load_workspace base_path;
+  check (float 0.) "the workspace's rate" 7.0 (Bucket.rate ());
+  check int "the workspace's table bound" 2 (Limits.max_entries ());
+  with_env Bucket.rate_env (Some "9")
+  @@ fun () ->
+  with_env Limits.max_entries_env (Some "5")
+  @@ fun () ->
+  check (float 0.) "the variable comes first" 9.0 (Bucket.rate ());
+  check int "no variable sets the table bound" 2 (Limits.max_entries ())
+;;
+
 let () =
   run
     "transport_listener_settings"
@@ -321,6 +377,12 @@ let () =
             `Quick
             test_runtime_toml_refuses_what_the_listener_cannot_use
         ; test_case "a ceiling below one refuses" `Quick test_a_ceiling_below_one_refuses
+        ] )
+    ; ( "rate limits"
+      , [ test_case
+            "the limits come from runtime.toml"
+            `Quick
+            test_the_rate_limits_come_from_runtime_toml
         ] )
     ]
 ;;

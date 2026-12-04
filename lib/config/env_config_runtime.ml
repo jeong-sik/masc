@@ -437,18 +437,30 @@ end
 
 (** {1 Rate Limit Bucket Configuration} *)
 
+(* The numbers live in the runtime.toml this masc build carries, under
+   [transport]. A variable, then the workspace's runtime.toml, comes first.
+   They are read when a limiter is made, after the boot load, so the
+   workspace's file reaches them. *)
 module Rate_bucket = struct
-  (** Requests per second. Default: 100. *)
-  let rate = get_float ~default:100.0 "MASC_RATE_LIMIT"
+  let rate_env = "MASC_RATE_LIMIT"
+  let rate_toml_key = "transport.rate_limit_per_sec"
+  let burst_env = "MASC_RATE_BURST"
+  let burst_toml_key = "transport.rate_burst"
+  let agent_rate_env = "MASC_AGENT_RATE_LIMIT"
+  let agent_rate_toml_key = "transport.agent_rate_limit_per_sec"
+  let agent_burst_env = "MASC_AGENT_RATE_BURST"
+  let agent_burst_toml_key = "transport.agent_rate_burst"
 
-  (** Burst capacity. Default: 150. *)
-  let burst = get_int ~default:150 "MASC_RATE_BURST"
+  let rate () = get_float ~default:(Shipped_runtime_toml.float rate_toml_key) rate_env
+  let burst () = get_int ~default:(Shipped_runtime_toml.int burst_toml_key) burst_env
 
-  (** Per-agent requests per second. Default: 20. *)
-  let agent_rate = get_float ~default:20.0 "MASC_AGENT_RATE_LIMIT"
+  let agent_rate () =
+    get_float ~default:(Shipped_runtime_toml.float agent_rate_toml_key) agent_rate_env
+  ;;
 
-  (** Per-agent burst capacity. Default: 50. *)
-  let agent_burst = get_int ~default:50 "MASC_AGENT_RATE_BURST"
+  let agent_burst () =
+    get_int ~default:(Shipped_runtime_toml.int agent_burst_toml_key) agent_burst_env
+  ;;
 end
 
 (** {1 AGENT_CORE SSE Bridge Configuration} *)
@@ -608,12 +620,6 @@ module InternalTimers = struct
     if value > 0.0
     then value
     else Env_setting.Float_knob.default Repo_sync_interval_sec
-
-  (** Rate-limit bucket staleness TTL (seconds). Buckets with no traffic for
-      this long are dropped by the maintenance loop. Default: 300 (5 min). Raise
-      for longer client quiet periods; lower to free memory faster under
-      churn. [Rate_limit.cleanup] takes an int, so this is int-typed. *)
-  let rate_limit_bucket_ttl_sec = Env_setting.Int_knob.get Rate_limit_bucket_ttl_sec
 end
 
 (** {1 Lane add-on process control} *)

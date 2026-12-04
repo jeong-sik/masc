@@ -2,13 +2,17 @@
 
     Provides token bucket rate limiting per client/agent.
 
-    The numbers live in [Env_config.Rate_bucket] and nowhere else. This
+    The numbers live in the runtime.toml this masc build carries, under
+    [transport], and nowhere else; [Env_config.Rate_bucket] reads them. This
     module used to restate them, and the three copies drifted: the doc here
     said 20 while the module constant said 60 and the environment default
     said 100. Whichever one a reader trusted, two of them were wrong.
 
-    - MASC_RATE_LIMIT / MASC_RATE_BURST — process-wide bucket
+    - MASC_RATE_LIMIT / MASC_RATE_BURST — one bucket per client address
     - MASC_AGENT_RATE_LIMIT / MASC_AGENT_RATE_BURST — per-agent bucket
+    - [transport] rate_limit_max_entries / rate_limit_full_entry_max_age_sec —
+      the bucket table bound, read from [Env_config.RateLimit] when a limiter
+      is made
 
     @since 0.4.0
 *)
@@ -25,28 +29,34 @@ type bucket = {
 type t = {
   rate: float;
   burst: int;
+  max_entries: int;
+  full_entry_max_age_s: float;
   buckets: bucket StringMap.t ref;
   mutex: Eio.Mutex.t;
 }
 
 (** {1 Configuration} *)
 
-let rate_of_config () = Env_config.Rate_bucket.rate
+let rate_of_config () = Env_config.Rate_bucket.rate ()
 
-let burst_of_config () = Env_config.Rate_bucket.burst
+let burst_of_config () = Env_config.Rate_bucket.burst ()
 
-let agent_rate_of_config () = Env_config.Rate_bucket.agent_rate
+let agent_rate_of_config () = Env_config.Rate_bucket.agent_rate ()
 
-let agent_burst_of_config () = Env_config.Rate_bucket.agent_burst
+let agent_burst_of_config () = Env_config.Rate_bucket.agent_burst ()
 
 (** {1 Limiter Creation} *)
 
 (* [rate] and [burst] are required: a default here would be a second place
-   declaring the numbers, which is how the three copies drifted apart. *)
+   declaring the numbers, which is how the three copies drifted apart. The
+   table bound is read here, when the limiter is made: the global limiters are
+   made on first use, after the boot load, so the workspace's file reaches it. *)
 let create ~rate ~burst () =
   {
     rate;
     burst;
+    max_entries = Env_config.RateLimit.max_entries ();
+    full_entry_max_age_s = Env_config.RateLimit.full_entry_max_age_seconds ();
     buckets = ref StringMap.empty;
     mutex = Eio.Mutex.create ();
   }
@@ -65,18 +75,15 @@ let create_agent_of_config () =
 let with_lock limiter f =
   Eio.Mutex.use_rw ~protect:true limiter.mutex (fun () -> f ())
 
-let max_buckets = 10_000
-let stale_eviction_age_s = 60.0
-
-let evict_if_full ~now buckets =
-  if StringMap.cardinal buckets < max_buckets then buckets
+let evict_if_full limiter ~now buckets =
+  if StringMap.cardinal buckets < limiter.max_entries then buckets
   else
     let pruned =
       StringMap.filter
-        (fun _ bucket -> now -. bucket.last_update <= stale_eviction_age_s)
+        (fun _ bucket -> now -. bucket.last_update <= limiter.full_entry_max_age_s)
         buckets
     in
-    if StringMap.cardinal pruned < max_buckets then pruned
+    if StringMap.cardinal pruned < limiter.max_entries then pruned
     else
       let oldest =
         StringMap.fold
@@ -112,7 +119,7 @@ let check limiter ~key =
     let base_map =
       match existing with
       | Some _ -> !(limiter.buckets)
-      | None -> evict_if_full ~now !(limiter.buckets)
+      | None -> evict_if_full limiter ~now !(limiter.buckets)
     in
     limiter.buckets :=
       StringMap.add key { tokens; last_update = now } base_map;
@@ -176,13 +183,13 @@ let remaining_agent_global ~key =
 (** Start a background fiber that periodically cleans up stale rate limit buckets.
     Call this once at server startup with the main switch. *)
 let start_cleanup_loop ~sw ~clock ?(label = "rate-limit")
-    ?(interval=Env_config.RateLimit.cleanup_interval_seconds) limiter =
+    ?(interval=Env_config.RateLimit.cleanup_interval_seconds ()) limiter =
   Eio.Fiber.fork ~sw (fun () ->
     let rec loop () =
       Eio.Time.sleep clock interval;
       (try
          let older_than_seconds =
-           int_of_float Env_config.RateLimit.entry_max_age_seconds
+           int_of_float (Env_config.RateLimit.entry_max_age_seconds ())
          in
          let removed = cleanup limiter ~older_than_seconds in
          if removed > 0 then

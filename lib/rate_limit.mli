@@ -2,9 +2,10 @@
 
     Provides token bucket rate limiting per client/agent.
 
-    Configuration via environment:
-    - MASC_RATE_LIMIT: requests per second (default: 60)
-    - MASC_RATE_BURST: burst capacity (default: 150)
+    The numbers come from runtime.toml [transport] through
+    [Env_config.Rate_bucket] and [Env_config.RateLimit]. MASC_RATE_LIMIT,
+    MASC_RATE_BURST, MASC_AGENT_RATE_LIMIT and MASC_AGENT_RATE_BURST in the
+    environment come before the file.
 
     @since 0.4.0 *)
 
@@ -15,14 +16,15 @@ type t
 
 (** {1 Limiter Creation} *)
 
-(** The default values live in [Env_config.Rate_bucket]. This module used to
-    restate them and the copies drifted apart, so it no longer does. *)
+(** The values come from [Env_config.Rate_bucket], read when called. This
+    module used to restate them and the copies drifted apart, so it no longer
+    does. *)
 val rate_of_config : unit -> float
 val burst_of_config : unit -> int
 val agent_rate_of_config : unit -> float
-(** Per-agent rate from cached [MASC_AGENT_RATE_LIMIT] config (default [20.0]). *)
+(** Per-agent rate ([Env_config.Rate_bucket.agent_rate]). *)
 val agent_burst_of_config : unit -> int
-(** Per-agent burst from cached [MASC_AGENT_RATE_BURST] config (default [50]). *)
+(** Per-agent burst ([Env_config.Rate_bucket.agent_burst]). *)
 val rate : t -> float
 val burst : t -> int
 val create : rate:float -> burst:int -> unit -> t
@@ -39,14 +41,8 @@ val check : t -> key:string -> bool
 (** [remaining limiter ~key] returns available tokens for [key]. *)
 val remaining : t -> key:string -> int
 
-(** {1 Cleanup} *)
-
-(** Remove buckets not accessed in [older_than_seconds]. Returns count removed. *)
-val cleanup : t -> older_than_seconds:int -> int
-
 (** {1 Global Instance} *)
 
-val global : t Eio.Lazy.t
 val check_global : key:string -> bool
 val remaining_global : key:string -> int
 

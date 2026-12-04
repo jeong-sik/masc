@@ -884,6 +884,100 @@ let all =
       ~consumers:[ "Http_server_eio.make_config" ]
       ~category:Transport
       "Connections the HTTP server serves at once"
+  ; shipped_setting
+      ~range:(float_range ~min:0.0 ())
+      ~effective:
+        (Reader (fun () -> display_file_float (Env_config_runtime.Rate_bucket.rate ())))
+      ~env_name:Env_config_runtime.Rate_bucket.rate_env
+      ~toml_key:Env_config_runtime.Rate_bucket.rate_toml_key
+      ~value_kind:Float
+      ~consumers:[ "Rate_limit.create_of_config" ]
+      ~category:Transport
+      "Requests per second one client address may send"
+  ; shipped_setting
+      ~range:(int_range ~min:0 ())
+      ~effective:(Reader (fun () -> display_int (Env_config_runtime.Rate_bucket.burst ())))
+      ~env_name:Env_config_runtime.Rate_bucket.burst_env
+      ~toml_key:Env_config_runtime.Rate_bucket.burst_toml_key
+      ~value_kind:Integer
+      ~consumers:[ "Rate_limit.create_of_config" ]
+      ~category:Transport
+      "Burst capacity of one client address's bucket"
+  ; shipped_setting
+      ~range:(float_range ~min:0.0 ())
+      ~effective:
+        (Reader (fun () -> display_file_float (Env_config_runtime.Rate_bucket.agent_rate ())))
+      ~env_name:Env_config_runtime.Rate_bucket.agent_rate_env
+      ~toml_key:Env_config_runtime.Rate_bucket.agent_rate_toml_key
+      ~value_kind:Float
+      ~consumers:[ "Rate_limit.create_agent_of_config" ]
+      ~category:Transport
+      "Requests per second one resolved agent or token may send"
+  ; shipped_setting
+      ~range:(int_range ~min:0 ())
+      ~effective:
+        (Reader (fun () -> display_int (Env_config_runtime.Rate_bucket.agent_burst ())))
+      ~env_name:Env_config_runtime.Rate_bucket.agent_burst_env
+      ~toml_key:Env_config_runtime.Rate_bucket.agent_burst_toml_key
+      ~value_kind:Integer
+      ~consumers:[ "Rate_limit.create_agent_of_config" ]
+      ~category:Transport
+      "Burst capacity of one resolved agent's or token's bucket"
+  ; shipped_setting
+      ~range:(float_range ~min_exclusive:0.0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_runtime_services.RateLimit.cleanup_interval_seconds ())))
+      ~env_name:Env_config_runtime_services.RateLimit.cleanup_interval_env
+      ~toml_key:Env_config_runtime_services.RateLimit.cleanup_interval_toml_key
+      ~value_kind:Float
+      ~consumers:[ "Rate_limit.start_global_cleanup_loop" ]
+      ~category:Transport
+      "Seconds between the passes that drop stale rate limit buckets"
+  ; shipped_setting
+      ~range:(float_range ~min:0.0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_runtime_services.RateLimit.entry_max_age_seconds ())))
+      ~env_name:Env_config_runtime_services.RateLimit.entry_max_age_env
+      ~toml_key:Env_config_runtime_services.RateLimit.entry_max_age_toml_key
+      ~value_kind:Float
+      ~consumers:[ "Rate_limit.start_global_cleanup_loop" ]
+      ~category:Transport
+      "Seconds a rate limit bucket may sit unused before a pass drops it"
+  (* The two rows below are file-owned ([Toml_only]) and take their default
+     from the runtime.toml of this build, so no variable sets them. *)
+  ; row
+      ~range:(int_range ~min:1 ())
+      ~effective:
+        (Reader
+           (fun () -> display_int (Env_config_runtime_services.RateLimit.max_entries ())))
+      ~env_name:Env_config_runtime_services.RateLimit.max_entries_env
+      ~exposure:(Toml_only Env_config_runtime_services.RateLimit.max_entries_toml_key)
+      ~value_kind:Integer
+      ~default:(Shipped Env_config_runtime_services.RateLimit.max_entries_toml_key)
+      ~consumers:[ "Rate_limit.create" ]
+      ~category:Transport
+      "Rate limit buckets one limiter holds at most"
+  ; row
+      ~range:(float_range ~min:0.0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_runtime_services.RateLimit.full_entry_max_age_seconds ())))
+      ~env_name:Env_config_runtime_services.RateLimit.full_entry_max_age_env
+      ~exposure:
+        (Toml_only Env_config_runtime_services.RateLimit.full_entry_max_age_toml_key)
+      ~value_kind:Float
+      ~default:(Shipped Env_config_runtime_services.RateLimit.full_entry_max_age_toml_key)
+      ~consumers:[ "Rate_limit.create" ]
+      ~category:Transport
+      "Seconds a rate limit bucket may sit unused before a full table drops it"
   ;(* The workspace default for a microVM guest's size. A keeper's own
        [microvm_memory] / [microvm_cpus] wins per dimension. runtime.toml is
        the only input and the process environment is not read: [masc restart]

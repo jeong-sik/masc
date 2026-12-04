@@ -612,7 +612,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
                         <span class="kp-msg-time">${formatMsTimestamp(turn.outcome.answered_at_ms)}</span>
                       </div>
                       <div class="kp-msg-body">
-                        <${MarkdownContent} text=${turn.outcome.text} />
+                        <${MarkdownContent} text=${turn.outcome.text} linkPreviews />
                       </div>
                     </article>
                   `}
@@ -667,7 +667,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
                       <span class="kp-msg-time">${formatMsTimestamp(ephemeralReply.atMs)}</span>
                     </div>
                     <div class="kp-msg-body">
-                      <${MarkdownContent} text=${ephemeralReply.text} />
+                      <${MarkdownContent} text=${ephemeralReply.text} linkPreviews />
                     </div>
                     <div class="kp-roster-sub kp-wrap-text">
                       이 런타임(${ephemeralReply.runtimeId})의 응답은 서버 대화 기록에 저장되지 않습니다.

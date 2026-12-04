@@ -3948,7 +3948,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
 
                         ${(blocks.bodyText || msg.deliveryState === 'Streaming' || msg.deliveryState === 'Pending_processing') && html`
                           ${blocks.bodyText
-                            ? html`<${MarkdownContent} class="kp-msg-body" text=${blocks.bodyText} streaming=${msg.deliveryState === 'Streaming'} />`
+                            ? html`<${MarkdownContent} class="kp-msg-body" text=${blocks.bodyText} streaming=${msg.deliveryState === 'Streaming'} linkPreviews />`
                             : (!showLiveTurnCard && openWork !== null && openWork.length > 0)
                               ? null
                               : html`<div class="kp-msg-body">${msg.deliveryState === 'Pending_processing' ? '요청 처리 준비 중…' : '응답 생성 중…'}</div>`}
@@ -4154,7 +4154,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                 <strong>Q:</strong>
                 <${MarkdownContent} text=${btw.prompt} />
                 ${btw.reply
-                  ? html`<${MarkdownContent} text=${btw.reply} streaming=${btw.status === 'streaming'} />`
+                  ? html`<${MarkdownContent} text=${btw.reply} streaming=${btw.status === 'streaming'} linkPreviews />`
                   : btw.status === 'streaming' && html`<div>응답 수신 중…</div>`}
                 ${btw.error && html`<div class="ap-error">${btw.error}</div>`}
               </div>

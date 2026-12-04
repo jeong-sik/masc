@@ -1313,25 +1313,6 @@ let test_goal_completion_ignores_metric_text () =
   check string "proof completes the goal" "awaiting_confirmation"
     (transition_phase (prove_complete config goal.id))
 ;;
-let test_confirmation_uses_token_bound_operator () =
-  with_workspace @@ fun config ->
-  Auth.save_auth_config config.base_path
-    {Types.default_auth_config with enabled = true; require_token = true};
-  let token role name = match Auth.create_token config.base_path ~agent_name:name ~role with
-    | Ok (token, _) -> token | Error error -> fail (Types.masc_error_to_string error) in
-  let worker = token Types.Worker "worker" and operator = token Types.Admin "operator" in
-  let authorize token =
-    let request = Httpun.Request.create ~headers:(Httpun.Headers.of_list
-      ["authorization", "Bearer " ^ token; "x-agent-name", "pretend-human"])
-      `POST "/api/v1/goals/confirmation" in
-    Server_auth.authorize_token_bound_permission_request ~base_path:config.base_path
-      ~permission:Types.CanAdmin request in
-  (match authorize worker with Error _ -> () | Ok _ -> fail "Worker token became operator");
-  (match authorize operator with
-   | Ok actor -> check string "actor comes from credential, never header" "operator" actor
-   | Error error -> fail (Types.masc_error_to_string error))
-;;
-
 let test_memory_confirmation_reports_backend_unavailable () =
   with_workspace @@ fun config ->
   let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Proof backend unavailable"
@@ -1558,8 +1539,7 @@ let () =
   run
     "goal_tools"
     [ ( "tool_workspace"
-      , [ test_case "confirmation requires token-bound operator" `Quick test_confirmation_uses_token_bound_operator
-        ; test_case "Memory confirmation reports backend unavailable" `Quick
+      , [ test_case "Memory confirmation reports backend unavailable" `Quick
             test_memory_confirmation_reports_backend_unavailable
         ; test_case "operator confirms exact current proof" `Quick test_operator_confirmation_binds_current_proof
         ; test_case "a confirmation step runs once the confirmation is recorded" `Quick

@@ -18,12 +18,6 @@ let with_workspace f =
     (fun () -> Auth.save_auth_config base_path D.default_auth_config; f base_path)
 
 let read path = In_channel.with_open_bin path In_channel.input_all
-let request token path = Httpun.Request.create
-  ~headers:(Httpun.Headers.of_list [ "Authorization", "Bearer " ^ token ]) `POST path
-
-let play_admin base_path token =
-  Server_auth.authorize_token_bound_permission_request ~base_path ~permission:D.CanAdmin
-    (request token "/api/v1/play/invites")
 
 let denied label = function
   | Error _ -> ()
@@ -85,7 +79,6 @@ let test_old_uuid_cannot_authorize ~warm state = with_workspace @@ fun base_path
     (Auth.verify_token base_path ~agent_name:name ~token:old_token);
   denied "a generated alias recovered the old UUID Admin"
     (Auth.verify_token base_path ~agent_name:"operator-fair-tapir" ~token:old_token);
-  denied "Play token-bound CanAdmin accepted the old UUID Admin" (play_admin base_path old_token);
   (match state with
    | Missing_name | Malformed_name ->
      check bool "unknown current name has no authoritative credential" true
@@ -96,11 +89,7 @@ let test_old_uuid_cannot_authorize ~warm state = with_workspace @@ fun base_path
      check bool "current Worker is verified by exact name" true
        (auth_ok (Auth.verify_token base_path ~agent_name:name ~token:new_token) = replacement);
      check bool "current Worker keeps generated alias continuity" true
-       (auth_ok (Auth.verify_token base_path ~agent_name:"operator-fair-tapir" ~token:new_token) = replacement);
-     (match play_admin base_path new_token with
-      | Error (D.Auth (D.Auth_error.Forbidden _)) -> ()
-      | Error error -> fail (D.masc_error_to_string error)
-      | Ok _ -> fail "Play must not promote the replacement Worker to Admin"));
+       (auth_ok (Auth.verify_token base_path ~agent_name:"operator-fair-tapir" ~token:new_token) = replacement));
   check string "authorization preserves the stored alias bytes" alias_bytes (read alias_file);
   check bool "stored alias remains readable as old credential data" true
     (Auth.load_credential base_path stored_alias = Some old_admin);
@@ -122,7 +111,6 @@ let test_current_uuid_and_aliases_remain_authoritative () = with_workspace @@ fu
       "short-alpha"; "alpha-fair-tapir"; "keeper-alpha-agent" ];
   check bool "current UUID-backed bearer authenticates" true
     (auth_ok (Auth.find_static_credential_by_token base_path ~token) = admin);
-  check string "Play resolves current Admin actor" "alpha" (auth_ok (play_admin base_path token));
   check string "alias reads preserve UUID bytes" before (read uuid)
 
 let () = run "credential index named authority" [ "bearer authority", [

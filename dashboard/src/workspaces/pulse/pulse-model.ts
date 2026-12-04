@@ -17,6 +17,7 @@ import {
   type Observed,
 } from '../../core/resource-cache'
 import type { TimeWindow } from '../../core/time-window'
+import { earliestFirst } from '../../lib/earliest-first'
 import { formatRelativeUntilSec } from '../../lib/format-time'
 import { formatQuotaSpentNote, summarizeQuotaWindows } from './pulse-quota'
 import type {
@@ -526,9 +527,8 @@ export function buildAttentionQueue(params: {
   readonly approvals: readonly PulseApprovalItem[]
   readonly asks: readonly PulseAskItem[]
   readonly keepers: readonly PulseKeeperRow[]
-  readonly nowSec: number
 }): readonly PulseAttentionItem[] {
-  const { approvals, asks, keepers, nowSec } = params
+  const { approvals, asks, keepers } = params
   const items: PulseAttentionItem[] = []
 
   for (const app of approvals) {
@@ -540,10 +540,8 @@ export function buildAttentionQueue(params: {
       keeper: app.keeper,
       title: `도구 승인 요청 · ${app.tool || 'tool'}`,
       detail: app.because ? `${question} · 보류 이유: ${app.because}` : question,
-      ageSec: app.asked_at !== null ? Math.max(0, Math.round(nowSec - app.asked_at)) : null,
-      expiresInSec: app.asked_at !== null && app.timeout_sec !== null
-        ? Math.round(app.asked_at + app.timeout_sec - nowSec)
-        : null,
+      sinceSec: app.asked_at,
+      expiresAtSec: app.asked_at !== null && app.timeout_sec !== null ? app.asked_at + app.timeout_sec : null,
       route: '/work/inbox',
       raw: app,
     })
@@ -557,8 +555,8 @@ export function buildAttentionQueue(params: {
       keeper: ask.keeper,
       title: `Keeper 질문 (${ask.question_count})`,
       detail: ask.summary,
-      ageSec: ask.created_at !== null ? Math.max(0, Math.round(nowSec - ask.created_at)) : null,
-      expiresInSec: null,
+      sinceSec: ask.created_at,
+      expiresAtSec: null,
       route: '/work/inbox',
       raw: ask,
     })
@@ -579,10 +577,6 @@ export function buildAttentionQueue(params: {
       const detail = actionableDisposition
         ? `${failSummary} · 조치: ${actionableDisposition}`
         : failSummary
-      const sinceUnix = k.failing_since ?? k.last_failure?.at_unix ?? null
-      const ageSec = sinceUnix != null
-        ? Math.max(0, Math.round(nowSec - sinceUnix))
-        : null
       items.push({
         id: `keeper:${k.name}`,
         kind: 'keeper_failure',
@@ -590,8 +584,8 @@ export function buildAttentionQueue(params: {
         keeper: k.name,
         title: `${k.name} · ${k.directory_issue ? '설정 오류' : k.health}`,
         detail,
-        ageSec,
-        expiresInSec: null,
+        sinceSec: k.failing_since ?? k.last_failure?.at_unix ?? null,
+        expiresAtSec: null,
         route: `/keepers/${encodeURIComponent(k.name)}/chat`,
         raw: k,
       })
@@ -605,20 +599,18 @@ export function buildAttentionQueue(params: {
         keeper: k.name,
         title: `${k.name} · 경로 휴식`,
         detail,
-        ageSec: null,
-        expiresInSec: null,
+        sinceSec: null,
+        expiresAtSec: null,
         route: `/keepers/${encodeURIComponent(k.name)}/chat`,
         raw: k,
       })
     }
   }
 
+  // Most severe first. Within a severity the row that began earliest is first,
+  // and a row with no time comes after those: the sort is stable.
   const rank: Record<PulseAttentionItem['severity'], number> = { critical: 0, warn: 1, info: 2 }
-  return items.sort((a, b) => {
-    const sevDiff = rank[a.severity] - rank[b.severity]
-    if (sevDiff !== 0) return sevDiff
-    return (b.ageSec ?? 0) - (a.ageSec ?? 0)
-  })
+  return earliestFirst(items, (item) => item.sinceSec).sort((a, b) => rank[a.severity] - rank[b.severity])
 }
 
 /**

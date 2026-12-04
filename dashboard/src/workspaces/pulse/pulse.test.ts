@@ -296,13 +296,32 @@ describe('Pulse Workspace — Model & Formatters', () => {
       approvals: [{ approval_id: 'a1', keeper: 'code-reviewer-sister', tool_call_id: 'tc1', tool: 'bash', question: 'Run test?', because: null, asked_at: now - 30, timeout_sec: null }],
       asks: [{ ask_id: 'ask1', keeper: 'e-masc-the-leader', summary: 'Choose release tag', created_at: now - 120, question_count: 1 }],
       keepers: [makeKeeper({ name: 'broken-keeper', health: 'failing', runtime_blocker_summary: 'provider 429' })],
-      nowSec: now,
     })
 
     expect(queue).toHaveLength(3)
     expect(queue[0]!.severity).toBe('critical')
     expect(queue.find((q) => q.kind === 'approval')?.route).toBe('/work/inbox')
     expect(queue.find((q) => q.kind === 'keeper_failure')?.route).toBe('/keepers/broken-keeper/chat')
+  })
+
+  it('lists, within a severity, the row that began earliest first and a row with no time last', () => {
+    const now = 1_700_000_000
+    const approval = (id: string, askedAt: number | null) => ({
+      approval_id: id, keeper: 'sample-keeper', tool_call_id: `tc-${id}`, tool: 'bash', question: 'Run?', because: null, asked_at: askedAt, timeout_sec: null,
+    })
+    const queue = buildAttentionQueue({
+      approvals: [approval('untimed', null), approval('recent', now - 5), approval('oldest', now - 900), approval('middle', now - 60)],
+      asks: [{ ask_id: 'older-than-all', keeper: 'sample-keeper', summary: 'Choose', created_at: now - 9_000, question_count: 1 }],
+      keepers: [],
+    })
+    expect(queue.map((item) => item.id)).toEqual([
+      'approval:oldest',
+      'approval:middle',
+      'approval:recent',
+      'approval:untimed',
+      'ask:older-than-all',
+    ])
+    expect(queue.map((item) => item.sinceSec)).toEqual([now - 900, now - 60, now - 5, null, now - 9_000])
   })
 
   it('groups fleet keepers by company and anchors 24h sparklines with null gaps before known_since', () => {
@@ -457,7 +476,6 @@ describe('Pulse Workspace — Model & Formatters', () => {
       approvals: [],
       asks: [],
       keepers: [restingKeeper, pausedOnRestingRuntime, failingKeeper],
-      nowSec: now,
     })
     expect(queue).toHaveLength(2)
     expect(queue.some((q) => q.keeper === 'paused-keeper')).toBe(false)
@@ -1047,6 +1065,52 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/provider-usage-history'))).toBe(false)
     expect(view.container.querySelector('[data-testid="pulse-runtime-usage-admin-only"]')?.textContent)
       .toBe('운영자 계정 한도는 admin 만 봅니다')
+  })
+
+  it('says how many attention rows the closed queue leaves out, opens all of them, and closes again', async () => {
+    const askedAt = Date.now() / 1000
+    const pending = Array.from({ length: 13 }, (_, index) => ({
+      approval_id: `ap-${index}`,
+      keeper: 'sample-keeper',
+      tool_call_id: `tc-${index}`,
+      tool: 'bash',
+      question: `Run step ${index}?`,
+      // Earlier index = asked longer ago = nearer the head of the queue.
+      asked_at: askedAt - (600 - index * 10),
+      timeout_sec: 3600,
+    }))
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const json = (data: unknown) =>
+        new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.includes('/api/v1/keepers/tool-approvals')) return json({ pending })
+      if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
+      if (url.includes('/api/v1/runtime/resolved')) return json(EMPTY_RESOLVED)
+      return json({ keepers: [], points: [], tree: [], posts: [], data: {} })
+    }))
+    const view = render(
+      html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+    const rows = (): string[] =>
+      [...view.container.querySelectorAll('.pulse-attn-row .pulse-attn-detail')].map((el) => el.textContent ?? '')
+    const more = (): HTMLButtonElement | null => view.container.querySelector('[data-testid="pulse-attn-more"]')
+
+    await waitFor(() => expect(rows()).toHaveLength(10))
+    expect(rows()[0]).toContain('Run step 0?')
+    expect(rows().some((detail) => detail.includes('Run step 10?'))).toBe(false)
+    expect(more()?.textContent?.trim()).toBe('외 3건 모두 보기')
+    expect(more()?.getAttribute('aria-expanded')).toBe('false')
+    // Every row carries its own clock: an age pill, and an expiry pill for a timed wait.
+    expect(view.container.querySelectorAll('[data-testid="pulse-attn-age"]')).toHaveLength(10)
+    expect(view.container.querySelectorAll('[data-testid="pulse-attn-expiry"]')).toHaveLength(10)
+
+    fireEvent.click(more()!)
+    await waitFor(() => expect(rows()).toHaveLength(13))
+    expect(rows()[12]).toContain('Run step 12?')
+    expect(more()?.getAttribute('aria-expanded')).toBe('true')
+
+    fireEvent.click(more()!)
+    await waitFor(() => expect(rows()).toHaveLength(10))
   })
 
   // The server refuses both Admin reads with 403; the whoami the transport

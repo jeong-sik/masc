@@ -2,7 +2,7 @@ name = "keeper_code_query"
 description = """
 Ask the language server about a symbol: definition, type/docs, or references. Or ask for a file's outline: its symbols with their kinds and lines.
 
-Grep finds text; this tool answers about the symbol that text names. Give it the file and the line the symbol appears on, found with Grep. Answers reflect the compiler index."""
+Grep finds text; this tool answers about the symbol that text names. For definition, hover and references, give it the file and the line the symbol appears on, found with Grep; symbols takes the file alone. Answers reflect the compiler index."""
 additional_properties = false
 
 [[params]]

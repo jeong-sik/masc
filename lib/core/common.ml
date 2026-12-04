@@ -227,9 +227,6 @@ let auth_dirname = "auth"
 let auth_dir_from_base_path ~base_path =
   Filename.concat (masc_dir_from_base_path ~base_path) auth_dirname
 
-let agents_dir_from_base_path ~base_path =
-  Filename.concat (auth_dir_from_base_path ~base_path) "agents"
-
 (** How large one tool result may be on the wire before the harness carrying
     it writes it to a file of its own.
 

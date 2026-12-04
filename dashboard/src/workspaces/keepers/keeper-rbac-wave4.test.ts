@@ -267,7 +267,7 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
         return jsonResponse({ error: 'unexpected route' }, 404)
       }) as typeof fetch
 
-      for (const entityTab of ['memory', 'portrait-candle', 'work-sandbox', 'config', 'prompt'] as const) {
+      for (const entityTab of ['memory', 'portrait-candle', 'work-sandbox', 'files', 'config', 'prompt'] as const) {
         calledUrls.length = 0
         await act(async () => {
           render(
@@ -286,7 +286,7 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
           expect(container.querySelector('[data-testid="ma-keeper-operator-only-tab"]')).not.toBeNull()
         })
         const mobileTabs = [...container.querySelectorAll('.kp-tabs [role="tab"]')].map((el) => el.textContent?.trim())
-        expect(mobileTabs).toEqual(['Chat', 'Memory', 'Portrait & Candle', 'Work & Sandbox', 'Config', 'Prompt'])
+        expect(mobileTabs).toEqual(['Chat', 'Memory', 'Portrait & Candle', 'Work & Sandbox', 'Files', 'Config', 'Prompt'])
         expect(container.textContent ?? '').not.toMatch(JARGON_RE)
         expect(calledUrls.some((u) => u.startsWith('/api/v1/keepers/'))).toBe(false)
       }
@@ -297,7 +297,7 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
         render(html`<${TopBar} />`, container)
       })
       const keeperSubtabs = [...container.querySelectorAll('.ap-subtab')].map((el) => el.getAttribute('data-subtab'))
-      expect(keeperSubtabs).toEqual(['chat', 'memory', 'portrait-candle', 'work-sandbox', 'config', 'prompt'])
+      expect(keeperSubtabs).toEqual(['chat', 'memory', 'portrait-candle', 'work-sandbox', 'files', 'config', 'prompt'])
 
       // TopBar on /runtime/tools and CommandPalette expose unified /runtime/prompts route
       resetRouterForTests('/runtime/tools')

@@ -1,0 +1,225 @@
+// @vitest-environment happy-dom
+
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
+import { html } from 'htm/preact'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests, resourceCache, type ApiError } from '../../core'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import {
+  decodeFileRead,
+  decodeNameAnswer,
+  decodeTreeLevel,
+  fileFailureText,
+  namesOnLine,
+  startsBefore,
+  treeFailureText,
+} from './keeper-files-api'
+import { KeeperFilesTab, fileLines } from './keeper-files-tab'
+
+const error = (over: Partial<ApiError>): ApiError =>
+  ({ kind: 'server', status: null, code: null, message: 'boom', retryable: false, ...over })
+
+describe('namesOnLine', () => {
+  it('lists each name once, in line order, at its first whole-word start', () => {
+    expect(namesOnLine('let open_file t = open_file t.code')).toEqual([
+      { name: 'let', occurrence: 1 },
+      { name: 'open_file', occurrence: 1 },
+      // "t" first starts inside "let".
+      { name: 't', occurrence: 2 },
+      { name: 'code', occurrence: 1 },
+    ])
+  })
+
+  it('counts a name’s starts as the server does, inside other names too', () => {
+    // "ab" starts inside "cab" before it starts as a word.
+    expect(namesOnLine('cab ab')).toEqual([
+      { name: 'cab', occurrence: 1 },
+      { name: 'ab', occurrence: 2 },
+    ])
+    // Overlapping starts count: "aa" starts at 0 and 1 in "aaa".
+    expect(startsBefore('aaa aa', 'aa', 4)).toBe(2)
+    expect(namesOnLine('aaa aa').find((n) => n.name === 'aa')?.occurrence).toBe(3)
+  })
+
+  it('reads ASCII identifiers with digits and primes inside, not numbers or symbols', () => {
+    expect(namesOnLine("x' = 42 + y2 |> _z").map((n) => n.name)).toEqual(["x'", 'y2', '_z'])
+    expect(namesOnLine('  -- 123 ++ ')).toEqual([])
+  })
+})
+
+describe('decoders', () => {
+  it('reads a tree level and refuses a malformed one', () => {
+    expect(decodeTreeLevel([{ path: 'lib', label: 'lib', depth: 0, parent: '', hasChildren: true, diff: null }]))
+      .toEqual([{ path: 'lib', label: 'lib', hasChildren: true }])
+    expect(() => decodeTreeLevel({ nodes: [] })).toThrow(/노드 목록/)
+    expect(() => decodeTreeLevel([{ path: 'lib', label: 'lib' }])).toThrow(/hasChildren/)
+  })
+
+  it('reads a file', () => {
+    expect(decodeFileRead({ ok: true, content: 'a\n', revision: 'r1' })).toEqual({ content: 'a\n', revision: 'r1' })
+    expect(() => decodeFileRead({ ok: true, content: 3, revision: 'r1' })).toThrow(/content/)
+  })
+
+  it('reads hover and location answers, and nothing else', () => {
+    expect(decodeNameAnswer({ question: 'hover', text: 'int -> int' })).toEqual({ kind: 'hover', text: 'int -> int' })
+    expect(decodeNameAnswer({ question: 'hover', text: null })).toEqual({ kind: 'hover', text: null })
+    expect(decodeNameAnswer({
+      question: 'references',
+      locations: [{ path: 'a.py', in_workspace: true, line: 3, character: 5 }],
+    })).toEqual({
+      kind: 'locations',
+      question: 'references',
+      locations: [{ path: 'a.py', inWorkspace: true, line: 3, character: 5 }],
+    })
+    expect(() => decodeNameAnswer({ question: 'symbols', symbols: [] })).toThrow(/question=symbols/)
+    expect(() => decodeNameAnswer({ question: 'definition', locations: [{ path: 'a', line: 1 }] })).toThrow(/in_workspace/)
+  })
+})
+
+describe('failure texts', () => {
+  it('says a sandbox that is not running is about the Keeper, not an empty tree', () => {
+    expect(treeFailureText(error({ status: 503 }))).toContain('sandbox 가 떠 있지 않거나')
+    expect(fileFailureText(error({ status: 503 }))).toContain('sandbox 가 떠 있지 않거나')
+  })
+
+  it('names a view the sandbox tree does not have yet', () => {
+    expect(treeFailureText(error({ status: 501, code: 'workspace_tree_in_sandbox' }))).toContain('아직 읽지 못해요')
+  })
+
+  it('says what a file read was refused for', () => {
+    expect(fileFailureText(error({ kind: 'not_found', status: 404 }))).toBe('파일이 없어요.')
+    expect(fileFailureText(error({ kind: 'validation', status: 413 }))).toBe('파일이 읽기 한도보다 커요.')
+    expect(fileFailureText(error({ kind: 'validation', status: 400 }))).toBe('경로가 올바르지 않아요.')
+  })
+
+  it('numbers lines as the code block does', () => {
+    expect(fileLines('a\r\nb\nc')).toEqual(['a', 'b', 'c'])
+  })
+})
+
+describe('KeeperFilesTab', () => {
+  let originalFetch: typeof globalThis.fetch
+  const asked: string[] = []
+  type Route = (url: string) => { status: number; body: unknown }
+
+  function serve(route: Route) {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      asked.push(url)
+      const { status, body } = route(url)
+      return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+    }) as typeof fetch
+  }
+
+  const node = (path: string, hasChildren: boolean) =>
+    ({ path, label: path.split('/').pop(), depth: path.split('/').length - 1, parent: '', hasChildren, diff: null, keeperId: null, hueIndex: null })
+
+  const source = 'import os\n\ndef run():\n    return os.getcwd()\n'
+
+  function workspace(url: string): { status: number; body: unknown } {
+    if (url.startsWith('/api/v1/workspace/children?keeper=ocaml-dev&path=&')) {
+      return { status: 200, body: [node('lib', true), node('a.py', false)] }
+    }
+    if (url.startsWith('/api/v1/workspace/children?keeper=ocaml-dev&path=lib&')) {
+      return { status: 200, body: [node('lib/b.py', false)] }
+    }
+    if (url.startsWith('/api/v1/workspace/file?keeper=ocaml-dev&path=a.py')) {
+      return { status: 200, body: { ok: true, content: source, revision: 'r1' } }
+    }
+    if (url.startsWith('/api/v1/workspace/file?keeper=ocaml-dev&path=lib%2Fb.py')) {
+      return { status: 200, body: { ok: true, content: 'x = 1\n', revision: 'r2' } }
+    }
+    if (url.includes('question=symbols')) {
+      return {
+        status: 200,
+        body: { ok: true, data: { question: 'symbols', symbols: [
+          { name: 'run', kind: 'function', kind_code: 12, detail: null, line: 3, character: 5, end_line: 4, children: [] },
+        ] } },
+      }
+    }
+    if (url.includes('question=definition')) {
+      return {
+        status: 200,
+        body: { ok: true, data: { question: 'definition', locations: [
+          { path: 'lib/b.py', in_workspace: true, line: 1, character: 1 },
+          { path: '/usr/lib/python3/os.py', in_workspace: false, line: 9, character: 1 },
+        ] } },
+      }
+    }
+    return { status: 404, body: { ok: false, error: `unexpected ${url}` } }
+  }
+
+  beforeEach(() => {
+    originalFetch = globalThis.fetch
+    asked.length = 0
+    resetAuthStateForTests()
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    resourceCache.clearAll()
+  })
+
+  afterEach(() => {
+    cleanup()
+    globalThis.fetch = originalFetch
+  })
+
+  it('opens a file from the tree, shows its outline, and jumps to a picked symbol', async () => {
+    serve(workspace)
+    const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
+    await waitFor(() => expect(view.container.querySelector('[data-path="a.py"]')).not.toBeNull())
+    fireEvent.click(view.container.querySelector('[data-path="lib"]')!)
+    await waitFor(() => expect(view.container.querySelector('[data-path="lib/b.py"]')).not.toBeNull())
+    fireEvent.click(view.container.querySelector('[data-path="a.py"]')!)
+    await waitFor(() => expect(view.getByTestId('code-outline-list')).toBeTruthy())
+    expect(view.getByTestId('files-open-path').textContent).toBe('a.py')
+    fireEvent.click(view.container.querySelector('.kp-outline-row')!)
+    await waitFor(() => expect(view.container.querySelector('.rich-code-row.is-marked')?.getAttribute('data-row')).toBe('2'))
+    expect(view.getByTestId('files-ask').textContent).toContain('3줄')
+  })
+
+  it('asks about a name on a picked line and opens an answer inside the tree', async () => {
+    serve(workspace)
+    const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
+    await waitFor(() => expect(view.container.querySelector('[data-path="a.py"]')).not.toBeNull())
+    fireEvent.click(view.container.querySelector('[data-path="a.py"]')!)
+    await waitFor(() => expect(view.getByTestId('files-code')).toBeTruthy())
+    fireEvent.click(view.container.querySelector('[data-row="2"] .rich-code-line')!)
+    const names = await waitFor(() => {
+      const found = Array.from(view.container.querySelectorAll<HTMLButtonElement>('.kp-files-name'))
+      expect(found.map((b) => b.textContent)).toEqual(['def', 'run'])
+      return found
+    })
+    const definition = view.container.querySelector<HTMLButtonElement>('[data-question="definition"]')!
+    expect(definition.disabled).toBe(true)
+    fireEvent.click(names[1]!)
+    fireEvent.click(definition)
+    await waitFor(() => expect(view.getByTestId('files-answer-locations')).toBeTruthy())
+    expect(asked).toContain(
+      '/api/v1/lsp/question?keeper=ocaml-dev&question=definition&path=a.py&line=3&symbol=run&occurrence=1',
+    )
+    expect(view.container.querySelector('.kp-files-location.is-outside')?.textContent).toBe('/usr/lib/python3/os.py:9')
+    fireEvent.click(view.container.querySelector('button.kp-files-location')!)
+    await waitFor(() => expect(view.getByTestId('files-open-path').textContent).toBe('lib/b.py'))
+    await waitFor(() => expect(view.container.querySelector('.rich-code-row.is-marked')?.getAttribute('data-row')).toBe('0'))
+  })
+
+  it('shows a sandbox that is not running as a fact with a retry, not an empty tree', async () => {
+    serve(() => ({ status: 503, body: { ok: false, error: "The Keeper's sandbox could not be read" } }))
+    const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
+    await waitFor(() => expect(view.getByTestId('files-tree-failed').textContent).toContain('sandbox 가 떠 있지 않거나'))
+    expect(view.queryByTestId('files-tree-empty')).toBeNull()
+  })
+
+  it('keeps the tree and file for another session but leaves the language server to the operator', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    serve(workspace)
+    const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
+    await waitFor(() => expect(view.container.querySelector('[data-path="a.py"]')).not.toBeNull())
+    fireEvent.click(view.container.querySelector('[data-path="a.py"]')!)
+    await waitFor(() => expect(view.getByTestId('files-code')).toBeTruthy())
+    expect(view.getByTestId('files-outline-operator-only')).toBeTruthy()
+    fireEvent.click(view.container.querySelector('[data-row="2"] .rich-code-line')!)
+    await waitFor(() => expect(view.getByTestId('files-ask').textContent).toContain('운영자 세션에서만'))
+    expect(view.container.querySelector('[data-question]')).toBeNull()
+    expect(asked.some((url) => url.startsWith('/api/v1/lsp/'))).toBe(false)
+  })
+})

@@ -1,9 +1,8 @@
 (* The children an official client starts on the account home of a person
    get no token of the operator (RFC a-persons-keeper-runs-on-the-engine,
-   S1, section 5). The engine of a multi-account installation does not
-   export the admin token and the internal Keeper token
-   (Server_runtime_bootstrap, Server_runtime_startup_credentials), but its
-   process keeps them when the shell that started it set them.
+   S1, section 5). The engine of a multi-account installation neither makes
+   nor exports the admin token or the internal Keeper token, but its process
+   keeps them when the shell that started it set them.
 
    Each child of Claude Code and Codex for a person takes the environment of
    an account that Runtime_official_account captured: [capture] on a login,

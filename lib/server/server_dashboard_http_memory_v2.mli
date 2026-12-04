@@ -59,7 +59,11 @@ val diff_json :
   range:diff_range ->
   unit ->
   (Yojson.Safe.t, Httpun.Status.t * Yojson.Safe.t) result
-(** Projection for [GET /api/v1/memory/diff]. *)
+(** Projection for [GET /api/v1/memory/diff]. A database-backed World
+    diff reports [observed_rev], the latest ledger revision at its read
+    snapshot, independent of the requested range. A revision can carry
+    a public [replacement] when its recorded edge and both endpoint
+    claims are visible at that snapshot. *)
 
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t
 (** Register [/api/v1/memory/world] and [/api/v1/memory/diff]. *)

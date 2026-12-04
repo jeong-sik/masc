@@ -206,7 +206,7 @@ export function WorldMemoryReplacementRoute({
 }: {
   readonly anchor: RefObject<HTMLElement>
   readonly event: WorldMemoryChronicleEvent
-  readonly priorId: string
+  readonly priorId: string | null
   readonly successorId: string
   readonly selectedClaimId: string | null
   readonly onFocusClaim: (claimId: string) => void
@@ -231,10 +231,15 @@ export function WorldMemoryReplacementRoute({
           <span aria-label=${`리비전 ${NUMBER.format(seq)}`}>r${NUMBER.format(seq)}</span>
         </div>
       </header>
-      <div class="mg-replacement-endpoints" role="group" aria-label="현재 공개 기억">
-        ${endpoint(priorId, '이전 기억', relation.sourceTitle)}
+      <div class="mg-replacement-endpoints" role="group" aria-label=${priorId === null ? '공개 대체 관계의 두 기억' : '현재 공개 기억'}>
+        ${priorId === null ? html`
+          <div class="mg-replacement-endpoint mg-replacement-endpoint--retired">
+            <span>이전 기억 · 대체됨</span>
+            <strong dir="auto">${relation.sourceTitle}</strong>
+          </div>
+        ` : endpoint(priorId, '이전 기억', relation.sourceTitle)}
         <span class="mg-replacement-arrow" aria-hidden="true"></span>
-        ${endpoint(successorId, '대체한 기억', relation.resultTitle)}
+        ${endpoint(successorId, priorId === null ? '대체한 기억 · 현재 공개 문장' : '대체한 기억', relation.resultTitle)}
       </div>
       <footer class="mg-replacement-footer">
         ${relation.reason && html`<p dir="auto">${relation.reason}</p>`}
@@ -377,9 +382,9 @@ function ChronicleEntry({ event, onOpenEventClaim, focusAction, selected = false
         <h6 class="wc-entry-title">${title}</h6>
         ${summary && summary !== title && html`<p>${summary}</p>`}
         ${relation ? html`
-          <dl class="wc-entry-relation" aria-label="현재 공개 기억">
-            <div><dt>${relation.kind === 'contradicts' ? '기억 1' : '출처 기억'}</dt><dd>${relation.sourceTitle}</dd></div>
-            <div><dt>${relation.kind === 'contradicts' ? '기억 2' : '결과 기억'}</dt><dd>${relation.resultTitle}</dd></div>
+          <dl class="wc-entry-relation" aria-label=${relation.retiredPredecessor ? '공개 대체 관계의 두 기억' : '현재 공개 기억'}>
+            <div><dt>${relation.retiredPredecessor ? '이전 기억 · 대체됨' : relation.kind === 'contradicts' ? '기억 1' : '출처 기억'}</dt><dd>${relation.sourceTitle}</dd></div>
+            <div><dt>${relation.retiredPredecessor ? '대체한 기억 · 보존된 문장' : relation.kind === 'contradicts' ? '기억 2' : '결과 기억'}</dt><dd>${relation.resultTitle}</dd></div>
           </dl>
           ${relation.reason && html`<p>${relation.reason}</p>`}
         ` : !claimLabel && !summary && factId && html`<p class="wc-entry-id">${factId}</p>`}

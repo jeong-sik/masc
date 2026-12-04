@@ -16,7 +16,8 @@ export interface WorldMemoryChronicleRelation {
   readonly kind: WorldEdgeKind
   readonly sourceTitle: string
   readonly resultTitle: string
-  readonly reason: string
+  readonly reason?: string
+  readonly retiredPredecessor?: { readonly factId: string; readonly observedRev: number }
 }
 
 export interface WorldMemoryChronicleEvent {
@@ -147,6 +148,7 @@ function revisionEvent(
   index: number,
   claimsById: ReadonlyMap<string, WorldClaimRow>,
   edgesBySeq: ReadonlyMap<number, WorldMemoryEdge>,
+  replacementReadRev?: number,
 ): WorldMemoryChronicleEvent | null {
   const kind = revision.op
   // Claim revisions are already emitted above with version evidence.
@@ -155,11 +157,20 @@ function revisionEvent(
   const seq = readSequence(revision.rev)
   const current = kind === 'edge_added' && factId !== null ? claimsById.get(factId) : undefined
   const edge = kind === 'edge_added' && seq !== null ? edgesBySeq.get(seq) : undefined
-  const relation = edge && edge.fromFactId === factId ? describeWorldMemoryRelation(edge, (id) => claimsById.get(id)) : undefined
+  const timestampSec = parseRecordedTime(revision.recordedAt)
+  const replacement = revision.replacement
+  const relation: WorldMemoryChronicleRelation | undefined =
+    replacementReadRev !== undefined && timestampSec !== null && seq !== null && kind === 'edge_added'
+      && replacement?.successor.factId === factId ? {
+        kind: 'supersedes',
+        sourceTitle: replacement.predecessor.claim,
+        resultTitle: replacement.successor.claim,
+        retiredPredecessor: { factId: replacement.predecessor.factId, observedRev: replacementReadRev },
+      } : edge && edge.fromFactId === factId ? describeWorldMemoryRelation(edge, (id) => claimsById.get(id)) : undefined
   return {
     key: seq === null ? `${kind}:row:${index}` : `${kind}:seq:${seq}`,
     kind,
-    timestampSec: parseRecordedTime(revision.recordedAt),
+    timestampSec,
     factId,
     claimLabel: null,
     previousClaimText: null,
@@ -195,6 +206,7 @@ export function buildWorldMemoryChronology(
   diff: WorldDiffViewModel,
   claims: readonly WorldClaimRow[],
   edges: readonly WorldMemoryEdge[] = [],
+  freshWorldRevision?: number,
 ): WorldMemoryChronology {
   const claimsById = new Map(claims.map((claim) => [claim.claimId, claim]))
   const edgesBySeq = new Map<number, WorldMemoryEdge>()
@@ -216,8 +228,11 @@ export function buildWorldMemoryChronology(
     })
   }
 
+  const replacementReadRev = freshWorldRevision !== undefined && diff.sourceKind === 'world_memory_db'
+    && diff.observedRev === freshWorldRevision
+    ? diff.observedRev : undefined
   diff.revisions.forEach((revision, index) => {
-    const event = revisionEvent(revision, index, claimsById, edgesBySeq)
+    const event = revisionEvent(revision, index, claimsById, edgesBySeq, replacementReadRev)
     if (event) events.push(event)
   })
 

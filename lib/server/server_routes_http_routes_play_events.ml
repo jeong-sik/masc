@@ -180,9 +180,11 @@ let serve ~state ~name ~reqd ~sw ~clock ~machine ~presence (credential : sse_cre
       let guard () = current () && sync_presence () in
       let pump () = Server_sse_pump.run ~source:(Server_sse_pump.Queue.source queue)
           ~step:(fun change ->
+            (* A DOS controller changing hands announces only a Machine change
+               (Machine_live), so it refreshes the holder too. *)
             (match change with
-             | Seats | Snapshot -> refresh_seat_holders ()
-             | Machine | Room | Keeper _ -> ());
+             | Seats | Snapshot | Machine -> refresh_seat_holders ()
+             | Room | Keeper _ -> ());
             if guard () then Server_sse_pump.Send (frame change) else Send_last unavailable)
           ~closed:(fun () -> Server_sse_response.await_closed response)
           ~send:(Server_sse_response.send response) |> ignore in

@@ -768,6 +768,89 @@ let test_keeper_costs_unavailable_until_inventory_readable () =
       (costs |> member "reconciliation" |> member "total_turns" |> to_int)) windows
 ;;
 
+(* The Keeper's meta file, so the cost read has a Keeper whose rows it counts. *)
+let persist_keeper_meta config name =
+  let meta =
+    match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String name ]) with
+    | Ok meta -> meta
+    | Error detail -> failf "keeper meta fixture: %s" detail
+  in
+  let path = Keeper_types_profile.keeper_meta_path config name in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  match Keeper_fs.save_json_atomic path (Keeper_meta_json.meta_to_json meta) with
+  | Ok () -> ()
+  | Error detail -> failf "keeper meta write: %s" detail
+;;
+
+(* A turn row changes the cost window's answer. The announcement of that
+   change starts a read, which must not get the answer cached before the
+   write: the cache is already empty when the announcement is delivered. *)
+let test_keeper_costs_follow_the_row_write () =
+  with_authentication @@ fun ~base_path ~fx ~clock ->
+  let config = Workspace.default_config base_path in
+  let keeper = "alpha" in
+  persist_keeper_meta config keeper;
+  let window = 1440 in
+  let key =
+    Server_keeper_cost_broadcast.cache_key ~base_path:config.base_path ~window_minutes:window
+  in
+  let announced = ref [] in
+  let id = "keeper-costs-follow-the-row-write" in
+  Eio.Switch.run @@ fun sw ->
+  Fun.protect
+    ~finally:(fun () ->
+      Sse.unsubscribe_external id;
+      Keeper_types_support.install_cost_row_written_observer (fun ~base_path:_ -> ());
+      Dashboard_http_keeper_feeds.install_keeper_costs_kept_observer (fun ~base_path:_ -> ());
+      Dashboard_cache.invalidate_all ())
+  @@ fun () ->
+  Server_keeper_cost_broadcast.install ~sw ~clock ~config;
+  let router = Server_routes_http_routes_provider_runs.add_routes ~sw (Router.create ()) in
+  let headers = Masc_test_rbac_fixture.admin_headers fx in
+  let total_turns () =
+    let response =
+      dispatch ~headers router
+        ("/api/v1/dashboard/keeper-costs?window=" ^ string_of_int window)
+    in
+    check int "the read answers" 200 response.status;
+    let open Yojson.Safe.Util in
+    Yojson.Safe.from_string response.body
+    |> member "reconciliation" |> member "total_turns" |> to_int
+  in
+  Sse.subscribe_external ~id
+    ~callback:(fun (event : Sse.external_event) ->
+      match event.ext_payload with
+      | `Assoc fields
+        when Option.equal String.equal
+               (Json_util.assoc_string_opt "type" event.ext_payload)
+               (Some Workspace_dataset_event.event_type) ->
+        (match Workspace_dataset_event.of_fields fields with
+         | Ok Workspace_dataset_event.Keeper_costs ->
+           announced := Option.is_none (Dashboard_cache.peek key) :: !announced
+         | Ok _ | Error _ -> ())
+      | _ -> ())
+    ();
+  check int "no turn before the write" 0 (total_turns ());
+  check bool "the read cached its answer under the route's key" true
+    (Option.is_some (Dashboard_cache.peek key));
+  check (list bool) "a read announces nothing" [] !announced;
+  let row =
+    Keeper_metrics_record.fields Keeper_metrics_record.Turn
+    @ [ "ts_unix", `Float (Unix.gettimeofday () -. 1.0)
+      ; "channel", `String "turn"
+      ; "cost_usd", `Float 0.5
+      ; "latency_ms", `Int 100
+      ; ( "usage"
+        , `Assoc
+            [ "input_tokens", `Int 3; "output_tokens", `Int 2; "total_tokens", `Int 5 ] )
+      ]
+  in
+  Keeper_types_support.append_keeper_metrics config keeper (`Assoc row);
+  check (list bool) "one announcement, delivered with the cache already empty" [ true ]
+    !announced;
+  check int "the read after the write counts the turn" 1 (total_turns ())
+;;
+
 let test_memprof_numeric_routes_preserve_operator_read_authority () =
   with_authentication @@ fun ~base_path ~fx ~clock:_ ->
   let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
@@ -1338,6 +1421,8 @@ let () =
             test_operator_account_usage_routes_are_admin_only
         ; test_case "Keeper costs recover from an unreadable inventory" `Quick
             test_keeper_costs_unavailable_until_inventory_readable
+        ; test_case "Keeper costs follow a row written to the ledger" `Quick
+            test_keeper_costs_follow_the_row_write
         ; test_case "numeric memprof routes preserve operator read authority" `Quick
             test_memprof_numeric_routes_preserve_operator_read_authority
         ; test_case "numeric memprof wire and selective stacks" `Quick test_memprof_counter_wire_and_selective_stacks

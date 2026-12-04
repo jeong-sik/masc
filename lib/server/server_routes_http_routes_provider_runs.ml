@@ -59,7 +59,9 @@ let serve_keeper_costs ~(config : Workspace.config) ~window req reqd =
   let compute () = compute_keeper_costs_json ~config ~window in
   try
     if is_standard_keeper_costs_window window then
-      let key = Printf.sprintf "keeper_costs:%s:%d" config.base_path window in
+      let key =
+        Server_keeper_cost_broadcast.cache_key ~base_path:config.base_path
+          ~window_minutes:window in
       let payload = Dashboard_cache.get_or_compute_payload
         ~preparation:Dashboard_cache.Http_encodings
         key ~ttl:Server_dashboard_http_core_cache.realtime_cache_ttl_s

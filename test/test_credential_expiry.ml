@@ -92,7 +92,7 @@ let test_malformed_expiry_denies_a_known_bearer () =
       (List.length (Inventory.expired ~now:(Time_compat.now ()) [ invalid ])))
     invalid_expiries
 
-let test_persisted_invalid_invite_reaches_diagnostic_projections () =
+let test_persisted_invalid_player_credential_reaches_inventory () =
   List.iter (fun use_uuid ->
     with_workspace @@ fun base_path _ ->
     let token, credential = auth_ok (Auth.create_token_without_expiry base_path
@@ -251,8 +251,8 @@ let () =
           test_invalid_exact_identity_refuses_prefix_bearer
       ; test_case "dangling credential directory is unavailable" `Quick
           test_dangling_credential_directory_is_unreadable
-      ; test_case "persisted malformed invites reach inventory" `Quick
-          test_persisted_invalid_invite_reaches_diagnostic_projections
+      ; test_case "persisted malformed Player credentials reach inventory" `Quick
+          test_persisted_invalid_player_credential_reaches_inventory
       ; test_case "offsets and fractions share the whole-second boundary" `Quick
           test_representations_share_auth_and_prune_boundary
       ; test_case "malformed expiry denies a known bearer" `Quick

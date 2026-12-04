@@ -482,9 +482,10 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
               in
               combine_delivery_results head_result (send_rest rest)
           | Created mid, head :: rest ->
-              combine_delivery_results
-                (edit_message ~message_id:mid ~content:head)
-                (send_rest rest)
+              (* Bound first: OCaml evaluates arguments right to left, and
+                 the rest must not reach the channel before its head. *)
+              let head_result = edit_message ~message_id:mid ~content:head in
+              combine_delivery_results head_result (send_rest rest)
         in
         let final_result, reply_text =
           match Keeper_chat_reply_draft.final draft with

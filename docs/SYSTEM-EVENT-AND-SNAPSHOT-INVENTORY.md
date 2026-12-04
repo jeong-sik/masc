@@ -11,7 +11,7 @@ This document is the operator-facing SSOT for:
 
 ## Scope
 
-- Dashboard event type union: `dashboard/src/types/sse.ts`
+- Dashboard event handling: `dashboard/src/core/observer.ts`
 - Keeper composite signal path: `lib/keeper/keeper_registry.ml`
 - Keeper heartbeat snapshot path: `lib/keeper/keeper_keepalive.ml`
 - Server-push snapshot loops: `lib/server/server_dashboard_http_core.ml`, `lib/server/server_dashboard_http_execution_surfaces.ml`
@@ -200,17 +200,24 @@ If you are watching dashboard freshness:
 
 ## Event Inventory by Family
 
-### 1. Dashboard typed SSE union
+### 1. SSE event names with a server producer
 
-Source of accepted event names on the dashboard side: `dashboard/src/types/sse.ts`.
+Each name below has a producer in the server code (checked 2026-12-04).
+The table is not a full list: `workspace_dataset_changed` and
+`keeper_chat_appended` are two names it leaves out.
+The dashboard's observer stream, `/api/v1/auth/events`, does not carry all of
+them.
+`project_observer_event` in `lib/server/server_account_dashboard_bridge.ml`
+forwards the frame types `observer_event_visible_to` admits for the caller,
+turns a board notification into a `board_changed` frame, and drops the rest.
 
 | Family | Event names |
 | --- | --- |
-| Workspace / workspace | `broadcast` |
-| Board and notification compatibility | `board_post`, `masc/board_post`, `board_comment`, `masc/board_comment`, `board_delete`, `masc/board_delete`, `post_created`, `comment_added`, `post_voted`, `comment_voted` |
-| Keeper direct SSE | `keeper_heartbeat`, `keeper_phase_changed`, `keeper_composite_changed`, `keeper_tool_call`, `masc/keeper_tool_call`, `keeper_tool_call_evidence_committed`, `keeper_turn_complete`, `masc/keeper_turn_complete` |
+| Workspace / workspace | `masc/broadcast` |
+| Board and notification compatibility | `masc/board_post`, `board_comment`, `masc/board_delete`, `post_created`, `comment_added`, `post_voted`, `comment_voted` |
+| Keeper direct SSE | `keeper_heartbeat`, `keeper_phase_changed`, `keeper_composite_changed`, `keeper_tool_call`, `keeper_turn_complete` |
 | Gate / HITL | `approval:pending`, `approval:resolved` |
-| agent core bridge | `agent_core:masc:keeper:lifecycle`, `agent_core:agent_started`, `agent_core:agent_completed`, `agent_core:tool_called`, `agent_core:tool_completed`, `agent_core:turn_started`, `agent_core:turn_completed`, `agent_core:masc:harness:verdict_recorded`, `agent_core:masc:harness:handoff` |
+| agent core bridge | `agent_core:masc:keeper:lifecycle`, `agent_core:agent_started`, `agent_core:agent_completed`, `agent_core:tool_called`, `agent_core:tool_completed`, `agent_core:turn_started`, `agent_core:turn_completed` |
 | Server-push snapshots | `project_snapshot`, `execution_snapshot`, `operator_snapshot`, `operator_digest`, `transport_health_snapshot` |
 
 ### 2. Agent Core custom events published by MASC
@@ -300,14 +307,11 @@ Meaning:
 
 - observers receive this agent core event as a MASC payload
 - `phase` identifies the lifecycle transition
-- dashboard runtime state ingests this as agent core telemetry, while main keeper transition journaling still comes from `keeper_phase_changed`
 
 ## Variantization Status
 
 ## What is already typed
 
-- Dashboard-side SSE names are modeled as a TypeScript string union in `dashboard/src/types/sse.ts`.
-- Dashboard agent core monitor types are separately modeled in `dashboard/src/types/agent-core.ts`.
 - Composite observer internals are variantized:
   - TLA action names mirrored as OCaml variants
   - invariant keys mirrored as OCaml variants
@@ -315,6 +319,7 @@ Meaning:
 
 ## What is still stringly typed
 
+- The dashboard derives topics from each frame as strings: the SSE event name unless it is `message`, and fields of the frame's JSON such as `type` and `event_type` (`extractObserverTopics` in `dashboard/src/core/observer.ts`).
 - Direct SSE producers emit raw JSON objects with string `"type"` fields.
 - agent core custom events are published as `Agent_core.Event_bus.Custom (name, payload)`, where `name` is still a free string.
 - The bridge preserves that string name as `event_type` and prefixes it into `type = "agent_core:" ^ event_type`.
@@ -323,12 +328,10 @@ Meaning:
 
 - This is partially variantized, not end-to-end variantized.
 - Domain contracts inside the composite observer are strongly typed.
-- Dashboard agent core monitor events are now modeled as a discriminated union rather than a wide product type.
 - Transport event names themselves are still mostly string-labeled protocols.
 
 ## Source Pointers
 
-- Dashboard event union: `dashboard/src/types/sse.ts`
 - Dashboard observer connection and frame decoding: `dashboard/src/core/observer.ts`
 - Composite producer: `lib/keeper/keeper_registry.ml`
 - Heartbeat snapshot writer: `lib/keeper/keeper_keepalive.ml`

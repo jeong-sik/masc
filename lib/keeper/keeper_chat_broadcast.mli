@@ -18,8 +18,8 @@
     no surface. [server_name] and [channel_name] carry the sanitized
     connector location (guild/workspace/group title and channel name) when
     known, and are omitted when unknown or empty after control stripping.
-    [audio] is the row's synthesized clip; the dashboard decodes it into a
-    typed record at the SSE edge and attaches a play button.
+    [audio] is the row's synthesized clip, present only when the row carries
+    one. Known sensitive patterns are stripped from its message text.
 
     Exceptions from [Sse.broadcast_to] are counted on the
     [keeper_sse_broadcast_failures] counter (site [chat_appended]) and

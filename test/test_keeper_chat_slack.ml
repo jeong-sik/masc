@@ -1169,13 +1169,15 @@ let test_a_settled_external_effect_deletes_the_draft () =
        ; run_finished
        ])
 
-let test_no_visible_reply_deletes_the_draft () =
-  check (list string) "a silent turn leaves nothing"
-    [ "post: thinking out loud "; "delete: draft" ]
+(* Without text or media the server ends the turn with an error after
+   Reply_details; the draft becomes that notice. *)
+let test_a_silent_turn_ends_in_the_error_notice () =
+  check (list string) "the narration is replaced by the notice"
+    [ "post: thinking out loud "; "edit: Keeper error: The Keeper turn failed." ]
     (slack_calls_of_run
        [ said 0 "thinking out loud "
        ; reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""
-       ; run_finished
+       ; Masc.Keeper_chat_events.Event_error { message = "no visible reply" }
        ])
 
 let test_a_run_without_reply_details_deletes_the_draft () =
@@ -1436,8 +1438,8 @@ let () =
             test_narration_leaves_when_its_tool_call_starts
         ; test_case "a settled external effect deletes the draft" `Quick
             test_a_settled_external_effect_deletes_the_draft
-        ; test_case "no visible reply deletes the draft" `Quick
-            test_no_visible_reply_deletes_the_draft
+        ; test_case "a silent turn ends in the error notice" `Quick
+            test_a_silent_turn_ends_in_the_error_notice
         ; test_case "a run without reply details deletes the draft" `Quick
             test_a_run_without_reply_details_deletes_the_draft
         ; test_case "a tool-only turn calls Slack never" `Quick

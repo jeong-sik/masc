@@ -3,9 +3,11 @@
 //
 // The dashboard ships one bundle: index.html loads src/main.ts. TypeScript
 // follows every import from that file (value and type imports, re-exports,
-// import() with a literal path). A module it does not reach runs on no
-// screen, yet tsc and vitest keep compiling and passing it, so it stays green
-// until someone edits it for a screen that is not there. #55162 and #55180 deleted 1,138 such files.
+// import() with a literal path). Vite also treats a literal URL in a Worker
+// constructor as an entry, so include those and their imports in the same
+// traversal. A module it does not reach runs on no screen, yet tsc and vitest
+// keep compiling and passing it, so it stays green until someone edits it for a
+// screen that is not there. #55162 and #55180 deleted 1,138 such files.
 //
 // Test helpers are the modules only tests import. They live in a directory
 // named test-support or fixtures, or in a file named *.test-fixture.ts, and
@@ -36,6 +38,22 @@ const isChecked = path => path.endsWith('.ts') && !path.endsWith('.test.ts') && 
 const isTestSupport = path =>
   path.endsWith(TEST_SUPPORT_SUFFIX) || path.split('/').some(part => TEST_SUPPORT_DIRECTORIES.has(part))
 
+function workerSpecifier(node) {
+  if (!ts.isNewExpression(node) || !ts.isIdentifier(node.expression)) return
+  if (node.expression.text !== 'Worker' && node.expression.text !== 'SharedWorker') return
+
+  const [url] = node.arguments ?? []
+  if (!url || !ts.isNewExpression(url) || !ts.isIdentifier(url.expression)
+      || url.expression.text !== 'URL' || url.arguments?.length !== 2) return
+
+  const [specifier, base] = url.arguments
+  if (!ts.isStringLiteralLike(specifier) || !ts.isPropertyAccessExpression(base)
+      || base.name.text !== 'url' || !ts.isMetaProperty(base.expression)
+      || base.expression.keywordToken !== ts.SyntaxKind.ImportKeyword
+      || base.expression.name.text !== 'meta') return
+  if (specifier.text.startsWith('./') || specifier.text.startsWith('../')) return specifier.text
+}
+
 const configFile = ts.readConfigFile(join(dashboard, 'tsconfig.json'), ts.sys.readFile)
 if (configFile.error) {
   console.error(message(configFile.error))
@@ -47,14 +65,37 @@ if (config.errors.length > 0) {
   process.exit(1)
 }
 
-const program = ts.createProgram({
-  rootNames: ENTRIES.map(entry => join(dashboard, entry)),
+const roots = new Set(ENTRIES.map(entry => join(dashboard, entry)))
+let program = ts.createProgram({
+  rootNames: [...roots],
   options: config.options,
 })
 const missingEntries = ENTRIES.filter(entry => program.getSourceFile(join(dashboard, entry)) === undefined)
 if (missingEntries.length > 0) {
   console.error(`production entry not found: ${missingEntries.join(', ')}`)
   process.exit(1)
+}
+
+const inspected = new Set()
+while (true) {
+  const rootCount = roots.size
+  for (const file of program.getSourceFiles()) {
+    if (file.isDeclarationFile || !fromDashboard(file.fileName).startsWith('src/')
+        || inspected.has(file.fileName)) continue
+    inspected.add(file.fileName)
+
+    const visit = node => {
+      const specifier = workerSpecifier(node)
+      if (specifier !== undefined) {
+        const worker = resolve(dirname(file.fileName), specifier)
+        if (fromDashboard(worker).startsWith('src/') && ts.sys.fileExists(worker)) roots.add(worker)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(file)
+  }
+  if (roots.size === rootCount) break
+  program = ts.createProgram({ rootNames: [...roots], options: config.options, oldProgram: program })
 }
 
 const reached = new Set(program.getSourceFiles().map(file => fromDashboard(file.fileName)))

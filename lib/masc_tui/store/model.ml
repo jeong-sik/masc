@@ -5236,7 +5236,7 @@ let rest_live_view_observed_at m =
 let active_view_ssot_mode m =
   let observer_allowed = Rbac.is_allowed m.auth_session Rbac.Observer_sse in
   let fleet_allowed =
-    Rbac.is_allowed m.auth_session Rbac.Host_workspace_read
+    Rbac.is_allowed m.auth_session Rbac.Workspace_read
   in
   let blocked =
     m.freshness.server_offline

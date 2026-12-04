@@ -21,27 +21,16 @@ type role =
 type principal_kind =
   | Human
   | Service
-  | Host_agent
 
 type principal = {
   kind : principal_kind;
   id : string;
 }
 
-type local_operator_access = Local_admin | No_local_admin
-
-type host_binding =
-  | Host_local of local_operator_access
-  | Host_bearer of local_operator_access
-  | Host_required_bearer of { effective_admin : bool }
-
 type binding_kind =
   | Session
   | Pat
   | Service_credential
-  | Host of host_binding
-      (** Host dashboard shell receipt. [Host_required_bearer] means the host
-          both required bearer auth and verified the supplied token. *)
 
 type credential_binding = {
   kind : binding_kind;
@@ -71,7 +60,7 @@ type auth_session =
       binding : credential_binding;
       auth_methods : auth_methods;
     }
-      (** Verified identity from an account whoami or a host shell receipt. *)
+      (** Verified identity from the account whoami. *)
   | Auth_unavailable of { reason : string }
       (** Account store or auth identity endpoint is unavailable. *)
 
@@ -81,45 +70,33 @@ type route_access =
   | Always_public
       (** Open in every session state ([GET /health], local overlays/commands). *)
   | Identity_probe
-      (** The selected server identity probe, allowed during {!Probing_identity}
-          and when {!Signed_in}. *)
+      (** The account whoami probe, allowed during {!Probing_identity} and when
+          {!Signed_in}. *)
   | Workspace_read
       (** [Read_auth] / [CanReadState]: Admin or Worker (any binding), including
-          [GET /api/v1/dashboard/shell], workspace files, and operator fleet views. *)
+          [GET /api/v1/dashboard/shell], workspace files, operator fleet views
+          and the workspace read streams. *)
   | Workspace_write
       (** [CanAddTask] / [CanClaimTask] / [CanCompleteTask] / [CanBroadcast] /
-          [CanVote]: Admin or Worker (any binding). *)
-  | Host_workspace_read
-      (** Workspace read streams ([/api/v1/stream/fleet],
-          [/api/v1/models/metrics/stream], [/api/v1/tool-metrics/series/stream]):
-          Admin, Worker, or Service on both unified account and legacy host servers. *)
-  | Host_workspace_write
-      (** Workspace tool mutations ([POST /api/v1/tools/masc_schedule_create]):
-          Admin, Worker, or Service on both unified account and legacy host servers. *)
-  | Host_admin
-      (** Setup inventory ([GET /api/v1/setup/inventory]): Account Admin with
-          {!Session} or legacy Host Admin with a required verified bearer. *)
+          [CanVote]: Admin or Worker (any binding), including workspace tool
+          mutations such as [POST /api/v1/tools/masc_schedule_create]. *)
   | Member_read
       (** Human Admin or Worker (Session or PAT); Service credentials denied
           with {!Human_credential_required}. Covers Board, Fusion runs,
-          published artifacts, and keeper-scoped memory diff. Host agents use
-          the host workspace role. *)
+          published artifacts, and keeper-scoped memory diff. *)
   | Keeper_operator_decision
-      (** Keeper Ask and held tool decisions. An optional host bearer needs
-          effective Admin authority. Without a bearer, a host with disabled
-          HTTP auth must affirm that it admits this client's tool requests. *)
+      (** Keeper Ask and held tool decisions: account Admin with {!Session}. *)
   | Admin_only
-      (** [CanAdmin]: Account Admin with {!Session}, or a Host Admin with a
-          required verified bearer and explicit effective-admin authority. *)
+      (** [CanAdmin]: account Admin with {!Session}. *)
   | Manage_own_provider
       (** Account Human Admin or Worker (Session or PAT); Service credentials denied
           with {!Human_credential_required}. *)
   | Provider_login
-      (** Runtime provider login and its controls. Host Admin or account owner. *)
+      (** Runtime provider login and its controls: the account owner. *)
   | Infra_operator_read
-      (** Host workspace read or account Admin for logs and sandbox inventory. *)
+      (** Logs and sandbox inventory: account Admin. *)
   | Artifact_catalog_read
-      (** Host Admin or account member for the published-artifact catalog. *)
+      (** The published-artifact catalog: account member. *)
   | Manage_own_keeper
       (** Account Human Admin or Worker (Session or PAT); Service credentials denied
           with {!Human_credential_required}. Owner-only Person Keeper surfaces. *)
@@ -129,12 +106,10 @@ type route_access =
   | Observer_sse
       (** [GET /api/v1/auth/events]: Admin or Worker with {!Session} cookie
           only; PAT and Service credentials denied with
-          {!Session_credential_required}. The host Observer uses the host
-          workspace-read authorization. *)
+          {!Session_credential_required}. *)
   | Machine_play
       (** [GET /api/v1/machines/stream] ([CanPlayMachine]): Account Admin,
-          Worker, or Player ({!Session}, {!Pat}, or {!Service_credential}), or
-          legacy Host verified mandatory bearer. *)
+          Worker, or Player ({!Session}, {!Pat}, or {!Service_credential}). *)
 
 type deny_reason =
   | Probing_auth
@@ -144,7 +119,6 @@ type deny_reason =
   | Human_credential_required
   | Requires_worker_or_admin
   | Session_credential_required
-  | Requires_host_runtime
 
 type access_verdict =
   | Allowed
@@ -183,8 +157,6 @@ val player_session : auth_session
 val auth_methods_of_session : auth_session -> auth_methods
 val role_of_session : auth_session -> role option
 val is_authenticated : auth_session -> bool
-val is_host_session : auth_session -> bool
-(** True when the signed-in identity came from the host shell. *)
 
 val requires_auth_gate : auth_session -> bool
 val can_admin : auth_session -> bool
@@ -236,7 +208,6 @@ type binding_display =
   | Binding_session
   | Binding_pat
   | Binding_service_credential
-  | Binding_host
   | Binding_none
 
 val equal_binding_display : binding_display -> binding_display -> bool

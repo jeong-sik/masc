@@ -247,7 +247,7 @@ let only_shared_checks_hold_history_closed () =
   (* Exhaustive, so a new check id does not compile here until its role is
      decided in this test too. *)
   let expected : Onboarding_status.check_id -> Onboarding_status.role = function
-    | Workspace | Runtime_configuration | Keeper_persistence | Unknown_account_mode ->
+    | Workspace | Runtime_configuration | Keeper_persistence | Auth_config_refused ->
       Required_to_open
     | Model_connection | Keeper_declaration | Sandbox | Person_account_homes -> Advisory
   in
@@ -256,7 +256,7 @@ let only_shared_checks_hold_history_closed () =
         (Onboarding_status.role id = expected id))
     Onboarding_status.[ Workspace; Runtime_configuration; Keeper_persistence;
                         Model_connection; Keeper_declaration; Sandbox;
-                        Unknown_account_mode; Person_account_homes ];
+                        Auth_config_refused; Person_account_homes ];
   check bool "no workspace never opens history" true
     (Onboarding_status.opening (inspect ~base_path:None)
      = Onboarding_status.Needs_journey)
@@ -291,10 +291,10 @@ let a_workspace_that_asks_for_accounts_is_an_account_installation () =
   let auth = Filename.concat root "auth" in
   Unix.mkdir auth 0o700;
   let config = Filename.concat auth "config.json" in
-  let single_user = {|{"enabled":true,"require_token":true,"account_mode":"Single_user"}|} in
-  let multi_account = {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|} in
-  write config multi_account;
-  check bool "Multi_account config opens existing history" true
+  let old_keys = {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|} in
+  let login_clients = {|{}|} in
+  write config login_clients;
+  check bool "a config.json that decodes opens existing history" true
     (Onboarding_status.opening (inspect ()) = Onboarding_status.Open_existing_history);
   (* Runtime roots that persons left behind are reported, with the turns the
      server refuses while they are there; the history still opens. *)
@@ -316,38 +316,39 @@ let a_workspace_that_asks_for_accounts_is_an_account_installation () =
   check bool "and the history still opens" true
     (Onboarding_status.opening with_roots = Onboarding_status.Open_existing_history);
   Unix.rmdir left_behind;
-  write config single_user;
+  write config old_keys;
   let asked = List.length (calls ()) in
   let observed = inspect () in
-  check bool "legacy Single_user account_mode is refused by boot" true
+  check bool "a config.json with the removed keys is refused by boot" true
     (Onboarding_status.opening observed = Onboarding_status.Refused_by_boot);
   check (list string) "the workspace and the refusal are its checks"
-    [ "workspace"; "unknown_account_mode" ]
+    [ "workspace"; "auth_config_refused" ]
     (List.map (fun (c : Onboarding_status.check) -> Onboarding_status.check_id_name c.id)
        observed.Onboarding_status.checks);
   check int "no command is issued for it" asked (List.length (calls ()));
-  check string "the config is left as it was" single_user (read config);
-  (* An account mode the boot does not know: the boot of this workspace stops,
+  check string "the config is left as it was" old_keys (read config);
+  (* A config.json the boot does not decode: the boot of this workspace stops,
      so the doctor says so in the words of the boot and offers no journey. *)
-  let unknown = {|{"enabled":true,"require_token":true,"account_mode":"multi_account"}|} in
+  let unknown = {|{"account_mode":"multi_account"}|} in
   write config unknown;
   let asked = List.length (calls ()) in
   let observed = inspect () in
-  check bool "an unknown account mode is refused, not a journey" true
+  check bool "an undecodable config is refused, not a journey" true
     (Onboarding_status.opening observed = Onboarding_status.Refused_by_boot);
   check (list string) "the workspace and the refusal are its checks"
-    [ "workspace"; "unknown_account_mode" ]
+    [ "workspace"; "auth_config_refused" ]
     (ids observed);
   check bool "the refusal is invalid" true
-    (condition Onboarding_status.Unknown_account_mode observed = Onboarding_status.Invalid);
+    (condition Onboarding_status.Auth_config_refused observed = Onboarding_status.Invalid);
   (* The refusal a boot of this file gives (test_authz_boot_mode_read pins
      that the boot decides it), in the boot's words. *)
   let boot_sentence =
-    Authz_boot_mode.refusal_to_string (Authz_boot_mode.Unknown_account_mode {|"multi_account"|})
+    Authz_boot_mode.refusal_to_string
+      (Authz_boot_mode.Config_unreadable {|auth_config_of_yojson: unknown field "account_mode"|})
   in
   check bool "with the sentence the boot stops with" true
     (String.starts_with ~prefix:boot_sentence
-       (message Onboarding_status.Unknown_account_mode observed));
+       (message Onboarding_status.Auth_config_refused observed));
   check int "no command is issued for it" asked (List.length (calls ()));
   (match Onboarding_status.to_json observed with
    | `Assoc fields ->

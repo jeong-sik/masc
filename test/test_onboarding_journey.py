@@ -1025,7 +1025,7 @@ class Journey(StepByStep):
         # welcome offers it.
         default = str(Path.home() / 'MASC')
         refused = observation(default, [('workspace', 'satisfied', 'Workspace found.'),
-                                        ('unknown_account_mode', 'invalid', self.UNKNOWN_MODE)],
+                                        ('auth_config_refused', 'invalid', self.REFUSED_CONFIG)],
                               opening='refused_by_boot')
         documents = {None: observation(None), default: refused}
         with patch.object(SETUP, 'onboarding_status',
@@ -1097,7 +1097,7 @@ class Journey(StepByStep):
 
     def test_the_sandbox_step_of_an_earlier_session_reads_the_workspace_first(self):
         refused = observation('/broken', [('workspace', 'satisfied', 'Workspace found.'),
-                                          ('unknown_account_mode', 'invalid', self.UNKNOWN_MODE)],
+                                          ('auth_config_refused', 'invalid', self.REFUSED_CONFIG)],
                               opening='refused_by_boot')
         with patch.object(SETUP, 'onboarding_status', return_value=refused) as doctor, \
                 patch.object(SETUP, 'sandbox_journey') as sandbox, \
@@ -1111,16 +1111,16 @@ class Journey(StepByStep):
         doctor.assert_called_once_with('/bin/masc', '/saved')
         sandbox.assert_called_once_with('/bin/masc', '/saved', 9123, refresh_owner=True)
 
-    UNKNOWN_MODE = ('config.json account_mode is "multi_account"; it must be the string '
-                    '"Multi_account"')
+    REFUSED_CONFIG = ('Multi_account needs a config.json that decodes: '
+                      'auth_config_of_yojson: unknown field "enabled"')
 
-    def test_an_account_mode_the_boot_refuses_ends_the_journey_before_anything_is_run(self):
+    def test_a_config_the_boot_refuses_ends_the_journey_before_anything_is_run(self):
         # No boot runs a server on this workspace. The journey says why and
         # stops with an error: it asks nothing, checks nothing, initializes
         # nothing and reads no port, with bare `masc` and `masc setup` alike,
         # for the workspace named first and for one chosen on the way.
         refused = observation('/broken', [('workspace', 'satisfied', 'Workspace found.'),
-                                          ('unknown_account_mode', 'invalid', self.UNKNOWN_MODE)],
+                                          ('auth_config_refused', 'invalid', self.REFUSED_CONFIG)],
                               opening='refused_by_boot')
         for resume in (True, False):
             with self.subTest(resume=resume), \
@@ -1135,7 +1135,7 @@ class Journey(StepByStep):
                 self.assertEqual(SETUP.journey('/bin/masc', '/broken', None, 10, resume=resume), 1)
                 for untouched in (connection, run, picker, preflight, models, opened):
                     untouched.assert_not_called()
-                self.assertIn(self.UNKNOWN_MODE, printed.getvalue())
+                self.assertIn(self.REFUSED_CONFIG, printed.getvalue())
                 self.assertNotIn('Welcome', printed.getvalue())
         with patch.object(SETUP, 'onboarding_status', return_value=refused), \
                 patch.object(SETUP.subprocess, 'run') as run, \
@@ -1144,12 +1144,13 @@ class Journey(StepByStep):
             run.assert_not_called()
 
     @unittest.skipUnless(BINARY, 'requires the CI-built native executable')
-    def test_native_unknown_account_mode_is_refused_and_left_uninitialized(self):
+    def test_native_refused_config_is_refused_and_left_uninitialized(self):
         # The real doctor, the real setup-server and the shipped journey, on a
-        # workspace whose config holds an account mode the boot does not know.
+        # workspace whose config.json the boot does not decode: a file written
+        # with the keys the account settings had before they were removed.
         with tempfile.TemporaryDirectory() as home:
             home = str(Path(home).resolve())
-            unknown = '{"enabled":true,"require_token":true,"account_mode":"multi_account"}'
+            unknown = '{"enabled":true,"require_token":true,"account_mode":"Multi_account"}'
             environment = {key: value for key, value in os.environ.items()
                            if not key.startswith(('MASC_', 'AGENT_CORE_'))}
             environment.update(HOME=home, XDG_CONFIG_HOME=home + '/config', TERM='dumb')
@@ -1168,8 +1169,8 @@ class Journey(StepByStep):
                 document = json.loads(doctor.stdout)
                 self.assertEqual(document['opening'], 'refused_by_boot')
                 self.assertEqual([(check['id'], check['condition']) for check in document['checks']],
-                                 [('workspace', 'satisfied'), ('unknown_account_mode', 'invalid')])
-                self.assertIn(self.UNKNOWN_MODE, document['checks'][1]['message'])
+                                 [('workspace', 'satisfied'), ('auth_config_refused', 'invalid')])
+                self.assertIn(self.REFUSED_CONFIG, document['checks'][1]['message'])
                 server = subprocess.run([BINARY, 'setup-server', '--base-path', str(base), '--port', str(port)],
                                         env=environment, capture_output=True, text=True, timeout=60,
                                         stdin=subprocess.DEVNULL)
@@ -1177,7 +1178,7 @@ class Journey(StepByStep):
                 unread = json.loads(server.stdout)
                 self.assertEqual(unread['schema'], 'masc.setup_server_unread.v1')
                 self.assertNotIn('status', unread)
-                self.assertIn(self.UNKNOWN_MODE, unread['error'])
+                self.assertIn(self.REFUSED_CONFIG, unread['error'])
                 for arguments in (['--journey', '--resume'], ['--journey']):
                     with self.subTest(name=name, arguments=arguments):
                         journey = subprocess.run(
@@ -1185,7 +1186,7 @@ class Journey(StepByStep):
                              *arguments, *where, '--port', str(port)],
                             env=environment, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
                         self.assertEqual(journey.returncode, 1, journey.stderr)
-                        self.assertIn(self.UNKNOWN_MODE, journey.stderr)
+                        self.assertIn(self.REFUSED_CONFIG, journey.stderr)
                         self.assertNotIn('Welcome', journey.stderr)
                 # Nothing was initialized, no port was saved and no lease was
                 # made: the config is the one file under the directory.

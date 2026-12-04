@@ -10,7 +10,7 @@ type check_id =
   | Keeper_declaration
   | Sandbox
   | Keeper_persistence
-  | Unknown_account_mode
+  | Auth_config_refused
   | Person_account_homes
 
 type role = Required_to_open | Advisory
@@ -52,11 +52,11 @@ let check_id_name = function
   | Keeper_declaration -> "keeper_declaration"
   | Sandbox -> "sandbox"
   | Keeper_persistence -> "keeper_persistence"
-  | Unknown_account_mode -> "unknown_account_mode"
+  | Auth_config_refused -> "auth_config_refused"
   | Person_account_homes -> "person_account_homes"
 
 let role = function
-  | Workspace | Runtime_configuration | Keeper_persistence | Unknown_account_mode ->
+  | Workspace | Runtime_configuration | Keeper_persistence | Auth_config_refused ->
     Required_to_open
   | Model_connection | Keeper_declaration | Sandbox | Person_account_homes -> Advisory
 
@@ -266,7 +266,7 @@ let inspect ~run ~base_path =
            read or probed. The sentence is the one the boot stops with. *)
         { base_path = Some base_path; selected_runtime = None; selected_model = None;
           checks = [workspace_found;
-                    check Unknown_account_mode Invalid
+                    check Auth_config_refused Invalid
                       (Authz_boot_mode_read.refused_line ~base_path refusal ^ ".")
                       [Inspect_configuration]] }
       | Ok () ->
@@ -294,7 +294,7 @@ let opening t =
   in
   match t.base_path with
   | None -> Needs_journey
-  | Some _ when List.exists (fun c -> c.id = Unknown_account_mode) t.checks -> Refused_by_boot
+  | Some _ when List.exists (fun c -> c.id = Auth_config_refused) t.checks -> Refused_by_boot
   | Some _ ->
     if satisfied Workspace && satisfied Runtime_configuration && satisfied Keeper_persistence
        && not (List.exists holds_closed t.checks)
@@ -316,7 +316,7 @@ let to_json t =
 
 let heading t =
   match opening t with
-  | Refused_by_boot -> "MASC — a workspace whose account mode no boot accepts"
+  | Refused_by_boot -> "MASC — a workspace whose config.json no boot accepts"
   | Open_existing_history | Needs_journey -> "MASC — you and imp"
 
 let to_text t =

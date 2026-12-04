@@ -343,49 +343,28 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
             self.assertTrue((workspace / '.masc/config').is_dir())
             self.assertFalse((root / 'config/masc/default-base-path').exists())
 
-    def test_scripted_setup_stops_before_initializing_a_workspace_with_legacy_single_user_mode(self):
-        # Legacy Single_user account_mode is rejected by boot. Setup stops on
-        # it too, in the words of the boot, before initialization.
+    def test_scripted_setup_stops_before_initializing_a_workspace_whose_config_no_boot_decodes(self):
+        # A config.json with the keys the account settings had before is
+        # refused by boot. Setup stops on it too, in the words of the boot,
+        # before initialization.
         assert BINARY is not None
-        with tempfile.TemporaryDirectory(prefix='masc-setup-legacy-mode-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='masc-setup-old-config-') as tmp:
             root = Path(tmp)
             workspace = root / 'workspace'
             config = workspace / '.masc/auth/config.json'
             config.parent.mkdir(parents=True)
-            asked = '{"enabled":true,"require_token":true,"account_mode":"Single_user"}'
+            asked = '{"enabled":true,"require_token":true,"account_mode":"Multi_account"}'
             config.write_text(asked)
             env = {'PATH': '/usr/bin:/bin', 'HOME': tmp, 'XDG_CONFIG_HOME': str(root / 'config')}
             result = subprocess.run([BINARY, 'setup', '--base-path', str(workspace), '--no-tui', '--port', '1'],
                                     env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertIn('config.json account_mode is "Single_user"; it must be the string '
-                          '"Multi_account"', result.stderr)
+            self.assertIn('Multi_account needs a config.json that decodes: '
+                          'auth_config_of_yojson: unknown field "enabled"', result.stderr)
             self.assertIn('No workspace files were changed and no server was started.', result.stderr)
             self.assertEqual(sorted(str(path.relative_to(workspace)) for path in workspace.rglob('*')),
                              ['.masc', '.masc/auth', '.masc/auth/config.json'])
             self.assertEqual(config.read_text(), asked)
-
-    def test_scripted_setup_stops_before_initializing_a_workspace_whose_account_mode_no_boot_accepts(self):
-        # A boot of this workspace stops on the account mode. Setup stops on
-        # it too, in the words of the boot, before the initialization.
-        assert BINARY is not None
-        with tempfile.TemporaryDirectory(prefix='masc-setup-unknown-mode-') as tmp:
-            root = Path(tmp)
-            workspace = root / 'workspace'
-            config = workspace / '.masc/auth/config.json'
-            config.parent.mkdir(parents=True)
-            unknown = '{"enabled":true,"require_token":true,"account_mode":"multi_account"}'
-            config.write_text(unknown)
-            env = {'PATH': '/usr/bin:/bin', 'HOME': tmp, 'XDG_CONFIG_HOME': str(root / 'config')}
-            result = subprocess.run([BINARY, 'setup', '--base-path', str(workspace), '--no-tui', '--port', '1'],
-                                    env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
-            self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertIn('config.json account_mode is "multi_account"; it must be the string '
-                          '"Multi_account"', result.stderr)
-            self.assertIn('No workspace files were changed and no server was started.', result.stderr)
-            self.assertEqual(sorted(str(path.relative_to(workspace)) for path in workspace.rglob('*')),
-                             ['.masc', '.masc/auth', '.masc/auth/config.json'])
-            self.assertEqual(config.read_text(), unknown)
 
     @staticmethod
     def unused_port():
@@ -424,8 +403,7 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
         # named free would be taken for a workspace with no server, whatever
         # the config asks for.
         assert BINARY is not None
-        asks = '{"enabled":true,"require_token":true,"account_mode":"Multi_account"}'
-        for config in (asks, '{"enabled":true,"require_token":true}', None):
+        for config in ('{}', None):
             with self.subTest(config=config), tempfile.TemporaryDirectory(prefix='masc-setup-unread-') as tmp:
                 root = Path(tmp)
                 workspace = root / 'workspace'

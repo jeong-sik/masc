@@ -13,9 +13,9 @@ type check_id =
   | Keeper_declaration
   | Sandbox
   | Keeper_persistence
-  | Unknown_account_mode
-      (** [config.json] of the workspace holds an [account_mode] the boot
-          does not know ({!Authz_boot_mode_read.check_config}). It is the one
+  | Auth_config_refused
+      (** [config.json] of the workspace does not decode
+          ({!Authz_boot_mode_read.check_config}). It is the one
           check of such a workspace beside [Workspace], and it is [Invalid] with
           the sentence a boot refuses with
           ({!Authz_boot_mode.refusal_to_string}): no server boots there, so
@@ -31,15 +31,15 @@ type check_id =
 
 (** Whether an [Invalid] check keeps the workspace's existing history from opening.
     [Required_to_open]: the workspace, a loadable runtime.toml, Keeper
-    metadata the boot admits, and a valid [account_mode]. [Advisory] checks —
+    metadata the boot admits, and a [config.json] that decodes. [Advisory] checks —
     imp's model binding, declaration and sandbox, and runtime roots of persons —
     are reported but never send the operator back into setup. *)
 type role = Required_to_open | Advisory
 
 (** What a bare [masc] does with this observation: open the workspace's
     persisted Keeper history, walk the setup journey, or stop before
-    initializing anything because the config holds an account mode on which no
-    boot runs a server ([Refused_by_boot]). *)
+    initializing anything because no boot runs a server on its [config.json]
+    ([Refused_by_boot]). *)
 type opening = Open_existing_history | Needs_journey | Refused_by_boot
 
 type check =
@@ -67,8 +67,8 @@ type t =
     probe issues read-only commands only (host detection, then the
     backend's inventory and, for Apple Container, Rosetta and kernel settings),
     at most seven per inspection. A workspace with no readable imp declaration
-    issues none, and neither does one that holds an account mode the boot does
-    not know ([Unknown_account_mode]). *)
+    issues none, and neither does one whose [config.json] the boot refuses
+    ([Auth_config_refused]). *)
 val inspect : run:Sandbox_readiness.runner -> base_path:string option -> t
 
 (** How the doctor reports one probed sandbox backend. [Service_ready] is
@@ -90,7 +90,7 @@ val role : check_id -> role
 (** [Open_existing_history] needs [workspace], [runtime_configuration] and
     [keeper_persistence] Satisfied, and no [Required_to_open] check Invalid. It is a statement about readable
     history, never about a running Keeper, model or sandbox.
-    [Refused_by_boot] is a workspace that holds an [Unknown_account_mode]
+    [Refused_by_boot] is a workspace that holds an [Auth_config_refused]
     check, whatever else it holds. *)
 val opening : t -> opening
 val to_json : t -> Yojson.Safe.t

@@ -168,7 +168,7 @@ let delivery ~event_id ~emitted_at =
   ; frame = Wire.format_event_yojson ~id:event_id payload
   ; payload
   ; emitted_at
-  ; audience = Sse.Broadcast_audience Sse.Observers
+  ; audience = Sse.Broadcast_audience { target = Sse.Observers; about = Sse.About.Workspace }
   }
 ;;
 

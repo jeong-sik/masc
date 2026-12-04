@@ -8,15 +8,17 @@
     connected is never reused. *)
 
 type admission
-(** The request a route admitted, with the route access it was admitted
-    under. *)
+(** The request a route admitted. *)
 
-val admission : route_access:Route_access.t -> Auth_gate.request -> admission
+val admission : Auth_gate.request -> admission
 
 val may_read : admission -> Sse.About.t -> bool
-(** - [Keeper k]: the request, judged again under its route access, is an
-      authenticated caller who may read [k] privately
-      ({!Server_auth_context.can_read_keeper_private}).
+(** - [Keeper k]: the request, judged again under [Route_access.Read_auth],
+      is an authenticated caller who may read [k] privately
+      ({!Server_auth_context.can_read_keeper_private}). That is how a REST
+      private read of [k] is judged, whatever route access the stream itself
+      was admitted under: a play token or a PAT without [Read_state] passes a
+      [CanPlayMachine] route and still reads no Keeper.
     - [Operators]: the request, judged again, holds [CanAdmin].
     - [Workspace]: true. The hub never asks about it.
 
@@ -25,8 +27,9 @@ val may_read : admission -> Sse.About.t -> bool
     block, read a file or raise. *)
 
 val with_admission : admission -> (unit -> 'a) -> 'a
-(** Runs the function with [admission] bound to the current fiber, as
-    [Server_request_authority] binds a request's authority.
+(** Runs the function with [admission] bound to the current fiber and to the
+    request's deferred callbacks, as [Server_request_authority.with_current]
+    binds a request's authority.
     {!Server_auth_gate_wrappers.authorize_on_zone} binds the request it
     judged, because a route handler receives the request without its
     credentials and so cannot build the reader from it. *)

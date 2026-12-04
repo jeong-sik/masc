@@ -1,11 +1,8 @@
 (* See the interface. *)
 
-type admission =
-  { route_access : Route_access.t
-  ; request : Auth_gate.request
-  }
+type admission = { request : Auth_gate.request }
 
-let admission ~route_access request = { route_access; request }
+let admission request = { request }
 
 let authenticated_on ~trusted ~now_ms route_access request =
   match Auth_gate.decide trusted ~now_ms route_access request with
@@ -25,11 +22,13 @@ let judged_now judge =
      | Ok trusted -> judge trusted (now_ms ()))
 ;;
 
-let may_read { route_access; request } = function
+let may_read { request } = function
   | Sse.About.Workspace -> true
   | Sse.About.Keeper engine_name ->
+    (* A REST private read passes [Read_auth] before the Keeper rule; a stream
+       admitted under [CanPlayMachine] must not skip that step. *)
     judged_now (fun trusted now_ms ->
-      match authenticated_on ~trusted ~now_ms route_access request with
+      match authenticated_on ~trusted ~now_ms Route_access.Read_auth request with
       | None -> false
       | Some caller ->
         Server_auth_context.can_read_keeper_private
@@ -47,5 +46,8 @@ let may_read { route_access; request } = function
 ;;
 
 let admission_key : admission Eio.Fiber.key = Eio.Fiber.create_key ()
-let with_admission admission f = Eio.Fiber.with_binding admission_key admission f
+let with_admission admission f =
+  let bind inner = Eio.Fiber.with_binding admission_key admission inner in
+  bind (fun () -> Http_reqd.with_callback_context bind f)
+;;
 let current () = Eio.Fiber.get admission_key

@@ -79,6 +79,10 @@ val decide_keeper_subpath
 
 val respond_keeper_access_refusal : Http_reqd.t -> keeper_access_refusal -> unit
 
+val respond_request_authority_missing : Http_reqd.t -> unit
+(** 500: a handler behind a zone gate found no admitted request bound to its
+    fiber. Only a wiring fault reaches it, so the client is not told to retry. *)
+
 val authorize_keeper_subpath
   :  scope:Server_auth_context.keeper_access_scope
   -> keeper:string

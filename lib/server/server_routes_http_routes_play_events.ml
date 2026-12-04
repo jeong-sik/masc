@@ -229,8 +229,8 @@ let add_routes router =
               serve ~state ~name ~reqd ~sw ~clock ~machine ~presence
                 ~may_read:(Server_keeper_event_readers.may_read admission)
                 { role = caller.Auth_gate.role; binding = caller.Auth_gate.binding; expires_at })
-         | None, (Some _ | None) | Some _, None ->
-           Server_auth_gate_wrappers.respond_engine_starting reqd))
+         | None, (Some _ | None) -> Server_auth_gate_wrappers.respond_engine_starting reqd
+         | Some _, None -> Server_auth_gate_wrappers.respond_request_authority_missing reqd))
 
 module For_testing = struct
   let observe_seat_expiry = observe_seat_expiry

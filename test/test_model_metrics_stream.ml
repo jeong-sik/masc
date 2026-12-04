@@ -30,7 +30,8 @@ let event topic =
   { Masc.Sse.ext_frame = "";
     ext_payload = `Assoc (["type", `String Masc.Workspace_dataset_event.event_type;
       "dataset", `String "dashboard_observation"] @ fields);
-    ext_event_id = 1 }
+    ext_event_id = 1;
+    ext_about = Masc.Sse.About.Workspace }
 
 let test_cold_and_subsequent_direct_reads () = with_workspace (fun config ->
   let now = Unix.gettimeofday () in

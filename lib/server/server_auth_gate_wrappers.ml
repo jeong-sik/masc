@@ -88,6 +88,10 @@ let respond_keeper_access_refusal reqd = function
   | Refused answer -> Ctx.respond reqd answer
 ;;
 
+let respond_request_authority_missing reqd =
+  respond_keeper_access_refusal reqd Request_authority_missing
+;;
+
 let decide_on_zone
       ?(forbid_query_token = false)
       ~zone
@@ -116,7 +120,7 @@ let authorize_on_zone_admitted ?forbid_query_token ~zone ~now_ms route_access re
   match decide_on_zone ?forbid_query_token ~zone ~now_ms route_access request with
   | Error reason -> respond_keeper_access_refusal reqd reason
   | Ok (allowed, state, gate_req) ->
-    let admission = Server_keeper_event_readers.admission ~route_access gate_req in
+    let admission = Server_keeper_event_readers.admission gate_req in
     Server_keeper_event_readers.with_admission admission (fun () -> f allowed state admission)
 ;;
 

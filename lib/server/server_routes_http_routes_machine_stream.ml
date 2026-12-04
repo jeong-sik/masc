@@ -134,7 +134,7 @@ let add_routes ~sw ~clock router =
                 (* The route gate bound the request it admitted; this
                    handler's request has lost its credentials. *)
                 (match Server_keeper_event_readers.current () with
-                 | None -> Server_auth_gate_wrappers.respond_engine_starting reqd
+                 | None -> Server_auth_gate_wrappers.respond_request_authority_missing reqd
                  | Some admission ->
                    serve ~sw ~clock ~state ~owner ~machine
                      ~may_read:(Server_keeper_event_readers.may_read admission) reqd))

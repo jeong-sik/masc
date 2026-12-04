@@ -380,7 +380,7 @@ let add_routes ~sw ~clock router =
          | Error error -> Server_observer_scope.refuse_stream error reqd
          | Ok owner ->
              (match Server_keeper_event_readers.current () with
-             | None -> Server_auth_gate_wrappers.respond_engine_starting reqd
+             | None -> Server_auth_gate_wrappers.respond_request_authority_missing reqd
              | Some admission ->
                serve ~sw ~clock ~owner ~request
                  ~may_read:(Server_keeper_event_readers.may_read admission) reqd))))

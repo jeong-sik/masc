@@ -2,8 +2,11 @@ import './keeper-prompt-tab.css'
 import { html } from 'htm/preact'
 import { useEffect, useId, useMemo, useRef, useState } from 'preact/hooks'
 import type { ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
-import { KeeperProviderInputParts, RUNTIME_CONTEXT_LABELS } from './keeper-provider-input-parts'
+import {
+  KeeperProviderInputParts, recordedWireMessageRows, RUNTIME_CONTEXT_LABELS, type WireMessageRow,
+} from './keeper-provider-input-parts'
 import { KeeperAutomaticMemoryFormation, type MemoryOpenRequest } from './keeper-reply-memory-formation'
+import { KeeperReplyWireOrder, type WireMessageTarget } from './keeper-reply-wire-order'
 import { KeeperAutomaticWorldRecall } from './keeper-reply-world-memory'
 import { fetchKeeperProviderInputApi, fetchKeeperReplyEvidenceApi } from './keepers-api'
 
@@ -229,10 +232,14 @@ export function KeeperCapturedAutomaticMemory({ snapshot, replyId, onOpenSourceT
   `
 }
 
-function RecordedModelInputs({ snapshot, replyId, onOpenSourceTurn, jump, onOpenMemory, onOpenInput }: RecordedReplyProps & {
+function RecordedModelInputs({
+  snapshot, replyId, onOpenSourceTurn, jump, onOpenMemory, onOpenInput, wireMessageRows, onOpenWireRow,
+}: RecordedReplyProps & {
   readonly jump: { readonly index: number } | null
   readonly onOpenMemory: (index: number) => void
   readonly onOpenInput: (index: number) => void
+  readonly wireMessageRows?: readonly WireMessageRow[]
+  readonly onOpenWireRow?: (rowNumber: number, partIndex: number) => void
 }) {
   const container = useRef<HTMLDetailsElement>(null)
   const reached = useRef<typeof jump>(null)
@@ -259,16 +266,21 @@ function RecordedModelInputs({ snapshot, replyId, onOpenSourceTurn, jump, onOpen
     }}>
       <summary>보관 입력 원문</summary>
       ${open && html`<${KeeperProviderInputParts} snapshot=${snapshot} replyId=${replyId} showReplyEvidence=${true} focusedIndex=${jump?.index}
-        onOpenSourceTurn=${onOpenSourceTurn} onOpenMemory=${onOpenMemory} onOpenInput=${onOpenInput} />`}
+        onOpenSourceTurn=${onOpenSourceTurn} onOpenMemory=${onOpenMemory} onOpenInput=${onOpenInput}
+        wireMessageRows=${wireMessageRows} onOpenWireRow=${onOpenWireRow} />`}
     </details>
   `
 }
 
 function RecordedReplyPath({ snapshot, replyId, onOpenSourceTurn }: RecordedReplyProps) {
   const headingId = useId()
-  const [selection, setSelection] = useState<{ readonly kind: 'input' | 'memory'; readonly index: number } | null>(null)
+  const [selection, setSelection] = useState<
+    { readonly kind: 'input' | 'memory'; readonly index: number } | ({ readonly kind: 'wire' } & WireMessageTarget) | null
+  >(null)
+  const wireMessageRows = useMemo(() => replyId === undefined ? undefined : recordedWireMessageRows(snapshot), [replyId, snapshot])
   const openInput = (index: number) => setSelection({ kind: 'input', index })
   const openMemory = (index: number) => setSelection({ kind: 'memory', index })
+  const openWireRow = (rowNumber: number, index?: number) => setSelection({ kind: 'wire', rowNumber, index })
   const hasAutomaticMemory = snapshot.automaticMemoryDigest !== null || snapshot.automaticWorldRecall !== null
 
   return html`
@@ -299,6 +311,13 @@ function RecordedReplyPath({ snapshot, replyId, onOpenSourceTurn }: RecordedRepl
             </details>
           </section>
         </li>
+        ${wireMessageRows !== undefined && html`
+          <li class="kp-reply-evidence-stop" data-stop="wire">
+            <${KeeperReplyWireOrder} rows=${wireMessageRows} snapshot=${snapshot}
+              target=${selection?.kind === 'wire' ? selection : undefined} selectedIndex=${selection?.index}
+              onOpenInput=${openInput} onOpenRow=${openWireRow} />
+          </li>
+        `}
         ${snapshot.parts.length > 0 && html`
           <li class="kp-reply-evidence-stop" data-stop="overview">
             <${RecordedInputOverview} snapshot=${snapshot} selectedIndex=${selection?.index}
@@ -313,7 +332,8 @@ function RecordedReplyPath({ snapshot, replyId, onOpenSourceTurn }: RecordedRepl
         `}
         <li class="kp-reply-evidence-stop" data-stop="inputs">
           <${RecordedModelInputs} snapshot=${snapshot} replyId=${replyId} onOpenSourceTurn=${onOpenSourceTurn}
-            jump=${selection?.kind === 'input' ? selection : null} onOpenMemory=${openMemory} onOpenInput=${openInput} />
+            jump=${selection?.kind === 'input' ? selection : null} onOpenMemory=${openMemory} onOpenInput=${openInput}
+            wireMessageRows=${wireMessageRows} onOpenWireRow=${wireMessageRows === undefined ? undefined : openWireRow} />
         </li>
       </ol>
     </section>

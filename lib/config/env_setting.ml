@@ -25,7 +25,6 @@ module Int_knob = struct
     | Board_flusher_inbox_capacity
     | Executor_domain_count
     | Full_health_critical_failure_threshold
-    | Rate_limit_bucket_ttl_sec
     | Workspace_file_max_read_bytes
     | Tcp_listen_backlog
     | Gc_space_overhead
@@ -54,11 +53,6 @@ module Int_knob = struct
       , "runtime"
       , "Consecutive /health?full=1 refresh failures before the critical counter \
          fires; floored at 1" )
-    | Rate_limit_bucket_ttl_sec ->
-      ( "MASC_RATE_LIMIT_BUCKET_TTL_SEC"
-      , 300
-      , "runtime"
-      , "Rate-limit bucket staleness TTL in seconds" )
     | Workspace_file_max_read_bytes ->
       ( "MASC_WORKSPACE_FILE_MAX_READ_BYTES"
       , 1_048_576

@@ -945,17 +945,6 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
          let ext_reaped = Sse.reap_dead_external_subscribers () in
          if ext_reaped > 0
          then Log.Server.info "reaped %d dead external subscribers" ext_reaped;
-         (* Rate-limit buckets: evict keys unused for
-             [MASC_RATE_LIMIT_BUCKET_TTL_SEC] (default 5 minutes) *)
-         let rl = Eio.Lazy.force Rate_limit.global in
-         let rl_reaped =
-           Rate_limit.cleanup
-             rl
-             ~older_than_seconds:
-               Env_config_runtime.InternalTimers.rate_limit_bucket_ttl_sec
-         in
-         if rl_reaped > 0
-         then Log.Server.info "Reaped %d stale rate-limit buckets" rl_reaped;
          (* Periodic JSONL prune: every 24h, clean dated JSONL files *)
          let now = Unix.gettimeofday () in
          if now -. !last_prune >= Masc_time_constants.day

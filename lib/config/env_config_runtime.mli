@@ -237,7 +237,6 @@ module InternalTimers : sig
   val label_stuck_threshold_sec : float
   val sse_buffer_ttl_sec : float
   val repo_sync_interval_sec : float
-  val rate_limit_bucket_ttl_sec : int
 end
 
 (** {1 Lane add-on process control} *)

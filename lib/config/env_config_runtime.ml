@@ -620,12 +620,6 @@ module InternalTimers = struct
     if value > 0.0
     then value
     else Env_setting.Float_knob.default Repo_sync_interval_sec
-
-  (** Rate-limit bucket staleness TTL (seconds). Buckets with no traffic for
-      this long are dropped by the maintenance loop. Default: 300 (5 min). Raise
-      for longer client quiet periods; lower to free memory faster under
-      churn. [Rate_limit.cleanup] takes an int, so this is int-typed. *)
-  let rate_limit_bucket_ttl_sec = Env_setting.Int_knob.get Rate_limit_bucket_ttl_sec
 end
 
 (** {1 Lane add-on process control} *)

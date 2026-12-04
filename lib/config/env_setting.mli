@@ -22,7 +22,6 @@ module Int_knob : sig
     | Board_flusher_inbox_capacity
     | Executor_domain_count
     | Full_health_critical_failure_threshold
-    | Rate_limit_bucket_ttl_sec
     | Workspace_file_max_read_bytes
     | Tcp_listen_backlog
     | Gc_space_overhead

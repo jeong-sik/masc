@@ -265,7 +265,7 @@ let world_fact_as_competing_claim_json (fact : World_memory_types.world_fact) =
 let visible_world_change = function
   | World_memory_store.Private_change | Missing_change_evidence -> false
   | Claim_added _ | Claim_updated _ | Claim_retracted _
-  | Shared_edge | Shared_index | Shared_digest -> true
+  | Shared_edge _ | Shared_index | Shared_digest -> true
 ;;
 
 let world_json_from_mvcc_db ~now ~base_path ~writer_health =
@@ -1102,14 +1102,29 @@ let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
         | Index_upserted -> "index_upserted"
         | Digest_committed -> "digest_committed"
     end in
-    let emit_revision (event : World_memory_types.change_event) ~(op : Diff_op.t) =
-      revisions := `Assoc
+    let emit_revision ?replacement (event : World_memory_types.change_event) ~(op : Diff_op.t) =
+      let fields =
         [ "rev", `Int event.seq
         ; "batch_id", `String (World_memory_types.change_event_kind_to_string event.kind)
         ; "fact_id", `String event.target_id
         ; "recorded_at", `String (rfc3339_of_unix event.recorded_at)
         ; "op", `String (Diff_op.to_string op)
-        ] :: !revisions
+        ]
+      in
+      let fields =
+        match replacement with
+        | None -> fields
+        | Some ({ predecessor_fact_id; predecessor_claim; successor_fact_id; successor_claim }
+                 : Store.public_replacement) ->
+          let endpoint fact_id claim = `Assoc [ "fact_id", `String fact_id; "claim", `String claim ] in
+          ( "replacement"
+          , `Assoc
+              [ "predecessor", endpoint predecessor_fact_id predecessor_claim
+              ; "successor", endpoint successor_fact_id successor_claim
+              ] )
+          :: fields
+      in
+      revisions := `Assoc fields :: !revisions
     in
     let emit_fact destination (event : World_memory_types.change_event)
           ~(current : World_memory_types.fact_version) ~previous ~(op : Diff_op.t) =
@@ -1152,7 +1167,7 @@ let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
         emit_fact updated event ~current ~previous ~op:Diff_op.Updated
       | Store.Claim_retracted { previous; current } ->
         emit_fact retracted event ~current ~previous ~op:Diff_op.Retracted
-      | Store.Shared_edge -> incr edges; emit_revision event ~op:Diff_op.Edge_added
+      | Store.Shared_edge replacement -> incr edges; emit_revision ?replacement event ~op:Diff_op.Edge_added
       | Store.Shared_index -> incr index_updates; emit_revision event ~op:Diff_op.Index_upserted
       | Store.Shared_digest -> incr digest_commits; emit_revision event ~op:Diff_op.Digest_committed
       | Store.Private_change -> ()
@@ -1161,6 +1176,7 @@ let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
       `Assoc
         [ "source", `String "world_memory_db"
         ; "scope", `Assoc [ "kind", `String "world" ]
+        ; "observed_rev", `Int max_seq
         ; ( "range"
           , `Assoc
               [ "window", Json_util.string_opt_to_json window_label

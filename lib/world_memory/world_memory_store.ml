@@ -1394,11 +1394,18 @@ let read_history_snapshot ~base_path ~page ~limit =
     Ok (Option.value ~default:(empty_consistent_snapshot, Ok ([], 0)) res))
 ;;
 
+type public_replacement =
+  { predecessor_fact_id : string
+  ; predecessor_claim : string
+  ; successor_fact_id : string
+  ; successor_claim : string
+  }
+
 type shared_change =
   | Claim_added of fact_version
   | Claim_updated of { previous : fact_version option; current : fact_version }
   | Claim_retracted of { previous : fact_version option; current : fact_version }
-  | Shared_edge
+  | Shared_edge of public_replacement option
   | Shared_index
   | Shared_digest
   | Private_change
@@ -1409,11 +1416,8 @@ let shared_change_of_snapshot (snapshot : consistent_snapshot) =
   let edges = Hashtbl.create (List.length snapshot.edges) in
   List.iter (fun (fact : world_fact) -> Hashtbl.replace facts fact.fact_id fact) snapshot.facts;
   List.iter (fun (edge : world_edge) -> Hashtbl.replace edges edge.created_seq edge) snapshot.edges;
-  let currently_private fact_id =
-    match Hashtbl.find_opt facts fact_id with
-    | Some fact -> is_private_scope fact.scope
-    | None -> false
-  in
+  let private_fact = Option.exists (fun (fact : world_fact) -> is_private_scope fact.scope) in
+  let currently_private fact_id = private_fact (Hashtbl.find_opt facts fact_id) in
   let fact_privacy fact = is_private_scope fact.version_scope in
   let classify_fact ~fact_id ~created ~previous ~current =
     if currently_private fact_id
@@ -1426,11 +1430,34 @@ let shared_change_of_snapshot (snapshot : consistent_snapshot) =
     then Claim_updated { previous; current }
     else Claim_retracted { previous; current }
   in
-  let classify_edge ~from_fact_id ~from_scope ~to_fact_id ~to_scope =
-    if currently_private from_fact_id || currently_private to_fact_id
+  let public_replacement ~seq ~(predecessor : world_fact) ~(successor : world_fact) =
+    match Hashtbl.find_opt edges seq with
+    | Some { kind = Supersedes; from_fact_id; to_fact_id; _ }
+      when String.equal from_fact_id successor.fact_id
+           && String.equal to_fact_id predecessor.fact_id
+           && not (String.equal from_fact_id to_fact_id)
+           && predecessor.lifecycle = Superseded
+           && predecessor.updated_seq < seq
+           && successor.created_seq < seq
+           && (is_active_lifecycle successor.lifecycle || successor.lifecycle = Superseded) ->
+      Some
+        { predecessor_fact_id = predecessor.fact_id
+        ; predecessor_claim = predecessor.claim
+        ; successor_fact_id = successor.fact_id
+        ; successor_claim = successor.claim
+        }
+    | Some _ | None -> None
+  in
+  let classify_recorded_edge ~seq ~from_fact_id ~from_scope ~to_fact_id ~to_scope =
+    let successor = Hashtbl.find_opt facts from_fact_id in
+    let predecessor = Hashtbl.find_opt facts to_fact_id in
+    if private_fact successor || private_fact predecessor
        || is_private_scope from_scope || is_private_scope to_scope
     then Private_change
-    else Shared_edge
+    else
+      match successor, predecessor with
+      | Some successor, Some predecessor -> Shared_edge (public_replacement ~seq ~predecessor ~successor)
+      | None, _ | _, None -> Missing_change_evidence
   in
   fun (event : change_event) ->
     match event.kind, event.evidence with
@@ -1445,7 +1472,7 @@ let shared_change_of_snapshot (snapshot : consistent_snapshot) =
         ~previous ~current
     | Edge_added, Some (Edge_written { from_fact_id; from_scope; to_fact_id; to_scope })
       when String.equal from_fact_id event.target_id ->
-      classify_edge ~from_fact_id ~from_scope ~to_fact_id ~to_scope
+      classify_recorded_edge ~seq:event.seq ~from_fact_id ~from_scope ~to_fact_id ~to_scope
     | (Fact_upserted | Fact_lifecycle_changed), None ->
       (* A pre-evidence row can borrow a fact version only when that event is
          the exact write that produced the version in this snapshot. *)
@@ -1465,9 +1492,7 @@ let shared_change_of_snapshot (snapshot : consistent_snapshot) =
          (match Hashtbl.find_opt facts edge.from_fact_id, Hashtbl.find_opt facts edge.to_fact_id with
           | Some from_fact, Some to_fact
             when from_fact.updated_seq <= event.seq && to_fact.updated_seq <= event.seq ->
-            classify_edge
-              ~from_fact_id:edge.from_fact_id ~from_scope:from_fact.scope
-              ~to_fact_id:edge.to_fact_id ~to_scope:to_fact.scope
+            Shared_edge None
           | _ -> Missing_change_evidence)
        | _ -> Missing_change_evidence)
     | (Fact_upserted | Fact_lifecycle_changed), Some (Edge_written _)

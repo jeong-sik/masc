@@ -116,11 +116,21 @@ val read_history_snapshot
     SQLite read-transaction boundary. Malformed history remains a separate
     error so callers can still show the current snapshot. *)
 
+type public_replacement =
+  { predecessor_fact_id : string
+  ; predecessor_claim : string
+  ; successor_fact_id : string
+  ; successor_claim : string
+  }
+(** A recorded replacement with public endpoints. The predecessor had
+    already been superseded at the edge revision. The successor claim is
+    the visible text at the read snapshot. *)
+
 type shared_change =
   | Claim_added of fact_version
   | Claim_updated of { previous : fact_version option; current : fact_version }
   | Claim_retracted of { previous : fact_version option; current : fact_version }
-  | Shared_edge
+  | Shared_edge of public_replacement option
   | Shared_index
   | Shared_digest
   | Private_change
@@ -130,7 +140,9 @@ val shared_change_of_snapshot : consistent_snapshot -> change_event -> shared_ch
 (** Interpret history using event-time evidence. A pre-existing row without
     evidence is eligible only when its subject can be proved from that same
     snapshot. Fact and endpoint visibility respects both the event scope
-    and current private ownership. *)
+    and current private ownership. An edge has no replacement witness when
+    the recorded endpoints, present edge tuple or retained claims do not
+    establish one. *)
 
 type captured_fact_version =
   { fact_id : string

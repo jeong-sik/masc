@@ -1,0 +1,439 @@
+---
+rfc: "keeper-events-reach-their-readers"
+title: "Keeper 사건은 그 Keeper 를 읽을 수 있는 사람에게만 간다"
+status: Draft
+created: 2026-12-04
+updated: 2026-12-04
+author: claude
+supersedes: []
+superseded_by: null
+related: ["a-persons-keeper-runs-on-the-engine"]
+---
+
+# RFC keeper-events-reach-their-readers: Keeper 사건은 그 Keeper 를 읽을 수 있는 사람에게만 간다
+
+- 상태: **초안.** 코드는 아직 없다. 운영자가 정할 것은 모두 정했다(§6, D5).
+- 운영자가 12-04 대시보드에서 겪은 일에서 나왔다. Admin 으로 사람 Keeper 채팅을 열자 화면이 계속 깜빡였다. 실시간 줄에는 다른 Keeper 의 스트리밍이 흘렀다. 운영자는 이것을 「RBAC 구현 미비」로 봤다.
+- 화면 쪽 고침은 따로 냈다(#57117~#57119). 대시보드가 남의 Keeper 사건을 걸러 내고, 사람 Keeper 미리보기 턴이 진행 사건을 주인에게만 보낸다. 이 RFC 는 서버가 Keeper 사건을 누구에게 보내는지를 다룬다.
+- 코드 좌표는 `origin/main` `e6fbe171ded` 에서 읽었다. §1 은 코드로만 읽었다. 결론을 모르는 검토자 둘이 차례로 §1 을 반박해 봤고, 틀린 곳은 고쳤다. 실측은 §8 에서 한다.
+
+## 읽기 전에 — 말의 뜻
+
+| 말 | 뜻 |
+|---|---|
+| 허브 | 서버 안에서 사건을 모아 나눠 주는 곳. `lib/sse.ml` |
+| Observer 세션 | 허브에 Observer 로 붙은 SSE 세션. `GET /mcp?sse_kind=observer` 와 `GET /ag-ui/events` 가 연다. TUI 는 앞의 길을 쓴다 |
+| Presence 세션 | `GET /events/presence` 로 붙은 SSE 세션 |
+| 외부 구독자 | `Sse.subscribe_external` 로 사건을 받는 서버 안 길. 네 곳이다 |
+| publication input | `Sse.subscribe_publication_inputs` 로 사건을 받는 서버 안 소비자. 브리지와 관측 입력이다 |
+| 브리지 | 대시보드가 쓰는 사건 길 `GET /api/v1/auth/events`. `Server_account_dashboard_bridge` |
+| 사람 Keeper | 계정의 사람이 만든 Keeper. 엔진 이름이 `kp-` 로 시작한다(`lib/auth_preview_keeper.ml:150`) |
+| 운영자 Keeper | 운영자가 권한 상태에 등록한 Keeper |
+| Member | 역할이 `Worker` 인 계정의 사람. Admin 도 Player 도 아니다 |
+| 운영 보기 | 여러 Keeper 를 한꺼번에 싣는 운영자용 사건. `operator_snapshot`, `operator_digest` 같은 것 |
+| 대상 | 사건을 보낼 때 고르는 세션 종류. `Sse.broadcast_target` |
+| 주제 | 사건이 작업 공간 전체, Keeper 하나, 운영 보기 중 무엇에 대한 것인지. 이 RFC 가 더한다(D1) |
+| 읽는 사람 | 한 Keeper 의 채팅·턴·도구 사건을 볼 수 있는 사람. 규칙은 §1.7 |
+| 권한표 | 역할마다 가진 권한과 PAT 가 가질 수 있는 권한. `Masc_domain.has_permission` 과 `Auth_gate.holds` 가 판정한다 |
+
+## 0. 요약
+
+- Keeper 사건은 허브의 `All`·`Observers`·presence 로 간다. 허브는 Keeper 의 주인을 보지 않는다.
+- 이 사건을 받는 길은 계정의 누구나 연다(§1.1). 서버는 늘 다계정 RBAC 로 뜬다.
+  - Observer 세션 두 길과 Presence 세션은 `CanReadState` 만 있으면 된다. Member 도 이 권한이 있다.
+  - play 사건 길은 `CanPlayMachine` 토큰이면 된다. Player 손님도 가진다. 이 길은 Keeper 이름만 넘긴다.
+- 그래서 Member 는 남의 Keeper 에 대한 이런 사건을 받는다.
+  - 채팅, 턴 미리보기, 도구 호출, 승인을 기다리는 도구 입력(§1.3).
+  - fusion 답의 앞부분(§1.3).
+  - 운영 보기에 실린 모든 Keeper 의 자율 턴 답 앞부분과 최근 도구 이름. 사람 Keeper 도 들어 있다(§1.5).
+- 운영자 TUI 는 사람 Keeper 사건을 받는다.
+- 서버는 Keeper 사건을 받아 `workspace_dataset_changed` 로 다시 낸다(§1.4). 이 사건은 Keeper 이름과 채팅 operation id 를 싣고 모두에게 간다.
+- 브리지는 사람마다 거르지만 문자열로 거른다(§1.6). 허브에는 lane_addons 만 보는 둘째 규칙도 있다(§1.7).
+- 이 RFC 는 다섯 가지를 정한다.
+  1. 허브로 보내는 사건은 모두 주제를 단다(D1). 주제는 `Workspace`, `Keeper k`, `Operators` 중 하나다. 보내기 함수와 훅 모두 필수 인자로 받는다. 주제는 다시 보내기 버퍼에도 남는다.
+  2. 사건을 받는 길은 등록할 때 읽는 사람 함수를 낸다(D2). 함수는 권한표와 Keeper 읽기 규칙으로 판정한다. 실시간 전달과 다시 보내기 모두 이 함수로 거른다. 전달 잠금 안에서는 부르지 않는다.
+  3. 서버가 다시 내는 데이터셋 사건은 데이터셋 값에서 주제를 고른다(D3).
+  4. 브리지는 주제로 거른다(D4). 사건 이름 목록과 필드 이름 찾기를 지운다.
+  5. 운영 보기는 사람 Keeper 행에서 사적인 칸을 뺀다(D5). HTTP 와 SSE 가 같이 맞는다.
+- Member 를 처음 들이기 전에 끝낸다.
+
+## 1. 지금 서버가 하는 일
+
+### 1.1 Keeper 사건을 받는 길은 계정의 누구나 연다
+
+서버는 늘 다계정 RBAC 로 뜬다. 부팅은 처음 만들기, 다계정, 멈춤 중 하나로 정해진다(`lib/auth/authz_boot_mode_read.ml:204`). 그래서 아래 길은 모든 설치에 있다.
+
+| 길 | 허브에 붙는 방식 | 들어가는 권한 | 좌표 |
+|---|---|---|---|
+| `GET /mcp?sse_kind=observer` | Observer 세션. MCP 세션 id 가 없으면 독립 세션, 있으면 그 MCP 세션에 붙는다 | `Read_auth` | `lib/server/server_mcp_transport_http.ml:860`, `:866` |
+| `GET /ag-ui/events` | Observer 세션. payload 를 그대로 넘긴다 | `Read_auth`. MCP 세션 id 가 있어야 한다 | `lib/server/server_routes_http_common.ml:401`, `lib/server/server_mcp_transport_http_agui.ml:53` |
+| `GET /events/presence` | Presence 세션 | `Read_auth` | `lib/server/server_routes_http_common.ml:410`, `lib/server/server_mcp_transport_http_agui.ml:150` |
+| `GET /api/v1/play/events` | 외부 구독자. Keeper 이름만 넘긴다 | `CanPlayMachine` 토큰 | `lib/server/server_routes_http_routes_play_events.ml:165`, `:234` |
+
+`GET /mcp/operator` 도 같은 등록을 쓴다. 이 길은 `CanAdmin` 이라 Admin 만 연다(`lib/server/server_routes_http_routes_frontend.ml:126`, `lib/server/server_routes_http_common.ml:75`).
+
+`Read_auth` 길은 이렇게 통과한다.
+
+1. `GET /mcp` 는 `Route_access.Mcp_transport` 로 등록돼 있다(`lib/server/server_routes_http_routes_frontend.ml:120`). 처리는 `Server_routes_http_common.handle_get_mcp`(`:254`)가 한다.
+2. 이 함수는 `with_multi_account_mcp_gate`(`:232`)로 `Auth_gate.decide` 를 부른다. `Full` 프로필의 접근 종류는 `Read_auth` 다(`mcp_profile_access`, `:72`).
+   - `/ag-ui/events` 와 `/events/presence` 도 같은 gate 를 `Read_auth` 로 지난다(`:401`, `:410`).
+   - MCP 세션을 만드는 `POST /mcp` 도 같은 판정을 쓴다(`:291`). 그래서 Member 도 `/ag-ui/events` 에 쓸 세션 id 를 얻는다.
+3. `Read_auth` 는 `Holds CanReadState` 다(`lib/auth_gate.ml:133`). `Worker` 도 `CanReadState` 를 가진다(`lib/types/types_auth.ml:503`).
+4. 자격은 넷을 읽는다(`lib/auth_gate.ml:201`). 브라우저 세션 쿠키, PAT, 서비스 자격, Player 자격이다. Player 자격은 `CanReadState` 가 없어 여기서 막힌다.
+   - GET 은 같은 출처이거나 Origin 이 없으면 쿠키가 통한다(`lib/auth/authz_browser_request.ml:151`).
+   - PAT 는 범위에 읽기 권한이 있어야 한다(`lib/auth_gate.ml:260`).
+   - 쿼리의 `token` 은 받지 않는다. `token` 이 없으면 `sse_kind=observer` 만으로는 쿼리 자격이 아니다(`lib/server/server_auth.ml:82`, `:126`).
+5. 통과하면 `principal_of_auth_gate_caller`(`lib/server/server_routes_http_common.ml:65`)가 허브 신원을 만든다.
+6. 허브는 검증된 자격을 그대로 받는다(`lib/sse.ml:496`). 역할은 다시 보지 않고 연결 속도 제한만 본다.
+
+TUI 는 `/mcp` Observer 세션을 연다. 자격은 `--token`, `MASC_TOKEN`, 디스크의 로컬 운영자 세션 쿠키, 로컬 운영자 PAT 순서로 고른다(`lib/masc_tui/app/cmd_executor.ml:133`, `:154`). PAT 파일(`local-operator.pat`)은 `masc login` 이 쓴다(`bin/masc_cli_login.ml:392`).
+
+### 1.2 허브는 Keeper 사건을 세션마다 거르지 않는다
+
+- 허브는 세션마다 두 가지를 본다. 대상과 세션 종류가 맞는지(`session_kind_matches_target`, `lib/sse.ml:310`)와 `event_visibility`(`:329`)다.
+- `event_visibility` 는 `workspace_dataset_changed` 중 `lane_addons` 만 가른다. 다른 사건은 모두 `Unrestricted` 다.
+- 실시간 전달(`client_matches_target`, `:765`)과 다시 보내기(`event_matches_session`, `:359`)가 같은 두 검사를 쓴다.
+- 실시간 전달은 잠금 하나(`delivery_fanout_mutex`)를 잡고 세션마다 사건을 넣는다(`:1104`). 세션 판정도 이 잠금 안에서 돈다.
+- publication input 과 외부 구독자에게 알리는 일은 잠금을 푼 뒤에 한다(`:1187`, `:1197`). 외부 구독자 알림은 보내는 쪽 맥락에서 돌고, Eio 밖일 수도 있다(`:977`).
+- 세션은 실시간 사건을 `Sse.take_delivery` 로 꺼낸다(`lib/server/server_mcp_transport_http_conn.ml:294`, `:300`).
+- 다시 보내기는 다른 길이다. 연결할 때 `replay_after_for_session` 으로 읽어, 첫 사건 앞에 `Replayed` 로 끼운다(`lib/server/server_mcp_transport_http_conn.ml:282`, `lib/server/server_mcp_transport_http.ml:916`, `lib/server/server_mcp_transport_http_agui.ml:111`).
+- 그래서 `All`·`Observers` 로 나간 Keeper 사건은 모든 Observer 세션에 간다. presence 로 나간 사건은 모든 Presence 세션에 간다.
+
+### 1.3 Keeper 사건을 내는 곳
+
+`lib/` 에서 `Sse.broadcast*` 를 부르는 `.ml` 은 41개다. 하나씩 읽어 Keeper 하나에 대한 사건을 내는 20곳을 골랐다. 사건 이름이 다른 모듈의 상수이면 그 상수를 따라갔다. 마지막 열은 payload 에 실리는 이름이다. 지표 라벨의 `keeper` 는 세지 않았다.
+
+| 모듈 | 사건 | 대상 | Keeper 이름 필드 |
+|---|---|---|---|
+| `keeper/keeper_ask_broadcast.ml` | `keeper_asks_changed` | `All` | `name` |
+| `keeper/keeper_chat_broadcast.ml` | `keeper_chat_appended`, `keeper_chat_operation_event` | `All`, `Observers` | `name` |
+| `keeper/keeper_heartbeat_loop_in_turn_pulse.ml` | `keeper_heartbeat` | `All`, presence | `name` |
+| `keeper/keeper_heartbeat_snapshot.ml` | `keeper_heartbeat` | `All`, presence | `name` |
+| `keeper/keeper_hooks_agent_core.ml` | `keeper_turn_complete`, `keeper_turn_observation` | `All` | `name` |
+| `keeper/keeper_msg_async_broadcast.ml` | `keeper_async_requests_changed` | `All` | `name` |
+| `keeper/keeper_registry.ml` | `keeper_phase_changed` | `All` | `name` |
+| `keeper/keeper_registry_broadcast.ml` | `keeper_composite_changed` | `Observers`, presence | `name` |
+| `keeper/keeper_row_broadcast.ml` | `keeper_row_changed` | `Observers` | `name` |
+| `keeper/keeper_runtime_journal_broadcast.ml` | `keeper_child_content_appended`, `keeper_native_tasks_appended` | `All` | `name` |
+| `keeper/keeper_tool_approval_broadcast.ml` | `keeper_tool_approval_mode_changed`, `keeper_tool_approval_waits_changed` | `All` | `name` |
+| `keeper/keeper_tools_agent_core_handler_telemetry.ml` | `keeper_tool_call` | `All` | `name` |
+| `keeper/keeper_turn_broadcast.ml` | `keeper_turn_changed`, `keeper_turn_succeeded` | `Observers` | `name` |
+| `keeper/keeper_waiting_inventory_broadcast.ml` | `keeper_waiting_inventory_changed` | `Observers` | `keeper_name` |
+| `mcp_server_eio_call_tool.ml` | `keeper_tool_call` | `All` | `name` |
+| `server/server_keeper_event_queue_broadcast.ml` | `keeper_event_queue_changed` | `Observers` | `keeper`(`lib/keeper_event_queue_changed_event.ml:4`) |
+| `server/server_turn_preview_broadcast.ml` | `keeper_turn_preview_changed` | `Observers` | `name` |
+| `keeper/keeper_approval_queue_projection.ml` | `approval:pending`, `approval:resolved`, `approval:summary_updated` | `All` | `payload.keeper_name` |
+| `fusion/fusion_sink.ml` | `fusion_run_status` | `All` | `keeper`(`lib/fusion/fusion_run_registry.ml:352`) |
+| `keeper/keeper_event_bridge.ml` | `agent_core:*` | `All`(구독 손실 알림은 `Observers`) | `agent_name` |
+
+- `keeper_*` 사건은 17개 모듈에서 20종이 나온다.
+- 같은 모듈의 `keeper_roster_changed` 는 Keeper 를 싣지 않는다(`lib/keeper/keeper_row_broadcast.ml:13`). 그래서 표에서 뺐다.
+- `approval:pending` 은 도구 입력 전체를 싣는다(`lib/keeper/keeper_approval_queue_projection.ml:73`, `~include_input:true`).
+- `fusion_run_status` 는 fusion 답의 앞 240바이트를 `summary` 로 싣는다(`lib/fusion/fusion_sink.ml:793`, `lib/fusion/fusion_run_registry.ml:366`).
+- `Keeper_event_bridge` 는 에이전트 사건 버스 둘을 허브로 옮긴다(`lib/server/server_bootstrap_loops.ml:1691`).
+  - 버스 사건 14종은 `"agent_core:" ^ event_type` 이 된다(`lib/keeper/keeper_event_bridge.ml:195`).
+  - Custom 사건도 옮긴다. 이름이 `masc.` 로 시작하면 점을 쌍점으로 바꾼다(`lib/keeper/keeper_event_bridge.ml:234`). Keeper 가 내는 Custom 은 `masc.keeper.lifecycle` 과 `masc.keeper.native_posture_degraded` 다(`lib/keeper/keeper_event_publisher.ml:70`, `:102`).
+  - 에이전트가 Keeper 이면 `agent_name` 이 그 Keeper 의 엔진 이름이다.
+- Gate 사건(`approval_rules_changed`, `gate_mode_changed`)과 `agent_core:relay_dropped` 는 Keeper 하나에 대한 사건이 아니다.
+
+세 모듈은 `Sse.broadcast` 를 함수 값으로 받아 둔다. 그래서 위 41개 파일 밖에서도 허브로 사건이 나간다.
+
+- `Progress.set_sse_callback Sse.broadcast`(`lib/server/server_bootstrap_loops.ml:1647`): `notifications/progress` 를 보낸다. Keeper 턴의 task id 는 `keeper_turn_<이름>_<ms>` 다(`lib/keeper/keeper_turn.ml:609`). JSON-RPC 사건이라 에이전트 스트림에도 간다.
+- `Mcp_server.set_sse_callback state Sse.broadcast`(`lib/server/server_runtime_bootstrap.ml:570`): `masc/broadcast` 와 `masc/board_post` 를 보낸다. 작업 공간 사건이다.
+- `Dashboard_agent_core_bridge.set_broadcast_hook`(`lib/sse.ml:1406`): 에이전트 사건을 `Observers` 로 보낸다(`lib/runtime/dashboard_agent_core_bridge.ml:96`).
+
+### 1.4 서버는 Keeper 사건을 받아 다시 낸다
+
+- 관측 입력(`Server_observation_input`)은 publication input 이다(`lib/server/server_observation_input.ml:257`). presence 전용 사건과 운영자·Keeper 전용 lane_addons 사건 말고는 허브의 사건을 모두 받는다(`lib/sse.ml:925`).
+- `Server_dashboard_observation_broadcast` 가 Keeper 사건을 관측으로 바꾼다(`lib/server/server_dashboard_observation_broadcast.ml:9`).
+  - 채팅 operation 사건은 범위 `Operation { keeper_name; operation_id }` 가 된다.
+  - 행·단계·턴·도구 호출 사건은 범위 `Keeper name` 이 된다.
+- 관측은 `workspace_dataset_changed` 로 `Observers` 에 간다(`lib/workspace_dataset_event.ml:335`). payload 에 범위가 실린다. 곧 Keeper 이름과 operation id 다.
+- Keeper 하나를 싣는 데이터셋도 넷 있다. `Keeper_metrics`, `Keeper_oauth_attempts`, `Skill_activations`, `Memory_health` 다(`lib/workspace_dataset_event.ml:261`). `Keeper_metrics` 는 heartbeat 마다 나간다(`lib/keeper/keeper_types_support.ml:57`).
+- 같은 관측 처리가 서버 캐시도 지운다(`lib/server/server_dashboard_observation_broadcast.ml:108`, `:111`). 그래서 관측 입력은 Keeper 사건을 계속 받아야 한다.
+
+### 1.5 운영 보기는 모든 Keeper 의 답 앞부분을 싣는다
+
+- `operator_snapshot` 은 그 작업 공간의 Observer 세션 모두에게 간다(`lib/server/server_dashboard_http_core_snapshot_refresh.ml:16`, `:35`). Keeper 를 넣어 만든다(`~include_keepers:true`, `:67`).
+- Keeper 목록은 Keeper 폴더의 meta 파일 전부다. 권한으로 거르지 않는다(`lib/keeper/keeper_meta_store.ml:332`). 사람 Keeper 도 meta 파일이 있어서 들어간다. 엔진은 그 파일을 읽어 사람 Keeper 를 부팅한다(`lib/keeper/keeper_runtime.ml:182`).
+- 행마다 `last_proactive_preview` 가 있다(`lib/operator/operator_control_snapshot.ml:473`). Keeper 가 예약 주기로 스스로 돈 마지막 턴의 답 앞부분이다(`lib/keeper/keeper_unified_metrics_result.ml:176`, `lib/keeper/keeper_unified_metrics_support.ml:272`).
+- 행마다 최근 도구 이름(`latest_tool_names`)도 싣는다(`lib/operator/operator_control_snapshot_tool_audit.ml:66`).
+- Keeper 의 단계·행·턴·채팅이 바뀌면 다시 만들어 보낸다(`lib/server/server_observation_refresh.ml:87`).
+- `operator_digest` 도 같은 목록으로 Keeper 마다 주의 항목을 싣는다(`lib/operator/operator_digest.ml:293`).
+- 브리지는 `operator_*` 를 Admin 에게만 보낸다. 허브는 거르지 않는다.
+- 운영 보기는 HTTP 로도 나간다. `/api/v1/operator` 는 `CanAdmin` 을 본다(`lib/server/server_routes_http_routes_dashboard.ml:773`). 판정은 `Auth_gate.holds` 가 한다(`lib/auth_gate.ml:322`). 따로 묻지 않으면 Keeper 행을 넣는다(`lib/server/server_dashboard_http_core_operator_snapshot_http.ml:48`).
+- 운영 보기를 만드는 곳은 Keeper 종류를 가르지 않는다. 그래서 사람 Keeper 행에도 답 앞부분과 도구 이름 칸이 있다. Admin 은 지금도 그 칸을 읽는다. 사람 Keeper 의 사적인 내용은 주인만 읽는다는 규칙(§1.7)과 다르다(D5).
+
+### 1.6 브리지는 거르지만 문자열로 거른다
+
+- 브리지도 publication input 이다. 사건마다 `observer_event_visible_to` 로 거른다(`lib/server/server_account_dashboard_bridge.ml:155`). 목록에 없는 이름은 버린다.
+- Keeper 사건 9종은 주인을 따진다. Keeper 이름은 `name`, `keeper`, `keeper_name` 순서로 찾는다(`event_keeper_name_of`, `:82`).
+- 9종 중 4종(`keeper_lifecycle`, `keeper_compaction`, `keeper_handoff`, `keeper_guardrail`)은 그 이름으로 허브에 보내는 곳이 `lib/` 에 없다.
+- `keeper_*` 21종(§1.3 의 20종과 명단 사건) 중 목록에 있는 것은 5종이다. 나머지 16종과 `agent_core:*` 는 주인에게도 가지 않는다.
+- 승인 사건과 `operator_*` 는 Admin 에게만 보낸다(`:177`).
+- `fusion_run_status` 와 `workspace_dataset_changed`(`lane_addons` 말고)는 모두에게 보낸다(`:186`, `:194`). 그래서 fusion 답 앞부분과 §1.4 의 Keeper 이름은 브리지로도 모두에게 간다.
+- 모두에게 보내는 목록의 `verification_run_status`, `goal_verification_run_status`, `broadcast` 는 `lib/` 에 그 이름으로 보내는 곳이 없다. 에이전트 알림은 `masc/broadcast` 로 나가고, 목록에 없어 브리지가 버린다.
+- 다시 연결하면 `replay_after_for_session` 으로 지난 사건을 읽고 같은 판정으로 거른다(`:316`).
+
+### 1.7 읽는 사람 규칙은 두 곳에 있다
+
+`Server_auth_context.check_keeper_access`(`lib/server/server_auth_context.ml:107`)가 정한다. 브리지는 `Private_read` 범위(`can_read_keeper_private`, `:118`)로 부른다.
+
+- 운영자 Keeper 는 Admin 세션만 읽는다(`is_admin_session`, `:19`). Admin 이 PAT 로 오면 Admin 세션이 아니다.
+  - 이 판정은 권한표의 `Auth_gate.holds caller CanAdmin` 과 같다. `CanAdmin` 은 Admin 역할만 가진다(`lib/types/types_auth.ml:499`). PAT 는 `CanAdmin` 을 가질 수 없다(`pat_effect`, `lib/auth_gate.ml:247`).
+- 사람 Keeper 는 주인만 읽는다(`caller_owns_person_keeper`, `:95`). Admin 도 서비스 자격도 못 읽는다.
+- 권한 상태에 없는 이름은 아무도 못 읽는다.
+- 멈추기 범위(`Sandbox_or_stop`)에서는 사람 Keeper 도 Admin 이 다룬다.
+- 브리지는 프레임마다 zone 을 다시 읽고 요청을 다시 판정한다(`lib/server/server_account_dashboard_bridge.ml:285`). 이 일은 연결마다 따로 도는 fiber 에서 한다.
+
+허브에는 둘째 규칙이 있다.
+
+- lane_addons 사건의 `Keeper_only` 다(`lib/sse.ml:353`). Admin 은 늘 읽고, Worker 는 세션 이름이 owner 와 같을 때 읽는다. Admin 이 사람 Keeper 를 못 읽는 위 규칙과 다르다.
+- publication input 은 신원 없이 판정한다(`visibility_permitted None`, `lib/sse.ml:932`). 그래서 운영자·Keeper 전용 lane_addons 사건은 브리지에 닿지 않는다. 브리지의 lane_addons 판정(`lane_addons_visibility_permitted`, `lib/server/server_account_dashboard_bridge.ml:91`)은 그 사건을 실시간으로 받지 못한다.
+
+### 1.8 사람 Keeper 는 엔진에서 돈다
+
+- 부팅 정리는 `Active_person_keeper` 를 건너뛰지 않는다(`lib/server/server_bootstrap_loops.ml:2084`).
+- 엔진도 사람 Keeper 를 부팅한다(`lib/keeper/keeper_runtime.ml:182`, `:556`).
+- 그래서 §1.3 의 사건은 `kp-` 이름으로도 나온다.
+
+### 1.9 의존 방향
+
+- 허브와 Keeper 모듈은 루트 라이브러리 `masc` 에 있다(`lib/dune`, `include_subdirs unqualified`).
+- 권한 상태 타입(`Authz_*`)은 아래 라이브러리 `masc.auth` 에 있다. 허브는 `Authz_types.Engine_name.t` 를 쓸 수 있다.
+- 읽는 사람 규칙은 위 라이브러리 `masc.server` 에 있다. 허브는 이 규칙을 부를 수 없다. 그래서 길을 여는 서버가 규칙을 함수로 넘긴다(D2).
+- `Progress`, `Mcp_server`, `Dashboard_agent_core_bridge` 는 허브를 부르지 않는다. 허브에 보내는 함수를 훅으로 받는다(`lib/progress.ml:142`, `lib/mcp_server.ml:1380`, `lib/runtime/dashboard_agent_core_bridge.ml:4`). 그래서 이 모듈들이 쓸 주제 타입은 허브 밖에 있어야 한다(D1).
+
+## 2. 결정
+
+### D1. 허브로 보내는 사건은 모두 주제를 단다
+
+```ocaml
+module About : sig
+  type t =
+    | Workspace
+    | Keeper of Authz_types.Engine_name.t
+    | Operators
+end
+
+val broadcast : about:About.t -> Yojson.Safe.t -> unit
+val broadcast_to : about:About.t -> broadcast_target -> Yojson.Safe.t -> unit
+val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
+```
+
+- `~about` 은 기본값이 없다. 새 사건을 보내려면 셋 중 하나를 골라야 컴파일된다. 보내기 함수 여섯이 모두 받는다(`lib/sse.mli:241`~`:267`).
+- 훅도 같다. `Progress.set_sse_callback`, `Mcp_server.set_sse_callback`, `Dashboard_agent_core_bridge.set_broadcast_hook` 이 받는 함수는 `about:About.t -> Yojson.Safe.t -> unit` 이 된다. 훅 뒤의 생산자도 사건마다 주제를 고른다.
+- `About` 은 허브 아래의 작은 모듈에 두고 허브가 다시 내보낸다. 훅을 가진 모듈이 허브를 부르지 않고 주제를 만들 수 있다(§1.9).
+- `Sse.delivery` 에 주제를 싣는다. 다시 보내기 버퍼에도 같이 남는다.
+- 대상은 그대로 둔다. 대상은 세션 종류를 고르고, 주제는 그 안에서 읽는 사람을 고른다. Keeper 사건은 Observer 와 Presence 둘로 가기 때문에 둘을 나눈다.
+- 고르는 법:
+  - §1.3 의 20곳과 Keeper 턴 진행 알림은 `Keeper k` 다.
+  - 운영 보기와 `operator_*` 사건은 `Operators` 다.
+  - 명단·Gate·작업·보드 사건과 `masc/broadcast` 는 `Workspace` 다.
+- 이름을 `Engine_name.t` 로 읽지 못하면 보내지 않고 오류 로그를 남긴다. 그런 이름은 지금도 아무도 못 읽는다(§1.7).
+- `Keeper_event_bridge` 는 사건의 에이전트가 엔진이 돌리는 Keeper 이면 `Keeper k` 를 단다. 사건 이름 문자열로 가르지 않는다.
+- 사건 JSON 꼴은 바꾸지 않는다. TUI 와 대시보드는 지금처럼 읽는다.
+- 화면 쪽 고침의 `Account_observers` 대상(#57118)은 지운다. 사람 Keeper 미리보기 턴 사건은 `Keeper k` 를 단다.
+
+### D2. 사건을 받는 길은 등록할 때 읽는 사람 함수를 낸다
+
+```ocaml
+~may_read:(About.t -> bool)
+```
+
+- 필수 인자다. 받는 곳은 여덟이다.
+  - 세션 등록 네 곳: `/mcp` 독립 Observer(`lib/server/server_mcp_transport_http.ml:860`), `/mcp` 의 MCP 세션 스트림(`:866`, Observer 이거나 에이전트 스트림), `/ag-ui/events` Observer, `/events/presence`(§1.1 표).
+  - 외부 구독자 네 곳: play 사건, 기계 스트림(`lib/server/server_routes_http_routes_machine_stream.ml:69`), tool 지표(`lib/server/server_tool_metrics_series_stream.ml:55`), model 지표(`lib/server/server_model_metrics_stream.ml:319`).
+- 세션 길은 서버가 함수를 만든다.
+  - 통과한 `Auth_gate.authenticated` 를 잡아 둔다. 부를 때마다 zone 을 다시 읽는다. 브리지가 프레임마다 하는 일과 같다.
+  - `Keeper k` 는 `can_read_keeper_private` 로 판정한다.
+  - `Operators` 는 권한표로 판정한다. 그 자격이 `Auth_gate.holds caller CanAdmin` 을 통과해야 한다(`lib/auth_gate.ml:260`). 운영 보기를 HTTP 로 주는 `/api/v1/operator` 와 같은 권한이다(§1.5). Member 는 `CanAdmin` 이 없어서 받지 못하고, 권한표가 바뀌면 그대로 따라간다.
+  - zone 을 믿을 수 없으면 거짓이다.
+- 허브는 `Workspace` 사건에는 이 함수를 부르지 않는다.
+- play 길은 그 토큰이 놀 수 있는 기계의 자리를 쥔 Keeper 만 참으로 한다(§6-4). `Operators` 는 거짓이다.
+- 지표 스트림 둘은 사건을 깨우는 신호로만 쓴다(`is_invalidation`). 그래도 같은 함수를 받는다. 나중에 payload 를 넘겨도 새지 않는다.
+- publication input 은 구독할 때 함수를 내지 않는다. 서버 안 소비자라서 사건을 지금처럼 모두 받는다. 바깥으로 다시 낼 때 주제를 달거나(D3), 사람마다 거른다(D4).
+- 거르는 자리:
+  - 실시간 사건은 세션이 꺼낼 때 `Sse.take_delivery` 가 거른다. 세션마다 따로 도는 fiber 에서 돈다.
+  - 다시 보내기 함수(`replay_after_for_session`)도 읽는 사람 함수를 필수 인자로 받아 거른다. 함수 없이 읽는 다시 보내기는 없다.
+  - 전달 잠금 안에서는 부르지 않는다. 부르면 사건 하나마다 세션 수만큼 zone 을 읽는 동안 모든 사건 전달이 멈춘다.
+  - 걸러질 사건도 세션 스트림 자리를 쓴다. 지금도 모든 세션이 모든 사건을 받으니 스트림이 차는 정도는 같다.
+  - 외부 구독자는 콜백을 부르기 전에 거른다. 이 알림은 Eio 밖에서 돌 수 있으니 함수는 멈추지 않아야 한다. zone 읽기는 파일을 읽지 않고 원자 값만 읽는다(`lib/auth/authz_zone.ml:207`, `lib/auth/authz_jsonl_file.ml:186`).
+
+### D3. 서버가 다시 내는 데이터셋 사건은 데이터셋 값에서 주제를 고른다
+
+- `Workspace_dataset_event` 가 `match` 로 주제를 고른다. 문자열로 가르지 않는다.
+  - `Dashboard_observation` 의 범위가 `Keeper name` 이거나 `Operation { keeper_name; _ }` 이면 `Keeper k`.
+  - `Keeper_metrics`, `Keeper_oauth_attempts`, `Skill_activations`, `Memory_health` 는 `Keeper k`.
+  - 나머지는 `Workspace`.
+- 관측 입력은 Keeper 사건을 지금처럼 받는다. 서버 캐시 지우기(§1.4)는 그대로 돈다.
+
+### D4. 브리지는 주제로 거른다
+
+- 브리지는 연결한 사람마다 세션 길과 같은 `may_read` 를 만든다(D2). `Keeper k` 는 `can_read_keeper_private ~keeper:k` 로, `Operators` 는 `Auth_gate.holds caller CanAdmin` 으로 판정한다.
+- 실시간 사건은 publication input 이 받는 `external_event`(`lib/sse.ml:778`)의 주제로 거른다. 그래서 `external_event` 에도 주제를 싣는다.
+- 다시 보내기는 그 `may_read` 를 `replay_after_for_session` 에 넘긴다(`lib/server/server_account_dashboard_bridge.ml:316`).
+- Keeper 사건 이름 9개 목록과 `event_keeper_name_of` 를 지운다. `operator_*` 이름 목록도 주제로 바뀐다.
+- `Workspace` 사건은 지금 목록을 그대로 쓴다. 목록에 없는 이름은 계속 버린다. 보내는 곳이 없는 세 이름(§1.6)은 목록에서 지운다.
+- `fusion_run_status` 는 모두에게 가던 것이 그 Keeper 를 읽는 사람에게만 간다.
+- 주인은 지금 못 받던 16종과 `agent_core:*` 를 받는다(§6-2). 승인 사건은 §6-3 을 따른다.
+- 대시보드는 사건 `type` 으로 topic 을 나눠, 그 topic 을 구독한 곳에만 넘긴다(`dashboard/src/core/observer.ts:285`). 모든 사건을 받는 구독자가 새 이름을 어떻게 다루는지는 층 3 에서 확인한다.
+
+### D5. 운영 보기는 사람 Keeper 행에서 사적인 칸을 뺀다
+
+- 운영자가 정했다(2026-12-04). `CanAdmin` 은 사람 Keeper 의 사적인 내용을 읽는 권한이 아니다(§1.7).
+- 운영 보기를 만드는 곳은 받는 사람을 모른다. 작업 공간마다 하나를 만들고, 받는 사람 모두가 같은 내용을 받는다(§3.5). 그래서 받는 Admin 모두가 읽을 수 있는 칸만 싣는다. 운영자 Keeper 의 사적인 내용은 Admin 세션 모두가 읽는다. 사람 Keeper 의 것은 주인만 읽는다.
+- 운영 보기와 digest 를 만드는 곳에서 Keeper 마다 `Runtime_account_access.engine_keeper_admission` 으로 종류를 가른다. 엔진이 부팅을 판정할 때 쓰는 것과 같은 판정이다(`lib/keeper/keeper_runtime.ml:176`).
+- 사적인 칸은 `Registered_operator_keeper` 만 싣는다. 나머지 네 갈래는 모두 뺀다. 사람 Keeper(`Active_person_keeper`, `Owner_disabled`), 등록되지 않은 이름(`Unregistered_keeper`), 권한 상태를 믿을 수 없을 때(`Authz_uncertain`)다. 다섯 갈래를 모두 적는 `match` 로 쓴다.
+  - 지금 아는 칸은 `last_proactive_preview`(`lib/operator/operator_control_snapshot.ml:473`)와 `latest_tool_names`·`recent_tool_names`(`lib/operator/operator_control_snapshot_tool_audit.ml:66`)다.
+  - 나머지 칸은 층 4 에서 하나씩 보고 정한다. 정한 목록은 시험에 적는다.
+- 찾아서 멈추는 데 쓰는 칸(이름, 단계, 시간)은 둔다. `Sandbox_or_stop` 범위에서는 Admin 이 사람 Keeper 도 다룬다(§1.7).
+- 만드는 곳 한 곳에서 빼므로 HTTP `/api/v1/operator` 와 SSE `operator_snapshot` 이 같이 맞는다.
+
+## 3. 고르지 않은 길
+
+### 3.1 허브가 payload 문자열로 주인을 찾는다
+
+- 브리지 방식을 허브로 옮기는 길이다. 고칠 곳은 허브 하나다.
+- 하지만 문자열 분류기를 하나 더 만든다. 사건 이름 목록과 필드 이름 셋을 두 곳이 같이 따라가야 한다.
+- 허브는 모르는 이름을 버릴 수 없다. 작업·보드·운영자 사건도 그 목록 밖이다. 그래서 새 Keeper 사건은 목록에 들기 전까지 모두에게 간다.
+
+### 3.2 사건을 받는 길을 Admin 만 열게 한다
+
+- `mcp_profile_access` 와 presence·play 입장을 바꾸면 된다.
+- 하지만 PAT 로 TUI 를 쓰는 Member 가 끊긴다. play 손님도 끊긴다.
+- Admin 은 여전히 사람 Keeper 사건을 받는다. §1.7 규칙과 다르다.
+
+### 3.3 대상에 `Keeper_readers` 갈래를 더한다
+
+- 이 RFC 첫 초안의 길이다. 고칠 곳이 적다.
+- 하지만 대상은 세션 종류를 고른다. Keeper 사건은 Observer 와 Presence 둘로 가서, 갈래 하나로는 두 길을 다 덮지 못한다.
+- `broadcast` 의 기본 대상 `All` 도 남는다. 새 Keeper 사건이 그리로 가도 컴파일러가 모른다.
+- 첫 초안은 이것을 소스 문자열 시험으로 막으려 했다. 그 시험은 사건 이름이 상수인 두 곳을 놓쳤다. `keeper_*` 필드를 싣는 다른 사건 일곱 곳은 잘못 잡았다.
+
+### 3.4 읽는 사람 함수를 전달 잠금 안에서 부른다
+
+- 허브의 세션 판정(`client_matches_target`) 한 곳에 붙이면 된다.
+- 하지만 Keeper 사건 하나마다 세션 수만큼 zone 을 읽는 동안 모든 사건 전달이 멈춘다(§1.2).
+
+### 3.5 운영 보기를 사람마다 다시 만든다
+
+- Member 도 자기 Keeper 만 담긴 운영 보기를 받는다.
+- 하지만 지금 운영 보기는 작업 공간마다 하나를 만든다(`Owner.owner_for_scope`, `lib/server/server_dashboard_http_core_snapshot_refresh.ml:15`). 사람마다 만들려면 만드는 쪽을 다시 설계해야 한다.
+- Member 에게 필요해지면 따로 RFC 를 쓴다. 그때까지 운영 보기는 `CanAdmin` 을 가진 자격만 받는다(D2).
+
+### 3.6 Keeper 사건 전체를 닫힌 합타입으로 바꾼다
+
+- 사건마다 꼴을 타입으로 정하고 JSON 은 한 곳에서 쓴다. 가장 단단하다.
+- 이번 고장은 주제만 타입이면 닫힌다. 20종의 JSON 만들기를 다 옮기는 일은 이 고장과 상관없다.
+- 필요해지면 따로 RFC 를 쓴다.
+
+### 3.7 허브는 운영자용이라고 문서에만 적는다
+
+- 코드는 바꾸지 않는 길이다.
+- 하지만 코드는 Member 를 막지 않는다(§1.1). 적힌 약속과 동작이 달라진다.
+
+### 3.8 운영 보기에서 사람 Keeper 행을 통째로 빼거나 그대로 둔다
+
+- 통째로 빼면 운영 보기에서 사람 Keeper 를 찾을 수 없다. `Sandbox_or_stop` 범위의 일(§1.7)에 쓸 화면이 없어진다.
+- 그대로 두면 Admin 이 남의 사람 Keeper 가 한 일을 계속 읽는다. §1.7 규칙과 어긋난다.
+- 운영자는 사적인 칸만 빼기로 정했다(D5).
+
+## 4. 층
+
+층 1~3 을 한 native stack 으로 낸다. 맨 위 PR 을 병합해 세 층이 함께 들어간다. 층 1 만으로는 동작이 바뀌지 않는다. 층 4 는 따로 낸다. 다른 층과 상관없고, HTTP 길은 층 4 만으로 맞는다.
+
+| 층 | 하는 일 | 파일 | 시험 |
+|---|---|---|---|
+| 1 | `About.t`, 주제를 받는 보내기 함수와 훅 타입, `Sse.delivery` 의 주제를 더한다. 세션 등록·외부 구독·다시 보내기가 `may_read` 를 받는다 | `lib/sse.{ml,mli}`, 세션 등록 두 파일, 외부 구독자 네 파일, 브리지, `lib/server/server_routes_http_common.ml` | 허브 단위 시험(새 파일) |
+| 2 | 보내는 곳이 모두 주제를 단다. 옛 보내기 함수와 옛 훅 타입을 지운다. 데이터셋 사건이 주제를 고른다 | `Sse.broadcast*` 를 부르는 41개 파일과 훅을 부르는 곳 | `test/test_server_login_http.ml` 의 Observer·Presence 세션 시험 |
+| 3 | 브리지가 주제로 거른다. 이름 목록, `event_keeper_name_of`, `Account_observers` 를 지운다 | `lib/sse.{ml,mli}`, 브리지, 사람 Keeper 미리보기 턴 | `check_sse` 표 |
+| 4 | 운영 보기와 digest 가 사람 Keeper 행에서 사적인 칸을 뺀다(D5) | `lib/operator/operator_control_snapshot.ml`, `lib/operator/operator_control_snapshot_tool_audit.ml`, `lib/operator/operator_digest.ml` | Admin 으로 `/api/v1/operator` 를 읽는 시험 |
+
+- 층 2 의 세션 시험은 고치기 전 코드에서 먼저 돌린다. 실패한 hosted run 을 PR 본문에 적고 나서 고친다.
+- 층 2 는 41개 파일과 훅을 부르는 곳을 바꾼다. 대부분 `~about:Workspace` 한 줄이다. 훅 타입을 바꾸면 컴파일러가 훅을 부르는 곳을 모두 짚는다.
+- 주제를 잘못 고른 곳(Keeper 사건에 `Workspace`)은 컴파일러가 못 잡는다. 층 2 의 세션 시험이 대표 사건 다섯을 본다. 채팅 행, 승인 대기, 데이터셋 사건, `fusion_run_status`, `operator_snapshot` 이다. 나머지는 리뷰가 본다.
+
+## 5. 운영자에게 보이는 변화
+
+- 로컬 운영자 세션 쿠키로 띄운 TUI: 사람 Keeper 사건이 오지 않는다. 운영자 Keeper 사건과 운영 보기는 그대로 온다.
+- 세션 쿠키 파일이 없어 `local-operator.pat` 로 띄운 TUI: 운영자 Keeper 사건과 운영 보기가 끊긴다. PAT 는 `CanAdmin` 을 가질 수 없어서다(D2). HTTP 의 `/api/v1/operator` 도 같은 까닭으로 PAT 를 받지 않는다.
+- Member 가 PAT 로 띄운 TUI: 자기 사람 Keeper 사건만 온다. 운영 보기는 오지 않는다(D2).
+- 대시보드: 자기 Keeper 의 행·단계·heartbeat 사건이 새로 온다(§6-2).
+- play 화면: 기계의 자리를 쥔 Keeper 의 변화만 온다(§6-4). 화면은 이 알림으로 기계 자리를 다시 읽는다(`lib/server/server_routes_http_routes_play_page.ml` 의 `observed`).
+- 운영 보기(TUI 와 `/api/v1/operator`): 사람 Keeper 행에서 답 앞부분과 도구 이름이 빠진다(D5).
+- 사건 JSON 꼴은 그대로다.
+
+## 6. 운영자가 정한 것
+
+누가 받는지는 권한표와 Keeper 읽기 규칙이 정한다(D2). 운영 보기를 누가 받는지와 Admin PAT 가 무엇을 받는지는 권한표가 답한다. `Operators` 는 `CanAdmin` 을 가진 자격만 받고, PAT 는 `CanAdmin` 을 가질 수 없다. 권한표가 답하지 않는 다섯은 운영자가 2026-12-04 에 정했다. 운영 보기의 사람 Keeper 행은 D5 이고, 나머지 넷은 아래와 같다.
+
+1. **사람 Keeper 의 상태 사건은 주인만 받는다(`Private_read`).** 상태 사건은 행·단계·composite·heartbeat·턴 시간·대기열 7종이다(`keeper_row_changed`, `keeper_composite_changed`, `keeper_phase_changed`, `keeper_heartbeat`, `keeper_turn_changed`, `keeper_turn_succeeded`, `keeper_waiting_inventory_changed`).
+   - 지금 규칙(§1.7)과 같다.
+   - 운영자가 사람 Keeper 를 찾아 멈춰야 할 때가 오면 상태 사건만 `Sandbox_or_stop` 범위로 옮긴다. 그러면 주인과 Admin 이 받는다.
+2. **브리지는 지금 버리는 16종과 `agent_core:*` 도 주인에게 보낸다.**
+   - 거르는 규칙이 주제 하나가 된다. 대시보드가 새 이름을 받아도 괜찮은지는 층 3 에서 확인한다(D4).
+3. **승인 사건은 그 Keeper 를 읽는 사람에게 보낸다(`Private_read`).** 지금 허브는 모두에게, 브리지는 Admin 에게만 보낸다.
+   - 운영자 Keeper 의 승인은 Admin 세션이, 사람 Keeper 의 승인은 주인이 받는다.
+   - Admin 이 사람 Keeper 의 승인도 봐야 하면 `Sandbox_or_stop` 범위를 쓴다.
+4. **play 사건 길은 그 토큰이 놀 수 있는 기계의 자리를 쥔 Keeper 의 변화만 넘긴다.** 지금은 모든 Keeper 의 단계·composite 변화를 이름과 함께 넘긴다.
+
+## 7. 하지 않는 것
+
+- 사건 JSON 꼴 바꾸기.
+- Keeper 사건 합타입(§3.6).
+- 보드 사건 거르기. 주제가 `Workspace` 라서 이 RFC 로는 바뀌지 않는다. 브리지는 보드 알림 원문을 불투명한 `board_changed` 로 바꾸지만, 허브는 원문을 그대로 보낸다.
+- 허브의 lane_addons 규칙(§1.7) 합치기. 운영자·Keeper 전용 lane_addons 사건이 브리지에 닿지 않는 문제도 같이 따로 고친다.
+- 사건을 받는 길의 입장 권한 바꾸기(§3.2).
+- 지표 스트림이 돌려주는 지표 내용의 권한.
+
+## 8. 검증
+
+- 허브 단위:
+  - 가짜 `may_read` 를 준 Observer 세션 둘과 Presence 세션 하나를 등록한다. `Keeper k` 와 `Operators` 사건이 읽는 세션에만 가는지 본다. 실시간 전달과 다시 보내기를 둘 다 본다.
+  - 외부 구독자 둘에 다른 함수를 준다. 콜백이 읽는 쪽에만 불리는지 본다.
+  - 한 세션의 함수가 멈춰 있어도 다른 세션이 사건을 받는지 본다. 함수가 잠금 밖에서 불린다는 시험이다.
+  - 훅으로 보낸 사건도 주제대로 가는지 본다.
+- HTTP: Admin, 주인, Member 를 만든다. 각자 `/mcp?sse_kind=observer`(MCP 세션 id 없이, 그리고 붙여서), `/ag-ui/events`, `/events/presence` 를 연다.
+  - 주인 `kp-` Keeper 의 채팅 행, 승인 대기, `fusion_run_status`, 그 Keeper 범위의 데이터셋 사건을 보낸다. 주인만 받아야 한다.
+  - 운영자 Keeper 사건과 `operator_snapshot` 은 Admin 쿠키 세션만 받아야 한다.
+  - 끊었다가 Last-Event-ID 로 다시 붙은 세션도 같은 결과여야 한다.
+- play: Player 토큰이 자리를 쥐지 않은 Keeper 의 변화를 받지 않는다.
+- 운영 보기: Admin 쿠키로 `/api/v1/operator` 를 읽고 SSE 의 `operator_snapshot` 을 받는다. 사람 Keeper 행에는 D5 의 칸이 없고, 운영자 Keeper 행에는 있어야 한다. 권한 상태를 못 읽는 경우도 본다.
+- 브리지: `check_sse` 표에 `keeper_row_changed`, `fusion_run_status`, Keeper 범위 데이터셋 줄을 더한다. 실시간과 다시 연결 모두 주인만 받는지 본다.
+- 실측(골라서 한다): 계정 둘인 scratch 서버에서 Member PAT 로 세 길을 연다. 다른 사람 Keeper 가 턴을 도는 동안 받은 Keeper 사건 수를 센다. 고치기 전과 뒤를 둘 다 적는다.
+
+## 부록 A. 다시 세는 명령
+
+```sh
+# Sse.broadcast* 를 부르는 파일 수 (e6fbe171ded 에서 41)
+rg -l 'Sse\.broadcast' lib --glob '*.ml' | wc -l
+
+# 훅에 Sse.broadcast 를 넘기는 곳 (셋)
+rg -n 'set_sse_callback( state)? Sse\.broadcast|set_broadcast_hook \(' lib --glob '*.ml'
+
+# presence 로 Keeper 사건을 보내는 곳 (셋)
+rg -n 'Sse\.broadcast_presence' lib --glob '*.ml'
+
+# 허브 세션을 등록하는 곳 (넷)
+rg -n 'Sse\.register' lib --glob '*.ml'
+
+# 외부 구독자 (넷)
+rg -n 'Sse\.subscribe_external' lib --glob '*.ml'
+
+# 다시 보내기를 읽는 곳 (셋)
+rg -n 'Sse\.replay_after_for_session' lib --glob '*.ml'
+
+# 허브가 세션마다 가르는 사건 (lane_addons 하나)
+rg -n 'event_visibility' lib/sse.ml
+
+# 브리지가 주인을 따지는 Keeper 사건 이름과 모두에게 보내는 사건
+sed -n '155,198p' lib/server/server_account_dashboard_bridge.ml
+
+# 브리지 목록에만 있고 보내는 곳이 없는 이름 (0)
+rg -n '"(goal_)?verification_run_status"|"type", `String "broadcast"' lib --glob '*.ml' \
+  | rg -v server_account_dashboard_bridge.ml | wc -l
+
+# 데이터셋 사건이 Keeper 이름을 싣는 곳
+sed -n '255,265p' lib/workspace_dataset_event.ml
+```

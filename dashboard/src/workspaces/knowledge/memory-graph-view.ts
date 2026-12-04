@@ -1084,6 +1084,16 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const replyContext = props.worldSelection?.replyContext
   const replacementDate = props.worldSelection?.replacement?.dateFor
   const replacementRoute = tab === 'categories' ? props.worldSelection?.replacementRoute : undefined
+  const hasReplacementRoute = replacementRoute !== undefined
+  const lastReplacementFocus = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    const target = lastReplacementFocus.current
+    if (hasReplacementRoute || !target || target.isConnected) return
+    lastReplacementFocus.current = null
+    if (tab === 'categories' && target.ownerDocument.activeElement === target.ownerDocument.body) {
+      atlasTabRef.current?.focus({ preventScroll: true })
+    }
+  }, [hasReplacementRoute, tab])
   const focusSelectedView = () => shellRef.current?.querySelector<HTMLButtonElement>('.mg-header [role="tab"][aria-selected="true"]')
     ?.focus({ preventScroll: true })
   const selectedNodeId = props.worldSelection
@@ -2064,7 +2074,23 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         <div key=${idx} class="mg-note-banner" role="note">${note}</div>
       `)}
 
-      ${replacementRoute?.content}
+      ${replacementRoute && html`
+        <div
+          onFocusIn=${(event: FocusEvent) => {
+            if (event.target instanceof HTMLElement) lastReplacementFocus.current = event.target
+          }}
+          onFocusOut=${(event: FocusEvent) => {
+            const target = lastReplacementFocus.current
+            if (target !== event.target) return
+            if (event.relatedTarget !== null) lastReplacementFocus.current = null
+            else queueMicrotask(() => {
+              if (lastReplacementFocus.current === target && target?.isConnected
+                && target.ownerDocument.activeElement !== target) lastReplacementFocus.current = null
+            })
+          }}>
+          ${replacementRoute.content}
+        </div>
+      `}
 
       ${graphVisible && !showAtlasIndex && html`
         <div class=${isAtlas ? 'mg-controls-row mg-atlas-controls' : 'mg-controls-row'}>

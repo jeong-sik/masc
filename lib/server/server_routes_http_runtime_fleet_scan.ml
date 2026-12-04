@@ -751,8 +751,8 @@ let active_task_owner_fiber_scan_semantics =
    a scan error, and its tasks are neither rows nor blockers; matching keeper \
    rows can degrade fleet status; AwaitingVerification obligations are \
    reported separately as system-LLM completion-authority pending rows and \
-   never as Keeper blockers; credentialed non-keeper client task owners are \
-   reported separately as advisory rows"
+   never as Keeper blockers; task owners the authorization log knows as a \
+   person or a Service are reported separately as advisory rows"
 
 let excluded_keeper_active_task_owner_semantics =
   "active tasks owned by a keeper the boot path skips, with the reason it \
@@ -1018,15 +1018,64 @@ let keeper_agent_bindings reading =
 let keeper_names_for_agent admitted_keeper_set assignee =
   if String_set.mem assignee admitted_keeper_set then [ assignee ] else []
 
-let is_credentialed_external_client ~persisted_set ~base_path assignee =
+(* The people and Services the authorization log knows: an active person
+   under its User_id, a Service under the id of an open credential. A task
+   such a principal holds is client work, never a Keeper blocker. Without
+   published account access no principal is known; a log that cannot be
+   read leaves every non-Keeper owner unknown. *)
+let authz_client_names () =
+  match Runtime_account_access.current_multi_account_zone () with
+  | None -> Ok String_set.empty
+  | Some (zone, (_ : unit -> int)) ->
+    (match Authz_zone.read zone with
+     | Error uncertain -> Error (Authz_zone.uncertain_to_string uncertain)
+     | Ok trusted ->
+       let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+       let principals = state.Authz_state.principals in
+       let people =
+         Authz_principal_state.bindings principals
+         |> List.filter_map (fun (user_id, (_ : Authz_principal_state.principal)) ->
+           if Authz_principal_state.is_active principals user_id
+           then Some (Authz_types.User_id.to_string user_id)
+           else None)
+       in
+       let services =
+         Authz_service_credential_state.bindings state.Authz_state.service_credentials
+         |> List.filter_map
+              (fun ((_ : Authz_types.Service_credential_id.t),
+                    (credential : Authz_service_credential_state.credential)) ->
+                 match credential.status with
+                 | Authz_service_credential_state.Open ->
+                   Some (Authz_types.Service_id.to_string credential.service_id)
+                 | Authz_service_credential_state.Revoked -> None)
+       in
+       Ok (string_set_of_list (people @ services)))
+
+type owner_standing =
+  | Client
+  | Not_a_client
+  | Standing_unknown
+
+let non_keeper_owner_standing ~persisted_set ~clients assignee =
+  match persisted_set with
   (* With no Keeper list, "not a Keeper" is not a fact this scan has. *)
-  (match persisted_set with
-   | Some set -> not (String_set.mem assignee set)
-   | None -> false)
-  &&
-  match Auth.load_credential base_path assignee with
-  | Some _ -> true
-  | None -> false
+  | None -> Not_a_client
+  | Some set when String_set.mem assignee set -> Not_a_client
+  | Some (_ : String_set.t) ->
+    (match clients with
+     | Ok names when String_set.mem assignee names -> Client
+     | Ok (_ : String_set.t) -> Not_a_client
+     | Error (_ : string) -> Standing_unknown)
+
+let is_client_owner ~persisted_set ~clients assignee =
+  match non_keeper_owner_standing ~persisted_set ~clients assignee with
+  | Client -> true
+  | Not_a_client | Standing_unknown -> false
+
+let owner_standing_unknown ~persisted_set ~clients assignee =
+  match non_keeper_owner_standing ~persisted_set ~clients assignee with
+  | Standing_unknown -> true
+  | Client | Not_a_client -> false
 
 let active_task_owner_fiber_scan reading ~executable_names =
   let executable_set = string_set_of_list executable_names in
@@ -1050,9 +1099,14 @@ let active_task_owner_fiber_scan reading ~executable_names =
     | Ok names -> Some (string_set_of_list names)
     | Error _ -> None
   in
-  let base_path = reading.scope.Workspace.base_path in
   let meta_read_errors = binding_scan.binding_read_errors in
   let keeper_read_errors = meta_read_errors @ binding_scan.profile_read_errors in
+  let clients = authz_client_names () in
+  let client_read_errors =
+    match clients with
+    | Ok (_ : String_set.t) -> []
+    | Error detail -> [ ("authorization log", detail) ]
+  in
   match Workspace.read_backlog_observation_with_source_r reading.scope with
   | Error err ->
       {
@@ -1103,7 +1157,7 @@ let active_task_owner_fiber_scan reading ~executable_names =
                  else (
                    match keeper_names with
                    | []
-                     when is_credentialed_external_client ~persisted_set ~base_path assignee ->
+                     when is_client_owner ~persisted_set ~clients assignee ->
                        ( pending_rows
                        , blocking_rows
                        , {
@@ -1142,6 +1196,12 @@ let active_task_owner_fiber_scan reading ~executable_names =
                            (* The scan could not read every keeper's meta, so
                               "no keeper by this name" is not a fact it has.
                               The errors are reported on their own. *)
+                           (pending_rows, blocking_rows, non_keeper_rows, excluded_rows)
+                       | None
+                         when owner_standing_unknown ~persisted_set ~clients assignee ->
+                           (* Whether this owner is a person or a Service is
+                              not known while the authorization log cannot be
+                              read. The error is reported on its own. *)
                            (pending_rows, blocking_rows, non_keeper_rows, excluded_rows)
                        | None ->
                            ( pending_rows
@@ -1190,7 +1250,8 @@ let active_task_owner_fiber_scan reading ~executable_names =
         completion_authority_pending_tasks = pending_rows;
         non_keeper_active_task_owners = non_keeper_rows;
         excluded_keeper_active_task_owners = excluded_rows;
-        active_task_owner_scan_errors = backlog_read_errors @ keeper_read_errors;
+        active_task_owner_scan_errors =
+          backlog_read_errors @ keeper_read_errors @ client_read_errors;
       }
 
 
@@ -1465,8 +1526,8 @@ let keeper_fleet_safety_health_json
              active_task_owner_scan.non_keeper_active_task_owners) )
     ; ( "non_keeper_active_task_owner_semantics"
       , `String
-          "active tasks owned by credentialed non-keeper clients; visible for \
-           operators but not keeper fleet blockers" )
+          "active tasks owned by people or Services the authorization log \
+           knows; visible for operators but not keeper fleet blockers" )
     ; ( "excluded_keeper_active_task_owner_count"
       , `Int excluded_keeper_active_task_owner_count )
     ; ( "excluded_keeper_active_task_owners"

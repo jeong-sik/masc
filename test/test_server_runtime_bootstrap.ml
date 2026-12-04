@@ -2283,28 +2283,24 @@ let test_health_json_reports_non_keeper_active_task_owner_as_advisory () =
         let state = Mcp_server.For_testing.create_state ~base_path:dir in
         Server_auth.For_testing.restore_server_state @@ Some state;
         let config = Mcp_server.workspace_config state in
-        let assignee = "codex-mcp-client" in
-        (match
-           Auth.save_raw_token_credential
-             config.Workspace_utils_backend_setup.base_path
-             ~agent_name:assignee ~role:Masc_domain.Worker
-             ~raw_token:"codex-mcp-client-token"
-         with
-        | Ok _ -> ()
-        | Error err ->
-            Alcotest.failf "failed to seed external client credential: %s"
-              (Masc_domain.masc_error_to_string err));
-        let task =
-          make_task
-            ~id:"task-external-owner"
-            ~title:"External client-owned task"
+        Masc_test_rbac_fixture.with_fixture ~base_path:dir @@ fun rbac ->
+        (* A person and a Service the authorization log knows; the fixture
+           issues its Service under this id. *)
+        let assignee = Masc_test_rbac_fixture.admin_actor rbac in
+        let service_owner = "fixture-service" in
+        let in_progress ~id ~title owner =
+          make_task ~id ~title
             ~status:
               (Types.InProgress
-                 { assignee; started_at = "2026-06-26T00:00:01Z" })
+                 { assignee = owner; started_at = "2026-06-26T00:00:01Z" })
             ()
         in
+        let task = in_progress ~id:"task-external-owner" ~title:"Person-owned task" assignee in
+        let service_task =
+          in_progress ~id:"task-service-owner" ~title:"Service-owned task" service_owner
+        in
         Workspace.write_backlog config
-          { Types.tasks = [ task ]; task_creation_receipts = []; task_deletion_receipts = []; pending_completion_approvals = []; pending_completion_rejections = []; delivered_completion_rejections = []; last_updated = "2026-06-26T00:00:02Z"; version = 2 };
+          { Types.tasks = [ task; service_task ]; task_creation_receipts = []; task_deletion_receipts = []; pending_completion_approvals = []; pending_completion_rejections = []; delivered_completion_rejections = []; last_updated = "2026-06-26T00:00:02Z"; version = 2 };
         let request = Httpun.Request.create `GET "/health" in
         let json = Server_routes_http_runtime.make_health_json request in
         let open Yojson.Safe.Util in
@@ -2322,13 +2318,22 @@ let test_health_json_reports_non_keeper_active_task_owner_as_advisory () =
           (fleet_safety
            |> member "active_task_owner_without_executable_fiber_count"
            |> to_int);
-        Alcotest.(check int) "health exposes one advisory owner row" 1
+        Alcotest.(check int) "health exposes two advisory owner rows" 2
           (fleet_safety |> member "non_keeper_active_task_owner_count" |> to_int);
         let owners =
           fleet_safety |> member "non_keeper_active_task_owners" |> to_list
         in
-        Alcotest.(check int) "one advisory owner row" 1 (List.length owners);
-        let owner = List.hd owners in
+        Alcotest.(check (list string)) "the person and the Service are advisory rows"
+          (List.sort String.compare [ assignee; service_owner ])
+          (owners |> List.map (fun row -> row |> member "agent_name" |> to_string)
+           |> List.sort String.compare);
+        let owner =
+          match
+            List.find_opt (fun row -> row |> member "agent_name" |> to_string = assignee) owners
+          with
+          | Some row -> row
+          | None -> Alcotest.fail "the person's row is missing"
+        in
         Alcotest.(check string) "advisory row agent" assignee
           (owner |> member "agent_name" |> to_string);
         Alcotest.(check string) "advisory row task id" "task-external-owner"

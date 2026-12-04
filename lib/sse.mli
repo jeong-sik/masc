@@ -94,24 +94,13 @@ val max_clients : int
 val max_buffer_size : int
 val buffer_ttl_seconds : float
 
-(** {1 Registration Authentication} *)
-
-(** Authentication context supplied by SSE transport callers.
-    [config] is the workspace base path used by [Auth] credential lookup.
-    [token] is the raw bearer token presented by the connecting client,
-    or [None] when no token was supplied. *)
-type registration_auth = {
-  config : string;
-  token : string option;
-}
+(** {1 Registration} *)
 
 (** Failure modes for SSE registration.  Transport callers translate these
-    into typed HTTP responses and close the connection cleanly. *)
+    into typed HTTP responses and close the connection cleanly. The credential
+    itself is the one the gate admitted; registration checks only the session
+    it names. *)
 type registration_error =
-  | Missing_token
-  | Invalid_token of { reason : string }
-  | Token_expired of { agent_name : string }
-  | Auth_lookup_error of { reason : Masc_domain.masc_error }
   | Unknown_session of { session_id : string }
   | Session_expired of { session_id : string }
   | Session_owner_mismatch of { session_agent : string; token_agent : string }
@@ -129,11 +118,11 @@ val fresh_client_id : unit -> int
 
 val register :
   ?kind:session_kind -> on_disconnect:(removal -> unit) -> ?observer_instance_id:string ->
-  ?verified_credential:Masc_domain.agent_credential ->
-  auth:registration_auth -> string -> last_event_id:int ->
+  credential:Masc_domain.agent_credential -> string -> last_event_id:int ->
   (int * delivery_stream, registration_error) result
-(** [register ~auth session_id ~last_event_id] validates the supplied
-    bearer token and MCP session pair before admitting the client.
+(** [register ~credential session_id ~last_event_id] checks that the MCP
+    session exists, has not expired and belongs to [credential] before
+    admitting the client. [credential] is the one the gate admitted.
 
     [last_event_id] is the client's delivery floor. One above {!current_id}
     was handed out by an earlier process, since ids only grow within one, and
@@ -147,9 +136,8 @@ val register :
     again.
 
     [?observer_instance_id] binds an Observer to its server-advertised
-    workspace generation. The authenticated base path is always derived from
-    [auth], not from the instance supplied by the transport. The transport
-    must derive the instance from the workspace it actually admitted.
+    workspace generation. The transport must derive the instance from the
+    workspace it actually admitted.
 
     On validation failure a typed [registration_error] is returned so the
     transport layer can respond with an auth error and close the connection
@@ -157,8 +145,7 @@ val register :
 
 val register_with_client :
   ?kind:session_kind -> on_disconnect:(removal -> unit) -> ?observer_instance_id:string ->
-  ?verified_credential:Masc_domain.agent_credential ->
-  auth:registration_auth -> string -> last_event_id:int ->
+  credential:Masc_domain.agent_credential -> string -> last_event_id:int ->
   (client * client option, registration_error) result
 (** As {!register}, but returns the exact committed client and the replaced
     same-session client. An older registration cannot replace a newer
@@ -171,17 +158,16 @@ type 'admission_error standalone_observer_error =
 val register_standalone_observer_with_client :
   on_disconnect:(removal -> unit) -> observer_instance_id:string ->
   admit:(Masc_domain.agent_credential -> (unit, 'admission_error) result) ->
-  ?verified_credential:Masc_domain.agent_credential ->
-  auth:registration_auth -> string -> last_event_id:int ->
+  credential:Masc_domain.agent_credential -> string -> last_event_id:int ->
   (client * client option, 'admission_error standalone_observer_error) result
 (** Register a read-only Observer on a fresh server-generated connection id.
     The transport must authenticate and admit the workspace before calling
-    this entrypoint, and must not pass a client-supplied session id. Bearer
-    validation, role, workspace scope and client lifetime are the same as
+    this entrypoint, and must not pass a client-supplied session id. Role,
+    workspace scope and client lifetime are the same as
     {!register_with_client}; no initialized MCP session is required or created.
-    [admit] receives the exact validated credential once, before any client is
-    published. A refusal creates no client, queue or cap eviction. On success
-    that same credential is used for publication, without a second lookup.
+    [admit] receives the credential once, before any client is published. A
+    refusal creates no client, queue or cap eviction. On success that same
+    credential is used for publication.
     Client-supplied ids and agent streams use {!register_with_client} or
     {!register_session_with_client}, which retain the existing session, expiry
     and owner checks. *)
@@ -189,12 +175,10 @@ val register_standalone_observer_with_client :
 val register_session_with_client :
   ?kind:session_kind -> on_disconnect:(removal -> unit) -> ?observer_instance_id:string ->
   admit:(Masc_domain.agent_credential -> (unit, 'admission_error) result) ->
-  ?verified_credential:Masc_domain.agent_credential ->
-  auth:registration_auth -> string -> last_event_id:int ->
+  credential:Masc_domain.agent_credential -> string -> last_event_id:int ->
   (client * client option, 'admission_error standalone_observer_error) result
 (** As {!register_with_client}, but invokes [admit credential] only after
-    verifying the credential and an existing, non-expired, owner-matching
-    session, preventing unauthenticated or unknown session ids from consuming
+    verifying an existing, non-expired, owner-matching session, preventing unauthenticated or unknown session ids from consuming
     reconnect cooldown state. *)
 
 val unregister : string -> unit

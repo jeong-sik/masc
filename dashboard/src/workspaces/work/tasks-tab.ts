@@ -76,9 +76,10 @@ import {
 } from './types'
 
 import {
-  executionKey, loadTaskSources, planningKey, useWorkTaskSources, workReadCoalesceMs,
+  executionKey, loadTaskSources, planningKey, useWorkTaskSources,
   type ExecutionTasks, type PlanningTasks,
 } from './task-sources'
+import { WORK_READ_COALESCE_MS } from '../../config/constants'
 
 interface TaskReadOwner {
   readonly epoch: number
@@ -405,7 +406,7 @@ export function TasksTab(props: TasksTabProps) {
         if (pendingVerifReload) setVerifRefreshTick((t) => t + 1)
         pendingScheduleReload = false
         pendingVerifReload = false
-      }, workReadCoalesceMs)
+      }, WORK_READ_COALESCE_MS)
     }
     const unsub = subscribeObserverFrames((frame) => {
       if (!isEpochCurrent(epoch)) return

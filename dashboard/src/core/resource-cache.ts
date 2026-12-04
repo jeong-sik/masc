@@ -162,6 +162,10 @@ export class ResourceCache {
     return this.getOrCreate<T>(key, DEFAULT_TTL_MS, []).state
   }
 
+  isFetching(key: string): boolean {
+    return this.entries.get(key)?.inFlight != null
+  }
+
   peek<T>(key: string): Observed<T> | undefined {
     const entry = this.entries.get(key) as CacheEntry<T> | undefined
     return entry?.state.peek()

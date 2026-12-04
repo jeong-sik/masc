@@ -2289,6 +2289,8 @@ type world_revision_tick = {
 }
 
 type world_change_entry = {
+  claim_id : string option;
+  author_keeper : string option;
   seq : int;
   batch_id : string;
   fact_id : string;
@@ -2299,6 +2301,8 @@ type world_change_entry = {
 }
 
 type world_updated_entry = {
+  claim_id : string option;
+  author_keeper : string option;
   seq : int;
   fact_id : string;
   summary : string;
@@ -2842,6 +2846,8 @@ let decode_world_revision_tick json =
   Ok { rev; batch_id; fact_id; recorded_at; op }
 
 let decode_world_change_entry json =
+  let* claim_id = optional_nonblank_string json "claim_id" in
+  let* author_keeper = optional_nonblank_string json "author_keeper" in
   let* seq = required_nonnegative_int_field json "seq" in
   let* batch_id = required_nonblank_string json "batch_id" in
   let* fact_id = required_nonblank_string json "fact_id" in
@@ -2849,9 +2855,11 @@ let decode_world_change_entry json =
   let* recorded_at = required_nonblank_string json "recorded_at" in
   let* claim_text = optional_nonblank_string json "claim_text" in
   let payload = member "payload" json in
-  Ok { seq; batch_id; fact_id; summary; recorded_at; claim_text; payload }
+  Ok { seq; batch_id; fact_id; summary; recorded_at; claim_id; author_keeper; claim_text; payload }
 
 let decode_world_updated_entry json =
+  let* claim_id = optional_nonblank_string json "claim_id" in
+  let* author_keeper = optional_nonblank_string json "author_keeper" in
   let* seq = required_nonnegative_int_field json "seq" in
   let* fact_id = required_nonblank_string json "fact_id" in
   let* summary = required_string_field json "summary" in
@@ -2860,7 +2868,7 @@ let decode_world_updated_entry json =
   let* claim_text = optional_nonblank_string json "claim_text" in
   let before = member "before" json in
   let after = member "after" json in
-  Ok { seq; fact_id; summary; recorded_at; before_text; claim_text; before; after }
+  Ok { seq; fact_id; summary; recorded_at; before_text; claim_id; author_keeper; claim_text; before; after }
 
 let decode_world_change_history body =
   let* history = optional_object_field body "history" in
@@ -3261,7 +3269,16 @@ type memory_retrieval_state =
       last_at_unix : float;
     }
 
+type memory_search_turn = {
+  search_turn_ref : Ids.Turn_ref.t;
+  search_recorded_at : float;
+  search_count : int;
+}
+
+type memory_search_history = Search_available | Search_partial | Search_absent | Search_unavailable
+
 type memory_fact_events = {
+  search_turns : memory_search_turn list;
   retrieval : memory_retrieval_state;
   retracted_count : int;
   revised_from : string list;
@@ -3327,6 +3344,7 @@ type keeper_memory_facts = {
   keeper : string;
   ordinary : keeper_ordinary_memory memory_store_state;
   source_bound : keeper_source_memory memory_store_state;
+  search_history : memory_search_history option;
   events_unreadable_lines : int;
   events_read_error : string option;
 }
@@ -3426,7 +3444,39 @@ let decode_memory_fact_basis json =
       else Ok (Basis_derived derivs)
   | other -> Error (Printf.sprintf "unknown memory fact basis kind %S" other)
 
+let decode_search_turn json =
+  let* raw = required_nonblank_string json "turn_ref" in
+  let* search_turn_ref = Ids.Turn_ref.of_yojson (`String raw) in
+  let* search_recorded_at = required_finite_float json "recorded_at" in
+  let* search_count = required_nonnegative_int_field json "count" in
+  if search_count = 0 then Error "expected positive search count"
+  else Ok { search_turn_ref; search_recorded_at; search_count }
+
+let decode_search_history body =
+  match member "search_history" body with
+  | `Null -> Ok None
+  | raw ->
+      let* source = required_nonblank_string raw "source" in
+      let* scope = required_nonblank_string raw "scope" in
+      let* status = required_nonblank_string raw "status" in
+      let* unreadable = required_nonnegative_int_field raw "unreadable_rows" in
+      let* unlinked = required_nonnegative_int_field raw "unlinked_searches" in
+      if not (String.equal source "keeper_memory_search" && String.equal scope "current_decision_log") then
+        Error "unexpected memory search history source"
+      else match status with
+      | "available" when unreadable = 0 && unlinked = 0 -> Ok (Some Search_available)
+      | "available" | "partial" -> Ok (Some Search_partial)
+      | "absent" -> Ok (Some Search_absent)
+      | "unavailable" -> Ok (Some Search_unavailable)
+      | _ -> Error "unknown memory search history status"
+
 let decode_memory_fact_events json =
+  let* search_turns =
+    if has_field json "search_turns" then
+      let* rows = required_list_field json "search_turns" in
+      decode_list "search_turns" decode_search_turn rows
+    else Ok []
+  in
   let* retrieved_count =
     required_nonnegative_int_field json "retrieved_count"
   in
@@ -3453,7 +3503,7 @@ let decode_memory_fact_events json =
              retrieved_count retrieved_distinct_days
              (Option.is_some last_retrieved_at))
   in
-  Ok { retrieval; retracted_count; revised_from }
+  Ok { retrieval; retracted_count; revised_from; search_turns }
 
 let decode_keeper_ordinary_fact json =
   let* memory_id = required_nonblank_string json "memory_id" in
@@ -3572,6 +3622,7 @@ let decode_keeper_memory_facts json =
   let* ordinary = decode_ordinary_memory_state ord_obj in
   let* src_obj = required_object_field body "source_bound" in
   let* source_bound = decode_source_memory_state src_obj in
+  let* search_history = decode_search_history body in
   let* events_unreadable_lines =
     required_nonnegative_int_field body "events_unreadable_lines"
   in
@@ -3583,6 +3634,7 @@ let decode_keeper_memory_facts json =
       keeper;
       ordinary;
       source_bound;
+      search_history;
       events_unreadable_lines;
       events_read_error;
     }

@@ -3677,7 +3677,7 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
                 ~en:"No memory evolution event available for diagram" )
         | Knowledge_store.View_facts -> (
             match
-              Knowledge_store.selected_memory_fact_row ~keeper m.knowledge,
+              Knowledge_store.selected_memory_fact_row ?captures:(Observed.to_option (Model.memory_prompt_captures ~keeper m)) ~keeper m.knowledge,
               facts_opt
             with
             | Some (Knowledge_store.Fact_ordinary { fact; _ }), Some facts ->
@@ -3737,7 +3737,8 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
               | Some (Knowledge_store.Keeper_invalidated inv) ->
                   by_id inv.memory_id
               | Some
-                  ( Knowledge_store.World_added _
+                  ( Knowledge_store.World_current _
+                  | Knowledge_store.World_added _
                   | Knowledge_store.World_updated _
                   | Knowledge_store.World_retracted _ ) ->
                   None
@@ -3778,7 +3779,17 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
             | None -> Nav.equal_workspace m.nav.workspace Nav.Keepers
           in
           let target_opt, explicit_reject, empty_toast =
-            if is_keeper_surface then
+            match m.knowledge.memory_reading with
+            | Some (Knowledge_store.Reading_ordinary_fact row) when String.equal row.keeper keeper ->
+                let target = ordinary_fact_by_id ~keeper ~memory_id:row.fact.memory_id m.knowledge
+                  |> Option.map (fun (facts, _) -> Launch_category_graph
+                     {facts; internals = effective_internals_for ~keeper m.knowledge;
+                      focus_id = Some row.fact.memory_id}) in
+                target, true, Say.make ~ko:"이 기억의 관계를 확인할 수 없습니다" ~en:"Relations for this memory are unavailable"
+            | Some (Knowledge_store.Reading_ordinary_fact _ | Knowledge_store.Reading_activity _
+                    | Knowledge_store.Reading_source_fact _ | Knowledge_store.Reading_source_invalidation _
+                    | Knowledge_store.Reading_diff_item _)
+            | None when is_keeper_surface -> (
               match m.knowledge.keeper_memory_subview with
               | Knowledge_store.Kmem_diff_flow -> resolve_diff_flow ()
               | Knowledge_store.Kmem_facts_tree -> (
@@ -3799,7 +3810,11 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
                   , Say.make ~ko:"다이어그램을 열 기억 변천 이벤트가 없습니다"
                       ~en:"No memory evolution event available for diagram"
                   )
-            else
+              )
+            | Some (Knowledge_store.Reading_ordinary_fact _ | Knowledge_store.Reading_activity _
+                    | Knowledge_store.Reading_source_fact _ | Knowledge_store.Reading_source_invalidation _
+                    | Knowledge_store.Reading_diff_item _)
+            | None ->
               match m.knowledge.memory_subview with
               | Knowledge_store.Mem_diff_flow -> resolve_diff_flow ()
               | Knowledge_store.Mem_health_ledger | Knowledge_store.Mem_context
@@ -3904,7 +3919,7 @@ let cycle_memory_diagram_kind ~now (m : Model.t) =
         | Knowledge_store.Diagram_source_merge_pipeline _
         | Knowledge_store.Diagram_source_merge_metrics _
         | Knowledge_store.Diagram_source_world_graph -> (
-            match Knowledge_store.selected_memory_fact_row ~keeper m.knowledge with
+            match Knowledge_store.selected_memory_fact_row ?captures:(Observed.to_option (Model.memory_prompt_captures ~keeper m)) ~keeper m.knowledge with
             | Some (Knowledge_store.Fact_ordinary { fact; _ }) ->
                 Some fact.memory_id
             | Some
@@ -4033,8 +4048,8 @@ let refresh_open_memory_diagram ~now (m : Model.t) =
 
 (* The reading Enter opens on the selected memory row of [keeper_opt]'s
    scope: an activity event, a fact or a diff item. *)
-let selected_memory_reading ?(force_diff = false) ~keeper_opt
-    (k : Knowledge_store.t) =
+let selected_memory_reading ?(force_diff = false) ~keeper_opt (m : Model.t) =
+  let k = m.knowledge in
   if force_diff then
     match Knowledge_store.selected_memory_diff_item_for ~keeper_opt k with
     | Some item ->
@@ -4056,12 +4071,13 @@ let selected_memory_reading ?(force_diff = false) ~keeper_opt
             in
             Some (Knowledge_store.Reading_activity { keeper = kp; event; notes }))
     | Some kp, Knowledge_store.View_facts -> (
-        match Knowledge_store.selected_memory_fact_row ~keeper:kp k with
+        match Knowledge_store.selected_memory_fact_row
+                ?captures:(Observed.to_option (Model.memory_prompt_captures ~keeper:kp m)) ~keeper:kp k with
         | None -> None
-        | Some (Knowledge_store.Fact_ordinary { revision; fact }) ->
+        | Some (Knowledge_store.Fact_ordinary { revision; fact; turns }) ->
             Some
               (Knowledge_store.Reading_ordinary_fact
-                 { keeper = kp; revision; fact })
+                 { keeper = kp; revision; fact; turns; turn_index = 0; transcript = Turn_loading })
         | Some (Knowledge_store.Fact_source fact) ->
             Some (Knowledge_store.Reading_source_fact { keeper = kp; fact })
         | Some (Knowledge_store.Fact_source_invalidation invalidation) ->
@@ -4264,7 +4280,7 @@ let memory_reading_plan ?force_diff ~keeper_opt ~otherwise (m : Model.t) =
     || Option.is_some (Memory_diagram.active_diagram m)
   then Enter_noop
   else
-    match selected_memory_reading ?force_diff ~keeper_opt m.knowledge with
+    match selected_memory_reading ?force_diff ~keeper_opt m with
     | Some entry -> Enter_open_memory_reading entry
     | None -> otherwise ()
 
@@ -5066,11 +5082,8 @@ let dive_selected (m : Model.t) =
             };
         ] )
   | Enter_open_memory_reading entry ->
-      ( {
-          m with
-          knowledge = Knowledge_store.open_memory_reading entry m.knowledge;
-        }
-      , [] )
+      View_fetches.read_memory_transcript
+        { m with knowledge = Knowledge_store.open_memory_reading entry m.knowledge }
   | Enter_scope_memory keeper ->
       let knowledge =
         Knowledge_store.set_memory_diff_keeper keeper m.knowledge

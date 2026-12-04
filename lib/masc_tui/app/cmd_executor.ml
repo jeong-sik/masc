@@ -2078,7 +2078,10 @@ let rec execute_get t ~epoch req =
                   keeper;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_keeper_context.decode_prompt_capture_index;
+                      ~decode:(fun json ->
+                        Result.bind (Wire_keeper_context.decode_prompt_capture_index json) (fun index ->
+                          if String.equal index.pci_keeper keeper then Ok index
+                          else Error "prompt capture index owner differs from request"));
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2115,7 +2118,10 @@ let rec execute_get t ~epoch req =
                   turn_ref;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_keeper_context.decode_turn_transcript;
+                      ~decode:(fun json ->
+                        Result.bind (Wire_keeper_context.decode_turn_transcript json) (fun tr ->
+                          if String.equal tr.keeper keeper && String.equal tr.turn_ref turn_ref then Ok tr
+                          else Error "turn transcript response identity differs from request"));
                 }
             in
             Msg.Http_reply { epoch; reply }

@@ -6,6 +6,9 @@
 
 val fetches_for_current_view : ?force:bool -> Model.t -> Cmd.t list
 
+val read_memory_transcript : Model.t -> Model.t * Cmd.t list
+val refresh_memory_reading : keeper:string -> previous:Model.t -> Model.t -> Model.t * Cmd.t list
+
 val open_personal_memory :
   keeper:string -> Model.t -> Model.t * Cmd.t list
 (** Open the personal-Memory view of [keeper] and ask for its rows, closing an

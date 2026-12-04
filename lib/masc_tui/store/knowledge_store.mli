@@ -36,8 +36,13 @@ type memory_left_row =
   | Left_world_scope
   | Left_writer of Wire_knowledge.librarian_writer_row
 
+type memory_turn_read =
+  | Turn_loading | Turn_absent | Turn_failed of string
+  | Turn_read of Wire_keeper_context.turn_transcript
+
 type memory_fact_row =
   | Fact_ordinary of {
+      turns : Memory_turns.t list;
       revision : int;
       fact : Wire_knowledge.keeper_ordinary_fact;
     }
@@ -49,9 +54,22 @@ type memory_diff_item =
   | Keeper_updated of Wire_knowledge.memory_updated_fact
   | Keeper_retracted of Wire_knowledge.memory_retracted_fact
   | Keeper_invalidated of Wire_knowledge.memory_invalidated_fact
+  | World_current of Wire_knowledge.world_claim
   | World_added of Wire_knowledge.world_change_entry
   | World_updated of Wire_knowledge.world_updated_entry
   | World_retracted of Wire_knowledge.world_change_entry
+
+type world_memory_order = World_recent | World_changes | World_contributors
+
+type world_story = {
+  current_claim : Wire_knowledge.world_claim option;
+  latest : memory_diff_item;
+  seq : int option;
+  claim : string;
+  recorded_at : string option;
+  changes : int;
+  authors : String_set.t;
+}
 
 type memory_reading_entry =
   | Reading_activity of {
@@ -60,6 +78,9 @@ type memory_reading_entry =
       notes : string list;
     }
   | Reading_ordinary_fact of {
+      turns : Memory_turns.t list;
+      turn_index : int;
+      transcript : memory_turn_read;
       keeper : string;
       revision : int;
       fact : Wire_knowledge.keeper_ordinary_fact;
@@ -281,6 +302,9 @@ type t = {
   prev_window_before_pin : memory_diff_window option;
   memory_diff_keeper : string option;
   memory_view_mode : memory_view_mode;
+  world_order : world_memory_order;
+  world_chart : Masc_tui_ui.Memory_flow.chart_mode option;
+  memory_turn_window : Memory_turns.window;
   memory_facts_sort : memory_facts_sort;
   selected_fact_index : int;
   facts_scroll_offset : int;
@@ -471,6 +495,10 @@ val set_memory_view_mode : memory_view_mode -> t -> t
 val cycle_memory_view_mode : t -> t
 val set_memory_facts_sort : memory_facts_sort -> t -> t
 val toggle_memory_facts_sort : t -> t
+val reading_turn : memory_reading_entry -> (string * Memory_turns.t) option
+val next_reading_turn : t -> t
+val settle_reading_turn : keeper:string -> turn_ref:string -> memory_turn_read -> t -> t
+val toggle_memory_turn_window : t -> t
 val open_memory_reading : memory_reading_entry -> t -> t
 val close_memory_reading : t -> t
 val memory_reading_matches_scope :
@@ -537,6 +565,10 @@ val move_memory_activity :
 val move_memory_facts :
   keeper:string -> ?viewport_rows:int -> delta:int -> t -> t
 val move_memory_diff_cursor : delta:int -> t -> t
+val world_change_label : lang:Say.lang -> memory_diff_item -> string
+val world_stories : t -> world_story list
+val cycle_world_order : t -> t
+val cycle_world_chart : t -> t
 val toggle_memory_flow_mode : t -> t
 val is_memory_diff_pinned : t -> bool
 val pin_memory_diff_revs :
@@ -667,10 +699,21 @@ val selected_activity_event : t -> Wire_knowledge.memory_activity_event option
     Clean hook for PR 2 Pele Card ([.]) and Formation Tree ([Ctrl+O]). *)
 
 val filtered_memory_fact_rows :
+  ?captures:Wire_keeper_context.prompt_capture_index ->
   keeper:string -> t -> memory_fact_row list
 
 val selected_memory_fact_row :
+  ?captures:Wire_keeper_context.prompt_capture_index ->
   keeper:string -> t -> memory_fact_row option
+
+val retain_memory_fact_selection :
+  keeper:string ->
+  previous:t ->
+  previous_captures:Wire_keeper_context.prompt_capture_index option ->
+  captures:Wire_keeper_context.prompt_capture_index option ->
+  t -> t
+(** Relocate the selected row after its Keeper's facts or captured turns
+    change. If the row disappeared, select the nearest remaining index. *)
 
 val filtered_memory_diff_items_for :
   keeper_opt:string option -> t -> memory_diff_item list

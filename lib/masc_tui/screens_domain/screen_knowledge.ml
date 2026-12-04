@@ -2864,8 +2864,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     Card.draw ~cache grid ~rect ~theme
       (H.card_spec ?badge ~focused ?hotkey:wm_hotkey
          (Say.resolve lang
-            (Say.make ~ko:"월드 MVCC 메모리 · 경합 충돌"
-               ~en:"World MVCC Memory & Conflicts")))
+            (Say.make ~ko:"공유 기억과 범위" ~en:"Shared memories and scope")))
   in
   let content = H.pad_content ~bp inner in
   if Rect.is_empty content then ()
@@ -2874,8 +2873,25 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     let bottom = Rect.bottom content in
     match k.world_memory with
     | Observed.Value { data = wm; _ } ->
-        (* Row 1: Claims / Facts / Conflicts KPI strip *)
-        if !y < bottom then begin
+        let shared =
+          if Option.is_some k.world_chart || Option.is_some k.memory_diff_keeper then None
+          else List.fold_left (fun best (c : Wire_knowledge.world_claim) ->
+            match best with
+            | Some (row : Wire_knowledge.world_claim) when row.support_count >= c.support_count -> best
+            | Some _ | None -> Some c) None wm.claims in
+        (match shared with
+         | Some claim when !y < bottom ->
+             ignore (H.put_clipped ~grid ~clip:content ~x:content.x ~y:!y ~max_w:content.w
+               ~style:(H.anchor_style ~theme ()) (H.sanitize_single_line claim.claim));
+             incr y;
+             if !y < bottom && claim.supporting_keepers <> [] then begin
+               ignore (H.put_clipped ~grid ~clip:content ~x:content.x ~y:!y ~max_w:content.w
+                 ~style:(H.secondary_style ~theme ())
+                 (String.concat " · " claim.supporting_keepers));
+               incr y
+             end
+         | Some _ | None -> ());
+        if Option.is_none shared && !y < bottom then begin
           let cx = ref content.x in
           let right_e = Rect.right content in
           let put_seg style txt =
@@ -3378,16 +3394,15 @@ let draw_temporal_memory_diff ~(model : Model.t) ~grid ~cache
           else None )
     | None ->
         ( Say.resolve lang
-            (Say.make ~ko:"시간축 메모리 Diff 스크러버"
-               ~en:"Temporal Memory Diff Scrubber")
+            (Say.make ~ko:"세계 기억" ~en:"World Memory")
         , Some
             (Say.resolve lang
                (if pinned then
-                  Say.make ~ko:"[w/Esc] 고정 해제 · [m] 범위 · [M] 흐름/총량"
-                    ~en:"[w/Esc] Unpin · [m] Scope · [M] Flow/Net"
+                  Say.make ~ko:"[w/Esc] 고정 해제 · [M] 목록/차트"
+                    ~en:"[w/Esc] Unpin · [M] List/charts"
                 else
-                  Say.make ~ko:"[w] 창 · [D] rev고정 · [m] 범위 · [M] 흐름/총량"
-                    ~en:"[w] Window · [D] Pin rev · [m] Scope · [M] Flow/Net")) )
+                  Say.make ~ko:"[w] 기간 · [m] 범위 · [M] 목록/차트"
+                    ~en:"[w] Window · [m] Scope · [M] List/charts")) )
   in
   let inner =
     Card.draw ~cache grid ~rect ~theme
@@ -3497,7 +3512,7 @@ let render_memory ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     [
       {
         H.label =
-          Say.resolve lang (Say.make ~ko:"Diff & Flow" ~en:"Diff & Flow");
+          Say.resolve lang (Say.make ~ko:"기억 읽기" ~en:"Memories");
         active =
           Knowledge_store.equal_memory_subview k.memory_subview
             Knowledge_store.Mem_diff_flow;

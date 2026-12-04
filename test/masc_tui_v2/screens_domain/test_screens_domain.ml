@@ -1653,6 +1653,7 @@ let test_knowledge_all_tabs_and_dives () =
                                    fact_id = "f-add-1";
                                    summary = "Added world claim";
                                    recorded_at = "2026-11-21T18:00:00Z";
+                                   claim_id = None; author_keeper = None;
                                    claim_text = None;
                                    payload = `Assoc [ ("claim", `String "ok") ];
                                  };
@@ -1665,6 +1666,7 @@ let test_knowledge_all_tabs_and_dives () =
                                    summary = "Updated world claim";
                                    recorded_at = "2026-11-21T19:00:00Z";
                                    before_text = None;
+                                   claim_id = None; author_keeper = None;
                                    claim_text = None;
                                    before = `Assoc [ ("ttl", `Int 30) ];
                                    after = `Assoc [ ("ttl", `Int 300) ];
@@ -1678,6 +1680,7 @@ let test_knowledge_all_tabs_and_dives () =
                                    fact_id = "f-ret-3";
                                    summary = "Retracted stale claim";
                                    recorded_at = "2026-11-21T19:30:00Z";
+                                   claim_id = None; author_keeper = None;
                                    claim_text = None;
                                    payload = `Null;
                                  };
@@ -1700,6 +1703,11 @@ let test_knowledge_all_tabs_and_dives () =
                      render_into ~cols ~rows (fun ~cache ~rect g ->
                          Screen_knowledge.render ~model:m_wd ~cache ~rect g)
                    in
+                   if cols >= 140 then begin
+                     let status = match lang with Say.Lang_ko -> "철회" | Say.Lang_en -> "Retracted" in
+                     Alcotest.(check bool) (lbl ^ " marks the withdrawn statement in the reading list") true
+                       (contains_sub ~needle:(status ^ " · Retracted stale claim") ~haystack:(grid_all_text g_wd))
+                   end;
                    assert_grid_invariants ~label:(lbl ^ "/WorldDiff") g_wd))
             tabs;
           (* Zoomed Knowledge surfaces (Board Post/Comments, Wiki 66/34 Links+Lint, Artifacts) *)

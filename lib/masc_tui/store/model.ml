@@ -2831,6 +2831,9 @@ let is_keeper_lifecycle_surface m =
   | Some _ -> false
   | None -> Nav.equal_workspace m.nav.workspace Nav.Keepers
 
+let memory_prompt_captures ~keeper m =
+  (Keeper_context_store.get_keeper ~keeper m.keeper_context).prompt_captures
+
 let is_memory_explorer_surface m =
   Option.is_none m.nav.overlay
   &&

@@ -50,8 +50,13 @@ type memory_left_row =
   | Left_world_scope
   | Left_writer of Wire_knowledge.librarian_writer_row
 
+type memory_turn_read =
+  | Turn_loading | Turn_absent | Turn_failed of string
+  | Turn_read of Wire_keeper_context.turn_transcript
+
 type memory_fact_row =
   | Fact_ordinary of {
+      turns : Memory_turns.t list;
       revision : int;
       fact : Wire_knowledge.keeper_ordinary_fact;
     }
@@ -63,9 +68,22 @@ type memory_diff_item =
   | Keeper_updated of Wire_knowledge.memory_updated_fact
   | Keeper_retracted of Wire_knowledge.memory_retracted_fact
   | Keeper_invalidated of Wire_knowledge.memory_invalidated_fact
+  | World_current of Wire_knowledge.world_claim
   | World_added of Wire_knowledge.world_change_entry
   | World_updated of Wire_knowledge.world_updated_entry
   | World_retracted of Wire_knowledge.world_change_entry
+
+type world_memory_order = World_recent | World_changes | World_contributors
+
+type world_story = {
+  current_claim : Wire_knowledge.world_claim option;
+  latest : memory_diff_item;
+  seq : int option;
+  claim : string;
+  recorded_at : string option;
+  changes : int;
+  authors : String_set.t;
+}
 
 type memory_reading_entry =
   | Reading_activity of {
@@ -74,6 +92,9 @@ type memory_reading_entry =
       notes : string list;
     }
   | Reading_ordinary_fact of {
+      turns : Memory_turns.t list;
+      turn_index : int;
+      transcript : memory_turn_read;
       keeper : string;
       revision : int;
       fact : Wire_knowledge.keeper_ordinary_fact;
@@ -269,6 +290,9 @@ type t = {
   prev_window_before_pin : memory_diff_window option;
   memory_diff_keeper : string option;
   memory_view_mode : memory_view_mode;
+  world_order : world_memory_order;
+  world_chart : Masc_tui_ui.Memory_flow.chart_mode option;
+  memory_turn_window : Memory_turns.window;
   memory_facts_sort : memory_facts_sort;
   selected_fact_index : int;
   facts_scroll_offset : int;
@@ -469,7 +493,10 @@ let empty =
     memory_diff_window = Window_24h;
     prev_window_before_pin = None;
     memory_diff_keeper = None;
-    memory_view_mode = View_evolution;
+    memory_view_mode = View_facts;
+    world_order = World_recent;
+    world_chart = None;
+    memory_turn_window = Memory_turns.Ten;
     memory_facts_sort = Sort_recency;
     selected_fact_index = 0;
     facts_scroll_offset = 0;
@@ -1502,6 +1529,35 @@ let toggle_memory_facts_sort t =
   in
   set_memory_facts_sort next t
 
+let toggle_memory_turn_window t =
+  let memory_turn_window = match t.memory_turn_window with
+    | Memory_turns.Ten -> Memory_turns.Hundred | Memory_turns.Hundred -> Memory_turns.Ten in
+  { t with memory_turn_window; selected_fact_index = 0; facts_scroll_offset = 0;
+           memory_reading = None; memory_reading_scroll = 0 }
+
+let reading_turn = function
+  | Reading_ordinary_fact { keeper; turns; turn_index; _ } ->
+      Option.map (fun turn -> keeper, turn) (List.nth_opt turns turn_index)
+  | Reading_activity _ | Reading_source_fact _ | Reading_source_invalidation _ | Reading_diff_item _ -> None
+
+let next_reading_turn t =
+  match t.memory_reading with
+  | Some (Reading_ordinary_fact ({ turns = _ :: _ :: _; _ } as row)) ->
+      let turn_index = (row.turn_index + 1) mod List.length row.turns in
+      { t with memory_reading = Some (Reading_ordinary_fact { row with turn_index; transcript = Turn_loading });
+               memory_reading_scroll = 0 }
+  | Some (Reading_ordinary_fact _ | Reading_activity _ | Reading_source_fact _
+         | Reading_source_invalidation _ | Reading_diff_item _) | None -> t
+
+let settle_reading_turn ~keeper ~turn_ref transcript t =
+  match t.memory_reading with
+  | Some (Reading_ordinary_fact row as entry) ->
+      (match reading_turn entry with
+       | Some (owner, turn) when String.equal keeper owner && String.equal turn_ref turn.turn_ref ->
+           { t with memory_reading = Some (Reading_ordinary_fact { row with transcript }) }
+       | Some _ | None -> t)
+  | Some (Reading_activity _ | Reading_source_fact _ | Reading_source_invalidation _ | Reading_diff_item _) | None -> t
+
 let open_memory_reading entry t =
   {
     t with
@@ -1709,6 +1765,29 @@ let wrap_lines ~max_width text =
 
 let reading_say (lang : Say.lang) ~ko ~en = Say.resolve lang (Say.make ~ko ~en)
 
+type world_support_change = Support_gained | Support_lost
+
+let world_support_change item =
+  let payload = match item with
+    | World_added e -> e.payload
+    | World_updated e -> e.after
+    | World_current _ | World_retracted _ | Keeper_added _ | Keeper_updated _
+    | Keeper_retracted _ | Keeper_invalidated _ -> `Null in
+  match Wire_common.optional_nonblank_string payload "kind" with
+  | Ok (Some "claim_joined") -> Some Support_gained
+  | Ok (Some "claim_shrank") -> Some Support_lost
+  | Ok (Some _ | None) | Error _ -> None
+
+let world_change_label ~lang item =
+  match world_support_change item, item with
+  | Some Support_gained, _ -> reading_say lang ~ko:"지지 추가" ~en:"Support gained"
+  | Some Support_lost, _ -> reading_say lang ~ko:"지지 감소" ~en:"Support reduced"
+  | None, World_current _ -> reading_say lang ~ko:"현재 공유" ~en:"Currently shared"
+  | None, World_added _ -> reading_say lang ~ko:"추가" ~en:"Added"
+  | None, World_updated _ -> reading_say lang ~ko:"수정" ~en:"Updated"
+  | None, World_retracted _ -> reading_say lang ~ko:"철회" ~en:"Retracted"
+  | None, (Keeper_added _ | Keeper_updated _ | Keeper_retracted _ | Keeper_invalidated _) -> ""
+
 let reading_sanitize_single_line = Text_util.sanitize_single_line
 
 let memory_change_time ~rev ~at =
@@ -1881,19 +1960,43 @@ let project_memory_reading_lines ~theme ~width ~lang ~now_unix entry =
             push_wrapped ~tone:(Reading_whisper { italic = true }) ("· " ^ n))
           notes
       end
-  | Reading_ordinary_fact { keeper; revision; fact } ->
+  | Reading_ordinary_fact ({ keeper; revision; fact; turns; turn_index; transcript } as row) ->
       let cat_s = Wire_knowledge.memory_fact_category_to_string fact.category in
       let orig_s = Wire_knowledge.memory_fact_origin_to_string fact.origin in
       push_wrapped ~rail:Theme.Status_active ~tone:Reading_anchor
         (Printf.sprintf "@%s  ·  [%s]  ·  %s  ·  r%d" keeper cat_s orig_s
            revision);
-      push_wrapped ~tone:(Reading_whisper { italic = true })
-        ("ID: " ^ fact.memory_id);
-      push_blank ();
-      push_section ~rail:Theme.Status_ok
-        (reading_say lang ~ko:"전체 기억 내용 (Claim)" ~en:"Full Claim");
       push_markdown ~rail:Theme.Status_ok fact.claim;
+      (match reading_turn (Reading_ordinary_fact row) with
+       | None -> ()
+       | Some (_, turn) ->
+           push_blank ();
+           let heading = Printf.sprintf
+             (match lang with Say.Lang_ko -> "%d턴의 대화" | Say.Lang_en -> "Conversation in turn %d") turn.number in
+           let choice = if List.length turns > 1 then
+               Printf.sprintf " · %d/%d · %s" (turn_index + 1) (List.length turns)
+                 (reading_say lang ~ko:"[t] 다음 턴" ~en:"[t] Next turn") else "" in
+           push_section (heading ^ choice);
+           if turn.included then push_wrapped ~tone:Reading_primary
+             (reading_say lang ~ko:"이 턴의 입력에 포함" ~en:"Included in this turn's assembled input");
+           if turn.searches > 0 then push_wrapped ~tone:Reading_primary
+             (Printf.sprintf (match lang with Say.Lang_ko -> "검색 결과에 %d회 등장"
+                             | Say.Lang_en -> "Returned by %d searches") turn.searches);
+           let message group lines = if lines <> [] then begin
+             push_section group;
+             List.iter (fun (line : Wire_keeper_context.transcript_line) -> push_markdown line.content) lines
+           end in
+           (match transcript with
+            | Turn_loading -> push_wrapped ~tone:(Reading_whisper { italic = false })
+                (reading_say lang ~ko:"원문을 불러오는 중…" ~en:"Loading transcript…")
+            | Turn_absent -> push_wrapped ~tone:(Reading_whisper { italic = false })
+                (reading_say lang ~ko:"이 턴의 발화 원문이 없습니다." ~en:"No transcript for this turn.")
+            | Turn_failed reason -> push_wrapped ~tone:(Reading_status { tone = Theme.Status_attention; bold = false }) reason
+            | Turn_read tr ->
+                message (reading_say lang ~ko:"사용자" ~en:"User") tr.user;
+                message keeper tr.assistant));
       push_blank ();
+      push_wrapped ~tone:(Reading_whisper { italic = true }) ("ID: " ^ fact.memory_id);
       push_section
         (reading_say lang ~ko:"메타데이터 · 조회 이력" ~en:"Metadata & Retrieval");
       push_kv
@@ -2022,13 +2125,19 @@ let project_memory_reading_lines ~theme ~width ~lang ~now_unix entry =
             (String.concat ", " inv.missing_premise_ids);
           push_blank ();
           push_markdown ~rail:Theme.Status_attention inv.text
+      | World_current c ->
+          push_markdown ~rail:Theme.Status_active c.claim;
+          push_kv (reading_say lang ~ko:"공유 단계" ~en:"Stage") c.stage;
+          List.iter (push_wrapped ~tone:Reading_primary) c.supporting_keepers
       | World_added e ->
           let tone = Theme.Status_ok in
           push_wrapped ~rail:tone ~tone:(Reading_status { tone; bold = true })
-            (Printf.sprintf "+ %s  ·  #%d [%s]" scope_s e.seq e.fact_id);
+            (Printf.sprintf "%s · %s  ·  #%d [%s]" (world_change_label ~lang item) scope_s e.seq e.fact_id);
           push_kv (reading_say lang ~ko:"시각" ~en:"Recorded at") e.recorded_at;
           push_blank ();
+          Option.iter (push_kv (reading_say lang ~ko:"기록 작성자" ~en:"Recorded by")) e.author_keeper;
           push_markdown ~rail:tone e.summary;
+          Option.iter push_markdown e.claim_text;
           let kvs = reading_json_kv_summary e.payload in
           if kvs <> [] then begin
             push_blank ();
@@ -2040,7 +2149,9 @@ let project_memory_reading_lines ~theme ~width ~lang ~now_unix entry =
             (Printf.sprintf "- %s  ·  #%d [%s]" scope_s e.seq e.fact_id);
           push_kv (reading_say lang ~ko:"시각" ~en:"Recorded at") e.recorded_at;
           push_blank ();
+          Option.iter (push_kv (reading_say lang ~ko:"기록 작성자" ~en:"Recorded by")) e.author_keeper;
           push_markdown ~rail:tone e.summary;
+          Option.iter push_markdown e.claim_text;
           let kvs = reading_json_kv_summary e.payload in
           if kvs <> [] then begin
             push_blank ();
@@ -2049,10 +2160,15 @@ let project_memory_reading_lines ~theme ~width ~lang ~now_unix entry =
       | World_updated u ->
           push_wrapped ~rail:Theme.Status_active
             ~tone:(Reading_status { tone = Theme.Status_active; bold = true })
-            (Printf.sprintf "~ %s  ·  #%d [%s]" scope_s u.seq u.fact_id);
+            (Printf.sprintf "%s · %s  ·  #%d [%s]" (world_change_label ~lang item) scope_s u.seq u.fact_id);
           push_kv (reading_say lang ~ko:"시각" ~en:"Recorded at") u.recorded_at;
           push_blank ();
+          Option.iter (push_kv (reading_say lang ~ko:"기록 작성자" ~en:"Recorded by")) u.author_keeper;
           push_markdown ~rail:Theme.Status_active u.summary;
+          Option.iter (fun text ->
+            push_section (reading_say lang ~ko:"이전 문장" ~en:"Previous claim"); push_markdown text) u.before_text;
+          Option.iter (fun text ->
+            push_section (reading_say lang ~ko:"이때의 문장" ~en:"Claim at this change"); push_markdown text) u.claim_text;
           let b_kvs = reading_json_kv_summary u.before in
           if b_kvs <> [] then begin
             push_blank ();
@@ -2986,6 +3102,17 @@ let artifact_detail_failure_for_entry (a : Wire_knowledge.artifact_entry) t =
   | Observed.Unreported ->
       None
 
+let cycle_world_order t =
+  let world_order = match t.world_order with
+    | World_recent -> World_changes | World_changes -> World_contributors | World_contributors -> World_recent in
+  {t with world_order; selected_diff_index = 0; diff_scroll_offset = 0}
+
+let cycle_world_chart t =
+  let world_chart = match t.world_chart with
+    | None -> Some Masc_tui_ui.Memory_flow.Flow_io
+    | Some Flow_io -> Some Net_total | Some Net_total -> None in
+  {t with world_chart; selected_diff_index = 0; diff_scroll_offset = 0}
+
 let toggle_memory_flow_mode t =
   {
     t with
@@ -3189,7 +3316,7 @@ let fact_retrieval_sort_key (f : Wire_knowledge.keeper_ordinary_fact) =
   | Wire_knowledge.Retrieved { count; distinct_days; last_at_unix } ->
       (count, distinct_days, last_at_unix)
 
-let filtered_memory_fact_rows ~keeper t =
+let filtered_memory_fact_rows ?captures ~keeper t =
   match Observed.to_option (keeper_memory_facts_for ~keeper t) with
   | Some mf ->
       let q = String.trim t.filter_query in
@@ -3207,30 +3334,27 @@ let filtered_memory_fact_rows ~keeper t =
                        (Wire_knowledge.memory_fact_origin_to_string f.origin))
                 ord.facts
             in
-            let sorted =
-              match t.memory_facts_sort with
-              | Sort_recency ->
-                  List.stable_sort
-                    (fun (a : Wire_knowledge.keeper_ordinary_fact)
-                         (b : Wire_knowledge.keeper_ordinary_fact) ->
-                      let c = Float.compare b.last_seen_unix a.last_seen_unix in
-                      if c <> 0 then c
-                      else Float.compare b.first_seen_unix a.first_seen_unix)
-                    filtered
-              | Sort_retrieved ->
-                  List.stable_sort
-                    (fun (a : Wire_knowledge.keeper_ordinary_fact)
-                         (b : Wire_knowledge.keeper_ordinary_fact) ->
-                      let ca, da, ta = fact_retrieval_sort_key a in
-                      let cb, db, tb = fact_retrieval_sort_key b in
-                      if cb <> ca then Int.compare cb ca
-                      else if db <> da then Int.compare db da
-                      else Float.compare tb ta)
-                    filtered
+            let index = Memory_turns.index ~keeper t.memory_turn_window captures in
+            let scoped_counts = Option.fold ~none:false
+              ~some:(fun (page : Wire_keeper_context.prompt_capture_index) -> String.equal page.pci_keeper keeper && page.pci_entries <> []) captures
+              && Memory_turns.measured_searches mf.search_history in
+            let rank (fact : Wire_knowledge.keeper_ordinary_fact) =
+              let turns = Memory_turns.of_fact index fact in
+              let most_recent = match turns with
+                | turn :: _ -> turn.at_unix | [] -> fact.last_seen_unix in
+              let count, days, at = fact_retrieval_sort_key fact in
+              let key = match t.memory_facts_sort with
+                | Sort_recency -> (if turns = [] then 0 else 1), most_recent,
+                    Option.fold ~none:fact.last_seen_unix ~some:(fun (turn : Memory_turns.t) -> turn.at_unix)
+                      (List.find_opt (fun (turn : Memory_turns.t) -> turn.searches > 0) turns)
+                | Sort_retrieved when scoped_counts ->
+                    List.fold_left (fun n (turn : Memory_turns.t) -> n + turn.searches) 0 turns, most_recent, fact.last_seen_unix
+                | Sort_retrieved -> count, Float.of_int days, at in
+              key, Fact_ordinary { revision = ord.revision; fact; turns }
             in
-            List.map
-              (fun fact -> Fact_ordinary { revision = ord.revision; fact })
-              sorted
+            List.map rank filtered
+            |> List.stable_sort (fun (a, _) (b, _) -> compare b a)
+            |> List.map snd
         | Wire_knowledge.Memory_store_absent
         | Wire_knowledge.Memory_store_read_error _ ->
             []
@@ -3266,9 +3390,28 @@ let filtered_memory_fact_rows ~keeper t =
       ord_rows @ src_rows
   | None -> []
 
-let selected_memory_fact_row ~keeper t =
-  let rows = filtered_memory_fact_rows ~keeper t in
+let selected_memory_fact_row ?captures ~keeper t =
+  let rows = filtered_memory_fact_rows ?captures ~keeper t in
   List.nth_opt rows (clamp_index (List.length rows) t.selected_fact_index)
+
+let retain_memory_fact_selection ~keeper ~previous ~previous_captures ~captures t =
+  if t.memory_diff_keeper <> Some keeper || not (equal_memory_view_mode t.memory_view_mode View_facts) then t
+  else
+    match selected_memory_fact_row ?captures:previous_captures ~keeper previous with
+    | None -> t
+    | Some selected ->
+        let same_row row = match selected, row with
+          | Fact_ordinary a, Fact_ordinary b -> String.equal a.fact.memory_id b.fact.memory_id
+          | Fact_source a, Fact_source b -> a = b
+          | Fact_source_invalidation a, Fact_source_invalidation b -> a = b
+          | (Fact_ordinary _ | Fact_source _ | Fact_source_invalidation _), _ -> false
+        in
+        let rows = filtered_memory_fact_rows ?captures ~keeper t in
+        let selected_fact_index = match List.find_index same_row rows with
+          | Some index -> index
+          | None -> clamp_index (List.length rows) previous.selected_fact_index
+        in
+        { t with selected_fact_index }
 
 let move_memory_activity ~keeper ?viewport_rows ~delta t =
   let len = List.length (filtered_memory_activity_events ~keeper t) in
@@ -3313,7 +3456,76 @@ let move_pulse_thread ?viewport_rows:_ ~delta t =
   let pulse_thread_index = clamp_index len (t.pulse_thread_index + delta) in
   { t with pulse_thread_index }
 
+let world_stories t =
+  let record map item claim_id fact_id seq recorded_at body summary actor =
+    let id = Option.value ~default:fact_id claim_id in
+    let claim = Option.value ~default:summary body in
+    String_map.update id (fun previous ->
+      let authors = match previous with None -> String_set.empty | Some s -> s.authors in
+      let authors = match actor with Some name -> String_set.add name authors | None -> authors in
+      let changes = match previous with None -> 1 | Some s -> s.changes + 1 in
+      match previous with
+      | Some {seq = Some old; _} as prev when old > seq ->
+          Option.map (fun s -> {s with changes; authors}) prev
+      | None | Some _ ->
+          Some {current_claim = None; latest = item; seq = Some seq; claim; recorded_at = Some recorded_at; changes; authors}) map in
+  let change to_item map (e : Wire_knowledge.world_change_entry) =
+    let item = to_item e in
+    let unsupported_addition = match t.world_order with
+      | World_recent | World_contributors -> false
+      | World_changes ->
+          (match item with
+           | World_added _ -> Option.is_none (world_support_change item)
+           | Keeper_added _ | Keeper_updated _ | Keeper_retracted _ | Keeper_invalidated _
+           | World_current _ | World_updated _ | World_retracted _ -> false) in
+    if unsupported_addition then map
+    else record map item e.claim_id e.fact_id e.seq e.recorded_at e.claim_text e.summary e.author_keeper in
+  let changes = match Observed.to_option (memory_diff_for ~keeper:None ~window:t.memory_diff_window t) with
+    | None -> String_map.empty
+    | Some {scope; body; _} ->
+        (match scope, body with
+         | Wire_knowledge.Scope_world, Wire_knowledge.World_diff {added; updated; retracted; _} ->
+             let map = List.fold_left (change (fun e -> World_added e)) String_map.empty added in
+             let map = List.fold_left (fun map (e : Wire_knowledge.world_updated_entry) ->
+               record map (World_updated e) e.claim_id e.fact_id e.seq e.recorded_at e.claim_text e.summary e.author_keeper)
+               map updated in
+             List.fold_left (change (fun e -> World_retracted e)) map retracted
+         | Wire_knowledge.Scope_world, Wire_knowledge.Keeper_diff _
+         | Wire_knowledge.Scope_keeper _, (Wire_knowledge.World_diff _ | Wire_knowledge.Keeper_diff _) ->
+             String_map.empty) in
+  let map = match Observed.to_option t.world_memory with
+    | None -> changes
+    | Some world ->
+        List.fold_left (fun map (c : Wire_knowledge.world_claim) ->
+          let c = {c with supporting_keepers = List.sort_uniq String.compare c.supporting_keepers} in
+          String_map.update c.claim_id (function
+            | Some story -> Some {story with current_claim = Some c}
+            | None -> Some {current_claim = Some c; latest = World_current c; seq = None; claim = c.claim;
+                            recorded_at = None; changes = 0; authors = String_set.empty}) map)
+          changes world.claims in
+  let participants story =
+    Option.fold ~none:[] ~some:(fun (c : Wire_knowledge.world_claim) ->
+      c.supporting_keepers) story.current_claim in
+  String_map.bindings map |> List.filter_map (fun (id, story) ->
+    let shown = match t.world_order, story.current_claim with
+      | World_contributors, Some c -> Some {story with claim = c.claim; latest = World_current c}
+      | World_contributors, None -> None
+      | World_changes, _ when story.changes = 0 -> None
+      | (World_recent | World_changes), _ -> Some story in
+    Option.bind shown (fun s ->
+      let names = participants s @ String_set.elements s.authors in
+      if memory_diff_matches_filter t (String.concat " " (id :: s.claim :: names)) then Some s else None))
+  |> List.stable_sort (fun a b ->
+       let first = match t.world_order with
+         | World_recent -> 0
+         | World_changes -> Int.compare b.changes a.changes
+         | World_contributors -> Int.compare (List.length (participants b)) (List.length (participants a)) in
+       if first = 0 then Option.compare Int.compare b.seq a.seq else first)
+
 let filtered_memory_diff_items_for ~keeper_opt t =
+  if Option.is_none keeper_opt && Option.is_none t.world_chart then
+    List.map (fun s -> s.latest) (world_stories t)
+  else
   match
     ( keeper_opt,
       Observed.to_option
@@ -3374,7 +3586,7 @@ let filtered_memory_diff_items_for ~keeper_opt t =
         | Keeper_added x -> x.Wire_knowledge.event_order
         | Keeper_updated x -> x.event_order | Keeper_retracted x -> x.event_order
         | Keeper_invalidated x -> x.event_order
-        | World_added _ | World_updated _ | World_retracted _ -> None in
+        | World_current _ | World_added _ | World_updated _ | World_retracted _ -> None in
       List.stable_sort (fun x y -> Option.compare Int.compare (order x) (order y)) (a @ u @ r @ inv)
   | ( None
     , Some
@@ -3467,7 +3679,7 @@ let json_has_kv_summary = function
 let memory_diff_item_lines = function
   | Keeper_added _ | Keeper_retracted _ | Keeper_invalidated _ -> 2
   | Keeper_updated _ -> 3
-  | World_added _ | World_retracted _ -> 1
+  | World_current _ | World_added _ | World_retracted _ -> 1
   | World_updated u ->
       1
       + (if json_has_kv_summary u.before then 1 else 0)
@@ -3866,6 +4078,10 @@ let mark_workspace_memory_context_failed ~at ~reason ~retryable ~auth_denied t =
 let mark_keeper_memory_facts_failed ~at ?active_keeper ~keeper ~reason
     ~retryable ~auth_denied t =
   let _ = active_keeper in
+  let t = if auth_denied then match t.memory_reading with
+    | Some entry when memory_reading_matches_scope ~keeper_opt:(Some keeper) entry -> close_memory_reading t
+    | Some _ | None -> t
+    else t in
   let keeper_memory_facts_auth_denied =
     if auth_denied then String_set.add keeper t.keeper_memory_facts_auth_denied
     else t.keeper_memory_facts_auth_denied

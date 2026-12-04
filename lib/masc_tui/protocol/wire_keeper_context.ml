@@ -2267,6 +2267,7 @@ type prompt_index_entry = {
   pie_has_assembled : bool;
   pie_system_prompt_bytes : int;
   pie_has_system_prompt : bool;
+  pie_ordinary_memory_ids : string list option;
   pie_blocks : prompt_index_block list;
 }
 
@@ -2308,6 +2309,11 @@ let decode_prompt_index_entry json =
     required_nonnegative_int_field json "system_prompt_bytes"
   in
   let* pie_has_system_prompt = required_bool_field json "has_system_prompt" in
+  let* pie_ordinary_memory_ids =
+    match member "ordinary_memory_ids" json with
+    | `Null -> Ok None
+    | _ -> Result.map Option.some (required_string_list json "ordinary_memory_ids")
+  in
   let* raw_blocks = required_list_field json "blocks" in
   let* pie_blocks = decode_list "blocks" decode_prompt_index_block raw_blocks in
   if not (Int.equal pie_block_count (List.length pie_blocks)) then
@@ -2327,6 +2333,7 @@ let decode_prompt_index_entry json =
         pie_has_assembled;
         pie_system_prompt_bytes;
         pie_has_system_prompt;
+        pie_ordinary_memory_ids;
         pie_blocks;
       }
 

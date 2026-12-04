@@ -867,6 +867,8 @@ type world_revision_tick = {
 }
 
 type world_change_entry = {
+  claim_id : string option;
+  author_keeper : string option;
   seq : int;
   batch_id : string;
   fact_id : string;
@@ -877,6 +879,8 @@ type world_change_entry = {
 }
 
 type world_updated_entry = {
+  claim_id : string option;
+  author_keeper : string option;
   seq : int;
   fact_id : string;
   summary : string;
@@ -1036,7 +1040,16 @@ type memory_retrieval_state =
       last_at_unix : float;
     }
 
+type memory_search_turn = {
+  search_turn_ref : Ids.Turn_ref.t;
+  search_recorded_at : float;
+  search_count : int;
+}
+
+type memory_search_history = Search_available | Search_partial | Search_absent | Search_unavailable
+
 type memory_fact_events = {
+  search_turns : memory_search_turn list;
   retrieval : memory_retrieval_state;
   retracted_count : int;
   revised_from : string list;
@@ -1102,6 +1115,7 @@ type keeper_memory_facts = {
   keeper : string;
   ordinary : keeper_ordinary_memory memory_store_state;
   source_bound : keeper_source_memory memory_store_state;
+  search_history : memory_search_history option;
   events_unreadable_lines : int;
   events_read_error : string option;
 }

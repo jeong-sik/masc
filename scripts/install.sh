@@ -371,25 +371,22 @@ compute_provider_availability() {
   done
 }
 
-# "green" = ready to serve a turn right now: a reachable local server, a signed-in
-# subscription, or a cloud provider whose API key is already in the environment
-# (a keyless cloud entry counts as ready). Everything else needs a step first.
+provider_connection_observed() {
+  case "$1" in
+    reachable | "installed, signed in") return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# A successful observation makes a candidate ready for automatic selection.
+# Cloud providers qualify when the credentials they require are present.
 provider_is_green() {
   local idx="$1"
-  case "${PROVIDER_AVAIL[$idx]}" in
-    reachable | "installed, signed in")
-      return 0
-      ;;
-    cloud)
-      local key_var="${PROVIDER_KEYS[$idx]}"
-      [ -z "$key_var" ] && return 0
-      provider_env_key "$key_var" >/dev/null 2>&1 && return 0
-      return 1
-      ;;
-    *)
-      return 1
-      ;;
-  esac
+  local status="${PROVIDER_AVAIL[$idx]}"
+  provider_connection_observed "$status" && return 0
+  [ "$status" = cloud ] || return 1
+  local key_var="${PROVIDER_KEYS[$idx]}"
+  [ -z "$key_var" ] || provider_env_key "$key_var" >/dev/null 2>&1
 }
 
 report_provider_availability() {
@@ -658,8 +655,8 @@ run_wizard() {
     fi
     # Automatic selection already checked the CLI login or the public URL.
     # An authenticated check still needs to send the selected provider's key.
-    if [ "$observed" = "installed, signed in" ] ||
-       { [ "$observed" = "reachable" ] && [ -z "$key_var" ]; }; then
+    if provider_connection_observed "$observed" &&
+       { [ "${PROVIDER_KINDS[$provider_idx]}" = subscription ] || [ -z "$key_var" ]; }; then
       log "provider connectivity: ok"
       return 0
     fi

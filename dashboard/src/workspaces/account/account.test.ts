@@ -601,6 +601,49 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect(sessionEpoch.value).toBeGreaterThan(beforeEpoch)
   })
 
+  it.each([
+    '/\\evil.example',
+    '/\\/evil.example',
+    '/\t/evil.example',
+    '/.//evil.example',
+    '/ws/..//evil.example',
+    `${window.location.origin}//evil.example/ws`,
+  ])('does not register a workspace whose path prefix leads to another host: %j', async (baseUrl) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/auth/whoami' || url.endsWith('/api/v1/auth/whoami')) {
+        return jsonResp({ principal: { kind: 'human', id: 'u-admin-1' }, role: 'admin' })
+      }
+      if (url.endsWith('/api/v1/auth/events')) {
+        return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
+      }
+      return jsonResp({})
+    })
+    authSession.value = makeSignedInSession({
+      accountId: 'u-admin-1',
+      displayName: 'Admin One',
+      role: 'admin',
+      csrfToken: 'csrf-admin',
+      authMethods: AUTH_METHODS,
+    })
+    await act(async () => {
+      render(h(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), container)
+    })
+
+    const labelInput = container.querySelector('input[placeholder="e.g. Staging MASC"]') as HTMLInputElement
+    const urlInput = container.querySelector('input[placeholder="/workspace-b"]') as HTMLInputElement
+    await act(async () => {
+      fireEvent.input(labelInput, { target: { value: 'Off Host' } })
+      fireEvent.input(urlInput, { target: { value: baseUrl } })
+    })
+    await act(async () => {
+      fireEvent.submit(labelInput.closest('form')!)
+    })
+
+    expect(workspaceTargets.value.some((t) => t.id === 'off-host')).toBe(false)
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('올바른 경로 접두사')
+  })
+
   it('suppresses false empty copy on PAT read failure and aborts in-flight PAT reads on unmount', async () => {
     authSession.value = makeSignedInSession({
       accountId: 'acc-pat-err',

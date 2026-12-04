@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 // @ts-expect-error The Music Studio add-on ships as browser ES modules.
 import { mountStudio } from '../../../../tools/alphatex/studio-web/studio.mjs'
+// @ts-expect-error The synthetic Cubase project writer is a plain ES module.
+import { cubaseProject, uint, wave } from '../../../../tools/alphatex/test/cubase-fixture.mjs'
 
 const source = {
   id: 'riff', title: 'Riff', revision: 'r1', kind: 'midi', ppq: 480, ticks: 1920,
@@ -356,6 +358,37 @@ it('preserves the CPR error and save conflict when Lane diagnostics cannot be wr
     { op: 'record-diagnostic', event: 'project_save', outcome: 'error', reason: 'conflict' },
     { op: 'record-diagnostic', event: 'cpr_open', outcome: 'error', reason: 'invalid_container' },
   ])
+})
+
+it('lays out a Cubase arrangement with its tracks, tempo and signature', async () => {
+  const { command, field } = await editor()
+  type Writer = { a: { put(b: unknown): void }; track(type: string, name: string, events: (() => void)[]): void;
+    marker(type: string, name: string, id: number, start: number, length: number): void
+    audio(start: number, length: number, offset: number, clip: () => void): void; clip(name: string, file: string): void }
+  const bytes = cubaseProject(4, { signatures: [[0, 4, 4], [7680, 3, 4]] }, (w: Writer) => {
+    w.a.put(uint(2))
+    w.track('MMarkerTrackEvent', 'Markers', [() => w.marker('MMarkerEvent', 'Intro', 1, 0, 0)])
+    w.track('MAudioTrackEvent', 'Vocal', [() => w.audio(0, 48000, 0, () => w.clip('Take', 'take.wav'))])
+  })
+  const input = field('file')
+  Object.defineProperty(input, 'files', { configurable: true, value: [new File([bytes], 'song.cpr')] })
+  input.dispatchEvent(new Event('change'))
+  await vi.waitFor(() => expect(field('inspect').hidden).toBe(false))
+  const view = field('cprArrange')
+  await vi.waitFor(() => expect(view.querySelector('[data-a=facts]')!.textContent).toBe('템포120.000 BPM박자4/4 → 3/4길이1마디이벤트2'))
+  expect([...view.querySelectorAll('.ms-cpr-heads li')].map(li => li.textContent)).toEqual(['MarkersMarker', 'VocalAudio'])
+  expect(field('cprCoverage').hidden).toBe(true)
+  // The folder the user picks supplies the clip's file by name; another file is left alone.
+  const folder = view.querySelector<HTMLInputElement>('[data-a=folder]')!
+  const take = wave(Array.from({ length: 512 }, (_, i) => (i % 2 ? 0.5 : -0.25)), { channels: 1, bits: 16 })
+  Object.defineProperty(folder, 'files', { configurable: true, value: [take, new File(['x'], 'notes.txt')] })
+  folder.dispatchEvent(new Event('change'))
+  await vi.waitFor(() => expect(view.querySelector('[data-a=waves]')!.textContent).toBe('파형 1/1'))
+  Object.defineProperty(folder, 'files', { configurable: true, value: [new File(['x'], 'other.wav')] })
+  folder.dispatchEvent(new Event('change'))
+  await vi.waitFor(() => expect(view.querySelector('[data-a=waves]')!.textContent).toBe('파형 0/1 · 파일 없음 1'))
+  expect(command.mock.calls.map(([r]) => r).filter(r => r.op === 'record-diagnostic').at(-1))
+    .toEqual({ op: 'record-diagnostic', event: 'cpr_open', outcome: 'ok', reason: 'inspected' })
 })
 
 it('keeps private Lane reports in gesture order even if a write fails and editing continues', async () => {

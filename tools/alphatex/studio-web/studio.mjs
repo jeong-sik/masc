@@ -107,7 +107,9 @@ export function mountStudio(host, bridge) {
     </div>
     <section class="ms-cpr" data-el="inspect" hidden aria-label="Cubase 프로젝트">
       <header><div><h3 data-el="cprTitle"></h3><p data-el="cprInfo"></p></div><button data-el="cprReturn">작업실로 돌아가기</button></header>
-      <div class="ms-cpr-body"><section><h4>트랙</h4><ul data-el="cprTracks"></ul><p data-el="cprCoverage">일부 중첩 트랙의 구조를 읽지 못해 확인된 트랙만 표시합니다.</p></section><section><h4>프로젝트 섹션</h4><ul data-el="cprSections"></ul></section></div>
+      <div class="ms-cpr-view" data-el="cprArrange"></div>
+      <p class="ms-cpr-coverage" data-el="cprCoverage" role="status"></p>
+      <details class="ms-cpr-sections"><summary>프로젝트 섹션</summary><ul data-el="cprSections"></ul></details>
       <p>Cubase에서 내보낸 MIDI 또는 DAWproject를 열면 음표를 편집할 수 있습니다.</p>
       <button data-el="cprImport" class="ms-primary">편집할 파일 열기</button>
     </section>
@@ -169,7 +171,7 @@ export function mountStudio(host, bridge) {
     future = [],
     score,
     view = 'roll'
-  let inspecting = false, waveEditor
+  let inspecting = false, waveEditor, cubaseView
   const span = () => Number(ui.zoom.value)
   let first = 0,
     high = 78,
@@ -1114,7 +1116,7 @@ export function mountStudio(host, bridge) {
   listen(ui.startImport, pickFile)
   listen(ui.refreshLibrary, library)
   listen(ui.retryLibrary, library)
-  function showCubase(doc) {
+  function showCubase(doc, view) {
     endPreview()
     stop(false)
     waveEditor?.deactivate()
@@ -1128,35 +1130,19 @@ export function mountStudio(host, bridge) {
     ui.cprInfo.textContent = [doc.application ?? 'Cubase', doc.applicationVersion, 'CPR', fileSize]
       .filter(Boolean)
       .join(' · ')
-    function list(target, values) {
-      target.replaceChildren(
-        ...values.map((text) => {
-          const li = document.createElement('li')
-          li.textContent = text
-          return li
-        }),
-      )
-    }
-    // Folder contents sit one step further in, as in the Cubase track list.
-    function track(t) {
+    const sections = doc.sections.length ? doc.sections : ['확인된 섹션 없음']
+    ui.cprSections.replaceChildren(...sections.map((text) => {
       const li = document.createElement('li')
-      li.style.setProperty('--depth', t.depth)
-      const name = document.createElement('span')
-      name.textContent = t.name || t.kind
-      li.append(name)
-      if (t.name && t.name !== t.kind) {
-        const kind = document.createElement('small')
-        kind.textContent = t.kind
-        li.append(kind)
-      }
+      li.textContent = text
       return li
-    }
-    if (doc.tracks.length) ui.cprTracks.replaceChildren(...doc.tracks.map(track))
-    else list(ui.cprTracks, ['확인된 트랙 없음'])
-    list(ui.cprSections, doc.sections.length ? doc.sections : ['확인된 섹션 없음'])
-    ui.cprTracks.toggleAttribute('data-has-tracks', doc.tracks.length > 0)
-    ui.cprCoverage.hidden = doc.trackListComplete
+    }))
+    ui.cprCoverage.textContent = !doc.trackListComplete
+      ? '일부 중첩 트랙의 구조를 읽지 못해 확인된 트랙만 표시합니다.'
+      : !doc.timelineComplete ? '일부 이벤트(코드 트랙 등)를 읽지 못해 읽은 이벤트만 그립니다.' : ''
+    ui.cprCoverage.hidden = !ui.cprCoverage.textContent
     render()
+    cubaseView ??= view.arrangeView(ui.cprArrange, palette)
+    cubaseView.show(doc)
   }
   listen(ui.cprReturn, () => {
     inspecting = false
@@ -1170,9 +1156,9 @@ export function mountStudio(host, bridge) {
     if (!file) return
     void operation(async () => {
       if (file.name.toLowerCase().endsWith('.cpr')) {
-        let parser, doc
+        let parser, doc, view
         try {
-          parser = await import('./cubase-project.mjs')
+          ;[parser, view] = await Promise.all([import('./cubase-project.mjs'), import('./cubase-arrange.mjs')])
           const bytes = new Uint8Array(await file.arrayBuffer())
           doc = parser.inspectCubaseProject(bytes, file.name)
         } catch (error) {
@@ -1181,7 +1167,7 @@ export function mountStudio(host, bridge) {
           throw error
         }
         if (active()) {
-          showCubase(doc)
+          showCubase(doc, view)
           diagnostic('cpr_open', doc.trackListComplete ? 'ok' : 'partial', doc.trackListComplete ? 'inspected' : 'partial_tracks')
         }
       } else {
@@ -1357,6 +1343,7 @@ export function mountStudio(host, bridge) {
     arrangement.repaint()
     roll.repaint()
     waveEditor?.repaint()
+    cubaseView?.repaint()
     drawScore()
   }
   // Applying unrelated Dashboard preferences can reassign the same theme attributes.
@@ -1394,6 +1381,7 @@ export function mountStudio(host, bridge) {
     endPreview()
     stop(false)
     waveEditor?.close()
+    cubaseView?.close()
     roll.close()
     host.onkeydown = null
     host.replaceChildren()

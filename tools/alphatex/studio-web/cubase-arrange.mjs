@@ -1,0 +1,540 @@
+// Draws a Cubase arrangement the way Cubase's project window lays it out: a
+// ruler in bars, one row per track with folder contents indented, and every
+// event as a box at its place in time. Only the visible part of the lanes is
+// painted; scrolling repaints the canvas, which stays in the viewport.
+import { barTicks, secondsAtTick, tickAtSeconds, ticksPerQuarter } from './cubase-timeline.mjs'
+import { trackColor } from './piano-roll.mjs'
+import { AudioFileError, filePeaks, indexFiles, matchClipFile, peakBetween } from './cubase-audio.mjs'
+
+const RULER = 28
+const ROW = 46
+const SLIM = 26
+const slimKinds = new Set(['Folder', 'Time signature', 'Marker', 'Chord'])
+const sixteenth = ticksPerQuarter / 4
+// Leave room after the last event, as Cubase does past the project's end.
+const tailBars = 4
+const minimumLabelGap = 44
+// Bars narrower than this keep a line only where the ruler numbers them.
+const minimumBarLine = 8
+const maxPixelsPerTick = 2
+// Browsers stop sizing an element somewhere past 3e7 px; the scrolled extent
+// stays well under that, so a very long song zooms in less far.
+const maxExtent = 1e7
+
+// Bars and beats counted from 1, under the signature changes. Without a
+// readable signature track the ruler counts quarter notes instead of bars.
+export function barGrid(signatures) {
+  const changes = []
+  for (const s of signatures ?? [{ tick: 0, numerator: 1, denominator: 4 }]) {
+    const before = changes.at(-1)
+    const bar = before ? before.bar + (s.tick - before.tick) / before.length : 0
+    changes.push({ ...s, bar, length: barTicks(s), beat: ticksPerQuarter * 4 / s.denominator })
+  }
+  const at = tick => {
+    let i = 0
+    while (i + 1 < changes.length && changes[i + 1].tick <= tick) i++
+    return changes[i]
+  }
+  return {
+    counted: signatures ? 'bars' : 'beats',
+    position(tick) {
+      const c = at(tick), into = tick - c.tick
+      const bars = Math.floor(into / c.length), within = into - bars * c.length
+      return { bar: c.bar + bars + 1, beat: Math.floor(within / c.beat) + 1,
+        sixteenth: Math.floor((within % c.beat) / sixteenth) + 1 }
+    },
+    // The bar lines to draw between two ticks at a scale in pixels per tick.
+    // Under each signature the ruler numbers every bar, or every 2nd, 4th and
+    // so on, so that numbers stay apart; bars too narrow for a line of their
+    // own are skipped between numbers. The count is bounded by the pixels.
+    marks(from, to, scale) {
+      const out = []
+      for (let i = 0; i < changes.length; i++) {
+        const c = changes[i], end = Math.min(to, changes[i + 1]?.tick ?? Infinity)
+        if (end <= from || c.tick >= to) continue
+        const width = c.length * scale
+        let every = 1
+        while (width * every < minimumLabelGap) every *= 2
+        const step = width >= minimumBarLine ? 1 : every
+        // Bars are counted from the song's first bar, so numbering keeps its
+        // rhythm across signatures.
+        let n = Math.max(0, Math.floor((from - c.tick) / c.length))
+        n -= (c.bar + n) % step
+        if (n < 0) n += step
+        for (let tick = c.tick + n * c.length; tick < end; n += step, tick = c.tick + n * c.length) {
+          out.push({ tick, bar: c.bar + n + 1, labelled: (c.bar + n) % every === 0 })
+        }
+      }
+      return out
+    },
+    barLengthAt: tick => at(tick).length,
+  }
+}
+
+// An event's span in ticks. Audio lengths count samples, so their end comes
+// from the tempo map; without one the end is unknown.
+export function eventSpan(event, tempo) {
+  if (event.type !== 'audio') return { start: event.start, end: event.start + event.length }
+  if (!tempo) return { start: event.start, end: null }
+  const seconds = secondsAtTick(tempo, event.start) + event.length * event.clip.secondsPerSample
+  return { start: event.start, end: tickAtSeconds(tempo, seconds) }
+}
+
+export function layoutRows(tracks, tempo) {
+  let y = 0, last = 0
+  const rows = tracks.map((track, index) => {
+    const height = slimKinds.has(track.kind) ? SLIM : ROW
+    const events = track.events.map(event => ({ event, ...eventSpan(event, tempo), next: Infinity }))
+    for (const e of events) last = Math.max(last, e.end ?? e.start)
+    // A label may run until the next event in its row begins. Of several
+    // events at one position only the first is labelled, as their names
+    // would print over each other.
+    const starts = [...new Set(events.map(e => e.start))].sort((a, b) => a - b), labelled = new Set()
+    const following = new Map(starts.map((start, i) => [start, starts[i + 1] ?? Infinity]))
+    for (const e of events) {
+      e.next = labelled.has(e.start) ? e.start : following.get(e.start)
+      labelled.add(e.start)
+    }
+    const row = { track, index, y, height, events }
+    y += height
+    return row
+  })
+  return { rows, height: y, last }
+}
+
+// A loop, not Math.min(...values): a tempo map may hold more points than a
+// call can take arguments.
+function bpmRange(points) {
+  let low = Infinity, high = -Infinity
+  for (const p of points) {
+    if (p.bpm < low) low = p.bpm
+    if (p.bpm > high) high = p.bpm
+  }
+  return { low, high }
+}
+
+export function clockText(seconds) {
+  const ms = Math.round(seconds * 1000)
+  return Math.floor(ms / 60000) + ':' + String(Math.floor(ms / 1000) % 60).padStart(2, '0') + '.' + String(ms % 1000).padStart(3, '0')
+}
+
+// Text clipped to the room it has; too little room shows nothing.
+function label(ctx, text, x, y, room) {
+  if (!(room >= 14) || !text) return
+  ctx.save()
+  ctx.beginPath()
+  // A canvas drops a rectangle of infinite width, which would clip everything.
+  ctx.rect(x, y - 8, Math.min(room, ctx.canvas.width), 16)
+  ctx.clip()
+  ctx.fillText(text, x, y)
+  ctx.restore()
+}
+
+function eventName(event) {
+  return event.type === 'audio' ? event.clip.name : event.name || ''
+}
+
+export function arrangeView(host, palette) {
+  host.innerHTML = `
+    <div class="ms-cpr-bar"><dl data-a="facts"></dl>
+      <div class="ms-cpr-audio" data-a="audio"><button type="button" data-a="pick"
+        title="고른 폴더의 오디오 파일은 이 브라우저 안에서만 읽습니다.">프로젝트 폴더에서 파형 읽기</button>
+        <input type="file" data-a="folder" webkitdirectory multiple hidden><output data-a="waves" aria-live="polite"></output></div>
+      <div class="ms-group" role="group" aria-label="가로 확대"><button type="button" data-a="out" aria-label="축소" title="축소">−</button>
+        <button type="button" data-a="fit">전체 보기</button><button type="button" data-a="in" aria-label="확대" title="확대">+</button></div></div>
+    <div class="ms-cpr-arrange"><div class="ms-cpr-corner" data-a="corner"></div><canvas data-a="ruler" aria-hidden="true"></canvas>
+      <div class="ms-cpr-heads-clip"><ol class="ms-cpr-heads" data-a="heads"></ol></div>
+      <canvas class="ms-cpr-paint" data-a="canvas" aria-hidden="true"></canvas>
+      <div class="ms-cpr-lanes" data-a="lanes" tabindex="0" aria-label="Cubase 편곡 타임라인. 이벤트에 포인터를 올리면 아래에 위치가 나옵니다.">
+        <div data-a="extent"></div></div></div>
+    <output class="ms-cpr-readout" data-a="readout" aria-live="polite"></output>`
+  const el = Object.fromEntries([...host.querySelectorAll('[data-a]')].map(node => [node.dataset.a, node]))
+  let doc, grid, layout, end = 0, scale = 0, frame = 0
+  // Peaks of each clip's file, by clip, once the user has picked a folder.
+  let waves = new Map(), reading = null
+
+  function context(canvas, width, height) {
+    const ratio = devicePixelRatio || 1
+    canvas.width = Math.round(width * ratio)
+    canvas.height = Math.round(height * ratio)
+    canvas.style.width = width + 'px'
+    canvas.style.height = height + 'px'
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+    ctx.clearRect(0, 0, width, height)
+    ctx.font = '11px system-ui, sans-serif'
+    ctx.textBaseline = 'middle'
+    return ctx
+  }
+
+  const visibleBars = (left, width) => grid.marks(left / scale, (left + width) / scale, scale)
+
+  function paintRuler(colors, left, width) {
+    const ctx = context(el.ruler, width, RULER)
+    if (!ctx) return
+    ctx.fillStyle = colors.surface
+    ctx.fillRect(0, 0, width, RULER)
+    for (const bar of visibleBars(left, width)) {
+      const x = Math.round(bar.tick * scale - left) + 0.5
+      const labelled = bar.labelled
+      ctx.fillStyle = labelled ? colors.bar : colors.grid
+      ctx.fillRect(x, labelled ? 8 : RULER - 8, 1, labelled ? RULER - 8 : 8)
+      if (labelled) {
+        ctx.fillStyle = colors.secondary
+        ctx.fillText(String(bar.bar), x + 4, 11)
+      }
+    }
+    for (const row of layout.rows) for (const { event } of row.events) {
+      if (event.type !== 'marker' && event.type !== 'range') continue
+      const x = event.start * scale - left
+      if (x < -60 || x > width) continue
+      ctx.fillStyle = colors.accent
+      ctx.beginPath()
+      ctx.moveTo(x, RULER - 9)
+      ctx.lineTo(x + 6, RULER - 4)
+      ctx.lineTo(x, RULER)
+      ctx.fill()
+    }
+  }
+
+  function paintTempo(ctx, colors, row, left, width) {
+    const points = doc.tempo?.points
+    if (!points) return
+    const { low, high } = bpmRange(points)
+    // The curve keeps clear of the labels along the row's top.
+    const yOf = bpm => row.y + row.height - 5 - (high === low ? 0.5 : (bpm - low) / (high - low)) * (row.height - 22)
+    ctx.strokeStyle = colors.accent
+    ctx.lineWidth = 1.5
+    ctx.beginPath()
+    points.forEach((p, i) => {
+      const x = p.tick * scale - left
+      // A ramp is a straight line in beats; a jump holds the old tempo until the point.
+      if (i) ctx.lineTo(x, yOf(p.ramp ? p.bpm : points[i - 1].bpm))
+      ctx[i ? 'lineTo' : 'moveTo'](x, yOf(p.bpm))
+    })
+    ctx.lineTo(width, yOf(points.at(-1).bpm))
+    ctx.stroke()
+    ctx.fillStyle = colors.secondary
+    held(ctx, points.map(p => ({ tick: p.tick, text: p.bpm.toFixed(3) })), row.y + 9, left, width)
+  }
+
+  // Values that hold until the next change, like tempo and time signature. The
+  // value in force at the left edge stays readable while its change is
+  // scrolled off.
+  function held(ctx, changes, y, left, width) {
+    changes.forEach((c, i) => {
+      const x = c.tick * scale - left, next = (changes[i + 1]?.tick ?? Infinity) * scale - left
+      if (x > width || next < 0) return
+      const shown = Math.max(x, 0)
+      label(ctx, c.text, shown + 4, y, Math.min(next, width) - shown - 8)
+    })
+  }
+
+  function paintRow(ctx, colors, row, left, width) {
+    const { track } = row
+    if (track.kind === 'Tempo') return paintTempo(ctx, colors, row, left, width)
+    if (track.kind === 'Time signature') {
+      ctx.fillStyle = colors.secondary
+      held(ctx, (doc.signatures ?? []).map(s => ({ tick: s.tick, text: s.numerator + '/' + s.denominator })), row.y + row.height / 2, left, width)
+      return
+    }
+    const color = colors.tracks[row.index % colors.tracks.length]
+    for (const { event, start, end: stop, next } of row.events) {
+      const x = start * scale - left
+      if (event.type === 'marker' || event.type === 'range') {
+        if (x > width) continue
+        if (event.type === 'range') {
+          ctx.globalAlpha = 0.22
+          ctx.fillStyle = colors.accent
+          ctx.fillRect(x, row.y + 3, event.length * scale, row.height - 6)
+          ctx.globalAlpha = 1
+        }
+        ctx.fillStyle = colors.accent
+        ctx.fillRect(Math.round(x), row.y + 2, 2, row.height - 4)
+        ctx.fillStyle = colors.ink
+        label(ctx, event.name || '#' + event.id, x + 5, row.y + row.height / 2, (next - start) * scale - 8)
+        continue
+      }
+      const w = stop === null ? 2 : Math.max(2, (stop - start) * scale)
+      if (x > width || x + w < 0) continue
+      ctx.globalAlpha = 0.28
+      ctx.fillStyle = color
+      ctx.fillRect(x, row.y + 2, w, row.height - 4)
+      ctx.globalAlpha = 0.95
+      ctx.fillRect(x, row.y + 2, w, 13)
+      ctx.globalAlpha = 1
+      ctx.strokeStyle = color
+      ctx.strokeRect(Math.round(x) + 0.5, row.y + 2.5, Math.max(1, Math.round(w) - 1), row.height - 5)
+      if (event.type === 'audio') paintWave(ctx, color, row, event, start, x, x + w, left, width)
+      // An audio part holds audio events placed in its own time, from its
+      // offset; Cubase shows their waves inside the part.
+      if (event.type === 'audio-part') {
+        for (const inner of event.events) paintWave(ctx, color, row, inner, start - event.offset + inner.start, x, x + w, left, width)
+      }
+      ctx.fillStyle = colors.page
+      // Keep the name in view while the event's start is scrolled off.
+      const shown = Math.max(x, 0)
+      label(ctx, eventName(event), shown + 4, row.y + 9, x + w - shown - 7)
+    }
+  }
+
+  // Each pixel column covers a span of ticks, which the tempo map turns into
+  // frames of the clip; frames before the event's offset or past its length
+  // belong to the clip but do not play, and are not drawn.
+  // `at` is the event's start on the arrangement, and `boxStart`..`boxEnd`
+  // the pixels of the box the wave stays inside.
+  function paintWave(ctx, color, row, event, at, boxStart, boxEnd, left, width) {
+    const wave = waves.get(event.clip)
+    if (wave?.status !== 'ready' || !doc.tempo) return
+    const top = row.y + 16, bottom = row.y + row.height - 4, middle = (top + bottom) / 2, half = (bottom - top) / 2
+    const origin = secondsAtTick(doc.tempo, at)
+    const frameAt = px => event.offset + (secondsAtTick(doc.tempo, (left + px) / scale) - origin) / event.clip.secondsPerSample
+    const from = Math.max(0, Math.floor(boxStart), Math.floor(at * scale - left))
+    const to = Math.min(width, Math.ceil(boxEnd))
+    ctx.fillStyle = color
+    let a = frameAt(from)
+    for (let px = from; px < to; px++) {
+      const b = frameAt(px + 1)
+      const peak = peakBetween(wave.peaks, Math.max(a, event.offset), Math.min(b, event.offset + event.length))
+      if (peak) {
+        const high = middle - clamp(peak.high) * half, low = middle - clamp(peak.low) * half
+        ctx.fillRect(px, high, 1, Math.max(1, low - high))
+      }
+      a = b
+    }
+  }
+
+  // Float files may hold samples past full scale; they stop at the box.
+  const clamp = v => Math.max(-1, Math.min(1, v))
+
+  function paintLanes(colors, left, top, width, height) {
+    const ctx = context(el.canvas, width, height)
+    if (!ctx) return
+    ctx.translate(0, -top)
+    for (const row of layout.rows) {
+      if (row.y + row.height < top || row.y > top + height) continue
+      ctx.fillStyle = row.index % 2 ? colors.surface : colors.page
+      ctx.fillRect(0, row.y, width, row.height)
+      ctx.fillStyle = colors.grid
+      ctx.fillRect(0, row.y + row.height - 1, width, 1)
+    }
+    ctx.fillStyle = colors.grid
+    for (const bar of visibleBars(left, width)) ctx.fillRect(Math.round(bar.tick * scale - left), top, 1, height)
+    for (const row of layout.rows) {
+      if (row.y + row.height < top || row.y > top + height) continue
+      paintRow(ctx, colors, row, left, width)
+    }
+  }
+
+  function paintNow() {
+    frame = 0
+    if (!doc || host.hidden) return
+    const { scrollLeft, scrollTop, clientWidth, clientHeight } = el.lanes
+    if (!clientWidth || !clientHeight) return
+    // A view opened while hidden fits the song once it has a width.
+    if (!scale) setScale(0)
+    const colors = palette()
+    paintRuler(colors, scrollLeft, clientWidth)
+    paintLanes(colors, scrollLeft, scrollTop, clientWidth, clientHeight)
+    el.heads.style.transform = `translateY(${-scrollTop}px)`
+  }
+  const repaint = () => { if (!frame) frame = requestAnimationFrame(paintNow) }
+
+  // Zooming out stops where the whole song fits; the anchor keeps its tick.
+  function setScale(next, anchor = el.lanes.clientWidth / 2) {
+    const width = el.lanes.clientWidth
+    if (!width) return
+    const tick = scale ? (el.lanes.scrollLeft + anchor) / scale : 0
+    const fit = Math.max(1, width - 24) / end
+    scale = Math.min(maxPixelsPerTick, maxExtent / end, Math.max(fit, next))
+    el.extent.style.width = Math.ceil(end * scale) + 'px'
+    el.lanes.scrollLeft = tick * scale - anchor
+  }
+  function zoom(next, anchor) {
+    setScale(next, anchor)
+    repaint()
+  }
+  el.in.onclick = () => zoom(scale * 1.5)
+  el.out.onclick = () => zoom(scale / 1.5)
+  el.fit.onclick = () => zoom(0)
+  el.lanes.onscroll = repaint
+  el.lanes.addEventListener('wheel', e => {
+    if (!e.ctrlKey && !e.metaKey) return
+    e.preventDefault()
+    zoom(scale * Math.exp(-e.deltaY / 300), e.clientX - el.lanes.getBoundingClientRect().left)
+  }, { passive: false })
+  el.lanes.onpointermove = e => {
+    if (!scale) return
+    const r = el.lanes.getBoundingClientRect()
+    const tick = (e.clientX - r.left + el.lanes.scrollLeft) / scale, y = e.clientY - r.top + el.lanes.scrollTop
+    const row = layout?.rows.find(row => y >= row.y && y < row.y + row.height)
+    const hit = row?.events.findLast(e => tick >= e.start && tick <= (e.end ?? e.start) + 4 / scale)
+    el.readout.textContent = hit ? describe(row.track, hit) : ''
+  }
+  el.lanes.onpointerleave = () => { el.readout.textContent = '' }
+  const resized = new ResizeObserver(repaint)
+  resized.observe(el.lanes)
+  // A window moved to a screen of another pixel density resizes nothing, so
+  // a media query on the current density says when to repaint.
+  let ratio
+  function watchRatio() {
+    ratio?.removeEventListener('change', ratioChanged)
+    ratio = window.matchMedia?.(`(resolution: ${devicePixelRatio || 1}dppx)`)
+    ratio?.addEventListener('change', ratioChanged)
+  }
+  function ratioChanged() {
+    watchRatio()
+    repaint()
+  }
+  watchRatio()
+
+  // Positions show whole ticks, as Cubase does: an audio event that ends a hair
+  // before a bar line ends on it.
+  function where(tick) {
+    tick = Math.round(tick)
+    const p = grid.position(tick)
+    return grid.counted === 'bars' ? `${p.bar}.${p.beat}.${p.sixteenth}` : `${Math.floor(tick / ticksPerQuarter) + 1}박`
+  }
+  function describe(track, { event, start, end: stop }) {
+    const name = eventName(event), owner = track.name || track.kind
+    const parts = [owner, name === owner ? '' : name, where(start) + (stop !== null && stop > start ? ' – ' + where(stop) : '')]
+    if (doc.tempo) parts.push(clockText(secondsAtTick(doc.tempo, start)))
+    if (event.type === 'audio') {
+      parts.push(event.clip.file, (event.length * event.clip.secondsPerSample).toFixed(3) + ' s')
+      parts.push(waveNotes[waves.get(event.clip)?.status] ?? '')
+    }
+    return parts.filter(Boolean).join(' · ')
+  }
+
+  const waveNotes = { missing: '폴더에 파일 없음', error: '파일을 읽지 못함', rate: '클립과 샘플레이트가 다름' }
+
+  function audioClips() {
+    const clips = new Set()
+    for (const track of doc.tracks) for (const event of track.events) {
+      if (event.type === 'audio') clips.add(event.clip)
+      if (event.type === 'audio-part') for (const inner of event.events) clips.add(inner.clip)
+    }
+    return [...clips]
+  }
+
+  function waveSummary() {
+    const count = { ready: 0, loading: 0, missing: 0, error: 0, rate: 0 }
+    for (const wave of waves.values()) count[wave.status]++
+    const total = waves.size
+    el.waves.textContent = !total ? '' : [
+      count.loading ? `파형 읽는 중 ${total - count.loading}/${total}` : `파형 ${count.ready}/${total}`,
+      count.missing && `파일 없음 ${count.missing}`,
+      count.error && `읽지 못함 ${count.error}`,
+      count.rate && `샘플레이트 다름 ${count.rate}`,
+    ].filter(Boolean).join(' · ')
+  }
+
+  // Clips that name one file share one reading. Files are read one after
+  // another; each finished file shows at once.
+  async function readWaves(files) {
+    reading?.abort()
+    const request = reading = new AbortController()
+    waves = new Map()
+    const byFile = new Map(), index = indexFiles(files)
+    for (const clip of audioClips()) {
+      const file = matchClipFile(clip, index)
+      if (!file) { waves.set(clip, { status: 'missing' }); continue }
+      byFile.set(file, [...(byFile.get(file) ?? []), clip])
+      waves.set(clip, { status: 'loading' })
+    }
+    waveSummary()
+    for (const [file, clips] of byFile) {
+      let peaks = null
+      try { peaks = await filePeaks(file, { signal: request.signal }) } catch (error) {
+        if (request.signal.aborted) return
+        if (!(error instanceof AudioFileError || error instanceof DOMException)) throw error
+      }
+      if (request !== reading) return
+      for (const clip of clips) {
+        // A clip counts frames at its own rate; another rate would misplace them.
+        const status = !peaks ? 'error' : Math.abs(peaks.rate * clip.secondsPerSample - 1) > 1e-6 ? 'rate' : 'ready'
+        waves.set(clip, { status, peaks })
+      }
+      waveSummary()
+      repaint()
+    }
+    reading = null
+  }
+  el.pick.onclick = () => el.folder.click()
+  el.folder.onchange = () => {
+    const files = [...el.folder.files]
+    el.folder.value = ''
+    if (files.length) void readWaves(files)
+  }
+
+  function facts() {
+    const tempo = doc.tempo?.points, signatures = doc.signatures
+    const range = tempo ? bpmRange(tempo) : { low: 0, high: 0 }
+    const low = range.low.toFixed(3), high = range.high.toFixed(3)
+    const meter = s => s.numerator + '/' + s.denominator
+    const items = [
+      ['템포', !tempo ? '읽지 못함' : low === high ? low + ' BPM' : `${low}–${high} BPM · ${tempo.length - 1}번 바뀜`],
+      ['박자', !signatures ? '읽지 못함' : signatures.length === 1 ? meter(signatures[0])
+        : signatures.length <= 4 ? signatures.map(meter).join(' → ') : `${meter(signatures[0])} · ${signatures.length - 1}번 바뀜`],
+      ['길이', grid.counted === 'bars' ? `${grid.position(Math.max(0, Math.round(layout.last) - 1)).bar}마디` : `${Math.ceil(Math.round(layout.last) / ticksPerQuarter)}박`],
+      ['이벤트', String(layout.rows.reduce((sum, row) => sum + row.events.length, 0))],
+    ]
+    el.facts.replaceChildren(...items.flatMap(([term, value]) => {
+      const dt = document.createElement('dt'), dd = document.createElement('dd')
+      dt.textContent = term
+      dd.textContent = value
+      return [dt, dd]
+    }))
+  }
+
+  function heads() {
+    el.heads.replaceChildren(...layout.rows.map(row => {
+      const li = document.createElement('li')
+      li.style.height = row.height + 'px'
+      li.style.setProperty('--depth', row.track.depth)
+      li.style.setProperty('--track-color', trackColor(row.index))
+      li.dataset.kind = row.track.kind
+      const name = document.createElement('span')
+      name.textContent = row.track.name || row.track.kind
+      li.append(name)
+      if (row.track.name && row.track.name !== row.track.kind) {
+        const kind = document.createElement('small')
+        kind.textContent = row.track.kind
+        li.append(kind)
+      }
+      return li
+    }))
+  }
+
+  return {
+    show(next) {
+      // Work out the new layout before replacing the one on screen.
+      const nextGrid = barGrid(next.signatures), nextLayout = layoutRows(next.tracks, next.tempo)
+      const last = nextLayout.last || ticksPerQuarter * 16
+      doc = next
+      grid = nextGrid
+      layout = nextLayout
+      end = last + tailBars * grid.barLengthAt(last)
+      el.extent.style.height = layout.height + 'px'
+      el.lanes.scrollTo(0, 0)
+      reading?.abort()
+      reading = null
+      waves = new Map()
+      waveSummary()
+      el.audio.hidden = !audioClips().length
+      facts()
+      heads()
+      scale = 0
+      repaint()
+    },
+    repaint,
+    close() {
+      reading?.abort()
+      cancelAnimationFrame(frame)
+      resized.disconnect()
+      ratio?.removeEventListener('change', ratioChanged)
+      host.replaceChildren()
+    },
+  }
+}

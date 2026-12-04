@@ -13,10 +13,10 @@ let mediation ~config ~principal ~participation ~arguments ~handoff ~release_con
   | Lane_addon_call_context.Operator | Anonymous ->
       Error (refusal (Authority.Refused "DOS controller calls require a verified named host principal"))
   | Keeper who | Authenticated_agent who | Host_actor who ->
-      let admitted = Auth.with_credential_transaction config.Workspace.base_path (fun transaction ->
+      let admitted = Play_participation.with_lock ~base_path:config.Workspace.base_path (fun lock ->
         let target = if handoff then pass_target arguments else Ok None in
-        let admission = Authority.participation_refusal ~transaction ~config ~participation ~who in
-        let refused = if handoff then Authority.pass_refusal ~transaction ~config ~target else None in
+        let admission = Authority.participation_refusal ~lock ~config ~participation ~who in
+        let refused = if handoff then Authority.pass_refusal ~lock ~config ~target else None in
         match admission, refused with
         | Some reason, _ | None, Some reason -> Error (refusal reason)
         | None, None ->
@@ -25,7 +25,7 @@ let mediation ~config ~principal ~participation ~arguments ~handoff ~release_con
             | Ok observed_holder ->
                 let release = match observed_holder with
                   | Some holder when not (String.equal holder who) ->
-                      Authority.holder_left ~transaction ~config holder
+                      Authority.holder_left ~lock ~config holder
                   | Some _ | None -> None in
                 match target with
                 | Error message -> Error (refusal (Authority.Refused message))
@@ -33,8 +33,7 @@ let mediation ~config ~principal ~participation ~arguments ~handoff ~release_con
                     invoke (Some {Machine_controller_contract.observed_holder;release;handoff_target})) in
       match admitted with
       | Ok result -> result
-      | Error error -> Error (refusal
-          (Authority.Seats_unknown (Masc_domain.masc_error_to_string error)))
+      | Error detail -> Error (refusal (Authority.Seats_unknown detail))
 
 let dos_event_batch ~author = Machine_addon_events.create ~author ~relay:Machine_dos_host_events.relay
 
@@ -123,7 +122,7 @@ let call_with_participation ~principal ~config ~participation ~access ~reserved 
   Machine_addon_events.drain ();
   result
 
-let call = call_with_participation ~participation:Authority.Legacy_or_non_seat
+let call = call_with_participation ~participation:Authority.Unverified_caller
 
 (* Every host tool name: an Add-on export under one of them is never served. *)
 let host_tool_names () = List.map (fun (schema : Masc_domain.tool_schema) -> schema.name)
@@ -148,7 +147,7 @@ let call_shared_with_participation ~principal ~config ~participation ~name ~argu
             ~access ~reserved ~export ~arguments
 
 let call_shared =
-  call_shared_with_participation ~participation:Authority.Legacy_or_non_seat
+  call_shared_with_participation ~participation:Authority.Unverified_caller
 
 let call_shared_for_account_seat ~config ~who ~name ~arguments =
   call_shared_with_participation ~principal:(Lane_addon_call_context.Host_actor who)

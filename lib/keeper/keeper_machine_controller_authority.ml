@@ -1,5 +1,5 @@
 (** Workspace authority for machine controller liveness and handoff.
-    No emulator state is read or mutated here. Keep the credential transaction
+    No emulator state is read or mutated here. Keep the Play seat lock ({!Play_participation.with_lock})
     through the controller effect; publish events only after releasing it. *)
 
 type auth_mode =
@@ -24,7 +24,7 @@ let participation_departure = function
 (* A holder that is not a Keeper is a person or an invited player the
    authorization log knows (Play_seat.account_presence). Anything else holds
    the machine under a name nobody can use any more, so it is released. *)
-let account_departure ~transaction ~(config : Workspace.config) holder =
+let account_departure ~lock ~(config : Workspace.config) holder =
   match auth_mode ~config with
   | Self_declared | Unreadable _ -> None
   | Enforced ->
@@ -32,7 +32,7 @@ let account_departure ~transaction ~(config : Workspace.config) holder =
      | Play_seat.Not_multi_account | Play_seat.Account_holder_absent ->
        Some Machine_controller_contract.No_credential
      | Play_seat.Account_holder_present Play_seat.Browser_seat ->
-       Play_participation.read_for_seat ~transaction ~base_path:config.base_path ~name:holder
+       Play_participation.read_for_seat ~lock ~base_path:config.base_path ~name:holder
        |> participation_departure
      | Play_seat.Account_holder_present Play_seat.No_browser_seat -> None
      | Play_seat.Account_holder_expired -> Some Machine_controller_contract.Credential_expired
@@ -42,14 +42,14 @@ let account_departure ~transaction ~(config : Workspace.config) holder =
        None)
 ;;
 
-let holder_left ~transaction ~(config : Workspace.config) holder =
+let holder_left ~lock ~(config : Workspace.config) holder =
   match Keeper_registry.get_phase ~base_path:config.base_path holder with
   | Some (Paused | Stopped) -> Some Machine_controller_contract.Keeper_stopped
   | Some (Running | Draining | Restarting | Crashed | Offline) -> None
   | None ->
     (match Keeper_meta_store.read_meta config holder with
      | Ok (Some _) -> Some Machine_controller_contract.Keeper_stopped
-     | Ok None -> account_departure ~transaction ~config holder
+     | Ok None -> account_departure ~lock ~config holder
      | Error _ -> None)
 ;;
 
@@ -69,12 +69,12 @@ let cannot_read_auth_config detail = "cannot read the auth config: " ^ detail
    does not say whether seats are checked at all, so it refuses like
    [pass_refusal]. Callers without a play session (Keepers, Members,
    services) are always connected. *)
-type caller_participation = Legacy_or_non_seat | Verified_account_seat
+type caller_participation = Unverified_caller | Verified_account_seat
 
 let seated_name ~participation ~who =
   match participation with
   | Verified_account_seat -> Ok true
-  | Legacy_or_non_seat ->
+  | Unverified_caller ->
     (match Play_seat.account_presence who with
      | Play_seat.Account_holder_present Play_seat.Browser_seat -> Ok true
      | Play_seat.Account_holder_present Play_seat.No_browser_seat
@@ -84,7 +84,7 @@ let seated_name ~participation ~who =
      | Play_seat.Account_zone_uncertain detail -> Error ("cannot read the account zone: " ^ detail))
 ;;
 
-let participation_refusal ~transaction ~(config : Workspace.config) ~participation ~who =
+let participation_refusal ~lock ~(config : Workspace.config) ~participation ~who =
   match auth_mode ~config with
   | Self_declared -> None
   | Unreadable detail -> Some (Seats_unknown (cannot_read_auth_config detail))
@@ -93,7 +93,7 @@ let participation_refusal ~transaction ~(config : Workspace.config) ~participati
      | Error detail -> Some (Seats_unknown detail)
      | Ok false -> None
      | Ok true ->
-       (match Play_participation.read_for_seat ~transaction ~base_path:config.base_path ~name:who with
+       (match Play_participation.read_for_seat ~lock ~base_path:config.base_path ~name:who with
         | Ok Play_participation.Connected -> None
         | Ok Play_participation.Departed ->
           Some (Refused "DOS input after disconnect; reconnect the play session first")
@@ -104,7 +104,7 @@ let participation_refusal ~transaction ~(config : Workspace.config) ~participati
    can move it, so it is refused before anything happens. The caller supplies
    the target parsed by the same contract as the worker. Where a name may be
    self-declared there is no list to check it against. *)
-let pass_refusal ~transaction ~config ~target =
+let pass_refusal ~lock ~config ~target =
   match auth_mode ~config with
   | Self_declared -> None
   | Unreadable detail -> Some (Seats_unknown (cannot_read_auth_config detail))
@@ -113,7 +113,7 @@ let pass_refusal ~transaction ~config ~target =
     | Error message -> Some (Refused message)
     | Ok None -> None
     | Ok (Some target) ->
-      (match Play_seat.hand_to_in_transaction ~transaction config with
+      (match Play_seat.hand_to_under_lock ~lock config with
        | Error detail -> Some (Seats_unknown ("cannot tell who sits at the DOS machine: " ^ detail))
        | Ok names when List.mem target names -> None
        | Ok _ ->

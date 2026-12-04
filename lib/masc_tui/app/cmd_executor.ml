@@ -1292,6 +1292,7 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
      them under single-flight dedup. *)
   | Cmd.Get_chat_queue _ | Cmd.Get_chat_status _ ->
       None, Key_read (epoch, path, requested_at)
+  | Cmd.Get_shop_receipts { generation; _ } -> scoped (Printf.sprintf "#receipts=%d" generation)
   | Cmd.Get_keeper_items { generation; _ } -> scoped (Printf.sprintf "#wardrobe=%d" generation)
   | Cmd.Get_board_quarantines { generation; _ } ->
       Some (Printf.sprintf "%s#quarantines=%d" base generation),
@@ -1789,6 +1790,9 @@ let rec execute_get t ~epoch req =
                    ~decode:Wire_work.decode_gate_snapshot)
             in
             Msg.Http_reply { epoch; reply }
+        | Cmd.Get_shop_receipts { target; generation; before_seq } ->
+            let result = fetch_and_decode_get t ~path ~decode:(Wire_wardrobe.decode_receipts ?before_seq target) in
+            Msg.Http_reply { epoch; reply = Msg.Reply_shop_receipts { target; generation; before_seq; result } }
         | Cmd.Get_keeper_items { target; generation } ->
             let result = fetch_and_decode_get t ~path ~decode:(Wire_wardrobe.decode target) in
             Msg.Http_reply { epoch; reply = Msg.Reply_keeper_items { target; generation; result } }

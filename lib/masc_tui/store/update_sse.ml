@@ -503,10 +503,17 @@ let apply_dataset_invalidation (m : Model.t) ds =
         match ws with
         | Nav.Work -> [ get_cmd e (Cmd.Get_candle_ledger { limit = Some 50 }) ]
         | Nav.Keepers when Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_work_sandbox ->
-            View_fetches.fetches_for_current_view { m with work }
+            View_fetches.candle_account_fetches { m with work }
         | Nav.Pulse | Nav.Knowledge | Nav.Keepers | Nav.Runtime | Nav.Infra -> []
       in
       ({ m with work }, cmds)
+  | Wire_observer.Dataset_candle_shop_receipts ->
+      (match m.work.receipt_book with
+       | None -> m, []
+       | Some book ->
+           let book = { book with receipts = Observed.invalidate book.receipts } in
+           let next = { m with work = { m.work with receipt_book = Some book } } in
+           next, View_fetches.shop_receipt_fetches next)
   | Wire_observer.Dataset_gate ->
       (* Global attention surface always stays fresh. *)
       let work = Work_store.invalidate_gate m.work in

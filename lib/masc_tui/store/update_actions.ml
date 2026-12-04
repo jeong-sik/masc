@@ -1853,6 +1853,18 @@ let board_recovery_keeper (m : Model.t) =
   Option.bind (board_work_keeper m) (fun keeper ->
     if Board_recovery.shown ~keeper m.knowledge.board_recovery then Some keeper else None)
 
+let toggle_shop_receipts (m : Model.t) =
+  match active_wardrobe_target m with
+  | None -> m, []
+  | Some target ->
+    match Work_store.receipt_book_for target m.work with
+    | Some _ -> { m with work = { m.work with receipt_book = None } }, []
+    | None ->
+      let book : Work_store.receipt_book = { buyer = target; receipts = Observed.unreported; selected_receipt = None; next_before_seq = None } in
+      let next = { m with work = { m.work with receipt_book = Some book } } in
+      next, [Cmd.Http_get { epoch = m.epoch;
+        req = Cmd.Get_shop_receipts { target; generation = m.work.receipt_generation + 1; before_seq = None } }]
+
 let set_board_recovery (m : Model.t) board_recovery =
   { m with knowledge = { m.knowledge with board_recovery } }
 
@@ -8500,7 +8512,16 @@ and execute_action ~now (m : Model.t) action =
                 | Nav.Keepers when Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_work_sandbox ->
                     (match active_wardrobe_target m with
                      | Some target ->
-                         ({ m with work = Work_store.step_wardrobe_preview target dir m.work }, [])
+                         (match dir, Work_store.receipt_book_for target m.work with
+                          | Keymap.Prev, Some book ->
+                            (match Work_store.older_receipt_cursor book with
+                             | Some before_seq ->
+                               (m, [Cmd.Http_get { epoch = m.epoch;
+                                 req = Cmd.Get_shop_receipts { target;
+                                   generation = m.work.receipt_generation + 1; before_seq = Some before_seq } }])
+                             | None -> ({ m with work = Work_store.step_wardrobe_preview target dir m.work }, []))
+                          | (Keymap.Next, _ | Keymap.Prev, None) ->
+                            ({ m with work = Work_store.step_wardrobe_preview target dir m.work }, []))
                      | None -> (m, []))
                 | Nav.Knowledge
                   when Nav.equal_knowledge_tab m.knowledge.active_tab

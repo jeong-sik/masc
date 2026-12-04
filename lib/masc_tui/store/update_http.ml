@@ -2367,6 +2367,47 @@ let apply_http_reply ~now (m : Model.t) reply =
                { x with tool_approvals = settle_failed_read x.tool_approvals })))
         ~source:Health.Source_client_http ~ko:"도구 승인 대기 조회"
         ~en:"Tool approvals fetch" err
+  | Msg.Reply_shop_receipts { target; generation; before_seq; result } ->
+      (match Work_store.receipt_book_for target m.work with
+       | Some book when generation = m.work.receipt_generation
+                        && Model.wardrobe_target ~keeper:target.keeper m = Some target ->
+           (* A receipt event that arrived while this read was out asks a newer
+              question; the read deferred it, so its answer must ask again. *)
+           let noticed = Observed.noticed book.receipts in
+           let book =
+             match result with
+             | Ok page -> Work_store.settle_receipt_page ~observed_at:now ~before_seq page book
+             | Error err ->
+               let book =
+                 match err with
+                 | Msg.Http_error { status = (401 | 403); _ } | Msg.Workspace_mismatch _ ->
+                   { book with receipts = Observed.unreported;
+                     selected_receipt = None; next_before_seq = None }
+                 | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ -> book
+               in
+               let failure = match err with
+                 | Msg.Http_error { status = 503; body; _ } when Wire_wardrobe.receipts_rebuilding body ->
+                     let reason = Say.resolve m.lang (Say.make ~ko:"영수증 이력을 복구하고 있습니다."
+                         ~en:"Purchase receipts are being rebuilt.") in
+                     Observed.failure ~reason ~retryable:true ~at:now
+                 | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ ->
+                     Msg.read_failure ~request:(Say.make ~ko:"구매 영수증" ~en:"Purchase receipts") ~at:now err
+               in
+               { book with receipts = Observed.settle (Observed.answer_failed failure) book.receipts }
+           in
+           let next = { m with work = { m.work with receipt_book = Some book } } in
+           let follow_up =
+             match result with
+             | Ok _ ->
+                 if Observed.is_stale book.receipts
+                 then View_fetches.fetches_for_current_view next else []
+             | Error (Msg.Http_error { status = (401 | 403); _ } | Msg.Workspace_mismatch _) -> []
+             | Error (Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _) ->
+                 (* Once: a failure with no notice behind it asks nothing more. *)
+                 if noticed then View_fetches.shop_receipt_fetches next else []
+           in
+           next, follow_up
+       | Some _ | None -> m, [])
   | Msg.Reply_keeper_items { target; generation; result } ->
       (match m.work.wardrobe with
        | Some (held, obs) when target = held && generation = m.work.wardrobe_generation

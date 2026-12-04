@@ -231,6 +231,41 @@ let candle_ledger_reqs ~force (m : Model.t) acc =
   in
   add_if due (Cmd.Get_candle_ledger { limit = Some 50 }) acc
 
+let shop_receipt_reqs ~force ~name (m : Model.t) requests =
+  match m.work.receipt_book with
+  | Some book when Model.wardrobe_target ~keeper:name m = Some book.buyer ->
+      let due = match book.receipts with
+        | Observed.Loading _ | Value { reading = Reading _; _ } -> false
+        | Value { reading = Read_failed { retryable = false; _ }; _ } -> force
+        | (Value { reading = (Idle | Read_failed { retryable = true; _ }); _ }
+          | Absent | Failed _ | Unreported) as receipts -> needs_fetch ~force receipts
+      in
+      add_if due (Cmd.Get_shop_receipts
+        { target = book.buyer; generation = m.work.receipt_generation + 1; before_seq = None }) requests
+  | None | Some _ -> requests
+
+let wardrobe_reqs ~force ~name (m : Model.t) requests =
+  match Model.wardrobe_target ~keeper:name m with
+  | None -> requests
+  | Some target ->
+      let obs = Work_store.wardrobe_for target m.work in
+      add_if (needs_fetch ~force obs && not (Observed.is_loading obs))
+        (Cmd.Get_keeper_items { target; generation = m.work.wardrobe_generation + 1 }) requests
+
+let visible_wardrobe_fetches reqs (m : Model.t) =
+  match Model.selected_keeper_name m with
+  | Some name when Nav.equal_workspace m.nav.workspace Nav.Keepers
+                   && not (Model.is_personal_keepers_mode m)
+                   && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_work_sandbox
+                   && not (Board_recovery.shown ~keeper:name m.knowledge.board_recovery) ->
+      List.map (fun req -> Cmd.Http_get { epoch = m.epoch; req }) (reqs ~name m [])
+  | Some _ | None -> []
+
+let candle_account_fetches = visible_wardrobe_fetches (fun ~name m requests ->
+  requests |> wardrobe_reqs ~force:false ~name m |> candle_ledger_reqs ~force:false m)
+
+let shop_receipt_fetches = visible_wardrobe_fetches (shop_receipt_reqs ~force:false)
+
 (* The keeper-costs window every view asks for: the server's default and
    maximum (Dashboard_http_keeper_feeds.keeper_costs_max_window_minutes), so
    one response serves the Keepers table, the keeper dive and Runtime. *)
@@ -738,12 +773,8 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
       |> add_if
            (needs_fetch ~force m.work.schedules)
            (Cmd.Get_schedules { cursor = None })
-      |> (fun requests -> match Model.wardrobe_target ~keeper:name m with
-          | None -> requests
-          | Some target ->
-              let obs = Work_store.wardrobe_for target m.work in
-              add_if (needs_fetch ~force obs && not (Observed.is_loading obs))
-                (Cmd.Get_keeper_items { target; generation = m.work.wardrobe_generation + 1 }) requests)
+      |> shop_receipt_reqs ~force ~name m
+      |> wardrobe_reqs ~force ~name m
       |> add_if sandbox_needed (Cmd.Get_keeper_sandbox { keeper = name })
       |> candle_ledger_reqs ~force m
   | Nav.Keeper_config ->

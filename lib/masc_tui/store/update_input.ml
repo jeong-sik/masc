@@ -2013,6 +2013,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                             Nav.Keeper_memory ->
                     Update_actions.execute_action ~now m
                       Keymap.Open_personal_memory
+                | Some "%" -> Update_actions.toggle_shop_receipts m
                 | Some _ | None -> (m, []))
             | Nav.Knowledge -> (
                 match printable_char with

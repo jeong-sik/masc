@@ -33,6 +33,12 @@ val overlay_fetches : Model.t -> Cmd.t list
     workspace or dive, so a reply that leaves its slots stale asks for these
     wherever the overlay is. *)
 
+val candle_account_fetches : Model.t -> Cmd.t list
+(** Refresh the visible Keeper wardrobe and its Candle ledger. *)
+
+val shop_receipt_fetches : Model.t -> Cmd.t list
+(** Refresh the first page of a visible receipt book on a projection change. *)
+
 val chat_status_fetches : keeper:string -> Model.t -> Cmd.t list
 (** Detached nonterminal requests are reconciled by their own operation ids. *)
 

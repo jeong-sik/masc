@@ -21,6 +21,8 @@ val send_personal_memory_retraction :
 (** Send the open confirmation: its exact [memory_id] with the typed reason,
     under a new [plan_id]. A blank reason sends nothing. *)
 
+val toggle_shop_receipts : Model.t -> Model.t * Cmd.t list
+
 val apply_staged_tui_pref_if_needed :
   now:Clock.Mono.t ->
   key:string ->

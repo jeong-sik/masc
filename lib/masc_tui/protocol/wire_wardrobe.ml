@@ -1,5 +1,14 @@
 type target = { keeper : string; workspace : string }
 
+type receipt = {
+  seq : int;
+  at : string;
+  item : Keeper_portrait_item.t;
+  amount_milli : int;
+}
+
+type receipt_page = { rows : receipt list; next_before_seq : int option }
+
 type entry = { item : Keeper_portrait_item.t; price_milli : int option }
 type account = {
   balance_milli : int;
@@ -31,6 +40,55 @@ let milli json field =
   match int_of_string_opt raw with
   | Some n when n >= 0 && String.equal (string_of_int n) raw -> Ok n
   | Some _ | None -> Error (field ^ " must be nonnegative decimal milli-Candles")
+
+let receipts_path ?before_seq target =
+  let path = "/api/v1/keepers/" ^ percent_encode target.keeper ^ "/shop-receipts" in
+  match before_seq with
+  | None -> path
+  | Some seq -> path ^ "?before_seq=" ^ string_of_int seq
+
+let decode_receipts ?before_seq target json =
+  let* buyer = required_nonblank_string json "keeper" in
+  if not (String.equal buyer target.keeper) then Error "receipt book belongs to another Keeper"
+  else
+    let receipt json =
+      let* seq = required_int_field json "seq" in
+      let* at = required_string_field json "at" in
+      let* _ = parse_rfc3339_unix at in
+      let* id = required_string_field json "item" in
+      let* item = item id in
+      let* amount_milli = milli json "amount_milli" in
+      if seq <= 0 then Error "invalid purchase sequence"
+      else Ok { seq; at; item; amount_milli }
+    in
+    let* rows = required_list_field json "receipts" in
+    let* rows = decode_list "receipts" receipt rows in
+    let rec ordered = function
+      | [] | [_] -> true
+      | a :: (b :: _ as rest) -> a.seq > b.seq && ordered rest
+    in
+    let* next_before_seq = required_nullable_int_field json "next_before_seq" in
+    let* () =
+      match next_before_seq with
+      | None -> Ok ()
+      | Some seq ->
+        (match List.rev rows with
+         | last :: _ when last.seq = seq -> Ok ()
+         | _ -> Error "purchase cursor must match the final purchase")
+    in
+    let within_cursor =
+      match before_seq, rows with
+      | Some seq, first :: _ -> first.seq < seq
+      | Some _, [] | None, _ -> true
+    in
+    if ordered rows && within_cursor then Ok { rows; next_before_seq }
+    else Error "purchase sequences must descend uniquely before the requested cursor"
+
+let receipts_rebuilding body =
+  match Yojson.Safe.from_string body with
+  | `Assoc fields -> List.assoc_opt "error" fields = Some (`String "candle_receipts_rebuilding")
+  | _ -> false
+  | exception Yojson.Json_error _ -> false
 
 let catalog_entry json =
   let* id = required_string_field json "id" in

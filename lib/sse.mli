@@ -27,6 +27,12 @@ type broadcast_target =
       instance from the source's admitted workspace before an operation;
       reading it later does not identify that operation's owner. *)
   | Presence_only
+  | Account_observers
+  (** No registered session, of any kind, and no external subscriber: only
+      the publication inputs ({!subscribe_publication_inputs}) and
+      {!replay_after_for_account_observer}. The account observer stream reads
+      those and shows each event to the callers the event's own rules admit,
+      so an event a hub session must not see goes here. *)
 
 type delivery_audience =
   | Broadcast_audience of broadcast_target
@@ -290,9 +296,10 @@ val subscribe_publication_inputs :
   ?observer_instance_id:string ->
   (external_event -> unit) -> (unit -> unit)
 (** Observe committed observer publications inside the server, including
-    [broadcast_to_sse_observers] which bypasses external transports.
+    [broadcast_to_sse_observers] which bypasses external transports, and
+    [Account_observers], which reaches no external subscriber.
     This is a synchronous after-publication hook, with the same instance and
-    visibility selection as external subscribers. It adds no
+    visibility selection as external subscribers otherwise. It adds no
     queue, replay log or transport registration. Presence-only publications
     never call it. Subscribe before the initial authoritative read.
 
@@ -310,7 +317,8 @@ val subscribe_external :
   -> unit
 (** An [Instance_observers] event reaches only a subscriber with the matching
     Observer instance; subscribers must derive that instance from their
-    admitted workspace. Every other target reaches every subscriber. *)
+    admitted workspace. [Account_observers] reaches none. Every other target
+    reaches every subscriber. *)
 val unsubscribe_external : string -> unit
 val external_subscriber_count : unit -> int
 val external_subscriber_count_with_prefix : string -> int
@@ -341,6 +349,12 @@ val replay_after_for_session :
     {!register}, still registered under this session and [kind]. An absent or
     stale id, or a session replaced by different credentials, receives only
     unrestricted/shared events. *)
+
+val replay_after_for_account_observer : observer_instance_id:string -> int -> replay
+(** Replay-buffer lookup for the account observer stream, read from one
+    snapshot: what its publication input of [observer_instance_id] received
+    live: an Observer's broadcasts and the [Account_observers] events, read
+    without an identity, so only unrestricted/shared ones. *)
 
 type replay_handoff
 

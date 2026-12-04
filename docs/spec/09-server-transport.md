@@ -232,10 +232,14 @@ type broadcast_target =
   | Observers
   | Instance_observers of string
   | Presence_only
+  | Account_observers
 ```
 
 서버 프로세스 하나는 base path 하나만 맡는다. 그래서 대상은 세션 종류로 고르고,
 `Instance_observers` 는 Observer 가 등록한 workspace instance 로 한 번 더 고른다.
+`Account_observers` 는 어느 세션에도 가지 않는다. 외부 구독자도 받지 않는다.
+서버 안의 publication input 과 계정 observer stream(`/api/v1/auth/events`)의 replay 만 받는다.
+그 stream 이 호출자마다 이벤트를 보일지 판정하므로, 허브 세션에 가면 안 되는 이벤트를 이 대상으로 보낸다.
 
 `broadcast json`은 `broadcast_to All json`과 동일하다.
 

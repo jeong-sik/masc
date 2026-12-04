@@ -774,7 +774,7 @@ let walk ~language ~keeper_root file =
   touch_file file;
   match
     Document.read ~runner:local_runner ~keeper_root ~path:file ~language
-      ~question:Lsp_questions.Hover ~program:"/bin/sh"
+      ~question:(Some Lsp_questions.Hover) ~program:"/bin/sh"
   with
   | Ok { Document.project = Document.Project { root; _ }; _ } -> Ok root
   | Ok { Document.project = Document.No_project { markers }; _ } -> Error markers
@@ -829,7 +829,7 @@ let test_a_file_outside_the_keeper_root_is_refused () =
   touch_file file;
   match
     Document.read ~runner:local_runner ~keeper_root ~path:file ~language:ocaml
-      ~question:Lsp_questions.Hover ~program:"/bin/sh"
+      ~question:(Some Lsp_questions.Hover) ~program:"/bin/sh"
   with
   | Error (Document.Refused Keeper_sandbox_read_backend.Outside_root) -> ()
   | Error _ -> fail "refused for another reason"

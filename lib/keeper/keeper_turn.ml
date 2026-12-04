@@ -608,7 +608,10 @@ let run_keeper_invocation_turn_admitted_inner
       in
       let turn_task_id = Printf.sprintf "keeper_turn_%s_%d"
         name (int_of_float (Time_compat.now () *. 1000.0)) in
-      let turn_tracker = Progress.start_tracking ~task_id:turn_task_id ~total_steps:5 () in
+      let turn_tracker =
+        Progress.start_tracking ~task_id:turn_task_id
+          ~about:(Keeper_event_topic.of_keeper_name name) ~total_steps:5 ()
+      in
       Progress.Tracker.step turn_tracker ~message:"Preparing keeper turn configuration" ();
       let selected_runtime = match native_resume with
         | Some resumed -> Ok (Keeper_direct_native_continuation.runtime_id resumed)

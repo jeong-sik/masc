@@ -70,9 +70,10 @@ type sample = {
           first attempt). *)
 }
 
-val set_broadcast_hook : (Yojson.Safe.t -> unit) -> unit
+val set_broadcast_hook : (about:Sse_about.t -> Yojson.Safe.t -> unit) -> unit
 (** [set_broadcast_hook f] registers a function to broadcast telemetry samples
-    via SSE. Used to decouple the [Sse] module. *)
+    via SSE. Used to decouple the [Sse] module. A sample names no agent, so it
+    is sent about [Workspace]. *)
 
 val record : sample -> unit
 (** [record s] appends [s] to the runtime-lane ring after normalizing

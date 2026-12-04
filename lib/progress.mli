@@ -33,24 +33,31 @@ val progress_to_jsonrpc : progress -> Yojson.Safe.t
 module Tracker : sig
   type t = {
     task_id : string;
+    about : Sse_about.t option;
+        (** What the task is about. [None]: its producer could not name it,
+            so no notification is sent. *)
     mutable current : float;
     total_steps : int;
     mutable completed_steps : int;
     start_time : float;
   }
 
-  val create : task_id:string -> ?total_steps:int -> unit -> t
+  val create : task_id:string -> about:Sse_about.t option -> ?total_steps:int -> unit -> t
   val step : t -> ?message:string -> unit -> unit
   val complete : t -> ?message:string -> unit -> unit
 end
 
 (** {1 State management} *)
 
-val set_sse_callback : (Yojson.Safe.t -> unit) -> unit
+val set_sse_callback : (about:Sse_about.t -> Yojson.Safe.t -> unit) -> unit
 val notify :
-  task_id:string -> progress:float -> ?message:string ->
+  task_id:string -> about:Sse_about.t option -> progress:float -> ?message:string ->
   ?estimated_remaining:float -> unit -> unit
-val start_tracking : task_id:string -> ?total_steps:int -> unit -> Tracker.t
+(** Sends nothing when [about] is [None]: the producer could not name what the
+    task is about and has logged that (RFC keeper-events-reach-their-readers
+    D1). *)
+val start_tracking :
+  task_id:string -> about:Sse_about.t option -> ?total_steps:int -> unit -> Tracker.t
 val get_tracker : string -> Tracker.t option
 val stop_tracking : string -> unit
 

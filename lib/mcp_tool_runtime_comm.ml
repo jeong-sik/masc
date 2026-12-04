@@ -122,7 +122,8 @@ let handle_broadcast ~tool_name ~start_time ~sender_origin (ctx : context) : too
         `Assoc (Otel_trace_context.inject_json notification_fields trace_context)
       in
       project_auxiliary "sse" (fun () ->
-        Mcp_server.sse_broadcast state notification);
+        (* masc/broadcast is a message to the workspace. *)
+        Mcp_server.sse_broadcast state ~about:Sse_about.Workspace notification);
       project_auxiliary "subscriptions" (fun () ->
         Subscriptions.push_event_to_sessions notification);
       project_auxiliary "notification" (fun () ->

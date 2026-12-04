@@ -8,12 +8,6 @@ type operation_context = {
   json : Yojson.Safe.t;
 }
 
-type worker_context = {
-  tone_rank : int;
-  last_signal_ts : float;
-  json : Yojson.Safe.t;
-}
-
 type continuity_context = {
   tone_rank : int;
   last_signal_ts : float;

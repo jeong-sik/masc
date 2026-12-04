@@ -31,8 +31,8 @@ let keeper_row ?(paused = false) ?(quiet_reason = `Null) () =
       "quiet_reason", quiet_reason]]
 ;;
 
-let next_deadline ~now_ts ?(agents = []) ?(keepers = []) () =
-  Builders.next_policy_change_unix ~now_ts ~agents ~messages:[] ~keepers
+let next_deadline ~now_ts ?(keepers = []) () =
+  Builders.next_policy_change_unix ~now_ts ~keepers
 ;;
 
 let test_continuity_deadline_matches_the_rendered_policy () =
@@ -50,26 +50,6 @@ let test_continuity_deadline_matches_the_rendered_policy () =
     None (next_deadline ~now_ts:due ~keepers:[row] ());
   check (option (float 0.0)) "operator pause has no action-age deadline"
     None (next_deadline ~now_ts:before ~keepers:[keeper_row ~paused:true ()] ())
-;;
-
-let test_agent_quiet_deadline_changes_the_visible_brief () =
-  let agent : Masc_domain.agent = {
-    id = None; name = "deadline-agent"; agent_type = "review";
-    status = Masc_domain.Active; capabilities = []; current_task = None;
-    session_bound_at = source_iso; last_seen = source_iso; meta = None } in
-  let boundary = source_time +. Env_config.Dashboard.signal_quiet_sec in
-  let due = match next_deadline ~now_ts:boundary ~agents:[agent] () with
-    | Some at -> at | None -> fail "the quiet transition was lost" in
-  check bool "strict source-age boundary stays owed" true (due > boundary);
-  let briefs now_ts = Builders.build_worker_support_briefs
-      ~now_ts ~tasks:[] ~agents:[agent] ~messages:[] in
-  check int "the exact boundary is still watching" 0 (List.length (briefs boundary));
-  check int "the returned boundary makes the actual quiet brief visible" 1
-    (List.length (briefs due));
-  check (option (float 0.0)) "fully stale agent has no perpetual freshness scan"
-    None (next_deadline
-      ~now_ts:(source_time +. Env_config.Dashboard.signal_stale_sec +. 1.0)
-      ~agents:[agent] ())
 ;;
 
 let test_startup_boundary_stays_owed_when_assembly_crossed_it () =
@@ -125,8 +105,6 @@ let () =
     ; "source deadlines", [
         test_case "continuity deadline changes the actual policy" `Quick
           test_continuity_deadline_matches_the_rendered_policy;
-        test_case "quiet signal deadline changes the visible brief" `Quick
-          test_agent_quiet_deadline_changes_the_visible_brief;
         test_case "startup edge crossed during assembly stays owed" `Quick
           test_startup_boundary_stays_owed_when_assembly_crossed_it;
         test_case "current metadata reads Current and preserves read failure" `Quick

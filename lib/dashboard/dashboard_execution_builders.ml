@@ -33,12 +33,6 @@ let keeper_execution_state_to_string = function
   | Exec_warning -> "warning"
   | Exec_healthy -> "healthy"
 
-(** Signal-age guardrail thresholds (seconds).
-    SSOT: [Env_config.Dashboard] module (configurable via env vars). *)
-let signal_stale_sec = Env_config.Dashboard.signal_stale_sec
-let signal_quiet_sec = Env_config.Dashboard.signal_quiet_sec
-let signal_live_sec  = Env_config.Dashboard.signal_live_sec
-
 (** Keeper action-age threshold (seconds).
     SSOT: [Env_config.Dashboard] module. *)
 let keeper_action_stale_sec = Env_config.Dashboard.keeper_action_stale_sec
@@ -49,157 +43,6 @@ let keeper_action_stale_sec = Env_config.Dashboard.keeper_action_stale_sec
    Task. *)
 let task_assignee (task : Masc_domain.task) =
   Masc_domain.task_performer_of_status task.task_status
-
-module Agent_name_map = Set_util.StringMap
-
-let last_message_map messages =
-  List.fold_left
-    (fun acc (message : Masc_domain.message) ->
-       let key = String.lowercase_ascii (String.trim message.from_agent) in
-       match Masc_domain.parse_iso8601_opt message.timestamp with
-       | None -> acc
-       | Some ts ->
-         (match Agent_name_map.find_opt key acc with
-          | Some (existing_ts, _) when existing_ts >= ts -> acc
-          | _ -> Agent_name_map.add key (ts, message) acc))
-    Agent_name_map.empty
-    messages
-
-let active_task_counts ~agents tasks =
-  (* Index only names this render will read. An unlisted assignee must not
-     grow the index, and task ownership is case-sensitive even though the
-     message lookup above normalizes sender names. *)
-  let counts =
-    List.fold_left
-      (fun counts (agent : Masc_domain.agent) ->
-        Agent_name_map.add agent.name 0 counts)
-      Agent_name_map.empty agents
-  in
-  List.fold_left
-    (fun counts (task : Masc_domain.task) ->
-      match task.task_status with
-      | Claimed { assignee; _ } | InProgress { assignee; _ } ->
-        Agent_name_map.update assignee (Option.map Int.succ) counts
-      | Todo | AwaitingVerification _ | Done _ | Cancelled _ -> counts)
-    counts tasks
-
-let worker_state_of_agent
-    ~(now_ts : float)
-    ~(messages_by_agent : (float * Masc_domain.message) Agent_name_map.t)
-    ~(active_task_count : int)
-    (agent : Masc_domain.agent) : worker_context =
-  let key = String.lowercase_ascii (String.trim agent.name) in
-  let message_opt = Agent_name_map.find_opt key messages_by_agent in
-  let last_seen_ts =
-    Dashboard_utils.parse_iso_opt (String_util.trim_nonempty agent.last_seen) |> Option.value ~default:0.0
-  in
-  let last_message_ts =
-    match message_opt with
-    | Some (ts, _) -> ts
-    | None -> 0.0
-  in
-  let last_signal_ts = Float.max last_seen_ts last_message_ts in
-  let last_signal_at =
-    if last_signal_ts <= 0.0 then None
-    else if last_message_ts >= last_seen_ts then
-      match message_opt with
-      | Some (_, message) -> String_util.trim_nonempty message.timestamp
-      | None -> String_util.trim_nonempty agent.last_seen
-    else
-      String_util.trim_nonempty agent.last_seen
-  in
-  let signal_age_s =
-    if last_signal_ts > 0.0 then max 0.0 (now_ts -. last_signal_ts)
-    else infinity
-  in
-  let signal_truth =
-    if last_signal_ts <= 0.0 then
-      "absent"
-    else if signal_age_s <= signal_live_sec then
-      "live"
-    else
-      "stale"
-  in
-  let evidence_source =
-    if last_message_ts > 0.0 && last_message_ts >= last_seen_ts then
-      "message"
-    else if last_seen_ts > 0.0 then
-      "presence"
-    else
-      "none"
-  in
-  let recent_output_preview =
-    match message_opt with
-    | Some (_, message) -> String_util.trim_nonempty (compact_text message.content)
-    | None -> None
-  in
-  let has_work =
-    Option.is_some (String_util.trim_nonempty (Option.value ~default:"" agent.current_task))
-    || active_task_count > 0
-  in
-  let status_string = Masc_domain.string_of_agent_status agent.status in
-  let (state, tone, note) =
-    match agent.status with
-    | Masc_domain.Inactive ->
-        ( "offline",
-          Tone_bad,
-          if last_signal_ts > 0.0 then "Offline or inactive" else "No recent presence" )
-    | Masc_domain.Busy | Masc_domain.Active | Masc_domain.Listening ->
-        if signal_age_s > signal_stale_sec then
-          ( "quiet",
-            Tone_bad,
-            if has_work then "Working without a fresh signal" else "No fresh agent signal" )
-        else if has_work then
-          if signal_age_s > signal_quiet_sec then
-            ("quiet", Tone_warn, "Execution looks quiet for too long")
-          else
-            ("working", Tone_ok, "Task and live signal aligned")
-        else if signal_age_s > signal_quiet_sec then
-          ("quiet", Tone_warn, "Quiet but still reachable")
-        else
-          ("watching", Tone_ok, "Standing by for the next task")
-  in
-  let focus =
-    match String_util.trim_nonempty (Option.value ~default:"" agent.current_task) with
-    | Some value -> value
-    | None ->
-        if active_task_count > 0 then
-          Printf.sprintf "%d claimed tasks waiting for explicit current_task"
-            active_task_count
-        else
-          Option.value ~default:"Idle / waiting for assignment" recent_output_preview
-  in
-  {
-    tone_rank = Dashboard_utils.tone_rank tone;
-    last_signal_ts;
-    json =
-      `Assoc
-        [
-          ("name", `String agent.name);
-          ("keeper_name",
-            match agent.meta with
-            | Some meta -> Json_util.string_opt_to_json meta.keeper_name
-            | None -> `Null);
-          ("keeper_id",
-            match agent.meta with
-            | Some meta -> Json_util.string_opt_to_json meta.keeper_id
-            | None -> `Null);
-          ("status", `String status_string);
-          ("tone", `String (Dashboard_utils.string_of_tone tone));
-          ("state", `String state);
-          ("note", `String note);
-          ("focus", `String focus);
-          ("last_signal_at", Json_util.string_opt_to_json last_signal_at);
-          ("last_signal_age_sec", if Float.is_finite signal_age_s then `Int (int_of_float signal_age_s) else `Null);
-          ("signal_truth", `String signal_truth);
-          ("evidence_source", `String evidence_source);
-          ("active_task_count", `Int active_task_count);
-          ("emoji", `String agent_emoji);
-          ("koreanName", `String agent.name);
-          ("model", `Null);
-          ("recent_output_preview", Json_util.string_opt_to_json recent_output_preview);
-        ];
-  }
 
 let continuity_liveness_of_keeper keeper =
   let open Result.Syntax in
@@ -455,24 +298,6 @@ let build_operation_contexts ~(tasks : Masc_domain.task list) =
          if by_tone <> 0 then by_tone
          else Float.compare right.last_seen_ts left.last_seen_ts)
 
-let build_worker_support_briefs ~(now_ts : float) ~(tasks : Masc_domain.task list)
-    ~(agents : Masc_domain.agent list) ~(messages : Masc_domain.message list) :
-    worker_context list =
-  match agents with
-  | [] -> []
-  | _ :: _ ->
-  let messages_by_agent = last_message_map messages in
-  let counts = active_task_counts ~agents tasks in
-  agents
-  |> List.map (fun (agent : Masc_domain.agent) ->
-         let active_task_count = Agent_name_map.find agent.name counts in
-         worker_state_of_agent ~now_ts ~messages_by_agent ~active_task_count agent)
-  |> List.filter (fun (row : worker_context) -> string_field "tone" row.json <> "ok")
-  |> List.sort (fun (left : worker_context) (right : worker_context) ->
-         let by_tone = Int.compare right.tone_rank left.tone_rank in
-         if by_tone <> 0 then by_tone
-         else Float.compare right.last_signal_ts left.last_signal_ts)
-
 (* A declaration row is a Keeper that has never booted: it has no runtime
    health for [continuity_row_of_keeper] to read, so it has no continuity. The
    health guard there stays strict for every runtime row: a row it cannot read
@@ -502,31 +327,16 @@ let earlier_deadline left right =
   | Some left, Some right -> Some (Float.min left right)
 ;;
 
-let next_policy_change_unix ~now_ts ~agents ~messages ~keepers =
-  let age_deadline ~strict ~since ~threshold =
+let next_policy_change_unix ~now_ts ~keepers =
+  let age_deadline ~since ~threshold =
     if since <= 0.0 || not (Float.is_finite since && Float.is_finite threshold)
     then None
     else
       let age = Float.max 0.0 (now_ts -. since) in
-      if (if strict then age > threshold else age >= threshold) then None
+      if age >= threshold then None
       else
         let at = since +. threshold in
-        let at = if strict then Float.next_after at infinity else at in
         if Float.is_finite at then Some at else None
-  in
-  let messages_by_agent = last_message_map messages in
-  let next_agent next (agent : Masc_domain.agent) =
-    let seen = Dashboard_utils.parse_iso_opt (String_util.trim_nonempty agent.last_seen)
-      |> Option.value ~default:0.0 in
-    let message = Agent_name_map.find_opt
-        (String.lowercase_ascii (String.trim agent.name)) messages_by_agent
-      |> Option.fold ~none:0.0 ~some:fst in
-    let since = Float.max seen message in
-    let thresholds = match agent.status with
-      | Masc_domain.Inactive -> [signal_live_sec]
-      | Active | Busy | Listening -> [signal_live_sec; signal_quiet_sec; signal_stale_sec] in
-    List.fold_left (fun next threshold ->
-      earlier_deadline next (age_deadline ~strict:true ~since ~threshold)) next thresholds
   in
   let next_keeper next keeper =
     let last_action = Dashboard_utils.parse_iso_opt
@@ -540,7 +350,7 @@ let next_policy_change_unix ~now_ts ~agents ~messages ~keepers =
           |> Dashboard_utils.parse_iso_opt |> Option.value ~default:0.0 in
     let next = match continuity_liveness_of_keeper keeper with
       | Ok Cl_live -> earlier_deadline next
-          (age_deadline ~strict:false ~since ~threshold:keeper_action_stale_sec)
+          (age_deadline ~since ~threshold:keeper_action_stale_sec)
       | Ok (Cl_offline | Cl_paused | Cl_failing) | Error _ -> next in
     match Keeper_status_runtime.keeper_quiet_reason_of_string_opt
         (string_field "quiet_reason" (member_assoc "diagnostic" keeper)) with
@@ -556,5 +366,5 @@ let next_policy_change_unix ~now_ts ~agents ~messages ~keepers =
        | Some _ | None -> next)
     | Some (Proactive_disabled | Keepalive_not_running | Never_started) | None -> next
   in
-  List.fold_left next_keeper (List.fold_left next_agent None agents) keepers
+  List.fold_left next_keeper None keepers
 ;;

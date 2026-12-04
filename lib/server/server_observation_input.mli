@@ -83,7 +83,8 @@ type t =
       (** An actual approval audit row; no tool arguments or decision text. *)
   | Workspace_agent_signal of { agent : string }
       (** An original source-dated agent record changed; heartbeat-only writes
-          affect execution signal policy without changing the Clients roster. *)
+          move the [last_seen] the execution [agents] section carries without
+          changing the Clients roster. *)
   | Workspace_messages of {
       request_id : string;
       mention_delivery : Masc_domain.message_mention_delivery;

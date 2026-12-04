@@ -100,18 +100,11 @@ let execution_summary_json execution_json =
     | _ -> []
   in
   let execution_operation_briefs = json_list_field "operation_briefs" execution_json in
-  let execution_worker_support = json_list_field "worker_support_briefs" execution_json in
   let execution_continuity = json_list_field "continuity_briefs" execution_json in
   let execution_keepers = json_list_field "keepers" execution_json in
   `Assoc
     [
       ("active_operations", `Int (List.length execution_operation_briefs));
-      ( "worker_alerts",
-        `Int
-          (count_where execution_worker_support (fun row ->
-               match json_string_field_opt "tone" row with
-               | Some "warn" | Some "bad" -> true
-               | _ -> false)) );
       ( "continuity_alerts",
         `Int
           (count_where execution_continuity (fun row ->
@@ -254,9 +247,6 @@ let derive_readiness_and_attention ~execution_json ~execution_summary
   let continuity_alerts =
     json_int_field "continuity_alerts" execution_summary ~default:0
   in
-  let worker_alerts =
-    json_int_field "worker_alerts" execution_summary ~default:0
-  in
   let execution_safety_reasons =
     List.filter_map Fun.id
       [
@@ -277,14 +267,11 @@ let derive_readiness_and_attention ~execution_json ~execution_summary
         (if continuity_alerts > 0 then
            Some (Printf.sprintf "%d continuity alerts are active" continuity_alerts)
          else None);
-        (if worker_alerts > 0 then
-           Some (Printf.sprintf "%d worker support alerts are active" worker_alerts)
-         else None);
       ]
   in
   let autonomy_reliability_status =
     if runtime_blocker_count > 0 then "bad"
-    else if continuity_alerts > 0 || worker_alerts > 0 then "warn"
+    else if continuity_alerts > 0 then "warn"
     else "ok"
   in
   let goal_coherence_reasons =
@@ -336,7 +323,6 @@ let derive_readiness_and_attention ~execution_json ~execution_summary
           [
             ("runtime_blockers", runtime_blocker_count);
             ("continuity_alerts", continuity_alerts);
-            ("worker_alerts", worker_alerts);
           ];
       readiness_pillar_json
         ~key:"goal_coherence"

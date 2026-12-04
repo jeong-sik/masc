@@ -710,6 +710,16 @@ describe('workspaces/work', () => {
 
     await readAgain({ requests: [], truncated: false })
     expect(panel.textContent).toContain(empty)
+
+    // A review that stopped is named as the rest of the dashboard names it,
+    // with the server's reason under it.
+    await readAgain({
+      requests: [{ ...request, review_observation: { state: 'not_reviewed', detail: 'no evaluator runtime', actor: 'verifier' } }],
+      truncated: false,
+    })
+    expect(panel.textContent).toContain('판정을 받지 못함')
+    expect(panel.textContent).not.toContain('not_reviewed')
+    expect(panel.textContent).toContain('no evaluator runtime')
     expect(goalReads).toBe(1)
   })
 
@@ -1950,7 +1960,10 @@ describe('workspaces/work', () => {
     expect(container.textContent).toContain('Verification Verdicts')
     expect(container.textContent).toContain('전체 검증 저장소에서 3건 읽기 불가')
     expect(container.textContent).toContain('검증 이력 12건 중 1건 표시')
-    expect(container.textContent).toContain('rejected')
+    const verdictBadge = container.querySelector('[aria-label="태스크 검증 판정"] [data-review]')
+    expect(verdictBadge?.getAttribute('data-review')).toBe('rejected')
+    expect(verdictBadge?.textContent?.trim()).toBe('반려됨')
+    expect(verdictBadge?.classList.contains('wk-badge--err')).toBe(true)
     expect(container.textContent).toContain('Missing regression test')
     const submission = container.querySelector('[aria-label="태스크 검증 판정"]')!
     expect(submission.textContent).toContain('Replay the corrected handoff')

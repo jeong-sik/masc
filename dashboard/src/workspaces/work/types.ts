@@ -25,6 +25,7 @@ import { goalPhaseSemanticTone } from '../../lib/goal-phase-tone'
 import { formatMilliCandleObserved } from '../../api/keeper-diagnostics'
 import type { GoalProof } from '../../types/core'
 import { ok, err, type Result } from '../../lib/result'
+import { decodeReviewObservation, type ReviewObservation } from '../../lib/review-observation'
 import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../core/auth'
 import { apiGet, apiMutateText, type ApiError } from '../../core/transport'
 import { resourceCache, type Observed } from '../../core/resource-cache'
@@ -844,8 +845,7 @@ export interface VerificationRequestItem {
   readonly requiredArtifacts: VerificationLines
   readonly submittedEvidence: VerificationLines
   readonly evidenceProjectionError: string | null
-  readonly reviewState: string | null
-  readonly reviewDetail: string | null
+  readonly review: ReviewObservation
 }
 
 export function decodeVerificationRequestItem(raw: unknown): VerificationRequestItem | null {
@@ -853,7 +853,6 @@ export function decodeVerificationRequestItem(raw: unknown): VerificationRequest
   const requestId = asNonEmptyString(raw.request_id)
   const taskId = asNonEmptyString(raw.task_id)
   if (!requestId || !taskId) return null
-  const review = isRecord(raw.review_observation) ? raw.review_observation : null
   const aggregateError = asNonEmptyString(raw.evidence_projection_error)
   return {
     requestId,
@@ -866,8 +865,7 @@ export function decodeVerificationRequestItem(raw: unknown): VerificationRequest
     submittedEvidence: decodeVerificationLines(raw.submitted_evidence, raw.submitted_evidence_error, aggregateError),
     evidenceProjectionError: raw.required_artifacts_error === undefined || raw.submitted_evidence_error === undefined
       ? aggregateError : null,
-    reviewState: review ? asNonEmptyString(review.state) : null,
-    reviewDetail: review ? asNonEmptyString(review.detail) : null,
+    review: decodeReviewObservation(raw.review_observation),
   }
 }
 

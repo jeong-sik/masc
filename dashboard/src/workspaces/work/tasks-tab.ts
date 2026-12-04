@@ -19,6 +19,12 @@ import '../knowledge/wiki-editor.css'
 import './schedule.css'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { formatRelativeTime } from '../../lib/format-time'
+import {
+  reviewObservationDetail,
+  reviewObservationLabel,
+  type ReviewObservation,
+  type ReviewStopCause,
+} from '../../lib/review-observation'
 import { WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use-workspace-media-composer'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
@@ -163,19 +169,30 @@ function decodeTaskVerifications(raw: unknown, expectedTaskId: string): TaskVeri
   return { rows, coverage: decodeVerificationCoverage(raw), malformedRows: raw.requests.length - rows.length }
 }
 
-function reviewStateTone(state: string | null): 'ok' | 'err' | 'warn' | 'info' | 'idle' {
-  switch (state) {
-    case 'approved': return 'ok'
-    case 'rejected':
+type ReviewTone = 'ok' | 'err' | 'warn' | 'info' | 'idle'
+
+function reviewStopTone(cause: ReviewStopCause): ReviewTone {
+  switch (cause) {
     case 'failed':
     case 'commit_failed':
     case 'execution_repair_required': return 'err'
-    case 'running':
-    case 'execution_pending': return 'info'
     case 'unavailable':
     case 'not_reviewed':
     case 'cancelled': return 'warn'
-    default: return 'idle'
+  }
+}
+
+function reviewTone(review: ReviewObservation): ReviewTone {
+  switch (review.kind) {
+    case 'approved': return 'ok'
+    case 'rejected': return 'err'
+    case 'running':
+    case 'execution_pending': return 'info'
+    case 'stopped': return reviewStopTone(review.cause)
+    case 'absent':
+    case 'unobserved':
+    case 'superseded':
+    case 'unrecognized': return 'idle'
   }
 }
 
@@ -1339,21 +1356,26 @@ export function TasksTab(props: TasksTabProps) {
                   ${visibleVerificationRead?.kind === 'ready' && verificationCoverageNotices.length === 0
                     && taskVerifications.length === 0 && html`<p class="wk-muted-sm">표시할 검증 이력이 없습니다.</p>`}
                   <div class="wk-stack-1">
-                    ${taskVerifications.map((vr) => html`
+                    ${taskVerifications.map((vr) => {
+                      const reviewLabel = reviewObservationLabel(vr.review)
+                      const reviewDetail = reviewObservationDetail(vr.review)
+                      return html`
                       <div key=${vr.requestId} class="wk-kv">
                         <div class="wk-row-top">
                           <span class="mono wk-sub-id" title=${vr.requestId}>${vr.requestId}</span>
-                          <span class=${`wk-badge wk-badge--${reviewStateTone(vr.reviewState)}`}>
-                            ${vr.reviewState ?? 'unobserved'}
-                          </span>
+                          ${reviewLabel !== null && html`
+                            <span class=${`wk-badge wk-badge--${reviewTone(vr.review)}`} data-review=${vr.review.kind}>
+                              ${reviewLabel}
+                            </span>
+                          `}
                         </div>
                         <div class="wk-muted-sm">
                           제출: ${vr.submittedBy}${vr.createdAt ? ` · ${formatRelativeTime(vr.createdAt)}` : ''}
                         </div>
-                        ${vr.reviewDetail && html`<div class="wk-body-pre">${vr.reviewDetail}</div>`}
+                        ${reviewDetail !== null && html`<div class="wk-body-pre">${reviewDetail}</div>`}
                         <${VerificationSubmission} request=${vr} />
                       </div>
-                    `)}
+                    `})}
                   </div>
                 </section>
               `}

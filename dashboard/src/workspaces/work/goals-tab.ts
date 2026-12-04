@@ -28,6 +28,7 @@ import { TimeAgo } from '../../components/common/time-ago'
 import { VerificationSubmission } from './verification-submission'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { formatDuration, formatRelativeTime } from '../../lib/format-time'
+import { reviewObservationDetail, reviewObservationLabel } from '../../lib/review-observation'
 import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
 import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -1284,7 +1285,10 @@ export function GoalsTab(props: WorkspaceViewProps) {
                       ? '읽은 범위에 이 목표의 검증 제출이 없습니다.'
                       : '이 목표에 연결된 태스크의 대기 중인 검증 제출이 없습니다.'}</span>
                   `}
-                  ${relatedVerifications.map((req) => html`
+                  ${relatedVerifications.map((req) => {
+                    const reviewLabel = reviewObservationLabel(req.review)
+                    const reviewDetail = reviewObservationDetail(req.review)
+                    return html`
                     <div key=${req.requestId} class="wk-subcard">
                       <div class="wk-row-top">
                         <strong>${req.taskTitle}</strong>
@@ -1293,12 +1297,12 @@ export function GoalsTab(props: WorkspaceViewProps) {
                       <div class="wk-row-meta">
                         <span>제출: <${KeeperBadge} id=${req.submittedBy} size="sm" /></span>
                         <span>태스크: <span class="mono">${req.taskId}</span></span>
-                        ${req.reviewState === 'running' && verificationsCurrent
-                          ? html`<span class="wk-badge wk-badge--info"><${InlineSpinner} /> 검토 중</span>`
-                          : req.reviewState && html`<span class="wk-badge">${req.reviewState === 'running'
-                            ? '마지막 관측 · 검토 중' : req.reviewState}</span>`}
+                        ${req.review.kind === 'running' && verificationsCurrent
+                          ? html`<span class="wk-badge wk-badge--info"><${InlineSpinner} /> ${reviewLabel}</span>`
+                          : reviewLabel !== null && html`<span class="wk-badge">${req.review.kind === 'running'
+                            ? `마지막 관측 · ${reviewLabel}` : reviewLabel}</span>`}
                       </div>
-                      ${req.reviewDetail && html`<div class="wk-muted-sm">${req.reviewDetail}</div>`}
+                      ${reviewDetail !== null && html`<div class="wk-muted-sm">${reviewDetail}</div>`}
                       <${VerificationSubmission} request=${req} />
                       ${canAdminGoal
                         ? html`
@@ -1334,7 +1338,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
                           `
                         : html`<div class="wk-muted-sm" data-testid="goal-verdict-admin-locked">검증 판정(승인/반려)은 관리자 전용입니다.</div>`}
                     </div>
-                  `)}
+                  `})}
                 `}
           </section>
         </div>

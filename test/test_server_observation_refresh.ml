@@ -330,10 +330,10 @@ let test_late_lifecycle_patch_retains_the_source_read_debt () =
     let frames = Eio.Stream.create 8 in
     Dashboard_projection_cache.register_operator_snapshot_json {snapshot =
       (fun ?read_policy ?actor ?view ?include_messages ?include_keepers
-          ?include_summary_fields ?lightweight_summary ctx ->
+          ?include_summary_fields ?lightweight_summary ~audience ctx ->
         let call = Atomic.fetch_and_add calls 1 + 1 in
         let json = Operator_control.snapshot_read ?read_policy ?actor ?view
-            ?include_messages ?include_keepers ?include_summary_fields ?lightweight_summary ctx in
+            ?include_messages ?include_keepers ?include_summary_fields ?lightweight_summary ~audience ctx in
         if call = 1 then (
           Eio.Promise.resolve signal_first ();
           Eio.Promise.await release);
@@ -391,14 +391,14 @@ let test_http_wins_before_source_read_and_shell_completion_still_publishes ~forc
     let executions = Eio.Stream.create 8 and projects = Eio.Stream.create 8 in
     Dashboard_projection_cache.register_operator_snapshot_json {snapshot =
       (fun ?read_policy ?actor ?view ?include_messages ?include_keepers
-          ?include_summary_fields ?lightweight_summary ctx ->
+          ?include_summary_fields ?lightweight_summary ~audience ctx ->
         let call = Atomic.fetch_and_add calls 1 + 1 in
         if call = 1 then (
           Eio.Promise.resolve signal_first ();
           Eio.Promise.await release);
         if call = 3 then Eio.Promise.resolve signal_third ();
         Operator_control.snapshot_read ?read_policy ?actor ?view ?include_messages
-          ?include_keepers ?include_summary_fields ?lightweight_summary ctx)};
+          ?include_keepers ?include_summary_fields ?lightweight_summary ~audience ctx)};
     Eio.Switch.run (fun sw ->
       subscribe_execution_frames ~state ~sw ~id:"execution-request-completion" (fun kind payload ->
         match kind with

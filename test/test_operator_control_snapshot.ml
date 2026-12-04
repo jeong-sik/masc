@@ -284,7 +284,7 @@ let test_snapshot_keeps_context_unobserved_and_usage_separate () =
          Alcotest.fail (Keeper_owner_registry.command_error_to_string error));
       Operator_control.invalidate_snapshot_cache ();
       let json =
-        Operator_control.snapshot_json ~view:"summary"
+        Operator_control.snapshot_json ~audience:Dashboard_projection_read.Admin_sessions ~view:"summary"
           ~include_keepers:true ~include_messages:false
           (operator_ctx env sw config "owner")
       in
@@ -336,7 +336,7 @@ let test_snapshot_keeps_context_unobserved_and_usage_separate () =
       Operator_control.invalidate_snapshot_cache ();
       let asked_before = newest_metrics_lines_asked config keeper_name in
       let persisted_json =
-        Operator_control.snapshot_json ~view:"summary"
+        Operator_control.snapshot_json ~audience:Dashboard_projection_read.Admin_sessions ~view:"summary"
           ~include_keepers:true ~include_messages:false
           (operator_ctx env sw config "owner")
       in
@@ -451,7 +451,7 @@ let test_keeper_row_from_the_owner_is_the_row_from_the_file () =
       let snapshot () =
         Operator_control.invalidate_snapshot_cache ();
         Dashboard_cache.invalidate_all ();
-        Operator_control.snapshot_json ~view:"summary"
+        Operator_control.snapshot_json ~audience:Dashboard_projection_read.Admin_sessions ~view:"summary"
           ~include_keepers:true ~include_messages:false
           (operator_ctx env sw config "owner")
       in
@@ -630,7 +630,7 @@ let test_snapshot_has_expected_sections () =
       ignore (Workspace.bind_session config ~agent_name:"owner" ~capabilities:[] ());
       ignore (Workspace.add_task config ~title:"operator backlog" ~priority:2 ~description:"");
       ignore (Workspace.broadcast ~audience:Workspace_broadcast.System_record config ~from_agent:"owner" ~content:"operator snapshot seed");
-      let json = Operator_control.snapshot_json (operator_ctx env sw config "owner") in
+      let json = Operator_control.snapshot_json ~audience:Dashboard_projection_read.Admin_sessions (operator_ctx env sw config "owner") in
       let root = Yojson.Safe.Util.member "workspace" json in
       Alcotest.(check bool) "root block present" true
         (root <> `Null);
@@ -686,7 +686,7 @@ let test_snapshot_summary_view_excludes_retired_command_plane () =
       ignore (Workspace.init config ~agent_name:(Some "owner"));
       ignore (Workspace.bind_session config ~agent_name:"owner" ~capabilities:[] ());
       let json =
-        Operator_control.snapshot_json ~view:"summary"
+        Operator_control.snapshot_json ~audience:Dashboard_projection_read.Admin_sessions ~view:"summary"
           ~include_messages:false
           (operator_ctx env sw config "owner")
       in
@@ -712,7 +712,7 @@ let test_snapshot_lightweight_summary_omits_heavy_activity () =
       ignore (Workspace.init config ~agent_name:(Some "owner"));
       ignore (Workspace.bind_session config ~agent_name:"owner" ~capabilities:[] ());
       let json =
-        Operator_control.snapshot_json ~view:"summary"
+        Operator_control.snapshot_json ~audience:Dashboard_projection_read.Admin_sessions ~view:"summary"
           ~include_keepers:true ~include_messages:true
           ~lightweight_summary:true
           (operator_ctx env sw config "owner")
@@ -812,7 +812,7 @@ let assert_snapshot_rejects_pending_confirm_store store_json =
        | Ok () -> ()
        | Error error -> Alcotest.fail error);
       match
-        Operator_control.snapshot_json
+        Operator_control.snapshot_json ~audience:Dashboard_projection_read.Admin_sessions
           (operator_ctx env sw config "operator")
       with
       | _ -> Alcotest.fail "malformed pending-confirm store must reject snapshot"
@@ -1001,7 +1001,11 @@ let test_current_nested_reads_observe_actual_commits_inside_the_request_ttl () =
 ;;
 
 let tool_audit_row_field read field =
-  match List.assoc_opt field (Operator_control_snapshot_tool_audit.row_fields read) with
+  match
+    List.assoc_opt field
+      (Operator_control_snapshot_tool_audit.tool_name_fields read
+       @ Operator_control_snapshot_tool_audit.row_fields read)
+  with
   | Some json -> json
   | None -> Alcotest.failf "tool audit row has no %s field" field
 ;;
@@ -1083,7 +1087,7 @@ let test_unreadable_activity_does_not_hide_the_keeper () =
       let day = Filename.concat (Dated_jsonl.base_dir store) "2026-11/19.jsonl" in
       Fs_compat.mkdir_p day;
       let observation =
-        match Operator_control.snapshot_read ~read_policy:Dashboard_projection_read.Current
+        match Operator_control.snapshot_read ~audience:Dashboard_projection_read.Admin_sessions ~read_policy:Dashboard_projection_read.Current
                 ~view:"keepers" ~include_messages:false ~include_summary_fields:false
                 ~lightweight_summary:false (operator_ctx env sw config "owner") with
         | Dashboard_projection_cache.Observed observation -> observation
@@ -1169,7 +1173,7 @@ let test_reuse_timeout_is_not_an_empty_runtime_trust () =
              (String.length detail > 0)
          | Complete -> Alcotest.fail "timed-out runtime trust settled as Complete");
         (match
-           Operator_control.snapshot_read
+           Operator_control.snapshot_read ~audience:Dashboard_projection_read.Admin_sessions
              ~read_policy:Dashboard_projection_read.Reuse
              ~view:"keepers"
              ~include_messages:false
@@ -1229,7 +1233,7 @@ let test_current_snapshot_retains_inventory_failure_and_confirmation_deadline ()
     let expected_deadline = match Masc_domain.parse_iso8601_opt expires_at with
       | Some at -> at | None -> Alcotest.fail "invalid fixture expiry" in
     let ctx = operator_ctx env sw config "owner" in
-    let read read_policy = Operator_control.snapshot_read ~read_policy ~view:"summary"
+    let read read_policy = Operator_control.snapshot_read ~audience:Dashboard_projection_read.Admin_sessions ~read_policy ~view:"summary"
         ~include_messages:false ~include_summary_fields:false ~lightweight_summary:true ctx in
     (match read Dashboard_projection_read.Reuse with
      | Dashboard_projection_cache.Cached_json _ -> ()
@@ -1333,7 +1337,7 @@ network_mode = "none"
       Operator_control.invalidate_snapshot_cache ();
       Dashboard_cache.invalidate_all ();
       let json =
-        Operator_control.snapshot_json
+        Operator_control.snapshot_json ~audience:Dashboard_projection_read.Admin_sessions
           ~view:"summary"
           ~include_keepers:true
           ~include_messages:false

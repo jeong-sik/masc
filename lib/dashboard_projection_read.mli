@@ -5,6 +5,17 @@ type t = Reuse | Current
     observes authoritative metadata for a source-triggered computation, so a
     healthy worker cannot settle on a previous generation's cached answer. *)
 
+(** Who reads a projection that carries Keeper rows. A row carries a Keeper's
+    private fields only where every reader may read them (RFC
+    keeper-events-reach-their-readers D5). *)
+type audience =
+  | Admin_sessions
+      (** Only Admin sessions read it: the operator view, which the HTTP route
+          and the account observer bridge give to [CanAdmin] alone. *)
+  | Every_reader
+      (** Any credential holding [CanReadState] reads it: the execution view
+          and the read-state MCP tool [masc_operator_snapshot]. *)
+
 type completeness = Complete | Partial of string
 (** [Partial detail] retains the actual rows and their read failure. It must
     publish as an error observation and keep failure-only retry debt. [detail]

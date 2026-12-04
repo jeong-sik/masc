@@ -1,5 +1,9 @@
 type t = Reuse | Current
 
+type audience =
+  | Admin_sessions
+  | Every_reader
+
 type completeness = Complete | Partial of string
 type observation = {
   json : Yojson.Safe.t;

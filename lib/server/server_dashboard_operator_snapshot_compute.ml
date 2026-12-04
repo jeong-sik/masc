@@ -17,7 +17,11 @@ let observe_current ~state ~(scope : Mcp_server.workspace_scope) ~sw ~clock ~que
          delegated_dispatch = None; mcp_session_id = None} in
       let observation = Dashboard_projection_cache.operator_snapshot_observation
           ?actor ?view ~include_messages ~include_keepers ~include_summary_fields
-          ~lightweight_summary ctx in
+          ~lightweight_summary
+          (* The operator view: [/api/v1/operator] takes [CanAdmin], and the
+             account observer bridge gives [operator_snapshot] to Admin
+             sessions alone. *)
+          ~audience:Dashboard_projection_read.Admin_sessions ctx in
       {observation with json = observation.json
         |> Server_dashboard_http_core_cache.with_projection_diagnostics
           ~surface:"operator_snapshot" ~started_at

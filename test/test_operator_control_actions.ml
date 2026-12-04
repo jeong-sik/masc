@@ -23,7 +23,8 @@ let test_snapshot_preserves_backlog_failure_contract () =
       let backlog_path = Workspace.backlog_path config in
       write_text backlog_path "{not-json";
       write_text (backlog_path ^ ".last-good") "{not-json";
-      let snapshot = Operator_control.snapshot_json ~actor:"operator" ctx in
+      let snapshot = Operator_control.snapshot_json ~actor:"operator"
+          ~audience:Dashboard_projection_read.Admin_sessions ctx in
       let workspace = Yojson.Safe.Util.(snapshot |> member "workspace") in
       let ownership = Yojson.Safe.Util.(workspace |> member "task_ownership") in
       Alcotest.(check bool) "snapshot remains available" true
@@ -57,7 +58,8 @@ let test_snapshot_marks_recovery_as_non_authoritative () =
         config
         { Types.tasks = []; task_creation_receipts = []; task_deletion_receipts = []; pending_completion_approvals = []; pending_completion_rejections = []; delivered_completion_rejections = []; last_updated = "2026-06-26T00:00:00Z"; version = 1 };
       write_text (Workspace.backlog_path config) "{not-json";
-      let snapshot = Operator_control.snapshot_json ~actor:"operator" ctx in
+      let snapshot = Operator_control.snapshot_json ~actor:"operator"
+          ~audience:Dashboard_projection_read.Admin_sessions ctx in
       let workspace = Yojson.Safe.Util.(snapshot |> member "workspace") in
       let ownership = Yojson.Safe.Util.(workspace |> member "task_ownership") in
       Alcotest.(check bool) "recovered task count is available" true
@@ -108,7 +110,8 @@ let test_task_inject_executes_after_confirmation () =
       let confirm_token =
         Yojson.Safe.Util.(action_json |> member "confirm_token" |> to_string)
       in
-      let snapshot = Operator_control.snapshot_json ~actor:"operator" ctx in
+      let snapshot = Operator_control.snapshot_json ~actor:"operator"
+          ~audience:Dashboard_projection_read.Admin_sessions ctx in
       let pending_confirms =
         snapshot |> Yojson.Safe.Util.member "pending_confirm_envelope"
         |> Yojson.Safe.Util.member "items"
@@ -138,7 +141,8 @@ let test_task_inject_executes_after_confirmation () =
         Yojson.Safe.Util.(confirm_json |> member "decision" |> to_string);
       Alcotest.(check bool) "result present after confirmation" true
         (Yojson.Safe.Util.member "result" confirm_json <> `Null);
-      let snapshot = Operator_control.snapshot_json ~actor:"operator" ctx in
+      let snapshot = Operator_control.snapshot_json ~actor:"operator"
+          ~audience:Dashboard_projection_read.Admin_sessions ctx in
       let pending_confirms =
         snapshot |> Yojson.Safe.Util.member "pending_confirm_envelope"
         |> Yojson.Safe.Util.member "items"
@@ -165,7 +169,7 @@ let test_pending_confirmation_mutations_invalidate_snapshot_views () =
       Operator_control.invalidate_snapshot_cache ();
       Dashboard_projection_cache.invalidate_snapshot_json ~config;
       let snapshot () =
-        Operator_control.snapshot_json ~actor:"operator" ~view:"summary"
+        Operator_control.snapshot_json ~audience:Dashboard_projection_read.Admin_sessions ~actor:"operator" ~view:"summary"
           ~include_messages:false ~include_keepers:false ctx
       in
       let pending snapshot =

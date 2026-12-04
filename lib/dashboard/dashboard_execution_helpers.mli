@@ -55,15 +55,12 @@ val agent_emoji : string
 
 val member_assoc : string -> Yojson.Safe.t -> Yojson.Safe.t
 val string_field : ?default:string -> string -> Yojson.Safe.t -> string
-val string_list_of_field : string -> Yojson.Safe.t -> string list
 
 (** {1 Misc helpers} *)
 
-val option_or_else : (unit -> 'a option) -> 'a option -> 'a option
 val take : int -> 'a list -> 'a list
 val latest_iso_timestamp : string option list -> string option
 val compact_text : ?max_len:int -> string -> string
-val cap_string_list : ?limit:int -> string list -> string list
 
 (** {1 Handoff envelope} *)
 

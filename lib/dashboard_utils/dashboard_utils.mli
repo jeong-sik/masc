@@ -15,10 +15,6 @@ val first_some : 'a option -> 'a option -> 'a option
 
 (** {1 JSON helpers} *)
 
-val string_list_of_json : Yojson.Safe.t -> string list
-(** From a [`List] of [`String], yield the trimmed non-empty entries.
-    Other shapes return []. *)
-
 val member_assoc : string -> Yojson.Safe.t -> Yojson.Safe.t
 (** Lookup [key] inside [`Assoc fields], returning [`Null] if missing or
     if the input is not an [`Assoc]. *)

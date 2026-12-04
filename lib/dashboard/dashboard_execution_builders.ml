@@ -312,22 +312,13 @@ let continuity_row_of_keeper ~(now_ts : float) keeper
     | Some task_id -> task_id
     | None -> "현재 작업 없음"
   in
-  let recent_input_preview =
-    String_util.trim_nonempty (string_field "recent_input_preview" keeper)
-  in
-  let recent_output_preview =
-    String_util.trim_nonempty (string_field "recent_output_preview" keeper)
-    |> option_or_else (fun () -> String_util.trim_nonempty (string_field "last_proactive_preview" keeper))
-  in
-  let recent_tool_names =
-    string_list_of_field "recent_tool_names" keeper |> cap_string_list
-  in
-  let latest_tool_names =
-    string_list_of_field "latest_tool_names" keeper |> cap_string_list
-  in
   let latest_action_source =
     String_util.trim_nonempty (string_field "latest_action_source" keeper)
   in
+  (* The row carries no private field of the Keeper: no tool name and no
+     preview of what it said (RFC keeper-events-reach-their-readers D5). A
+     Member reads this route ([Public_read]), and only an Admin session reads
+     an Operator Keeper's private fields. *)
   Ok {
     tone_rank = Dashboard_utils.tone_rank tone;
     last_signal_ts;
@@ -352,22 +343,17 @@ let continuity_row_of_keeper ~(now_ts : float) keeper
            ("context_metrics_unavailable_reason", context_metrics_unavailable_reason);
            ("continuity", `String continuity);
            ("lifecycle", `String (keeper_lifecycle_to_string lifecycle));
-           ("recent_input_preview", Json_util.string_opt_to_json recent_input_preview);
-           ("recent_output_preview", Json_util.string_opt_to_json recent_output_preview);
-           ("recent_tool_names", Json_util.json_string_list recent_tool_names);
-           ("latest_tool_names", Json_util.json_string_list latest_tool_names);
-            ("latest_tool_call_count", member_assoc "latest_tool_call_count" keeper);
-            ("latest_action_source", Json_util.string_opt_to_json latest_action_source);
-            ("tool_audit_source", member_assoc "tool_audit_source" keeper);
-            ("tool_audit_at", member_assoc "tool_audit_at" keeper);
-            ("last_heartbeat_at", Json_util.string_opt_to_json last_heartbeat_at);
-            ("activation_mode", member_assoc "activation_mode" keeper);
-            ("last_proactive_preview", member_assoc "last_proactive_preview" keeper);
-            ( "model",
-              Json_util.string_opt_to_json (String_util.trim_nonempty (string_field "active_model" (member_assoc "runtime_trust" keeper))) );
-            ("emoji", `String agent_emoji);
-            ("koreanName", `String name);
-          ]);
+           ("latest_tool_call_count", member_assoc "latest_tool_call_count" keeper);
+           ("latest_action_source", Json_util.string_opt_to_json latest_action_source);
+           ("tool_audit_source", member_assoc "tool_audit_source" keeper);
+           ("tool_audit_at", member_assoc "tool_audit_at" keeper);
+           ("last_heartbeat_at", Json_util.string_opt_to_json last_heartbeat_at);
+           ("activation_mode", member_assoc "activation_mode" keeper);
+           ( "model",
+             Json_util.string_opt_to_json (String_util.trim_nonempty (string_field "active_model" (member_assoc "runtime_trust" keeper))) );
+           ("emoji", `String agent_emoji);
+           ("koreanName", `String name);
+         ]);
   }
 
 (* A runtime row this build cannot read still gets its place in the list:

@@ -135,6 +135,7 @@ type keeper_row_outcome =
 let keepers_json
       ~profile_snapshot
       ~read_policy
+      ~audience
       ~keeper_names
       ?(include_recent_activity = false)
       ?(lightweight = false)
@@ -405,23 +406,49 @@ let keepers_json
                     in
                     let runtime_trust = runtime_trust_observation.json in
                     let attention_fields, attention_completeness = keeper_attention_observation ~read_approval_queue config meta in
-                    let activity_fields, activity_completeness =
-                      let t_act = Time_compat.now () in
-                      let result =
-                        if not include_recent_activity
-                        then ["recent_activity", `List []], Dashboard_projection_read.Complete
-                        else
-                          match
-                            Keeper_status_metrics.recent_activity_rows
-                              config ~keeper_name:meta.name ~newest_metrics
-                          with
-                          | Ok rows -> ["recent_activity", `List rows], Complete
-                          | Error detail ->
-                            [], Partial (Printf.sprintf "Keeper %s recent activity: %s"
-                                            meta.name detail)
-                      in
-                      dt_activity := Time_compat.now () -. t_act;
-                      result
+                    (* The five private fields (RFC
+                       keeper-events-reach-their-readers D5). A withheld
+                       row leaves them out rather than empty: an empty tool
+                       list would say the Keeper called no tool. *)
+                    let private_fields, private_completeness =
+                      match Operator_view_private_fields.of_engine_name audience meta.name with
+                      | Operator_view_private_fields.Withheld ->
+                        [], Dashboard_projection_read.Complete
+                      | Shown ->
+                        let activity_fields, activity_completeness =
+                          let t_act = Time_compat.now () in
+                          let result =
+                            if not include_recent_activity
+                            then ["recent_activity", `List []], Dashboard_projection_read.Complete
+                            else
+                              match
+                                Keeper_status_metrics.recent_activity_rows
+                                  config ~keeper_name:meta.name ~newest_metrics
+                              with
+                              | Ok rows -> ["recent_activity", `List rows], Complete
+                              | Error detail ->
+                                [], Partial (Printf.sprintf "Keeper %s recent activity: %s"
+                                                meta.name detail)
+                          in
+                          dt_activity := Time_compat.now () -. t_act;
+                          result
+                        in
+                        ( Operator_control_snapshot_tool_audit.tool_name_fields tool_audit
+                          @ [ ( "last_proactive_reason"
+                              , Json_util.string_opt_to_json
+                                  (let value =
+                                     String.trim meta.runtime.proactive_rt.last_reason
+                                   in
+                                   if value = "" then None else Some value) )
+                            ; ( "last_proactive_preview"
+                              , Json_util.string_opt_to_json
+                                  (let value =
+                                     String.trim meta.runtime.proactive_rt.last_preview
+                                   in
+                                   if value = "" then None else Some value) )
+                            ]
+                          @ activity_fields
+                        , activity_completeness )
                     in
                     let row =
                       `Assoc
@@ -464,22 +491,10 @@ let keepers_json
                            ]
                          @ Operator_control_snapshot_tool_audit.row_fields tool_audit
                          @ [ "activation_mode", Keeper_activation_mode.to_yojson meta.activation_mode
-                           ; ( "last_proactive_reason"
-                             , Json_util.string_opt_to_json
-                                 (let value =
-                                    String.trim meta.runtime.proactive_rt.last_reason
-                                  in
-                                  if value = "" then None else Some value) )
-                           ; ( "last_proactive_preview"
-                             , Json_util.string_opt_to_json
-                                 (let value =
-                                    String.trim meta.runtime.proactive_rt.last_preview
-                                  in
-                                  if value = "" then None else Some value) )
                            ; "updated_at", `String meta.updated_at
                            ; "created_at", `String meta.created_at
                            ]
-                         @ activity_fields
+                         @ private_fields
                          @ context_snapshot.fields
                          @ [ ( "last_turn_usage"
                              , Keeper_context_observation_projection
@@ -502,7 +517,7 @@ let keepers_json
                           (Dashboard_projection_read.combine_completeness
                             runtime_trust_observation.completeness
                             (Dashboard_projection_read.combine_completeness
-                               attention_completeness activity_completeness)))})
+                               attention_completeness private_completeness)))})
               with
               | Eio.Cancel.Cancelled _ as e -> raise e
               | exn ->
@@ -598,12 +613,20 @@ let snapshot_read
       ?(include_keepers = true)
       ?(include_summary_fields = true)
       ?(lightweight_summary = false)
+      ~audience
       (ctx : 'a context)
   : Dashboard_projection_cache.snapshot_read
   =
+  (* The audience decides which rows carry a Keeper's private fields, so a
+     body built for Admin sessions is never served to every reader. *)
+  let audience_segment =
+    match audience with
+    | Dashboard_projection_read.Admin_sessions -> "admin_sessions"
+    | Every_reader -> "every_reader"
+  in
   let cache_key =
     Printf.sprintf
-      "%s|%s|%s|%s|%b|%b|%b|%b"
+      "%s|%s|%s|%s|%b|%b|%b|%b|%s"
       ctx.config.base_path
       (namespace_scope_cache_segment ctx.config)
       (Option.value ~default:"" actor)
@@ -612,6 +635,7 @@ let snapshot_read
       include_keepers
       include_summary_fields
       lightweight_summary
+      audience_segment
   in
   let compute_snapshot () =
     let t0 = Time_compat.now () in
@@ -745,6 +769,7 @@ let snapshot_read
                   keepers_json
                     ~profile_snapshot
                     ~read_policy
+                    ~audience
                     ~keeper_names:keeper_names_listing
                     ~lightweight:lightweight_summary
                     ~include_recent_activity:(not lightweight_summary)
@@ -830,9 +855,9 @@ let snapshot_read
 ;;
 
 let snapshot_json ?read_policy ?actor ?view ?include_messages ?include_keepers
-    ?include_summary_fields ?lightweight_summary ctx =
+    ?include_summary_fields ?lightweight_summary ~audience ctx =
   match snapshot_read ?read_policy ?actor ?view ?include_messages ?include_keepers
-      ?include_summary_fields ?lightweight_summary ctx with
+      ?include_summary_fields ?lightweight_summary ~audience ctx with
   | Dashboard_projection_cache.Cached_json json -> json
   | Observed observation -> observation.json
 ;;

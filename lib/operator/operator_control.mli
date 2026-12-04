@@ -11,6 +11,7 @@ val snapshot_read :
   ?include_keepers:bool ->
   ?include_summary_fields:bool ->
   ?lightweight_summary:bool ->
+  audience:Dashboard_projection_read.audience ->
   'a context -> Dashboard_projection_cache.snapshot_read
 
 val snapshot_json :
@@ -21,6 +22,7 @@ val snapshot_json :
   ?include_keepers:bool ->
   ?include_summary_fields:bool ->
   ?lightweight_summary:bool ->
+  audience:Dashboard_projection_read.audience ->
   'a context ->
   Yojson.Safe.t
 

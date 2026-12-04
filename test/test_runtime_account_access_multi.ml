@@ -1012,6 +1012,61 @@ let test_multi_account () =
             (String.starts_with
                ~prefix:"all web search providers failed: tavily: config:"
                (Tool_result.message operator_web_search));
+          (* An answer is kept per access to the keys of the host: the
+             operator's answer is not served to a refused caller, nor one
+             refused caller's answer to a caller refused for another reason,
+             whose refusal names another Keeper. The simulator answers with
+             [title], so an answer served from the cache keeps the title of
+             the call that stored it. *)
+          let searched_title ~host ~title =
+            let result =
+              with_env "MASC_WEB_SEARCH_CACHE_TTL_SEC" "900" (fun () ->
+                Masc.Tool_misc_web_search.with_simulated_search_for_test
+                  ~outcomes:[ "brave", `Hits [ title, "https://example.com/" ^ title, "row" ] ]
+                  (fun () ->
+                    Masc.Tool_misc_web_search.handle
+                      ~host
+                      ~tool_name:"masc_web_search"
+                      ~start_time:(Tool_timing.start ())
+                      (`Assoc [ "query", `String "an answer kept per access" ])))
+            in
+            let data = Yojson.Safe.to_string (Tool_result.data result) in
+            let has title =
+              let n = String.length title in
+              let rec at i =
+                i + n <= String.length data && (String.equal (String.sub data i n) title || at (i + 1))
+              in
+              at 0
+            in
+            List.filter has [ "operator-row"; "refused-row"; "other-keeper-row"; "never-asked-row" ]
+          in
+          let operator_host =
+            Masc.Lane_addon_sources.host_account_for
+              Masc.Lane_addon_sources.Operator_configuration
+              Access.Web_search
+          in
+          Alcotest.(check (list string))
+            "the operator is answered by the provider"
+            [ "operator-row" ]
+            (searched_title ~host:operator_host ~title:"operator-row");
+          Alcotest.(check (list string))
+            "a refused caller is not served the operator's answer"
+            [ "refused-row" ]
+            (searched_title
+               ~host:(Error (Access.No_operator_keeper alice.keeper))
+               ~title:"refused-row");
+          Alcotest.(check (list string))
+            "a caller refused for another Keeper is not served that answer"
+            [ "other-keeper-row" ]
+            (searched_title
+               ~host:(Error (Access.No_operator_keeper "another-keeper"))
+               ~title:"other-keeper-row");
+          Alcotest.(check (list string))
+            "the same refusal is served the answer kept for it"
+            [ "refused-row" ]
+            (searched_title
+               ~host:(Error (Access.No_operator_keeper alice.keeper))
+               ~title:"never-asked-row");
           let module Systemone = Masc.Tool_local_runtime_systemone in
           let systemone_cloud caller =
             with_env Systemone.cloud_key_env "cloud-key" (fun () ->

@@ -26,8 +26,8 @@ type unavailable_reason =
       (** the process has not published its account access, so it cannot tell
           whether it may send with the keys of its host *)
   | Host_account_not_shared
-      (** a multi-account process shares no account of its host, and the key
-          each destination names is one (plan D4c) *)
+      (** the host shares its accounts only with a call of its operator, and
+          the key each destination names is one (plan D4c) *)
 
 val unavailable_reason_to_string : unavailable_reason -> string
 

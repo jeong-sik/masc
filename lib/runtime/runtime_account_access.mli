@@ -81,9 +81,11 @@ val account : 'client authorized -> 'client Runtime_official_account.t
     credential of Antigravity is a copy in the setup registry, which has no
     owner. An API provider
     of the runtime table sends with the credential its operator declared, and
-    so do the requests outside the table that {!host_client} names. A
-    multi-account process shares no account of its host (plans D3b and D4),
-    so only a single-user process starts them. *)
+    so do the requests outside the table that {!host_client} names. The host
+    shares its accounts only with a call of its operator: {!Operator_call}, or
+    a turn of a Keeper the authorization log registers as the operator's
+    ({!authorize_host_for}). A person's request, and a call that names no
+    request in a multi-account process, are refused (plans D3b and D4). *)
 
 (** A client that starts on an account of the host. *)
 type host_client =

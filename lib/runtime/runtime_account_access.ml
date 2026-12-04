@@ -301,12 +301,12 @@ let refusal_to_string = function
        | Voice_endpoint ) as client) ->
     Printf.sprintf
       "%s sends with the credential its operator declared, which is an account of the \
-       host, and a multi-account process shares no account of its host"
+       host, and the host shares it only with a call of its operator"
       (host_client_name client)
   | Host_account ((Antigravity | Acp_client _) as client) ->
     Printf.sprintf
-      "%s starts on an account of the host, and a multi-account process shares no \
-       account of its host"
+      "%s starts on an account of the host, and the host shares it only with a call of \
+       its operator"
       (host_client_name client)
 ;;
 

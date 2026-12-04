@@ -460,6 +460,7 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "turn.provider_call_deadline_sec", "120.1234567"
         ; "supervisor.sweep_sec", "10.1234567"
         ; "web_search.cache_ttl_sec", "123456789.0"
+        ; "lane_addons.control_command_timeout_sec", "5.1234567"
         ]
       in
       let registered = R.toml_settings |> List.filter_map (fun row ->
@@ -469,7 +470,7 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         (List.sort String.compare (List.map fst values));
       ignore (applied path (List.map (fun (key, value) -> parsed ~key ~value) values));
       (match Keeper_runtime_config.load_and_apply ~base_path with
-       | Ok count -> check int "all seven floats are applied" 7 count
+       | Ok count -> check int "every float is applied" (List.length values) count
        | Error failure -> fail (Keeper_runtime_config.load_failure_to_string failure));
       let exact label expected actual =
         check bool (label ^ " reaches the runtime reader without rounding") true
@@ -483,7 +484,9 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
       exact_opt "first event" 100.1234567 (Env_config_keeper.KeeperKeepalive.first_event_timeout_sec ());
       exact_opt "provider deadline" 120.1234567 (Env_config_keeper.KeeperKeepalive.provider_call_deadline_sec_override ());
       exact "supervisor sweep" 10.1234567 (Env_config_keeper.KeeperSupervisor.sweep_interval_sec ());
-      exact "search cache TTL" 123456789.0 (Env_config_runtime.Tools.web_search_cache_ttl_sec ())))
+      exact "search cache TTL" 123456789.0 (Env_config_runtime.Tools.web_search_cache_ttl_sec ());
+      exact "lane add-on command timeout" 5.1234567
+        (Env_config_runtime.Lane_addon_control.command_timeout_sec ())))
 ;;
 
 (* RFC-0482 §3.2: a command that saves through the running server edits the

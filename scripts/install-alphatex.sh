@@ -20,8 +20,8 @@ prefix=$(CDPATH= cd -- "$prefix" && pwd)
 # native/ except the test-* harnesses that alphatex-native.yml runs. A
 # hand-kept list leaves a new module behind, as install-pele.sh did with
 # chart.mjs (#55344, #55516).
-runtime_files='package.json pnpm-lock.yaml native/Info.plist studio-web/studio.mjs studio-web/keeper-access.mjs studio-web/audio-editor.mjs studio-web/piano-roll.mjs studio-web/cubase-project.mjs studio-web/studio.css'
-for path in "$repo_root"/tools/alphatex/*.mjs "$repo_root"/tools/alphatex/*.py "$repo_root"/tools/alphatex/native/*.swift; do
+runtime_files='package.json pnpm-lock.yaml native/Info.plist studio-web/studio.css'
+for path in "$repo_root"/tools/alphatex/*.mjs "$repo_root"/tools/alphatex/*.py "$repo_root"/tools/alphatex/native/*.swift "$repo_root"/tools/alphatex/studio-web/*.mjs; do
   name=${path#"$repo_root/tools/alphatex/"}
   case $name in
     native/test-*) ;;
@@ -30,7 +30,7 @@ for path in "$repo_root"/tools/alphatex/*.mjs "$repo_root"/tools/alphatex/*.py "
 done
 # The VST host is part of this runtime, so its source and lock enter the revision.
 vst_files='../vst/host.py ../vst/requirements.lock'
-revision=$(node --input-type=module - "$repo_root/tools/alphatex" $runtime_files $vst_files <<'FINGERPRINT'
+revision=$(node --input-type=module - "$repo_root/tools/alphatex" $runtime_files $vst_files ../../dashboard/src/lib/sse-wire.mjs <<'FINGERPRINT'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

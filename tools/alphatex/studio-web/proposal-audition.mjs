@@ -1,0 +1,77 @@
+import { barAt, barSpan, meterSegments } from '../meter-bars.mjs'
+
+export function selectionBar(song, tick, horizon) {
+  if (!Number.isSafeInteger(horizon) || horizon < 1 || !Number.isFinite(tick))
+    return null
+  const at = Math.max(0, Math.min(horizon - 1, Math.floor(tick)))
+  // Guitar Pro's playback sequence includes pickups and repeated score bars.
+  const occurrence = song.bars?.findLast(bar => bar.tick <= at && at < bar.end)
+  if (occurrence)
+    return { startTick: occurrence.tick, endTick: occurrence.end, bar: occurrence.index + 1 }
+  const segments = meterSegments(song.meters)
+  // A legal SMF time signature can put a bar line between addressable ticks.
+  // In that case the existing song still plays, but this range cannot be sent.
+  try {
+    const { start, end } = barSpan(at, segments, song.ppq)
+    return { startTick: start, endTick: end, bar: barAt(at, segments, song.ppq).bar }
+  } catch { return null }
+}
+
+export function selectionSpan(song, anchorTick, focusTick, horizon) {
+  const first = selectionBar(song, Math.min(anchorTick, focusTick), horizon)
+  const last = selectionBar(song, Math.max(anchorTick, focusTick), horizon)
+  if (!first || !last) return null
+  return { startTick: first.startTick, endTick: last.endTick, firstBar: first.bar, lastBar: last.bar }
+}
+
+export function proposalAudition(bridge) {
+  let current = null
+  function stop() {
+    const previous = current
+    current = null
+    if (!previous) return
+    previous.abort.abort()
+    try { previous.synth.stop() } finally { previous.synth.destroy() }
+  }
+  async function play({ song, proposal, proposed, audibleTracks: mix }) {
+    stop()
+    if (bridge.signal.aborted) return false
+    if (song.id !== proposal.project_id || song.revision !== proposal.expected_revision)
+      throw new Error('편곡 요청을 만들 때의 저장본을 여세요.')
+    let parts = song.parts
+    // Always include the selected source and keep the song's other audible
+    // tracks. The candidate is transient and must be audible even in solo.
+    const all = [...parts, ...song.tracks], soloed = all.some(track => track.solo)
+    const audibleTracks = new Set(mix ?? all.filter(track => !track.muted && (!soloed || track.solo)).map(track => track.id))
+    audibleTracks.add(proposal.part_id)
+    if (proposed) {
+      const { new_part, channel, notes } = proposal
+      const id = crypto.randomUUID()
+      parts = [...parts, { id, name: new_part.name, program: new_part.program, channel, notes }]
+      audibleTracks.add(id)
+    }
+    const auditionRange = { startTick: proposal.start_tick, endTick: proposal.end_tick }
+    const playback = { synth: bridge.createSynth(), abort: new AbortController() }
+    const { synth, abort } = playback
+    current = playback
+    try {
+      const [font, file] = await Promise.all([bridge.loadSoundFont(), bridge.command({
+        op: 'export', format: 'midi', id: song.id, revision: song.revision, parts, audibleTracks: [...audibleTracks], auditionRange,
+      }, abort.signal)])
+      if (current !== playback || bridge.signal.aborted) return false
+      const bytes = Uint8Array.from(atob(file.data), char => char.charCodeAt(0))
+      synth.loadSoundFont(font, false)
+      synth.loadMidiFile(bridge.readSmf(bytes))
+      synth.playbackRange = { startTick: 0, endTick: auditionRange.endTick - auditionRange.startTick }
+      synth.isLooping = true
+      if (!synth.play()) throw new Error('선택한 구간을 재생할 수 없습니다.')
+      return true
+    } catch (error) {
+      if (current !== playback) return false
+      stop()
+      throw error
+    }
+  }
+  bridge.signal.addEventListener('abort', stop, { once: true })
+  return { play, stop }
+}

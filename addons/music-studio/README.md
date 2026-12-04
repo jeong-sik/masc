@@ -39,6 +39,10 @@ The existing TUI operator command also works with the updated Add-on. Use the Mu
 
 Use `enabled:false` to revoke. The private action `project_keepers` takes a project ID and optional page offset. Existing projects start with an empty grant list. Project titles, track IDs and musical contents remain scoped to the operator and invited Keepers.
 
+In the Dashboard, drag across bars on the guitar track in **Arrangement**. With the track timeline focused, the arrow keys move by a bar and Shift+Arrow extends the selection. Right-click the selection or press Enter to open **Keeper에게 구간 편곡 요청**. Enter the invited Keeper’s name and the musical direction. The selected part, the exact tick range and the saved revision travel with the request.
+
+When the proposal arrives, **원곡 구간 듣기** loops the original selection and **제안 포함 듣기** loops it with the proposed part. **곡에 적용** saves a new part and refreshes the open editor. **요청 버리기** discards the proposal. Reopening the panel restores the project’s requests. If delivery was interrupted, **Keeper에게 다시 전달** reuses the original chat operation. If the song has since been edited, select the range on its current revision and send a new request.
+
 For example, ask the invited Keeper, “기타 트랙 첫 마디를 읽고 점8분음표를 써서 새 베이스 파트를 만들어줘.” It can use the following tools:
 
 | Tool | Operation |
@@ -47,6 +51,8 @@ For example, ask the invited Keeper, “기타 트랙 첫 마디를 읽고 점8�
 | `music_inspect` | Find the current revision, track IDs, PPQ and initial tempo/meter, or WAV frame settings. |
 | `music_read_notes` | Read a page of notes from one track at that revision, including pitch, tick, duration, velocity, channel, tempo and meter. |
 | `music_add_phrase` | Save a batch of notes atomically in an editable part or a new part. Supply either `part_id` or `new_part` with a name and a zero-based General MIDI program. For a drum part, supply a name and `percussion: true`. |
+| `music_get_arrangement` | Read the assigned request, source notes overlapping its range and timing at its start. |
+| `music_propose_arrangement` | Submit a named MIDI part and notes in the requested range for the musician to audition. |
 | `music_edit_audio` | Save WAV clip range, gain and fades at the inspected revision. |
 
 Use a new part to arrange over a Guitar Pro score. At 480 PPQ a dotted eighth lasts 360 ticks and an eighth-note triplet lasts 160 ticks. After the Keeper saves, reopen the saved project in the editor to hear the arrangement and export MIDI. If a musician saved another change first, the Keeper receives a conflict and can reread the current version. After a lost write receipt, inspect the project before sending the phrase again.
@@ -59,6 +65,6 @@ In **Runtime → Add-ons → Music Studio**, choose **관측** (Check observatio
 
 The worker assigns each editor event a stable ID and timestamp. A retained slice contains snapshots. The host prefixes the row ID in each snapshot with the instance ID and observation sequence, so the same editor event can occur in several snapshots. The private `list_diagnostics` action returns one row per recorded event. The shared output carries the categorical fields `surface`, `event`, `outcome` and `reason`. Project names, file paths, note data and chat text stay out of this output.
 
-For example, `dashboard / cpr_open / error / invalid_container` means the CPR reader rejected the file signature. A successful inspection reports `ok / inspected`, and a partially recognized track inventory reports `partial / partial_tracks`. Dashboard note drags distinguish a draft change from a read-only track or rejected edit. A track drag or editor context-menu attempt reports `unsupported / not_implemented`. Dashboard and TUI saves report a confirmed save, a revision conflict, or an explicit refusal before publication (`error / save_rejected`). A lost reply or an uncertain result after publication produces `outcome_unknown / receipt_unconfirmed`. Older Dashboard bridges that omit the writer’s disposition also report an unconfirmed receipt. Keeper tool calls continue to appear in that Keeper’s tool history.
+For example, `dashboard / cpr_open / error / invalid_container` means the CPR reader rejected the file signature. A successful inspection reports `ok / inspected`, and a partially recognized track inventory reports `partial / partial_tracks`. Dashboard note drags distinguish a draft change from a read-only track or rejected edit. Opening the arrangement context menu reports `ok / arrangement_selection`. Unsupported gestures elsewhere report `unsupported / not_implemented`. Private request, proposal, apply and discard calls record their outcomes with a `lane` or `keeper` surface. A retried call can produce another receipt. Dashboard and TUI saves report a confirmed save, a revision conflict, or an explicit refusal before publication (`error / save_rejected`). A lost reply or an uncertain result after publication produces `outcome_unknown / receipt_unconfirmed`. Older Dashboard bridges that omit the writer’s disposition also report an unconfirmed receipt. Keeper tool calls continue to appear in that Keeper’s tool history.
 
 The Add-on retains the latest 256 events for each Studio library across worker restarts. An operator can also read this window directly with `/addon operator <instance_id> {"action":{"kind":"list_diagnostics"}}`. The observation reflects events retained at the time it was taken. Editors run diagnostics independently of the musical operation.

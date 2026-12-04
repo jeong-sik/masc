@@ -69,7 +69,7 @@ class StudioLaneTest(unittest.TestCase):
         tools = self.rpc("tools/list")["tools"]
         self.assertEqual({tool["name"] for tool in tools}, {
             "lane_observe", "lane_operator", "lane_call", "music_projects", "music_inspect",
-            "music_read_notes", "music_add_phrase", "music_edit_audio"})
+            "music_read_notes", "music_add_phrase", "music_edit_audio", "music_get_arrangement", "music_propose_arrangement"})
         self.assertTrue(self.rpc("tools/call", name="lane_act", arguments={"action": {"kind": "create", "title": "hidden"}})["isError"])
         row = self.observe()["rows"][0]
         self.assertEqual(row["fields"]["total"], 0)
@@ -139,7 +139,7 @@ class StudioLaneTest(unittest.TestCase):
         make_score = r'''
 import * as alphaTab from '@coderline/alphatab'
 import { readScore } from './engine.mjs'
-const { score } = readScore(String.raw`\tempo 80 \track "Rhythm guitar" :4 0.6 r r r | 2.6 r r r`)
+const { score } = readScore(String.raw`\tempo 80 \track "Rhythm guitar" \ro :4 0.6 r r r | \tempo 120 \ts 3 4 \rc 2 2.6 r r`)
 process.stdout.write(Buffer.from(new alphaTab.exporter.Gp7Exporter().export(score)).toString('base64'))
 '''
         gp = subprocess.run([NODE, "--input-type=module", "-e", make_score], cwd=COMPANION,
@@ -193,6 +193,115 @@ process.stdout.write(Buffer.from(new alphaTab.exporter.Gp7Exporter().export(scor
         self.assertEqual((kit["channel"], kit["notes"][0]["pitch"]), (9, 36))
         self.assertNotIn("program", kit)
         self.assertEqual(self.editor("export", id=song["id"], format="original")["data"], gp)
+
+        selected = {**target, "request_id": "gp-bars-1-2"}
+        selection = {**selected, "expected_revision": saved["revision"], "part_id": backing["id"], "keeper": "arranger",
+                     "instruction": "Answer the guitar in bar two", "start_tick": ppq * 4, "end_tick": ppq * 14}
+        self.assertEqual(self.act("request_arrangement", **selection)["result"]["state"], "requested")
+        source = self.music("music_get_arrangement", **selected)["structuredContent"]["result"]["source"]
+        self.assertEqual([(n["pitch"], n["tick"]) for n in source["notes"]["items"]],
+                         [(42, ppq * 4), (40, ppq * 7), (42, ppq * 11)])
+        self.assertEqual([(b["number"], b["start_tick"], b["end_tick"]) for b in source["bars"]["items"]],
+                         [(2, ppq * 4, ppq * 7), (1, ppq * 7, ppq * 11), (2, ppq * 11, ppq * 14)])
+        timing = source["timing"]["items"]
+        self.assertEqual([(t["tick"], t["meter"]["numerator"], t["tempo_bpm"]) for t in timing],
+                         [(4 * ppq, 3, 120), (7 * ppq, 4, 80), (11 * ppq, 3, 120)])
+        page = self.music("music_get_arrangement", **selected, timing_offset=1, bars_offset=2)["structuredContent"]["result"]["source"]
+        self.assertEqual(page["timing"]["items"], timing[1:])
+        self.assertEqual(page["bars"]["items"], source["bars"]["items"][2:])
+        self.assertEqual(page["notes"], source["notes"])
+        response = self.music("music_propose_arrangement", **selected, new_part={"name": "Answer", "program": 33},
+                              notes=[{**notes[0], "tick": ppq * 4}])
+        self.assertFalse(response["isError"], response)
+        self.assertEqual(self.editor("open", id=song["id"])["revision"], saved["revision"])
+        settled = self.act("apply_arrangement", **selected)["result"]
+        self.assertEqual(settled["state"], "applied")
+        applied = self.editor("open", id=song["id"])
+        self.assertEqual(applied["revision"], settled["applied_revision"])
+        self.assertEqual(applied["parts"][-1]["notes"], [{**notes[0], "tick": ppq * 4}])
+        self.assertEqual(self.editor("export", id=song["id"], format="original")["data"], gp)
+
+    def arrangement(self):
+        song = self.editor("new", title="Practice")
+        target = {"project_id": song["id"], "request_id": "studio-request"}
+        part = song["parts"][0]["id"]
+        source = self.act("add_note", project_id=song["id"], part_id=part, revision=song["revision"],
+                          pitch=40, tick=120, duration=240, velocity=100)["result"]
+        selection = {**target, "expected_revision": source["revision"], "part_id": part, "keeper": "arranger",
+                     "start_tick": 240, "end_tick": 960, "instruction": "민감한 리프에 베이스"}
+        notes = [{"tick": 240, "duration": 360, "pitch": 40, "velocity": 88},
+                 {"tick": 800, "duration": 160, "pitch": 43, "velocity": 75}]
+        proposal = {**target, "notes": notes, "new_part": {"name": "Bass", "program": 33}}
+        self.assertEqual(self.act("request_arrangement", **selection)["result"]["code"], "forbidden")
+        self.act("set_keeper_access", project_id=song["id"], keeper="arranger", enabled=True)
+        request = self.act("request_arrangement", **selection)
+        self.assertEqual(request["result"]["state"], "requested", request)
+        return target, selection, proposal
+
+    def test_assigned_range_audition_accept_and_recovery_from_lost_save_receipt(self):
+        target, selection, proposal = self.arrangement()
+        # A source note already sounding at the left edge belongs to the selection.
+        view = self.music("music_get_arrangement", **target)["structuredContent"]["result"]
+        self.assertEqual([n["tick"] for n in view["source"]["notes"]["items"]], [120])
+        self.assertEqual(self.act("request_arrangement", **selection)["result"]["state"], "requested")
+        self.assertEqual(self.act("request_arrangement", **{**selection, "start_tick": 0})["result"]["code"], "conflict")
+        self.act("set_keeper_access", project_id=target["project_id"], keeper="other", enabled=True)
+        self.assertEqual(self.music("music_get_arrangement", **target, keeper="other")["structuredContent"]["result"]["code"], "forbidden")
+        self.assertTrue(self.music("music_propose_arrangement", **proposal, keeper="other")["isError"])
+        invalid = {**proposal, "notes": [{**proposal["notes"][1], "duration": 161}]}
+        self.assertTrue(self.music("music_propose_arrangement", **invalid)["isError"])
+        proposed = self.music("music_propose_arrangement", **proposal)["structuredContent"]["result"]
+        self.assertEqual(proposed["state"], "proposed")
+        self.assertEqual(proposed, self.music("music_propose_arrangement", **proposal)["structuredContent"]["result"])
+        self.assertEqual(self.editor("open", id=target["project_id"])["revision"], selection["expected_revision"])
+        page = self.act("list_arrangements", project_id=target["project_id"])["result"]
+        self.assertEqual([item["request_id"] for item in page["items"]], [target["request_id"]])
+        self.assertNotIn("notes", page["items"][0])
+        self.assertNotIn(selection["instruction"], json.dumps(self.observe(), ensure_ascii=False))
+        self.act("set_keeper_access", project_id=target["project_id"], keeper="arranger", enabled=False)
+        self.assertTrue(self.music("music_get_arrangement", **target)["isError"])
+
+        # The writer commits but exits without handing the receipt to the worker.
+        self.shutdown()
+        shim = Path(self.scratch.name) / "interrupted"
+        shim.mkdir()
+        module = json.dumps((COMPANION / "studio-command.mjs").as_uri())
+        (shim / "studio-command.mjs").write_text(
+            f"export {{ savedArrangementRevision }} from {module}\nimport {{ studioCommand as run }} from {module}\n"
+            "export async function studioCommand(root, request) { const value = await run(root, request); "
+            "if (request.op === 'save') process.exit(1); return value }\n")
+        self.worker = self.start_worker(shim)
+        self.assertEqual(self.act("apply_arrangement", **target)["status"], "outcome_unknown")
+        self.assertEqual(self.act("get_arrangement", **target)["result"]["state"], "applying")
+        self.assertEqual(self.act("discard_arrangement", **target)["result"]["code"], "conflict")
+        song = self.editor("open", id=target["project_id"])
+        self.assertEqual(song["parts"][-1]["notes"], proposal["notes"])
+        self.assertEqual(song["parts"][-1]["channel"], proposed["channel"])
+        # Even after an unrelated save removes the new part, recovery consults
+        # the original CAS successor and cannot publish the same part twice.
+        changed = self.editor("save", id=song["id"], revision=song["revision"], parts=song["parts"][:-1])
+        settled = self.act("apply_arrangement", **target)["result"]
+        self.assertEqual((settled["state"], settled["applied_revision"]), ("applied", song["revision"]))
+        self.assertEqual(self.act("apply_arrangement", **target)["result"], settled)
+        self.assertEqual(self.editor("open", id=song["id"])["revision"], changed["revision"])
+
+    def test_conflicting_edit_preserves_proposal_and_discard_never_changes_song(self):
+        target, selection, proposal = self.arrangement()
+        self.assertFalse(self.music("music_propose_arrangement", **proposal)["isError"])
+        song = self.editor("open", id=target["project_id"])
+        changed = self.editor("save", id=song["id"], revision=song["revision"],
+                              parts=[{**song["parts"][0], "name": "Guitar take two"}])
+        self.assertEqual(self.act("apply_arrangement", **target)["result"]["code"], "conflict")
+        self.assertEqual(self.act("get_arrangement", **target)["result"]["state"], "proposed")
+        self.assertEqual(self.act("discard_arrangement", **target)["result"]["state"], "discarded")
+        self.assertEqual(self.act("discard_arrangement", **target)["result"]["state"], "discarded")
+        self.assertTrue(self.music("music_propose_arrangement", **proposal)["isError"])
+        self.assertEqual(self.act("apply_arrangement", **target)["result"]["code"], "conflict")
+        self.assertEqual(self.editor("open", id=song["id"])["revision"], changed["revision"])
+        fresh = {**selection, "expected_revision": changed["revision"], "request_id": "fresh-range"}
+        self.assertEqual(self.act("request_arrangement", **fresh)["result"]["state"], "requested")
+        self.assertFalse(self.music("music_propose_arrangement", **{**proposal, "request_id": fresh["request_id"]})["isError"])
+        self.assertEqual(self.act("apply_arrangement", project_id=song["id"], request_id=fresh["request_id"])["result"]["state"], "applied")
 
     def test_operator_records_dashboard_event_and_refuses_private_fields(self):
         fields = {"event": "note_drag", "outcome": "ignored", "reason": "read_only"}

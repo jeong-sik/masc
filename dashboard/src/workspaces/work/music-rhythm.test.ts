@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 // @ts-expect-error The Music Studio add-on ships as browser ES modules.
 import { mountStudio } from '../../../../tools/alphatex/studio-web/studio.mjs'
+// @ts-expect-error The panel is shipped in the same browser add-on.
+import { arrangementPanel } from '../../../../tools/alphatex/studio-web/arrangement-panel.mjs'
 
 const source = {
   id: 'riff', title: 'Riff', revision: 'r1', kind: 'midi', ppq: 480, ticks: 1920,
@@ -24,11 +26,11 @@ afterEach(() => { close?.(); close = undefined; document.body.replaceChildren();
 
 type Song = Omit<typeof source, 'parts'> & { parts: { id: string; name: string; channel: number; notes: typeof source.tracks[number]['notes'] }[] }
 
-async function editor(song: Song = source, recordDiagnostic?: (event: string, outcome: string, reason: string) => Promise<void>) {
+async function editor(song: Song = source, recordDiagnostic?: (event: string, outcome: string, reason: string) => Promise<void>, arrangements?: object) {
   const host = document.createElement('main')
   document.body.append(host)
   const command = vi.fn(async (req: { op: string }) => req.op === 'list' ? { projects: [song] } : song)
-  close = mountStudio(host, { command, recordDiagnostic, signal: new AbortController().signal, project: song.id,
+  close = mountStudio(host, { command, recordDiagnostic, arrangements, signal: new AbortController().signal, project: song.id,
     remember() {}, recall() {} })
   const field = (id: string) => host.querySelector<HTMLInputElement>('[data-el=' + id + ']')!
   await vi.waitFor(() => expect(field('trackName').textContent).toBe('Bass'))
@@ -396,4 +398,145 @@ it('uses the writer’s pre-publication refusal when logging a rejected save', a
   field('save').click()
   await vi.waitFor(() => expect(record).toHaveBeenCalledWith('project_save', 'error', 'save_rejected'))
   expect(field('save').disabled).toBe(false)
+})
+
+
+it('sends the selected bars and reopens the approved take while protecting pending local edits', async () => {
+  const song = { ...source, ticks: 7680 }
+  type Row = { request_id: string; project_id: string; part_id: string; keeper: string; instruction: string; state: string;
+    expected_revision: string; start_tick: number; end_tick: number }
+  let current: Row | undefined
+  const action = vi.fn(async (kind: string, args: Row) => {
+    if (kind === 'request_arrangement') current = { ...args, state: 'requested' }
+    if (kind === 'list_arrangements') return { items: current ? [current] : [], next_offset: null }
+    if (kind === 'apply_arrangement') current = { ...current!, state: 'applied' }
+    return current
+  })
+  const notify = vi.fn(async () => {})
+  const diagnostic = vi.fn(async () => {})
+  const { field, command, clickNote, key } = await editor(song, diagnostic, { action, notify })
+  const lane = field('tracks').querySelector('canvas')!
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 35))
+  vi.spyOn(lane, 'getContext').mockReturnValue(null)
+  Object.defineProperty(lane, 'setPointerCapture', { value() {} })
+  pointer(lane, 'pointerdown', 112, 12)
+  pointer(lane, 'pointerup', 388, 12)
+  lane.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 280 }))
+  const panel = field('arrangePanel') as unknown as HTMLDetailsElement
+  const k = (name: string) => panel.querySelector<HTMLButtonElement>('[data-k=' + name + ']')!
+  // happy-dom does not dispatch the asynchronous details toggle in every version.
+  panel.dispatchEvent(new Event('toggle'))
+  await vi.waitFor(() => expect(action).toHaveBeenCalledWith('list_arrangements', { project_id: 'riff', offset: 0 }, expect.anything()))
+  expect(k('range').textContent).toContain('2–4마디')
+  const form = panel.querySelector('form')!
+  form.querySelector<HTMLInputElement>('[name=keeper]')!.value = 'music-sensei'
+  form.querySelector<HTMLInputElement>('[name=instruction]')!.value = '마지막 박에 셋잇단'
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({
+    project_id: song.id, expected_revision: 'r1', request_id: expect.any(String), keeper: 'music-sensei',
+    part_id: source.tracks[0]!.id, instruction: '마지막 박에 셋잇단', start_tick: 1920, end_tick: 7680,
+  })))
+  expect(diagnostic.mock.calls).toEqual([['context_menu', 'ok', 'arrangement_selection']])
+  current = { ...current!, state: 'proposed' }
+  k('refresh').click()
+  await vi.waitFor(() => expect(k('apply').hidden).toBe(false))
+  field('seek').value = '0'
+  field('seek').dispatchEvent(new Event('input'))
+  clickNote(68)
+  key('ArrowUp')
+  expect(k('apply').disabled).toBe(true)
+  k('apply').click()
+  expect(action.mock.calls.some(([kind]) => kind === 'apply_arrangement')).toBe(false)
+  field('undo').click()
+  expect(k('apply').disabled).toBe(false)
+  command.mockImplementation(async req => req.op === 'list' ? { projects: [song] } : {
+    ...song, revision: 'r2', parts: [{ id: 'take', name: 'Keeper Bass', channel: 1, notes: [] }],
+  })
+  k('apply').click()
+  await vi.waitFor(() => expect(field('count').textContent).toBe('2'))
+  expect(action.mock.calls.filter(([kind]) => kind === 'apply_arrangement')).toHaveLength(1)
+  expect(command.mock.calls.filter(([req]) => req.op === 'save')).toHaveLength(0)
+  expect(k('detail').textContent).toContain('적용됨')
+  expect(k('range').textContent).toContain('2–4마디')
+})
+
+it.each(['requested', 'proposed'])('rereads the take when the Keeper turn ends during a %s request', async state => {
+  const row = { state: 'requested', keeper: 'music-sensei', project_id: 'riff', request_id: 'id',
+    expected_revision: 'r1', part_id: 'track', instruction: '베이스 추가', start_tick: 0, end_tick: 1920 }
+  let deliveryFinished = false
+  const action = vi.fn(async (kind: string) => kind === 'list_arrangements'
+    ? { items: [row], next_offset: null } : { ...row, state: deliveryFinished ? state : 'requested' })
+  const delivery = vi.fn(async () => { deliveryFinished = true; return 'ended' })
+  const { field } = await editor(source, undefined, { action, delivery })
+  const panel = field('arrangePanel') as unknown as HTMLDetailsElement
+  panel.open = true
+  panel.dispatchEvent(new Event('toggle'))
+  const detail = panel.querySelector('[data-k=detail]')!
+  const apply = panel.querySelector<HTMLButtonElement>('[data-k=apply]')!
+  if (state === 'requested') {
+    await vi.waitFor(() => expect(detail.textContent).toContain('Keeper 작업이 제안 없이 끝났습니다.'))
+    expect(panel.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(false)
+    expect(apply.hidden).toBe(true)
+  } else {
+    await vi.waitFor(() => expect(detail.textContent).toContain('제안 도착'))
+    expect(apply.hidden).toBe(false)
+    expect(detail.textContent).not.toContain('제안 없이')
+  }
+  expect(delivery).toHaveBeenCalled()
+})
+
+it('keeps an auditioned later-page request selected across refresh and stops audio on settlement or a failed exact read', async () => {
+  const panel = document.createElement('details')
+  document.body.append(panel)
+  const select = () => panel.querySelector('select')!
+  const button = (key: string) => panel.querySelector<HTMLButtonElement>('[data-k=' + key + ']')!
+  let state = 'proposed', failRead = false
+  const row = (id: string) => ({ project_id: source.id, expected_revision: source.revision, request_id: id,
+    part_id: 'track', keeper: 'music-sensei', start_tick: 0, end_tick: 1920, instruction: id, state })
+  const action = vi.fn(async (kind: string, args: { offset?: number, request_id?: string }) => {
+    if (kind === 'list_arrangements') return { items: [row(args.offset ? 'older' : 'recent')], next_offset: args.offset ? null : 1 }
+    if (failRead) throw new Error('읽기 실패')
+    return row(args.request_id!)
+  })
+  let finish!: (playing: boolean) => void
+  const audition = () => new Promise<boolean>(resolve => { finish = resolve })
+  const stopAudition = vi.fn(() => view.listening(null))
+  const view = arrangementPanel(panel, { action }, { active: () => true, stopAudition, rangeLabel: () => '1마디', audition })
+  close = () => view.close()
+  view.update(source, source.tracks[0], { firstBar: 1, lastBar: 1 }, false, false)
+  panel.open = true
+  panel.dispatchEvent(new Event('toggle'))
+  await vi.waitFor(() => expect(select().value).toBe('recent'))
+  button('more').click()
+  await vi.waitFor(() => expect(select().options.length).toBe(2))
+  select().value = 'older'
+  select().dispatchEvent(new Event('change'))
+  await vi.waitFor(() => expect(button('detail').textContent).toContain('older'))
+  button('take').click()
+  stopAudition.mockClear()
+  action.mockClear()
+  button('refresh').click()
+  await vi.waitFor(() => expect(action).toHaveBeenCalledWith('get_arrangement', { project_id: source.id, request_id: 'older' }, expect.anything()))
+  expect(select().value).toBe('older')
+  expect(button('take').getAttribute('aria-pressed')).toBe('true')
+  expect(stopAudition).not.toHaveBeenCalled()
+
+  state = 'discarded'
+  button('refresh').click()
+  await vi.waitFor(() => expect(button('detail').textContent).toContain('버림'))
+  expect(stopAudition).toHaveBeenCalledOnce()
+  finish(true)
+  await Promise.resolve()
+  expect(button('take').getAttribute('aria-pressed')).toBe('false')
+
+  state = 'proposed'
+  button('refresh').click()
+  await vi.waitFor(() => expect(button('detail').textContent).toContain('제안 도착'))
+  button('original').click()
+  failRead = true
+  button('refresh').click()
+  await vi.waitFor(() => expect(button('status').textContent).toBe('읽기 실패'))
+  expect(stopAudition).toHaveBeenCalledTimes(2)
+  expect(button('review').hidden).toBe(true)
+  expect(select().value).toBe('older')
 })

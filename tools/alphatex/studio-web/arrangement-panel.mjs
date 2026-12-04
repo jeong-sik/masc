@@ -1,0 +1,274 @@
+// The musician reviews the saved request and the Keeper's take in the same editor.
+export function arrangementPanel(panel, port, studio) {
+  panel.innerHTML = `<summary>Keeper에게 구간 편곡 요청</summary><div class="ms-proposal-body">
+    <form><label>선택 구간<output data-k="range"></output></label>
+      <label>Keeper<input name="keeper" required autocomplete="off" placeholder="music-sensei"></label>
+      <label class="ms-phrase-prompt">편곡 요청<input name="instruction" required placeholder="마지막 박에 셋잇단을 넣은 베이스를 만들어 줘"></label>
+      <button class="ms-primary" type="submit">요청 보내기</button></form>
+    <p data-k="hint"></p>
+    <div class="ms-proposal-list"><label>이 곡의 요청<select data-k="history"></select></label>
+      <button type="button" data-k="more" hidden>이전 요청 더 보기</button>
+      <button type="button" data-k="refresh">새로고침</button></div>
+    <div data-k="review" hidden><p data-k="detail"></p>
+      <div class="ms-proposal-actions">
+        <button type="button" data-k="notify">Keeper에게 다시 전달</button>
+        <button type="button" data-k="original">원곡 구간 듣기</button><button type="button" data-k="take">제안 포함 듣기</button>
+        <button type="button" data-k="stop">듣기 정지</button><button type="button" data-k="apply" class="ms-primary">곡에 적용</button>
+        <button type="button" data-k="discard">요청 버리기</button></div></div>
+    <p role="status" data-k="status"></p></div>`
+  const el = Object.fromEntries([...panel.querySelectorAll('[data-k]')].map(node => [node.dataset.k, node]))
+  const form = panel.querySelector('form')
+  const keeper = form.elements.namedItem('keeper'), instruction = form.elements.namedItem('instruction')
+  const states = { requested: '응답 대기', proposed: '제안 도착', applying: '적용 확인 중', applied: '적용됨', discarded: '버림' }
+  let song, part, selection, dirty, editorBusy, working = false
+  let record = null, next = null, retryRequest, timer, session = 0, reading
+  let listening = null, playbackVersion = 0, deliveryState
+  const options = new Map()
+  const ids = row => ({ project_id: row.project_id, request_id: row.request_id })
+  function status(text) { el.status.textContent = text }
+  function current(epoch) { return studio.active() && epoch === session && panel.open }
+  function stopRead() {
+    clearTimeout(timer)
+    reading?.abort()
+    reading = undefined
+  }
+  function clear() {
+    ++session
+    stopRead()
+    record = null
+    deliveryState = undefined
+    working = false
+    options.clear()
+    el.history.replaceChildren()
+    next = null
+    status('')
+    studio.stopAudition()
+  }
+  function controls() {
+    const ready = song && !dirty && !editorBusy && !working
+    const compatible = ready && record?.expected_revision === song.revision
+    el.hint.textContent = dirty ? '현재 편집을 먼저 저장하세요.' : '이 곡에 권한을 받은 Keeper에게 보냅니다.'
+    const range = selection
+    el.range.textContent = part && range ? part.name + ' · ' + range.firstBar + '–' + range.lastBar + '마디' : '트랙에서 편곡할 마디를 선택하세요.'
+    form.querySelector('button').disabled = !(ready && part && range)
+    el.refresh.disabled = working
+    el.more.hidden = next === null
+    el.more.disabled = el.history.disabled = working
+    el.review.hidden = !record
+    if (!record) return
+    const track = [...song.tracks, ...song.parts].find(t => t.id === record.part_id)
+    const rangeText = studio.rangeLabel(record)
+    el.detail.textContent = [states[record.state], record.keeper, track?.name, rangeText, record.instruction, record.new_part?.name].filter(Boolean).join(' · ')
+    const waiting = record.state === 'requested'
+    const proposed = record.state === 'proposed'
+    const checking = record.state === 'applying'
+    const delivery = waiting && deliveryState?.id === record.request_id ? deliveryState.state : undefined
+    if (delivery === 'ended') el.detail.textContent += ' · Keeper 작업이 제안 없이 끝났습니다. 새 편곡 요청을 보내세요.'
+    if (delivery === 'undelivered') el.detail.textContent += ' · Keeper 접수 기록이 없습니다. 다시 전달하세요.'
+    el.notify.hidden = !waiting || delivery === 'ended'
+    el.notify.disabled = !compatible
+    el.original.hidden = el.take.hidden = el.stop.hidden = !proposed
+    el.original.disabled = el.take.disabled = !compatible
+    el.original.setAttribute('aria-pressed', String(listening === 'original'))
+    el.take.setAttribute('aria-pressed', String(listening === 'take'))
+    el.stop.disabled = listening === null
+    el.apply.hidden = !proposed && !checking && !(record.state === 'applied' && song.revision === record.expected_revision)
+    el.apply.textContent = checking || record.state === 'applied' ? '적용 결과 확인' : '곡에 적용'
+    el.apply.disabled = !ready || (proposed && !compatible)
+    el.discard.hidden = !waiting && !proposed
+    el.discard.disabled = working
+    if (proposed && !dirty && record.expected_revision !== song.revision)
+      el.detail.textContent += ' · 제안 이후 곡이 바뀌었습니다. 최신 구간으로 다시 요청하세요.'
+  }
+  function menu(row) {
+    let option = options.get(row.request_id)
+    if (!option) {
+      option = document.createElement('option')
+      option.value = row.request_id
+      options.set(row.request_id, option)
+      el.history.append(option)
+    }
+    option.textContent = row.keeper + ' · ' + states[row.state] + ' · ' + row.instruction
+  }
+  function show(row) {
+    if (listening && (!row || row.request_id !== record?.request_id || row.project_id !== record?.project_id ||
+        row.expected_revision !== song?.revision || row.state !== 'proposed')) studio.stopAudition()
+    record = row
+    if (row) {
+      menu(row)
+      el.history.value = row.request_id
+    }
+    controls()
+  }
+  // Only watch the selected outstanding request while its panel is on screen.
+  function watch() {
+    clearTimeout(timer)
+    const settled = deliveryState?.id === record?.request_id && ['ended', 'undelivered'].includes(deliveryState?.state)
+    if (!settled && record?.state === 'requested' && panel.open && !working && !document.hidden)
+      timer = setTimeout(() => void load(false, true), 3000)
+  }
+  async function load(append = false, detailOnly = false) {
+    if (!panel.open || !song || working) return
+    stopRead()
+    const read = new AbortController()
+    reading = read
+    const project_id = song.id, epoch = session
+    const live = () => current(epoch) && !read.signal.aborted
+    let detailRead = false
+    try {
+      let request_id = el.history.value
+      const selectedOption = options.get(request_id)
+      if (!detailOnly) {
+        const page = await port.action('list_arrangements', { project_id, offset: append ? next : 0 }, read.signal)
+        if (!live()) return
+        if (!append) {
+          options.clear()
+          el.history.replaceChildren()
+        }
+        page.items.forEach(menu)
+        next = page.next_offset
+        if (selectedOption && !options.has(request_id)) {
+          // A fresh first page may omit the selected request from a later page.
+          options.set(request_id, selectedOption)
+          el.history.append(selectedOption)
+        }
+        if (!request_id) request_id = el.history.options[0]?.value
+        if (request_id) el.history.value = request_id
+      }
+      if (request_id) {
+        const row = await port.action('get_arrangement', { project_id, request_id }, read.signal)
+        if (!live()) return
+        show(row)
+        detailRead = true
+        if (row.state === 'requested' && port.delivery) {
+          const state = await port.delivery(row, read.signal)
+          if (!live()) return
+          if (state === 'ended') {
+            // Keeper completion races the earlier read of its durable proposal.
+            const latest = await port.action('get_arrangement', { project_id, request_id }, read.signal)
+            if (!live()) return
+            show(latest)
+            if (retryRequest?.id === request_id) retryRequest = null
+          }
+          deliveryState = { id: request_id, state }
+          controls()
+        }
+      } else show(null)
+      watch()
+    } catch (error) {
+      if (live()) {
+        if (!detailRead) show(null)
+        status(error.message)
+      }
+    }
+  }
+  async function work(fn) {
+    if (working || !song || !panel.open) return
+    stopRead()
+    working = true
+    const epoch = session
+    const live = () => current(epoch)
+    controls()
+    status('')
+    try {
+      await fn(live)
+    } catch (error) {
+      if (live()) status(error.message)
+    } finally {
+      if (live()) { working = false; controls(); watch() }
+    }
+  }
+  form.onsubmit = e => {
+    e.preventDefault()
+    if (!selection || !part || dirty || editorBusy || !keeper.value.trim() || !instruction.value.trim()) return
+    const input = { project_id: song.id, expected_revision: song.revision, part_id: part.id,
+      start_tick: selection.startTick, end_tick: selection.endTick, keeper: keeper.value.trim(), instruction: instruction.value.trim() }
+    const signature = JSON.stringify(input)
+    if (retryRequest?.signature !== signature) retryRequest = { signature, id: crypto.randomUUID() }
+    const request_id = retryRequest.id
+    void work(async live => {
+      const row = await port.action('request_arrangement', { ...input, request_id })
+      if (live()) show(row)
+      // Creation can settle while the musician goes back to the score.
+      // A confirmed request still owns its idempotent Keeper delivery.
+      if (row.state === 'requested') await port.notify(row)
+      if (!live()) return
+      retryRequest = null
+      if (instruction.value.trim() === input.instruction && keeper.value.trim() === input.keeper) instruction.value = ''
+      status(row.state === 'requested' ? 'Keeper에게 전달했습니다.' : states[row.state])
+    })
+  }
+  el.notify.onclick = () => {
+    const row = record
+    void work(async live => {
+      await port.notify(row)
+      if (live()) {
+        deliveryState = undefined
+        status('Keeper에게 전달했습니다.')
+      }
+    })
+  }
+  el.history.onchange = () => { show(null); void load(false, true) }
+  el.refresh.onclick = () => void load()
+  el.more.onclick = () => void load(true)
+  for (const [key, proposed] of [['original', false], ['take', true]]) {
+    el[key].onclick = () => {
+      const row = record, epoch = session
+      status('')
+      const playback = studio.audition(row, proposed)
+      const version = ++playbackVersion
+      const selected = () => version === playbackVersion && current(epoch) && record?.request_id === row.request_id
+      listening = key
+      controls()
+      void playback.then(playing => {
+        if (playing && selected()) { listening = key; controls() }
+      }).catch(e => { if (selected()) { listening = null; controls(); status(e.message) } })
+    }
+  }
+  el.stop.onclick = studio.stopAudition
+  el.discard.onclick = () => {
+    const row = record
+    void work(async live => {
+      studio.stopAudition()
+      const discarded = await port.action('discard_arrangement', ids(row))
+      if (live()) { show(discarded); status('요청을 버렸습니다.') }
+    })
+  }
+  el.apply.onclick = () => {
+    const row = record
+    void work(async live => {
+      const applied = await studio.apply(row)
+      if (live()) { show(applied); status('저장된 곡에 적용했습니다.') }
+    })
+  }
+  panel.ontoggle = () => {
+    clear()
+    if (panel.open) { controls(); void load() }
+  }
+  function visible() {
+    if (!document.hidden && panel.open) void load(false, !!record)
+    else clearTimeout(timer)
+  }
+  document.addEventListener('visibilitychange', visible)
+  return {
+    update(nextSong, nextPart, nextRange, unsaved, busy) {
+      if (nextSong?.id !== song?.id) {
+        clear()
+        retryRequest = null
+        panel.open = false
+        instruction.value = keeper.value = ''
+      }
+      song = nextSong
+      part = nextPart
+      selection = nextRange
+      dirty = unsaved
+      editorBusy = busy
+      if (listening && (dirty || record?.expected_revision !== song?.revision)) studio.stopAudition()
+      panel.hidden = !nextSong
+      controls()
+    },
+    listening(mode) { ++playbackVersion; listening = mode; controls() },
+    open() { panel.open = true; instruction.focus() },
+    close() { clear(); document.removeEventListener('visibilitychange', visible) },
+  }
+}

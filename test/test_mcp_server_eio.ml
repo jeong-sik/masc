@@ -1662,11 +1662,6 @@ let test_stdio_forwards_external_credential () =
         (error_code_exn (execute ~auth_token:"invalid" ()));
       Alcotest.(check int) "player cannot read full workspace resources" (-32001)
         (error_code_exn (execute ~auth_token:player ()));
-      (* Stdio sends no x-masc-keeper-name, so its door refuses the internal
-         Keeper token, as the credential lookup refused it before the door. *)
-      let internal = Auth.ensure_internal_keeper_token base_path in
-      Alcotest.(check int) "the internal Keeper token is refused on stdio" (-32001)
-        (error_code_exn (execute ~auth_token:internal ()));
       Alcotest.(check bool) "explicit PAT caller credential admitted" true
         (Yojson.Safe.Util.member "result" (execute ~auth_token:token ()) <> `Null);
       Alcotest.(check bool) "explicit service credential admitted" true

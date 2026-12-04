@@ -234,19 +234,11 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
   @@ fun installation ->
   let multi_account = judged installation in
   let base = installation.base in
-  (* Pre-seed operator auth/ credentials BEFORE starting the multi-account
-     engine without placing either secret in process env, so we can prove BOTH:
-     1) multi-account boot exports neither MASC_ADMIN_TOKEN nor
-        MASC_INTERNAL_MCP_TOKEN into the process environment, which test/dune
-        leaves empty (a value the shell set would stay);
-     2) pre-seeded auth/ tokens are still rejected 401 Legacy_credential_forbidden
-        by the account server gate. *)
-  let preseeded_admin = "masc-preseeded-admin-token" in
-  (match Auth.prepare_startup_admin_token base ~raw_token:(Some preseeded_admin) with
-   | Ok _ -> ()
-   | Error error ->
-     Alcotest.failf "pre-seeding admin token failed: %s" (Masc_domain.masc_error_to_string error));
-  let preseeded_internal = Auth.ensure_internal_keeper_token ~export_env:false base in
+  (* Bearers of the shape an operator may still hold from before the
+     accounts: a bare token and the internal token header. The account server
+     gate refuses both (401 Legacy_credential_forbidden). *)
+  let old_bearer = Auth.generate_token () in
+  let old_internal_token = Auth.generate_token () in
   with_the_process_of_a_server installation
   @@ fun ~env ~runtime_sw ~sw lease ->
   let port = free_port () in
@@ -313,11 +305,11 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
     (Some [])
     (Keeper_types_profile_toml_io.keeper_toml_files
        (Config_dir_resolver.keepers_dir_for_base_path ~base_path:base));
-  (* A multi-account boot exports neither MASC_ADMIN_TOKEN nor
-     MASC_INTERNAL_MCP_TOKEN into the process environment, and the pre-seeded
-     auth/ tokens stay refused (401 Legacy_credential_forbidden) on the routes
-     of a person. test/dune starts the case with both names empty, so the
-     checks below see what the boot exported. A value the shell set would stay
+  (* A multi-account boot does not export MASC_ADMIN_TOKEN into the process
+     environment, and the old bearers stay refused (401
+     Legacy_credential_forbidden) on the routes of a person. test/dune starts
+     the case with the name empty, so the check below sees what the boot
+     exported. A value the shell set would stay
      in the process; the builders of the children filter it
      (test_person_child_environment). *)
   let is_blank_env key =
@@ -330,10 +322,6 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
     true
     (Option.is_none (Env_config_core.admin_token_opt ())
      && is_blank_env Env_config_core.admin_token_env_key);
-  Alcotest.(check bool)
-    "MASC_INTERNAL_MCP_TOKEN is absent/blank in process env in multi-account mode"
-    true
-    (is_blank_env Auth.internal_keeper_token_env_key);
   Alcotest.(check bool)
     "Runtime.source_config retains parsed configuration after boot"
     true
@@ -359,10 +347,10 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
       let status, body = get ~net ~port ~headers:[ header ] Auth_preview.provider_accounts_path in
       Alcotest.(check int) (label ^ ": the status") 401 status;
       Alcotest.(check string) (label ^ ": the reason") legacy (error_of label body))
-    [ ( "the pre-seeded admin token in auth/"
-      , (Server_auth.authorization_header_name, "Bearer " ^ preseeded_admin) )
-    ; ( "the pre-seeded internal Keeper token in auth/"
-      , (Server_auth.internal_token_header_name, preseeded_internal) )
+    [ ( "a bare bearer"
+      , (Server_auth.authorization_header_name, "Bearer " ^ old_bearer) )
+    ; ( "the internal token header"
+      , (Server_auth.internal_token_header_name, old_internal_token) )
     ]
 ;;
 

@@ -1,5 +1,62 @@
 ## [Unreleased]
 
+## [0.83.33] - 2026-12-04
+
+### Added
+
+- 커넥터 메시지 봉투의 `[User message]` 바로 앞에 `[Reply delivery]` 문단이 붙어, Keeper에게 채널이 무엇을 남기는지(그 턴의 답 하나, 멈춘 턴의 상태 한 줄, 미디어 없는 빈 답은 실패 기록)를 알려줘요. 문장은 코드가 아니라 `config/prompts/keeper.md`의 `context.reply_delivery`에 있어요 (#57210).
+- Dashboard: the Pulse attention queue lists the decisions that have come to
+  rest on a person beside tool approvals and Keeper asks: Channel Gate rows
+  that wait on a person or have no judgment started, Goal completion
+  confirmations, and verification requests whose review stopped without a
+  verdict. Rows that wait on a verdict and not on a person are counted next
+  to the list, and a source that was not read is named (#57221).
+
+### Changed
+
+- A person holding the DOS controller keeps it while the person is active,
+  even after its PAT expires; the old credential store no longer decides when
+  a holder has left (#57007).
+- The operator view (`/api/v1/operator`, SSE `operator_snapshot`) carries a Keeper's private fields (`latest_tool_names`, `recent_tool_names`, `last_proactive_reason`, `last_proactive_preview`, `recent_activity`) only in a registered Operator Keeper's row. A Person Keeper's row and an unregistered name's row leave them out, and keep the name, status, stage, pause state and runtime measurements. Views that any `CanReadState` holder reads carry them for no Keeper: the execution view (`/api/v1/dashboard/execution` and its publication), in its `keepers` rows and its continuity briefs, and the read-state MCP tool `masc_operator_snapshot`. Continuity briefs also drop `recent_input_preview` and `recent_output_preview`. No dashboard, TUI or app screen draws these fields (#57174).
+- Play seat state (participation records, the handoff roster and controller release) is serialized by its own file lock under `.masc/play/.seats.lock` instead of the old credential store transaction (#57190).
+- `keeper_code_query`'s description says that a line is for definition,
+  hover and references, and that symbols takes the file alone (#57203).
+
+### Removed
+
+- Play invites and seat participation no longer keep code paths for the old credential store: issuing, listing and revoking invites in `.masc/auth/`, the bearer-digest session check, and the Play refusal codes only those paths produced (`credential_changed`, `not_an_invite`, `credential_unreadable`, `credential_identity_mismatch`, `invalid_credential_expiry`). No request reached them; invites live in the authorization log (#57148).
+- `Keeper_chat_reply_text` 모듈을 삭제했어요. 쓰는 곳이 없어졌기 때문이에요 (#57207).
+
+### Fixed
+
+- The DOS handoff roster lists Keepers, active people (by User_id) and the
+  players of active Player credentials from the authorization log, so a
+  controller can be passed to an invited guest or a signed-in person; names
+  from the old credential store no longer appear (#57007).
+- A seat that left in the browser cannot move the DOS machine over MCP until
+  it reconnects, and the Play stream re-reads the seats when an invite
+  expires (#57007).
+- For a microVM or remote_ssh Keeper, `/api/v1/git/branches`, `worktrees`,
+  `log`, `blame` and `diff` answer from the Keeper's sandbox instead of
+  501, with the same shapes as for a host tree (#57191).
+- Discord 채널에는 그 턴의 답 하나만 남아요. 도구 호출로 이어진 중간 초안 글은 초안에서 빠지고, 답이 없는 턴은 초안을 지우며, 긴 답은 글만 2000자로 나누고 도구 목록 블록은 쪼개지 않아요 (#57200).
+- Slack 초안이 Discord와 같은 규칙을 따르게 했어요. run이 끝나면 `Reply_details`의 답과 도구 목록만 마지막에 남고, 답도 blocks도 없는 턴은 초안을 지우며, checkpoint·승인 대기로 끝난 턴은 상태 block을 남겨요 (#57207).
+- The TUI rereads seven datasets whose `workspace_dataset_changed` notices it used to pass over: `harness_verdicts`, `clients`, `account_emails`, `lanes`, `repositories`, `keeper_costs` and `keeper_metrics`. A notice turns the slots it names stale and, when a screen that draws them is shown, sends one GET. Before, an open screen kept the old value until the user moved away or refreshed (#57232).
+- The Keeper costs read drops its cached windows when a turn row is written to a Keeper's metrics ledger, and only then announces `keeper_costs`. The answer is cached for about 15 seconds and then served stale for about 45 more, and nothing cleared it on a write, so a dashboard or TUI that re-read on the announcement got the answer computed before the write (#57233).
+
+### Performance
+
+- A memory search mixing words of three or more characters with shorter words runs its full-text MATCH once instead of once per stored row, so the workspace memory curator's first neighbor ranking over a large backlog finishes (#57196).
+
+### Internal
+
+- The RFC on building the operator snapshot once per source revision now describes the two refresh loops that exist, with its line references and hourly build bounds recomputed after the mission loop was removed, and takes both operator decisions from one baseline. (#57197)
+- Name the dataset kinds of `workspace_dataset_changed` in `lib/sse_event/sse_event.atd` (`workspace_dataset_kind`). `Sse_event.Workspace_dataset` gives the frame type and the two functions that write and read a name, so a reader outside the server library can use the same type. `Workspace_dataset_event.Kind` is removed. The frame and its 26 names are unchanged (#57222).
+- Remove three dashboard type modules that no file imported (`types/sse.ts`, `types/error.ts`, `types/agent-core.ts`) and the test of `types/error.ts`. The event inventory document now lists the 27 SSE event names that have a server producer, and says the dashboard's observer stream carries only the ones its filter admits. Two comments on the `keeper_chat_appended` frame no longer cite the removed types (#57223).
+- The TUI reads the dataset name of `workspace_dataset_changed` with `Sse_event.Workspace_dataset.kind_of_wire`, the type the server writes it with, and drops its own table of 34 spellings. `workspace_dataset_kind` is split: `workspace_dataset_named` holds the 25 names that point at a dataset to read again, and the TUI store matches all of them without a wildcard arm. `tui_v2_dataset_changed` is decoded on its own with its two names. A name outside the type is passed over as before (#57231).
+- The music routes test sends the session's CSRF token on its operator POST. Without it the request was refused with 403 before the command route, and `test_server_route` failed on `main` (#57234).
+- RFC `tui-rereads-what-the-notice-names` gains section 3.6: the rule for `workspace_dataset_changed` names in the TUI, the seven names that start one read each, the four that start none, and the two reads whose server cache is emptied before the notice (#57235).
+
 ## [0.83.32] - 2026-12-04
 
 ### Upgrade notes

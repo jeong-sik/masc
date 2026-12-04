@@ -107,7 +107,7 @@ type invocation_error = Host_refusal of host_refusal | Transport_error of string
     Each RPC is serialized independently. Keep admission through [invoke]; the
     worker rechecks the observed holder atomically before effects. A failed
     snapshot is never an empty controller. Lifecycle callers may use
-    [release_controller] under an already held credential transaction. *)
+    [release_controller] under a Play seat lock they already hold. *)
 type mediation =
   release_controller:(holder:string -> reason:Machine_controller_contract.holder_departure ->
     (Mcp_protocol.Mcp_types.tool_result, invocation_error) result) ->

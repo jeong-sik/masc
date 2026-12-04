@@ -1524,9 +1524,9 @@ let serve_page _request reqd =
     (page ~nonce) reqd
 
 (* Seat state comes from the same attached worker that accepts player input.
-   The worker is asked before any credential transaction: the call can take
-   seconds, and holding the workspace credential lock across it made every
-   invite issue and revoke wait behind each guest's seat poll. *)
+   The worker is asked before the Play seat lock is taken: the call can take
+   seconds, and holding the lock across it made every participation change
+   and handoff wait behind each guest's seat poll. *)
 type seat_observation =
   | Seat_no_machine
   | Seat_machine of { controller : string option; saves_name : string option }
@@ -1565,10 +1565,10 @@ let seat_observation ~config =
 let nullable_json = function None -> `Null | Some value -> `String value
 
 (* The recoverable judgment is host authority: it reads Keeper phase,
-   credential expiry and play participation under the caller's credential
-   transaction but releases nothing; the next actual move rechecks departure
+   account presence and play participation under the caller's Play seat
+   lock but releases nothing; the next actual move rechecks departure
    through its own host admission. *)
-let controller_json ~transaction ~config = function
+let controller_json ~lock ~config = function
   | Seat_no_machine ->
       [ "machine", `Bool false; "controller", `Null
       ; "controller_recoverable", `Bool false; "saves_name", `Null ]
@@ -1576,7 +1576,7 @@ let controller_json ~transaction ~config = function
       let recoverable = match controller with
         | None -> false
         | Some holder ->
-          Option.is_some (Keeper_machine_controller_authority.holder_left ~transaction ~config holder) in
+          Option.is_some (Keeper_machine_controller_authority.holder_left ~lock ~config holder) in
       [ "machine", `Bool true; "controller", nullable_json controller
       ; "controller_recoverable", `Bool recoverable; "saves_name", nullable_json saves_name ]
 
@@ -1600,16 +1600,16 @@ let seat_response ~config ~name =
     (match Server_auth_context.current () with
      | None -> bearer_required ()
      | Some { Server_auth_context.caller; _ } ->
-       let snapshot = Auth.with_credential_transaction config.Workspace.base_path (fun transaction ->
+       let snapshot = Play_participation.with_lock ~base_path:config.Workspace.base_path (fun lock ->
          let open Result.Syntax in
          let* participation =
            match Server_auth_context.effective_tool_role caller with
            | Masc_domain.Admin | Masc_domain.Player ->
-             Play_participation.read_for_seat ~transaction ~base_path:config.base_path ~name
+             Play_participation.read_for_seat ~lock ~base_path:config.base_path ~name
            | Masc_domain.Worker -> Ok Play_participation.Connected
          in
-         Ok (participation, controller_json ~transaction ~config observation))
-         |> Result.map_error Masc_domain.masc_error_to_string |> Result.join in
+         Ok (participation, controller_json ~lock ~config observation))
+         |> Result.join in
        (match snapshot with
         | Error detail ->
           refuse Server_refusal.Code.(Play Keepers_unreadable) detail

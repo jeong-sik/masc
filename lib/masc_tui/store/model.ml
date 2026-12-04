@@ -5111,7 +5111,13 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
             acc)
       0 (Work_store.goals m.work)
   in
-  let verifications_passed, verifications_rejected, verifications_awaiting =
+  let {
+    Work_store.passed = verifications_passed;
+    rejected = verifications_rejected;
+    pending = verifications_awaiting;
+    without_verdict = _;
+    superseded = _;
+  } =
     Work_store.verification_pass_summary m.work
   in
   let candle_circulating_milli =

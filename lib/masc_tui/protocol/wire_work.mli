@@ -340,6 +340,7 @@ type verification_outcome =
   | Verification_rejected
   | Verification_pending
   | Verification_without_verdict
+  | Verification_superseded
 
 type verification_request = {
   request_id : string;
@@ -355,7 +356,10 @@ type verification_request = {
 }
 
 val verification_outcome : verification_request -> verification_outcome
-(** Only an observed reviewer decision can pass or reject a request. *)
+(** Only an observed reviewer decision can pass or reject a request.
+    [Verification_without_verdict] is a review that stopped before a decision
+    was committed. [Verification_superseded] is not one of those: the reviewer
+    reached a verdict after another authority had already closed the Task. *)
 
 val other_evidence_error : verification_request -> string option
 (** Aggregate read warning not already described by the submission gap. *)

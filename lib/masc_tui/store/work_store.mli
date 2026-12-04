@@ -258,12 +258,45 @@ val submission_gap_text : lang:Say.lang -> Wire_work.submission_gap -> string
 val verification_diff_text : lang:Say.lang -> Wire_work.verification_request -> string * string
 (** Expected and observed text shared by the inspector and its scroll model. *)
 
-val count_verification_outcomes : Wire_work.verification_request list -> int * int * int
-(** Counts passed, rejected and pending observations. A finished attempt without
-    a decision contributes to none of the three counts. *)
+type verification_counts = {
+  passed : int;
+  rejected : int;
+  pending : int;
+  without_verdict : int;
+      (** Reviews that stopped before a decision was committed. *)
+  superseded : int;
+      (** Reviews whose verdict arrived after another authority had closed the
+          Task. No summary shows this count; it keeps the five a partition. *)
+}
+(** What the loaded reviews came to. A count describes review attempts, not
+    Tasks: the list holds history, and an operator may since have closed a
+    Task whose review is counted here. *)
 
-val verification_pass_summary : t -> int * int * int
-(** [(passed_count, rejected_count, awaiting_count)] from loaded verifications. *)
+val no_verifications : verification_counts
+
+val count_verification_outcomes : Wire_work.verification_request list -> verification_counts
+(** One count per {!Wire_work.verification_outcome}. The five add up to the
+    number of requests. *)
+
+val verification_pass_summary : t -> verification_counts
+(** {!count_verification_outcomes} of the loaded verifications, or
+    {!no_verifications} when none are loaded. *)
+
+(** The counts one summary line carries. *)
+type verification_summary_form =
+  | Decided_counts  (** Passed, rejected and pending. *)
+  | Decided_and_stopped_counts
+      (** Those three and the reviews that stopped before a decision. *)
+
+val verification_summary_forms :
+  verification_counts -> verification_summary_form list
+(** The forms a screen may draw for these counts, the fullest first. A screen
+    draws the first that fits its room and nothing when none does. The list
+    is empty when no count is above zero.
+
+    [Decided_counts] is offered only when one of its three counts is above
+    zero: where every loaded review stopped, three zeroes would read as if
+    nothing had been reviewed. *)
 
 val record_decision :
   at_unix:float ->

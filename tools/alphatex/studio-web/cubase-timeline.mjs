@@ -3,6 +3,7 @@
 // and offset are in its own: an audio event counts samples of its clip, a part
 // counts ticks.
 import { UnreadableLayout, archiveReader } from './cubase-archive.mjs'
+import { midiPartEvents } from './cubase-midi.mjs'
 
 export const ticksPerQuarter = 480
 
@@ -155,13 +156,17 @@ export function readArrangement(archive, width) {
   }
 
   // A list node names its time domain before its events. Domain 0 counts ticks
-  // under the project's tempo and signature tracks.
-  function timedEvents(body, accept) {
+  // under the project's tempo and signature tracks. Returns the event count.
+  function listHead(body) {
     if (body.u32() !== 0) unreadable('Unknown Cubase time domain')
     for (const object of [next(body), next(body)]) {
       try { conductor(object) } catch (error) { partial(error) }
     }
-    const count = body.u32(), out = []
+    return body.u32()
+  }
+
+  function timedEvents(body, accept) {
+    const count = listHead(body), out = []
     for (let i = 0; i < count; i++) {
       const object = next(body)
       if (!member(object)) { result.timelineComplete = false; break }
@@ -204,6 +209,16 @@ export function readArrangement(archive, width) {
     return { type: 'audio', ...placement(body), clip: clip(next(body)) }
   }
 
+  // A MIDI part whose events cannot be read is still placed, without notes.
+  function midiPart(body) {
+    try {
+      return midiPartEvents(body, listHead(body), next)
+    } catch (error) {
+      partial(error)
+      return { notes: null, otherEvents: 0 }
+    }
+  }
+
   // Shared copies of a part name one part node; it is read once. The node's
   // class, kept with what was read, decides which kind of part event it fits.
   function part(type, object) {
@@ -212,6 +227,7 @@ export function readArrangement(archive, width) {
       name: node.name, value: {
         name: node.body.string(),
         ...(node.name === 'MAudioPart' ? { events: timedEvents(node.body, audioEvent) } : {}),
+        ...(node.name === 'MMidiPart' ? midiPart(node.body) : {}),
       },
     }))
     if (found.name !== (type === 'midi' ? 'MMidiPart' : 'MAudioPart')) unreadable('Unknown Cubase part')

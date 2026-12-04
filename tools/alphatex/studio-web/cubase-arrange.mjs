@@ -5,6 +5,7 @@
 import { barTicks, secondsAtTick, tickAtSeconds, ticksPerQuarter } from './cubase-timeline.mjs'
 import { trackColor } from './piano-roll.mjs'
 import { AudioFileError, filePeaks, indexFiles, matchClipFile, peakBetween } from './cubase-audio.mjs'
+import { noteName, pitchRange } from './cubase-midi.mjs'
 
 const RULER = 28
 const ROW = 46
@@ -100,6 +101,31 @@ export function layoutRows(tracks, tempo) {
     return row
   })
   return { rows, height: y, last }
+}
+
+// A part's notes spread over at least an octave, so a few notes do not fill
+// the box.
+const minimumPitchSpan = 12
+// Pitch range and longest note of a part's notes, worked out once per part.
+const notesInfos = new WeakMap()
+function notesInfo(notes) {
+  if (!notes?.length) return null
+  if (!notesInfos.has(notes)) {
+    let longest = 0
+    for (const n of notes) if (n.length > longest) longest = n.length
+    notesInfos.set(notes, { range: pitchRange(notes), longest })
+  }
+  return notesInfos.get(notes)
+}
+// The first note, of notes sorted by start, that starts at or after `tick`.
+function firstNoteFrom(notes, tick) {
+  let low = 0, high = notes.length
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if (notes[middle].start < tick) low = middle + 1
+    else high = middle
+  }
+  return low
 }
 
 // A loop, not Math.min(...values): a tempo map may hold more points than a
@@ -272,10 +298,39 @@ export function arrangeView(host, palette) {
       if (event.type === 'audio-part') {
         for (const inner of event.events) paintWave(ctx, color, row, inner, start - event.offset + inner.start, x, x + w, left, width)
       }
+      if (event.type === 'midi-part') paintNotes(ctx, color, row, event, start - event.offset, x, x + w, left, width)
       ctx.fillStyle = colors.page
       // Keep the name in view while the event's start is scrolled off.
       const shown = Math.max(x, 0)
       label(ctx, eventName(event), shown + 4, row.y + 9, x + w - shown - 7)
+    }
+  }
+
+  // A MIDI part's notes inside its box: time across, pitch up, the part's
+  // pitch range spread over the box. `origin` is the tick of the part's own
+  // zero; notes before its offset or past its length stay in the part but do
+  // not play, and are not drawn. A pixel run already drawn for a pitch is not
+  // drawn again, so a dense part costs no more than its pixels.
+  function paintNotes(ctx, color, row, event, origin, boxStart, boxEnd, left, width) {
+    const info = notesInfo(event.notes)
+    if (!info) return
+    const top = row.y + 17, bottom = row.y + row.height - 5
+    const used = info.range.high - info.range.low + 1, span = Math.max(used, minimumPitchSpan)
+    const step = (bottom - top) / span, height = Math.max(1, Math.floor(step) - (step >= 3 ? 1 : 0))
+    const base = bottom - ((span - used) / 2) * step
+    const from = Math.max(event.offset, left / scale - origin), to = Math.min(event.offset + event.length, (left + width) / scale - origin)
+    const drawnTo = new Map()
+    ctx.fillStyle = color
+    for (let i = firstNoteFrom(event.notes, from - info.longest); i < event.notes.length; i++) {
+      const n = event.notes[i]
+      if (n.start >= to) break
+      if (n.start < from && n.start + n.length <= from) continue
+      const a = Math.max(Math.round((origin + Math.max(n.start, event.offset)) * scale - left), Math.floor(boxStart))
+      const b = Math.min(Math.round((origin + Math.min(n.start + n.length, event.offset + event.length)) * scale - left), Math.ceil(boxEnd))
+      const end = Math.max(a + 1, b), done = drawnTo.get(n.pitch) ?? -Infinity
+      if (end <= done) continue
+      ctx.fillRect(Math.max(a, done), base - (n.pitch - info.range.low + 1) * step, end - Math.max(a, done), height)
+      drawnTo.set(n.pitch, end)
     }
   }
 
@@ -403,6 +458,12 @@ export function arrangeView(host, palette) {
     if (event.type === 'audio') {
       parts.push(event.clip.file, (event.length * event.clip.secondsPerSample).toFixed(3) + ' s')
       parts.push(waveNotes[waves.get(event.clip)?.status] ?? '')
+    }
+    if (event.type === 'midi-part') {
+      const range = pitchRange(event.notes)
+      if (event.notes === null) parts.push('음표를 읽지 못함')
+      else parts.push(`음표 ${event.notes.length}개`, range ? `${noteName(range.low)}–${noteName(range.high)}` : '')
+      if (event.otherEvents) parts.push(`다른 MIDI 이벤트 ${event.otherEvents}개`)
     }
     return parts.filter(Boolean).join(' · ')
   }

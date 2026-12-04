@@ -229,6 +229,11 @@ let temp_dir prefix =
    use this identity for tools that require an authenticated actor. *)
 let tool_matrix_agent_name = "tool-matrix"
 
+(* The caller [Auth_gate] admits for every matrix request: the matrix agent,
+   an Admin, so each tool runs past its permission check. *)
+let matrix_principal =
+  Masc_test_deps.gate_principal ~role:Masc_domain.Admin tool_matrix_agent_name
+
 let seed_keeper_config base_path agent_name =
   let keepers_dir =
     Filename.concat
@@ -291,9 +296,7 @@ let execute_tool fixture ~name ~arguments =
     ~sw:fixture.sw
     ~clock:fixture.clock
     ~workspace_scope:(Mcp_server.workspace_scope fixture.state)
-    ~bearer:
-      (Masc_test_deps.principal_of_issued_token ~base_path:fixture.base_path
-         fixture.auth_token)
+    ~bearer:matrix_principal
     ~mcp_session_id:fixture.sid fixture.state ~name ~arguments
 
 let execute_tool_ok fixture ~name ~arguments =
@@ -349,17 +352,9 @@ let make_fixture sw ~proc_mgr ~fs ~net ~mono_clock clock ~base_path init_mode =
   | Error err ->
       failwith (Masc.Server_startup_state.state_ready_error_to_string err));
   seed_keeper_config base_path tool_matrix_agent_name;
-  let auth_token =
-    match
-      Auth.create_token base_path ~agent_name:tool_matrix_agent_name
-        ~role:Masc_domain.Admin
-    with
-    | Ok (token, _cred) -> token
-    | Error err ->
-        failwith
-          ("failed to create tool matrix auth token: "
-          ^ Masc_domain.masc_error_to_string err)
-  in
+  (* The bearer the matrix's requests carry. [Auth_gate] admitted the
+     matrix agent as an Admin for it before the dispatcher runs. *)
+  let auth_token = Auth.generate_token () in
   let fixture =
     {
       base_path;
@@ -990,7 +985,7 @@ let call_tool_json fixture (schema : Masc_domain.tool_schema) arguments =
   in
   Mcp_eio.handle_request ~clock:fixture.clock ~sw:fixture.sw
     ~mcp_session_id:fixture.sid
-    ~sender:(Masc_test_deps.principal_of_issued_token ~base_path:fixture.base_path fixture.auth_token)
+    ~sender:matrix_principal
     ~auth_token:fixture.auth_token fixture.state
     request
 

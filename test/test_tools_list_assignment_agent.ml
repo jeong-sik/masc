@@ -36,16 +36,14 @@ let with_workspace f =
         let clock = Eio.Stdenv.clock env in
         Eio.Switch.run (fun sw ->
           let state = Mcp_eio.For_testing.create_state ~base_path () in
-          let token =
-            match Auth.create_token base_path ~agent_name:"worker1" ~role:Masc_domain.Worker with
-            | Ok (token, _) -> token
-            | Error err -> fail (Masc_domain.masc_error_to_string err)
-          in
+          (* The bearer the request carried. [Auth_gate] admitted worker1
+             for it before the dispatcher runs. *)
+          let token = Auth.generate_token () in
           let list_tools () =
             ignore
               (Mcp_eio.handle_request ~clock ~sw
-                 ~sender:(Masc_test_deps.principal_of_issued_token ~base_path token)
-                 state
+                 ~sender:(Masc_test_deps.gate_principal "worker1")
+                 ~auth_token:token state
                  {|{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}|})
           in
           f ~base_path ~token list_tools)))

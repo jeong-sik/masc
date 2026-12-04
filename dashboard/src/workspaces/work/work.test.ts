@@ -2862,6 +2862,58 @@ describe('workspaces/work', () => {
     expect(container.querySelector<HTMLSelectElement>('[data-testid="tasks-status-filter"]')?.selectedOptions[0]?.textContent).toContain('(1)')
   })
 
+  it('Tasks lists work in flight longest first and shows on each row how long it has been in its state', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const minutesAgo = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString()
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/dashboard/planning')) {
+        return jsonResponse({ goals: [], tasks: [
+          { id: 'task-untimed', title: 'Claimed with no time', status: 'claimed', priority: 1, goal_id: null },
+          { id: 'task-recent', title: 'Started five minutes ago', status: 'in_progress', priority: 1, goal_id: null, updated_at: minutesAgo(5) },
+          { id: 'task-todo', title: 'Not in flight', status: 'todo', priority: 1, goal_id: null, updated_at: minutesAgo(900) },
+          { id: 'task-oldest', title: 'Started two hours ago', status: 'in_progress', priority: 1, goal_id: null, updated_at: minutesAgo(120) },
+          { id: 'task-middle', title: 'Claimed forty minutes ago', status: 'claimed', priority: 1, goal_id: null, updated_at: minutesAgo(40) },
+        ] })
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
+      if (url.includes('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, schedule_store_read_error: null, request_count: 0, truncated: false, requests: [] })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(
+      html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    await flushUi(4)
+    const rows = () => [...container.querySelectorAll('[aria-label="태스크 목록"] .wk-row-btn')]
+    const titles = () => rows().map((row) => row.querySelector('.wk-row-title')?.textContent)
+    const ages = () => rows().map((row) => row.querySelector('[data-testid="task-row-state-age"]')?.textContent ?? null)
+
+    // The unfiltered list keeps the order the server sent.
+    expect(titles()).toEqual([
+      'Claimed with no time',
+      'Started five minutes ago',
+      'Not in flight',
+      'Started two hours ago',
+      'Claimed forty minutes ago',
+    ])
+    expect(ages()).toEqual([null, '5분', '15시간', '2시간', '40분'])
+
+    await pickTasksFilter('active')
+    expect(titles()).toEqual([
+      'Started two hours ago',
+      'Claimed forty minutes ago',
+      'Started five minutes ago',
+      'Claimed with no time',
+    ])
+    expect(ages()).toEqual(['2시간', '40분', '5분', null])
+    expect(rows()[0]?.querySelector('[data-testid="task-row-state-age"]')?.getAttribute('title')).toBe('시작한 지 2시간')
+    expect(rows()[1]?.querySelector('[data-testid="task-row-state-age"]')?.getAttribute('title')).toBe('맡은 지 40분')
+  })
+
   it('Tasks pane switch: with no schedule to select, the detail is out of reach', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {

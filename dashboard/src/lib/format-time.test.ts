@@ -3,7 +3,7 @@ import {
   formatElapsed, formatDuration, formatDurationCompound, formatDurationMs,
   formatElapsedCompact, formatDelta, formatCompactAge,
   formatRelativeSec, formatRelativeUntilSec, formatTimeAgo,
-  formatRelativeTime, formatScheduledTime,
+  formatRelativeTime, formatScheduledTime, readInstantMs,
 } from './format-time'
 
 describe('formatElapsed', () => {
@@ -20,6 +20,14 @@ describe('formatDuration', () => {
   it('formats minutes', () => { expect(formatDuration(180)).toBe('3분') })
   it('formats hours', () => { expect(formatDuration(7200)).toBe('2시간') })
   it('formats days', () => { expect(formatDuration(172800)).toBe('2일') })
+  it('reads a count that rounds up to a whole next unit as that unit', () => {
+    expect(formatDuration(59.4)).toBe('59초')
+    expect(formatDuration(59.6)).toBe('1분')
+    expect(formatDuration(3569)).toBe('59분')
+    expect(formatDuration(3571)).toBe('1시간')
+    expect(formatDuration(84599)).toBe('23시간')
+    expect(formatDuration(84601)).toBe('1일')
+  })
   it('returns 확인 필요 for null', () => { expect(formatDuration(null)).toBe('확인 필요') })
   it('returns 확인 필요 for negative', () => { expect(formatDuration(-1)).toBe('확인 필요') })
   it('returns 확인 필요 for NaN', () => { expect(formatDuration(NaN)).toBe('확인 필요') })
@@ -146,5 +154,35 @@ describe('formatScheduledTime', () => {
     expect(formatScheduledTime('2026-11-29', now)).toBe('내일')
     expect(formatScheduledTime('2026-12-01', now)).toBe('3일 후')
     expect(formatScheduledTime('2026-11-27', now)).toBe('어제')
+  })
+})
+
+describe('readInstantMs', () => {
+  it('reads an RFC 3339 instant with Z, an offset, or fractional seconds', () => {
+    const noonUtc = Date.UTC(2026, 11, 4, 12, 0, 0)
+    expect(readInstantMs('2026-12-04T12:00:00Z')).toBe(noonUtc)
+    expect(readInstantMs('2026-12-04T21:00:00+09:00')).toBe(noonUtc)
+    expect(readInstantMs('2026-12-04T12:00:00.250Z')).toBe(noonUtc + 250)
+  })
+
+  it('has no instant for a missing time or text in another form', () => {
+    for (const text of [null, undefined, '', ' ', 'not a time', '2026-12-04']) {
+      expect(readInstantMs(text)).toBeNull()
+    }
+  })
+
+  it('does not take a bare number for a year or a month', () => {
+    for (const text of ['0', '5', '12', '1796385600', '1796385600000']) {
+      expect(readInstantMs(text)).toBeNull()
+    }
+  })
+
+  it('does not read a time without an offset on the viewer clock', () => {
+    expect(readInstantMs('2026-12-04T12:00:00')).toBeNull()
+    expect(readInstantMs('2026-12-04 12:00:00Z')).toBeNull()
+  })
+
+  it('has no instant for a month that does not exist', () => {
+    expect(readInstantMs('2026-13-40T12:00:00Z')).toBeNull()
   })
 })

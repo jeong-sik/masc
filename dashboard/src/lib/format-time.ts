@@ -115,6 +115,21 @@ function readRelativeTimeInput(tsInput: number | string): RelativeTimeInput | nu
   return Number.isNaN(ms) ? { kind: 'unreadable', raw: tsInput } : { kind: 'instant', ms }
 }
 
+/** An RFC 3339 instant: a date, a time of day and an offset. */
+const RFC_3339_INSTANT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
+
+/** The instant an RFC 3339 time names, in epoch milliseconds. Null without
+ *  input and for text in any other form. `Date.parse` alone reads `"12"` as
+ *  December 2001 and a time without an offset on the viewer's clock, and a
+ *  wait computed from either would be a made-up number. The form is checked,
+ *  not the calendar: `02-30` is read as `Date.parse` reads it, two days into
+ *  March. */
+export function readInstantMs(text: string | null | undefined): number | null {
+  if (text === null || text === undefined || !RFC_3339_INSTANT_PATTERN.test(text)) return null
+  const ms = parseIsoMs(text)
+  return Number.isNaN(ms) ? null : ms
+}
+
 /** A server east of the viewer writes a calendar day that is already
  *  tomorrow on the viewer's clock. */
 const SERVER_DATE_LEAD_DAYS = 1
@@ -194,12 +209,17 @@ export function formatElapsed(value?: number | null): string {
   return `${Math.round(value / SECONDS_PER_HOUR)}시간`
 }
 
-/** Format duration in seconds as Korean text — includes days. Returns UNKNOWN_STATUS_LABEL for invalid. */
+/** Format duration in seconds as Korean text — includes days. Returns UNKNOWN_STATUS_LABEL for invalid.
+ *  The unit is chosen from the rounded count, so a count that rounds up to a
+ *  whole next unit reads as that unit: 59.6 s is "1분", not "60초". */
 export function formatDuration(seconds?: number | null): string {
   if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return UNKNOWN_STATUS_LABEL
-  if (seconds < SECONDS_PER_MINUTE) return `${Math.round(seconds)}초`
-  if (seconds < SECONDS_PER_HOUR) return `${Math.round(seconds / SECONDS_PER_MINUTE)}분`
-  if (seconds < SECONDS_PER_DAY) return `${Math.round(seconds / SECONDS_PER_HOUR)}시간`
+  const wholeSeconds = Math.round(seconds)
+  if (wholeSeconds < SECONDS_PER_MINUTE) return `${wholeSeconds}초`
+  const minutes = Math.round(seconds / SECONDS_PER_MINUTE)
+  if (minutes < SECONDS_PER_HOUR / SECONDS_PER_MINUTE) return `${minutes}분`
+  const hours = Math.round(seconds / SECONDS_PER_HOUR)
+  if (hours < SECONDS_PER_DAY / SECONDS_PER_HOUR) return `${hours}시간`
   return `${Math.round(seconds / SECONDS_PER_DAY)}일`
 }
 

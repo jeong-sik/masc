@@ -1,5 +1,4 @@
-; Issuing, listing and revoking
-; invites against a real credential store in a temp workspace.
+; An invite's name grammar, link origin and Keeper name clashes.
 
 (test
  (name test_play_invite)

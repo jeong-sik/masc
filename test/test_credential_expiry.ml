@@ -1,4 +1,4 @@
-(* One real bearer and its seat use the same whole-second expiry.
+(* One real bearer and the token inventory use the same whole-second expiry.
    The mock clock fixes the boundary; no sleeps or native wall-clock races. *)
 open Alcotest
 
@@ -6,7 +6,6 @@ let () = Mirage_crypto_rng_unix.use_default ()
 
 module Expiry = Types_auth.Credential_expiry
 module Inventory = Auth_token_inventory
-module Invite = Masc.Play_invite
 
 let expiry_second = 1893456000. (* 2030-01-01T00:00:00Z *)
 let canonical = "2030-01-01T00:00:00Z"
@@ -50,9 +49,6 @@ let test_representations_share_auth_and_prune_boundary () =
       (Result.is_ok (Auth.find_static_credential_by_token base_path ~token));
     check bool "owner verification agrees during that second" true
       (Result.is_ok (Auth.verify_token base_path ~agent_name:"operator" ~token));
-    check (result bool string) "the same in-memory representation remains seated" (Ok false)
-      (Invite.expired ~now:(Time_compat.now ()) credential |> Result.map_error
-        (fun (Expiry.Invalid_timestamp stamp) -> stamp));
     check int "prune excludes the still authenticating bearer" 0
       (List.length (Inventory.expired ~now:(Time_compat.now ()) [ credential ]));
     Eio_mock.Clock.set_time clock (expiry_second +. 1.);
@@ -60,9 +56,6 @@ let test_representations_share_auth_and_prune_boundary () =
       (Result.is_error (Auth.find_static_credential_by_token base_path ~token));
     check bool "owner verification expires with it" true
       (Result.is_error (Auth.verify_token base_path ~agent_name:"operator" ~token));
-    check (result bool string) "the expired in-memory representation leaves the seat" (Ok true)
-      (Invite.expired ~now:(Time_compat.now ()) credential |> Result.map_error
-        (fun (Expiry.Invalid_timestamp stamp) -> stamp));
     check int "prune includes it only after authentication ends" 1
       (List.length (Inventory.expired ~now:(Time_compat.now ()) [ credential ])))
     [ canonical
@@ -91,9 +84,6 @@ let test_malformed_expiry_denies_a_known_bearer () =
       (Result.is_error (Auth.find_static_credential_by_token base_path ~token));
     check bool "owner verification cannot bypass malformed expiry" true
       (Result.is_error (Auth.verify_token base_path ~agent_name:"operator" ~token));
-    (match Invite.expired ~now:(Time_compat.now ()) invalid with
-     | Error (Expiry.Invalid_timestamp value) -> check string "Play preserves the parse error" stamp value
-     | Ok _ -> fail "an unknown expiry is not an expired or live credential");
     (match Inventory.classify ~now:(Time_compat.now ()) invalid with
      | Inventory.Invalid_expiry value -> check string "inventory reports invalid explicitly" stamp value
      | Inventory.Never | Inventory.Valid_until _ | Inventory.Expired_at _ ->
@@ -120,14 +110,7 @@ let test_persisted_invalid_invite_reaches_diagnostic_projections () =
        check string "inventory exposes persisted invalid expiry"
          (Printf.sprintf "%-32s %-6s INVALID expiry not-a-timestamp" "visitor" "player")
          (Inventory.error_row (Auth.Invalid_credential_expiry { agent_name; role; timestamp }))
-     | _ -> fail "named and UUID-backed corruption must each produce exactly one diagnostic");
-    (match Invite.list ~base_path ~now:(Time_compat.now ()) with
-     | Error (Invite.Invalid_expiry (Expiry.Invalid_timestamp "not-a-timestamp")) -> ()
-     | Error (Invite.Invalid_expiry (Expiry.Invalid_timestamp stamp)) ->
-         fail ("unexpected invalid expiry: " ^ stamp)
-     | Error (Invite.Credentials_unavailable error) ->
-         fail (Masc_domain.masc_error_to_string error)
-     | Ok _ -> fail "Play must not silently omit persisted malformed invites"))
+     | _ -> fail "named and UUID-backed corruption must each produce exactly one diagnostic"))
     [ false; true ]
 
 let test_invalid_exact_identity_refuses_prefix_bearer () =
@@ -220,10 +203,7 @@ let test_dangling_credential_directory_is_unreadable () =
   Unix.symlink (Filename.concat base_path "absent-target") dir;
   (match Auth.list_credential_results base_path with
    | [ Error (Auth.Unreadable_credential _) ] -> ()
-   | _ -> fail "a dangling agents directory is a storage failure, not an empty store");
-  (match Invite.list ~base_path ~now:(Time_compat.now ()) with
-   | Error (Invite.Credentials_unavailable _) -> ()
-   | _ -> fail "Play must preserve credential directory failures")
+   | _ -> fail "a dangling agents directory is a storage failure, not an empty store")
 
 let test_nonregular_inventory_entries_are_unreadable () =
   List.iter (fun kind ->
@@ -256,15 +236,12 @@ let test_nonregular_inventory_entries_are_unreadable () =
       (match List.filter_map (function Error error -> Some error | Ok _ -> None) entries with
        | [Auth.Unreadable_credential {path;_}] ->
            check string "inventory retains the failed path" diagnostic_path path
-       | _ -> fail "a nonregular entry must be one unreadable diagnostic");
-      (match Invite.list ~base_path ~now:(Time_compat.now ()) with
-       | Error (Invite.Credentials_unavailable _) -> ()
-       | _ -> fail "Play must refuse an unreadable credential store")))
+       | _ -> fail "a nonregular entry must be one unreadable diagnostic")))
     [`Direct; `Symlink; `Redirect]
 
 let () =
   run "credential expiry feature"
-    [ "bearer, seats and inventory",
+    [ "bearer and inventory",
       [ test_case "nonregular inventory entries do not wait for FIFO writers" `Quick
           test_nonregular_inventory_entries_are_unreadable
       ; test_case "malformed direct owner revokes only its verified UUID" `Quick test_malformed_direct_owner_revokes_verified_uuid
@@ -274,7 +251,7 @@ let () =
           test_invalid_exact_identity_refuses_prefix_bearer
       ; test_case "dangling credential directory is unavailable" `Quick
           test_dangling_credential_directory_is_unreadable
-      ; test_case "persisted malformed invites reach listings and inventory" `Quick
+      ; test_case "persisted malformed invites reach inventory" `Quick
           test_persisted_invalid_invite_reaches_diagnostic_projections
       ; test_case "offsets and fractions share the whole-second boundary" `Quick
           test_representations_share_auth_and_prune_boundary

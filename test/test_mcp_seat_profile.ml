@@ -60,25 +60,10 @@ let initialize_params =
     ; "clientInfo", `Assoc [ "name", `String "pi"; "version", `String "1.0" ]
     ]
 
-let invite_token base_path =
-  let name =
-    match Masc.Play_invite.Name.of_string "pi" with
-    | Ok name -> name
-    | Error msg -> fail msg
-  in
-  match
-    Masc.Play_invite.issue ~base_path ~public_base_url:(Some "http://127.0.0.1:8935")
-      ~keeper_names:(Ok []) ~name ~hours:1
-  with
-  | Ok { Masc.Play_invite.link; _ } ->
-    (match String.index_opt link '#' with
-     | Some at -> String.sub link (at + 1) (String.length link - at - 1)
-     | None -> failf "no token in %s" link)
-  | Error _ -> fail "invite issue failed"
-
 (* [For_testing.create_state] turns workspace auth off. With [~auth:true] it is
-   turned back on and every request comes from the Player an invite's token
-   names; otherwise from an operator. *)
+   turned back on, the authorization log holds an active Player credential for
+   "pi", and every request comes from the principal the gate builds for that
+   invite; otherwise from an operator. *)
 let with_state ?(auth = false) f =
   with_dir "mcp-seat-" (fun base_path ->
     Eio_main.run (fun env ->
@@ -107,14 +92,19 @@ default = "local.sample"
               (match Runtime.init_default ~config_path:runtime_path with
                | Ok () -> () | Error detail -> fail detail);
               let state = Mcp_eio.For_testing.create_state ~base_path () in
-              let player = if auth then begin
-                Auth.save_auth_config base_path
-                  { Masc_domain.default_auth_config with enabled = true; require_token = true };
-                Some (invite_token base_path)
-              end else None in
-              let sender = match player with
-                | Some token -> Masc_test_deps.principal_of_issued_token ~base_path token
-                | None -> Masc_test_deps.operator_principal in
+              let with_sender k =
+                if auth then begin
+                  Auth.save_auth_config base_path
+                    { Masc_domain.default_auth_config with enabled = true; require_token = true };
+                  Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+                    ignore
+                      (Masc_test_rbac_fixture.issue_player_credential fx ~player_name:"pi"
+                        : Authz_credential_token.Player_credential.t);
+                    k (Masc_test_deps.gate_principal ~role:Masc_domain.Player "pi"))
+                end
+                else k Masc_test_deps.operator_principal
+              in
+              with_sender (fun sender ->
               let handle ?(profile = Mcp_eio.Seat) body =
                 Mcp_eio.handle_request ~clock ~sw ~profile ~sender state body in
               let check_unattached label =
@@ -130,7 +120,7 @@ default = "local.sample"
                 (fun ~invoke:_ ~detach ->
                   f ~base_path handle;
                   detach ();
-                  check_unattached "detachment withdraws the machine tools and keeps the room")))))))
+                  check_unattached "detachment withdraws the machine tools and keeps the room"))))))))
 
 let error_code response =
   match member "error" response with
@@ -378,6 +368,7 @@ let test_an_invite_recovers_only_a_stopped_keepers_controller () =
         [ "masc_dos_press", `Assoc [ "keys", `List [ `String "a" ] ]
         ; "masc_dos_type", `Assoc [ "text", `String "a" ]
         ; "masc_dos_step", `Assoc [ "steps", `Int 1 ]
+        ; "masc_dos_pass", `Assoc [ "to", `String "pi" ]
         ])
     [ false; true ]
 

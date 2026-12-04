@@ -1,5 +1,5 @@
-(** The HTTP listener's address and connection ceiling, and the HTTPS
-    listener's port, come from runtime.toml.
+(** The HTTP listener's address and connection ceiling, the HTTPS listener's
+    port, and the H2 listener limits come from runtime.toml.
 
     Without --host, a server binds MASC_HOST, then [transport] host of the
     workspace's runtime.toml, then the runtime.toml this masc build carries
@@ -166,6 +166,36 @@ let test_the_https_port_comes_from_the_shipped_file () =
       (Keeper_runtime_setting_registry.default_display row)
 ;;
 
+(* Each H2 limit's registry default names the key of the runtime.toml this
+   build carries, so the number lives in that file alone. With no variable and
+   an empty boot store, the reader takes the value the registry shows. *)
+let test_the_h2_limits_come_from_the_shipped_file () =
+  Config_boot_overrides.reset_for_tests ();
+  Fun.protect ~finally:Config_boot_overrides.reset_for_tests
+  @@ fun () ->
+  List.iter
+    (fun (toml_key, read) ->
+      match Keeper_runtime_setting_registry.find_by_toml_key toml_key with
+      | None -> failf "no registry row holds %s" toml_key
+      | Some row ->
+        (match row.default with
+         | Keeper_runtime_setting_registry.Shipped key ->
+           check string "the default names the shipped key" toml_key key
+         | Keeper_runtime_setting_registry.Shown text ->
+           failf "%s restates its default as %s" toml_key text);
+        with_env row.env_name None
+        @@ fun () ->
+        check
+          string
+          (toml_key ^ ": the reader takes the shipped value")
+          (Keeper_runtime_setting_registry.default_display row)
+          (string_of_int (read ())))
+    [ H2_response_limits.max_concurrent_streams_toml_key, H2_response_limits.max_concurrent_streams
+    ; H2_response_limits.max_pending_bytes_toml_key, H2_response_limits.max_pending_bytes
+    ; H2_response_limits.initial_window_size_toml_key, H2_response_limits.initial_window_size
+    ]
+;;
+
 (* The settings panel names the layer in effect from MASC_HOST, which the
    listener writes after it binds. *)
 let source_label = function
@@ -278,6 +308,12 @@ let () =
             "the port comes from the shipped file"
             `Quick
             test_the_https_port_comes_from_the_shipped_file
+        ] )
+    ; ( "h2"
+      , [ test_case
+            "the limits come from the shipped file"
+            `Quick
+            test_the_h2_limits_come_from_the_shipped_file
         ] )
     ; ( "validation"
       , [ test_case

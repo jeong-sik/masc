@@ -430,6 +430,8 @@ let fetches_for_keeper_context ?(include_cache_outcome = false) ~force ~name
             && not (matches_ref ks.turn_flow))
            (Cmd.Get_keeper_turn_flow
               {
+                cursor = ks.flow_cursor;
+                generation = ks.flow_generation;
                 keeper = name;
                 trace_id = entry.record.trace_id;
                 turn_id = entry.record.absolute_turn;

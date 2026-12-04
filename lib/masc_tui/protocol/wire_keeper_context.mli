@@ -44,7 +44,7 @@ val keeper_tool_result_path :
 val keeper_metrics_path : keeper:string -> string
 val keeper_sandbox_logs_path : keeper:string -> ?tail:int -> unit -> string
 val keeper_turn_flow_path :
-  keeper:string -> trace_id:string -> turn_id:int -> ?limit:int -> unit -> string
+  keeper:string -> trace_id:string -> turn_id:int -> ?cursor:string -> ?limit:int -> unit -> string
 val keeper_checkpoints_path : keeper:string -> string
 val keeper_operator_note_path : keeper:string -> string
 val keeper_boot_path : keeper:string -> string
@@ -577,6 +577,7 @@ type turn_flow = {
   turn_id : int;
   intake : turn_intake_state;
   outcomes : turn_source_outcomes;
+  older_cursor : string option;
   events : turn_flow_event list;
 }
 

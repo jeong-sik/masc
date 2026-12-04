@@ -135,6 +135,9 @@ type keeper_state = {
   absent_call_evidence_ref : string option;
   turn_flow : (string * Wire_keeper_context.turn_flow) Observed.t;
   absent_turn_flow_ref : string option;
+  flow_generation : int;
+  flow_cursor : string option;
+  newer_flow_pages : (string option * (string * Wire_keeper_context.turn_flow) Observed.t) list;
   checkpoints : Wire_keeper_context.keeper_checkpoints_inventory Observed.t;
   checkpoints_auth_denied : bool;
   checkpoints_absent : bool;
@@ -523,6 +526,10 @@ val apply_tool_result :
 val mark_stale_all : t -> t
 val mark_keeper_context_stale : keeper:string -> t -> t
 val mark_keeper_tool_calls_stale : keeper:string -> t -> t
+
+val flow_request_current : keeper:string -> turn_ref:string -> generation:int -> t -> bool
+val move_flow_page : keeper:string -> older:bool -> t -> t
+val restart_turn_flow : keeper:string -> t -> t
 
 val apply_turn_flow :
   observed_at:Clock.Mono.t ->

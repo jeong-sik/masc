@@ -21741,6 +21741,38 @@ let test_prompt_block_selection_resets_on_a_new_turn () =
   Alcotest.(check int) "a new selected turn starts at the first block" 0
     (Keeper_context_store.get_keeper ~keeper:"k" kc).selected_block_idx
 
+let test_turn_flow_page_replies_follow_selection () =
+  let module K = Keeper_context_store in
+  let keeper = "k" and turn_ref = "t#3" in
+  let select turn = K.apply_turn_records ~observed_at:t1 ~keeper
+      (prompt_block_turn_page ~trace_id:"t" ~absolute_turn:turn ~blocks_json:"[]") in
+  let state = K.empty |> select 3 |> K.set_subtab ~keeper K.Ctx_flow in
+  let flow : Wire_keeper_context.turn_flow =
+    { keeper; trace_id = "t"; turn_id = 3; intake = Intake_unavailable "fixture";
+      outcomes = Outcomes_unavailable "fixture"; older_cursor = Some "before"; events = [] } in
+  let initial = K.apply_turn_flow ~observed_at:t1 ~keeper ~turn_ref flow state in
+  let older = K.move_flow_page ~keeper ~older:true initial in
+  let generation = (K.get_keeper ~keeper older).flow_generation in
+  Alcotest.(check (option string)) "the older read owns its boundary" (Some "before")
+    (K.get_keeper ~keeper older).flow_cursor;
+  let latest = K.move_flow_page ~keeper ~older:false older in
+  let base = Model.initial ~auth_session:Rbac.admin_session () in
+  let send state =
+    let m = { base with keeper_context = state } in
+    let reply = Msg.Reply_keeper_turn_flow { keeper; turn_ref; generation;
+        result = Ok { flow with older_cursor = None } } in
+    let next, _ = Update.step ~now:t1 m (Msg.Http_reply { epoch = m.epoch; reply }) in
+    K.turn_flow_for_selected_turn (K.get_keeper ~keeper next.keeper_context)
+  in
+  Alcotest.(check bool) "an old page can settle when still selected" true
+    (Option.exists (fun (f : Wire_keeper_context.turn_flow) -> Option.is_none f.older_cursor) (send older));
+  Alcotest.(check bool) "going newer while the older call runs preserves the saved page" true
+    (Option.exists (fun (f : Wire_keeper_context.turn_flow) -> f.older_cursor = Some "before") (send latest));
+  Alcotest.(check bool) "a reply after leaving the Flow tab is discarded" true
+    (Option.is_none (send (K.set_subtab ~keeper K.Ctx_response older)));
+  Alcotest.(check bool) "another turn and an away-and-back selection reject a late reply" true
+    (Option.is_none (send (select 4 older)) && Option.is_none (send (older |> select 4 |> select 3)))
+
 let test_lazy_keeper_context_fetches_and_sidebar_workspace_discovery () =
   let keeper = "alpha" in
   let tr_json =
@@ -30628,6 +30660,8 @@ let () =
             `Quick test_prompt_block_text_joins_by_digest;
           Alcotest.test_case "a new turn resets the prompt block cursor" `Quick
             test_prompt_block_selection_resets_on_a_new_turn;
+          Alcotest.test_case "turn-flow paging and late replies follow the selection" `Quick
+            test_turn_flow_page_replies_follow_selection;
           Alcotest.test_case
             "Wave 4 Layer 1: SSE context auto-refresh, live retry/checkpoint stream & /ctl keeper control"
             `Quick

@@ -710,9 +710,10 @@ val map_tail_rows : string -> max_lines:int -> f:(tail_row -> 'a) -> 'a list
     the calling fiber. *)
 
 val read_file_snapshot_tail_result :
-  string -> captured:Unix.stats -> max_lines:int -> (tail_row list, read_error) result
+  ?before:int -> string -> captured:Unix.stats -> max_lines:int -> (tail_row list, read_error) result
 (** Chronological tail of the captured regular file, bounded at its observed
-    size. An unterminated last row or a changed file is a read error. *)
+    size or the earlier exclusive row boundary [before]. An unterminated row at
+    that boundary or a changed file is a read error. *)
 
 val map_tail_rows_result :
   string -> max_lines:int -> f:(tail_row -> 'a) -> ('a list, read_error) result

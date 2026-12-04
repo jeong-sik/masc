@@ -34,7 +34,9 @@ type runtime_manifest_scan =
   ; latest_context_injected_row : Keeper_runtime_manifest.t option
   ; dag_edges : (string * string) list
   ; start_row : Keeper_runtime_manifest.t option
-  ; window : (Keeper_log_history.extent, string) result
+  ; window : (Keeper_log_history.extent, Keeper_log_history.page_error) result
+  ; older_cursor : Keeper_log_history.cursor option
+  ; unscoped_lines : Keeper_log_history.line list
   ; scanned_lines : int
   ; scan_line_limit : int
   ; scan_scope : string
@@ -82,6 +84,8 @@ let make_runtime_manifest_scan ~path ~limit ~scan_line_limit ~scan_scope =
   ; latest_context_injected_row = None
   ; dag_edges = []
   ; start_row = None
+  ; older_cursor = None
+  ; unscoped_lines = []
   ; window = Ok Keeper_log_history.All_rows
   ; scanned_lines = 0
   ; scan_line_limit
@@ -168,7 +172,7 @@ let runtime_manifest_scan_diagnostics_schema =
 ;;
 
 let all_retained_rows_read scan =
-  match scan.window with Ok Keeper_log_history.All_rows -> true | Ok Earlier_rows | Error _ -> false
+  match scan.window with Ok Keeper_log_history.All_rows -> true | Ok (Earlier_rows | Continued_page) | Error _ -> false
 ;;
 
 let manifest_total_rows_exact scan =
@@ -182,8 +186,11 @@ let runtime_manifest_scan_diagnostics_json scan =
     ; "window", `String (match scan.window with
         | Ok Keeper_log_history.All_rows -> "all_retained_rows"
         | Ok Earlier_rows -> "earlier_rows_omitted"
+        | Ok Continued_page -> "historical_page"
         | Error _ -> "unavailable")
-    ; "storage_error", (match scan.window with Ok _ -> `Null | Error detail -> `String detail)
+    ; "storage_error", (match scan.window with
+        | Error (Keeper_log_history.Read_error detail) -> `String detail
+        | Ok _ | Error (Invalid_cursor | Source_changed) -> `Null)
     ; "unsupported_event_count", `Int scan.unsupported_event_count
     ; ( "unsupported_event_counts"
       , `List (sorted_count_rows scan.unsupported_event_counts Fun.id) )
@@ -341,30 +348,16 @@ let update_runtime_manifest_scan scan (row : Keeper_runtime_manifest.t) =
   | Keeper_runtime_manifest_types.Checkpoint_loaded | Keeper_runtime_manifest_types.Checkpoint_saved
   | Keeper_runtime_manifest_types.Receipt_appended -> scan
 
-let read_runtime_manifest_scan ~config ~keeper_name ~trace_id ?turn_id ~limit () =
-  let path =
-    Keeper_runtime_manifest.path_for_trace config ~keeper_name ~trace_id
-  in
-  let scan_line_limit = runtime_manifest_tail_scan_line_limit ~limit in
-  let scan =
-    make_runtime_manifest_scan
-      ~path
-      ~limit
-      ~scan_line_limit
-      ~scan_scope:"tail"
-  in
-  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    match Keeper_log_history.read_tail ~current_path:path ~max_lines:scan_line_limit with
-    | Error detail -> { scan with window = Error detail }
-    | Ok { lines; extent } ->
-      List.fold_left
-       (fun scan line ->
+let fold_window ~keeper_name ~trace_id ?turn_id ?on_match scan lines =
+  List.fold_left
+       (fun scan (line : Keeper_log_history.line) ->
           let scan = { scan with scanned_lines = scan.scanned_lines + 1 } in
           try
-            let json = Yojson.Safe.from_string line in
+            let json = Yojson.Safe.from_string line.text in
             match Keeper_runtime_manifest.decode_persisted_row json with
             | Ok (Keeper_runtime_manifest.Active_row row)
               when manifest_row_matches ?turn_id keeper_name trace_id row ->
+              Option.iter (fun f -> f line.before) on_match;
               update_runtime_manifest_scan scan row
             | Ok (Keeper_runtime_manifest.Unsupported_row (identity, unsupported))
               when trace_identity_matches ?turn_id keeper_name trace_id identity ->
@@ -375,4 +368,31 @@ let read_runtime_manifest_scan ~config ~keeper_name ~trace_id ?turn_id ~limit ()
           with
           | Yojson.Json_error msg | Yojson.Safe.Util.Type_error (msg, _) ->
             record_manifest_scan_diagnostic scan (Invalid_json_row msg))
-       { scan with window = Ok extent } lines)
+       scan lines
+
+let selected_turn_scan ~keeper_name ~trace_id ~turn_id scan =
+  let initial = make_runtime_manifest_scan ~path:scan.path ~limit:scan.limit
+      ~scan_line_limit:scan.scan_line_limit ~scan_scope:scan.scan_scope in
+  fold_window ~keeper_name ~trace_id ~turn_id { initial with window = scan.window } scan.unscoped_lines
+
+let read_runtime_manifest_scan ~config ~keeper_name ~trace_id ?turn_id ?cursor ~limit () =
+  let path = Keeper_runtime_manifest.path_for_trace config ~keeper_name ~trace_id in
+  let scan_line_limit = runtime_manifest_tail_scan_line_limit ~limit in
+  let scan = make_runtime_manifest_scan ~path ~limit ~scan_line_limit ~scan_scope:"tail" in
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    match Keeper_log_history.read_page ~current_path:path ~trace_id ~turn_id ~limit
+            ~max_lines:scan_line_limit ?cursor () with
+    | Error error -> { scan with window = Error error }
+    | Ok { lines; extent; older } ->
+      (* The unscoped lens selects a turn after looking at the overview. Reuse
+         these same captured bytes for that projection, including on old pages. *)
+      let unscoped_lines = if Option.is_none turn_id then lines else [] in
+      let visible = Queue.create () in
+      let scan = fold_window ~keeper_name ~trace_id ?turn_id
+          ~on_match:(push_bounded visible limit)
+          { scan with window = Ok extent; unscoped_lines } lines in
+      (* Evidence summaries describe the inspected physical window. The event
+         pager resumes before the oldest displayed match, including when the
+         display fills before the physical read budget. *)
+      let older_cursor = if scan.total_rows > limit then Queue.peek_opt visible else older in
+      { scan with older_cursor })

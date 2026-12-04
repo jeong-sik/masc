@@ -837,6 +837,10 @@ let dispatch_queue_context_overlay_key ~now (m : Model.t)
       Some (Update_actions.execute_action ~now m (Keymap.Sub_tab Keymap.Prev))
   | Keymap.Input.Char "]" when is_printable_key norm ->
       Some (Update_actions.execute_action ~now m (Keymap.Sub_tab Keymap.Next))
+  | Keymap.Input.Char "(" when is_printable_key norm && Option.is_some (Update_actions.flow_pager_keeper m) ->
+      Some (Update_actions.execute_action ~now m (Keymap.Cycle_doc_tab Keymap.Prev))
+  | Keymap.Input.Char ")" when is_printable_key norm && Option.is_some (Update_actions.flow_pager_keeper m) ->
+      Some (Update_actions.execute_action ~now m (Keymap.Cycle_doc_tab Keymap.Next))
   | Keymap.Input.Char "<" when is_printable_key norm ->
       Some
         (Update_actions.execute_action ~now m
@@ -4092,9 +4096,9 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                 && Option.is_some m.infra.code.name_picker
                               in
                               match key_char_opt replayed.key with
-                              | Some "(" when is_knowledge_doc_surface ->
+                              | Some "(" when is_knowledge_doc_surface || Option.is_some (Update_actions.flow_pager_keeper m) ->
                                   Some (Keymap.Cycle_doc_tab Keymap.Prev)
-                              | Some ")" when is_knowledge_doc_surface ->
+                              | Some ")" when is_knowledge_doc_surface || Option.is_some (Update_actions.flow_pager_keeper m) ->
                                   Some (Keymap.Cycle_doc_tab Keymap.Next)
                               | Some "w" when is_knowledge_doc_surface ->
                                   Some Keymap.Close_doc_tab

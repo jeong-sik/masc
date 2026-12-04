@@ -90,10 +90,16 @@ val keeper_runtime_trace_json :
   string ->
   ?trace_id:string ->
   ?turn_id:int ->
+  ?cursor:string ->
   ?limit:int ->
   unit ->
-  [ `Not_found | `OK ] * Yojson.Safe.t
-(** Runtime manifest + receipt evidence chain for [GET /runtime-trace]. *)
+  [ `Not_found | `OK | `Bad_request | `Conflict ] * Yojson.Safe.t
+(** Runtime manifest and receipt evidence for [GET /runtime-trace]. Use the
+    returned [older_cursor] with the same Keeper, trace, turn and limit to read
+    an earlier page. Manifest events on successive pages are disjoint. Evidence
+    summaries describe each inspected physical window. A malformed cursor is
+    a bad request. A changed file inventory is a conflict and requires a new
+    latest-page read. *)
 
 val offline_keeper_composite_json :
   config:Workspace.config ->

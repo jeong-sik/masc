@@ -2468,11 +2468,12 @@ let fold_file_snapshot_entries_result path ~captured ~init ~f =
   confirm_file_snapshot path ~captured value
 ;;
 
-let read_file_snapshot_tail_result path ~captured ~max_lines =
+let read_file_snapshot_tail_result ?before path ~captured ~max_lines =
   let open Result.Syntax in
   let* rows = with_captured_input_result path ~captured (fun channel ->
-    let length = captured.Unix.st_size in
-    if length = 0 then Ok []
+    let length = Option.value before ~default:captured.Unix.st_size in
+    if length < 0 || length > captured.Unix.st_size then Error (Invalid_offset { offset = length })
+    else if length = 0 then Ok []
     else
       let* last =
         try seek_in channel (length - 1); Ok (input_char channel) with
@@ -2480,7 +2481,9 @@ let read_file_snapshot_tail_result path ~captured ~max_lines =
         | End_of_file -> Error (appended_read_changed path)
       in
       if last <> '\n' then
-        Error (Io_error { operation = Read_file; path; detail = "incomplete trailing JSONL row" })
+        (match before with
+         | Some offset -> Error (Invalid_offset { offset })
+         | None -> Error (Io_error { operation = Read_file; path; detail = "incomplete trailing JSONL row" }))
       else tail_rows_of_input_result ~length ~path channel ~max_lines)
   in
   confirm_file_snapshot path ~captured rows

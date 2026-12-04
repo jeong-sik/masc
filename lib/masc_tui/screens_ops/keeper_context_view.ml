@@ -709,7 +709,12 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
         (* 1b. Intake & Runtime Flow Events (/runtime-trace) *)
         sec_hdr ~ko:"인테이크 · 페일오버 흐름 (runtime-trace)"
           ~en:"Intake · Failover Flow (runtime-trace)";
-        (match Keeper_context_store.turn_flow_for_selected_turn st with
+        let selected_flow = Keeper_context_store.turn_flow_for_selected_turn st in
+        let older = Option.bind selected_flow (fun flow -> flow.Wire_keeper_context.older_cursor) in
+        let hints = (if Option.is_some older then [Ops_common.say model ~ko:"( 이전 기록" ~en:"( older records"] else [])
+            @ (if st.newer_flow_pages <> [] then [Ops_common.say model ~ko:") 다음 기록" ~en:") newer records"] else []) in
+        if hints <> [] then push (Typography.structure ~bg theme) (String.concat " · " hints);
+        (match selected_flow with
         | Some flow ->
             (match flow.intake with
             | Wire_keeper_context.Intake_observed { channel; sources } ->
@@ -791,11 +796,7 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                   push (Typography.status ~bg theme tok)
                     (Printf.sprintf "    %s [%s] rt=%s%s" ev.event status_s rt
                        act))
-                (List.take 16 flow.events);
-              if List.length flow.events > 16 then
-                push (Typography.whisper ~bg theme)
-                  (Printf.sprintf "    (+%d more events)"
-                     (List.length flow.events - 16))
+                flow.events
             end
         | None -> (
             match st.turn_flow with

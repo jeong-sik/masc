@@ -1295,6 +1295,7 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_shop_receipts { generation; _ } -> scoped (Printf.sprintf "#receipts=%d" generation)
   | Cmd.Get_memory_scene request | Cmd.Get_memory_scene_image (request, _) ->
       scoped (Printf.sprintf "#scene=%d" request.generation)
+  | Cmd.Get_keeper_turn_flow { generation; _ } -> scoped (Printf.sprintf "#turn-flow=%d" generation)
   | Cmd.Get_keeper_items { generation; _ } -> scoped (Printf.sprintf "#wardrobe=%d" generation)
   | Cmd.Get_board_quarantines { generation; _ } ->
       Some (Printf.sprintf "%s#quarantines=%d" base generation),
@@ -1426,7 +1427,6 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_addon_package_catalog
   | Cmd.Get_addon_package_preview _
   | Cmd.Get_connector_names _
-  | Cmd.Get_keeper_turn_flow _
   | Cmd.Get_keeper_checkpoints _
   | Cmd.Get_tool_approval_modes
   | Cmd.Get_late_approval_attempts
@@ -2771,10 +2771,11 @@ let rec execute_get t ~epoch req =
                 }
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_keeper_turn_flow { keeper; trace_id; turn_id; turn_ref } ->
+        | Cmd.Get_keeper_turn_flow { keeper; trace_id; turn_id; turn_ref; generation; _ } ->
             let reply =
               Msg.Reply_keeper_turn_flow
                 {
+                  generation;
                   keeper;
                   turn_ref;
                   result =

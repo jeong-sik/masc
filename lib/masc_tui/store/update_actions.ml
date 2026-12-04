@@ -1710,6 +1710,13 @@ let active_keeper_for_context (m : Model.t) =
             | None -> None
           else None)
 
+let flow_pager_keeper m =
+  match active_keeper_for_context m with
+  | Some keeper ->
+    let ks = Keeper_context_store.get_keeper ~keeper m.keeper_context in
+    if Keeper_context_store.equal_context_subtab ks.subtab Keeper_context_store.Ctx_flow then Some keeper else None
+  | None -> None
+
 let artifact_search_match_lines (m : Model.t) (a : Wire_knowledge.artifact_entry) =
   let q = String.trim m.knowledge.artifact_search_query in
   if String.equal q "" then []
@@ -8489,7 +8496,17 @@ and execute_action ~now (m : Model.t) action =
                  ~en:"Reset pane split and sidebar width to defaults")
               next
           , [] )
-  | Keymap.Cycle_doc_tab dir -> Update_nav.cycle_knowledge_doc_tab dir m
+  | Keymap.Cycle_doc_tab dir -> (
+      match flow_pager_keeper m with
+      | None -> Update_nav.cycle_knowledge_doc_tab dir m
+      | Some keeper ->
+        let older = match dir with Keymap.Prev -> true | Keymap.Next -> false in
+        let before = (Keeper_context_store.get_keeper ~keeper m.keeper_context).flow_generation in
+        let keeper_context = Keeper_context_store.move_flow_page ~keeper ~older m.keeper_context in
+        if (Keeper_context_store.get_keeper ~keeper keeper_context).flow_generation = before then (m, [])
+        else
+          let next = { m with keeper_context } in
+          (next, View_fetches.fetches_for_current_view next))
   | Keymap.Close_doc_tab -> Update_nav.close_knowledge_doc_tab m
   | Keymap.Step_context_item dir -> (
       let delta = match dir with Keymap.Prev -> -1 | Keymap.Next -> 1 in

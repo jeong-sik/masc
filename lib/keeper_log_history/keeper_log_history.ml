@@ -43,37 +43,81 @@ let same_segment ((segment : Keeper_log_rotation.segment), before)
   && Fs_compat.jsonl_append_only_successor before after
   && (Option.is_none segment.backup || before.Unix.st_size = after.Unix.st_size)
 
+let observe ?current_filename ~dir ~storage_error ~changed f =
+  let open Result.Syntax in
+  let snapshot () = Result.map_error storage_error (inventory ?current_filename dir) in
+  let* before = snapshot () in
+  let reading = f before in
+  let* after = snapshot () in
+  if List.equal same_segment before after then reading else Error changed
+
 let with_snapshot ?current_filename ~dir f =
-  let open Result.Syntax in
-  let* before = inventory ?current_filename dir in
-  let* value = f before in
-  let* after = inventory ?current_filename dir in
-  if List.equal same_segment before after then Ok value
-  else Error (dir ^ " changed during the manifest scan")
+  observe ?current_filename ~dir ~storage_error:Fun.id ~changed:(dir ^ " changed during the manifest scan") f
 
-type extent = All_rows | Earlier_rows
-type tail = { lines : string list; extent : extent }
+type extent = All_rows | Earlier_rows | Continued_page
+type cursor = Keeper_log_cursor.t
+type page_error = Invalid_cursor | Source_changed | Read_error of string
+type line = { text : string; before : cursor }
+type tail = { lines : line list; extent : extent; older : cursor option }
 
-let read_tail ~current_path ~max_lines =
+let cursor_of_string text =
+  match Keeper_log_cursor.decode text with Some cursor -> Ok cursor | None -> Error Invalid_cursor
+
+let cursor_to_string = Keeper_log_cursor.encode
+
+let read_page ~current_path ~trace_id ~turn_id ~limit ~max_lines ?cursor () =
   let open Result.Syntax in
-  let dir = Filename.dirname current_path in
-  let current_filename = Filename.basename current_path in
-  let rec newest_first remaining lines = function
-    | [] -> Ok lines
-    | _ when remaining = 0 -> Ok lines
-    | ((segment : Keeper_log_rotation.segment), captured) :: rest ->
-      let path = Filename.concat dir segment.filename in
-      let* rows = Dated_jsonl.read_file_snapshot_tail_result path ~captured ~max_lines:remaining
-        |> Result.map_error Dated_jsonl.read_error_to_string in
-      let batch = List.map (fun (row : Dated_jsonl.tail_row) -> row.line) rows in
-      newest_first (remaining - List.length batch) (batch @ lines) rest
+  let dir = Filename.dirname current_path and current_filename = Filename.basename current_path in
+  let storage_error detail = Read_error detail in
+  let rec older_segments generation = function
+    | [] -> Error Source_changed
+    | (((segment : Keeper_log_rotation.segment), _) :: _) as files
+      when segment.backup = generation -> Ok files
+    | _ :: rest -> older_segments generation rest
   in
-  if max_lines < 0 then Error "negative manifest tail limit"
-  else
-    with_snapshot ~dir ~current_filename (fun files ->
-      (* The one older row distinguishes a full window from one that exactly fits. *)
-      let count = if max_lines = max_int then max_int else max_lines + 1 in
-      let* lines = newest_first count [] (List.rev files) in
-      match lines with
-      | _ :: kept when List.length lines > max_lines -> Ok { lines = kept; extent = Earlier_rows }
-      | lines -> Ok { lines; extent = All_rows })
+  if max_lines <= 0 then Error Invalid_cursor
+  else observe ~current_filename ~dir ~storage_error ~changed:Source_changed (fun files ->
+    let scope = Keeper_log_cursor.scope ~current_path ~trace_id ~turn_id ~limit in
+    let inventory = Keeper_log_cursor.inventory files in
+    let active = List.find_map (fun ((s : Keeper_log_rotation.segment), stats) ->
+        if Option.is_none s.backup then Some stats else None) files in
+    let* pending, before, stamp =
+      match cursor with
+      | None -> Ok (List.rev files, None, Option.map Keeper_log_cursor.stamp active)
+      | Some (c : cursor) when c.scope <> scope -> Error Invalid_cursor
+      | Some c when c.inventory <> inventory || not (Keeper_log_cursor.still_current c.active active) ->
+        Error Source_changed
+      | Some c ->
+        let* files = older_segments c.generation (List.rev files) in
+        (match files with
+         | (_, stats) :: _ when c.before <= stats.Unix.st_size ->
+           Ok (files, Some c.before, c.active)
+         | [] | _ :: _ -> Error Invalid_cursor)
+    in
+    let rec collect remaining before acc = function
+      | [] -> Ok acc
+      | _ when remaining = 0 -> Ok acc
+      | ((segment : Keeper_log_rotation.segment), captured) :: rest ->
+        let path = Filename.concat dir segment.filename in
+        let* rows = Dated_jsonl.read_file_snapshot_tail_result ?before path ~captured ~max_lines:remaining
+          |> Result.map_error (function
+            | Dated_jsonl.Invalid_offset _ -> Invalid_cursor
+            | (Invalid_date_range _ | Not_a_directory _ | Invalid_layout_entry _ | Non_regular_file _
+              | Io_error _) as error -> Read_error (Dated_jsonl.read_error_to_string error)) in
+        let batch = List.map (fun row -> segment.backup, row) rows in
+        collect (remaining - List.length batch) None (batch @ acc) rest
+    in
+    let count = if max_lines = max_int then max_int else max_lines + 1 in
+    let* rows = collect count before [] pending in
+    let locate (generation, (row : Dated_jsonl.tail_row)) =
+      { text = row.line; before = Keeper_log_cursor.make ~scope ~inventory ~active:stamp
+                                    ~generation ~before:row.offset } in
+    let kept, older =
+      match rows with
+      | _ :: (oldest :: _ as kept) when List.length rows > max_lines ->
+        List.map locate kept, Some (locate oldest).before
+      | rows -> List.map locate rows, None
+    in
+    let extent = match cursor, older with
+      | Some _, _ -> Continued_page | None, Some _ -> Earlier_rows | None, None -> All_rows in
+    Ok { lines = kept; extent; older })

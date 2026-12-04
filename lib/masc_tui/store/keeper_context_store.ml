@@ -121,6 +121,9 @@ type keeper_state = {
   absent_call_evidence_ref : string option;
   turn_flow : (string * Wire_keeper_context.turn_flow) Observed.t;
   absent_turn_flow_ref : string option;
+  flow_generation : int;
+  flow_cursor : string option;
+  newer_flow_pages : (string option * (string * Wire_keeper_context.turn_flow) Observed.t) list;
   checkpoints : Wire_keeper_context.keeper_checkpoints_inventory Observed.t;
   checkpoints_auth_denied : bool;
   checkpoints_absent : bool;
@@ -196,6 +199,9 @@ let empty_keeper_state =
     call_evidence_auth_denied = false;
     absent_call_evidence_ref = None;
     turn_flow = Observed.unreported;
+    flow_generation = 0;
+    flow_cursor = None;
+    newer_flow_pages = [];
     absent_turn_flow_ref = None;
     checkpoints = Observed.unreported;
     checkpoints_auth_denied = false;
@@ -287,11 +293,15 @@ let prev_trace_section = function
   | Trace_metrics_logs -> Trace_tool_calls
   | Trace_runtime -> Trace_metrics_logs
 
+let reset_flow_pages ks =
+  { ks with flow_generation = ks.flow_generation + 1; flow_cursor = None;
+            newer_flow_pages = []; turn_flow = Observed.unreported; absent_turn_flow_ref = None }
+
 let set_trace_section ~keeper trace_section t =
   update_keeper ~keeper
     (fun ks ->
       if equal_trace_section ks.trace_section trace_section then ks
-      else { ks with trace_section; runtime_trace_scroll_offset = 0 })
+      else { (reset_flow_pages ks) with trace_section; runtime_trace_scroll_offset = 0 })
     t
 
 let cycle_trace_section ~keeper ~delta t =
@@ -301,7 +311,7 @@ let cycle_trace_section ~keeper ~delta t =
         if delta < 0 then prev_trace_section ks.trace_section
         else next_trace_section ks.trace_section
       in
-      { ks with trace_section; runtime_trace_scroll_offset = 0 })
+      { (reset_flow_pages ks) with trace_section; runtime_trace_scroll_offset = 0 })
     t
 
 let move_runtime_trace_scroll ~keeper ?(max_scroll = 0) ~delta t =
@@ -991,11 +1001,13 @@ let next_tool_result_params ?(allow_non_retryable = false) ~allow_next_page
 
 let cycle_subtab ~keeper t =
   update_keeper ~keeper
-    (fun ks -> { ks with subtab = next_context_subtab ks.subtab; scroll_offset = 0 })
+    (fun ks -> { (reset_flow_pages ks) with subtab = next_context_subtab ks.subtab; scroll_offset = 0 })
     t
 
 let set_subtab ~keeper subtab t =
-  update_keeper ~keeper (fun ks -> { ks with subtab; scroll_offset = 0 }) t
+  update_keeper ~keeper (fun ks ->
+    let ks = if equal_context_subtab ks.subtab subtab then ks else reset_flow_pages ks in
+    { ks with subtab; scroll_offset = 0 }) t
 
 let cycle_prompt_blocks_mode ~keeper t =
   update_keeper ~keeper
@@ -1078,6 +1090,7 @@ let cycle_compare_turn ~keeper t =
     t
 
 let reset_turn_scoped_slots ks =
+  let ks = reset_flow_pages ks in
   let target_ref = selected_turn_ref ks in
   let reset_if_mismatch pred slot =
     if pred target_ref slot then slot else Observed.unreported
@@ -1101,8 +1114,6 @@ let reset_turn_scoped_slots ks =
       absent_transcript_ref = reset_absent_ref ks.absent_transcript_ref;
       call_evidence = reset_if_mismatch slot_matches_turn_ref ks.call_evidence;
       absent_call_evidence_ref = reset_absent_ref ks.absent_call_evidence_ref;
-      turn_flow = reset_if_mismatch slot_matches_turn_ref ks.turn_flow;
-      absent_turn_flow_ref = reset_absent_ref ks.absent_turn_flow_ref;
     }
 
 let step_turn ~keeper ~delta t =
@@ -2075,7 +2086,10 @@ let mark_stale_all t =
             turn_transcript = Observed.invalidate ks.turn_transcript;
             call_evidence = Observed.invalidate ks.call_evidence;
             call_evidence_auth_denied = false;
-            turn_flow = Observed.invalidate ks.turn_flow;
+            flow_generation = ks.flow_generation + 1;
+            flow_cursor = None;
+            newer_flow_pages = [];
+            turn_flow = Observed.unreported;
             absent_turn_flow_ref = None;
             checkpoints = Observed.invalidate ks.checkpoints;
             checkpoints_auth_denied = false;
@@ -2121,6 +2135,7 @@ let mark_keeper_context_stale ~keeper t =
           (if ks.prompt_capture_auth_denied then ks.prompt_diff
            else Observed.invalidate ks.prompt_diff);
         absent_prompt_diff_pair = None;
+        flow_generation = ks.flow_generation + 1;
         turn_flow = Observed.invalidate ks.turn_flow;
         absent_turn_flow_ref = None;
         checkpoints =
@@ -2144,6 +2159,29 @@ let mark_keeper_tool_calls_stale ~keeper t =
         call_evidence = Observed.invalidate ks.call_evidence;
       })
     t
+
+let flow_request_current ~keeper ~turn_ref ~generation t =
+  let ks = get_keeper ~keeper t in
+  Int.equal ks.flow_generation generation && equal_context_subtab ks.subtab Ctx_flow
+  && Option.equal String.equal (selected_turn_ref ks) (Some turn_ref)
+
+let restart_turn_flow ~keeper t = update_keeper ~keeper reset_flow_pages t
+
+let move_flow_page ~keeper ~older t =
+  update_keeper ~keeper (fun ks ->
+    if older then
+      match turn_flow_for_selected_turn ks with
+      | Some { older_cursor = Some cursor; _ } when Some cursor <> ks.flow_cursor ->
+        { ks with flow_cursor = Some cursor; newer_flow_pages = (ks.flow_cursor, ks.turn_flow) :: ks.newer_flow_pages;
+                  flow_generation = ks.flow_generation + 1; turn_flow = Observed.unreported;
+                  absent_turn_flow_ref = None; scroll_offset = 0 }
+      | Some _ | None -> ks
+    else
+      match ks.newer_flow_pages with
+      | [] -> ks
+      | (cursor, page) :: rest ->
+        { ks with flow_cursor = cursor; newer_flow_pages = rest; flow_generation = ks.flow_generation + 1;
+                  turn_flow = page; absent_turn_flow_ref = None; scroll_offset = 0 }) t
 
 let apply_turn_flow ~observed_at ~keeper ~turn_ref flow t =
   update_keeper ~keeper
@@ -2243,7 +2281,7 @@ let flow_estimated_rows ks =
         let base_rows = 4 in
         let flow_rows =
           match turn_flow_for_selected_turn ks with
-          | None -> 1
+          | None -> if ks.newer_flow_pages = [] then 1 else 2
           | Some flow ->
               let intake_n =
                 match flow.intake with
@@ -2264,11 +2302,10 @@ let flow_estimated_rows ks =
               in
               let ev_n =
                 if flow.events = [] then 0
-                else
-                  let shown = Int.min 16 (List.length flow.events) in
-                  1 + shown + if List.length flow.events > 16 then 1 else 0
+                else 1 + List.length flow.events
               in
-              intake_n + outcomes_n + ev_n
+              let pager = if Option.is_some flow.older_cursor || ks.newer_flow_pages <> [] then 1 else 0 in
+              intake_n + outcomes_n + ev_n + pager
         in
         let obs_rows =
           if r.request_observations = [] then 0

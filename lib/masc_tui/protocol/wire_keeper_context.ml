@@ -1582,10 +1582,11 @@ let encode_github_token_body ~token ?hostname () =
 
 (* --- Wave 4 Layer 1: Per-Turn Flow, Checkpoints, Operator Note & Control --- *)
 
-let keeper_turn_flow_path ~keeper ~trace_id ~turn_id ?(limit = 500) () =
-  Printf.sprintf "/api/v1/keepers/%s/runtime-trace?trace_id=%s&turn_id=%d&limit=%d"
+let keeper_turn_flow_path ~keeper ~trace_id ~turn_id ?cursor ?(limit = 500) () =
+  let path = Printf.sprintf "/api/v1/keepers/%s/runtime-trace?trace_id=%s&turn_id=%d&limit=%d"
     (percent_encode keeper) (percent_encode trace_id) turn_id
-    (max 1 (min 500 limit))
+    (max 1 (min 500 limit)) in
+  match cursor with None -> path | Some token -> path ^ "&cursor=" ^ percent_encode token
 
 let keeper_checkpoints_path ~keeper =
   Printf.sprintf "/api/v1/keepers/%s/checkpoints" (percent_encode keeper)
@@ -1681,6 +1682,7 @@ type turn_flow = {
   turn_id : int;
   intake : turn_intake_state;
   outcomes : turn_source_outcomes;
+  older_cursor : string option;
   events : turn_flow_event list;
 }
 
@@ -1755,6 +1757,7 @@ let decode_turn_flow ~keeper ~trace_id ~turn_id json =
     let* manifest_total_rows_exact =
       optional_bool_field body "manifest_total_rows_exact"
     in
+    let* older_cursor = optional_nonblank_string body "older_cursor" in
     let* raw_rows = optional_list_field body "manifest_rows" in
     let* row_checks =
       decode_list "manifest_rows"
@@ -1877,6 +1880,7 @@ let decode_turn_flow ~keeper ~trace_id ~turn_id json =
         turn_id;
         intake;
         outcomes;
+        older_cursor;
         events;
       }
 

@@ -418,8 +418,8 @@ let turn_identity_summary_json =
 ;;
 
 let keeper_runtime_trace_json (config : Workspace.config) (name : string)
-    ?trace_id ?turn_id ?(limit = 200) ()
-    : [ `OK | `Not_found ] * Yojson.Safe.t =
+    ?trace_id ?turn_id ?cursor ?(limit = 200) ()
+    : [ `OK | `Not_found | `Bad_request | `Conflict ] * Yojson.Safe.t =
   if not (Keeper_config.validate_name name) then
     ( `Not_found,
       `Assoc
@@ -461,14 +461,27 @@ let keeper_runtime_trace_json (config : Workspace.config) (name : string)
           | Ok None -> Error missing_trace_id_json
           | Error msg -> Error (meta_read_failed_json msg))
     in
-    match effective_trace_id with
-    | Error json -> (`Not_found, json)
-    | Ok trace_id ->
+    let invalid_cursor () =
+      `Bad_request, `Assoc ["error_kind", `String "invalid_runtime_trace_cursor";
+                             "error", `String "Invalid cursor for this runtime trace query"] in
+    let cursor = match cursor with
+      | None -> Ok None
+      | Some text -> Result.map Option.some (Keeper_log_history.cursor_of_string text) in
+    match effective_trace_id, cursor with
+    | Error json, _ -> (`Not_found, json)
+    | Ok _, Error _ -> invalid_cursor ()
+    | Ok trace_id, Ok cursor ->
         let limit = max 1 (min 500 limit) in
         let manifest_scan =
           read_runtime_manifest_scan ~config ~keeper_name:name ~trace_id
-            ?turn_id ~limit ()
+            ?turn_id ?cursor ~limit ()
         in
+        match manifest_scan.window with
+        | Error Keeper_log_history.Invalid_cursor -> invalid_cursor ()
+        | Error Source_changed ->
+          `Conflict, `Assoc ["error_kind", `String "runtime_trace_changed";
+                             "error", `String "The trace files changed. Restart from the latest page."]
+        | Ok _ | Error (Read_error _) ->
         let manifest_rows = queue_to_list manifest_scan.returned_rows in
         let receipt_paths =
           manifest_rows
@@ -520,6 +533,8 @@ let keeper_runtime_trace_json (config : Workspace.config) (name : string)
                 `Bool rows_exact );
               ( "manifest_scan_diagnostics"
               , runtime_manifest_scan_diagnostics_json manifest_scan );
+              ("older_cursor", Json_util.string_opt_to_json
+                   (Option.map Keeper_log_history.cursor_to_string manifest_scan.older_cursor));
               ("manifest_returned_rows", `Int (List.length manifest_rows));
               ("receipt_returned_rows", `Int (List.length receipts));
               ( "turn_identity",

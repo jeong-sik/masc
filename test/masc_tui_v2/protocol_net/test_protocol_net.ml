@@ -8529,6 +8529,7 @@ let test_wave4_layer1_wire_codecs () =
               "keeper": "alpha",
               "trace_id": "tr-1",
               "turn_id": 4,
+              "older_cursor": "previous/window",
               "manifest_total_rows_exact": true,
               "manifest_scan_diagnostics": {
                 "schema": "keeper.runtime_manifest_scan_diagnostics.v1",
@@ -8593,6 +8594,11 @@ let test_wave4_layer1_wire_codecs () =
               }
             }|}))
   in
+  Alcotest.(check (option string)) "earlier page boundary" (Some "previous/window") flow.older_cursor;
+  Alcotest.(check string) "cursor survives request encoding"
+    "/api/v1/keepers/alpha/runtime-trace?trace_id=tr-1&turn_id=4&limit=500&cursor=previous%2Fwindow"
+    (Wire_keeper_context.keeper_turn_flow_path ~keeper:"alpha" ~trace_id:"tr-1" ~turn_id:4
+       ?cursor:flow.older_cursor ());
   (match flow.intake with
   | Wire_keeper_context.Intake_observed { channel = Some "direct"; sources = [ s ] } ->
       Alcotest.(check string) "stimulus_id" "stim-1" s.stimulus_id

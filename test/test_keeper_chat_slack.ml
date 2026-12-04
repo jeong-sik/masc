@@ -239,6 +239,14 @@ let test_message_blocks_render_visible_stable_mentions () =
   check bool "raw mention syntax is escaped" false
     (contains markdown "<@U_UNTRUSTED>")
 
+let reply_details ?(turn_outcome = Masc.Keeper_turn_outcome.Visible_reply) reply =
+  Masc.Keeper_chat_events.Reply_details
+    { reply
+    ; turn_outcome
+    ; turn_ref = Ids.Turn_ref.make ~trace_id:"slack-reply" ~absolute_turn:1
+    ; terminal_stream_scope = None
+    }
+
 let run_adapter ?streaming_transport ?now ?sleep
     ?set_activity_status events ~send_plain ~send_blocks =
   Eio_main.run @@ fun _env ->
@@ -421,6 +429,7 @@ let test_response_owner_survives_stream_and_retry () =
           {runtime_id=Some "next-runtime";attempt_index=Some 1}
       ; Masc.Keeper_chat_events.Text_delta {text="late ";response=response 1 2}
       ; Masc.Keeper_chat_events.Text_delta {text="fresh";response=response 2 0}
+      ; reply_details "fresh"
       ; Masc.Keeper_chat_events.Run_finished {run_id="run-owner"}
       ]
       ~send_plain:(fun ~content:_ -> fail "the streamed message must be edited")
@@ -438,15 +447,14 @@ let test_response_owner_survives_stream_and_retry () =
       ; Masc.Keeper_chat_events.Text_delta {text="U";response=Unobserved_scope (Some 4)}
       ; Masc.Keeper_chat_events.Text_delta {text="old";response=response 1 3}
       ; Masc.Keeper_chat_events.Text_delta {text="C";response=response 1 4}
+      ; reply_details "C"
       ; Masc.Keeper_chat_events.Run_finished {run_id="run-buffered"}
       ]
       ~send_plain:(fun ~content:_ -> fail "terminal reply uses block delivery")
       ~send_blocks:(fun ~content ~blocks:_ -> finals := content :: !finals; Ok ()) in
   check bool "buffered delivery settles successfully" true (outcomes = [Ok ()]);
-  check (list string)
-    "buffered delivery rejects older response scopes; each admitted response \
-     is a paragraph"
-    ["A\n\nB\n\nU\n\nC"]
+  (* #57193: the responses are not joined; the turn's answer is delivered. *)
+  check (list string) "buffered delivery sends the turn's answer" ["C"]
     (List.rev !finals)
 
 let test_protocol_diagnostic_cannot_mask_final_failure () =
@@ -748,9 +756,9 @@ let test_terminal_edit_waits_for_slack_interval () =
         fail "streaming success must not create a second message")
   in
   check (list (float 0.0001)) "terminal edit sleeps for remaining interval"
-    [ 3.0; 3.0 ] (List.rev !sleeps);
-  check (list (pair string string)) "terminal edit uses accepted message"
-    [ "slack-paced", "hello world" ] (List.rev !edits);
+    [ 3.0 ] (List.rev !sleeps);
+  check (list (pair string string)) "the reply is settled once, at the run end"
+    [] (List.rev !edits);
   (match List.rev !final_edits with
    | [ (message_id, content, [ block ]) ] ->
      check string "rich edit keeps accepted message" "slack-paced" message_id;
@@ -767,8 +775,12 @@ let test_adapter_external_effect_status_is_terminal_success () =
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-status"; thread_id = "thread-status" }
       ; Masc.Keeper_chat_events.Text_delta {text="assistant preface that must not survive"; response=Unobserved_scope (None)}
+      ; reply_details
+          ~turn_outcome:Masc.Keeper_turn_outcome.Awaiting_gate_approval
+          "assistant preface that must not survive"
       ; Masc.Keeper_chat_events.Status_block
           { kind = Masc.Keeper_chat_blocks.Awaiting_gate_approval }
+      ; Masc.Keeper_chat_events.Text_message_end
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-status" }
       ]
       ~send_plain:(fun ~content:_ -> fail "status uses Slack blocks")
@@ -944,10 +956,9 @@ let test_failed_stream_edit_rearms_the_throttle () =
     [ "a b "; "a b c d " ]
     (List.rev !edits)
 
-(* A mid-turn checkpoint status is a block alongside the reply, not a
-   replacement for it: wiping acc_text made the already-posted channel
-   message visibly shrink at the next edit. *)
-let test_checkpoint_status_keeps_the_accumulated_stream_text () =
+(* A checkpointed turn delivers its status in place of the streamed text, as
+   the direct reply path and Discord do. *)
+let test_checkpoint_outcome_delivers_its_status () =
   let final_edits = ref [] in
   let outcomes =
     run_adapter
@@ -965,9 +976,11 @@ let test_checkpoint_status_keeps_the_accumulated_stream_text () =
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-ckpt"; thread_id = "thread-ckpt" }
       ; Masc.Keeper_chat_events.Text_delta {text="hello "; response=Unobserved_scope (None)}
+      ; reply_details
+          ~turn_outcome:Masc.Keeper_turn_outcome.Continuation_checkpoint "hello "
       ; Masc.Keeper_chat_events.Status_block
           { kind = Masc.Keeper_chat_blocks.Continuation_checkpoint }
-      ; Masc.Keeper_chat_events.Text_delta {text="world "; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_message_end
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-ckpt" }
       ]
       ~send_plain:(fun ~content:_ ->
@@ -977,14 +990,10 @@ let test_checkpoint_status_keeps_the_accumulated_stream_text () =
   in
   check bool "terminal callback succeeds" true (outcomes = [ Ok () ]);
   match List.rev !final_edits with
-  | [ (content, blocks) ] ->
-      check bool "pre-checkpoint text survives" true (contains content "hello");
-      check bool "post-checkpoint text is delivered" true
-        (contains content "world");
-      check bool "the checkpoint status block is still delivered" true
-        (List.exists
-           (fun block -> contains (json_string block) "체크포인트")
-           blocks)
+  | [ (content, [ block ]) ] ->
+      check string "the streamed text is cleared" "" content;
+      check bool "the checkpoint status is the message" true
+        (contains (json_string block) "체크포인트")
   | _ -> fail "a checkpointed reply must receive one terminal rich edit"
 
 (* A failed placeholder POST may still have landed server-side; Slack has no
@@ -1029,122 +1038,173 @@ let test_unknown_outcome_post_retries_once_then_degrades () =
   check (list string) "the reply still arrives as one final message"
     [ "a b c " ] (List.rev !finals)
 
-(* #29494: a tool loop answers in several provider messages inside one run.
-   These are the events the stream bridge publishes for them: each message is
-   its own stream scope, the way the tool loop opens one provider call after
-   another. One event list per message. *)
-let provider_messages texts =
-  let module Bridge = Masc.Keeper_chat_agent_core_stream_bridge in
-  let message stream_scope text =
-    let open Agent_core.Types in
-    [ MessageStart
-        { id = Printf.sprintf "provider-message-%d" stream_scope
-        ; model = "model"
-        ; usage = None
-        }
-    ; ContentBlockStart
-        { index = 0; content_type = "text"; tool_id = None; tool_name = None }
-    ; ContentBlockDelta { index = 0; delta = TextDelta text }
-    ; ContentBlockStop { index = 0 }
-    ; MessageDelta { stop_reason = Some EndTurn; usage = None }
-    ; MessageStop
-    ]
-  in
-  let translate stream_scope (state, published) event =
-    let translated =
-      Bridge.translate ~redact_text:Fun.id
-        ~base_dir:(Filename.get_temp_dir_name ()) ~stream_scope state event
-    in
-    (translated.bridge_state, published @ translated.chat_events)
-  in
-  let _, messages =
-    List.fold_left
-      (fun (state, messages) (stream_scope, text) ->
-        let state, published =
-          List.fold_left (translate stream_scope) (state, [])
-            (message stream_scope text)
-        in
-        (state, messages @ [ published ]))
-      (Bridge.empty_state (), [])
-      (List.mapi (fun stream_scope text -> (stream_scope, text)) texts)
-  in
-  messages
+(* #57193: the channel keeps the turn's answer. These runs use the tags the
+   stream bridge gives one runtime attempt: each provider response is its own
+   scope, and a tool call starts inside the response that asked for it. *)
+let said scope text =
+  Masc.Keeper_chat_events.Text_delta
+    { text
+    ; response =
+        Masc.Keeper_chat_events.Observed_response
+          { response_generation = 1; response_scope = scope }
+    }
 
-let paragraph_run_started =
-  Masc.Keeper_chat_events.Run_started
-    { run_id = "run-paragraphs"; thread_id = "thread-paragraphs" }
+let tool_occurrence scope : Masc.Keeper_chat_events.tool_stream_occurrence =
+  { stream_scope = scope; provider_message_id = None; block_index = 1 }
 
-let test_provider_messages_become_paragraphs_with_one_trail () =
-  let tool =
-    Masc.Keeper_chat_events.Tool_call_start
-      { occurrence =
-          { stream_scope = 0; provider_message_id = None; block_index = 1 }
-      ; tool_call_id = Some "call-read"
-      ; tool_call_name = "Read"
-      }
-  in
-  let paragraphs = "파일을 읽어 볼게요.\n\n파일에는 hello 가 있어요." in
-  let expected =
-    let trail = Masc.Keeper_chat_tool_trail.create () in
-    Masc.Keeper_chat_tool_trail.on_event trail tool;
-    Masc.Keeper_chat_tool_trail.append_to trail ~text:paragraphs
-  in
-  match
-    provider_messages [ "파일을 읽어 볼게요."; ""; "파일에는 hello 가 있어요." ]
-  with
-  | [ before_tool; empty; after_tool ] ->
-      let sends = ref [] in
-      let outcomes =
-        run_adapter
-          ((paragraph_run_started :: before_tool)
-           @ (tool :: empty) @ after_tool
-           @ [ Masc.Keeper_chat_events.Text_message_end
-             ; Masc.Keeper_chat_events.Run_finished { run_id = "run-paragraphs" }
-             ])
-          ~send_plain:(fun ~content:_ -> fail "terminal reply uses block delivery")
-          ~send_blocks:(fun ~content ~blocks:_ ->
-            sends := content :: !sends;
-            Ok ())
-      in
-      check bool "the run settles successfully" true (outcomes = [ Ok () ]);
-      check bool "the trail differs from the bare text" false
-        (String.equal expected paragraphs);
-      check (list string)
-        "each provider message is a paragraph and the trail follows the last"
-        [ expected ] (List.rev !sends)
-  | messages ->
-      failf "expected three provider messages, got %d" (List.length messages)
+let tool_started scope name =
+  Masc.Keeper_chat_events.Tool_call_start
+    { occurrence = tool_occurrence scope
+    ; tool_call_id = Some (name ^ "-call")
+    ; tool_call_name = name
+    }
 
-let test_error_after_provider_messages_replaces_the_reply () =
-  let edits = ref [] in
+let tool_ended scope name =
+  Masc.Keeper_chat_events.Tool_call_end
+    { occurrence = tool_occurrence scope; tool_call_id = Some (name ^ "-call") }
+
+let run_finished = Masc.Keeper_chat_events.Run_finished { run_id = "run-answer" }
+
+let trail_of name = "```\n\xe2\x94\x94 " ^ name ^ "\n```"
+
+(* Every Slack call of one run, in order. Each [now] is four seconds after the
+   last, past Slack's edit interval, so pacing never hides a draft change. *)
+let slack_calls_of_run events =
+  let calls = ref [] in
+  let note call = calls := call :: !calls in
+  let clock = ref 0. in
   let outcomes =
-    run_adapter ~now:(fun () -> 0.) ~sleep:(fun _ -> ())
+    run_adapter
+      ~now:(fun () ->
+        clock := !clock +. 4.;
+        !clock)
+      ~sleep:(fun _ -> ())
       ~streaming_transport:
-        { S.post_stream = (fun ~content:_ -> Ok "paragraph-reply")
+        { S.post_stream =
+            (fun ~content ->
+              note ("post: " ^ content);
+              Ok "draft")
         ; edit_stream =
-            (fun ~message_id:_ ~content ->
-              edits := content :: !edits;
+            (fun ~message_id ~content ->
+              check string "the draft is the edited message" "draft" message_id;
+              note ("edit: " ^ content);
               Ok ())
         ; edit_blocks =
-            (fun ~message_id:_ ~content:_ ~blocks:_ ->
-              fail "a failed run must not use the success finalizer")
+            (fun ~message_id ~content ~blocks:_ ->
+              check string "the draft is the final message" "draft" message_id;
+              note ("final: " ^ content);
+              Ok ())
         ; delete_stream =
-            (fun ~message_id:_ -> fail "a failed run must not delete its reply")
+            (fun ~message_id ->
+              note ("delete: " ^ message_id);
+              Ok ())
         }
-      ((paragraph_run_started
-        :: List.concat (provider_messages [ "first step"; "second step" ]))
-       @ [ Masc.Keeper_chat_events.Text_message_end
-         ; Masc.Keeper_chat_events.Event_error { message = "Prompt is too long" }
-         ])
-      ~send_plain:(fun ~content:_ -> fail "the streamed reply must be edited")
-      ~send_blocks:(fun ~content:_ ~blocks:_ ->
-        fail "a failed run must not send a second reply")
+      (Masc.Keeper_chat_events.Run_started
+         { run_id = "run-answer"; thread_id = "thread-answer" }
+       :: events)
+      ~send_plain:(fun ~content ->
+        note ("send: " ^ content);
+        Ok ())
+      ~send_blocks:(fun ~content ~blocks:_ ->
+        note ("send blocks: " ^ content);
+        Ok ())
   in
-  check bool "the error settles once" true (outcomes = [ Ok () ]);
-  check (list string)
-    "the streamed text keeps its paragraphs and the error stands alone"
-    [ "first step\n\nsecond step"; "Keeper error: The Keeper turn failed." ]
-    (List.rev !edits)
+  check bool "the run settles once" true (outcomes = [ Ok () ]);
+  List.rev !calls
+
+let read_trail = trail_of "Read"
+
+let test_narration_leaves_when_its_tool_call_starts () =
+  check (list string) "only the answer and its trail remain"
+    [ "post: Let me read the file first. "
+    ; "edit: " ^ read_trail
+    ; "edit: The answer is 42. \n" ^ read_trail
+    ; "final: The answer is 42.\n" ^ read_trail
+    ]
+    (slack_calls_of_run
+       [ said 0 "Let me read the file first. "
+       ; tool_started 0 "Read"
+       ; tool_ended 0 "Read"
+       ; said 1 "The answer is 42. "
+       ; reply_details "The answer is 42."
+       ; Masc.Keeper_chat_events.Text_message_end
+       ; run_finished
+       ])
+
+let test_a_settled_external_effect_deletes_the_draft () =
+  check (list string) "the preface is deleted, not edited back"
+    [ "post: I'll post it in the thread. "
+    ; "edit: " ^ trail_of "keeper_surface_post"
+    ; "delete: draft"
+    ]
+    (slack_calls_of_run
+       [ said 0 "I'll post it in the thread. "
+       ; tool_started 0 "keeper_surface_post"
+       ; tool_ended 0 "keeper_surface_post"
+       ; reply_details
+           ~turn_outcome:Masc.Keeper_turn_outcome.Terminal_effect_settled ""
+       ; Masc.Keeper_chat_events.External_effect_completed
+           { target =
+               Masc.Keeper_surface_post.Delivered_to_slack
+                 { channel_id = "C-effect"; thread_ts = None }
+           }
+       ; Masc.Keeper_chat_events.Text_message_end
+       ; run_finished
+       ])
+
+let test_no_visible_reply_deletes_the_draft () =
+  check (list string) "a silent turn leaves nothing"
+    [ "post: thinking out loud "; "delete: draft" ]
+    (slack_calls_of_run
+       [ said 0 "thinking out loud "
+       ; reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""
+       ; run_finished
+       ])
+
+let test_a_run_without_reply_details_deletes_the_draft () =
+  check (list string) "a cancelled run leaves no draft"
+    [ "post: half an answer "; "delete: draft" ]
+    (slack_calls_of_run [ said 0 "half an answer "; run_finished ])
+
+let test_a_tool_only_turn_calls_slack_never () =
+  check (list string) "no text, no message" []
+    (slack_calls_of_run
+       [ tool_started 0 "Read"
+       ; tool_ended 0 "Read"
+       ; reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""
+       ; run_finished
+       ])
+
+let test_blocks_of_a_turn_without_an_answer_still_go_out () =
+  check (list string) "the link goes out without text"
+    [ "send blocks: " ]
+    (slack_calls_of_run
+       [ Masc.Keeper_chat_events.Link_block
+           { url = "https://example.com"; title = "example"; description = None
+           ; image = None }
+       ; reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""
+       ; run_finished
+       ])
+
+let test_an_error_replaces_the_draft () =
+  check (list string) "the draft becomes the error notice"
+    [ "post: first step "; "edit: Keeper error: The Keeper turn failed." ]
+    (slack_calls_of_run
+       [ said 0 "first step "
+       ; Masc.Keeper_chat_events.Text_message_end
+       ; Masc.Keeper_chat_events.Event_error { message = "Prompt is too long" }
+       ])
+
+let test_a_live_draft_shortens_text_for_the_trail () =
+  let trail = Some read_trail in
+  let content =
+    S.live_content ~preview:(String.make 4100 'x' ^ " ") ~trail
+  in
+  check bool "the draft fits Slack" true (String_util.utf8_length content <= 4000);
+  check bool "the draft ends with the whole trail" true
+    (String.ends_with ~suffix:("\n" ^ read_trail) content);
+  check string "a draft without text shows the trail" read_trail
+    (S.live_content ~preview:"" ~trail)
 
 let () =
   run "keeper_chat_slack"
@@ -1229,8 +1289,8 @@ let () =
             test_adapter_external_effect_status_is_terminal_success
         ; test_case "failed stream edit re-arms the throttle" `Quick
             test_failed_stream_edit_rearms_the_throttle
-        ; test_case "checkpoint status keeps accumulated text" `Quick
-            test_checkpoint_status_keeps_the_accumulated_stream_text
+        ; test_case "checkpoint outcome delivers its status" `Quick
+            test_checkpoint_outcome_delivers_its_status
         ; test_case "unknown-outcome POST retries once then degrades" `Quick
             test_unknown_outcome_post_retries_once_then_degrades
         ; test_case "native activity failure is isolated" `Quick
@@ -1242,11 +1302,23 @@ let () =
         ; test_case "a bus closed without a terminal settles once" `Quick
             test_adapter_settles_when_the_bus_closes_without_a_terminal
         ] )
-    ; ( "provider-message-paragraphs"
-      , [ test_case "each provider message is a paragraph, one trail" `Quick
-            test_provider_messages_become_paragraphs_with_one_trail
-        ; test_case "an error replaces the reply on its own" `Quick
-            test_error_after_provider_messages_replaces_the_reply
+    ; ( "turn-answer"
+      , [ test_case "narration leaves when its tool call starts" `Quick
+            test_narration_leaves_when_its_tool_call_starts
+        ; test_case "a settled external effect deletes the draft" `Quick
+            test_a_settled_external_effect_deletes_the_draft
+        ; test_case "no visible reply deletes the draft" `Quick
+            test_no_visible_reply_deletes_the_draft
+        ; test_case "a run without reply details deletes the draft" `Quick
+            test_a_run_without_reply_details_deletes_the_draft
+        ; test_case "a tool-only turn calls Slack never" `Quick
+            test_a_tool_only_turn_calls_slack_never
+        ; test_case "blocks of a turn without an answer still go out" `Quick
+            test_blocks_of_a_turn_without_an_answer_still_go_out
+        ; test_case "an error replaces the draft" `Quick
+            test_an_error_replaces_the_draft
+        ; test_case "a live draft shortens text for the trail" `Quick
+            test_a_live_draft_shortens_text_for_the_trail
         ] )
     ; ( "thread-routing"
       , [ test_case "deferred reply keeps thread_ts" `Quick

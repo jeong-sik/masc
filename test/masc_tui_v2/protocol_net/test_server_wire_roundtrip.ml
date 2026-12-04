@@ -1735,11 +1735,10 @@ let test_candle_observation_roundtrip () =
 (* GET /api/v1/keepers/<keeper>/chat/events. The journal rows are written by
    the server's own encoder and served through the route's own query parsing,
    at the paths the TUI builds; the TUI decodes the pages and folds them with
-   Cut_reply. The text has to hold the bytes the channel connectors keep
-   from the same events (Keeper_chat_discord, Keeper_chat_slack), folded here
-   with the server's own Keeper_chat_response_ownership. The connectors also
-   start a paragraph at each provider message (Keeper_chat_reply_text); the
-   TUI joins the same bytes without that break, so this fold leaves it out. *)
+   Cut_reply. The text has to hold every byte the server's own
+   Keeper_chat_response_ownership admits from the same events, in order. The
+   channel connectors read the same ownership for their live draft only; what
+   they deliver is the turn's answer (Keeper_chat_reply_draft). *)
 module Chat_events = Masc.Keeper_chat_events
 module Chat_event_log = Masc.Keeper_chat_event_log
 module Response_ownership = Masc.Keeper_chat_response_ownership
@@ -1747,10 +1746,10 @@ module Chat_operations_http = Server_dashboard_http_keeper_chat_operations
 module Wire_chat_journal = Masc_tui_protocol.Wire_chat_journal
 module Cut_reply = Masc_tui_store.Cut_reply
 
-(* The connectors' ownership fold: Run_started starts over with fresh
+(* The ownership fold: Run_started starts over with fresh
    ownership, an attempt boundary retires the owner and starts over, a Stale
    delta is dropped, and Run_finished or Event_error ends the reply. *)
-let connector_reply events =
+let admitted_reply events =
   let rec fold ~text ~ownership = function
     | [] -> text
     | (event : Chat_events.keeper_chat_event) :: rest -> (
@@ -1904,7 +1903,7 @@ let test_cut_reply_journal_roundtrip () =
   in
   List.iter
     (fun (label, events) ->
-      Alcotest.(check (option string)) label (connector_reply events)
+      Alcotest.(check (option string)) label (admitted_reply events)
         (tui_reply events))
     cases;
   let state = Random.State.make [| 54492 |] in
@@ -1912,13 +1911,13 @@ let test_cut_reply_journal_roundtrip () =
     let events = random_journal state in
     Alcotest.(check (option string))
       (Printf.sprintf "random journal %d" round)
-      (connector_reply events) (tui_reply events)
+      (admitted_reply events) (tui_reply events)
   done
 
 (* POST /api/v1/keepers/chat/stream live AG-UI SSE projection:
    Server_keeper_chat_agui_projection.project -> Ag_ui.event_to_json ->
    Wire_fleet.decode_chat_stream_chunk -> Fleet_store.apply_chat_stream_chunk.
-   Live streaming text must equal [connector_reply] across runtime attempt
+   Live streaming text must equal [admitted_reply] across runtime attempt
    retries, superseded response generations/scopes, and post-terminal frames. *)
 module Agui_projection = Server_keeper_chat_agui_projection
 module Fleet_store = Masc_tui_store.Fleet_store
@@ -1956,10 +1955,10 @@ let tui_live_stream_reply events =
   | Some buf when not (String.equal buf.text "") -> Some buf.text
   | Some _ | None -> None
 
-(* The events up to the first turn end, that end included: the stretch the
-   connector adapter folds. A Keeper chat response runs past a turn's end to
+(* The events up to the first turn end, that end included: the stretch
+   [admitted_reply] folds. A Keeper chat response runs past a turn's end to
    the run's end, which the operation record builds, and a later turn
-   replaces what the TUI shows; the connector's reply is one turn's. *)
+   replaces what the TUI shows; [admitted_reply] holds one turn's. *)
 let through_first_turn_end events =
   let rec go acc = function
     | [] -> List.rev acc
@@ -2015,7 +2014,7 @@ let test_live_chat_stream_ownership_roundtrip () =
   in
   List.iter
     (fun (label, events) ->
-      Alcotest.(check (option string)) label (connector_reply events)
+      Alcotest.(check (option string)) label (admitted_reply events)
         (tui_live_stream_reply events))
     cases;
   Alcotest.(check (option string)) "a later turn replaces the text of a turn that ended"
@@ -2031,7 +2030,7 @@ let test_live_chat_stream_ownership_roundtrip () =
     let events = through_first_turn_end (run_started :: random_journal state) in
     Alcotest.(check (option string))
       (Printf.sprintf "random live stream %d" round)
-      (connector_reply events) (tui_live_stream_reply events)
+      (admitted_reply events) (tui_live_stream_reply events)
   done
 
 (* GET /api/v1/keepers/turns: Keeper_turn_preview.to_json and

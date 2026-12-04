@@ -1,12 +1,12 @@
 (** Keeper_chat_response_ownership — which response owns streamed text bytes.
 
     The bridge tags every [Text_delta] with the response it belongs to.
-    Connectors (Slack, Discord) accumulate accepted deltas into one channel
-    message, so without the ownership rules the transcript applies
-    (bin/masc_tui_keeper_chat_transcript.ml), a delayed delta from a
-    superseded response is appended after a failover clear and reaches the
-    delivered reply. This module is those rules, shared between the
-    connectors so both drop the same bytes. *)
+    Connectors (Slack, Discord) preview accepted deltas in one channel draft
+    ({!Keeper_chat_reply_draft}), so without the ownership rules the
+    transcript applies (bin/masc_tui_keeper_chat_transcript.ml), a delayed
+    delta from a superseded response would reach the draft after a failover
+    clear. This module is those rules, shared between the connectors so both
+    drop the same bytes. *)
 
 type t
 

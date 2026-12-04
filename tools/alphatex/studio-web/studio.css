@@ -136,6 +136,8 @@
 .ms-cpr-body {display:grid;grid-template-columns:1fr 1fr;gap:1rem}
 .ms-cpr-body section {border:1px solid var(--line-1);background:var(--bg-1);padding:1rem;border-radius:3px}
 .ms-cpr-body ul {list-style:inside;padding:0;margin:.5rem 0;color:var(--fg-3)}
+.ms-cpr-body [data-el=cprTracks] li {padding-inline-start:calc(var(--depth,0) * 1.25rem)}
+.ms-cpr-body [data-el=cprTracks] small {margin-inline-start:.5em;color:var(--brass-1)}
 .ms-cpr .ms-primary {justify-self:start}
 @media(max-width:780px){
   .music-studio {--track-width:145px}

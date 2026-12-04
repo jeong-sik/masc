@@ -74,8 +74,6 @@ Claude Code는 프로젝트의 `.mcp.json`에 다음을 넣습니다. Claude Cod
 `Authorization: Bearer <MASC_TOKEN>`을 보냅니다. PAT를 저장소의 JSON이나 TOML에
 직접 쓰지 않습니다.
 
-`MASC_INTERNAL_MCP_TOKEN`은 서버 내부 Keeper용이며 외부 설정에 복사하지 않습니다.
-
 PAT의 수명과 MCP 세션의 수명도 별개입니다. 연결이 끊겼거나 서버가 이전
 세션을 받지 않으면 클라이언트는 같은 PAT로 새 `initialize`를 보내고,
 반환된 `Mcp-Session-Id`를 후속 요청에 사용합니다. 서버가 시작 중에 반환한

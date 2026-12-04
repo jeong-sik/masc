@@ -10,6 +10,7 @@ test('proposal delivery awaits the exact durable Keeper receipt and retries with
   globalThis.location = new URL(origin)
   t.after(() => { if (oldLocation) globalThis.location = oldLocation; else delete globalThis.location })
   const request = { project_id: 'song', request_id: 'take-1', keeper: 'band-keeper', state: 'requested' }
+  let workspace = { base_path: '/band', masc_root: '/band/.masc' }
   let incarnation = 'lane', responseFor = 'other', chatState = 'Running'
   const deliveries = []
   t.mock.method(globalThis, 'fetch', async (path, init) => {
@@ -18,7 +19,7 @@ test('proposal delivery awaits the exact durable Keeper receipt and retries with
     assert.ok(path.startsWith('/ws/band/'))
     switch (path.slice('/ws/band'.length)) {
       case '/auth/session': return Response.json({ user_id: 'musician', csrf_token: 'test' })
-      case '/api/v1/music/capabilities': return Response.json({ protocol: 1, installed: true, revision,
+      case '/api/v1/music/capabilities': return Response.json({ protocol: 1, installed: true, revision, workspace,
         lanes: [{ instance_id: 'music', incarnation }] })
       case '/api/v1/lane-addons/operator': {
         const body = JSON.parse(init.body)
@@ -29,6 +30,7 @@ test('proposal delivery awaits the exact durable Keeper receipt and retries with
       }
       case '/api/v1/keepers/chat/stream': {
         const body = JSON.parse(init.body)
+        assert.deepEqual(body.expected_workspace, workspace)
         assert.equal(body.name, request.keeper)
         deliveries.push(body)
         const frame = { type: 'RUN_STARTED', threadId: 'keeper:' + request.keeper,
@@ -53,6 +55,9 @@ test('proposal delivery awaits the exact durable Keeper receipt and retries with
   assert.equal(await port.delivery(request), 'ended')
   await assert.rejects(port.notify(request), /종료/)
   incarnation = 'replacement'
+  await assert.rejects(port.notify(request), /연결/)
+  incarnation = 'lane'
+  workspace = { base_path: '/other', masc_root: '/other/.masc' }
   await assert.rejects(port.notify(request), /연결/)
   assert.equal(deliveries.length, 3)
 })

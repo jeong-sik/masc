@@ -46,7 +46,7 @@ export function bindArrangementPort(assetUrl, lifetime) {
   const route = /^(.*)\/api\/v1\/music\/assets\/([a-f0-9]{64})\/studio\.mjs$/.exec(asset.pathname)
   if (!route || !globalThis.location || asset.origin !== location.origin || !lifetime) return undefined
   const [, prefix, revision] = route
-  let lane, account
+  let lane, account, workspace
   const fetchAt = (path, signal, options = {}) => fetch(prefix + path, {
     credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store', signal, ...options,
   })
@@ -59,11 +59,14 @@ export function bindArrangementPort(assetUrl, lifetime) {
     const [cap, session] = await Promise.all([
       json('/api/v1/music/capabilities', signal), json('/auth/session', signal),
     ])
-    const next = cap.lanes?.[0]
+    const next = cap.lanes?.[0], scope = cap.workspace
+    if (!scope || typeof scope.base_path !== 'string' || !scope.base_path || typeof scope.masc_root !== 'string' || !scope.masc_root ||
+        (workspace && (scope.base_path !== workspace.base_path || scope.masc_root !== workspace.masc_root))) throw stale()
     if (cap.protocol !== 1 || cap.installed !== true || cap.revision !== revision || cap.lanes.length !== 1 ||
         typeof next?.instance_id !== 'string' || !next.instance_id || typeof next.incarnation !== 'string' || !next.incarnation ||
         (lane && (lane.instance_id !== next.instance_id || lane.incarnation !== next.incarnation))) throw stale()
     if (!session.user_id || !session.csrf_token || (account && account !== session.user_id)) throw stale()
+    workspace = { base_path: scope.base_path, masc_root: scope.masc_root }
     lane = next
     account = session.user_id
     return { 'Content-Type': 'application/json', 'X-Masc-CSRF-Token': session.csrf_token }
@@ -94,7 +97,7 @@ export function bindArrangementPort(assetUrl, lifetime) {
     const message = 'Music Studio 편곡 요청입니다. music_get_arrangement를 다음 인자로 호출해 선택 구간, 원본 음표와 지시를 읽어주세요. ' +
       ids + '\n베이스 파트를 music_propose_arrangement로 제출해 주세요. 작업자가 원곡과 비교해 듣고 적용합니다.'
     const response = await fetchAt('/api/v1/keepers/chat/stream', bound, { method: 'POST', headers: { ...headers, Accept: 'text/event-stream' },
-      body: JSON.stringify({ name: current.keeper, request_id: operationId, message }) })
+      body: JSON.stringify({ name: current.keeper, expected_workspace: workspace, request_id: operationId, message }) })
     if (!response.ok) {
       void response.body?.cancel().catch(() => {})
       throw new Error('Keeper 전달 실패 (HTTP ' + response.status + ')')

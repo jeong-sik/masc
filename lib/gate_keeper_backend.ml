@@ -63,6 +63,16 @@ let agent_name_for_channel_actor ~channel ~channel_workspace_id ~channel_user_id
     (filesystem_safe_or_unknown channel_workspace_id)
     (filesystem_safe_or_unknown channel_user_id)
 
+(* What the channel keeps of this turn: the final response's text
+   (docs/rfc/RFC-a-connector-reply-is-the-turns-answer.md). The words live in
+   config/prompts/keeper.md; an unrendered section shows its key and why, as
+   the admitted request source does. *)
+let reply_delivery_paragraph () =
+  let key = Prompt_names.keeper_context_reply_delivery in
+  match Prompt_registry.render_prompt_template key [] with
+  | Ok text -> String.trim text
+  | Error detail -> key ^ ": " ^ detail
+
 let contextualize_message ~channel ~channel_user_id ~channel_user_name
     ~channel_workspace_id ~metadata ~quoted ~content =
   let safe_channel = normalized_or_unknown channel in
@@ -100,7 +110,7 @@ let contextualize_message ~channel ~channel_user_id ~channel_user_name
     (context_lines
      @ metadata_block
      @ quoted_block
-     @ [ ""; "[User message]"; content ])
+     @ [ ""; reply_delivery_paragraph (); ""; "[User message]"; content ])
 
 let metadata_value key metadata =
   match List.assoc_opt key metadata with

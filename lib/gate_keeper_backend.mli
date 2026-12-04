@@ -85,7 +85,9 @@ val contextualize_message :
 (** Render a stable external-channel context envelope ahead of the raw
     user message so keeper memory can retain actor/channel metadata.
     [quoted] is what the message answers, one line each; it sits between the
-    metadata and the message. *)
+    metadata and the message. The [context.reply_delivery] section of
+    config/prompts/keeper.md comes last before the message: it tells the
+    Keeper which of its text the channel keeps. *)
 
 val filesystem_safe_or_unknown : string -> string
 (** Sanitize a value for use as a filesystem path component.

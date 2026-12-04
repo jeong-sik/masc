@@ -3,7 +3,7 @@ rfc: "keeper-reaction-and-queue"
 title: "Keeper 는 무엇에 깨고 언제 깨는가 — 바로·틱·실림"
 status: Draft
 created: 2026-11-22
-updated: 2026-11-22
+updated: 2026-12-04
 author: vincent
 related: ["a-keeper-takes-every-waiting-message-in-one-turn", "official-client-start-seed-window", "keeper-context-window-in-tokens"]
 ---
@@ -197,7 +197,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 
 | 입력 | 만드는 쪽 | 지금 urgency | 깨우기 |
 |---|---|---|---|
-| `Board_signal` 글·댓글 | Board 쓰기 → `Board_wake`, Keeper 의 cursor 읽기 | 깨우기 칸을 따른다. `Now` 는 Immediate, `At_tick` 은 Normal, `Carry` 는 Low | 사람이 쓰면 `Now`, Keeper 가 쓰면 `At_tick` |
+| `Board_signal` 글·댓글 | Board 쓰기 → `Board_wake`, Keeper 의 cursor 읽기. 두 쪽 모두 큐가 행을 받으면 그 lane 의 Board 사건 메모(`board_queued_events`)에 적는다 | 깨우기 칸을 따른다. `Now` 는 Immediate, `At_tick` 은 Normal, `Carry` 는 Low | 사람이 쓰면 `Now`, Keeper 가 쓰면 `At_tick` |
 | `Board_signal` 반응·투표 | Board 쓰기 → `Board_wake` | 같음 | `Carry` (결정) |
 | `Board_routing_pending` | Board 부모 읽기 실패 | 경로가 읽히면 될 `Board_signal` 행과 같다. audience 와 사건 종류가 어느 lane 에도 전달될 수 없는 것이면 Normal. 이 행은 Board 읽기가 잠깐 실패한(`Read_source_unavailable`) lane 마다 남는다. 글이나 댓글이 없어서 실패하면 남지 않는다. 글을 못 읽으면 지목받았는지와 상관없이 글쓴이를 뺀 lane 모두가 받는다. 받는 이를 적지 않은 답글이나 반응에서 댓글 목록만 못 읽으면 글 주인은 정상으로 전달받고 나머지 lane 이 받는다. 받는 이를 적지 않은 Public·Internal 새 글은 예외다. 서버에서는 fan-out(`Keeper_board_attention_fanout`)이 이 글을 맡고 읽기 실패를 metric 과 경고 로그로만 남긴다. 이 행은 남지 않는다 | `Carry` (지금도 깨우지 않음) |
 | `Board_attention` | `keeper_board_attention_candidate` | Normal | `Carry` (결정) |
@@ -220,6 +220,12 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 
 - 이 표는 손으로 적었다. 구현 PR 은 이 표를 입력 종류와 보낸 사람 종류의 `match` 로 바꾼다. 새 payload 가 생기면 컴파일러가 빈 칸을 알린다.
 - `At_tick` 은 다른 Keeper 가 만든 입력에만 붙는다.
+- Board 사건 메모: 큐가 Board 글·댓글 행을 받으면(`Stimulus_enqueued`, `Stimulus_already_present`) 그 lane 의 registry entry 에 사건과 cursor 자리를 메모리로 적는다.
+  - 적는 곳은 셋이다. hook 의 `Deliver`, hook 의 `Board_routing_pending` 보존, cursor 읽기의 `Deliver`. 큐가 거절하거나 실패하면 적지 않는다.
+  - 묻는 곳은 cursor 읽기의 `Deliver` 하나다. 메모에 같은 사건이 있으면 행을 새로 넣지 않는다. 같은 사건인지는 큐의 진입 정체(`admission_identity_equal`)로만 가른다.
+  - cursor 를 옮길 때 같은 갱신에서 cursor 가 지난 사건을 지운다. cursor 를 0 으로 되돌릴 때도 비운다. 디스크에 쓰지 않는다.
+  - 까닭: hook 이 넣은 행을 턴이 소비한 뒤에는 큐에 그 사건의 흔적이 없어서, cursor 읽기가 같은 사건을 다시 넣었다.
+  - Board 사건 하나는 lane 마다 입력 하나다. 두 번째 행은 입력이 아니라 같은 사건을 두 번 만든 것이고, 큐는 여전히 들어온 행을 지우지 않는다. §0 과 §10 의 「중복을 지우는 일은 하지 않는다」는 이 메모와 부딪히지 않는다.
 
 ### 4.2 바로 | 틱 | 실림 — 만드는 쪽이 고른다
 

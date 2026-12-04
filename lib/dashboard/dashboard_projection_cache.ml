@@ -63,6 +63,9 @@ let candle_observation_sequence ~base_path ~request_sequence observation =
 module String_set = Set_util.StringSet
 module String_map = Set_util.StringMap
 
+(* The Keeper rows this module overlays: [keepers] (a list, or a section whose
+   [items] holds the list) and [continuity_briefs]. Rows under any other
+   top-level key pass through as they are. *)
 let keeper_names_in_snapshot snapshot =
   let note_row (seen, rev_acc) = function
     | `Assoc _ as json ->

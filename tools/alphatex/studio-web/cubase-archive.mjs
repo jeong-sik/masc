@@ -34,6 +34,7 @@ export class Reader {
       : BigInt(size === 4 ? this.view.getUint32(offset) : this.view.getUint16(offset))
   }
   u32() { return Number(this.number(4)) }
+  u8() { return this.bytes[this.take(1)] }
   block(size) {
     const start = this.take(size)
     return new Reader(this.bytes, start, this.pos)

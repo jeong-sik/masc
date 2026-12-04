@@ -406,8 +406,10 @@ can produce a partial track list.
 
 In the browser the project opens as an arrangement: a ruler in bars under the
 project's time signatures, the tempo curve, markers, and every audio event,
-audio part and MIDI part at its place. Pointing at an event shows its bar
-position, clock time and, for audio, its file and length. Chord track events
+audio part and MIDI part at its place. A MIDI part shows its notes over the
+part's pitch range. Pointing at an event shows its bar position, clock time
+and, for audio, its file and length, or for a MIDI part its note count and
+lowest and highest note, named as Cubase names them (middle C is C3). Chord track events
 are not read yet; a project with a chord track says so under the arrangement.
 Choose **프로젝트 폴더에서 파형 읽기** and pick the project folder to draw the
 waveforms. Each clip's file is found by name, preferring the folder Cubase

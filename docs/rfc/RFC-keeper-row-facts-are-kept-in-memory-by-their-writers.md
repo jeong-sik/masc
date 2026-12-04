@@ -12,7 +12,7 @@ related: ["0477", "0474", "0204", "http-transport-runs-on-its-own-domain-and-eac
 
 ## 0. 요약
 
-주기 루프 셋이 Keeper 31개의 행을 따로 다시 만든다. 행 하나마다 meta 파일과 Keeper 기록 다섯 묶음의 끝을 다시 읽고, 날짜 파일을 목록으로 훑고 stat 한다. 2026-11-17 22:22~22:56(34분)에 300 ms 를 넘긴 Keeper 행이 867개 쌓였다. 근거는 연구 노트(#52888)에 있다.
+주기 루프가 저마다 Keeper 31개의 행을 다시 만든다. 행 하나마다 meta 파일과 Keeper 기록 다섯 묶음의 끝을 다시 읽고, 날짜 파일을 목록으로 훑고 stat 한다. 루프가 셋이던 2026-11-17 22:22~22:56(34분)에 300 ms 를 넘긴 Keeper 행이 867개 쌓였다. 근거는 연구 노트(#52888)에 있다.
 
 이 RFC 는 규칙 하나를 세운다.
 
@@ -67,7 +67,7 @@ related: ["0477", "0474", "0204", "http-transport-runs-on-its-own-domain-and-eac
 
 행 하나에서 registry phase 와 receipt 를 여러 번 읽는다. quarantine inventory 는 snapshot 하나에 한 번 읽는다(`operator_control_snapshot.ml:668-689`). 승인 audit 와 quarantine 원장은 이 RFC 밖이다.
 
-응답마다 더하는 관측도 있다. `with_current_keeper_observations` 는 응답 하나에 candle ledger 를 한 번 읽는다. board address 는 Keeper 마다 캐시에 먼저 묻는다(`Keeper_board_address.read_cached_opt`). 캐시는 meta(Owner 가 든 값이나 meta 파일의 stat)와 TOML 파일의 stat 이 그대로일 때만 답한다. 캐시가 답하지 못한 Keeper 만 meta 파일을 읽고, 그 읽기는 system thread 하나에서 한꺼번에 돈다(`Dashboard_projection_cache.project_keeper_observations` 의 `board_addresses`).
+응답마다 더하는 관측도 있다. `with_current_keeper_observations` 는 응답 하나에 candle ledger 를 한 번 읽고, Keeper 마다 meta 파일을 한 번 더 읽는다(board address, `dashboard_projection_cache.ml:113-135`, `keeper_board_address.ml:14-24`). 이 읽기는 system thread 에서 돈다(`dashboard_projection_cache.ml:127-134`). 지금 코드는 board address 를 Keeper 마다 캐시에 먼저 묻고(`Keeper_board_address.read_cached_opt`), 캐시가 답하지 못한 Keeper 만 meta 파일을 읽는다.
 
 `/gate/keepers?detailed=true` 는 다른 몸체(`masc_keeper_list`, `server_routes_http_routes_channel_gate.ml:567-569`)로 Keeper 행을 만든다. 그 행도 meta 와 최근 receipt 를 읽는다(연구 노트 5절).
 
@@ -81,6 +81,8 @@ related: ["0477", "0474", "0204", "http-transport-runs-on-its-own-domain-and-eac
 | `GET /api/v1/dashboard/execution` | Reuse(`dashboard_execution.ml:980`) | 그렇다 | 요청 |
 | MCP 도구 `masc_operator_snapshot` | Reuse | 아니다. `snapshot_json` 을 바로 부른다(`operator_tool.ml:275`) | 도구 호출 |
 | `GET /api/v1/dashboard/briefing/sections` | Reuse | 그렇다 | 요청 |
+
+지금 코드에서 snapshot 을 짓는 루프와 요청 경로는 `RFC-one-snapshot-build-per-source-revision.md` §3 에 적었다.
 
 루프는 정해진 주기로 돌지 않는다. 처음 한 번 읽은 뒤에는 바뀐 것이 오거나, 지난 읽기가 돌려준 기한이 되면 읽는다(`proactive_refresh.mli:90-92`, `:108-125`). 간격은 바뀐 것 때문에 읽는 두 번 사이의 최소 시간이다(`:37-41`). Keeper 가 바쁘면 바뀐 것이 늘 와서 간격마다 한 번씩 돈다. 보는 사람이 없어도 돈다.
 
@@ -391,8 +393,8 @@ Fact_cell.settle cell seen ~step:(fun held -> fact.step held written)
 
 - trust, tool audit, 최근 활동, context, blocker 와 `masc_keeper_list` 의 receipt 는 칸을 읽는다. `Dated_jsonl` 저장소는 `read_fact` 로, 결정 기록은 `Keeper_row_facts` 로 읽는다.
 - 행 하나에서 registry 와 승인 큐를 한 번씩만 읽는다. receipt 칸도 한 번만 읽고, 두 reader 가 그 값을 같이 쓴다. metrics 120줄 칸도 행이 한 번 묻고, 그 답을 tool audit 와 최근 활동에 넘긴다(`~newest_lines`). 두 reader 는 스스로 묻지 않는다.
-- 이 값들만 읽는 행 helper 에서는 `read_policy` 의 뜻이 없다. 쓰는 중이 아니면 메모리 값이 파일과 같아서다. tool audit helper(`Operator_control_snapshot_tool_audit.read`)는 `read_policy` 를 받지 않고, 자기 몫의 10초 캐시와 그 캐시를 채우던 pool job 이 없다. 그래서 그 캐시의 timeout 이 만들던 `timed_out` 상태도 없다. 칸이 든 값은 메모리에서 답한다. 칸이 비었으면 저장소의 job 하나로 파일을 읽어 채운다. 엄격한 읽기가 거부하는 저장소는 칸이 채워지지 않아서 부를 때마다 그 읽기를 한다. trust helper 는 아래 캐시 때문에 `read_policy` 를 받는다. quarantine inventory(`operator_control_snapshot.ml:674-689`), snapshot 캐시(`:789-793`), briefing, execution 의 `read_policy` 는 그대로 둔다.
-- tool audit 는 Keeper 행, briefing(`dashboard_briefing_assembly.ml`), Keeper 상세(`keeper_status_detail.ml`)가 같은 함수(`latest_tool_audit_snapshot_from_files`)로 읽는다. 셋이 같은 칸을 읽는다(L3a).
+- 이 값들만 읽는 행 helper 에서는 `read_policy` 의 뜻이 없다. 쓰는 중이 아니면 메모리 값이 파일과 같아서다. tool audit helper(`Operator_control_snapshot_tool_audit.read`)는 `read_policy` 를 받지 않고, 자기 몫의 10초 캐시와 그 캐시를 채우던 pool job 이 없다. 그래서 그 캐시의 timeout 이 만들던 `timed_out` 상태도 없다. 칸이 든 값은 메모리에서 답한다. 칸이 비었으면 저장소의 job 하나로 파일을 읽어 채운다. 엄격한 읽기가 거부하는 저장소는 칸이 채워지지 않아서 부를 때마다 그 읽기를 한다. trust helper 는 아래 캐시 때문에 `read_policy` 를 받는다. quarantine inventory(`operator_control_snapshot.ml:674-689`), snapshot 캐시(`:789-793`), execution 의 `read_policy` 는 그대로 둔다.
+- tool audit 는 Keeper 행과 Keeper 상세(`keeper_status_detail.ml`)가 같은 함수(`latest_tool_audit_snapshot_from_files`)로 읽는다. 둘이 같은 칸을 읽는다(L3a).
 - 10초 trust 캐시(`operator:keeper-runtime-trust:compact:v1:*`)는 승인 audit 와 workspace 대기 승인 목록 읽기도 덮는다(`keeper_runtime_trust_snapshot.ml:689-702`). 이 RFC 는 그 둘을 옮기지 않는다. 그래서 §8.1 이 정해질 때까지 캐시는 그 둘 몫으로 남긴다.
 
 ## 4. 층
@@ -404,7 +406,7 @@ Fact_cell.settle cell seen ~step:(fun held -> fact.step held written)
 | L1 | meta 를 Owner projection 에서 얻는다. 세 소비자(`keepers_json`, board address, `masc_keeper_list`)의 파일 읽기 자리만 왕복 함수로 바꾼다(§3.1). snapshot 의 훑기는 그 뒤에 같은 읽기로 옮겼다(#53113). Owner 는 됐는지 모르게 끝난 meta 쓰기를 `Atomic` 으로 내놓는다 | 소비자마다 파일 meta 로 만든 결과와 Owner meta 로 만든 결과가 같다. 넣는 Keeper 는 셋이다. 설정 필드가 자리 채움 값과 다른 TOML 을 가진 Keeper, 서버가 도는 동안 TOML 에서 key 를 뺀 Keeper, 기동 뒤 Owner 가 아직 meta 를 쓰지 않은 Keeper. 왕복 전제 시험: 만든 meta 와 시험 fixture 파일에서 decoder 가 낸 값을 한 번 더 왕복해도 같다. Owner 가 없는 Keeper 는 지금과 같은 결과가 나온다. meta 쓰기가 `Error` 나 예외로 끝난 Keeper 의 행은 파일 값을 보인다. 운영: 느린 행 로그의 `meta` 가 0 ms 다 |
 | W | 줄 쓰기 함수가 규칙 11 을 지킨다. 병합됐다(#52991). 그 리뷰의 후속은 #53017 이다 | `test_fs_compat_fd_cache`, `test_fs_compat_append_jsonl_atomicity` |
 | L2 | 먼저 깔 것이 셋이다. 저장소 선언의 곁 파일 이름(§3.4), file system 이 부르는 이름으로 만든 등록부 key(§3.2), 따로 만든 잠금 handle 의 읽기 전용 타입(§3.2). 그 위에 칸(`Fact_cell`)과 `Dated_jsonl` 의 사실, 값 넷(최근 TurnRecord, 가장 새 온전한 receipt, 도구 호출 16줄, 결정 기록 마지막 행)을 둔다. `Dated_jsonl` 의 쓰는 함수 둘이 등록부 항목의 칸을 맞춘다. 결정 기록 칸의 표(`Keeper_row_facts`). 결정 기록 tail 의 결과 읽기(§3.4). 지우는 쪽이 끝나는 모든 경로의 비우기. 읽는 쪽 trust·context·blocker·`masc_keeper_list` | 차분 시험, 동시 시험, 칸 정체 시험, 잠금을 쥔 채 채우는 시험, 파일을 지운 뒤 두 번째 읽기 시험, 취소 시험, 지우다 실패하는 시험, `step` 단위 시험, TLA+ 정상·버그 cfg(§5). 운영: 느린 행 로그의 `trust` 가 0 ms 근처다. 채우기 시도 수와 들어간 수를 칸마다 적는다. 어느 칸의 들어간 수가 늘 0 이면 그 칸은 채워지지 않는 것이다 |
-| L3a | 가장 최근 Turn tool audit 행 칸(`Dated_jsonl.newest_selected`). metrics 저장소를 쓰는 곳을 따라가 보고 kept 로 적는다. 읽는 쪽은 Keeper 행·briefing·Keeper 상세의 tool audit 다. `Tool_audit_cache` 를 지운다 | 차분 시험(회전, 날짜 prune, 쓰기 뒤의 바이트 prune 포함), heartbeat 시험, purge 뒤 heartbeat 만 쓴 후계 시험 |
+| L3a | 가장 최근 Turn tool audit 행 칸(`Dated_jsonl.newest_selected`). metrics 저장소를 쓰는 곳을 따라가 보고 kept 로 적는다. 읽는 쪽은 Keeper 행·Keeper 상세의 tool audit 다. `Tool_audit_cache` 를 지운다 | 차분 시험(회전, 날짜 prune, 쓰기 뒤의 바이트 prune 포함), heartbeat 시험, purge 뒤 heartbeat 만 쓴 후계 시험 |
 | L3b | metrics 끝 120행 칸(`Dated_jsonl.last_lines`). 읽는 쪽은 최근 도구 이름, 최근 활동, 대시보드의 metrics 창이다 | 차분 시험(400걸음, 바이트 한도 포함), `test_keeper_metrics_lines_kept`(파일 없이 읽기, 120줄 창, 거부된 저장소, 기다리지 않음). 운영: 느린 행 로그의 `audit` 가 0 ms 근처다 |
 | L3c | `Dated_jsonl.latest_view` 를 지운다. L3a 뒤로 부르는 곳이 없다 | 지운 이름을 `rg` 로 찾으면 0 |
 | L4 | 지우기: 행 helper 의 Current/Reuse 구분, 행 몫의 audit 10초 캐시, `dt_profile`, 행 안의 중복 읽기. 그 뒤 남은 행 일(승인 audit, quarantine 원장)을 잰다 | 지운 이름을 `rg` 로 찾으면 0. 남은 행 일의 sub-op 를 로그로 센다 |
@@ -490,7 +492,7 @@ L2 는 W 에 기댄다. 규칙 11 없이 칸을 두면 실패한 쓰기 하나�
 
 **운영 측정.** 재시작 뒤 34분 창에서 센다. 창 안의 TurnRecord 쓰기 수를 같이 적어 Keeper 활동량이 비슷한 창끼리 비교한다.
 
-| 무엇 | 지금 | 목표 |
+| 무엇 | 2026-11-17 실측 | 목표 |
 |---|---|---|
 | 느린 행 로그의 sub-op 중앙값 trust·audit·meta | 186·164·23 ms | L1~L3 뒤 0 ms 근처 |
 | 300 ms 넘는 Keeper 행 | 867 | 준다. 승인 audit·quarantine·candle 이 남아 0 을 목표로 두지 않는다 |
@@ -504,7 +506,7 @@ L2 는 W 에 기댄다. 규칙 11 없이 칸을 두면 실패한 쓰기 하나�
 ## 6. 고르지 않은 길
 
 1. **TTL 을 늘린다.** Current 는 10초 안의 커밋도 봐야 한다. TTL 은 그 커밋을 숨긴다.
-2. **루프 셋을 하나로 합친다.** 일은 1/3 로 줄지만 행 하나가 여전히 파일을 읽는다. health-line·gate/keepers 요청 경로는 그대로다. 이 RFC 는 행 하나가 읽는 파일을 없애는 것을 먼저 골랐다. 12-02 의 행 비용 측정과 빌드 수를 줄이는 제안은 `RFC-one-snapshot-build-per-source-revision.md` 에 있다.
+2. **루프 둘을 하나로 합친다.** 일은 줄지만 행 하나가 여전히 파일을 읽는다. gate/keepers 요청 경로는 그대로다. 이 RFC 는 행 하나가 읽는 파일을 없애는 것을 먼저 골랐다. 12-02 의 행 비용 측정과 빌드 수를 줄이는 제안은 `RFC-one-snapshot-build-per-source-revision.md` 에 있다.
 3. **보는 사람이 있을 때만 루프를 돌린다.** 볼 때 비용이 그대로 돌아오고, 요청이 루프를 기다린다.
 4. **읽는 쪽 증분 캐시를 더 만든다.** 읽을 때마다 목록과 stat 이 남는다. 서버 밖에서 쓰는 파일에는 맞는 모양이다. 여기 저장소들은 쓰는 곳이 모두 서버 안이다.
 5. **SQLite 로 옮긴다.** 저장소 모양을 바꾸는 하드컷이다. 읽기는 여전히 부른 fiber 를 막는다.

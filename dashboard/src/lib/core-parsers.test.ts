@@ -1,12 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  EVIDENCE_SOURCE_VALUES,
   EXECUTION_TONE_VALUES,
-  SIGNAL_TRUTH_VALUES,
   TASK_STATUS_VALUES,
-  parseEvidenceSource,
   parseExecutionTone,
-  parseSignalTruth,
   parseTaskStatus,
 } from './core-parsers'
 
@@ -42,31 +38,5 @@ describe('parseExecutionTone (lowercase, NO trim)', () => {
   it('returns undefined for unknown', () => {
     expect(parseExecutionTone('info')).toBeUndefined()
     expect(parseExecutionTone(null)).toBeUndefined()
-  })
-})
-
-describe('parseSignalTruth (case-sensitive)', () => {
-  it('accepts every canonical value', () => {
-    for (const v of SIGNAL_TRUTH_VALUES) expect(parseSignalTruth(v)).toBe(v)
-  })
-  it('is case-sensitive', () => {
-    expect(parseSignalTruth('LIVE')).toBeUndefined()
-  })
-  it('returns undefined for undefined / unknown', () => {
-    expect(parseSignalTruth(undefined)).toBeUndefined()
-    expect(parseSignalTruth('archived')).toBeUndefined()
-  })
-})
-
-describe('parseEvidenceSource (case-sensitive)', () => {
-  it('accepts every canonical value', () => {
-    for (const v of EVIDENCE_SOURCE_VALUES) expect(parseEvidenceSource(v)).toBe(v)
-  })
-  it('is case-sensitive', () => {
-    expect(parseEvidenceSource('MESSAGE')).toBeUndefined()
-  })
-  it('returns undefined for undefined / unknown', () => {
-    expect(parseEvidenceSource(undefined)).toBeUndefined()
-    expect(parseEvidenceSource('session')).toBeUndefined()
   })
 })

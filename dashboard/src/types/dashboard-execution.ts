@@ -376,10 +376,8 @@ type DashboardExecutionQueueKind = 'operation' | 'keeper'
 
 export interface DashboardExecutionSummary {
   active_operations?: number
-  worker_alerts?: number
   continuity_alerts?: number
   priority_items?: number
-  done_tasks?: number
   keepers?: number
 }
 
@@ -425,14 +423,9 @@ export interface DashboardExecutionResponse {
   execution_invalidated?: boolean
   generated_at?: string
   status?: ServerStatus
-  summary?: DashboardExecutionSummary
   execution_queue?: unknown[]
   operation_briefs?: unknown[]
-  worker_support_briefs?: unknown[]
-  priority_queue?: unknown[]
-  worker_briefs?: unknown[]
   continuity_briefs?: unknown[]
-  offline_worker_briefs?: unknown[]
   agents?: unknown[]
   tasks?: unknown[]
   /** Backlog counts computed server-side. `total` is the whole backlog, while

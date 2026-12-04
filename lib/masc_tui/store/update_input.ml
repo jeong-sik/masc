@@ -4104,6 +4104,14 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                      && Nav.equal_infra_tab m.infra.active_tab
                                           Nav.Infra_code ->
                                   Some Keymap.Ask_code_name
+                              (* [o] opens nothing external in the Code view, so
+                                 it asks for the open file's outline there. *)
+                              | Some "o"
+                                when Option.is_none (Model.active_inspector m)
+                                     && Nav.equal_workspace m.nav.workspace Nav.Infra
+                                     && Nav.equal_infra_tab m.infra.active_tab
+                                          Nav.Infra_code ->
+                                  Some Keymap.Ask_code_outline
                               (* d, h and r ask about the picked name only while
                                  the names are listed; otherwise they keep their
                                  meaning (r refreshes). *)
@@ -4296,6 +4304,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       | Keymap.Probe_sandbox
                       | Keymap.Ask_code_name
                       | Keymap.Ask_code_question _
+                      | Keymap.Ask_code_outline
                       | Keymap.Refresh_browser_tabs
                       | Keymap.Open_memory_recovery
                       | Keymap.Open_personal_memory

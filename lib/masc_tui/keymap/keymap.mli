@@ -102,6 +102,9 @@ type action =
           a Keeper's language server about one. *)
   | Ask_code_question of [ `Definition | `Hover | `References ]
       (** In that list: ask this about the selected name. *)
+  | Ask_code_outline
+      (** [o] on Infra -> Code: ask a Keeper's language server for the open
+          file's outline, its symbols. *)
   | Refresh_browser_tabs
   | Open_memory_recovery
   | Open_personal_memory

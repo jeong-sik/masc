@@ -1,0 +1,156 @@
+open Masc_tui_core
+open Masc_tui_protocol
+
+type form = Comment | Delete
+
+let matches_form form ~post_id = function
+  | Nav.Board_comment { post_id = target; _ } ->
+      form = Comment && String.equal post_id target
+  | Nav.Board_delete_post { post_id = target; _ } ->
+      form = Delete && String.equal post_id target
+  | Nav.Btw_query
+  | Nav.Gate_reject _
+  | Nav.Verification_reject _
+  | Nav.Harness_overrule _
+  | Nav.Task_cancel _
+  | Nav.Goal_drop _
+  | Nav.Schedule_form
+  | Nav.Connector_form
+  | Nav.Repo_add_form
+  | Nav.Board_new_post
+  | Nav.Board_goal_proposal
+  | Nav.Goal_confirmation_proof
+  | Nav.Memory_act_form
+  | Nav.Wiki_edit_form
+  | Nav.Fusion_launch_form
+  | Nav.Runtime_assign_form
+  | Nav.Setup_account_key_form
+  | Nav.Setup_login_start_form
+  | Nav.Ma_provider_login_form
+  | Nav.Ma_provider_key_add_form
+  | Nav.Ma_provider_key_replace_form _
+  | Nav.Ma_provider_key_remove_confirm _
+  | Nav.Ma_provider_verify_form _
+  | Nav.Ma_keeper_create_form
+  | Nav.Ma_keeper_assign_form _
+  | Nav.Ma_keeper_turn_form _
+  | Nav.Code_finder_form
+  | Nav.Code_search_form
+  | Nav.Github_token_form _
+  | Nav.Keeper_control_confirm _
+  | Nav.Keeper_clear_form _
+  | Nav.Keeper_operator_note_form _
+  | Nav.Discord_reply_form _
+  | Nav.Tool_execute_form _
+  | Nav.Skill_create_form
+  | Nav.Skill_edit_form _
+  | Nav.Skill_delete_confirm _
+  | Nav.Prompt_override_form _
+  | Nav.Preset_create_form
+  | Nav.Runtime_param_set_form _
+  | Nav.Default_route_edit
+  | Nav.Lane_rename_form _
+  | Nav.Addon_decl_form _
+  | Nav.Addon_act_form _
+  | Nav.Browser_interact_form _
+  | Nav.Runtime_lane_create
+  | Nav.Runtime_lane_edit _
+  | Nav.Runtime_lane_delete _
+  | Nav.Task_create_form
+  | Nav.Task_transition_form _
+  | Nav.Task_link_goal _
+  | Nav.Goal_upsert_form _
+  | Nav.Keeper_lifecycle_form _
+  | Nav.Keeper_purge_confirm _
+  | Nav.Addon_attach_form
+  | Nav.Addon_detach_confirm _
+  | Nav.Addon_invoke_action _
+  | Nav.Setup_login_input_form _ -> false
+
+let settle_form form ~post_id result (m : Model.t) =
+  match m.inline_modal with
+  | Some modal when modal.submitting && matches_form form ~post_id modal.kind -> (
+      match result with
+      | Ok () ->
+          let nav =
+            match m.nav.overlay with
+            | Some (Nav.Inline_action kind) when matches_form form ~post_id kind -> (
+                match form with
+                | Comment -> { m.nav with overlay = None }
+                | Delete -> { m.nav with overlay = m.nav.return_overlay; return_overlay = None })
+            | Some (Nav.Inline_action _ | Nav.Palette | Nav.Account | Nav.Settings _
+                   | Nav.Incidents | Nav.Queue_context _ | Nav.Ask_answer | Nav.Help
+                   | Nav.System_gate _)
+            | None -> m.nav
+          in
+          { m with nav; inline_modal = None }
+      | Error err ->
+          { m with inline_modal = Some { modal with submitting = false;
+                                         error = Some (Msg.http_error_detail err) } })
+  | Some _ | None -> m
+
+let viewing_post ~post_id (m : Model.t) =
+  Option.is_none (Model.active_inspector m)
+  && Nav.equal_workspace m.nav.workspace Nav.Knowledge
+  && Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_board
+  && Option.equal String.equal (Knowledge_store.board_detail_post_id m.knowledge) (Some post_id)
+
+let refresh_feed (m : Model.t) =
+  Cmd.Http_get
+    { epoch = m.epoch;
+      req = Cmd.Get_board_feed
+        { sort_by = Wire_knowledge.board_sort_to_string m.knowledge.board_sort_by;
+          hearth = m.knowledge.board_hearth; signal_only = m.knowledge.board_signal_only;
+          limit = Some 50; offset = None } }
+
+let refresh_thread ~post_id (m : Model.t) =
+  Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_board_thread { post_id; comment_limit = Some 100 } }
+
+let failed ~now ~context err m =
+  let next, cmds =
+    Update_incident.record_http_incident ~now ~source:Health.Source_client_http ~context err m
+  in
+  Model.with_toast ~now ~level:Model.Toast_error (Msg.http_error_summary err) next, cmds
+
+let comment ~now ~post_id result m =
+  let m = settle_form Comment ~post_id result m in
+  match result with
+  | Ok () ->
+      let next = Model.with_toast ~now ~level:Model.Toast_success
+          (Say.make ~ko:"댓글이 등록되었습니다" ~en:"Comment posted") m in
+      next, [refresh_thread ~post_id next; refresh_feed next]
+  | Error err -> failed ~now ~context:(Say.make ~ko:"댓글 등록" ~en:"Board comment") err m
+
+let vote ~now ~post_id result m =
+  match result with
+  | Ok () ->
+      let next = Model.with_toast ~now ~level:Model.Toast_success
+          (Say.make ~ko:"투표가 반영되었습니다" ~en:"Vote recorded") m in
+      let thread = if viewing_post ~post_id next then [refresh_thread ~post_id next] else [] in
+      next, refresh_feed next :: thread
+  | Error err -> failed ~now ~context:(Say.make ~ko:"보드 투표" ~en:"Board vote") err m
+
+let delete_post ~now ~post_id result (m : Model.t) =
+  match result with
+  | Ok () ->
+      let nav, knowledge =
+        if viewing_post ~post_id m then
+          { m.nav with zoomed = false; pre_zoom_pane_index = None; pane_index = 0 },
+          (m.knowledge |> Knowledge_store.reset_thread_view |> Knowledge_store.clear_armed_vote)
+        else m.nav, m.knowledge
+      in
+      let knowledge =
+        if Option.equal String.equal knowledge.active_thread_target (Some post_id) then
+          { knowledge with active_thread = Observed.absent; active_thread_target = None;
+                           board_thread_meta = None }
+        else knowledge
+      in
+      let next =
+        settle_form Delete ~post_id result { m with nav; knowledge }
+        |> Model.with_toast ~now ~level:Model.Toast_success
+             (Say.make ~ko:"게시글이 삭제되었습니다" ~en:"Board post deleted")
+      in
+      next, [refresh_feed next]
+  | Error err ->
+      settle_form Delete ~post_id result m
+      |> failed ~now ~context:(Say.make ~ko:"게시글 삭제" ~en:"Delete board post") err

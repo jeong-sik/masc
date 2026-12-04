@@ -143,6 +143,41 @@ export function visibleNoteRuns(byPitch, from, to, draw) {
   }
 }
 
+// The pixel columns, from 0 to `width`, on which each box shows what it
+// holds. Boxes are [a, b) columns in the order they are drawn; one drawn later
+// lies on top, so a column belongs to the last box over it. Returns, for each
+// box, its columns as [start, end, start, end, ...]. Each column is handed out
+// once, so what boxes hold costs no more than the row's pixels, however many
+// of them stack.
+export function shownSpans(boxes, width) {
+  // free[c] leads to the first column at or after c that no box has taken.
+  const free = new Int32Array(width + 1).map((_, c) => c)
+  const firstFree = c => {
+    let root = c
+    while (free[root] !== root) root = free[root]
+    while (free[c] !== root) { const up = free[c]; free[c] = root; c = up }
+    return root
+  }
+  const spans = boxes.map(() => [])
+  for (let i = boxes.length - 1; i >= 0; i--) {
+    const a = Math.max(0, boxes[i].a), b = Math.min(width, boxes[i].b)
+    for (let c = a < b ? firstFree(a) : b; c < b; c = firstFree(c)) {
+      const start = c
+      while (c < b && free[c] === c) free[c] = ++c
+      spans[i].push(start, c)
+    }
+  }
+  return spans
+}
+
+// Where a copy of a part draws its notes: `shift` puts the part's zero on the
+// canvas, and `first`..`last` are the pixels of its window from that zero. A
+// window narrower than a pixel still shows its notes in one.
+export function partWindow({ offset, length }, origin, scale, left) {
+  const first = Math.round(offset * scale)
+  return { shift: Math.round(origin * scale - left), first, last: Math.max(first + 1, Math.round((offset + length) * scale)) }
+}
+
 // A loop, not Math.min(...values): a tempo map may hold more points than a
 // call can take arguments.
 function bpmRange(points) {
@@ -281,7 +316,30 @@ export function arrangeView(host, palette) {
       return
     }
     const color = colors.tracks[row.index % colors.tracks.length]
-    for (const { event, start, end: stop, next } of row.events) {
+    // The boxes in the order they are drawn: each event, then the events an
+    // audio part holds, which lie on the part. A shared audio part's events
+    // are the same objects in every copy, so a box is kept by its row entry
+    // and the event's place in the part.
+    const boxes = [], boxOf = new Map()
+    for (const item of row.events) {
+      const { event, start, end: stop } = item
+      if (event.type === 'marker' || event.type === 'range') continue
+      const x = start * scale - left, w = stop === null ? 2 : Math.max(2, (stop - start) * scale)
+      if (x > width || x + w < 0) continue
+      const box = { a: Math.floor(x), b: Math.ceil(x + w), inner: [] }
+      boxOf.set(item, box)
+      boxes.push(box)
+      if (event.type !== 'audio-part') continue
+      for (const inner of event.events) {
+        const at = start - event.offset + inner.start, end = eventSpan({ ...inner, start: at }, doc.tempo).end
+        const own = { at, a: Math.max(box.a, Math.floor(at * scale - left)), b: end === null ? box.a : Math.min(box.b, Math.ceil(end * scale - left)) }
+        box.inner.push(own)
+        boxes.push(own)
+      }
+    }
+    shownSpans(boxes, width).forEach((spans, i) => { boxes[i].spans = spans })
+    for (const item of row.events) {
+      const { event, start, end: stop, next } = item
       const x = start * scale - left
       if (event.type === 'marker' || event.type === 'range') {
         if (x > width) continue
@@ -307,17 +365,18 @@ export function arrangeView(host, palette) {
       ctx.globalAlpha = 1
       ctx.strokeStyle = color
       ctx.strokeRect(Math.round(x) + 0.5, row.y + 2.5, Math.max(1, Math.round(w) - 1), row.height - 5)
-      if (event.type === 'audio') paintWave(ctx, color, row, event, start, x, x + w, left, width)
+      const box = boxOf.get(item)
+      if (event.type === 'audio') paintWave(ctx, color, row, event, start, box.spans, left)
       // An audio part holds audio events placed in its own time, from its
       // offset; Cubase shows their waves inside the part.
       if (event.type === 'audio-part') {
-        for (const inner of event.events) paintWave(ctx, color, row, inner, start - event.offset + inner.start, x, x + w, left, width)
+        event.events.forEach((inner, i) => paintWave(ctx, color, row, inner, box.inner[i].at, box.inner[i].spans, left))
       }
-      if (event.type === 'midi-part') paintNotes(ctx, color, row, event, start - event.offset, x, x + w, left, width)
+      if (event.type === 'midi-part') paintNotes(ctx, color, row, event, start - event.offset, box.spans, left)
       ctx.fillStyle = colors.page
       // Keep the name in view while the event's start is scrolled off.
-      const shown = Math.max(x, 0)
-      label(ctx, eventName(event), shown + 4, row.y + 9, x + w - shown - 7)
+      const nameAt = Math.max(x, 0)
+      label(ctx, eventName(event), nameAt + 4, row.y + 9, x + w - nameAt - 7)
     }
   }
 
@@ -325,44 +384,44 @@ export function arrangeView(host, palette) {
   // pitch range spread over the box. `origin` is the tick of the part's own
   // zero; notes before its offset or past its length stay in the part but do
   // not play, and are not drawn.
-  function paintNotes(ctx, color, row, event, origin, boxStart, boxEnd, left, width) {
-    if (!event.notes?.length) return
+  function paintNotes(ctx, color, row, event, origin, spans, left) {
+    if (!event.notes?.length || !spans.length) return
     const { byPitch, range } = notesAt(event.notes, scale)
     const top = row.y + 17, bottom = row.y + row.height - 5
     const used = range.high - range.low + 1, span = Math.max(used, minimumPitchSpan)
     const step = (bottom - top) / span, height = Math.max(1, Math.floor(step) - (step >= 3 ? 1 : 0))
     const base = bottom - ((span - used) / 2) * step
-    // Runs are in pixels from the part's zero; `shift` puts that zero on the canvas.
-    const shift = Math.round(origin * scale - left)
-    const from = Math.max(Math.round(event.offset * scale), Math.floor(boxStart) - shift, -shift)
-    const to = Math.min(Math.round((event.offset + event.length) * scale), Math.ceil(boxEnd) - shift, width - shift)
+    const { shift, first, last } = partWindow(event, origin, scale, left)
+    const draw = (pitch, a, b) => ctx.fillRect(shift + a, base - (pitch - range.low + 1) * step, b - a, height)
     ctx.fillStyle = color
-    visibleNoteRuns(byPitch, from, to, (pitch, a, b) => ctx.fillRect(shift + a, base - (pitch - range.low + 1) * step, b - a, height))
+    for (let i = 0; i < spans.length; i += 2) {
+      visibleNoteRuns(byPitch, Math.max(first, spans[i] - shift), Math.min(last, spans[i + 1] - shift), draw)
+    }
   }
 
   // Each pixel column covers a span of ticks, which the tempo map turns into
   // frames of the clip; frames before the event's offset or past its length
   // belong to the clip but do not play, and are not drawn.
-  // `at` is the event's start on the arrangement, and `boxStart`..`boxEnd`
-  // the pixels of the box the wave stays inside.
-  function paintWave(ctx, color, row, event, at, boxStart, boxEnd, left, width) {
+  // `at` is the event's start on the arrangement, and `spans` the canvas
+  // columns the event shows, from shownSpans.
+  function paintWave(ctx, color, row, event, at, spans, left) {
     const wave = waves.get(event.clip)
-    if (wave?.status !== 'ready' || !doc.tempo) return
+    if (!spans.length || wave?.status !== 'ready' || !doc.tempo) return
     const top = row.y + 16, bottom = row.y + row.height - 4, middle = (top + bottom) / 2, half = (bottom - top) / 2
     const origin = secondsAtTick(doc.tempo, at)
     const frameAt = px => event.offset + (secondsAtTick(doc.tempo, (left + px) / scale) - origin) / event.clip.secondsPerSample
-    const from = Math.max(0, Math.floor(boxStart), Math.floor(at * scale - left))
-    const to = Math.min(width, Math.ceil(boxEnd))
     ctx.fillStyle = color
-    let a = frameAt(from)
-    for (let px = from; px < to; px++) {
-      const b = frameAt(px + 1)
-      const peak = peakBetween(wave.peaks, Math.max(a, event.offset), Math.min(b, event.offset + event.length))
-      if (peak) {
-        const high = middle - clamp(peak.high) * half, low = middle - clamp(peak.low) * half
-        ctx.fillRect(px, high, 1, Math.max(1, low - high))
+    for (let i = 0; i < spans.length; i += 2) {
+      let a = frameAt(spans[i])
+      for (let px = spans[i]; px < spans[i + 1]; px++) {
+        const b = frameAt(px + 1)
+        const peak = peakBetween(wave.peaks, Math.max(a, event.offset), Math.min(b, event.offset + event.length))
+        if (peak) {
+          const high = middle - clamp(peak.high) * half, low = middle - clamp(peak.low) * half
+          ctx.fillRect(px, high, 1, Math.max(1, low - high))
+        }
+        a = b
       }
-      a = b
     }
   }
 

@@ -46,7 +46,7 @@ function serveMemory(ordinary: readonly unknown[], sourceBound: readonly unknown
       new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
     if (url.includes('/memory-facts')) {
       return json({
-        keeper: KEEPER,
+        keeper: decodeURIComponent(url.split('/keepers/')[1]!.split('/')[0]!),
         ordinary: { present: true, revision: 7, snapshot_sha256: 'f'.repeat(64), updated_at: 400, facts: ordinary, support_invalidations: [] },
         source_bound: sourceBound.length > 0
           ? { present: true, revision: 2, updated_at: 400, facts: sourceBound, invalidations: [] }
@@ -81,6 +81,7 @@ function layOutClaims() {
 
 async function openTab(section: 'Ordinary Memory Facts' | 'Source-Bound Memory Facts') {
   const view = render(html`<${KeeperMemoryTab} keeperName=${KEEPER} ownership=${{ kind: 'operator' }} />`)
+  fireEvent.click(view.getByRole('button', { name: 'Dive · 상세' }))
   const table = await waitFor(() => {
     const found = view.container.querySelector(`[aria-label="${section}"] table`)
     expect(found?.querySelector('tbody tr td[data-label="Claim"]')).toBeTruthy()
@@ -118,6 +119,7 @@ describe('Keeper memory fact tables', () => {
   it.each([undefined, '0'])('reports a decode failure for an invalid observations count (%s)', async (observationsCount) => {
     serveMemory([], [], { ...currentCompaction, observations_count: observationsCount })
     const view = render(html`<${KeeperMemoryTab} keeperName=${KEEPER} ownership=${{ kind: 'operator' }} />`)
+    fireEvent.click(view.getByRole('button', { name: 'Dive · 상세' }))
 
     expect(await view.findByText(/Memory OS 내부 상태 조회 실패.*compaction\.observations_count/)).toBeTruthy()
     expect(view.queryByRole('region', { name: 'Memory OS 내부 상태' })).toBeNull()
@@ -249,6 +251,7 @@ describe('Keeper memory fact tables', () => {
 
     // The other keeper holds a fact of the same content, so of the same id.
     view.rerender(html`<${KeeperMemoryTab} keeperName="another-keeper" ownership=${{ kind: 'operator' }} />`)
+    fireEvent.click(view.getByRole('button', { name: 'Dive · 상세' }))
 
     await waitFor(() => {
       const claim = view.container.querySelector('[aria-label="Ordinary Memory Facts"] .kp-mem-claim')

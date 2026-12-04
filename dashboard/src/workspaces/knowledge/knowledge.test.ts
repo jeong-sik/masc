@@ -1055,6 +1055,8 @@ describe('workspaces/knowledge', () => {
     )
     await flushUi()
 
+    container.querySelector<HTMLButtonElement>('section[aria-label="세계 기억 읽기"] .wc-header button')!.click()
+    await flushUi()
     expect(fetchedUrls).toContain('/api/v1/memory/diff?scope=world&window=24h')
     expect(container.textContent).toContain('MVCC World DB')
     expect(container.textContent).toContain('Source-Bound')
@@ -1751,6 +1753,8 @@ describe('workspaces/knowledge', () => {
     await flushUi(3)
 
     expect(container.querySelector('[aria-label="전역 시간 창 (timeWindow)"]')).toBeNull()
+    container.querySelector<HTMLButtonElement>('section[aria-label="세계 기억 읽기"] .wc-header button')!.click()
+    await flushUi()
     const diffTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
       .find((b) => b.textContent?.includes('Temporal Diff'))!
     diffTab.click()

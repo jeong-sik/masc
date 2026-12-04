@@ -21,6 +21,16 @@
   --wt-glyph: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
 }
 
+.wt-figure [data-kind='claim_joined'] {
+  --wt-mark: var(--ok-fg);
+  --wt-glyph: polygon(35% 0, 65% 0, 65% 35%, 100% 35%, 100% 65%, 65% 65%, 65% 100%, 35% 100%, 35% 65%, 0 65%, 0 35%, 35% 35%);
+}
+
+.wt-figure [data-kind='claim_shrank'] {
+  --wt-mark: var(--stalled-fg);
+  --wt-glyph: inset(35% 5%);
+}
+
 .wt-figure [data-kind='retracted'] {
   --wt-mark: var(--err-fg);
   --wt-glyph: polygon(17% 0, 50% 33%, 83% 0, 100% 17%, 67% 50%, 100% 83%, 83% 100%, 50% 67%, 17% 100%, 0 83%, 33% 50%, 0 17%);

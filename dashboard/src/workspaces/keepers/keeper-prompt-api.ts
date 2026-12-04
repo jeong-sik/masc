@@ -35,7 +35,11 @@ export function fetchKeeperPromptCapturesApi(
 ): Promise<Result<PromptCaptureIndexPage, ApiError>> {
   return apiGet<PromptCaptureIndexPage>(
     `/api/v1/keepers/${encodeURIComponent(keeper)}/prompt-captures?limit=${limit}`,
-    { signal, decode: decodePromptCaptureIndex },
+    { signal, decode: raw => {
+      const page = decodePromptCaptureIndex(raw)
+      if (page.keeper !== keeper) throw new Error('요청한 키퍼와 턴 목록의 소유자가 다릅니다.')
+      return page
+    } },
   )
 }
 
@@ -46,7 +50,11 @@ export function fetchKeeperPromptCaptureApi(
 ): Promise<Result<PromptCapture, ApiError>> {
   return apiGet<PromptCapture>(
     `/api/v1/keepers/${encodeURIComponent(keeper)}/prompt-capture?turn_ref=${encodeURIComponent(turnRef)}`,
-    { signal, decode: decodePromptCapture },
+    { signal, decode: raw => {
+      const capture = decodePromptCapture(raw)
+      if (capture.keeper !== keeper || capture.turn_ref !== turnRef) throw new Error('요청한 턴과 입력 기록이 다릅니다.')
+      return capture
+    } },
   )
 }
 

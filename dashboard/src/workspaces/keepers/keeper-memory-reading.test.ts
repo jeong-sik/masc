@@ -1,0 +1,167 @@
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/preact'
+import { html } from 'htm/preact'
+import { afterEach, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
+import { KeeperMemoryTab } from './keeper-memory-tab'
+import { KeeperMemoryReading } from './keeper-memory-reading'
+import { decodeKeeperMemoryFactsGraph } from './keeper-memory-graph-api'
+import { decodePromptCaptureIndex } from './prompt-capture-wire'
+
+const a = 'sha256:' + 'a'.repeat(64)
+const b = 'sha256:' + 'b'.repeat(64)
+
+afterEach(() => { cleanup(); resetAuthStateForTests(); vi.unstubAllGlobals() })
+
+it('updates the stored fact date when the reader language changes', async () => {
+  const previous = userPrefs.peek().language
+  const disposePrefs = initUserPrefs()
+  const date = new Date('2026-12-02T18:00:00.000Z')
+  const facts = decodeKeeperMemoryFactsGraph({ keeper: 'test', ordinary: { present: true, facts: [
+    { memory_id: a, claim: 'Stored memory', last_seen: date.getTime() / 1000 },
+  ] } }, 'test')
+  try {
+    updateUserPrefs({ language: 'ko' })
+    const view = render(html`<${KeeperMemoryReading} keeper="test" facts=${facts} journal=${null}
+      captures=${null} query="" canReadChat=${false} dive=${vi.fn()} />`)
+    const dateLine = view.getByText(/사실 저장소/, { selector: '.kp-roster-sub' })
+    expect(dateLine.textContent).toContain(date.toLocaleString('ko'))
+    await act(() => { updateUserPrefs({ language: 'en' }) })
+    expect(dateLine.textContent).toContain(date.toLocaleString('en'))
+  } finally {
+    updateUserPrefs({ language: previous })
+    disposePrefs()
+  }
+})
+
+it('retains an explicit fact and turn across windows and shares the turn read across facts', async () => {
+  authSession.value = makeSignedInSession({ role: 'admin' })
+  const options = { keeper: 'test', journal: null, query: '', canReadChat: true, dive: vi.fn() }
+  const facts = decodeKeeperMemoryFactsGraph({ keeper: 'test', ordinary: { present: true, facts: [
+    { memory_id: a, claim: '유도된 문장', basis: { kind: 'derived', derivations: [
+      { rule_id: 'current', premise_ids: [b] }, { rule_id: 'retired', premise_ids: ['sha256:' + 'c'.repeat(64)] },
+    ] } },
+    { memory_id: b, claim: '댓글에서 읽은 문장', basis: { kind: 'observed', board: { post_id: 'post/uid', comment_id: 'a&b' } } },
+  ] }, source_bound: { present: false } }, 'test')
+  const entries = Array.from({ length: 11 }, (_, i) => ({
+    turn_ref: 'trace#' + (100 - i), trace_id: 'trace', absolute_turn: 100 - i, captured_at: 100 - i,
+    ordinary_memory_ids: [a, b], block_count: 1, total_block_bytes: 1, assembled_bytes: 1, has_assembled: true,
+    has_system_prompt: false, system_prompt_bytes: 0,
+    blocks: [{ id: 'memory_os_recall', bytes: 1, sha256: 'x', destination: 'extra_context' }],
+  }))
+  const captures = decodePromptCaptureIndex({ schema: 'masc.prompt-capture-index.v1', keeper: 'test', count: 11, skipped_rows: 0, entries })
+  const reads: string[] = []
+  const inputReads: string[] = []
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), window.location.origin)
+    const ref = url.searchParams.get('turn_ref')!
+    if (url.pathname.endsWith('/prompt-capture')) {
+      inputReads.push(ref)
+      return Response.json({ schema: 'masc.prompt-capture.v1', keeper: 'test', turn_ref: ref, captured_at: 100,
+        trace_id: 'trace', absolute_turn: 100, assembled: 'combined context', assembled_bytes: 4,
+        system_prompt: null, system_prompt_partition: null, blocks: [
+          { id: 'memory_os_recall', bytes: 1, text: '기억 블록 본문', sha256: 'x', destination: 'extra_context' },
+          { id: 'dynamic_context', bytes: 3, text: '다른 컨텍스트', sha256: 'y', destination: 'extra_context' },
+        ] })
+    }
+    reads.push(ref)
+    await pending
+    return new Response(JSON.stringify({ schema: 'masc.keeper.turn-transcript.v2', keeper: 'test', turn_ref: ref,
+      source: 'keeper_chat_store', found: true,
+      user: [{ role: 'user', content: '첫 질문', ts: 1 }, { role: 'user', content: '추가 질문', ts: 3 }],
+      assistant: [{ role: 'assistant', content: '중간 답', ts: 2 }, { role: 'assistant', content: ref + ' 결과', ts: 4 }] }),
+    { headers: { 'content-type': 'application/json' } })
+  }))
+  const view = render(html`<${KeeperMemoryReading} ...${options} facts=${facts} captures=${captures} />`)
+  await waitFor(() => expect(reads).toEqual(['trace#100']))
+  expect(view.getByText('현재 전제가 모두 남은 근거 경로 1개')).toBeTruthy()
+  fireEvent.click(view.getByRole('button', { name: '댓글에서 읽은 문장' }))
+  expect(view.getByRole('link', { name: 'Board 댓글 열기' }).getAttribute('href')).toBe('#/knowledge/board/post%2Fuid?comment=a%26b')
+  release()
+  await view.findByText('trace#100 결과')
+  expect(reads).toEqual(['trace#100'])
+  fireEvent.click(view.getByRole('button', { name: '100턴 발화 원문' }))
+  const lines = view.getByRole('region', { name: '100턴의 대화' }).querySelectorAll('.km-line p')
+  expect([...lines].map(line => line.textContent)).toEqual(['첫 질문', '중간 답', '추가 질문', 'trace#100 결과'])
+  expect(inputReads).toEqual([])
+  fireEvent.click(view.getByRole('button', { name: '기억 입력 원문' }))
+  await view.findByText('기억 블록 본문')
+  expect(view.queryByText('다른 컨텍스트')).toBeNull()
+  fireEvent.click(view.getByRole('button', { name: '기억 입력 접기' }))
+  fireEvent.click(view.getByRole('button', { name: '기억 입력 원문' }))
+  await view.findByText('기억 블록 본문')
+  expect(inputReads).toEqual(['trace#100'])
+  const turnPicker = view.getByRole('combobox', { name: '기억이 등장한 턴' }) as HTMLSelectElement
+  turnPicker.value = 'trace#99'
+  expect(turnPicker.value).toBe('trace#99')
+  turnPicker.dispatchEvent(new Event('change', { bubbles: true }))
+  await view.findByText('trace#99 결과')
+  fireEvent.click(view.getByRole('button', { name: '최근 100턴' }))
+  await view.findByText('11개 턴 캡처', { exact: false })
+  expect(view.getByRole('button', { name: '댓글에서 읽은 문장' }).getAttribute('aria-pressed')).toBe('true')
+  expect(view.getByRole('combobox', { name: '기억이 등장한 턴' })).toHaveProperty('value', 'trace#99')
+  expect(reads).toEqual(['trace#100', 'trace#99'])
+  view.rerender(html`<${KeeperMemoryReading} ...${options} facts=${facts} captures=${{ ...captures }} />`)
+  await waitFor(() => expect(reads).toEqual(['trace#100', 'trace#99', 'trace#99']))
+})
+
+it('reads one exact conversation, ranks searches within the selected capture range and retains the selection through Dive', async () => {
+  authSession.value = makeSignedInSession({ role: 'admin' })
+  const transcripts: string[] = []
+  const entries = Array.from({ length: 100 }, (_, i) => {
+    const turn = 100 - i
+    return {
+      turn_ref: `run#${turn}`, trace_id: 'run', absolute_turn: turn, captured_at: turn,
+      block_count: 0, total_block_bytes: 0, assembled_bytes: 0, has_assembled: false,
+      system_prompt_bytes: 0, has_system_prompt: false, blocks: [],
+      ordinary_memory_ids: turn === 100 || turn === 99 ? [a] : turn === 20 ? [b] : null,
+    }
+  })
+  const facts = [
+    { memory_id: a, claim: '원래 요청을 다시 실행한다.', category: 'lesson', last_seen: 100,
+      events: { retrieved_count: 500, search_turns: [{ turn_ref: 'run#99', count: 1, recorded_at: 99 }] } },
+    { memory_id: b, claim: '초안을 입력창에 남긴다.', category: 'lesson', last_seen: 22,
+      events: { retrieved_count: 4, search_turns: [{ turn_ref: 'run#20', count: 4, recorded_at: 20 }] } },
+  ]
+  const requests: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost')
+    requests.push(url.pathname)
+    const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
+    if (url.pathname.endsWith('/memory-facts')) return json({ keeper: 'test', ordinary: { present: true, facts },
+      source_bound: { present: false }, search_history: { source: 'keeper_memory_search', scope: 'current_decision_log', status: 'partial' } })
+    if (url.pathname.endsWith('/memory-journal')) return json({ keeper: 'test', returned: 0, entries: [], activity: { events: [] } })
+    if (url.pathname.endsWith('/prompt-captures')) return json({ schema: 'masc.prompt-capture-index.v1',
+      keeper: 'test', count: entries.length, skipped_rows: 0, entries })
+    if (url.pathname.endsWith('/turn-transcript')) {
+      const ref = url.searchParams.get('turn_ref')!
+      transcripts.push(ref)
+      return json({ schema: 'masc.keeper.turn-transcript.v2', keeper: 'test', turn_ref: ref, source: 'keeper_chat_store', found: true,
+        user: [{ role: 'user', content: `질문 ${ref}`, ts: 1 }], assistant: [{ role: 'assistant', content: `답변 ${ref}`, ts: 2 }] })
+    }
+    return json({})
+  }))
+  const view = render(html`<${KeeperMemoryTab} keeperName="test" ownership=${ { kind: 'operator' } } />`)
+  const reader = within(view.getByRole('region', { name: '기억과 대화' }))
+  await reader.findByText('답변 run#100')
+  expect(reader.getByText('입력에 포함 2턴 · 검색 결과 1회')).toBeTruthy()
+  expect(transcripts).toEqual(['run#100'])
+  expect(requests.some(path => path.endsWith('/memory-os-internals'))).toBe(false)
+  expect(view.queryByTestId('keeper-mg-shell')).toBeNull()
+  fireEvent.click(reader.getByRole('button', { name: '자주 찾은 기억' }))
+  await reader.findByText('답변 run#99')
+  fireEvent.click(reader.getByRole('button', { name: '최근 100턴' }))
+  await reader.findByText(/100개 턴 캡처/)
+  await reader.findByText('답변 run#20')
+  expect(reader.getByRole('button', { name: '초안을 입력창에 남긴다.' }).getAttribute('aria-pressed')).toBe('true')
+  expect(reader.getByText(/일부 검색 기록만 포함/)).toBeTruthy()
+  fireEvent.click(reader.getByRole('button', { name: '이 기억의 관계 · Dive' }))
+  await waitFor(() => expect(view.queryByTestId('keeper-mg-shell')).toBeTruthy())
+  fireEvent.click(view.getByRole('button', { name: '기억 읽기로' }))
+  await reader.findByText('답변 run#20')
+  expect(reader.getByRole('button', { name: '최근 100턴' }).getAttribute('aria-pressed')).toBe('true')
+  expect(transcripts).not.toContain('run#19')
+})

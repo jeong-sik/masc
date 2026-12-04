@@ -938,6 +938,7 @@ export interface WorldDiffViewModel {
   readonly historyCoverage?: {
     readonly retainedFromSequence: number | null
     readonly missingEvidenceCount: number | null
+    readonly unparseableTimestamps?: number
   }
   readonly counts: {
     readonly totalClaimsNow: number
@@ -966,6 +967,10 @@ export interface WorldDiffViewModel {
   readonly retracted: readonly unknown[]
 }
 
+export function hasPartialWorldHistory(coverage: WorldDiffViewModel['historyCoverage']): boolean {
+  return (coverage?.missingEvidenceCount ?? 0) > 0 || (coverage?.unparseableTimestamps ?? 0) > 0
+}
+
 /**
  * ALWAYS includes `scope=world` per `#36` (`?window=24h` alone returns 400!).
  */
@@ -980,6 +985,8 @@ export function decodeWorldDiff(raw: unknown): Result<WorldDiffViewModel, string
   const counts = isRecord(raw.counts) ? raw.counts : {}
   const heat = decodeWorldRetrievalHeat(raw.retrieval_heat)
   const history = isRecord(raw.history) ? raw.history : null
+  const unparseable = asSafeInt(raw.unparseable_timestamps)
+  const undated = unparseable !== null && unparseable >= 0 ? unparseable : undefined
   const revisionsRaw = Array.isArray(raw.revisions) ? raw.revisions : []
   const revisions: WorldDiffViewModel['revisions'][number][] = []
   for (const r of revisionsRaw) {
@@ -996,10 +1003,11 @@ export function decodeWorldDiff(raw: unknown): Result<WorldDiffViewModel, string
     window: asNonEmptyString(range.window),
     rangeStartSec: asFiniteNumber(range.from_unix),
     rangeEndSec: asFiniteNumber(range.to_unix),
-    ...(history && {
+    ...((history || undated !== undefined) && {
       historyCoverage: {
-        retainedFromSequence: asSafeInt(history.retained_from_seq),
-        missingEvidenceCount: asSafeInt(history.missing_evidence),
+        retainedFromSequence: asSafeInt(history?.retained_from_seq),
+        missingEvidenceCount: asSafeInt(history?.missing_evidence),
+        ...(undated !== undefined && { unparseableTimestamps: undated }),
       },
     }),
     counts: {

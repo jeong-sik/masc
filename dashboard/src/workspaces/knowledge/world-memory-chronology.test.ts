@@ -4,11 +4,12 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 import { decodeWorldDiff } from './types'
 import { WorldMemoryChronology } from './world-memory-chronology'
+import { WorldMemoryReading } from './world-memory-reading'
 import type { WorldMemoryChronicleEvent, WorldMemoryChronology as ChronologyData } from './world-memory-chronology-model'
 
 afterEach(cleanup)
 
-it('uses the current UI language for existing chronology dates', async () => {
+it('updates dates for the same record in the reader and the chronology when the language changes', async () => {
   const previous = userPrefs.peek().language
   const disposePrefs = initUserPrefs()
   const date = new Date('2026-12-02T18:00:00.000Z')
@@ -19,6 +20,7 @@ it('uses the current UI language for existing chronology dates', async () => {
   }
   const chronology = { events: [event], rangeStartSec: timestampSec, rangeEndSec: timestampSec }
   const label = (language: string) => new Intl.DateTimeFormat(language, { dateStyle: 'full' }).format(date)
+  const readingLabel = (language: string) => new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
   try {
     updateUserPrefs({ language: 'ko' })
     const view = render(html`<${WorldMemoryChronology} chronology=${chronology} diff=${null} window="24h" status="ready" view="list"
@@ -26,7 +28,13 @@ it('uses the current UI language for existing chronology dates', async () => {
       selectedChange=${null} selectedClaimId=${null} />`)
     const element = screen.getByLabelText(label('ko'))
     const day = element.getAttribute('datetime')
+    const reading = render(html`<${WorldMemoryReading} chronology=${chronology} claims=${[]} diff=${null}
+      historyStatus="ready" currentStatus="ready" window="24h" onWindowChange=${vi.fn()} onDive=${vi.fn()} />`)
+    const time = reading.container.querySelector('time')!
+    expect(time.textContent).toBe(readingLabel('ko'))
     await act(() => { updateUserPrefs({ language: 'en' }) })
+    expect(time.textContent).toBe(readingLabel('en'))
+    expect(time.getAttribute('datetime')).toBe(date.toISOString())
     expect(screen.getByLabelText(label('en'))).toBe(element)
     expect(element.getAttribute('datetime')).toBe(day)
     expect(view.container.querySelector(`time[datetime="${date.toISOString()}"]`)).not.toBeNull()

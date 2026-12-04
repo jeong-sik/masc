@@ -401,6 +401,11 @@ function connectedMemoryIds(
   return visible
 }
 
+export function boardMemorySourceHref(basis: Extract<KeeperFactBasis, { kind: 'observed_board' }>): string {
+  const post = `#/knowledge/board/${encodeURIComponent(basis.postId)}`
+  return basis.commentId ? `${post}?comment=${encodeURIComponent(basis.commentId)}` : post
+}
+
 export function formatBasisLabel(basis: KeeperFactBasis): string {
   switch (basis.kind) {
     case 'observed':

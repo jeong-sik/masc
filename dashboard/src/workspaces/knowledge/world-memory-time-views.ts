@@ -443,6 +443,8 @@ function sliceMark(kind: ChangeKind, [x, y]: Point): string {
   switch (kind) {
     case 'added': return `${point}m-2.8 0a2.8 2.8 0 1 0 5.6 0a2.8 2.8 0 1 0 -5.6 0z`
     case 'updated': return `${point}m0 -4l4 4 -4 4 -4 -4z`
+    case 'claim_joined': return `${point}m-3 0h6m-3 -3v6`
+    case 'claim_shrank': return `${point}m-3 0h6`
     case 'retracted': return `${point}m-3 -3l6 6m0 -6l-6 6`
     case 'edge_added': return `${point}m-4 0h8`
     case 'index_upserted': return `${point}m-3 -3h6v6h-6z`

@@ -33,6 +33,7 @@ import { prepareMemoryGraph } from './memory-graph-scene'
 import { GraphPageControls, MemoryRelationshipFlow, OffscreenMemoryRelations } from './memory-graph-relations'
 import type { WorldMemoryScope } from './world-memory-scope'
 import {
+  boardMemorySourceHref,
   generateMemoryMermaid,
   shortMemoryId,
   toneForCategory,
@@ -744,9 +745,7 @@ function MemoryEvidence({ node, findClaim, onFollow }: {
     const { basis } = evidence
     switch (basis.kind) {
       case 'observed_board': {
-        const path = `#/knowledge/board/${encodeURIComponent(basis.postId)}`
-        const href = basis.commentId ? `${path}?comment=${encodeURIComponent(basis.commentId)}` : path
-        sources = html`<a href=${href}>${basis.commentId ? 'Board 댓글 열기' : 'Board 게시물 열기'}</a>`
+        sources = html`<a href=${boardMemorySourceHref(basis)}>${basis.commentId ? 'Board 댓글 열기' : 'Board 게시물 열기'}</a>`
         break
       }
       case 'derived':

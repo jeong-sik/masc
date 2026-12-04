@@ -1343,7 +1343,7 @@ function decodeTurnTranscriptLine(raw: unknown): TurnTranscriptLine | null {
   return { role: raw.role, content: raw.content, ts: raw.ts }
 }
 
-function decodeTurnTranscript(raw: unknown, expectedKeeper: string, expectedTurnRef: string): TurnTranscript | null {
+export function decodeTurnTranscript(raw: unknown, expectedKeeper: string, expectedTurnRef: string): TurnTranscript | null {
   if (!isRecord(raw) || !hasExactKeys(raw, ['schema', 'keeper', 'turn_ref', 'found', 'source', 'user', 'assistant'])) return null
   if (raw.schema !== 'masc.keeper.turn-transcript.v2' || raw.source !== 'keeper_chat_store') return null
   if (raw.keeper !== expectedKeeper || raw.turn_ref !== expectedTurnRef || typeof raw.found !== 'boolean') return null

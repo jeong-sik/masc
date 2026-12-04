@@ -15,7 +15,7 @@
 
 import { html } from 'htm/preact'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type uPlot from 'uplot'
 import {
   authSession,
@@ -60,6 +60,7 @@ import {
 import { WorldMemoryRelationMatrix, type WorldMemoryMatrixPosition } from './world-memory-relation-matrix'
 import { WorldMemoryKeeperComparison, type WorldMemoryKeeperComparisonState } from './world-memory-keeper-comparison'
 import { indexWorldMemoryParticipation } from './world-memory-participation'
+import { WorldMemoryReading } from './world-memory-reading'
 import {
   emptyWorldMemoryScope,
   projectWorldMemoryScope,
@@ -75,6 +76,7 @@ import {
   decodeWorldDiff,
   decodeWorldMemory,
   formatBytes,
+  hasPartialWorldHistory,
   type LibrarianWriterRow,
   type WorldClaimRow,
   type WorldDiffViewModel,
@@ -190,6 +192,10 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const world = worldObs.kind === 'value' ? worldObs.data.world : null
   const worldEdges = worldObs.kind === 'value' ? worldObs.data.edges : EMPTY_WORLD_EDGES
   const diffData = diffObs.kind === 'value' ? diffObs.data : null
+  const [diveEpoch, setDiveEpoch] = useState<number | null>(null)
+  const diving = canReadMember && diveEpoch === epoch
+  const opener = useRef<HTMLButtonElement | null>(null)
+  const returnButton = useRef<HTMLButtonElement>(null)
   const [section, setSection] = useState<MemorySection>('claims')
   const visibleSection = world === null ? 'diff' : section
   const [diffSubTab, setDiffSubTab] = useState<'added' | 'updated' | 'retracted'>('added')
@@ -317,13 +323,13 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   }
 
   const flowChartData = useMemo<uPlot.AlignedData>(() => {
-    if (!diffData) return [[], [], [], []]
+    if (!diving || !diffData) return [[], [], [], []]
     const s = buildMemoryFlowSeries(diffData)
     return [s.timestamps, s.added, s.retracted, s.netTotal]
-  }, [diffData])
+  }, [diving, diffData])
 
   const worldCategories = useMemo(() => {
-    if (!world) return []
+    if (!diving || !world) return []
     const counts = new Map<string, number>()
     for (const c of world.claims) {
       const cat = normalizeCategory(c.category ?? 'fact')
@@ -332,16 +338,16 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     return [...counts.entries()]
       .map(([category, count]) => ({ category, count }))
       .sort((a, b) => b.count - a.count || a.category.localeCompare(b.category))
-  }, [world])
+  }, [diving, world])
 
   const worldGraphSnapshot = useMemo(() => {
-    if (!world) return null
+    if (!diving || !world) return null
     return prepareWorldSynthesisGraph({
       claims: world.claims,
       edges: worldEdges,
       activeConflicts: world.activeConflicts,
     })
-  }, [world, worldEdges])
+  }, [diving, world, worldEdges])
   const fullWorldGraph = worldGraphSnapshot?.layout ?? null
   const worldBundles = useMemo(() => fullWorldGraph ? indexWorldMemoryBundles(fullWorldGraph) : null, [fullWorldGraph])
   const worldParticipation = useMemo(() => world ? indexWorldMemoryParticipation(world.claims) : null, [world])
@@ -392,6 +398,34 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     selectWorldEvent(event)
     focusGraphClaim(event.currentClaimId)
   }
+  const openReadingDive = (button: HTMLButtonElement, claim?: WorldClaimRow, event?: WorldMemoryChronicleEvent) => {
+    if (!isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek())) return
+    opener.current = button
+    setDiveEpoch(epoch)
+    setChronologyRequest({ sequence: 0, byView: {} })
+    if (claim) {
+      setGraphScope(current => ({ ...emptyWorldMemoryScope, pinned: current.pinned }))
+      if (event?.currentClaimId === claim.claimId) openChronologyClaim(event)
+      else openGraphClaim(claim.claimId)
+    } else if (event) {
+      selectWorldEvent(event)
+      setFocusClaimReq(null)
+      setChronologyView('list')
+      setChronologyRequest(({ sequence }) => ({ sequence: sequence + 1, byView: { list: sequence + 1 } }))
+    } else {
+      setFocusClaimReq(null)
+    }
+  }
+  const readingRegion = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (diving) {
+      returnButton.current?.focus()
+    } else if (opener.current) {
+      const target = opener.current.isConnected ? opener.current : readingRegion.current?.querySelector('button')
+      target?.focus()
+      opener.current = null
+    }
+  }, [diving])
   const chronology = useMemo(
     () => diffData ? buildWorldMemoryChronology(diffData, world?.claims ?? [], worldEdges) : null,
     [diffData, world?.claims, worldEdges],
@@ -491,7 +525,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       : diffObs.kind === 'absent' || diffObs.kind === 'unreported' ? 'unavailable' : 'loading'
   const claimDates = selectedClaim && html`<${WorldMemoryClaimDates} claimId=${selectedClaim.claimId}
     chronology=${chronology} status=${chronologyStatus} window=${activeWin} selectedChange=${datedSelection}
-    snapshot=${diffData} partialCoverage=${(diffData?.historyCoverage?.missingEvidenceCount ?? 0) > 0}
+    snapshot=${diffData} partialCoverage=${hasPartialWorldHistory(diffData?.historyCoverage)}
     onOpen=${(event: WorldMemoryChronicleEvent) => {
       if (event.currentClaimId !== selectedClaim.claimId) return
       selectWorldEvent(event, 'claim-date')
@@ -660,12 +694,12 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   ], [actBusy, epoch, canAdminRecovery, recoveryUnavailable])
 
   const flowBucketSizeSec = useMemo(
-    () => (diffData ? computeWorldFlowBucketSizeSec(diffData.revisions) : null),
-    [diffData],
+    () => (diving && diffData ? computeWorldFlowBucketSizeSec(diffData.revisions) : null),
+    [diving, diffData],
   )
 
   const activeDiffEntries = useMemo(() => {
-    if (!diffData) return []
+    if (!diving || !diffData) return []
     const rawList = diffSubTab === 'added'
       ? diffData.added
       : diffSubTab === 'updated'
@@ -674,7 +708,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     const structured = rawList.map((entry, idx) => parseStructuredDiffEntry(entry, diffSubTab, idx))
     if (!brushRange) return structured
     return structured.filter((item) => matchesWorldFlowBrushRange(item.timestampSec, brushRange, flowBucketSizeSec))
-  }, [diffData, diffSubTab, brushRange, flowBucketSizeSec])
+  }, [diving, diffData, diffSubTab, brushRange, flowBucketSizeSec])
 
   const syncPill = (() => {
     const worldLoading = worldObs.kind === 'loading'
@@ -738,6 +772,16 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       ${diffObs.kind === 'failed' && html`<div class="kn-notice kn-notice--err" role="alert">${activeWin} 메모리 Diff 조회 실패. ${diffObs.error.message}</div>`}
       ${(diffObs.kind === 'absent' || diffObs.kind === 'unreported') && html`<p role="status">서버에서 ${activeWin} 메모리 Diff를 확인할 수 없습니다.</p>`}
 
+      <div ref=${readingRegion} hidden=${diving}>
+        <${WorldMemoryReading} key=${epoch} claims=${world?.claims} participation=${worldParticipation?.byClaim}
+          chronology=${chronology} diff=${diffData} window=${activeWin} onWindowChange=${setTimeWindow}
+          historyStatus=${chronologyStatus}
+          currentStatus=${worldObs.kind === 'value' ? 'ready' : worldObs.kind === 'loading' ? 'loading'
+            : worldObs.kind === 'failed' ? 'failed' : 'unavailable'}
+          onDive=${openReadingDive} />
+      </div>
+      ${diving && html`
+      <button type="button" class="btn-ghost" ref=${returnButton} onClick=${() => setDiveEpoch(null)}>← 기억 목록으로</button>
       ${worldGraphLayout && worldBundles && worldParticipation && html`
         <${MemoryGraphView}
           primaryLayout=${worldGraphLayout}
@@ -1141,6 +1185,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
             `}
           </section>
         `}
+      `}
       `}
     </div>
   `

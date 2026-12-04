@@ -93,6 +93,10 @@ describe('keeper-memory-graph-api strict decoders', () => {
     expect(live.librarian_molt.pending_molt_categories).toEqual(['constraint', 'validated_approach'])
   })
 
+  it('rejects journal data naming a different keeper', () => {
+    expect(() => decodeKeeperMemoryJournalGraph({ keeper: 'another', entries: [] }, 'test')).toThrow()
+  })
+
   it('decodes journal activity before/after arrays, category lookup, and drops unknown kinds explicitly', () => {
     const journal = decodeKeeperMemoryJournalGraph(
       {

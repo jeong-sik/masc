@@ -618,6 +618,16 @@ export function keeperRowName(data: unknown): string | null {
   return payload ? asStr(payload.name) : null
 }
 
+export function keeperMemoryEvidenceChanged(event: string, data: unknown, keeper: string): boolean {
+  const payload = observerEventPayload(data)
+  if (!payload) return false
+  switch (payload.type ?? event) {
+    case 'keeper_turn_succeeded': return payload.name === keeper
+    case 'workspace_dataset_changed': return payload.dataset === 'memory_health' && payload.keeper === keeper
+    default: return false
+  }
+}
+
 export type KeeperRosterRead = 'settled' | 'scope_changed'
 
 const listingScopeChanged: ApiError = {

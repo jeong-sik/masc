@@ -1,0 +1,12 @@
+.km-reading .km-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; }
+.km-reading button[aria-pressed="true"] { color: var(--fg-1); font-weight: 650; }
+.km-item { padding: .8rem 0; border-top: 1px solid var(--line-1); }
+.km-claim { background: transparent; border: 0; padding: .25rem 0; color: inherit; font: inherit; text-align: start; overflow-wrap: anywhere; }
+.km-turn { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; margin-block: .6rem; }
+.km-scene { margin-block: .5rem; padding-inline-start: .8rem; border-inline-start: 2px solid var(--line-1); }
+.km-line { display: grid; grid-template-columns: minmax(4rem, 15%) minmax(0, 1fr); gap: .75rem; margin-block: .35rem; }
+.km-line > span { color: var(--fg-3); overflow-wrap: anywhere; }
+.km-line p, .km-scene pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.km-excerpt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.km-reading select { max-width: 100%; }
+.km-reading .kp-roster-sub { white-space: normal; }

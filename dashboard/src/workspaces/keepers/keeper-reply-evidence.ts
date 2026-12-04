@@ -3,7 +3,7 @@ import { html } from 'htm/preact'
 import { useEffect, useId, useMemo, useRef, useState } from 'preact/hooks'
 import type { ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import {
-  KeeperProviderInputParts, recordedWireMessageRows, RUNTIME_CONTEXT_LABELS, type WireMessageRow,
+  KeeperProviderInputParts, recordedWireMessages, RUNTIME_CONTEXT_LABELS, type WireMessageRow,
 } from './keeper-provider-input-parts'
 import { KeeperAutomaticMemoryFormation, type MemoryOpenRequest } from './keeper-reply-memory-formation'
 import { KeeperReplyWireOrder, type WireMessageTarget } from './keeper-reply-wire-order'
@@ -88,9 +88,10 @@ function inputOverview(snapshot: ProviderInputSnapshot) {
   return { groups, bandStyle, toolResultIndices, runtimeInputs }
 }
 
-function RecordedInputOverview({ snapshot, selectedIndex, onOpenInput, onOpenMemory }: {
+function RecordedInputOverview({ snapshot, selectedIndex, wireRows, onOpenInput, onOpenMemory }: {
   readonly snapshot: ProviderInputSnapshot
   readonly selectedIndex: number | undefined
+  readonly wireRows?: ReadonlyMap<number, WireMessageRow>
   readonly onOpenInput: (index: number) => void
   readonly onOpenMemory: (index: number) => void
 }) {
@@ -113,16 +114,21 @@ function RecordedInputOverview({ snapshot, selectedIndex, onOpenInput, onOpenMem
       </div>
       <ul class="kp-reply-input-legend" role="list" aria-label="입력 유형별 바로 열기">
         ${Array.from(groups, ([kind, { firstIndex, count }]) => {
-          const opensMemory = kind === 'private-memory' || kind === 'world-memory'
-          const action = kind === 'private-memory' ? '형성 보기' : kind === 'world-memory' ? '기록 보기' : '열기'
+          const isMemory = kind === 'private-memory' || kind === 'world-memory'
+          const omitted = isMemory && wireRows !== undefined && !wireRows.has(firstIndex)
+          const opensMemory = isMemory && !omitted
+          const label = omitted
+            ? kind === 'private-memory' ? '요청 메시지에서 제외된 자동 기억' : '요청 메시지에서 제외된 월드 메모리'
+            : INPUT_LABELS[kind]
+          const action = !opensMemory ? '열기' : kind === 'private-memory' ? '형성 보기' : '기록 보기'
           return html`
             <li key=${kind}>
               <button type="button" data-kind=${kind}
                 aria-current=${selectedIndex === firstIndex ? 'true' : undefined}
-                aria-label=${`${INPUT_LABELS[kind]} ${count}개 · 입력 ${String(firstIndex + 1).padStart(2, '0')} ${action}`}
+                aria-label=${`${label} ${count}개 · 입력 ${String(firstIndex + 1).padStart(2, '0')} ${action}`}
                 onClick=${() => (opensMemory ? onOpenMemory : onOpenInput)(firstIndex)}>
                 <span aria-hidden="true" class="kp-reply-input-mark"></span>
-                <span>${INPUT_LABELS[kind]}</span>
+                <span>${label}</span>
                 <span class="tnum">${count}</span>
               </button>
             </li>
@@ -233,12 +239,12 @@ export function KeeperCapturedAutomaticMemory({ snapshot, replyId, onOpenSourceT
 }
 
 function RecordedModelInputs({
-  snapshot, replyId, onOpenSourceTurn, jump, onOpenMemory, onOpenInput, wireMessageRows, onOpenWireRow,
+  snapshot, replyId, onOpenSourceTurn, jump, onOpenMemory, onOpenInput, wireRows, onOpenWireRow,
 }: RecordedReplyProps & {
   readonly jump: { readonly index: number } | null
   readonly onOpenMemory: (index: number) => void
   readonly onOpenInput: (index: number) => void
-  readonly wireMessageRows?: readonly WireMessageRow[]
+  readonly wireRows?: ReadonlyMap<number, WireMessageRow>
   readonly onOpenWireRow?: (rowNumber: number, partIndex: number) => void
 }) {
   const container = useRef<HTMLDetailsElement>(null)
@@ -267,7 +273,7 @@ function RecordedModelInputs({
       <summary>보관 입력 원문</summary>
       ${open && html`<${KeeperProviderInputParts} snapshot=${snapshot} replyId=${replyId} showReplyEvidence=${true} focusedIndex=${jump?.index}
         onOpenSourceTurn=${onOpenSourceTurn} onOpenMemory=${onOpenMemory} onOpenInput=${onOpenInput}
-        wireMessageRows=${wireMessageRows} onOpenWireRow=${onOpenWireRow} />`}
+        wireRows=${wireRows} onOpenWireRow=${onOpenWireRow} />`}
     </details>
   `
 }
@@ -277,11 +283,15 @@ function RecordedReplyPath({ snapshot, replyId, onOpenSourceTurn }: RecordedRepl
   const [selection, setSelection] = useState<
     { readonly kind: 'input' | 'memory'; readonly index: number } | ({ readonly kind: 'wire' } & WireMessageTarget) | null
   >(null)
-  const wireMessageRows = useMemo(() => replyId === undefined ? undefined : recordedWireMessageRows(snapshot), [replyId, snapshot])
+  const wire = useMemo(() => replyId === undefined ? undefined : recordedWireMessages(snapshot), [replyId, snapshot])
   const openInput = (index: number) => setSelection({ kind: 'input', index })
   const openMemory = (index: number) => setSelection({ kind: 'memory', index })
   const openWireRow = (rowNumber: number, index?: number) => setSelection({ kind: 'wire', rowNumber, index })
-  const hasAutomaticMemory = snapshot.automaticMemoryDigest !== null || snapshot.automaticWorldRecall !== null
+  const { automaticMemoryDigest, automaticWorldRecall } = snapshot
+  const includedDigest = !wire || (automaticMemoryDigest && wire.byPart.has(automaticMemoryDigest.partIndex))
+    ? automaticMemoryDigest : null
+  const includedRecall = !wire || (automaticWorldRecall && wire.byPart.has(automaticWorldRecall.partIndex))
+    ? automaticWorldRecall : null
 
   return html`
     <section class="kp-reply-evidence-confirmed" aria-labelledby=${headingId} data-testid="keeper-reply-evidence-confirmed">
@@ -311,29 +321,30 @@ function RecordedReplyPath({ snapshot, replyId, onOpenSourceTurn }: RecordedRepl
             </details>
           </section>
         </li>
-        ${wireMessageRows !== undefined && html`
+        ${wire && html`
           <li class="kp-reply-evidence-stop" data-stop="wire">
-            <${KeeperReplyWireOrder} rows=${wireMessageRows} snapshot=${snapshot}
+            <${KeeperReplyWireOrder} rows=${wire.rows} omitted=${wire.omitted} snapshot=${snapshot}
               target=${selection?.kind === 'wire' ? selection : undefined} selectedIndex=${selection?.index}
               onOpenInput=${openInput} onOpenRow=${openWireRow} />
           </li>
         `}
         ${snapshot.parts.length > 0 && html`
           <li class="kp-reply-evidence-stop" data-stop="overview">
-            <${RecordedInputOverview} snapshot=${snapshot} selectedIndex=${selection?.index}
+            <${RecordedInputOverview} snapshot=${snapshot} selectedIndex=${selection?.index} wireRows=${wire?.byPart}
               onOpenInput=${openInput} onOpenMemory=${openMemory} />
           </li>
         `}
-        ${hasAutomaticMemory && html`
+        ${(includedDigest || includedRecall) && html`
           <li class="kp-reply-evidence-stop" data-stop="memory">
-            <${KeeperCapturedAutomaticMemory} snapshot=${snapshot} replyId=${replyId} onOpenSourceTurn=${onOpenSourceTurn}
+            <${KeeperCapturedAutomaticMemory} snapshot=${{ ...snapshot, automaticMemoryDigest: includedDigest, automaticWorldRecall: includedRecall }}
+              replyId=${replyId} onOpenSourceTurn=${onOpenSourceTurn}
               onOpenInput=${openInput} memoryRequest=${selection?.kind === 'memory' ? selection : undefined} />
           </li>
         `}
         <li class="kp-reply-evidence-stop" data-stop="inputs">
           <${RecordedModelInputs} snapshot=${snapshot} replyId=${replyId} onOpenSourceTurn=${onOpenSourceTurn}
             jump=${selection?.kind === 'input' ? selection : null} onOpenMemory=${openMemory} onOpenInput=${openInput}
-            wireMessageRows=${wireMessageRows} onOpenWireRow=${wireMessageRows === undefined ? undefined : openWireRow} />
+            wireRows=${wire?.byPart} onOpenWireRow=${wire ? openWireRow : undefined} />
         </li>
       </ol>
     </section>

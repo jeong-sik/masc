@@ -68,33 +68,66 @@ type source =
   ; generator : string list option
   }
 
-let generator_identity ~base_path ~keeper (authz : Authz_state.t) =
-  match Authz_keeper_state.engine_owner authz.keepers keeper with
-  | None -> None
-  | Some Operator -> Renderer.operator_image_identity ()
-  | Some (Person (owner, keeper_id)) ->
-    Server_setup_account_login.person_image_identity ~base_path ~state:authz ~owner ~keeper_id
+(* Memory and runtime configuration use atomic replacements; the Candle ledger
+   only appends. Compare their file versions across the yielding reads so a
+   later admission cannot combine a withdrawn input with a newer snapshot. *)
+let guard_file ~unavailable path =
+  let observe () =
+    match Unix.stat path with
+    | stats -> Ok (Some (File_version_cache.version_of_stats stats))
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
+    | exception Unix.Unix_error _ -> Error unavailable in
+  let* before = observe () in
+  Ok (fun () ->
+    let* after = observe () in
+    if Option.equal File_version_cache.same_version before after then Ok ()
+    else Error Shared.Scene_changed)
 
-let current ?(read_equipment = Candle_equipment.read_persisted ~now:Time_compat.now) ~config ~reauthorize ~moment target =
+let prepare_person_config ~base_path ~keeper (authz : Authz_state.t) =
+  match Authz_keeper_state.engine_owner authz.keepers keeper with
+  | None | Some Operator -> Ok (fun () -> Error Shared.Scene_changed)
+  | Some (Person _) ->
+    let* unchanged = guard_file ~unavailable:Shared.Scene_changed
+      (Server_runtime_setup_actions.config_path ~base_path) in
+    let config = Server_runtime_setup_actions.config ~base_path |> Result.to_option in
+    Ok (fun () -> let* () = unchanged () in Ok config)
+
+let generator_identity ~person_config ~keeper (authz : Authz_state.t) =
+  match Authz_keeper_state.engine_owner authz.keepers keeper with
+  | None -> Ok None
+  | Some Operator -> Ok (Renderer.operator_image_identity ())
+  | Some (Person (owner, keeper_id)) ->
+    let* config = person_config () in
+    Ok (Option.bind config (fun config ->
+      Server_setup_account_login.person_image_identity ~config ~state:authz ~owner ~keeper_id))
+
+let current ?(read_equipment = Candle_equipment.read_persisted ~now:Time_compat.now)
+    ?(read_memories = Current.read_for_keepers_dir) ~config ~reauthorize ~moment target =
   let base_path = config.Workspace.base_path in
   let admit () = Result.map_error (fun e -> Shared.Keeper_access_refused e) (reauthorize ()) in
   let* _ = admit () in
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let unavailable = Shared.Current_memory_refused Renderer.Memory_unavailable in
+  let* memory_unchanged = guard_file ~unavailable
+    (Current.path_for_keepers_dir ~keepers_dir ~keeper_id:target.keeper) in
   let with_memories use =
-    let snapshot = Current.read_for_keepers_dir ~keepers_dir ~keeper_id:target.keeper in
+    let snapshot = read_memories ~keepers_dir ~keeper_id:target.keeper in
     let* _, authz = admit () in
-    let* snapshot = Result.map_error (fun _ -> Shared.Current_memory_refused Renderer.Memory_unavailable) snapshot in
+    let* () = memory_unchanged () in
+    let* snapshot = Result.map_error (fun _ -> unavailable) snapshot in
     match snapshot with
-    | None | Some { facts = []; _ } -> Ok None
+    | None | Some { Current.facts = []; _ } -> Ok None
     | Some snapshot -> use authz snapshot
   in
   with_memories @@ fun authz _ ->
+    let* equipment_unchanged = guard_file ~unavailable:Shared.Scene_equipment_unavailable
+      (Candle_ledger.path ~base_path) in
     let* equipment = read_equipment ~base_path ~keeper:target.keeper
       |> Result.map_error (fun _ -> Shared.Scene_equipment_unavailable) in
-    let generator = generator_identity ~base_path ~keeper:target.keeper authz in
-    (* Equipment and runtime lookup can yield. Only the ordinary facts observed
-       after those reads can authorize disclosure of a claim or its raster. *)
-    with_memories @@ fun _ snapshot ->
+    let* person_config = prepare_person_config ~base_path ~keeper:target.keeper authz in
+    with_memories @@ fun authz snapshot ->
+      let* () = equipment_unchanged () in
+      let* generator = generator_identity ~person_config ~keeper:target.keeper authz in
       let claims = List.map (fun (fact : Keeper_memory_os_types.fact) -> fact.claim) snapshot.facts
         |> List.sort_uniq String.compare in
       let strings xs = `List (List.map (fun s -> `String s) xs) in
@@ -131,10 +164,10 @@ let with_store reqd ~base_path target revision use =
   | Error e -> Shared.store_error reqd e
   | Ok (store, version_id) -> use store version_id
 
-let handle_get ?(now = Time_compat.now) ?read_equipment ~reauthorize state reqd target =
+let handle_get ?(now = Time_compat.now) ?read_memories ?read_equipment ~reauthorize state reqd target =
   with_moment ~now reqd @@ fun moment ->
   let config = Mcp_server.workspace_config state in
-  let read () = current ?read_equipment ~config ~reauthorize ~moment target in
+  let read () = current ?read_equipment ?read_memories ~config ~reauthorize ~moment target in
   with_source reqd read (fun source ->
     match target.view, source with
     | Scene, None -> Shared.respond reqd ~status:`OK (`Assoc ["state", `String "empty"])

@@ -148,7 +148,7 @@ type runtime_error =
 val key_unusable_message : Runtime_api_key_file.read_error -> string
 
 val person_image_identity :
-  base_path:string -> state:Authz_state.t -> owner:Authz_types.User_id.t ->
+  config:Runtime_schema.config -> state:Authz_state.t -> owner:Authz_types.User_id.t ->
   keeper_id:Authz_types.Keeper_id.t -> string list option
 (** The assigned runtime, account and model identifiers for a person's scene
     revision. Reads the binding without opening a provider credential. *)

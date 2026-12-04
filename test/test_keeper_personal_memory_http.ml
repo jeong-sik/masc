@@ -586,6 +586,41 @@ let test_memory_scenes () =
   let image_request = Httpun.Request.create ~headers:(Httpun.Headers.of_list admin) `GET image_path in
   let reauthorize () = Server_auth_gate_wrappers.decide_keeper_subpath
     ~scope:Server_auth_context.Private_read ~keeper:keeper_name image_request in
+  let during_final_memory change =
+    let checked_equipment = ref false in
+    let located_edition = ref false in
+    let read_equipment ~base_path ~keeper =
+      checked_equipment := !located_edition;
+      located_edition := true;
+      Candle_equipment.read_persisted ~now:Time_compat.now ~base_path ~keeper in
+    let read_memories ~keepers_dir ~keeper_id =
+      let snapshot = Keeper_memory_os_current.read_for_keepers_dir ~keepers_dir ~keeper_id in
+      if not !checked_equipment then snapshot else
+        let committed, signal = Eio.Promise.create () in
+        fst (Eio.Fiber.pair
+          (fun () -> Eio.Promise.await committed; snapshot)
+          (fun () -> change (); Eio.Promise.resolve signal ())) in
+    exchange ~handler:(fun raw ->
+      Scenes.handle_get ~read_equipment ~read_memories ~reauthorize state (Http_reqd.of_httpun raw) target)
+      ("GET " ^ image_path ^ " HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n\r\n")
+  in
+  let at = require_ok Fun.id (Candle_stamp.at ~now:Time_compat.now) in
+  let crown = Option.get (Keeper_portrait_item.of_id "crown") in
+  let record bodies =
+    let rows = List.map (fun body -> { Candle_event.at; body }) bodies in
+    Candle_ledger.update ~base_path (fun _ -> Ok (rows, ()))
+    |> require_ok (Candle_ledger.update_error_to_string Fun.id) in
+  let status, raw = during_final_memory (fun () ->
+    record Candle_event.[Half_life_set Candle_decay.Off;
+      Granted { keeper = keeper_name; amount_milli = 700; reason = "scene wardrobe" };
+      Purchased { keeper = keeper_name; item = crown; amount_milli = 700; equipped = true }]) in
+  check int "equipping a crown during the last memory read blocks the loaded raster" 409 status;
+  check string "the old wardrobe is refused" "scene_changed" (field (json_body raw) "error");
+  let equipped = Candle_equipment.read_persisted ~now:Time_compat.now ~base_path ~keeper:keeper_name
+    |> require_ok Fun.id in
+  check bool "the crown was committed" true
+    (Keeper_portrait_item.in_slot equipped (Keeper_portrait_item.slot crown) = Some crown);
+  record [Candle_event.Equipped { keeper = keeper_name; slot = Keeper_portrait_item.slot crown; choice = Default }];
   let equipment_reads = ref 0 in
   let read_equipment ~base_path ~keeper =
     let equipment = Candle_equipment.read_persisted ~now:Time_compat.now ~base_path ~keeper in

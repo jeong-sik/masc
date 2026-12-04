@@ -598,7 +598,7 @@ let account_template (account : Authz_provider_account_state.account) =
   | Key { integration_id; generation = _ } | Login { integration_id } ->
     Authz_types.Integration_id.to_string integration_id
 
-let person_image_identity ~base_path ~(state : Authz_state.t) ~owner ~keeper_id =
+let person_image_identity ~config ~(state : Authz_state.t) ~owner ~keeper_id =
   let ( let* ) = Option.bind in
   let* keeper = Authz_keeper_state.find state.keepers ~owner keeper_id in
   let* runtime_id = keeper.runtime in
@@ -607,7 +607,6 @@ let person_image_identity ~base_path ~(state : Authz_state.t) ~owner ~keeper_id 
   if not (Authz_types.User_id.equal owner runtime.owner && Authz_types.User_id.equal owner account.owner)
   then None
   else
-    let* config = Server_runtime_setup_actions.config ~base_path |> Result.to_option in
     let provider_id = Authz_types.Provider_account_id.to_string runtime.provider_account_id in
     let id = Authz_types.Runtime_id.to_string runtime_id in
     let* binding = Runtime_account_runtime.binding_of config ~template:(account_template account)

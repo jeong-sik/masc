@@ -18,14 +18,34 @@ test('counts bars and beats across time signature changes', () => {
   assert.deepEqual(grid.position(71040 + 600), { bar: 38, beat: 2, sixteenth: 2 })
   assert.deepEqual(grid.position(167040), { bar: 78, beat: 1, sixteenth: 1 })
   assert.deepEqual(grid.position(261120), { bar: 127, beat: 1, sixteenth: 1 })
-  assert.deepEqual(grid.bars(71040 - 100, 71040 + 4800).map(b => [b.tick, b.bar]), [[69120, 37], [71040, 38], [73440, 39]])
+  assert.deepEqual(grid.marks(71040 - 100, 71040 + 4800, 1).map(b => [b.tick, b.bar]), [[69120, 37], [71040, 38], [73440, 39]])
   assert.equal(grid.barLengthAt(100000), 2400)
 })
 
 test('counts eighth-note bars by eighths', () => {
   const grid = barGrid([{ tick: 0, numerator: 4, denominator: 4 }, { tick: 1920, numerator: 7, denominator: 8 }])
   assert.deepEqual(grid.position(1920 + 3 * 240), { bar: 2, beat: 4, sixteenth: 1 })
-  assert.deepEqual(grid.bars(1920, 1920 + 1680 + 1).map(b => [b.tick, b.bar]), [[1920, 2], [3600, 3]])
+  assert.deepEqual(grid.marks(1920, 1920 + 1680 + 1, 1).map(b => [b.tick, b.bar]), [[1920, 2], [3600, 3]])
+})
+
+test('keeps bar marks to what the pixels can show', () => {
+  // A song that ends ten billion ticks in, fitted to 1,000 pixels.
+  const grid = barGrid([{ tick: 0, numerator: 4, denominator: 4 }])
+  const end = 1e10, scale = 1000 / end
+  const marks = grid.marks(0, end, scale)
+  assert.ok(marks.length <= 1000 / 44 + 2, `${marks.length} marks`)
+  assert.ok(marks.every(m => m.labelled))
+  // 4/4 then 1/64 in one view: each signature spaces its own numbers, and a
+  // bar too narrow for a line of its own is drawn only where it is numbered.
+  const mixed = barGrid([{ tick: 0, numerator: 4, denominator: 4 }, { tick: 19200, numerator: 1, denominator: 64 }])
+  const view = mixed.marks(0, 19200 + 30 * 400, 0.05)
+  const fine = view.filter(m => m.tick >= 19200)
+  assert.equal(view.filter(m => m.tick < 19200).length, 10)
+  assert.ok(fine.length > 1 && fine.length < 400 / 16, `${fine.length} marks in the 1/64 part`)
+  for (const part of [view.filter(m => m.tick < 19200 && m.labelled), fine]) {
+    for (let i = 1; i < part.length; i++) assert.ok((part[i].tick - part[i - 1].tick) * 0.05 >= 44)
+  }
+  assert.ok(fine.every(m => m.labelled && (m.bar - 1) % 32 === 0))
 })
 
 test('counts quarter notes when the signature track is unreadable', () => {

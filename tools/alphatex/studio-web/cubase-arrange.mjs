@@ -4,7 +4,7 @@
 // painted; scrolling repaints the canvas, which stays in the viewport.
 import { barTicks, secondsAtTick, tickAtSeconds, ticksPerQuarter } from './cubase-timeline.mjs'
 import { trackColor } from './piano-roll.mjs'
-import { AudioFileError, filePeaks, matchClipFile, peakBetween } from './cubase-audio.mjs'
+import { AudioFileError, filePeaks, indexFiles, matchClipFile, peakBetween } from './cubase-audio.mjs'
 
 const RULER = 28
 const ROW = 46
@@ -17,6 +17,9 @@ const minimumLabelGap = 44
 // Bars narrower than this keep a line only where the ruler numbers them.
 const minimumBarLine = 8
 const maxPixelsPerTick = 2
+// Browsers stop sizing an element somewhere past 3e7 px; the scrolled extent
+// stays well under that, so a very long song zooms in less far.
+const maxExtent = 1e7
 
 // Bars and beats counted from 1, under the signature changes. Without a
 // readable signature track the ruler counts quarter notes instead of bars.
@@ -40,13 +43,26 @@ export function barGrid(signatures) {
       return { bar: c.bar + bars + 1, beat: Math.floor(within / c.beat) + 1,
         sixteenth: Math.floor((within % c.beat) / sixteenth) + 1 }
     },
-    bars(from, to) {
+    // The bar lines to draw between two ticks at a scale in pixels per tick.
+    // Under each signature the ruler numbers every bar, or every 2nd, 4th and
+    // so on, so that numbers stay apart; bars too narrow for a line of their
+    // own are skipped between numbers. The count is bounded by the pixels.
+    marks(from, to, scale) {
       const out = []
       for (let i = 0; i < changes.length; i++) {
         const c = changes[i], end = Math.min(to, changes[i + 1]?.tick ?? Infinity)
+        if (end <= from || c.tick >= to) continue
+        const width = c.length * scale
+        let every = 1
+        while (width * every < minimumLabelGap) every *= 2
+        const step = width >= minimumBarLine ? 1 : every
+        // Bars are counted from the song's first bar, so numbering keeps its
+        // rhythm across signatures.
         let n = Math.max(0, Math.floor((from - c.tick) / c.length))
-        for (let tick = c.tick + n * c.length; tick < end; tick = c.tick + ++n * c.length) {
-          if (tick + c.length > from) out.push({ tick, bar: c.bar + n + 1, length: c.length, beat: c.beat })
+        n -= (c.bar + n) % step
+        if (n < 0) n += step
+        for (let tick = c.tick + n * c.length; tick < end; n += step, tick = c.tick + n * c.length) {
+          out.push({ tick, bar: c.bar + n + 1, labelled: (c.bar + n) % every === 0 })
         }
       }
       return out
@@ -86,6 +102,17 @@ export function layoutRows(tracks, tempo) {
   return { rows, height: y, last }
 }
 
+// A loop, not Math.min(...values): a tempo map may hold more points than a
+// call can take arguments.
+function bpmRange(points) {
+  let low = Infinity, high = -Infinity
+  for (const p of points) {
+    if (p.bpm < low) low = p.bpm
+    if (p.bpm > high) high = p.bpm
+  }
+  return { low, high }
+}
+
 export function clockText(seconds) {
   const ms = Math.round(seconds * 1000)
   return Math.floor(ms / 60000) + ':' + String(Math.floor(ms / 1000) % 60).padStart(2, '0') + '.' + String(ms % 1000).padStart(3, '0')
@@ -116,9 +143,10 @@ export function arrangeView(host, palette) {
       <div class="ms-group" role="group" aria-label="가로 확대"><button type="button" data-a="out" aria-label="축소" title="축소">−</button>
         <button type="button" data-a="fit">전체 보기</button><button type="button" data-a="in" aria-label="확대" title="확대">+</button></div></div>
     <div class="ms-cpr-arrange"><div class="ms-cpr-corner" data-a="corner"></div><canvas data-a="ruler" aria-hidden="true"></canvas>
-      <ol class="ms-cpr-heads" data-a="heads"></ol>
+      <div class="ms-cpr-heads-clip"><ol class="ms-cpr-heads" data-a="heads"></ol></div>
+      <canvas class="ms-cpr-paint" data-a="canvas" aria-hidden="true"></canvas>
       <div class="ms-cpr-lanes" data-a="lanes" tabindex="0" aria-label="Cubase 편곡 타임라인. 이벤트에 포인터를 올리면 아래에 위치가 나옵니다.">
-        <canvas data-a="canvas" aria-hidden="true"></canvas><div data-a="extent"></div></div></div>
+        <div data-a="extent"></div></div></div>
     <output class="ms-cpr-readout" data-a="readout" aria-live="polite"></output>`
   const el = Object.fromEntries([...host.querySelectorAll('[data-a]')].map(node => [node.dataset.a, node]))
   let doc, grid, layout, end = 0, scale = 0, frame = 0
@@ -140,28 +168,14 @@ export function arrangeView(host, palette) {
     return ctx
   }
 
-  function visibleBars(left, width) {
-    const from = left / scale, to = (left + width) / scale
-    const bars = grid.bars(from, to)
-    // Label every nth bar so numbers keep their distance.
-    let every = 1
-    const barWidth = (bars[0]?.length ?? barTicks({ numerator: 4, denominator: 4 })) * scale
-    while (barWidth * every < minimumLabelGap) every *= 2
-    for (const bar of bars) {
-      bar.labelled = (bar.bar - 1) % every === 0
-      bar.lined = bar.labelled || bar.length * scale >= minimumBarLine
-    }
-    return { bars, every }
-  }
+  const visibleBars = (left, width) => grid.marks(left / scale, (left + width) / scale, scale)
 
   function paintRuler(colors, left, width) {
     const ctx = context(el.ruler, width, RULER)
     if (!ctx) return
     ctx.fillStyle = colors.surface
     ctx.fillRect(0, 0, width, RULER)
-    const { bars } = visibleBars(left, width)
-    for (const bar of bars) {
-      if (!bar.lined) continue
+    for (const bar of visibleBars(left, width)) {
       const x = Math.round(bar.tick * scale - left) + 0.5
       const labelled = bar.labelled
       ctx.fillStyle = labelled ? colors.bar : colors.grid
@@ -187,7 +201,7 @@ export function arrangeView(host, palette) {
   function paintTempo(ctx, colors, row, left, width) {
     const points = doc.tempo?.points
     if (!points) return
-    const bpms = points.map(p => p.bpm), low = Math.min(...bpms), high = Math.max(...bpms)
+    const { low, high } = bpmRange(points)
     // The curve keeps clear of the labels along the row's top.
     const yOf = bpm => row.y + row.height - 5 - (high === low ? 0.5 : (bpm - low) / (high - low)) * (row.height - 22)
     ctx.strokeStyle = colors.accent
@@ -284,19 +298,20 @@ export function arrangeView(host, palette) {
       const b = frameAt(px + 1)
       const peak = peakBetween(wave.peaks, Math.max(a, event.offset), Math.min(b, event.offset + event.length))
       if (peak) {
-        const high = middle - peak.high * half, low = middle - peak.low * half
+        const high = middle - clamp(peak.high) * half, low = middle - clamp(peak.low) * half
         ctx.fillRect(px, high, 1, Math.max(1, low - high))
       }
       a = b
     }
   }
 
+  // Float files may hold samples past full scale; they stop at the box.
+  const clamp = v => Math.max(-1, Math.min(1, v))
+
   function paintLanes(colors, left, top, width, height) {
     const ctx = context(el.canvas, width, height)
     if (!ctx) return
-    el.canvas.style.transform = `translate(${left}px, ${top}px)`
     ctx.translate(0, -top)
-    const { bars } = visibleBars(left, width)
     for (const row of layout.rows) {
       if (row.y + row.height < top || row.y > top + height) continue
       ctx.fillStyle = row.index % 2 ? colors.surface : colors.page
@@ -305,7 +320,7 @@ export function arrangeView(host, palette) {
       ctx.fillRect(0, row.y + row.height - 1, width, 1)
     }
     ctx.fillStyle = colors.grid
-    for (const bar of bars) if (bar.lined) ctx.fillRect(Math.round(bar.tick * scale - left), top, 1, height)
+    for (const bar of visibleBars(left, width)) ctx.fillRect(Math.round(bar.tick * scale - left), top, 1, height)
     for (const row of layout.rows) {
       if (row.y + row.height < top || row.y > top + height) continue
       paintRow(ctx, colors, row, left, width)
@@ -332,7 +347,7 @@ export function arrangeView(host, palette) {
     if (!width) return
     const tick = scale ? (el.lanes.scrollLeft + anchor) / scale : 0
     const fit = Math.max(1, width - 24) / end
-    scale = Math.min(maxPixelsPerTick, Math.max(fit, next))
+    scale = Math.min(maxPixelsPerTick, maxExtent / end, Math.max(fit, next))
     el.extent.style.width = Math.ceil(end * scale) + 'px'
     el.lanes.scrollLeft = tick * scale - anchor
   }
@@ -360,6 +375,19 @@ export function arrangeView(host, palette) {
   el.lanes.onpointerleave = () => { el.readout.textContent = '' }
   const resized = new ResizeObserver(repaint)
   resized.observe(el.lanes)
+  // A window moved to a screen of another pixel density resizes nothing, so
+  // a media query on the current density says when to repaint.
+  let ratio
+  function watchRatio() {
+    ratio?.removeEventListener('change', ratioChanged)
+    ratio = window.matchMedia?.(`(resolution: ${devicePixelRatio || 1}dppx)`)
+    ratio?.addEventListener('change', ratioChanged)
+  }
+  function ratioChanged() {
+    watchRatio()
+    repaint()
+  }
+  watchRatio()
 
   // Positions show whole ticks, as Cubase does: an audio event that ends a hair
   // before a bar line ends on it.
@@ -408,9 +436,9 @@ export function arrangeView(host, palette) {
     reading?.abort()
     const request = reading = new AbortController()
     waves = new Map()
-    const byFile = new Map()
+    const byFile = new Map(), index = indexFiles(files)
     for (const clip of audioClips()) {
-      const file = matchClipFile(clip, files)
+      const file = matchClipFile(clip, index)
       if (!file) { waves.set(clip, { status: 'missing' }); continue }
       byFile.set(file, [...(byFile.get(file) ?? []), clip])
       waves.set(clip, { status: 'loading' })
@@ -442,8 +470,8 @@ export function arrangeView(host, palette) {
 
   function facts() {
     const tempo = doc.tempo?.points, signatures = doc.signatures
-    const bpm = tempo?.map(p => p.bpm) ?? []
-    const low = Math.min(...bpm).toFixed(3), high = Math.max(...bpm).toFixed(3)
+    const range = tempo ? bpmRange(tempo) : { low: 0, high: 0 }
+    const low = range.low.toFixed(3), high = range.high.toFixed(3)
     const meter = s => s.numerator + '/' + s.denominator
     const items = [
       ['템포', !tempo ? '읽지 못함' : low === high ? low + ' BPM' : `${low}–${high} BPM · ${tempo.length - 1}번 바뀜`],
@@ -481,12 +509,15 @@ export function arrangeView(host, palette) {
 
   return {
     show(next) {
+      // Work out the new layout before replacing the one on screen.
+      const nextGrid = barGrid(next.signatures), nextLayout = layoutRows(next.tracks, next.tempo)
+      const last = nextLayout.last || ticksPerQuarter * 16
       doc = next
-      grid = barGrid(doc.signatures)
-      layout = layoutRows(doc.tracks, doc.tempo)
-      const last = layout.last || ticksPerQuarter * 16
+      grid = nextGrid
+      layout = nextLayout
       end = last + tailBars * grid.barLengthAt(last)
       el.extent.style.height = layout.height + 'px'
+      el.lanes.scrollTo(0, 0)
       reading?.abort()
       reading = null
       waves = new Map()
@@ -502,6 +533,7 @@ export function arrangeView(host, palette) {
       reading?.abort()
       cancelAnimationFrame(frame)
       resized.disconnect()
+      ratio?.removeEventListener('change', ratioChanged)
       host.replaceChildren()
     },
   }

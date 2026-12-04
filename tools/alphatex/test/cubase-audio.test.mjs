@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
-import { AudioFileError, audioFormat, blockFrames, filePeaks, matchClipFile, peakBetween } from '../studio-web/cubase-audio.mjs'
+import { AudioFileError, audioFormat, blockFrames, filePeaks, indexFiles, matchClipFile, peakBetween } from '../studio-web/cubase-audio.mjs'
 import { chunk, pcm, wave } from './cubase-fixture.mjs'
 
 // 48000 Hz as an 80-bit extended float.
@@ -72,6 +72,43 @@ test('keeps the lowest and highest sample of each block across channels', async 
   }
 })
 
+test('reads a span from coarse blocks without the audio beside it', async () => {
+  // 2,000 frames at ±0.25, with a 0.75 spike at frame 5 and -0.5 at frame 1500.
+  const samples = Array.from({ length: 2000 }, (_, i) => (i === 5 ? 0.75 : i === 1500 ? -0.5 : i % 2 ? 0.25 : -0.25))
+  const peaks = await filePeaks(wave(samples, { channels: 1, bits: 32, float: true }))
+  assert.ok(peaks.levels.length >= 3)
+  assert.deepEqual(peakBetween(peaks, 200, 1300), { low: -0.25, high: 0.25 })
+  assert.deepEqual(peakBetween(peaks, 0, 2000), { low: -0.5, high: 0.75 })
+  // Inside one finest block the whole block counts.
+  assert.deepEqual(peakBetween(peaks, 6, 7), { low: -0.25, high: 0.75 })
+})
+
+// Counts the reads a parser makes and can abort after the first one.
+class CountingFile extends File {
+  slices = 0
+  onSlice = () => {}
+  slice(...args) {
+    this.slices++
+    this.onSlice(this.slices)
+    return super.slice(...args)
+  }
+}
+const counted = (file, name) => new CountingFile([file], name)
+
+test('walks many header chunks in few reads and refuses too many', async () => {
+  const junk = n => Array.from({ length: n }, () => chunk('junk', Buffer.alloc(0)))
+  const few = counted(wave(mono, { channels: 1, bits: 16, extra: junk(4000) }), 'few.wav')
+  assert.equal((await audioFormat(few)).frames, frames)
+  assert.ok(few.slices <= 3, `${few.slices} reads`)
+  await assert.rejects(audioFormat(wave(mono, { channels: 1, bits: 16, extra: junk(5000) })), /Too many audio file chunks/)
+  // An abort between header reads stops the walk.
+  const controller = new AbortController()
+  const long = counted(wave(mono, { channels: 1, bits: 16, extra: Array.from({ length: 3000 }, () => chunk('junk', Buffer.alloc(64))) }), 'long.wav')
+  long.onSlice = () => controller.abort()
+  await assert.rejects(filePeaks(long, { signal: controller.signal }), { name: 'AbortError' })
+  assert.equal(long.slices, 1)
+})
+
 test('refuses malformed headers as audio file errors', async () => {
   const good = Buffer.from(await wave(stereo, { channels: 2, bits: 16 }).arrayBuffer())
   // A format chunk cut to eight bytes.
@@ -93,14 +130,15 @@ test('stops reading when the view no longer wants the peaks', async () => {
 
 test('finds a clip file by name and by the folder Cubase stored', () => {
   const at = path => ({ name: path.split('/').at(-1), webkitRelativePath: path })
-  const files = [at('Song/Audio/kick.wav'), at('Song/Old/Audio/kick.wav'), at('Song/Audio/snare.wav'), at('Song/Edits/snare.wav')]
+  const picked = [at('Song/Audio/kick.wav'), at('Song/Old/Audio/kick.wav'), at('Song/Audio/snare.wav'), at('Song/Edits/snare.wav')]
+  const files = indexFiles(picked)
   const clip = (file, folder) => ({ name: file, file, folder, secondsPerSample: 1 / 48000 })
-  assert.equal(matchClipFile(clip('kick.wav', '/Volumes/Studio/Song/Audio/'), files), files[0])
-  assert.equal(matchClipFile(clip('snare.wav', '/Volumes/Studio/Song/Edits/'), files), files[3])
+  assert.equal(matchClipFile(clip('kick.wav', '/Volumes/Studio/Song/Audio/'), files), picked[0])
+  assert.equal(matchClipFile(clip('snare.wav', '/Volumes/Studio/Song/Edits/'), files), picked[3])
   // Equally good matches are not guessed between.
   assert.equal(matchClipFile(clip('snare.wav', '/Volumes/Studio/Other/'), files), null)
   assert.equal(matchClipFile(clip('tom.wav', '/Song/Audio/'), files), null)
   // A decomposed Hangul name still matches the composed name Cubase stored.
   const decomposed = at('Song/Audio/' + '베이스.wav'.normalize('NFD'))
-  assert.equal(matchClipFile(clip('베이스.wav', '/Song/Audio/'), [decomposed]), decomposed)
+  assert.equal(matchClipFile(clip('베이스.wav', '/Song/Audio/'), indexFiles([decomposed])), decomposed)
 })

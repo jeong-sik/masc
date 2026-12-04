@@ -236,6 +236,13 @@ let anchor_authority_of_source ~scope source =
     refuse
       Server_refusal.Code.(Ide Playground_missing)
       ("Keeper playground directory is missing: " ^ name)
+  | `Sandbox name, _ ->
+    (* A language server on this host would read the empty host playground;
+       a Keeper's server runs in its sandbox, asked through
+       /api/v1/lsp/question (#57136). *)
+    refuse
+      Server_refusal.Code.(Workspace Workspace_tree_in_sandbox)
+      ("Keeper " ^ name ^ " keeps its tree in its sandbox; ask its language server through /api/v1/lsp/question")
   | (`Repository _ | `Playground _), _ | `Project, Some _ -> Ok Anchor_declared
   | `Project, None -> Ok Anchor_from_root_uri
 ;;

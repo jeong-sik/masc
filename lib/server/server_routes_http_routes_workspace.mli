@@ -2,17 +2,31 @@ module Http = Http_server_eio
 
 val add_routes : Http.Router.t -> Http.Router.t
 
+(** Where a Keeper's tree is: a host directory the sandbox mounts (Docker),
+    or the Keeper's endpoint (microVM, remote_ssh), named by the host
+    spelling of its playground, which holds none of the tree (#57136). *)
+type keeper_tree =
+  | Host_tree of string
+  | Sandbox_tree of string
+
+(** How a request's workspace was resolved. [`Sandbox name] is a Keeper
+    whose tree is in its sandbox: the tree, children and file routes read it
+    there, the routes that read only a host tree answer 501, and a save is
+    refused. *)
+type source =
+  [ `Project
+  | `Repository of string
+  | `RepositoryMissing of string
+  | `RepositoryUnknown of string
+  | `Playground of string
+  | `PlaygroundMissing of string
+  | `KeeperUnknown of string
+  | `Sandbox of string ]
+
 val resolve_workspace_base :
   state:Mcp_server.server_state ->
   uri:Uri.t ->
-  string
-  * [ `Project
-    | `Repository of string
-    | `RepositoryMissing of string
-    | `RepositoryUnknown of string
-    | `Playground of string
-    | `PlaygroundMissing of string
-    | `KeeperUnknown of string ]
+  string * source
 (** The absolute workspace tree a request's relative paths hang off, from
     the [?repo_id=] / [?keeper=] query params, plus the source tag naming how
     it was resolved.
@@ -27,13 +41,14 @@ val resolve_workspace_base :
     for unit testing — production code goes through {!add_routes}. *)
 val classify_keeper_query :
   project_base:string ->
-  lookup_playground:(string -> string option) ->
+  lookup_keeper_tree:(string -> keeper_tree option) ->
   exists_dir:(string -> bool) ->
   string option ->
   string * [ `Project
            | `Playground of string
            | `PlaygroundMissing of string
-           | `KeeperUnknown of string ]
+           | `KeeperUnknown of string
+           | `Sandbox of string ]
 
 (** Pure dispatch logic for repository-aware workspace queries.
     [repo_param] takes precedence over [keeper_param], matching the
@@ -41,32 +56,18 @@ val classify_keeper_query :
 val classify_workspace_query :
   project_base:string ->
   lookup_repository:(string -> string option) ->
-  lookup_playground:(string -> string option) ->
+  lookup_keeper_tree:(string -> keeper_tree option) ->
   exists_dir:(string -> bool) ->
   repo_param:string option ->
   keeper_param:string option ->
-  string * [ `Project
-           | `Repository of string
-           | `RepositoryMissing of string
-           | `RepositoryUnknown of string
-           | `Playground of string
-           | `PlaygroundMissing of string
-           | `KeeperUnknown of string ]
+  string * source
 
 (** Encode the workspace source tag as the [X-Workspace-Source] header
     so the frontend can render hints (e.g. "Playground 없음 — 프로젝트로
     fallback") without parsing the JSON body. Exposed for unit
     testing. *)
 
-val source_header :
-  [ `Project
-  | `Repository of string
-  | `RepositoryMissing of string
-  | `RepositoryUnknown of string
-  | `Playground of string
-  | `PlaygroundMissing of string
-  | `KeeperUnknown of string ] ->
-  (string * string) list
+val source_header : source -> (string * string) list
 
 (** [rel_under base safe] returns the path of [safe] relative to [base],
     handling [base = "/"], trailing slashes, and the [safe = base] case
@@ -343,6 +344,22 @@ module For_testing_diff : sig
     -> commit:string option
     -> rel:string
     -> (string list, string) result
+end
+
+module For_testing_sandbox : sig
+  (** White-box helper for the tree and children of a Keeper whose tree is
+      in its sandbox (#57136). Not part of the stable/public workspace API. *)
+
+  (** [nodes_of_listing ~base ~depth ~max_nodes ~dir listing] is [listing]
+      of [dir] (a host spelling under [base]) as tree nodes at [depth]: the
+      names the tree hides dropped, directories first, at most [max_nodes]. *)
+  val nodes_of_listing :
+    base:string ->
+    depth:int ->
+    max_nodes:int ->
+    dir:string ->
+    Keeper_sandbox_directory.listing ->
+    Yojson.Safe.t list
 end
 
 module For_testing_blame : sig

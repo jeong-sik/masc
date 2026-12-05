@@ -24,7 +24,7 @@ import { startObserverStream } from '../../core/observer'
 import { pushShellToast } from '../../shell/shell-state'
 import { AppearancePanel } from '../settings/appearance-panel'
 import { MicrophonePrefsPanel } from '../settings/microphone-prefs-panel'
-import { fetchWhoami, postLogout, type WhoamiInfo } from './wire'
+import { fetchWhoami, formatIdentityProviderName, postLogout, type WhoamiInfo } from './wire'
 
 const INVALID_BASE_URL = '올바른 경로 접두사(/workspace-b) 또는 동일 Origin URL을 입력하세요.'
 
@@ -170,6 +170,7 @@ export function ProfileSessionsTab({
           <div><dt>Account ID</dt><dd>${verifiedWhoami?.id ?? session.accountId}</dd></div>
           <div><dt>Role</dt><dd>${session.role === 'admin' ? 'Admin' : session.role === 'worker' ? 'Worker (Member)' : 'Player'}</dd></div>
           <div><dt>Email</dt><dd>${session.email ?? '없음'}</dd></div>
+          <div><dt>Sign-in</dt><dd data-testid="profile-sign-in">${formatIdentityProviderName(verifiedWhoami?.identityProvider ?? null)}</dd></div>
           <div><dt>Session Epoch</dt><dd class="tnum">${String(epoch)}</dd></div>
           <div><dt>CSRF Guard</dt><dd>${session.csrfToken ? 'Active' : 'Missing'}</dd></div>
         </dl>

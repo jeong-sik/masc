@@ -1,6 +1,7 @@
 (* The part of GET /api/v1/auth/whoami the app reads: whom the credential
    belongs to. lib/auth_preview.ml writes it ({principal, role, binding},
-   principal_json); role and binding are left unread. A kind the server
+   principal_json, and for a human identity_provider); role, binding and
+   identity_provider are left unread. A kind the server
    adds later is refused, as the TUI's Wire_common.decode_auth_whoami
    refuses it. *)
 

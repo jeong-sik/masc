@@ -83,6 +83,12 @@ let google_label = "google"
 let github_label = "github"
 let local_operator_label = "local_operator"
 
+let provider_label = function
+  | Google { sub = _ } -> google_label
+  | Github { user_id = _ } -> github_label
+  | Local_operator -> local_operator_label
+;;
+
 let to_body = function
   | Google { sub } ->
     let* provider = Authz_body.string google_label in

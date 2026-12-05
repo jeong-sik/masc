@@ -29,9 +29,33 @@ function safeTimestampMs(v: unknown): number | null {
 
 export type AccountWhoRole = 'admin' | 'worker' | 'player' | 'unrecognised'
 
+/**
+ * The provider a person signs in with, as `ExternalIdentity` names it. `WhoamiInfo` holds `null`
+ * when the server names none (a server of an older revision).
+ */
+export type IdentityProviderName = ExternalIdentity['provider']
+
 export interface WhoamiInfo {
   readonly id: string
   readonly role: AccountWhoRole
+  readonly identityProvider: IdentityProviderName | null
+}
+
+function decodeIdentityProviderName(raw: unknown): IdentityProviderName | null {
+  if (raw === undefined || raw === null) return null
+  const name = nonEmptyString(raw)
+  if (!name) throw new Error('Invalid whoami payload: identity_provider is not a non-empty string')
+  return name === 'github' || name === 'google' || name === 'local_operator' ? name : 'unrecognised'
+}
+
+export function formatIdentityProviderName(provider: IdentityProviderName | null): string {
+  switch (provider) {
+    case 'github': return 'GitHub'
+    case 'google': return 'Google'
+    case 'local_operator': return 'Local Operator'
+    case 'unrecognised': return 'Unknown provider'
+    case null: return '—'
+  }
 }
 
 export function decodeWhoami(raw: unknown): WhoamiInfo {
@@ -51,7 +75,7 @@ export function decodeWhoami(raw: unknown): WhoamiInfo {
       : normalized === 'player'
         ? 'player'
         : 'unrecognised'
-  return { id, role }
+  return { id, role, identityProvider: decodeIdentityProviderName(raw.identity_provider) }
 }
 
 export function fetchWhoami(fetchImpl?: typeof fetch, signal?: AbortSignal): Promise<Result<WhoamiInfo, ApiError>> {
@@ -227,8 +251,8 @@ export function formatIdentity(identity: ExternalIdentity): string {
   switch (identity.provider) {
     case 'github': return `GitHub #${identity.userId}`
     case 'google': return `Google (${identity.sub})`
-    case 'local_operator': return 'Local Operator'
-    case 'unrecognised': return 'Unknown provider'
+    case 'local_operator':
+    case 'unrecognised': return formatIdentityProviderName(identity.provider)
   }
 }
 

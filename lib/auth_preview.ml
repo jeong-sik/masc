@@ -503,15 +503,32 @@ let refused reason =
     [ "error", `String (Auth_gate.reason_to_string reason) ]
 ;;
 
+(* How a person signs in, by the name of the provider alone: nothing of the
+   identity the provider gave. A service signs in nowhere, so it has none. *)
+let identity_provider_members (trusted : Authz_zone.trusted) = function
+  | Principal.Human user_id ->
+    let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+    (match Authz_principal_state.find state.Authz_state.principals user_id with
+     | Some { Authz_principal_state.identity; status = _ } ->
+       [ "identity_provider", `String (Authz_external_identity.provider_label identity) ]
+     | None ->
+       (* The gate judged this person on the same snapshot, so a principal is
+          found. Were it not, the answer names no provider and the reader
+          shows none, as for a server that predates the member. *)
+       [])
+  | Principal.Service (_ : Service_id.t) -> []
+;;
+
 let whoami trusted ~now_ms request =
   match Auth_gate.decide trusted ~now_ms Route_access.Read_auth request with
   | Ok (Auth_gate.Authenticated { Auth_gate.principal; binding; role; pat_binding = _ }) ->
     R.json
       R.Ok_200
-      [ "principal", principal_json principal
-      ; "role", `String (Masc_domain.agent_role_to_string role)
-      ; "binding", binding_json binding
-      ]
+      ([ "principal", principal_json principal ]
+       @ identity_provider_members trusted principal
+       @ [ "role", `String (Masc_domain.agent_role_to_string role)
+         ; "binding", binding_json binding
+         ])
   | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) ->
     (* [Read_auth] needs a credential, so [decide] answers neither of these
        for it; were it to, no one is signed in. *)

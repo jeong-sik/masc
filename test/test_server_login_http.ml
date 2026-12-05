@@ -580,6 +580,15 @@ let whoami router browser ?(headers = []) () =
   whoami_line (send browser router ~meth:"GET" ~path:"/api/v1/auth/whoami" ~headers)
 ;;
 
+(* The provider that a who-am-I answer names for the person, if it names one. *)
+let whoami_provider router browser ?(headers = []) () =
+  let reply = send browser router ~meth:"GET" ~path:"/api/v1/auth/whoami" ~headers in
+  match member "identity_provider" reply with
+  | Some (`String provider) -> Some provider
+  | None -> None
+  | Some _ -> Alcotest.failf "identity_provider is not a string in %S" reply.body
+;;
+
 (* The localhost preview (plan, preview scope P3) as a browser uses it: the
    pages, a GitHub login from the invitation, who-am-I, and the sign-out. *)
 (* A provider a person may connect and one they may not (plan L2a). *)
@@ -909,6 +918,10 @@ let the_preview_follows_a_login () =
     let back = sign_in t admin ~user_id:583231 ~fields:[ "invite", admin_token; "return_to", "/" ] in
     Alcotest.(check int) ("signed in: " ^ back.body) 200 back.status;
     Alcotest.(check string) "the Admin" "200 admin human by session" (whoami router admin ());
+    Alcotest.(check (option string))
+      "the Admin joined with GitHub"
+      (Some "github")
+      (whoami_provider router admin ());
     let owned = send admin router ~meth:"GET" ~path:Masc.Auth_preview.provider_accounts_path in
     Alcotest.(check (pair int string))
       "owns no subscription yet"

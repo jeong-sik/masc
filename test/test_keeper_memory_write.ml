@@ -3627,8 +3627,10 @@ let test_search_records_a_retrieval_of_a_fact_that_left () =
   replace_current_facts ~keepers_dir ~keeper_id:meta.name [ ordinary; retired; removed ];
   let id = Masc.Keeper_memory_os_types.memory_id in
   supersede_tool ~config ~meta ~old:(id retired) "use the new plan";
-  ignore (retract_tool ~config ~meta
-    ~args:(make_retract_args ~memory_id:(id removed) ~reason:"discarded"));
+  let retracted = retract_tool ~config ~meta
+      ~args:(make_retract_args ~memory_id:(id removed) ~reason:"discarded") in
+  Alcotest.(check bool) "fact entered dropped history" true
+    (Yojson.Safe.Util.member "ok" (Yojson.Safe.from_string retracted.raw_output) = `Bool true);
   let recorded () =
     List.map (fun (e : Events.event) -> e.memory_id) (events_for ~keepers_dir ~keeper_id:meta.name) in
   (* The ids one search adds to the sidecar, sorted: the answer order is
@@ -3642,6 +3644,18 @@ let test_search_records_a_retrieval_of_a_fact_that_left () =
     [ id retired ] (search "absorbed" "west");
   Alcotest.(check (list string)) "a dropped fact in the answer is retrieved"
     [ id removed ] (search "dropped" "west");
+  (match List.rev (events_for ~keepers_dir ~keeper_id:meta.name) with
+   | { Events.kind = Events.Retrieved { query }; trace_id; _ } :: _ ->
+     Alcotest.(check string) "the query is recorded" "west" query;
+     Alcotest.(check string) "the turn is recorded"
+       (Keeper_id.Trace_id.to_string meta.runtime.trace_id) trace_id
+   | [] -> Alcotest.fail "no event after a dropped search");
+  (match List.rev (Fs_compat.load_jsonl
+                     (Masc.Keeper_types_support.keeper_decision_log_path config meta.name)) with
+   | line :: _ ->
+     Alcotest.(check (list string)) "the decision-log line names the same ids"
+       [ id removed ] (string_list_field "matched_memory_ids" line)
+   | [] -> Alcotest.fail "no decision-log line after a dropped search");
   Alcotest.(check (list string)) "source=all records current and left facts alike"
     (List.sort String.compare [ id ordinary; id retired; id removed ]) (search "all" "west");
   Alcotest.(check (list string)) "a miss records nothing" [] (search "dropped" "nothing here")

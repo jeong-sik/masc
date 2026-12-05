@@ -12,8 +12,8 @@
     retractions change the snapshot, and the commit's own {!Librarian_log} row
     is their record: a separate append after the commit could be lost to a
     cancellation or crash in between (#37433). Events outlive the fact they
-    name; a dropped fact keeps its events and a reader attaches them only to
-    facts that still exist. *)
+    name: a fact that left keeps its events, and a search over what left
+    adds new ones. A reader attaches events only to the ids it asks for. *)
 
 (** What happened to the memory. A closed set: a new kind of event is a new
     constructor, and the compiler names every consumer that has to learn it. *)

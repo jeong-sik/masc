@@ -482,7 +482,18 @@ let test_refused_fact_is_set_aside () =
       check int "the refused fact is set aside" 1 (set_aside base_path);
       check int "the refused fact is asked alone once" 1 (count_of [ "Poison fact" ] (asked ()));
       check string "the pass drained" "drained" (classification_end base_path);
-      check bool "the tick has nothing to wake for" false (snapshot base_path).observation_retry))
+      check bool "the tick has nothing to wake for" false (snapshot base_path).observation_retry;
+      (* The operator status reads the same owner without waking it. *)
+      match Curator.Status.read ~base_path with
+      | Error detail -> fail detail
+      | Ok None -> fail "curator owner missing from the status"
+      | Ok (Some status) ->
+        check bool "no pass runs, so the owner waits" true (status.activity = Curator.Waiting);
+        check int "the status counts the fact set aside" 1 status.set_aside;
+        check bool "the status names the pass that drained" true
+          (match status.last_pass with
+           | Some pass -> pass.classification = Curator.Drained
+           | None -> false)))
 ;;
 
 (* A 400 on every request. With one slot, N facts take 2N - 1 requests and

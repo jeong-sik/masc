@@ -422,6 +422,23 @@ let awaits_tick = function
   | Lane_silent | Not_asked Replacement_in_progress | Host_failed _ -> true
 ;;
 
+(* What the owner is doing, from when. A projection for operators: the
+   curator's own flow never reads it, so it decides nothing. *)
+type activity =
+  | Waiting
+  | Reading_stores of { since : float }
+  | Preparing_request of { since : float; facts : int }
+  | Walking_lane of { since : float; facts : int }
+  | Recording_answer of { since : float; facts : int }
+  | Writing_briefing of { since : float }
+
+(* The last classification pass that ended, and when it ran. *)
+type pass =
+  { started_at : float
+  ; ended_at : float
+  ; classification : step_end
+  }
+
 (* [pending] is why the next pass runs; two wakes before one pass combine.
    [memory] is the classification's narrowing memory: what it narrowed, which
    slots refused a fact alone, which facts wait for the tick, and the kept
@@ -440,8 +457,14 @@ type owner =
   ; mutable briefing : Briefing_narrowing.memory
   ; mutable requests : int
   ; mutable classification : step_end option
+  ; mutable activity : activity
+  ; mutable last_pass : pass option
   ; in_flight_revisions : (string * Keeper_memory_commit_notifications.store, int) Hashtbl.t
   }
+
+let set_activity (owner : owner) activity =
+  Stdlib.Mutex.protect owner.mutex (fun () -> owner.activity <- activity)
+;;
 
 (* How a briefing pass ended (RFC curator §4.5). *)
 type briefing_end =
@@ -565,6 +588,7 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context
       let pending =
         List.filter_map (fun fact -> Ledger.Fact_map.find_opt fact pending_of) request.facts
       in
+      set_activity owner (Preparing_request { since = Time_compat.now (); facts = List.length pending });
       (match
          Request.prepare
            ~neighbor_limit
@@ -580,6 +604,7 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context
        | Ok None -> Error (Preparing, "the request named no pending fact")
        | Ok (Some batch) ->
          let sent = List.map (fun (fact : Ledger.pending_fact) -> fact.fact) batch.selected in
+         set_activity owner (Walking_lane { since = Time_compat.now (); facts = List.length sent });
          (match
             walk_slots
               ~base_path
@@ -597,6 +622,8 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context
               | Http_answered { slot_id = _; success } -> success.accepted
               | Cli_answered { runtime_id = _; accepted } -> accepted
             in
+            set_activity owner
+              (Recording_answer { since = Time_compat.now (); facts = List.length assignments });
             (match record_answer ~base_path ~batch assignments with
              | Error detail -> Error (Recording, detail)
              | Ok ledger ->
@@ -822,6 +849,8 @@ let run_briefing ~base_path ~owner ~woken_by =
    slot refused waits for a new generation or a change of its entries, not
    for the tick. *)
 let run_pass ~base_path ~(owner : owner) ~woken_by =
+  let started_at = Time_compat.now () in
+  set_activity owner (Reading_stores { since = started_at });
   let classified = run_classification ~base_path ~owner ~woken_by in
   (match classified with
    | Host_failed (step, detail) ->
@@ -834,7 +863,11 @@ let run_pass ~base_path ~(owner : owner) ~woken_by =
        "workspace curator classification not asked: %s"
        (lane_standing_to_string standing)
    | Nothing_pending | Drained | Lane_silent -> ());
-  Stdlib.Mutex.protect owner.mutex (fun () -> owner.classification <- Some classified);
+  Stdlib.Mutex.protect owner.mutex (fun () ->
+    let ended_at = Time_compat.now () in
+    owner.classification <- Some classified;
+    owner.last_pass <- Some { started_at; ended_at; classification = classified };
+    owner.activity <- Writing_briefing { since = ended_at });
   let briefed, briefing_retry =
     match run_briefing ~base_path ~owner ~woken_by with
     | Briefing_moved -> true, false
@@ -962,6 +995,86 @@ let retry_pending_observations ~base_path =
       (Unix.error_message error)
 ;;
 
+(* What an operator reads to tell a pass that is working from one that waits.
+   It reads the owner's state and changes nothing. *)
+module Status = struct
+  type t =
+    { pending : bool
+    ; in_flight : bool
+    ; observation_retry : bool
+    ; set_aside : int
+    ; activity : activity
+    ; last_pass : pass option
+    }
+
+  let read ~base_path =
+    match realpath_offloaded base_path with
+    | exception Unix.Unix_error (error, operation, _) ->
+      Error (operation ^ ": " ^ Unix.error_message error)
+    | base_path ->
+      let owner = Stdlib.Mutex.protect owners_mutex (fun () -> Hashtbl.find_opt owners base_path) in
+      Ok
+        (Option.map
+           (fun (owner : owner) ->
+              Stdlib.Mutex.protect owner.mutex (fun () ->
+                { pending = Option.is_some owner.pending
+                ; in_flight = owner.in_flight
+                ; observation_retry = owner.observation_retry
+                ; set_aside = List.length (Narrowing.set_aside owner.memory)
+                ; activity = owner.activity
+                ; last_pass = owner.last_pass
+                }))
+           owner)
+  ;;
+
+  let time seconds = `String (Masc_domain.iso8601_of_unix_seconds seconds)
+
+  let activity_to_json = function
+    | Waiting -> `Assoc [ "kind", `String "waiting" ]
+    | Reading_stores { since } -> `Assoc [ "kind", `String "reading_stores"; "since", time since ]
+    | Preparing_request { since; facts } ->
+      `Assoc [ "kind", `String "preparing_request"; "since", time since; "facts", `Int facts ]
+    | Walking_lane { since; facts } ->
+      `Assoc [ "kind", `String "walking_lane"; "since", time since; "facts", `Int facts ]
+    | Recording_answer { since; facts } ->
+      `Assoc [ "kind", `String "recording_answer"; "since", time since; "facts", `Int facts ]
+    | Writing_briefing { since } -> `Assoc [ "kind", `String "writing_briefing"; "since", time since ]
+  ;;
+
+  let step_end_to_json = function
+    | Nothing_pending -> `Assoc [ "kind", `String "nothing_pending" ]
+    | Not_asked standing ->
+      `Assoc [ "kind", `String "not_asked"; "detail", `String (lane_standing_to_string standing) ]
+    | Drained -> `Assoc [ "kind", `String "drained" ]
+    | Lane_silent -> `Assoc [ "kind", `String "lane_silent" ]
+    | Host_failed (step, detail) ->
+      `Assoc
+        [ "kind", `String "host_failed"
+        ; "step", `String (host_step_to_string step)
+        ; "detail", `String detail
+        ]
+  ;;
+
+  let to_json (status : t) =
+    `Assoc
+      [ "pending", `Bool status.pending
+      ; "in_flight", `Bool status.in_flight
+      ; "observation_retry", `Bool status.observation_retry
+      ; "set_aside", `Int status.set_aside
+      ; "activity", activity_to_json status.activity
+      ; ( "last_pass"
+        , match status.last_pass with
+          | None -> `Null
+          | Some pass ->
+            `Assoc
+              [ "started_at", time pass.started_at
+              ; "ended_at", time pass.ended_at
+              ; "classification", step_end_to_json pass.classification
+              ] )
+      ]
+  ;;
+end
+
 let recover_startup_log ~base_path =
   let log_path = Log_store.log_path ~base_path in
   if Sys.file_exists log_path then
@@ -1018,6 +1131,8 @@ let start ~sw ~config =
     ; briefing = Briefing_narrowing.empty { Narrowing.lane = ""; requests = 0 } ~slots:[]
     ; requests = 0
     ; classification = None
+    ; activity = Waiting
+    ; last_pass = None
     ; in_flight_revisions = Hashtbl.create 8
     }
   in
@@ -1082,6 +1197,7 @@ let start ~sw ~config =
           let waiters =
             Stdlib.Mutex.protect owner.mutex (fun () ->
               owner.in_flight <- false;
+              owner.activity <- Waiting;
               Hashtbl.clear owner.in_flight_revisions;
               if Option.is_none owner.pending then owner.idle_checkpoint <- ref ();
               take_idle_waiters owner)

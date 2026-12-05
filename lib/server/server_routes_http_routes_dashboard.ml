@@ -773,6 +773,18 @@ let add_routes ~sw ~clock router =
              Server_dashboard_http_keeper_memory_health.workspace_memory_context_http_json
                ~base_path) in
            Http.Response.json_value ~compress:true ~request:req json reqd)
+  |> Server_route.get (Server_route.Permission Masc_domain.CanReadState) "/api/v1/dashboard/workspace-memory-curator" (fun state req reqd ->
+           (* The curator owner's activity and last pass, read without waking
+              it, so an operator can tell a pass at work from one that waits. *)
+           let base_path = (Mcp_server.workspace_config state).base_path in
+           match Server_workspace_memory_curator.Status.read ~base_path with
+           | Error detail ->
+             Http.Response.json_value ~status:`Service_unavailable ~request:req
+               (`Assoc [ "error", `String detail ]) reqd
+           | Ok None -> Http.Response.json_value ~request:req (`Assoc [ "owner", `Null ]) reqd
+           | Ok (Some status) ->
+             Http.Response.json_value ~request:req
+               (`Assoc [ "owner", Server_workspace_memory_curator.Status.to_json status ]) reqd)
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/keeper-memory-health" (fun state req reqd ->
          let base_path = (Mcp_server.workspace_config state).base_path in
          (* [?keeper=] answers that Keeper's row alone, so a reader told that

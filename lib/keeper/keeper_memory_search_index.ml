@@ -188,154 +188,136 @@ let matched_once ~table ~match_param =
     match_param
 ;;
 
-let search db ~claims ~filter compiled =
-  let count = Array.length claims in
-  let like_count = List.length compiled.short_terms in
-  let* sql =
-    match compiled.trigram_expr, compiled.short_terms with
-    | None, [] -> Error (Index_unavailable "empty search query")
-    | Some _, [] ->
-      Ok
-        (match filter with
-         | All_rows ->
+(* Which rows each short query term hits, kept for the life of one in-memory
+   index (RFC curator-ranks-each-short-term-once). A term shorter than three
+   code points cannot match FTS5 trigrams, so it is compared with every claim.
+   The curator ranks thousands of queries against one index and the same short
+   terms recur across them, so each term is compared once and every later query
+   that holds it reads the rows. The judgement is
+   [String_util.contains_query_term_ci], the one a query applied to each row
+   before, so a query keeps the same rows and scores. The jobs that use one
+   index run one after another on the domain pool, so the table is never
+   written by two at once. *)
+type short_term_rows =
+  { claims : string array
+  ; owners : string array
+  ; rows_of_term : (string, int array) Hashtbl.t
+  }
+
+let short_term_rows texts =
+  { claims = Array.of_list (List.map snd texts)
+  ; owners = Array.of_list (List.map fst texts)
+  ; rows_of_term = Hashtbl.create 1024
+  }
+;;
+
+(* The ordinals whose claim holds [term], ascending. *)
+let rows_holding memo term =
+  match Hashtbl.find_opt memo.rows_of_term term with
+  | Some rows -> rows
+  | None ->
+    let rows = ref [] in
+    for ordinal = Array.length memo.claims - 1 downto 0 do
+      if String_util.contains_query_term_ci memo.claims.(ordinal) term
+      then rows := ordinal :: !rows
+    done;
+    let rows = Array.of_list !rows in
+    Hashtbl.replace memo.rows_of_term term rows;
+    rows
+;;
+
+(* Every row one statement returns, as (ordinal, BM25 score). *)
+let select_scored db ~count ~sql ~bind =
+  with_statement db sql (fun statement ->
+    let* () = bind statement in
+    let rec rows acc =
+      match Sqlite3.step statement with
+      | exception Sqlite3.Error detail -> Error (Index_unavailable ("search memory: " ^ detail))
+      | Sqlite3.Rc.ROW ->
+        let ordinal = Sqlite3.column_int statement 0 in
+        if ordinal < 0 || ordinal >= count
+        then Error (Index_unavailable "memory index returned an ordinal outside its input")
+        else rows ((ordinal, Sqlite3.column_double statement 1) :: acc)
+      | Sqlite3.Rc.DONE -> Ok (List.rev acc)
+      | Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM
+      | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM
+      | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT
+      | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL
+      | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT
+      | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH
+      | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _ ->
+        Error (sqlite_error db "search memory")
+    in
+    rows [])
+;;
+
+let search db ~(memo : short_term_rows) ~filter compiled =
+  let count = Array.length memo.claims in
+  let bind_query statement expression =
+    check db "bind memory query" (Sqlite3.bind statement 1 (Sqlite3.Data.TEXT expression))
+  in
+  match compiled.trigram_expr, compiled.short_terms with
+  | None, [] -> Error (Index_unavailable "empty search query")
+  | Some expression, [] ->
+    (match filter with
+     | All_rows ->
+       select_scored db ~count
+         ~sql:
            "SELECT ordinal, bm25(memory_search) FROM memory_search WHERE memory_search MATCH ?1 \
             ORDER BY bm25(memory_search), ordinal"
-         | Excluding _ ->
+         ~bind:(fun statement -> bind_query statement expression)
+     | Excluding { owner; limit } ->
+       select_scored db ~count
+         ~sql:
            "SELECT ordinal, bm25(memory_search) FROM memory_search WHERE memory_search MATCH ?1 \
-            AND owner != ?2 ORDER BY bm25(memory_search), ordinal LIMIT ?3")
-    | None, _ :: _ ->
-      let like_terms =
-        List.init like_count (fun i -> Printf.sprintf "claim LIKE ?%d ESCAPE '\\'" (i + 1))
-      in
-      let where_like = "(" ^ String.concat " OR " like_terms ^ ")" in
-      Ok
-        (match filter with
-         | All_rows ->
-           Printf.sprintf "SELECT ordinal FROM memory_search WHERE %s" where_like
-         | Excluding _ ->
-           Printf.sprintf
-             "SELECT ordinal FROM memory_search WHERE %s AND owner != ?%d"
-             where_like
-             (like_count + 1))
-    | Some _, _ :: _ ->
-      let like_terms =
-        List.init like_count (fun i -> Printf.sprintf "(m.claim LIKE ?%d ESCAPE '\\')" (i + 1))
-      in
-      let where_like = String.concat " OR " like_terms in
-      let match_param = like_count + 1 in
-      let matched = matched_once ~table:"memory_search" ~match_param in
-      Ok
-        (match filter with
-         | All_rows ->
-           Printf.sprintf
-             "%sSELECT m.ordinal, f.score FROM memory_search AS m \
-              LEFT JOIN f ON m.rowid = f.rowid \
-              WHERE (f.rowid IS NOT NULL OR %s)"
-             matched
-             where_like
-         | Excluding _ ->
-           Printf.sprintf
-             "%sSELECT m.ordinal, f.score FROM memory_search AS m \
-              LEFT JOIN f ON m.rowid = f.rowid \
-              WHERE (f.rowid IS NOT NULL OR %s) AND m.owner != ?%d"
-             matched
-             where_like
-             (match_param + 1))
-  in
-  with_statement
-    db
-    sql
-    (fun statement ->
-       let* next_param =
-         match compiled.trigram_expr, like_count with
-         | Some expression, 0 ->
+            AND owner != ?2 ORDER BY bm25(memory_search), ordinal LIMIT ?3"
+         ~bind:(fun statement ->
+           let* () = bind_query statement expression in
            let* () =
-             check db "bind memory query" (Sqlite3.bind statement 1 (Sqlite3.Data.TEXT expression))
-           in
-           Ok 2
-         | trigram_opt, _ ->
-           let rec bind_short idx = function
-             | [] -> Ok idx
-             | term :: rest ->
-               let* () =
-                 check
-                   db
-                   "bind short memory query"
-                   (Sqlite3.bind statement idx (Sqlite3.Data.TEXT (escape_like term)))
-               in
-               bind_short (idx + 1) rest
-           in
-           let* idx = bind_short 1 compiled.short_terms in
-           (match trigram_opt with
-            | None -> Ok idx
-            | Some expression ->
-              let* () =
-                check
-                  db
-                  "bind memory query"
-                  (Sqlite3.bind statement idx (Sqlite3.Data.TEXT expression))
-              in
-              Ok (idx + 1))
-       in
-       let* () =
-         match filter, compiled.short_terms with
-         | All_rows, _ -> Ok ()
-         | Excluding { owner; limit }, [] ->
-           let* () =
-             check
-               db
-               "bind excluded memory owner"
-               (Sqlite3.bind statement next_param (Sqlite3.Data.TEXT owner))
+             check db "bind excluded memory owner" (Sqlite3.bind statement 2 (Sqlite3.Data.TEXT owner))
            in
            check
              db
              "bind memory result limit"
-             (Sqlite3.bind statement (next_param + 1) (Sqlite3.Data.INT (Int64.of_int limit)))
-         | Excluding { owner; limit = (_ : int) }, _ :: _ ->
-           check
-             db
-             "bind excluded memory owner"
-             (Sqlite3.bind statement next_param (Sqlite3.Data.TEXT owner))
-       in
-       let rec rows hits =
-         match Sqlite3.step statement with
-         | exception Sqlite3.Error detail -> Error (Index_unavailable ("search memory: " ^ detail))
-         | Sqlite3.Rc.ROW ->
-           let ordinal = Sqlite3.column_int statement 0 in
-           if ordinal < 0 || ordinal >= count
-           then Error (Index_unavailable "memory index returned an ordinal outside its input")
-           else (
-             match compiled.trigram_expr, compiled.short_terms with
-             | _, [] -> rows ((ordinal, Sqlite3.column_double statement 1) :: hits)
-             | None, short_terms ->
-               let short_hits = count_short_term_hits claims.(ordinal) short_terms in
-               if short_hits > 0
-               then rows ((ordinal, -. float_of_int short_hits) :: hits)
-               else rows hits
-             | Some _, short_terms ->
-               let* trigram_score = column_opt_double statement 1 in
-               let short_hits = count_short_term_hits claims.(ordinal) short_terms in
-               if Option.is_some trigram_score || short_hits > 0
-               then
-                 let score = Option.value trigram_score ~default:0.0 -. float_of_int short_hits in
-                 rows ((ordinal, score) :: hits)
-               else rows hits)
-         | Sqlite3.Rc.DONE ->
-           (match compiled.short_terms, filter with
-            | [], (All_rows | Excluding _) -> Ok (List.rev hits)
-            | _ :: _, All_rows -> Ok (List.sort compare_hit hits)
-            | _ :: _, Excluding { owner = (_ : string); limit } ->
-              Ok (take_prefix limit (List.sort compare_hit hits)))
-         | Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM
-         | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM
-         | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT
-         | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL
-         | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT
-         | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH
-         | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _ ->
-           Error (sqlite_error db "search memory")
-       in
-       rows [])
+             (Sqlite3.bind statement 3 (Sqlite3.Data.INT (Int64.of_int limit)))))
+  | trigram_expr, (_ :: _ as short_terms) ->
+    (* A row stays when the trigram terms match it or a short term hits it.
+       Its score is the BM25 score (0 without a match) minus the short hits;
+       a term the query holds twice counts twice. *)
+    let* matched =
+      match trigram_expr with
+      | None -> Ok []
+      | Some expression ->
+        select_scored db ~count
+          ~sql:"SELECT ordinal, bm25(memory_search) FROM memory_search WHERE memory_search MATCH ?1"
+          ~bind:(fun statement -> bind_query statement expression)
+    in
+    let short_hits = Array.make count 0 in
+    List.iter
+      (fun term ->
+         Array.iter (fun ordinal -> short_hits.(ordinal) <- short_hits.(ordinal) + 1) (rows_holding memo term))
+      short_terms;
+    let trigram_score = Array.make count None in
+    List.iter (fun (ordinal, score) -> trigram_score.(ordinal) <- Some score) matched;
+    let kept ordinal =
+      match filter with
+      | All_rows -> true
+      | Excluding { owner; limit = (_ : int) } -> not (String.equal memo.owners.(ordinal) owner)
+    in
+    let hits = ref [] in
+    for ordinal = count - 1 downto 0 do
+      if kept ordinal
+      then (
+        match trigram_score.(ordinal), short_hits.(ordinal) with
+        | None, 0 -> ()
+        | Some score, hits_here -> hits := (ordinal, score -. float_of_int hits_here) :: !hits
+        | None, hits_here -> hits := (ordinal, -.float_of_int hits_here) :: !hits)
+    done;
+    let sorted = List.sort compare_hit !hits in
+    Ok
+      (match filter with
+       | All_rows -> sorted
+       | Excluding { owner = (_ : string); limit } -> take_prefix limit sorted)
 ;;
 
 let create_table db texts =
@@ -365,7 +347,7 @@ let rank_many_with ~queries ~texts_of rows =
        and logs for tens of seconds (2026-10-07). *)
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
     let texts = texts_of rows in
-    let claims = Array.of_list (List.map snd texts) in
+    let memo = short_term_rows texts in
     (try
        with_database (Sqlite3.db_open ":memory:") (fun db ->
          let* () = create_table db texts in
@@ -373,11 +355,11 @@ let rank_many_with ~queries ~texts_of rows =
            | [] ->
              Ok
                ( List.rev results
-               , { index_builds = 1; indexed_rows = Array.length claims; queries_executed = executed }
+               , { index_builds = 1; indexed_rows = Array.length memo.claims; queries_executed = executed }
                )
            | (_, None) :: rest -> search_all ([] :: results) executed rest
            | (filter, Some plan) :: rest ->
-             let* ranked = search db ~claims ~filter plan in
+             let* ranked = search db ~memo ~filter plan in
              search_all (ranked :: results) (executed + 1) rest
          in
          search_all [] 0 compiled)
@@ -430,7 +412,7 @@ type memory_db_handoff =
   | Handoff_cancelled
 
 let with_excluding_owners ~texts ~max_results f =
-  let claims = Array.of_list (List.map snd texts) in
+  let memo = short_term_rows texts in
   let opened = ref None in
   let stats = ref no_work in
   let table () =
@@ -463,7 +445,7 @@ let with_excluding_owners ~texts ~max_results f =
       let* db = build_result in
       opened := Some db;
       stats := { !stats with index_builds = !stats.index_builds + 1;
-                             indexed_rows = !stats.indexed_rows + Array.length claims };
+                             indexed_rows = !stats.indexed_rows + Array.length memo.claims };
       Ok db
   in
   let rank queries =
@@ -482,7 +464,7 @@ let with_excluding_owners ~texts ~max_results f =
               let* ranked =
                 search
                   db
-                  ~claims
+                  ~memo
                   ~filter:(Excluding { owner; limit = max_results })
                   plan
               in

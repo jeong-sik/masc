@@ -237,6 +237,37 @@ let test_short_queries_and_pooled_close () =
            (List.map (List.map fst) (ok res));
          Alcotest.(check int) "one table built under pool" 1 stats.index_builds))
 
+(* Short terms are compared once per index and read again by later queries
+   (RFC curator-ranks-each-short-term-once). A query answers the same in a batch
+   whose earlier queries filled the table for its terms as in an index of its
+   own, and a short term the query holds twice counts twice, as each term of
+   the query is a separate test of the row. *)
+let test_short_term_rows_are_shared_by_later_queries () =
+  let ok = function Ok rows -> rows | Error error -> Alcotest.fail (Index.error_to_string error) in
+  let texts =
+    [ "writer", "DB cache"
+    ; "reviewer", "C module"
+    ; "auditor", "DB C link"
+    ; "writer", "schema notes for DB"
+    ]
+  in
+  let queries =
+    [ "reviewer", "db"; "writer", "db c"; "auditor", "schema db c"; "writer", "c db schema"; "nobody", "db c c" ]
+  in
+  let alone =
+    List.map
+      (fun query ->
+         Index.rank_many_excluding_owners ~queries:[ query ] ~texts ~max_results:3 |> ok |> fst |> List.hd)
+      queries
+  in
+  let together, stats = Index.with_excluding_owners ~texts ~max_results:3 (fun ~rank -> rank queries) in
+  let together = ok together in
+  Alcotest.(check (list (list (pair int (float 0.0)))))
+    "each query answers as in an index of its own" alone together;
+  Alcotest.(check int) "one table for the batch" 1 stats.index_builds;
+  Alcotest.(check (list int)) "a short term held twice counts twice" [ 2; 1; 0 ]
+    (List.map fst (List.nth together 4))
+
 let () =
   Alcotest.run "Keeper memory search index"
     ["multi-query", [Alcotest.test_case "one transient index answers each query" `Quick
@@ -246,7 +277,9 @@ let () =
       Alcotest.test_case "one table serves several rankings" `Quick
       test_one_table_serves_several_rankings;
       Alcotest.test_case "short (<3-char) and mixed queries match under owner filter and pooled close" `Quick
-      test_short_queries_and_pooled_close];
+      test_short_queries_and_pooled_close;
+      Alcotest.test_case "short-term rows are shared by later queries" `Quick
+      test_short_term_rows_are_shared_by_later_queries];
      "domain pool", [Alcotest.test_case "pooled and inline rankings agree" `Quick
       test_pool_and_inline_rank_the_same;
       Alcotest.test_case "row projection runs on the SQLite worker" `Quick

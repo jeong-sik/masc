@@ -122,14 +122,15 @@ export async function audioFormat(file, { signal } = {}) {
 }
 
 // Reads every sample once and keeps, for each block, its lowest and highest
-// value across channels on a -1..1 scale and the sum of its squared samples.
+// value across channels on a -1..1 scale, the sum of its squared samples and
+// the frame within it of its largest sample.
 // Coarser levels join four blocks each, so a zoomed-out view reads a few
 // values per pixel.
 export async function filePeaks(file, { signal } = {}) {
   const f = await audioFormat(file, { signal })
   const blocks = Math.ceil(f.frames / blockFrames)
   const min = new Float32Array(blocks).fill(Infinity), max = new Float32Array(blocks).fill(-Infinity)
-  const squares = new Float32Array(blocks)
+  const squares = new Float32Array(blocks), peakFrames = new Uint8Array(blocks)
   // Whole blocks per slice, so a block never spans two slices.
   const framesPerSlice = Math.max(1, Math.floor(sliceBytes / f.frameBytes / blockFrames)) * blockFrames
   for (let frame = 0; frame < f.frames; frame += framesPerSlice) {
@@ -139,21 +140,24 @@ export async function filePeaks(file, { signal } = {}) {
     if (buffer.byteLength < bytes) refuse('Audio file ended early')
     const samples = decode(f, buffer), width = blockFrames * f.channels
     for (let start = 0, block = frame / blockFrames; start < samples.length; start += width, block++) {
-      let low = Infinity, high = -Infinity, sum = 0
+      let low = Infinity, high = -Infinity, sum = 0, largest = -1, at = start
       for (let i = start, end = Math.min(samples.length, start + width); i < end; i++) {
         const v = samples[i]
         // A float file may hold NaN or infinities; they are left out.
         if (v - v !== 0) continue
         if (v < low) low = v
         if (v > high) high = v
+        const size = v < 0 ? -v : v
+        if (size > largest) { largest = size; at = i }
         sum += v * v
       }
       min[block] = low
       max[block] = high
       squares[block] = sum
+      peakFrames[block] = Math.floor((at - start) / f.channels)
     }
   }
-  return { rate: f.rate, frames: f.frames, channels: f.channels, levels: coarser({ frames: blockFrames, min, max }), squares }
+  return { rate: f.rate, frames: f.frames, channels: f.channels, levels: coarser({ frames: blockFrames, min, max }), squares, peakFrames }
 }
 
 // A finest level with the coarser ones above it, up to one value.

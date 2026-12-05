@@ -42,9 +42,9 @@ test('a summary keeps the lowest, highest and RMS level of every 1024 frames and
   assert.deepEqual([back.rate, back.frames, back.channels, back.file], [second, summaryFrames + 10, 2, { bytes: file.size, modified: 7 }])
   const near = values => [...values].map(v => Math.round(v * 1000) / 1000)
   assert.deepEqual([near(back.min), near(back.max), near(back.rms)], [[-0.5, 0.25], [0.5, 0.25], [0.126, 0.25]])
-  // The click lies in the 128-frame piece from 640; the last block's middle
-  // is past its ten frames, so it ends at the last one.
-  assert.deepEqual([...back.peakAt], [704, 9])
+  // The click is at frame 700; in the last block every frame is as large,
+  // and the first is kept.
+  assert.deepEqual([...back.peakAt], [700, 0])
   assert.equal(bytes.length, 48 + 2 * 8)
   const swapped = Buffer.from(bytes)
   swapped.writeInt16LE(32767, 48)

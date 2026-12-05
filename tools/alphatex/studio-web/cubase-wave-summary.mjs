@@ -9,9 +9,8 @@
 // channels, u32 frames per block, f64 file size and f64 modification time of
 // the file it was made from, then per block i16 lowest, i16 highest, u16 RMS,
 // u16 frame of the largest sample within the block. 16 bits keep levels down
-// to about -90 dB, where 8 would end at -42 dB. The frame is the middle of the
-// 128-frame piece holding that sample, so a click is placed to about 3 ms
-// rather than to the block's 21 ms.
+// to about -90 dB, where 8 would end at -42 dB. The frame places a click to
+// the sample rather than to the block's 21 ms.
 import { blockFrames, coarser } from './cubase-audio.mjs'
 
 export class SummaryError extends Error {}
@@ -27,7 +26,7 @@ const sampleScale = 32767
 const levelScale = 65535
 
 // Joins the finest blocks of filePeaks into summary blocks.
-export function peaksSummary({ rate, frames, channels, levels: [finest], squares }) {
+export function peaksSummary({ rate, frames, channels, levels: [finest], squares, peakFrames }) {
   const join = summaryFrames / blockFrames, blocks = Math.ceil(frames / summaryFrames)
   const min = new Float32Array(blocks), max = new Float32Array(blocks), rms = new Float32Array(blocks), peakAt = new Uint16Array(blocks)
   for (let b = 0; b < blocks; b++) {
@@ -38,7 +37,7 @@ export function peaksSummary({ rate, frames, channels, levels: [finest], squares
       const size = Math.max(-finest.min[i], finest.max[i])
       if (size > largest) {
         largest = size
-        peakAt[b] = Math.min((i - b * join) * blockFrames + blockFrames / 2, frames - b * summaryFrames - 1)
+        peakAt[b] = (i - b * join) * blockFrames + peakFrames[i]
       }
       sum += squares[i]
     }

@@ -12,24 +12,6 @@ meter: round 7 · last request 41,200 input tokens (cache 88%) · this turn 212,
     their sum is this turn's spend. An official client reports usage on its
     own stream in that client's scope, and its readings are not added here. *)
 
-(** Which provider requests of a turn carry the line. Read from the Keeper
-    TOML's [keeper.meter]; an absent key carries none. *)
-type mode =
-  | Every_round  (** ["every_round"]: every provider request of the turn. *)
-  | First_round  (** ["first_round"]: the turn's first request only. *)
-
-val mode_to_string : mode -> string
-
-val mode_of_string : string -> mode option
-(** [None] for any value but the two names. The Keeper TOML load refuses
-    such a value and names {!valid_mode_strings}. *)
-
-val valid_mode_strings : string list
-
-val carried_on_round : mode -> post_tool_round:bool -> bool
-(** Whether a request carries the line. [post_tool_round] is the assembly's
-    own answer to "this request follows this turn's tool results". *)
-
 type t
 (** What this turn's Agent Core responses reported, and when the turn began. *)
 

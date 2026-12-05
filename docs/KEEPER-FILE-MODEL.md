@@ -72,12 +72,11 @@ belongs to the `microvm` profile and must be explicit on Linux.
 `[exec.ssh.endpoints]` in `runtime.toml`. See
 [Choose a Keeper sandbox](KEEPER-USER-MANUAL.md#choose-a-keeper-sandbox).
 
-`meter` is `"every_round"` or `"first_round"`. It puts one line of the
-Keeper's own readings at the end of an Agent Core request: which request of
-the turn it is, the previous request's input size, this turn's tokens and
-cost, and the time since the turn began. `"first_round"` puts it on the
-turn's first request only. Without the key no request carries it; any other
-value fails the load. See
+`meter = true` puts one line of the Keeper's own readings at the end of
+every Agent Core request: which request of the turn it is, the previous
+request's input size, this turn's tokens and cost, and the time since the
+turn began. Absent or `false` carries none, and an official client attempt
+never carries it. A value that is not a boolean fails the load. See
 [RFC-keeper-sees-a-meter-each-step](rfc/RFC-keeper-sees-a-meter-each-step.md).
 
 `mention_targets` are exact direct-address tokens. `board_interests` are

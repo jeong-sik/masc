@@ -57,10 +57,10 @@ let keeper_toml_fields =
        axis until this one. *)
   ; "tools.deny", Field_string_array
   ; "skills.names", Field_string_array
-    (* Which provider requests carry the meter line
-       (docs/rfc/RFC-keeper-sees-a-meter-each-step.md). Absent carries none;
-       a value outside the two names fails the load. *)
-  ; "meter", Field_string
+    (* [true] puts the meter line on every Agent Core request of a turn
+       (docs/rfc/RFC-keeper-sees-a-meter-each-step.md). Absent or [false]
+       carries none. *)
+  ; "meter", Field_bool
   ]
 
 let keeper_toml_field_names = List.map fst keeper_toml_fields
@@ -226,14 +226,6 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
         raw
         (String.concat ", " valid_sandbox_profile_strings))
   in
-  let* meter =
-    closed "meter" Keeper_turn_meter.mode_of_string
-      ~invalid:(fun raw ->
-        Printf.sprintf
-          "invalid meter '%s' (allowed: %s)"
-          raw
-          (String.concat ", " Keeper_turn_meter.valid_mode_strings))
-  in
   let* network_mode =
     closed "network_mode" network_mode_of_string ~invalid:(fun raw ->
       Printf.sprintf
@@ -395,7 +387,7 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
       skill_names;
       attached_tool_allow;
       tool_deny;
-      meter;
+      meter = bool_ "meter";
       agent_core_env;
     }
 

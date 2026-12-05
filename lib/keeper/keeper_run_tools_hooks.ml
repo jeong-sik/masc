@@ -813,24 +813,21 @@ let assemble_hooks
                    of it. *)
                 (if post_tool_round
                  then Option.iter (record_block Prompt_block_id.Arrived_stimuli) (arrived_stimuli_text ()));
-                (* The Keeper's own readings for this turn, when its TOML asks
-                   for them. Only an Agent Core attempt carries the line: an
-                   official client takes this assembly once and runs its own
-                   tool loop on it, so the line would hold one stale reading,
-                   and that client's usage arrives in its own scope. *)
-                (match profile_defaults.Keeper_types_profile_defaults.meter with
-                 | None -> ()
-                 | Some mode ->
-                   (match !usage_report_of_attempt with
-                    | Some Runtime_execution.Client_usage_stream | None -> ()
-                    | Some Runtime_execution.Each_agent_core_response ->
-                      if Keeper_turn_meter.carried_on_round mode ~post_tool_round
-                      then
-                        record_block
-                          Prompt_block_id.Meter
-                          (Keeper_turn_meter.render
-                             acc.Keeper_run_tools_hook_accumulator.meter
-                             ~now:(Mtime_clock.now ()))));
+                (* The Keeper's own readings for this turn, on every request,
+                   when its TOML sets [meter = true]. Only an Agent Core
+                   attempt carries the line: an official client takes this
+                   assembly once and runs its own tool loop on it, so the line
+                   would hold one stale reading, and that client's usage
+                   arrives in its own scope. *)
+                (match profile_defaults.Keeper_types_profile_defaults.meter, !usage_report_of_attempt with
+                 | Some true, Some Runtime_execution.Each_agent_core_response ->
+                   record_block
+                     Prompt_block_id.Meter
+                     (Keeper_turn_meter.render
+                        acc.Keeper_run_tools_hook_accumulator.meter
+                        ~now:(Mtime_clock.now ()))
+                 | Some true, (Some Runtime_execution.Client_usage_stream | None)
+                 | (Some false | None), (Some _ | None) -> ());
                 let consumed_operator_note =
                   match Keeper_operator_note.pending ~config ~keeper:meta.name with
                   | None -> false

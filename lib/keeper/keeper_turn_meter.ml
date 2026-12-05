@@ -1,25 +1,3 @@
-type mode =
-  | Every_round
-  | First_round
-
-let mode_to_string = function
-  | Every_round -> "every_round"
-  | First_round -> "first_round"
-;;
-
-let all_modes = [ Every_round; First_round ]
-let valid_mode_strings = List.map mode_to_string all_modes
-
-let mode_of_string raw =
-  List.find_opt (fun mode -> String.equal (mode_to_string mode) raw) all_modes
-;;
-
-let carried_on_round mode ~post_tool_round =
-  match mode with
-  | Every_round -> true
-  | First_round -> not post_tool_round
-;;
-
 type last_request =
   | Unreported
   | Reported of Keeper_usage_resolution.sample

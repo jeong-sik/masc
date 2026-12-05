@@ -104,27 +104,6 @@ let test_an_unreported_cache_count_is_unknown () =
     (render meter)
 ;;
 
-let test_mode_names_round_trip () =
-  List.iter
-    (fun raw ->
-      match Meter.mode_of_string raw with
-      | Some mode -> check string "round trip" raw (Meter.mode_to_string mode)
-      | None -> failf "%s did not parse" raw)
-    Meter.valid_mode_strings;
-  check (list string) "the two names" [ "every_round"; "first_round" ] Meter.valid_mode_strings;
-  List.iter
-    (fun raw ->
-      check bool (Printf.sprintf "%S is refused" raw) true (Meter.mode_of_string raw = None))
-    [ ""; "off"; "Every_round"; "every round"; "first_round " ]
-;;
-
-let test_which_rounds_carry_the_line () =
-  check bool "every_round, first" true (Meter.carried_on_round Meter.Every_round ~post_tool_round:false);
-  check bool "every_round, after tools" true (Meter.carried_on_round Meter.Every_round ~post_tool_round:true);
-  check bool "first_round, first" true (Meter.carried_on_round Meter.First_round ~post_tool_round:false);
-  check bool "first_round, after tools" false (Meter.carried_on_round Meter.First_round ~post_tool_round:true)
-;;
-
 let () =
   run
     "keeper_turn_meter"
@@ -135,10 +114,6 @@ let () =
         ; test_case "no reported usage" `Quick test_no_reported_usage_leaves_the_totals_unknown
         ; test_case "missing cost" `Quick test_a_missing_cost_is_unknown
         ; test_case "unreported cache count" `Quick test_an_unreported_cache_count_is_unknown
-        ] )
-    ; ( "mode"
-      , [ test_case "names" `Quick test_mode_names_round_trip
-        ; test_case "rounds" `Quick test_which_rounds_carry_the_line
         ] )
     ]
 ;;

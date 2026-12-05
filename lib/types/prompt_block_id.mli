@@ -62,8 +62,8 @@
     [Meter] is one line of the Keeper's own readings: which provider request
     of its turn this is, the previous request's input size, this turn's
     tokens and cost, and the time since the turn began
-    ([Keeper_turn_meter]). A Keeper whose TOML sets no [keeper.meter] has
-    none. It is produced only on an Agent Core attempt
+    ([Keeper_turn_meter]). Only a Keeper whose TOML sets
+    [keeper.meter = true] has it, and only on an Agent Core attempt
     (docs/rfc/RFC-keeper-sees-a-meter-each-step.md). *)
 
 type t =
@@ -172,9 +172,8 @@ val injected_on_post_tool_round : t -> bool
     and a count of waiting chat requests is told again only when it rises.
 
     [Meter] answers [true]: it is a new reading on each request, not state
-    told again. Whether a round that follows tool results carries it is the
-    Keeper's [keeper.meter] setting, which the assembly reads; this answer
-    only lets it ride.
+    told again. A Keeper whose TOML sets [keeper.meter = true] carries it on
+    every request of an Agent Core attempt.
 
     [Temporal_summary] is one of those first-round blocks for the same
     reason, so the clock a Keeper reads is the one rendered for its turn's

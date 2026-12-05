@@ -1356,7 +1356,7 @@ let test_all_7_overlays () =
           let base = populated_model ~cols ~rows ~lang in
           (* 1. Palette: commands, keepers, models + geometry check *)
           let overlay_area = Rect.make ~x:0 ~y:1 ~w:cols ~h:(Int.max 0 (rows - 2)) in
-          let pal_r = Overlays.palette_modal_rect ~rect:overlay_area in
+          let pal_r = Overlay_palette.palette_modal_rect ~rect:overlay_area in
           Alcotest.(check bool) "Palette max height <= 22" true (pal_r.h <= 22);
           if cols >= 80 then
             Alcotest.(check bool) "Palette min width >= 74" true (pal_r.w >= 74);

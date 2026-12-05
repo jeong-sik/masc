@@ -693,9 +693,8 @@ export function QuotasTab(props: WorkspaceViewProps) {
       accountEmails,
       sortBy: pausedSortBy,
       causeFilter: 'all',
-      nowUnix,
     }),
-    [resolvedData, providerDisplayNames, accountEmails, pausedSortBy, nowUnix],
+    [resolvedData, providerDisplayNames, accountEmails, pausedSortBy],
   )
 
   const effectiveCauseFilter: QuotaRestCauseFilter =
@@ -711,9 +710,8 @@ export function QuotasTab(props: WorkspaceViewProps) {
           accountEmails,
           sortBy: pausedSortBy,
           causeFilter: effectiveCauseFilter,
-          nowUnix,
         })),
-    [basePausedGrouped, effectiveCauseFilter, resolvedData, providerDisplayNames, accountEmails, pausedSortBy, nowUnix],
+    [basePausedGrouped, effectiveCauseFilter, resolvedData, providerDisplayNames, accountEmails, pausedSortBy],
   )
 
   const togglePausedGroup = (provider: string) => {
@@ -1840,12 +1838,12 @@ export function QuotasTab(props: WorkspaceViewProps) {
                   ? html`
                       <span>일시 중지 런타임 (${pausedSummary.restingCount}/${pausedSummary.totalRegistered})</span>
                       <span class="mono tnum" style=${{ fontSize: 'var(--fs-11)', fontWeight: 500, color: 'var(--fg-2)' }}>
-                        ${pausedSummary.groupCount}개 계정 · 가용 ${pausedSummary.availableCount}
+                        ${pausedSummary.groupCount}개 계정
                       </span>
                     `
                   : html`
                       <span class="mono tnum" style=${{ fontSize: 'var(--fs-12)' }}>
-                        일시 중지 ${pausedSummary.restingCount}/${pausedSummary.totalRegistered} (${pausedSummary.groupCount}개 계정) · 가용 ${pausedSummary.availableCount}${globalSoonestRelease ? ` · ${soonestReleaseWords(globalSoonestRelease)}` : ''}
+                        일시 중지 ${pausedSummary.restingCount}/${pausedSummary.totalRegistered} (${pausedSummary.groupCount}개 계정)${globalSoonestRelease ? ` · ${soonestReleaseWords(globalSoonestRelease)}` : ''}
                       </span>
                     `}
               </span>

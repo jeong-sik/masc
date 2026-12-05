@@ -2519,11 +2519,9 @@ describe('workspaces/runtime', () => {
       accountEmails: emails,
       sortBy: 'release',
       causeFilter: 'all',
-      nowUnix: baseLocal,
     })
     expect(byRelease.summary.totalRegistered).toBe(8)
     expect(byRelease.summary.restingCount).toBe(6)
-    expect(byRelease.summary.availableCount).toBe(2)
     expect(byRelease.summary.groupCount).toBe(3)
     expect(byRelease.summary.hasPaymentRefused).toBe(true)
     expect(byRelease.summary.soonestUntil).toBe(baseLocal + 300)
@@ -2540,7 +2538,6 @@ describe('workspaces/runtime', () => {
       providerDisplayNames: displayNames,
       sortBy: 'count',
       causeFilter: 'all',
-      nowUnix: baseLocal,
     })
     expect(byCount.groups.map((g) => g.provider)).toEqual(['claude_a', 'gemini', 'codex'])
 
@@ -2549,7 +2546,6 @@ describe('workspaces/runtime', () => {
       providerDisplayNames: displayNames,
       sortBy: 'name',
       causeFilter: 'all',
-      nowUnix: baseLocal,
     })
     expect(byName.groups.map((g) => g.provider)).toEqual(['claude_a', 'gemini', 'codex'])
 
@@ -2558,7 +2554,6 @@ describe('workspaces/runtime', () => {
       providerDisplayNames: displayNames,
       sortBy: 'release',
       causeFilter: 'payment_refused',
-      nowUnix: baseLocal,
     })
     expect(onlyPayment.groups).toHaveLength(1)
     expect(onlyPayment.groups[0]!.provider).toBe('gemini')
@@ -2708,7 +2703,9 @@ describe('workspaces/runtime', () => {
     panelToggle.click()
     await flushUi(10)
     expect(panelToggle.getAttribute('aria-expanded')).toBe('false')
-    expect(panel.textContent).toContain('일시 중지 6/8 (3개 계정) · 가용 2')
+    // The overview above owns the usable count; the panel counts rests only.
+    expect(panel.textContent).toContain('일시 중지 6/8 (3개 계정)')
+    expect(panel.textContent).not.toContain('가용')
     expect(panel.querySelector('[data-testid="paused-group-gemini_acct"]')).toBeNull()
   })
 
@@ -2820,7 +2817,8 @@ describe('workspaces/runtime', () => {
 
       // Non-payment paused panel starts default-collapsed with 1-line summary bar
       expect(pausedToggle.getAttribute('aria-expanded')).toBe('false')
-      expect(pausedToggle.textContent).toContain('일시 중지 1/3 (1개 계정) · 가용 1')
+      expect(pausedToggle.textContent).toContain('일시 중지 1/3 (1개 계정)')
+      expect(pausedToggle.textContent).not.toContain('가용')
       expect(container.querySelector('[data-testid="paused-group-openai"]')).toBeNull()
       pausedToggle.click()
       await flushUi(15)

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { inspectCubaseProject } from '../studio-web/cubase-project.mjs'
 import { curveAt, eventGain } from '../studio-web/cubase-event-details.mjs'
 import { arrangeView, cubaseTrackColor, eventName } from '../studio-web/cubase-arrange.mjs'
-import { Reader, UnreadableLayout, archiveReader } from '../studio-web/cubase-archive.mjs'
+import { Reader, UnreadableLayout, archiveReader, byteClaims } from '../studio-web/cubase-archive.mjs'
 import { cubaseProject, defaultEventColors, float, string, uint } from './cubase-fixture.mjs'
 
 const second = 48000
@@ -63,6 +63,8 @@ for (const width of [4, 8]) {
       'fade going back in time': w => w.eventTail({ fadeOut: [[0, 1], [100, 0.5], [50, 0]] }),
       'fade point at no time': w => w.eventTail({ fadeIn: [[0, 0], [Infinity, 1]], odd: { range: [0, 100, 0, 1] } }),
       'fade ending away from its length': w => w.eventTail({ fadeIn: [[0, 0], [100, 1]], odd: { range: [0, 200, 0, 1] } }),
+      'fade ending a millionth off its length': w => w.eventTail({ fadeIn: [[0, 0], [100.0001, 1]], odd: { range: [0, 100, 0, 1] } }),
+      'negative color': w => w.eventTail({ color: 2n ** 64n - 1n }),
       'fade of no length': w => w.eventTail({ fadeIn: [[0, 0], [0, 1]] }),
       'fade of endless length': w => w.eventTail({ fadeIn: [[0, 0], [Infinity, 1]] }),
       'fade range not from zero': w => w.eventTail({ fadeIn: [[0, 0], [100, 1]], odd: { range: [1, 100, 0, 1] } }),
@@ -167,6 +169,64 @@ for (const width of [4, 8]) {
     assert.equal(result.timelineComplete, false)
   })
 
+  test('keeps a track\'s color unknown where its attributes cannot be read' + bits, () => {
+    for (const [name, attributes] of Object.entries({
+      'color past two bytes': [uint(1), Buffer.from('braF'), uint(1, 2), uint(0x10000, 8)],
+      'color kept as a float': [uint(1), Buffer.from('braF'), uint(4, 2), float(3)],
+      'unknown attribute kind': [uint(1), Buffer.from('xxxx'), uint(3, 2), uint(0, 8)],
+    })) {
+      const result = song(width, {}, w => { w.a.put(uint(1)); w.track('MAudioTrackEvent', 'Odd', [], 'MListNode', { attributes: () => w.a.put(...attributes) }) })
+      assert.deepEqual([result.tracks[0].colorIndex, result.timelineComplete], [null, false], name)
+      assert.equal(cubaseTrackColor(result, result.tracks[0], 'studio'), 'studio', name)
+    }
+  })
+
+  test('reads the project\'s colors after a last track that ends at its node' + bits, () => {
+    const result = song(width, {}, w => {
+      w.a.put(uint(2))
+      w.track('MAudioTrackEvent', 'Colored', [], 'MListNode', { color: 3 })
+      w.track('MAudioTrackEvent', 'Bare', [], 'MListNode', { attributes: null })
+    })
+    assert.deepEqual([result.eventColors?.length, result.tracks[0].colorIndex, result.tracks[1].colorIndex], [16, 3, null])
+  })
+
+  test('reads attributes once, however many tracks run into one list' + bits, () => {
+    // Every later track's attribute list holds one object entry, whose body
+    // runs on into the first track's list, which names a color.
+    const count = 30
+    const result = song(width, {}, w => {
+      const highBit = 1n << BigInt(width * 8 - 1), word = n => uint(n, width)
+      w.a.put(uint(count))
+      const trackClass = w.a.bytes.length
+      const nodes = [], tracks = []
+      w.track('MAudioTrackEvent', 'First', [], 'MListNode', { attributes: () => {
+        w.a.put(uint(1), Buffer.from('hold'), uint(2, 2))
+        const holderClass = w.a.bytes.length
+        w.a.object('XHolder', () => {
+          for (let k = 1; k < count; k++) nodes.push(w.a.object('MListNode', () => { w.a.put(string('Track ' + k)); w.domain(); w.a.put(uint(0)) }))
+          // Track headers, each with one entry skipping on to the shared list.
+          const parts = [], lengths = []
+          let at = w.a.bytes.length
+          const add = bytes => { parts.push(bytes); at += bytes.length }
+          for (const node of nodes) {
+            add(word(highBit | BigInt(trackClass)))
+            tracks.push(at); lengths.push(['track', parts.length, at]); add(word(0))
+            add(Buffer.alloc(26)); add(word(node)); add(uint(2)); add(Buffer.from('skip')); add(uint(2, 2)); add(word(highBit | BigInt(holderClass)))
+            lengths.push(['skip', parts.length, at]); add(word(0))
+          }
+          const shared = at
+          add(Buffer.from('braF')); add(uint(1, 2)); add(uint(5, 8))
+          for (const [kind, i, from] of lengths) parts[i] = word((kind === 'track' ? at : shared) - from - width)
+          w.a.put(Buffer.concat(parts))
+        })
+      } })
+      for (const at of tracks) w.a.ref(at)
+    })
+    assert.equal(result.tracks.length, count)
+    assert.equal(result.tracks.filter(t => t.colorIndex === 5).length, 1)
+    assert.equal(result.timelineComplete, false)
+  })
+
   test('reports a color past the project\'s colors as partial' + bits, () => {
     const event = song(width, {}, audioTrack(w => [() => w.audio(0, second, 0, () => w.clip('A', 'a.wav'), { color: 16 })]))
     assert.deepEqual([event.tracks[0].events[0].colorIndex, event.timelineComplete], [16, false])
@@ -239,13 +299,24 @@ test('reads an object header only as long as Cubase writes one', () => {
   assert.equal(object(8, 'M' + 'x'.repeat(253))().name, 'M' + 'x'.repeat(253))
   assert.throws(object(0, 'M' + 'x'.repeat(254)), UnreadableLayout)
   assert.throws(object(9, 'MEvent'), UnreadableLayout)
+  // Base classes are declared only in front of a new object, not of a
+  // reference back to one already written.
+  const first = Buffer.concat([uint(0xffffffff), string('MEvent'), uint(0, 2), uint(0)])
+  const bytes = Buffer.concat([first, uint(0xfffffffe), string('MBase'), uint(0, 2), uint(first.length - 4)])
+  const chunk = new Reader(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)), next = archiveReader(chunk, 4)
+  next(chunk)
+  assert.throws(() => next(chunk), UnreadableLayout)
 })
 
-// Paints a project once on a canvas that only counts calls, and gives the counts.
+// Paints a project once on a canvas that only records calls. Gives the path
+// call counts, the path points drawn in `ink`, and each box outline.
+const ink = '#777'
 function paintCalls(doc, width = 1000) {
-  const counts = { lineTo: 0, moveTo: 0 }
+  const counts = { lineTo: 0, moveTo: 0 }, path = [], boxes = []
   const ctx = new Proxy({}, {
-    get: (own, key) => key in own ? own[key] : key in counts ? () => { counts[key]++ } : () => {},
+    get: (own, key) => key in own ? own[key]
+      : key in counts ? (x, y) => { counts[key]++; if (own.strokeStyle === ink) path.push([key, x, y]) }
+      : key === 'strokeRect' ? (...rect) => boxes.push(rect) : () => {},
     set: (own, key, value) => { own[key] = value; return true },
   })
   ctx.canvas = { width }
@@ -266,12 +337,19 @@ function paintCalls(doc, width = 1000) {
       set innerHTML(html) { this.found = [...html.matchAll(/data-a="(\w+)"/g)].map(m => Object.assign(element(), { dataset: { a: m[1] } })) },
       querySelectorAll() { return this.found },
     }
-    const colors = () => ({ surface: '#111', bar: '#222', grid: '#333', secondary: '#444', accent: '#555', page: '#666', ink: '#777', tracks: ['#888'] })
+    const colors = () => ({ surface: '#111', bar: '#222', grid: '#333', secondary: '#444', accent: '#555', page: '#666', ink, tracks: ['#888'] })
     arrangeView(host, colors).show(doc)
     frame()
   } finally { Object.assign(globalThis, saved) }
-  return counts
+  return { ...counts, path, boxes }
 }
+
+// The drawn fade lines, each a list of [x, y] from a moveTo to the next.
+const lines = path => path.reduce((out, [op, x, y]) => {
+  if (op === 'moveTo') out.push([])
+  out.at(-1).push([x, y])
+  return out
+}, [])
 
 test('draws a fade once per column, however many copies of its part are stacked', () => {
   const copies = 300, points = 2000
@@ -293,4 +371,54 @@ test('draws a fade once per column, however many copies of its part are stacked'
   assert.equal(doc.tracks[0].events.length, copies)
   const counts = paintCalls(doc)
   assert.ok(counts.lineTo + counts.moveTo > 0 && counts.lineTo + counts.moveTo <= 1000, JSON.stringify(counts))
+})
+
+test('draws a fade where it plays, through the middle of each column', () => {
+  // 120 BPM: a second is 960 ticks. The event lasts 4 s with a 1 s fade-in and
+  // a 0.5 s fade-out; a later event covers its last 0.25 s.
+  const doc = song(4, {}, audioTrack(w => [
+    () => w.audio(0, 4 * second, 0, () => w.clip('A', 'a.wav'), { fadeIn: [[0, 0], [second, 1]], fadeOut: [[0, 1], [second / 2, 0]] }),
+    () => w.audio(3600, second, 0, () => w.clip('B', 'b.wav')),
+  ]))
+  const { path, boxes } = paintCalls(doc)
+  const [fadeIn, fadeOut] = lines(path)
+  // A box outline is drawn from its rounded start plus half a pixel, one pixel
+  // narrower than the event. The event starts at column 0.
+  const eventWidth = boxes[0][2] + 1, laterStart = boxes[1][0] - 0.5
+  const near = (x, expected) => Math.abs(x - expected) <= 1.5
+  // The wave area runs from 16 px below the row top to 4 px above its foot.
+  const bottom = boxes[0][1] - 2.5 + 46 - 4, top = bottom - 26
+  // The line through the fade-in's points meets the foot at the event's start,
+  // which it does only when each point is the curve at its column's middle.
+  const slope = (fadeIn[1][1] - fadeIn[0][1]) / (fadeIn[1][0] - fadeIn[0][0])
+  assert.ok(Math.abs(fadeIn[0][0] + (bottom - fadeIn[0][1]) / slope) < 0.01, JSON.stringify(fadeIn.slice(0, 2)))
+  assert.ok(fadeIn.every(([x]) => x % 1 === 0.5))
+  assert.ok(near(fadeIn.at(-1)[0], eventWidth / 4) && fadeIn.at(-1)[1] - top < 1, JSON.stringify(fadeIn.at(-1)))
+  // The fade-out starts at 3.5 s near full height and stops where the later event covers it.
+  assert.ok(near(fadeOut[0][0], eventWidth * 7 / 8) && fadeOut[0][1] - top < 1, JSON.stringify(fadeOut[0]))
+  assert.ok(near(fadeOut.at(-1)[0], laterStart), JSON.stringify([fadeOut.at(-1), laterStart]))
+})
+
+test('draws no part of a fade under a later event, nor a fade under two pixels', () => {
+  // The later event runs from 0.5 s to 1.25 s, over the start of the fade-in at 1 s.
+  const covered = song(4, {}, audioTrack(w => [
+    () => w.audio(960, 4 * second, 0, () => w.clip('A', 'a.wav'), { fadeIn: [[0, 0], [second, 1]] }),
+    () => w.audio(480, 0.75 * second, 0, () => w.clip('B', 'b.wav')),
+  ]))
+  const { path, boxes } = paintCalls(covered)
+  const [fadeIn] = lines(path), laterEnd = boxes[1][0] - 0.5 + boxes[1][2] + 1
+  assert.ok(Math.abs(fadeIn[0][0] - laterEnd) <= 1.5, JSON.stringify([fadeIn[0], laterEnd]))
+  const tiny = song(4, {}, audioTrack(w => [() => w.audio(0, 4 * second, 0, () => w.clip('A', 'a.wav'), { fadeIn: [[0, 0], [1, 1]] })]))
+  assert.equal(paintCalls(tiny).path.length, 0)
+})
+
+test('refuses a claim on any byte already taken, not only its first', () => {
+  const claim = byteClaims(100, 50, 'taken')
+  claim(110, 120)
+  assert.throws(() => claim(105, 115), UnreadableLayout)
+  assert.throws(() => claim(108, 125), UnreadableLayout)
+  claim(120, 130)
+  assert.throws(() => claim(100, 112), UnreadableLayout)
+  // The refused ranges' bytes before the overlap are taken too.
+  assert.throws(() => claim(100, 101), UnreadableLayout)
 })

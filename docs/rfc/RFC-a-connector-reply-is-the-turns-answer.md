@@ -138,6 +138,37 @@ val final : t -> Keeper_chat_blocks.connector_projection option
 
 Telegram·iMessage 는 이미 이렇게 동작하므로 네 커넥터 모두에 붙인다.
 
+### 4.5 나중 차례에 오는 결과 (#57328)
+
+12-05 Discord 에서 Keeper 에게 "백그라운드로 명령을 돌리고 끝나면 알려 달라"고 했다.
+Keeper 는 `Execute`(`run_in_background: true`)를 부르고 "끝나면 알려줄게"로 턴을 끝냈다.
+명령이 끝나자 Keeper 는 `tool_result_ready` 로 깨어 결과를 맞게 읽었다.
+그런데 깬 턴의 마지막 글은 운영자 화면에만 남았고, 채널에는 아무것도 오지 않았다.
+
+- **[사실]** 깨우는 값 `Tool_result_ready` 는 결과 기록(receipt) id 만 든다. `continuation_channel_of_payload` 가 `None` 을 돌려주므로 깬 턴에는 `continuation_channel` 이 없다(`keeper_event_stimulus.ml`).
+- **[사실]** 깬 턴은 커넥터 메시지에서 시작한 턴이 아니라 어댑터가 붙지 않는다. 마지막 글은 채널로 가지 않는다. 채널에 닿는 길은 `keeper_surface_post` 뿐이다.
+- **[사실]** 깬 턴의 입력에는 "reactive turn (external stimulus)" 와 깬 이유만 있다. 맥락 안의 전달 규칙은 앞 커넥터 턴의 `[Reply delivery]` 하나라서, Keeper 는 이번 마지막 글도 채널로 간다고 믿었다. 최근 대화에는 그 요청과 약속이 들어 있었다.
+- **[사실]** 맡긴 작업(owned job)은 이미 이 길을 갖고 있다. 부를 때 그 턴의 채널을 `completion_channel` 로 저장하고, `Owned_job_completed { oj_channel }` 로 깨운다. 깬 턴의 `keeper_surface_post` 는 `channel_id` 가 없으면 그 채널에 올린다.
+- **[결정]** 깬 턴의 글을 서버가 채널에 자동으로 올리지 않는다. 어디에 알릴지는 Keeper 가 맥락을 보고 정한다(운영자, 12-05).
+- **[결정]** 휴리스틱과 하드코딩을 쓰지 않는다(운영자, 12-05). 경로는 타입이 정한 값으로만 나른다.
+
+설계는 owned job 의 길을 따른다.
+
+1. 결과 기록은 그 결과를 만든 턴의 `Keeper_continuation_channel.t` 를 `origin` 으로 적는다. 채널이 없으면 이유를 단 `unrouted` 로 적는다. 필드가 필수라 결과를 쓰는 곳(백그라운드 `Execute`, Codex·official-client 가 받지 못한 결과, 예약 결과)이 모두 값을 정해야 컴파일된다.
+2. `Tool_result_ready` 는 receipt id 와 그 `origin` 을 같이 든다. 깬 턴은 owned job 과 같은 길로 `continuation_channel` 을 얻는다.
+3. 깬 턴의 입력 `### Autonomous Trigger` 아래에, 이 턴의 마지막 글이 운영자 화면에만 남는다는 사실과 일이 시작된 채널을 적는다. 턴이 시작된 종류를 빠짐없이 나눠 문장을 고르고, 문장은 `config/prompts/keeper.md` 에 둔다.
+
+버린 대안:
+
+| 대안 | 버린 이유 |
+|---|---|
+| 깬 턴의 마지막 글을 서버가 그 채널에 올린다 | 어디에 알릴지를 서버가 정한다. Keeper 가 맥락을 보고 고르는 규칙과 어긋난다. |
+| 끝날 때쯤으로 예약(schedule)을 걸게 한다 | 예약은 그때의 채널을 저장하지만, 끝나는 때를 짐작해야 한다. 안 끝났으면 다시 걸어야 하는 폴링이다. |
+| 최근 대화에서 마지막 커넥터 메시지로 채널을 짐작한다 | 휴리스틱이다. 작업이 오래 걸리면 그 사이 대화가 밀려 틀린 채널을 고른다. |
+| 깬 턴에 안내 문장만 더한다 | 채널을 맥락에서 찾아내야 한다. 위와 같은 짐작이 모델 안으로 옮겨 갈 뿐이다. |
+
+결과 기록과 event queue 의 저장 모양이 바뀐다. masc 는 옛 모양을 읽는 코드를 두지 않으므로 둘 다 새로 시작한다(`Fresh state required`).
+
 ## 5. 버린 대안
 
 | 대안 | 버린 이유 |

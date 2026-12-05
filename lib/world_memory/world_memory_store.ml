@@ -871,11 +871,18 @@ let lifecycle_priority = function
   | Molted -> 4
 ;;
 
+(* Lifecycle first, then the most recently written: the digest shows a
+   bounded prefix, and a hash order made that prefix an arbitrary sample.
+   The fact id only breaks ties so the order stays total. *)
 let sort_facts_by_priority (facts : world_fact list) =
   List.sort
     (fun (a : world_fact) (b : world_fact) ->
        let c = Int.compare (lifecycle_priority a.lifecycle) (lifecycle_priority b.lifecycle) in
-       if c <> 0 then c else String.compare a.fact_id b.fact_id)
+       if c <> 0
+       then c
+       else (
+         let c = Int.compare b.updated_seq a.updated_seq in
+         if c <> 0 then c else String.compare a.fact_id b.fact_id))
     facts
 ;;
 

@@ -90,50 +90,6 @@ export function decodeToolApprovalsWire(raw: unknown): readonly DecodedToolAppro
   return items
 }
 
-export interface StrictToolApprovalRow {
-  readonly approval_id: string
-  readonly keeper: string
-  readonly tool_call_id: string
-  readonly tool: string
-  readonly args: string
-  readonly question: string
-  readonly because: string
-  readonly asked_at: number | null
-  readonly timeout_sec: number | null
-}
-
-/**
- * Strict `/api/v1/keepers/tool-approvals` decoder used by control-plane actions
- * (`api/keeper.ts`) that require explicit `approval_id`, `keeper`, and `tool_call_id`
- * on every row and throw on schema violations.
- */
-export function decodeToolApprovalsStrict(raw: unknown): StrictToolApprovalRow[] {
-  if (!isRecord(raw) || !Array.isArray(raw.pending)) {
-    throw new Error('Invalid tool approval listing: pending must be an array')
-  }
-  return raw.pending.map((row): StrictToolApprovalRow => {
-    const record = isRecord(row) ? row : {}
-    if (typeof record.approval_id !== 'string' || record.approval_id.trim() === '') {
-      throw new Error('Invalid tool approval listing: approval_id must be a non-empty string')
-    }
-    if (typeof record.keeper !== 'string' || record.keeper.trim() === ''
-      || typeof record.tool_call_id !== 'string' || record.tool_call_id.trim() === '') {
-      throw new Error('Invalid tool approval listing: keeper and tool_call_id must be non-empty strings')
-    }
-    return {
-      approval_id: record.approval_id,
-      keeper: record.keeper,
-      tool_call_id: record.tool_call_id,
-      tool: typeof record.tool === 'string' ? record.tool : '',
-      args: typeof record.args === 'string' ? record.args : '',
-      question: typeof record.question === 'string' ? record.question : '',
-      because: typeof record.because === 'string' ? record.because : '',
-      asked_at: asFiniteNumber(record.asked_at),
-      timeout_sec: asFiniteNumber(record.timeout_sec),
-    }
-  })
-}
-
 const CLOSED_ASK_STATES = new Set([
   'answered',
   'resolved',

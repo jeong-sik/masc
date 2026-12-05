@@ -316,10 +316,24 @@ export type PoolRow =
 export interface PoolView {
   /** Pools with a queue first, then the fullest. Unread pools last. */
   readonly rows: readonly PoolRow[]
+  /** The rows to show at once, in the same order: pools running or queueing
+   *  a request, and pools no scheduler answered for. */
+  readonly busy: readonly PoolRow[]
+  /** Pools with nothing running and nothing waiting, in the same order. */
+  readonly idle: readonly PoolRow[]
   readonly active: number
   readonly max: number
   readonly queue: number
   readonly unread: number
+}
+
+/** A pool that runs nothing and has nothing waiting. A pool no scheduler
+ *  answered for is not idle: its counts are unknown. */
+function isIdle(row: PoolRow): boolean {
+  switch (row.kind) {
+    case 'read': return row.active === 0 && row.queue === 0
+    case 'unread': return false
+  }
 }
 
 function poolOrder(a: PoolRow, b: PoolRow): number {
@@ -361,5 +375,13 @@ export function poolView(pools: readonly ProviderAdmissionPool[]): PoolView {
         break
     }
   }
-  return { rows, active, max, queue, unread }
+  return {
+    rows,
+    busy: rows.filter((row) => !isIdle(row)),
+    idle: rows.filter(isIdle),
+    active,
+    max,
+    queue,
+    unread,
+  }
 }

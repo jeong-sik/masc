@@ -219,4 +219,18 @@ describe('requests running now', () => {
     expect(view).toMatchObject({ active: 5, max: 8, queue: 3, unread: 1 })
     expect(view.rows.at(-1)).toEqual({ kind: 'unread', pool: 'pool:2', runtimeIds: ['pool:2-rt'] })
   })
+
+  it('shows pools that run or wait at once and folds the ones with nothing to do', () => {
+    const view = poolView([
+      pool('pool:idle-a', { max_slots: 4, active: 0, available: 4, queue_length: 0 }),
+      pool('pool:busy', { max_slots: 4, active: 1, available: 3, queue_length: 0 }),
+      pool('pool:unread', null),
+      pool('pool:waiting', { max_slots: 2, active: 0, available: 2, queue_length: 1 }),
+      pool('pool:idle-b', { max_slots: 1, active: 0, available: 1, queue_length: 0 }),
+    ])
+    // An unread pool is not idle: its counts are unknown, so it stays in view.
+    expect(view.busy.map((r) => r.pool)).toEqual(['pool:waiting', 'pool:busy', 'pool:unread'])
+    expect(view.idle.map((r) => r.pool)).toEqual(['pool:idle-a', 'pool:idle-b'])
+    expect(view.busy.length + view.idle.length).toBe(view.rows.length)
+  })
 })

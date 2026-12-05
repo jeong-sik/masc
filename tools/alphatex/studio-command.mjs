@@ -10,6 +10,7 @@ import { auditionMidi } from './studio-audition-midi.mjs'
 import { nativeCommand, nativeEntries } from './studio-native.mjs'
 import { recordStudioDiagnostic } from './studio-diagnostics.mjs'
 import { applySourceEdits, blankBacking, describePerformance, importBacking, normalizeParts, performanceMidi, validatePartRoutes } from './studio-performance.mjs'
+import { importCubase } from './studio-cubase.mjs'
 
 const uuid = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/
 const directoryName = id => 'studio-' + id
@@ -48,7 +49,7 @@ async function loadMetadata(root, id) {
   if (typeof id !== 'string' || !uuid.test(id)) throw fault('invalid', 'Invalid Studio project ID')
   const folder = await directory(join(root, directoryName(id)))
   const info = JSON.parse(await readOwned(join(folder, 'info.json')))
-  if (info.id !== id || !['gp', 'midi', 'phrase', 'dawproject', 'audio'].includes(info.kind) || typeof info.title !== 'string') {
+  if (info.id !== id || !['gp', 'midi', 'phrase', 'dawproject', 'audio', 'cubase'].includes(info.kind) || typeof info.title !== 'string') {
     throw fault('invalid', 'Invalid Studio project metadata')
   }
   return { folder, info }
@@ -69,9 +70,31 @@ export async function studioList(projectRoot) {
   return projects.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id))
 }
 
-async function publishProject(root, info, document, { original, backingMidi, waveform }, markSaveEffect) {
+// A Cubase project keeps each imported CPR under its own hash with what was
+// made from it, so every revision names the source it was saved against.
+const cubaseSourceKey = original => hash(original)
+async function writeCubaseSource(folder, source) {
+  await mkdir(join(folder, 'sources'), { recursive: true, mode: 0o700 })
+  const target = join(folder, 'sources', source.key)
+  try { await lstat(target); return } catch (error) { if (error.code !== 'ENOENT') throw error }
+  const staging = await mkdtemp(join(folder, 'sources', '.import-'))
+  try {
+    await writeFile(join(staging, 'original'), source.original, { mode: 0o600 })
+    await writeFile(join(staging, 'backing.mid'), source.backing, { mode: 0o600 })
+    await writeFile(join(staging, 'arrangement.json'), JSON.stringify(source.arrangement), { mode: 0o600 })
+    try { await rename(staging, target) } catch (error) { if (error.code !== 'ENOTEMPTY' && error.code !== 'EEXIST') throw error }
+  } finally { await rm(staging, { recursive: true, force: true }) }
+}
+async function readCubaseSource(folder, key) {
+  if (typeof key !== 'string' || !/^[0-9a-f]{64}$/.test(key)) throw fault('invalid', 'Invalid Cubase source')
+  const base = join(folder, 'sources', key)
+  return { key, original: await readOwned(join(base, 'original')), backing: await readOwned(join(base, 'backing.mid')) }
+}
+
+async function publishProject(root, info, document, { original, backingMidi, waveform, cubase }, markSaveEffect) {
   const staging = await mkdtemp(join(root, '.studio-import-'))
   try {
+    if (cubase) await writeCubaseSource(staging, cubase)
     await writeFile(join(staging, 'info.json'), JSON.stringify(info), { mode: 0o600 })
     await writeFile(join(staging, 'document.json'), document, { mode: 0o600 })
     await link(join(staging, 'document.json'), join(staging, 'revision-' + hash(document)))
@@ -115,7 +138,7 @@ async function createProject(root, request, fork = null, markSaveEffect) {
       const waveform = await importStudioAudio(original)
       return createAudioProject(root, basename(sourceName, extension), sourceName, original, waveform, fullAudioEdit(waveform.frames))
     }
-    backing = await importBacking(sourceName, original)
+    backing = extension.toLowerCase() === '.cpr' ? await cubaseBacking(sourceName, original) : await importBacking(sourceName, original)
   }
   // Parse the generated performance before anything becomes visible in the library.
   const source = fork?.midi ?? importMidiSource(backing.bytes)
@@ -125,9 +148,12 @@ async function createProject(root, request, fork = null, markSaveEffect) {
   const projection = describePerformance(info, source)
   const parts = fork?.parts ?? (request.op === 'new' ? [{ id: randomUUID(), name: 'Part 1', channel: 0, notes: [] }] : [])
   validatePartRoutes(parts, projection.tracks)
+  const cubase = info.kind === 'cubase'
+    ? { key: cubaseSourceKey(original), original, backing: backing.bytes, arrangement: backing.arrangement ?? fork.arrangement } : null
   const document = Buffer.from(JSON.stringify({ parts, changes: source.changes, insertions: source.insertions,
-    ...(source.orders ? { orders: source.orders } : {}) }))
-  await publishProject(root, info, document, { original, backingMidi: info.kind === 'midi' ? null : backing.bytes }, markSaveEffect)
+    ...(source.orders ? { orders: source.orders } : {}), ...(cubase ? { source: cubase.key } : {}) }))
+  await publishProject(root, info, document, cubase ? { cubase }
+    : { original, backingMidi: info.kind === 'midi' ? null : backing.bytes }, markSaveEffect)
   return { id, title: info.title, kind: info.kind, revision: hash(document), parts,
     source: original === null ? null : { name: sourceName, data: original.toString('base64') }, ...projection }
 }
@@ -158,10 +184,32 @@ async function readProject(root, id, historicalRevision) {
     const audioEdit = checkedAudioEdit(doc.audioEdit, waveform.frames)
     return { folder, info, revision: hash(bytes), waveform, audioEdit }
   }
-  const original = info.kind === 'phrase' ? null : await readOwned(join(folder, 'original'))
-  const backing = info.kind === 'midi' ? original : await readOwned(join(folder, 'backing.mid'))
+  const cubase = info.kind === 'cubase' ? await readCubaseSource(folder, doc.source) : null
+  const original = cubase?.original ?? (info.kind === 'phrase' ? null : await readOwned(join(folder, 'original')))
+  const backing = cubase?.backing ?? (info.kind === 'midi' ? original : await readOwned(join(folder, 'backing.mid')))
   const midi = { ...importMidiSource(backing), changes: doc.changes, insertions: doc.insertions, ...(doc.orders ? { orders: doc.orders } : {}) }
-  return { folder, info, revision: hash(bytes), original, midi, parts: normalizeParts(doc.parts) }
+  return { folder, info, revision: hash(bytes), original, midi, parts: normalizeParts(doc.parts), ...(cubase ? { cubaseSource: cubase.key } : {}) }
+}
+
+async function cubaseBacking(name, original) {
+  try { return await importCubase(name, original) }
+  catch (error) { throw fault('invalid', error.message) }
+}
+
+// A Cubase project imported again becomes a new revision of the same project.
+// Parts added in Studio stay; the source tracks come from the new CPR.
+async function reimportCubase(state, request, markSaveEffect) {
+  if (state.info.kind !== 'cubase') throw fault('invalid', 'Import a Cubase project again only into a Cubase project')
+  const name = nameOf(request.name)
+  if (extname(name).toLowerCase() !== '.cpr') throw fault('invalid', 'Choose a Cubase project file')
+  const original = originalBytes(request.data)
+  const backing = await cubaseBacking(name, original)
+  const midi = importMidiSource(backing.bytes)
+  validatePartRoutes(state.parts, describePerformance(state.info, midi).tracks)
+  const key = cubaseSourceKey(original)
+  await writeCubaseSource(state.folder, { key, original, backing: backing.bytes, arrangement: backing.arrangement })
+  return saveDraft(state.folder, state.revision, { parts: state.parts, changes: midi.changes, insertions: midi.insertions,
+    ...(midi.orders ? { orders: midi.orders } : {}), source: key }, markSaveEffect)
 }
 
 // The first committed successor permanently identifies which writer won the CAS,
@@ -233,7 +281,7 @@ export async function studioCommand(projectRoot, request) {
     const bytes = await auditionMidi(Buffer.from(file.data, 'base64'), request.auditionRange)
     return { ...file, data: bytes.toString('base64') }
   }
-  if (request?.op !== 'save' && request?.op !== 'save-as') return dispatch(projectRoot, request)
+  if (!['save', 'save-as', 'reimport'].includes(request?.op)) return dispatch(projectRoot, request)
   // A failed publication syscall or a lost receipt after publication can
   // leave the user's edit visible. Keep the boundary local to this invocation.
   let disposition = 'rejected'
@@ -258,7 +306,7 @@ async function dispatch(projectRoot, request, markSaveEffect) {
     await mkdir(projectRoot, { recursive: true, mode: 0o700 })
     return createProject(await directory(projectRoot), request)
   }
-  if (!['open', 'save', 'save-as', 'export', 'waveform'].includes(request.op)) throw fault('invalid', 'Unknown Studio command')
+  if (!['open', 'save', 'save-as', 'export', 'waveform', 'reimport'].includes(request.op)) throw fault('invalid', 'Unknown Studio command')
   const root = await directory(projectRoot)
   if (typeof request.id === 'string' && request.id.startsWith('native-')) {
     if (request.op === 'waveform' || request.audioEdit !== undefined) throw fault('invalid', 'Audio edits require a WAV project')
@@ -266,18 +314,26 @@ async function dispatch(projectRoot, request, markSaveEffect) {
       midi, parts, info: { kind: 'midi', sourceName: basename(midi.name) }, original: Buffer.from(midi.original, 'base64'),
     }, markSaveEffect) })
   }
-  const state = await readProject(root, request.id, request.op === 'save-as' ? request.revision : undefined)
-  const { info, original } = state
-  if ((request.op === 'save' || request.revision !== undefined) && request.revision !== state.revision) {
-    throw fault('conflict', 'Project changed in another editor; reopen to use its latest revision')
+  let state = await readProject(root, request.id, request.op === 'save-as' ? request.revision : undefined)
+  if (['save', 'reimport'].includes(request.op) || request.revision !== undefined) {
+    if (request.revision !== state.revision) throw fault('conflict', 'Project changed in another editor; reopen to use its latest revision')
   }
+  if (request.op === 'reimport') {
+    if (Object.keys(request).some(key => !['op', 'id', 'revision', 'name', 'data'].includes(key))) throw fault('invalid', 'Unexpected import fields')
+    await reimportCubase(state, request, markSaveEffect)
+    state = await readProject(root, request.id)
+  }
+  const { info, original } = state
   if (info.kind === 'audio') return audioCommand(root, state, request, markSaveEffect)
   if (request.op === 'waveform' || request.audioEdit !== undefined) throw fault('invalid', 'Audio edits require a WAV project')
   const parts = request.parts === undefined ? state.parts : normalizeParts(request.parts)
   const midi = applySourceEdits(info.kind, state.midi, request.edits ?? [])
   const projection = describePerformance(info, midi)
   validatePartRoutes(parts, projection.tracks)
-  if (request.op === 'save-as') return createProject(root, request, { ...state, midi, parts }, markSaveEffect)
+  if (request.op === 'save-as') {
+    const arrangement = state.cubaseSource ? JSON.parse(await readOwned(join(state.folder, 'sources', state.cubaseSource, 'arrangement.json'))) : undefined
+    return createProject(root, request, { ...state, midi, parts, arrangement }, markSaveEffect)
+  }
   if (request.op === 'export') {
     if (request.format === 'original' && original !== null) return { name: info.sourceName, data: original.toString('base64') }
     if (request.format !== 'midi') throw fault('invalid', 'Choose an available export format')
@@ -286,7 +342,8 @@ async function dispatch(projectRoot, request, markSaveEffect) {
     return { name: info.title.replace(/[\\/]/gu, '-') + suffix, data: bytes.toString('base64') }
   }
   const revision = request.op === 'save' ? await saveDraft(state.folder, state.revision,
-    { parts, changes: midi.changes, insertions: midi.insertions, ...(midi.orders ? { orders: midi.orders } : {}) }, markSaveEffect) : state.revision
+    { parts, changes: midi.changes, insertions: midi.insertions, ...(midi.orders ? { orders: midi.orders } : {}),
+      ...(state.cubaseSource ? { source: state.cubaseSource } : {}) }, markSaveEffect) : state.revision
   return { id: info.id, title: info.title, kind: info.kind, revision, parts,
     source: original === null ? null : { name: info.sourceName, data: original.toString('base64') }, ...projection }
 }

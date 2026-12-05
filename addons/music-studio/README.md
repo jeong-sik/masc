@@ -55,6 +55,8 @@ For example, ask the invited Keeper, “기타 트랙 첫 마디를 읽고 점8�
 | `music_propose_arrangement` | Submit a named MIDI part and notes in the requested range for the musician to audition. |
 | `music_edit_audio` | Save WAV clip range, gain and fades at the inspected revision. |
 
+A Cubase project put in the library from Studio is shared the same way. Its MIDI tracks read as notes; its CPR stays unchanged, and parts a Keeper adds are kept with the project.
+
 Use a new part to arrange over a Guitar Pro score. At 480 PPQ a dotted eighth lasts 360 ticks and an eighth-note triplet lasts 160 ticks. After the Keeper saves, reopen the saved project in the editor to hear the arrangement and export MIDI. If a musician saved another change first, the Keeper receives a conflict and can reread the current version. After a lost write receipt, inspect the project before sending the phrase again.
 
 Disabling the Lane stops its worker. Songs stay in the workspace music library.

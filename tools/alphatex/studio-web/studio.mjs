@@ -90,6 +90,7 @@ export function mountStudio(host, bridge) {
           <form data-el="newForm"><input data-el="title" aria-label="새 프로젝트 제목" placeholder="새 프로젝트 제목"><button data-el="create" type="submit">새 MIDI 곡</button></form></div></details>
       <button data-el="import">파일 열기</button><input data-el="file" type="file" accept=".wav,.wave,.mid,.midi,.rmi,.rmid,.gp,.gpx,.gp3,.gp4,.gp5,.cpr,.dawproject" hidden>
       <details class="ms-popover ms-import-details" data-el="warnings" hidden><summary>가져오기 정보</summary><div><ul data-el="warningList"></ul></div></details>
+      <button data-el="cprShow" hidden>Cubase 편곡 보기</button>
       <button class="ms-primary" data-el="save">저장</button>
       <details class="ms-popover ms-keeper" data-el="keeperMenu" hidden></details>
       <details class="ms-popover ms-files" data-el="fileMenu"><summary aria-label="프로젝트 파일 작업" title="파일 작업">···</summary><div>
@@ -109,12 +110,14 @@ export function mountStudio(host, bridge) {
         <div data-el="recent"></div><button data-el="retryLibrary" hidden>목록 다시 읽기</button></section>
     </div>
     <section class="ms-cpr" data-el="inspect" hidden aria-label="Cubase 프로젝트">
-      <header><div><h3 data-el="cprTitle"></h3><p data-el="cprInfo"></p></div><button data-el="cprReturn">작업실로 돌아가기</button></header>
+      <header><div><h3 data-el="cprTitle"></h3><p data-el="cprInfo"></p></div>
+        <div class="ms-cpr-actions"><button data-el="cprLibrary" class="ms-primary" hidden>라이브러리에 넣기</button><button data-el="cprLibraryNew" hidden>새 프로젝트로 넣기</button>
+        <button data-el="cprReturn">작업실로 돌아가기</button></div></header>
       <div class="ms-cpr-view" data-el="cprArrange"></div>
       <p class="ms-cpr-coverage" data-el="cprCoverage" role="status"></p>
       <details class="ms-cpr-sections"><summary>프로젝트 섹션</summary><ul data-el="cprSections"></ul></details>
-      <p>Cubase에서 내보낸 MIDI 또는 DAWproject를 열면 음표를 편집할 수 있습니다.</p>
-      <button data-el="cprImport" class="ms-primary">편집할 파일 열기</button>
+      <p>라이브러리에 넣으면 MIDI 트랙을 들으며 새 파트를 더할 수 있고, 권한을 준 Keeper가 이 프로젝트를 읽습니다. 원본 CPR은 바뀌지 않습니다.</p>
+      <button data-el="cprImport">다른 파일 열기</button>
     </section>
     <section class="ms-audio" data-el="audio" aria-label="WAV 샘플 편집기" hidden></section>
     <section class="ms-document" data-el="document" hidden>
@@ -907,6 +910,7 @@ export function mountStudio(host, bridge) {
     ui.name.textContent = song.title
     ui.saved.textContent = dirty() ? '편집 중' : '저장됨'
     ui.original.hidden = !audio && !song.source
+    ui.cprShow.hidden = song.kind !== 'cubase' || !song.source
     ui.export.textContent = audio ? 'WAV 내보내기' : 'MIDI 내보내기'
     if (audio) {
       waveEditor.render(draft.audioEdit, busy, past.length > 0, future.length > 0)
@@ -1229,7 +1233,36 @@ export function mountStudio(host, bridge) {
   listen(ui.startImport, pickFile)
   listen(ui.refreshLibrary, library)
   listen(ui.retryLibrary, library)
-  function showCubase(doc, view) {
+  // A CPR shown from a file can go into the library: as a new revision of a
+  // Cubase project of the same title, or as a new project. One shown from the
+  // library is already there.
+  let cubaseFile = null
+  async function offerLibrary(file, title) {
+    cubaseFile = file
+    ui.cprLibrary.hidden = ui.cprLibraryNew.hidden = true
+    if (!file) return
+    const { projects } = await bridge.command({ op: 'list' })
+    if (!active() || cubaseFile !== file) return
+    file.target = projects.find(p => p.kind === 'cubase' && p.title === title) ?? null
+    ui.cprLibrary.textContent = file.target ? `'${file.target.title}' 의 새 revision 으로 넣기` : '라이브러리에 넣기'
+    ui.cprLibrary.hidden = false
+    ui.cprLibraryNew.hidden = !file.target
+  }
+  async function putInLibrary(asNew) {
+    const file = cubaseFile, data = bridge.encode(file.bytes)
+    if (asNew || !file.target) return open({ op: 'import', name: file.name, data })
+    const { revision } = await bridge.command({ op: 'open', id: file.target.id })
+    return open({ op: 'reimport', id: file.target.id, revision, name: file.name, data })
+  }
+  listen(ui.cprLibrary, () => operation(async () => { await putInLibrary(false); inspecting = false; render(); drawScore() }))
+  listen(ui.cprLibraryNew, () => operation(async () => { await putInLibrary(true); inspecting = false; render(); drawScore() }))
+  listen(ui.cprShow, () => operation(async () => {
+    const [parser, view] = await Promise.all([import('./cubase-project.mjs'), import('./cubase-arrange.mjs')])
+    const bytes = Uint8Array.from(atob(song.source.data), c => c.charCodeAt(0))
+    if (active()) showCubase(parser.inspectCubaseProject(bytes, song.source.name), view, null)
+  }))
+  function showCubase(doc, view, file) {
+    void offerLibrary(file, doc.name.replace(/\.cpr$/i, ''))
     endPreview()
     stop(false)
     waveEditor?.deactivate()
@@ -1269,10 +1302,10 @@ export function mountStudio(host, bridge) {
     if (!file) return
     void operation(async () => {
       if (file.name.toLowerCase().endsWith('.cpr')) {
-        let parser, doc, view
+        let parser, doc, view, bytes
         try {
           ;[parser, view] = await Promise.all([import('./cubase-project.mjs'), import('./cubase-arrange.mjs')])
-          const bytes = new Uint8Array(await file.arrayBuffer())
+          bytes = new Uint8Array(await file.arrayBuffer())
           doc = parser.inspectCubaseProject(bytes, file.name)
         } catch (error) {
           const reason = parser && error instanceof parser.CubaseProjectError ? error.code : 'read_failed'
@@ -1280,7 +1313,7 @@ export function mountStudio(host, bridge) {
           throw error
         }
         if (active()) {
-          showCubase(doc, view)
+          showCubase(doc, view, { name: file.name, bytes })
           diagnostic('cpr_open', ...parser.openedOutcome(doc))
         }
       } else {

@@ -424,6 +424,18 @@ stored; the files are read in the browser and are not uploaded. Uncompressed
 WAV, RF64/BW64 and AIFF/AIFC files are read. A file at another sample rate
 than its clip is reported and not drawn.
 
+Choose **라이브러리에 넣기** to keep the project in the workspace music library
+as a Cubase project. Studio stores the CPR unchanged with MIDI of the notes its
+MIDI parts play, which Studio plays and Keepers read as read-only tracks. Notes
+of one pitch that overlap on a track go to a further layer of that track, and a
+tempo ramp plays as a step every sixteenth note. Parts added in Studio or by a
+Keeper are kept with the project. Putting the same CPR in again, after editing
+it in Cubase, makes a new revision of the Cubase project of the same title and
+keeps the added parts; **새 프로젝트로 넣기** starts another project instead.
+**Cubase 편곡 보기** shows a library Cubase project as an arrangement. In the
+TUI, `:import FILE.cpr` puts a project in the library and `:open FILE.cpr`
+only shows it.
+
 To edit the notes from a Cubase project, use **File → Export → DAWproject**
 in Cubase editions with that export, or export a Standard MIDI File. Open the
 result in Studio. Supported beat-based MIDI clips open in the piano roll with

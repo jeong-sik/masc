@@ -166,7 +166,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
-function classifyHttpError(status: number, body: unknown): ApiError {
+export function classifyHttpError(status: number, body: unknown): ApiError {
   let code: string | null = null
   let message = `HTTP ${status}`
   let field: string | undefined

@@ -818,7 +818,7 @@ let keeper_memory_search_with_outcome
     let all_stores () =
       match search_current ~config ~keepers_dir ~meta ~query ~limit:(Some limit) with
       | Error _ as error -> error
-      | Ok (snapshot, { matches = fact_matches; total = fact_total; verification; coverage = current_coverage; _ }) ->
+      | Ok (snapshot, { facts; matches = fact_matches; total = fact_total; verification; coverage = current_coverage; _ }) ->
         (
            (* An absorbed fact names the claim that now says it. When that
               claim answers this search too, the absorbed fact says the same
@@ -841,7 +841,7 @@ let keeper_memory_search_with_outcome
                fact_matches
            in
            let left, unavailable =
-             match read_left ~keepers_dir ~keeper_id:meta.name ~current:(current_facts snapshot) with
+             match read_left ~keepers_dir ~keeper_id:meta.name ~current:facts with
              | Ok left -> Some left, None
              | Error error -> None, Some error
            in

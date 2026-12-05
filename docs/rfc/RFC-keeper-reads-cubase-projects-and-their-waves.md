@@ -99,7 +99,6 @@ related: []
 |---|---|
 | `original` | CPR 바이트 그대로 |
 | `backing.mid` | SMF type 1, 480 PPQ. 템포 맵, 박자, CPR 의 MIDI·악기 트랙마다 한 트랙. 음표는 파트 시작 − offset + 음표 위치의 절대 tick 이고, 음소거한 파트의 음표는 넣지 않는다 |
-| `arrangement.json` | CPR 트랙과 이벤트의 요약(§2.2). Keeper 와 Studio 가 같이 읽는다 |
 | `waves/` | 클립 파일마다 파형 요약(§2.3) |
 | `info.json` | kind `cubase`, 제목, 원본 이름, CPR reader 가 partial 이면 `warnings` |
 | `document.json` | 다른 kind 와 같다. 더한 파트(Keeper 가 제안해 적용한 것)가 들어간다 |
@@ -110,7 +109,7 @@ related: []
 
 다시 넣기: 요청이 `project_id` 를 가지면 그 `cubase` 프로젝트의 새 revision 을 만든다.
 
-- `original`, `backing.mid`, `arrangement.json` 을 바꾸고, `document.json` 의 더한 파트는 그대로 둔다.
+- `original`, `backing.mid` 를 바꾸고, `document.json` 의 더한 파트는 그대로 둔다.
 - revision 은 지금처럼 compare-and-swap 으로 올린다. 그사이 다른 저장이 있었으면 conflict 다.
 - Studio 는 같은 원본 이름의 `cubase` 프로젝트가 있으면 "새 revision 으로 넣기" 와 "새 프로젝트로 넣기" 를 묻는다.
 
@@ -120,7 +119,10 @@ Studio:
 - 라이브러리의 `cubase` 프로젝트를 열면 `original` 을 받아 같은 편곡 화면을 그린다. `waves/` 가 있으면 폴더를 고르지 않고 파형을 그린다.
 - 더한 파트는 편곡 화면 아래 트랙으로 보인다. piano roll 로 고칠 수 있다.
 
-### 2.2 `arrangement.json`
+### 2.2 편곡 요약
+
+CPR 트랙과 이벤트의 요약이다. Keeper 와 Studio 가 같이 읽는다. 파일로 두지 않고 요청마다 `original` 에서 읽는다. 저장해 두면 reader 가 바뀐 뒤에도 옛 요약이 남는다. 같은 CPR 을 다시 넣어도 같은 해시라 바뀌지 않았다(#57481). 가장 큰 로컬 CPR 도 34 ms 에 읽힌다.
+
 
 ```json
 {
@@ -129,8 +131,8 @@ Studio:
     { "index": 7, "name": "Guitar", "kind": "Audio", "depth": 0, "color": "#41dbdb",
       "events": [
         { "index": 0, "type": "audio", "start_tick": 7680, "end_tick": 9600,
-          "name": "Take 1", "clip": "Guitar_20", "file": "Guitar_20.wav",
-          "muted": false, "volume_db": 0, "fade_in_s": 0.004, "fade_out_s": 0.004,
+          "name": "Take 1", "clip": "Take_01", "file": "Take_01.wav",
+          "muted": false, "layer": -1, "volume_db": 0, "fade_in_s": 0.004, "fade_out_s": 0.004,
           "color": null, "wave": "c3" }
       ] }
   ],
@@ -182,7 +184,7 @@ host 가 읽는 파일은 이렇게 제한한다.
 |---|---|---|
 | `music_inspect` | `project_id` | `cubase` 면 위와 같은 트랙 목록(MIDI 트랙은 `music_read_notes` 로 읽는 id), 그리고 `cubase: { track_count, event_count, waves: { ready, missing }, warnings }` |
 | `music_read_events` | `project_id`, `revision`, `track_index`, 선택 `start_tick`·`end_tick`, `offset` | 그 트랙의 이벤트 쪽. §2.2 의 칸 그대로 |
-| `music_read_waveform` | `project_id`, `revision`, `track_index`, `start_tick`, `end_tick`, `columns`(1~256) | 열마다 `{ tick, peak_db, rms_db }`. 그 트랙에서 실제로 들리는 소리다. 겹친 이벤트는 위에 있는 것, 이벤트 볼륨과 fade 를 곱하고, 음소거한 이벤트는 무음. 요약이 없는 파일은 §2.3 의 제한 안에서 그 자리에서 만든다. 읽지 못한 파일의 구간은 `missing`·`remote` 처럼 까닭을 적는다 |
+| `music_read_waveform` | `project_id`, `revision`, `track_index`, `start_tick`, `end_tick`, `columns`(1~256) | 열마다 `{ tick, peak_db, rms_db }`. 그 트랙에서 실제로 들리는 소리다. 겹친 이벤트는 위에 있는 것만 들리고, 이벤트 볼륨과 fade 를 곱한다. 위아래는 Cubase 가 이벤트마다 저장한 layer 로 정하고, 같으면 목록에서 나중 것이 위다. 음소거한 이벤트는 무음이고, 위에 있으면 아래도 가린다. 오디오 파트는 위에 있으면 창 전체로 아래를 가리고, 음소거한 파트는 아무것도 가리지 않는다(#57481). 요약이 없는 파일은 §2.3 의 제한 안에서 그 자리에서 만든다. 읽지 못한 파일의 구간은 `missing`·`remote` 처럼 까닭을 적는다 |
 
 - 세 도구 모두 지금처럼 초대받은 Keeper 만 쓸 수 있다.
 - `music_read_waveform` 은 수로 준다. 이미지는 주지 않는다. Keeper 는 수로 박자 위치, 무음, 커지는 곳을 찾는다.
@@ -200,7 +202,7 @@ host 가 읽는 파일은 이렇게 제한한다.
 
 각 단계는 PR 하나이고 앞 단계 위에 쌓는다. CPR reader stack #57206 이 먼저 들어간다.
 
-1. kind `cubase`. 가져오기(Dashboard 버튼, TUI `:import`), `backing.mid`, `arrangement.json`, 다시 넣기를 만든다. Studio 가 라이브러리의 `cubase` 프로젝트를 연다. `music_inspect`·`music_read_notes` 가 그 MIDI 트랙을 읽는다.
+1. kind `cubase`. 가져오기(Dashboard 버튼, TUI `:import`), `backing.mid`, 편곡 요약, 다시 넣기를 만든다. Studio 가 라이브러리의 `cubase` 프로젝트를 연다. `music_inspect`·`music_read_notes` 가 그 MIDI 트랙을 읽는다.
    → 확인: 로컬 CPR 205개를 넣는다. backing 의 음표 수가 reader 의 음소거 안 한 음표 수와 같은지, 원본이 바이트 그대로인지 본다.
 2. `music_read_events`.
    → 확인: Cubase DAWproject 두 개와 이벤트 위치·길이·이름·음소거·fade·색을 견준다(§1 의 비교 도구).
@@ -209,6 +211,11 @@ host 가 읽는 파일은 이렇게 제한한다.
    → 결과(2026-12-06): 205개 프로젝트, 파일 8,013개 중 477개를 읽었고 7,160개는 내려받지 않은 파일, 376개는 찾지 못했다. 실패 0. 호출마다 3초 안이다. 돌린 뒤에도 dataless 파일은 그대로였다.
 4. `music_read_waveform`.
    → 확인: 클릭 트랙처럼 박이 알려진 오디오에서 열의 최댓값이 박 위치에 오는지 본다.
+   → 겹침 확인(2026-12-06, #57481): 복사한 프로젝트에서 클릭 이벤트 둘을 겹치고 Cubase Audio Mixdown 을 네 번 냈다.
+     - 위아래는 목록 순서가 아니라 이벤트 꼬리의 부호 있는 정수(layer)가 정한다. Move to Back 은 -2, Move to Front 는 0 으로 바꿨다. 편집으로 만든 이벤트는 -1 이다.
+     - 음소거한 이벤트를 위에 두면 그 구간이 조용해진다.
+     - 파트도 속성 목록 뒤에 layer 를 둔다. 이벤트 하나를 파트로 만들고 창을 그 이벤트 너머로 늘이자, 맨 앞(1)의 파트는 빈 자리까지 아래 이벤트를 가렸다. 음소거하자 아무것도 가리지 않았고, 맨 뒤(-2)로 보내자 위 이벤트가 소리 났다.
+     - 저장한 여섯 상태를 4박마다 읽은 피크가 mixdown 과 모든 창에서 같다. 고치기 전 코드는 이벤트 상태 하나와 파트 상태 둘을 틀렸다.
    → 결과(2026-12-06): 로컬 클릭 트랙 전체를 16분음표 한 칸씩 읽었다. 543박 모두 박 칸에 피크가 있고, 다른 칸에는 없다. 칸은 첫 순간이 놓인 프레임부터 센다. 블록보다 좁은 칸은 블록 안 위치를 가릴 수 없어서, 닿는 블록을 모두 센다.
 5. 편곡 요청을 `cubase` 프로젝트에 건다. 오디오 트랙 원본과 드럼 제안을 받는다.
    → 확인: 실제 Keeper 하나에 로컬 CPR 의 구간을 요청해 제안·들어 보기·적용까지 간다.
@@ -218,6 +225,10 @@ host 가 읽는 파일은 이렇게 제한한다.
 - Studio 에서 오디오 트랙은 들리지 않는다. 오디오를 라이브러리에 복사하지 않기 때문이다. 들어 보기에 오디오가 필요하면 다음 RFC 다.
 - 저장된 파형 요약은 1024 프레임 단계다. Keeper 가 그보다 잘게 읽을 일은 아직 없다.
 - 템포 ramp 는 16분음표 단위로 끊긴다.
+- crossfade 는 아직 읽지 않는다. Cubase 로 확인한 동작(2026-12-06)은 이렇다.
+  - crossfade 로 이은 두 이벤트는 겹친 구간에서 함께 소리 난다. 각자 fade 를 곱한 소리를 더한다. 박마다 읽은 mixdown 피크가 두 클릭 진폭의 합과 같았다.
+  - CPR 에는 나중 이벤트의 `vPFC` 속성에 앞 이벤트를 가리키는 참조로 들어 있다.
+  - 지금은 위 이벤트 하나만 소리 난다고 보므로 그 구간을 작게 읽는다. 요약으로는 두 소리를 더한 피크의 상한만 안다. 이것을 어떻게 낼지는 다음 단계에서 정한다.
 - 브라우저와 MASC host 가 다른 기기면 host 는 오디오 파일을 읽지 못한다. 그때는 폴더를 골라 `put_waves` 로 올린다.
 - 내려받지 않은 파일은 Finder 에서 내려받기 전까지 파형이 없다. 로컬에서는 클립 파일의 89% 가 그렇다.
 - 파일 내용이 바뀌어도 크기와 수정 시각이 같으면 남은 요약을 쓴다.

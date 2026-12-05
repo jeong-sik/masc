@@ -572,7 +572,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       } })
       return jsonResponse({ ...envelope, data: { scope: { kind: 'world' }, revisions: [] } })
     })
-    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await renderDive(container)
     const view = within(container)
     fireEvent.click(await view.findByRole('tab', { name: '관계도' }))
     const trigger = await view.findByTestId('world-scope-bundles')

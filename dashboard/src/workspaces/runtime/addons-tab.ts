@@ -46,7 +46,7 @@ import {
   detachDeletesDeclaration,
   detachDeclarationOutcome,
 } from './addon-detach'
-import { rackOf } from './addon-rack'
+import { configurationOf, rackOf } from './addon-rack'
 import { AddonModuleFacts, AddonRackView } from './addon-rack-view'
 import { actionSchemaOf, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
 import { isActiveMusicLane, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
@@ -459,11 +459,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
     void loadBrowserLane()
   }
 
-  const requestDetach = (instanceId: string, title: string) => {
+  const requestDetach = (instance: LaneAddonInstanceRow) => {
+    const instanceId = instance.instance_id
     const target: DetachTarget = {
       instanceId,
-      name: title,
+      name: instance.title,
       sourcePath: selectedModule?.instance?.instance_id === instanceId ? selectedModule.sourcePath : null,
+      ownedByDeclaration: configurationOf(instance) !== null,
     }
     if (detachDeletesDeclaration(target)) setDetachConfirm(target)
     else void handleDetach(instanceId)
@@ -820,7 +822,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               `}
               ${selectedAttached && html`<button type="button" class="btn-ghost" onClick=${() => void handleObserve(selectedInstance.instance_id)}>관측</button>`}
               ${selectedAttached && canAdminAddons && html`
-                <button type="button" class="btn-ghost" style=${{ color: 'var(--err-fg)' }} onClick=${() => requestDetach(selectedInstance.instance_id, selectedInstance.title)}>Detach</button>
+                <button type="button" class="btn-ghost" style=${{ color: 'var(--err-fg)' }} onClick=${() => requestDetach(selectedInstance)}>Detach</button>
               `}
             </div>
           </div>

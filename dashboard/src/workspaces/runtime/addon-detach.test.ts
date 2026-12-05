@@ -7,13 +7,20 @@ import {
   detachDeclarationOutcome,
 } from './addon-detach'
 
-const declared = { instanceId: 'inst-1', name: 'browser-ego', sourcePath: '/decl/browser-ego.toml' }
-const manual = { instanceId: 'inst-2', name: 'quiz', sourcePath: null }
+const declared = { instanceId: 'inst-1', name: 'browser-ego', sourcePath: '/decl/browser-ego.toml', ownedByDeclaration: true }
+const manual = { instanceId: 'inst-2', name: 'quiz', sourcePath: null, ownedByDeclaration: false }
+// Before the first configuration pulse the declaration list is empty, but the
+// instance row already names its owner, and the server deletes that file.
+const ownedBeforeListLoads = { instanceId: 'inst-3', name: 'browser-ego', sourcePath: null, ownedByDeclaration: true }
 
 describe('addon detach guard', () => {
   it('asks only for a declared install', () => {
     expect(detachDeletesDeclaration(declared)).toBe(true)
     expect(detachDeletesDeclaration(manual)).toBe(false)
+  })
+
+  it('asks when the instance row names an owner the declaration list has not loaded', () => {
+    expect(detachDeletesDeclaration(ownedBeforeListLoads)).toBe(true)
   })
 
   it('names the target and the declaration deletion', () => {

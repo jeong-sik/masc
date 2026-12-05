@@ -12,11 +12,20 @@ export const DECLARATION_DELETED_NOTICE = '선언 파일이 지워집니다'
 export interface DetachTarget {
   readonly instanceId: string
   readonly name: string
+  /** The declaration file the declaration list shows for this module. */
   readonly sourcePath: string | null
+  /** The instance row names the declaration that owns it (`configuration`). */
+  readonly ownedByDeclaration: boolean
 }
 
-/** A declared install owns a declaration file; a manual instance does not. */
-export const detachDeletesDeclaration = (target: DetachTarget): boolean => target.sourcePath !== null
+/**
+ * The server removes the declaration when the instance has a configuration
+ * owner, whether or not the declaration list has loaded it yet: before the
+ * first configuration pulse the list is empty and `sourcePath` is null while
+ * the instance row already names its owner. Either one asks first.
+ */
+export const detachDeletesDeclaration = (target: DetachTarget): boolean =>
+  target.sourcePath !== null || target.ownedByDeclaration
 
 export const detachConfirmText = (target: DetachTarget): string =>
   `${target.name} (${target.instanceId}) 을(를) Detach 합니다. ${DECLARATION_DELETED_NOTICE}.`

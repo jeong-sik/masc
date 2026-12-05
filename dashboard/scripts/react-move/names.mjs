@@ -93,5 +93,22 @@ export const DOM_EVENTS = {
   onpaste: 'onPaste',
 }
 
+/**
+ * The DOM's event type -> React's type for the same event: [name react exports, name it is imported under].
+ * React's names repeat the DOM's, so each is imported under an alias and the DOM's stays usable for addEventListener.
+ * @type {Record<string, [string, string]>}
+ */
+export const EVENT_TYPES = {
+  Event: ['SyntheticEvent', 'SyntheticEvent'],
+  KeyboardEvent: ['KeyboardEvent', 'ReactKeyboardEvent'],
+  MouseEvent: ['MouseEvent', 'ReactMouseEvent'],
+  FocusEvent: ['FocusEvent', 'ReactFocusEvent'],
+  PointerEvent: ['PointerEvent', 'ReactPointerEvent'],
+  DragEvent: ['DragEvent', 'ReactDragEvent'],
+  ClipboardEvent: ['ClipboardEvent', 'ReactClipboardEvent'],
+  WheelEvent: ['WheelEvent', 'ReactWheelEvent'],
+  SubmitEvent: ['SubmitEvent', 'ReactSubmitEvent'],
+}
+
 /** Elements whose onChange means the same thing in Preact and React. */
 export const SAME_CHANGE_INPUT_TYPES = new Set(['checkbox', 'radio', 'file', 'color', 'date', 'time', 'datetime-local', 'month', 'week'])

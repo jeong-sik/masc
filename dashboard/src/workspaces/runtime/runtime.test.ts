@@ -2235,6 +2235,92 @@ describe('workspaces/runtime', () => {
     expect((await bindingInput()).value).toBe(otherBinding)
   })
 
+  it('lists a package whose pinned image the engine cannot confirm apart from installed packages with its reason before any preview, and keeps Attach off for it (#57273)', async () => {
+    const readyPath = '/w/.masc/packages/ready-curator-0.1.0/lane.toml'
+    const pinnedPath = '/w/.masc/packages/output-statistics-0.1.0/lane.toml'
+    const reason = 'Add-on Docker image inspect failed: exit 1: Error response from daemon: No such image: sha256:387013b9…'
+    let attachPosts = 0
+    let addonsReads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (init?.method === 'POST' && url === '/api/v1/lane-addons/attach') {
+        attachPosts++
+        return jsonResponse({ instance_id: 'i-none' })
+      }
+      if (url.startsWith('/api/v1/lane-addons/package-catalog')) {
+        return jsonResponse({
+          root: '/w/.masc/packages',
+          entries: [
+            { kind: 'package', manifest_path: pinnedPath, id: 'output-statistics', title: 'Output statistics', revision: '0.1.0', description: null, image: { state: 'unverified', detail: reason } },
+            { kind: 'package', manifest_path: readyPath, id: 'ready-curator', title: 'Ready curator', revision: '0.1.0', description: null, image: { state: 'available' } },
+            { kind: 'issue', path: '/w/.masc/packages/broken/lane.toml', message: 'id = [' },
+          ],
+        })
+      }
+      if (url.startsWith('/api/v1/lane-addons/package-preview')) {
+        const path = new URL(url, 'http://masc.test').searchParams.get('manifest_path')
+        return jsonResponse({
+          manifest_path: path,
+          package: { title: path === pinnedPath ? 'Output statistics' : 'Ready curator', binding_schema: null },
+          execution: {
+            kind: 'container',
+            image: path === pinnedPath
+              ? { state: 'unverified', detail: reason }
+              : { state: 'available', digest: 'sha256:fixture' },
+          },
+        })
+      }
+      if (url === '/api/v1/lane-addons') {
+        addonsReads++
+        return jsonResponse({ configuration: null, instances: [], rows: [], coverage: [] })
+      }
+      if (url.startsWith('/api/v1/lane-addons')) {
+        return jsonResponse({ configuration: null, instances: [], rows: [], coverage: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) {
+        return jsonResponse({ ok: false, error: 'not attached' }, 503)
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(
+      html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    await vi.waitFor(() => expect(addonsReads).toBeGreaterThan(0))
+    await flushUi(10)
+    const button = (text: string, index = 0) => vi.waitFor(() => {
+      const buttons = Array.from(container.querySelectorAll('button'))
+      const found = buttons.filter((b) => b.textContent?.trim() === text)[index]
+      expect(found, `"${text}" button among ${JSON.stringify(buttons.map((b) => b.textContent?.trim()))}`).toBeInstanceOf(HTMLButtonElement)
+      return found as HTMLButtonElement
+    })
+
+    ;(await button('패키지 탐색')).click()
+    // The reason is read from the catalog itself, before any preview: the
+    // pinned package is not counted among the installed packages.
+    await vi.waitFor(() => expect(container.textContent).toContain('이미지를 확인할 수 없는 패키지 (1)'))
+    expect(container.textContent).toContain('설치된 패키지 (1)')
+    expect(container.textContent).toContain('거절된 매니페스트 (1)')
+    expect(container.textContent).toContain(reason)
+    const unverified = container.querySelectorAll('[data-testid="addon-catalog-image-unverified"]')
+    expect(unverified).toHaveLength(1)
+    expect(unverified[0]?.textContent).toContain('output-statistics @ 0.1.0')
+    // Installed rows come first, so the pinned package owns the second preview button.
+    ;(await button('미리보기', 1)).click()
+    await vi.waitFor(() => expect(container.textContent).toContain('Output statistics (container)'))
+    const attach = await button('Attach')
+    expect(attach.disabled).toBe(true)
+    expect(container.querySelector('[data-testid="addon-attach-image-unverified"]')?.textContent).toContain(reason)
+    attach.click()
+    await flushUi(30)
+    expect(attachPosts).toBe(0)
+    // A package whose image the engine confirmed still offers Attach.
+    ;(await button('미리보기', 0)).click()
+    await vi.waitFor(() => expect(container.textContent).toContain('Ready curator (container)'))
+    expect((await button('Attach')).disabled).toBe(false)
+  })
+
   it('paces metric retries by the server floor and increasing local backoff until the account changes', async () => {
     setObserverSseInstanceId(observerHeaders['x-masc-sse-instance-id'])
     const fetchImpl = vi.fn<typeof fetch>()

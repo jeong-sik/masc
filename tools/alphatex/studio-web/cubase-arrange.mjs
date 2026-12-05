@@ -207,9 +207,23 @@ function label(ctx, text, x, y, room) {
   ctx.restore()
 }
 
-// Cubase labels an audio event with its own name, which starts as its clip's.
-function eventName(event) {
-  return event.type === 'audio' ? event.name || event.clip.name : event.name || ''
+// Cubase labels an audio event with its clip's name, or with its own name
+// and the clip's in brackets once the two differ.
+export function eventName(event) {
+  if (event.type !== 'audio') return event.name || ''
+  return event.name && event.name !== event.clip.name ? `${event.name} (${event.clip.name})` : event.clip.name
+}
+
+// Cubase draws a track that has no color of its own, and its events, in this
+// grey; its DAWproject export gives it as the color of such a track.
+const uncoloredTrack = '#929395'
+
+// A track's color as Cubase draws it, from the project's event colors. Where
+// those could not be read, the row keeps Studio's own color.
+export function cubaseTrackColor(doc, track, fallback) {
+  if (!doc.eventColors) return fallback
+  if (track.colorIndex === undefined) return uncoloredTrack
+  return doc.eventColors[track.colorIndex] ?? fallback
 }
 
 const decibels = gain => (gain > 0 ? (20 * Math.log10(gain)).toFixed(1) : '−∞') + ' dB'
@@ -319,7 +333,7 @@ export function arrangeView(host, palette) {
       held(ctx, (doc.signatures ?? []).map(s => ({ tick: s.tick, text: s.numerator + '/' + s.denominator })), row.y + row.height / 2, left, width)
       return
     }
-    const rowColor = colors.tracks[row.index % colors.tracks.length]
+    const rowColor = cubaseTrackColor(doc, track, colors.tracks[row.index % colors.tracks.length])
     // An event drawn in its own color keeps it; a muted one is drawn grey.
     const colorOf = event => event.muted ? colors.secondary
       : (event.colorIndex !== undefined && doc.eventColors?.[event.colorIndex]) || rowColor
@@ -661,7 +675,7 @@ export function arrangeView(host, palette) {
       const li = document.createElement('li')
       li.style.height = row.height + 'px'
       li.style.setProperty('--depth', row.track.depth)
-      li.style.setProperty('--track-color', trackColor(row.index))
+      li.style.setProperty('--track-color', cubaseTrackColor(doc, row.track, trackColor(row.index)))
       li.dataset.kind = row.track.kind
       const name = document.createElement('span')
       name.textContent = row.track.name || row.track.kind

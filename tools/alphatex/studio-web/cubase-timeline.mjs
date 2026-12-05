@@ -3,7 +3,7 @@
 // and offset are in its own: an audio event counts samples of its clip, a part
 // counts ticks.
 import { UnreadableLayout, archiveReader } from './cubase-archive.mjs'
-import { audioEventDetails, eventColors, mutedFlag } from './cubase-event-details.mjs'
+import { audioEventDetails, eventColors, mutedFlag, trackColorIndex } from './cubase-event-details.mjs'
 import { midiPartEvents } from './cubase-midi.mjs'
 
 export const ticksPerQuarter = 480
@@ -315,6 +315,10 @@ export function readArrangement(archive, width) {
         nodes.add(node.at)
         const entry = { name: node.body.string(), kind: kinds.get(track.name) ?? track.name, depth, events: [] }
         result.tracks.push(entry)
+        try {
+          const color = trackColorIndex(track.body, next, width)
+          if (color !== undefined) entry.colorIndex = color
+        } catch (error) { partial(error) }
         if (node.name === 'MTrackList') stack.push(children(node.body))
         else if (node.name === 'MListNode') {
           try { entry.events = timedEvents(node.body, trackEvent) } catch (error) { partial(error) }
@@ -329,9 +333,6 @@ export function readArrangement(archive, width) {
       }
     }
     try { result.eventColors = eventColors(root.body, next, width) } catch (error) { partial(error) }
-    // An event whose color cannot be looked up is drawn without it.
-    if (!result.eventColors && result.tracks.some(t => t.events.some(e => e.colorIndex !== undefined
-        || e.events?.some(inner => inner.colorIndex !== undefined)))) result.timelineComplete = false
   } catch (error) {
     if (!(error instanceof UnreadableLayout)) throw error
     result.trackListComplete = false

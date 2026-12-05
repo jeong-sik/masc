@@ -108,10 +108,19 @@ export function audioEventDetails(object, next, width) {
   return { name, volume, fadeIn, fadeOut, ...(color === undefined ? {} : { colorIndex: Number(color) }) }
 }
 
+// A track's color: an attribute after the track's name-bearing node, as an
+// index into the project's event colors. A track without one is uncolored.
+export function trackColorIndex(body, next, width) {
+  const color = attributes(body, next, width).get(colorTag)
+  if (color === undefined) return undefined
+  if (typeof color !== 'bigint' || color < 0n || color > 0xffffn) unreadable('Invalid Cubase track color')
+  return Number(color)
+}
+
 // The project's event colors: an attribute of the arrangement's root, after
 // its track list. It holds a name, two lists of named ARGB colors and a u16.
-// Most projects hold the same list twice. Where the two differ it is not known
-// which one Cubase draws with, and the colors are given as unknown (null).
+// Cubase draws with the first list. The second is the same in most projects;
+// in older ones it holds a newer default set.
 export function eventColors(body, next, width) {
   const set = attributes(body, next, width).get(eventColorsTag)
   if (!set?.body) unreadable('Missing Cubase event colors')
@@ -125,10 +134,11 @@ export function eventColors(body, next, width) {
     }
     return out
   }
-  const first = colors(), second = colors()
+  const used = colors()
+  colors()
   list.take(2)
   if (list.pos !== list.end) unreadable('Invalid Cubase event colors')
-  return first.join() === second.join() ? first : null
+  return used
 }
 
 // How loud an event plays a sample `at` samples after its start, from its

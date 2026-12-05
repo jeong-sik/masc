@@ -27,6 +27,7 @@ let selectors_json = function
 ;;
 
 let build
+      ?installation
       ~(config : Workspace.config)
       ~limit
       ~level_filter
@@ -55,7 +56,11 @@ let build
     `Assoc
       ([ "generated_at_iso", `String (Masc_domain.now_iso ())
        ; "dashboard_surface", `String "/api/v1/dashboard/logs"
-       ; "source", `String "masc_log_ring"
+       ; ( "source"
+         , `String
+             (match installation with
+              | None -> "masc_log_ring"
+              | Some _ -> "system_log_daily_files") )
        ; ( "retention"
          , `Assoc
              [ "scope", `String "dashboard_logs"
@@ -81,6 +86,7 @@ let build
              ; "before_seq", Json_util.int_opt_to_json before_seq
              ; "category", selectors_json categories
              ; "exclude_category", selectors_json exclude_categories
+             ; "installation", Json_util.string_opt_to_json installation
              ] )
        ; "returned", `Int (List.length entries)
        ; "latest_seq", Json_util.int_opt_to_json (entry_seq_json newest)

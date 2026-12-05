@@ -1,7 +1,8 @@
 (** Dashboard [/logs] endpoint JSON builder. *)
 
 val build
-  :  config:Workspace.config
+  :  ?installation:string
+  -> config:Workspace.config
   -> limit:int
   -> level_filter:string
   -> applied_level:Log.level
@@ -14,3 +15,5 @@ val build
   -> ring_bounds:Log.Ring.bounds
   -> Log.Ring.entry list
   -> Yojson.Safe.t
+(** With [installation] the entries came from the daily JSONL files rather
+    than the ring: [source] says so and [query.installation] echoes it. *)

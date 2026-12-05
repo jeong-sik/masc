@@ -236,6 +236,10 @@ module Ring : sig
   val entry_to_json : entry -> Yojson.Safe.t
   val entry_of_json : Yojson.Safe.t -> entry
   val to_json : entry list -> Yojson.Safe.t
+
+  val log_file_path : string -> string -> string
+  (** [log_file_path dir date] is the daily JSONL file the sink writes under
+      [dir] for the UTC [date] {!format_utc_date_of} spells. *)
   val summary_json : unit -> Yojson.Safe.t
   (** Cheap operator summary for [/health].  It exposes ring counters,
       latest metadata, and file-sink state without raw log message text or

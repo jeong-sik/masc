@@ -27,6 +27,7 @@ import {
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { isRecord } from '../../lib/type-guards'
+import { installationLogsPath } from './logs-installation'
 import { formatTimestampKo } from '../../lib/format-time'
 import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isSseResponse, readSse } from '../../lib/sse-reader'
@@ -114,6 +115,90 @@ function mergeTimeline(prev: readonly TimelineEntry[], incoming: readonly Timeli
 export function LogsTab(props: WorkspaceViewProps) {
   const epoch = sessionEpoch.value
   return html`<${LogsTimeline} ...${props} key=${epoch} epoch=${epoch} />`
+}
+
+type InstallationRowsState =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'loading'; readonly installation: string }
+  | { readonly kind: 'ready'; readonly installation: string; readonly entries: readonly TimelineEntry[] }
+  | { readonly kind: 'failed'; readonly installation: string; readonly message: string }
+
+/** One Lane Add-on installation's rows from the daily log files: the live
+ *  timeline holds only the newest entries, and a worker writes rarely. */
+function InstallationRows({ epoch }: { epoch: number }) {
+  const [draft, setDraft] = useState('')
+  const [state, setState] = useState<InstallationRowsState>({ kind: 'idle' })
+  const abortRef = useRef<AbortController | null>(null)
+  useEffect(() => () => abortRef.current?.abort(), [])
+
+  const read = (raw: string) => {
+    abortRef.current?.abort()
+    const installation = raw.trim()
+    if (installation === '') {
+      setState({ kind: 'idle' })
+      return
+    }
+    const controller = new AbortController()
+    abortRef.current = controller
+    setState({ kind: 'loading', installation })
+    void apiGet(installationLogsPath(installation), {
+      signal: controller.signal,
+      decode: (payload) => {
+        if (!isRecord(payload) || !Array.isArray(payload.entries)) {
+          throw new Error('서버가 로그 목록을 반환하지 않았습니다.')
+        }
+        return parseLogEntriesFromPayload(payload).entries
+      },
+    }).then((res) => {
+      if (controller.signal.aborted || !isEpochCurrent(epoch)) return
+      setState(res.ok
+        ? { kind: 'ready', installation, entries: res.value }
+        : { kind: 'failed', installation, message: res.error.message })
+    })
+  }
+
+  return html`
+    <section class="v2-logs-installation" aria-label="installation 로그" style=${{ display: 'grid', gap: 'var(--sp-2)', marginBottom: 'var(--sp-3)' }}>
+      <form
+        style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center' }}
+        onSubmit=${(e: Event) => { e.preventDefault(); read(draft) }}
+      >
+        <input
+          type="search"
+          aria-label="installation 로그 찾기"
+          placeholder="installation (예: browser-ego) — 오늘·어제 로그 파일에서 찾기"
+          value=${draft}
+          onInput=${(e: Event) => setDraft((e.target as HTMLInputElement).value)}
+          style=${{ flex: '1 1 220px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', fontSize: 'var(--fs-12)', padding: 'var(--sp-1) var(--sp-2)' }}
+        />
+        <button type="submit" class="btn-ghost">읽기</button>
+        ${state.kind !== 'idle' && html`
+          <button type="button" class="btn-ghost" onClick=${() => { setDraft(''); read('') }}>닫기</button>
+        `}
+      </form>
+      ${state.kind === 'loading' && html`<span role="status"><${InlineSpinner} /> ${state.installation} 로그 읽는 중…</span>`}
+      ${state.kind === 'failed' && html`<div class="ap-error" role="alert">installation 로그 조회 실패: ${state.message}</div>`}
+      ${state.kind === 'ready' && html`
+        <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+          ${state.installation} · ${state.entries.length}줄 · 오늘·어제 system_log 파일
+        </div>
+        ${state.entries.length === 0
+          ? html`<div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>이 installation 의 줄이 없습니다.</div>`
+          : html`
+            <ol class="v2-logs-installation-rows" style=${{ margin: 0, paddingLeft: 0, listStyle: 'none', display: 'grid', gap: 'var(--sp-1)' }}>
+              ${state.entries.map((entry) => html`
+                <li key=${entry.id} class="mono" style=${{ fontSize: 'var(--fs-12)', display: 'flex', gap: 'var(--sp-2)', alignItems: 'baseline' }}>
+                  <span class="tnum" title=${formatTimestampKo(entry.tsUnix)}>${entry.tsDisplay}</span>
+                  <span>${entry.level}</span>
+                  <span>${entry.module}</span>
+                  <span style=${{ overflowWrap: 'anywhere' }}>${entry.message}</span>
+                </li>
+              `)}
+            </ol>
+          `}
+      `}
+    </section>
+  `
 }
 
 function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number }) {
@@ -448,6 +533,8 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
       </header>
 
       ${snapshotError && html`<div class="ap-error" role="alert">로그 조회 실패: ${snapshotError}</div>`}
+
+      ${canReadLogs && html`<${InstallationRows} epoch=${epoch} />`}
 
       <section class="v2-logs-panel" style=${{ overflow: 'visible' }}>
         <div

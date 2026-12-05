@@ -24,10 +24,6 @@ type t = {
   mode_gate_error : string option;
 }
 
-(* The HTTP transport writes the caller under this key into every
-   [tools/call] argument object (Server_mcp_actor_injection). *)
-let caller_marker_key = "_agent_name"
-
 let caller_agent_name_from_arguments arguments =
   let nonempty_nonunknown key =
     match Safe_ops.json_string_opt key arguments with
@@ -39,13 +35,18 @@ let caller_agent_name_from_arguments arguments =
           None
     | None -> None
   in
-  match nonempty_nonunknown caller_marker_key with
+  (* HTTP and stdio write the admitted credential's name under this key
+     into every [tools/call] (Mcp_actor_injection). *)
+  match nonempty_nonunknown Mcp_actor_injection.caller_key with
   | Some _ as value -> value
   | None -> None
 
 let without_caller_marker = function
   | `Assoc fields ->
-      `Assoc (List.filter (fun (key, _) -> not (String.equal key caller_marker_key)) fields)
+      `Assoc
+        (List.filter
+           (fun (key, _) -> not (String.equal key Mcp_actor_injection.caller_key))
+           fields)
   | arguments -> arguments
 
 let direct_call_block_message name =

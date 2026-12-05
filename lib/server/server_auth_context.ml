@@ -52,10 +52,7 @@ let effective_tool_role (caller : Auth_gate.authenticated) =
     Masc_domain.Player
 ;;
 
-let actor_of_principal = function
-  | Authz_types.Principal.Human user_id -> Authz_types.User_id.to_string user_id
-  | Authz_types.Principal.Service service_id -> Authz_types.Service_id.to_string service_id
-;;
+let actor_of_principal = Auth_gate.actor_of_principal
 
 let owned_keeper_names ~state (caller : Auth_gate.authenticated) =
   match caller.Auth_gate.principal with

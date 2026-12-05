@@ -123,6 +123,12 @@ val holds : authenticated -> Masc_domain.permission -> (allowed, reason) result
     its owner's role with it (RFC keeper-events-reach-their-readers D7). *)
 val role_of : Authz_state.t -> Authz_types.Principal.t -> Masc_domain.agent_role
 
+(** The name [principal] acts under: the user's id for a person, the
+    service's id for a service. Every door names its caller with it, so one
+    credential has one name over HTTP and over stdio (RFC
+    keeper-events-reach-their-readers D7). *)
+val actor_of_principal : Authz_types.Principal.t -> string
+
 (** What the server took from the request. [method_], [origin] and [csrf] are
     read for a browser session (design 5.3). *)
 type request =

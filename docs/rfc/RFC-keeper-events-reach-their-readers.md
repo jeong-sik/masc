@@ -446,8 +446,10 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 #### 이름
 
 - 부른 쪽의 이름을 자격에 묶는다.
-  - Bearer 로 온 부름은 인자의 agent 이름을 자격의 이름으로 바꾼다(`lib/server/server_mcp_transport_http.ml:214`).
-  - 쿠키 세션과 stdio 도 같은 규칙을 쓴다. 인자로 온 이름은 판정에도 기록에도 쓰지 않는다. stdio 의 자격 이름은 `user:<id>` 꼴이다(`lib/mcp_server_eio.ml:184`).
+  - 이름은 `Auth_gate.actor_of_principal` 하나로 짓는다. 사람은 user id, 서비스는 service id 다. 그래서 한 자격은 HTTP 와 stdio 에서 같은 이름을 갖는다.
+  - Bearer, 쿠키 세션, stdio 모두 `tools/call` 인자의 `_agent_name` 을 자격의 이름으로 바꾼다(`Mcp_actor_injection`). 인자가 없는 부름에도 넣는다. 클라이언트가 보낸 `_agent_name` 은 판정에도 기록에도 쓰지 않는다.
+  - 도구가 대상으로 받는 `agent_name` 은 그대로 둔다. 부른 사람의 이름이 아니다.
+  - Managed_agent profile 은 projection 의 선언 schema 를 이름 표식 없이 검사한다. 그 이름으로 `Agent_name` 인자를 채우고, 다시 만든 인자에 표식을 돌려 넣는다.
 - Keeper 를 고르는 인자는 판정 전에 한 번 `Keeper_id.Keeper_name.of_string` 으로 바꾼다(`lib/keeper_registry/keeper_id.mli:17`, `type t = private string`).
   - 지금 handler 는 이름을 네 가지로 다룬다. 그대로 쓰기, 앞뒤 공백 지우기, 공백을 지우고 경로로 잇기, 빈 이름과 `/` 만 막기다.
   - handler 는 `Keeper_name.t` 를 받고 자기 trim 을 버린다. resource URI 조각과 `masc_schedule_update` 의 새 `keeper_name` 에도 같은 함수를 쓴다.
@@ -666,8 +668,8 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 | 6 | 사람 Keeper 스위치. Keeper 기록의 `readers`, `Readers_set` 사건, 주인이 쓰는 HTTP·MCP·대시보드 길, 주인 상태 판정(D6) | `lib/auth/authz_keeper_event.{ml,mli}`, `lib/auth/authz_keeper_state.{ml,mli}`, `lib/auth/authz_keeper.{ml,mli}`, `lib/server/server_auth_context.ml`, `lib/auth_preview_keeper.ml`, `lib/server/server_person_mcp.ml`, 대시보드 개인 Keeper 화면 | `test/test_authz_state.ml`(주인만 쓴다), `test/test_keeper_readers_shared_pool.ml`(넣고 빼기, 풀의 자격, 꺼지거나 붙잡힌 주인), `test/test_server_login_http.ml`(MCP 도구와 HTTP 길), `test/test_dashboard_execute_output.ml`(주인이 빼면 셸 출력 스트림이 닫힌다) |
 | 7 | PAT 효과 `Manage_operator_keeper`. 판정은 범위가 이 효과를 이름으로 적었을 때만 센다. PAT 를 만드는 길은 Admin 세션에만 이 효과를 준다. `check_keeper_access` 가 운영자 Keeper 에서 이 효과를 Admin 세션처럼 본다. `masc mcp-config` 가 이 효과를 넣는다. 대시보드 토큰 목록이 새 라벨을 읽는다(D7) | `lib/auth/authz_types.{ml,mli}`, `lib/auth/authz_scope_body.ml`, `lib/auth/login_pat_routes.ml`, `lib/auth/authz_local_operator.{ml,mli}`, `lib/server/server_auth_context.ml`, `dashboard/src/accounts/tokens-wire.ts` | PAT 발급(Admin 세션만 이 효과), `all` PAT 에는 효과가 없다, 효과를 든 PAT 와 효과 없는 PAT 의 판정, 주인을 Member 로 내린 뒤의 판정, `Manage_own_keeper` 가 없는 PAT 의 턴을 chat/stream 과 AG-UI 가 거절한다 |
 | 8a | 범위 타입은 도구 목록 아래의 작은 라이브러리 `masc.keeper_access_scope` 에, 부른 쪽 값 넷과 판정은 `masc` 의 `Keeper_access` 에 둔다. `Auth_gate.role_of` 를 내보낸다. HTTP 길은 그대로 `Server_auth_context` 로 묻는다(D7) | `lib/keeper_access_scope/`, `lib/keeper_access.{ml,mli}`, `lib/auth_gate.mli`, `lib/dune`, `lib/server/server_auth_context.{ml,mli}`, `lib/server/server_auth_gate_wrappers.ml` | `test/test_keeper_readers_shared_pool.ml`(사람 Keeper 의 턴, 운영자 Keeper 의 턴, 못 찾은 턴) |
-| 8b | 서버가 `Caller` 를 executor 에 넘긴다. stdio 는 부를 때마다 `Auth_gate.authenticated` 를 만든다(D7) | `lib/mcp_server_eio_execute.ml`, `lib/mcp_server_eio.ml`, `lib/mcp_server_eio_protocol.ml`, `lib/server/server_mcp_transport_http.ml`, executor 를 부르는 시험 | executor 를 부르는 시험이 부른 쪽 값을 넘긴다 |
-| 8c | 쿠키 세션과 stdio 의 이름을 자격에 묶는다(D7) | `lib/server/server_mcp_transport_http.ml`, `lib/mcp_server_eio.ml` | 쿠키 세션과 stdio 가 다른 이름을 넣어도 기록에 자격 이름이 남는다 |
+| 8b | 층 9 와 합친다. executor 가 부른 쪽 값을 처음 쓰는 곳은 층 9 의 Keeper 칸 판정이다. 받기만 하는 인자는 쓰지 않는 변수라 저장소 경고 규칙(`-warn-error +a`)에서 빌드가 깨지고, 버려 두는 인자는 자리만 채운다 | 층 9 | 층 9 |
+| 8c | 쿠키 세션과 stdio 의 이름을 자격에 묶는다. 이름은 `Auth_gate.actor_of_principal` 하나로 지어 HTTP 와 stdio 가 같은 이름을 준다. 이름을 넣는 모듈을 `masc` 로 내려(`Mcp_actor_injection`) HTTP 와 stdio 가 같이 쓴다. 인자에 온 `_agent_name` 은 늘 바꾸고, 인자가 없는 부름에도 넣는다. 도구의 대상 인자 `agent_name` 은 그대로다. stdio 는 요청마다 자격을 판정하고 이름을 넣는다. Managed_agent profile 은 projection 을 표식 없이 검사하고 다시 만든 인자에 이름을 돌려 넣는다(D7) | `lib/auth_gate.{ml,mli}`, `lib/mcp_actor_injection.{ml,mli}`, `lib/server/server_mcp_transport_http.{ml,mli}`, `lib/server/server_auth_context.{ml,mli}`, `lib/mcp_server_eio.{ml,mli}`, `lib/mcp_server_eio_caller_identity.ml`, `lib/mcp_server_eio_call_tool.ml`, `lib/client_identity.ml` | `test/test_mcp_post_sse_stream.ml`(Bearer 없는 부름이 executor 에 자격 이름으로 닿는다), `test/test_mcp_server_eio.ml`(stdio 로 올린 게시글의 작성자가 계정 id 다. Managed_agent 의 projection 이 문이 쓴 이름으로 돈다) |
 | 9 | 도구 목록과 resource 의 Keeper 칸. executor 가 Keeper 이름을 바꿔 판정하고 판정한 이름을 넘긴다. `Resolves_keeper` handler 가 부른 쪽 값을 받는다. 같은 handler 를 쓰는 HTTP 길, lane evidence callback, Keeper 의 턴도 부른 쪽 값을 넘긴다(D7) | `lib/tool/tool_catalog.ml`, `lib/mcp_server_eio_resource.ml`, `lib/mcp_server_eio_execute.ml`, schedule·sandbox·운영자 확인·delegate·timeline handler, `lib/keeper/keeper_tool_surface.ml`(턴의 부른 쪽 값), lane evidence callback, `/api/v1/gate/keeper-status`·`/api/v1/operator/confirm` 길 | §8 의 MCP 시험(Keeper 하나를 고르는 도구, Keeper 의 턴, 이름) |
 | 10 | `Carries_keepers` handler 가 부른 쪽 값으로 못 읽는 Keeper 의 행이나 원문 칸을 뺀다(D7) | `masc_keeper_status`, `masc_keeper_audit`, waiting inventory, schedule 목록, world memory resource, `masc://events` 의 handler, `/api/v1/dashboard/scheduled-automation` 길 | §8 의 MCP 시험(여러 Keeper 를 싣는 도구) |
 
@@ -694,7 +696,9 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - Member 의 MCP 세션은 남의 Keeper 의 원문을 읽지 못하고, 그 Keeper 에 턴을 보내거나 멈추지 못한다. Member 의 사람 Keeper 도 자기 턴에서 그렇다. `masc_keeper_status` 처럼 행을 남기는 도구에서는 상태 칸을 그대로 본다.
   - Admin 의 사람 Keeper 도 자기 턴에서 운영자 Keeper 를 움직이지 못한다.
   - 주인은 MCP 로 자기 사람 Keeper 의 memory resource 를 읽는다.
-  - 쿠키 세션과 stdio 의 MCP 부름은 인자로 준 이름 대신 자격 이름으로 기록된다. stdio 는 `user:<id>` 꼴이다.
+  - 쿠키 세션과 stdio 의 MCP 부름은 인자로 준 이름 대신 자격 이름으로 기록된다. 이름은 HTTP 와 같은 user id 나 service id 다.
+  - 한 계정의 PAT 는 모두 그 계정의 user id 로 불린다. agent 를 나누려면 계정이나 Service 자격(`masc auth service-credential issue --service <이름>`)을 따로 쓴다.
+  - service id 가 Keeper 이름과 같은 Service 자격은 stdio 에서도 그 Keeper 로 불린다. HTTP 에서는 이미 그렇다.
 - 사건 JSON 꼴은 그대로다.
 
 ## 6. 운영자가 정한 것
@@ -775,7 +779,9 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - `Manage_own_keeper` 가 없는 PAT 는 Keeper 를 바꾸는 도구를 부르지 못한다. 읽기만 하는 도구는 부른다.
   - Member 세션이 `Manage_operator_keeper` 를 든 PAT 를 만들려 하면 거절된다.
   - 같은 handler 를 쓰는 HTTP 길(`/api/v1/gate/keeper-status`, `/api/v1/dashboard/scheduled-automation`, `/api/v1/operator/confirm`)도 같은 판정을 따른다.
-  - 쿠키 세션이 인자에 다른 `_agent_name` 을 넣어도 기록에는 계정 이름이 남는다.
+  - Bearer 없는 부름(쿠키 세션)이 인자에 다른 `_agent_name` 을 넣어도 executor 는 계정 이름을 받는다. 대상 `agent_name` 만 넣은 부름과 인자가 없는 부름도 같다.
+  - stdio 로 다른 `_agent_name` 을 넣어 올린 게시글도, 이름 없이 올린 게시글도 작성자는 계정 id 다. 기록에는 계정 이름이 남는다.
+  - Managed_agent profile 에서 인자 없는 heartbeat 와 빈 인자 heartbeat 가 돈다. 다른 자격이 연 MCP 세션에서 보낸 broadcast 는 보낸 자격의 이름으로 남는다.
   - 도구 목록의 모든 행이 Keeper 칸을 가진다는 것은 타입이 지킨다. 시험은 `Names_keeper` 행의 인자 이름이 그 도구의 입력 schema 에 있는지 본다.
 
 ## 부록 A. 다시 세는 명령

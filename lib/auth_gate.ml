@@ -163,6 +163,11 @@ let role_of state = function
   | Principal.Service _ -> Masc_domain.Worker
 ;;
 
+let actor_of_principal = function
+  | Principal.Human user_id -> Authz_types.User_id.to_string user_id
+  | Principal.Service service_id -> Authz_types.Service_id.to_string service_id
+;;
+
 (* The role is read in the snapshot that authenticated the credential. *)
 let authenticated (trusted : Authz_zone.trusted) principal binding pat_binding =
   { principal

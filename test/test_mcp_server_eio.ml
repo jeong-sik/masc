@@ -1699,7 +1699,35 @@ let test_stdio_forwards_external_credential () =
         "insufficient_role"
         Yojson.Safe.Util.(
           mutation_resp |> member "result" |> member "structuredContent"
-          |> member "auth_error_code" |> to_string)))
+          |> member "auth_error_code" |> to_string);
+      (* The credential names the caller over stdio as over HTTP: a post's
+         author is the account's id, whatever name the call carries (RFC
+         keeper-events-reach-their-readers D7). *)
+      Eio_context.set_switch sw;
+      reset_board_test_globals ();
+      Fun.protect ~finally:reset_board_test_globals (fun () ->
+        ignore (Masc.Workspace.init (Mcp_server.workspace_config state) ~agent_name:None);
+        let author_of_post ~id arguments =
+          let params =
+            match stdio_modern_params () with
+            | `Assoc fields ->
+              `Assoc (("name", `String "masc_board_post") :: ("arguments", `Assoc arguments) :: fields)
+            | other -> other
+          in
+          let response =
+            execute ~auth_token:token ~request:(stdio_request ~id:(`Int id) ~params "tools/call") ()
+          in
+          Yojson.Safe.Util.(structured_content_exn response |> member "author" |> to_string)
+        in
+        let account = Authz_types.User_id.to_string fx.worker_user_id in
+        Alcotest.(check string) "a name the client chose does not author the post" account
+          (author_of_post ~id:12
+             [ "_agent_name", `String "someone-else"
+             ; "author", `String "someone-else"
+             ; "content", `String "posted over stdio"
+             ]);
+        Alcotest.(check string) "an unnamed call authors as the account, as over HTTP" account
+          (author_of_post ~id:13 [ "content", `String "posted over stdio without a name" ]))))
 
 let test_handle_request_tools_list () =
   Eio_main.run @@ fun env ->
@@ -2784,6 +2812,63 @@ let test_broadcast_records_external_credential_origin () =
       Alcotest.(check bool) "only runtime admission establishes Keeper speech" true
         (message.sender_origin = Some Masc_domain.External_request)
     | _ -> Alcotest.fail "expected one committed workspace broadcast")
+
+(* On the Managed_agent profile a projection is checked against its declared
+   schema, which does not know the caller marker the door writes. The call
+   still runs, under the name the door wrote: a heartbeat without arguments
+   or with empty ones, and a broadcast from a second credential on an MCP
+   session a first one opened (RFC keeper-events-reach-their-readers D7). *)
+let test_managed_projection_runs_under_the_doors_name () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Mcp_eio.set_net (Eio.Stdenv.net env);
+  Mcp_eio.set_clock (Eio.Stdenv.clock env);
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let base_path = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base_path) (fun () ->
+    let state = Mcp_eio.For_testing.create_state ~base_path () in
+    let config = Mcp_server.workspace_config state in
+    ignore (Masc.Workspace.init config ~agent_name:None);
+    let sid = "mcp-managed-door-name" in
+    (* The body the HTTP door forwards for [caller]. *)
+    let call ~caller ~id params =
+      let body =
+        Masc.Mcp_actor_injection.inject_agent_name_into_body ~agent_name:caller
+          (Yojson.Safe.to_string
+             (`Assoc
+                 [ "jsonrpc", `String "2.0"
+                 ; "id", `Int id
+                 ; "method", `String "tools/call"
+                 ; "params", `Assoc params
+                 ]))
+      in
+      Mcp_eio.handle_request ~sender:(Masc_test_deps.gate_principal caller) ~clock ~sw
+        ~profile:Mcp_eio.Managed_agent ~mcp_session_id:sid state body
+    in
+    let runs label response =
+      Alcotest.(check bool) (label ^ ": " ^ Yojson.Safe.to_string response) true
+        (Yojson.Safe.Util.member "error" response = `Null)
+    in
+    runs "a heartbeat without arguments runs"
+      (call ~caller:"worker-7" ~id:1 [ "name", `String "masc_heartbeat" ]);
+    runs "a heartbeat with empty arguments runs"
+      (call ~caller:"worker-7" ~id:2
+         [ "name", `String "masc_heartbeat"; "arguments", `Assoc [] ]);
+    let content = "a broadcast on a session another credential opened" in
+    runs "a broadcast runs"
+      (call ~caller:"worker-8" ~id:3
+         [ "name", `String "masc_broadcast"
+         ; "arguments", `Assoc [ "content", `String content ]
+         ]);
+    match
+      Masc.Workspace.get_messages_matching config ~since_seq:0 ~limit:2
+        ~keep:(fun message -> String.equal message.content content)
+    with
+    | [ message ] ->
+      Alcotest.(check string) "the broadcast is the second credential's" "worker-8"
+        message.from_agent
+    | messages -> Alcotest.failf "expected one broadcast, got %d" (List.length messages))
 
 (* A blank [_agent_name] names no one. Read as a supplied name, it became the
    resolved caller; the Board check trimmed it to nothing and kept the author
@@ -4953,6 +5038,8 @@ let eio_tests = [
     test_execute_tool_without_mcp_session_names_the_credential_owner;
   "broadcast stores the external credential origin", `Quick,
     test_broadcast_records_external_credential_origin;
+  "a managed projection runs under the door's name", `Quick,
+    test_managed_projection_runs_under_the_doors_name;
   "a blank agent name does not keep a written author", `Quick,
     test_blank_agent_name_does_not_keep_a_written_author;
 ]

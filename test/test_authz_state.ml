@@ -74,6 +74,8 @@ let other_kinds =
       && kind <> K.Operator_keeper
       && kind <> K.Player_credential
       && kind <> K.Purge
+      && kind <> K.Permission_set
+      && kind <> K.Permission_set_attachment
       && kind <> K.Internal_service_credential)
     K.all
 
@@ -2891,6 +2893,115 @@ let test_key_replacements () =
     (S.Provider_account_unreadable Pae.Wrong_members)
 ;;
 
+module Ps = Authz_permission_set_event
+module Pa = Authz_permission_set_attachment_event
+module Pss = Authz_permission_set_state
+
+let read_only = id_of_string Authz_types.Permission_set_id.of_string "ps-1"
+let other_set = id_of_string Authz_types.Permission_set_id.of_string "ps-2"
+
+let read_only_definition =
+  let name =
+    match Ps.Name.of_string "read only" with
+    | Ok name -> name
+    | Error _ -> Alcotest.fail "fixture name refused"
+  in
+  { Ps.name
+  ; permissions = Ps.Permissions.of_list [ Masc_domain.CanReadState ]
+  ; scope =
+      { Ps.runtimes = Authz_types.Runtime_scope.all
+      ; allowed_effects = Authz_types.Effect_scope.all
+      }
+  }
+;;
+
+let permission_set_record ~by event =
+  match Ps.to_body event with
+  | Error _ -> Alcotest.fail "fixture permission set refused"
+  | Ok body -> record_by ~author:(human by) K.Permission_set body
+;;
+
+let attachment_record ~by event =
+  match Pa.to_body event with
+  | Error _ -> Alcotest.fail "fixture attachment refused"
+  | Ok body -> record_by ~author:(human by) K.Permission_set_attachment body
+;;
+
+(* user and bob are Admins, and carol joins as a Member through invite-3,
+   which user issues. *)
+let admins_and_a_member () =
+  let member_invite =
+    match
+      I.to_body
+        (I.Issued
+           { invite_id = third_invite
+           ; token_digest = I.Token_digest.of_token "token-3"
+           ; expires_at_ms = at_ms + 1000
+           ; role = I.Member
+           })
+    with
+    | Error _ -> Alcotest.fail "fixture invite refused"
+    | Ok body -> record_by ~author:(human user) K.Invite body
+  in
+  let state = step_ok (two_admins ()) member_invite in
+  step_ok state (admission_record ~user_id:carol ~identity:(identity_of "333") ~invite:third_invite ())
+;;
+
+(* RFC a-person-is-narrowed-inside-their-role 2.2 and 2.4: an Admin writes a
+   set, a Member holds at most one, a disabled holder still holds it, and a
+   deleted one holds nothing. Neither record takes an intent. *)
+let test_permission_sets () =
+  let start = admins_and_a_member () in
+  let created = Ps.Created { permission_set_id = read_only; definition = read_only_definition } in
+  refused_as
+    "a Member writes no set"
+    start
+    (permission_set_record ~by:carol created)
+    (S.Permission_set (Pss.Not_an_admin (human carol)));
+  let state = applied_change "an Admin creates a set" start (permission_set_record ~by:user created) None in
+  refused_as
+    "another set takes no name a set has"
+    state
+    (permission_set_record
+       ~by:user
+       (Ps.Created { permission_set_id = other_set; definition = read_only_definition }))
+    (S.Permission_set (Pss.Name_taken { name = read_only_definition.Ps.name; holder = read_only }));
+  let attach user_id =
+    attachment_record ~by:user (Pa.Attached { user_id; permission_set_id = read_only })
+  in
+  refused_as "an Admin holds no set" state (attach bob) (S.Permission_set (Pss.Holder_is_an_admin bob));
+  let state = applied_change "a Member holds it" state (attach carol) None in
+  refused_as
+    "a person holds one set"
+    state
+    (attach carol)
+    (S.Permission_set (Pss.Already_attached { user_id = carol; permission_set_id = read_only }));
+  let state = step_ok state (principal_record ~by:user (Pe.Disabled { user_id = carol })) in
+  let deleted_set = permission_set_record ~by:user (Ps.Deleted { permission_set_id = read_only }) in
+  refused_as
+    "a disabled holder still holds it"
+    state
+    deleted_set
+    (S.Permission_set (Pss.Still_held { permission_set_id = read_only; holders = [ carol ] }));
+  let state =
+    step_ok
+      state
+      (principal_record ~by:user (Pe.Deleted { user_id = carol; identity = identity_of "333" }))
+  in
+  Alcotest.(check (option string))
+    "a deleted principal holds nothing"
+    None
+    (Option.map
+       Authz_types.Permission_set_id.to_string
+       (Pss.held_by state.S.permission_sets carol));
+  let state = applied_change "nobody holds it, so it goes" state deleted_set None in
+  refused_as
+    "its id is not given again"
+    state
+    (permission_set_record ~by:user created)
+    (S.Permission_set (Pss.Already_created read_only))
+;;
+
 let () =
   Alcotest.run
     "authz_state"
@@ -2992,6 +3103,8 @@ let () =
         ; Alcotest.test_case "of an account, by the owner the log links it to" `Quick test_account_purges
         ; Alcotest.test_case "the key of an account is replaced by its owner" `Quick test_key_replacements
         ] )
+    ; ( "permission sets"
+      , [ Alcotest.test_case "written by an Admin, held by a Member" `Quick test_permission_sets ] )
     ; "log", [ Alcotest.test_case "of a real bootstrap" `Quick test_fresh_bootstrap_log ]
     ]
 ;;

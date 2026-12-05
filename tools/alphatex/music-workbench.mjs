@@ -42,14 +42,17 @@ export async function musicLibrary({ projectRoot, sessionRoot }, { signal } = {}
 }
 
 // The Studio command an entry opens. A Cubase project imported again becomes
-// a new revision of the Cubase project of the same title.
+// a new revision of the Cubase project first put in under its file name, or
+// else of the same title.
 export async function studioRequest(entry, { projectRoot, signal }) {
   if (entry.kind === 'studio') return { op: 'open', id: entry.id }
   if (entry.kind === 'studio-new') return { op: 'new', title: entry.name }
   const request = { op: 'import', name: basename(entry.path), data: (await readFile(entry.path, { signal })).toString('base64') }
   if (extname(entry.path).toLowerCase() !== '.cpr') return request
   const { projects } = await studioCommand(projectRoot, { op: 'list' })
-  const target = projects.find(p => p.kind === 'cubase' && p.title === basename(entry.path, extname(entry.path)))
+  const cubase = projects.filter(p => p.kind === 'cubase')
+  const target = cubase.find(p => p.sourceName === basename(entry.path))
+    ?? cubase.find(p => p.title === basename(entry.path, extname(entry.path)))
   if (!target) return request
   const { revision } = await studioCommand(projectRoot, { op: 'open', id: target.id })
   return { ...request, op: 'reimport', id: target.id, revision }

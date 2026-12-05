@@ -1233,17 +1233,19 @@ export function mountStudio(host, bridge) {
   listen(ui.startImport, pickFile)
   listen(ui.refreshLibrary, library)
   listen(ui.retryLibrary, library)
-  // A CPR shown from a file can go into the library: as a new revision of a
-  // Cubase project of the same title, or as a new project. One shown from the
-  // library is already there.
+  // A CPR shown from a file can go into the library: as a new revision of the
+  // Cubase project first put in under its file name, or else of the same
+  // title, or as a new project. One shown from the library is already there.
   let cubaseFile = null
   async function offerLibrary(file, title) {
     cubaseFile = file
     ui.cprLibrary.hidden = ui.cprLibraryNew.hidden = true
     if (!file) return
-    const { projects } = await bridge.command({ op: 'list' })
+    let projects = []
+    try { ({ projects } = await bridge.command({ op: 'list' })) } catch { /* offer a new project only */ }
     if (!active() || cubaseFile !== file) return
-    file.target = projects.find(p => p.kind === 'cubase' && p.title === title) ?? null
+    const cubase = projects.filter(p => p.kind === 'cubase')
+    file.target = cubase.find(p => p.sourceName === file.name) ?? cubase.find(p => p.title === title) ?? null
     ui.cprLibrary.textContent = file.target ? `'${file.target.title}' 의 새 revision 으로 넣기` : '라이브러리에 넣기'
     ui.cprLibrary.hidden = false
     ui.cprLibraryNew.hidden = !file.target
@@ -1251,6 +1253,10 @@ export function mountStudio(host, bridge) {
   async function putInLibrary(asNew) {
     const file = cubaseFile, data = bridge.encode(file.bytes)
     if (asNew || !file.target) return open({ op: 'import', name: file.name, data })
+    // A new revision replaces the open draft, so unsaved edits are saved first.
+    if ((song?.id === file.target.id && dirty()) || bridge.recall(file.target.id)?.draft) {
+      throw new Error(`'${file.target.title}' 에 저장하지 않은 편집이 있습니다. 저장하거나 되돌린 뒤 다시 넣으세요.`)
+    }
     const { revision } = await bridge.command({ op: 'open', id: file.target.id })
     return open({ op: 'reimport', id: file.target.id, revision, name: file.name, data })
   }

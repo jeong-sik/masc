@@ -65,18 +65,23 @@ test('a Cubase project becomes backing MIDI of the notes it plays, layered where
   assert.deepEqual(conductor.filter(e => e[2] === 0x51).map(e => e[0]), [0])
   assert.deepEqual([name(keys), name(layer), name(kit)], ['Keys', 'Keys (2)', 'Kit'])
   // Part start minus offset plus the note's own start; only the window plays.
-  assert.deepEqual(noteOns(keys).map(e => [e[0], e[1], e[2], e[3]]), [[1920, 0x90, 60, 100], [2400, 0x90, 64, 1]])
-  assert.deepEqual(noteOns(layer).map(e => [e[0], e[1], e[2]]), [[2160, 0x91, 60]])
+  // Source tracks take channels from the top down; drums take channel 10.
+  assert.deepEqual(noteOns(keys).map(e => [e[0], e[1], e[2], e[3]]), [[1920, 0x9f, 60, 100], [2400, 0x9f, 64, 1]])
+  assert.deepEqual(noteOns(layer).map(e => [e[0], e[1], e[2]]), [[2160, 0x9e, 60]])
   assert.deepEqual(noteOns(kit).map(e => [e[0], e[1], e[2]]), [[0, 0x99, 36]])
   // 2400.4 + 100.2 ends at 2500.6, the nearest whole tick 2501.
-  assert.equal(keys.find(e => e[1] === 0x80 && e[2] === 64)[0], 2501)
+  assert.equal(keys.find(e => e[1] === 0x8f && e[2] === 64)[0], 2501)
 })
 
 test('a tempo ramp plays as sixteenth steps that last as long as the ramp', async () => {
   // 120 BPM at tick 0, ramping evenly in beats to 60 BPM at tick 1920: the
-  // four beats take 4 ln 2 seconds. The first track's list holds the tempo.
+  // four beats take 4 ln 2 seconds. A note plays past the ramp, so the tempo
+  // map reaches its end.
   const seconds = 4 * Math.log(2)
-  const bytes = cubaseProject(4, { tempo: [[120, 0, 0, 0], [60, 1920, seconds, 1]] }, w => { w.a.put(uint(1)); w.track('MAudioTrackEvent', 'Vox', []) })
+  const bytes = cubaseProject(4, { tempo: [[120, 0, 0, 0], [60, 1920, seconds, 1]] }, w => {
+    w.a.put(uint(1))
+    w.track('MInstrumentTrackEvent', 'Keys', [() => w.a.object('MMidiPartEvent', () => { w.place(0, 3840); w.midiPart('Riff', [() => w.note(1920, 60, 100, 480)]) })])
+  })
   const { warnings, bytes: backing } = await importCubase('ramp.cpr', bytes)
   assert.deepEqual(warnings, ['Tempo ramps play as a step every sixteenth note.'])
   const tempos = backingTracks(backing)[0].filter(e => e[2] === 0x51).map(([tick, , , d]) => [tick, (d[0] << 16) | (d[1] << 8) | d[2]])
@@ -132,14 +137,91 @@ test('a Cubase project in the library keeps parts across saves and imports, and 
   assert.equal((await readdir(folder)).filter(n => !n.startsWith('.')).length, 2)
 })
 
-test('refuses a file that is not a Cubase project, and a Cubase import into another kind', async t => {
+test('refuses a file that is not a Cubase project, and a Cubase import into another kind or with other fields', async t => {
   const root = await library(t)
   await assert.rejects(studioCommand(root, { op: 'import', name: 'song.cpr', data: Buffer.from('not a project').toString('base64') }),
     { studioCode: 'invalid' })
+  const cpr = cubaseProject(4, {}, w => { w.a.put(uint(1)); w.track('MAudioTrackEvent', 'Vox', [() => w.audio(0, second, 0, () => w.clip('A', 'a.wav'))]) })
+  const data = cpr.toString('base64')
   const phrase = await studioCommand(root, { op: 'new', title: 'Sketch' })
-  const cpr = cubaseProject(4, {}, w => { w.a.put(uint(0)) })
-  await assert.rejects(studioCommand(root, { op: 'reimport', id: phrase.id, revision: phrase.revision, name: 'song.cpr', data: cpr.toString('base64') }),
-    { studioCode: 'invalid' })
+  await assert.rejects(studioCommand(root, { op: 'reimport', id: phrase.id, revision: phrase.revision, name: 'song.cpr', data }),
+    { studioCode: 'invalid', message: /only into a Cubase project/ })
+  await assert.rejects(studioCommand(root, { op: 'reimport', id: 'native-song', revision: 'x', name: 'song.cpr', data }),
+    { studioCode: 'invalid', message: /only into a Cubase project/ })
+  const made = await studioCommand(root, { op: 'import', name: 'song.cpr', data })
+  await assert.rejects(studioCommand(root, { op: 'reimport', id: made.id, revision: made.revision, name: 'song.cpr', data, title: 'x' }),
+    { studioCode: 'invalid', message: /Unexpected import fields/ })
+})
+
+const oneTrack = notes => cubaseProject(4, {}, w => {
+  w.a.put(uint(1))
+  w.track('MInstrumentTrackEvent', 'Keys', [() => w.a.object('MMidiPartEvent', () => { w.place(0, 7680); w.midiPart('Riff', notes(w)) })])
+})
+
+test('a part added in Studio survives a CPR that gained a track in Cubase', async t => {
+  const root = await library(t)
+  const made = await studioCommand(root, { op: 'import', name: 'song.cpr', data: oneTrack(w => [() => w.note(0, 60, 100, 480)]).toString('base64') })
+  // A part with its own instrument on the channel a second source track
+  // would take next.
+  const part = { id: '00000000-0000-4000-8000-000000000002', name: 'Bass', channel: 14, program: 33, notes: [{ tick: 0, duration: 480, pitch: 60, velocity: 90 }] }
+  const saved = await studioCommand(root, { op: 'save', id: made.id, revision: made.revision, parts: [part] })
+  const grown = cubaseProject(4, {}, w => {
+    w.a.put(uint(2))
+    w.track('MInstrumentTrackEvent', 'Keys', [() => w.a.object('MMidiPartEvent', () => { w.place(0, 7680); w.midiPart('Riff', [() => w.note(0, 60, 100, 480)]) })])
+    w.track('MInstrumentTrackEvent', 'Pad', [() => w.a.object('MMidiPartEvent', () => { w.place(0, 7680); w.midiPart('Pad', [() => w.note(0, 60, 100, 480)]) })])
+  })
+  const again = await studioCommand(root, { op: 'reimport', id: made.id, revision: saved.revision, name: 'song.cpr', data: grown.toString('base64') })
+  assert.deepEqual([again.parts.map(p => [p.name, p.channel]), again.tracks.map(t => [t.name, t.channels])], [[['Bass', 14]], [['Keys', [15]], ['Pad', [13]]]])
+})
+
+test('a reimported revision shows the name and warnings of its own CPR', async t => {
+  const root = await library(t)
+  const overlapping = oneTrack(w => [() => w.note(0, 60, 100, 480), () => w.note(240, 60, 100, 480)])
+  const made = await studioCommand(root, { op: 'import', name: 'song.cpr', data: overlapping.toString('base64') })
+  assert.equal(made.source.name, 'song.cpr')
+  assert.match(JSON.stringify(made), /further layers/)
+  const clean = oneTrack(w => [() => w.note(0, 60, 100, 480)])
+  const again = await studioCommand(root, { op: 'reimport', id: made.id, revision: made.revision, name: 'song-02.cpr', data: clean.toString('base64') })
+  assert.equal(again.source.name, 'song-02.cpr')
+  assert.doesNotMatch(JSON.stringify(again), /further layers/)
+  assert.equal((await studioCommand(root, { op: 'export', id: made.id, format: 'original' })).name, 'song-02.cpr')
+  assert.deepEqual((await studioCommand(root, { op: 'list' })).projects.map(p => p.sourceName), ['song.cpr'])
+})
+
+test('an incomplete CPR source is written again, a crafted source name is refused, and no staging folder stays', async t => {
+  const { readdir: list, mkdir: makeDir, writeFile: write, readFile: read } = await import('node:fs/promises')
+  const { createHash } = await import('node:crypto')
+  const root = await library(t)
+  const made = await studioCommand(root, { op: 'import', name: 'song.cpr', data: oneTrack(w => [() => w.note(0, 60, 100, 480)]).toString('base64') })
+  const folder = join(root, 'studio-' + made.id), sources = join(folder, 'sources')
+  // A folder for the next CPR is there but empty, as after a crash.
+  const next = oneTrack(w => [() => w.note(0, 67, 100, 480)])
+  await makeDir(join(sources, createHash('sha256').update(next).digest('hex')))
+  const again = await studioCommand(root, { op: 'reimport', id: made.id, revision: made.revision, name: 'song.cpr', data: next.toString('base64') })
+  assert.equal((await studioCommand(root, { op: 'open', id: made.id })).tracks[0].notes[0].pitch, 67)
+  assert.equal(again.tracks[0].notes[0].pitch, 67)
+  // A folder named for a third CPR holds another CPR's files: it is replaced.
+  const { cp } = await import('node:fs/promises')
+  const third = oneTrack(w => [() => w.note(0, 72, 100, 480)])
+  const firstKey = createHash('sha256').update(oneTrack(w => [() => w.note(0, 60, 100, 480)])).digest('hex')
+  await cp(join(sources, firstKey), join(sources, createHash('sha256').update(third).digest('hex')), { recursive: true })
+  const latest = await studioCommand(root, { op: 'reimport', id: made.id, revision: again.revision, name: 'song.cpr', data: third.toString('base64') })
+  assert.equal(latest.tracks[0].notes[0].pitch, 72)
+  const document = JSON.parse(await read(join(folder, 'document.json')))
+  await write(join(folder, 'document.json'), JSON.stringify({ ...document, source: '../../outside' }))
+  await assert.rejects(studioCommand(root, { op: 'open', id: made.id }), { studioCode: 'invalid', message: /Invalid Cubase source/ })
+  assert.deepEqual([...(await list(root)).filter(n => n.startsWith('.studio-import')), ...(await list(sources)).filter(n => n.startsWith('.'))], [])
+})
+
+test('of two imports racing for one revision, one wins and the other leaves no CPR behind', async t => {
+  const root = await library(t)
+  const made = await studioCommand(root, { op: 'import', name: 'song.cpr', data: oneTrack(w => [() => w.note(0, 60, 100, 480)]).toString('base64') })
+  const attempts = await Promise.allSettled([62, 64, 65].map(pitch =>
+    studioCommand(root, { op: 'reimport', id: made.id, revision: made.revision, name: 'song.cpr', data: oneTrack(w => [() => w.note(0, pitch, 100, 480)]).toString('base64') })))
+  assert.equal(attempts.filter(a => a.status === 'fulfilled').length, 1)
+  assert.ok(attempts.every(a => a.status === 'fulfilled' || a.reason.studioCode === 'conflict'))
+  const sources = (await readdir(join(root, 'studio-' + made.id, 'sources'))).filter(n => !n.startsWith('.'))
+  assert.equal(sources.length, 2)
 })
 
 test('the TUI imports a Cubase project into the library, and again as a new revision', async t => {
@@ -157,4 +239,63 @@ test('the TUI imports a Cubase project into the library, and again as a new revi
   assert.deepEqual([second.op, second.id, second.revision], ['reimport', made.id, made.revision])
   const again = await studioCommand(root, second)
   assert.deepEqual([again.id, (await studioCommand(root, { op: 'list' })).projects.length], [made.id, 1])
+  // A project whose title no longer matches is still found by its file name.
+  const { readFile: read } = await import('node:fs/promises')
+  const infoPath = join(root, 'studio-' + made.id, 'info.json')
+  await writeFile(infoPath, JSON.stringify({ ...JSON.parse(await read(infoPath)), title: 'Renamed' }))
+  const third = await studioRequest(entry, { projectRoot: root })
+  assert.deepEqual([third.op, third.id], ['reimport', made.id])
+})
+
+const instrument = (w, name, notes) => w.track('MInstrumentTrackEvent', name, [() => w.a.object('MMidiPartEvent', () => { w.place(0, 7680); w.midiPart(name, notes) })])
+
+test('source tracks keep clear of the channels added parts use', async () => {
+  const one = cubaseProject(4, {}, w => { w.a.put(uint(1)); instrument(w, 'Keys', [() => w.note(0, 60, 100, 480)]) })
+  const two = cubaseProject(4, {}, w => { w.a.put(uint(2)); instrument(w, 'Keys', [() => w.note(0, 60, 100, 480)]); instrument(w, 'Pad', [() => w.note(0, 48, 100, 480)]) })
+  const channels = async (bytes, reserved) => backingTracks((await importCubase('song.cpr', bytes, { reserved })).bytes).slice(1)
+    .map(events => noteOns(events)[0][1] & 15)
+  assert.deepEqual(await channels(one), [15])
+  assert.deepEqual(await channels(two, [15, 14]), [13, 12])
+})
+
+test('more layers than one port holds go to further MIDI ports, and past four ports are refused', async () => {
+  // Twenty notes of one pitch stacked at one tick need twenty layers.
+  const stacked = count => cubaseProject(4, {}, w => { w.a.put(uint(1)); instrument(w, 'Pad', Array.from({ length: count }, () => () => w.note(0, 60, 100, 480))) })
+  const tracks = backingTracks((await importCubase('song.cpr', stacked(20))).bytes).slice(1)
+  assert.equal(tracks.length, 20)
+  const port = events => events.find(e => e[1] === 'meta' && e[2] === 0x21)?.[3][0] ?? 0
+  // A port holds fifteen channels besides the drum channel.
+  assert.deepEqual([port(tracks[0]), port(tracks[14]), port(tracks[15]), port(tracks[19])], [0, 0, 1, 1])
+  await assert.rejects(importCubase('song.cpr', stacked(61)), /more MIDI channels than four ports hold/)
+})
+
+test('drum notes of one pitch end where the next starts, across drum tracks', async () => {
+  const kit = (name, notes) => w => w.track('MDrumTrackEvent', name, [() => w.a.object('MMidiPartEvent', () => { w.place(0, 7680); w.midiPart(name, notes(w)) })])
+  const bytes = cubaseProject(4, {}, w => {
+    w.a.put(uint(2))
+    kit('Kick', w => [() => w.note(0, 36, 100, 960)])(w)
+    kit('Kick 2', w => [() => w.note(240, 36, 100, 60)])(w)
+  })
+  const { warnings, bytes: backing } = await importCubase('song.cpr', bytes)
+  assert.ok(warnings.includes('Overlapping drum notes of one pitch end where the next one starts.'))
+  importMidiSource(backing)
+  const [, first, second] = backingTracks(backing)
+  assert.equal(first.find(e => e[1] === 0x89)[0], 240)
+  assert.equal(second.find(e => e[1] === 0x89)[0], 300)
+})
+
+test('refuses a project too large to convert, and values MIDI cannot write', async () => {
+  const late = cubaseProject(4, {}, w => { w.a.put(uint(1)); w.track('MInstrumentTrackEvent', 'Keys', [() => w.a.object('MMidiPartEvent', () => { w.place(2 ** 30, 1920); w.midiPart('Late', [() => w.note(0, 60, 100, 480)]) })]) })
+  await assert.rejects(importCubase('song.cpr', late), /places notes too late to convert/)
+  const lateAudio = cubaseProject(4, {}, w => { w.a.put(uint(1)); w.track('MAudioTrackEvent', 'Vox', [() => w.audio(2 ** 30, second, 0, () => w.clip('A', 'a.wav'))]) })
+  await assert.rejects(importCubase('song.cpr', lateAudio), /ends too late to convert/)
+  // A ramp over a hundred thousand quarters stops where the music does.
+  const quarters = 100000, seconds = 4 * quarters * Math.log(2) / 4
+  const ramp = cubaseProject(4, { tempo: [[120, 0, 0, 0], [60, 480 * quarters, seconds * 4 / 4, 1]] }, w => { w.a.put(uint(1)); instrument(w, 'Keys', [() => w.note(0, 60, 100, 480)]) })
+  const tempos = backingTracks((await importCubase('song.cpr', ramp)).bytes)[0].filter(e => e[2] === 0x51)
+  assert.ok(tempos.length <= 64, String(tempos.length))
+  const slow = cubaseProject(4, { tempo: [[3, 0, 0, 0]] }, w => { w.a.put(uint(1)); instrument(w, 'Keys', [() => w.note(0, 60, 100, 480)]) })
+  await assert.rejects(importCubase('song.cpr', slow), /tempo of .* cannot be written as MIDI/)
+  const wide = cubaseProject(4, { signatures: [[0, 300, 4]] }, w => { w.a.put(uint(1)); instrument(w, 'Keys', [() => w.note(0, 60, 100, 480)]) })
+  await assert.rejects(importCubase('song.cpr', wide), /time signature cannot be written as MIDI/)
 })

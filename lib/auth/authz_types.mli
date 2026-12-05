@@ -122,9 +122,10 @@ module Effect : sig
     | Manage_own_grant
     | Manage_own_keeper
     | Manage_operator_keeper
-        (** Read and run Operator Keepers like an Admin session, for a PAT
-            whose scope names it and whose owner is an Admin. [All] does
-            not count (RFC keeper-events-reach-their-readers D7). *)
+        (** For a PAT whose scope names it and whose owner is an Admin: read
+            Operator Keepers like an Admin session, and with
+            [Manage_own_keeper] also change them. [All] does not name it
+            (RFC keeper-events-reach-their-readers D7). *)
     | Manage_machine_shared
     | Admin_disable_block
     | Read_audit_metadata

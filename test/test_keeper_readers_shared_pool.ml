@@ -299,10 +299,10 @@ let test_a_player_stays_outside_the_pool () =
 ;;
 
 (* RFC keeper-events-reach-their-readers D7: a PAT whose scope names
-   [Manage_operator_keeper] acts on an Operator Keeper like an Admin session
+   [Manage_operator_keeper] reads an Operator Keeper like an Admin session
    while its owner is an Admin. A scope of [All] does not name the effect.
-   Changing a Keeper with a PAT still needs [Manage_own_keeper] (the
-   unsafe-method rule), and Person Keepers keep their own rule. *)
+   Changing the Keeper also needs [Manage_own_keeper], and Person Keepers keep
+   their own rule. *)
 let issue_pat (fx : Masc_test_rbac_fixture.t) ~owner effects =
   match
     Authz_pat.issue
@@ -345,25 +345,68 @@ let test_a_pat_naming_the_operator_keeper_effect_acts_like_an_admin_session () =
     ~owner:fx.worker_user_id
     ~keeper_id:"operator-effect-person"
     ~engine_name:person_keeper;
-  match decide ~scope:Ctx.Private_read (headers reads_and_changes) with
-  | Error (_ : Server_auth_gate_wrappers.keeper_access_refusal) ->
-    fail "the Admin's PAT naming the effect was refused"
-  | Ok (caller, state) ->
-    let judge (who : Masc.Auth_gate.authenticated) scope keeper =
-      Ctx.check_keeper_access ~state ~caller:who ~scope ~keeper
-    in
-    check bool "it holds Operator_admin on the Operator Keeper" true
-      (judge caller Ctx.Operator_admin operator_keeper);
-    check bool "it does not read another person's Keeper" false
-      (judge caller Ctx.Private_read person_keeper);
-    check bool "nor stop another person's Keeper" false
-      (judge caller Ctx.Sandbox_or_stop person_keeper);
-    (* [Auth_gate] reads the role of every request from the snapshot that
-       authenticated it, so a demoted owner's next request carries [Worker]. *)
-    let demoted = { caller with Masc.Auth_gate.role = Masc_domain.Worker } in
-    check bool "after the owner is demoted it reads nothing" false
-      (judge demoted Ctx.Private_read operator_keeper);
-    check bool "and changes nothing" false (judge demoted Ctx.Private_mutate operator_keeper)
+  (* The judgment alone, as a route that does not look at the method asks it. *)
+  let judge pat scope keeper =
+    match decide ~scope:Ctx.Private_read (headers pat) with
+    | Error (_ : Server_auth_gate_wrappers.keeper_access_refusal) ->
+      fail "the Admin's PAT naming the effect was refused"
+    | Ok (caller, state) -> Ctx.check_keeper_access ~state ~caller ~scope ~keeper
+  in
+  check bool "the judgment lets the PAT without Manage_own_keeper read" true
+    (judge reads_only Ctx.Private_read operator_keeper);
+  check bool "but not send a turn" false (judge reads_only Ctx.Private_mutate operator_keeper);
+  check bool "nor stop the Keeper or read its sandbox" false
+    (judge reads_only Ctx.Sandbox_or_stop operator_keeper);
+  check bool "nor act as its operator" false (judge reads_only Ctx.Operator_admin operator_keeper);
+  (* Over HTTP an [Operator_admin] route asks for [CanAdmin] first, which no
+     PAT holds, so only the judgment answers this one. *)
+  check bool "with Manage_own_keeper it holds Operator_admin" true
+    (judge reads_and_changes Ctx.Operator_admin operator_keeper);
+  check bool "it does not read another person's Keeper" false
+    (judge reads_and_changes Ctx.Private_read person_keeper);
+  check bool "nor stop another person's Keeper" false
+    (judge reads_and_changes Ctx.Sandbox_or_stop person_keeper)
+;;
+
+(* Grants and revokes Admin as the fixture's Admin would over the members
+   routes. *)
+let commit_admin_assignment (fx : Masc_test_rbac_fixture.t) event =
+  match Authz_admin_event.to_body event with
+  | Error (_ : Authz_body.error) -> fail "the Admin assignment has no body"
+  | Ok body ->
+    (match
+       Authz_zone.commit
+         fx.zone
+         { Authz_zone.author =
+             Authz_records.Author.Authenticated (Authz_types.Principal.Human fx.admin_user_id)
+         ; kind = Authz_record.Kind.Admin_assignment
+         ; body
+         }
+     with
+     | Ok (_ : Authz_zone.committed) -> ()
+     | Error error -> fail (Authz_zone.error_detail error))
+;;
+
+(* The gate reads the owner's role from the snapshot that authenticates each
+   request, so the PAT loses the effect with its owner's Admin role. *)
+let test_demoting_the_owner_ends_the_effect () =
+  with_pool (Published (keeper_readers "admins")) @@ fun fx ->
+  commit_admin_assignment fx (Authz_admin_event.Granted { user_id = fx.worker_user_id });
+  let pat =
+    Masc_test_rbac_fixture.pat_headers
+      (issue_pat
+         fx
+         ~owner:fx.worker_user_id
+         Authz_types.Effect.[ Read_state; Manage_own_keeper; Manage_operator_keeper ])
+  in
+  check bool "while its owner is an Admin it reads" true (reads pat);
+  check bool "and sends a turn" true (admits ~meth:`POST ~scope:Ctx.Private_mutate pat);
+  commit_admin_assignment
+    fx
+    (Authz_admin_event.Revoked
+       { user_id = fx.worker_user_id; cause = Authz_admin_event.Operational });
+  check bool "after the owner is demoted it reads nothing" false (reads pat);
+  check bool "and sends no turn" false (admits ~meth:`POST ~scope:Ctx.Private_mutate pat)
 ;;
 
 (* The routes judge with the caller the request binds: a route that read for
@@ -380,9 +423,9 @@ let keeper_meta name =
   | Error detail -> failf "meta fixture %s: %s" name detail
 ;;
 
-(* One GET through [router] over an HTTP/1 connection: the status and the JSON
-   body. The request names no encoding, so the body is plain JSON. *)
-let get_json ~router ~headers path =
+(* One request through [router] over an HTTP/1 connection: the status and the
+   JSON body. The request names no encoding, so the body is plain JSON. *)
+let send_json ~router ~headers ?(meth = "GET") ?(body = "") path =
   Server_request_authority.with_current (loopback ()) (fun () ->
     let output = Buffer.create 1024 in
     let connection =
@@ -391,8 +434,10 @@ let get_json ~router ~headers path =
           (Masc.Http_reqd.of_httpun reqd))
     in
     let raw_request =
-      Printf.sprintf "GET %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Length: 0\r\n\r\n" path
+      Printf.sprintf "%s %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Length: %d\r\n\r\n%s"
+        meth path
         (String.concat "" (List.map (fun (name, value) -> name ^ ": " ^ value ^ "\r\n") headers))
+        (String.length body) body
     in
     let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request in
     ignore
@@ -483,18 +528,18 @@ let test_the_routes_read_with_the_request_caller () =
     ~keeper:operator_keeper ~preset:"test" ~roster:Fusion_types.preset_roster
     ~topology:Fusion_types.Simple ~started_at:1.0;
   let listed_runs ~router headers =
-    let status, body = get_json ~router ~headers "/api/v1/dashboard/fusion-runs" in
+    let status, body = send_json ~router ~headers "/api/v1/dashboard/fusion-runs" in
     check int "the fusion run list answers" 200 status;
     Yojson.Safe.Util.(
       body |> member "runs" |> to_list |> List.map (fun run -> run |> member "run_id" |> to_string))
   in
   let run_status ~router headers =
-    fst (get_json ~router ~headers ("/api/v1/dashboard/fusion-runs/" ^ fusion_run_id))
+    fst (send_json ~router ~headers ("/api/v1/dashboard/fusion-runs/" ^ fusion_run_id))
   in
   (* Whether the Operator Keeper's fleet composite row carries its secret
      projection. *)
   let keeps_projection ~router headers =
-    let status, body = get_json ~router ~headers "/api/v1/keepers/composite" in
+    let status, body = send_json ~router ~headers "/api/v1/keepers/composite" in
     check int "the fleet composite answers" 200 status;
     let rows = Yojson.Safe.Util.(body |> member "snapshots" |> to_list) in
     match
@@ -528,6 +573,47 @@ let test_the_routes_read_with_the_request_caller () =
       (keeps_projection ~router member))
 ;;
 
+(* A turn over HTTP goes through chat/stream or an AG-UI run. Neither route
+   looks at the method, so the Keeper judgment itself refuses a PAT without
+   [Manage_own_keeper]. The PAT holds [Use_tool], so each route's tool gate
+   lets it through to that judgment, and the refusal names the judgment. *)
+let test_a_pat_without_manage_own_keeper_sends_no_turn_over_http () =
+  with_routes (Published (keeper_readers "admins")) (fun ~router fx ->
+    let pat =
+      Masc_test_rbac_fixture.pat_headers
+        (issue_pat
+           fx
+           ~owner:fx.admin_user_id
+           Authz_types.Effect.[ Read_state; Use_tool; Manage_operator_keeper ])
+    in
+    let post path body =
+      send_json
+        ~router
+        ~headers:(("Content-Type", "application/json") :: pat)
+        ~meth:"POST"
+        ~body
+        path
+    in
+    let refused_by_the_judgment (status, body) =
+      status = 403
+      && Yojson.Safe.Util.(body |> member "error" |> to_string_option)
+         = Some "caller is not authorized for this Keeper"
+    in
+    let turn =
+      Yojson.Safe.to_string
+        (`Assoc
+            [ "name", `String operator_keeper
+            ; "message", `String "hi"
+            ; "request_id", `String "req-operator-pat-turn"
+            ])
+    in
+    check bool "chat/stream refuses the turn" true
+      (refused_by_the_judgment (post "/api/v1/keepers/chat/stream" turn));
+    check bool "an AG-UI run refuses it" true
+      (refused_by_the_judgment
+         (post (Server_routes_http_agui_run.path_prefix ^ operator_keeper) "{}")))
+;;
+
 let () =
   run
     "keeper_readers_shared_pool"
@@ -548,10 +634,14 @@ let () =
             test_a_player_stays_outside_the_pool
         ; test_case "a PAT naming the operator Keeper effect acts like an Admin session" `Quick
             test_a_pat_naming_the_operator_keeper_effect_acts_like_an_admin_session
+        ; test_case "demoting the owner ends the effect" `Quick
+            test_demoting_the_owner_ends_the_effect
         ] )
     ; ( "routes"
       , [ test_case "the routes read with the request's caller" `Quick
             test_the_routes_read_with_the_request_caller
+        ; test_case "a PAT without Manage_own_keeper sends no turn over HTTP" `Quick
+            test_a_pat_without_manage_own_keeper_sends_no_turn_over_http
         ] )
     ]
 ;;

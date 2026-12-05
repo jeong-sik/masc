@@ -118,9 +118,20 @@ let in_operator_keeper_pool caller =
   | Some Runtime_keeper_readers.Admins | None -> false
 ;;
 
-(* RFC keeper-events-reach-their-readers D7: a PAT acts on Operator Keepers
-   like an Admin session when its scope names [Manage_operator_keeper] and its
-   owner is an Admin. The role comes from the snapshot that authenticated this
+(* A browser session may change a Keeper; a PAT may only when its scope holds
+   [Manage_own_keeper]. *)
+let pat_allows_keeper_mutation (caller : Auth_gate.authenticated) =
+  match caller.Auth_gate.pat_binding with
+  | Authz_types.Pat_binding.Not_pat -> true
+  | Authz_types.Pat_binding.Pat { Authz_types.Pat_scope.scope; expires_at = _ } ->
+    Authz_types.Effect_scope.mem
+      Authz_types.Effect.Manage_own_keeper
+      scope.Authz_types.Authorization_scope.allowed_effects
+;;
+
+(* RFC keeper-events-reach-their-readers D7: a PAT reads Operator Keepers like
+   an Admin session when its scope names [Manage_operator_keeper] and its owner
+   is an Admin. The role comes from the snapshot that authenticated this
    request ([Auth_gate.role_of]), so demoting the owner takes effect on the
    next request. A scope of [All] does not name the effect. *)
 let pat_operates_operator_keepers (caller : Auth_gate.authenticated) =
@@ -135,13 +146,18 @@ let pat_operates_operator_keepers (caller : Auth_gate.authenticated) =
     false
 ;;
 
+(* On an Operator Keeper every scope but [Private_read] changes the Keeper or
+   reads its sandbox, so such a PAT also needs [Manage_own_keeper] there. The
+   judgment asks it, not the route: a turn over chat/stream or an AG-UI run
+   does not look at the method. *)
 let check_keeper_access ~state ~caller ~scope ~keeper =
   match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
   | Some Authz_keeper_state.Operator ->
     let operates = is_admin_session caller || pat_operates_operator_keepers caller in
     (match scope with
      | Private_read -> operates || in_operator_keeper_pool caller
-     | Private_mutate | Sandbox_or_stop | Operator_admin -> operates)
+     | Private_mutate | Sandbox_or_stop | Operator_admin ->
+       operates && pat_allows_keeper_mutation caller)
   | Some (Authz_keeper_state.Person (owner, (_ : Authz_types.Keeper_id.t))) ->
     (match scope with
      | Private_read | Private_mutate -> caller_owns_person_keeper caller owner

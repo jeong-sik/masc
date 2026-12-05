@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { rackOf } from './addon-rack'
 import {
-  decodeSubscriptionConfig, saveRequest, subscribedKeepers, subscriptionPatches, subscriptionState, withSubscription, withoutSubscription,
+  decodeSubscriptionConfig, reachesKeeper, saveRequest, subscribedKeepers, subscriptionPatches, subscriptionState, withSubscription, withoutSubscription,
 } from './addon-subscriptions'
 import type { LaneAddonDeclaration, LaneAddonInstanceRow } from './types'
 
@@ -58,11 +58,11 @@ describe('subscriptionPatches', () => {
     id, source_path: `/cfg/${id}.toml`, enabled: true, instance_id: instanceId, source_revision: `src-${id}`, desired_revision: `rev-${id}`,
     application: instanceId === null ? { kind: 'inactive' } : { kind: 'applied', instance_id: instanceId }, title: null, ui_category: null,
   })
-  const worker = (id: string, run: string): LaneAddonInstanceRow => ({
+  const worker = (id: string, run: string, visibility: Record<string, unknown> = { kind: 'shared' }): LaneAddonInstanceRow => ({
     instance_id: `w-${id}`, addon_id: id, title: id, revision: 'r1', incarnation: 'i1', run_id: run, runtime_presence: 'live',
     phase: { kind: 'attached' }, observation_seq: 1, rows_count: 0, action_schema: null,
     configuration: { id, source_path: `/cfg/${id}.toml`, revision: `rev-${id}` },
-    binding: { sources: [] }, visibility: { kind: 'shared' },
+    binding: { sources: [] }, visibility,
     package: { outputs: { changes: {} }, exported_tools: [], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' },
   })
 
@@ -89,6 +89,37 @@ describe('subscriptionPatches', () => {
       ['sensei', 'study', null, 'unknown'],
     ])
     expect(subscribedKeepers(patches)).toEqual(['sensei', 'deshi'])
+  })
+
+  it('does not take the operator\'s reading for a Keeper that may not read the module', () => {
+    const rack = rackOf({
+      configuration: { directory: '/cfg', complete: true, issues: [], declarations: [declaration('private', 'w-private'), declaration('mine', 'w-mine')] },
+      instances: [worker('private', 'study', { kind: 'operator' }), worker('mine', 'study', { kind: 'keeper', keeper: 'sensei' })], rows: [], coverage: [],
+    }, [])
+    // The server answers an inspect with the operator's access: every reading here says "readable".
+    const names = [subscription('sensei', 'study', 'private'), subscription('sensei', 'study', 'mine'), subscription('deshi', 'study', 'mine')]
+    const patches = subscriptionPatches(rack, decodeSubscriptionConfig({
+      source_path: '/cfg/lane-subscriptions.toml', source_revision: 'd'.repeat(64),
+      subscriptions: names, reader_states: names.map((name) => ({ subscription: name, ...reading() })),
+    }))
+    expect(patches.map((patch) => [patch.subscription.keeperName, patch.moduleId, subscriptionState(patch), reachesKeeper(patch)])).toEqual([
+      ['sensei', 'private', 'keeper_cannot_read', false],
+      ['sensei', 'mine', 'unread', true],
+      ['deshi', 'mine', 'keeper_cannot_read', false],
+    ])
+  })
+
+  it('puts a subscription beside a module that has no worker record, whose run it cannot check', () => {
+    const rack = rackOf({
+      configuration: { directory: '/cfg', complete: true, issues: [], declarations: [declaration('idle', null)] },
+      instances: [], rows: [], coverage: [],
+    }, [])
+    const [patch] = subscriptionPatches(rack, decodeSubscriptionConfig({
+      source_path: '/cfg/lane-subscriptions.toml', source_revision: 'e'.repeat(64),
+      subscriptions: [subscription('sensei', 'study', 'idle')],
+      reader_states: [{ subscription: subscription('sensei', 'study', 'idle'), unavailable: 'subscribed installation unavailable' }],
+    }))
+    expect(patch).toMatchObject({ moduleId: 'idle', runUnknown: true, keeperMayRead: null })
   })
 })
 

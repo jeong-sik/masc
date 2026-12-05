@@ -1229,7 +1229,7 @@ body[data-resizing="row"] {
 .rack-cable[data-join="connected"] { color: var(--ok-fg); }
 .rack-cable[data-join="other_run"], .rack-cable[data-join="producer_ambiguous"], .rack-cable[data-join="visibility_refused"] { color: var(--warn-fg); }
 .rack-cable[data-subscription="read"], .rack-cable[data-subscription="unread"] { color: var(--info-fg); }
-.rack-cable[data-subscription="unavailable"] { color: var(--warn-fg); }
+.rack-cable[data-subscription="unavailable"], .rack-cable[data-subscription="keeper_cannot_read"] { color: var(--warn-fg); }
 /* A cable to a Keeper runs across other panels: only those of the picked module are drawn at full strength. */
 .rack-cable[data-subscription][data-lit="false"] { opacity: 0.35; }
 .rack-cable path { fill: none; stroke: currentColor; stroke-width: 2; stroke-dasharray: 4 3; }
@@ -1251,7 +1251,7 @@ body[data-resizing="row"] {
   border: 1px solid var(--line-1); border-radius: var(--radius-sm); border-top: 2px solid var(--info-fg); font-size: var(--fs-12);
 }
 .rack-subscriber { color: var(--fg-2); }
-.rack-subscriber[data-subscription="unavailable"] { color: var(--warn-fg); }
+.rack-subscriber[data-subscription="unavailable"], .rack-subscriber[data-subscription="keeper_cannot_read"] { color: var(--warn-fg); }
 .rack-subscribe { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-top: var(--sp-1); }
 .rack-subscribe input {
   min-width: 0; flex: 1 1 8rem; padding: var(--sp-0) var(--sp-2); font-size: var(--fs-12); color: inherit;

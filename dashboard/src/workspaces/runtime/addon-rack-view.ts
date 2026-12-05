@@ -7,7 +7,9 @@ import { html } from 'htm/preact'
 import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { DECLARATION_STATE_LABEL } from './addon-configuration'
 import { effectsOf, modulesOf, type Rack, type RackCable, type RackContribution, type RackEffect, type RackLamp, type RackModule, type RackRecordKind, type RackSourceKind, type RackTrigger, type RackWiring } from './addon-rack'
-import { subscribedKeepers, subscriptionState, type LaneSubscription, type SubscriptionPatch, type SubscriptionState } from './addon-subscriptions'
+import {
+  reachesKeeper, subscribedKeepers, subscriptionState, type LaneSubscription, type SubscriptionPatch, type SubscriptionState,
+} from './addon-subscriptions'
 import type { LaneAddonConfiguration } from './types'
 
 type OutputCable = Extract<RackCable, { kind: 'lane_output' }>
@@ -177,8 +179,10 @@ function effectLine(effect: RackEffect) {
 /** Where a Keeper stands in the observations of an output it subscribes to. */
 function readingText(patch: SubscriptionPatch): string {
   const { reading } = patch
+  if (reading !== null && reading.kind === 'unavailable') return `읽지 못함 · ${reading.reason}`
+  // What the server sent was read with the operator's access, which says nothing of a Keeper that may not read the module.
+  if (patch.keeperMayRead === false) return '이 Keeper 는 이 모듈을 읽을 수 없음 · 모듈의 읽을 수 있는 사람에 들지 않음'
   if (reading === null) return '읽는 자리 모름'
-  if (reading.kind === 'unavailable') return `읽지 못함 · ${reading.reason}`
   return `${reading.newObservations ? '안 읽은 관측 있음' : '다 읽음'} ${reading.afterSequence}/${reading.latestSequence}${reading.replaced ? ' · worker 가 바뀜' : ''}`
 }
 
@@ -318,7 +322,7 @@ export function AddonRackView(props: AddonRackViewProps) {
         <section class="rack-group rack-keepers" aria-label="Keeper 구독" data-testid="addon-rack-keepers">
           <header class="rack-group-h">
             <span>Keeper</span>
-            <span>구독한 출력을 다음 턴에 읽음</span>
+            <span>구독한 출력의 새 관측 참조를 다음 턴에 봄</span>
           </header>
           <div class="rack-keeper-row">
             ${keepers.map((keeper) => html`
@@ -391,8 +395,9 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
   const strays = (subscriptions ?? []).filter((patch) => patch.moduleId === null && patch.subscription.installationId === module.installationId)
   // A subscription to an output this module does not have reads nothing; it is listed apart.
   const hasOutput = (patch: SubscriptionPatch) => wiring !== null && wiring.outputs.includes(patch.subscription.outputId)
-  // The Keepers that find the references: not one whose subscription the server cannot read.
-  const subscribingKeepers = subscribedKeepers(subscribers.filter((patch) => hasOutput(patch) && subscriptionState(patch) !== 'unavailable'))
+  // The Keepers that find the references: not one whose subscription the server cannot read, nor one that may not
+  // read this module.
+  const subscribingKeepers = subscribedKeepers(subscribers.filter((patch) => hasOutput(patch) && reachesKeeper(patch)))
   // A subscription names an installation and a run; a module that has both can be subscribed to.
   const subscribable = subscriptionEditing !== null && module.installationId !== null && module.runId !== null
     ? { editing: subscriptionEditing, installationId: module.installationId, runId: module.runId }
@@ -430,6 +435,17 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
         ${module.wiring !== null && !module.wiring.ok && html`
           <dt>연결</dt><dd class="rack-reason">읽지 못함 · ${module.wiring.error}</dd>
         `}
+        ${wiring === null && subscribers.length > 0 && html`
+          <dt>구독</dt>
+          <dd>${subscribers.map((patch) => html`
+            <div key=${`${patch.subscription.keeperName}:${patch.subscription.runId}:${patch.subscription.outputId}`}
+              data-subscriber=${patch.subscription.keeperName} data-subscription="run_unknown">
+              Keeper <span class="mono">${patch.subscription.keeperName}</span> 가 묶음 <span class="mono">${patch.subscription.runId}</span> 의
+              <span class="mono"> ${patch.subscription.outputId}</span> 를 구독함 · 이 모듈은 붙은 기록이 없어 묶음과 출력을 확인할 수 없음
+              ${subscriptionEditing !== null && html`<${UnsubscribeButton} subscription=${patch.subscription} editing=${subscriptionEditing} />`}
+            </div>
+          `)}</dd>
+        `}
         ${wiring !== null && html`
           <dt>하는 일</dt><dd>${wiring.contributions.map((name) => CONTRIBUTION_LABEL[name]).join(' · ')}</dd>
           <dt>받는 것</dt>
@@ -456,7 +472,7 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
               </div>
             `)}
           </dd>
-          ${(strays.length > 0 || subscribers.some((patch) => !hasOutput(patch))) && html`
+          ${(strays.length > 0 || subscribers.some((patch) => !hasOutput(patch))) && wiring !== null && html`
             <dt>끊긴 구독</dt>
             <dd>
               ${subscribers.filter((patch) => !hasOutput(patch)).map((patch) => html`

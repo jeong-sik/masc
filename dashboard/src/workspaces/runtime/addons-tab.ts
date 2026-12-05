@@ -269,15 +269,17 @@ export function AddonsTab(props: WorkspaceViewProps) {
         { ttlMs: 15_000, topics: ['lane_addon', 'lane_addon_asks_changed'], reason },
       ),
       // The whole subscription configuration is the operator's to read. The server answers an inspect on the POST
-      // route a save uses.
-      hasAdminAddonAccess()
+      // route a save uses, and for each subscription it syncs the reader's cursor to disk under the lock the
+      // Keepers' turns take: it is asked for when the tab opens, on a refresh by hand and after a save, and not
+      // each time the Lanes change.
+      reason !== 'sse' && hasAdminAddonAccess()
         ? resourceCache.fetch<SubscriptionConfig>(
             SUBSCRIPTIONS_CACHE_KEY,
             (signal) => apiMutate<SubscriptionConfig>('POST', SUBSCRIPTIONS_PATH, { operation: 'inspect' }, {
               signal,
               decode: decodeSubscriptionConfig,
             }),
-            { ttlMs: 15_000, topics: ['lane_addon'], reason },
+            { ttlMs: 15_000, topics: [], reason },
           )
         : Promise.resolve(),
     ]).then(() => {
@@ -419,15 +421,21 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const startEpoch = currentSessionEpoch()
     setSubscriptionsSaving(true)
     const res = await apiMutate<SubscriptionConfig>('POST', SUBSCRIPTIONS_PATH, saveRequest(config, next), { decode: decodeSubscriptionConfig })
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    setSubscriptionsSaving(false)
-    if (res.ok) {
-      setBanner(null)
-      pushShellToast(done, 'success')
-    } else {
-      setBanner({ kind: 'err', text: `Keeper 구독 저장 실패: ${res.error.message}` })
+    if (!mountedRef.current) return
+    // The answer belongs to the session that asked. Another session reads its own configuration; the controls are
+    // released for it either way.
+    if (isEpochCurrent(startEpoch)) {
+      if (res.ok) {
+        setBanner(null)
+        pushShellToast(done, 'success')
+      } else {
+        setBanner({ kind: 'err', text: `Keeper 구독 저장 실패: ${res.error.message}` })
+      }
+      // The controls stay held until the configuration is read again: a change made from the revision the page
+      // still shows would be refused.
+      await loadAddons('manual')
     }
-    void loadAddons('manual')
+    if (mountedRef.current) setSubscriptionsSaving(false)
   }
   const subscriptionEditing: SubscriptionEditing | null = canAdminAddons && subscriptionsObs.kind === 'value'
     ? {

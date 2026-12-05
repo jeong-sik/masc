@@ -17,7 +17,7 @@ import {
   expectRequiredStringField,
   expectWireRecord,
 } from '../../lib/wire-decode'
-import { modulesOf, type Rack } from './addon-rack'
+import { modulesOf, type Rack, type RackVisibility } from './addon-rack'
 
 export const SUBSCRIPTIONS_PATH = '/api/v1/lane-addons/subscriptions'
 
@@ -140,18 +140,47 @@ export function saveRequest(config: SubscriptionConfig, subscriptions: readonly 
 
 /** A subscription as the rack draws it: from one output of a module to a Keeper. */
 export interface SubscriptionPatch extends SubscriptionEntry {
-  /** The module of the installation and run the subscription names; null when the rack has none. */
+  /**
+   * The module the subscription names: the one of its installation and run, or the one of its installation whose
+   * run no worker record states. null when the rack has neither.
+   */
   readonly moduleId: string | null
+  /** The module has no worker record, so the rack cannot say whether the subscription names its run. */
+  readonly runUnknown: boolean
+  /**
+   * Whether the subscribing Keeper may read the module. The reading the server sends was made with the operator's
+   * access; the Keeper's own turn reads with the Keeper's. null when the module's read visibility is not known.
+   */
+  readonly keeperMayRead: boolean | null
+}
+
+/** Mirrors `Lane_addon_runtime.can_read` for a Keeper: everyone reads a shared worker, and a Keeper-only one its Keeper. */
+function keeperMayRead(visibility: RackVisibility, keeperName: string): boolean {
+  switch (visibility.kind) {
+    case 'shared':
+      return true
+    case 'keeper':
+      return visibility.keeper === keeperName
+    case 'operator':
+      return false
+  }
 }
 
 /** Each subscription beside the module it reads. The run is part of the name: the same installation in another run is another reader. */
 export function subscriptionPatches(rack: Rack, config: SubscriptionConfig): readonly SubscriptionPatch[] {
   const modules = modulesOf(rack)
   return config.entries.map((entry) => {
-    const named = modules.filter((module) =>
-      module.installationId === entry.subscription.installationId && module.runId === entry.subscription.runId)
-    const module = named.find((candidate) => candidate.live) ?? named[0]
-    return { ...entry, moduleId: module === undefined ? null : module.id }
+    const installed = modules.filter((module) => module.installationId === entry.subscription.installationId)
+    const inRun = installed.filter((module) => module.runId === entry.subscription.runId)
+    const module = inRun.find((candidate) => candidate.live) ?? inRun[0] ?? installed.find((candidate) => candidate.runId === null)
+    if (module === undefined) return { ...entry, moduleId: null, runUnknown: false, keeperMayRead: null }
+    const visibility = module.wiring !== null && module.wiring.ok ? module.wiring.value.visibility : null
+    return {
+      ...entry,
+      moduleId: module.id,
+      runUnknown: module.runId === null,
+      keeperMayRead: visibility === null ? null : keeperMayRead(visibility, entry.subscription.keeperName),
+    }
   })
 }
 
@@ -160,11 +189,22 @@ export function subscribedKeepers(patches: readonly SubscriptionPatch[]): readon
   return [...new Set(patches.map((patch) => patch.subscription.keeperName))]
 }
 
-export type SubscriptionState = 'unread' | 'read' | 'unavailable' | 'unknown'
+export type SubscriptionState = 'unread' | 'read' | 'unavailable' | 'keeper_cannot_read' | 'unknown'
 
-/** `unread`: the worker left observations the Keeper has not acknowledged. `unknown`: the server sent no reader state. */
+/**
+ * `unread`: the worker left observations the Keeper has not acknowledged. `keeper_cannot_read`: the operator reads
+ * the module and the subscribing Keeper may not, so its turn finds the subscription unavailable. `unknown`: the
+ * server sent no reader state.
+ */
 export function subscriptionState(patch: SubscriptionPatch): SubscriptionState {
+  if (patch.reading !== null && patch.reading.kind === 'unavailable') return 'unavailable'
+  if (patch.keeperMayRead === false) return 'keeper_cannot_read'
   if (patch.reading === null) return 'unknown'
-  if (patch.reading.kind === 'unavailable') return 'unavailable'
   return patch.reading.newObservations ? 'unread' : 'read'
+}
+
+/** Whether the Keeper finds references to new observations through the subscription in its next turn. */
+export function reachesKeeper(patch: SubscriptionPatch): boolean {
+  const state = subscriptionState(patch)
+  return state === 'unread' || state === 'read' || state === 'unknown'
 }

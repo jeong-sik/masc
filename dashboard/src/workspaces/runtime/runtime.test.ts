@@ -1715,7 +1715,12 @@ describe('workspaces/runtime', () => {
   it('adds and removes a Keeper subscription by saving the whole configuration against the revision it read', async () => {
     const wire = (keeper: string, output: string) => ({ keeper_name: keeper, run_id: 'study', installation_id: 'documents', output_id: output })
     // Like the real server: a save that names another revision than the configuration has is refused.
-    const server = { subscriptions: [wire('sensei', 'changes')], revision: 1 }
+    const server = {
+      subscriptions: [wire('sensei', 'changes')], revision: 1,
+      /** A save, or a read, waits for this before it is answered. */
+      hold: null as Promise<void> | null,
+      holdRead: null as Promise<void> | null,
+    }
     const revision = () => String(server.revision).padStart(64, '0')
     const saves: Record<string, unknown>[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1724,9 +1729,12 @@ describe('workspaces/runtime', () => {
         const body = JSON.parse(String(init?.body)) as { operation: string; expected_source_revision?: string; subscriptions?: ReturnType<typeof wire>[] }
         if (body.operation === 'save') {
           saves.push(body)
+          if (server.hold !== null) await server.hold
           if (body.expected_source_revision !== revision()) return jsonResponse({ error: 'subscription configuration revision conflict' }, 400)
           server.subscriptions = body.subscriptions ?? []
           server.revision += 1
+        } else if (server.holdRead !== null) {
+          await server.holdRead
         }
         return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: revision(), subscriptions: server.subscriptions, reader_states: [] })
       }
@@ -1787,6 +1795,39 @@ describe('workspaces/runtime', () => {
       { operation: 'save', expected_source_revision: String(3).padStart(64, '0'), subscriptions: [wire('deshi', 'summary'), wire('kohai', 'changes')] },
     ))
     await vi.waitFor(() => expect(subscribers()).toEqual(['kohai', 'deshi']))
+
+    // A change made right after another goes by the configuration read after the first: the controls stay held
+    // until then, so it names the new revision and is not refused.
+    const sent = saves.length
+    const addButton = () => facts().querySelector<HTMLButtonElement>('form[data-subscribe-output="changes"] button')!
+    const nameField = () => facts().querySelector<HTMLInputElement>('form[data-subscribe-output="changes"] input')!
+    let readAgain = () => {}
+    server.holdRead = new Promise<void>((resolve) => { readAgain = resolve })
+    await subscribe('changes', 'senpai')
+    await vi.waitFor(() => expect(saves).toHaveLength(sent + 1))
+    // The save is answered and the read after it is still out: the page shows the old revision, and holds.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(nameField().disabled).toBe(true)
+    server.holdRead = null
+    readAgain()
+    await vi.waitFor(() => expect(nameField().disabled).toBe(false))
+    const readRevision = revision()
+    await subscribe('summary', 'senpai')
+    await vi.waitFor(() => expect(saves).toHaveLength(sent + 2))
+    expect(saves.at(-1)).toMatchObject({ expected_source_revision: readRevision })
+    await vi.waitFor(() => expect(subscribers()).toEqual(['kohai', 'senpai', 'deshi', 'senpai']))
+    expect(container.textContent).not.toContain('revision conflict')
+
+    // A save that is answered after the session changed releases the controls for the new session.
+    let answer = () => {}
+    server.hold = new Promise<void>((resolve) => { answer = resolve })
+    await subscribe('changes', 'late')
+    await vi.waitFor(() => expect(saves).toHaveLength(sent + 3))
+    await act(() => { bumpSessionEpoch() })
+    server.hold = null
+    answer()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-module-facts"]')).not.toBeNull())
+    await vi.waitFor(() => expect(addButton().closest('form')!.querySelector('input')!.disabled).toBe(false))
   })
 
   it('does not ask for the subscription configuration in a session that is not an admin\'s', async () => {

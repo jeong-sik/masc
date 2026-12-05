@@ -94,6 +94,7 @@ import {
 } from './task-inspection'
 import { orderTasksForChip, TaskRejectionBadge, TaskStateAge } from './task-state-age'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
+import { ROUTE, entityPath } from '../../routes/paths'
 
 interface TaskReadOwner {
   readonly epoch: number
@@ -1134,7 +1135,7 @@ export function TasksTab(props: TasksTabProps) {
                                 // The route can already name this id while another row is
                                 // selected, and navigating to the same path changes nothing.
                                 setSelectedTaskId(idQuery)
-                                props.onNavigate(`/work/tasks/${encodeURIComponent(idQuery)}`)
+                                props.onNavigate(entityPath(ROUTE.workTasks, idQuery))
                               }}
                             >
                               「${idQuery}」를 태스크 ID 로 보관함까지 찾기
@@ -1263,7 +1264,7 @@ export function TasksTab(props: TasksTabProps) {
                           <button
                             type="button"
                             class="btn-ghost wk-btn-compact"
-                            onClick=${() => props.onNavigate(`/work/goals/${encodeURIComponent(selectedTask.goalId!)}`)}
+                            onClick=${() => props.onNavigate(entityPath(ROUTE.workGoals, selectedTask.goalId!))}
                           >
                             ${selectedTask.goalId} →
                           </button>

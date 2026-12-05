@@ -93,6 +93,7 @@ import type {
   PulseKpiCard,
 } from './types'
 import './pulse.css'
+import { ROUTE, entityPath, keeperPath } from '../../routes/paths'
 
 const KPI_ICONS: Record<PulseKpiCard['id'], ShellIconName> = {
   active_keepers: 'keepers',
@@ -525,7 +526,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
             class="pulse-rt-tile"
             data-testid=${`pulse-rt-tile-${rt.providerId}`}
             title=${`${rt.name} · ${rt.primaryBadge} · ${rt.detailText}`}
-            onClick=${() => props.onNavigate('/runtime/quotas')}
+            onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}
           >
             <div class="pulse-rt-head">
               <span class="pulse-rt-name">${rt.name}</span>
@@ -622,7 +623,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                 </span>
               `}
             `}
-            <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/runtime/quotas')}>
+            <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}>
               Runtime Quotas →
             </button>
           </div>
@@ -639,7 +640,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                 <h2>Company Fleet · 24h Activity</h2>
                 <${PulseReadWarning} observation=${bundle.keepers} late=${late.keepers} />
               </div>
-              <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/keepers')}>
+              <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.keepers)}>
                 전체 Keeper →
               </button>
             </div>
@@ -725,7 +726,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                       type="button"
                                       class="pulse-keeper-tile"
                                       title=${tileSub}
-                                      onClick=${() => props.onNavigate(`/keepers/${encodeURIComponent(k.name)}/chat`)}
+                                      onClick=${() => props.onNavigate(keeperPath(k.name, 'chat'))}
                                     >
                                       <div class="pulse-keeper-tile-left">
                                         <${KeeperBadge}
@@ -804,7 +805,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                 <h2>Team Handoff & Succession Pulse</h2>
                 <${PulseReadWarning} observation=${bundle.board} late=${late.board} />
               </div>
-              <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/knowledge/board')}>
+              <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.knowledgeBoard)}>
                 Board 열기 →
               </button>
             </div>
@@ -855,7 +856,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                 <span class="pulse-pill" data-tone=${attentionPillTone}>
                   ${attentionPillText}
                 </span>
-                <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/work/inbox')}>
+                <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workInbox)}>
                   Inbox →
                 </button>
               </div>
@@ -959,7 +960,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                     승인 대기 ${goalsSnapshot.pending_approval_total}
                   </span>
                 `}
-                <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/work/goals')}>
+                <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workGoals)}>
                   Goals →
                 </button>
               </div>
@@ -981,7 +982,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                           key=${g.id}
                           type="button"
                           class="pulse-goal-row"
-                          onClick=${() => props.onNavigate(`/work/goals/${encodeURIComponent(g.id)}`)}
+                          onClick=${() => props.onNavigate(entityPath(ROUTE.workGoals, g.id))}
                         >
                           <span class="pulse-goal-title" title=${g.title}>${g.title}</span>
                           <div class="pulse-goal-badges">
@@ -1014,7 +1015,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
               <section class="pulse-card" aria-label="World Memory">
                 <div class="pulse-card-head">
                   <h2>World Memory</h2>
-                  <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/knowledge/memory')}>
+                  <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.knowledgeMemory)}>
                     Memory →
                   </button>
                 </div>
@@ -1054,7 +1055,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                   <section class="pulse-card" data-accent="brass" aria-label="Candle Economy">
                     <div class="pulse-card-head">
                       <h2>Candle Economy</h2>
-                      <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/work/candle')}>
+                      <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workCandle)}>
                         Candle →
                       </button>
                     </div>
@@ -1109,7 +1110,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                     ${bundle.candle.kind === 'failed'
                       ? html`<div class="ap-error" role="alert">Candle 조회 실패: ${bundle.candle.error.message}</div>`
                       : html`<span class="pulse-empty">${candleEmptyStatus}</span>`}
-                    <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/work/candle')}>
+                    <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workCandle)}>
                       Candle →
                     </button>
                   </div>

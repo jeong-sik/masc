@@ -60,6 +60,7 @@ import {
   type VerificationRequestItem,
   type WorkspaceViewProps,
 } from './types'
+import { ROUTE, entityPath } from '../../routes/paths'
 
 interface GoalListRead {
   readonly goals: readonly GoalItem[]
@@ -985,7 +986,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
                     id: 'candle',
                     testId: 'goal-action-candle',
                     label: 'Candle 지급 보기 →',
-                    onSelect: () => props.onNavigate(`/work/candle/${encodeURIComponent(selectedGoal.id)}`),
+                    onSelect: () => props.onNavigate(entityPath(ROUTE.workCandle, selectedGoal.id)),
                   },
                   {
                     id: 'inspect',
@@ -1229,7 +1230,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
               <button
                 type="button"
                 class="btn-ghost"
-                onClick=${() => props.onNavigate('/work/tasks')}
+                onClick=${() => props.onNavigate(ROUTE.workTasks)}
               >
                 전체 태스크 보기 →
               </button>
@@ -1246,7 +1247,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
                         key=${t.id}
                         type="button"
                         class="wk-row-btn wk-linked-row"
-                        onClick=${() => props.onNavigate(`/work/tasks/${encodeURIComponent(t.id)}`)}
+                        onClick=${() => props.onNavigate(entityPath(ROUTE.workTasks, t.id))}
                       >
                         <div class="wk-row-top">
                           <span class="wk-row-title">${t.title}</span>

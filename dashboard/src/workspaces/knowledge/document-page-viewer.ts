@@ -54,6 +54,7 @@ import {
 } from './document-page-viewer-state'
 import type { HwpEditorModalProps, HwpEditorOriginContext } from './hwp-editor-modal'
 import { describeHwpStudioUrlRejection, resolveSameOriginHwpStudioUrl } from './hwp-studio-config'
+import { ROUTE, entityPath } from '../../routes/paths'
 
 export {
   DocumentPageViewerHost,
@@ -529,7 +530,7 @@ export function DocumentPreviewCard({
           if (onImportedDraft) {
             onImportedDraft(outcome)
           } else {
-            navigate(`/knowledge/artifacts/${encodeURIComponent(outcome.artifact.id)}?open_draft=1`)
+            navigate(`${entityPath(ROUTE.knowledgeArtifacts, outcome.artifact.id)}?open_draft=1`)
           }
           break
         case 'draft_open_failed':
@@ -729,7 +730,7 @@ export function DocumentPreviewCard({
           <button
             type="button"
             class="dpv-btn"
-            onClick=${() => navigate(`/knowledge/artifacts/${encodeURIComponent(importNotice.artifact.id)}?open_draft=1`)}
+            onClick=${() => navigate(`${entityPath(ROUTE.knowledgeArtifacts, importNotice.artifact.id)}?open_draft=1`)}
           >발행된 문서에서 초안 열기</button>
         </div>
       `}

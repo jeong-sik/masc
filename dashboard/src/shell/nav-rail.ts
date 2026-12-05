@@ -32,6 +32,7 @@ import {
   railExpanded,
   toggleRail,
 } from './shell-state'
+import { ROUTE } from '../routes/paths'
 
 function iconForWorkspace(id: WorkspaceNavDef['id']): ShellIconName {
   return id
@@ -129,7 +130,7 @@ export function NavRail(): VNode {
           onClick=${(event: MouseEvent) => {
             if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
             event.preventDefault()
-            navigate('/pulse')
+            navigate(ROUTE.pulse)
           }}
         >
           <span class="ap-brand-mark" aria-hidden="true">M</span>

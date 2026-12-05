@@ -32,6 +32,7 @@ import {
   type WorkspaceMediaError,
   type WorkspaceMediaObjectUrlLease,
 } from '../../lib/workspace-media-cache'
+import { ROUTE } from '../../routes/paths'
 
 const MEDIA_OBSERVER_ROOT_MARGIN = '200px'
 const DEFAULT_MEDIA_ALT = '워크스페이스 이미지'
@@ -87,7 +88,7 @@ async function loadWikiIndexMetaMap(signal: AbortSignal): Promise<Result<Map<str
     const rev = typeof row.revision === 'number' && Number.isFinite(row.revision)
       ? `rev ${row.revision}`
       : null
-    const meta = rev ? `/knowledge/wiki/${slug} · ${rev}` : `/knowledge/wiki/${slug}`
+    const meta = rev ? `${ROUTE.knowledgeWiki}/${slug} · ${rev}` : `${ROUTE.knowledgeWiki}/${slug}`
     map.set(slug, { status: 'found', title, summary, meta })
   }
   return ok(map)

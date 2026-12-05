@@ -37,6 +37,7 @@ import {
   saveKeeperOperatorNoteApi,
 } from './keepers-api'
 import type { KeeperOwnership, KeeperRetainedProjection, KeeperToolCallEntry, KeeperToolSource } from './types'
+import { ROUTE, keeperPath } from '../../routes/paths'
 
 export interface KeeperWorkSandboxTabProps {
   readonly keeperName: string
@@ -116,7 +117,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
           <div class="kp-card-head">
             <h3>Linked Tasks (${observedCount(tasksRead.received, tasks?.tasks.length, limited)})</h3>
             ${canReadMember && html`
-              <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/work/tasks')}>
+              <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workTasks)}>
                 Tasks →
               </button>
             `}
@@ -158,7 +159,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
                   type="button"
                   class="btn-ghost"
                   data-testid="keeper-sandbox-config-btn"
-                  onClick=${() => props.onNavigate(`/keepers/${encodeURIComponent(keeperName)}/config?section=sandbox`)}
+                  onClick=${() => props.onNavigate(`${keeperPath(keeperName, 'config')}?section=sandbox`)}
                 >
                   샌드박스 설정 →
                 </button>
@@ -166,7 +167,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
                   type="button"
                   class="btn-ghost"
                   data-testid="keeper-sandbox-infra-btn"
-                  onClick=${() => props.onNavigate('/infra/sandboxes')}
+                  onClick=${() => props.onNavigate(ROUTE.infraSandboxes)}
                 >
                   Infra →
                 </button>

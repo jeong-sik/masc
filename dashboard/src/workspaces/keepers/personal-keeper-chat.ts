@@ -36,6 +36,7 @@ import {
   type PersonalKeeperObserverSignal,
   type PersonalRuntimeOption,
 } from './personal-keepers-wire'
+import { ROUTE } from '../../routes/paths'
 
 export interface PersonalKeeperChatPanelProps {
   readonly keeper: PersonalKeeper
@@ -741,7 +742,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
                 <button
                   type="button"
                   class="btn-ghost kp-toggle-btn"
-                  onClick=${() => props.onNavigate('/runtime/quotas')}
+                  onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}
                 >
                   Runtime → Quotas 열기
                 </button>

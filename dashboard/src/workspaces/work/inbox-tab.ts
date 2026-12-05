@@ -75,6 +75,7 @@ import {
   type ToolApprovalWait,
   type WorkspaceViewProps,
 } from './types'
+import { ROUTE, entityPath } from '../../routes/paths'
 
 type InboxSource = InboxEntry['kind']
 type InboxFilter = 'all' | InboxSource | 'audit'
@@ -454,7 +455,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   const [listSelection, setSelectedKey] = useState<string | null>(null)
   const selectedKey = linkedKey ?? listSelection
   const [detailVisible, setDetailVisible] = useState(false)
-  const leaveLinkedAsk = () => { if (linkedKey) props.onNavigate('/work/inbox') }
+  const leaveLinkedAsk = () => { if (linkedKey) props.onNavigate(ROUTE.workInbox) }
 
   const [liveRevisionByKey, setLiveRevisionByKey] = useState<Record<string, string | number>>({})
   const liveRevisionRef = useRef(liveRevisionByKey)
@@ -1129,7 +1130,7 @@ export function InboxTab(props: WorkspaceViewProps) {
               data-selected=${selectedKey === entry.key ? 'true' : 'false'}
               onClick=${() => {
                 if (linkedKey && entry.kind === 'keeper_ask') {
-                  props.onNavigate(`/work/inbox/${encodeURIComponent(entry.item.askId)}`)
+                  props.onNavigate(entityPath(ROUTE.workInbox, entry.item.askId))
                 } else {
                   setSelectedKey(entry.key)
                 }
@@ -1452,7 +1453,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                 <button
                   type="button"
                   class="btn-ghost"
-                  onClick=${() => props.onNavigate(`/work/goals/${encodeURIComponent(selectedEntry.goal.id)}`)}
+                  onClick=${() => props.onNavigate(entityPath(ROUTE.workGoals, selectedEntry.goal.id))}
                 >
                   목표 상세로 이동 →
                 </button>

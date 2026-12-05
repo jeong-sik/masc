@@ -28,6 +28,13 @@ const LEGACY_VALIBOT_FILES = [
   'src/api/schemas/runtime-resolved.ts',
 ]
 
+// A route path is spelled in src/routes/paths.ts and nowhere else: a link
+// takes it from ROUTE or a builder there. Tests keep their own spelling,
+// which is how they pin the paths the code builds.
+const ROUTE_PATH_LITERAL = String.raw`/^\/(account|infra|keepers|knowledge|pulse|runtime|settings|work)(\/|\?|#|$)/`
+const ROUTE_PATH_MESSAGE =
+  'Take the route path from src/routes/paths.ts (ROUTE, keeperPath, entityPath) instead of spelling it here.'
+
 export default tseslint.config(
   {
     ignores: ['dist/**', 'coverage/**'],
@@ -57,6 +64,22 @@ export default tseslint.config(
           },
         ],
       }],
+    },
+  },
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/routes/**', 'src/**/*.test.{ts,tsx}'],
+    languageOptions: {
+      parser: tseslint.parser,
+    },
+    rules: {
+      'no-restricted-syntax': ['error',
+        { selector: `Literal[value=${ROUTE_PATH_LITERAL}]`, message: ROUTE_PATH_MESSAGE },
+        {
+          selector: `TemplateLiteral > TemplateElement:first-child[value.raw=${ROUTE_PATH_LITERAL}]`,
+          message: ROUTE_PATH_MESSAGE,
+        },
+      ],
     },
   },
   {

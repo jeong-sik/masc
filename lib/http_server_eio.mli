@@ -476,13 +476,13 @@ module Router : sig
   module type Wrappers = sig
     type state
 
-    val with_public_read
+    val with_ready_read_signed_in
       :  (state -> Httpun.Request.t -> Http_reqd.t -> unit)
       -> request_handler
 
-    (** [with_public_read] without the strict-auth check: the route stays open
-        when strict auth is on. *)
-    val with_public_read_open_when_strict
+    (** [with_ready_read_signed_in] without the credential check: any caller
+        reads the route once the server is ready. *)
+    val with_ready_read_anyone
       :  (state -> Httpun.Request.t -> Http_reqd.t -> unit)
       -> request_handler
 
@@ -548,19 +548,19 @@ module Router : sig
         that wraps nothing sees the request itself. *)
     type _ auth =
       | Always_public : request_handler auth
-      | Public_read : state_handler auth
-          (** Asks for a read credential when strict auth is on
-              ([Route_access.Credential_when_strict]). *)
-      | Public_read_open_when_strict : state_handler auth
-          (** Stays open when strict auth is on
-              ([Route_access.Open_when_strict]). *)
-      | Public_read_on_canonical_host :
-          { when_strict : Route_access.strict_reading }
+      | Ready_read_signed_in : state_handler auth
+          (** Waits for the server and asks for a read credential
+              ([Route_access.Ready_read Signed_in]). *)
+      | Ready_read_anyone : state_handler auth
+          (** Waits for the server and asks for nothing
+              ([Route_access.Ready_read Anyone]). *)
+      | Ready_read_on_canonical_host :
+          { reader : Route_access.reader }
           -> state_handler auth
-          (** A public read behind the canonical-host redirect: a request for a
+          (** A ready read behind the canonical-host redirect: a request for a
               loopback alias is redirected before the server's readiness, the
               workspace precondition or the credential is looked at.
-              [when_strict] picks the public read as the two kinds above do,
+              [reader] picks the ready read as the two kinds above do,
               and the route records the same access; only the order of the two
               checks differs. *)
       | Read_auth : state_handler auth

@@ -348,8 +348,6 @@ let finish_fleet_sandboxes infra (m : Model.t) =
   in
   (next, cmds)
 
-type read_settlement = { settle_failed_read : 'a. 'a Observed.t -> 'a Observed.t }
-
 (* A retraction's toast names neither the account nor the fact: it can be
    read after the view, and its rows, are gone. *)
 let personal_retraction_toast : Wire_personal_memory.retraction_outcome -> _ =
@@ -413,9 +411,7 @@ let apply_http_reply ~now (m : Model.t) reply =
   (* The branches that wrote their failure straight into the slot. The
      failure still replaces a value (see [Observed.without_value]). *)
   let settle_failed ~reason ~retryable slot =
-    Observed.settle
-      (Observed.answer_failed (Observed.failure ~reason ~retryable ~at:now))
-      (Observed.without_value slot)
+    Update_reply_failure.settle_failed ~now ~reason ~retryable slot
   in
   (* Every read failure lands on the slot its panel renders, so a failed fetch
      shows "조회 실패: <reason>" instead of the "서버 미보고" placeholder.
@@ -427,17 +423,10 @@ let apply_http_reply ~now (m : Model.t) reply =
   let on_infra f (m : Model.t) = { m with infra = f m.infra } in
   let on_config f (m : Model.t) = { m with config = f m.config } in
   let err_reply ~source ~ko ~en ~fail err =
-    let m =
-      match err with
-      | Msg.Workspace_mismatch _ -> m
-      | Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _ -> fail m
-    in
-    record_http_incident ~now ~source ~context:(Say.make ~ko ~en) err m
+    Update_reply_failure.err_reply ~now ~source ~ko ~en ~fail err m
   in
   let read_err_reply ~source ~ko ~en ~fail err =
-    let failure = Msg.read_failure ~request:(Say.make ~ko ~en) ~at:now err in
-    let settle_failed_read slot = Observed.settle (Observed.answer_failed failure) slot in
-    err_reply ~source ~ko ~en ~fail:(fail { settle_failed_read }) err
+    Update_reply_failure.read_err_reply ~now ~source ~ko ~en ~fail err m
   in
   let continue_turn_refresh (next, cmds) =
     if m.fleet.turns_refresh_queued && Epoch.equal next.Model.epoch m.epoch then

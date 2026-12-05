@@ -1590,24 +1590,13 @@ let runtime_admission_json (rt : Runtime_instance.t) =
   match rt.execution with
   | Runtime_execution.Agent_core sealed ->
     let config = Runtime_account_access.api_declaration sealed in
-    let snapshot = Runtime_account_access.api_admission_snapshot sealed in
     `Assoc
-      [ "scope",
-        `String (match config.admission_account with
-                 | Some _ -> "process_admission_account"
-                 | None -> "process_endpoint_credential")
+      [ "scope", Server_dashboard_admission_pools.scope_json config
       ; "declared_max", Json_util.int_opt_to_json config.max_concurrent_requests
       ; "enforced_for_runtime", `Bool (Option.is_some config.max_concurrent_requests)
-      ; "snapshot",
-        (match snapshot with
-         | None -> `Null
-         | Some snapshot ->
-           `Assoc
-             [ "max_slots", `Int snapshot.max_slots
-             ; "active", `Int snapshot.active
-             ; "available", `Int snapshot.available
-             ; "queue_length", `Int snapshot.queue_length
-             ])
+      ; ( "snapshot"
+        , Server_dashboard_admission_pools.snapshot_json
+            (Runtime_account_access.api_admission_snapshot sealed) )
       ]
   | Runtime_execution.Codex_app_server _
   | Runtime_execution.Antigravity_cli _

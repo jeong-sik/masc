@@ -47,7 +47,8 @@ let file_owned_rows =
    and one that moves a row back to the environment or removes it takes the
    key out. *)
 let file_owned_keys =
-  [ "reactive.enabled"
+  [ "turn.lane_admission_wait_budget_sec"
+  ; "reactive.enabled"
   ; "autonomous.wake_prompt"
   ; "heartbeat.snapshot_sec"
   ; "heartbeat.work_as_heartbeat"
@@ -69,6 +70,8 @@ let file_owned_keys =
   ; "metrics.store_max_bytes"
   ; "wiki_contents.enabled"
   ; "vision.max_output_tokens"
+  ; "vision.candidate_backoff_base_sec"
+  ; "vision.candidate_backoff_max_sec"
   ; "vision.max_dimension"
   ; "transport.h2_max_concurrent_streams"
   ; "transport.h2_max_pending_response_bytes"

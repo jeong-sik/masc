@@ -240,16 +240,19 @@ let web_search_address_setting provider =
    leaves with the contract it described; a key that names a removed row is
    then an unknown key to boot/save validation, like any other. *)
 let all =
-  [ setting
+  [ shipped_file_setting
       (* The clamp in Env_config_keeper.KeeperLaneGate is [0.001, 600], which
          is what this range repeats. Its doc comment says "(0, 600]"; the code
          is the one an operator meets. *)
       ~range:(float_range ~min:0.001 ~max:600. ())
-      ~effective:(Reader (fun () -> display_float (Env_config_keeper.KeeperLaneGate.admission_wait_budget_sec ())))
-      ~env_name:"MASC_KEEPER_LANE_ADMISSION_WAIT_BUDGET_SEC"
-      ~exposure:Env_only
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_keeper.KeeperLaneGate.admission_wait_budget_sec ())))
+      ~env_name:Env_config_keeper.KeeperLaneGate.admission_wait_budget_sec_env
+      ~toml_key:Env_config_keeper.KeeperLaneGate.admission_wait_budget_sec_toml_key
       ~value_kind:Float
-      ~default:"60"
       ~consumers:[ "Keeper_msg_async submit lane" ]
       ~category:Turn
       "Seconds a submit waits for its lane before reporting it unavailable"
@@ -304,23 +307,21 @@ let all =
       ~consumers:[ "Keeper_unified_prompt" ]
       ~category:Lifecycle
       "User message an autonomous turn is woken with, before any keeper override"
-  ; setting
+  ; shipped_setting
       ~range:(int_range ~min:1 ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperKeepalive.interval_sec ())))
-      ~env_name:"MASC_KEEPER_HEARTBEAT_INTERVAL_SEC"
-      ~exposure:(Toml_and_env "heartbeat.interval_sec")
+      ~env_name:Env_config_keeper.KeeperKeepalive.interval_sec_env
+      ~toml_key:Env_config_keeper.KeeperKeepalive.interval_sec_toml_key
       ~value_kind:Integer
-      ~default:"300"
       ~consumers:[ "Env_config_keeper.KeeperKeepalive"; "Keeper_heartbeat_loop" ]
       ~category:Heartbeat
       "Keeper heartbeat cycle interval in seconds"
-  ; setting
+  ; shipped_file_setting
       ~range:(int_range ~min:15 ~max:3600 ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperRuntime.snapshot_sec ())))
-      ~env_name:"MASC_KEEPER_SNAPSHOT_SEC"
-      ~exposure:(Toml_only "heartbeat.snapshot_sec")
+      ~env_name:Env_config_keeper.KeeperRuntime.snapshot_sec_env
+      ~toml_key:Env_config_keeper.KeeperRuntime.snapshot_sec_toml_key
       ~value_kind:Integer
-      ~default:"300"
       ~consumers:[ "Env_config_keeper.KeeperRuntime"; "Keeper_heartbeat_loop" ]
       ~category:Heartbeat
       "Keepalive snapshot interval in seconds"
@@ -333,13 +334,12 @@ let all =
       ~consumers:[ "Env_config_keeper.WorkAsHeartbeat"; "Keeper_heartbeat_loop" ]
       ~category:Heartbeat
       "Count successful workspace work heartbeat as presence proof"
-  ; setting
+  ; shipped_file_setting
       ~range:(float_range ~min:0.1 ~max:10.0 ())
       ~effective:(Reader (fun () -> display_file_float (Env_config_keeper.KeeperKeepalive.sleep_chunk_sec ())))
-      ~env_name:"MASC_KEEPER_SLEEP_CHUNK_SEC"
-      ~exposure:(Toml_only "heartbeat.sleep_chunk_sec")
+      ~env_name:Env_config_keeper.KeeperKeepalive.sleep_chunk_sec_env
+      ~toml_key:Env_config_keeper.KeeperKeepalive.sleep_chunk_sec_toml_key
       ~value_kind:Float
-      ~default:"0.5"
       ~consumers:[ "Env_config_keeper.KeeperKeepalive"; "Keeper_heartbeat_loop" ]
       ~category:Heartbeat
       "Interruptible heartbeat sleep chunk in seconds"
@@ -378,13 +378,12 @@ let all =
        Both are bounded diagnostic budgets — the range below is enforced when
        the file loads — and the consequential switch, whether raw provider
        payloads are captured at all, is operator-editable here too. *)
-    setting
+    shipped_file_setting
       ~range:(int_range ~min:1 ~max:30 ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperWireCapture.retention_days ())))
-      ~env_name:"MASC_KEEPER_WIRE_CAPTURE_RETENTION_DAYS"
-      ~exposure:(Toml_only "wire_capture.retention_days")
+      ~env_name:Env_config_keeper.KeeperWireCapture.retention_days_env
+      ~toml_key:Env_config_keeper.KeeperWireCapture.retention_days_toml_key
       ~value_kind:Integer
-      ~default:"3"
       ~consumers:[ "Env_config_keeper.KeeperWireCapture"; "Keeper wire capture retention" ]
       ~category:Diagnostics
       "Wire-capture retention in days"
@@ -584,15 +583,14 @@ let all =
       ~consumers:[ "Keeper proactive stage timing" ]
       ~category:Turn
       "Stage timing telemetry ring capacity"
-  ; setting
+  ; shipped_file_setting
       ~range:(float_range
         ~min:Env_config_keeper.KeeperSupervisor.sweep_interval_min_sec
         ~max:Env_config_keeper.KeeperSupervisor.sweep_interval_max_sec ())
       ~effective:(Reader (fun () -> display_file_float (Env_config_keeper.KeeperSupervisor.sweep_interval_sec ())))
-      ~env_name:"MASC_KEEPER_SUPERVISOR_SWEEP_SEC"
-      ~exposure:(Toml_only "supervisor.sweep_sec")
+      ~env_name:Env_config_keeper.KeeperSupervisor.sweep_interval_env
+      ~toml_key:Env_config_keeper.KeeperSupervisor.sweep_interval_toml_key
       ~value_kind:Float
-      ~default:"30.0"
       ~consumers:[ "Env_config_keeper_supervisor"; "Keeper_supervisor" ]
       ~category:Supervisor
       "Supervisor sweep interval in seconds"
@@ -695,23 +693,27 @@ let all =
       ~consumers:[ "Keeper vision tool" ]
       ~category:Media
       "Output-token budget for the vision tool, shared by reasoning and answer"
-  ; setting
+  ; shipped_file_setting
       ~range:(float_range ~min:0.0 ~max:5.0 ())
-      ~effective:(Reader (fun () -> display_float (Env_config_keeper.KeeperVision.candidate_backoff_base_sec ())))
-      ~env_name:"MASC_KEEPER_VISION_CANDIDATE_BACKOFF_BASE_SEC"
-      ~exposure:Env_only
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float (Env_config_keeper.KeeperVision.candidate_backoff_base_sec ())))
+      ~env_name:Env_config_keeper.KeeperVision.candidate_backoff_base_sec_env
+      ~toml_key:Env_config_keeper.KeeperVision.candidate_backoff_base_sec_toml_key
       ~value_kind:Float
-      ~default:"0.05"
       ~consumers:[ "Keeper vision runtime failover" ]
       ~category:Media
       "Base delay between vision runtime candidates"
-  ; setting
+  ; shipped_file_setting
       ~range:(float_range ~min:0.0 ~max:30.0 ())
-      ~effective:(Reader (fun () -> display_float (Env_config_keeper.KeeperVision.candidate_backoff_max_sec ())))
-      ~env_name:"MASC_KEEPER_VISION_CANDIDATE_BACKOFF_MAX_SEC"
-      ~exposure:Env_only
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float (Env_config_keeper.KeeperVision.candidate_backoff_max_sec ())))
+      ~env_name:Env_config_keeper.KeeperVision.candidate_backoff_max_sec_env
+      ~toml_key:Env_config_keeper.KeeperVision.candidate_backoff_max_sec_toml_key
       ~value_kind:Float
-      ~default:"0.25"
       ~consumers:[ "Keeper vision runtime failover" ]
       ~category:Media
       "Maximum delay between vision runtime candidates"

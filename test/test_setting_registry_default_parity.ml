@@ -17,9 +17,9 @@
     a change to one side without the other fails here rather than reaching an
     operator reading the settings surface.
 
-    Coverage is the settings whose owner is exposed with a resolvable path;
-    the rest still restate a literal nothing checks. Extending this list is
-    cheaper than the census that found these two. *)
+    A row whose default is [Shipped key] is checked without being listed. A
+    row that still restates a literal is checked only where it is named below;
+    #57307 moves the remaining literals into the shipped file. *)
 
 open Alcotest
 module Registry = Keeper_runtime_setting_registry
@@ -43,14 +43,7 @@ let check_display env_name ~owner =
 
 (* The test process supplies no environment or boot override, so these
    readers return the defaults the registry claims to describe. *)
-let test_keepalive_defaults_match_their_owner () =
-  check_display
-    "MASC_KEEPER_HEARTBEAT_INTERVAL_SEC"
-    ~owner:(string_of_int (Env_config_keeper.KeeperKeepalive.interval_sec ()));
-  check_display
-    "MASC_KEEPER_SLEEP_CHUNK_SEC"
-    ~owner:
-      (Printf.sprintf "%.1f" (Env_config_keeper.KeeperKeepalive.sleep_chunk_sec ()));
+let test_backoff_cap_default_matches_its_owner () =
   check_display
     "MASC_KEEPER_RATE_LIMIT_BACKOFF_CAP_SEC"
     ~owner:
@@ -59,29 +52,38 @@ let test_keepalive_defaults_match_their_owner () =
          Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec)
 ;;
 
-let test_snapshot_default_matches_its_owner () =
-  check_display
-    "MASC_KEEPER_SNAPSHOT_SEC"
-    ~owner:(string_of_int (Env_config_keeper.KeeperRuntime.snapshot_sec ()))
-;;
+(* The OTel endpoint row shows "(none)" while export is off, as it is by
+   default: its reader reports the collector in use, and there is none.
+   test_otel_config checks that export turned on uses the shipped
+   collector. *)
+let shown_only_while_another_row_is_on = [ Env_config_runtime.Otel.endpoint_env ]
 
-(* The cache TTL is the row that drifted. Its default and the timeout's now
-   come from the runtime.toml this build carries, the file their readers fall
-   back to. Each row names its key there instead of restating a number, and
-   with nothing set the reader returns what the row advertises, so a reader
-   whose own fallback leaves the file's value fails here. *)
-let test_web_search_limits_come_from_the_shipped_file () =
-  let module Tools = Env_config_runtime.Tools in
+(* The web-search cache TTL is the row that drifted. A row whose default is
+   [Shipped key] now reads it from the runtime.toml this build carries, the
+   file its reader falls back to. The row names its own key there instead of
+   restating a number, and with nothing set its reader returns what the row
+   advertises, so a reader whose own fallback leaves the file's value fails
+   here. *)
+let test_every_shipped_default_is_what_its_reader_returns () =
+  let shipped =
+    List.filter_map
+      (fun (row : Registry.setting) ->
+         match row.default with
+         | Registry.Shipped key -> Some (row, key)
+         | Registry.Shown (_ : string) -> None)
+      Registry.all
+  in
+  check bool "some rows take their default from the shipped file" true (shipped <> []);
   List.iter
-    (fun (env_name, toml_key) ->
-       let row = find env_name in
-       (match row.Registry.default with
-        | Registry.Shipped key -> check string (env_name ^ " names its shipped key") toml_key key
-        | Registry.Shown text -> failf "%s restates its default as %s" env_name text);
-       check_display env_name ~owner:(Registry.effective_value row))
-    [ Tools.web_search_timeout_env, Tools.web_search_timeout_toml_key
-    ; Tools.web_search_cache_ttl_env, Tools.web_search_cache_ttl_toml_key
-    ]
+    (fun ((row : Registry.setting), key) ->
+       check
+         (option string)
+         (row.env_name ^ " names its own key in the shipped file")
+         (Some key)
+         (Registry.toml_key_opt row);
+       if not (List.exists (String.equal row.env_name) shown_only_while_another_row_is_on)
+       then check_display row.env_name ~owner:(Registry.effective_value row))
+    shipped
 ;;
 
 let () =
@@ -89,17 +91,13 @@ let () =
     "Setting registry default parity"
     [ ( "owner_parity"
       , [ test_case
-            "keepalive timings match their owner"
+            "rate limit backoff cap matches its owner"
             `Quick
-            test_keepalive_defaults_match_their_owner
+            test_backoff_cap_default_matches_its_owner
         ; test_case
-            "snapshot interval matches its owner"
+            "every shipped default is what its reader returns"
             `Quick
-            test_snapshot_default_matches_its_owner
-        ; test_case
-            "web search limits come from the shipped file"
-            `Quick
-            test_web_search_limits_come_from_the_shipped_file
+            test_every_shipped_default_is_what_its_reader_returns
         ] )
     ]
 ;;

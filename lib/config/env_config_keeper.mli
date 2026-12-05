@@ -79,6 +79,8 @@ end
 
 module KeeperWireCapture : sig
   val enabled : unit -> bool
+  val retention_days_env : string
+  val retention_days_toml_key : string
   val retention_days : unit -> int
   val max_bytes : unit -> int
 end
@@ -86,7 +88,8 @@ end
 (** {1 Keeper supervisor} *)
 
 module KeeperSupervisor : sig
-  val sweep_interval_default_sec : float
+  val sweep_interval_env : string
+  val sweep_interval_toml_key : string
   val sweep_interval_min_sec : float
   val sweep_interval_max_sec : float
   val sweep_interval_sec : unit -> float
@@ -129,6 +132,8 @@ end
 
 module KeeperRuntime : sig
   val debug : unit -> bool
+  val snapshot_sec_env : string
+  val snapshot_sec_toml_key : string
   val snapshot_sec : unit -> int
 end
 
@@ -170,8 +175,14 @@ module KeeperVision : sig
       65536. *)
   val max_output_tokens : unit -> int
 
+  val candidate_backoff_base_sec_env : string
+  val candidate_backoff_base_sec_toml_key : string
+
   (** Base inter-candidate backoff, clamped to [0, 5] seconds. *)
   val candidate_backoff_base_sec : unit -> float
+
+  val candidate_backoff_max_sec_env : string
+  val candidate_backoff_max_sec_toml_key : string
 
   (** Max inter-candidate backoff, clamped to [base, 30] seconds. *)
   val candidate_backoff_max_sec : unit -> float
@@ -184,10 +195,13 @@ end
 (** {1 Keeper lane gate} *)
 
 module KeeperLaneGate : sig
+  val admission_wait_budget_sec_env : string
+  val admission_wait_budget_sec_toml_key : string
+
   (** Total admission budget shared by one submit's submission-lane and
-      persistence-lane acquisitions, clamped to (0, 600] seconds. Default
-      60.0. On expiry submit fails with [Submit_lane_unavailable] instead of
-      hanging behind a stuck durable write (#25398). *)
+      persistence-lane acquisitions, clamped to (0, 600] seconds. On expiry
+      submit fails with [Submit_lane_unavailable] instead of hanging behind a
+      stuck durable write (#25398). *)
   val admission_wait_budget_sec : unit -> float
 end
 
@@ -244,7 +258,11 @@ end
 (** {1 Keeper keepalive loop} *)
 
 module KeeperKeepalive : sig
+  val interval_sec_env : string
+  val interval_sec_toml_key : string
   val interval_sec : unit -> int
+  val sleep_chunk_sec_env : string
+  val sleep_chunk_sec_toml_key : string
   val sleep_chunk_sec : unit -> float
 
   val rate_limit_backoff_floor_sec : float

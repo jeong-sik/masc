@@ -466,6 +466,9 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "transport.rate_limit_cleanup_interval_sec", "60.1234567"
         ; "transport.rate_limit_entry_max_age_sec", "300.1234567"
         ; "transport.rate_limit_full_entry_max_age_sec", "30.1234567"
+        ; "turn.lane_admission_wait_budget_sec", "60.1234567"
+        ; "vision.candidate_backoff_base_sec", "0.1234567"
+        ; "vision.candidate_backoff_max_sec", "1.1234567"
         ]
       in
       let registered = R.toml_settings |> List.filter_map (fun row ->
@@ -499,7 +502,13 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
       exact "bucket max age" 300.1234567
         (Env_config_runtime_services.RateLimit.entry_max_age_seconds ());
       exact "full table bucket max age" 30.1234567
-        (Env_config_runtime_services.RateLimit.full_entry_max_age_seconds ())))
+        (Env_config_runtime_services.RateLimit.full_entry_max_age_seconds ());
+      exact "lane admission budget" 60.1234567
+        (Env_config_keeper.KeeperLaneGate.admission_wait_budget_sec ());
+      exact "vision backoff base" 0.1234567
+        (Env_config_keeper.KeeperVision.candidate_backoff_base_sec ());
+      exact "vision backoff max" 1.1234567
+        (Env_config_keeper.KeeperVision.candidate_backoff_max_sec ())))
 ;;
 
 (* RFC-0482 §3.2: a command that saves through the running server edits the

@@ -8,8 +8,10 @@
     override store. TOML-backed accessors read that store when called, after
     startup has loaded the document; module initialization precedes that load.
 
-    Precedence: process env > TOML > hardcoded default below. A setting
-    classified [Toml_only] has no process-env step: TOML > hardcoded default.
+    Precedence: process env > TOML > default. A row that names a key in the
+    runtime.toml this build carries ({!Shipped_runtime_toml}) takes its
+    default from that file; the rest still use a literal below (#57307). A
+    setting classified [Toml_only] has no process-env step.
 
     See [docs/ENV-CONTRACT.md] for the environment contract. *)
 
@@ -124,20 +126,22 @@ module KeeperWireCapture = struct
       @category Policies @ops_class operator *)
   let enabled () = get_bool ~default:false "MASC_KEEPER_WIRE_CAPTURE"
 
-  let retention_days_default = 3
+  let retention_days_env = "MASC_KEEPER_WIRE_CAPTURE_RETENTION_DAYS"
+  let retention_days_toml_key = "wire_capture.retention_days"
   let retention_days_ceiling = 30
   let max_bytes_default = 64 * 1024 * 1024
   let max_bytes_ceiling = 1024 * 1024 * 1024
 
   (** Maximum age for [<masc_root>/wire-capture] day files retained by the
-      diagnostic MASC->AGENT_CORE wire-capture harness. Default is 3 days. Range:
-      [1, 30] days.
+      diagnostic MASC->AGENT_CORE wire-capture harness. Range: [1, 30] days.
+      The default is in the runtime.toml this build carries, under
+      [[wire_capture]].
 
       @category Policies @ops_class operator *)
   let retention_days () =
     get_int_nonneg
-      ~default:retention_days_default
-      "MASC_KEEPER_WIRE_CAPTURE_RETENTION_DAYS"
+      ~default:(Shipped_runtime_toml.int retention_days_toml_key)
+      retention_days_env
     |> clamp_int ~min_value:1 ~max_value:retention_days_ceiling
   ;;
 
@@ -273,8 +277,16 @@ module KeeperRuntime = struct
   (** Enable keeper debug logging. Default: false. *)
   let debug () = get_bool ~default:false "MASC_KEEPER_DEBUG"
 
-  (** Keeper keepalive snapshot interval, clamped to [15, 3600]. Default: 300. *)
-  let snapshot_sec () = max 15 (min 3600 (get_int ~default:300 "MASC_KEEPER_SNAPSHOT_SEC"))
+  let snapshot_sec_env = "MASC_KEEPER_SNAPSHOT_SEC"
+  let snapshot_sec_toml_key = "heartbeat.snapshot_sec"
+
+  (** Keeper keepalive snapshot interval, clamped to [15, 3600]. The default
+      is in the runtime.toml this build carries, under [[heartbeat]]. *)
+  let snapshot_sec () =
+    get_int ~default:(Shipped_runtime_toml.int snapshot_sec_toml_key) snapshot_sec_env
+    |> min 3600
+    |> max 15
+  ;;
 end
 
 (** {1 Keeper Memory OS Configuration}
@@ -381,7 +393,11 @@ module KeeperVision = struct
 
   let max_image_bytes_default = 5 * 1024 * 1024
   let max_image_bytes_ceiling = 10 * 1024 * 1024
+  let candidate_backoff_base_sec_env = "MASC_KEEPER_VISION_CANDIDATE_BACKOFF_BASE_SEC"
+  let candidate_backoff_base_sec_toml_key = "vision.candidate_backoff_base_sec"
   let candidate_backoff_base_sec_ceiling = 5.0
+  let candidate_backoff_max_sec_env = "MASC_KEEPER_VISION_CANDIDATE_BACKOFF_MAX_SEC"
+  let candidate_backoff_max_sec_toml_key = "vision.candidate_backoff_max_sec"
   let candidate_backoff_max_sec_ceiling = 30.0
 
   (** Maximum raw image bytes accepted by the one-shot vision tool before
@@ -416,22 +432,28 @@ module KeeperVision = struct
   ;;
 
   (** Base delay before trying the next vision runtime after a failed provider
-      attempt. A small default avoids tight failover loops while keeping the tool
-      responsive. Range: [0, 5] seconds; 0 disables inter-candidate delay.
+      attempt. Range: [0, 5] seconds; 0 disables inter-candidate delay. The
+      default is in the runtime.toml this build carries, under [[vision]]; it
+      is small, so failover does not spin and the tool stays responsive.
 
       @category Timeouts @ops_class operator *)
   let candidate_backoff_base_sec () =
-    get_float_nonneg ~default:0.05 "MASC_KEEPER_VISION_CANDIDATE_BACKOFF_BASE_SEC"
+    get_float_nonneg
+      ~default:(Shipped_runtime_toml.float candidate_backoff_base_sec_toml_key)
+      candidate_backoff_base_sec_env
     |> clamp_float ~min_value:0.0 ~max_value:candidate_backoff_base_sec_ceiling
   ;;
 
   (** Upper bound for the per-candidate vision failover delay. Range: [base, 30]
       seconds, so a typo cannot exceed the tool's cumulative deadline policy.
+      The default is in the runtime.toml this build carries, under [[vision]].
 
       @category Timeouts @ops_class operator *)
   let candidate_backoff_max_sec () =
     let base = candidate_backoff_base_sec () in
-    get_float_nonneg ~default:0.25 "MASC_KEEPER_VISION_CANDIDATE_BACKOFF_MAX_SEC"
+    get_float_nonneg
+      ~default:(Shipped_runtime_toml.float candidate_backoff_max_sec_toml_key)
+      candidate_backoff_max_sec_env
     |> clamp_float ~min_value:0.0 ~max_value:candidate_backoff_max_sec_ceiling
     |> Float.max base
   ;;
@@ -457,7 +479,8 @@ module KeeperLaneGate = struct
     Float.max min_value (Float.min max_value value)
   ;;
 
-  let admission_wait_budget_sec_default = 60.0
+  let admission_wait_budget_sec_env = "MASC_KEEPER_LANE_ADMISSION_WAIT_BUDGET_SEC"
+  let admission_wait_budget_sec_toml_key = "turn.lane_admission_wait_budget_sec"
   let admission_wait_budget_sec_ceiling = 600.0
 
   (** Total admission budget (seconds) shared by the submission-lane and
@@ -467,13 +490,14 @@ module KeeperLaneGate = struct
       submit for that keeper hung with it (#25398). On expiry the submit fails
       with [Submit_lane_unavailable] instead of waiting. Only submit is
       bounded; status-settlement lane acquisitions stay unbounded so a
-      committed write can always settle. Range: (0, 600] seconds.
+      committed write can always settle. Range: (0, 600] seconds. The default
+      is in the runtime.toml this build carries, under [[turn]].
 
       @category Timeouts @ops_class operator *)
   let admission_wait_budget_sec () =
     get_float_nonneg
-      ~default:admission_wait_budget_sec_default
-      "MASC_KEEPER_LANE_ADMISSION_WAIT_BUDGET_SEC"
+      ~default:(Shipped_runtime_toml.float admission_wait_budget_sec_toml_key)
+      admission_wait_budget_sec_env
     |> clamp_float
          ~min_value:0.001
          ~max_value:admission_wait_budget_sec_ceiling
@@ -567,7 +591,13 @@ end
 (** {1 Keeper Keepalive Loop Constants} *)
 
 module KeeperKeepalive = struct
-  (** Heartbeat cycle interval in seconds. Default: 300.
+  let interval_sec_env = "MASC_KEEPER_HEARTBEAT_INTERVAL_SEC"
+  let interval_sec_toml_key = "heartbeat.interval_sec"
+  let sleep_chunk_sec_env = "MASC_KEEPER_SLEEP_CHUNK_SEC"
+  let sleep_chunk_sec_toml_key = "heartbeat.sleep_chunk_sec"
+
+  (** Heartbeat cycle interval in seconds. The default is in the runtime.toml
+      this build carries, under [[heartbeat]].
       Every positive operator-selected cadence is preserved exactly. This is
       the foundational timing constant — every keeper cycle (presence,
       snapshot, board scan, turn) runs at this cadence.
@@ -577,22 +607,26 @@ module KeeperKeepalive = struct
       this. Measured 2026-09-03: polisher 289 s and analyst 265 s median
       between turns, pr-updater 88 s. *)
   let interval_sec () =
-    let interval = get_int ~default:300 "MASC_KEEPER_HEARTBEAT_INTERVAL_SEC" in
+    let interval =
+      get_int ~default:(Shipped_runtime_toml.int interval_sec_toml_key) interval_sec_env
+    in
     if interval > 0 then interval
-    else raise (Config_error "MASC_KEEPER_HEARTBEAT_INTERVAL_SEC must be a positive integer")
+    else raise (Config_error (interval_sec_env ^ " must be a positive integer"))
 
   (** Interruptible sleep chunk size in seconds: the upper bound on how long a
       keeper's heartbeat sleep takes to notice a wakeup atomic set by an incoming
       stimulus (board/mention/goal/schedule/approval). Smaller = faster wakeup
-      response but more CPU polling. Default: 0.5 (was 2.0) — a queued event now
-      wakes the lane within 0.5s instead of up to 2s; at ~2 CAS checks/sec/keeper
-      the extra polling is negligible, and the dominant reaction cost remains the
-      turn's own LLM call, not this floor.
-      Range: [0.1, 10.0].
+      response but more CPU polling. Range: [0.1, 10.0]. The default and the
+      reason for it are in the runtime.toml this build carries, under
+      [[heartbeat]].
       @category Thresholds
       @ops_class operator *)
   let sleep_chunk_sec () =
-    get_float_clamped ~default:0.5 ~min_v:0.1 ~max_v:10.0 "MASC_KEEPER_SLEEP_CHUNK_SEC"
+    get_float_clamped
+      ~default:(Shipped_runtime_toml.float sleep_chunk_sec_toml_key)
+      ~min_v:0.1
+      ~max_v:10.0
+      sleep_chunk_sec_env
   ;;
 
   (* How long a path rests after a throttle that stated no usable

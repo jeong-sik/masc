@@ -644,6 +644,9 @@ export interface LaneAddonInstanceRow {
     readonly contributions?: unknown
     readonly exact_outputs?: unknown
     readonly refresh_policy?: unknown
+    readonly model_access?: unknown
+    readonly web_search?: unknown
+    readonly service?: unknown
   }
   /** The binding the worker was attached with; parsed by the rack model. */
   readonly binding?: unknown

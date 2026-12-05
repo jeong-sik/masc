@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decodeWiring, effectsOf, rackOf, type Rack, type RackModule } from './addon-rack'
+import { decodeWiring, effectsOf, modulesOf, rackOf, type Rack, type RackModule } from './addon-rack'
 import type { LaneAddonApplication, LaneAddonDeclaration, LaneAddonInstanceRow, LaneAddonsPayload } from './types'
 
 const dir = '/w/.masc/config/lane-addons'
@@ -27,6 +27,10 @@ interface WorkerShape {
   readonly refreshPolicy?: string
   readonly exactOutputs?: Record<string, unknown>
   readonly exportedTools?: readonly string[]
+  readonly modelAccess?: string
+  readonly webSearch?: boolean
+  readonly service?: string
+  readonly visibility?: Record<string, unknown>
 }
 
 /** A worker record with the fields a 0.83 server sends for every instance. */
@@ -44,21 +48,19 @@ function worker(shape: WorkerShape): LaneAddonInstanceRow {
       ? null
       : { id: shape.declarationId, source_path: `${dir}/${shape.declarationId}.toml`, revision: shape.revision ?? `rev-${shape.declarationId}` },
     binding: { sources: shape.sources ?? [], ...(shape.records === undefined ? {} : { records: shape.records }) },
-    visibility: { kind: 'shared' },
+    visibility: shape.visibility ?? { kind: 'shared' },
     package: {
       outputs: { screen: { lanes: ['dos/screen'] } }, exported_tools: shape.exportedTools ?? ['tool_a'], contributions: ['observe'],
-      refresh_policy: shape.refreshPolicy ?? 'every_hint',
+      refresh_policy: shape.refreshPolicy ?? 'every_hint', model_access: shape.modelAccess ?? 'disabled',
       ...(shape.exactOutputs === undefined ? {} : { exact_outputs: shape.exactOutputs }),
+      ...(shape.webSearch === true ? { web_search: true } : {}),
+      ...(shape.service === undefined ? {} : { service: shape.service }),
     },
   }
 }
 
 function payload(declarations: readonly LaneAddonDeclaration[], instances: readonly LaneAddonInstanceRow[]): LaneAddonsPayload {
   return { configuration: { directory: dir, complete: true, issues: [], declarations }, instances, rows: [], coverage: [] }
-}
-
-function modulesOf(rack: Rack): readonly RackModule[] {
-  return [...rack.shared.flatMap((group) => group.modules), ...rack.solo, ...rack.unplaced]
 }
 
 function find(rack: Rack, id: string): RackModule {
@@ -226,13 +228,14 @@ describe('decodeWiring', () => {
       ...worker({ instanceId: 'i', declarationId: 'quiz', run: 'quiz' }),
       package: {
         outputs: { quiz: { lanes: ['quiz/items'] } }, exported_tools: [], contributions: ['derive', 'act'],
-        exact_outputs: { author: {}, grade: {} }, refresh_policy: 'source_changes',
+        exact_outputs: { author: {}, grade: {} }, refresh_policy: 'source_changes', model_access: 'host_sampling', web_search: true,
       },
       visibility: { kind: 'keeper', keeper: 'sensei' },
     })
     expect(wiring).toEqual({ ok: true, value: {
       inputs: [], records: [], outputs: ['quiz'], exportedTools: [], contributions: ['derive', 'act'],
       exactOutputs: ['author', 'grade'], refreshPolicy: 'source_changes', visibility: 'keeper',
+      hostSampling: true, webSearch: true, browserService: false,
     } })
   })
 
@@ -242,24 +245,38 @@ describe('decodeWiring', () => {
     }))
     expect(wiring.ok).toBe(false)
   })
+
+  it('refuses a model access or a service it does not know, and a browser source that names no installation', () => {
+    const readable = (shape: Partial<WorkerShape>) => decodeWiring(worker({ instanceId: 'i', declarationId: 'x', run: 'x', ...shape })).ok
+    expect(readable({})).toBe(true)
+    expect(readable({ modelAccess: 'telepathy' })).toBe(false)
+    expect(readable({ service: 'carrier-pigeon' })).toBe(false)
+    expect(readable({ sources: [{ source_id: 'page', kind: 'browser_document', lane: 'ego' }] })).toBe(false)
+  })
 })
 
 describe('effectsOf', () => {
   const file = { source_id: 'snap', kind: 'snapshot_file', path: '/tmp/s.json' }
-  const effectsFor = (shape: Omit<WorkerShape, 'instanceId' | 'declarationId' | 'run'>, others: readonly LaneAddonInstanceRow[] = []) => {
+  /** The effects of module `m` (run `r1`, no tools unless the shape says so) beside the other workers, each under its own declaration. */
+  const effectsFor = (shape: Partial<WorkerShape>, others: readonly LaneAddonInstanceRow[] = []) => {
     const rack = rackOf(payload(
-      [declaration('m', { instance_id: 'i-m' }), ...others.map((other) => declaration(other.addon_id, { instance_id: other.instance_id }))],
+      [
+        declaration('m', { instance_id: 'i-m' }),
+        ...others.map((other) => declaration(other.addon_id, other.runtime_presence === 'live' ? { instance_id: other.instance_id } : {})),
+      ],
       [worker({ instanceId: 'i-m', declarationId: 'm', run: 'r1', exportedTools: [], ...shape }), ...others],
     ), [])
     return effectsOf(find(rack, 'm'), rack)
   }
+  const other = (id: string, shape: Partial<WorkerShape> = {}) =>
+    worker({ instanceId: `i-${id}`, declarationId: id, run: `run-${id}`, exportedTools: [], ...shape })
 
   it('runs a worker again on every hint unless the package compares inputs that can be compared', () => {
     expect(effectsFor({ sources: [file] })).toEqual([
-      { kind: 'runs_on', trigger: 'keeper_tool', sourceId: 'snap', installationId: null },
+      { kind: 'runs_on', trigger: 'keeper_tool', sourceId: 'snap' },
       { kind: 'equal_input', runs: true },
     ])
-    const equalInput = (shape: Parameters<typeof effectsFor>[0]) =>
+    const equalInput = (shape: Partial<WorkerShape>) =>
       effectsFor(shape).flatMap((effect) => effect.kind === 'equal_input' ? [effect.runs] : [])
     expect(equalInput({ sources: [file, laneOutput('up', 'screen')], refreshPolicy: 'source_changes' })).toEqual([false])
     // A machine capture has no stable fingerprint, so the policy cannot skip it.
@@ -268,20 +285,65 @@ describe('effectsOf', () => {
     expect(equalInput({ sources: [], refreshPolicy: 'source_changes' })).toEqual([])
   })
 
-  it('says records can reach a model only when the package asks for a model answer', () => {
+  it('says a lane output is followed only as far as the server joins it', () => {
+    const follows = effectsFor(
+      { sources: [laneOutput('near', 'screen'), laneOutput('far', 'screen'), laneOutput('stopped', 'screen'), laneOutput('gone', 'screen')] },
+      [other('near', { run: 'r1' }), other('far', { run: 'r2' }), other('stopped', { run: 'r1', live: false })],
+    ).flatMap((effect) => effect.kind === 'follows' ? [[effect.installationId, effect.join]] : [])
+    expect(follows).toEqual([['near', 'connected'], ['far', 'other_run'], ['stopped', 'producer_stopped'], ['gone', 'producer_missing']])
+  })
+
+  it('says what records can leave through: a model the package asks, a model the worker may ask, a web search', () => {
     const records = [{ source_id: 'board', kind: 'board', visibilities: ['internal'] }]
-    expect(effectsFor({ records })).toEqual([{ kind: 'records_read', mayReachModel: false }])
+    expect(effectsFor({ records })).toEqual([{ kind: 'records_read', mayReachModel: false, mayReachSearch: false }])
     expect(effectsFor({ records, exactOutputs: { grade: {} } })).toEqual([
-      { kind: 'records_read', mayReachModel: true },
+      { kind: 'records_read', mayReachModel: true, mayReachSearch: false },
       { kind: 'model_asked', outputs: ['grade'] },
+    ])
+    expect(effectsFor({ records, modelAccess: 'host_sampling', webSearch: true })).toEqual([
+      { kind: 'records_read', mayReachModel: true, mayReachSearch: true },
+      { kind: 'host_sampling' },
+      { kind: 'web_search' },
     ])
   })
 
-  it('wakes the running readers of its run and no reader the server refuses', () => {
-    const reader = (id: string, run: string) => worker({ instanceId: `i-${id}`, declarationId: id, run, sources: [laneOutput('m', 'screen')] })
-    expect(effectsFor({ exportedTools: ['t1', 't2'] }, [reader('near', 'r1'), reader('far', 'r2')])).toEqual([
-      { kind: 'tools_offered', count: 2 },
-      { kind: 'wakes', moduleIds: ['near'] },
-    ])
+  it('wakes the workers the server wakes: running lane readers of its run, machine readers and browser readers of any run', () => {
+    const wakes = (shape: Partial<WorkerShape>, others: readonly LaneAddonInstanceRow[]) =>
+      effectsFor(shape, others).flatMap((effect) => effect.kind === 'wakes' ? effect.moduleIds : [])
+    const fromM = [laneOutput('m', 'screen')]
+    expect(wakes({}, [
+      other('near', { run: 'r1', sources: fromM }),
+      other('far', { run: 'r2', sources: fromM }),
+      // A record of the same run with no worker, and a worker that failed: neither is told.
+      other('stopped', { run: 'r1', sources: fromM, live: false }),
+      other('failed', { run: 'r1', sources: fromM, phase: { kind: 'failed', message: 'worker exited' } }),
+    ])).toEqual(['near'])
+    const machineReaders = [
+      other('dos', { sources: [{ source_id: 'd', kind: 'dos_capture' }] }),
+      other('msx', { sources: [{ source_id: 'x', kind: 'msx_capture' }] }),
+      other('snap', { sources: [file] }),
+    ]
+    expect(wakes({ exportedTools: ['masc_dos_screen'] }, machineReaders)).toEqual(['dos', 'snap'])
+    // Only a shared worker stands for the machine.
+    expect(wakes({ exportedTools: ['masc_dos_screen'], visibility: { kind: 'operator' } }, machineReaders)).toEqual([])
+    const page = (installationId: string) => ({ source_id: `page-${installationId}`, kind: 'browser_document', installation_id: installationId, lane: 'ego' })
+    const pageReaders = [other('mine', { sources: [page('m')] }), other('theirs', { sources: [page('elsewhere')] })]
+    expect(wakes({ service: 'browser' }, pageReaders)).toEqual(['mine'])
+    expect(wakes({}, pageReaders)).toEqual([])
+  })
+
+  it('says whose tool list the exported names are offered to, and which names a twin takes away', () => {
+    const tools = (shape: Partial<WorkerShape>, others: readonly LaneAddonInstanceRow[] = []) =>
+      effectsFor(shape, others).flatMap((effect) => effect.kind === 'tools_offered' ? [[effect.count, effect.readers, effect.clashing]] : [])
+    expect(tools({ exportedTools: ['t1', 't2'] })).toEqual([[2, 'every_keeper', []]])
+    expect(tools({ exportedTools: ['t1'], visibility: { kind: 'keeper', keeper: 'sensei' } })).toEqual([[1, 'one_keeper', []]])
+    expect(tools({ exportedTools: ['t1'], visibility: { kind: 'operator' } })).toEqual([[1, 'operator_only', []]])
+    expect(tools({ exportedTools: ['t1'], service: 'browser' })).toEqual([[1, 'browser_host', []]])
+    // Only a running module that every Keeper reads takes a name away from every reader.
+    expect(tools({ exportedTools: ['t1', 't2', 't3'] }, [
+      other('twin', { exportedTools: ['t1'] }),
+      other('private', { exportedTools: ['t2'], visibility: { kind: 'operator' } }),
+      other('off', { exportedTools: ['t3'], live: false }),
+    ])).toEqual([[3, 'every_keeper', ['t1']]])
   })
 })

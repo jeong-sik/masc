@@ -371,9 +371,8 @@ case "$1" in
     done < <(cd .. && sh lib/build_commit/probe-commit.sh --print-env)
     identity="$commit/$state"
     out=../assets/dashboard
-    mkdir -p "$out/accounts"
+    mkdir -p "$out"
     printf '%s\n' "$identity" >"$out/index.html"
-    printf '%s\n' "$identity" >"$out/accounts/index.html"
     if [ "$state" = clean ]; then
       printf '{"schema":"masc.dashboard-build.v1","source_commit":"%s","source_identity":"%s"}\n' \
         "$commit" "$identity" >"$out/.build-identity.json"

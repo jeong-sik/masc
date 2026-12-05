@@ -238,11 +238,6 @@ needs_rebuild() {
     echo "[dashboard] Generated index contains remote startup resources; rebuilding." >&2
     invalid=1
   fi
-  # The console of the account server is a second build under the same output.
-  if [ ! -f "$OUTPUT_DIR/accounts/index.html" ]; then
-    echo "[dashboard] Generated output has no account console; rebuilding." >&2
-    invalid=1
-  fi
   [ "$invalid" = "1" ] && return 0
 
   # Every file of the dashboard workspace is a build input: the Vite configs,

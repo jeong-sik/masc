@@ -1,7 +1,7 @@
 import type { KeeperGroupName } from '../lib/keeper-group'
 import type { GoalCriterionReviewProjection } from './goal-criterion-review'
 import type { KeeperActivationMode } from '../lib/keeper-activation-mode'
-import type { GoalProof, BoardPost, StopCause, TrustDisposition } from './core'
+import type { GoalProof, StopCause, TrustDisposition } from './core'
 import type {
   KeeperApprovalQueueState,
   PendingConfirmSummary,
@@ -433,25 +433,6 @@ export interface DashboardExecutionResponse {
   task_counts?: unknown
   messages?: unknown[]
   keepers?: unknown[]
-}
-
-export interface DashboardMemoryResponse {
-  generated_at?: string
-  summary?: {
-    visible_posts?: number
-    sort_by?: string
-    exclude_system?: boolean
-    exclude_automation?: boolean
-  }
-  posts?: BoardPost[]
-  count?: number
-  limit?: number
-  offset?: number
-  /** true when more posts exist past this page. Use with offset+limit to request the next page. */
-  has_more?: boolean
-  /** Total number of matching posts when the server could determine it; null when has_more=true. */
-  total?: number | null
-  sort_by?: string
 }
 
 export interface DashboardPlanningResponse {

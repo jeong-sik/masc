@@ -128,9 +128,9 @@ type speaker_authority = Keeper_chat_types.speaker_authority =
 val authority_label : speaker_authority -> string
 val authority_of_label : string -> speaker_authority option
 
-(** Rich chat block produced by the backend parser. Mirrors the dashboard's
-    [ChatBlock] union so the server can own parsing and the dashboard can
-    render server-provided blocks verbatim. *)
+(** Rich chat block produced by the backend parser. The chat projection
+    carries them to the terminal UI, and the chat connectors project them
+    for their channels. *)
 type chat_block = Keeper_chat_types.chat_block
 
 (** Identity of the user-line author. [speaker_id] / [speaker_name] are

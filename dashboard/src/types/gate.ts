@@ -160,7 +160,7 @@ export type KeeperApprovalOrigin =
       turn_ref: string
     }
 
-/** Exact reply authority from Keeper_continuation_channel, not a display SurfaceRef. */
+/** Exact reply authority from Keeper_continuation_channel, not a display surface reference (Surface_ref). */
 export type KeeperApprovalContinuationChannel =
   | { kind: 'dashboard'; thread_id: string }
   | { kind: 'discord'; channel_id: string; user_id: string; guild_id?: string; parent_channel_id?: string; thread_id?: string; reply_to_message_id?: string }

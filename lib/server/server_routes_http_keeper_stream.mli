@@ -76,8 +76,9 @@ type user_input_block = Keeper_multimodal_input.user_input_block =
   | User_audio of user_media_block
   | User_attachment of user_media_block
 (** Semantic user-input blocks accepted from the dashboard.  This is a
-    MASC request-boundary type, intentionally distinct from dashboard
-    rich-render [ChatBlock] values and from AGENT_CORE provider blocks. *)
+    MASC request-boundary type, intentionally distinct from the rich chat
+    blocks the server produces ([Keeper_chat_blocks.chat_block]) and from
+    AGENT_CORE provider blocks. *)
 
 type admission_intent = Queue_only | Interactive of {
   control_token : string; target : Keeper_owner_registry.interactive_target option }

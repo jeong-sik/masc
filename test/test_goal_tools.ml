@@ -429,7 +429,7 @@ let test_goal_upsert_refuses_out_of_range_priority () =
   with_workspace
   @@ fun config ->
   List.iter
-    (fun priority ->
+    (fun (priority, constraint_violated) ->
        let error_json =
          expect_error
            (Tool_workspace.dispatch
@@ -453,6 +453,16 @@ let test_goal_upsert_refuses_out_of_range_priority () =
         with
         | field_error :: _ ->
           check string "field" "priority" (get_string_field field_error "field");
+          check
+            string
+            "the bound the value is beyond"
+            constraint_violated
+            (get_string_field field_error "constraint");
+          check
+            string
+            "message"
+            "priority must be between 1 and 5"
+            (get_string_field field_error "message");
           check string "expected range" "1..5" (get_string_field field_error "expected");
           check
             string
@@ -464,7 +474,7 @@ let test_goal_upsert_refuses_out_of_range_priority () =
        | Ok [] -> ()
        | Ok goals -> fail (Printf.sprintf "%d goal(s) were stored" (List.length goals))
        | Error _ -> fail "the Goal store became unreadable")
-    [ 0; 6 ]
+    [ 0, "min_int(1)"; 6, "max_int(5)" ]
 ;;
 
 let test_goal_creation_emits_an_event () =

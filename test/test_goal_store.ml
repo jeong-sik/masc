@@ -921,7 +921,10 @@ let test_out_of_range_priority_write_is_refused () =
             ~title:"Another service" ~measure ~procedure:"p99" ~priority ()) ] in
     List.iter (fun (label, attempt) ->
       (match attempt () with
-       | Error (Goal_store.Rejected _) -> ()
+       | Error (Goal_store.Rejected detail) ->
+         check string "the refusal names the range and the value"
+           (Printf.sprintf "priority must be an integer from 1 to 5, got %d" priority)
+           detail
        | Error error -> fail (write_error_msg error)
        | Ok _ -> fail (Printf.sprintf "%s with priority %d was accepted" label priority));
       check string "the refusal leaves the primary as it was"
@@ -932,7 +935,10 @@ let test_out_of_range_priority_write_is_refused () =
     [ Goal_store.min_priority - 1; Goal_store.max_priority + 1; -1; 99 ];
   List.iter (fun priority ->
     let updated = upsert_exn config ~id:created.id ~priority () in
-    check int "a bound is stored as given" priority updated.priority)
+    check int "a bound is returned as given" priority updated.priority;
+    match (available config).goals with
+    | [ stored ] -> check int "a bound is stored as given" priority stored.priority
+    | goals -> fail (Printf.sprintf "expected one goal, read %d" (List.length goals)))
     [ Goal_store.max_priority; Goal_store.min_priority ]
 
 let test_blank_criterion_edits_preserve_store_and_outbox () =

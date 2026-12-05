@@ -112,7 +112,10 @@ let parse_optional_priority args field =
     else
       Error
         { field
-        ; constraint_violated = Min_int Goal_store.min_priority
+        ; constraint_violated =
+            (if n < Goal_store.min_priority
+             then Min_int Goal_store.min_priority
+             else Max_int Goal_store.max_priority)
         ; message =
             Printf.sprintf
               "priority must be between %d and %d"

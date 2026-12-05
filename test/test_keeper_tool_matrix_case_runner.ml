@@ -77,7 +77,7 @@ let () =
   Mirage_crypto_rng_unix.use_default ();
   Printexc.record_backtrace true;
   if Array.length Sys.argv <> 2 then begin
-    prerr_endline "usage: keeper_tool_matrix_case_runner.exe <tool-name>";
+    prerr_endline "usage: test_keeper_tool_matrix_case_runner.exe <tool-name>";
     flush stderr;
     Unix._exit 2
   end;

@@ -64,14 +64,14 @@ let tool_case_timeout_sec () =
 let runner_path () =
   let exe_dir = Filename.dirname Sys.executable_name in
   let candidate =
-    Filename.concat exe_dir "keeper_tool_matrix_case_runner.exe"
+    Filename.concat exe_dir "test_keeper_tool_matrix_case_runner.exe"
   in
   if Sys.file_exists candidate then
     candidate
   else
     failwith
       (Printf.sprintf
-         "keeper_tool_matrix_case_runner.exe not found next to test executable (%s)"
+         "test_keeper_tool_matrix_case_runner.exe not found next to test executable (%s)"
          exe_dir)
 
 let find_result_line output =

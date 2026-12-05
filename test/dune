@@ -2646,9 +2646,12 @@
  (modules tool_matrix_case_runner)
  (libraries masc_test_deps keeper_tool_matrix_cases_lib))
 
+; The runner's name starts with test_ so the process runs in test mode and
+; publishes test operator access (Masc_test_host_access): Keeper MASC tools
+; are on only for an operator Keeper.
 (executable
- (name keeper_tool_matrix_case_runner)
- (modules keeper_tool_matrix_case_runner)
+ (name test_keeper_tool_matrix_case_runner)
+ (modules test_keeper_tool_matrix_case_runner)
  (libraries masc_test_deps keeper_tool_matrix_cases_lib))
 
 ; Individual test stanzas — each in its own file to prevent

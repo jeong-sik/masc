@@ -899,7 +899,10 @@ let test_world_memory_red_team_security_hardening () =
       ; facets = [ "batch" ]
       })
   in
-  (match WM_store.apply_promotion_batch ~base_path:root ~now:10.0 ~keeper_id:"keeper-a" oversized_batch with
+  (match
+     WM_store.apply_promotion_batch ~base_path:root ~now:10.0 ~keeper_id:"keeper-a"
+       ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ -> None) oversized_batch
+   with
    | Error (WM_store.Invalid_state _) -> ()
    | Ok _ | Error (WM_store.Db_unavailable _) ->
      fail "expected Invalid_state on oversized promotion batch");
@@ -1268,6 +1271,108 @@ let test_world_digest_lists_recent_facts_first () =
   check bool "the later promotion is listed before the earlier one" true
     (position later < position earlier)
 
+(* Promotions whose source facts the shared ledger classified into one claim
+   are one world fact, whatever their texts say (RFC
+   world-promotion-joins-the-ledger-claim §3.1). A fact proposed before its
+   source was classified folds into the claim's fact at the claim's next
+   promotion; two proposers make the fact Canonical; a claim the ledger
+   corroborates but one Keeper proposed is Consolidated. *)
+let test_world_promotions_join_their_ledger_claim () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let pool = Domain_pool.create ~sw ~domain_count:2 (Eio.Stdenv.domain_mgr env) in
+  Domain_pool_ref.set pool;
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  with_temp_dir @@ fun root ->
+  let module Ledger = Masc.Workspace_memory_ledger in
+  let scope = "workspace" in
+  let memory_id = Types.memory_id_of_claim in
+  let digest claim =
+    let id = memory_id claim in
+    String.sub id (String.length "sha256:") (String.length id - String.length "sha256:")
+  in
+  let pending keeper_id claim : Ledger.pending_fact =
+    { fact = Ledger.Ordinary { keeper_id; claim_sha256 = digest claim }; claim }
+  in
+  let alpha = pending "keeper-alpha" "The nightly job runs at 03:00 KST"
+  and beta = pending "keeper-beta" "Nightly batch starts at 03:00 KST"
+  and gamma = pending "keeper-gamma" "The 03:00 KST nightly job is the only batch"
+  and zeta = pending "keeper-zeta" "The nightly job runs at 03:00 KST"
+  and delta = pending "keeper-delta" "Nightly batch starts at 03:00 KST"
+  and solo = pending "keeper-alpha" "Reviews name the head they read"
+  and echo = pending "keeper-beta" "A review names the head it read" in
+  let promote ~now (p : Ledger.pending_fact) =
+    let keeper_id = match p.fact with Ledger.Ordinary { keeper_id; _ } | Ledger.Source_bound { keeper_id; _ } -> keeper_id in
+    let promo : Masc.Librarian_lifecycle.world_promotion =
+      { source_fact_ids = [ memory_id p.claim ]; scope; claim = p.claim; category = Types.Fact; facets = [ "nightly" ] }
+    in
+    match WM_curator.process_promotions_sync ~base_path:root ~now ~keeper_id [ promo ] with
+    | Ok _ -> ()
+    | Error err -> fail (WM_store.error_to_string err)
+  in
+  let get fact_id =
+    match WM_store.get_fact ~base_path:root ~fact_id with
+    | Ok (Some fact) -> fact
+    | Ok None -> failf "no world fact %s" fact_id
+    | Error err -> fail (WM_store.error_to_string err)
+  in
+  let keepers (f : WM_types.world_fact) =
+    match f.provenance with
+    | Proposed_by { keeper_id; _ } -> [ keeper_id ]
+    | Cross_keeper_synthesized { keeper_ids; _ } -> keeper_ids
+  in
+  (* gamma promotes before the ledger classified its source: a text fact.
+     zeta holds alpha's exact text, and the ledger never classifies it. *)
+  promote ~now:100.0 gamma;
+  let text_id = WM_types.fact_id_of_claim ~scope ~claim:gamma.claim in
+  check string "an unclassified promotion keeps its text identity" "working"
+    (WM_types.lifecycle_to_string (get text_id).lifecycle);
+  promote ~now:110.0 zeta;
+  let zeta_text_id = WM_types.fact_id_of_claim ~scope ~claim:zeta.claim in
+  let ledger =
+    match
+      Ledger.apply Ledger.empty ~selected:[ alpha; beta; gamma; solo; echo ]
+        [ { Ledger.fact = alpha.fact; decision = Ledger.Create_claim "The nightly job runs at 03:00 KST" }
+        ; { Ledger.fact = beta.fact; decision = Ledger.Create_claim "The nightly job runs at 03:00 KST" }
+        ; { Ledger.fact = gamma.fact; decision = Ledger.Create_claim "The nightly job runs at 03:00 KST" }
+        ; { Ledger.fact = solo.fact; decision = Ledger.Create_claim "Reviews name the head they read" }
+        ; { Ledger.fact = echo.fact; decision = Ledger.Create_claim "Reviews name the head they read" } ]
+    with
+    | Ok ledger -> ledger
+    | Error error -> fail (Ledger.apply_error_to_string error)
+  in
+  (match Ledger.save ~base_path:root ledger with Ok () -> () | Error detail -> fail detail);
+  let claim_id text =
+    match List.find_opt (fun (_, t) -> String.equal t text) (Ledger.claims ledger) with
+    | Some (id, _) -> id
+    | None -> failf "no ledger claim %s" text
+  in
+  let nightly = WM_types.fact_id_of_shared_claim ~scope ~claim_id:(claim_id "The nightly job runs at 03:00 KST") in
+  promote ~now:200.0 alpha;
+  check string "the claim's fact gathers alpha and the folded gamma: Canonical" "canonical"
+    (WM_types.lifecycle_to_string (get nightly).lifecycle);
+  check string "gamma's text fact is superseded by the claim's fact" "superseded"
+    (WM_types.lifecycle_to_string (get text_id).lifecycle);
+  check string "an unclassified fact with the promoted text folds in too" "superseded"
+    (WM_types.lifecycle_to_string (get zeta_text_id).lifecycle);
+  promote ~now:300.0 beta;
+  let joined = get nightly in
+  check string "the claim's fact shows the latest promotion's text" beta.claim joined.claim;
+  check (list string) "every proposer stays in the provenance"
+    [ "keeper-alpha"; "keeper-beta"; "keeper-gamma"; "keeper-zeta" ] (List.sort String.compare (keepers joined));
+  (* delta's source is never classified, but its text is the claim's text. *)
+  promote ~now:350.0 delta;
+  (match WM_store.get_fact ~base_path:root ~fact_id:(WM_types.fact_id_of_claim ~scope ~claim:delta.claim) with
+   | Ok None -> ()
+   | Ok (Some _) -> fail "an unclassified promotion of the claim's text made a second fact"
+   | Error err -> fail (WM_store.error_to_string err));
+  check bool "an unclassified promotion of the claim's text joins the claim's fact" true
+    (List.mem "keeper-delta" (keepers (get nightly)));
+  promote ~now:400.0 solo;
+  let reviews = WM_types.fact_id_of_shared_claim ~scope ~claim_id:(claim_id "Reviews name the head they read") in
+  check string "a corroborated claim one Keeper proposed is Consolidated" "consolidated"
+    (WM_types.lifecycle_to_string (get reviews).lifecycle)
+
 let test_world_memory_legacy_fact_id_continuation () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -1378,6 +1483,8 @@ let () =
             test_world_memory_red_team_security_hardening
         ; test_case "the digest lists the most recently written facts first" `Quick
             test_world_digest_lists_recent_facts_first
+        ; test_case "world promotions join their shared ledger claim" `Quick
+            test_world_promotions_join_their_ledger_claim
         ; test_case "v0.78.0 legacy fact id rows are continued, not duplicated (task-3978)" `Quick
             test_world_memory_legacy_fact_id_continuation
         ] )

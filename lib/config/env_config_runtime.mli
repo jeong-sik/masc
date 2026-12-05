@@ -146,8 +146,18 @@ module Tools : sig
   val web_search_provider_opt : unit -> string option
   val web_search_provider_order_opt : unit -> string option
   val web_search_fallbacks_opt : unit -> string option
+  val web_search_timeout_env : string
+  val web_search_timeout_toml_key : string
   val web_search_timeout_sec : unit -> int
+  (** Seconds one web-search request may take, within 1 to 60: the
+      workspace's runtime.toml, then the runtime.toml of this masc build
+      ({!Shipped_runtime_toml}). *)
+
+  val web_search_cache_ttl_env : string
+  val web_search_cache_ttl_toml_key : string
   val web_search_cache_ttl_sec : unit -> float
+  (** Seconds a web-search or web-fetch result stays cached, read the same
+      way. *)
 end
 
 (** {1 OpenTelemetry} *)

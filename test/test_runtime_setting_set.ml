@@ -461,6 +461,11 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "supervisor.sweep_sec", "10.1234567"
         ; "web_search.cache_ttl_sec", "123456789.0"
         ; "lane_addons.control_command_timeout_sec", "5.1234567"
+        ; "transport.rate_limit_per_sec", "10.1234567"
+        ; "transport.agent_rate_limit_per_sec", "20.1234567"
+        ; "transport.rate_limit_cleanup_interval_sec", "60.1234567"
+        ; "transport.rate_limit_entry_max_age_sec", "300.1234567"
+        ; "transport.rate_limit_full_entry_max_age_sec", "30.1234567"
         ]
       in
       let registered = R.toml_settings |> List.filter_map (fun row ->
@@ -486,7 +491,15 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
       exact "supervisor sweep" 10.1234567 (Env_config_keeper.KeeperSupervisor.sweep_interval_sec ());
       exact "search cache TTL" 123456789.0 (Env_config_runtime.Tools.web_search_cache_ttl_sec ());
       exact "lane add-on command timeout" 5.1234567
-        (Env_config_runtime.Lane_addon_control.command_timeout_sec ())))
+        (Env_config_runtime.Lane_addon_control.command_timeout_sec ());
+      exact "client address rate" 10.1234567 (Env_config_runtime.Rate_bucket.rate ());
+      exact "agent rate" 20.1234567 (Env_config_runtime.Rate_bucket.agent_rate ());
+      exact "bucket cleanup interval" 60.1234567
+        (Env_config_runtime_services.RateLimit.cleanup_interval_seconds ());
+      exact "bucket max age" 300.1234567
+        (Env_config_runtime_services.RateLimit.entry_max_age_seconds ());
+      exact "full table bucket max age" 30.1234567
+        (Env_config_runtime_services.RateLimit.full_entry_max_age_seconds ())))
 ;;
 
 (* RFC-0482 §3.2: a command that saves through the running server edits the

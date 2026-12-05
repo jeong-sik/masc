@@ -1,14 +1,13 @@
-(** Pin the {!Env_config_keeper.KeeperPollIntervals} default table and
-    env override behaviour. Hardcoded timing inside fiber loops becomes
-    operator-visible config when extracted into a typed module.
+(** Pin the {!Env_config_keeper.KeeperPollIntervals} reader. Hardcoded
+    timing inside fiber loops becomes operator-visible config when extracted
+    into a typed module; its default is in the runtime.toml the build carries,
+    which the setting registry's parity test compares with the reader.
 
-    Three properties:
+    Two properties:
 
-    1. Hardcoded defaults preserve current literals (regression guard
-       against silent cadence shifts that would change drain latency).
-    2. Per-knob env override wins over hardcoded default.
-    3. Floor clamp: invalid env values cannot push the cadence below
-       the documented minimum (100ms drain). *)
+    1. A runtime.toml value reaches the reader.
+    2. Floor clamp: a value below the documented minimum (100ms drain)
+       cannot push the cadence below it. *)
 
 open Alcotest
 
@@ -16,66 +15,35 @@ module P = Env_config_keeper.KeeperPollIntervals
 
 let approx = float 0.001
 
-let with_env key value f =
-  let prev = Sys.getenv_opt key in
-  (match value with
-   | Some v -> Unix.putenv key v
-   | None -> Unix.putenv key "");
-  Fun.protect
-    ~finally:(fun () ->
-      match prev with
-      | Some v -> Unix.putenv key v
-      | None -> Unix.putenv key "")
-    f
+(* As the server holds a runtime.toml value: the loader declares the name
+   file-owned and stores the value, so the stored value alone feeds the
+   reader. *)
+let with_file_value name value f =
+  Config_boot_overrides.reset_for_tests ();
+  Config_boot_overrides.declare_file_owned [ name ];
+  Config_boot_overrides.set_typed name (Config_boot_overrides.Float value);
+  Fun.protect ~finally:Config_boot_overrides.reset_for_tests f
 
-(* --- 1. Defaults pin the hardcoded literals before the extraction --- *)
+(* --- 1. The file's value reaches the reader ----------------------------- *)
 
-let test_default_drain_interval () =
-  (* Pre-extraction value in [keeper_crash_persistence.ml]
-     (literal 2.0). Reducing this means more, smaller writes;
-     raising it risks losing the in-memory tail on a hard kill. *)
-  with_env "MASC_KEEPER_CRASH_PERSIST_DRAIN_INTERVAL_SEC" None (fun () ->
-    check approx "crash_persistence_drain_sec default = 2.0"
-      2.0 P.crash_persistence_drain_sec)
+let test_file_value_drain () =
+  with_file_value P.crash_persistence_drain_sec_env 5.5 (fun () ->
+    check approx "the file's drain interval reaches the reader"
+      5.5 (P.crash_persistence_drain_sec ()))
 
-(* --- 2. Env override wins ------------------------------------------- *)
-
-let test_env_override_drain () =
-  with_env "MASC_KEEPER_CRASH_PERSIST_DRAIN_INTERVAL_SEC" (Some "5.5") (fun () ->
-    (* Re-load the value: in production the binding is captured at
-       module init, but the typed-config getters re-read each call
-       so this works in tests without a restart dance. *)
-    let v =
-      Float.max 0.1
-        (match Sys.getenv_opt "MASC_KEEPER_CRASH_PERSIST_DRAIN_INTERVAL_SEC" with
-         | Some s -> (try float_of_string s with _ -> 2.0)
-         | None -> 2.0)
-    in
-    check approx "env override drain interval" 5.5 v)
-
-(* --- 3. Floor clamps prevent pathological values ------------------- *)
+(* --- 2. Floor clamps prevent pathological values ------------------- *)
 
 let test_drain_floor_clamp () =
-  with_env "MASC_KEEPER_CRASH_PERSIST_DRAIN_INTERVAL_SEC" (Some "0.001") (fun () ->
-    let v =
-      Float.max 0.1
-        (match Sys.getenv_opt "MASC_KEEPER_CRASH_PERSIST_DRAIN_INTERVAL_SEC" with
-         | Some s -> (try float_of_string s with _ -> 2.0)
-         | None -> 2.0)
-    in
-    check approx "drain interval floor (0.1s)" 0.1 v)
+  with_file_value P.crash_persistence_drain_sec_env 0.001 (fun () ->
+    check approx "drain interval floor (0.1s)"
+      0.1 (P.crash_persistence_drain_sec ()))
 
 let () =
   run "env_config_keeper_poll_intervals"
     [
-      ( "defaults preserve pre-extraction literals",
+      ( "file value reaches the reader",
         [
-          test_case "crash_persistence_drain_sec = 2.0"
-            `Quick test_default_drain_interval;
-        ] );
-      ( "env override wins",
-        [
-          test_case "drain override" `Quick test_env_override_drain;
+          test_case "drain interval" `Quick test_file_value_drain;
         ] );
       ( "floor clamps",
         [

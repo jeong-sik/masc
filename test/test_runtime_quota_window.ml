@@ -61,7 +61,7 @@ let candidates =
 let test_an_observation_demotes_and_a_success_clears_it () =
   reset ();
   let scope = provider_scope "ollama_cloud" in
-  let cap = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec in
+  let cap = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec () in
   Alcotest.(check bool) "nothing recorded" false (Q.is_exhausted ~scope ~now:100.0);
   let before_the_note = Unix.gettimeofday () in
   Q.note_observed_exhausted ~source:Q.Provider_quota_refused ~scope;
@@ -97,7 +97,7 @@ let test_an_injected_moment_dates_the_observation () =
   reset ();
   let scope = provider_scope "api_z_ai" in
   let observed_at = 1_000_000.0 in
-  let cap = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec in
+  let cap = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec () in
   Q.note_exhausted ~source:Q.Provider_quota_refused ~scope ~resets_at:(observed_at -. 10.0);
   Q.note_observed_exhausted_at ~source:Q.Provider_quota_refused ~now:observed_at ~scope;
   Alcotest.(check bool) "the observation rests the scope at the given moment" true
@@ -193,7 +193,7 @@ let test_a_read_without_reset_answers_what_a_refusal_asks () =
        (Q.answered_rest ~scope:read_scope
           ~now:
             (Unix.gettimeofday ()
-             +. Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec
+             +. Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec ()
              +. 1.0)))
 ;;
 

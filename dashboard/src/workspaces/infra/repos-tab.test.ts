@@ -14,6 +14,8 @@ import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { InfraWorkspace } from './index'
 import { REPOS_KEY } from './repos-reads'
+import { RepoTable } from './repos-list'
+import type { InfraRepository } from './types'
 
 const NOW_SEC = Math.floor(Date.now() / 1000)
 const DAY_SEC = 86_400
@@ -212,6 +214,24 @@ describe('workspaces/infra repos tab', () => {
 
   it('keeps the status column while the repositories differ', async () => {
     stubServer()
+    mount()
+    await settled()
+    const headers = Array.from(container.querySelectorAll('.rp-repos th .dtable-sort-label'))
+      .map((label) => label.textContent?.trim())
+    expect(headers).toEqual(['저장소', '상태', '마지막 동기화', '열린 PR'])
+    expect(container.querySelector('[data-testid="infra-repos-same-status"]')).toBeNull()
+  })
+
+  it('keeps the status column for two clones that differ only in being stalled', async () => {
+    // Both read cloning; one has waited a week past its five-minute interval.
+    stubServer((url) => (url.pathname === '/api/v1/repositories'
+      ? jsonResponse({
+        repositories: [
+          repoRow('alpha', { status: 'cloning', updated_at: NOW_SEC - 7 * DAY_SEC }),
+          repoRow('beta', { status: 'cloning', updated_at: NOW_SEC - 10 }),
+        ],
+      })
+      : undefined))
     mount()
     await settled()
     const headers = Array.from(container.querySelectorAll('.rp-repos th .dtable-sort-label'))
@@ -655,5 +675,61 @@ describe('workspaces/infra repos tab', () => {
     expect(detail).toContain('추적 브랜치 없음')
     expect(detail).toContain('깨끗함')
     expect(detail).toContain('GitHub 저장소가 아니어서 PR을 읽지 않습니다.')
+  })
+})
+
+describe('RepoTable when its status column folds', () => {
+  let host: HTMLElement
+
+  beforeEach(() => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+  })
+
+  afterEach(() => {
+    render(null, host)
+    host.remove()
+  })
+
+  const repo = (id: string, kind: 'active' | 'paused'): InfraRepository => ({
+    id, name: id, local_path: null, status: { kind }, auto_sync: true, sync_interval: 300, updated_at: NOW_SEC - 60,
+  })
+  const draw = (repos: readonly InfraRepository[]) => act(() => {
+    render(html`<${RepoTable} repos=${repos} pulls=${{ kind: 'loading' }} selectedId=${null} onSelect=${() => {}} />`, host)
+  })
+  const order = () => [...host.querySelectorAll('tbody tr')].map((tr) => tr.querySelector('.rp-repo-btn')?.textContent?.trim())
+
+  it('keeps the table and its focus when the status column folds and comes back', () => {
+    const mixed = [repo('beta', 'active'), repo('alpha', 'paused'), repo('gamma', 'paused')]
+    draw(mixed)
+    const table = host.querySelector('table')
+    const alpha = host.querySelector<HTMLButtonElement>('.rp-repo-btn')!
+    alpha.focus()
+
+    // Every repository reads active: the column folds above the table, and
+    // the name order does not move a row.
+    draw([repo('beta', 'active'), repo('alpha', 'active'), repo('gamma', 'active')])
+    expect(host.querySelector('[data-testid="infra-repos-same-status"]')).not.toBeNull()
+    expect(host.querySelector('table')).toBe(table)
+    expect(document.activeElement).toBe(alpha)
+
+    draw(mixed)
+    expect(host.querySelector('table')).toBe(table)
+    expect(document.activeElement).toBe(alpha)
+  })
+
+  it('drops a status order when the column folds and does not bring it back', () => {
+    const mixed = [repo('beta', 'active'), repo('alpha', 'paused'), repo('gamma', 'paused')]
+    draw(mixed)
+    const statusSort = [...host.querySelectorAll<HTMLButtonElement>('.dtable-sort-btn')]
+      .find((button) => button.textContent?.includes('상태'))!
+    act(() => statusSort.click())
+    expect(order()).not.toEqual(['alpha', 'beta', 'gamma'])
+
+    draw([repo('beta', 'active'), repo('alpha', 'active'), repo('gamma', 'active')])
+    expect(order()).toEqual(['alpha', 'beta', 'gamma'])
+
+    draw(mixed)
+    expect(order()).toEqual(['alpha', 'beta', 'gamma'])
   })
 })

@@ -34,7 +34,7 @@ import {
   subscribeObserverResync,
 } from '../core/observer'
 import { activeContrast, activeTheme, updateUserPrefs } from '../lib/user-prefs'
-import { readCode, type SentCode } from '../lib/wire-decode'
+import { readCode, type CodeRead, type SentCode } from '../lib/wire-decode'
 import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS, WORK_PLANNING_PATH } from '../config/constants'
 import type { ReviewObservation } from '../lib/review-observation'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
@@ -261,9 +261,14 @@ const DISK_STATUS_REASONS = [
 ] as const
 export type DiskStatusReason = typeof DISK_STATUS_REASONS[number]
 
+/** The server's judgement of the disk (`Keeper_disk_pressure.rollup_status_of_health`). */
+const DISK_STATUSES = ['ok', 'warning', 'critical', 'error', 'unavailable'] as const
+export type DiskStatus = typeof DISK_STATUSES[number]
+
 export interface HostDiskObservation {
   readonly mascRoot: string | null
-  readonly status: string | null
+  /** The server's judgement; a value this build does not know stays as written. */
+  readonly status: CodeRead<DiskStatus>
   /** The server's `health_status`; `exhausted_enospc` while an ENOSPC is recent. */
   readonly healthStatus: string | null
   /** Blank reasons dropped; a reason this build does not know stays as written. */
@@ -306,7 +311,7 @@ export function decodeDiskObservation(raw: unknown): HostDiskObservation | null 
     .map((reason) => readCode(reason, DISK_STATUS_REASONS))
     .filter((reason): reason is SentCode<DiskStatusReason> => reason.kind !== 'absent')
   const mascRoot = asNonEmptyString(raw.masc_root)
-  const status = asNonEmptyString(raw.status)
+  const status = readCode(raw.status, DISK_STATUSES)
   const healthStatus = asNonEmptyString(raw.health_status)
   const exhaustionTotal = asFiniteNumber(raw.storage_space_exhaustion_observations_total)
   const lastExhaustionTs = asFiniteNumber(raw.last_storage_space_exhaustion_ts)
@@ -342,10 +347,12 @@ export function isEnospcExhausted(obs: HostDiskObservation | null): boolean {
 }
 
 /**
- * The server announces a disk change only when the used capacity crosses a
- * half percent (`Keeper_disk_pressure.reading`). That step is fine enough for
- * the whole-percent label and the 80/90 thresholds below; a finer label or
- * threshold needs a finer step there.
+ * The level is the server's judgement (`Keeper_disk_pressure`), sent as
+ * `status`: it warns and turns critical on the free space it measures. The
+ * used share only labels the level; a threshold of its own here would warn
+ * where the server says the disk is fine. The server announces a change only
+ * when the used capacity crosses a half percent, fine enough for the
+ * whole-percent label.
  */
 export function classifyDiskPressure(obs: HostDiskObservation | null): DiskPressureSummary {
   if (!obs) {
@@ -367,34 +374,43 @@ export function classifyDiskPressure(obs: HostDiskObservation | null): DiskPress
   }
   const pct = obs.filesystem?.capacityPercent ?? null
   const pctLabel = pct !== null ? `${Math.round(pct)}%` : null
-  const statusLower = obs.status?.toLowerCase() ?? null
-
-  if (statusLower === 'unavailable') {
-    return { level: 'unavailable', label: '디스크 상태 미확인', detail: '서버가 호스트 디스크 상태를 확인하지 못했습니다.' }
-  }
-
-  if (statusLower === 'critical' || statusLower === 'degraded' || statusLower === 'error' || (pct !== null && pct >= 90)) {
-    return {
-      level: 'critical',
-      label: pctLabel ? `디스크 ${pctLabel}` : '디스크 위험',
-      detail: pctLabel && pct !== null && pct >= 90
-        ? `호스트 디스크 사용률 ${pctLabel} (위험 임계치 90% 이상)`
-        : `호스트 디스크 상태: ${obs.status ?? 'critical'}`,
-    }
-  }
-  if (statusLower === 'warning' || (pct !== null && pct >= 80)) {
-    return {
-      level: 'warning',
-      label: pctLabel ? `디스크 ${pctLabel}` : '디스크 주의',
-      detail: pctLabel
-        ? `호스트 디스크 사용률 ${pctLabel} (주의 임계치 80% 이상)`
-        : '호스트 디스크 경고 상태',
-    }
-  }
-  return {
-    level: 'ok',
-    label: pctLabel ? `디스크 ${pctLabel}` : '',
-    detail: pctLabel ? `호스트 디스크 사용률 ${pctLabel}` : '',
+  const unread = (detail: string): DiskPressureSummary => ({ level: 'unavailable', label: '디스크 상태 미확인', detail })
+  const status = obs.status
+  switch (status.kind) {
+    case 'absent':
+      return unread('서버가 호스트 디스크 판정을 보내지 않았습니다.')
+    case 'unknown':
+      return unread(`서버가 모르는 디스크 판정을 보냈습니다: ${status.raw}`)
+    case 'known':
+      switch (status.code) {
+        case 'unavailable':
+          return unread('서버가 호스트 디스크 상태를 확인하지 못했습니다.')
+        // `error` is an ENOSPC the server saw; its health_status is caught
+        // above, so this reads the judgement alone.
+        case 'critical':
+        case 'error':
+          return {
+            level: 'critical',
+            label: pctLabel ? `디스크 ${pctLabel}` : '디스크 위험',
+            detail: pctLabel
+              ? `호스트 디스크 사용률 ${pctLabel} · 서버가 여유 공간이 위험하다고 판정했습니다`
+              : `호스트 디스크 상태: ${status.code}`,
+          }
+        case 'warning':
+          return {
+            level: 'warning',
+            label: pctLabel ? `디스크 ${pctLabel}` : '디스크 주의',
+            detail: pctLabel
+              ? `호스트 디스크 사용률 ${pctLabel} · 서버가 여유 공간이 적다고 판정했습니다`
+              : '호스트 디스크 경고 상태',
+          }
+        case 'ok':
+          return {
+            level: 'ok',
+            label: pctLabel ? `디스크 ${pctLabel}` : '',
+            detail: pctLabel ? `호스트 디스크 사용률 ${pctLabel}` : '',
+          }
+      }
   }
 }
 

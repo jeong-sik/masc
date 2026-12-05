@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render } from 'preact'
 import { html } from 'htm/preact'
 import { DataTable, type DataTableColumn } from './data-table'
@@ -49,5 +49,95 @@ describe('DataTable polish & empty state', () => {
       container,
     )
     expect(container.querySelector('.dtable-absent')?.textContent).toBe('없음')
+  })
+})
+
+describe('DataTable order when its columns change', () => {
+  let container: HTMLElement
+
+  beforeEach(() => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+  })
+
+  afterEach(() => {
+    render(null, container)
+    container.remove()
+    vi.restoreAllMocks()
+  })
+
+  // Data order differs from name order, so an order no header names shows.
+  const ROWS: readonly Row[] = [
+    { id: 'c', name: 'Charlie', value: 2 },
+    { id: 'a', name: 'Alpha', value: 3 },
+    { id: 'b', name: 'Bravo', value: 1 },
+  ]
+  const SORTABLE: readonly DataTableColumn<Row>[] = [
+    { id: 'name', header: 'Name', accessor: (r) => r.name, sortable: true },
+    { id: 'value', header: 'Value', accessor: (r) => r.value, sortable: true, numeric: true },
+  ]
+  const draw = (columns: readonly DataTableColumn<Row>[]) => render(
+    html`<${DataTable} data=${ROWS} columns=${columns} getRowId=${(r: Row) => r.id} initialSort=${{ id: 'name' }} />`,
+    container,
+  )
+  const names = () => [...container.querySelectorAll('tbody tr')].map((tr) => tr.querySelector('td')?.textContent?.trim())
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  it('goes back to its opening order when the column it sorts on leaves, and the column coming back does not bring its order back', async () => {
+    draw(SORTABLE)
+    const valueSort = [...container.querySelectorAll<HTMLButtonElement>('.dtable-sort-btn')]
+      .find((button) => button.textContent?.includes('Value'))!
+    valueSort.click()
+    await settle()
+    // A number column sorts highest first on its first press.
+    expect(names()).toEqual(['Alpha', 'Charlie', 'Bravo'])
+
+    draw(SORTABLE.filter((column) => column.id !== 'value'))
+    await settle()
+    expect(names()).toEqual(['Alpha', 'Bravo', 'Charlie'])
+
+    draw(SORTABLE)
+    await settle()
+    expect(names()).toEqual(['Alpha', 'Bravo', 'Charlie'])
+    const marks = [...container.querySelectorAll('th')].map((th) => th.getAttribute('aria-sort'))
+    expect(marks).toEqual(['ascending', null])
+  })
+
+  it('keeps an order on a column that stays when another column leaves', async () => {
+    draw(SORTABLE)
+    const nameSort = [...container.querySelectorAll<HTMLButtonElement>('.dtable-sort-btn')]
+      .find((button) => button.textContent?.includes('Name'))!
+    nameSort.click()
+    await settle()
+    expect(names()).toEqual(['Charlie', 'Bravo', 'Alpha'])
+
+    draw(SORTABLE.filter((column) => column.id !== 'value'))
+    await settle()
+
+    expect(names()).toEqual(['Charlie', 'Bravo', 'Alpha'])
+  })
+
+  it('sorts by the value a column reads now when its definition changes over the same rows', async () => {
+    const countsBefore = new Map([['a', 0], ['b', 0], ['c', 0]])
+    const countsAfter = new Map([['a', 1], ['b', 5], ['c', 3]])
+    const columnsReading = (counts: ReadonlyMap<string, number>): readonly DataTableColumn<Row>[] => [
+      { id: 'name', header: 'Name', accessor: (r) => r.name, sortable: true },
+      { id: 'count', header: 'Count', accessor: (r) => counts.get(r.id) ?? 0, sortable: true, numeric: true },
+    ]
+    const drawWith = (counts: ReadonlyMap<string, number>) => render(
+      html`<${DataTable} data=${ROWS} columns=${columnsReading(counts)} getRowId=${(r: Row) => r.id} initialSort=${{ id: 'name' }} />`,
+      container,
+    )
+    drawWith(countsBefore)
+    ;[...container.querySelectorAll<HTMLButtonElement>('.dtable-sort-btn')]
+      .find((button) => button.textContent?.includes('Count'))!
+      .click()
+    await settle()
+
+    // The counts arrive later: same rows, a column that reads them.
+    drawWith(countsAfter)
+    await settle()
+
+    expect(names()).toEqual(['Bravo', 'Charlie', 'Alpha'])
   })
 })

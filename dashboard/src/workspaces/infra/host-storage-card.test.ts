@@ -92,7 +92,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     resetRouterForTests()
   })
 
-  it('renders threshold-colored capacity bar, mount metadata in its tooltip, and sorted .masc stores', async () => {
+  it('colors the capacity bar by the server\'s judgement, keeps mount metadata in its tooltip, and sorts .masc stores', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(makeObservablesPayload(3))))
 
     const view = render(html`
@@ -100,6 +100,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
         hostStorage=${{
           masc_root: '/srv/.masc',
           mode: 'observation_only',
+          status: 'ok',
           storage_space_exhaustion_observations_total: 0,
           last_storage_space_exhaustion_ts: null,
           filesystem: {
@@ -116,7 +117,9 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
       />
     `)
 
-    expect(view.getByTestId('host-storage-status-badge').getAttribute('data-tone')).toBe('warn')
+    // 16% free is fine by the server's measure, though 84% used crossed the old
+    // screen-side 80% line: the badge says what the server says.
+    expect(view.getByTestId('host-storage-status-badge').getAttribute('data-tone')).toBe('ok')
     expect(view.getByTestId('host-storage-capacity').textContent).toContain('80.0 GiB 사용 가능 / 500.0 GiB 전체')
     expect(view.getByTestId('host-storage-capacity').textContent).toContain('84.0%')
     // Mount and device paths stay off the card and show on hover.
@@ -297,12 +300,13 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
   it('reads the disk again when the server publishes a rebuilt Shell, not on a timer', async () => {
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
     authSession.value = makeSignedInSession({ role: 'admin' })
-    const shell = (capacity_percent: number) =>
-      Response.json({ runtime_resolution: { disk_observation: { status: 'ok', filesystem: { capacity_percent } } } })
+    // The level is the server's: each reading carries the status it would send.
+    const shell = (capacity_percent: number, status = 'ok') =>
+      Response.json({ runtime_resolution: { disk_observation: { status, filesystem: { capacity_percent } } } })
     const fetchImpl = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(shell(40))
-      .mockResolvedValueOnce(shell(86))
-      .mockResolvedValueOnce(shell(92))
+      .mockResolvedValueOnce(shell(86, 'warning'))
+      .mockResolvedValueOnce(shell(92, 'critical'))
     const intervals = vi.spyOn(globalThis, 'setInterval')
     const timeouts = vi.spyOn(globalThis, 'setTimeout')
     const stop = installHostDiskObservation(fetchImpl)
@@ -362,8 +366,9 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     return { owed, deadlines, restore: () => { timeouts.mockRestore(); clears.mockRestore() } }
   }
 
-  const diskShell = (capacity_percent: number) =>
-    Response.json({ runtime_resolution: { disk_observation: { status: 'ok', filesystem: { capacity_percent } } } })
+  // The level is the server's: each reading carries the status it would send.
+  const diskShell = (capacity_percent: number, status = 'ok') =>
+    Response.json({ runtime_resolution: { disk_observation: { status, filesystem: { capacity_percent } } } })
   const busy = () => new Response('busy', { status: 503 })
   const announce = () => { for (const listener of frameListeners) listener(observation('runtime_resolved')) }
 
@@ -377,7 +382,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
       .mockResolvedValueOnce(busy())
       .mockResolvedValueOnce(busy())
       .mockResolvedValueOnce(busy())
-      .mockResolvedValueOnce(diskShell(95))
+      .mockResolvedValueOnce(diskShell(95, 'critical'))
       .mockResolvedValueOnce(busy())
     const { owed, restore } = holdRetries()
     const stop = installHostDiskObservation(fetchImpl)
@@ -436,7 +441,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     const fetchImpl = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(diskShell(40))
       .mockImplementationOnce(() => new Promise<Response>(() => {}))
-      .mockResolvedValueOnce(diskShell(95))
+      .mockResolvedValueOnce(diskShell(95, 'critical'))
     const { owed, deadlines, restore } = holdRetries()
     const stop = installHostDiskObservation(fetchImpl)
     const open = () => deadlines.filter(d => !d.cancelled)
@@ -483,7 +488,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     let answerFirst: (response: Response) => void = () => {}
     const fetchImpl = vi.fn<typeof fetch>()
       .mockImplementationOnce(() => new Promise<Response>(resolve => { answerFirst = resolve }))
-      .mockResolvedValueOnce(diskShell(86))
+      .mockResolvedValueOnce(diskShell(86, 'warning'))
     const stop = installHostDiskObservation(fetchImpl)
     try {
       await waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1))
@@ -501,6 +506,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
 
   it('keeps TopBar completely silent when healthy and shows clickable warning pill when pressured', async () => {
     updateHostDiskObservation({
+      status: 'ok',
       storage_space_exhaustion_observations_total: 0,
       filesystem: { capacity_percent: 45.0, available_bytes: 55 * GIB, total_bytes: 100 * GIB },
     })
@@ -510,6 +516,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     expect(view.queryByTestId('topbar-disk-pressure-pill')).toBeNull()
 
     updateHostDiskObservation({
+      status: 'warning',
       storage_space_exhaustion_observations_total: 0,
       filesystem: { capacity_percent: 86.0, available_bytes: 14 * GIB, total_bytes: 100 * GIB },
     })
@@ -522,5 +529,35 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     fireEvent.click(pill)
     expect(currentRoute.value.workspace).toBe('infra')
     expect(currentRoute.value.subroute).toBe('sandboxes')
+  })
+
+  it('follows the server when it says the disk is fine, whatever the used share', async () => {
+    const view = render(html`<${TopBar} />`)
+    updateHostDiskObservation({
+      status: 'warning',
+      storage_space_exhaustion_observations_total: 0,
+      filesystem: { capacity_percent: 86.0, available_bytes: 14 * GIB, total_bytes: 100 * GIB },
+    })
+    await view.findByTestId('topbar-disk-pressure-pill')
+
+    updateHostDiskObservation({
+      status: 'ok',
+      health_status: 'healthy',
+      storage_space_exhaustion_observations_total: 0,
+      filesystem: { capacity_percent: 84.0, available_bytes: 16 * GIB, total_bytes: 100 * GIB },
+    })
+    expect(diskPressureSummary.value.level).toBe('ok')
+    expect(diskPressureSummary.value.label).toBe('디스크 84%')
+    await waitFor(() => expect(view.queryByTestId('topbar-disk-pressure-pill')).toBeNull())
+  })
+
+  it('reads a judgement it does not know, or none, as unread whatever the used share', () => {
+    updateHostDiskObservation({ status: 'warming', filesystem: { capacity_percent: 95.0 } })
+    expect(diskPressureSummary.value.level).toBe('unavailable')
+    expect(diskPressureSummary.value.detail).toContain('warming')
+
+    updateHostDiskObservation({ filesystem: { capacity_percent: 95.0 } })
+    expect(diskPressureSummary.value.level).toBe('unavailable')
+    expect(diskPressureSummary.value.label).toBe('디스크 상태 미확인')
   })
 })

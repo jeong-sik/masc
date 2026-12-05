@@ -146,8 +146,8 @@ export function RepoTable(props: {
 
   // A status every row shares is said once above the table instead of in a
   // column. A stalled sync reads apart from one still in time, so the check
-  // reads the clock. The table starts over when the column comes or goes, so
-  // its sort never names a column it no longer has.
+  // reads the clock. The table stays when the column comes or goes; a sort on
+  // the status column goes back to the name order when the column leaves.
   const nowSec = useNowSec()
   const [first] = props.repos
   const statusShared = findSameValueColumns(props.repos, [
@@ -166,7 +166,6 @@ export function RepoTable(props: {
       </p>
     `}
     <${DataTable}
-      key=${statusShared ? 'status-above' : 'status-column'}
       data=${props.repos}
       columns=${shown}
       getRowId=${(repo: InfraRepository) => repo.id}

@@ -78,7 +78,8 @@ type keeper_access_scope =
           keeper-events-reach-their-readers D6). Person Keeper -> Owner, and
           every credential that holds [CanReadState] while the owner put the
           Keeper in the shared pool ([Authz_keeper_event.Shared_pool]) and the
-          owner is active; otherwise Admin DENIED. Unregistered -> denied. *)
+          owner is active and not held by a revocation the store gave up;
+          otherwise Admin DENIED. Unregistered -> denied. *)
   | Private_mutate
       (** Operator Keeper -> Admin session only; Person Keeper -> Owner-only
           (Admin DENIED); unregistered -> denied. *)

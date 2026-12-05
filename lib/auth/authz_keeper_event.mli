@@ -47,7 +47,8 @@ type readers =
   | Owner_only
   | Shared_pool
       (** Every credential that holds [CanReadState], while the owner is
-          active. The pool reads the records in full, tool results included. *)
+          active and not held by a revocation the store gave up. The pool
+          reads the records in full, tool results included. *)
 
 (** [owner_only] or [shared_pool]. The record holds it on disk. *)
 val readers_to_string : readers -> string

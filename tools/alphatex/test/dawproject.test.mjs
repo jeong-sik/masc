@@ -70,7 +70,10 @@ test('unsupported musical timing, loops and aliases fail without publishing a pa
   const root = await mkdtemp(join(tmpdir(), 'masc-dawproject-admission-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   for (const [invalid, expected] of [
-    [xml.replace('timeUnit="beats"', 'timeUnit="seconds"'), /beat-based/],
+    [xml.replace('timeUnit="beats"', 'timeUnit="ticks"'), /unknown note\/transport time unit/],
+    [xml.replace('playStart="1"', 'playStart="1" contentTimeUnit="seconds"'), /another time unit/],
+    [xml.replace('<Clip time="2" duration="2.5" playStart="1"><Notes>', '<Clip time="2" duration="2.5" playStart="1"><Notes timeUnit="seconds">'), /changes time unit inside a clip/],
+    [xml.replace('<TempoAutomation unit="bpm">', '<TempoAutomation unit="hertz">'), /tempo automation in BPM/],
     [xml.replace('playStart="1"', 'playStart="1" loopStart="2" loopEnd="1"'), /invalid clip loop/],
     [xml.replace('playStart="1"', 'playStart="1" reference="x"'), /linked clips/],
     [xml.replace('<RealPoint time="4" value="120"/>', '<RealPoint time="4" value="120" interpolation="linear"/><RealPoint time="6" value="150"/>'), /tempo ramps/],
@@ -82,6 +85,31 @@ test('unsupported musical timing, loops and aliases fail without publishing a pa
     await assert.rejects(studioCommand(root, { op: 'import', name: 'invalid.dawproject', data: archive(invalid).toString('base64') }), expected)
   }
   assert.deepEqual(await readdir(root), [])
+})
+
+// Cubase 14 writes its timeline in seconds, and the time unit of its tempo
+// and meter lanes in `unit`, with tempo values in BPM.
+test('a Cubase export in seconds places clips, notes, tempo and meter through its tempo map', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'masc-dawproject-seconds-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  // 120 BPM for two seconds (four beats), then 60 BPM. The clip starts at one
+  // second, beat 2. The second note crosses the tempo change: from 1.75 s
+  // (beat 3.5) to 2.25 s (beat 4.25). The third starts at 2.5 s, beat 4.5.
+  const notes = '<Note time="0" duration="0.5" channel="0" key="60" vel="1"/><Note time="0.75" duration="0.5" channel="0" key="62" vel="1"/>' +
+    '<Note time="1.5" duration="1" channel="0" key="64" vel="1"/>'
+  const cubase = '<Project version="1.0"><Application name="Cubase" version="14.0.32"/><Transport><Tempo unit="bpm" value="120"/><TimeSignature numerator="4" denominator="4"/></Transport>' +
+    '<Structure><Track id="id1" name="Keys"/></Structure><Arrangement><Lanes timeUnit="seconds"><Lanes track="id1"><Clips>' +
+    '<Clip time="1" duration="3" name="Riff" enable="true"><Notes>' + notes + '</Notes></Clip></Clips></Lanes></Lanes>' +
+    '<TempoAutomation unit="seconds"><RealPoint time="0" value="120" interpolation="hold"/><RealPoint time="2" value="60" interpolation="hold"/></TempoAutomation>' +
+    '<TimeSignatureAutomation unit="seconds"><TimeSignaturePoint time="0" numerator="4" denominator="4"/><TimeSignaturePoint time="2" numerator="3" denominator="4"/></TimeSignatureAutomation>' +
+    '</Arrangement></Project>'
+  const song = await studioCommand(root, { op: 'import', name: 'cubase.dawproject', data: archive(cubase).toString('base64') })
+  assert.deepEqual(song.tracks[0].notes.map(n => [n.tick, n.duration, n.pitch]), [[1920, 960, 60], [3360, 720, 62], [4320, 960, 64]])
+  assert.deepEqual(song.tempos, [{ tick: 0, bpm: 120 }, { tick: 3840, bpm: 60 }])
+  assert.deepEqual(song.meters, [{ tick: 0, numerator: 4, denominator: 4 }, { tick: 3840, numerator: 3, denominator: 4 }])
+  assert.ok(!song.warnings.some(warning => warning.includes('Initial tempo')))
+  // The clip ends at 4 s: four beats, then two more at 60 BPM.
+  assert.equal(midiSourcePattern(importMidiSource((await importDawproject('cubase.dawproject', archive(cubase))).bytes)).ticks, 6 * 960)
 })
 
 test('DAWproject reads only a single bounded regular root XML entry', async () => {

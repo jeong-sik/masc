@@ -452,9 +452,11 @@ folder's when zoomed in far.
 
 To edit the notes from a Cubase project, use **File → Export → DAWproject**
 in Cubase editions with that export, or export a Standard MIDI File. Open the
-result in Studio. Supported beat-based MIDI clips open in the piano roll with
-their track names, note timing and velocities. The original DAWproject archive
-remains available for download.
+result in Studio. MIDI clips open in the piano roll with their track names,
+note timing and velocities. A timeline in seconds, as Cubase writes it, is
+placed in beats by the project's tempo steps; a tempo ramp, or a clip whose
+notes use another time unit than its timeline, is refused. The original
+DAWproject archive remains available for download.
 Audio recordings and plug-ins remain in the original project. For a new song
 choose **새 MIDI 곡** in the browser or enter `:new TITLE` in the terminal. A Guitar
 Pro file is optional.

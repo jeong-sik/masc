@@ -469,9 +469,8 @@ let already_used_from_history ~placement_policy ~entries ~receipts history =
       entries
   | History_carry ->
     let called = carry_from_history ~entries history in
-    (* Successful loads stay callable until their own dispatch, a changed
-       work/surface scope, or the end of the turn after the one that made them
-       ([Keeper_tool_load_receipts.create]). Sibling calls say nothing about
+    (* Successful loads stay callable until their own dispatch or a changed
+       work/surface/compaction-epoch scope ([Keeper_tool_load_receipts.create]). Sibling calls say nothing about
        whether a loaded tool is still needed. Actual use is reported separately
        by [observe_turn]. *)
     let pending = Keeper_tool_load_receipts.pending_names receipts in

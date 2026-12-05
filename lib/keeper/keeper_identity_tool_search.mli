@@ -115,9 +115,10 @@ type placement =
             With [History_carry], ToolUse history supplies tools already
             dispatched and successful outstanding loads come from [receipts],
             so another sibling call cannot revoke them. A load is consumed when
-            its own handler is reached, and retired when its Task/trace or
-            deferred surface changes or when the turn after the one that made it
-            ends without calling it. Failed and unknown requests never enter that
+            its own handler is reached, and retired when its Task/trace,
+            deferred surface or compaction epoch changes. An uncalled load
+            stays placed for the rest of its epoch: retiring it at a turn
+            boundary rewrote the cached front of the next request. Failed and unknown requests never enter that
             state.
 
             With [Tool_references], the typed ToolReference history itself is the

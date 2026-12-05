@@ -112,18 +112,34 @@ end
 (** {1 Keeper Metrics Rotation Configuration} *)
 
 module KeeperMetrics = struct
-  (** Auxiliary Keeper JSONL logs: maximum file size before rotation
-      (default: 10MB). Date-sharded metrics use a separate Dated_jsonl store. *)
-  let max_file_bytes () = get_int_nonneg ~default:10_485_760 "MASC_KEEPER_METRICS_MAX_BYTES"
+  let max_file_bytes_env = "MASC_KEEPER_METRICS_MAX_BYTES"
+  let max_file_bytes_toml_key = "metrics.max_bytes"
+  let max_rotated_files_env = "MASC_KEEPER_METRICS_MAX_ROTATED"
+  let max_rotated_files_toml_key = "metrics.max_rotated"
+  let store_max_bytes_env = "MASC_KEEPER_METRICS_STORE_MAX_BYTES"
+  let store_max_bytes_toml_key = "metrics.store_max_bytes"
+
+  (** Auxiliary Keeper JSONL logs: maximum file size before rotation.
+      Date-sharded metrics use a separate Dated_jsonl store. The defaults of
+      this module are in the runtime.toml this build carries, under
+      [[metrics]]. *)
+  let max_file_bytes () =
+    get_int_nonneg
+      ~default:(Shipped_runtime_toml.int max_file_bytes_toml_key)
+      max_file_bytes_env
 
   (** Zero discards old versions at rotation; max_bytes=0 disables rotation. *)
   let max_rotated_files_min = 0
   let max_rotated_files () =
     Int.max max_rotated_files_min
-      (get_int_nonneg ~default:1 "MASC_KEEPER_METRICS_MAX_ROTATED")
+      (get_int_nonneg
+         ~default:(Shipped_runtime_toml.int max_rotated_files_toml_key)
+         max_rotated_files_env)
 
   let store_max_bytes () =
-    get_int_nonneg ~default:0 "MASC_KEEPER_METRICS_STORE_MAX_BYTES"
+    get_int_nonneg
+      ~default:(Shipped_runtime_toml.int store_max_bytes_toml_key)
+      store_max_bytes_env
 end
 
 (** {1 Keeper Wire Capture Configuration} *)
@@ -140,7 +156,8 @@ module KeeperWireCapture = struct
   let retention_days_env = "MASC_KEEPER_WIRE_CAPTURE_RETENTION_DAYS"
   let retention_days_toml_key = "wire_capture.retention_days"
   let retention_days_ceiling = 30
-  let max_bytes_default = 64 * 1024 * 1024
+  let max_bytes_env = "MASC_KEEPER_WIRE_CAPTURE_MAX_BYTES"
+  let max_bytes_toml_key = "wire_capture.max_bytes"
   let max_bytes_ceiling = 1024 * 1024 * 1024
 
   (** Maximum age for [<masc_root>/wire-capture] day files retained by the
@@ -158,12 +175,13 @@ module KeeperWireCapture = struct
 
   (** Maximum bytes for the active [<masc_root>/wire-capture/YYYY-MM/DD.jsonl]
       file and maximum total bytes retained below [<masc_root>/wire-capture]
-      after opportunistic completed-day cleanup. Default is 64 MiB. Range:
-      [1, 1024] MiB.
+      after opportunistic completed-day cleanup. Range: [1, 1024] MiB. The
+      default is in the runtime.toml this build carries, under
+      [[wire_capture]].
 
       @category Policies @ops_class operator *)
   let max_bytes () =
-    get_int_nonneg ~default:max_bytes_default "MASC_KEEPER_WIRE_CAPTURE_MAX_BYTES"
+    get_int_nonneg ~default:(Shipped_runtime_toml.int max_bytes_toml_key) max_bytes_env
     |> clamp_int ~min_value:1 ~max_value:max_bytes_ceiling
   ;;
 end
@@ -314,8 +332,10 @@ end
 
     Memory OS readers use functions, not module-load constants, because tests and
     long-running processes may steer these kill switches with live env updates.
-    Precedence still flows through {!Env_config_core.raw_value_opt}: process env,
-    then the boot override store, then the hardcoded defaults below. *)
+    The two switches resolve through {!Env_config_core.raw_value_opt}: process
+    env, then the boot override store, then the defaults below. The facts
+    threshold is [Toml_only]: runtime.toml sets it, and its default is in the
+    runtime.toml this build carries. *)
 
 module KeeperMemoryOs = struct
   type librarian_config_state =
@@ -325,9 +345,6 @@ module KeeperMemoryOs = struct
 
   let recall_enabled_default = true
   let librarian_enabled_default = true
-  (* The 2026-09-28 live distribution peaked at 464,514 rendered bytes
-     including source-bound facts. 512 KiB is the next fixed bound above it. *)
-  let facts_max_bytes_default = 512 * 1024
 
   (* Env-key SSOT: config-introspection and tests reference these constants
      instead of re-spelling the literals, so a knob rename breaks compilation
@@ -335,6 +352,7 @@ module KeeperMemoryOs = struct
   let recall_env_key = "MASC_KEEPER_MEMORY_OS_RECALL"
   let librarian_env_key = "MASC_KEEPER_MEMORY_OS_LIBRARIAN"
   let facts_max_bytes_env_key = "MASC_KEEPER_MEMORY_OS_FACTS_MAX_BYTES"
+  let facts_max_bytes_toml_key = "memory_os.facts_max_bytes"
 
   let positive_count name ~default =
     let check value =
@@ -357,8 +375,12 @@ module KeeperMemoryOs = struct
       raise (Env_config_core.Config_error (name ^ " must be a positive integer"))
   ;;
 
+  (* The default is in the runtime.toml this build carries, under
+     [memory_os], with the measurement it was chosen from. *)
   let facts_max_bytes () =
-    positive_count facts_max_bytes_env_key ~default:facts_max_bytes_default
+    positive_count
+      facts_max_bytes_env_key
+      ~default:(Shipped_runtime_toml.int facts_max_bytes_toml_key)
   ;;
 
   let get_bool_logged ?(invalid = Env_config_memory.Default) name ~default =
@@ -412,7 +434,8 @@ module KeeperVision = struct
     Float.max min_value (Float.min max_value value)
   ;;
 
-  let max_image_bytes_default = 5 * 1024 * 1024
+  let max_image_bytes_env = "MASC_KEEPER_VISION_MAX_IMAGE_BYTES"
+  let max_image_bytes_toml_key = "vision.max_image_bytes"
   let max_image_bytes_ceiling = 10 * 1024 * 1024
   let candidate_backoff_base_sec_env = "MASC_KEEPER_VISION_CANDIDATE_BACKOFF_BASE_SEC"
   let candidate_backoff_base_sec_toml_key = "vision.candidate_backoff_base_sec"
@@ -422,17 +445,20 @@ module KeeperVision = struct
   let candidate_backoff_max_sec_ceiling = 30.0
 
   (** Maximum raw image bytes accepted by the one-shot vision tool before
-      provider-message construction. Default is 5 MiB to match dashboard upload
-      policy. Range: [1, 10 MiB], so base64 expansion still stays below the
-      default HTTP body cap with headroom.
+      provider-message construction. Range: [1, 10 MiB], so base64 expansion
+      still stays below the default HTTP body cap with headroom. The default
+      is in the runtime.toml this build carries, under [[vision]].
 
       @category Policies @ops_class operator *)
   let max_image_bytes () =
-    get_int_nonneg ~default:max_image_bytes_default "MASC_KEEPER_VISION_MAX_IMAGE_BYTES"
+    get_int_nonneg
+      ~default:(Shipped_runtime_toml.int max_image_bytes_toml_key)
+      max_image_bytes_env
     |> clamp_int ~min_value:1 ~max_value:max_image_bytes_ceiling
   ;;
 
-  let max_output_tokens_default = 64 * 1024
+  let max_output_tokens_env = "MASC_KEEPER_VISION_MAX_OUTPUT_TOKENS"
+  let max_output_tokens_toml_key = "vision.max_output_tokens"
   let max_output_tokens_floor = 4096
   let max_output_tokens_ceiling = 128 * 1024
 
@@ -440,15 +466,17 @@ module KeeperVision = struct
       OpenAI-compatible /v1 endpoint the vision runtimes use, this single budget is
       shared by the model's reasoning phase and the visible answer, so a cap that
       only fits the answer lets reasoning drain it and truncate the reply
-      mid-JSON (2026-08-27 MiniMax M3 finding). Default 65536 clears OpenAI's
-      >= 25000 reasoning-plus-output reserve with headroom and matches OSS
-      reasoning tooling; it is a ceiling billed only for tokens generated, not a
-      target, so raising it costs nothing on a normal reply. Range:
-      [4096, 131072], the ceiling being M3's declared output limit.
+      mid-JSON (2026-08-27 MiniMax M3 finding). The budget is a ceiling billed
+      only for tokens generated, not a target, so raising it costs nothing on a
+      normal reply. Range: [4096, 131072], the ceiling being M3's declared
+      output limit. The default is in the runtime.toml this build carries,
+      under [[vision]].
 
       @category Policies @ops_class operator *)
   let max_output_tokens () =
-    get_int_nonneg ~default:max_output_tokens_default "MASC_KEEPER_VISION_MAX_OUTPUT_TOKENS"
+    get_int_nonneg
+      ~default:(Shipped_runtime_toml.int max_output_tokens_toml_key)
+      max_output_tokens_env
     |> clamp_int ~min_value:max_output_tokens_floor ~max_value:max_output_tokens_ceiling
   ;;
 
@@ -479,16 +507,20 @@ module KeeperVision = struct
     |> Float.max base
   ;;
 
-  let max_dimension_default = 1568
+  let max_dimension_env = "MASC_KEEPER_VISION_MAX_DIMENSION"
+  let max_dimension_toml_key = "vision.max_dimension"
   let max_dimension_floor = 256
   let max_dimension_ceiling = 8192
 
-  (** Maximum image dimension (longest edge) before downscaling. Default is 1568px
-      matching provider token-efficiency recommendations. Range: [256, 8192].
+  (** Maximum image dimension (longest edge) before downscaling. Range:
+      [256, 8192]. The default is in the runtime.toml this build carries,
+      under [[vision]].
 
       @category Policies @ops_class operator *)
   let max_dimension () =
-    get_int_nonneg ~default:max_dimension_default "MASC_KEEPER_VISION_MAX_DIMENSION"
+    get_int_nonneg
+      ~default:(Shipped_runtime_toml.int max_dimension_toml_key)
+      max_dimension_env
     |> clamp_int ~min_value:max_dimension_floor ~max_value:max_dimension_ceiling
   ;;
 end
@@ -561,7 +593,8 @@ module KeeperGeneratedMedia = struct
     Float.max min_value (Float.min max_value value)
   ;;
 
-  let max_bytes_default = 10 * 1024 * 1024
+  let max_bytes_env = "MASC_KEEPER_GENERATED_MEDIA_MAX_BYTES"
+  let max_bytes_toml_key = "generated_media.max_bytes"
   let max_bytes_ceiling = 50 * 1024 * 1024
   let dir_max_bytes_default = 500 * 1024 * 1024
   let dir_max_bytes_ceiling = 5 * 1024 * 1024 * 1024
@@ -569,11 +602,12 @@ module KeeperGeneratedMedia = struct
   let retention_seconds_ceiling = Masc_time_constants.days_to_seconds 30
 
   (** Maximum raw generated-media bytes accepted by the durable store and serve
-      route. Default is 10 MiB. Range: [1, 50 MiB].
+      route. Range: [1, 50 MiB]. The default is in the runtime.toml this build
+      carries, under [[generated_media]].
 
       @category Policies @ops_class operator *)
   let max_bytes () =
-    get_int_nonneg ~default:max_bytes_default "MASC_KEEPER_GENERATED_MEDIA_MAX_BYTES"
+    get_int_nonneg ~default:(Shipped_runtime_toml.int max_bytes_toml_key) max_bytes_env
     |> clamp_int ~min_value:1 ~max_value:max_bytes_ceiling
   ;;
 
@@ -889,28 +923,40 @@ end
 (** {1 Proactive Generation} *)
 
 module KeeperProactive = struct
-  (** Stage timing ring buffer size for Phase 0 profiling.
-      Default: 100. Range: [10, 1000]. *)
-  let stage_timing_ring_size =
-    max 10 (min 1000 (get_int ~default:100 "MASC_KEEPER_STAGE_TIMING_RING_SIZE"))
+  let stage_timing_ring_size_env = "MASC_KEEPER_STAGE_TIMING_RING_SIZE"
+  let stage_timing_ring_size_toml_key = "heartbeat.stage_timing_ring_size"
+
+  (** Stage timing ring buffer size for Phase 0 profiling. Range: [10, 1000].
+      Read when called, so a runtime.toml value reaches it; the default is in
+      the runtime.toml this build carries, under [[heartbeat]]. *)
+  let stage_timing_ring_size () =
+    max
+      10
+      (min
+         1000
+         (get_int
+            ~default:(Shipped_runtime_toml.int stage_timing_ring_size_toml_key)
+            stage_timing_ring_size_env))
   ;;
 end
 
 module KeeperPeerArtifact = struct
   let clamp_int ~min_value ~max_value value = max min_value (min max_value value)
-  let max_bytes_default = 64 * 1024 * 1024
+  let max_bytes_env = "MASC_KEEPER_PEER_ARTIFACT_MAX_BYTES"
+  let max_bytes_toml_key = "peer_artifact.max_bytes"
   let max_bytes_ceiling = 256 * 1024 * 1024
 
   (** Largest artifact a Keeper may hand to a peer through
       [keeper_artifact_transfer]. The Keeper names the path, the whole file is
       held here while the blob store takes it, and the blob is then durable --
-      so this is the size a Keeper can commit on its own. Default is 64 MiB,
-      above generated media because these are build outputs. Range:
-      [1, 256 MiB].
+      so this is the size a Keeper can commit on its own. Range: [1, 256 MiB].
+      The default is in the runtime.toml this build carries, under
+      [[peer_artifact]]; it is above generated media because these are build
+      outputs.
 
       @category Policies @ops_class operator *)
   let max_bytes () =
-    get_int_nonneg ~default:max_bytes_default "MASC_KEEPER_PEER_ARTIFACT_MAX_BYTES"
+    get_int_nonneg ~default:(Shipped_runtime_toml.int max_bytes_toml_key) max_bytes_env
     |> clamp_int ~min_value:1 ~max_value:max_bytes_ceiling
   ;;
 end

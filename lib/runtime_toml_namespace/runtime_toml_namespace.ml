@@ -32,6 +32,8 @@ type t =
   | Metrics
   | Wiki_contents
   | Vision
+  | Generated_media
+  | Peer_artifact
   | Maintenance
   | Transport
   | Sandbox
@@ -74,6 +76,8 @@ let key = function
   | Metrics -> "metrics"
   | Wiki_contents -> "wiki_contents"
   | Vision -> "vision"
+  | Generated_media -> "generated_media"
+  | Peer_artifact -> "peer_artifact"
   | Maintenance -> "maintenance"
   | Transport -> "transport"
   | Sandbox -> "sandbox"

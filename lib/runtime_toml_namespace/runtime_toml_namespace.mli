@@ -49,6 +49,8 @@ type t =
   | Metrics  (** keeper metrics rotation settings *)
   | Wiki_contents  (** wiki table-of-contents injection settings *)
   | Vision  (** keeper vision tool settings *)
+  | Generated_media  (** keeper generated-media size settings *)
+  | Peer_artifact  (** keeper artifact handoff size settings *)
   | Maintenance  (** JSONL retention and maintenance settings *)
   | Transport  (** HTTP/2 and HTTPS transport settings *)
   | Sandbox  (** keeper sandbox and microVM settings *)

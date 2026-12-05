@@ -255,6 +255,7 @@ let read_sandbox_raw_prefix ?read_authority ?turn_sandbox_factory ~config ~meta 
 ;;
 
 let handle_read_file
+      ~fits_ceiling
       ~read_authority
       ~(turn_sandbox_factory : Keeper_sandbox_factory.t option)
       ~(config : Workspace.config)
@@ -304,9 +305,40 @@ let handle_read_file
      | Error detail -> Keeper_tool_execution.failure
          ~class_:Tool_result.Dependency_unavailable (error_json detail)
      | Ok visible_target ->
+    let slice_payload ~source_fields (slice : read_window_slice) =
+      let optional_fields =
+        List.concat
+          [ (match slice.next_offset with
+             | Some next -> [ "next_offset", `Int next ]
+             | None -> [])
+          ; (if slice.last_line_partial
+             then [ "last_line_partial", `Bool true ]
+             else [])
+          ]
+      in
+      `Assoc
+        ([ "ok", `Bool true
+         ; "path", `String visible_target
+         ; "bytes", `Int (String.length slice.window_content)
+         ; "truncated", `Bool slice.window_truncated
+         ; "offset", `Int window.start_line
+         ; "returned_lines", `Int slice.returned_lines
+         ; "content", `String slice.window_content
+         ]
+         @ source_fields
+         @ optional_fields
+         @ [ "via", `String (Keeper_sandbox_read_runner.backend_via ~meta) ]
+         @ Keeper_tool_call_endpoint.named_result_fields named)
+    in
     let payload_of_slice ?(source_fields = []) ~first_line ~scan_complete body =
+      (* The page is the largest one whose serialized payload, with every
+         field the caller sees, fits the ceiling of the lane running the call.
+         [scan_complete] stays tied to the bytes fetched, not to the page. *)
+      let fits slice =
+        fits_ceiling (Yojson.Safe.to_string (slice_payload ~source_fields slice))
+      in
       match
-        slice_read_window ~window ~first_line ~max_bytes ~scan_complete body
+        slice_read_window_fitting ~fits ~window ~first_line ~max_bytes ~scan_complete body
       with
       (* Window reads start at the requested line. A versioned read supplies
          the complete file, so an offset past EOF gives an empty window. *)
@@ -333,32 +365,9 @@ let handle_read_file
               "The returned line window is not valid UTF-8 text."
           }
       | Ok slice ->
-        let optional_fields =
-          List.concat
-            [ (match slice.next_offset with
-               | Some next -> [ "next_offset", `Int next ]
-               | None -> [])
-            ; (if slice.last_line_partial
-               then [ "last_line_partial", `Bool true ]
-               else [])
-            ]
-        in
         Read_succeeded
           { returned_lines = slice.returned_lines
-          ; payload =
-          `Assoc
-              ([ "ok", `Bool true
-               ; "path", `String visible_target
-               ; "bytes", `Int (String.length slice.window_content)
-               ; "truncated", `Bool slice.window_truncated
-               ; "offset", `Int window.start_line
-               ; "returned_lines", `Int slice.returned_lines
-               ; "content", `String slice.window_content
-               ]
-               @ source_fields
-               @ optional_fields
-               @ [ "via", `String (Keeper_sandbox_read_runner.backend_via ~meta) ]
-               @ Keeper_tool_call_endpoint.named_result_fields named)
+          ; payload = slice_payload ~source_fields slice
           }
     in
     let refused failure_class message =
@@ -453,10 +462,13 @@ let handle_read_file
        Keeper_tool_execution.failure ~class_:failure_class payload))
 ;;
 
-let handle_read_file_with_outcome ~turn_sandbox_factory ~config ~meta ~args =
-  handle_read_file ~read_authority:None ~turn_sandbox_factory ~config ~meta ~args
+let handle_read_file_with_outcome ~fits_ceiling ~turn_sandbox_factory ~config ~meta ~args =
+  handle_read_file ~fits_ceiling ~read_authority:None ~turn_sandbox_factory ~config ~meta ~args
 ;;
 
-let handle_read_file_with_authority ~read_authority ~turn_sandbox_factory ~config ~meta ~args =
-  handle_read_file ~read_authority:(Some read_authority) ~turn_sandbox_factory ~config ~meta ~args
+let handle_read_file_with_authority
+      ~fits_ceiling ~read_authority ~turn_sandbox_factory ~config ~meta ~args =
+  handle_read_file
+    ~fits_ceiling ~read_authority:(Some read_authority) ~turn_sandbox_factory ~config ~meta
+    ~args
 ;;

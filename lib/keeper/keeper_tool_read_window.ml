@@ -141,3 +141,33 @@ let slice_read_window ~(window : read_line_window) ~first_line ~max_bytes ~scan_
       ; last_line_partial
       }
 ;;
+
+(* [fits] judges the page that would be returned, so a field the caller adds
+   around the slice (for example [next_offset]) counts toward the ceiling. A
+   bigger budget returns a page at least as long, so the budgets that fit form
+   a prefix of [1 .. max_bytes] up to the width of [next_offset]; the binary
+   search always returns a page that fits. When even one byte does not fit, the
+   requested page is returned and the reader's own ceiling handling applies to
+   it, as it did before this search. *)
+let slice_read_window_fitting ~fits ~window ~first_line ~max_bytes ~scan_complete content =
+  let slice_at budget =
+    slice_read_window ~window ~first_line ~max_bytes:budget ~scan_complete content
+  in
+  match slice_at max_bytes with
+  | Error _ as error -> error
+  | Ok requested when fits requested -> Ok requested
+  | Ok requested ->
+    let rec search low high best =
+      if low > high
+      then Ok best
+      else (
+        let midpoint = low + ((high - low) / 2) in
+        match slice_at midpoint with
+        | Error _ as error -> error
+        | Ok page ->
+          if fits page
+          then search (midpoint + 1) high page
+          else search low (midpoint - 1) best)
+    in
+    search 1 (max_bytes - 1) requested
+;;

@@ -691,9 +691,11 @@ let read_file ?read_authority ?turn_sandbox_factory ?(start_line = 1) ~config ~(
     let read () =
       (* [max_bytes] used to be spent on [cat]'s finished output: the child
          wrote the whole file and the drainer read every byte to EOF, and only
-         then was the first [max_bytes] kept. Reads ask for 16 KiB
-         ([Common.max_tool_result_wire_bytes]), so a Read of a large file paid
-         a whole read and a whole pipe transfer to answer with a few pages.
+         then was the first [max_bytes] kept. A Read asks for up to
+         [Tool_shard_limits.read_file_default_max_bytes] (20,000 B) and keeps
+         the largest page that fits the ceiling of its lane, so a Read of a
+         large file paid a whole read and a whole pipe transfer to answer
+         with a few pages.
          Retention was already capped -- Process_eio keeps head 8 MiB plus
          tail 256 KiB -- so what moves here is the production and the
          transfer, not the heap.

@@ -14,7 +14,7 @@ module Keeper_alerting_path = Masc.Keeper_alerting_path
    projection so the assertions below keep exercising the real production
    entry points. *)
 let handle_read_file ~turn_sandbox_factory ~config ~meta ~args =
-  (Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+  (Keeper_tool_filesystem_runtime.handle_read_file_with_outcome ~fits_ceiling:(fun _ -> true)
      ~turn_sandbox_factory
      ~config
      ~meta

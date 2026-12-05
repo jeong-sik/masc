@@ -713,11 +713,18 @@ let run t tool ~args =
   in
   match t.producer_scope, tool with
   | Keeper_producer producer_meta, Read_file ->
+    (* The judge runs outside a Keeper turn, so no lane resolves a projection
+       for its Read. A page is held to the ceiling of a result sent as it is
+       ([Sent_to_client]), the one {!Tool_output} names for in-process callers. *)
+    let fits_ceiling text =
+      String.length text <= Tool_output.result_ceiling_bytes Tool_output.Sent_to_client
+    in
     (match t.read_authority with
      | None -> Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
-         ~turn_sandbox_factory:None ~config:t.config ~meta:producer_meta ~args
+         ~fits_ceiling ~turn_sandbox_factory:None ~config:t.config ~meta:producer_meta ~args
      | Some read_authority -> Keeper_tool_filesystem_runtime.handle_read_file_with_authority
-         ~read_authority ~turn_sandbox_factory:None ~config:t.config ~meta:producer_meta ~args)
+         ~fits_ceiling ~read_authority ~turn_sandbox_factory:None ~config:t.config
+         ~meta:producer_meta ~args)
     |> execution_result
   | Keeper_producer producer_meta, Search_files ->
     (match t.read_authority with

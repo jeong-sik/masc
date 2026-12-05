@@ -37,3 +37,16 @@ val slice_read_window :
     prefix whose EOF has not been observed. Byte truncation preserves complete
     lines where available; [last_line_partial] reports a cut inside one line.
     [next_offset] is absent only when the window has reached proven EOF. *)
+
+val slice_read_window_fitting :
+  fits:(read_window_slice -> bool) ->
+  window:read_line_window -> first_line:int -> max_bytes:int ->
+  scan_complete:bool -> string ->
+  (read_window_slice, [ `Offset_beyond_scan ]) result
+(** {!slice_read_window} with the largest byte budget, at most [max_bytes],
+    whose slice satisfies [fits]. [fits] sees the slice that would be returned,
+    including [next_offset], so the caller can render the whole result and
+    compare its size with a ceiling. A slice that fits at [max_bytes] is
+    returned unchanged. When no budget fits, the slice at [max_bytes] is
+    returned. [scan_complete] keeps its meaning for the supplied bytes: a
+    smaller budget leaves the cut-off bytes for [next_offset] to name. *)

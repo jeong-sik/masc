@@ -65,6 +65,12 @@ val artifact_result_envelope :
 (** Canonical inline wire envelope shared by the result projection and its
     delivery observer. Does not project or fetch a referenced body. *)
 
+val within_ceiling : model_projection:Tool_output.model_projection -> string -> bool
+(** Whether a text of this length stays inline under the projection. It is
+    the comparison the projection makes before it stores or refuses a result,
+    and {!fits_inline} asks it too. A producer that cuts its result into pages
+    asks it of the text it would send. *)
+
 val maybe_externalize :
   ?base_path:string ->
   ?stored_preview:string ->

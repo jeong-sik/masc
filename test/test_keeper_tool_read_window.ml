@@ -20,9 +20,11 @@ module Keeper_tool_descriptor = Masc.Keeper_tool_descriptor
    ([keeper_tool_runtime.ml] calls [handle_read_file_with_outcome]
    directly). This test-local shim reproduces its [.raw_output] projection
    so the assertions below keep exercising the real production entry
-   point. *)
+   point. The tests below exercise the byte budget and line windows, so the
+   handler gets a ceiling check that accepts every page; the fit to a ceiling
+   is tested on the pure window search at the end of this file. *)
 let handle_read_file ~turn_sandbox_factory ~config ~meta ~args =
-  (Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+  (Keeper_tool_filesystem_runtime.handle_read_file_with_outcome ~fits_ceiling:(fun _ -> true)
      ~turn_sandbox_factory
      ~config
      ~meta
@@ -257,7 +259,7 @@ let test_read_refuses_unavailable_or_malformed_source_observations () =
   let path = "repos/masc/data.txt" in
   write_file (Filename.concat playground path) "text";
   let args fields = `Assoc (("path", `String path) :: fields) in
-  let keeper args = Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+  let keeper args = Keeper_tool_filesystem_runtime.handle_read_file_with_outcome ~fits_ceiling:(fun _ -> true)
     ~turn_sandbox_factory:None ~config ~meta ~args in
   let owned args = Keeper_tool_filesystem_runtime.handle_owned_read_file_with_outcome
     ~ownership_root:(Unix.realpath playground) ~args in
@@ -474,7 +476,7 @@ let test_offset_past_eof_returns_empty () =
    the model its arguments were not the cause. *)
 let read_failure_class ~config ~meta args =
   match
-    (Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+    (Keeper_tool_filesystem_runtime.handle_read_file_with_outcome ~fits_ceiling:(fun _ -> true)
        ~turn_sandbox_factory:None
        ~config
        ~meta
@@ -505,7 +507,7 @@ let test_refusals_of_what_the_caller_named_are_policy () =
     policy
     (class_of [ "path", `String "/etc/passwd" ]);
   Alcotest.(check (option string)) "empty path" policy (class_of [ "path", `String "" ]);
-  let execution = Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+  let execution = Keeper_tool_filesystem_runtime.handle_read_file_with_outcome ~fits_ceiling:(fun _ -> true)
     ~turn_sandbox_factory:None ~config ~meta
     ~args:(`Assoc [ "path", `String "repos/masc/sample.ml" ]) in
   match execution.disposition with
@@ -628,7 +630,7 @@ let test_invalid_coordinates_do_not_become_absence () =
   let handlers =
     [ (fun args -> Keeper_tool_filesystem_runtime.handle_owned_read_file_with_outcome
         ~ownership_root:(Unix.realpath playground) ~args)
-    ; (fun args -> Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+    ; (fun args -> Keeper_tool_filesystem_runtime.handle_read_file_with_outcome ~fits_ceiling:(fun _ -> true)
         ~turn_sandbox_factory:None ~config ~meta ~args) ] in
   List.iter (fun handle ->
   List.iter (fun field ->
@@ -668,8 +670,204 @@ let test_non_object_read_arguments_are_rejected () =
   in
   Keeper_tool_filesystem_runtime.handle_owned_read_file_with_outcome
     ~ownership_root:(Unix.realpath playground) ~args:`Null |> check;
-  Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+  Keeper_tool_filesystem_runtime.handle_read_file_with_outcome ~fits_ceiling:(fun _ -> true)
     ~turn_sandbox_factory:None ~config ~meta ~args:`Null |> check
+;;
+
+(* The page a Read returns, fitted to the ceiling of the lane that runs it.
+   [serialized] renders the slice with the fields the handler puts around it,
+   [next_offset] included, so the ceiling is compared with what is sent. *)
+module Window = Masc.Keeper_tool_read_window
+
+let ceiling_16k = Common.max_tool_result_wire_bytes
+let ceiling_64k = Common.max_agent_core_inline_result_bytes
+let read_budget = Tool_shard_limits.read_file_default_max_bytes
+
+let serialized (slice : Window.read_window_slice) ~start_line =
+  Yojson.Safe.to_string
+    (`Assoc
+        ([ "ok", `Bool true
+         ; "path", `String "repos/masc/sample.ml"
+         ; "bytes", `Int (String.length slice.window_content)
+         ; "truncated", `Bool slice.window_truncated
+         ; "offset", `Int start_line
+         ; "returned_lines", `Int slice.returned_lines
+         ; "content", `String slice.window_content
+         ]
+         @ (match slice.next_offset with
+            | Some next -> [ "next_offset", `Int next ]
+            | None -> [])
+         @ (if slice.last_line_partial then [ "last_line_partial", `Bool true ] else [])
+         @ [ "via", `String "sandbox" ]))
+;;
+
+let window_at ?limit start_line =
+  let coordinates =
+    ("offset", `Int start_line)
+    :: (match limit with Some lines -> [ "limit", `Int lines ] | None -> [])
+  in
+  match Window.of_args (`Assoc coordinates) with
+  | Ok window -> window
+  | Error _ -> Alcotest.fail "a line coordinate of one or more is accepted"
+;;
+
+(* The bytes from file line [line] on, as a sandbox streams them. *)
+let from_line file line =
+  let rec skip index remaining =
+    if remaining = 0 then index
+    else (
+      match String.index_from_opt file index '\n' with
+      | Some nl -> skip (nl + 1) (remaining - 1)
+      | None -> String.length file)
+  in
+  let start = skip 0 (line - 1) in
+  String.sub file start (String.length file - start)
+;;
+
+(* One Read call as the handler makes it: fetch [read_budget] bytes from the
+   window's first line, then cut the page to [ceiling]. [scan_complete] is
+   tied to the fetch, as in the handler. *)
+let read_page ~ceiling file ~start_line =
+  let tail = from_line file start_line in
+  let body = String.sub tail 0 (min (String.length tail) read_budget) in
+  let fits slice = String.length (serialized slice ~start_line) <= ceiling in
+  Window.slice_read_window_fitting ~fits ~window:(window_at start_line) ~first_line:start_line
+    ~max_bytes:read_budget ~scan_complete:(String.length body < read_budget) body
+;;
+
+let unfitted_page file =
+  match
+    Window.slice_read_window ~window:(window_at 1) ~first_line:1 ~max_bytes:read_budget
+      ~scan_complete:(String.length file < read_budget)
+      (String.sub file 0 (min (String.length file) read_budget))
+  with
+  | Ok slice -> slice
+  | Error `Offset_beyond_scan -> Alcotest.fail "line 1 lies inside the file"
+;;
+
+(* Pages read in order from line 1. Each must fit [ceiling]; the loop stops at
+   the page that reports no [next_offset]. *)
+let pages_in_order ~ceiling file =
+  let rec go start_line fuel acc =
+    if fuel = 0 then Alcotest.fail "paging did not reach the end of the file"
+    else (
+      match read_page ~ceiling file ~start_line with
+      | Error `Offset_beyond_scan -> Alcotest.fail "a page start lies beyond the scan"
+      | Ok slice ->
+        let acc = slice :: acc in
+        (match slice.next_offset with
+         | None -> List.rev acc
+         | Some next ->
+           Alcotest.(check bool) "the next page starts after this one" true (next > start_line);
+           go next (fuel - 1) acc))
+  in
+  go 1 1_000 []
+;;
+
+let joined pages =
+  String.concat "" (List.map (fun (slice : Window.read_window_slice) -> slice.window_content) pages)
+;;
+
+let sixty_byte_lines total =
+  let line i = Printf.sprintf "%-59s\n" (Printf.sprintf "row-%05d" i) in
+  let rec build i acc =
+    if String.length acc >= total then acc else build (i + 1) (acc ^ line i)
+  in
+  build 1 ""
+;;
+
+let test_a_full_page_that_is_over_the_ceiling_is_cut_to_fit () =
+  let file = sixty_byte_lines 20_000 in
+  let unfitted = unfitted_page file in
+  Alcotest.(check bool) "the unfitted page is over the ceiling" true
+    (String.length (serialized unfitted ~start_line:1) > ceiling_16k);
+  match read_page ~ceiling:ceiling_16k file ~start_line:1 with
+  | Error `Offset_beyond_scan -> Alcotest.fail "line 1 lies inside the file"
+  | Ok page ->
+    Alcotest.(check bool) "the page fits" true
+      (String.length (serialized page ~start_line:1) <= ceiling_16k);
+    Alcotest.(check bool) "more of the file remains" true (Option.is_some page.next_offset);
+    Alcotest.(check bool) "the page is shorter than the unfitted one" true
+      (page.returned_lines < unfitted.returned_lines);
+    (* One more line would not have fit: the page is the largest, not a stub. *)
+    let one_more =
+      match
+        Window.slice_read_window
+          ~window:(window_at ~limit:(page.returned_lines + 1) 1)
+          ~first_line:1 ~max_bytes:read_budget ~scan_complete:false
+          (String.sub file 0 read_budget)
+      with
+      | Ok slice -> slice
+      | Error `Offset_beyond_scan -> Alcotest.fail "line 1 lies inside the file"
+    in
+    Alcotest.(check bool) "the next line would be over the ceiling" true
+      (String.length (serialized one_more ~start_line:1) > ceiling_16k)
+;;
+
+let test_pages_read_in_order_join_back_into_the_file () =
+  let file = sixty_byte_lines 50_000 in
+  let pages = pages_in_order ~ceiling:ceiling_16k file in
+  Alcotest.(check bool) "the file took several pages" true (List.length pages > 1);
+  Alcotest.(check string) "the pages are the file" file (joined pages);
+  List.iteri
+    (fun i slice ->
+       let start_line =
+         1 + List.fold_left (fun n (p : Window.read_window_slice) -> n + p.returned_lines) 0
+               (List.filteri (fun j _ -> j < i) pages)
+       in
+       Alcotest.(check bool) "every page fits" true
+         (String.length (serialized slice ~start_line) <= ceiling_16k))
+    pages
+;;
+
+let test_a_window_that_fits_is_unchanged () =
+  let file = sixty_byte_lines 3_000 in
+  let fitted = read_page ~ceiling:ceiling_16k file ~start_line:1 in
+  let plain =
+    Window.slice_read_window ~window:(window_at 1) ~first_line:1 ~max_bytes:read_budget
+      ~scan_complete:(String.length file < read_budget) file
+  in
+  Alcotest.(check bool) "same slice as without a ceiling" true (fitted = plain);
+  let limited = window_at ~limit:10 1 in
+  let fits slice = String.length (serialized slice ~start_line:1) <= ceiling_16k in
+  Alcotest.(check bool) "same slice for a line limit" true
+    (Window.slice_read_window_fitting ~fits ~window:limited ~first_line:1 ~max_bytes:read_budget
+       ~scan_complete:true file
+     = Window.slice_read_window ~window:limited ~first_line:1 ~max_bytes:read_budget
+         ~scan_complete:true file)
+;;
+
+let test_a_wider_ceiling_changes_nothing () =
+  let file = sixty_byte_lines 20_000 in
+  let wide = read_page ~ceiling:ceiling_64k file ~start_line:1 in
+  Alcotest.(check bool) "the page is the one a ceiling-free read returns" true
+    (match wide with
+     | Ok page -> page = unfitted_page file
+     | Error `Offset_beyond_scan -> false)
+;;
+
+(* JSON escaping makes the serialized page longer than its content: quotes and
+   backslashes double, control characters take six bytes. *)
+let test_escaped_content_still_fits () =
+  let line i =
+    let pattern = [| "\""; "\\"; "\001"; "\t"; "\r"; "\027" |] in
+    String.concat "" (List.init 40 (fun k -> pattern.((i + k) mod Array.length pattern))) ^ "\n"
+  in
+  let rec build i acc =
+    if String.length acc >= 40_000 then acc else build (i + 1) (acc ^ line i)
+  in
+  let file = build 0 "" in
+  let pages = pages_in_order ~ceiling:ceiling_16k file in
+  Alcotest.(check string) "the pages are the file" file (joined pages);
+  List.iter
+    (fun (slice : Window.read_window_slice) ->
+       Alcotest.(check bool) "a page returns lines" true (slice.returned_lines > 0))
+    pages;
+  match read_page ~ceiling:ceiling_16k file ~start_line:1 with
+  | Error `Offset_beyond_scan -> Alcotest.fail "line 1 lies inside the file"
+  | Ok page ->
+    Alcotest.(check bool) "the first page fits" true
+      (String.length (serialized page ~start_line:1) <= ceiling_16k)
 ;;
 
 let () =
@@ -728,6 +926,26 @@ let () =
             "refusals of what the caller named are policy"
             `Quick
             test_refusals_of_what_the_caller_named_are_policy
+        ; Alcotest.test_case
+            "a full page over the ceiling is cut to fit"
+            `Quick
+            test_a_full_page_that_is_over_the_ceiling_is_cut_to_fit
+        ; Alcotest.test_case
+            "pages read in order join back into the file"
+            `Quick
+            test_pages_read_in_order_join_back_into_the_file
+        ; Alcotest.test_case
+            "a window that fits is unchanged"
+            `Quick
+            test_a_window_that_fits_is_unchanged
+        ; Alcotest.test_case
+            "a wider ceiling changes nothing"
+            `Quick
+            test_a_wider_ceiling_changes_nothing
+        ; Alcotest.test_case
+            "escaped content still fits"
+            `Quick
+            test_escaped_content_still_fits
         ] )
     ]
 ;;

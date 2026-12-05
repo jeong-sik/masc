@@ -29,7 +29,7 @@ let audio_clip_to_json (clip : Keeper_chat_types.audio_clip) =
   in
   with_optional base
 
-let chat_appended ~target ~keeper_name ?connector ?server_name ?channel_name ?audio () =
+let chat_appended ~keeper_name ?connector ?server_name ?channel_name ?audio () =
   try
     let sanitize_opt = function
       | None -> None
@@ -62,7 +62,7 @@ let chat_appended ~target ~keeper_name ?connector ?server_name ?channel_name ?au
       | Some clip -> fields @ [ ("audio", `Assoc (audio_clip_to_json clip)) ]
     in
     Option.iter
-      (fun about -> Sse.broadcast_to ~about target (`Assoc fields))
+      (fun about -> Sse.broadcast ~about (`Assoc fields))
       (Keeper_event_topic.of_keeper_name keeper_name)
   with
   | Eio.Cancel.Cancelled _ as e -> raise e

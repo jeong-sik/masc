@@ -411,7 +411,21 @@ let test_bridge_retries_then_drains_queued_events () =
                   | `Assoc fields -> List.assoc_opt "event_type" fields
                       = Some (`String Masc.Keeper_event_bridge.subscription_loss_event_type)
                   | _ -> false) in
-              check int "the loss notice is replayable" 1 (List.length replayed)
+              check int "the loss notice is replayable" 1 (List.length replayed);
+              (* A relay drop is an operator signal: the marker goes to the
+                 Operators. *)
+              let drop_topics = Masc.Sse.get_events_after_for_test before_id
+                |> List.filter_map (fun (delivery : Masc.Sse.delivery) ->
+                  match delivery.payload, delivery.audience with
+                  | `Assoc fields, Masc.Sse.Broadcast_audience { about; target = _ }
+                    when List.assoc_opt "type" fields = Some (`String "agent_core:relay_dropped") ->
+                      Some (match about with
+                        | Masc.Sse.About.Operators -> "operators"
+                        | Masc.Sse.About.Workspace -> "workspace"
+                        | Masc.Sse.About.Keeper _ -> "keeper")
+                  | _ -> None) in
+              check (list string) "the relay drop marker is an Operators event"
+                [ "operators" ] drop_topics
             end)))
     [ 1; 3 ]
 

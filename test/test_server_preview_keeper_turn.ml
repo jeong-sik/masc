@@ -970,10 +970,11 @@ let test_turn () =
             ~continued:false
             first_reply
         in
-        (* The turn tells the account observer stream of its two rows, and
-           of its progress between them; no hub session receives them. The
-           first progress is sent when the turn starts. Whether a later one
-           with the text is sent depends on the time between the frames. *)
+        (* The turn tells its Keeper's readers of its two rows, and of its
+           progress between them, on the account observer stream and on the
+           hub. The first progress is sent when the turn starts. Whether a
+           later one with the text is sent depends on the time between the
+           frames. *)
         let of_her_keeper (delivery : Sse.delivery) =
           match delivery.Sse.payload with
           | `Assoc fields ->
@@ -986,7 +987,8 @@ let test_turn () =
         let told =
           List.filter_map
             of_her_keeper
-            (Sse.replay_after_for_account_observer ~observer_instance_id:"turn-test" before_first_turn)
+            (Sse.replay_after_for_account_observer ~observer_instance_id:"turn-test"
+               ~may_read:(fun _ -> true) before_first_turn)
               .Sse.deliveries
         in
         let appended = "keeper_chat_appended" in
@@ -1016,18 +1018,27 @@ let test_turn () =
                   ("streaming", "echo: hello")
                   (activity_and_text fields))
              later);
+        let hub_session_told ~may_read =
+          List.filter_map
+            of_her_keeper
+            (Sse.replay_after_for_session ~may_read
+               ~observer_instance_id:"turn-test"
+               ~session_id:"turn-test-hub-session"
+               ~kind:Sse.Observer
+               before_first_turn)
+              .Sse.deliveries
+        in
         Alcotest.(check int)
-          "no hub session receives them"
+          "a hub session that does not read her Keeper receives none of them"
           0
           (List.length
-             (List.filter_map
-                of_her_keeper
-                (Sse.replay_after_for_session ~may_read:(fun _ -> true)
-                   ~observer_instance_id:"turn-test"
-                   ~session_id:"turn-test-hub-session"
-                   ~kind:Sse.Observer
-                   before_first_turn)
-                  .Sse.deliveries));
+             (hub_session_told ~may_read:(function
+                | Sse.About.Workspace -> true
+                | Sse.About.Keeper _ | Sse.About.Operators -> false)));
+        Alcotest.(check (list string))
+          "a hub session that reads her Keeper receives the same events"
+          (List.map fst told)
+          (List.map fst (hub_session_told ~may_read:(fun _ -> true)));
         let first_turn_id =
           Yojson.Safe.Util.(Yojson.Safe.from_string (snd first_reply) |> member "turn_id" |> to_string)
         in

@@ -3,15 +3,14 @@
     Pure side-effect wrapper — no chat store state read or written.
     Mirrors [Keeper_registry_broadcast] for lifecycle events. *)
 
-(** Broadcast a [keeper_chat_appended] SSE event to [target] after a
-    transcript-visible row is committed to its authoritative store. The two
-    stores of an engine Keeper's transcript rows call it from their own
-    writers, to [Sse.All]: {!Keeper_chat_store} for the chat JSONL and the
-    TurnRecord writer for autonomous turns, so a row reaches an open
-    transcript whichever caller stored it. A person's conversation rows go to
-    [Sse.Account_observers] from the turn that writes them
-    ([Server_preview_keeper_turn]), so only the account observer stream reads
-    them and shows them to the Keeper's owner. The event says a row is in;
+(** Broadcast a [keeper_chat_appended] SSE event after a transcript-visible
+    row is committed to its authoritative store, about the Keeper
+    ([Sse.About.Keeper]), so the hub gives it only to that Keeper's readers.
+    The two stores of an engine Keeper's transcript rows call it from their
+    own writers: {!Keeper_chat_store} for the chat JSONL and the TurnRecord
+    writer for autonomous turns, so a row reaches an open transcript whichever
+    caller stored it. A person's conversation rows come from the turn that
+    writes them ([Server_preview_keeper_turn]). The event says a row is in;
     readers fetch the transcript to see it.
 
     [connector] is the row's surface lane label, absent when the row has
@@ -25,7 +24,6 @@
     [keeper_sse_broadcast_failures] counter (site [chat_appended]) and
     logged at WARN. {!Eio.Cancel.Cancelled} propagates. *)
 val chat_appended :
-  target:Sse.broadcast_target ->
   keeper_name:string ->
   ?connector:string ->
   ?server_name:string ->

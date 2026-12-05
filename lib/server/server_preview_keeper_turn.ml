@@ -340,10 +340,10 @@ let call_claude
   in
   let* asked = Conversation.ask turn ~message ~draw ~now_ms |> recorded in
   (* The owner's other screens read the rows as they are written, and the
-     answer as it streams; no hub session receives either. *)
+     answer as it streams; both events are about this Keeper, so the hub and
+     the account observer stream give them to its readers alone. *)
   let row_written () =
     Keeper_chat_broadcast.chat_appended
-      ~target:Sse.Account_observers
       ~keeper_name:(Authz_types.Engine_name.to_string engine_name)
       ()
   in

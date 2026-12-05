@@ -63,6 +63,52 @@ type step_end =
           slot that has not refused it. *)
   | Host_failed of host_step * string  (** The text is shown only. *)
 
+(** What the owner is doing, from when. A projection for operators: the
+    curator's own flow never reads it. *)
+type activity =
+  | Waiting  (** No pass runs. *)
+  | Reading_stores of { since : float }
+      (** Reading the Keepers' stores and reconciling the ledger. *)
+  | Preparing_request of { since : float; facts : int }
+      (** Ranking neighbors and rendering a request for [facts] pending facts. *)
+  | Walking_lane of { since : float; facts : int }  (** Asking the lane's slots. *)
+  | Recording_answer of { since : float; facts : int }
+  | Writing_briefing of { since : float }
+
+(** How the last classification pass ended: with its own end, or by an
+    exception raised while the owner did [during]. The owner logs the
+    exception and the maintenance tick retries. *)
+type pass_end =
+  | Ended of step_end
+  | Raised of { during : activity; detail : string }
+
+(** The last classification pass that ended, and when it ran. *)
+type pass =
+  { started_at : float
+  ; ended_at : float
+  ; outcome : pass_end
+  }
+
+(** The owner's state as an operator reads it. Reading changes nothing. *)
+module Status : sig
+  type t =
+    { pending : bool  (** A wake is queued for the next pass. *)
+    ; in_flight : bool
+    ; observation_retry : bool  (** The maintenance tick will wake the owner. *)
+    ; set_aside : int  (** Facts every slot refused alone. *)
+    ; activity : activity
+    ; last_pass : pass option  (** [None] before the first pass ends. *)
+    }
+
+  val read : base_path:string -> (t option, string) result
+  (** [Ok None] when this server runs no owner for the physical workspace:
+      it does not run the memory lanes, its setup has not finished, or it is
+      shutting down. An [Error] names why the workspace path could not be
+      resolved. *)
+
+  val to_json : t -> Yojson.Safe.t
+end
+
 module For_testing : sig
   type idle_checkpoint
   type idle_result = Owner_idle of idle_checkpoint | Owner_stopped | Owner_missing

@@ -469,8 +469,17 @@ let test_unsized_refusal_keeps_no_size () =
    and the tick has nothing to wake for. *)
 let test_refused_fact_is_set_aside () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    (* What the operator status said while the slot held each request. *)
+    let during_requests = Atomic.make [] in
+    let rec note activity =
+      let seen = Atomic.get during_requests in
+      if not (Atomic.compare_and_set during_requests seen (activity :: seen)) then note activity
+    in
     let server, asked =
       scene_server ~sw ~net ~clock (fun claims body ->
+        (match Curator.Status.read ~base_path with
+         | Ok (Some status) -> note (Some status.activity)
+         | Ok None | Error _ -> note None);
         if List.mem "Poison fact" claims then bad_request else answered body)
     in
     publish_lane base_path [ server.base_url ];
@@ -482,7 +491,36 @@ let test_refused_fact_is_set_aside () =
       check int "the refused fact is set aside" 1 (set_aside base_path);
       check int "the refused fact is asked alone once" 1 (count_of [ "Poison fact" ] (asked ()));
       check string "the pass drained" "drained" (classification_end base_path);
-      check bool "the tick has nothing to wake for" false (snapshot base_path).observation_retry))
+      check bool "the tick has nothing to wake for" false (snapshot base_path).observation_retry;
+      (* The operator status reads the same owner without waking it. *)
+      match Curator.Status.read ~base_path with
+      | Error detail -> fail detail
+      | Ok None -> fail "curator owner missing from the status"
+      | Ok (Some status) ->
+        check bool "no pass runs, so the owner waits" true (status.activity = Curator.Waiting);
+        check int "the status counts the fact set aside" 1 status.set_aside;
+        check bool "the status names the pass that drained" true
+          (match status.last_pass with
+           | Some pass -> pass.outcome = Curator.Ended Curator.Drained
+           | None -> false);
+        let json = Curator.Status.to_json status in
+        check string "the JSON names the activity" "waiting"
+          Yojson.Safe.Util.(json |> member "activity" |> member "kind" |> to_string);
+        check string "the JSON names how the last pass ended" "drained"
+          Yojson.Safe.Util.(
+            json |> member "last_pass" |> member "outcome" |> member "classification"
+            |> member "kind" |> to_string);
+        let seen = Atomic.get during_requests in
+        check bool "the slot was asked" true (seen <> []);
+        check bool "while a slot holds a request, the owner walks the lane for it" true
+          (List.for_all
+             (function
+               | Some (Curator.Walking_lane { facts; since = _ }) -> facts >= 1
+               | Some
+                   ( Curator.Waiting | Curator.Reading_stores _ | Curator.Preparing_request _
+                   | Curator.Recording_answer _ | Curator.Writing_briefing _ )
+               | None -> false)
+             seen)))
 ;;
 
 (* A 400 on every request. With one slot, N facts take 2N - 1 requests and

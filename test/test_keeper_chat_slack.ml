@@ -1085,8 +1085,9 @@ let run_finished = Masc.Keeper_chat_events.Run_finished { run_id = "run-answer" 
 let trail_of name = "```\n\xe2\x94\x94 " ^ name ^ "\n```"
 
 (* Every Slack call of one run, in order. Each [now] is four seconds after the
-   last, past Slack's edit interval, so pacing never hides a draft change. *)
-let slack_calls_of_run ?(tick = 4.) events =
+   last, past Slack's edit interval, so pacing never hides a draft change.
+   [settles] is the one settlement the run is expected to make. *)
+let slack_calls_of_run ?(tick = 4.) ?(settles = Ok ()) events =
   let calls = ref [] in
   let note call = calls := call :: !calls in
   let clock = ref 0. in
@@ -1126,7 +1127,7 @@ let slack_calls_of_run ?(tick = 4.) events =
         note ("send blocks: " ^ content);
         Ok ())
   in
-  check bool "the run settles once" true (outcomes = [ Ok () ]);
+  check bool "the run settles once" true (outcomes = [ settles ]);
   List.rev !calls
 
 let read_trail = trail_of "Read"
@@ -1276,6 +1277,46 @@ let test_narration_never_shown_needs_no_edit () =
 
 (* A checkpoint whose turn also posted elsewhere still leaves its status
    here, under the trail: the post's receipt does not settle the turn. *)
+(* A runtime attempt that ends early leaves its text on screen until the
+   next attempt writes. The restart takes it out by the tool-call rule. *)
+let test_a_restarted_attempt_takes_its_narration_out () =
+  check (list string) "the interrupted text leaves before the next attempt"
+    [ "post: Let me read. "
+    ; "edit: " ^ read_trail
+    ; "edit: Interrupted thought \n" ^ read_trail
+    ; "edit: " ^ read_trail
+    ; "edit: Done. \n" ^ read_trail
+    ; "final: Done.\n" ^ read_trail
+    ]
+    (slack_calls_of_run
+       [ said 0 "Let me read. "
+       ; tool_started 0 "Read"
+       ; tool_ended 0 "Read"
+       ; said 1 "Interrupted thought "
+       ; Masc.Keeper_chat_events.Agent_core_runtime_attempt_started
+           { runtime_id = Some "next-runtime"; attempt_index = Some 1 }
+       ; Masc.Keeper_chat_events.Text_delta
+           { text = "Done. "
+           ; response =
+               Masc.Keeper_chat_events.Observed_response
+                 { response_generation = 2; response_scope = 0 }
+           }
+       ; reply_details "Done."
+       ; run_finished
+       ])
+
+(* A turn that closes its bus before a terminal event has no reply, so its
+   preview does not stay in the channel. *)
+let test_a_closed_bus_deletes_the_draft () =
+  check (list string) "the draft goes when the bus closes"
+    [ "post: Half an answer "; "delete: draft" ]
+    (slack_calls_of_run
+       ~settles:
+         (Error
+            (Masc.Keeper_chat_slack.Other
+               "Keeper turn closed its event bus without a terminal event"))
+       [ said 0 "Half an answer " ])
+
 let test_a_checkpoint_with_a_post_receipt_keeps_its_status () =
   let final_edits = ref [] in
   let trail = trail_of "keeper_surface_post" in
@@ -1454,6 +1495,10 @@ let () =
             test_shown_narration_leaves_after_the_interval
         ; test_case "narration never shown needs no edit" `Quick
             test_narration_never_shown_needs_no_edit
+        ; test_case "a restarted attempt takes its narration out" `Quick
+            test_a_restarted_attempt_takes_its_narration_out
+        ; test_case "a closed bus deletes the draft" `Quick
+            test_a_closed_bus_deletes_the_draft
         ; test_case "a checkpoint with a post receipt keeps its status" `Quick
             test_a_checkpoint_with_a_post_receipt_keeps_its_status
         ; test_case "a live draft shortens text for the trail" `Quick

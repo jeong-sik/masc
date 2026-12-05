@@ -612,20 +612,21 @@ let adapter_loop_with_transport
        [min_edit_interval_s]; [~wait_for_turn:true] waits out the interval
        instead of skipping, for the edit that takes narration out when its
        tool call starts. *)
-    let show ?(wait_for_turn = false) ~ownership ~draft () =
+    let show ?(wait_for_turn = false) ?(acc_blocks = acc_blocks) ~ownership
+        ~draft () =
       let preview = Keeper_chat_reply_draft.preview draft in
       let shows_preview = String.length (stable_stream_prefix preview) > 0 in
       let content =
         live_content ~preview ~trail:(Keeper_chat_tool_trail.fenced !tool_trail)
       in
       match streaming_transport, message_id with
-      | None, _ -> continue ~ownership ~draft ()
+      | None, _ -> continue ~acc_blocks ~ownership ~draft ()
       | Some _, None when String.length (stable_stream_prefix preview) = 0 ->
-        continue ~ownership ~draft ()
+        continue ~acc_blocks ~ownership ~draft ()
       | Some { post_stream; _ }, None when post_attempts_left > 0 ->
         (match post_stream ~content with
          | Ok created_id ->
-           continue ~ownership ~draft ~message_id:(Some created_id)
+           continue ~acc_blocks ~ownership ~draft ~message_id:(Some created_id)
              ~last_edit_time:(now ()) ~last_edited_text:content
              ~held_narration:true ()
          | Error error ->
@@ -638,23 +639,23 @@ let adapter_loop_with_transport
            Log.Keeper.warn
              "keeper_chat_slack: streaming POST failed: %s"
              (Format.asprintf "%a" pp_error error);
-           continue ~ownership ~draft
+           continue ~acc_blocks ~ownership ~draft
              ~post_attempts_left:(post_attempts_left - 1) ())
       | Some _, None ->
         (* The POST retry budget is spent; skip live edits until the final
            send. *)
-        continue ~ownership ~draft ()
+        continue ~acc_blocks ~ownership ~draft ()
       | Some { edit_stream; _ }, Some message_id ->
         let elapsed = now () -. last_edit_time in
         if String.length content = 0
            || String.equal content last_edited_text
            || ((not wait_for_turn) && elapsed < min_edit_interval_s)
-        then continue ~ownership ~draft ()
+        then continue ~acc_blocks ~ownership ~draft ()
         else begin
           if wait_for_turn then pace_edit last_edit_time;
           match edit_stream ~message_id ~content with
           | Ok () ->
-            continue ~ownership ~draft ~last_edit_time:(now ())
+            continue ~acc_blocks ~ownership ~draft ~last_edit_time:(now ())
               ~last_edited_text:content ~held_narration:shows_preview ()
           | Error error ->
             Log.Keeper.warn
@@ -667,7 +668,7 @@ let adapter_loop_with_transport
                Retry-After is unavailable here (the HTTP client discards
                response headers), so re-arming the plain interval is the
                honest bound. *)
-            continue ~ownership ~draft ~last_edit_time:(now ()) ()
+            continue ~acc_blocks ~ownership ~draft ~last_edit_time:(now ()) ()
         end
     in
     (* The open response turned into a tool call: its text was narration and
@@ -684,7 +685,21 @@ let adapter_loop_with_transport
     match Keeper_chat_events.subscribe events with
     | Keeper_chat_events.Closed ->
         (* The turn closed the bus before any terminal event: there is no
-           reply to deliver, and the turn layer is waiting on this result. *)
+           reply to deliver, so a draft holding its preview goes away, and the
+           turn layer is waiting on this result. The settlement names the
+           missing terminal whatever the cleanup returns; a failed cleanup is
+           logged. *)
+        (match streaming_transport, message_id with
+         | Some { delete_stream; _ }, Some draft_id ->
+           (match delete_stream ~message_id:draft_id with
+            | Ok () -> ()
+            | Error error ->
+              Log.Keeper.warn
+                "keeper_chat_slack: draft cleanup after a closed bus failed \
+                 (message_id=%s): %s"
+                draft_id
+                (Format.asprintf "%a" pp_error error))
+         | None, _ | Some _, None -> ());
         on_send_result
           (Error (Other "Keeper turn closed its event bus without a terminal event"));
         clear_activity ()
@@ -802,10 +817,12 @@ let adapter_loop_with_transport
           ~held_narration:false ~post_attempts_left:2
           ~ownership:(Keeper_chat_response_ownership.create ())
     | Agent_core_runtime_attempt_started _ ->
+        (* The interrupted attempt's text leaves the screen now, by the same
+           rule as a tool call start, rather than when the next attempt
+           first writes or calls a tool. *)
         let ownership = Keeper_chat_response_ownership.retire_attempt ownership in
-        continue ~ownership
-          ~draft:(Keeper_chat_reply_draft.attempt_restarted draft)
-          ~acc_blocks:[] ()
+        show ~wait_for_turn:held_narration ~acc_blocks:[] ~ownership
+          ~draft:(Keeper_chat_reply_draft.attempt_restarted draft) ()
     | Provider_retry_observed _ -> continue ()
     | Text_message_start { message_id = _; role = _ } ->
         continue ()

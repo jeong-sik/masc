@@ -61,10 +61,10 @@ val adapter_loop :
     blocks on the event stream until [Run_finished] or [Error]. Stable
     preview text creates one Slack message and updates that same message no
     more frequently than Slack's documented streaming interval. When Slack
-    holds narration at a tool call start, the edit taking it out waits the
-    interval out instead of being skipped. Terminal delivery commits the
-    answer, or the status of a checkpointed or pending turn, with rich blocks
-    to the same message.
+    holds narration at a tool call start or a runtime attempt restart, the
+    edit taking it out waits the interval out instead of being skipped.
+    Terminal delivery commits the answer, or the status of a checkpointed or
+    pending turn, with rich blocks to the same message.
 
     Rich events ([Link_block], [Image_block], [Audio_block]) are rendered as
     Slack Block Kit sections and included alongside the final message. They
@@ -88,7 +88,9 @@ val adapter_loop :
     settle the callback, so an earlier diagnostic cannot hide a later final
     send failure. A turn that finishes with no answer and no blocks to send
     deletes its draft and settles with that delete's result, or [Ok ()] when
-    it posted none. The callback defaults to a no-op.
+    it posted none. When the bus closes before [Run_finished] or [Error], the
+    draft is deleted and the turn settles with an error naming the missing
+    terminal. The callback defaults to a no-op.
 
     The loop exits after one turn. *)
 

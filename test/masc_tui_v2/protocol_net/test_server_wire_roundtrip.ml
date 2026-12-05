@@ -440,6 +440,15 @@ let test_schedule_words_outside_the_tables_are_refused () =
         ~what:("the upper-cased schedule status " ^ word)
         (succeeded_schedule_row ~status:(String.uppercase_ascii word) ()))
     Schedule_contract_values.schedule_statuses;
+  List.iter
+    (fun status ->
+      let word = Schedule_contract_values.wake_status_to_string status in
+      check_refused
+        ~what:("the upper-cased wake status " ^ word)
+        (succeeded_schedule_row ~wake_status:(String.uppercase_ascii word) ()))
+    Schedule_contract_values.wake_statuses;
+  check_refused ~what:"a blank wake status"
+    (succeeded_schedule_row ~wake_status:" " ());
   (* The refusal names the table's own complaint. *)
   let expected =
     match Schedule_contract_values.wake_status_of_string unknown with
@@ -455,18 +464,24 @@ let test_schedule_words_outside_the_tables_are_refused () =
         (contains_substring ~affix:expected got)
   | Ok _ -> Alcotest.fail "an unknown wake status must fail the read"
 
-(* A turn that has not finished has no disposition: absent and null are
-   "no outcome", not a refused read. *)
+(* A turn that has not finished has no disposition: absent, null and blank
+   are "no outcome", not a refused read. Blank follows the shared optional
+   field reader, which reads a blank string as an absent one. *)
 let test_schedule_absent_turn_disposition_is_none () =
   Alcotest.(check bool) "absent disposition" true
     (decoded_outcome (succeeded_schedule_row ~reaction:(finished_turn_evidence ()) ())
      = None);
-  Alcotest.(check bool) "null disposition" true
-    (decoded_outcome
-       (succeeded_schedule_row
-          ~reaction:(finished_turn_evidence ~disposition:`Null ())
-          ())
-     = None)
+  List.iter
+    (fun (what, value) ->
+      Alcotest.(check bool) what true
+        (decoded_outcome
+           (succeeded_schedule_row
+              ~reaction:(finished_turn_evidence ~disposition:value ())
+              ())
+         = None))
+    [ ("null disposition", `Null);
+      ("empty disposition", `String "");
+      ("blank disposition", `String "  ") ]
 
 let label_en row =
   fst (Schedule_view_model.last_run_label ~lang:Say.Lang_en row)

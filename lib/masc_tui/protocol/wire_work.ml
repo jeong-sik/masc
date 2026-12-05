@@ -1422,9 +1422,9 @@ type schedule_status =
   | Sched_cancelled
   | Sched_expired
 
-(* The server's wake statuses are running / succeeded / failed
-   (Schedule_contract_values.wake_status_to_string). A failed wake carries its
-   reason in the wake's [error] field, which may be absent. *)
+(* Read from the server's wake statuses (Schedule_contract_values.wake_status).
+   A failed wake carries its reason in the wake's [error] field, which may be
+   absent. [Wake_never] is the TUI's own state for a schedule with no wake yet. *)
 type wake_disposition =
   | Wake_succeeded
   | Wake_failed of string option

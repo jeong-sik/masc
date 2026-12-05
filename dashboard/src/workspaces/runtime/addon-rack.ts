@@ -166,7 +166,8 @@ function strings(what: string, raw: unknown): Result<readonly string[], string> 
   return ok(raw)
 }
 
-function decodeInput(raw: unknown): Result<RackInput, string> {
+/** One entry of `binding.sources`, of a worker record or of a declaration document alike. */
+export function decodeInput(raw: unknown): Result<RackInput, string> {
   if (!isJsonRecord(raw)) return err('a binding source is not an object')
   const kind = oneOf(SOURCE_KINDS, raw.kind)
   if (kind === null) return err(`binding source kind ${JSON.stringify(raw.kind)} is not one this dashboard knows`)

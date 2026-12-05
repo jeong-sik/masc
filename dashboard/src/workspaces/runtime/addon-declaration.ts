@@ -8,11 +8,13 @@
 
 import { err, ok, type Result } from '../../lib/result'
 import {
+  describeWireType,
   expectRequiredArrayField,
   expectRequiredRecordField,
   expectRequiredStringField,
   expectStringElements,
   expectWireRecord,
+  isJsonRecord,
 } from '../../lib/wire-decode'
 
 export interface DeclarationDocument {
@@ -23,7 +25,24 @@ export interface DeclarationDocument {
   readonly sourceRevision: string
   /** What the server's validation says of this text; empty when the declaration loads. */
   readonly messages: readonly string[]
+  /** The run the server's loader read from the text; null when the loader refuses the text. */
+  readonly runId: string | null
+  /**
+   * The binding the server's loader read from the text, in the shape a worker record states its own; null when
+   * the loader refuses the text. It is what the file declares, which the worker may not run with yet.
+   */
+  readonly binding: Readonly<Record<string, unknown>> | null
 }
+
+/** A field the server always writes, as a value or as null. */
+function nullable<T>(record: Record<string, unknown>, field: string, context: string, is: (value: unknown) => value is T, what: string): T | null {
+  const value = record[field]
+  if (value === null) return null
+  if (is(value)) return value
+  throw new Error(`${context}: ${field} 가 ${what}도 null 도 아닙니다(${describeWireType(value)}).`)
+}
+
+const isString = (value: unknown): value is string => typeof value === 'string'
 
 const WRITE_STATES = ['created', 'saved', 'unchanged'] as const
 
@@ -45,6 +64,8 @@ export function decodeDeclarationDocument(raw: unknown, context: string): Declar
     messages: expectStringElements(
       expectRequiredArrayField<unknown>(validation, 'messages', `${context} validation`), 'messages', `${context} validation`,
     ),
+    runId: nullable(record, 'run_id', context, isString, '문자열'),
+    binding: nullable(record, 'binding', context, isJsonRecord, '객체'),
   }
 }
 

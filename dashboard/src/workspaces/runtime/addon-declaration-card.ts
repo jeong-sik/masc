@@ -27,6 +27,8 @@ import {
   type DeclarationDocument,
   type DeclarationReceipt,
 } from './addon-declaration'
+import { inputRowsOf, requestEditedText, type InputCandidate, type InputChange } from './addon-inputs'
+import { AddonInputsSection } from './addon-inputs-section'
 import type { RunMove } from './addon-rack'
 
 const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
@@ -48,6 +50,14 @@ export interface DeclarationRun {
   readonly subscribers: readonly string[]
 }
 
+/** What the rack knows of the module's inputs, beside what the file says of them. */
+export interface DeclarationInputs {
+  /** The binding the module's worker record states; null when no record does. */
+  readonly workerBinding: unknown
+  /** The outputs a module of that run can be joined to. */
+  readonly candidatesOf: (runId: string) => readonly InputCandidate[]
+}
+
 export interface AddonDeclarationCardProps {
   readonly sourcePath: string
   /** The declaration's `enabled` as the server last applied it. A saved file is applied on the server's next pass. */
@@ -57,6 +67,7 @@ export interface AddonDeclarationCardProps {
   /** How many declaration saves were answered after their card was gone. The card that is there then reads the file again. */
   readonly lateSaves: number
   readonly run: DeclarationRun
+  readonly inputs: DeclarationInputs
   /**
    * Called when a save is answered: the list is asked for again, though that read may still come before the pass
    * that applies the file. `cardGone` says the card that made the save was no longer drawn.
@@ -211,6 +222,35 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     setNotice({ tone: 'err', text: `run_id 를 대신 바꾸지 못했어요(${next.error}). 아래 글에서 직접 고쳐 주세요.` })
   })
 
+  /**
+   * Like the switch, an input change reads the file as it is now. The server changes the one entry in that text
+   * and the text is saved as any other; a text the server does not edit line by line is opened to be edited by hand.
+   */
+  const changeInput = (change: InputChange) => during(async () => {
+    const document = await fetchDocument()
+    if (document === null) return
+    see(document)
+    const edited = await requestEditedText(document.sourceText, change)
+    if (edited.ok) {
+      await save(document, edited.value)
+      return
+    }
+    if (edited.error.stale) return
+    if (edited.error.code === 'uneditable_form') {
+      show(document)
+      setNotice({ tone: 'err', text: `이 선언의 입력은 여기서 대신 고치지 못해요(${edited.error.message}). 아래 글에서 직접 고쳐 주세요.` })
+      return
+    }
+    setNotice({ tone: 'err', text: `입력을 고치지 못했어요: ${edited.error.message}` })
+  })
+
+  // What the file says of its inputs, once this card has read the file. The worker's own inputs come from the rack.
+  const fileBinding = seen === null ? null : seen.document.binding
+  const inputRows = seen === null ? null : fileBinding === null ? null : inputRowsOf(fileBinding, props.inputs.workerBinding)
+  const fileRunId = seen === null ? null : seen.document.runId
+  const inputCandidates = fileRunId === null ? [] : props.inputs.candidatesOf(fileRunId)
+  const inputsLocked = busy ? '요청을 처리하는 중이에요.' : dirty ? '고친 글을 먼저 저장하거나 닫아 주세요.' : null
+
   const rows = Math.min(MAX_ROWS, Math.max(MIN_ROWS, draft.split('\n').length + 1))
   return html`
     <section class="wka-card rack-declaration" aria-label="선언 파일" data-testid="addon-declaration">
@@ -266,6 +306,9 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
             </li>
           `}
         </ul>
+      `}
+      ${seen !== null && html`
+        <${AddonInputsSection} rows=${inputRows} candidates=${inputCandidates} locked=${inputsLocked} onChange=${(change: InputChange) => void changeInput(change)} />
       `}
       ${open && read !== null && html`
         <textarea class="rack-declaration-text mono" aria-label="선언 TOML" spellcheck=${false} rows=${rows}

@@ -3,9 +3,6 @@ import reactHooks from 'eslint-plugin-react-hooks'
 import tseslint from 'typescript-eslint'
 
 const TARGET_FILES = [
-  'src/accounts/console.ts',
-  'src/accounts/main.ts',
-  'src/accounts/wire.ts',
   'src/api/dashboard-runtime.ts',
   'src/components/common/feedback-state.ts',
   'src/lib/async-state.ts',
@@ -14,8 +11,6 @@ const TARGET_FILES = [
 ]
 
 const TEST_FILES = [
-  'src/accounts/console.test.ts',
-  'src/accounts/wire.test.ts',
   'src/dashboard-bundle-preload.test.ts',
   'src/lib/async-state.test.ts',
   'src/schemas/sse.test.ts',

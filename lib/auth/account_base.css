@@ -1,8 +1,7 @@
 /* The base of the account pages: the colours, the line that names the place,
    and how a heading, a link, a field, a button and a card look. Nothing here
-   lays a page out, so a sheet with another layout can start with it. The
-   pages the account server writes itself send it with account_page.css after
-   it. The colours follow the Dashboard's brass skin; the muted text and the
+   lays a page out. The pages the account server writes itself send it with
+   account_page.css after it. The colours follow the Dashboard's brass skin; the muted text and the
    field border are lighter than the Dashboard's so that text holds 4.5:1 and
    a field border 3:1 on the surfaces used here. */
 :root {

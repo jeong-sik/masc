@@ -12,8 +12,14 @@
     uses this frame writes no [style] attribute: a nonce covers a [<style>]
     element and never an attribute, so the policy would drop it. *)
 
-(** [/accounts/console], the address where a server of the accounts answers
-    the console of a signed-in person. *)
+(** [/dashboard#account], the account workspace of the dashboard: the address
+    the CLI prints, and where {!console_path} redirects. *)
+val dashboard_account_path : string
+
+(** [/accounts/console], the address a sign-in returns to when it was asked
+    for {!dashboard_account_path}. A return address with a fragment is
+    refused ({!Oidc_login_transaction.Local_path}), so the sign-in returns
+    here and the account server redirects it to {!dashboard_account_path}. *)
 val console_path : string
 
 (** [style-src 'nonce-<value>']: the directive a policy needs so that a
@@ -27,13 +33,6 @@ val style_source : nonce:Csp_nonce.t -> string
     them a browser takes no other base for the addresses of the page, sends
     no form from it, and shows it in no frame. *)
 val formless_limits : string
-
-(** The part of the sheet that is not the layout of the pages of this frame:
-    the colours, the type, the line that names the place, cards, fields and
-    buttons. A page that is built elsewhere and brings its own layout links
-    it, so it looks like the pages {!document} writes. It is the first part of
-    the sheet of {!document}, byte for byte. *)
-val base_sheet : string
 
 (** [document ~nonce ~title body]: an HTML document whose head holds [title]
     and the sheet, and whose body is the line that names the place and then

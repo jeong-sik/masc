@@ -1,10 +1,10 @@
 (* See the interface. *)
 
+let dashboard_account_path = "/dashboard#account"
 let console_path = "/accounts/console"
 
 let style_source ~nonce = "style-src " ^ Csp_nonce.source nonce
 let formless_limits = "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-let base_sheet = Account_page_css.base
 
 let document ~nonce ~title body =
   String.concat

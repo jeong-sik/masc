@@ -68,8 +68,6 @@ let escape_html text =
   Buffer.contents buffer
 ;;
 
-let dashboard_account_path = "/dashboard#account"
-
 (* Strictly validate relative return_to paths via [Oidc_login_transaction.Local_path]
    (starts with "/", never "//", no scheme or backslash). The dashboard account
    anchor ["/dashboard#account"] maps to [Account_page.console_path], which passes
@@ -77,7 +75,7 @@ let dashboard_account_path = "/dashboard#account"
 let resolve_return_to = function
   | None -> Account_page.console_path
   | Some raw ->
-    if String.equal raw dashboard_account_path
+    if String.equal raw Account_page.dashboard_account_path
     then Account_page.console_path
     else (
       match Oidc_login_transaction.Local_path.of_string raw with
@@ -334,7 +332,7 @@ let local_operator_card =
   ; "<pre><code>masc dashboard</code></pre>"
   ; Printf.sprintf
       "<p class=\"hint\">명령을 쓸 수 없으면 <a href=\"%s\">대시보드의 계정 화면</a>에 작업 공간의 <code>.masc/auth/local-operator.key</code> 파일 내용을 붙여 넣어도 돼요.</p>"
-      dashboard_account_path
+      Account_page.dashboard_account_path
   ; "</div>"
   ]
 ;;

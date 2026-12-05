@@ -162,9 +162,9 @@ MASC_HTTP_BASE_URL=https://<host> masc auth bootstrap --base-path <base> --exter
   `masc auth invite --base-path <base>`. It reads the address as the server
   does (step 3), writes one more Admin invitation and revokes none. While a
   server runs on the workspace, the command is refused for the lease and
-  says where else to go: once an Admin has signed in, the 초대 링크
-  (invitations) panel of the console issues invitations with no stop of the
-  server (step 5).
+  says where else to go: once an Admin has signed in, Account → Invites of
+  the dashboard (`/dashboard#/account/invites`) issues invitations with no
+  stop of the server (step 5).
 
 When using Cloudflare, the sign-in and invitation pages send
 `Cache-Control: no-store, no-transform` to keep the HTML and its Content
@@ -244,9 +244,10 @@ signs in through an Admin invitation becomes an Admin.
 
 ## 5. Let more people in
 
-An Admin does all of this in the account console at `/accounts/console`,
-signed in: its panels 초대 링크 (invitations), 허용 목록 (the allowlist) and
-들어온 사람 (who is in) send the requests below.
+An Admin does all of this in the Account workspace of the dashboard,
+signed in: its Invites, Allowlist and Members tabs
+(`/dashboard#/account/invites`, `/dashboard#/account/allowlist`,
+`/dashboard#/account/members`) send the requests below.
 
 - **An invitation.** An Admin issues a Member or an Admin invitation and
   hands over its link. See
@@ -379,7 +380,7 @@ signed in: its panels 초대 링크 (invitations), 허용 목록 (the allowlist)
 ## Try it on this machine first
 
 `masc auth preview` serves the login routes, the sign-in page at `/` and
-the console at `/accounts/console` on 127.0.0.1 without TLS. It needs an activated workspace. Write the
+the dashboard at `/dashboard` on 127.0.0.1 without TLS. It needs an activated workspace. Write the
 `config.json` of step 1 in a scratch base path, without `github` or
 `google`: the preview makes its own login client from the flags below.
 
@@ -401,9 +402,9 @@ masc auth preview --base-path <scratch base> --github-client-id <client ID>
 - Open the link that bootstrap printed. The preview also serves the MCP
   endpoint of a person, and no Board route. It holds the workspace lease
   until Ctrl-C.
-- The console comes from the dashboard bundle of the binary, as on the
+- The dashboard comes from the dashboard bundle of the binary, as on the
   server. When the preview cannot read it, its output says so at the start
-  and the console answers 503.
+  and `/dashboard` answers 503.
 
 ## What is not there yet
 

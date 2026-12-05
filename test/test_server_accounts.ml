@@ -1198,12 +1198,10 @@ let directives policy =
   |> List.sort String.compare
 ;;
 
-let console_page = "<!doctype html><title>the console of the case</title>"
-
-(* The policy of the console, as [directives] reads it. The whole policy is
+(* The policy of the dashboard, as [directives] reads it. The whole policy is
    named: a directive that opens the page to another origin, or to inline
    code, does not come in unnoticed. *)
-let console_directives =
+let dashboard_directives =
   [ "base-uri 'none'"
   ; "connect-src 'self'"
   ; "default-src 'none'"
@@ -1219,7 +1217,6 @@ let console_directives =
   ; "style-src-attr 'unsafe-inline'"
   ]
 ;;
-let console_script = "export const built = 'the console of the case';\n"
 let operator_page = "<!doctype html><title>the operator dashboard of the case</title>"
 let operator_script = "export const built = 'the operator dashboard of the case';\n"
 
@@ -1440,9 +1437,10 @@ let test_serves_its_table_alone () =
             (Ok Account_page_reading.Open)
             (Account_page_reading.login ~start:"/auth/github/start" body))
         [ "/"; Authz_activation.invitation_path ];
-      (* The unified dashboard SPA and legacy console redirect. A bundle that
-         does not hold index.html answers 503 on /dashboard and runs nothing,
-         while /accounts/console redirects cleanly to /dashboard#account. *)
+      (* The unified dashboard SPA and the /accounts/console redirect. A
+         bundle that does not hold index.html answers 503 on /dashboard and
+         runs nothing, while /accounts/console redirects cleanly to
+         /dashboard#account. *)
       with_bundle [] (fun () ->
         let status, headers, body =
           exchange ~net ~port ~meth:"GET" Server_account_console.dashboard_path
@@ -1492,10 +1490,6 @@ let test_serves_its_table_alone () =
           404
           (fst (request ~net ~port ~meth:"GET" (Server_account_console.dashboard_path ^ "/assets/app.js")));
         Alcotest.(check int)
-          "a legacy console asset the bundle does not hold"
-          404
-          (fst (request ~net ~port ~meth:"GET" (Server_account_console.page_path ^ "/assets/app.js")));
-        Alcotest.(check int)
           "the home page of a server whose bundle holds no dashboard"
           200
           (fst (request ~net ~port ~meth:"GET" "/")));
@@ -1512,15 +1506,10 @@ let test_serves_its_table_alone () =
               (holds ~part:root body))
           [ Server_account_console.dashboard_path
           ; Server_account_console.dashboard_path ^ "/assets/app.js"
-          ; Server_account_console.page_path ^ "/assets/app.js"
           ]);
-      (* A bundle that holds the unified dashboard SPA beside legacy console assets. *)
+      (* A bundle that holds the unified dashboard SPA. *)
       with_bundle
-        [ "accounts/index.html", console_page
-        ; "accounts/assets/app.js", console_script
-        ; "index.html", operator_page
-        ; "assets/operator.js", operator_script
-        ]
+        [ "index.html", operator_page; "assets/operator.js", operator_script ]
         (fun () ->
           let status, headers, body =
             exchange ~net ~port ~meth:"GET" Server_account_console.dashboard_path
@@ -1529,7 +1518,7 @@ let test_serves_its_table_alone () =
           Alcotest.(check string) "it is the dashboard page, byte for byte" operator_page body;
           Alcotest.(check (option (list string)))
             "the strict zero-inline-script CSP of the dashboard"
-            (Some console_directives)
+            (Some dashboard_directives)
             (Option.map directives (header "content-security-policy" headers));
           Alcotest.(check (option string))
             "a browser does not keep the dashboard page"
@@ -1546,7 +1535,7 @@ let test_serves_its_table_alone () =
            Alcotest.(check string) "deep link serves dashboard index.html" operator_page body;
            Alcotest.(check (option (list string)))
              "deep link carries the same strict CSP"
-             (Some console_directives)
+             (Some dashboard_directives)
              (Option.map directives (header "content-security-policy" headers)));
           (let status, headers, body =
              exchange ~net ~port ~meth:"GET" (Server_account_console.dashboard_path ^ "/assets/operator.js")
@@ -1559,21 +1548,12 @@ let test_serves_its_table_alone () =
              (header "content-type" headers);
            Alcotest.(check (option (list string)))
              "a dashboard asset carries the strict CSP"
-             (Some console_directives)
+             (Some dashboard_directives)
              (Option.map directives (header "content-security-policy" headers));
            Alcotest.(check (option string))
              "a browser keeps hashed dashboard assets"
              (Some "public, max-age=31536000, immutable")
              (header "cache-control" headers));
-          (let status, headers, body =
-             exchange ~net ~port ~meth:"GET" (Server_account_console.page_path ^ "/assets/app.js")
-           in
-           Alcotest.(check int) "a legacy console asset" 200 status;
-           Alcotest.(check string) "it is the legacy asset, byte for byte" console_script body;
-           Alcotest.(check (option (list string)))
-             "a legacy asset carries the strict CSP"
-             (Some console_directives)
-             (Option.map directives (header "content-security-policy" headers)));
           (* A query names no other file: the page and assets with one are the
              same bytes as without. *)
           List.iter
@@ -1583,7 +1563,6 @@ let test_serves_its_table_alone () =
               Alcotest.(check string) ("the answer of " ^ path ^ " is the same bytes") expected body)
             [ Server_account_console.dashboard_path ^ "?from=home", operator_page
             ; Server_account_console.dashboard_path ^ "/assets/operator.js?v=1", operator_script
-            ; Server_account_console.page_path ^ "/assets/app.js?v=1", console_script
             ];
           (* Traversal attempts and unserved bundle paths stay 404. *)
           List.iter
@@ -1595,7 +1574,7 @@ let test_serves_its_table_alone () =
                 false
                 (List.exists
                    (fun part -> holds ~part body)
-                   [ console_page; console_script; operator_page; operator_script ]))
+                   [ operator_page; operator_script ]))
             [ Server_account_console.dashboard_path ^ "/assets/"
             ; Server_account_console.dashboard_path ^ "/assets//operator.js"
             ; Server_account_console.dashboard_path ^ "/assets/../index.html"
@@ -1603,53 +1582,7 @@ let test_serves_its_table_alone () =
             ; Server_account_console.dashboard_path ^ "/assets/..%2findex.html"
             ; Server_account_console.dashboard_path ^ "/assets/%2e%2e/index.html"
             ; Server_account_console.dashboard_path ^ "/assets/missing.js"
-            ; Server_account_console.page_path ^ "/assets/"
-            ; Server_account_console.page_path ^ "/assets//app.js"
-            ; Server_account_console.page_path ^ "/assets/../index.html"
-            ; Server_account_console.page_path ^ "/assets/../../index.html"
-            ; Server_account_console.page_path ^ "/assets/../../assets/operator.js"
-            ; Server_account_console.page_path ^ "/assets/..%2f..%2findex.html"
-            ; Server_account_console.page_path ^ "/assets/%2e%2e/index.html"
-            ; Server_account_console.page_path ^ "/assets/missing.js"
-            ; Server_account_console.page_path ^ "/index.html"
-            ; "/accounts/index.html"
-            ];
-          (* The sheet the console links is the first part of the sheet of
-             the pages the server writes itself, so the two look alike. A
-             browser that holds it is told so and gets no bytes again. *)
-          let sheet_path = Server_account_console.page_path ^ "/base.css" in
-          let status, headers, body = exchange ~net ~port ~meth:"GET" sheet_path in
-          Alcotest.(check int) "the sheet the console links" 200 status;
-          Alcotest.(check (option string))
-            "it is answered as a sheet"
-            (Some "text/css; charset=utf-8")
-            (header "content-type" headers);
-          Alcotest.(check bool) "it is the base sheet" true (String.equal body Account_page.base_sheet);
-          (* The address stays and the bytes change with the binary. *)
-          Alcotest.(check (option string))
-            "a browser asks for it again on every use"
-            (Some "no-cache")
-            (header "cache-control" headers);
-          Alcotest.(check bool)
-            "the home page carries the same sheet"
-            true
-            (holds ~part:Account_page.base_sheet (snd (request ~net ~port ~meth:"GET" "/")));
-          match header "etag" headers with
-          | None -> Alcotest.fail "the sheet has no entity tag"
-          | Some tag ->
-            (* The tag follows the bytes: a browser that holds the sheet of
-               another binary is sent the sheet of this one. *)
-            Alcotest.(check string)
-              "the tag of the sheet is the tag of its bytes"
-              (Printf.sprintf
-                 "\"%s\""
-                 (Http_server_eio.Response.etag_of_body Account_page.base_sheet))
-              tag;
-            let status, (_ : string list), body =
-              exchange ~net ~port ~headers:[ "If-None-Match", tag ] ~meth:"GET" sheet_path
-            in
-            Alcotest.(check int) "the sheet, asked by a browser that holds it" 304 status;
-            Alcotest.(check string) "no bytes go again" "" body);
+            ]);
       (* SVG favicons must carry default-src 'none' CSP so direct SVG navigation cannot script. *)
       List.iter
         (fun path ->

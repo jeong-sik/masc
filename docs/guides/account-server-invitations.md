@@ -66,8 +66,8 @@ and is revoked as any other.
 
 ## From the page of an Admin
 
-The 초대 링크 (invitation links) panel of the account console at
-`/accounts/console` makes, lists and revokes invitations. A script, or the
+Account → Invites of the dashboard (`/dashboard#/account/invites`) makes,
+lists and revokes invitations. A script, or the
 browser's developer console on that page, calls the routes from an Admin's
 session as follows:
 

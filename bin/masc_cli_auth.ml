@@ -67,32 +67,33 @@ let public_base_url ~base_path =
 (* A running account server issues invitations itself, so the person is sent
    there before the shared guidance on the lease. Only a workspace whose
    config.json asks for multi-account use boots that server; the holder of any
-   other lease serves neither the console nor the route, and only the shared
-   guidance is given. The lease does not identify its holder
+   other lease serves neither the account workspace nor the route, and only the
+   shared guidance is given. The lease does not identify its holder
    ({!T.base_path_owner}), so the sentence says what holds when the holder is
    the account server, and the shared guidance keeps the lock file and the
-   warning about the recorded PID. The console is named by the address the
-   link would carry; when that is missing or refused, the reason is given, since
+   warning about the recorded PID. The account workspace is named by the address
+   the link would carry; when that is missing or refused, the reason is given, since
    this command needs it as well. *)
 let invite_held ~base_path ~lock_path owner =
   let shared = T.base_path_contention_message ~base_path ~lock_path owner in
   match Authz_boot_mode_read.check_config ~base_path with
   | Error (_ : Authz_boot_mode.refusal) -> shared
   | Ok () ->
-    let console, address_note =
+    let account, address_note =
       match public_base_url ~base_path with
-      | Ok base -> base ^ Account_page.console_path, ""
+      | Ok base -> base ^ Account_page.dashboard_account_path, ""
       | Error reason ->
-        Account_page.console_path, " It also needs an address for the link: " ^ reason ^ "."
+        ( Account_page.dashboard_account_path
+        , " It also needs an address for the link: " ^ reason ^ "." )
     in
     Printf.sprintf
       "the lease of the workspace is held, so nothing is written. When its holder is \
        the account server of this workspace, an Admin who has signed in issues \
-       invitations from it with no stop of the server: the 초대 링크 (invitations) \
-       panel of the console at %s, or POST %s \
+       invitations from it with no stop of the server: Account → Invites of the \
+       dashboard, opened from %s, or POST %s \
        (docs/guides/account-server-invitations.md). This command writes one only \
        while the lease is free.%s %s"
-      console
+      account
       Login_invite_routes.path
       address_note
       shared
@@ -304,9 +305,10 @@ let invite ~base_path =
         [ start_step ~base_url ~base_path
         ; "Hand the link to the person. They open it and sign in."
         ; Printf.sprintf
-            "Once an Admin has signed in, Member and Admin invitations come from the \
-             console at %s (초대 링크), with no stop of the server."
-            (base_url ^ Account_page.console_path)
+            "Once an Admin has signed in, Member and Admin invitations come from \
+             Account → Invites of the dashboard, opened from %s, with no stop of the \
+             server."
+            (base_url ^ Account_page.dashboard_account_path)
         ]
       invitation
 ;;
@@ -610,8 +612,8 @@ let preview ~select_dashboard ~base_path ~port ~github_client_id =
              ~config_dir:(Env_config_core.masc_config_dir_opt ())
              ~anonymous_mutations)
       in
-      (* As masc start does once it holds the lease: the console reads the
-         dashboard bundle this selects. *)
+      (* As masc start does once it holds the lease: the account server serves
+         the dashboard bundle this selects. *)
       select_dashboard ();
       serve_preview ~base_path ~store ~port github)
   in

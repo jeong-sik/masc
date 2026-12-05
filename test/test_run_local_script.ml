@@ -552,69 +552,36 @@ let built_index = {|<!doctype html><html><head></head><body></body></html>|}
 let remote_font_index =
   {|<!doctype html><html><head><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR"></head><body></body></html>|}
 
-(* The console is there, so the remote resource is the only reason to build
-   again. *)
 let test_dashboard_build_helper_rebuilds_remote_startup_resource_output () =
   let pnpm_calls, stderr =
-    run_dashboard_build_helper
-      ~output_files:
-        [ "index.html", remote_font_index; "accounts/index.html", built_index ]
-      ()
+    run_dashboard_build_helper ~output_files:[ "index.html", remote_font_index ] ()
   in
   check bool "stale generated index forced rebuild" true
     (String_util.contains_substring pnpm_calls "run build");
   check bool "stale reason was explicit" true
     (String_util.contains_substring stderr "remote startup resources")
 
-(* Both reasons hold, and the helper says both: the first does not hide the
-   second. *)
-let test_dashboard_build_helper_says_every_reason () =
-  let pnpm_calls, stderr =
-    run_dashboard_build_helper ~output_files:[ "index.html", remote_font_index ] ()
-  in
-  check bool "an output with both faults forced a rebuild" true
-    (String_util.contains_substring pnpm_calls "run build");
-  check bool "the remote resource was said" true
-    (String_util.contains_substring stderr "remote startup resources");
-  check bool "the missing console was said" true
-    (String_util.contains_substring stderr "no account console")
-
-(* An output built before the account console was an entry of the build has
-   the stamp and the dashboard, and no console. *)
-let test_dashboard_build_helper_rebuilds_output_without_account_console () =
-  let pnpm_calls, stderr =
-    run_dashboard_build_helper ~output_files:[ "index.html", built_index ] ()
-  in
-  check bool "an output without the console forced a rebuild" true
-    (String_util.contains_substring pnpm_calls "run build");
-  check bool "the reason was explicit" true
-    (String_util.contains_substring stderr "no account console")
+let complete_output = [ "index.html", built_index ]
 
 let test_dashboard_build_helper_keeps_complete_fresh_output () =
-  let pnpm_calls, stderr =
-    run_dashboard_build_helper
-      ~output_files:[ "index.html", built_index; "accounts/index.html", built_index ]
-      ()
-  in
+  let pnpm_calls, stderr = run_dashboard_build_helper ~output_files:complete_output () in
   check string "a complete output newer than its sources is not built again" "" pnpm_calls;
   check bool "the helper says it is up to date" true
     (String_util.contains_substring stderr "Up to date")
 
-let complete_output = [ "index.html", built_index; "accounts/index.html", built_index ]
-
-(* `pnpm build` reads the Vite config of the account console, so an output
-   older than that config was built from another one. *)
-let test_dashboard_build_helper_rebuilds_after_account_console_config_change () =
+(* `pnpm build` reads the Vite config, so an output older than that config
+   was built from another one. *)
+let test_dashboard_build_helper_rebuilds_after_vite_config_change () =
   let pnpm_calls, stderr =
     run_dashboard_build_helper
-      ~changed_after_build:[ "vite.accounts.config.ts" ]
+      ~changed_after_build:[ "vite.config.ts" ]
       ~output_files:complete_output
       ()
   in
-  check bool "a newer Vite config of the console forced a rebuild" true
+  check bool "a newer Vite config forced a rebuild" true
     (String_util.contains_substring pnpm_calls "run build");
   check bool "the newer file was named" true
-    (String_util.contains_substring stderr "dashboard/vite.accounts.config.ts")
+    (String_util.contains_substring stderr "dashboard/vite.config.ts")
 
 (* What the build installs or what a tool leaves behind is not its input. *)
 let test_dashboard_build_helper_ignores_installed_packages_and_tool_scratch () =
@@ -1115,15 +1082,10 @@ let () =
           test_case "dashboard helper rebuilds stale remote startup resources"
             `Quick
             test_dashboard_build_helper_rebuilds_remote_startup_resource_output;
-          test_case "dashboard helper rebuilds an output without the account console"
-            `Quick
-            test_dashboard_build_helper_rebuilds_output_without_account_console;
-          test_case "dashboard helper says every reason to rebuild" `Quick
-            test_dashboard_build_helper_says_every_reason;
           test_case "dashboard helper keeps a complete fresh output" `Quick
             test_dashboard_build_helper_keeps_complete_fresh_output;
-          test_case "dashboard build helper rebuilds after the account console config changes" `Quick
-            test_dashboard_build_helper_rebuilds_after_account_console_config_change;
+          test_case "dashboard build helper rebuilds after the Vite config changes" `Quick
+            test_dashboard_build_helper_rebuilds_after_vite_config_change;
           test_case "dashboard build helper ignores installed packages and tool scratch" `Quick
             test_dashboard_build_helper_ignores_installed_packages_and_tool_scratch;
           test_case "bootstrap-keepers flag is opt-in" `Quick

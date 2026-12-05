@@ -253,14 +253,12 @@ module Runtime = struct
       ~host:(host_nameserver ())
   ;;
 
-  (* Measured 2026-09-18: a keeper build inside a 2 GiB guest timed out or was
-     killed (exit 137). The defaults stay what guests booted with until now;
-     a keeper that builds names its own size, or the workspace raises these
-     in runtime.toml ([sandbox]). *)
+  (* What a guest boots with when neither the keeper nor the workspace names a
+     size is under these keys in the runtime.toml this build carries. *)
   let microvm_memory_key = "MASC_KEEPER_MICROVM_MEMORY"
-  let microvm_memory_default = "2g"
+  let microvm_memory_toml_key = "sandbox.microvm_memory"
   let microvm_cpus_key = "MASC_KEEPER_MICROVM_CPUS"
-  let microvm_cpus_default = 4
+  let microvm_cpus_toml_key = "sandbox.microvm_cpus"
 
   (* The workspace size is read from the boot override store, where the
      [sandbox] table of runtime.toml leaves it, and never from the process
@@ -299,8 +297,8 @@ module Runtime = struct
   let microvm_memory () =
     configured_guest_dimension
       ~key:microvm_memory_key
-      ~toml_key:"sandbox.microvm_memory"
-      ~default:microvm_memory_default
+      ~toml_key:microvm_memory_toml_key
+      ~default:(Shipped_runtime_toml.string microvm_memory_toml_key)
       Keeper_microvm_guest_size.memory_of_string
   ;;
 
@@ -320,9 +318,10 @@ module Runtime = struct
     in
     (match configured with
      | Ok (Some dimension) -> Ok dimension
-     | Ok None -> Keeper_microvm_guest_size.cpus_of_int microvm_cpus_default
+     | Ok None ->
+       Keeper_microvm_guest_size.cpus_of_int (Shipped_runtime_toml.int microvm_cpus_toml_key)
      | Error _ as refused -> refused)
-    |> Result.map_error (fun detail -> "sandbox.microvm_cpus: " ^ detail)
+    |> Result.map_error (fun detail -> microvm_cpus_toml_key ^ ": " ^ detail)
   ;;
 
   let microvm_guest_size ~memory ~cpus =

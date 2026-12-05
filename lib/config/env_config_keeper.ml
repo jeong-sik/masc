@@ -72,33 +72,35 @@ end
 
 (** {1 Keeper Turn Configuration} *)
 
-(* The boot layer (runtime.toml > default) under the
-   [keeper.turn.*] Runtime_params in [Keeper_config]: each param's default
-   thunk and validation bounds are these, and the operator settings
-   projection reads the same readers. *)
+(* The boot layer (the workspace's runtime.toml, else the one this build
+   carries) under the [keeper.turn.*] Runtime_params in [Keeper_config]: each
+   param's default thunk and validation bounds are these, and the operator
+   settings projection reads the same readers. *)
 module KeeperTurn = struct
-  let batch_limit_default = 200
+  let batch_limit_env = "MASC_KEEPER_BATCH_LIMIT"
+  let batch_limit_toml_key = "turn.batch_limit"
   let batch_limit_min = 10
   let batch_limit_max = 2000
 
   let batch_limit () =
     get_int_clamped
-      ~default:batch_limit_default
+      ~default:(Shipped_runtime_toml.int batch_limit_toml_key)
       ~min_v:batch_limit_min
       ~max_v:batch_limit_max
-      "MASC_KEEPER_BATCH_LIMIT"
+      batch_limit_env
   ;;
 
-  let temperature_default = 0.4
+  let temperature_env = "MASC_KEEPER_UNIFIED_TEMP"
+  let temperature_toml_key = "turn.temperature"
   let temperature_min = 0.0
   let temperature_max = 2.0
 
   let temperature () =
     get_float_clamped
-      ~default:temperature_default
+      ~default:(Shipped_runtime_toml.float temperature_toml_key)
       ~min_v:temperature_min
       ~max_v:temperature_max
-      "MASC_KEEPER_UNIFIED_TEMP"
+      temperature_env
   ;;
 
   (* Unset (or blank) is [None]: no thinking request is sent and the selected
@@ -581,7 +583,7 @@ module KeeperAdmissionBounds = struct
   ;;
 
   let max_events_env_key = "MASC_KEEPER_ADMISSION_MAX_EVENTS"
-  let max_events_default = 32
+  let max_events_toml_key = "turn.admission_max_events"
   let max_events_floor = 1
   let max_events_ceiling = 256
 
@@ -589,11 +591,12 @@ module KeeperAdmissionBounds = struct
       [ready_batch] used to admit every ready selection in the snapshot, so a
       steady arrival rate became an unbounded backlog even while every Keeper
       stayed alive (#29365). Selections past this bound stay pending for a
-      later turn instead of being dropped. Range: [1, 256]. Default 32.
+      later turn instead of being dropped. Range: [1, 256]. The default is in
+      the runtime.toml this build carries, under [[turn]].
 
       @category Limits @ops_class operator *)
   let max_events () =
-    get_int_nonneg ~default:max_events_default max_events_env_key
+    get_int_nonneg ~default:(Shipped_runtime_toml.int max_events_toml_key) max_events_env_key
     |> clamp_int ~min_value:max_events_floor ~max_value:max_events_ceiling
   ;;
 end

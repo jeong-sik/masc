@@ -28,21 +28,9 @@ type reaction_kind =
 type reaction_decode_error = Unknown_reaction_kind of string
 
 (** How the turn a stimulus started ended, as recorded on its [turn_finished]
-    reaction (#32468). *)
-module Turn_disposition : sig
-  type t =
-    | Completed
-    | Checkpointed
-    | Input_required
-    | Cancelled
-    | Skipped
-    | Failed
-    | Rested
-
-  val all : t list
-  val to_string : t -> string
-  val of_string : string -> t option
-end
+    reaction (#32468). Defined in [Shared_types] so the TUI reads the same
+    words. *)
+module Turn_disposition = Shared_types.Turn_finished_disposition
 
 val storage_generation : string
 val schema : string

@@ -28,33 +28,7 @@ type reaction_kind =
 
 type reaction_decode_error = Unknown_reaction_kind of string
 
-module Turn_disposition = struct
-  type t =
-    | Completed
-    | Checkpointed
-    | Input_required
-    | Cancelled
-    | Skipped
-    | Failed
-    | Rested
-  [@@deriving enumerate]
-
-  let to_string = function
-    | Completed -> "completed"
-    | Checkpointed -> "checkpointed"
-    | Input_required -> "input_required"
-    | Cancelled -> "cancelled"
-    | Skipped -> "skipped"
-    | Failed -> "failed"
-    | Rested -> "rested"
-  ;;
-
-  (* Exact inverse over the enumerated constructors, so a new way for a turn
-     to end is spelled once in [to_string] and read back here unchanged. *)
-  let of_string token =
-    List.find_opt (fun candidate -> String.equal (to_string candidate) token) all
-  ;;
-end
+module Turn_disposition = Shared_types.Turn_finished_disposition
 
 (* The storage namespace and row schema advance together. Readers inspect
    exactly this namespace, keeping exact evidence under one authority. *)

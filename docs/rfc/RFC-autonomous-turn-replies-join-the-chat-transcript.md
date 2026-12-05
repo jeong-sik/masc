@@ -3,7 +3,7 @@ rfc: "autonomous-turn-replies-join-the-chat-transcript"
 title: "자율 턴의 답도 대화 기록에 한 줄로 이어 쓴다"
 status: Draft
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-05
 author: claude
 related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-reading"]
 ---
@@ -232,10 +232,8 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 - 표시는 배달 출처로만 정한다. 게시 도구로 올린 행(2.2)은 출처가 없으므로 「자율 턴」 표시가 붙지 않는다. 그 행은 지금처럼 게시한 대상(Discord·Slack·대시보드·native)의 lane 표시를 단다. 어느 턴이 게시했는지는 이 RFC 에서 화면에 드러내지 않는다.
 - 「Memory & Internal」 보기 설정은 자율 턴 답을 가리지 않는다. 지금은 도구를 안 쓴 자율 턴이 기본 설정에서 숨는다(`chat-blocks.ts` `isInternalOnly`).
 - 따로 접히는 자율 턴 카드(`chat-autonomous-card`)와 JSON 모양으로 자율 턴을 알아내던 분기는 지운다. 행의 배달 키가 종류를 정한다.
-- 상태 행(`Status { kind = No_visible_reply }`)은 "답 없이 끝남" 표시와 붙은 `Trace` 의 도구로 그린다. 대시보드에서 고칠 곳은 셋이다.
-  - 대화 탭의 행 디코더 `decodeHistoryRow`(`keepers-api.ts:750`)는 지금 `status` 블록을 옮기지 않는다.
-  - `normalizeBlocks`(`keeper-state.ts:575`)와 `ChatStatusBlock`(`types/core.ts:957`)은 `continuation_checkpoint`·`external_effect_pending` 두 값만 받는다. `no_visible_reply` 를 더한다.
-  - `api/schemas/keeper-chat-history.ts:225` 의 status 값 목록도 같이 고친다. 이 schema 는 모르는 값의 행을 거절한다.
+- 상태 행(`Status { kind = No_visible_reply }`)은 "답 없이 끝남" 표시와 붙은 `Trace` 의 도구로 그린다. 대시보드에서 고칠 곳은 행 디코더다.
+  - 대화 탭의 행 디코더 `decodeHistoryRow`(`keepers-api.ts:1159`)와 그 블록 디코더 `decodeHistoryBlocks`(`keepers-api.ts:889`)는 지금 `status` 블록을 옮기지 않는다. `no_visible_reply` 를 옮기는 갈래를 더한다.
   - 3층 전에는 상태 행이 본문 없이 붙은 `Trace` 의 도구만 가진 행으로 보인다. 페이지는 깨지지 않는다.
 - 실패 행은 직접 대화의 실패 행과 같은 모양으로 그리고 「자율 턴」 표시를 단다.
 - TUI 는 `chat_transcript.ml` 이 `Autonomous_turn` 키를 도구 묶음에만 쓴다. 답 행이 assistant 답으로 들어가게 한다.
@@ -248,7 +246,6 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 - 서버: 경로 `Chat_history`·`Chat_initial_reply`, `Server_keeper_chat_history_read`, `autonomous_turn_json`, `keeper_chat_initial_reply_json`
 - `Keeper_autonomous_turn_source`, `test/test_keeper_autonomous_turn_source.ml`, `test/stanzas/test_keeper_autonomous_turn_source.inc`
 - `keeper_turn_record_writer.ml` 의 자율 턴 `chat_appended` (D2)
-- 대시보드: `api/keeper.ts` 의 `fetchKeeperChatHistory`·`fetchKeeperChatHistoryPage`(시험에서만 부른다), `keeper-state.ts` 의 `autonomousTurnEntry`·`isAutonomousTurnEntry`·`chatHistoryEntriesFromRest`·`mergeServerHistoryEntries`, `types/core.ts` 의 `'autonomous_turn'` 출처. `api/schemas/keeper-chat-history.ts` 는 `keeper-state.ts` 가 `KeeperChatHistoryAttachment` 를 아직 쓰므로 쓰지 않게 된 부분만 지운다.
 - TUI: `Wire_fleet.keeper_chat_history_path`, `Wire_fleet.decode_chat_history`(시험에서만 부른다)
 
 ## 5. 고른 이유와 버린 대안
@@ -378,5 +375,5 @@ head `c7654e4` 리뷰의 지적과 반영한 자리다. 부록 C 의 `Not_dispat
 | 등급 | 지적 | 확인 | 반영 |
 |---|---|---|---|
 | P2 | "`finalize` 를 지났다"는 "provider 까지 갔다"가 아니다. 요청 전 거절도 receipt 를 남기고 실패 행을 쓴다 | 맞다(`keeper_agent_run.ml:1229`·`:2351`, `keeper_agent_run_receipt.ml:25-32`, `Keeper_attempt_dispatch.Rejected_before_dispatch`) | 리뷰가 낸 두 안 가운데 "receipt 가 있다"를 경계로 골랐다. D1 의 이름·문장·반복 처리, 6장, §7 2층 확인 |
-| P3 | 상태 행의 화면 규칙이 D6 과 4층에 없다 | 맞다(`keepers-api.ts:750`, `keeper-state.ts:575`, `types/core.ts:957`, `wire_fleet.mli` 의 `chat_message`) | D6, §7 4층 확인 |
+| P3 | 상태 행의 화면 규칙이 D6 과 4층에 없다 | 맞다(`keepers-api.ts:1159`, `wire_fleet.mli` 의 `chat_message`) | D6, §7 4층 확인 |
 | P3 | 타입을 쓰는 파일 목록이 틀렸다 | 맞다. `keeper_memory_os_recall` 은 다른 타입이고, 시험 `test_keeper_terminal_reason_typed.ml:1599` 가 빠졌다 | D1 목록, 5.4 |

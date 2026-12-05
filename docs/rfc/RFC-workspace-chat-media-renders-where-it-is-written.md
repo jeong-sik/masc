@@ -3,7 +3,7 @@ rfc: "workspace-chat-media-renders-where-it-is-written"
 title: "Chat Media Renders Where It Is Written"
 status: Draft
 created: 2026-11-28
-updated: 2026-11-28
+updated: 2026-12-05
 author: vincent
 related: ["workspace-media-and-rich-embed", "workspace-documents-arrive-as-pages-and-text", "workspace-documents-are-written-together"]
 ---
@@ -20,20 +20,20 @@ Keeper 가 답에 `![[media:att_…]]` 로 동영상을 넣으면 Dashboard 는 
 새 저장소나 업로드 경로는 만들지 않는다. `Attachment_store`(`/api/v1/attachments`)와
 [workspace-media-and-rich-embed](RFC-workspace-media-and-rich-embed.md) §5.1 의 embed 문법 위에 얹는다.
 
-## 1. 지금 (`899cb2033e5fa`)
+## 1. 지금 (TUI 열은 `899cb2033e5fa`, Dashboard 열은 `910ccd5c19b`)
 
 | 종류 | TUI | Dashboard |
 |---|---|---|
 | 첨부 이미지 | 그림: Kitty·iTerm2·반블록 (`lib/masc_tui/app/document_graphics.mli:1-9`) | 썸네일·확대 (`dashboard/src/components/attachments/attachment-gallery.ts`) |
 | 본문 Markdown 이미지 | 링크만. embed 목록을 주는 곳이 Wiki 상세뿐이다 (`lib/masc_tui/ui/markdown.mli:39-45`, `screen_knowledge.ml:1323`) | 그림 (`markdown-embed-runtime.ts`) |
-| 첨부 동영상 | 포스터 + `[VIDEO]`, `/play` 가 외부 앱으로 연다 (`lib/masc_tui/store/chat_transcript.ml:902`) | `<video>` (`attachment-gallery.ts:325-353`, 인증 blob) |
-| 본문 Markdown 동영상 | 링크만 | 「이미지를 불러올 수 없습니다」. slot 캐시가 래스터가 아니면 `unsupported_mime` 으로 거절한다 (`dashboard/src/lib/workspace-media-cache.ts:252-256`, `markdown-embed-runtime.ts:293`) |
-| YouTube | OSC 8 링크 | 새 탭 링크. 채팅 sanitizer 허용 목록에 `iframe` 이 없다 (`markdown-renderer.ts:140-147`, 쓰는 곳 :278) |
+| 첨부 동영상 | 포스터 + `[VIDEO]`, `/play` 가 외부 앱으로 연다 (`lib/masc_tui/store/chat_transcript.ml:902`) | `<video>` (`dashboard/src/components/attachments/attachment-cards.ts:582`, 인증 blob) |
+| 본문 Markdown 동영상 | 링크만 | 동영상 카드. slot 캐시는 래스터가 아니면 `unsupported_mime` 으로 거절하고(`dashboard/src/lib/workspace-media-cache.ts:252-256`), runtime 이 meta 의 mime 으로 카드를 고른다(`dashboard/src/components/common/markdown-embed-runtime.ts:461-501`) |
+| YouTube | OSC 8 링크 | 누르면 재생하는 카드(`attachment-cards.ts:772`). 채팅 sanitizer 허용 목록에 `iframe` 이 없고(`markdown-renderer.ts:386-392`), 요소는 runtime 이 만든다(`markdown-embed-runtime.ts:575-584`) |
 | 오디오 첨부 | `[AUDIO]`, `/play` | `<audio>` |
-| TTS 음성 클립 | 없음 | `keeper-state.ts:794` 가 상태에 붙이기만 하고 그리는 컴포넌트가 없다 |
+| TTS 음성 클립 | 없음 | 카드(`TtsAudioClipCard`, `attachment-cards.ts:439`)가 있지만 부르는 곳이 없다 |
 | MIDI 첨부 | `[MIDI]`, `/play` (fluidsynth) | 악보 재생기 |
-| 코드 블록 | 11개 언어 강조, 펜스 태그로만 고름 (`lib/masc_tui/ui/code_lexer.mli:33-53`). 복사 없음 | 강조 없음(11-24 #54560 이 Shiki 를 뺐다). 복사 없음 |
-| 수식 | `$tex$` 원문 | 없음 |
+| 코드 블록 | 11개 언어 강조, 펜스 태그로만 고름 (`lib/masc_tui/ui/code_lexer.mli:33-53`). 복사 없음 | 강조·줄 번호·복사 단추가 있다(`dashboard/src/components/common/rich-code-preview.ts:577`, 쓰는 곳 `markdown-renderer.ts:815`) |
+| 수식 | `$tex$` 원문 | MathML (`markdown-embed-runtime.ts:617-640`, `math-renderer.ts`) |
 | Keeper 가 만든 동영상 | 저장 범주가 없다. `media_category` 에 `Video` 가 없다 (`lib/keeper/keeper_chat_media_store.mli:20-25`) | 같음 |
 
 ## 2. 결과
@@ -100,12 +100,11 @@ YouTube 는 먼저 외부 요청이 없는 카드(「YouTube 에서 재생」)�
 - `allow="autoplay; encrypted-media; picture-in-picture; fullscreen"`
 - `referrerpolicy="strict-origin-when-cross-origin"`
 
-카드 컴포넌트는 지금 `attachment-gallery.ts` 안에 export 없이 있다(:75, :181, :315, :522).
-L4 가 이를 `attachment-cards.ts` 로 꺼낸다. 카드는 `AttachmentRef` 가 아니라 `{ url; mime }` 을 받는 재생 부품을 감싼다.
-TTS 클립(`{ token; audioUrl; mime; expired }`, `types/core.ts:834-842`)도 같은 오디오 부품을 쓴다.
+카드 컴포넌트는 `attachment-cards.ts` 에 export 돼 있다(`MidiAttachmentCard` :168, `AudioAttachmentCard` :273, `VideoAttachmentCard` :467, `DocumentAttachmentCard` :694, `YoutubeEmbedCard` :772). `attachment-gallery.ts` 가 이를 부른다.
+TTS 클립(`{ audioUrl; mime; label; expired }`, `attachment-cards.ts:432-437`)은 `TtsAudioClipCard`(`:439`)가 그린다.
 `expired` 클립은 재생 단추 대신 「만료됨」을 보여 준다.
 
-embed runtime 은 `markdown-renderer.ts:18` 이 정적으로 불러온다. 그래서 새 카드는 runtime 에서 동적 import 로 부른다.
+embed runtime 은 `markdown-renderer.ts:13-20` 이 정적으로 불러온다. 그래서 카드는 runtime 에서 동적 import 로 부른다(`markdown-embed-runtime.ts:476`, `:584`).
 Board 첨부 재생 컨트롤 작업(task-4152)도 같은 `attachment-cards.ts` 를 쓰도록 맞춘다.
 
 Dashboard 문서에 CSP 를 붙이게 되면 `frame-src` 에는 `https://www.youtube-nocookie.com` 하나만 넣는다.

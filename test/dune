@@ -3045,7 +3045,7 @@
 (rule
  (alias runtest-test_keeper_checkpoint_smoke)
  (deps test_keeper_checkpoint_smoke.py ../scripts/keeper-first-turn-smoke.py ../scripts/lib/mcp_http_wire.py
-  ../apps/fixtures/keeper_chat/agui_frames.json)
+  ../apps/fixtures/keeper_chat/agui_frames.json ../config/runtime.toml)
  (action (run python3 %{dep:test_keeper_checkpoint_smoke.py})))
 
 (alias

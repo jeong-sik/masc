@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -17,6 +18,7 @@ from urllib.response import addinfourl
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/keeper-first-turn-smoke.py'
 FRAMES = Path(__file__).resolve().parents[1] / 'apps/fixtures/keeper_chat/agui_frames.json'
+SHIPPED_RUNTIME_TOML = Path(__file__).resolve().parents[1] / 'config/runtime.toml'
 SPEC = importlib.util.spec_from_file_location('keeper_first_turn_smoke', SCRIPT)
 smoke = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(smoke)
@@ -102,6 +104,25 @@ class ArgumentTest(unittest.TestCase):
         self.assertIsNone(self.accepted(self.docker).ssh_disk_free_min_kib)
         self.assertIn('must be 0 or more', self.refused(self.ssh + ['--ssh-disk-free-min-kib', '-1']))
         self.assertIn('use no SSH fixture options', self.refused(self.docker + ['--ssh-disk-free-min-kib', '0']))
+
+    def test_the_shared_ssh_entry_passes_the_disk_reserve_on(self):
+        # The BoxLite and CubeSandbox harnesses reach the smoke through this entry.
+        def argv(**reserve):
+            with mock.patch.object(smoke, 'main', return_value=0) as main:
+                smoke.run_ssh_workspace('masc', 'bootstrap', 'shim', 'endpoint.toml', 'evidence',
+                                        transition=None, **reserve)
+            return main.call_args.args[0]
+        given = argv(ssh_disk_free_min_kib=4096)
+        self.assertEqual(given[given.index('--ssh-disk-free-min-kib') + 1], '4096')
+        self.assertNotIn('--ssh-disk-free-min-kib', argv())
+
+    def test_the_disk_reserve_key_is_one_the_build_ships(self):
+        # config set refuses a key the registry does not hold; every registry
+        # key has its default in the runtime.toml the build carries.
+        table, key = smoke.SSH_DISK_RESERVE_KEY.split('.')
+        with SHIPPED_RUNTIME_TOML.open('rb') as source:
+            shipped = tomllib.load(source)
+        self.assertIsInstance(shipped[table][key], int)
 
 
 class CheckpointProofTest(unittest.TestCase):

@@ -49,8 +49,8 @@ import { copyToClipboard } from '../../components/common/copyable-code'
 import { isUtilizationSpent } from '../../lib/quota-window'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 import { saveRuntimeSetupCredential } from '../../api/dashboard-runtime'
-import { checkDeadlineMs, checkPath, readChecked, type Checked } from '../../accounts/check'
-import { addPath, keyAddRefusalNeedsRefresh, readKeyAddAnswer, type Sent } from '../../accounts/key-add'
+import { checkDeadlineMs, checkPath, readChecked, type Checked } from './account-check'
+import { addPath, keyAddRefusalNeedsRefresh, readKeyAddAnswer, type Sent } from './account-key-add'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   PopoverMenu,

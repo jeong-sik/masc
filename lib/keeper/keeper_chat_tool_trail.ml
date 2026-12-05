@@ -133,8 +133,7 @@ let call_count t = List.length t.rev_order
 (* --- Subject: the one argument a reader identifies a call by --------------- *)
 
 (* Ordered, not keyed by tool name: the same key means the same thing across
-   tools, and a name table would need an entry per tool. Mirrors SUBJECT_KEYS in
-   dashboard/src/components/tool-call-shared.ts. *)
+   tools, and a name table would need an entry per tool. *)
 let subject_keys =
   [ "argv" (* Execute: the command that ran, without a shell *)
   ; "command" (* Execute: the command line a shell ran *)

@@ -18,8 +18,7 @@ let handle_dashboard_workspace = Server_routes_http_dashboard_handlers.handle_da
 
 (* Default page sizes for /api/v1/dashboard/telemetry when the client
    omits [n]. A windowed request (since_ms/until_ms) previously defaulted
-   to n=0 (unbounded): a single Observatory poll
-   ([observatory.ts] fetchTelemetry with since_ms/until_ms and no n) then
+   to n=0 (unbounded): a single poll with since_ms/until_ms and no n then
    Yojson-parsed up to the telemetry read clamp (50k, #20659) entries per
    source across all sources — enough to peg the single Eio domain on a
    non-yielding parse and freeze the keeper fleet. These bound the DEFAULT;

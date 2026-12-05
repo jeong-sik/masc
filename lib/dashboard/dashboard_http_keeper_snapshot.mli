@@ -17,9 +17,7 @@ val keeper_config_json :
     [`OK], and the object carries [name], [config_revision],
     [effective_config] = null, [config_error] and [sources] — no sandbox keys
     at all. Callers must treat [sandbox_profile] and [remote_endpoint] as
-    absent on that branch rather than assuming a value; the dashboard's
-    [normalizeKeeperConfig] substitutes its own placeholder there
-    (dashboard/src/api/dashboard-keeper-config.ts).
+    absent on that branch rather than assuming a value.
 
     In the full shape, [sandbox_profile] is one of "docker", "microvm" or
     "remote_ssh" ([Keeper_types_profile_sandbox.sandbox_profile_to_string] of
@@ -27,9 +25,7 @@ val keeper_config_json :
     the profile defaults, or null; it is read independently of the profile, so
     a docker or microvm keeper can carry one — the pairing
     [Keeper_turn_up_args.parse] refuses with
-    [remote_endpoint_requires_remote_ssh]. The dashboard's config panel reads
-    both keys, so removing or renaming either changes what that panel can
-    save.
+    [remote_endpoint_requires_remote_ssh].
 
     [remote_ssh_endpoints] reports an available endpoint registry (including
     an empty one) or an unavailable registry with its error. Available rows

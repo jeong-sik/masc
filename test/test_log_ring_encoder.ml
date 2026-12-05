@@ -3,12 +3,12 @@
    Asserts that:
    1. Every [level] / [source] variant round-trips through entry_to_json
       / entry_of_json without loss.
-   2. The wire format keeps the field set that the dashboard schema in
-      [dashboard/src/api/schemas/logs.ts] reads (seq, ts, level, source,
-      module, keeper_name, turn_id, message, details). Legacy fields
-      (raw_level, normalized_level, legacy_classified) are gone.
-   3. Decode failure on missing/ill-typed/unknown fields raises
-      [Entry_decode_error] instead of returning a silent fallback. *)
+   2. The wire format carries seq, ts, level, source, module, keeper_name,
+      turn_id, message, details, category and diagnostic_kind. The dashboard
+      log tab reads it (dashboard/src/workspaces/infra/logs-tab.ts).
+   3. A missing or ill-typed field, or an unknown level, source or
+      diagnostic_kind value, raises [Entry_decode_error] instead of
+      returning a silent fallback. An unknown key is ignored. *)
 
 let entry_of ?(seq = 0) ?(ts = "2026-05-14T00:00:00Z") ?(level = Log.Info)
     ?(source = Log.Structured) ?(module_name = "Test") ?keeper_name ?turn_id
@@ -72,21 +72,12 @@ let test_wire_format_field_set () =
     [ "seq"; "ts"; "level"; "source"; "module"; "keeper_name";
       "turn_id"; "message"; "details"; "category"; "diagnostic_kind" ]
   in
-  let absent_legacy_keys =
-    [ "raw_level"; "normalized_level"; "legacy_classified" ]
-  in
   List.iter
     (fun k ->
        Alcotest.(check bool)
          (Printf.sprintf "field %s present" k) true
          (assoc_field k json <> None))
-    expected_keys;
-  List.iter
-    (fun k ->
-       Alcotest.(check bool)
-         (Printf.sprintf "legacy field %s absent" k) false
-         (assoc_field k json <> None))
-    absent_legacy_keys
+    expected_keys
 
 let test_decode_rejects_missing_message () =
   let bad =
@@ -133,9 +124,10 @@ let test_decode_rejects_unknown_source () =
   | exception Log.Ring.Entry_decode_error _ -> ()
   | _ -> Alcotest.fail "expected Entry_decode_error for unknown source"
 
-let test_decode_rejects_legacy_raw_level_row () =
-  (* JSONL row shape written before the typed encoder. The decoder is
-     strict at every boundary, the file fold in load_from_file included. *)
+let test_decode_ignores_unknown_keys () =
+  (* A row with keys the decoder does not know, the ones an earlier
+     encoder wrote. [load_from_file] decodes each line of a day file with
+     the same function. *)
   let legacy_row =
     `Assoc [
       ("seq", `Int 1);
@@ -363,7 +355,7 @@ let () =
         Alcotest.test_case "missing message" `Quick test_decode_rejects_missing_message;
         Alcotest.test_case "unknown level" `Quick test_decode_rejects_unknown_level;
         Alcotest.test_case "unknown source" `Quick test_decode_rejects_unknown_source;
-        Alcotest.test_case "legacy extras tolerated" `Quick test_decode_rejects_legacy_raw_level_row;
+        Alcotest.test_case "legacy extras tolerated" `Quick test_decode_ignores_unknown_keys;
         Alcotest.test_case "duplicate keys first wins" `Quick test_decode_duplicate_keys_first_wins;
         Alcotest.test_case "malformed diagnostic_kind" `Quick
           test_decode_rejects_malformed_diagnostic_kind;

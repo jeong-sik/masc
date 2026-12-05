@@ -28,6 +28,7 @@ module Code : sig
     | Workspace_file_save_failed
     | Workspace_tree_in_sandbox
     | Workspace_keeper_git_not_run
+    | Workspace_history_not_in_checkout
 
   type artifact =
     | Invalid_artifact_request

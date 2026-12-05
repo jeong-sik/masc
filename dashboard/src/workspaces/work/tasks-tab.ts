@@ -1127,6 +1127,7 @@ export function TasksTab(props: TasksTabProps) {
                               type="button"
                               class="btn-ghost wk-btn-compact"
                               data-testid="task-find-by-id"
+                              data-opens-detail
                               onClick=${() => {
                                 // The route can already name this id while another row is
                                 // selected, and navigating to the same path changes nothing.

@@ -3278,6 +3278,10 @@ describe('workspaces/work', () => {
     await flushUi(4)
     expect(container.querySelector('.md-detail')!.textContent).toContain('First task')
 
+    // A narrow screen shows one pane, and the search box is in the list.
+    container.querySelectorAll<HTMLButtonElement>('.md-switch-btn')[0]!.click()
+    await flushUi(2)
+    expect(container.querySelector('.md-split')!.getAttribute('data-pane')).toBe('master')
     const search = container.querySelector<HTMLInputElement>('input.wk-filter-search')!
     search.value = 'task-old'
     search.dispatchEvent(new Event('input', { bubbles: true }))
@@ -3287,6 +3291,7 @@ describe('workspaces/work', () => {
     await flushUi(6)
 
     expect(onNavigate).toHaveBeenCalledWith('/work/tasks/task-old')
+    expect(container.querySelector('.md-split')!.getAttribute('data-pane')).toBe('detail')
     const detail = container.querySelector('.md-detail')!
     expect(detail.textContent).toContain('Archived task')
     expect(detail.textContent).not.toContain('First task')

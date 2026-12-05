@@ -16,6 +16,7 @@ module Code = struct
     | Workspace_file_save_failed
     | Workspace_tree_in_sandbox
     | Workspace_keeper_git_not_run
+    | Workspace_history_not_in_checkout
   [@@deriving enumerate]
 
   type artifact =
@@ -359,6 +360,7 @@ module Code = struct
     | Workspace_file_save_failed -> "workspace_file_save_failed"
     | Workspace_tree_in_sandbox -> "workspace_tree_in_sandbox"
     | Workspace_keeper_git_not_run -> "workspace_keeper_git_not_run"
+    | Workspace_history_not_in_checkout -> "workspace_history_not_in_checkout"
 
   let artifact_to_string = function
     | Invalid_artifact_request -> "invalid_artifact_request"
@@ -686,6 +688,7 @@ module Code = struct
       `Internal_server_error
     | Workspace_tree_in_sandbox -> `Not_implemented
     | Workspace_keeper_git_not_run -> `Not_implemented
+    | Workspace_history_not_in_checkout -> `Conflict
     | Server_booting | Workspace_file_read_failed | Workspace_file_save_unavailable ->
       `Service_unavailable
 

@@ -1295,6 +1295,74 @@ let test_git_views_on_a_checkout () =
     failed_with "no repository under the root" S.No_repository
       (git_view ~root ~dir:(Filename.concat root "plain") Repo_git.worktree_list_args))
 
+let test_history_arguments_and_missing_lines () =
+  let module G = W.For_testing_sandbox_git in
+  Alcotest.(check bool) "a line starting with ? names a missing object" true
+    (G.history_missing [ "1f46463a"; "?475d08fa" ]);
+  Alcotest.(check bool) "named objects are held" false
+    (G.history_missing [ "1f46463a"; "4dcf63b0 dune-project"; "5b402782" ]);
+  Alcotest.(check (list string)) "blame lists HEAD's history"
+    [ "rev-list"; "--objects"; "--missing=print"; "HEAD" ] G.blame_history_args;
+  let args what ~base_ref ~commit =
+    match G.diff_history_args ~base_ref ~commit with
+    | Ok args -> args
+    | Error detail -> Alcotest.fail (what ^ ": " ^ detail)
+  in
+  Alcotest.(check (list string)) "a diff against HEAD lists HEAD alone"
+    [ "rev-list"; "--objects"; "--missing=print"; "--no-walk"; "--sparse"; "HEAD" ]
+    (args "default" ~base_ref:None ~commit:None);
+  Alcotest.(check (list string)) "a commit's diff lists it and its first parent"
+    [ "rev-list"; "--objects"; "--missing=print"; "--no-walk"; "--sparse"; "--ignore-missing"
+    ; "f8f7c32"; "f8f7c32^1" ]
+    (args "commit" ~base_ref:None ~commit:(Some "f8f7c32"));
+  Alcotest.(check bool) "an option as a base_ref is refused" true
+    (Result.is_error (G.diff_history_args ~base_ref:(Some "--all") ~commit:None))
+
+(* A partial clone holds the checked-out contents and not the earlier ones.
+   The listing says which a view lacks, and fetches nothing: the source is
+   still there to fetch from, and the second listing still lacks them. *)
+let test_a_partial_clone_lacks_earlier_contents () =
+  with_git_fixture (fun ~root ~repo ~outside:_ ->
+    let module G = W.For_testing_sandbox_git in
+    git_in repo [ "commit"; "-q"; "--no-verify"; "-m"; "first" ];
+    Out_channel.with_open_bin (Filename.concat repo "a.ml") (fun oc ->
+      output_string oc "let alpha = 2\n");
+    git_in repo [ "commit"; "-q"; "--no-verify"; "-am"; "second" ];
+    git_in repo [ "config"; "uploadpack.allowFilter"; "true" ];
+    let part = Filename.concat root "part" in
+    (* The clone checks out the fixture's links; [remove_tree] follows them. *)
+    let part_links = List.map (Filename.concat part) [ "link_out"; "link_secret"; "dir_link" ] in
+    Fun.protect
+      ~finally:(fun () ->
+        List.iter (fun link -> try Unix.unlink link with Unix.Unix_error _ -> ()) part_links)
+      (fun () ->
+        git_in root [ "clone"; "-q"; "--filter=blob:none"; "file://" ^ repo; "part" ];
+        let file = S.File { name = "a.ml"; must_exist = true } in
+        let commit_of args = String.trim (viewed "a commit" (git_view ~root ~dir:repo args)).git_output in
+        let second = commit_of [ "rev-parse"; "HEAD" ] in
+        let first = commit_of [ "rev-list"; "--max-parents=0"; "HEAD" ] in
+        let lacks what dir args =
+          G.history_missing
+            (G.git_output_lines (viewed what (git_view ~root ~dir ~pathspec:file args)).git_output)
+        in
+        let diff_args ?base_ref ?commit () =
+          match G.diff_history_args ~base_ref ~commit with
+          | Ok args -> args
+          | Error detail -> Alcotest.fail detail
+        in
+        Alcotest.(check bool) "the clone lacks the version blame reads" true
+          (lacks "partial blame" part G.blame_history_args);
+        Alcotest.(check bool) "and still lacks it: nothing was fetched" true
+          (lacks "partial blame again" part G.blame_history_args);
+        Alcotest.(check bool) "the clone lacks the parent's version a commit's diff reads" true
+          (lacks "partial commit diff" part (diff_args ~commit:second ()));
+        Alcotest.(check bool) "the clone holds what a diff against HEAD reads" false
+          (lacks "partial HEAD diff" part (diff_args ()));
+        Alcotest.(check bool) "the full checkout holds every version" false
+          (lacks "full blame" repo G.blame_history_args);
+        Alcotest.(check bool) "a root commit's diff passes without a parent" false
+          (lacks "full root commit diff" repo (diff_args ~commit:first ()))))
+
 (* A directory reached through a link names where it led, for the routes
    to refuse a secret as they refuse its spelling. *)
 let test_a_git_view_names_where_a_link_led () =
@@ -1460,5 +1528,9 @@ let () =
             test_git_views_on_a_checkout
         ; Alcotest.test_case "a view names where a link led" `Quick
             test_a_git_view_names_where_a_link_led
+        ; Alcotest.test_case "the history listing's arguments and missing lines" `Quick
+            test_history_arguments_and_missing_lines
+        ; Alcotest.test_case "a partial clone lacks earlier contents" `Quick
+            test_a_partial_clone_lacks_earlier_contents
         ] )
     ]

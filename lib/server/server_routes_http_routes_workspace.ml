@@ -706,6 +706,32 @@ let sandbox_git_diff_args = function
       [ "show"; "--no-ext-diff"; "--no-textconv"; "--no-show-signature"; "--format="
       ; "--diff-merges=first-parent"; commit ]
 
+(* The file's earlier contents a sandbox view reads, listed by
+   [git rev-list --objects --missing=print], which marks each one the
+   checkout does not hold with a leading [?] and fetches nothing.
+
+   A partial clone holds only the contents it was asked for, and the
+   sandbox's Git does not fetch the rest. Asked for one it does not hold,
+   Git searches every promisor pack before it fails: 45 s on one Keeper's
+   checkout of 42,000 commits (12-05), past the read's 15 s. A full clone
+   fails the same search in 4 ms. Listing first costs one walk of the
+   file's history, 0.25 to 0.85 s on that size of history.
+
+   Blame reads every version on HEAD's history. A diff reads the named
+   revision's version, a commit's diff its first parent's too. [--no-walk]
+   lists the named commits alone, [--sparse] keeps one that did not change
+   the file (its version is still read), and [--ignore-missing] lets a root
+   commit's absent parent pass. The path goes last, from the sandbox's own
+   pathspec. *)
+let sandbox_blame_history_args = [ "rev-list"; "--objects"; "--missing=print"; "HEAD" ]
+
+let sandbox_diff_history_args = function
+  | Worktree_against base_ref ->
+      [ "rev-list"; "--objects"; "--missing=print"; "--no-walk"; "--sparse"; base_ref ]
+  | Commit_changes commit ->
+      [ "rev-list"; "--objects"; "--missing=print"; "--no-walk"; "--sparse"; "--ignore-missing"
+      ; commit; commit ^ "^1" ]
+
 (* The diff route's answer from Git's lines, wherever Git ran. *)
 let git_diff_payload diff_lines =
   match diff_lines with
@@ -1397,6 +1423,8 @@ type sandbox_read_failure =
   | Sandbox_no_git
   | Sandbox_keeper_unavailable
   | Sandbox_file_missing
+  | Sandbox_history_missing
+      (** The checkout lacks earlier contents of the file that the view reads. *)
   | Sandbox_git_failed of string
   | Sandbox_unreadable of string
 
@@ -1589,6 +1617,21 @@ let sandbox_file_view ~state ~name ~base ~path ~must_exist ~max_bytes args =
   in
   Ok (git_output_lines answer.git_output, sandbox_git_rel answer file_name)
 
+(* Whether [git rev-list --missing=print] named an object the checkout does
+   not hold: its lines for those start with [?], the others with a name. *)
+let history_missing lines = List.exists (fun line -> String.starts_with ~prefix:"?" line) lines
+
+(* A view of one file that first lists the earlier contents it reads
+   ([history]), and does not run when the checkout lacks any of them. *)
+let sandbox_file_view_with_history ~state ~name ~base ~path ~must_exist ~max_bytes ~history args =
+  let ( let* ) = Result.bind in
+  let* held, _ =
+    sandbox_file_view ~state ~name ~base ~path ~must_exist ~max_bytes:sandbox_git_list_max_bytes
+      history
+  in
+  if history_missing held then Error Sandbox_history_missing
+  else sandbox_file_view ~state ~name ~base ~path ~must_exist ~max_bytes args
+
 let respond_sandbox_failure ~site ~path ~repository_message request reqd = function
   | Sandbox_invalid_path -> json_response ~status:`Bad_request request reqd (json_error "Invalid path")
   | Sandbox_directory_unavailable ->
@@ -1601,6 +1644,13 @@ let respond_sandbox_failure ~site ~path ~repository_message request reqd = funct
   | Sandbox_keeper_unavailable ->
     json_response ~status:`Not_found request reqd (json_error "The selected workspace is unavailable")
   | Sandbox_file_missing -> json_response ~status:`Not_found request reqd (json_error "File not found")
+  | Sandbox_history_missing ->
+    json_response ~status:`Conflict request reqd
+      (Server_refusal.json
+         ~code:Server_refusal.Code.(Workspace Workspace_history_not_in_checkout)
+         ~fields:[ "ok", `Bool false ]
+         "The Keeper's checkout was cloned without some of this file's earlier contents, \
+          and they are not downloaded to show this view.")
   | Sandbox_git_failed detail | Sandbox_unreadable detail ->
     respond_sandbox_unreadable ~site ~path request reqd detail
 
@@ -1608,6 +1658,12 @@ module For_testing_sandbox_git = struct
   let sandbox_vetted = sandbox_vetted
   let sandbox_git_rel = sandbox_git_rel
   let git_output_lines = git_output_lines
+  let blame_history_args = sandbox_blame_history_args
+
+  let diff_history_args ~base_ref ~commit =
+    Result.map sandbox_diff_history_args (git_diff_target_of_params ~base_ref ~commit)
+
+  let history_missing = history_missing
 
   let catalog_answer ~base catalog =
     Result.map_error (fun _ -> "refused") (sandbox_catalog_answer ~base catalog)
@@ -2374,8 +2430,9 @@ let handle_git_blame_get
     match source with
     | `Sandbox name ->
       (match
-         sandbox_file_view ~state ~name ~base ~path:file_path ~must_exist:true
-           ~max_bytes:sandbox_git_text_max_bytes [ "blame"; "--porcelain"; "--no-textconv" ]
+         sandbox_file_view_with_history ~state ~name ~base ~path:file_path ~must_exist:true
+           ~max_bytes:sandbox_git_text_max_bytes ~history:sandbox_blame_history_args
+           [ "blame"; "--porcelain"; "--no-textconv" ]
        with
        | Ok (lines, rel) ->
          json_response_with_source ~status:`OK ~source request reqd
@@ -2387,7 +2444,7 @@ let handle_git_blame_get
        | Error
            (( Sandbox_invalid_path | Sandbox_directory_unavailable | Sandbox_repository_unavailable
             | Sandbox_no_git | Sandbox_keeper_unavailable | Sandbox_file_missing
-            | Sandbox_unreadable _ ) as failure) ->
+            | Sandbox_history_missing | Sandbox_unreadable _ ) as failure) ->
          respond_sandbox_failure ~site:"sandbox_blame" ~path:file_path
            ~repository_message:"No git repository under this scope owns that path" request reqd
            failure)
@@ -2467,7 +2524,7 @@ let handle_git_log_get
        | Error
            (( Sandbox_invalid_path | Sandbox_directory_unavailable | Sandbox_repository_unavailable
             | Sandbox_no_git | Sandbox_keeper_unavailable | Sandbox_file_missing
-            | Sandbox_unreadable _ ) as failure) ->
+            | Sandbox_history_missing | Sandbox_unreadable _ ) as failure) ->
          respond_sandbox_failure ~site:"sandbox_log" ~path:p
            ~repository_message:"No git repository under this scope owns that path" request reqd
            failure)
@@ -2548,8 +2605,9 @@ let handle_git_diff_get
     match source with
     | `Sandbox name ->
       (match
-         sandbox_file_view ~state ~name ~base ~path:file_path ~must_exist:false
-           ~max_bytes:sandbox_git_text_max_bytes (sandbox_git_diff_args target)
+         sandbox_file_view_with_history ~state ~name ~base ~path:file_path ~must_exist:false
+           ~max_bytes:sandbox_git_text_max_bytes ~history:(sandbox_diff_history_args target)
+           (sandbox_git_diff_args target)
        with
        | Ok (lines, rel) ->
          (match git_diff_payload lines with
@@ -2563,7 +2621,7 @@ let handle_git_diff_get
        | Error
            (( Sandbox_invalid_path | Sandbox_directory_unavailable | Sandbox_repository_unavailable
             | Sandbox_no_git | Sandbox_keeper_unavailable | Sandbox_file_missing
-            | Sandbox_unreadable _ ) as failure) ->
+            | Sandbox_history_missing | Sandbox_unreadable _ ) as failure) ->
          respond_sandbox_failure ~site:"sandbox_diff" ~path:file_path
            ~repository_message:"No git repository under this scope owns that path" request reqd
            failure)

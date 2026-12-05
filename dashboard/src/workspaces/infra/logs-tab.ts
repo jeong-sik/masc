@@ -136,13 +136,15 @@ function InstallationRows({ epoch }: { epoch: number }) {
   useEffect(() => () => abortRef.current?.abort(), [])
   const addonsObs = resourceCache.observe<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
   const installationIds = addonsObs.kind === 'value' ? installationIdsOf(addonsObs.data.configuration) : []
-  useEffect(() => {
+  // The id list is read when the box is first used, so opening the Logs tab
+  // sends no request beyond its own; the Add-ons tab fills the same entry.
+  const loadInstallationIds = () => {
     void resourceCache.fetch<LaneAddonsPayload>(
       LANE_ADDONS_CACHE_KEY,
       (signal) => apiGet<LaneAddonsPayload>(LANE_ADDONS_PATH, { signal, decode: decodeLaneAddonsPayload }),
       { ...LANE_ADDONS_CACHE_OPTIONS, reason: 'mount' },
     )
-  }, [])
+  }
 
   const read = (raw: string) => {
     abortRef.current?.abort()
@@ -181,6 +183,7 @@ function InstallationRows({ epoch }: { epoch: number }) {
           aria-label="installation 로그 찾기"
           placeholder="installation id (예: browser-ego) — 오늘·어제 로그 파일에서 찾기"
           list="logs-installation-ids"
+          onFocus=${loadInstallationIds}
           value=${draft}
           onInput=${(e: Event) => setDraft((e.target as HTMLInputElement).value)}
           style=${{ flex: '1 1 220px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', fontSize: 'var(--fs-12)', padding: 'var(--sp-1) var(--sp-2)' }}

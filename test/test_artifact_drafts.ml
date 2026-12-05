@@ -976,7 +976,7 @@ let test_typed_store_unavailable_causes () =
     (match cause with
      | Store.Fs_read _ -> ()
      | Store.Journal_admission _ | Store.Journal_tx _ | Store.Attachment_read _
-     | Store.Store_io _ ->
+     | Store.Journal_undecodable _ | Store.Store_io _ ->
        Alcotest.fail
          ("expected Fs_read inner cause, got: "
           ^ Store.store_unavailable_to_string cause))

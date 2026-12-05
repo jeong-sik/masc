@@ -2,7 +2,6 @@
 
 open Keeper_types
 open Keeper_meta_contract
-open Keeper_types_profile
 
 module Message_scope = Keeper_world_observation_message_scope
 
@@ -45,20 +44,6 @@ type board_unavailable =
 type 'a board_read =
   | Available of 'a
   | Unavailable of board_unavailable
-
-type replies_after_own_comment =
-  { comment_offset : int
-  ; oldest : Board.Comment_id.t
-  ; newer : Board.Comment_id.t list
-  }
-
-type comment_state =
-  [ `Never
-  | `No_new_external
-  | `New_external of replies_after_own_comment * string * string
-  ]
-
-type comment_status = comment_state board_read
 
 let board_read_operation_to_string = function
   | Get_post -> "get_post"
@@ -414,52 +399,17 @@ let match_observation
     { explicit_mention = false; matched_targets = [] }
 ;;
 
-(** Check whether this keeper has commented on a post, and which comments
-    came after the keeper's latest comment.
-    Uses actual comment stream as ground truth (no proxy like reply_count
-    or updated_at). A prior response is reconsidered only when a new external
-    comment arrives.
-
-    "After" is position in the thread as {!Board_dispatch.read_comments}
-    returns it, the same order the thread read pages through, so
-    [comment_offset] is an offset that read accepts and the replies are
-    exactly the comments from there to the end of the thread. *)
-let check_self_comment_status ~self_ids ~(post_id : string) : comment_status =
+(* The comment stream is the ground truth, not a proxy such as reply_count or
+   updated_at. *)
+let self_commented_on_post ~self_ids ~(post_id : string) : bool board_read =
   match Board_dispatch.read_comments_unchecked ~post_id with
   | Error error -> Unavailable { operation = Get_comments; post_id; error }
   | Ok comments ->
-    let latest_own_offset =
-      List.fold_left
-        (fun (offset, latest_own) (c : Board.comment) ->
-           let latest_own =
-             if Message_scope.is_self_author
-                  ~self_ids
-                  (Board.Agent_id.to_string c.author)
-             then Some offset
-             else latest_own
-           in
-           offset + 1, latest_own)
-        (0, None)
-        comments
-      |> snd
-    in
-    (match latest_own_offset with
-     | None -> Available `Never
-     | Some latest_own ->
-       (match List.filteri (fun offset _ -> offset > latest_own) comments with
-        | [] -> Available `No_new_external
-        | oldest :: newer ->
-          let newest =
-            List.fold_left (fun (_ : Board.comment) (c : Board.comment) -> c) oldest newer
-          in
-          Available
-            (`New_external
-               ( { comment_offset = latest_own + 1
-                 ; oldest = oldest.id
-                 ; newer = List.map (fun (c : Board.comment) -> c.id) newer
-                 }
-               , Board.Agent_id.to_string newest.author
-               , short_preview ~max_len:60 newest.content ))))
+    Available
+      (List.exists
+         (fun (c : Board.comment) ->
+            Message_scope.is_self_author ~self_ids (Board.Agent_id.to_string c.author))
+         comments)
 ;;
 
 (** Why a keeper woke for a board signal. Closed set replacing the prior
@@ -629,11 +579,7 @@ let reaction_touches_self_activity ~self_ids ~(signal : Board_dispatch.board_sig
       match self_authored_post ~self_ids ~post_id:signal.post_id with
       | Unavailable _ as unavailable -> unavailable
       | Available true -> Available true
-      | Available false ->
-        (match check_self_comment_status ~self_ids ~post_id:signal.post_id with
-         | Unavailable _ as unavailable -> unavailable
-         | Available `Never -> Available false
-         | Available (`No_new_external | `New_external _) -> Available true))
+      | Available false -> self_commented_on_post ~self_ids ~post_id:signal.post_id)
   | Board_dispatch.Board_post_created
   | Board_dispatch.Board_post_updated _
   | Board_dispatch.Board_comment_added _

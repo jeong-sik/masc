@@ -459,7 +459,7 @@ let test_query_boundary source base_path =
     let missing_comment_id = Board.Comment_id.to_string (Board.Comment_id.generate ()) in
     let module Signal = Keeper_world_observation_board_signal in
     let self_ids = [Option.get (Keeper_identity.Keeper_id.of_string "comments-source-reader")] in
-    let self_status = Signal.check_self_comment_status ~self_ids ~post_id in
+    let self_status = Signal.self_commented_on_post ~self_ids ~post_id in
     (match source with
      | Initial_missing | Present_empty ->
        Alcotest.(check bool) "legitimate empty source is complete" true
@@ -474,8 +474,8 @@ let test_query_boundary source base_path =
         | Ok _ -> Alcotest.fail "empty source returned an unknown comment");
        Alcotest.(check bool) "complete HTTP detail succeeds" true (detail_status ~reader post_id = `OK);
        Alcotest.(check bool) "complete empty source can establish no self comment" true
-         (match self_status with Signal.Available `Never -> true
-          | Signal.Available (`No_new_external | `New_external _) | Signal.Unavailable _ -> false)
+         (match self_status with Signal.Available false -> true
+          | Signal.Available true | Signal.Unavailable _ -> false)
      | Non_regular | Invalid_row | Torn_tail ->
        check_runtime_failure "MCP query refuses an incomplete source" result;
        Alcotest.(check bool) "failed tool read carries no complete page" true

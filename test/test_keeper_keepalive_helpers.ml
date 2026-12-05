@@ -1087,7 +1087,7 @@ let test_thread_signal_for_a_swept_post_delivers_nothing () =
        | None -> fail "sweptlane registry entry missing")
 ;;
 
-(* The author of a post is a thread participant. [check_self_comment_status]
+(* The author of a post is a thread participant. [self_commented_on_post]
    only looks for the keeper's own comments, so before the authorship check an
    answer to a keeper's question never reached the keeper that asked. Measured
    on the live Board: 72 of 98 external comments on Keeper posts did not wake

@@ -30,6 +30,10 @@ export interface AddonDeclarationCardProps {
   readonly sourcePath: string
   /** The declaration's `enabled` as the server last applied it. A saved file is applied on the server's next pass. */
   readonly enabled: boolean
+  /** What a card of this module last saved the file's `enabled` as, while the server has yet to read that file; else null. */
+  readonly written: boolean | null
+  /** Tells what a save wrote; null when the saved text does not say it in a form this reads. */
+  readonly onWritten: (enabled: boolean | null) => void
   /** Asks for the list again after a save. That read may still come before the pass that applies the file. */
   readonly onSaved: () => void
 }
@@ -53,13 +57,10 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
-  /** What this card last saved the file's `enabled` as, until the list shows the server applied it. */
-  const [written, setWritten] = useState<boolean | null>(null)
-  // The list caught up: from here it speaks for the file again, also when someone else changes it later.
-  if (written !== null && written === props.enabled) setWritten(null)
+  const { written } = props
   const awaitsServer = written !== null && written !== props.enabled
-  // The switch follows the file this card wrote, not a list that has yet to hear of it.
-  const enabledNow = awaitsServer ? written : props.enabled
+  // The switch follows the file as last written from here, not a list that has yet to hear of it.
+  const enabledNow = written ?? props.enabled
   const dirty = open && read !== null && draft !== read.sourceText
 
   const fetchDocument = async (): Promise<DeclarationDocument | null> => {
@@ -97,7 +98,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     setRead(res.value.document)
     setDraft(res.value.document.sourceText)
     const saved = enabledOf(res.value.document.sourceText)
-    setWritten(saved.ok ? saved.value : null)
+    props.onWritten(saved.ok ? saved.value : null)
     setNotice({ tone: 'ok', text: savedText(res.value) })
     pushShellToast(`${res.value.document.fileName} ${res.value.state === 'unchanged' ? '변경 없음' : '저장'}`, 'success')
     props.onSaved()

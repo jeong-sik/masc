@@ -85,6 +85,7 @@ function decodeDeclaration(raw: unknown, context: string): LaneAddonDeclaration 
     source_path: expectRequiredStringField(record, 'source_path', context),
     enabled: expectBooleanField(record, 'enabled', context),
     instance_id: expectNullableStringField(record, 'instance_id', context),
+    source_revision: expectOptionalStringField(record, 'source_revision', context),
     desired_revision: expectOptionalStringField(record, 'desired_revision', context),
     application: decodeApplication(record.application, `${context}.application`),
     title: expectOptionalStringField(record, 'title', context),

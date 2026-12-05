@@ -125,7 +125,8 @@ class Flow:
             # Material of a session that failed or was superseded while
             # reading is read again.
             position = next(i for i, other in enumerate(sessions) if other.session_id == session.session_id)
-            after = records.last_cursor(grant, [(other.outlined is not None, self._session_reads(other))
+            after = records.last_cursor(grant, [(other.outlined is not None,
+                                                  lambda other=other: self._session_reads(other))
                                                 for other in sessions[:position]])
             return {"after": after} if after is not None else {"after": None, "since": session.since}
 

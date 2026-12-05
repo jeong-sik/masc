@@ -340,7 +340,7 @@ class Flow:
 
         A cursor the host refused is skipped (records.last_cursor)."""
         position = next(i for i, session in enumerate(sessions) if session.session_id == session_id)
-        return records.last_cursor(grant, [(bool(session.posed), self._session_reads(session))
+        return records.last_cursor(grant, [(bool(session.posed), lambda session=session: self._session_reads(session))
                                            for session in sessions[:position]])
 
     def _next_read(self, session: q.Session, sessions: list[q.Session]) -> dict | None:

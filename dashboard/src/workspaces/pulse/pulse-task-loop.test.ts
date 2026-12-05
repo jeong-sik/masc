@@ -89,8 +89,11 @@ describe('pulse/pulse-task-loop', () => {
   })
 
   it('says what the rows leave out', () => {
-    expect(taskLoopNotes(reading)).toEqual([])
-    expect(taskLoopNotes({ ...reading, verdictsWithoutSubmission: 2, unreadableRows: 3 })).toEqual([
+    const answered: TaskLoopReading = { ...reading, afterRejection: { ...reading.afterRejection, unanswered: 0 } }
+    expect(taskLoopNotes(answered)).toEqual([])
+    // The waits leave out a rejection nobody has answered: it has no wait yet.
+    expect(taskLoopNotes(reading)).toEqual(['아직 답 없는 반려 1건은 위 시간에 들어 있지 않습니다.'])
+    expect(taskLoopNotes({ ...answered, verdictsWithoutSubmission: 2, unreadableRows: 3 })).toEqual([
       '판정 2건은 제출 기록이 이 기간보다 앞이라 시간을 재지 못했습니다.',
       '이벤트 3줄을 읽지 못해 빠졌습니다.',
     ])

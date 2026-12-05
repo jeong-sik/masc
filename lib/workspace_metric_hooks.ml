@@ -422,11 +422,7 @@ let install () =
                as [Runtime_native_tools.Program_defined] and reads no
                declaration for it (#36066 refuses undeclared keepers). *)
             ~required_native_posture:Runtime_native_tools.Native_none
-            (* These bounded authority results have no reader for a disposable
-               session blob. Keep their text on the wire, or fail explicitly
-               at the existing evidence ceiling instead of emitting a marker. *)
-            ~tool_result_projection:(Tool_output.Inline_up_to
-              {maximum_bytes=Tool_shard_limits.verification_evidence_max_bytes})
+            ~tool_result_projection:Verification_authority_tools.result_projection
             ~attempt_continuation
             ~on_runtime_attempt_error
             ~sw:review_sw

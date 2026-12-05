@@ -597,6 +597,10 @@ let log_call t ~name ~argument ~outcome =
        (lookup_outcome_label outcome))
 ;;
 
+let result_projection =
+  Tool_output.Inline_up_to { maximum_bytes = Tool_shard_limits.verification_evidence_max_bytes }
+;;
+
 (* [Keeper_tool_execution.t] carries the runtime's own disposition. A failed
    call has to reach the model as [Error]: handing back [raw_output] on both
    paths would let a build that never ran read like one that produced no
@@ -713,15 +717,11 @@ let run t tool ~args =
   in
   match t.producer_scope, tool with
   | Keeper_producer producer_meta, Read_file ->
-    (* The judge's results reach its model through
-       [Tool_bridge.agent_core_tool_of_masc]. The review loop passes no
-       projection of its own, so the bridge applies
-       [Tool_output.default_model_projection] and stores a longer result as a
-       blob. A page is held to that projection's ceiling. *)
+    (* The review loop sends the judge's results through [result_projection],
+       so a Read page is held to that projection's ceiling, the one the
+       bridge applies to it. *)
     let fits_ceiling text =
-      Tool_projection.within_ceiling
-        ~model_projection:Tool_output.default_model_projection
-        text
+      Tool_projection.within_ceiling ~model_projection:result_projection text
     in
     (match t.read_authority with
      | None -> Keeper_tool_filesystem_runtime.handle_read_file_with_outcome

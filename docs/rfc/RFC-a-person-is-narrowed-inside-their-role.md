@@ -36,7 +36,7 @@ related: ["keeper-events-reach-their-readers"]
 - **[결정]** 한 사람에 묶음은 하나다. `Delegated` grant 는 runtime 주인만 준다. 운영자 Keeper 를 사람별로 가르는 축은 두지 않는다. 묶음의 channel 은 늘 전부이고 화면에 보이지 않는다(운영자, 12-06, §8).
 - **[결정]** 묶음은 역할이 Member 인 동안만 쓴다. Admin 으로 올려도 붙은 채 남고, 관리자를 거두면 다시 쓴다. 묶음을 지우는 409 는 지워지지 않은 사람(활성·비활성)을 센다(운영자, 12-06, §8).
 - **[제안]** 권한 묶음(`Permission_set`)은 권한의 부분집합 하나와 `Authorization_scope` 하나를 담는다. Admin 이 만들고 사람에게 붙인다. 묶음이 없는 사람은 지금과 똑같다.
-- **[제안]** 도구 층은 `역할의 권한 ∩ 묶음의 권한` 으로, runtime 층은 지금의 교집합에 묶음의 범위를 하나 더 넣어 판단한다. 새 판단 함수를 만들지 않는다. 도구 층의 집합은 인증할 때 한 번 만들고, 역할로 권한을 보는 세 자리(HTTP·MCP·여러 계정 binding)가 같이 읽는다(§1.1, §2.3).
+- **[제안]** 도구 층은 `역할의 권한 ∩ 묶음의 권한` 으로, runtime 층은 지금의 교집합에 묶음의 범위를 하나 더 넣어 판단한다. 새 판단 함수를 만들지 않는다. 도구 층의 집합은 인증할 때 한 번 만들고, 역할로 권한을 보는 네 자리(HTTP·MCP·여러 계정 binding·놀이방)가 같이 읽는다(§1.1, §2.3).
 - **[제안]** 사람별 모델 제한은 두 가지를 붙여 만든다. 하나는 묶음 범위의 `runtimes` 이고, 다른 하나는 runtime 주인이 `Delegated` grant 를 주는 길이다(Q2).
 - **[하지 않음]** JSON 정책 언어, 명시적 Deny, 조건문, 역할보다 큰 권한을 주는 묶음은 만들지 않는다(§5).
 
@@ -51,10 +51,12 @@ related: ["keeper-events-reach-their-readers"]
   - Player: `CanPlayMachine` 하나다.
 - 도구마다 필요한 권한이 하나 있다(`Tool_catalog.registered_metadata`). catalog 에 없는 도구는 거절된다(`Auth.authorize_tool_for_principal`).
 - PAT 는 이 위에서 좁히기만 한다. 권한을 effect 로 옮겨 PAT 범위의 `allowed_effects` 에 있는지 본다(`Auth.pat_effect_of_permission`). `CanInit`·`CanReset`·`CanAdmin` 은 PAT 로는 못 쓴다.
-- 사람의 역할로 권한을 보는 자리는 셋이다(main `b2a958d76ef`). 셋 다 `Masc_domain.has_permission 역할 권한` 을 부른다.
+- 사람의 역할로 권한을 보는 자리는 넷이다(main `e8d47b81609` 에서 `git grep has_permission` 으로 센 9곳 중 판정하는 자리). 넷 다 `Masc_domain.has_permission 역할 권한` 을 부른다.
   - HTTP 경로(Dashboard·TUI): `Auth_gate.holds`(`lib/auth_gate.ml`). `Auth_gate.need_of` 가 경로마다 필요한 권한을 정하고 이 함수가 판정한다. 운영자 Keeper 읽기(`Server_auth_context.in_operator_keeper_pool`)도 이 함수로 `CanReadState` 를 본다.
   - MCP 도구: `Auth.authorize_permission_for_role` 와 `Auth.authorize_tool_for_principal`(`lib/mcp_server_eio_execute.ml`, `lib/mcp_server_eio_protocol.ml`). 이 경로의 `Auth.request_principal` 은 `Auth_gate.authenticated` 에서 만든다(`Auth.request_principal_of_auth_gate`).
   - 여러 계정 Dashboard binding: `Server_auth_context.multi_account_binding_active` 가 authz 상태에서 역할을 다시 정해 판정한다(machine stream, provider dispatch).
+  - 놀이방 접속·갱신·행동: `Play_room_presence.permitted`(`lib/play/play_room_presence.ml`)가 `CanPlayMachine` 을 역할로 본다. 부르는 곳은 `Server_play_room_events.connect`·`renew`(SSE 클라이언트의 역할을 넘긴다)와 `Server_routes_http_routes_play_room.perform_http`(`~role`)다. Member 경로만 묶음과 닿는다. Player 에는 묶음을 붙이지 않는다.
+- 판정이 아닌 자리도 하나 있다. L1 보기 API 의 `held` 표시(`lib/auth/login_member_routes.ml`)는 권한마다 역할이 가졌는지를 보여 준다. L3 에서 이 표시도 같은 집합을 읽는다(§4).
 - 묶음과 닿지 않는 자리도 있다. `CanAdmin` 만 보는 자리(예: `verify_delete_session_owner`)는 바뀌지 않는다. Member 는 원래 `CanAdmin` 이 없고, 묶음은 Admin 에게 쓰이지 않는다(§2.2). Player 와 서비스 credential 에는 묶음을 붙이지 않는다.
 
 ### 1.2 runtime 층
@@ -125,7 +127,7 @@ end
 - 도구 층: 저장된 역할이 Member 이고 묶음이 붙어 있으면 `허용 = permissions_for_role 역할 ∩ 묶음.permissions` 이다. 그 밖에는 지금과 같다(`permissions_for_role 역할`).
   - 이 집합은 요청을 인증할 때 한 번 만든다. `Auth_gate.authenticated` 가 그 집합을 담고, `Auth.request_principal` 은 만들 때 옮겨 받는다. 호출마다 묶음을 찾지 않는다.
   - 만드는 함수는 하나다. authz 상태, principal, 저장된 역할을 받아 집합을 낸다. `multi_account_binding_active` 도 이 함수를 부른다.
-  - §1.1 의 세 자리는 `has_permission 역할 권한` 대신 이 집합을 읽는다. 한 자리만 바꾸면 그 길만 좁혀진다. 예를 들어 MCP 만 바꾸면 「읽기만」 묶음이 붙은 사람이 Dashboard 에서 Task 를 그대로 만든다.
+  - §1.1 의 네 자리는 `has_permission 역할 권한` 대신 이 집합을 읽는다. 놀이방은 `role` 대신 인증한 사람의 집합을 받는다. 한 자리만 바꾸면 그 길만 좁혀진다. 예를 들어 MCP 만 바꾸면 「읽기만」 묶음이 붙은 사람이 Dashboard 에서 Task 를 그대로 만든다.
 - PAT 는 지금처럼 그 위에서 effect 로 한 번 더 좁힌다.
 - runtime 층: `within_limits` 의 교집합에 `묶음.scope` 를 하나 더 넣는다. 출처는 맡긴 사람의 묶음이고, 맡긴 사람의 저장된 역할이 Member 일 때만 넣는다. 실행하는 Keeper 는 사람의 정책(`Delegate_policy`)으로 이미 좁혀진다.
 - 거절 이유는 새로 하나 둔다. 도구 층은 `Forbidden { action = "<tool> (permission set <name> lacks <permission>)" }`, runtime 층은 지금의 `Runtime_out_of_scope`·`Channel_out_of_scope`·`Effects_out_of_scope` 를 그대로 쓴다. 다만 어느 출처가 잘랐는지 함께 적는다.
@@ -170,7 +172,7 @@ L1 이 이 RFC 보다 먼저 들어간다. 지금 판단을 그대로 보여 준
 
 - `GET /api/v1/auth/members/<id>/access` (Admin, #57355): 역할, 행동할 수 있는지(`acts`), 권한 10개마다 역할이 가졌는지와 그 권한이 필요한 도구 이름, 가진 runtime 과 Self grant 의 effect, 가진 Keeper, 열린 PAT 수.
 - `GET /api/v1/auth/members/<id>/access?tool=<name>`: 그 도구를 쓸 수 있는지와 이유. 답은 실제 판단 함수(`Auth.authorize_tool_for_principal`)가 낸다. 화면이 따로 계산하지 않는다.
-- 묶음이 들어오면(L3) 같은 답에 붙은 묶음과, 묶음이 자른 권한을 더한다.
+- 묶음이 들어오면(L3) 같은 답에 붙은 묶음과, 묶음이 자른 권한을 더한다. 권한마다의 `held` 도 역할 대신 §2.3 의 집합을 읽는다.
 
 ## 5. 하지 않는 것
 
@@ -193,7 +195,7 @@ L1 이 이 RFC 보다 먼저 들어간다. 지금 판단을 그대로 보여 준
 | L6 | 묶음 화면: 만들기·고치기·붙이기, 사람 행에 묶음 표시 | 없음 | L2·L3 |
 
 - L3·L4 는 각각 "묶음이 붙은 사람만 판단이 바뀐다" 를 시험으로 보인다. 묶음이 없는 사람의 판단이 그대로인지도 같은 시험에서 확인한다.
-- L3 의 시험은 §1.1 의 세 자리를 모두 지난다. MCP `tools/call` 하나, HTTP 경로 하나(예: Dashboard 에서 Task 만들기), 운영자 Keeper 읽기 하나(`operator_keepers = "everyone"` 에서 `CanReadState` 를 뺀 묶음)를 넣는다.
+- L3 의 시험은 §1.1 의 네 자리를 모두 지난다. MCP `tools/call` 하나, HTTP 경로 하나(예: Dashboard 에서 Task 만들기), 운영자 Keeper 읽기 하나(`operator_keepers = "everyone"` 에서 `CanReadState` 를 뺀 묶음), 놀이방 행동 하나(`CanPlayMachine` 을 뺀 묶음)를 넣는다.
 - L3 는 묶음이 붙은 Member 를 Admin 으로 올리면 좁힘이 풀리고, 관리자를 거두면 좁힘이 돌아오는지도 시험한다. L2 는 비활성인 사람에게 붙은 묶음을 지우면 409 인지, 지운 사람의 붙이기가 replay 뒤에 남지 않는지 시험한다.
 - L5 는 grant 를 받은 사람이 받은 runtime 만 쓰고 다른 runtime 은 못 쓰는지, 거둔 뒤에는 못 쓰는지 시험으로 확인한다.
 
@@ -216,6 +218,8 @@ L1 이 이 RFC 보다 먼저 들어간다. 지금 판단을 그대로 보여 준
 - **Q6. 묶음을 지우는 409 는 누구를 세나?** 지워지지 않은 사람 모두다. 활성인 사람만 세면, 비활성인 사람을 다시 켤 때 그 사람이 역할 전체로 넓어진다(§2.4).
 
 ## 9. 재지 못한 것
+
+- 역할로 권한을 보는 자리(§1.1)는 main `e8d47b81609` 에서 `git grep -n has_permission -- lib bin` 으로 셌다(`types_auth` 의 정의와 `runtime_antigravity` 의 같은 이름 함수는 뺐다). 9곳 중 판정 자리가 넷, `CanAdmin` 만 보는 자리가 하나, 보기 표시가 하나다. L3 를 시작할 때 같은 명령으로 다시 센다.
 
 - 운영 설치에 지금 몇 명이 들어와 있는지 세지 않았다. 셀 때는 Admin 세션으로 `GET /api/v1/auth/members` 를 읽는다.
 - 권한마다 도구가 몇 개인지 세지 않았다. catalog 는 실행 중에 도구 정의를 모아 만들어져 소스만으로 세기 어렵다. L1 의 보기 API 가 이 수를 답한다.

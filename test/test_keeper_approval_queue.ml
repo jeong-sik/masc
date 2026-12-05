@@ -3918,7 +3918,7 @@ let test_exact_binding_codec_validates_entry_identity () =
          (run_exact_transition AQ.bind_summary_exact_attempt identity);
        let snapshot = read_pending_snapshot ~base_path in
        let open Yojson.Safe.Util in
-       Alcotest.(check int) "v13 snapshot" 13 (snapshot |> member "version" |> to_int);
+       Alcotest.(check int) "v14 snapshot" 14 (snapshot |> member "version" |> to_int);
        let exact_json =
          snapshot
          |> member "pending"
@@ -7575,7 +7575,10 @@ let test_mutations_append_rows_and_a_restart_replays_them () =
 ;;
 
 (* Rows are bounded by the entries they describe: once they outnumber twice
-   the entries, the write rewrites the snapshot and empties the log. *)
+   the entries, the write rewrites the snapshot and empties the log. A
+   resolution is three rows for its one entry: the pending entry removed, the
+   delivery journaled before the ledger append, and the same delivery once the
+   ledger holds its Resolved row (#52946). *)
 let test_rows_past_the_ratio_rewrite_the_snapshot () =
   let base_path = temp_dir () in
   let keeper_name = "queue-append-compaction" in
@@ -7592,12 +7595,23 @@ let test_rows_past_the_ratio_rewrite_the_snapshot () =
        (match aq_resolve ~base_path ~id ~decision:Rule_types.Decision.Approve with
         | Ok () -> ()
         | Error error -> Alcotest.fail (AQ.resolve_error_to_string error));
-       (* One entry moved from pending to delivery: two rows for one entry. *)
-       Alcotest.(check int) "resolution appended two rows" 2 (log_row_count ~base_path);
+       (* Three rows for one entry cross the ratio: the resolution rewrote the
+          snapshot with the delivery and emptied the log. *)
+       Alcotest.(check int) "resolution crossed the ratio and emptied the log" 0
+         (log_row_count ~base_path);
        Alcotest.(check (list string))
-         "snapshot file still lists the entry as pending"
-         [ id ]
+         "rewritten snapshot lists no pending entry"
+         []
          (snapshot_file_ids ~base_path "pending");
+       Alcotest.(check (list string))
+         "rewritten snapshot carries the delivery"
+         [ id ]
+         (snapshot_file_ids ~base_path "deliveries");
+       let open Yojson.Safe.Util in
+       Alcotest.(check int)
+         "the resolution's rewrite is generation 2"
+         2
+         (read_pending_snapshot_file ~base_path |> member "generation" |> to_int);
        (match
           AQ.consume_approved_resolution
             ~base_path
@@ -7610,27 +7624,17 @@ let test_rows_past_the_ratio_rewrite_the_snapshot () =
         | Ok (Masc.Keeper_approval_queue_result.Consumption_already_committed | Masc.Keeper_approval_queue_result.Consumption_not_matching) ->
           Alcotest.fail "grant consumption did not commit"
         | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.grant_error_to_string error));
-       (* A third row for one entry crosses the ratio: the snapshot is
-          rewritten with the consumed delivery and the log is empty. *)
-       Alcotest.(check int) "log emptied by the rewrite" 0 (log_row_count ~base_path);
-       Alcotest.(check (list string))
-         "snapshot file now carries the consumption tombstone"
-         [ id ]
-         (snapshot_file_ids ~base_path "deliveries");
-       let open Yojson.Safe.Util in
-       Alcotest.(check int)
-         "second rewrite is generation 2"
-         2
-         (read_pending_snapshot_file ~base_path |> member "generation" |> to_int);
-       Alcotest.(check bool)
-         "tombstone is consumed"
-         true
-         (read_pending_snapshot_file ~base_path
-          |> member "deliveries"
-          |> to_list
-          |> List.hd
-          |> member "grant_consumed"
-          |> to_bool))
+       (* The consumption is one row for one entry, under the ratio: it is
+          appended, the snapshot file keeps the unconsumed delivery, and the
+          durable view applies the row. *)
+       Alcotest.(check int) "consumption appended one row" 1 (log_row_count ~base_path);
+       let consumed json =
+         json |> member "deliveries" |> to_list |> List.hd |> member "grant_consumed" |> to_bool
+       in
+       Alcotest.(check bool) "the snapshot file's delivery is not consumed yet" false
+         (consumed (read_pending_snapshot_file ~base_path));
+       Alcotest.(check bool) "the durable view shows the consumption" true
+         (consumed (read_pending_snapshot ~base_path)))
 ;;
 
 (* A row whose durable append did not finish leaves a final line without its
@@ -7674,9 +7678,9 @@ let test_replay_outcome_preserves_durable_delivery_identity_for_log_deltas () =
     let input = `Assoc [ "target", `String "replay-identity" ] in
     let approval_id, _ = approve_with_wake ~base_path ~keeper_name ~input in
     consume_grant_exn ~base_path ~keeper_name ~input approval_id;
-    (* Consumption crossed the compaction ratio and rewrote the snapshot,
-       leaving the log empty. *)
-    Alcotest.(check int) "log emptied after consumption compaction" 0 (log_row_count ~base_path);
+    (* The rows the lifecycle left so far; the checks below count what each
+       later write adds. *)
+    let rows_before = log_row_count ~base_path in
     let output_ref = store_replay_artifact ~base_path "replay identity result" in
     (match
        AQ.record_consumed_resolution_replay
@@ -7694,18 +7698,19 @@ let test_replay_outcome_preserves_durable_delivery_identity_for_log_deltas () =
     let second_id = submit ~base_path ~keeper_name ~input:(`Assoc [ "target", `String "second" ]) in
     Alcotest.(check int)
       "post-replay submit appends only the new pending entry row"
-      1
+      (rows_before + 1)
       (log_row_count ~base_path);
     (* Restart with the queued wake still unacknowledged so the consumed
        delivery with its replay outcome is loaded and retained via
        attach_replay_results. *)
     let report = reinstall_exn ~base_path in
     Alcotest.(check int) "retained delivery is not retired while wake is queued" 0 report.retired_deliveries;
+    let rows_before_third = log_row_count ~base_path in
     let third_id = submit ~base_path ~keeper_name ~input:(`Assoc [ "target", `String "third" ]) in
     ignore (second_id, third_id);
     Alcotest.(check int)
       "post-restart submit after attach_replay_results appends only one row"
-      2
+      (rows_before_third + 1)
       (log_row_count ~base_path))
 ;;
 

@@ -124,26 +124,55 @@ export function credentialSourceLabel(source: ProviderCredentialSource): string 
   }
 }
 
+/** The input and cache reads of the rows that reported both: a cache hit
+ *  ratio is `cache_read_tokens / input_tokens` over these pairs only
+ *  (`cached_input` on the wire). */
+export interface PairedCacheInput {
+  readonly input_tokens: number
+  readonly cache_read_tokens: number
+  readonly sample_count: number
+}
+
+/** One bucket of a runtime's history: the turns that ended in it and the
+ *  readings that settled in it. Token sums are null when no row in the
+ *  bucket reported that count. */
+export interface RuntimeMetricBucket {
+  readonly ts_start: number
+  readonly entry_count: number
+  readonly error_count: number
+  readonly input_tokens: number | null
+  readonly output_tokens: number | null
+  readonly cache_read_tokens: number | null
+  readonly cached_input: PairedCacheInput | null
+}
+
 export interface RuntimeCallMetricRow {
   readonly runtime_id: string
+  /** Turns. A turn's requests are its readings. */
   readonly entry_count: number
+  readonly reading_count: number
   readonly success_count: number
   readonly error_count: number
   readonly total_tool_calls: number
   readonly total_input_tokens: number | null
   readonly total_output_tokens: number | null
   readonly total_cache_read_tokens: number | null
+  readonly cached_input: PairedCacheInput | null
   readonly total_cost_usd: number | null
   readonly p50_latency_ms: number | null
   readonly p95_latency_ms: number | null
+  readonly buckets: readonly RuntimeMetricBucket[]
 }
 
 export type RuntimeMetrics24hSnapshot =
   | {
       readonly state: 'ready'
       readonly windowMinutes: number
+      /** 0 when the server sent no buckets. */
+      readonly bucketMinutes: number
       readonly observedAt: number
       readonly attributedEntries: number
+      readonly attributedReadings: number
       readonly unattributedEntries: number
       readonly runtimes: readonly RuntimeCallMetricRow[]
     }
@@ -242,6 +271,40 @@ function nonNegativeInt(val: unknown): number {
   return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.trunc(val) : 0
 }
 
+function countOrNull(val: unknown): number | null {
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.trunc(val) : null
+}
+
+function decodePairedCacheInput(raw: unknown): PairedCacheInput | null {
+  if (!isJsonRecord(raw)) return null
+  const input = countOrNull(raw.input_tokens)
+  const cacheRead = countOrNull(raw.cache_read_tokens)
+  const samples = countOrNull(raw.sample_count)
+  if (input === null || cacheRead === null || samples === null) return null
+  return { input_tokens: input, cache_read_tokens: cacheRead, sample_count: samples }
+}
+
+function decodeMetricBuckets(raw: unknown): readonly RuntimeMetricBucket[] {
+  if (!Array.isArray(raw)) return []
+  const buckets: RuntimeMetricBucket[] = []
+  for (const item of raw) {
+    if (!isJsonRecord(item)) continue
+    const start = finiteNumber(item.ts_start)
+    // A bucket without its start belongs to no hour.
+    if (start === null) continue
+    buckets.push({
+      ts_start: start,
+      entry_count: nonNegativeInt(item.entry_count),
+      error_count: nonNegativeInt(item.error_count),
+      input_tokens: countOrNull(item.input_tokens),
+      output_tokens: countOrNull(item.output_tokens),
+      cache_read_tokens: countOrNull(item.cache_read_tokens),
+      cached_input: decodePairedCacheInput(item.cached_input),
+    })
+  }
+  return buckets
+}
+
 /** Decode GET /api/v1/runtime/metrics without inventing numbers on unavailable or empty payloads. */
 export function decodeRuntimeMetrics24h(raw: unknown): RuntimeMetrics24hSnapshot {
   if (!isJsonRecord(raw)) {
@@ -270,22 +333,27 @@ export function decodeRuntimeMetrics24h(raw: unknown): RuntimeMetrics24hSnapshot
     runtimes.push({
       runtime_id: runtimeId,
       entry_count: nonNegativeInt(item.entry_count),
+      reading_count: nonNegativeInt(item.reading_count),
       success_count: nonNegativeInt(item.success_count),
       error_count: nonNegativeInt(item.error_count),
       total_tool_calls: nonNegativeInt(item.total_tool_calls),
       total_input_tokens: finiteNumber(item.total_input_tokens),
       total_output_tokens: finiteNumber(item.total_output_tokens),
       total_cache_read_tokens: finiteNumber(item.total_cache_read_tokens),
+      cached_input: decodePairedCacheInput(item.cached_input),
       total_cost_usd: finiteNumber(item.total_cost_usd),
       p50_latency_ms: finiteNumber(item.p50_latency_ms),
       p95_latency_ms: finiteNumber(item.p95_latency_ms),
+      buckets: decodeMetricBuckets(item.buckets),
     })
   }
   return {
     state: 'ready',
     windowMinutes: nonNegativeInt(history.window_minutes) || 1440,
+    bucketMinutes: nonNegativeInt(history.bucket_minutes),
     observedAt: finiteNumber(history.observed_at) ?? 0,
     attributedEntries: nonNegativeInt(history.attributed_entries),
+    attributedReadings: nonNegativeInt(history.attributed_readings),
     unattributedEntries: nonNegativeInt(history.unattributed_entries),
     runtimes,
   }

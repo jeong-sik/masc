@@ -407,8 +407,9 @@ can produce a partial track list.
 In the browser the project opens as an arrangement: a ruler in bars under the
 project's time signatures, the tempo curve, markers, and every audio event,
 audio part and MIDI part at its place. A MIDI part shows its notes over the
-part's pitch range. An audio event carries its own name and, if it has one,
-its color from the project's event colors. Its fades are drawn as lines, and
+part's pitch range. An audio event is labelled as Cubase labels it: by its
+clip's name, or by its own name with the clip's in brackets once the two
+differ. It takes its color, if it has one, from the project's event colors. Its fades are drawn as lines, and
 its wave is drawn at the volume its event volume and fades give it. A muted
 event is drawn grey. Pointing at an event shows its bar position, clock time
 and, for audio, its file, length, volume and fade lengths, or for a MIDI part

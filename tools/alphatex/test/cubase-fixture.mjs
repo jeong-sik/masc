@@ -129,7 +129,8 @@ export function cubaseProject(width, { tempo = [[120, 0, 0, 0]], signatures = [[
     },
     midi: (status, start, data1, data2, channel = 0) => a.put(uint(status, 1), midiFields(start, channel, data1, data2, ['GLFX'])),
     smf: () => { a.put(uint(0, 1)); return a.object('MSmfEvent', () => a.put(Buffer.alloc(45))) },
-    track: (type, name, events, node = 'MListNode') => a.object(type, () => {
+    // A track; after its node come its attributes, with its color if given.
+    track: (type, name, events, node = 'MListNode', { color } = {}) => a.object(type, () => {
       a.put(Buffer.alloc(26))
       a.object(node, () => {
         a.put(string(name))
@@ -137,6 +138,8 @@ export function cubaseProject(width, { tempo = [[120, 0, 0, 0]], signatures = [[
         a.put(uint(events.length))
         for (const event of events) event()
       })
+      if (color === undefined) a.put(uint(0))
+      else a.put(uint(1), Buffer.from('braF'), uint(1, 2), uint(color, 8))
     }),
     clip: (name, file) => a.object('PAudioClip', () => {
       a.put(string(name), uint(10), float(1 / 48000), uint(1))

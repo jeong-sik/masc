@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { inspectCubaseProject } from '../studio-web/cubase-project.mjs'
 import { curveAt, eventGain } from '../studio-web/cubase-event-details.mjs'
+import { cubaseTrackColor, eventName } from '../studio-web/cubase-arrange.mjs'
 import { cubaseProject, defaultEventColors, float, uint } from './cubase-fixture.mjs'
 
 const second = 48000
@@ -86,12 +87,25 @@ for (const width of [4, 8]) {
     assert.deepEqual(result.tracks[0].events.map(e => [e.name, e.muted]), [['Muted', true], ['Playing', false]])
   })
 
-  test('gives colors as unknown where a project holds two different lists' + bits, () => {
+  test('reads a track\'s color, and leaves a track without one uncolored' + bits, () => {
+    const result = song(width, {}, w => {
+      w.a.put(uint(2))
+      w.track('MAudioTrackEvent', 'Colored', [], 'MListNode', { color: 8 })
+      w.track('MAudioTrackEvent', 'Plain', [])
+    })
+    const [colored, plain] = result.tracks
+    assert.deepEqual([colored.colorIndex, 'colorIndex' in plain, result.timelineComplete], [8, false, true])
+    assert.equal(cubaseTrackColor(result, colored, 'studio'), '#30cccc')
+    assert.equal(cubaseTrackColor(result, plain, 'studio'), '#929395')
+    assert.equal(cubaseTrackColor({ eventColors: null }, colored, 'studio'), 'studio')
+  })
+
+  test('draws with the first of a project\'s two color lists' + bits, () => {
+    // Older projects keep an older color set first and a newer default second;
+    // Cubase draws with the first.
     const alternateColors = defaultEventColors.map(c => (c ^ 0x010101) >>> 0)
-    const uncolored = song(width, { alternateColors }, audioTrack(w => [() => w.audio(0, second, 0, () => w.clip('A', 'a.wav'))]))
-    assert.deepEqual([uncolored.eventColors, uncolored.timelineComplete], [null, true])
     const colored = song(width, { alternateColors }, audioTrack(w => [() => w.audio(0, second, 0, () => w.clip('A', 'a.wav'), { color: 1 })]))
-    assert.deepEqual([colored.eventColors, colored.tracks[0].events[0].colorIndex, colored.timelineComplete], [null, 1, false])
+    assert.deepEqual([colored.eventColors[1], colored.tracks[0].events[0].colorIndex, colored.timelineComplete], ['#e57636', 1, true])
     const missing = song(width, { colors: null }, audioTrack(w => [() => w.audio(0, second, 0, () => w.clip('A', 'a.wav'))]))
     assert.deepEqual([missing.eventColors, missing.timelineComplete], [null, false])
   })
@@ -111,4 +125,13 @@ test('an event plays at its volume, shaped by its fades', () => {
   assert.equal(curveAt([[0, 0], [10, 1]], 20), 1)
   const ramp = Array.from({ length: 1001 }, (_, i) => [i, i / 1000])
   assert.equal(curveAt(ramp, 250.5), 0.2505)
+})
+
+test('an audio event is labelled by its clip, and by its own name too once they differ', () => {
+  const clip = { name: 'Vocal_03' }
+  assert.equal(eventName({ type: 'audio', name: 'Take 1', clip }), 'Take 1 (Vocal_03)')
+  assert.equal(eventName({ type: 'audio', name: 'Vocal_03', clip }), 'Vocal_03')
+  assert.equal(eventName({ type: 'audio', name: '', clip }), 'Vocal_03')
+  assert.equal(eventName({ type: 'audio', clip }), 'Vocal_03')
+  assert.equal(eventName({ type: 'midi-part', name: 'Riff' }), 'Riff')
 })

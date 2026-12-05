@@ -1,15 +1,16 @@
 /**
- * Infra L1 Tab 1: Sandboxes
+ * Infra > Sandboxes: MicroVM guests, SSH pools, Docker Keepers, host storage
+ * and volume GC, from GET /api/v1/infra/sandboxes. The probe button posts to
+ * /api/v1/infra/sandboxes/probe.
  *
- * - GET /api/v1/infra/sandboxes (V2Envelope per #36)
- * - Displays probe_state, shim_parity, MicroVM guests, SSH pools (+ unbound keepers,
- *   honestly formatting ssh_active_sessions: null as "미보고"!), Docker keepers,
- *   Volume GC / Host storage, unobserved_reasons, and POST /api/v1/infra/sandboxes/probe trigger.
+ * What needs a hand comes first: a disk warning, a failed probe, a shim that
+ * differs from the server, and SSH Keepers with no endpoint. The counts, the
+ * tables and the reports follow (RFC runtime-and-infra-screens D5).
  */
 
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { html } from 'htm/preact'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 import {
   apiGetV2,
   apiMutate,
@@ -18,282 +19,212 @@ import {
   currentSessionEpoch,
   formatObserved,
   isEpochCurrent,
-  observedUnreported,
-  observedValue,
   resourceCache,
   sessionEpoch,
 } from '../../core'
-import { DataTable, RefreshButton, StructuredPayloadView, type DataTableColumn } from '../../components/primitives'
-import { KeeperBadge } from '../../components/keeper-badge'
-import {
-  expectOptionalArrayField,
-  expectRecordElements,
-  expectRequiredRecordField,
-  expectWireRecord,
-  isJsonRecord,
-} from '../../lib/wire-decode'
+import { RefreshButton, StructuredPayloadView } from '../../components/primitives'
 import { pushShellToast } from '../../shell/shell-state'
+import { DiskWarningLine } from './disk-warning'
 import { HostStorageCard } from './host-storage-card'
+import { Ago } from './repos-sections'
 import {
-  formatUnixTs,
-  type InfraDockerKeeper,
-  type InfraMicroVmGuest,
-  type InfraSandboxesData,
-  type InfraShimParity,
-  type InfraSshPool,
-  type InfraSshUnboundKeeper,
-  type WorkspaceViewProps,
-} from './types'
+  decodeSandboxFleet,
+  microVmSegments,
+  probeWord,
+  reasonWord,
+  runningGuests,
+  scopeWord,
+  shimNeedsAction,
+  shimWord,
+  volumeGcWord,
+  wordKey,
+  type SandboxFleet,
+  type SandboxFleetRead,
+  type ShimParity,
+  type Unobserved,
+} from './sandboxes-model'
+import { DockerTable, MicroVmTable, SshPoolTable, UnboundTable, WordPill, WordText } from './sandboxes-tables'
+import { formatUnixTs, type WorkspaceInspectPayload, type WorkspaceViewProps } from './types'
+import './sandboxes.css'
 
-function parityBadgeStyle(status: string) {
-  switch (status) {
-    case 'matched':
-      return { background: 'var(--ok-soft)', border: '1px solid var(--ok-border)', color: 'var(--ok-fg)' }
-    case 'mismatch':
-      return { background: 'var(--err-soft)', border: '1px solid var(--err-border)', color: 'var(--err-fg)' }
-    case 'undeclared':
-      return { background: 'var(--idle-soft)', border: '1px solid var(--idle-border)', color: 'var(--fg-3)' }
-    case 'unavailable':
-      return { background: 'var(--warn-soft)', border: '1px solid var(--warn-border)', color: 'var(--warn-fg)' }
-    default:
-      return { background: 'var(--bg-2)', border: '1px solid var(--line-2)', color: 'var(--fg-2)' }
-  }
+const SANDBOXES_KEY = 'infra:sandboxes'
+const SANDBOXES_TTL_MS = 15_000
+const PERCENT = 100
+
+/** A mismatch without a server mark says so: that is why the two differ. */
+function serverMark(shim: ShimParity): readonly string[] {
+  if (shim.serverIdentity !== null) return [`서버 빌드 ${shim.serverIdentity}`]
+  const mismatch = shim.status.kind === 'known' && shim.status.code === 'mismatch'
+  return mismatch ? ['서버 빌드 표시 없음'] : []
 }
 
-function presenceStyle(presence: string) {
-  switch (presence) {
-    case 'present':
-    case 'running':
-      return { background: 'var(--ok-soft)', border: '1px solid var(--ok-border)', color: 'var(--ok-fg)' }
-    case 'probe_pending':
-      return { background: 'var(--info-soft)', border: '1px solid var(--info-border)', color: 'var(--info-fg)' }
-    case 'absent':
-    case 'stopped':
-      return { background: 'var(--idle-soft)', border: '1px solid var(--idle-border)', color: 'var(--fg-3)' }
-    case 'unavailable':
-    case 'error':
-      return { background: 'var(--warn-soft)', border: '1px solid var(--warn-border)', color: 'var(--warn-fg)' }
-    default:
-      return { background: 'var(--bg-2)', border: '1px solid var(--line-1)', color: 'var(--fg-2)' }
-  }
+/** The build marks the shim and the server declared, and why the check
+ *  failed. Open by default while the shim needs a hand. */
+function ShimDisclosure(props: { readonly shim: ShimParity; readonly open: boolean; readonly onToggle: () => void }) {
+  const { shim } = props
+  const marks = [
+    ...(shim.buildIdentity !== null ? [`빌드 ${shim.buildIdentity}`] : []),
+    ...(shim.shimIdentity !== null ? [`Shim 빌드 ${shim.shimIdentity}`] : []),
+    ...serverMark(shim),
+  ]
+  return html`
+    <section class="ap-disclosure" data-testid="sandbox-shim-parity" aria-label="Shim 빌드 확인">
+      <button
+        type="button"
+        class="ap-disclosure-trigger"
+        data-testid="sandbox-shim-parity-toggle"
+        aria-expanded=${props.open}
+        onClick=${props.onToggle}
+      >
+        <span class="sbx-inline">
+          <span>Shim 빌드</span>
+          <${WordPill} word=${shimWord(shim)} />
+        </span>
+        <span aria-hidden="true">${props.open ? '▾' : '▸'}</span>
+      </button>
+      ${props.open && html`
+        <div class="ap-disclosure-body" data-testid="sandbox-shim-parity-body">
+          ${marks.length > 0
+            ? html`<div class="mono sbx-shim-ids">${marks.map((mark) => html`<span key=${mark}>${mark}</span>`)}</div>`
+            : html`<div class="sbx-shim-detail">빌드 표시 없음</div>`}
+          ${shim.detail !== null && html`<div class="sbx-shim-detail">${shim.detail}</div>`}
+        </div>
+      `}
+    </section>
+  `
 }
 
-function normalizeShimParity(raw: InfraShimParity | string | null | undefined): {
-  readonly status: string
-  readonly tooltip?: string
-} | null {
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim()
-    return trimmed ? { status: trimmed } : null
-  }
-  if (raw && typeof raw === 'object' && typeof raw.status === 'string') {
-    const status = raw.status.trim()
-    if (!status) return null
-    const parts: string[] = []
-    if (raw.build_identity) parts.push(`build: ${raw.build_identity}`)
-    if (raw.shim_identity) parts.push(`shim: ${raw.shim_identity}`)
-    if (raw.server_identity) parts.push(`server: ${raw.server_identity}`)
-    if (raw.detail) parts.push(raw.detail)
-    return { status, tooltip: parts.length > 0 ? parts.join('\n') : undefined }
-  }
-  return null
+/** One unit per tile. MicroVM reads "running / declared" over a bar split
+ *  by state; the SSH pools and the Keepers bound to them are counted apart. */
+function SandboxTiles(props: { readonly fleet: SandboxFleet }) {
+  const { fleet } = props
+  const declared = fleet.guests.length
+  const segments = microVmSegments(fleet.guests)
+  return html`
+    <section class="ov-kpis" aria-label="샌드박스 요약">
+      <div class="ov-kpi" data-testid="sandbox-kpi-microvm">
+        <div class="ov-kpi-k">MicroVM 실행</div>
+        <div class="ov-kpi-v tnum">${declared === 0 ? '없음' : `${runningGuests(fleet.guests)} / ${declared}`}</div>
+        ${declared > 0 && html`
+          <div
+            class="sbx-kpi-bar"
+            role="img"
+            aria-label=${segments.map((segment) => `${segment.word.text} ${segment.count}`).join(', ')}
+          >
+            ${segments.map((segment) => html`
+              <span
+                key=${wordKey(segment.word)}
+                class="sbx-seg"
+                data-tone=${segment.word.tone}
+                style=${{ width: `${(segment.count / declared) * PERCENT}%` }}
+              />
+            `)}
+          </div>
+          <div class="sbx-kpi-legend">
+            ${segments.map((segment) => html`
+              <span key=${wordKey(segment.word)}>
+                <${WordText} word=${segment.word} /> <span class="tnum">${segment.count}</span>
+              </span>
+            `)}
+          </div>
+        `}
+      </div>
+      <div class="ov-kpi" data-testid="sandbox-kpi-ssh-pools">
+        <div class="ov-kpi-k">SSH 풀</div>
+        <div class="ov-kpi-v tnum">${fleet.pools.length}</div>
+      </div>
+      <div class="ov-kpi" data-testid="sandbox-kpi-ssh-keepers">
+        <div class="ov-kpi-k">SSH 풀에 연결된 Keeper</div>
+        <div class="ov-kpi-v tnum">${fleet.sshKeepers ?? '미보고'}</div>
+      </div>
+      <div class="ov-kpi" data-testid="sandbox-kpi-docker">
+        <div class="ov-kpi-k">Docker Keeper</div>
+        <div class="ov-kpi-v tnum">${fleet.docker.length}</div>
+      </div>
+    </section>
+  `
 }
 
-function resolveMicroVmPresence(r: InfraMicroVmGuest): string | null {
-  const val = r.presence ?? r.state ?? r.status
-  return typeof val === 'string' && val.trim().length > 0 ? val.trim() : null
+function UnobservedList(props: { readonly items: readonly Unobserved[] }) {
+  if (props.items.length === 0) return null
+  return html`
+    <section class="ap-error sev-warn" data-testid="sandbox-unobserved-reasons">
+      <strong>미관측 사유 (<span class="tnum">${props.items.length}</span>건):</strong>
+      <ul class="sbx-unobserved-list">
+        ${props.items.map((item, index) => {
+          const scope = scopeWord(item)
+          return html`
+            <li key=${`${scope.text}-${index}`}>
+              <${WordText} word=${scope} />: <${WordText} word=${reasonWord(item)} />
+            </li>
+          `
+        })}
+      </ul>
+    </section>
+  `
 }
 
-function resolveMicroVmSocket(r: InfraMicroVmGuest): {
-  readonly label: string
-  readonly tone: 'ok' | 'muted' | 'warn' | 'err'
-  readonly tooltip?: string
-} | null {
-  if (r.agent_socket && typeof r.agent_socket === 'object') {
-    const { status, path_basename, file_kind } = r.agent_socket
-    switch (status) {
-      case 'socket_present':
-        return { label: '소켓 경로 존재', tone: 'muted', tooltip: path_basename }
-      case 'socket_absent':
-        return { label: 'absent', tone: 'muted', tooltip: path_basename }
-      case 'non_socket':
-        return { label: 'non_socket', tone: 'err', tooltip: file_kind ?? path_basename }
-      case 'unreadable':
-        return { label: 'unreadable', tone: 'warn', tooltip: path_basename }
-      default:
-        return status ? { label: status, tone: 'muted', tooltip: path_basename } : null
-    }
-  }
-  if (typeof r.socket_present === 'boolean') {
-    return r.socket_present
-      ? { label: '소켓 경로 존재', tone: 'muted' }
-      : { label: 'missing', tone: 'err' }
-  }
-  return null
-}
-
-function formatMicroVmSpec(r: InfraMicroVmGuest): string | null {
-  const parts: string[] = []
-  if (r.backend) parts.push(r.backend)
-  const cpus = r.guest_size?.cpus
-  const mem = r.guest_size?.memory_mib
-  if (typeof cpus === 'number' || typeof mem === 'number') {
-    const sizeBits = [
-      typeof cpus === 'number' ? `${cpus}c` : null,
-      typeof mem === 'number' ? `${mem}MiB` : null,
-    ].filter(Boolean)
-    if (sizeBits.length > 0) parts.push(sizeBits.join(' / '))
-  }
-  if (r.network_mode) parts.push(`net:${r.network_mode}`)
-  if (typeof r.pid === 'number') parts.push(`PID ${r.pid}`)
-  return parts.length > 0 ? parts.join(' · ') : null
-}
-
-function normalizeKeeperName(value: unknown): string | null {
-  if (typeof value !== 'string') return null
-  const trimmed = value.trim()
-  return trimmed.length > 0 ? trimmed : null
-}
-
-function dedupeKeepers(values: readonly unknown[]): readonly string[] {
-  const seen = new Set<string>()
-  for (const raw of values) {
-    const name = normalizeKeeperName(raw)
-    if (name) seen.add(name)
-  }
-  return [...seen]
-}
-
-function resolveSshPoolKeepers(r: InfraSshPool): readonly string[] | null {
-  if (Array.isArray(r.keeper_sessions)) {
-    return dedupeKeepers(r.keeper_sessions.map((s) => s?.keeper))
-  }
-  if (Array.isArray(r.accounts)) {
-    const names: unknown[] = []
-    for (const acc of r.accounts) {
-      if (Array.isArray(acc?.keepers)) {
-        names.push(...acc.keepers)
-      }
-    }
-    return dedupeKeepers(names)
-  }
-  if (Array.isArray(r.keepers)) {
-    return dedupeKeepers(r.keepers)
-  }
-  return null
-}
-
-function formatSshHost(r: InfraSshPool): string {
-  if (!r.host) return '없음'
-  const userPrefix = r.unix_user ? `${r.unix_user}@` : ''
-  const portSuffix = typeof r.port === 'number' && r.port !== 22 ? `:${r.port}` : ''
-  return `${userPrefix}${r.host}${portSuffix}`
-}
-
-function formatRttMs(rtt: number): string {
-  return rtt < 10 ? `${rtt.toFixed(1)}ms` : `${Math.round(rtt)}ms`
-}
-
-const PILL_BADGE_BASE = {
-  display: 'inline-flex',
-  alignItems: 'center',
-  padding: '0 var(--sp-2)',
-  borderRadius: 'var(--radius-pill)',
-  fontSize: 'var(--fs-11)',
-  fontWeight: 600,
-  whiteSpace: 'nowrap',
-} as const
-
-function probeStateStyle(kind: InfraSandboxesData['probe_state']['kind']) {
-  switch (kind) {
-    case 'fresh':
-      return { background: 'var(--ok-soft)', border: '1px solid var(--ok-border)', color: 'var(--ok-fg)' }
-    case 'warming':
-      return { background: 'var(--info-soft)', border: '1px solid var(--info-border)', color: 'var(--info-fg)' }
-    case 'stale':
-      return { background: 'var(--warn-soft)', border: '1px solid var(--warn-border)', color: 'var(--warn-fg)' }
-    case 'error':
-      return { background: 'var(--err-soft)', border: '1px solid var(--err-border)', color: 'var(--err-fg)' }
-  }
-}
-
-function formatMetricScalar(val: unknown): string | null {
-  if (typeof val === 'number' && Number.isFinite(val)) {
-    return Number.isInteger(val) ? String(val) : val.toFixed(1)
-  }
-  if (typeof val === 'boolean') return val ? 'true' : 'false'
-  if (typeof val === 'string') {
-    const trimmed = val.trim()
-    if (!trimmed) return null
-    return trimmed.length > 28 ? `${trimmed.slice(0, 27)}…` : trimmed
-  }
-  return null
-}
-
-export function summarizeJsonMetrics(raw: Record<string, unknown> | null): string {
-  if (!raw) return '미보고'
-  const pairs: string[] = []
-  const collect = (obj: Record<string, unknown>, depth: number) => {
-    for (const [k, v] of Object.entries(obj)) {
-      const scalar = formatMetricScalar(v)
-      if (scalar !== null) {
-        pairs.push(`${k}: ${scalar}`)
-      } else if (depth === 0 && v && typeof v === 'object' && !Array.isArray(v)) {
-        collect(v as Record<string, unknown>, 1)
-      }
-    }
-  }
-  collect(raw, 0)
-  if (pairs.length === 0) {
-    const keyCount = Object.keys(raw).length
-    return keyCount > 0 ? `${keyCount}개 항목` : '비어 있음'
-  }
-  const head = pairs.slice(0, 3).join(' · ')
-  return pairs.length > 3 ? `${head} (+${pairs.length - 3})` : head
-}
-
-type SandboxFleetRead = InfraSandboxesData | { readonly observation: 'pending' }
-
-function decodeInfraSandboxesData(raw: unknown): SandboxFleetRead {
-  const ctx = 'GET /api/v1/infra/sandboxes'
-  const rec = expectWireRecord(raw, ctx)
-  if (rec.observation === 'pending' && Object.keys(rec).length === 1) return { observation: 'pending' }
-  expectRequiredRecordField(rec, 'probe_state', ctx)
-  expectRequiredRecordField(rec, 'summary', ctx)
-  expectRequiredRecordField(rec, 'shim_parity', ctx)
-  const unobserved_reasons = expectRecordElements<{ readonly scope: string; readonly reason: string }>(
-    expectOptionalArrayField<unknown>(rec, 'unobserved_reasons', ctx),
-    'unobserved_reasons',
-    ctx,
-  )
-  const microvm_guests = expectRecordElements<InfraMicroVmGuest>(
-    expectOptionalArrayField<unknown>(rec, 'microvm_guests', ctx),
-    'microvm_guests',
-    ctx,
-  )
-  const ssh_pools = expectRecordElements<InfraSshPool>(
-    expectOptionalArrayField<unknown>(rec, 'ssh_pools', ctx),
-    'ssh_pools',
-    ctx,
-  )
-  const docker_keepers = expectRecordElements<InfraDockerKeeper>(
-    expectOptionalArrayField<unknown>(rec, 'docker_keepers', ctx),
-    'docker_keepers',
-    ctx,
-  )
-  const ssh_unbound_keepers = expectRecordElements<InfraSshUnboundKeeper>(
-    expectOptionalArrayField<unknown>(rec, 'ssh_unbound_keepers', ctx),
-    'ssh_unbound_keepers',
-    ctx,
-  )
-  return {
-    ...(rec as unknown as InfraSandboxesData),
-    unobserved_reasons,
-    microvm_guests,
-    ssh_pools,
-    docker_keepers,
-    ssh_unbound_keepers,
-  }
+/** The last pass in a line with how long ago it ran; the report as the
+ *  server wrote it sits behind the toggle and the raw view. */
+function VolumeGcSection(props: {
+  readonly fleet: SandboxFleet
+  readonly open: boolean
+  readonly onToggle: () => void
+  readonly onInspect: (payload: WorkspaceInspectPayload) => void
+}) {
+  const { volumeGc: report, volumeGcRaw: raw } = props.fleet
+  return html`
+    <div class="ap-disclosure" data-testid="sandbox-volume-gc">
+      <div class="sbx-gc-row">
+        <button
+          type="button"
+          class="ap-disclosure-trigger sbx-gc-trigger"
+          data-testid="sandbox-volume-gc-toggle"
+          aria-expanded=${props.open}
+          onClick=${props.onToggle}
+        >
+          <span class="sbx-inline">
+            <span>Volume GC 리포트</span>
+            <span class="sbx-gc-summary">
+              <${WordText} word=${volumeGcWord(report)} />
+              ${report !== null && report.observedAt !== null && html`<${Ago} atSec=${report.observedAt} />`}
+            </span>
+          </span>
+          <span aria-hidden="true">${props.open ? '▾' : '▸'}</span>
+        </button>
+        <button
+          type="button"
+          class="btn-ghost sbx-gc-raw-btn"
+          onClick=${() => props.onInspect({
+            title: 'Volume GC Report',
+            kind: 'volume_gc',
+            data: raw,
+            render: () => html`
+              <${StructuredPayloadView}
+                value=${raw}
+                defaultCollapsed=${false}
+                emptyText="없음"
+                testId="sandbox-volume-gc-inspect"
+              />
+            `,
+          })}
+        >
+          [⤢] 원본
+        </button>
+      </div>
+      ${props.open && html`
+        <div class="ap-disclosure-body" data-testid="sandbox-volume-gc-body">
+          <${StructuredPayloadView}
+            value=${raw}
+            defaultCollapsed=${false}
+            defaultMode="raw"
+            emptyText="없음"
+            testId="sandbox-volume-gc-payload"
+          />
+        </div>
+      `}
+    </div>
+  `
 }
 
 export function SandboxesTab(props: WorkspaceViewProps) {
@@ -301,10 +232,10 @@ export function SandboxesTab(props: WorkspaceViewProps) {
   const session = authSession.value
   const canReadSandboxes = canAccessAdmin(session)
   const canTriggerProbe = canAccessAdmin(session)
-  const obs = resourceCache.observe<SandboxFleetRead>('infra:sandboxes').value
+  const obs = resourceCache.observe<SandboxFleetRead>(SANDBOXES_KEY).value
   const [probing, setProbing] = useState(false)
   const [errorBanner, setErrorBanner] = useState<string | null>(null)
-  const [shimParityPref, setShimParityPref] = useState<boolean | null>(null)
+  const [shimOpenPref, setShimOpenPref] = useState<boolean | null>(null)
   const [volumeGcOpen, setVolumeGcOpen] = useState(false)
   const mountedRef = useRef(true)
   useEffect(() => {
@@ -313,21 +244,20 @@ export function SandboxesTab(props: WorkspaceViewProps) {
       mountedRef.current = false
     }
   }, [])
+  const { onNavigate } = props
   const openKeeperSandboxConfig = useCallback((keeper: string) => {
-    const normalized = normalizeKeeperName(keeper)
-    if (!normalized) return
-    props.onNavigate(`/keepers/${encodeURIComponent(normalized)}/config?section=sandbox`)
-  }, [props.onNavigate])
+    onNavigate(`/keepers/${encodeURIComponent(keeper)}/config?section=sandbox`)
+  }, [onNavigate])
 
   const loadSandboxes = (reason: 'mount' | 'manual' = 'mount') => {
     if (!canAccessAdmin(authSession.peek())) return Promise.resolve()
     return resourceCache.fetch<SandboxFleetRead>(
-      'infra:sandboxes',
+      SANDBOXES_KEY,
       (signal) => apiGetV2<SandboxFleetRead>('/api/v1/infra/sandboxes', {
         signal,
-        decode: decodeInfraSandboxesData,
+        decode: decodeSandboxFleet,
       }),
-      { ttlMs: 15_000, topics: ['infra_sandboxes', 'sandboxes', 'host_disk'], reason },
+      { ttlMs: SANDBOXES_TTL_MS, topics: ['infra_sandboxes', 'sandboxes', 'host_disk'], reason },
     )
   }
 
@@ -366,285 +296,14 @@ export function SandboxesTab(props: WorkspaceViewProps) {
     void loadSandboxes('manual')
   }
 
-  const microVmColumns = useMemo<readonly DataTableColumn<InfraMicroVmGuest>[]>(() => [
-    {
-      id: 'name',
-      header: '게스트 / Keeper',
-      sortable: true,
-      sortValue: (r) => normalizeKeeperName(r.keeper) ?? r.guest_name ?? r.name ?? r.id ?? '',
-      cell: (r) => {
-        const keeper = normalizeKeeperName(r.keeper)
-        return keeper
-          ? html`<span title=${r.guest_name ?? keeper}><${KeeperBadge} id=${keeper} size="sm" /></span>`
-          : html`<span class="mono">${r.guest_name ?? r.name ?? r.id ?? '없음'}</span>`
-      },
-    },
-    {
-      id: 'presence',
-      header: '상태',
-      sortable: true,
-      sortValue: (r) => resolveMicroVmPresence(r) ?? '',
-      cell: (r) => {
-        const presence = resolveMicroVmPresence(r)
-        if (!presence) return html`<span class="dtable-absent">없음</span>`
-        return html`<span class="mono" style=${{ ...PILL_BADGE_BASE, ...presenceStyle(presence) }}>${presence}</span>`
-      },
-    },
-    {
-      id: 'socket',
-      header: '소켓',
-      sortable: true,
-      sortValue: (r) => resolveMicroVmSocket(r)?.label ?? '',
-      cell: (r) => {
-        const sock = resolveMicroVmSocket(r)
-        if (!sock) return html`<span class="dtable-absent">미보고</span>`
-        const color =
-          sock.tone === 'ok'
-            ? 'var(--ok-fg)'
-            : sock.tone === 'err'
-              ? 'var(--err-fg)'
-              : sock.tone === 'warn'
-                ? 'var(--warn-fg)'
-                : 'var(--fg-3)'
-        return html`<span class="mono" title=${sock.tooltip} style=${{ color }}>${sock.label}</span>`
-      },
-    },
-    {
-      id: 'parity',
-      header: 'Shim Parity',
-      sortable: true,
-      sortValue: (r) => normalizeShimParity(r.shim_parity)?.status ?? '',
-      cell: (r) => {
-        const parity = normalizeShimParity(r.shim_parity)
-        if (!parity) return html`<span class="dtable-absent">미보고</span>`
-        return html`
-          <span
-            class="mono"
-            title=${parity.tooltip}
-            style=${{ ...PILL_BADGE_BASE, ...parityBadgeStyle(parity.status) }}
-          >
-            ${parity.status}
-          </span>
-        `
-      },
-    },
-    {
-      id: 'spec',
-      header: '백엔드 / 사양',
-      sortable: true,
-      sortValue: (r) => formatMicroVmSpec(r) ?? '',
-      cell: (r) => {
-        const spec = formatMicroVmSpec(r)
-        return spec
-          ? html`<span class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>${spec}</span>`
-          : html`<span class="dtable-absent">미보고</span>`
-      },
-    },
-    {
-      id: 'actions',
-      header: '설정',
-      cell: (r) => {
-        const keeper = normalizeKeeperName(r.keeper)
-        return keeper
-          ? html`
-              <button
-                type="button"
-                class="btn-ghost v2-sandbox-row-btn"
-                onClick=${() => openKeeperSandboxConfig(keeper)}
-              >
-                설정 →
-              </button>
-            `
-          : html`<span class="dtable-absent">—</span>`
-      },
-    },
-  ], [openKeeperSandboxConfig])
-
-  const sshPoolColumns = useMemo<readonly DataTableColumn<InfraSshPool>[]>(() => [
-    {
-      id: 'name',
-      header: 'SSH 풀',
-      sortable: true,
-      accessor: (r) => r.pool_name ?? r.name ?? r.id ?? r.host ?? null,
-    },
-    {
-      id: 'host',
-      header: '호스트',
-      sortable: true,
-      sortValue: (r) => formatSshHost(r),
-      cell: (r) => html`
-        <span class="mono" title=${r.remote_root ?? undefined} style=${{ fontSize: 'var(--fs-12)' }}>
-          ${formatSshHost(r)}
-        </span>
-      `,
-    },
-    {
-      id: 'rtt',
-      header: 'RTT / 도달성',
-      numeric: true,
-      sortable: true,
-      sortValue: (r) => {
-        if (r.reachability?.status === 'reachable' && typeof r.reachability.rtt_ms === 'number') {
-          return r.reachability.rtt_ms
-        }
-        if (typeof r.rtt_ms === 'number') return r.rtt_ms
-        return Number.POSITIVE_INFINITY
-      },
-      cell: (r) => {
-        if (r.reachability && typeof r.reachability === 'object') {
-          if (r.reachability.status === 'reachable' && typeof r.reachability.rtt_ms === 'number') {
-            return html`<span class="mono tnum" style=${{ color: 'var(--ok-fg)' }}>${formatRttMs(r.reachability.rtt_ms)}</span>`
-          }
-          if (r.reachability.status === 'unreachable') {
-            return html`<span class="mono" title=${r.reachability.detail ?? undefined} style=${{ color: 'var(--err-fg)' }}>연결 불가</span>`
-          }
-          if (r.reachability.status === 'probe_pending') {
-            return html`<span class="dtable-absent">측정 중</span>`
-          }
-        }
-        if (typeof r.rtt_ms === 'number') {
-          return html`<span class="mono tnum">${formatRttMs(r.rtt_ms)}</span>`
-        }
-        return html`<span class="dtable-absent">미보고</span>`
-      },
-    },
-    {
-      id: 'sessions',
-      header: '활성 / 최대 세션',
-      numeric: true,
-      cell: (r) => html`
-        <span class="mono tnum">
-          ${typeof r.active_sessions === 'number' ? r.active_sessions : '미보고'} / ${typeof r.max_sessions === 'number' ? r.max_sessions : '없음'}
-        </span>
-      `,
-    },
-    {
-      id: 'keepers',
-      header: '연결 Keepers',
-      sortable: true,
-      sortValue: (r) => resolveSshPoolKeepers(r)?.length ?? -1,
-      cell: (r) => {
-        const keepers = resolveSshPoolKeepers(r)
-        if (!keepers) return html`<span class="dtable-absent">미보고</span>`
-        if (keepers.length === 0) return html`<span class="mono tnum">0</span>`
-        return html`
-          <div class="v2-sandbox-keeper-links" title=${keepers.join(', ')}>
-            <span class="mono tnum">${keepers.length}</span>
-            ${keepers.slice(0, 4).map((keeper) => html`
-              <button
-                key=${keeper}
-                type="button"
-                class="btn-ghost v2-sandbox-keeper-chip"
-                title=${`${keeper} 샌드박스 설정 열기`}
-                onClick=${() => openKeeperSandboxConfig(keeper)}
-              >
-                ${keeper}
-              </button>
-            `)}
-            ${keepers.length > 4 && html`<span class="mono tnum">+${keepers.length - 4}</span>`}
-          </div>
-        `
-      },
-    },
-  ], [openKeeperSandboxConfig])
-
-  const unboundColumns = useMemo<readonly DataTableColumn<InfraSshUnboundKeeper>[]>(() => [
-    {
-      id: 'keeper',
-      header: 'Keeper',
-      sortable: true,
-      sortValue: (r) => normalizeKeeperName(r.keeper) ?? '',
-      cell: (r) => {
-        const keeper = normalizeKeeperName(r.keeper)
-        return keeper ? html`<${KeeperBadge} id=${keeper} size="sm" />` : html`<span class="dtable-absent">없음</span>`
-      },
-    },
-    {
-      id: 'binding_state',
-      header: '바인딩 상태',
-      accessor: (r) => r.binding_state?.trim() || 'unbound',
-    },
-    {
-      id: 'remote_endpoint',
-      header: '지정 엔드포인트',
-      accessor: (r) => r.remote_endpoint?.trim() || '미지정',
-    },
-    {
-      id: 'actions',
-      header: '설정',
-      cell: (r) => {
-        const keeper = normalizeKeeperName(r.keeper)
-        return keeper
-          ? html`
-              <button
-                type="button"
-                class="btn-ghost v2-sandbox-row-btn"
-                onClick=${() => openKeeperSandboxConfig(keeper)}
-              >
-                키퍼 설정 →
-              </button>
-            `
-          : html`<span class="dtable-absent">—</span>`
-      },
-    },
-  ], [openKeeperSandboxConfig])
-
-  const dockerColumns = useMemo<readonly DataTableColumn<InfraDockerKeeper>[]>(() => [
-    {
-      id: 'keeper',
-      header: 'Keeper',
-      sortable: true,
-      sortValue: (r) => normalizeKeeperName(r.keeper) ?? '',
-      cell: (r) => {
-        const keeper = normalizeKeeperName(r.keeper)
-        return keeper ? html`<${KeeperBadge} id=${keeper} size="sm" />` : html`<span class="dtable-absent">없음</span>`
-      },
-    },
-    {
-      id: 'container',
-      header: '백엔드 / 컨테이너',
-      cell: (r) => html`<span class="mono" style=${{ fontSize: 'var(--fs-11)' }}>${r.container_id ?? r.backend ?? '없음'}</span>`,
-    },
-    {
-      id: 'image',
-      header: '네트워크 / 이미지',
-      cell: (r) => html`<span class="mono" style=${{ fontSize: 'var(--fs-11)' }}>${r.image ?? r.network_mode ?? '없음'}</span>`,
-    },
-    { id: 'status', header: '상태', accessor: (r) => r.status ?? (r.backend ? 'declared' : null) },
-    {
-      id: 'actions',
-      header: '설정',
-      cell: (r) => {
-        const keeper = normalizeKeeperName(r.keeper)
-        return keeper
-          ? html`
-              <button
-                type="button"
-                class="btn-ghost v2-sandbox-row-btn"
-                onClick=${() => openKeeperSandboxConfig(keeper)}
-              >
-                설정 →
-              </button>
-            `
-          : html`<span class="dtable-absent">—</span>`
-      },
-    },
-  ], [openKeeperSandboxConfig])
-
   const read = obs.kind === 'value' ? obs.data : null
-  const data = read && !('observation' in read) ? read : null
-  const unobservedReasons = data ? data.unobserved_reasons : []
-  const microvmGuests = data ? data.microvm_guests : []
-  const sshPools = data ? data.ssh_pools : []
-  const dockerKeepers = data ? data.docker_keepers : []
-  const unboundKeepers = useMemo(
-    () => (data?.ssh_unbound_keepers ?? []).filter((r): r is InfraSshUnboundKeeper => isJsonRecord(r)),
-    [data?.ssh_unbound_keepers],
-  )
-  const activeSshObs = data
-    ? (data.summary.ssh_active_sessions === null ? observedUnreported() : observedValue(data.summary.ssh_active_sessions))
-    : observedUnreported()
-  const shimParityOpen = shimParityPref ?? (data ? data.shim_parity.status !== 'matched' : false)
+  const fleet = read !== null && !('observation' in read) ? read : null
+  const shimFirst = fleet !== null && shimNeedsAction(fleet.shim)
+  const shimOpen = shimOpenPref ?? shimFirst
+  const shim = fleet !== null && html`
+    <${ShimDisclosure} shim=${fleet.shim} open=${shimOpen} onToggle=${() => setShimOpenPref(!shimOpen)} />
+  `
+  const probeFailed = fleet !== null && fleet.probe.kind.kind === 'known' && fleet.probe.kind.code === 'error'
 
   return html`
     <div class="ov" data-testid="infra-sandboxes-tab">
@@ -653,19 +312,11 @@ export function SandboxesTab(props: WorkspaceViewProps) {
           <span class="ov-eyebrow">6 INFRA · SANDBOXES</span>
           <h1>MicroVM · SSH 풀 · Docker · 볼륨 스토리지</h1>
           <p class="ov-sub">
-            ${data ? `마지막 측정: ${formatUnixTs(data.probe_state.measured_at_unix)}` : '샌드박스 관측 대기 중'}
+            ${fleet ? `마지막 측정: ${formatUnixTs(fleet.probe.measuredAt)}` : '샌드박스 관측 대기 중'}
           </p>
         </div>
-        <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-          ${data && html`
-            <span
-              class="mono"
-              data-testid="sandbox-probe-state"
-              style=${{ ...probeStateStyle(data.probe_state.kind), padding: 'var(--sp-0) var(--sp-2)', borderRadius: 'var(--radius-pill)', fontSize: 'var(--fs-11)', fontWeight: 600 }}
-            >
-              probe: ${data.probe_state.kind}
-            </span>
-          `}
+        <div class="sbx-head-actions">
+          ${fleet && html`<${WordPill} word=${probeWord(fleet.probe)} testId="sandbox-probe-state" />`}
           ${canTriggerProbe && html`
             <button
               type="button"
@@ -705,204 +356,30 @@ export function SandboxesTab(props: WorkspaceViewProps) {
               ? html`<div class="wka-card dtable-absent" data-testid="sandboxes-empty-status" role="status">${formatObserved(obs)}</div>`
               : null}
 
-      ${data && html`
-        <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)', minWidth: 0 }}>
-          ${data.probe_state.kind === 'error' && data.probe_state.error && html`
-            <div class="ap-error" role="alert">프로브 오류: ${data.probe_state.error}</div>
+      ${fleet && html`
+        <div class="sbx-body">
+          <${DiskWarningLine} hostStorage=${fleet.hostStorage} />
+          ${probeFailed && fleet.probe.error !== null && html`
+            <div class="ap-error" role="alert">프로브 오류: ${fleet.probe.error}</div>
           `}
+          ${shimFirst && shim}
+          <${UnboundTable} keepers=${fleet.unbound} onOpen=${openKeeperSandboxConfig} />
 
-          <section class="ov-kpis" aria-label="샌드박스 요약 KPI">
-            <div class="ov-kpi">
-              <div class="ov-kpi-k">MicroVM 실행 / 선언</div>
-              <div class="ov-kpi-v ok">${data.summary.microvm_running} / ${data.summary.microvm_declared}</div>
-            </div>
-            <div class="ov-kpi">
-              <div class="ov-kpi-k">소켓 경로 존재 / Shim 불일치</div>
-              <div class=${`ov-kpi-v ${data.summary.microvm_shim_mismatch > 0 ? 'bad' : ''}`}>
-                ${data.summary.microvm_sockets_present} / ${data.summary.microvm_shim_mismatch}
-              </div>
-            </div>
-            <div class="ov-kpi">
-              <div class="ov-kpi-k">SSH 풀 · Keepers / 세션</div>
-              <div class="ov-kpi-v tnum">
-                ${data.summary.ssh_pools} 풀 · ${data.summary.ssh_keepers}명 (${formatObserved(activeSshObs)} / ${data.summary.ssh_max_sessions})
-              </div>
-            </div>
-            <div class="ov-kpi">
-              <div class="ov-kpi-k">Docker Keepers</div>
-              <div class="ov-kpi-v">${data.summary.docker_keepers}</div>
-            </div>
-          </section>
+          <${SandboxTiles} fleet=${fleet} />
+          ${!shimFirst && shim}
+          <${UnobservedList} items=${fleet.unobserved} />
 
-          <!-- Shim Parity Disclosure (default-collapsed when matched) -->
-          <section class="ap-disclosure" data-testid="sandbox-shim-parity" aria-label="Shim Parity 검증">
-            <button
-              type="button"
-              class="ap-disclosure-trigger"
-              data-testid="sandbox-shim-parity-toggle"
-              aria-expanded=${shimParityOpen}
-              onClick=${() => setShimParityPref(!shimParityOpen)}
-            >
-              <span style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-                <span>Shim Parity:</span>
-                <span
-                  class="mono"
-                  style=${{ ...parityBadgeStyle(data.shim_parity.status), padding: 'var(--sp-0) var(--sp-2)', borderRadius: 'var(--radius-pill)', fontSize: 'var(--fs-11)', fontWeight: 600 }}
-                >
-                  ${data.shim_parity.status}
-                </span>
-              </span>
-              <span aria-hidden="true">${shimParityOpen ? '▾' : '▸'}</span>
-            </button>
-            ${shimParityOpen && html`
-              <div class="ap-disclosure-body" data-testid="sandbox-shim-parity-body">
-                <div class="mono" style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-3)', fontSize: 'var(--fs-11)', color: 'var(--fg-2)', overflowWrap: 'anywhere' }}>
-                  <span>build: ${data.shim_parity.build_identity ?? '없음'}</span>
-                  <span>shim: ${data.shim_parity.shim_identity ?? '없음'}</span>
-                  <span>server: ${data.shim_parity.server_identity ?? '없음'}</span>
-                </div>
-                ${data.shim_parity.detail && html`
-                  <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>${data.shim_parity.detail}</div>
-                `}
-              </div>
-            `}
-          </section>
+          <${MicroVmTable} guests=${fleet.guests} onOpen=${openKeeperSandboxConfig} />
+          <${SshPoolTable} pools=${fleet.pools} onOpen=${openKeeperSandboxConfig} />
+          <${DockerTable} keepers=${fleet.docker} onOpen=${openKeeperSandboxConfig} />
 
-          <!-- Unobserved Reasons (Honesty contract) -->
-          ${unobservedReasons.length > 0 && html`
-            <section class="ap-error sev-warn" data-testid="sandbox-unobserved-reasons">
-              <strong>미관측 사유 (<span class="tnum">${unobservedReasons.length}</span>건):</strong>
-              <ul style=${{ margin: 'var(--sp-1) 0 0', paddingLeft: 'var(--sp-4)', fontSize: 'var(--fs-12)' }}>
-                ${unobservedReasons.map((item, idx) => html`
-                  <li key=${`${item.scope}-${idx}`}>
-                    <span class="mono">${item.scope}</span>: ${item.reason}
-                  </li>
-                `)}
-              </ul>
-            </section>
-          `}
-
-          <!-- MicroVM Guests -->
-          <section class="v2-sandbox-section">
-            <div class="wka-h">
-              <h3>MicroVM 게스트 (<span class="tnum">${microvmGuests.length}</span>)</h3>
-            </div>
-            <${DataTable}
-              data=${microvmGuests}
-              columns=${microVmColumns}
-              getRowId=${(r: InfraMicroVmGuest, i: number) => r.guest_name ?? r.id ?? r.keeper ?? r.name ?? `vm-${i}`}
-              virtualizeThreshold=${30}
-              maxHeight=${320}
-              emptyLabel="선언된 MicroVM 게스트 없음"
-            />
-          </section>
-
-          <!-- SSH Pools -->
-          <section class="v2-sandbox-section">
-            <div class="wka-h">
-              <h3>
-                SSH 풀 (<span class="tnum">${sshPools.length}</span>)${unboundKeepers.length === 0 && data.summary.ssh_unbound_keepers > 0 ? html` · 미바인딩 Keeper <span class="tnum">${data.summary.ssh_unbound_keepers}</span>명` : ''}
-              </h3>
-            </div>
-            <${DataTable}
-              data=${sshPools}
-              columns=${sshPoolColumns}
-              getRowId=${(r: InfraSshPool, i: number) => r.pool_name ?? r.id ?? r.name ?? `ssh-${i}`}
-              virtualizeThreshold=${30}
-              maxHeight=${300}
-              emptyLabel="등록된 SSH 풀 없음"
-            />
-          </section>
-
-          ${unboundKeepers.length > 0 && html`
-            <section class="v2-sandbox-section" data-testid="sandbox-ssh-unbound">
-              <div class="wka-h">
-                <h3>미바인딩 SSH Keepers (<span class="tnum">${unboundKeepers.length}</span>)</h3>
-                <span class="v2-sync-pill v2-sync-pill--warn">엔드포인트 연결 필요</span>
-              </div>
-              <${DataTable}
-                data=${unboundKeepers}
-                columns=${unboundColumns}
-                getRowId=${(r: InfraSshUnboundKeeper, i: number) => normalizeKeeperName(r.keeper) ?? `unbound-${i}`}
-                virtualizeThreshold=${30}
-                maxHeight=${240}
-                emptyLabel="미바인딩 SSH Keeper 없음"
-              />
-            </section>
-          `}
-
-          <!-- Docker Keepers -->
-          <section class="v2-sandbox-section">
-            <div class="wka-h">
-              <h3>Docker Keepers (<span class="tnum">${dockerKeepers.length}</span>)</h3>
-            </div>
-            <${DataTable}
-              data=${dockerKeepers}
-              columns=${dockerColumns}
-              getRowId=${(r: InfraDockerKeeper, i: number) => r.container_id ?? r.keeper ?? `dk-${i}`}
-              virtualizeThreshold=${30}
-              maxHeight=${280}
-              emptyLabel="실행 중인 Docker Keeper 없음"
-            />
-          </section>
-
-          <!-- Host Disk Space & .masc Store Telemetry -->
-          <${HostStorageCard} hostStorage=${data.host_storage} onInspect=${props.onInspect} />
-
-          <!-- Volume GC (default-collapsed JSON with 1-line metric summary) -->
-          <section style=${{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 'var(--sp-3)', minWidth: 0 }}>
-            <div class="ap-disclosure" data-testid="sandbox-volume-gc">
-              <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)', paddingRight: 'var(--sp-2)' }}>
-                <button
-                  type="button"
-                  class="ap-disclosure-trigger"
-                  data-testid="sandbox-volume-gc-toggle"
-                  aria-expanded=${volumeGcOpen}
-                  style=${{ flex: '1 1 auto', minWidth: 0 }}
-                  onClick=${() => setVolumeGcOpen((v) => !v)}
-                >
-                  <span style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', minWidth: 0 }}>
-                    <span>Volume GC 리포트</span>
-                    <span class="mono tnum" style=${{ fontSize: 'var(--fs-11)', fontWeight: 400, color: 'var(--fg-3)' }}>
-                      ${summarizeJsonMetrics(data.volume_gc_report)}
-                    </span>
-                  </span>
-                  <span aria-hidden="true">${volumeGcOpen ? '▾' : '▸'}</span>
-                </button>
-                <button
-                  type="button"
-                  class="btn-ghost"
-                  style=${{ padding: 'var(--sp-0) var(--sp-2)', fontSize: 'var(--fs-11)', flexShrink: 0 }}
-                  onClick=${() => props.onInspect({
-                    title: 'Volume GC Report',
-                    kind: 'volume_gc',
-                    data: data.volume_gc_report,
-                    render: () => html`
-                      <${StructuredPayloadView}
-                        value=${data.volume_gc_report}
-                        defaultCollapsed=${false}
-                        emptyText="없음"
-                        testId="sandbox-volume-gc-inspect"
-                      />
-                    `,
-                  })}
-                >
-                  [⤢] 원본
-                </button>
-              </div>
-              ${volumeGcOpen && html`
-                <div class="ap-disclosure-body" data-testid="sandbox-volume-gc-body">
-                  <${StructuredPayloadView}
-                    value=${data.volume_gc_report}
-                    defaultCollapsed=${false}
-                    defaultMode="raw"
-                    emptyText="없음"
-                    testId="sandbox-volume-gc-payload"
-                  />
-                </div>
-              `}
-            </div>
-          </section>
+          <${HostStorageCard} hostStorage=${fleet.hostStorage} onInspect=${props.onInspect} />
+          <${VolumeGcSection}
+            fleet=${fleet}
+            open=${volumeGcOpen}
+            onToggle=${() => setVolumeGcOpen((open) => !open)}
+            onInspect=${props.onInspect}
+          />
         </div>
       `}
     </div>

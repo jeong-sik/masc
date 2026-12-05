@@ -600,6 +600,19 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context
         Ok pass
       | Error err -> Error (Deciding, Narrowing.error_to_string err))
   in
+  (* A request is bounded by the largest input window the lane's slots
+     declare, measured in bytes of the rendered prompt: a token spans at
+     least one byte, so a prompt within the window in bytes is within it in
+     tokens. Preparation ranks neighbors only until the batch fills that
+     frame, so the first ask after a backlog does not wait for every pending
+     fact to be ranked. A slot whose window is smaller refuses by size and
+     the narrowing halves the batch, as for any size refusal. A lane none of
+     whose slots declares a window bounds nothing. *)
+  let frame =
+    match List.filter_map Slots.window slots with
+    | [] -> max_int
+    | window :: windows -> List.fold_left max window windows
+  in
   let rec ask ledger pass =
     match Stdlib.Mutex.protect owner.mutex (fun () -> Narrowing.next owner.memory pass) with
     | None -> Ok ()
@@ -617,7 +630,7 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context
            ~previous_claims:reconciliation.previous_claims
            ~pending
            ~size:request.size
-           ~frame:max_int
+           ~frame
            ~measure:(fun batch -> Ok (String.length batch.rendered_prompt))
        with
        | Error err -> Error (Preparing, Request.error_to_string err)

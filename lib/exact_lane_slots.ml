@@ -22,6 +22,18 @@ let id = function
   | Cli_slot { runtime_id; runtime = _ } -> runtime_id
 ;;
 
+(* The input window a request to the slot is admitted against: the window
+   the registry froze with an HTTP slot's target, and a CLI runtime's
+   resolved max-context. [None] when the slot declares none. *)
+let window = function
+  | Http_slot (slot : Registry.selected_slot) ->
+    Option.bind slot.runtime_observation (fun (observation : Registry.runtime_observation) ->
+      observation.window)
+  | Cli_slot { runtime = Some runtime; runtime_id = _ } ->
+    Option.map fst (Runtime_instance.resolve_max_context_of_runtime runtime)
+  | Cli_slot { runtime = None; runtime_id = _ } -> None
+;;
+
 let kind = function
   | Http_slot (_ : Registry.selected_slot) -> Exact_lane_walk.Http
   | Cli_slot { runtime_id = _; runtime = _ } -> Exact_lane_walk.Cli

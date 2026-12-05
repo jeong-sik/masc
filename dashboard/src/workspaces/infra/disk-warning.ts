@@ -5,7 +5,7 @@
 
 import { html } from 'htm/preact'
 import { useMemo } from 'preact/hooks'
-import type { CodeRead } from '../../lib/wire-decode'
+import type { SentCode } from '../../lib/wire-decode'
 import {
   classifyDiskPressure,
   decodeDiskObservation,
@@ -53,21 +53,19 @@ const REASON_TEXT: Record<DiskStatusReason, string> = {
 }
 
 /** A reason this build does not know reads as the server wrote it. */
-export function diskReasonText(reason: CodeRead<DiskStatusReason>): string {
+export function diskReasonText(reason: SentCode<DiskStatusReason>): string {
   switch (reason.kind) {
     case 'known': return REASON_TEXT[reason.code]
     case 'unknown': return reason.raw
-    case 'absent': return '이유 미보고'
   }
 }
 
 /** The reasons as the server wrote them, for a tooltip. */
-export function diskReasonCodes(reasons: readonly CodeRead<DiskStatusReason>[]): string | undefined {
-  const codes = reasons.flatMap((reason) => {
+export function diskReasonCodes(reasons: readonly SentCode<DiskStatusReason>[]): string | undefined {
+  const codes = reasons.map((reason) => {
     switch (reason.kind) {
-      case 'known': return [reason.code]
-      case 'unknown': return [reason.raw]
-      case 'absent': return []
+      case 'known': return reason.code
+      case 'unknown': return reason.raw
     }
   })
   return codes.length > 0 ? codes.join(' · ') : undefined

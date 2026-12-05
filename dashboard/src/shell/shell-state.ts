@@ -34,7 +34,7 @@ import {
   subscribeObserverResync,
 } from '../core/observer'
 import { activeContrast, activeTheme, updateUserPrefs } from '../lib/user-prefs'
-import { readCode, type CodeRead } from '../lib/wire-decode'
+import { readCode, type SentCode } from '../lib/wire-decode'
 import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS, WORK_PLANNING_PATH } from '../config/constants'
 import type { ReviewObservation } from '../lib/review-observation'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
@@ -267,7 +267,7 @@ export interface HostDiskObservation {
   /** The server's `health_status`; `exhausted_enospc` while an ENOSPC is recent. */
   readonly healthStatus: string | null
   /** Blank reasons dropped; a reason this build does not know stays as written. */
-  readonly statusReasons: readonly CodeRead<DiskStatusReason>[]
+  readonly statusReasons: readonly SentCode<DiskStatusReason>[]
   readonly exhaustionTotal: number | null
   readonly lastExhaustionTs: number | null
   readonly filesystem: HostDiskFilesystem | null
@@ -304,7 +304,7 @@ export function decodeDiskObservation(raw: unknown): HostDiskObservation | null 
   const statusReasons: readonly unknown[] = Array.isArray(raw.status_reasons) ? raw.status_reasons : []
   const reasons = statusReasons
     .map((reason) => readCode(reason, DISK_STATUS_REASONS))
-    .filter((reason) => reason.kind !== 'absent')
+    .filter((reason): reason is SentCode<DiskStatusReason> => reason.kind !== 'absent')
   const mascRoot = asNonEmptyString(raw.masc_root)
   const status = asNonEmptyString(raw.status)
   const healthStatus = asNonEmptyString(raw.health_status)

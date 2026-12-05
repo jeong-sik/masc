@@ -169,6 +169,9 @@ export type CodeRead<K extends string> =
   /** Not sent, null, or blank. */
   | { readonly kind: 'absent' }
 
+/** A code the server did send: one this build knows, or kept as written. */
+export type SentCode<K extends string> = Exclude<CodeRead<K>, { readonly kind: 'absent' }>
+
 /** Reads `raw` as one of `known`. A value that is not text is unknown too,
  *  and keeps its JSON form as its raw text. */
 export function readCode<K extends string>(raw: unknown, known: readonly K[]): CodeRead<K> {

@@ -107,18 +107,7 @@ let prepare_model_input_for_descriptor ~tool_name
   | Keeper_tool_descriptor.Identity
       Keeper_tool_descriptor.Validate_once_after_translation ->
     validate (translate input)
-  | Keeper_tool_descriptor.Shape_changing
-      { validation =
-          Keeper_tool_descriptor.Validate_before_and_after_translation
-      ; _
-      } ->
-    Result.bind (validate input) (fun validated_input ->
-      validate (translate validated_input))
-  | Keeper_tool_descriptor.Shape_changing
-      { validation =
-          Keeper_tool_descriptor.Validate_before_then_runtime_handler
-      ; _
-      } ->
+  | Keeper_tool_descriptor.Shape_changing _ ->
     Result.map translate (validate input)
 ;;
 

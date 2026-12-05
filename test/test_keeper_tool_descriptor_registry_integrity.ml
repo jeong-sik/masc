@@ -858,29 +858,47 @@ let test_translation_validation_policy_is_typed_for_all_descriptors () =
     (Descriptor.all_descriptors ())
 ;;
 
-let test_shape_changing_post_validation_is_executed () =
+(* A call that carries every argument the declaration lists passes the one
+   public-schema check, and the translated shape names only declared
+   arguments. The argument list and each value's type come from the
+   descriptor schema, which the loader builds from the declaration. *)
+let test_grep_accepts_every_declared_argument () =
   let descriptor = required_public_descriptor "Grep" in
-  let descriptor =
-    { descriptor with
-      input_translation =
-        Descriptor.Shape_changing
-          { translate = (fun _ -> `Assoc [])
-          ; validation = Descriptor.Validate_before_and_after_translation
-          }
-    }
+  let value_for name =
+    match schema_property_field descriptor.input_schema name "type" with
+    | `String "string" -> `String "x"
+    | `String "boolean" -> `Bool true
+    | other ->
+      Alcotest.failf
+        "unhandled declared type for %s: %s"
+        name
+        (Yojson.Safe.to_string other)
   in
+  let declared = schema_property_names descriptor.input_schema in
+  Alcotest.(check bool) "Grep declares arguments" true (declared <> []);
+  let input = `Assoc (List.map (fun name -> name, value_for name) declared) in
   match
     Resolution.prepare_model_input_for_descriptor
       ~tool_name:"Grep"
       descriptor
-      ~input:(`Assoc [ "pattern", `String "needle" ])
+      ~input
   with
   | Error validation_result ->
-    check_contains
-      "translated payload is validated"
-      ~sub:"pattern"
+    Alcotest.failf
+      "a call with every declared argument was rejected: %s"
       (Tool_result.data validation_result |> Yojson.Safe.to_string)
-  | Ok _ -> Alcotest.fail "translated payload skipped descriptor validation"
+  | Ok (`Assoc translated) ->
+    List.iter
+      (fun (key, _) ->
+         Alcotest.(check bool)
+           "translated key is declared"
+           true
+           (List.mem key declared))
+      translated
+  | Ok other ->
+    Alcotest.failf
+      "translated input is not an object: %s"
+      (Yojson.Safe.to_string other)
 ;;
 
 (* #49485: a model calls tool_execute as Execute. Its rejection is counted
@@ -2358,9 +2376,9 @@ let () =
             `Quick
             test_translation_validation_policy_is_typed_for_all_descriptors
         ; test_case
-            "shape-changing translations validate their output"
+            "Grep accepts a call carrying every declared argument"
             `Quick
-            test_shape_changing_post_validation_is_executed
+            test_grep_accepts_every_declared_argument
         ; test_case
             "a rejection by public name carries the internal name"
             `Quick

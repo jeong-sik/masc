@@ -64,16 +64,9 @@ type identity_validation =
   | Validate_once_before_translation
   | Validate_once_after_translation
 
-type shape_changing_validation =
-  | Validate_before_and_after_translation
-  | Validate_before_then_runtime_handler
-
 type input_translation =
   | Identity of identity_validation
-  | Shape_changing of
-      { translate : Yojson.Safe.t -> Yojson.Safe.t
-      ; validation : shape_changing_validation
-      }
+  | Shape_changing of { translate : Yojson.Safe.t -> Yojson.Safe.t }
 
 type runtime_handler =
   | Tool_lane_addon of Lane_addon_tool_export.t
@@ -568,7 +561,7 @@ let search_files_readonly_of_input _input = Some true
 let translate_input_for_descriptor descriptor input =
   match descriptor.input_translation with
   | Identity _ -> input
-  | Shape_changing { translate; _ } -> translate input
+  | Shape_changing { translate } -> translate input
 ;;
 
 type capability_identity =
@@ -786,10 +779,7 @@ let public_descriptors =
       ~sandbox:Backend_selected
       ~runtime_handler:Tool_search_files
       ~input_translation:
-        (Shape_changing
-           { translate = translate_search_files
-           ; validation = Validate_before_and_after_translation
-           })
+        (Shape_changing { translate = translate_search_files })
       ()
   ; descriptor
       ~capability_identity:Internal_name_identity
@@ -815,10 +805,7 @@ let public_descriptors =
       ~sandbox:Backend_selected
       ~runtime_handler:Tool_read_file
       ~input_translation:
-        (Shape_changing
-           { translate = translate_read_file
-           ; validation = Validate_before_then_runtime_handler
-           })
+        (Shape_changing { translate = translate_read_file })
       ()
   ; descriptor
       ~capability_identity:Internal_name_identity
@@ -840,10 +827,7 @@ let public_descriptors =
       ~sandbox:Backend_selected
       ~runtime_handler:Tool_edit_file
       ~input_translation:
-        (Shape_changing
-           { translate = translate_edit_file
-           ; validation = Validate_before_then_runtime_handler
-           })
+        (Shape_changing { translate = translate_edit_file })
       ()
   ; descriptor
       ~capability_identity:Internal_name_identity
@@ -865,10 +849,7 @@ let public_descriptors =
       ~sandbox:Backend_selected
       ~runtime_handler:Tool_write_file
       ~input_translation:
-        (Shape_changing
-           { translate = translate_write_file
-           ; validation = Validate_before_then_runtime_handler
-           })
+        (Shape_changing { translate = translate_write_file })
       ()
   ; descriptor
       ~capability_identity:Internal_name_identity

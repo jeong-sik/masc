@@ -72,19 +72,12 @@ type identity_validation =
 (** Validation owner for translations that preserve the public schema. Exactly
     one descriptor validation boundary is selected. *)
 
-type shape_changing_validation =
-  | Validate_before_and_after_translation
-  | Validate_before_then_runtime_handler
-(** Validation owner for shape-changing translations. Public input is always
-    validated before translation; the translated shape is then validated by
-    either the descriptor schema or the runtime handler's typed boundary. *)
-
 type input_translation =
   | Identity of identity_validation
-  | Shape_changing of
-      { translate : Yojson.Safe.t -> Yojson.Safe.t
-      ; validation : shape_changing_validation
-      }
+  | Shape_changing of { translate : Yojson.Safe.t -> Yojson.Safe.t }
+(** [Shape_changing] public input is validated once against the descriptor
+    schema, then translated. The translated shape is checked by the runtime
+    handler's typed boundary, not by the public schema again. *)
 
 type runtime_handler =
   | Tool_lane_addon of Lane_addon_tool_export.t

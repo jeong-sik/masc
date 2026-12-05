@@ -3,7 +3,7 @@ rfc: "keeper-health-is-computed-not-stored"
 title: "Keeper Health Is Computed, Not Stored"
 status: Draft
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-06
 author: vincent
 related: ["#56555", "#56556", "#56560", "#56570", "#56571", "#56587", "#56588", "#56592"]
 ---

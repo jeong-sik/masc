@@ -54,6 +54,12 @@
   checks the listed paths in groups of 200, as search already did. A
   12,653-file checkout took 17.6 s and answered 503 past the 15 s read
   timeout; it now takes about 1.4 s (#57218).
+- Dashboard: the Add-ons rack states a module's effects by the server's
+  rules. The modules it wakes are the running readers the server wakes,
+  machine and browser readers included; a lane-output input says what its
+  join does; records are said to reach a model or a web search when the
+  package lets the worker call one; and exported tool names are said to be
+  offered to the readers the server offers them to (#57290).
 
 ### Performance
 

@@ -4,7 +4,8 @@
  (name masc_tui_store)
  (wrapped true)
  (private_modules
-  update_action_focus)
+  update_action_focus
+  update_action_views)
  (libraries
   masc.shared_types
   masc_tui_core

@@ -1,6 +1,6 @@
 (** Navigation, dive stack, filter queries, palette filtering, inline modal
     submission, voice PTT, [/btw] side-query, and Channel 1 fast-path approval
-    helpers shared by {!Update_actions}, the helper modules it opens, and
+    helpers shared by {!Update_actions}, the modules split out of it, and
     {!Update_input}. *)
 
 open Masc_tui_core

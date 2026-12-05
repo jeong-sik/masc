@@ -28,6 +28,7 @@ let task ?created_at id status : Wire_work.task =
     goal_link = Wire_work.Unlinked;
     created_at;
     updated_at = None;
+    unanswered_rejection = None;
   }
 
 let claimed hour = Wire_work.Claimed { assignee = "sample-keeper"; claimed_at = hour }
@@ -95,6 +96,50 @@ let test_todo_reads_as_its_creation () =
     (Work_store.task_state_since_unix (task ~created_at:(at 7) "a" Wire_work.Todo));
   Alcotest.check since "todo with no creation time has no instant" None
     (Work_store.task_state_since_unix (task "b" Wire_work.Todo))
+
+(* --- a Task whose rejection nobody has answered --- *)
+
+let rejected ?(delivery = Wire_work.Rejection_delivered) ~started ~rejected_at id
+    : Wire_work.task =
+  {
+    (task id (in_progress started)) with
+    unanswered_rejection =
+      Some { Wire_work.committed_at = rejected_at; delivery };
+  }
+
+(* A rejected Task is InProgress with the instant it was first started. The
+   row carries the rejection, and the Task counts from that. *)
+let test_a_rejected_task_counts_from_the_rejection () =
+  Alcotest.check since
+    "written to the producer's queue: when the rejection was committed, not \
+     when the Task was first started"
+    (Some (unix_of 6))
+    (Work_store.task_state_since_unix
+       (rejected ~started:(at 1) ~rejected_at:(at 6) "a"));
+  Alcotest.check since "still to be delivered: the same instant"
+    (Some (unix_of 6))
+    (Work_store.task_state_since_unix
+       (rejected ~delivery:Wire_work.Rejection_awaiting_delivery ~started:(at 1)
+          ~rejected_at:(at 6) "b"));
+  Alcotest.check since
+    "a rejection time that is no instant gives none, not the first start" None
+    (Work_store.task_state_since_unix
+       (rejected ~started:(at 1) ~rejected_at:"not a time" "c"))
+
+(* By first start the order would be rejected-2, rejected-5, started-3. *)
+let test_a_rejected_task_takes_its_place_by_the_rejection () =
+  let work =
+    work_of
+      [
+        task "started-3" (in_progress (at 3));
+        rejected ~started:(at 1) ~rejected_at:(at 5) "rejected-5";
+        rejected ~started:(at 0) ~rejected_at:(at 2) "rejected-2";
+      ]
+  in
+  Alcotest.(check (list string))
+    "Active: the Task rejected longest ago first, among those started"
+    [ "rejected-2"; "started-3"; "rejected-5" ]
+    (ids (Work_store.filtered_tasks (under Work_store.Status_active work)))
 
 let test_an_instant_that_is_not_rfc3339_is_no_instant () =
   List.iter
@@ -346,6 +391,13 @@ let () =
             test_an_instant_that_is_not_rfc3339_is_no_instant;
           case "an instant at or before the epoch is no instant"
             test_an_instant_at_or_before_the_epoch_is_no_instant;
+        ] );
+      ( "rejection"
+      , [
+          case "a rejected Task counts from the rejection"
+            test_a_rejected_task_counts_from_the_rejection;
+          case "a rejected Task takes its place by the rejection"
+            test_a_rejected_task_takes_its_place_by_the_rejection;
         ] );
       ( "order"
       , [

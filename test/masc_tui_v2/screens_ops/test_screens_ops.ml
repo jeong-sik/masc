@@ -251,6 +251,7 @@ let sample_tasks : Wire_work.task list =
       goal_link = Wire_work.Linked "goal-overhaul";
       created_at = Some "2026-11-20T09:00:00Z";
       updated_at = Some "2026-11-21T18:45:00Z";
+      unanswered_rejection = None;
     };
     {
       id = "task-3899";
@@ -267,6 +268,7 @@ let sample_tasks : Wire_work.task list =
       goal_link = Wire_work.Linked "goal-overhaul";
       created_at = Some "2026-11-19T08:00:00Z";
       updated_at = Some "2026-11-21T12:00:00Z";
+      unanswered_rejection = None;
     };
     {
       id = "task-3900";
@@ -279,6 +281,7 @@ let sample_tasks : Wire_work.task list =
       goal_link = Wire_work.Unlinked;
       created_at = Some "2026-11-21T11:00:00Z";
       updated_at = Some "2026-11-21T18:00:00Z";
+      unanswered_rejection = None;
     };
     {
       id = "task-3901";
@@ -289,6 +292,7 @@ let sample_tasks : Wire_work.task list =
       goal_link = Wire_work.Unlinked;
       created_at = None;
       updated_at = None;
+      unanswered_rejection = None;
     };
   ]
 
@@ -1870,6 +1874,7 @@ let test_v25_work_pipeline_adaptive_height_and_linked_card () =
           goal_link = Wire_work.Linked "goal-zero-four";
           created_at = None;
           updated_at = None;
+          unanswered_rejection = None;
         })
   in
   let m =

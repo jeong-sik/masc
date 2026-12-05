@@ -643,6 +643,16 @@ let task_status_badge = function
   | Wire_work.Cancelled _ ->
       (Glyph.Live_failing, Theme.Status_historical, Say.make ~ko:"취소" ~en:"Cancelled")
 
+(* A rejected Task is InProgress again, and that badge alone reads as work
+   under way. While the rejection is unanswered the Task's badge says so. *)
+let task_badge (tk : Wire_work.task) =
+  match tk.unanswered_rejection with
+  | Some { Wire_work.committed_at = _; delivery = _ } ->
+      ( Glyph.Action_required
+      , Theme.Status_critical
+      , Say.make ~ko:"반려됨" ~en:"Rejected" )
+  | None -> task_status_badge tk.status
+
 let task_assignee_opt = function
   | Wire_work.Todo -> None
   | Wire_work.Claimed { assignee; _ }

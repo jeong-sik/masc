@@ -319,6 +319,7 @@ let populated_model ~cols ~rows ~lang =
         goal_link = Wire_work.Unlinked;
         created_at = None;
         updated_at = None;
+        unanswered_rejection = None;
       };
     ]
   in

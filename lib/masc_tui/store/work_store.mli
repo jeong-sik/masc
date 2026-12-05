@@ -316,16 +316,15 @@ val task_matches_status : task_status_filter -> Wire_work.task -> bool
     chip counts both use it, so a chip shows as many rows as it says. *)
 
 val task_state_since_unix : Wire_work.task -> float option
-(** The instant the Task's status carries, in Unix seconds: when it was
-    claimed, started, submitted, completed or cancelled. [None] when the row
+(** The instant the Task's state began, in Unix seconds. For a Task whose
+    rejection nobody has answered it is when the rejection was committed: such
+    a Task is InProgress with the instant its work first began, and that is
+    not when it came to wait on its producer again. Otherwise it is the
+    instant the status carries: when the Task was claimed, started,
+    submitted, completed or cancelled. Todo carries none and reads as the
+    creation, also after a release has put the Task back. [None] when the row
     names no instant, one that is not RFC 3339, or one at or before the epoch,
-    for which the age cell draws nothing.
-
-    Two statuses carry an instant earlier than the Task's last change. Todo
-    carries none and reads as the creation, also after a release has put the
-    Task back. A Task sent back by a rejection is InProgress with the instant
-    its work first began: when it was started, or when it was claimed if it
-    was submitted without a start. *)
+    for which the age cell draws nothing. *)
 
 val tasks_ordered_by_time_in_state : t -> bool
 (** Whether [task_status_filter] is one of the two chips that list work in

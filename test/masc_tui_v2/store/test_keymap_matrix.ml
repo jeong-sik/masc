@@ -156,6 +156,7 @@ let mk_task ~id ~title ~goal_id : Wire_work.task =
        | None -> Wire_work.Unlinked);
     created_at = Some "2026-11-22T00:00:00Z";
     updated_at = Some "2026-11-22T01:00:00Z";
+    unanswered_rejection = None;
   }
 
 let mk_verif ~req_id ~task_id ~title : Wire_work.verification_request =

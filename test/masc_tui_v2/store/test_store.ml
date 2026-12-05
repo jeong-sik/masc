@@ -4080,6 +4080,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       goal_link = Wire_work.Linked "goal-100";
       created_at = None;
       updated_at = None;
+      unanswered_rejection = None;
     }
   in
   let goal_confirm : Wire_work.goal =
@@ -6179,7 +6180,8 @@ let test_nav_fix5_keeper_chat_scroll_direction_and_home_bound () =
 let test_selected_task_uses_filtered_row_order () =
   let row id title status goal_link : Wire_work.task =
     { id; title; status; goal_link; description = None; priority = 1;
-      created_at = None; updated_at = None } in
+      created_at = None; updated_at = None;
+      unanswered_rejection = None } in
   let rows = Wire_work.[
     row "FIRST" "작업 011" Todo Unlinked;
     row "other" "Task" (InProgress {assignee = "worker"; started_at = ""}) (Linked "g");
@@ -6247,6 +6249,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
       goal_link = Wire_work.Unlinked;
       created_at = None;
       updated_at = None;
+      unanswered_rejection = None;
     }
   in
   let tasks =
@@ -7857,6 +7860,7 @@ let test_p2_schedules_attention_scroll_and_filter_guard () =
       goal_link = Wire_work.Unlinked;
       created_at = None;
       updated_at = None;
+      unanswered_rejection = None;
     }
   in
   let mk_sched i : Wire_work.schedule_row =
@@ -16817,6 +16821,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
       goal_link = Wire_work.Unlinked;
       created_at = Some "2026-11-24T00:00:00Z";
       updated_at = Some "2026-11-24T00:00:00Z";
+      unanswered_rejection = None;
     }
   in
   let m_tasks =
@@ -18835,6 +18840,7 @@ let test_ux_sweep_12_fixes () =
       goal_link = Wire_work.Linked gid;
       created_at = None;
       updated_at = None;
+      unanswered_rejection = None;
     }
   in
   let long_desc =
@@ -22971,6 +22977,7 @@ let test_work_and_board_crud_requests_and_guards () =
       goal_link = Wire_work.Unlinked;
       created_at = None;
       updated_at = None;
+      unanswered_rejection = None;
     }
   in
   let task_linked : Wire_work.task =
@@ -22983,6 +22990,7 @@ let test_work_and_board_crud_requests_and_guards () =
       goal_link = Wire_work.Linked "g-1";
       created_at = None;
       updated_at = None;
+      unanswered_rejection = None;
     }
   in
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
@@ -31308,7 +31316,8 @@ let () =
               let task id goal_link status : Wire_work.task =
                 { id; title = id; description = None; priority = 1; status;
                   goal_link = Wire_work.Linked goal_link;
-                  created_at = None; updated_at = None }
+                  created_at = None; updated_at = None;
+                  unanswered_rejection = None }
               in
               let done_status =
                 Wire_work.Done { assignee = "alpha"; completed_at = ""; notes = None }
@@ -35727,6 +35736,7 @@ let () =
                   goal_link = Wire_work.Linked "w3-g1";
                   created_at = Some "2026-11-25T09:00:00Z";
                   updated_at = Some "2026-11-25T10:00:00Z";
+                  unanswered_rejection = None;
                 }
               in
               let g2 : Wire_work.goal =

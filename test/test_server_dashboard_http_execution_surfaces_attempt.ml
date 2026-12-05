@@ -350,13 +350,13 @@ let test_execution_task_views () =
     (Json_util.assoc_member_opt "handoff_context" (first Tasks) = Some `Null);
   Alcotest.(check bool) "TUI keeps lifecycle timestamps" true
     (Json_util.assoc_string_opt "claimed_at" (first Planning) = Some "today");
-  Alcotest.(check bool) "Work keeps the unanswered rejection" true
-    (Json_util.assoc_member_opt "unanswered_rejection" (first Tasks)
-     = Some (`Assoc ["delivery", `String "delivered"]));
   List.iter (fun view ->
-    Alcotest.(check bool) "a view whose reader does not read it is not given it" true
-      (Json_util.assoc_member_opt "unanswered_rejection" (first view) = None))
-    [Planning; linked];
+    Alcotest.(check bool) "Work and the TUI keep the unanswered rejection" true
+      (Json_util.assoc_member_opt "unanswered_rejection" (first view)
+       = Some (`Assoc ["delivery", `String "delivered"])))
+    [Tasks; Planning];
+  Alcotest.(check bool) "a linked row is not given it" true
+    (Json_util.assoc_member_opt "unanswered_rejection" (first linked) = None);
   check Planning "keepers" (Some (`List [`Assoc ["name", `String "핀";
     "meta", `Assoc ["sandbox_profile", `String "ssh"]; "turn_count", `Int 0]]));
   check Planning "candle" (Some `Null);

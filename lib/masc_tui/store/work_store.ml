@@ -849,21 +849,27 @@ let task_is_awaiting_verification = function
   | Wire_work.Cancelled _ ->
       false
 
-(* The instant a Task's status carries. Two statuses carry one earlier than
-   the Task's last change: Todo carries none and reads as the creation, also
-   after a release has put the Task back, and a Task sent back by a rejection
-   is InProgress with the instant it was first started. *)
+(* The instant a Task's state began. A Task sent back by a rejection is
+   InProgress with the instant it was first started; while the rejection is
+   unanswered the row carries it, and the Task counts from the rejection:
+   that is when it came to wait on its producer again. Otherwise it is the
+   instant the status carries. Todo carries none and reads as the creation,
+   also after a release has put the Task back. *)
 let task_state_since (tk : Wire_work.task) =
-  match tk.status with
-  | Wire_work.Todo -> tk.created_at
-  | Wire_work.Claimed { claimed_at; assignee = _ } -> Some claimed_at
-  | Wire_work.InProgress { started_at; assignee = _ } -> Some started_at
-  | Wire_work.AwaitingVerification
-      { submitted_at; assignee = _; started_at = _; verification_id = _ } ->
-      Some submitted_at
-  | Wire_work.Done { completed_at; assignee = _; notes = _ } -> Some completed_at
-  | Wire_work.Cancelled { cancelled_at; cancelled_by = _; reason = _ } ->
-      Some cancelled_at
+  match tk.unanswered_rejection with
+  | Some { Wire_work.committed_at; delivery = _ } -> Some committed_at
+  | None -> (
+      match tk.status with
+      | Wire_work.Todo -> tk.created_at
+      | Wire_work.Claimed { claimed_at; assignee = _ } -> Some claimed_at
+      | Wire_work.InProgress { started_at; assignee = _ } -> Some started_at
+      | Wire_work.AwaitingVerification
+          { submitted_at; assignee = _; started_at = _; verification_id = _ } ->
+          Some submitted_at
+      | Wire_work.Done { completed_at; assignee = _; notes = _ } ->
+          Some completed_at
+      | Wire_work.Cancelled { cancelled_at; cancelled_by = _; reason = _ } ->
+          Some cancelled_at)
 
 (* An instant at or before the epoch is no instant here: the age cell draws
    none for it ([Format_val.format_age_short]), and the order has to agree

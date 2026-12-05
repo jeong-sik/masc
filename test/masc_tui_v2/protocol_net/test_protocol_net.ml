@@ -681,6 +681,51 @@ let test_wire_work () =
             }|}))
   in
   ignore (expect_err "already linked refused" (Wire_work.check_goal_link_assignable task_linked) : string);
+  (* A row's unanswered rejection. Absent and null are none; the commit time
+     and the delivery are read; any other shape does not decode. *)
+  Alcotest.(check bool) "a row without the field carries no rejection" true
+    (Option.is_none task_linked.Wire_work.unanswered_rejection);
+  let row_with rejection =
+    Wire_work.decode_task
+      (parse_json
+         (Printf.sprintf
+            {|{ "id": "task-11", "title": "Sent back", "priority": 2,
+                "task_status": "in_progress", "assignee": "m2",
+                "started_at": "2026-11-21T18:00:00Z",
+                "unanswered_rejection": %s }|}
+            rejection))
+  in
+  let rejection_of label rejection =
+    (expect_ok label (row_with rejection)).Wire_work.unanswered_rejection
+  in
+  Alcotest.(check bool) "null is no rejection" true
+    (Option.is_none (rejection_of "null rejection" "null"));
+  Alcotest.(check bool) "a delivered rejection" true
+    (rejection_of "delivered rejection"
+       {|{ "verification_id": "vrf-1",
+           "authority": { "kind": "system_llm_agent", "actor": "run-1" },
+           "committed_at": "2026-11-22T00:00:00Z", "delivery": "delivered" }|}
+     = Some
+         { Wire_work.committed_at = "2026-11-22T00:00:00Z"
+         ; delivery = Wire_work.Rejection_delivered
+         });
+  Alcotest.(check bool) "a rejection still to be delivered" true
+    (rejection_of "waiting rejection"
+       {|{ "committed_at": "2026-11-22T00:00:00Z", "delivery": "awaiting_delivery" }|}
+     = Some
+         { Wire_work.committed_at = "2026-11-22T00:00:00Z"
+         ; delivery = Wire_work.Rejection_awaiting_delivery
+         });
+  List.iter
+    (fun (label, rejection) ->
+      ignore (expect_err label (row_with rejection) : string))
+    [ ( "reject an unknown delivery"
+      , {|{ "committed_at": "2026-11-22T00:00:00Z", "delivery": "read" }|} )
+    ; "reject a rejection without a delivery", {|{ "committed_at": "2026-11-22T00:00:00Z" }|}
+    ; "reject a rejection without a commit time", {|{ "delivery": "delivered" }|}
+    ; "reject a blank commit time", {|{ "committed_at": " ", "delivery": "delivered" }|}
+    ; "reject a rejection that is not an object", {|"delivered"|}
+    ];
   (* Verification requests with review_observation + strict verdict allowlist *)
   let ver_reqs =
     expect_ok "verification requests"

@@ -11,17 +11,30 @@ server is in [Signing in](sign-in.md).
 
 ## What the endpoint serves
 
-`POST /mcp` on the address of the account server. One JSON-RPC message per
-request, one JSON answer.
+`POST /mcp` on the address of the account server is the MCP endpoint of the
+server. One JSON-RPC message per request. A client of a revision that uses
+sessions sends `initialize` first: the answer carries an `Mcp-Session-Id`
+header, and each later request sends that header back. A client of revision
+2026-07-28 sends no session.
 
 | Method | Answer |
 | --- | --- |
-| `initialize` | The negotiated revision, the server, and the `tools` capability. No `Mcp-Session-Id`. |
+| `initialize` | The negotiated revision and the server, and the new session in the `Mcp-Session-Id` response header. |
 | `server/discover` | The supported revisions, for a client of revision 2026-07-28. |
 | `ping` | An empty result. |
-| `tools/list` | The nine tools below, on one page. |
+| `tools/list` | The tools of the server. For a person, an Admin or a Member, the nine tools below are on the list too. |
 | `tools/call` | The result of the tool. |
 | a notification | 202 with no body. |
+
+The server has more methods than these (`resources/*`, `prompts/*`,
+`subscriptions/listen`). This guide does not cover them.
+
+A request of a session-based revision without the header is a 400,
+`Mcp-Session-Id header required`, unless it is `initialize`, `ping`,
+`server/discover` or the `initialized` notification. Those four also pass
+with an id the server does not have. Any other method with such an id is a
+404, `Unknown Mcp-Session-Id`: send `initialize` again. An id that is not 1
+to 128 characters of `A-Za-z0-9._:-` is a 400, `Invalid MCP session ID`.
 
 | Tool | What it does | Effect the PAT needs |
 | --- | --- | --- |
@@ -46,6 +59,13 @@ A Keeper or a Runtime of another person is answered as one that is not
 there. A Keeper name is your own: another person can have a Keeper of the
 same name, and each of you lists, assigns and runs only your own.
 
+The list does not decide what a call may do: each call is judged by the
+credential on its own. A read-only PAT lists the `masc_my_*` tools and is
+refused at the call, with `the scope of the PAT does not allow
+manage_own_keeper`. The server's own tools are on the list too. A token with
+`read_state` calls those that read, such as `masc_board_list`,
+`masc_wiki_read` and `masc_status`.
+
 ## Connect a client
 
 1. Sign in at `/` on the account server. The browser goes on to the
@@ -60,10 +80,11 @@ same name, and each of you lists, assigns and runs only your own.
    {"runtimes":"all","channels":["direct"],"allowed_effects":["invoke_model","manage_own_keeper","manage_own_provider","read_state","use_tool"]}
    ```
 
-   The other preset, **Read-Only**, holds `read_state` alone,
-   which is enough for `masc_whoami` and nothing else. A script that issues
-   a token itself (`POST /api/v1/auth/pats`) sends the labels of
-   `allowed_effects` in ascending order; another order is refused.
+   The other preset, **Read-Only**, holds `read_state` alone.
+   It calls `masc_whoami` and the server's tools that read, and the other
+   eight tools above refuse it. A script that issues a token itself
+   (`POST /api/v1/auth/pats`) sends the labels of `allowed_effects` in
+   ascending order; another order is refused.
 
    A turn runs on your subscription, so the token must allow it as a turn:
    its scope holds `invoke_model` and `use_tool`, the `direct` channel, and
@@ -79,32 +100,56 @@ same name, and each of you lists, assigns and runs only your own.
      --header "Authorization: Bearer <token>"
    ```
 
-Revoking the token in Account → Tokens takes effect on the next request. The
-endpoint keeps no session, so there is nothing else to close.
+Revoking the token in Account → Tokens takes effect on the next request: each
+request is judged by its token before the session is read, so a revoked token
+reaches no session. `DELETE /mcp` with the `Mcp-Session-Id` header ends a
+session (204). `GET /mcp` with the header opens the event stream of the
+session. A stream that was open at the revocation stays open: it judges the
+token again for Keeper and Operators events and stops them, but it still
+delivers Workspace events and the messages addressed to its session.
 
 ## Check it by hand
 
+Two requests: `initialize` opens a session, and `tools/call` uses it. The
+commands need `curl` and `awk`, and your token in `MASC_PAT`.
+
 ```sh
+sid=$(curl -sS -D - -o /dev/null https://<host>/mcp \
+  -H "Authorization: Bearer $MASC_PAT" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}' \
+  | awk 'tolower($1)=="mcp-session-id:" {print $2}' | tr -d '\r')
+
 curl -sS https://<host>/mcp \
   -H "Authorization: Bearer $MASC_PAT" \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"masc_whoami","arguments":{}}}'
+  -H "Mcp-Session-Id: $sid" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"masc_whoami","arguments":{}}}'
 ```
 
-The answer is a JSON-RPC result whose text holds your principal, your role
-and `"binding":{"kind":"pat",...}`.
+When `$sid` is empty, the first request was refused or the server is still
+starting (see below): run it again without `-o /dev/null` and read the status
+line. The second answer is a
+`text/event-stream` with one event. Its `data:` line is a JSON-RPC result
+whose text holds your principal, your role and `"binding":{"kind":"pat",...}`.
 
 | Status | Meaning |
 | --- | --- |
 | 200 | A JSON-RPC answer. A tool that refused is still a 200, with `isError`. |
 | 202 | A notification was taken. |
-| 400 | The body is not one JSON-RPC message, the `Accept` header does not take both `application/json` and `text/event-stream`, or the MCP routing headers disagree with the body. |
+| 204 | `DELETE /mcp` ended the session. |
+| 400 | The body is not one JSON-RPC message, the `Accept` header does not take both `application/json` and `text/event-stream`, the MCP routing headers disagree with the body, or the `Mcp-Session-Id` header is missing or is not a valid id. |
 | 401 | No credential, or one the server does not take: a revoked or expired PAT, an old bearer such as `admin.token`. |
 | 403 | A browser session without the same origin or the CSRF token. |
-| 405 | `GET` or `DELETE`. The endpoint opens no stream. |
-| 413 | A message over 64 KiB. |
-| 503 | The server cannot read its accounts. Try again later. |
+| 404 | A method that needs a session came with an `Mcp-Session-Id` the server does not have. Send `initialize` again. |
+| 413 | The message is over the size limit: 20 MiB by default, 64 KiB while the server is still starting. |
+| 503 | The server cannot read its accounts, or `GET` or `DELETE /mcp` came while the server is still starting. Try again later. |
+
+While the server is still starting, `POST /mcp` answers a person with the nine
+tools only. There it issues no session and answers a message over 64 KiB with
+a 413. Send `initialize` again once the server is up.
 
 ## Conversations
 
@@ -235,5 +280,3 @@ Keeper effect, has no `code`.
   server publishes no protected resource metadata, so a client that
   connects only through MCP OAuth cannot connect. Use a client that sends a
   bearer header.
-- **No Board, no resources, no prompts, no notifications from the
-  server.**

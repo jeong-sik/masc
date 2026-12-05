@@ -3725,6 +3725,19 @@ let test_world_diff_retains_public_replacements () =
     Alcotest.(check bool) "the exact edge projection omits raw prose" false
       (contains_substr ~needle:"raw reason stays out of the diff" (Yojson.Safe.to_string exact));
 
+    let edited_text = "Corrected public observation with a later clarification" in
+    let edited = upsert ~at:(now -. 15.) ~id:next_id ~scope:"workspace" edited_text in
+    let after_edit = read exact_range in
+    Alcotest.(check int) "the exact range observes the subsequent edit"
+      edited.updated_seq (json_int_exn "observed_rev" after_edit);
+    (match replacement_rows after_edit with
+     | [row, replacement] ->
+       Alcotest.(check string) "the edge date survives the edit" "2025-10-09T08:53:00Z"
+         (json_string_exn "recorded_at" row);
+       Alcotest.(check string) "the successor is the currently observed wording" edited_text
+         (json_member_exn "successor" replacement |> json_string_exn "claim")
+     | _ -> Alcotest.fail "expected the same replacement after the public edit");
+
     let revoked = upsert ~at:(now -. 10.) ~id:next_id ~scope:"keeper:alpha" "Private correction" in
     let later_exact = read exact_range in
     Alcotest.(check int) "old exact range now observes the revocation"

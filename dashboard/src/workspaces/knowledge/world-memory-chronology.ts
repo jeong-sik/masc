@@ -384,7 +384,7 @@ function ChronicleEntry({ event, onOpenEventClaim, focusAction, selected = false
         ${relation ? html`
           <dl class="wc-entry-relation" aria-label=${relation.retiredPredecessor ? '공개 대체 관계의 두 기억' : '현재 공개 기억'}>
             <div><dt>${relation.retiredPredecessor ? '이전 기억 · 대체됨' : relation.kind === 'contradicts' ? '기억 1' : '출처 기억'}</dt><dd>${relation.sourceTitle}</dd></div>
-            <div><dt>${relation.retiredPredecessor ? '대체한 기억 · 보존된 문장' : relation.kind === 'contradicts' ? '기억 2' : '결과 기억'}</dt><dd>${relation.resultTitle}</dd></div>
+            <div><dt>${relation.retiredPredecessor ? '대체한 기억 · 조회 시점 문장' : relation.kind === 'contradicts' ? '기억 2' : '결과 기억'}</dt><dd>${relation.resultTitle}</dd></div>
           </dl>
           ${relation.reason && html`<p>${relation.reason}</p>`}
         ` : !claimLabel && !summary && factId && html`<p class="wc-entry-id">${factId}</p>`}

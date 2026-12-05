@@ -472,6 +472,7 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "bootstrap.listener_retry_interval_sec", "0.2534567"
         ; "heartbeat.rate_limit_backoff_cap_sec", "900.1234567"
         ; "turn.crash_persist_drain_interval_sec", "2.1234567"
+        ; "sandbox.microvm_remove_timeout_sec", "180.1234567"
         ]
       in
       let registered = R.toml_settings |> List.filter_map (fun row ->
@@ -517,7 +518,9 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
       exact "rate limit backoff cap" 900.1234567
         (Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec ());
       exact "crash record drain" 2.1234567
-        (Env_config_keeper.KeeperPollIntervals.crash_persistence_drain_sec ())))
+        (Env_config_keeper.KeeperPollIntervals.crash_persistence_drain_sec ());
+      exact "microVM removal timeout" 180.1234567
+        (Env_config_sandbox.Runtime.microvm_remove_timeout_sec ())))
 ;;
 
 (* RFC-0482 §3.2: a command that saves through the running server edits the

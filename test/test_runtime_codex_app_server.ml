@@ -2420,6 +2420,18 @@ let test_spent_usage_read_rests_until_the_earliest_spent_limit () =
     earlier
 ;;
 
+(* A limit still read as spent after the reset it stated is a stale answer
+   whose bound is unknown, and it may be the limit that refused the call:
+   its past reset is the earliest, names no rest, and the refusal's
+   observation stays, even beside a limit spent for the week. *)
+let test_spent_usage_read_with_a_stale_limit_keeps_the_observation () =
+  let report = Printf.sprintf
+    {|{"id":3,"result":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"resetsAt":%d}},"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":100,"resetsAt":%d}},"unrelated":{"primary":{"usedPercent":100,"resetsAt":%d}}}}}|}
+    reset_already_past reset_already_past (reset_a_week_ahead ()) in
+  check_refusal_observation_kept
+    ~scope:(read_after_spent_usage_refusal ~provider_id:"spent-usage-stale-limit" report)
+;;
+
 let test_spent_usage_read_without_a_reset_keeps_the_observation () =
   check_refusal_observation_kept
     ~scope:
@@ -9678,6 +9690,8 @@ let () =
             test_spent_usage_read_rests_until_the_spent_limit_resets
         ; test_case "two spent limits rest until the earliest has room" `Quick
             test_spent_usage_read_rests_until_the_earliest_spent_limit
+        ; test_case "a stale spent limit keeps the observation" `Quick
+            test_spent_usage_read_with_a_stale_limit_keeps_the_observation
         ; test_case "spent-usage read without a reset keeps the observation" `Quick
             test_spent_usage_read_without_a_reset_keeps_the_observation
         ; test_case "spent-usage read with a past reset keeps the observation" `Quick

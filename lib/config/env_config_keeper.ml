@@ -181,7 +181,9 @@ module KeeperSupervisor = Env_config_keeper_supervisor
     without a rebuild. Operator-tunable cadence is a load-bearing
     config knob in production, not an implementation detail.
 
-    Precedence: process env > hardcoded default below. *)
+    The drain interval is [Toml_only] in {!Keeper_runtime_setting_registry}:
+    runtime.toml sets it, and its default is in the runtime.toml this build
+    carries. *)
 
 module KeeperPollIntervals = struct
   let crash_persistence_drain_sec_env = "MASC_KEEPER_CRASH_PERSIST_DRAIN_INTERVAL_SEC"

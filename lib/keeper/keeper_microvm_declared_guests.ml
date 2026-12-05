@@ -120,9 +120,9 @@ let declared_guest ~base_path keeper_name (defaults : Keeper_types_profile.keepe
        match profile with
        | Profile.Docker -> Not_apple
        | Profile.Remote_ssh ->
-         (match defaults.remote_endpoint with
-          | Some endpoint when String.trim endpoint <> "" -> Not_apple
-          | Some _ | None -> Unresolved)
+         (match Keeper_types_profile_defaults.normalize_remote_endpoint defaults.remote_endpoint with
+          | Some _ -> Not_apple
+          | None -> Unresolved)
        | Profile.Micro_vm ->
          match Keeper_meta_contract.microvm_backend_of_profile_defaults defaults with
          | None -> Unresolved

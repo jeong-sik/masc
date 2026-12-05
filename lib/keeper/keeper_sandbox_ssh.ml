@@ -64,9 +64,9 @@ let home_endpoint_name ~base_path ~keeper_name =
       ~base_path keeper_name
     |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string
   in
-  match defaults.remote_endpoint with
-  | Some name when String.trim name <> "" -> Ok (String.trim name)
-  | Some _ | None ->
+  match Keeper_types_profile.normalize_remote_endpoint defaults.remote_endpoint with
+  | Some name -> Ok name
+  | None ->
     Error
       (Printf.sprintf
          "remote_ssh_endpoint_missing: keeper %s has no remote_endpoint"

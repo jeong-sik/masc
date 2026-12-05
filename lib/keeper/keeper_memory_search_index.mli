@@ -12,8 +12,11 @@
     one is installed ({!Domain_pool_ref.submit_cpu_or_inline}), so the
     caller's domain keeps running its other fibers meanwhile.
 
-    A term shorter than three UTF-8 characters falls back to SQL [LIKE] candidate
-    filtering paired with {!String_util.contains_query_term_ci}: short ASCII word
+    A term shorter than three UTF-8 characters cannot match FTS5 trigrams. The
+    transient index compares it with every claim once per index and keeps the
+    rows it hits for later queries (RFC curator-ranks-each-short-term-once);
+    the persistent index filters candidates with SQL [LIKE]. Both judge a row
+    with {!String_util.contains_query_term_ci}: short ASCII word
     terms (1–2 alphanumeric characters) enforce ASCII word boundaries (so [RC]
     matches [RC는] and [RC-12] while excluding [source]/[SRC], and [no] excludes
     [astronomy]), while short non-ASCII or punctuated terms keep case-insensitive
@@ -48,9 +51,9 @@ val rank_many_excluding_owners
   -> texts:(string * string) list
   -> max_results:int
   -> (((int * float) list list * batch_stats), error) result
-(** [(keeper_id, claim)] in both lists. The owner filter and result bound are
-    applied in SQLite before returning rows, so a Keeper with many matching
-    facts cannot crowd another Keeper out of the requested neighbor count.
+(** [(keeper_id, claim)] in both lists. The owner filter applies before the
+    result bound, so a Keeper with many matching facts cannot crowd another
+    Keeper out of the requested neighbor count.
     [max_results = 0] and empty/blank queries build no index. The stats report
     actual table construction and insertion, including the no-work case. *)
 

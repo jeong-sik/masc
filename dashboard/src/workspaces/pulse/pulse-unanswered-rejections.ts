@@ -16,10 +16,14 @@
 // waited.
 
 import { readInstantMs } from '../../lib/format-time'
+import { tasksRouteForFilter } from '../../routes/work-tasks-view'
 import type { PulseAttentionItem, PulseShellSnapshot } from './types'
 
-const REJECTED_TASKS_ROUTE = '/work/tasks?view=rejected'
 const MS_PER_SECOND = 1000
+
+/** What the queue calls these rejections: the row's title, and the lines
+ *  that say their count failed to read or was not reported. */
+export const UNANSWERED_REJECTIONS_LABEL = '답 없는 반려'
 
 type RejectionCounts = Pick<PulseShellSnapshot['scorecard'], 'unanswered_rejections' | 'oldest_unanswered_rejection_at'>
 
@@ -45,11 +49,11 @@ export function buildUnansweredRejectionRows(scorecard: RejectionCounts | null):
       kind: 'unanswered_rejection',
       severity: 'info',
       keeper: null,
-      title: `답 없는 반려 · Task ${count}개`,
+      title: `${UNANSWERED_REJECTIONS_LABEL} · Task ${count}개`,
       detail: '반려된 뒤 다시 제출되지 않은 Task',
       sinceSec: oldestMs === null ? null : oldestMs / MS_PER_SECOND,
       expiresAtSec: null,
-      route: REJECTED_TASKS_ROUTE,
+      route: tasksRouteForFilter('rejected'),
       raw: { unanswered_rejections: count, oldest_unanswered_rejection_at: oldestAt },
     },
   ]

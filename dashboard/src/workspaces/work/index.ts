@@ -11,6 +11,7 @@ import './work.css'
 import { sessionEpoch } from '../../core/auth'
 import { observerConnected } from '../../core/observer'
 import { currentRoute } from '../../routes/router'
+import { routedTaskFilter } from '../../routes/work-tasks-view'
 import { WorkspaceLoading } from '../workspace-loading'
 import { useWorkTaskSources } from './task-sources'
 import { workTabs } from './subroutes'
@@ -41,7 +42,7 @@ export function WorkWorkspace(props: WorkspaceViewProps) {
   // A fresh Observer handshake invalidates reads that preceded it. Choose one
   // owner for this visit. The tab still reads on mount when the stream is offline.
   const readsOwnedByWorkspace = useMemo(
-    () => tasksSelected && currentRoute.peek().query.view !== 'schedules' && observerConnected.peek(),
+    () => tasksSelected && routedTaskFilter(currentRoute.peek().query.view) !== 'schedules' && observerConnected.peek(),
     [tasksSelected, epoch],
   )
   useWorkTaskSources(readsOwnedByWorkspace)

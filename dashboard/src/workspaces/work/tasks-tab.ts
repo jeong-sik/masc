@@ -42,6 +42,7 @@ import {
   subscribeObserverResync,
 } from '../../core/observer'
 import { currentRoute } from '../../routes/router'
+import { routedTaskFilter } from '../../routes/work-tasks-view'
 import { useLateRead } from '../../core/late-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet, apiMutate } from '../../core/transport'
@@ -216,17 +217,11 @@ export interface TasksTabProps extends WorkspaceViewProps {
   readonly readsOwnedByWorkspace?: boolean
 }
 
-/** The filter a route's `view` names: the schedules link and the Pulse row
- *  for unanswered rejections open theirs. Any other value opens the default. */
-function chipOfRouteView(view: string | undefined): TaskFilterChip | null {
-  return view === 'schedules' || view === 'rejected' ? view : null
-}
-
 export function TasksTab(props: TasksTabProps) {
   const epoch = sessionEpoch.value
   const schedulePayloadRef = useRef<HTMLDivElement>(null)
   const routeViewParam = currentRoute.value.query.view
-  const [chip, setChip] = useState<TaskFilterChip>(() => chipOfRouteView(routeViewParam) ?? 'all')
+  const [chip, setChip] = useState<TaskFilterChip>(() => routedTaskFilter(routeViewParam) ?? 'all')
   const [scheduleScope, setScheduleScope] = useState({
     epoch, activeOnly: true, keeper: '', cursors: [null] as readonly (string | null)[],
   })
@@ -268,7 +263,7 @@ export function TasksTab(props: TasksTabProps) {
     && schedules?.state === 'available'
 
   useEffect(() => {
-    const named = chipOfRouteView(routeViewParam)
+    const named = routedTaskFilter(routeViewParam)
     if (named !== null) setChip(named)
   }, [routeViewParam])
   const [query, setQuery] = useState('')

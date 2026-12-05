@@ -483,7 +483,31 @@ let test_a_person_keeper_joins_the_pool_when_its_owner_puts_it_there () =
      in
      check bool "judged: the Admin session reads it" true (judged caller);
      check bool "judged: a Player does not" false (judged player);
-     check bool "judged: a PAT without Read_state does not" false (judged without_read_state));
+     check bool "judged: a PAT without Read_state does not" false (judged without_read_state);
+     (* An owner held by a disable the store gave up is still active in the
+        log, but acts no more, so the Keeper leaves the pool. *)
+     let held_owner =
+       match Authz_record.Hash.of_hex (String.make 64 'a') with
+       | None -> fail "fixture digest refused"
+       | Some aborted ->
+         (match
+            Authz_state.held_of_intent
+              { Authz_external_store.previous_record_hash = Authz_record.Hash.genesis
+              ; intended_next_record_digest = aborted
+              ; change =
+                  Authz_external_store.Change.Authz
+                    { event = Authz_external_store.Change.Disable
+                    ; subject =
+                        Authz_records.Subject.Principal
+                          (Authz_types.Principal.Human fx.worker_user_id)
+                    }
+              }
+          with
+          | Some held -> Authz_state.hold_revocations state [ held ]
+          | None -> fail "a disable reduces nothing")
+     in
+     check bool "judged: a held owner's Keeper leaves the pool" false
+       (Ctx.can_read_keeper_private ~state:held_owner caller ~keeper));
   check bool "pool: the Admin session sends it no turn" false
     (admits ~keeper ~meth:`POST ~scope:Ctx.Private_mutate
        (Masc_test_rbac_fixture.admin_headers ~unsafe:true fx));

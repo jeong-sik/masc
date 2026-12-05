@@ -32,7 +32,9 @@ type turn_prompt_parts = {
           continuation uses the fleet wake prompt, which is also
           durable: each cycle is an ordinary next user turn followed by its
           assistant/tool suffix. HITL resolutions are appended by the turn
-          driver. *)
+          driver. The message closes with a [[Reply delivery]] block: the turn
+          did not start from a channel message, so its final text stays in
+          the operator view (#57328). *)
 }
 
 val autonomous_wake_marker : string

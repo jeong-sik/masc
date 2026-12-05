@@ -145,6 +145,12 @@ let keeper_antigravity_workspace_private = "keeper.antigravity.workspace_private
 let keeper_antigravity_additional_directories_label = "keeper.antigravity.additional_directories_label"
 let keeper_context_direct_input_source = "keeper.context.direct_input_source"
 let keeper_context_reply_delivery = "keeper.context.reply_delivery"
+let keeper_context_wake_reply_delivery_operator_view =
+  "keeper.context.wake_reply_delivery_operator_view"
+let keeper_context_wake_reply_delivery_posts_to_origin =
+  "keeper.context.wake_reply_delivery_posts_to_origin"
+let keeper_context_wake_reply_delivery_names_origin =
+  "keeper.context.wake_reply_delivery_names_origin"
 let keeper_context_librarian_working = "keeper.context.librarian_working"
 let keeper_context_librarian_empty_artifact = "keeper.context.librarian_empty_artifact"
 let keeper_context_librarian_empty = "keeper.context.librarian_empty"
@@ -323,18 +329,6 @@ let keeper_world_autonomous_trigger_scheduler_reactive =
 ;;
 
 let keeper_world_autonomous_trigger_reasons = "keeper.world.autonomous_trigger.reasons"
-
-let keeper_world_autonomous_trigger_reply_operator_view =
-  "keeper.world.autonomous_trigger.reply_operator_view"
-;;
-
-let keeper_world_autonomous_trigger_reply_posts_to_origin =
-  "keeper.world.autonomous_trigger.reply_posts_to_origin"
-;;
-
-let keeper_world_autonomous_trigger_reply_names_origin =
-  "keeper.world.autonomous_trigger.reply_names_origin"
-;;
 
 let keeper_world_scheduled_automation_heading =
   "keeper.world.scheduled_automation.heading"

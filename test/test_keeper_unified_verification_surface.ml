@@ -242,6 +242,17 @@ let contains_sub sub s =
   if sub_len = 0 then true else aux 0
 ;;
 
+(* The input of an autonomous turn with nothing appended: the wake prompt,
+   then the [Reply delivery] block for a wake that carries no channel
+   (#57328). *)
+let bare_wake_input () =
+  match
+    Prompt_registry.render_prompt_template
+      Prompt_names.keeper_context_wake_reply_delivery_operator_view []
+  with
+  | Ok delivery -> Masc.Keeper_unified_prompt.autonomous_wake_marker ^ "\n\n" ^ delivery
+  | Error detail -> fail detail
+
 let test_board_authors_share_one_neutral_observation_boundary () =
   Masc_test_deps.init_unified_tool_registry ();
   let peer_event =
@@ -1201,9 +1212,8 @@ let test_world_state_never_in_persisted_user_message () =
   in
   check bool "world_state carries the frame header" true
     (contains_sub "## Current World State" world_state);
-  check bool "persisted user message is the wake marker" true
-    (String.equal user_message
-       Masc.Keeper_unified_prompt.autonomous_wake_marker);
+  check string "persisted user message is the wake input" (bare_wake_input ())
+    user_message;
   check bool "persisted user message carries no frame header" false
     (contains_sub "## Current World State" user_message);
   check bool "persisted user message carries no board observation" false
@@ -1219,7 +1229,7 @@ let test_autonomous_continuation_is_an_ordinary_user_turn () =
      that the autonomous turn carries that same marker rather than a second
      literal that would drift from it. *)
   check string "autonomous continuation carries the wake marker"
-    Masc.Keeper_unified_prompt.autonomous_wake_marker
+    (bare_wake_input ())
     user_message
 
 let test_scheduled_request_survives_discovery_and_checkpoint () =
@@ -1281,7 +1291,7 @@ let test_scheduled_request_survives_discovery_and_checkpoint () =
     let other_input = Agent_core.Types.user_msg other_prompt.user_message in
     let quiet = build_prompt ~meta:minimal_meta base_observation in
     check string "an empty intake does not invent or replay a scheduled request"
-      Prompt.autonomous_wake_marker quiet.user_message;
+      (bare_wake_input ()) quiet.user_message;
     let context = List.fold_left Context.append
         (Context.create ~eio:false ~system_prompt:"stable keeper contract")
         (transcript @ [ other_input; Agent_core.Types.user_msg quiet.user_message ]) in
@@ -1370,7 +1380,7 @@ let test_answered_ask_survives_later_turns_and_checkpoint_reload () = Eio_main.r
       (Context.create ~eio:false ~system_prompt:"stable keeper contract") original in
   let later = build_prompt ~meta:minimal_meta base_observation in
   check string "consumed answer is not reinserted in a fresh wake"
-    Masc.Keeper_unified_prompt.autonomous_wake_marker later.user_message;
+    (bare_wake_input ()) later.user_message;
   let context = List.fold_left (fun context _ ->
       Context.append context (Agent_core.Types.user_msg later.user_message))
       context (List.init 10 Fun.id) in

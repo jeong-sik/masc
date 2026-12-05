@@ -224,7 +224,7 @@ let effect_request_is_never_empty () =
   Alcotest.(check int) "duplicates collapse" 2 (Effect.Set.cardinal repeated)
 ;;
 
-(* The six effects that need a named PAT scope, and the four that do not. Every
+(* The seven effects that need a named PAT scope, and the four that do not. Every
    effect is placed by an exhaustive match in the library, so a new effect
    cannot reach this question unanswered. *)
 let management_effects_are_the_state_changing_ones () =
@@ -237,6 +237,7 @@ let management_effects_are_the_state_changing_ones () =
       ; Manage_own_runtime, true
       ; Manage_own_grant, true
       ; Manage_own_keeper, true
+      ; Manage_operator_keeper, true
       ; Manage_machine_shared, true
       ; Admin_disable_block, true
       ; Read_audit_metadata, false
@@ -248,6 +249,28 @@ let management_effects_are_the_state_changing_ones () =
     expected
 ;;
 
+(* [names] counts only a grant written out: [All] names nothing, unlike
+   [mem] (RFC keeper-events-reach-their-readers D7). *)
+let names_is_only_what_only_lists () =
+  List.iter
+    (fun scope ->
+      List.iter
+        (fun element ->
+          let expected =
+            match scope with
+            | Scope.Empty | Scope.All -> false
+            | Scope.Only set -> Int_element.Set.mem element set
+          in
+          Alcotest.(check bool)
+            (Printf.sprintf "names %d %s" element (show scope))
+            expected
+            (Scope.names element scope))
+        universe)
+    scopes;
+  Alcotest.(check bool) "All names nothing" false (Scope.names 1 Scope.all);
+  Alcotest.(check bool) "while mem holds for All" true (Scope.mem 1 Scope.all)
+;;
+
 let () =
   Alcotest.run
     "authz_scope"
@@ -257,6 +280,7 @@ let () =
         ; Alcotest.test_case "intersection membership" `Quick intersection_membership
         ; Alcotest.test_case "empty set is Empty" `Quick empty_set_is_empty_scope
         ; Alcotest.test_case "uncovered" `Quick uncovered_is_what_mem_rejects
+        ; Alcotest.test_case "names" `Quick names_is_only_what_only_lists
         ] )
     ; ( "authorization_scope"
       , [ Alcotest.test_case "dimension-wise" `Quick authorization_scope_is_dimensionwise

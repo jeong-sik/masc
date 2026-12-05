@@ -121,6 +121,10 @@ module Effect : sig
     | Manage_own_runtime
     | Manage_own_grant
     | Manage_own_keeper
+    | Manage_operator_keeper
+        (** Read and run Operator Keepers like an Admin session, for a PAT
+            whose scope names it and whose owner is an Admin. [All] does
+            not count (RFC keeper-events-reach-their-readers D7). *)
     | Manage_machine_shared
     | Admin_disable_block
     | Read_audit_metadata
@@ -133,7 +137,7 @@ module Effect : sig
   (** The effect of a label of {!to_string}. *)
   val of_string : string -> t option
 
-  (** The five [Manage_*] effects and [Admin_disable_block]: the ones that
+  (** The six [Manage_*] effects and [Admin_disable_block]: the ones that
       change who may do what, or whether something runs. A PAT that asks for
       one must name the channel and the effects; [All] in either does not
       count, and its runtimes may stay [All] (design 4.4). Every effect is

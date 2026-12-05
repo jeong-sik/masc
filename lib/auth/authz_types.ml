@@ -166,6 +166,7 @@ module Effect = struct
     | Manage_own_runtime
     | Manage_own_grant
     | Manage_own_keeper
+    | Manage_operator_keeper
     | Manage_machine_shared
     | Admin_disable_block
     | Read_audit_metadata
@@ -178,6 +179,7 @@ module Effect = struct
     | Manage_own_runtime -> "manage_own_runtime"
     | Manage_own_grant -> "manage_own_grant"
     | Manage_own_keeper -> "manage_own_keeper"
+    | Manage_operator_keeper -> "manage_operator_keeper"
     | Manage_machine_shared -> "manage_machine_shared"
     | Admin_disable_block -> "admin_disable_block"
     | Read_audit_metadata -> "read_audit_metadata"
@@ -191,6 +193,7 @@ module Effect = struct
     | "manage_own_runtime" -> Some Manage_own_runtime
     | "manage_own_grant" -> Some Manage_own_grant
     | "manage_own_keeper" -> Some Manage_own_keeper
+    | "manage_operator_keeper" -> Some Manage_operator_keeper
     | "manage_machine_shared" -> Some Manage_machine_shared
     | "admin_disable_block" -> Some Admin_disable_block
     | "read_audit_metadata" -> Some Read_audit_metadata
@@ -207,6 +210,7 @@ module Effect = struct
     | Manage_own_runtime
     | Manage_own_grant
     | Manage_own_keeper
+    | Manage_operator_keeper
     | Manage_machine_shared
     | Admin_disable_block -> true
     | Read_state | Invoke_model | Use_tool | Read_audit_metadata -> false

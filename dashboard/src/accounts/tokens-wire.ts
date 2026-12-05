@@ -23,7 +23,7 @@ export interface Scope {
 const channels = ['direct', 'delegate', 'schedule', 'board_trigger', 'retry', 'resume', 'fusion', 'vision', 'verifier', 'autonomous'] as const
 const effects = [
   'read_state', 'invoke_model', 'use_tool', 'manage_own_provider', 'manage_own_runtime', 'manage_own_grant',
-  'manage_own_keeper', 'manage_machine_shared', 'admin_disable_block', 'read_audit_metadata',
+  'manage_own_keeper', 'manage_operator_keeper', 'manage_machine_shared', 'admin_disable_block', 'read_audit_metadata',
 ] as const
 
 /** What a person makes a token for. The scope of each is the one

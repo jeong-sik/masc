@@ -111,6 +111,17 @@ describe('reading the answers about tokens', () => {
     expect(bad.map(readPats)).toEqual(bad.map(() => null))
   })
 
+  it('reads the token masc mcp-config makes for the operator, which names manage_operator_keeper', () => {
+    // RFC keeper-events-reach-their-readers D7: the list must still render
+    // once one token carries the label; the console makes no such token itself.
+    const operatorBody = { runtimes: 'all', channels: ['direct'], allowed_effects: ['invoke_model', 'manage_operator_keeper', 'manage_own_keeper', 'read_state', 'use_tool'] }
+    const pats = readPats({ pats: [patJson('pat_1', { scope: operatorBody }), patJson('pat_2')] })
+    expect(pats?.map((one) => [one.id, one.scope.effects, useOf(one.scope)])).toEqual([
+      ['pat_1', operatorBody.allowed_effects, null],
+      ['pat_2', ['read_state'], 'read_only'],
+    ])
+  })
+
   it('reads a token made, and nothing that lacks its id or its secret', () => {
     expect([readIssued({ pat_id: 'pat_1', token: 't' }), readIssued({ pat_id: 'pat_1' }), readIssued({ pat_id: 'pat_1', token: '' }), readIssued({ token: 't' })]).toEqual([{ id: 'pat_1', token: 't' }, null, null, null])
   })

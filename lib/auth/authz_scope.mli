@@ -32,6 +32,12 @@ module type S = sig
 
   val mem : elt -> t -> bool
 
+  (** [names element scope]: [scope] lists [element] by name. [All] names
+      nothing, so [names element all] is [false]. A rule that counts only a
+      grant someone wrote out uses this instead of {!mem} (RFC
+      keeper-events-reach-their-readers D7). *)
+  val names : elt -> t -> bool
+
   (** The members of [set] that the scope does not allow. *)
   val uncovered : t -> Set.t -> Set.t
 

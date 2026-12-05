@@ -335,28 +335,28 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
             <div class="ap-error" role="alert">${loadError}</div>
           `}
 
-          <${ShopkeeperPortrait} keeper=${keeper} />
-
-          <div class="kp-grid-2">
-            <div class="kp-kv-box">
-              <span class="kp-kv-k">가격 정책</span>
-              <span class="kp-kv-v">${ledger?.pricing_mode ?? '없음'}</span>
+          <${ShopkeeperPortrait} keeper=${keeper}>
+            <div class="kp-grid-2">
+              <div class="kp-kv-box">
+                <span class="kp-kv-k">가격 정책</span>
+                <span class="kp-kv-v">${ledger?.pricing_mode ?? '없음'}</span>
+              </div>
+              <div class="kp-kv-box">
+                <span class="kp-kv-k">잔액 반감기</span>
+                <span class="kp-kv-v">${ledger?.half_life_hours != null ? `${ledger.half_life_hours}h` : '없음'}</span>
+              </div>
+              <div class="kp-kv-box">
+                <span class="kp-kv-k">전체 유통량</span>
+                <span class="kp-kv-v">
+                  ${ledger?.supply ? `${formatObserved(formatCandleMilli(ledger.supply.circulating_milli))} C` : '미확인'}
+                </span>
+              </div>
+              <div class="kp-kv-box">
+                <span class="kp-kv-k">내 장신구</span>
+                <span class="kp-kv-v">${owned ? `${owned.length}개` : '미확인'}</span>
+              </div>
             </div>
-            <div class="kp-kv-box">
-              <span class="kp-kv-k">잔액 반감기</span>
-              <span class="kp-kv-v">${ledger?.half_life_hours != null ? `${ledger.half_life_hours}h` : '없음'}</span>
-            </div>
-            <div class="kp-kv-box">
-              <span class="kp-kv-k">전체 유통량</span>
-              <span class="kp-kv-v">
-                ${ledger?.supply ? `${formatObserved(formatCandleMilli(ledger.supply.circulating_milli))} C` : '미확인'}
-              </span>
-            </div>
-            <div class="kp-kv-box">
-              <span class="kp-kv-k">내 장신구</span>
-              <span class="kp-kv-v">${owned ? `${owned.length}개` : '미확인'}</span>
-            </div>
-          </div>
+          </${ShopkeeperPortrait}>
 
           ${wallet
             ? html`

@@ -1261,7 +1261,7 @@ let test_world_digest_lists_recent_facts_first () =
   in
   let promote ~now ~facet claim =
     let promo : Masc.Librarian_lifecycle.world_promotion =
-      { source_fact_ids = []; scope; claim; category = Types.Fact; facets = [ facet ] }
+      { source_fact_ids = []; scope; claim; category = Types.Fact; facets = [ facet ]; receipt = None }
     in
     match WM_curator.process_promotions_sync ~base_path:root ~now ~keeper_id:"keeper-alpha" [ promo ] with
     | Ok _ -> ()

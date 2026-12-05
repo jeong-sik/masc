@@ -1,7 +1,6 @@
 (** The file system pieces that a write of [Keeper_tool_filesystem_runtime]
     stands on.
 
-    [resolve_write_attribution] is [Keeper_write_attribution.resolve].
     [created_file_permissions] and [created_directory_permissions] are the
     permissions of a file and of a directory that a write creates.
     [replacement_file_permissions] gives the permissions of the file that
@@ -17,9 +16,6 @@
     [with_open_directory_components] opens a chain of directories below a
     parent and calls [on_missing] when one of them does not exist.
     [Keeper_tool_filesystem_runtime] includes this module. *)
-
-val resolve_write_attribution :
-  base_dir:string -> file_path:string -> Agent_observation.file_attribution
 
 val created_file_permissions : int
 

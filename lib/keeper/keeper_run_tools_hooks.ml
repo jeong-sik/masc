@@ -140,7 +140,9 @@ let project_model_input ~base_path ~gate_replay_evidence messages =
 (* Sandbox path boundary.
    Returns where the tool fact belongs. A call that names no file is
    [Pathless], a keeper-timeline fact with no document; a call that names one
-   gets the resolver's attribution, minted once here.
+   gets the resolver's attribution, minted once here. The resolver asks
+   where the Keeper's tree is: the host's Git for a Docker Keeper, the
+   endpoint's Git for a microVM or remote_ssh one (#57318).
 
    The file is the one the tool opened (#52082). The tools turn the cwd a
    Keeper names into a host directory with
@@ -171,7 +173,7 @@ let observation_attribution_for_tool_input ~config ~meta ~tool_name input =
      | None -> Agent_observation.Pathless
      | Some file_path ->
        Agent_observation.File
-         (Keeper_tool_filesystem_runtime.resolve_write_attribution
+         (Keeper_write_attribution.resolve_for_keeper ~config ~meta
             ~base_dir:(Keeper_alerting_path.project_root_of_config config)
             ~file_path))
 ;;

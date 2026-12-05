@@ -2,9 +2,6 @@ open Result.Syntax
 open Keeper_tool_filesystem_guidance
 open Keeper_tool_filesystem_runtime_shared
 
-let resolve_write_attribution = Keeper_write_attribution.resolve
-;;
-
 let created_file_permissions = 0o644
 let created_directory_permissions = 0o755
 

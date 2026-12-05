@@ -3,20 +3,6 @@
 val valid_fs_write_mode_strings : string list
 (** The canonical enum the Write/Edit tool schema lists by hand. Exported so
     test_enum_mirror_sync can compare the schema's [enum] array against it. *)
-val resolve_write_attribution
-  :  base_dir:string
-  -> file_path:string
-  -> Agent_observation.file_attribution
-(** The system's only [Code_address] mint, used by
-    the tool-event hook to decide where a keeper write belongs.
-    Exposed for testing so the sandbox/working-tree join invariant
-    can be verified directly.
-
-    Git supplies the actual checkout root and origin, joined against the
-    registered catalog without any clone-directory naming convention.
-    See {!Keeper_write_attribution.resolve} for local-origin, projection and
-    typed failure semantics. Eio cancellation propagates. *)
-
 val resolve_read_file_cwd :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->

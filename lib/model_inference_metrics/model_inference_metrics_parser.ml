@@ -196,6 +196,7 @@ let parse_telemetry_entry (json : Yojson.Safe.t) ~since_unix
              { model
              ; executed_runtime_id
              ; inference_key = None
+             ; ledger_row = No_ledger_row
              ; ts_unix = ts
              ; outcome = Keeper_decision_outcome.Failed
              ; stop_reason = json_string_field_opt "stop_reason" tfields
@@ -328,6 +329,7 @@ let parse_telemetry_entry (json : Yojson.Safe.t) ~since_unix
                 { model
                 ; executed_runtime_id
                 ; inference_key
+                ; ledger_row = No_ledger_row
                 ; ts_unix = ts
                 ; outcome
                 ; stop_reason = json_string_field_opt "stop_reason" tfields
@@ -434,6 +436,7 @@ let parse_decoded_cost_entry
       { model = row.model
       ; executed_runtime_id = None
       ; inference_key = Cost_ledger.inference_key row
+      ; ledger_row = Own_ledger_row
       ; ts_unix = row.ts_unix
       ; outcome = Keeper_decision_outcome.Success
       ; stop_reason = None

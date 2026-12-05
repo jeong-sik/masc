@@ -11,6 +11,7 @@ type source =
 type attempt_reading =
   { routing_run_id : string
   ; lane_attempt_index : int
+  ; runtime_id : string
   ; reading_index : int
   }
 
@@ -128,6 +129,7 @@ let usage_projection_to_string = function
 
 let routing_run_id_field = "routing_run_id"
 let lane_attempt_index_field = "lane_attempt_index"
+let runtime_id_field = "runtime_id"
 let reading_index_field = "reading_index"
 
 let usage_scope_field = "usage_scope"
@@ -168,8 +170,11 @@ let usage_projection_of_fields fields source =
        let* () = resolved_scope_null projection in
        let* routing_run_id = required_string fields routing_run_id_field in
        let* lane_attempt_index = required_index fields lane_attempt_index_field in
+       let* runtime_id = required_string fields runtime_id_field in
        let* reading_index = required_index fields reading_index_field in
-       Ok (Resolved_attempt_delta { routing_run_id; lane_attempt_index; reading_index })
+       Ok
+         (Resolved_attempt_delta
+            { routing_run_id; lane_attempt_index; runtime_id; reading_index })
      | Manual_cli ->
        invalid "usage_projection" "must be resolved_delta for manual_cli")
   | "raw_observation" ->
@@ -332,6 +337,7 @@ let to_json ?(extra_fields = []) row =
     | Resolved_attempt_delta attempt ->
       [ routing_run_id_field, `String attempt.routing_run_id
       ; lane_attempt_index_field, `Int attempt.lane_attempt_index
+      ; runtime_id_field, `String attempt.runtime_id
       ; reading_index_field, `Int attempt.reading_index
       ]
     | Raw_observation _ | Resolved_delta -> []

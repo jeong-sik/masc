@@ -89,7 +89,8 @@ def exercise(binary, base):
 
     rows(settled("ok"), settled("ok", usage_projection="raw_observation", usage_scope="per_request"),
          settled("ok", usage_projection="resolved_attempt_delta", routing_run_id="attempt",
-                 lane_attempt_index=0, reading_index=0, timestamp=END),
+                 lane_attempt_index=0, runtime_id="fixture-runtime", reading_index=0,
+                 timestamp=END),
          settled("conflict", "unrelated"), settled("conflict"),
          settled("shared", "shared"), settled("goalless", None),
          settled("manual", source="manual_cli", trace_id=None,

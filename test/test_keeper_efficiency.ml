@@ -56,7 +56,11 @@ let cost_row ~agent ~turn ~input_tokens ~output_tokens ~cost_usd projection : CL
     | Resolved -> CL.Resolved_delta
     | Resolved_attempt ->
       CL.Resolved_attempt_delta
-        { routing_run_id = "run-test"; lane_attempt_index = 0; reading_index = 0 }
+        { routing_run_id = "run-test"
+        ; lane_attempt_index = 0
+        ; runtime_id = "runtime-test"
+        ; reading_index = 0
+        }
     | Raw_turn_total -> CL.Raw_observation Runtime_usage_scope.Turn_total
   in
   { CL.agent = agent

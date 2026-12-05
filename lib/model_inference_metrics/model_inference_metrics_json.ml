@@ -355,21 +355,26 @@ let runtime_metrics_json ~observed_at ~window_minutes
         "malformed_rows", `Int malformed_rows;
         "schema_violation_rows", `Int schema_violation_rows]
   | Ok () ->
-  let attributed = List.filter_map (fun (entry : raw_entry) ->
-    match entry.executed_runtime_id with
-    | Some runtime_id -> Some { entry with model = runtime_id }
-    | None -> None) entries in
-  let runtimes = aggregate_by_model attributed |> List.map (fun stats ->
+  let counted = runtime_counted entries in
+  let turns, readings = List.partition (function
+    | Turn (_ : raw_entry) | Turn_without_ledger_row (_ : raw_entry) -> true
+    | Reading (_ : raw_entry) -> false) counted in
+  let reading_count runtime_id = count_if (function
+    | Reading (entry : raw_entry) -> String.equal entry.model runtime_id
+    | Turn (_ : raw_entry) | Turn_without_ledger_row (_ : raw_entry) -> false) readings in
+  let runtimes = aggregate_counted counted |> List.map (fun stats ->
     match model_stats_to_json ~model_label:stats.model_id stats with
     | `Assoc fields -> `Assoc (List.map (function
         | "model_id", value -> "runtime_id", value
-        | field -> field) fields)
+        | field -> field) fields
+        @ [ "reading_count", `Int (reading_count stats.model_id) ])
     | json -> json) in
   `Assoc [ "state", `String "ready";
     "observed_at", `Float observed_at;
     "window_minutes", `Int window_minutes;
-    "attributed_entries", `Int (List.length attributed);
-    "unattributed_entries", `Int (List.length entries - List.length attributed);
+    "attributed_entries", `Int (List.length turns);
+    "attributed_readings", `Int (List.length readings);
+    "unattributed_entries", `Int (List.length entries - List.length counted);
     "cost_read", cost_read_to_json cost_read;
     "runtimes", `List runtimes ]
 

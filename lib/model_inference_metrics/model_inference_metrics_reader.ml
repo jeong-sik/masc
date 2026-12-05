@@ -255,6 +255,7 @@ let merge_exact_inference decision cost =
   { model = cost.model
   ; executed_runtime_id = decision.executed_runtime_id
   ; inference_key = cost.inference_key
+  ; ledger_row = Own_ledger_row
   ; ts_unix = cost.ts_unix
   ; outcome = decision.outcome
   ; stop_reason = decision.stop_reason

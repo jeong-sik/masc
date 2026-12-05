@@ -1,0 +1,16 @@
+;; What a judgment of a Keeper is asked for (RFC
+;; keeper-events-reach-their-readers D7).
+;;
+;; The tool catalog writes this scope into each tool's Keeper slot, and the
+;; authorization library sits above the catalog, so the scope names no
+;; authorization type and depends on nothing.
+
+(include_subdirs no)
+
+(library
+ (name masc_keeper_access_scope)
+ (public_name masc.keeper_access_scope)
+ (modules keeper_access_scope)
+ (wrapped false)
+ (flags
+  (:standard -w +4 -w +33 -w +37)))

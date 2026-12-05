@@ -249,6 +249,9 @@
   ;; Sse's interface names Sse_about.t (delivery topics, reader functions), so
   ;; every library that uses Sse needs it.
   (re_export masc.sse_about)
+  ;; Keeper_access's interface names Keeper_access_scope.t, the scope every
+  ;; Keeper judgment is asked for.
+  (re_export masc.keeper_access_scope)
   masc.fd_accountant
   masc.model_inference_metrics
   masc.types_boundary

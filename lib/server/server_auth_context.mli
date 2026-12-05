@@ -3,10 +3,12 @@
     {!Server_account_dashboard_bridge}, and HTTP route handlers.
 
     This module intentionally sits below {!Server_auth} and {!Server_route} so
-    every layer shares one source of truth for principal identity, Admin
-    session checks (PATs never satisfy {!is_admin_session}), Board
-    {!Masc_board_handlers.Board_access.Workspace_member} readership, and
-    [#55931] / D4 Keeper ownership rules without circular module dependencies. *)
+    every layer shares one source of truth for principal identity and Board
+    {!Masc_board_handlers.Board_access.Workspace_member} readership without
+    circular module dependencies. The Keeper rules, and the Admin-session
+    check they use (PATs never satisfy {!is_admin_session}), live in
+    {!Keeper_access}; this module asks them with the caller an HTTP gate
+    authenticated. *)
 
 type caller_context =
   { caller : Auth_gate.authenticated
@@ -56,21 +58,16 @@ val board_reader_of
   -> Auth_gate.authenticated
   -> Masc_board_handlers.Board_access.reader
 
-(** Whether [caller] may change a Keeper with its credential: a browser
-    session always may, a PAT only when its scope holds [Manage_own_keeper]
-    ([Effect_scope.mem]). The HTTP Keeper subpaths ask it for unsafe methods,
-    and {!check_keeper_access} asks it on an Operator Keeper for every scope
-    but [Private_read]. *)
-val pat_allows_keeper_mutation : Auth_gate.authenticated -> bool
-
 (** D4 / #55931 access scopes for Keeper-scoped HTTP endpoints. On an
     Operator Keeper, "Admin session" below also covers a PAT whose scope
     names [Manage_operator_keeper] ([Effect_scope.names]; [All] does not
     count) and whose owner is an Admin in the snapshot that authenticated
     the request (RFC keeper-events-reach-their-readers D7). For every scope
-    but [Private_read] that PAT also needs {!pat_allows_keeper_mutation}.
-    Person Keeper rules do not change. *)
-type keeper_access_scope =
+    but [Private_read] that PAT also needs
+    {!Keeper_access.pat_allows_keeper_mutation}. Person Keeper rules do not
+    change. The rule is {!Keeper_access.check}; an HTTP route asks it through
+    {!check_keeper_access} with the caller its gate authenticated. *)
+type keeper_access_scope = Keeper_access_scope.t =
   | Private_read
       (** Operator Keeper -> Admin session, and every credential that holds
           [CanReadState] ({!Auth_gate.holds}) when runtime.toml says

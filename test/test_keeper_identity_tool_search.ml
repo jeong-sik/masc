@@ -1267,9 +1267,9 @@ let test_load_survives_purge_checkpoint_and_resume () =
         ~restored
         ~trace_id:(trace_id "search-test")
         ~task_id:(Some (task_id "task-901"))
-        (* The turn after the one that loaded it: the boundary a load
-           exists to cross. *)
+        (* A later turn of the epoch the load was made in. *)
         ~keeper_turn:2
+        ~compaction_epoch:Load_receipts.No_epoch
         ~current_task_id:(fun () -> Ok (Some (task_id "task-901")))
         ~surface:(receipt_surface offering)
     in
@@ -1360,6 +1360,7 @@ let test_work_and_surface_changes_retire_loads () =
           ~trace_id:(trace_id trace)
           ~task_id:task
           ~keeper_turn:1
+          ~compaction_epoch:Load_receipts.No_epoch
           ~current_task_id:(fun () -> Ok task)
           ~surface
       in
@@ -1370,6 +1371,7 @@ let test_work_and_surface_changes_retire_loads () =
           ~trace_id:(trace_id "search-test")
           ~task_id:(Some (task_id "task-901"))
           ~keeper_turn:1
+          ~compaction_epoch:Load_receipts.No_epoch
           ~current_task_id:(fun () -> Ok (Some (task_id "task-901")))
           ~surface:(receipt_surface offering)
       in
@@ -1542,7 +1544,7 @@ let test_invalid_restore_does_not_replace_live_state () =
   Agent_core.Context.set_scoped
     source
     Agent_core.Context.Session
-    "keeper_outstanding_tool_loads"
+    "keeper_tool_loads_within_compaction_epoch"
     (`Assoc [ "pending", `List [] ]);
   let target = Agent_core.Context.create_sync () in
   let _ = make_receipts ~context:target (offered two_offered) in

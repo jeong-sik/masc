@@ -221,7 +221,7 @@ let check_resume_authority ~env ~root binding =
   ignore (Keeper_tool_load_receipts.restore ~source:checkpoint.context
     ~target:(Agent_core.Context.create ()) |> require "retained tool-load receipt decodes");
   let loads = Agent_core.Context.get_scoped checkpoint.context Agent_core.Context.Session
-      "keeper_outstanding_tool_loads" |> Option.get in
+      "keeper_tool_loads_within_compaction_epoch" |> Option.get in
   let pending = Yojson.Safe.Util.(loads |> member "pending" |> to_list) in
   check bool "exact checkpoint retains the original target load receipt" true
     (List.exists (fun row -> Yojson.Safe.Util.member "name" row = `String tool_name

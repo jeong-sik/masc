@@ -319,11 +319,12 @@ export function formatTimestampKo(ts: number): string {
 
 // ── Time-only formatters (no date) ──
 
-/** Format unix-seconds timestamp as "HH:MM:SS" (24h, ko-KR). */
+/** Format unix-seconds timestamp as "HH:MM:SS" on the viewer's clock, 24h.
+ *  Built from the date's parts: ko-KR `toLocaleTimeString` writes 오전·오후. */
 export function formatTimeHms(tsUnixSec: number): string {
-  return unixSecondsToDate(tsUnixSec).toLocaleTimeString('ko-KR', {
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
-  })
+  const at = unixSecondsToDate(tsUnixSec)
+  const two = (part: number): string => String(part).padStart(2, '0')
+  return `${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`
 }
 
 /** Format ISO timestamp as English relative time — "just now", "5m ago", "2h ago". */

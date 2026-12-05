@@ -204,7 +204,6 @@ export interface TimelineEntry {
   readonly kind: TimelineKind
   readonly seq: number | null
   readonly tsUnix: number
-  readonly tsDisplay: string
   readonly level: TimelineLevel
   readonly source: string
   readonly module: string

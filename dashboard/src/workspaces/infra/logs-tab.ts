@@ -1,8 +1,10 @@
 /**
  * Infra L1 Tab 3: Activity & Logs
  *
- * - Virtualized chronological LOG + EVT timeline (ALL | LOGS | EVENTS + level filters +
- *   K/V detail inspector).
+ * - Virtualized chronological LOG + EVT timeline (LOGS | EVENTS | ALL + level filters +
+ *   K/V detail inspector). Log lines and events sit in two buffers of 1,000
+ *   each (logs-timeline.ts), and the timeline opens on log lines.
+ * - Times are on the viewer's clock.
  * - Streamed via acquireViewStream('infra-logs', ...) on /api/v1/dashboard/logs/stream
  *   (automatically pauses on document.hidden via ViewStreamSlot!).
  * - Interleaves Observer SSE EVT frames via subscribeObserverFrames.
@@ -32,19 +34,30 @@ import { decodeLaneAddonsPayload } from '../runtime/addon-configuration'
 import { LANE_ADDONS_CACHE_KEY, LANE_ADDONS_CACHE_OPTIONS, LANE_ADDONS_PATH } from '../runtime/types'
 import type { LaneAddonsPayload } from '../runtime/types'
 import { installationIdsOf, installationLogsPath } from './logs-installation'
-import { formatTimestampKo } from '../../lib/format-time'
+import { formatTimeHms, formatTimestampKo } from '../../lib/format-time'
 import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isSseResponse, readSse } from '../../lib/sse-reader'
 import { PopoverMenu, StructuredPayloadView, VirtualList } from '../../components/primitives'
-import type {
-  TimelineEntry,
-  TimelineLevel,
-  WorkspaceViewProps,
+import {
+  addToTimeline,
+  allViewCut,
+  EMPTY_TIMELINE,
+  heldCount,
+  heldEntries,
+  TIMELINE_KIND_LIMIT,
+  TIMELINE_VIEWS,
+  viewCount,
+  viewEntries,
+  type TimelineBuffers,
+  type TimelineView,
+} from './logs-timeline'
+import {
+  formatUnixTs,
+  type TimelineEntry,
+  type TimelineLevel,
+  type WorkspaceViewProps,
 } from './types'
 
-const MAX_TIMELINE_ENTRIES = 1000
-
-type KindFilter = 'ALL' | 'LOGS' | 'EVENTS'
 type LevelFilter = 'ALL' | TimelineLevel
 type SnapshotState =
   | { readonly kind: 'loading' }
@@ -52,8 +65,15 @@ type SnapshotState =
   | { readonly kind: 'failed'; readonly message: string }
 
 interface PendingTimeline {
-  readonly entries: readonly TimelineEntry[]
+  readonly buffers: TimelineBuffers
   readonly resetLogs: boolean
+}
+
+/** What an empty list says, for the view it is empty in. */
+const EMPTY_VIEW_TEXT: Readonly<Record<TimelineView, string>> = {
+  LOGS: '표시할 로그가 없습니다.',
+  EVENTS: '표시할 이벤트가 없습니다.',
+  ALL: '표시할 로그 또는 이벤트가 없습니다.',
 }
 
 function normalizeLevel(raw: unknown): TimelineLevel {
@@ -82,7 +102,6 @@ function parseLogEntriesFromPayload(raw: unknown): { reset: boolean; entries: Ti
       kind: 'LOG',
       seq,
       tsUnix,
-      tsDisplay: ts.replace('T', ' ').slice(11, 19),
       level: normalizeLevel(e.level),
       source: typeof e.source === 'string' ? e.source : 'structured',
       module: typeof e.module === 'string' ? e.module : '',
@@ -101,19 +120,6 @@ function levelColor(level: TimelineLevel): string {
     case 'INFO': return 'var(--info-fg)'
     case 'DEBUG': return 'var(--fg-3)'
   }
-}
-
-function mergeTimeline(prev: readonly TimelineEntry[], incoming: readonly TimelineEntry[], resetLogs: boolean): TimelineEntry[] {
-  const base = resetLogs ? prev.filter((e) => e.kind !== 'LOG') : [...prev]
-  const seen = new Set(base.map((e) => e.id))
-  for (const item of incoming) {
-    if (!seen.has(item.id)) {
-      seen.add(item.id)
-      base.push(item)
-    }
-  }
-  base.sort((a, b) => b.tsUnix - a.tsUnix || (b.seq ?? 0) - (a.seq ?? 0))
-  return base.slice(0, MAX_TIMELINE_ENTRIES)
 }
 
 export function LogsTab(props: WorkspaceViewProps) {
@@ -208,7 +214,7 @@ function InstallationRows({ epoch }: { epoch: number }) {
             <ol class="v2-logs-installation-rows" style=${{ margin: 0, paddingLeft: 0, listStyle: 'none', display: 'grid', gap: 'var(--sp-1)' }}>
               ${state.entries.map((entry) => html`
                 <li key=${entry.id} class="mono" style=${{ fontSize: 'var(--fs-12)', display: 'flex', gap: 'var(--sp-2)', alignItems: 'baseline' }}>
-                  <span class="tnum" style=${{ flex: 'none', whiteSpace: 'nowrap' }} title=${formatTimestampKo(entry.tsUnix)}>${entry.tsDisplay}</span>
+                  <span class="tnum" style=${{ flex: 'none', whiteSpace: 'nowrap' }}>${formatUnixTs(entry.tsUnix)}</span>
                   <span style=${{ flex: 'none', whiteSpace: 'nowrap' }}>${entry.level}</span>
                   <span style=${{ flex: 'none', whiteSpace: 'nowrap' }}>${entry.module}</span>
                   <span style=${{ flex: '1 1 auto', minWidth: 0, overflowWrap: 'anywhere' }}>${entry.message}</span>
@@ -222,8 +228,8 @@ function InstallationRows({ epoch }: { epoch: number }) {
 }
 
 function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number }) {
-  const [entries, setEntries] = useState<readonly TimelineEntry[]>([])
-  const [kindFilter, setKindFilter] = useState<KindFilter>('ALL')
+  const [timeline, setTimeline] = useState<TimelineBuffers>(EMPTY_TIMELINE)
+  const [kindFilter, setKindFilter] = useState<TimelineView>('LOGS')
   const [levelFilter, setLevelFilter] = useState<LevelFilter>('ALL')
   const [query, setQuery] = useState('')
   const [selectedEntry, setSelectedEntry] = useState<TimelineEntry | null>(null)
@@ -236,7 +242,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
   const [bufferedCount, setBufferedCount] = useState(0)
   const pausedByUserRef = useRef(false)
   pausedByUserRef.current = pausedByUser
-  const pendingLiveRef = useRef<PendingTimeline>({ entries: [], resetLogs: false })
+  const pendingLiveRef = useRef<PendingTimeline>({ buffers: EMPTY_TIMELINE, resetLogs: false })
   const queuedLiveRef = useRef<{ entries: TimelineEntry[]; resetLogs: boolean; scheduled: boolean }>({
     entries: [],
     resetLogs: false,
@@ -276,12 +282,12 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
     queue.resetLogs = false
     if (pausedByUserRef.current) {
       const pending = pendingLiveRef.current
-      const merged = mergeTimeline(pending.entries, batchEntries, batchReset)
-      pendingLiveRef.current = { entries: merged, resetLogs: pending.resetLogs || batchReset }
-      setBufferedCount(merged.length)
+      const merged = addToTimeline(pending.buffers, batchEntries, batchReset)
+      pendingLiveRef.current = { buffers: merged, resetLogs: pending.resetLogs || batchReset }
+      setBufferedCount(heldCount(merged))
       return
     }
-    setEntries((prev) => mergeTimeline(prev, batchEntries, batchReset))
+    setTimeline((prev) => addToTimeline(prev, batchEntries, batchReset))
   }, [])
 
   const enqueueLiveEntries = useCallback((incoming: readonly TimelineEntry[], resetLogs: boolean) => {
@@ -303,12 +309,12 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
     flushQueuedLiveEntries()
     if (pausedByUserRef.current) {
       const flushed = pendingLiveRef.current
-      pendingLiveRef.current = { entries: [], resetLogs: false }
+      pendingLiveRef.current = { buffers: EMPTY_TIMELINE, resetLogs: false }
       setBufferedCount(0)
       pausedByUserRef.current = false
       setPausedByUser(false)
-      if (flushed.resetLogs || flushed.entries.length > 0) {
-        setEntries((prev) => mergeTimeline(prev, flushed.entries, flushed.resetLogs))
+      if (flushed.resetLogs || heldCount(flushed.buffers) > 0) {
+        setTimeline((prev) => addToTimeline(prev, heldEntries(flushed.buffers), flushed.resetLogs))
       }
     } else {
       pausedByUserRef.current = true
@@ -354,7 +360,6 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
     const unsubObserver = subscribeObserverFrames((frame) => {
       if (!isEpochCurrent(epoch)) return
       const nowSec = Date.now() / 1000
-      const nowIso = new Date(nowSec * 1000).toISOString()
       const dataObj = frame.data && typeof frame.data === 'object' && !Array.isArray(frame.data)
         ? (frame.data as Record<string, unknown>)
         : { raw: frame.raw }
@@ -363,7 +368,6 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
         kind: 'EVT',
         seq: null,
         tsUnix: nowSec,
-        tsDisplay: nowIso.replace('T', ' ').slice(11, 19),
         level: 'INFO',
         source: 'observer_sse',
         module: frame.event,
@@ -459,11 +463,11 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
     : snapshot.kind === 'failed' ? '○ UNAVAILABLE'
     : 'LOADING'
 
+  const shown = useMemo(() => viewEntries(timeline, kindFilter), [timeline, kindFilter])
+  const allCut = useMemo(() => (kindFilter === 'ALL' ? allViewCut(timeline) : null), [timeline, kindFilter])
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return entries.filter((item) => {
-      if (kindFilter === 'LOGS' && item.kind !== 'LOG') return false
-      if (kindFilter === 'EVENTS' && item.kind !== 'EVT') return false
+    return shown.filter((item) => {
       if (levelFilter !== 'ALL' && item.level !== levelFilter) return false
       if (q) {
         const haystack = `${item.module} ${item.keeper ?? ''} ${item.message}`.toLowerCase()
@@ -471,14 +475,14 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
       }
       return true
     })
-  }, [entries, kindFilter, levelFilter, query])
+  }, [shown, levelFilter, query])
 
   const openInspector = (entry: TimelineEntry) => {
     if (!isEpochCurrent(epoch)) return
     setSelectedEntry(entry)
     props.onInspect({
       title: `${entry.kind} · ${entry.module || entry.source}`,
-      subtitle: `${entry.tsDisplay} · ${entry.level}${entry.seq !== null ? ` · #${entry.seq}` : ''}`,
+      subtitle: `${formatUnixTs(entry.tsUnix)} · ${entry.level}${entry.seq !== null ? ` · #${entry.seq}` : ''}`,
       kind: 'infra_log_entry',
       data: entry,
       render: () => html`
@@ -547,8 +551,18 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
             </button>
           `}
           <span class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-            ${filtered.length} / ${entries.length}
+            ${filtered.length} / ${shown.length}
           </span>
+          ${allCut !== null && html`
+            <span
+              class="mono tnum"
+              data-testid="logs-all-floor"
+              style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}
+              title=${`한쪽 버퍼가 ${TIMELINE_KIND_LIMIT.toLocaleString('ko-KR')}개로 가득 차서, ALL 은 두 종류가 모두 남아 있는 ${formatUnixTs(allCut.floor)} 부터 보여요. 그 전 ${allCut.hidden}개는 LOGS·EVENTS 에서 보세요.`}
+            >
+              ${formatTimeHms(allCut.floor)} 부터
+            </span>
+          `}
         </div>
       </header>
 
@@ -566,9 +580,10 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
             triggerTestId="logs-kind-filter"
             popoverTestId="logs-kind-menu"
             ariaLabel=${`타임라인 종류 (${kindFilter})`}
-            items=${(['ALL', 'LOGS', 'EVENTS'] as const).map((k) => ({
+            items=${TIMELINE_VIEWS.map((k) => ({
               id: k,
               label: k,
+              description: `${viewCount(timeline, k)}개`,
               active: kindFilter === k,
               testId: `logs-kind-option-${k}`,
               onSelect: () => setKindFilter(k),
@@ -633,9 +648,9 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
             type="button"
             class="btn-ghost"
             onClick=${() => {
-              pendingLiveRef.current = { entries: [], resetLogs: false }
+              pendingLiveRef.current = { buffers: EMPTY_TIMELINE, resetLogs: false }
               setBufferedCount(0)
-              setEntries([])
+              setTimeline(EMPTY_TIMELINE)
               setSelectedEntry(null)
             }}
           >
@@ -664,7 +679,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
                   ? '관리자(Admin) 권한이 필요한 활동·로그 뷰입니다.'
                   : snapshot.kind === 'loading'
                     ? '로그 불러오는 중…'
-                    : '표시할 로그 또는 이벤트가 없습니다.'}
+                    : EMPTY_VIEW_TEXT[kindFilter]}
               </div>`}
             renderItem=${(item: TimelineEntry) => {
               const isSel = selectedEntry?.id === item.id
@@ -702,7 +717,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
                     overflow: isExpanded ? 'visible' : 'hidden',
                   }}
                 >
-                  <span class="tnum" style=${{ color: 'var(--fg-3)' }}>${item.tsDisplay}</span>
+                  <span class="tnum" title=${formatUnixTs(item.tsUnix)} style=${{ color: 'var(--fg-3)' }}>${formatTimeHms(item.tsUnix)}</span>
                   <span style=${{ color: item.kind === 'EVT' ? 'var(--brass-1)' : 'var(--fg-2)' }}>${item.kind}</span>
                   <span style=${{ color: levelColor(item.level), fontWeight: 600 }}>${item.level}</span>
                   <span

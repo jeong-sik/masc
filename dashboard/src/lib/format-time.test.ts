@@ -1,9 +1,9 @@
-import { describe, it, expect } from 'vitest'
+import { afterAll, beforeAll, describe, it, expect } from 'vitest'
 import {
   formatElapsed, formatDuration, formatDurationCompound, formatDurationMs,
   formatElapsedCompact, formatDelta, formatCompactAge,
   formatRelativeSec, formatRelativeUntilSec, formatTimeAgo,
-  formatRelativeTime, formatScheduledTime, readInstantMs,
+  formatRelativeTime, formatScheduledTime, formatTimeHms, readInstantMs,
 } from './format-time'
 
 describe('formatElapsed', () => {
@@ -184,5 +184,21 @@ describe('readInstantMs', () => {
 
   it('has no instant for a month that does not exist', () => {
     expect(readInstantMs('2026-13-40T12:00:00Z')).toBeNull()
+  })
+})
+
+describe('formatTimeHms', () => {
+  // CI runs on UTC, where a clock read in UTC gives the same answer. Nine
+  // hours off UTC, only the viewer's clock gives these.
+  const zone = process.env.TZ
+  beforeAll(() => { process.env.TZ = 'Asia/Seoul' })
+  afterAll(() => {
+    if (zone === undefined) delete process.env.TZ
+    else process.env.TZ = zone
+  })
+
+  it('writes the viewer\'s clock on 24 hours', () => {
+    expect(formatTimeHms(Date.UTC(2026, 11, 5, 15, 4, 5) / 1000)).toBe('00:04:05')
+    expect(formatTimeHms(Date.UTC(2026, 11, 6, 6, 4, 5) / 1000)).toBe('15:04:05')
   })
 })

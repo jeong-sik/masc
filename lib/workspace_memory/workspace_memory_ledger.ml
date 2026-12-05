@@ -684,10 +684,34 @@ let observe_keeper (keeper : Workspace_memory_context.keeper) =
           ; claim = fact.claim }, fact.first_seen)
           snapshot.facts) ) ]
 
+(* The ordinary facts each Keeper molted, as ledger identities, and the
+   ordinary stores whose departures this run could not read. A molted fact
+   keeps the support it gave (RFC
+   shared-ledger-keeps-support-through-molt-and-revise §3.1); a store whose
+   departures are unknown loses none, as an unreadable snapshot does. *)
+let observe_molted keepers =
+  List.fold_left
+    (fun (molted, unknown) (keeper : Workspace_memory_context.keeper) ->
+       let keeper_id = keeper.keeper_id in
+       match keeper.molted with
+       | Workspace_memory_context.Unavailable _ -> molted, Ordinary_store keeper_id :: unknown
+       | Workspace_memory_context.Missing -> molted, unknown
+       | Workspace_memory_context.Available facts ->
+         ( List.fold_left
+             (fun molted (fact : Keeper_memory_os_types.fact) ->
+                Fact_map.add (Ordinary { keeper_id; claim_sha256 = claim_sha256 fact.claim }) () molted)
+             molted
+             facts
+         , unknown ))
+    (Fact_map.empty, [])
+    keepers
+
 let reconcile_detailed t keepers =
   let stores = List.concat_map observe_keeper keepers in
+  let molted, departures_unknown = observe_molted keepers in
   let unreadable =
     List.filter_map (fun (key, facts) -> match facts with None -> Some key | Some _ -> None) stores
+    @ departures_unknown
   in
   (* A store may list one claim twice; its identity is one fact. *)
   let current, observed_order =
@@ -708,6 +732,7 @@ let reconcile_detailed t keepers =
     Fact_map.fold
       (fun fact _ vanished ->
          if Fact_map.mem fact current
+            || Fact_map.mem fact molted
             || List.exists (same_store (store_key fact)) unreadable
          then vanished
          else fact :: vanished)

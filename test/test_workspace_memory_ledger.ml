@@ -25,9 +25,12 @@ let source_bound pairs : Source_current.t =
   ; invalidations = []
   }
 
-let keeper ?(ordinary = Context.Missing) ?(source_bound = Context.Missing) keeper_id
-  : Context.keeper =
-  { keeper_id; ordinary; source_bound }
+let keeper ?(ordinary = Context.Missing) ?(source_bound = Context.Missing)
+    ?(molted = Context.Missing) keeper_id : Context.keeper =
+  { keeper_id; ordinary; source_bound; molted }
+
+let observed claim =
+  Os_types.observed ~claim ~category:Os_types.Fact ~now:0. ~origin:{ kind = Os_types.Authored; trace_id = "trace" }
 
 let ordinary_ref keeper_id claim = Ledger.Ordinary { keeper_id; claim_sha256 = sha claim }
 let source_ref keeper_id path claim = Ledger.Source_bound { keeper_id; path; claim_sha256 = sha claim }
@@ -579,6 +582,162 @@ let test_selected_decisions_update_one_durable_ledger () =
   Alcotest.check json "applied ledger is valid on disk" (Ledger.to_json retained_two.reconciliation.ledger)
     (Ledger.to_json (decode (Ledger.to_json retained_two.reconciliation.ledger)))
 
+(* Molt makes room and does not judge a fact wrong, so the support a molted
+   fact gave stays; a dropped fact's support ends (RFC
+   shared-ledger-keeps-support-through-molt-and-revise §3.1). A molted fact is
+   never a new fact, and a Keeper whose departures could not be read loses
+   no ordinary support. *)
+let test_a_molted_fact_keeps_its_support () =
+  let kept = pending "writer" "Release notes list every fragment" in
+  let gone = pending "writer" "The nightly job runs at 03:00" in
+  let ledger = applied Ledger.empty ~selected:[kept; gone]
+    [ { Ledger.fact = kept.fact; decision = Ledger.Create_claim kept.claim }
+    ; { Ledger.fact = gone.fact; decision = Ledger.Create_claim gone.claim } ] in
+  let kept_id, gone_id =
+    match Ledger.claims ledger with
+    | [ (a, text_a); (b, _) ] -> if String.equal text_a kept.claim then a, b else b, a
+    | claims -> Alcotest.failf "expected two claims, got %d" (List.length claims)
+  in
+  let after = Ledger.reconcile_detailed ledger
+      [ keeper "writer" ~ordinary:(Context.Available (ordinary []))
+          ~molted:(Context.Available [ observed kept.claim ]) ] in
+  Alcotest.(check (list fact_ref)) "only the dropped fact vanishes" [gone.fact]
+    after.reconciliation.vanished;
+  Alcotest.(check (list string)) "the molted fact's claim stays" [kept_id]
+    (List.map fst (Ledger.claims after.reconciliation.ledger));
+  Alcotest.(check (list string)) "the dropped fact's claim is retracted" [gone_id]
+    after.retracted_claims;
+  Alcotest.(check (list fact_ref)) "a molted fact is not a new fact" []
+    (new_refs after.reconciliation);
+  let unknown = Ledger.reconcile_detailed ledger
+      [ keeper "writer" ~ordinary:(Context.Available (ordinary []))
+          ~molted:(Context.Unavailable "commit log unreadable") ] in
+  Alcotest.(check (list fact_ref)) "unknown departures remove no ordinary support" []
+    unknown.reconciliation.vanished
+
+(* The same rule through the stores a Keeper writes: the context reads the
+   departures from the Keeper's commit log against its snapshot. *)
+let test_the_context_reads_molted_facts_from_the_commit_log () =
+  let module Machine = Masc.Librarian_machine in
+  let module Store = Masc.Librarian_store in
+  let module Log = Masc.Librarian_log in
+  let module Log_store = Masc.Librarian_log_store in
+  let module Direct = Masc.Librarian_direct in
+  let module Effects = Masc.Librarian_effects in
+  let module Turn_log = Masc.Keeper_turn_log in
+  let module Turn_store = Masc.Keeper_turn_log_store in
+  let base_path = Filename.temp_dir "workspace-ledger-molt" "" in
+  let turns_dir = Filename.temp_dir "workspace-ledger-molt-turns" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path; Fs_compat.remove_tree turns_dir)
+  @@ fun () ->
+  let keeper_id = "writer" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  Fs_compat.mkdir_p keepers_dir;
+  let place : Machine.place = { memory_dir = keepers_dir; turns_dir; keeper_id } in
+  let turn_log =
+    match Turn_log.Log_id.of_string (String.make 32 'a') with
+    | Some id -> id
+    | None -> Alcotest.fail "the test log id is not 32 hexadecimal characters"
+  in
+  let mark : Turn_log.mark =
+    { trace = "trace-1"; closed_messages = 0; session = ""; history_bytes = 0
+    ; internal_bytes = 0; chat_bytes = 0; external_rows = 0 }
+  in
+  (match
+     Turn_store.append
+       ~path:(Turn_store.path_for_keepers_dir ~keepers_dir:turns_dir ~keeper_id)
+       ~at_end:0
+       (Turn_log.Log_started { id = turn_log; at = 50.0; mark }, [])
+   with
+   | Ok (_ : Turn_store.appended) -> ()
+   | Error (_ : Turn_store.append_error) -> Alcotest.fail "the turn log of the fixture was not written");
+  let state =
+    Machine.booted place ~at:100.0 ~lane:None ~last_ask:0 (Machine.boot place ~at:100.0)
+  in
+  let remember claim =
+    Direct.Remember { claim; category = Os_types.Constraint; basis = Os_types.Observed Os_types.Transcript }
+  in
+  let write state ~at claim =
+    match Machine.write place state ~at ~by:Effects.Keeper ~trace:"turn" (remember claim) with
+    | state, Machine.Written commit -> state, commit
+    | ( (_ : Machine.t)
+      , ( Machine.Already_held | Machine.Already_done | Machine.Already_absent | Machine.Refused _
+        | Machine.Not_a_snapshot _ | Machine.Unavailable _ ) ) ->
+      Alcotest.fail "the write of the fixture was not committed"
+  in
+  let molted_claim = "Release notes list every fragment"
+  and dropped_claim = "The nightly job runs at 03:00"
+  and current_claim = "Reviews name the head they read" in
+  let state, (_ : Log.commit) = write state ~at:201.0 molted_claim in
+  let state, (_ : Log.commit) = write state ~at:202.0 dropped_claim in
+  let state, last = write state ~at:203.0 current_claim in
+  let held =
+    match state.Machine.state with
+    | Machine.Idle { store; seen_length = (_ : int option) } -> (Store.memory store).facts
+    | Machine.Asking _ | Machine.Resting _ | Machine.Refused_at_bottom _ | Machine.Stopped _ ->
+      Alcotest.fail "the store of the fixture is not idle"
+  in
+  let fact_of claim =
+    match List.find_opt (fun (fact : Os_types.fact) -> String.equal fact.claim claim) held with
+    | Some fact -> fact
+    | None -> Alcotest.fail ("the fixture does not hold " ^ claim)
+  in
+  let line =
+    Log.Committed
+      { last with
+        seq = last.seq + 1
+      ; at = 204.0
+      ; effects =
+          { Effects.empty with
+            removed =
+              [ fact_of molted_claim, Effects.Molted { reason = "make room" }
+              ; fact_of dropped_claim, Effects.Dropped { reason = "nothing uses it" } ] } }
+  in
+  let log_path = Log_store.path_for_keepers_dir ~keepers_dir ~keeper_id in
+  (match Log_store.append ~path:log_path ~at_end:(Unix.stat log_path).st_size line with
+   | Ok (_ : Log_store.appended) -> ()
+   | Error (_ : Log_store.append_error) -> Alcotest.fail "the answer line of the fixture was not written");
+  let snapshot : Os_current.t =
+    { revision = 9
+    ; updated_at = 204.0
+    ; source = { kind = Os_current.Librarian; trace_id = "trace" }
+    ; facts = [ fact_of current_claim ]
+    ; change =
+        { added = []; removed = [ fact_of molted_claim; fact_of dropped_claim ]; retained = 1
+        ; invalidated = [] } }
+  in
+  (match
+     Fs_compat.save_file_atomic_strict
+       (Os_current.path_for_keepers_dir ~keepers_dir ~keeper_id)
+       (Yojson.Safe.pretty_to_string (Os_current.to_json snapshot) ^ "\n")
+   with
+   | Ok () -> ()
+   | Error detail -> Alcotest.fail detail);
+  let all = List.map (pending keeper_id) [ molted_claim; dropped_claim; current_claim ] in
+  let ledger =
+    applied Ledger.empty ~selected:all
+      (List.map (fun (p : Ledger.pending_fact) ->
+         { Ledger.fact = p.fact; decision = Ledger.Create_claim p.claim }) all)
+  in
+  let keepers =
+    match Context.collect ~base_path with
+    | Ok context -> Context.keepers context
+    | Error detail -> Alcotest.fail detail
+  in
+  Alcotest.(check (list string)) "the context names the molted fact" [ molted_claim ]
+    (List.concat_map
+       (fun (k : Context.keeper) ->
+          match k.molted with
+          | Context.Available facts -> List.map (fun (f : Os_types.fact) -> f.claim) facts
+          | Context.Missing | Context.Unavailable _ -> [])
+       keepers);
+  let after = Ledger.reconcile_detailed ledger keepers in
+  Alcotest.(check (list fact_ref)) "only the dropped fact vanishes"
+    [ ordinary_ref keeper_id dropped_claim ] after.reconciliation.vanished;
+  Alcotest.(check (list string)) "the molted and current claims stay"
+    (List.sort String.compare [ molted_claim; current_claim ])
+    (List.sort String.compare (List.map snd (Ledger.claims after.reconciliation.ledger)))
+
 let test_update_locked_round_trip () =
   let require = function Ok v -> v | Error e -> Alcotest.fail e in
   let base_path = Filename.temp_dir "workspace-ledger-update" "" in
@@ -763,7 +922,11 @@ let () =
         ; Alcotest.test_case "unavailable store keeps its facts" `Quick
             test_unavailable_store_keeps_its_facts
         ; Alcotest.test_case "corroboration stage recomputes honestly on shrink" `Quick
-            test_corroboration_stage_recomputes_on_shrink ] )
+            test_corroboration_stage_recomputes_on_shrink
+        ; Alcotest.test_case "a molted fact keeps its support" `Quick
+            test_a_molted_fact_keeps_its_support
+        ; Alcotest.test_case "the context reads molted facts from the commit log" `Quick
+            test_the_context_reads_molted_facts_from_the_commit_log ] )
     ; ( "apply"
       , [ Alcotest.test_case "selected decisions make one durable ledger" `Quick
             test_selected_decisions_update_one_durable_ledger

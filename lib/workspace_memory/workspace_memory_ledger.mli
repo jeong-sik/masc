@@ -196,7 +196,11 @@ val reconcile : t -> Workspace_memory_context.keeper list -> reconciliation
 (** Compare the ledger with what the stores hold now. A disposition vanishes
     when its store was read and no longer holds the fact, when the store has
     no file, or when its Keeper is not in the list. An [Unavailable] store
-    adds no new facts and none of its facts vanish. Under the Curator contract
+    adds no new facts and none of its facts vanish. An ordinary fact the
+    Keeper molted does not vanish: molt makes room and does not judge the fact
+    wrong, so it keeps its support but is never a new fact (RFC
+    shared-ledger-keeps-support-through-molt-and-revise §3.1). When the
+    Keeper's departures could not be read, none of its ordinary facts vanish. Under the Curator contract
     every fact assigned to a claim independently entails that claim's text, so
     a shared claim survives partial member loss as long as at least one
     supporting member remains without re-queuing survivors; a claim is retracted

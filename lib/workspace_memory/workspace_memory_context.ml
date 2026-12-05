@@ -3,6 +3,7 @@ type keeper =
   { keeper_id : string
   ; ordinary : Keeper_memory_os_current.t observation
   ; source_bound : Keeper_memory_source_current.t observation
+  ; molted : Keeper_memory_os_types.fact list observation
   }
 type t =
   { observed_at : float
@@ -23,10 +24,13 @@ let observation_json snapshot_json = function
   | Unavailable detail -> `Assoc ["status", `String "unavailable"; "detail", `String detail]
   | Available snapshot -> `Assoc ["status", `String "available"; "snapshot", snapshot_json snapshot]
 
+(* The molted facts are shown as a count: their claims are the Keeper's own
+   archive, read through [keeper_memory_search]. *)
 let keeper_json keeper = `Assoc
   [ "keeper_id", `String keeper.keeper_id
   ; "ordinary", observation_json Keeper_memory_os_current.to_json keeper.ordinary
-  ; "source_bound", observation_json Keeper_memory_source_current.to_json keeper.source_bound ]
+  ; "source_bound", observation_json Keeper_memory_source_current.to_json keeper.source_bound
+  ; "molted", observation_json (fun facts -> `Assoc [ "count", `Int (List.length facts) ]) keeper.molted ]
 
 let read_snapshot path read =
   try
@@ -84,14 +88,43 @@ let discover ~keepers_dir =
   | Unix.Unix_error (error, operation, path) -> Error (failure error operation path)
   | Sys_error detail -> Error detail
 
+(* The ordinary facts the Keeper's commit log last saw leave by molt (RFC
+   shared-ledger-keeps-support-through-molt-and-revise §3.1). Molt makes room;
+   it does not judge a fact wrong, so the ledger keeps their support. The log
+   is read against the snapshot just read: a fact the snapshot holds again is
+   current, not molted. Without a readable snapshot the departures are not
+   known either. *)
+let read_molted ~keepers_dir ~keeper_id ordinary =
+  let departures current =
+    match Keeper_memory_left.read ~keepers_dir ~keeper_id ~current with
+    | Error detail -> Unavailable detail
+    | Ok (left : Keeper_memory_left.t) ->
+      Available
+        (List.filter_map
+           (fun (dropped : Keeper_memory_left.dropped) ->
+              match dropped.why with
+              | Keeper_memory_left.Molted _ -> Some dropped.left.fact
+              | Keeper_memory_left.Dropped _ | Keeper_memory_left.Retracted _
+              | Keeper_memory_left.Support_lost _ -> None)
+           left.dropped)
+  in
+  match ordinary with
+  | Unavailable detail -> Unavailable detail
+  | Missing -> departures []
+  | Available (snapshot : Keeper_memory_os_current.t) -> departures snapshot.facts
+
 let read_keeper ~keepers_dir keeper_id =
-  { keeper_id
-  ; ordinary = read_snapshot
+  let ordinary =
+    read_snapshot
       (Keeper_memory_os_current.path_for_keepers_dir ~keepers_dir ~keeper_id)
       (fun () -> Keeper_memory_os_current.read_for_keepers_dir ~keepers_dir ~keeper_id)
+  in
+  { keeper_id
+  ; ordinary
   ; source_bound = read_snapshot
       (Keeper_memory_source_current.path_for_keepers_dir ~keepers_dir ~keeper_id)
       (fun () -> Keeper_memory_source_current.read_for_keepers_dir ~keepers_dir ~keeper_id)
+  ; molted = read_molted ~keepers_dir ~keeper_id ordinary
   }
 
 let collect ~base_path =

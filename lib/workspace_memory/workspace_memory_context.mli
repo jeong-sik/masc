@@ -11,6 +11,11 @@ type keeper =
   { keeper_id : string
   ; ordinary : Keeper_memory_os_current.t observation
   ; source_bound : Keeper_memory_source_current.t observation
+  ; molted : Keeper_memory_os_types.fact list observation
+      (** The ordinary facts the Keeper's commit log last saw leave by molt
+          (RFC shared-ledger-keeps-support-through-molt-and-revise §3.1). A
+          fact the ordinary snapshot holds again is not here. [Unavailable]
+          when the snapshot or the log could not be read. *)
   }
 
 val collect : base_path:string -> (t, string) result

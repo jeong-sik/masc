@@ -1,5 +1,5 @@
-; How fibers of one process wait for a keyed workspace lease:
-; in-process waiters do not poll, and a nested acquisition still ends.
+; How fibers of one process wait for a keyed workspace lease on the
+; filesystem backend: a release wakes them, and a wait still ends.
 
 (test
  (name test_workspace_keyed_lock_wait)

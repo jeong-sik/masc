@@ -9,9 +9,10 @@
     acquired non-blocking after it; if another process holds it, we yield
     and retry.
 
-    A keyed workspace lease (Some key in workspace_utils_ops.ml) takes layer 1
-    only, through {!with_mutex_canonical_until}, and then polls its lease in
-    place of the flock. *)
+    An Eio fiber acquiring a keyed workspace lease (Some key in
+    workspace_utils_ops.ml) waits on a layer 1 mutex of this registry, named
+    after the lease, through {!with_mutex_canonical_until}. It takes no
+    layer 2 lock here: the lease is its lock across processes. *)
 
 module SMap = Set_util.StringMap
 

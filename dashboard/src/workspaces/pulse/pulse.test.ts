@@ -1362,11 +1362,28 @@ describe('PulseWorkspace DOM Integration', () => {
   // Pulse's own sources, and the three queues the shell reads.
   // A workspace with no unanswered rejection, as the shell scorecard says it.
   const NO_REJECTIONS = { unanswered_rejections: 0, oldest_unanswered_rejection_at: null }
+  // A window with no verdict: what the loop route answers for a quiet workspace.
+  const QUIET_LOOP = {
+    status: 'ok',
+    window_days: 1,
+    unreadable_rows: 0,
+    loop: {
+      approved: 0,
+      rejected: 0,
+      submit_to_verdict: null,
+      verdicts_without_submission: 0,
+      rejection_to_next_move: null,
+      rejection_to_resubmission: null,
+      after_rejection: { resubmitted: 0, released: 0, cancelled: 0, completed: 0, unanswered: 0 },
+    },
+  }
+
   const queueFetch = (own: {
     readonly pending?: readonly unknown[]
     readonly asks?: readonly unknown[]
     readonly scorecard?: Readonly<Record<string, unknown>>
     readonly shellStatus?: number
+    readonly taskLoop?: Readonly<Record<string, unknown>>
   } = {}) =>
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -1381,6 +1398,7 @@ describe('PulseWorkspace DOM Integration', () => {
         }
         return json({ scorecard_24h: own.scorecard ?? NO_REJECTIONS })
       }
+      if (url.includes('/api/v1/dashboard/task-loop')) return json(own.taskLoop ?? QUIET_LOOP)
       if (url.includes('/api/v1/keepers/tool-approvals')) return json({ pending: own.pending ?? [] })
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: own.asks ?? [] })
       if (url.includes('/api/v1/runtime/resolved')) return json(EMPTY_RESOLVED)
@@ -1507,6 +1525,58 @@ describe('PulseWorkspace DOM Integration', () => {
         .toContain('답 없는 반려 (미확인)'))
     expect(view.container.querySelector('.pulse-attn-list')).toBeNull()
     expect(view.container.querySelector('[data-testid="pulse-attn-empty"]')).toBeNull()
+  })
+
+  it('shows the verification loop of the page window', async () => {
+    const mockFetch = queueFetch({
+      taskLoop: {
+        ...QUIET_LOOP,
+        loop: {
+          ...QUIET_LOOP.loop,
+          approved: 3,
+          rejected: 1,
+          submit_to_verdict: { samples: 4, p50_s: 300, p90_s: 1800 },
+          after_rejection: { ...QUIET_LOOP.loop.after_rejection, unanswered: 1 },
+        },
+      },
+    })
+    vi.stubGlobal('fetch', mockFetch)
+    const onNavigate = vi.fn()
+    const view = render(
+      html`<${PulseWorkspace} subroute="" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
+    )
+    const card = () => view.container.querySelector<HTMLElement>('[data-testid="pulse-task-loop"]')
+    const row = (id: string) => card()?.querySelector(`[data-loop-row="${id}"] .pulse-kv-v`)?.textContent?.trim()
+    await waitFor(() => expect(row('verdicts')).toBe('승인 3 · 반려 1 (반려 25%)'))
+    expect(row('submit_to_verdict')).toBe('중앙값 5분 · 90% 가 30분 안 (4건)')
+    expect(row('after_rejection')).toBe('재제출 0 · 놓음 0 · 취소 0 · 완료 0 · 답 없음 1')
+    // The request names the page window in days; the server has no default.
+    expect(mockFetch.mock.calls.map(([input]) => String(input)).filter((url) => url.includes('/task-loop')))
+      .toEqual(['/api/v1/dashboard/task-loop?days=1'])
+    fireEvent.click(card()!.querySelector('button')!)
+    expect(onNavigate).toHaveBeenCalledWith('/work/tasks?view=rejected')
+  })
+
+  it('says the window holds no verdict instead of drawing rows of zeros', async () => {
+    vi.stubGlobal('fetch', queueFetch())
+    const view = render(
+      html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+    await waitFor(() =>
+      expect(view.container.querySelector('[data-testid="pulse-task-loop-empty"]')?.textContent?.trim())
+        .toBe('이 기간에 내려진 판정이 없습니다.'))
+    expect(view.container.querySelector('[data-loop-row]')).toBeNull()
+  })
+
+  it('reports an event log the server could not read as a failed loop read, not as an empty window', async () => {
+    vi.stubGlobal('fetch', queueFetch({ taskLoop: { status: 'unreadable', window_days: 1, error: 'permission denied' } }))
+    const view = render(
+      html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+    const card = () => view.container.querySelector<HTMLElement>('[data-testid="pulse-task-loop"]')
+    await waitFor(() =>
+      expect(card()?.querySelector('[role="alert"]')?.textContent).toContain('이벤트 기록을 읽지 못했습니다: permission denied'))
+    expect(card()?.querySelector('[data-testid="pulse-task-loop-empty"]')).toBeNull()
   })
 
   it('reports a scorecard read that failed and does not call the queue empty', async () => {

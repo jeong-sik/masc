@@ -59,6 +59,7 @@ import {
   UNANSWERED_REJECTIONS_LABEL,
   unansweredRejectionCount,
 } from './pulse-unanswered-rejections'
+import { PulseTaskLoopCard } from './pulse-task-loop'
 import {
   buildWaitingDecisionRows,
   waitingDecisionSourceNotes,
@@ -1008,6 +1009,8 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                     </div>
                   `}
           </section>
+
+          <${PulseTaskLoopCard} loop=${bundle.taskLoop} win=${win} onNavigate=${props.onNavigate} />
 
           <!-- World Memory & Candle Pulse Digest (flat cards, no nested h2 or double padding) -->
           ${(() => {

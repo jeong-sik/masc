@@ -167,7 +167,7 @@ let build_prompt ?workspace_memory ?scheduled_wake_prior_attempts
   let turn_decision =
     Masc.Keeper_world_observation.keeper_cycle_decision ~meta observation
   in
-  Masc.Keeper_unified_prompt.build_prompt
+  Masc.Keeper_unified_prompt.build_prompt ~origin_channel:None
     ~turn_decision
     ?workspace_memory
     ?scheduled_wake_prior_attempts

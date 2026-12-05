@@ -134,7 +134,7 @@ let init_prompt_config_for_tests () =
 let user_message observation =
   let turn_decision = WO.keeper_cycle_decision ~meta observation in
   let { Prompt.world_state = user; _ } =
-    Prompt.build_prompt ~turn_decision
+    Prompt.build_prompt ~origin_channel:None ~turn_decision
       ~current_task:Inputs.No_current_task ~observation ()
   in
   user
@@ -497,7 +497,7 @@ let test_fleet_and_pending_messages_expose_head_and_rows () =
   in
   let turn_decision = WO.keeper_cycle_decision ~meta observation in
   let parts =
-    Prompt.build_prompt ~turn_decision ~current_task:Inputs.No_current_task ~observation ()
+    Prompt.build_prompt ~origin_channel:None ~turn_decision ~current_task:Inputs.No_current_task ~observation ()
   in
   let sections = Masc.Keeper_context_layers.sections parts.world_partition in
   let find_layer layer =
@@ -555,7 +555,7 @@ let test_event_rows_with_the_same_text_differ_by_message_id () =
   in
   let turn_decision = WO.keeper_cycle_decision ~meta observation in
   let parts =
-    Prompt.build_prompt ~turn_decision ~current_task:Inputs.No_current_task ~observation ()
+    Prompt.build_prompt ~origin_channel:None ~turn_decision ~current_task:Inputs.No_current_task ~observation ()
   in
   let rows_of layer =
     match

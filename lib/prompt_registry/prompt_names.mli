@@ -256,6 +256,9 @@ val keeper_world_autonomous_trigger_heading : string
 val keeper_world_autonomous_trigger_scheduler_scheduled : string
 val keeper_world_autonomous_trigger_scheduler_reactive : string
 val keeper_world_autonomous_trigger_reasons : string
+val keeper_world_autonomous_trigger_reply_operator_view : string
+val keeper_world_autonomous_trigger_reply_posts_to_origin : string
+val keeper_world_autonomous_trigger_reply_names_origin : string
 
 val keeper_world_scheduled_automation_heading : string
 val keeper_world_scheduled_automation_counts : string

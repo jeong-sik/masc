@@ -520,6 +520,7 @@ let run_keeper_cycle
                  Eio_guard.with_named_switch "turn:prompt" (fun () ->
                  let prepared = Keeper_unified_prompt.prepare_prompt
                      ~turn_decision
+                     ~origin_channel:continuation_channel
                      ~current_task
                      ~active_goal_summaries
                      ~workspace_memory

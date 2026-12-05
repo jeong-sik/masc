@@ -1193,8 +1193,37 @@ let format_own_board_post_text (post : Board.post) : string =
     ]
 ;;
 
+(* The surface keeper_surface_post names to answer where the work came from.
+   Discord and Slack take the channel from the continuation when channel_id is
+   omitted; Telegram and iMessage post only to the originating conversation.
+   A dashboard origin is the operator view itself, and a Gate or Keeper route
+   is not a keeper_surface_post surface. *)
+let origin_post_surface (channel : Keeper_continuation_channel.t) =
+  match channel with
+  | Keeper_continuation_channel.Discord _ | Keeper_continuation_channel.Slack _
+  | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _ ->
+    Some (Keeper_continuation_channel.kind_label channel)
+  | Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Gate _
+  | Keeper_continuation_channel.Keeper _ | Keeper_continuation_channel.Unrouted _ -> None
+
+(* A turn the scheduler runs did not start from a channel message, so no
+   connector adapter carries its final text. The line says so, and names the
+   channel the waking work came from when the wake carries one. *)
+let reply_destination_line ~origin_channel =
+  match origin_channel with
+  | None -> render_fragment Prompt_names.keeper_world_autonomous_trigger_reply_operator_view []
+  | Some channel ->
+    let origin = Keeper_continuation_channel.describe channel in
+    (match origin_post_surface channel with
+     | Some surface ->
+       render_fragment Prompt_names.keeper_world_autonomous_trigger_reply_posts_to_origin
+         [ "origin", origin; "surface", surface ]
+     | None ->
+       render_fragment Prompt_names.keeper_world_autonomous_trigger_reply_names_origin
+         [ "origin", origin ])
+
 let autonomous_trigger_lines
-    ~(decision : Keeper_world_observation.keeper_cycle_decision) : string list =
+    ~(decision : Keeper_world_observation.keeper_cycle_decision) ~origin_channel : string list =
   match decision.channel, decision.should_run with
   | Keeper_world_observation.Scheduled_autonomous, true ->
     let lines =
@@ -1209,6 +1238,7 @@ let autonomous_trigger_lines
              (render_fragment
                 Prompt_names.keeper_world_autonomous_trigger_reasons
                 [ "reasons", String.concat ", " reasons ]))
+      ; Some (reply_destination_line ~origin_channel)
       ]
     in
     List.filter_map Fun.id lines
@@ -1221,13 +1251,14 @@ let autonomous_trigger_lines
          ONLY here — before this arm the model had no trace of why it woke. *)
     render_fragment Prompt_names.keeper_world_autonomous_trigger_scheduler_reactive []
     ::
-    (match Keeper_world_observation.verdict_reasons_to_strings decision.verdict with
-     | [] -> []
-     | reasons ->
-       [ render_fragment
-           Prompt_names.keeper_world_autonomous_trigger_reasons
-           [ "reasons", String.concat ", " reasons ]
-       ])
+    ((match Keeper_world_observation.verdict_reasons_to_strings decision.verdict with
+      | [] -> []
+      | reasons ->
+        [ render_fragment
+            Prompt_names.keeper_world_autonomous_trigger_reasons
+            [ "reasons", String.concat ", " reasons ]
+        ])
+     @ [ reply_destination_line ~origin_channel ])
   | (Keeper_world_observation.Reactive, false)
   | (Keeper_world_observation.Scheduled_autonomous, false) -> []
 
@@ -1635,6 +1666,7 @@ let format_recent_actions_section ~current_task_id own_recent_actions
 
 let prepare_prompt_internal
     ~(turn_decision : Keeper_world_observation.keeper_cycle_decision option)
+    ~origin_channel
     ~(current_task : Keeper_world_observation_inputs.current_task_observation)
     ?(active_goal_summaries : (goal_summary list, Goal_store.unavailable) result option)
     ?(lane_updates = Ok (`List []))
@@ -1672,7 +1704,7 @@ let prepare_prompt_internal
   let connector_presence_failures = observation.connected_surface_failures in
   let autonomous_trigger =
     (match turn_decision with
-     | Some decision -> autonomous_trigger_lines ~decision
+     | Some decision -> autonomous_trigger_lines ~decision ~origin_channel
      | None -> [])
   in
   let current_task_id =
@@ -2127,6 +2159,7 @@ let emit_prompt_metrics
 
 let prepare_prompt
       ~turn_decision
+      ~origin_channel
       ~current_task
         ?active_goal_summaries
       ?workspace_memory
@@ -2138,6 +2171,7 @@ let prepare_prompt
   =
   prepare_prompt_internal
     ~turn_decision:(Some turn_decision)
+    ~origin_channel
     ~current_task
     ?active_goal_summaries
     ?workspace_memory
@@ -2148,10 +2182,10 @@ let prepare_prompt
     ()
 ;;
 
-let build_prompt ~turn_decision ~current_task
+let build_prompt ~turn_decision ~origin_channel ~current_task
     ?active_goal_summaries ?workspace_memory ?workspace_memory_access ?wiki_contents
     ?lane_updates ?scheduled_wake_prior_attempts ?recent_work ~observation () =
-  let prepared = prepare_prompt ~turn_decision ~current_task
+  let prepared = prepare_prompt ~turn_decision ~origin_channel ~current_task
     ?active_goal_summaries ?workspace_memory ?wiki_contents
     ?lane_updates ?scheduled_wake_prior_attempts ~observation () in
   project_prompt prepared ?workspace_memory_access ?recent_work ()
@@ -2170,6 +2204,7 @@ let build_prompt_preview
   =
   let prepared = prepare_prompt_internal
     ~turn_decision:None
+    ~origin_channel:None
     ~current_task
     ?active_goal_summaries
     ?workspace_memory

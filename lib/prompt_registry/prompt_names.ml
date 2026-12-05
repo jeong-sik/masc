@@ -324,6 +324,18 @@ let keeper_world_autonomous_trigger_scheduler_reactive =
 
 let keeper_world_autonomous_trigger_reasons = "keeper.world.autonomous_trigger.reasons"
 
+let keeper_world_autonomous_trigger_reply_operator_view =
+  "keeper.world.autonomous_trigger.reply_operator_view"
+;;
+
+let keeper_world_autonomous_trigger_reply_posts_to_origin =
+  "keeper.world.autonomous_trigger.reply_posts_to_origin"
+;;
+
+let keeper_world_autonomous_trigger_reply_names_origin =
+  "keeper.world.autonomous_trigger.reply_names_origin"
+;;
+
 let keeper_world_scheduled_automation_heading =
   "keeper.world.scheduled_automation.heading"
 ;;

@@ -200,6 +200,15 @@ Latest review and measurement of each Active Goal for this turn, by Goal id.
 ### world.autonomous_trigger.reasons (vars: reasons)
 - Reasons: {{reasons}}
 
+### world.autonomous_trigger.reply_operator_view
+- Reply: this turn did not start from a channel message. Your final text stays in the operator view and is not posted to any channel.
+
+### world.autonomous_trigger.reply_posts_to_origin (vars: origin, surface)
+- Reply: this turn did not start from a channel message. Your final text stays in the operator view and is not posted to any channel. The work that woke you came from {{origin}}. keeper_surface_post with surface {{surface}} and no channel_id posts there.
+
+### world.autonomous_trigger.reply_names_origin (vars: origin)
+- Reply: this turn did not start from a channel message. Your final text stays in the operator view and is not posted to any channel. The work that woke you came from {{origin}}.
+
 ### world.autonomous_trigger.since_last (vars: seconds)
 - Since last autonomous turn: {{seconds}}s
 

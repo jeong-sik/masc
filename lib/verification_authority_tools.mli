@@ -47,13 +47,6 @@ type tool =
 
 val tool_name : tool -> string
 
-val result_projection : Tool_output.model_projection
-(** The projection the review loop applies to every result of this surface on
-    its way to the judge's model. These bounded authority results have no
-    reader for a disposable session blob, so their text stays on the wire, or
-    fails explicitly at the existing evidence ceiling instead of becoming a
-    marker. The Read of this surface cuts its pages to this ceiling. *)
-
 val create_task_review :
   config:Workspace.config -> verification_id:string -> task_id:string -> producer:string ->
   evidence_access:Workspace_verification_store.submitted_evidence_access ->

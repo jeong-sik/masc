@@ -41,6 +41,13 @@ type lookup_surface =
   ; dispatch : name:string -> args:Yojson.Safe.t -> Tool_result.result
   }
 
+val lookup_result_projection : Tool_output.model_projection
+(** The projection every lookup result of a review crosses on its way to the
+    judge's model: the bridge applies it and the review re-projects with it to
+    capture what the judge saw. These results have no reader for a disposable
+    session blob, so their text stays on the wire, or fails at the evidence
+    ceiling instead of becoming a marker. *)
+
 (** Where the Task lane's file tools resolve, as the judge is told about it.
     Each case renders its own [verification.lookup.*] slot, so the prose
     about a root describes that root's case and no other. *)

@@ -42,6 +42,10 @@ type lookup_surface =
   ; dispatch : name:string -> args:Yojson.Safe.t -> Tool_result.result
   }
 
+let lookup_result_projection =
+  Tool_output.Inline_up_to { maximum_bytes = Tool_shard_limits.verification_evidence_max_bytes }
+;;
+
 type lookup_root =
   | Producer_namespace of { root : string }
   | Producer_tree of string list
@@ -754,8 +758,7 @@ let run_with_execution_policy ~execution_policy
          let refusal = ref None in
          let projected = Tool_projection.to_agent_core_typed_result
            ~base_path
-           ~model_projection:(Tool_output.Inline_up_to
-             { maximum_bytes = Tool_shard_limits.verification_evidence_max_bytes })
+           ~model_projection:lookup_result_projection
            ~on_externalization_error:(fun error -> refusal := Some error)
            result in
          let fields, media = match !refusal with

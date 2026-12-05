@@ -482,8 +482,6 @@ let lease_scope config =
       Result.map_error Backend_types.show_error (Backend.FileSystem.physical_root t)
   | Memory _ -> Ok config.backend_config.base_path
 
-let lease_ttl_seconds config = config.lock_expiry_minutes * 60
-
 let lease_acquisition_seq = Atomic.make 0
 
 let fresh_lease config key ~scope =
@@ -494,7 +492,7 @@ let fresh_lease config key ~scope =
          share a node_id; no decision reads it. *)
       Printf.sprintf "%s#%d.%d" config.backend_config.node_id (Unix.getpid ())
         (Atomic.fetch_and_add lease_acquisition_seq 1)
-  ; lease_ttl_seconds = lease_ttl_seconds config
+  ; lease_ttl_seconds = config.lock_expiry_minutes * 60
   }
 
 (* The leases the current fiber holds, innermost first. Fiber-local rather
@@ -524,21 +522,6 @@ type lease_acquisition =
   | Lease_acquired of held_lease
   | Lease_contended
   | Lease_root_unresolved of string
-
-let release_lease config lease =
-  let release () =
-    backend_release_lock config ~key:lease.lease_key ~owner:lease.lease_owner
-    |> Result.iter_error (fun e ->
-         let msg =
-           match e with
-           | Backend_types.NotFound s | IOError s | InvalidKey s
-           | AlreadyExists s -> s
-         in
-         Log.Workspace.warn "lock release failed for %s: %s" lease.lease_key
-           msg) in
-  match Eio_guard.execution_context () with
-  | Eio_guard.Eio_fiber -> Eio.Cancel.protect release
-  | Eio_guard.Non_eio -> release ()
 
 (* A cancelled attempt has not taken the lease, as
    [Workspace_lease_acquisition] requires: once the backend holds the lease's
@@ -605,7 +588,20 @@ let with_lease_acquisition ?clock config key run =
 
 let with_lease config lease f =
   Common.protect ~module_name:"workspace_utils" ~finally_label:"finalizer"
-    ~finally:(fun () -> release_lease config lease)
+    ~finally:(fun () ->
+      let release () =
+        backend_release_lock config ~key:lease.lease_key ~owner:lease.lease_owner
+        |> Result.iter_error (fun e ->
+             let msg =
+               match e with
+               | Backend_types.NotFound s | IOError s | InvalidKey s
+               | AlreadyExists s -> s
+             in
+             Log.Workspace.warn "lock release failed for %s: %s" lease.lease_key
+               msg) in
+      match Eio_guard.execution_context () with
+      | Eio_guard.Eio_fiber -> Eio.Cancel.protect release
+      | Eio_guard.Non_eio -> release ())
     (fun () -> with_held_lease lease f)
 
 let with_distributed_lock ?clock config key f =

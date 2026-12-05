@@ -9,6 +9,8 @@
  *   Cancel (`POST /api/v1/dashboard/tasks/cancel`), Delete (`POST /api/v1/dashboard/tasks/delete`).
  * - Cursor-paginated Task History Timeline (`GET /api/v1/dashboard/tasks/history/page?task_id=&limit=20[&cursor=]`,
  *   with per-effect `AbortController` race guard and explicit `409 task_history_source_changed` handling).
+ * - A link to a task the list does not hold is read through `GET /api/v1/dashboard/tasks/inspection`
+ *   (the backlog, then the archive). An archived task is shown read-only.
  * - Scheduled Automation view, create & prune (`GET /api/v1/dashboard/scheduled-automation?active_only=true`,
  *   `POST /api/v1/tools/masc_schedule_create`, `POST /api/v1/tools/masc_schedule_cancel`,
  *   `POST /api/v1/dashboard/schedule/prune`).
@@ -47,7 +49,7 @@ import { VerificationSubmission } from './verification-submission'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { decodeVerificationCoverage, type VerificationCoverage } from '../../lib/verification-coverage'
 import { KeeperBadge } from '../../components/keeper-badge'
-import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
+import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { VirtualList } from '../../components/primitives/virtual-list'
@@ -85,6 +87,9 @@ import {
   executionKey, loadTaskSources, planningKey, useWorkTaskSources,
   type ExecutionTasks, type PlanningTasks,
 } from './task-sources'
+import {
+  inspectedTask, loadTaskInspection, taskInspectionKey, TaskInspectionNotice, type TaskInspection,
+} from './task-inspection'
 import { orderTasksForChip, TaskStateAge } from './task-state-age'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
 
@@ -452,6 +457,9 @@ export function TasksTab(props: TasksTabProps) {
   }, [epoch])
 
   const counts = useMemo(() => computeTaskFilterCounts(tasks), [tasks])
+  // The list filter matches loaded rows only. What was typed can still be the
+  // id of a task the list does not hold, and the link route reads that one.
+  const idQuery = query.trim()
 
   const filteredTasks = useMemo(() => {
     const base = orderTasksForChip(filterTasksByChip(tasks, chip), chip)
@@ -465,13 +473,30 @@ export function TasksTab(props: TasksTabProps) {
     )
   }, [tasks, chip, query])
 
-  const selectedTask = useMemo(
+  const listedTask = useMemo(
     () => tasks.find((t) => t.id === selectedTaskId) ?? (selectedTaskId === null ? tasks[0] ?? null : null),
     [tasks, selectedTaskId],
   )
   // The task a link names, once both sources of the list were read without it.
-  const linkedTaskAbsent = chip !== 'schedules' && planning !== null && execution !== null
-    && selectedTask === null && selectedTaskId !== null && selectedTaskId === (props.entityId ?? null)
+  // The list leaves out finished rows past its window and the archive pass
+  // moves finished tasks out of the backlog, so the inspection read asks the
+  // workspace where it holds this one.
+  const unlistedTaskId = chip !== 'schedules' && planning !== null && execution !== null
+    && listedTask === null && selectedTaskId !== null && selectedTaskId === (props.entityId ?? null)
+    ? selectedTaskId
+    : null
+  const inspectionObs = resourceCache.observe<TaskInspection>(taskInspectionKey(unlistedTaskId)).value
+  useEffect(() => {
+    if (unlistedTaskId === null || !canReadMember) return
+    // Each new list read asks again: the cache answers from its own copy until
+    // a change to the tasks invalidates it.
+    void loadTaskInspection(unlistedTaskId, 'route')
+  }, [unlistedTaskId, planning, execution, epoch, canReadMember])
+  const selectedTask = listedTask ?? (unlistedTaskId === null ? null : inspectedTask(inspectionObs))
+  // An archived task is read from the archive only. Transitions, cancel,
+  // delete and the Goal link all work on the backlog, where it no longer is.
+  const selectedTaskArchived = unlistedTaskId !== null
+    && inspectionObs.kind === 'value' && inspectionObs.data.observation === 'archive'
   const loadHistoryPage = useCallback(async (
     taskId: string,
     cursor: string | null,
@@ -1091,9 +1116,31 @@ export function TasksTab(props: TasksTabProps) {
                 keyboardNavigation=${true}
                 getItemKey=${(t: TaskItem) => t.id}
                 empty=${tasksCurrent
-                  ? html`<div class="wk-detail-pad"><span class="dtable-absent">${(execution?.omitted ?? 0) > 0
-                    ? '표시 범위에 해당하는 태스크가 없습니다.'
-                    : '조건에 맞는 태스크가 없습니다.'}</span></div>`
+                  ? html`
+                      <div class="wk-detail-pad">
+                        <span class="dtable-absent">${(execution?.omitted ?? 0) > 0
+                          ? '표시 범위에 해당하는 태스크가 없습니다.'
+                          : '조건에 맞는 태스크가 없습니다.'}</span>
+                        ${idQuery !== '' && html`
+                          <div class="wk-actions wk-mt-1">
+                            <button
+                              type="button"
+                              class="btn-ghost wk-btn-compact"
+                              data-testid="task-find-by-id"
+                              data-opens-detail
+                              onClick=${() => {
+                                // The route can already name this id while another row is
+                                // selected, and navigating to the same path changes nothing.
+                                setSelectedTaskId(idQuery)
+                                props.onNavigate(`/work/tasks/${encodeURIComponent(idQuery)}`)
+                              }}
+                            >
+                              「${idQuery}」를 태스크 ID 로 보관함까지 찾기
+                            </button>
+                          </div>
+                        `}
+                      </div>
+                    `
                   : null}
                 renderItem=${(t: TaskItem) => html`
                   <button
@@ -1175,6 +1222,10 @@ export function TasksTab(props: TasksTabProps) {
     : selectedTask
       ? (() => {
           const linkCheck = checkTaskGoalLinkable(selectedTask)
+          // Every control below changes the backlog, and none of them reaches
+          // a task the archive holds.
+          const canWriteTask = canWriteTasks && !selectedTaskArchived
+          const canAdminThisTask = canAdminTask && !selectedTaskArchived
           return html`
             <div class="wk-detail-pad">
               ${feedback && html`<div class=${`wk-notice wk-notice--${feedback.kind}`} role="alert">${feedback.message}</div>`}
@@ -1185,6 +1236,16 @@ export function TasksTab(props: TasksTabProps) {
                 </div>
                 <span class=${`wk-badge wk-badge--${taskStatusTone(selectedTask.status)}`}>${selectedTask.status}</span>
               </div>
+              ${selectedTaskArchived && html`
+                <div class="wk-notice wk-notice--info" role="note" data-testid="task-archived-notice">
+                  보관된 태스크입니다. 끝난 뒤 보존 기간이 지나 목록에서 빠졌고, 여기서는 읽기만 됩니다.
+                </div>
+              `}
+              ${unlistedTaskId !== null && !selectedTaskArchived && html`
+                <div class="wk-notice wk-notice--info" role="note" data-testid="task-unlisted-notice">
+                  현재 목록의 표시 범위 밖에 있는 태스크입니다.
+                </div>
+              `}
 
               <div class="wk-kv-grid">
                 <div class="wk-kv">
@@ -1260,12 +1321,12 @@ export function TasksTab(props: TasksTabProps) {
               <section class="wk-section" aria-label="태스크 작업 제어">
                 <h3 class="wk-section-title">Lifecycle Actions</h3>
                 <div class="wk-actions">
-                  ${canWriteTasks && selectedTask.status === 'Todo' && html`
+                  ${canWriteTask && selectedTask.status === 'Todo' && html`
                     <button type="button" class="btn-primary" disabled=${busyAction !== null} onClick=${() => void handleTaskTransition(selectedTask, 'claim')}>
                       Claim (담당 잡기)
                     </button>
                   `}
-                  ${canWriteTasks && selectedTask.status === 'Claimed' && html`
+                  ${canWriteTask && selectedTask.status === 'Claimed' && html`
                     <button type="button" class="btn-primary" disabled=${busyAction !== null} onClick=${() => void handleTaskTransition(selectedTask, 'start')}>
                       Start (진행 시작)
                     </button>
@@ -1273,7 +1334,7 @@ export function TasksTab(props: TasksTabProps) {
                       Release (담당 해제)
                     </button>
                   `}
-                  ${canWriteTasks && selectedTask.status === 'InProgress' && html`
+                  ${canWriteTask && selectedTask.status === 'InProgress' && html`
                     <button type="button" class="btn-ghost" disabled=${busyAction !== null} onClick=${() => void handleTaskTransition(selectedTask, 'release')}>
                       Release
                     </button>
@@ -1292,7 +1353,7 @@ export function TasksTab(props: TasksTabProps) {
                   </button>
                 </div>
 
-                ${canAdminTask && selectedTask.status !== 'Done' && selectedTask.status !== 'Cancelled' && html`
+                ${canAdminThisTask && selectedTask.status !== 'Done' && selectedTask.status !== 'Cancelled' && html`
                   <div class="wk-row-wrap wk-mt-2">
                     <input
                       type="text"
@@ -1310,14 +1371,14 @@ export function TasksTab(props: TasksTabProps) {
                     </button>
                   </div>
                 `}
-                ${canAdminTask && (selectedTask.status === 'Done' || selectedTask.status === 'Cancelled') && html`
+                ${canAdminThisTask && (selectedTask.status === 'Done' || selectedTask.status === 'Cancelled') && html`
                   <div class="wk-actions wk-mt-1">
                     <button type="button" class="wk-btn-danger" disabled=${busyAction !== null} onClick=${() => void handleDeleteTask(selectedTask)}>
                       Delete Task
                     </button>
                   </div>
                 `}
-                ${!canAdminTask && html`
+                ${!canAdminTask && !selectedTaskArchived && html`
                   <div class="wk-muted-sm wk-mt-1" data-testid="task-admin-locked">
                     ${sharedReadOnly
                       ? '이 서버에서는 태스크 취소·삭제와 Goal 연결을 지원하지 않습니다.'
@@ -1380,7 +1441,7 @@ export function TasksTab(props: TasksTabProps) {
                 </section>
               `}
 
-              <section class="wk-section" aria-label="Goal 연결">
+              ${!selectedTaskArchived && html`<section class="wk-section" aria-label="Goal 연결">
                 <h3 class="wk-section-title">Goal 연결 (set_task_goal — goalless 태스크 전용)</h3>
                 ${!canAdminTask
                   ? html`<div class="wk-notice" data-testid="task-link-goal-admin-locked">${sharedReadOnly
@@ -1415,7 +1476,7 @@ export function TasksTab(props: TasksTabProps) {
                           : '종료된 태스크(Done/Cancelled)에는 Goal을 연결할 수 없습니다.'}
                       </div>
                     `}
-              </section>
+              </section>`}
 
               <details
                 class="ap-disclosure"
@@ -1484,8 +1545,16 @@ export function TasksTab(props: TasksTabProps) {
             </div>
           `
         })()
-      : linkedTaskAbsent
-        ? html`<div class="wk-detail-pad"><${LinkedItemAbsent} kind="태스크" id=${selectedTaskId} class="wk-notice wk-notice--warn" /></div>`
+      : unlistedTaskId !== null
+        ? html`
+            <div class="wk-detail-pad">
+              <${TaskInspectionNotice}
+                taskId=${unlistedTaskId}
+                observation=${inspectionObs}
+                onRetry=${() => void loadTaskInspection(unlistedTaskId, 'manual')}
+              />
+            </div>
+          `
         : null
 
   return html`
@@ -1501,7 +1570,7 @@ export function TasksTab(props: TasksTabProps) {
       className=${isSchedulesView ? 'wk-schedule-split' : undefined}
       master=${masterPane}
       detail=${detailPane}
-      hasSelection=${chip === 'schedules' ? selectedSchedule !== null : selectedTask !== null || linkedTaskAbsent}
+      hasSelection=${chip === 'schedules' ? selectedSchedule !== null : selectedTask !== null || unlistedTaskId !== null}
       selectionKey=${chip === 'schedules' ? selectedScheduleId : selectedTaskId}
       linkedKey=${props.entityId ?? null}
       masterLabel=${chip === 'schedules' ? '예약 목록' : '태스크 목록'}

@@ -1,3 +1,6 @@
+import {
+  parseQueueStatus, parseReactionStatus, type QueueStatus, type ReactionStatus, type UnknownStatus,
+} from './schedule-status'
 import { asNonEmptyString, asSafeInt, asStringArray, isRecord, type ScheduleFailureItem } from './types'
 
 const schedulePath = '/api/v1/dashboard/scheduled-automation'
@@ -46,7 +49,7 @@ export function scheduleTimeParts(at: string) {
 }
 
 interface ScheduleReaction {
-  readonly status: string | null
+  readonly status: ReactionStatus | UnknownStatus
   readonly turnStartedAt: string | null
   readonly turnFinishedAt: string | null
   readonly ackAt: string | null
@@ -102,7 +105,7 @@ export interface ScheduleRow {
   readonly message: string | null
   readonly action: unknown
   readonly lastWake: ScheduleRun | null
-  readonly queueStatus: string | null
+  readonly queueStatus: QueueStatus | UnknownStatus | null
   readonly hold: { readonly kind: string; readonly at: string | null } | null
 }
 
@@ -197,7 +200,7 @@ function readDefinition(kind: unknown, body: Record<string, unknown> | null): Sc
 function readReaction(raw: unknown): ScheduleReaction | null {
   if (!isRecord(raw)) return null
   return {
-    status: asNonEmptyString(raw.projection_status),
+    status: parseReactionStatus(raw.projection_status),
     turnStartedAt: timestamp(raw.turn_started_recorded_at_iso, raw.turn_started_recorded_at),
     turnFinishedAt: timestamp(raw.turn_finished_recorded_at_iso, raw.turn_finished_recorded_at),
     ackAt: timestamp(raw.event_queue_ack_recorded_at_iso, raw.event_queue_ack_recorded_at),
@@ -258,7 +261,7 @@ function readSchedule(r: unknown): ScheduleRow | null {
     message: payload?.kind === 'masc.keeper_wake' && typeof body?.message === 'string' ? body.message : null,
     action: payload?.kind === 'masc.lane_act' ? body?.action : undefined,
     lastWake: isRecord(r.last_wake) ? readRun(r.last_wake, r.keeper_reaction_evidence, r.dispatch_receipt) : null,
-    queueStatus: isRecord(r.keeper_queue_evidence) ? asNonEmptyString(r.keeper_queue_evidence.projection_status) : null,
+    queueStatus: isRecord(r.keeper_queue_evidence) ? parseQueueStatus(r.keeper_queue_evidence.projection_status) : null,
     hold: holdKind ? { kind: holdKind, at: timestamp(hold?.observed_at_iso, hold?.observed_at) } : null,
   }
 }
@@ -344,12 +347,26 @@ export function isTerminalSchedule(status: string | null): boolean {
 
 export function observedKeeperReaction(run: ScheduleRun): ScheduleReaction | null {
   const reaction = run.reaction
-  switch (reaction?.status) {
+  if (reaction === null) return null
+  const status = reaction.status
+  if (typeof status !== 'string') return null
+  switch (status) {
     case 'matched_consumed_ack':
     case 'matched_turn_started':
     case 'matched_turn_finished':
     case 'matched_terminal_cancelled': return reaction
-    default: return null
+    case 'conflicting_terminal_evidence':
+    case 'matched_stimulus':
+    case 'not_found':
+    case 'quarantined':
+    case 'read_error':
+    case 'missing_stimulus_id':
+    case 'invalid_stimulus_id':
+    case 'unrecognized_receipt': return null
+    default: {
+      const _exhaustive: never = status
+      return _exhaustive
+    }
   }
 }
 
@@ -408,25 +425,88 @@ export function turnOutcome(outcome: string | null): string {
   }
 }
 
-export function runStatus(run: ScheduleRun | null, queueStatus?: string | null): ScheduleLabel {
+const MISSING_STATUS_TEXT = '값 없음'
+
+function unknownStatusText(status: UnknownStatus): string {
+  return status.raw ?? MISSING_STATUS_TEXT
+}
+
+// What one evidence axis says about a wake. A result is an outcome the axis
+// observed. A problem means the axis could not tell, and silent means it has
+// nothing to add. Results from either axis show before problems.
+type AxisReading =
+  | { readonly kind: 'result'; readonly label: ScheduleLabel }
+  | { readonly kind: 'problem'; readonly label: ScheduleLabel }
+  | { readonly kind: 'silent' }
+
+const SILENT_AXIS: AxisReading = { kind: 'silent' }
+
+function axisResult(label: ScheduleLabel): AxisReading {
+  return { kind: 'result', label }
+}
+
+function axisProblem(text: string): AxisReading {
+  return { kind: 'problem', label: [text, 'warn'] }
+}
+
+function reactionAxis(reaction: ScheduleReaction): AxisReading {
+  const status = reaction.status
+  if (typeof status !== 'string') return axisProblem(`알 수 없는 반응 상태 · ${unknownStatusText(status)}`)
+  switch (status) {
+    case 'matched_consumed_ack': {
+      const outcome = reaction.outcome
+      if (outcome === null) return axisResult(['큐 처리 확인', 'info'])
+      return axisResult([turnOutcome(outcome), outcome === 'failed' ? 'err' : outcome === 'completed' ? 'ok' : 'info'])
+    }
+    case 'matched_terminal_cancelled': return axisResult(['큐에서 취소', 'idle'])
+    case 'matched_turn_finished':
+      return axisResult([turnOutcome(reaction.outcome), reaction.outcome === 'failed' ? 'err' : 'info'])
+    case 'matched_turn_started': return axisResult(['턴 시작 관측', 'info'])
+    case 'conflicting_terminal_evidence': return axisResult(['종료 기록 충돌', 'warn'])
+    case 'quarantined': return axisProblem('반응 기록 해석 실패')
+    case 'read_error': return axisProblem('반응 기록 조회 실패')
+    case 'missing_stimulus_id': return axisProblem('반응 추적 불가 · ID 없음')
+    case 'invalid_stimulus_id': return axisProblem('반응 추적 불가 · ID 오류')
+    case 'unrecognized_receipt': return axisProblem('전달 영수증 해석 실패')
+    case 'matched_stimulus':
+    case 'not_found': return SILENT_AXIS
+    default: {
+      const _exhaustive: never = status
+      return _exhaustive
+    }
+  }
+}
+
+function queueAxis(queueStatus: QueueStatus | UnknownStatus): AxisReading {
+  if (typeof queueStatus !== 'string') return axisProblem(`알 수 없는 큐 상태 · ${unknownStatusText(queueStatus)}`)
+  switch (queueStatus) {
+    case 'matched_pending': return axisResult(['Keeper 큐 대기', 'warn'])
+    case 'matched_terminal_completed': return axisResult(['큐 처리 확인', 'ok'])
+    case 'matched_terminal_cancelled':
+    case 'withdrawn_at_cancel':
+    case 'retained_terminal_wake': return axisResult(['큐에서 취소', 'idle'])
+    case 'terminal_projection_pending': return axisResult(['큐 종료 기록 반영 중', 'info'])
+    case 'transfer_projection_pending': return axisResult(['다른 Keeper 로 옮기는 중', 'info'])
+    case 'evidence_invalid': return axisProblem('큐 기록 불일치')
+    case 'read_error': return axisProblem('큐 조회 실패')
+    case 'unrecognized_receipt': return axisProblem('전달 영수증 해석 실패')
+    case 'not_found': return SILENT_AXIS
+    default: {
+      const _exhaustive: never = queueStatus
+      return _exhaustive
+    }
+  }
+}
+
+export function runStatus(run: ScheduleRun | null, queueStatus?: QueueStatus | UnknownStatus | null): ScheduleLabel {
   if (run === null) return ['회차 기록 없음', 'idle']
   if (run.status === 'failed' || run.status === 'running') return dispatchOutcome(run)
-  switch (run.reaction?.status) {
-    case 'matched_consumed_ack': {
-      const outcome = run.reaction.outcome
-      if (outcome === null) return ['큐 처리 확인', 'info']
-      return [turnOutcome(outcome), outcome === 'failed' ? 'err' : outcome === 'completed' ? 'ok' : 'info']
-    }
-    case 'matched_terminal_cancelled': return ['큐에서 취소', 'idle']
-    case 'matched_turn_finished':
-      return [turnOutcome(run.reaction.outcome), run.reaction.outcome === 'failed' ? 'err' : 'info']
-    case 'matched_turn_started': return ['턴 시작 관측', 'info']
-    case 'conflicting_terminal_evidence': return ['종료 기록 충돌', 'warn']
-  }
-  if (queueStatus === 'matched_pending') return ['Keeper 큐 대기', 'warn']
-  if (queueStatus === 'matched_terminal_completed') return ['큐 처리 확인', 'ok']
-  if (queueStatus === 'matched_terminal_cancelled' || queueStatus === 'withdrawn_at_cancel'
-      || queueStatus === 'retained_terminal_wake') return ['큐에서 취소', 'idle']
+  const reaction = run.reaction === null ? SILENT_AXIS : reactionAxis(run.reaction)
+  const queue = queueStatus == null ? SILENT_AXIS : queueAxis(queueStatus)
+  if (reaction.kind === 'result') return reaction.label
+  if (queue.kind === 'result') return queue.label
+  if (reaction.kind === 'problem') return reaction.label
+  if (queue.kind === 'problem') return queue.label
   if (run.receipt === 'masc.lane_act.handed_over') return ['Lane 인계', 'info']
   if (run.receipt === 'masc.keeper_receipt.delivered') return ['예약 영수증 전달', 'info']
   if (run.status === 'succeeded') return ['전달 성공 · 턴 확인 전', 'info']

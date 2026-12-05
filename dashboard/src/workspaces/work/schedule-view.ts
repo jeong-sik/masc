@@ -97,7 +97,7 @@ function holdLabel(kind: string): string {
   }
 }
 
-function queueStatusForRun(row: ScheduleRow, run: ScheduleRun): string | null {
+function queueStatusForRun(row: ScheduleRow, run: ScheduleRun): ScheduleRow['queueStatus'] {
   return row.lastWake === run || (run.attemptId !== null && row.lastWake?.attemptId === run.attemptId)
     ? row.queueStatus : null
 }

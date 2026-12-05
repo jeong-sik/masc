@@ -44,6 +44,9 @@ let bucket_metric_to_json (b : bucket_metric) : Yojson.Safe.t =
     ; "total_cost_usd", Json_util.float_opt_to_json b.b_total_cost_usd
     ; "cache_hit_ratio", Json_util.float_opt_to_json b.b_cache_hit_ratio
     ; "cached_input", cached_input_to_json b.b_cached_input
+    ; "input_tokens", Json_util.int_opt_to_json b.b_input_tokens
+    ; "output_tokens", Json_util.int_opt_to_json b.b_output_tokens
+    ; "cache_read_tokens", Json_util.int_opt_to_json b.b_cache_read_tokens
     ]
 ;;
 
@@ -340,7 +343,7 @@ let compute_cost_latency_json ~base_path ~window_minutes =
     ])
 ;;
 
-let runtime_metrics_json ~observed_at ~window_minutes
+let runtime_metrics_json ~observed_at ~window_minutes ~bucket_minutes
     ({ entries; cost_read; decision_read } : Model_inference_metrics_kept.reading) =
   let unavailable diagnostic =
     `Assoc [ "state", `String "unavailable";
@@ -362,7 +365,8 @@ let runtime_metrics_json ~observed_at ~window_minutes
   let reading_count runtime_id = count_if (function
     | Reading (entry : raw_entry) -> String.equal entry.model runtime_id
     | Turn (_ : raw_entry) | Turn_without_ledger_row (_ : raw_entry) -> false) readings in
-  let runtimes = aggregate_counted counted |> List.map (fun stats ->
+  let runtimes = aggregate_counted_with_buckets ~bucket_minutes counted
+  |> List.map (fun stats ->
     match model_stats_to_json ~model_label:stats.model_id stats with
     | `Assoc fields -> `Assoc (List.map (function
         | "model_id", value -> "runtime_id", value
@@ -372,16 +376,17 @@ let runtime_metrics_json ~observed_at ~window_minutes
   `Assoc [ "state", `String "ready";
     "observed_at", `Float observed_at;
     "window_minutes", `Int window_minutes;
+    "bucket_minutes", `Int bucket_minutes;
     "attributed_entries", `Int (List.length turns);
     "attributed_readings", `Int (List.length readings);
     "unattributed_entries", `Int (List.length entries - List.length counted);
     "cost_read", cost_read_to_json cost_read;
     "runtimes", `List runtimes ]
 
-let compute_runtime_metrics_json ~base_path ~window_minutes =
+let compute_runtime_metrics_json ~base_path ~window_minutes ~bucket_minutes =
   let observed_at = Time_compat.now () in
   let _kept, reading =
     Model_inference_metrics_kept.refresh ~base_path ~now:observed_at ~window_minutes
       Model_inference_metrics_kept.empty
   in
-  runtime_metrics_json ~observed_at ~window_minutes reading
+  runtime_metrics_json ~observed_at ~window_minutes ~bucket_minutes reading

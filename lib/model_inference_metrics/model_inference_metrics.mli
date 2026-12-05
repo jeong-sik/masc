@@ -64,6 +64,13 @@ type bucket_metric = Model_inference_metrics_entry.bucket_metric = {
   b_cached_input : cached_input option;
     (** Paired totals from the same successful entries used by
         [b_cache_hit_ratio]. *)
+  b_input_tokens : int option;
+    (** Inclusive input tokens of the entries the row's token totals read,
+        inside the bucket. [None] when none of them reported input. *)
+  b_output_tokens : int option;
+    (** Output tokens of the same entries; [None] when none reported. *)
+  b_cache_read_tokens : int option;
+    (** Cache reads of the same entries; [None] when none reported. *)
 }
 
 type model_bucketed = {
@@ -266,12 +273,21 @@ val compute_cost_latency_json :
     latency or cost. A decision whose turn row the ledger lacks counts as a
     turn without usage: the ledger records that spend, if at all, as
     readings. Unpaired turn cost rows and decisions without an answerer
-    remain unattributed. The window and store diagnostics accompany
-    the samples. A failed decision-log read returns an unavailable history,
-    never empty or partial totals labelled as ready. *)
+    remain unattributed. Each runtime carries [bucket_minutes] buckets
+    counted the same way; a row falls in the bucket of the time the ledger
+    or the decision log wrote it, so a turn's usage lands when the turn
+    settled. A non-positive [bucket_minutes] leaves the buckets empty. The
+    window and store diagnostics accompany the samples. A failed
+    decision-log read returns an unavailable history, never empty or
+    partial totals labelled as ready. *)
 val runtime_metrics_json :
-  observed_at:float -> window_minutes:int -> Model_inference_metrics_kept.reading -> Yojson.Safe.t
+  observed_at:float
+  -> window_minutes:int
+  -> bucket_minutes:int
+  -> Model_inference_metrics_kept.reading
+  -> Yojson.Safe.t
 
 (** {!runtime_metrics_json} of a reading from nothing kept: every file the
     window touches read whole. *)
-val compute_runtime_metrics_json : base_path:string -> window_minutes:int -> Yojson.Safe.t
+val compute_runtime_metrics_json :
+  base_path:string -> window_minutes:int -> bucket_minutes:int -> Yojson.Safe.t

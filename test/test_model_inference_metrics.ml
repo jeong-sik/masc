@@ -1905,7 +1905,7 @@ let test_runtime_history_keeps_account_attribution () =
         ~identity_seed:"second-account" ~input_tokens:999 ();
     ];
     let open Yojson.Safe.Util in
-    let json = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 in
+    let json = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 ~bucket_minutes:60 in
     let runtimes = json |> member "runtimes" |> to_list in
     check int "two account rows, no API-name join" 2 (List.length runtimes);
     check int "unattributed decision remains explicit" 1 (json |> member "unattributed_entries" |> to_int);
@@ -1933,7 +1933,7 @@ let test_runtime_history_unreadable_decision_file () =
        including under root; chmod-based fixtures can silently remain readable. *)
     Unix.mkdir broken 0o700;
     let open Yojson.Safe.Util in
-    let failed = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 in
+    let failed = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 ~bucket_minutes:60 in
     check string "one unreadable file prevents a complete history" "unavailable"
       (failed |> member "state" |> to_string);
     check string "file failure has a typed cause" "files_unreadable"
@@ -1943,7 +1943,7 @@ let test_runtime_history_unreadable_decision_file () =
     check bool "partial samples never look like complete runtime totals" true
       (failed |> member "runtimes" = `Null);
     Unix.rmdir broken;
-    let recovered = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 in
+    let recovered = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 ~bucket_minutes:60 in
     check string "a subsequent successful read recovers" "ready"
       (recovered |> member "state" |> to_string);
     check int "readable account is counted after recovery" 1
@@ -1958,7 +1958,7 @@ let test_runtime_history_dangling_decision_file () =
     Unix.symlink (Filename.concat base "missing-target") broken;
     let open Yojson.Safe.Util in
     let check_failed () =
-      let failed = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 in
+      let failed = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 ~bucket_minutes:60 in
       check string "enumerated broken link is not an empty readable file" "unavailable"
         (failed |> member "state" |> to_string);
       check string "broken link reports file failure" "files_unreadable"
@@ -1970,7 +1970,7 @@ let test_runtime_history_dangling_decision_file () =
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       Fun.protect ~finally:Fs_compat.clear_fs check_failed);
     Unix.unlink broken;
-    let recovered = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 in
+    let recovered = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 ~bucket_minutes:60 in
     check string "removed broken entry leaves a genuinely empty store" "ready"
       (recovered |> member "state" |> to_string))
 
@@ -1986,7 +1986,7 @@ let test_runtime_history_invalid_decision_rows () =
     let member = Yojson.Safe.Util.member
     and to_string = Yojson.Safe.Util.to_string
     and to_int = Yojson.Safe.Util.to_int in
-    let read () = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 in
+    let read () = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 ~bucket_minutes:60 in
     write_decisions path (valid :: ignored);
     check string "outside-window and valid non-inference rows do not degrade history"
       "ready" (read () |> member "state" |> to_string);
@@ -2017,12 +2017,12 @@ let test_runtime_history_directory_read_failure () =
   let base = test_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
     let open Yojson.Safe.Util in
-    let empty = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 in
+    let empty = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 ~bucket_minutes:60 in
     check string "missing store is genuinely empty" "ready" (empty |> member "state" |> to_string);
     let directory = Filename.dirname (make_keeper_dir base "unused") in
     Unix.rmdir directory;
     write_decisions directory [];
-    let failed = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 in
+    let failed = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 ~bucket_minutes:60 in
     check string "unreadable directory is not empty history" "unavailable" (failed |> member "state" |> to_string);
     check string "directory failure has a typed cause" "directory_unavailable"
       (failed |> member "decision_read" |> member "cause" |> to_string))
@@ -2359,7 +2359,7 @@ let test_runtime_history_keeps_non_error_outcomes () =
           :: ("telemetry", telemetry) :: List.remove_assoc "telemetry" fields)
       | _ -> fail "expected object") outcomes);
     let open Yojson.Safe.Util in
-    let row = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440
+    let row = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 ~bucket_minutes:60
       |> member "runtimes" |> to_list |> List.hd in
     check int "all three supported non-error outcomes count" 3 (row |> member "success_count" |> to_int);
     check (list string) "recent records retain yielded outcome identity" outcomes
@@ -2449,7 +2449,7 @@ let test_runtime_history_counts_every_reading () =
             ~cache_read:1400 (Cost_ledger.Raw_observation Runtime_usage_scope.Per_request) ] in
     write_costs base (turn_row :: reading_rows @ raw_rows);
     let open Yojson.Safe.Util in
-    let json = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 in
+    let json = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 ~bucket_minutes:60 in
     let row id = json |> member "runtimes" |> to_list
       |> List.find (fun row -> row |> member "runtime_id" = `String id) in
     let int_of key row = row |> member key |> to_int in
@@ -2477,6 +2477,73 @@ let test_runtime_history_counts_every_reading () =
       total + (row |> member "input_tokens" |> to_int)) 0 raw_rows in
     check int "the runtime rows add up to the raw provider rows" raw_input
       (int_of "total_input_tokens" main + int_of "total_input_tokens" other))
+
+(* A turn of three requests settles ten minutes into the last hour: its
+   decision, its turn row and its two earlier readings are written then. Two
+   readings of another turn were settled an hour before by a later
+   execution, with no decision of their own in the window. Each hour's
+   bucket holds what settled in it, and the buckets add up to the row. *)
+let test_runtime_buckets_hold_what_settled_in_each_hour () =
+  let base = test_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+    let path = make_keeper_dir base "hourly" in
+    let now = now_unix () in
+    let hour = Float.of_int 3600 in
+    let this_hour = Float.floor (now /. hour) *. hour in
+    let settled = this_hour -. hour +. 600. in
+    let settled_earlier = this_hour -. (2. *. hour) +. 600. in
+    let lane = "agent-core.lane" in
+    let answered = function
+      | `Assoc fields -> `Assoc (("provider_context", `Assoc [
+          "runtime_id", `String lane;
+          "executed_runtime_id", `String lane]) :: fields)
+      | _ -> fail "fixture is not an object" in
+    let seed = "three-requests-in-one-hour" in
+    let trace_id, keeper_turn_id, ordinal =
+      inference_identity_values ~identity_seed:seed ~model:"unused" ~ts:0. () in
+    write_decisions path [
+      answered (success_entry ~model:"model" ~ts:settled ~identity_seed:seed
+        ~input_tokens:1500 ~output_tokens:30 ~cache_read_tokens:1400 ()) ];
+    let reading ~ts ~turn:(trace_id, keeper_turn_id) ~run ~index ~input ~output ~cache_read =
+      ledger_row ~trace_id ~keeper_turn_id ~ordinal:index ~ts ~input ~output ~cache_read
+        (attempt_reading ~run ~lane:0 ~runtime:lane ~reading:index) in
+    write_costs base [
+      reading ~ts:settled_earlier ~turn:("trace-settled-later", 7) ~run:"run-b" ~index:0
+        ~input:500 ~output:5 ~cache_read:0;
+      reading ~ts:settled_earlier ~turn:("trace-settled-later", 7) ~run:"run-b" ~index:1
+        ~input:600 ~output:6 ~cache_read:300;
+      reading ~ts:settled ~turn:(trace_id, keeper_turn_id) ~run:"run-a" ~index:0
+        ~input:1000 ~output:10 ~cache_read:800;
+      reading ~ts:settled ~turn:(trace_id, keeper_turn_id) ~run:"run-a" ~index:1
+        ~input:1200 ~output:20 ~cache_read:1000;
+      ledger_row ~trace_id ~keeper_turn_id ~ordinal ~ts:settled ~input:1500 ~output:30
+        ~cache_read:1400 Cost_ledger.Resolved_delta ];
+    let open Yojson.Safe.Util in
+    let json =
+      M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 ~bucket_minutes:60 in
+    check int "an hour per bucket" 60 (json |> member "bucket_minutes" |> to_int);
+    let row = json |> member "runtimes" |> to_list
+      |> List.find (fun row -> row |> member "runtime_id" = `String lane) in
+    let int_of key bucket = bucket |> member key |> to_int in
+    match row |> member "buckets" |> to_list with
+    | [ earlier; later ] ->
+      check (float 0.) "the earlier bucket starts on its hour" (this_hour -. (2. *. hour))
+        (earlier |> member "ts_start" |> to_number);
+      check int "no turn settled in the earlier hour" 0 (int_of "entry_count" earlier);
+      check int "its readings' input" (500 + 600) (int_of "input_tokens" earlier);
+      check int "its readings' output" (5 + 6) (int_of "output_tokens" earlier);
+      check int "its readings' cache reads" (0 + 300) (int_of "cache_read_tokens" earlier);
+      check bool "readings add no cost" true (earlier |> member "total_cost_usd" = `Null);
+      check (float 0.) "the later bucket starts on its hour" (this_hour -. hour)
+        (later |> member "ts_start" |> to_number);
+      check int "one turn settled in the later hour" 1 (int_of "entry_count" later);
+      check int "every request of that turn" (1000 + 1200 + 1500) (int_of "input_tokens" later);
+      check int "and their output" (10 + 20 + 30) (int_of "output_tokens" later);
+      check int "and their cache reads" (800 + 1000 + 1400) (int_of "cache_read_tokens" later);
+      check int "the buckets add up to the row"
+        (row |> member "total_input_tokens" |> to_int)
+        (int_of "input_tokens" earlier + int_of "input_tokens" later)
+    | buckets -> failf "expected two hourly buckets, got %d" (List.length buckets))
 
 let test_decision_outcome_validation () =
   let now = now_unix () in
@@ -2528,7 +2595,7 @@ let test_unrenderable_decision_timestamp () =
       | _ -> fail "expected object" in
     write_decisions path [row];
     check_projection_failures base (M.Decision_rows_invalid {malformed_rows=0; schema_violation_rows=1});
-    let json = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 in
+    let json = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 ~bucket_minutes:60 in
     check string "invalid epoch makes runtime history incomplete" "unavailable"
       Yojson.Safe.Util.(json |> member "state" |> to_string))
 
@@ -2546,7 +2613,7 @@ let attributed runtime json = match json with
   | _ -> fail "fixture is not an object"
 
 let history_text ~now reading =
-  Yojson.Safe.to_string (M.runtime_metrics_json ~observed_at:now ~window_minutes:1440 reading)
+  Yojson.Safe.to_string (M.runtime_metrics_json ~observed_at:now ~window_minutes:1440 ~bucket_minutes:60 reading)
 
 (* A kept read that continues from an earlier one answers what a read from
    nothing gives at the same moment: through rows appended to the decision log
@@ -2595,7 +2662,7 @@ let test_runtime_history_rows_leave_the_window () =
       attributed "account.model" (success_entry ~model:"model" ~ts:leaving_ts ());
       `Assoc ["ts_unix", `Float (leaving_ts +. 50.); "telemetry", `Assoc []] ];
     let state ~now reading =
-      M.runtime_metrics_json ~observed_at:now ~window_minutes:1440 reading
+      M.runtime_metrics_json ~observed_at:now ~window_minutes:1440 ~bucket_minutes:60 reading
       |> Yojson.Safe.Util.member "state" |> Yojson.Safe.Util.to_string in
     let kept, reading = Kept.refresh ~base_path:base ~now ~window_minutes:1440 Kept.empty in
     check string "a schema-invalid row in the window keeps the history incomplete"
@@ -2633,7 +2700,7 @@ let test_runtime_history_reads_rotated_decisions () =
     (* Noncanonical suffixes are not producer-owned retained logs. *)
     write_decisions (path ^ ".backup") [row (now -. 1.)];
     let open Yojson.Safe.Util in
-    let json = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 in
+    let json = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 ~bucket_minutes:60 in
     check string "current and numbered logs form a complete history" "ready"
       (json |> member "state" |> to_string);
     let runtime = json |> member "runtimes" |> to_list |> List.hd in
@@ -2655,6 +2722,7 @@ let () =
       test_case "cold sync failure and clock rollback cache semantics" `Quick test_metrics_cache_sync_cold_failure_and_clock_rollback;
       test_case "runtime history preserves yielded non-error outcomes" `Quick test_runtime_history_keeps_non_error_outcomes;
       test_case "runtime history counts every reading" `Quick test_runtime_history_counts_every_reading;
+      test_case "runtime buckets hold what settled in each hour" `Quick test_runtime_buckets_hold_what_settled_in_each_hour;
       test_case "decision outcome validation" `Quick test_decision_outcome_validation;
       test_case "unrenderable timestamp is a typed invalid row" `Quick test_unrenderable_decision_timestamp;
       test_case "runtime history includes retained rotated logs" `Quick test_runtime_history_reads_rotated_decisions;

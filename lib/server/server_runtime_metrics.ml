@@ -1,5 +1,6 @@
-(* The runtime history answers the last day. *)
+(* The runtime history answers the last day, an hour per bucket. *)
 let window_minutes = 1440
+let bucket_minutes = 60
 
 let kept : (string, Model_inference_metrics_kept.t) Hashtbl.t = Hashtbl.create 1
 let kept_mu = Stdlib.Mutex.create ()
@@ -18,7 +19,8 @@ let read ~base_path ~now =
   let next, reading = Model_inference_metrics_kept.refresh ~base_path ~now ~window_minutes previous in
   Stdlib.Mutex.protect kept_mu (fun () -> Hashtbl.replace kept base_path next);
   (Atomic.get kept_observer) ~base_path;
-  Model_inference_metrics.runtime_metrics_json ~observed_at:now ~window_minutes reading
+  Model_inference_metrics.runtime_metrics_json ~observed_at:now ~window_minutes ~bucket_minutes
+    reading
 ;;
 
 let next_change ~base_path ~after =

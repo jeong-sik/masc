@@ -19,8 +19,9 @@
     outcome. [handle_read_file_with_outcome] and
     [handle_read_file_with_authority] fix that argument.
     [fits_ceiling] is asked of the serialized result of a candidate page, with
-    every field the caller receives. The page returned is the largest, at most
-    the byte budget, for which it answers true; see
+    every field the caller receives. The page returned holds the most whole
+    lines for which it answers true; when no whole-line page passes, it is the
+    page at the byte budget, as before. See
     {!Keeper_tool_read_window.slice_read_window_fitting}. The caller names the
     ceiling of the reader the result crosses.
     [Keeper_tool_filesystem_runtime] includes this module. *)

@@ -331,9 +331,11 @@ let handle_read_file
          @ Keeper_tool_call_endpoint.named_result_fields named)
     in
     let payload_of_slice ?(source_fields = []) ~first_line ~scan_complete body =
-      (* The page is the largest one whose serialized payload, with every
-         field the caller sees, fits the ceiling of the lane running the call.
-         [scan_complete] stays tied to the bytes fetched, not to the page. *)
+      (* The page holds the most whole lines whose serialized payload, with
+         every field the caller sees, fits the ceiling of the lane running the
+         call; when no whole-line page fits, it is the page at the byte
+         budget. [scan_complete] stays tied to the bytes fetched, not to the
+         page. *)
       let fits slice =
         fits_ceiling (Yojson.Safe.to_string (slice_payload ~source_fields slice))
       in

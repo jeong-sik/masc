@@ -185,10 +185,17 @@ let test_a_withdrawn_question_refuses_its_answer () =
    answers a declaration text with one binding.sources entry changed. It is
    given the text and reads no file, so the workspace holds no declaration. *)
 let test_the_declaration_edit_answers_a_text () =
-  with_routes [] (fun ~config:_ ~store:_ ~fx:_ ~call ~worker ->
+  with_routes [] (fun ~config ~store:_ ~fx:_ ~call ~worker ->
     let post ?headers body = call ?headers ~body "/api/v1/lane-addons/declaration/edit" in
     let declaration =
       "id = \"consumer\"\nrun_id = \"world\"\nmanifest_path = \"package/lane.toml\"\n\n[binding]\n# inputs\nsources = []\n" in
+    (* The same text stands as a declaration file, to see that the route leaves it and its directory alone. *)
+    let directory = Masc.Lane_addon_runtime.configuration_directory config in
+    let rec make_directory path =
+      if not (Sys.file_exists path) then (make_directory (Filename.dirname path); Unix.mkdir path 0o700) in
+    make_directory directory;
+    let file = Filename.concat directory "consumer.toml" in
+    Out_channel.with_open_bin file (fun channel -> output_string channel declaration);
     let request source_text kind fields =
       `Assoc [ "source_text", `String source_text
              ; "change", `Assoc ([ "kind", `String kind; "source_id", `String "first" ] @ fields) ] in
@@ -221,7 +228,9 @@ let test_the_declaration_edit_answers_a_text () =
     check string "is named as such" "uneditable_form" (text "code" body);
     let status, body = post (request declaration "put_source" lane_output) in
     check int "an unknown change" 400 status;
-    check string "is an invalid request" "invalid_request" (text "code" body))
+    check string "is an invalid request" "invalid_request" (text "code" body);
+    check string "the declaration file is as it was" declaration (In_channel.with_open_bin file In_channel.input_all);
+    check (list string) "and nothing else was written beside it" [ "consumer.toml" ] (Array.to_list (Sys.readdir directory)))
 
 let () =
   run "Lane_addon_ask_routes"

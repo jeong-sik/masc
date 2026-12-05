@@ -25,7 +25,6 @@ type change =
     given; the second is found only after the lines were changed. *)
 type uneditable =
   | Text_does_not_parse
-  | Value_left_open
   | Binding_set_by_a_top_level_key
       (** A dotted key or an inline table before the first header. *)
   | Binding_is_not_a_table

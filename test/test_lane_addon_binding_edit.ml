@@ -140,7 +140,13 @@ let test_replace_is_the_whole_entry () =
     (edited "the same values" replaced (replace "input"));
   check string "and so do the same values in another order" replaced
     (edited "the same values reordered" replaced
-       (Edit.Replace_source { source_id = "input"; fields = List.rev lane_output_fields }))
+       (Edit.Replace_source { source_id = "input"; fields = List.rev lane_output_fields }));
+  (* A text the line editor did not write: it would spell these values another
+     way, so only a text that is not rewritten comes back byte for byte. *)
+  let by_hand = head ^ "\n[binding]\n\n[[binding.sources]]\nsource_id = 'input'\nkind = 'lane_output'" in
+  check string "a text written by hand is answered as it was given" by_hand
+    (edited "the same values, spelled by hand" by_hand
+       (Edit.Replace_source { source_id = "input"; fields = [ "kind", Editor.String "lane_output" ] }))
 
 let test_values_keep_their_kind () =
   let text = head ^ "\n[binding]\nsources = []\n" in
@@ -150,7 +156,13 @@ let test_values_keep_their_kind () =
   check_sources "an integer, a float and a boolean are written as such"
     [ entry "typed" [ "kind", `String "x"; "count", `Int 3; "ratio", `Float 30.0; "on", `Bool true ] ] added;
   let elsewhere = head ^ "ratio = nan\nsince = 2026-12-06\n\n[binding]\nsources = []\n" in
-  ignore (edited "a nan and a date elsewhere do not stop the edit" elsewhere (add "probe"))
+  ignore (edited "a nan and a date elsewhere do not stop the edit" elsewhere (add "probe"));
+  (* The loader's JSON tells 0.0 from -0.0, so a replacement with the other is a change. *)
+  let zero = head ^ "\n[binding]\n\n" ^ toml_entry "z" "ratio = 0.0\n" in
+  let negative = edited "minus zero" zero
+    (Edit.Replace_source { source_id = "z"; fields = [ "ratio", Editor.Float (-0.0) ] }) in
+  check_sources "minus zero is written, not taken for the zero the entry held"
+    [ entry "z" [ "ratio", `Float (-0.0) ] ] negative
 
 let test_line_endings () =
   let no_newline = head ^ "\n[binding]\nsources = []" in
@@ -183,6 +195,12 @@ let test_the_four_conditions () =
   check_form "a standard table at the path" Edit.Sources_is_not_an_array (head ^ "[binding.sources]\nx = 1\n") (add "a");
   check_form "an entry without an id" Edit.Entry_without_a_one_line_source_id
     (head ^ "[[binding.sources]]\nkind = \"msx_capture\"\n") (add "a");
+  check_form "an id that is not written on one line" Edit.Entry_without_a_one_line_source_id
+    (head ^ "[[binding.sources]]\nsource_id = \"\"\"\na\"\"\"\n") (add "b");
+  (* The parser reads no entry from a header with no body. An entry appended
+     beside it would be one this could not take out again. *)
+  check_form "a header with no body" Edit.Entry_without_a_one_line_source_id
+    (head ^ "[binding]\n[[binding.sources]]\n") (add "a");
   check_form "two entries with one id" Edit.Entries_share_a_source_id
     (head ^ toml_entry "a" "kind = \"msx_capture\"\n" ^ toml_entry "a" "kind = \"dos_capture\"\n") (replace "a")
 
@@ -206,7 +224,8 @@ let check_stopped_after_the_edit label text change =
 (* These texts pass the four conditions. The line editor does not know an
    entry's sub-tables, and here it writes a text that no longer says what was
    asked; only the comparison after the edit stops it. Take that comparison
-   out of [Edit.edit] and each of these is answered [Ok]. *)
+   out of [Edit.edit] and the edits that leave a text that still parses are
+   answered [Ok]. *)
 let test_the_comparison_after_the_edit () =
   let detached = head ^ "\n[binding]\n\n" ^ toml_entry "a" "kind = \"msx_capture\"\n"
     ^ "\n[tool_hooks]\nx = 1\n\n[binding.sources.extra]\nk = 1\n" in
@@ -223,6 +242,10 @@ let test_the_comparison_after_the_edit () =
   check_form "an entry with a sub-table: replace" Edit.Edited_text_reads_differently nested (replace "a");
   check_stopped_after_the_edit "a field named as the entry's sub-table" nested
     (Edit.Replace_source { source_id = "a"; fields = [ "kind", Editor.String "msx_capture"; "extra", Editor.String "x" ] });
+  let with_items = head ^ "\n[binding]\n\n" ^ toml_entry "a" "kind = \"msx_capture\"\n\n[[binding.sources.items]]\nk = 1\n" in
+  check_stopped_after_the_edit "an entry with a nested array of tables: replace" with_items (replace "a");
+  let dotted = head ^ "\n[binding]\n\n" ^ toml_entry "a" "kind = \"msx_capture\"\nmeta.x = 1\n" in
+  check_stopped_after_the_edit "an entry with a dotted key: replace" dotted (replace "a");
   (* Not a sub-table: the line editor writes a control character as an escape,
      and the loader's parser reads that escape together with the hex digits
      after it. *)
@@ -270,6 +293,8 @@ let test_request () =
       "source_id inside the fields", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"source_id":"b"}}}|};
       "an array field", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"visibilities":["public"]}}}|};
       "a null field", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"output_id":null}}}|};
+      "a number that is not finite", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"r":1e999}}}|};
+      "an integer too large to write", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"n":123456789012345678901234567890}}}|};
       "no fields on an addition", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a"}}|};
       "a source_id that is not a string", {|{"source_text":"t","change":{"kind":"remove_source","source_id":3}}|};
       "a source_text that is not a string", {|{"source_text":3,"change":{"kind":"remove_source","source_id":"a"}}|};

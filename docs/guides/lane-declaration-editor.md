@@ -57,6 +57,8 @@ Keeper는 기존 도구 선택 경로에서 `masc_lane_declaration_read`와
 | 수정 | 같은 POST | `mode="save"`, `file_name`, `source_text`, 읽기 결과의 `expected_source_revision` |
 | 입력 항목 하나 고친 글 받기 | `POST /api/v1/lane-addons/declaration/edit` | `source_text`, `change` |
 
+마지막 행은 Dashboard가 쓰는 길이다. Keeper 도구로는 내보내지 않는다.
+
 `file_name`은 설정 디렉터리 바로 아래의 `.toml` 파일 이름이다. 임의의 호스트 파일이나
 패키지 구현 파일을 편집하는 통로가 아니다. 생성 요청에는 revision을 넣지 않는다.
 수정 요청은 읽었던 원문의 SHA-256을 요구하며, 빈 문자열이나 null로 이를 대신하지 않는다.
@@ -85,7 +87,9 @@ Keeper 도구의 결과도 같은 문서다.
 `fields`의 값은 문자열, 정수, 실수, 불리언이다. 모르는 `kind`와 키, 두 번 적은 키,
 `fields` 안의 `source_id`는 400 `invalid_request`다. 답은 `{"source_text": …}`이다.
 
-주석과 요청이 가리키지 않은 줄은 그대로 남는다. 다음 조건을 모두 채운 원문만 고친다.
+주석과 요청이 가리키지 않은 줄은 그대로 남는다. 하나만 다르다. 빈 `sources`를 항목으로
+바꿀 때 그 키의 줄이 사라지고, 그 줄 끝의 주석과 여러 줄로 적은 빈 배열 안의 주석도
+같이 사라진다. 다음 조건을 모두 채운 원문만 고친다.
 어긋나면 422 `uneditable_form`으로 답하고, 그 원문은 위의 원문 편집으로 고친다.
 이 판정은 id를 보기 전에 한다.
 

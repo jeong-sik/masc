@@ -7,7 +7,6 @@ type change =
 
 type uneditable =
   | Text_does_not_parse
-  | Value_left_open
   | Binding_set_by_a_top_level_key
   | Binding_is_not_a_table
   | Sources_is_an_inline_array_with_entries
@@ -69,9 +68,12 @@ let entry_fields json =
           match value with
           | `String text -> Ok ((name, Editor.String text) :: parsed)
           | `Int number -> Ok ((name, Editor.Int number) :: parsed)
-          | `Float number -> Ok ((name, Editor.Float number) :: parsed)
+          | `Float number when Float.is_finite number -> Ok ((name, Editor.Float number) :: parsed)
+          (* The loader refuses a declaration with a number that is not finite. *)
+          | `Float _ -> invalid ("change.fields." ^ name ^ " must be a finite number")
           | `Bool flag -> Ok ((name, Editor.Bool flag) :: parsed)
-          | `Null | `Intlit _ | `Assoc _ | `List _ ->
+          | `Intlit _ -> invalid ("change.fields." ^ name ^ " is an integer too large to write")
+          | `Null | `Assoc _ | `List _ ->
               invalid ("change.fields." ^ name ^ " must be a string, an integer, a float or a boolean"))
           (Ok []) fields
         |> Result.map List.rev
@@ -79,9 +81,10 @@ let entry_fields json =
       invalid "change.fields must be a JSON object"
 
 let change_of_json json =
-  let kind = match json with
-    | `Assoc fields -> List.assoc_opt "kind" fields
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None in
+  let* kind = match json with
+    | `Assoc fields -> Ok (List.assoc_opt "kind" fields)
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+        invalid "change must be a JSON object" in
   let put make =
     let* fields = object_fields ~what:"change" ~required:["kind"; id_key; "fields"] json in
     let* source_id = string_field ~what:"change" id_key fields in
@@ -125,6 +128,9 @@ type node =
   | Sequence of node list
   | Table of (string * node) list
 
+(* A table's fields by key; a TOML table holds a key once. *)
+let by_key fields = List.sort (fun (a, _) (b, _) -> String.compare a b) fields
+
 let rec node_of = function
   | Otoml.TomlString value -> Text value
   | Otoml.TomlInteger value -> Integer value
@@ -136,10 +142,23 @@ let rec node_of = function
   | Otoml.TomlLocalTime value -> Moment ("local_time", value)
   | Otoml.TomlArray values | Otoml.TomlTableArray values -> Sequence (List.map node_of values)
   | Otoml.TomlTable fields | Otoml.TomlInlineTable fields ->
-      Table (List.sort compare (List.map (fun (key, value) -> key, node_of value) fields))
+      Table (by_key (List.map (fun (key, value) -> key, node_of value) fields))
 
-(* [compare], not [(=)]: a nan in the text equals itself. *)
-let same left right = compare left right = 0
+(* A number is the same number when its bits are, so 0.0 is not -0.0, which the
+   loader's JSON tells apart; a nan in the text is the same as itself. *)
+let rec same left right =
+  match left, right with
+  | Text a, Text b -> String.equal a b
+  | Integer a, Integer b -> Int.equal a b
+  | Number a, Number b ->
+      (Float.is_nan a && Float.is_nan b) || Int64.equal (Int64.bits_of_float a) (Int64.bits_of_float b)
+  | Flag a, Flag b -> Bool.equal a b
+  | Moment (kind, a), Moment (other, b) -> String.equal kind other && String.equal a b
+  | Sequence a, Sequence b -> List.length a = List.length b && List.for_all2 same a b
+  | Table a, Table b ->
+      List.length a = List.length b
+      && List.for_all2 (fun (key, value) (other, held) -> String.equal key other && same value held) a b
+  | (Text _ | Integer _ | Number _ | Flag _ | Moment _ | Sequence _ | Table _), _ -> false
 
 let node_of_value = function
   | Editor.String value -> Text value
@@ -152,7 +171,7 @@ let table_field key = function
   | Text _ | Integer _ | Number _ | Flag _ | Moment _ | Sequence _ -> None
 
 let with_table_field key value fields =
-  Table (List.sort compare ((key, value) :: List.remove_assoc key fields))
+  Table (by_key ((key, value) :: List.remove_assoc key fields))
 
 let entry_id entry =
   match table_field id_key entry with
@@ -201,9 +220,6 @@ let form_of text =
   let* document = match parse text with
     | Some document -> Ok (node_of document)
     | None -> uneditable Text_does_not_parse in
-  let* () = match Editor.find_unclosed_value lines with
-    | None -> Ok ()
-    | Some _ -> uneditable Value_left_open in
   let* () = if binding_set_at_top_level lines then uneditable Binding_set_by_a_top_level_key else Ok () in
   let* binding = match table_field "binding" document with
     | None -> Ok None
@@ -213,10 +229,12 @@ let form_of text =
   let assigned = Option.bind binding (List.assoc_opt "sources") in
   let headers = source_headers lines in
   let* sources = match assigned with
-    | None -> Ok []
+    | None when headers = 0 -> Ok []
     | Some (Sequence entries) when List.length entries = headers -> Ok entries
-    | Some (Sequence []) -> Ok []
-    | Some (Sequence (_ :: _)) -> uneditable Sources_is_an_inline_array_with_entries
+    | Some (Sequence _) when headers = 0 -> uneditable Sources_is_an_inline_array_with_entries
+    (* A [[binding.sources]] header with no body: the parser reads no entry
+       from it, and an entry appended beside it could not be taken out again. *)
+    | None | Some (Sequence _) -> uneditable Entry_without_a_one_line_source_id
     | Some (Text _ | Integer _ | Number _ | Flag _ | Moment _ | Table _) ->
         uneditable Sources_is_not_an_array in
   let ids = List.filter_map entry_id sources in
@@ -242,7 +260,7 @@ let with_sources form entries =
   | (Text _ | Integer _ | Number _ | Flag _ | Moment _ | Sequence _) as other -> other
 
 let entry_node source_id fields =
-  Table (List.sort compare
+  Table (by_key
     ((id_key, Text source_id) :: List.map (fun (key, value) -> key, node_of_value value) fields))
 
 let line_edit result = Result.map_error (fun _ -> Uneditable_form Line_editor_refused) result
@@ -315,7 +333,6 @@ let refusal_code = function
 
 let uneditable_message = function
   | Text_does_not_parse -> "the declaration text does not parse"
-  | Value_left_open -> "a value in the declaration text is left open"
   | Binding_set_by_a_top_level_key ->
       "binding is set by a key before the first table header; write it as a [binding] table"
   | Binding_is_not_a_table -> "binding is not a table"

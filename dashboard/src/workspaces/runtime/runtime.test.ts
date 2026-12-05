@@ -1633,6 +1633,97 @@ describe('workspaces/runtime', () => {
     expect(await joinOf('alone')).toBe('other_run')
   })
 
+  it('draws Keeper subscriptions as jacks under the rack and says in a module who reads its outputs', async () => {
+    const declaration = (id: string, instanceId: string) =>
+      ({ id, source_path: `/cfg/lane-addons/${id}.toml`, enabled: true, instance_id: instanceId, source_revision: `src-${id}`, desired_revision: `rev-${id}`, application: { kind: 'applied', instance_id: instanceId } })
+    const worker = (id: string, run: string) => ({
+      instance_id: `w-${id}`, addon_id: id, title: id, revision: 'r1', incarnation: 'i1', run_id: run, runtime_presence: 'live',
+      phase: { kind: 'attached' }, observation_seq: 3, rows_count: 0, action_schema: null,
+      configuration: { id, source_path: `/cfg/lane-addons/${id}.toml`, revision: `rev-${id}` },
+      binding: { sources: [] }, visibility: { kind: 'shared' },
+      package: { outputs: { changes: { lanes: ['changes'] } }, exported_tools: [], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' },
+    })
+    const subscription = (keeper: string, run: string, installation: string, output = 'changes') =>
+      ({ keeper_name: keeper, run_id: run, installation_id: installation, output_id: output })
+    const inspects: unknown[] = []
+    const answer = { failing: false }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/lane-addons/subscriptions') {
+        inspects.push(JSON.parse(String(init?.body)))
+        if (answer.failing) return jsonResponse({ error: 'subscription configuration is unreadable' }, 500)
+        return jsonResponse({
+          source_path: '/cfg/lane-subscriptions.toml', source_revision: 'a'.repeat(64),
+          subscriptions: [
+            subscription('sensei', 'study', 'documents'), subscription('deshi', 'study', 'documents'), subscription('sensei', 'old-run', 'documents'),
+            subscription('kohai', 'study', 'documents', 'summary'),
+          ],
+          reader_states: [
+            { subscription: subscription('sensei', 'study', 'documents'), instance_id: 'w-documents', after_sequence: 1, latest_sequence: 3, new_observations: true, replaced: false },
+            { subscription: subscription('deshi', 'study', 'documents'), instance_id: 'w-documents', after_sequence: 3, latest_sequence: 3, new_observations: false, replaced: false },
+            { subscription: subscription('sensei', 'old-run', 'documents'), unavailable: 'subscribed installation unavailable' },
+          ],
+        })
+      }
+      if (url === '/api/v1/lane-addons') return jsonResponse({
+        configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [declaration('documents', 'w-documents'), declaration('other', 'w-other')] },
+        instances: [worker('documents', 'study'), worker('other', 'elsewhere')], rows: [], coverage: [],
+      })
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const keepers = await vi.waitFor(() => {
+      const found = container.querySelector('[data-testid="addon-rack-keepers"]')
+      expect(found).not.toBeNull()
+      return found!
+    })
+    expect(inspects).toEqual([{ operation: 'inspect' }])
+    // One jack per Keeper, however many outputs it reads.
+    expect(Array.from(keepers.querySelectorAll('[data-keeper-jack]')).map((jack) => jack.getAttribute('data-keeper-jack'))).toEqual(['sensei', 'deshi', 'kohai'])
+    // The subscription to a run this installation is not in reads nothing: it is listed with what the server says of it.
+    expect(keepers.querySelectorAll('[data-testid="addon-rack-dangling-subscription"]')).toHaveLength(1)
+    const dangling = keepers.querySelector('[data-testid="addon-rack-dangling-subscription"]')!
+    expect(dangling.textContent).toContain('old-run')
+    expect(dangling.textContent).toContain('subscribed installation unavailable')
+
+    const facts = container.querySelector('[data-testid="addon-module-facts"]')!
+    expect(Array.from(facts.querySelectorAll('[data-subscriber]')).map((line) => [line.getAttribute('data-subscriber'), line.getAttribute('data-subscription')]))
+      // The module has no output `summary`: that subscription reads nothing, and is said so.
+      .toEqual([['sensei', 'unread'], ['deshi', 'read'], ['kohai', 'no_output']])
+    expect(facts.querySelector('[data-effect="keeper_reads"]')?.textContent).toContain('sensei deshi')
+    expect(facts.querySelector('[data-effect="keeper_reads"]')?.textContent).not.toContain('kohai')
+    expect(facts.textContent).toContain('끊긴 구독')
+
+    // A module no Keeper subscribes to says nothing of Keepers.
+    await act(() => container.querySelector<HTMLButtonElement>('button[data-module-id="other"]')!.click())
+    await vi.waitFor(() => expect(container.querySelector('button[data-module-id="other"]')?.getAttribute('aria-pressed')).toBe('true'))
+    const otherFacts = container.querySelector('[data-testid="addon-module-facts"]')!
+    expect(otherFacts.querySelector('[data-subscriber]')).toBeNull()
+    expect(otherFacts.querySelector('[data-effect="keeper_reads"]')).toBeNull()
+    expect(otherFacts.textContent).not.toContain('끊긴 구독')
+
+    // A read that fails is said, and is not drawn as "no Keeper subscribes".
+    answer.failing = true
+    await act(() => container.querySelector<HTMLButtonElement>('.refresh-btn[data-label="새로고침"]')!.click())
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-subscriptions-unread"]')?.textContent).toContain('subscription configuration is unreadable'))
+    expect(container.querySelector('[data-testid="addon-rack-keepers"]')).toBeNull()
+  })
+
+  it('does not ask for the subscription configuration in a session that is not an admin\'s', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    const urls: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      urls.push(String(input))
+      return String(input) === '/api/v1/lane-addons'
+        ? jsonResponse({ configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+        : jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-rack"]')).not.toBeNull())
+    expect(urls).not.toContain('/api/v1/lane-addons/subscriptions')
+    expect(container.querySelector('[data-testid="addon-subscriptions-unread"]')).toBeNull()
+  })
+
   /**
    * The Add-ons tab over two stopped declarations, with a fake server that keeps the file of `quiz`. Like the real one
    * it refuses a save that names another revision than the file has, and answers `unchanged` to the text it already
@@ -2300,7 +2391,9 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (init?.method === 'POST') {
-        postCalls.push({ url, body: JSON.parse(String(init.body)) as Record<string, unknown> })
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        // The tab reads the Keeper subscriptions with a POST (`operation = inspect`); that read changes nothing.
+        if (!(url === '/api/v1/lane-addons/subscriptions' && body.operation === 'inspect')) postCalls.push({ url, body })
         return jsonResponse({ recorded: true, declaration_id: 'decl-1', ask_id: 'ask-9', answer_count: 1 })
       }
       if (url.startsWith('/api/v1/lane-addons/asks')) {

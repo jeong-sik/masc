@@ -7,6 +7,7 @@ import { html } from 'htm/preact'
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { DECLARATION_STATE_LABEL } from './addon-configuration'
 import { effectsOf, modulesOf, type Rack, type RackCable, type RackContribution, type RackEffect, type RackLamp, type RackModule, type RackRecordKind, type RackSourceKind, type RackTrigger, type RackWiring } from './addon-rack'
+import { subscribedKeepers, subscriptionState, type SubscriptionPatch, type SubscriptionState } from './addon-subscriptions'
 import type { LaneAddonConfiguration } from './types'
 
 type OutputCable = Extract<RackCable, { kind: 'lane_output' }>
@@ -14,54 +15,80 @@ type JoinState = OutputCable['state']
 
 interface DrawnCable {
   readonly key: string
-  readonly state: JoinState
+  /** A lane output joins two modules; a subscription joins a module to a Keeper. */
+  readonly kind: 'lane_output' | 'subscription'
+  readonly state: JoinState | SubscriptionState
   readonly lit: boolean
   readonly from: readonly [number, number]
   readonly to: readonly [number, number]
 }
 
-/** Distance of a jack from the panel corner, and how far a cable rises above the panels it joins. */
+/** Distance of a jack from the panel corner, how far a cable rises above the panels it joins, and how far one drops to a Keeper. */
 const JACK_INSET = 14
 const CABLE_RISE = 18
+const CABLE_DROP = 28
 
 /**
- * Where each module-to-module cable starts and ends, measured from the drawn panels. The panels are laid out
- * by CSS, so their places are read from the DOM after layout and again whenever the rack changes size or the
- * panels it draws change: a panel added to a row moves its neighbours without changing the size of the rack.
+ * Where each cable starts and ends, measured from the drawn panels and Keeper jacks. They are laid out by CSS, so
+ * their places are read from the DOM after layout and again whenever the rack changes size or what it draws
+ * changes: a panel added to a row moves its neighbours without changing the size of the rack.
  */
-function useDrawnCables(cables: readonly OutputCable[], selectedModuleId: string | null, panels: string) {
+function useDrawnCables(cables: readonly OutputCable[], patches: readonly SubscriptionPatch[], selectedModuleId: string | null, drawnThings: string) {
   const rackRef = useRef<HTMLDivElement>(null)
   const [drawn, setDrawn] = useState<readonly DrawnCable[]>([])
   const wanted = cables.flatMap((cable) => cable.fromModuleId === null ? [] : [{ ...cable, fromModuleId: cable.fromModuleId }])
-  const signature = wanted.map((cable) => `${cable.fromModuleId}>${cable.toModuleId}:${cable.sourceId}:${cable.state}`).join('|')
+  const subscribed = patches.flatMap((patch) => patch.moduleId === null ? [] : [{ patch, moduleId: patch.moduleId }])
+  const signature = [
+    ...wanted.map((cable) => `${cable.fromModuleId}>${cable.toModuleId}:${cable.sourceId}:${cable.state}`),
+    ...subscribed.map(({ patch, moduleId }) => `${moduleId}>keeper ${patch.subscription.keeperName}:${patch.subscription.outputId}:${subscriptionState(patch)}`),
+  ].join('|')
   useLayoutEffect(() => {
     const rack = rackRef.current
     if (rack === null) return undefined
     const measure = () => {
       const origin = rack.getBoundingClientRect()
-      const panels = new Map<string, DOMRect>()
-      for (const panel of rack.querySelectorAll<HTMLElement>('[data-module-id]')) {
-        panels.set(panel.dataset.moduleId ?? '', panel.getBoundingClientRect())
+      const placed = (selector: string, nameOf: (element: HTMLElement) => string | undefined) => {
+        const places = new Map<string, DOMRect>()
+        for (const element of rack.querySelectorAll<HTMLElement>(selector)) places.set(nameOf(element) ?? '', element.getBoundingClientRect())
+        return places
       }
-      setDrawn(wanted.flatMap((cable): DrawnCable[] => {
-        const from = panels.get(cable.fromModuleId)
-        const to = panels.get(cable.toModuleId)
-        if (from === undefined || to === undefined) return []
-        return [{
-          key: `${cable.fromModuleId}>${cable.toModuleId}:${cable.sourceId}`,
-          state: cable.state,
-          lit: selectedModuleId === cable.fromModuleId || selectedModuleId === cable.toModuleId,
-          from: [from.right - JACK_INSET - origin.left, from.top - origin.top],
-          to: [to.left + JACK_INSET - origin.left, to.top - origin.top],
-        }]
-      }))
+      const panels = placed('[data-module-id]', (element) => element.dataset.moduleId)
+      const jacks = placed('[data-keeper-jack]', (element) => element.dataset.keeperJack)
+      setDrawn([
+        ...wanted.flatMap((cable): DrawnCable[] => {
+          const from = panels.get(cable.fromModuleId)
+          const to = panels.get(cable.toModuleId)
+          if (from === undefined || to === undefined) return []
+          return [{
+            key: `${cable.fromModuleId}>${cable.toModuleId}:${cable.sourceId}`,
+            kind: 'lane_output',
+            state: cable.state,
+            lit: selectedModuleId === cable.fromModuleId || selectedModuleId === cable.toModuleId,
+            from: [from.right - JACK_INSET - origin.left, from.top - origin.top],
+            to: [to.left + JACK_INSET - origin.left, to.top - origin.top],
+          }]
+        }),
+        ...subscribed.flatMap(({ patch, moduleId }): DrawnCable[] => {
+          const from = panels.get(moduleId)
+          const to = jacks.get(patch.subscription.keeperName)
+          if (from === undefined || to === undefined) return []
+          return [{
+            key: `${moduleId}>keeper ${patch.subscription.keeperName}:${patch.subscription.outputId}`,
+            kind: 'subscription',
+            state: subscriptionState(patch),
+            lit: selectedModuleId === moduleId,
+            from: [from.right - JACK_INSET - origin.left, from.bottom - origin.top],
+            to: [to.left + to.width / 2 - origin.left, to.top - origin.top],
+          }]
+        }),
+      ])
     }
     measure()
     if (typeof ResizeObserver === 'undefined') return undefined
     const observer = new ResizeObserver(measure)
     observer.observe(rack)
     return () => observer.disconnect()
-  }, [signature, selectedModuleId, panels])
+  }, [signature, selectedModuleId, drawnThings])
   return { rackRef, drawn }
 }
 
@@ -147,6 +174,14 @@ function effectLine(effect: RackEffect) {
   }
 }
 
+/** Where a Keeper stands in the observations of an output it subscribes to. */
+function readingText(patch: SubscriptionPatch): string {
+  const { reading } = patch
+  if (reading === null) return '읽는 자리 모름'
+  if (reading.kind === 'unavailable') return `읽지 못함 · ${reading.reason}`
+  return `${reading.newObservations ? '안 읽은 관측 있음' : '다 읽음'} ${reading.afterSequence}/${reading.latestSequence}${reading.replaced ? ' · worker 가 바뀜' : ''}`
+}
+
 function fileName(path: string): string {
   const slash = path.lastIndexOf('/')
   return slash < 0 ? path : path.slice(slash + 1)
@@ -183,6 +218,8 @@ export interface AddonRackViewProps {
   readonly configuration: LaneAddonConfiguration | null
   readonly selectedModuleId: string | null
   readonly onSelect: (moduleId: string) => void
+  /** Keeper subscriptions beside the modules they read; null when they were not read. */
+  readonly subscriptions: readonly SubscriptionPatch[] | null
 }
 
 export function AddonRackView(props: AddonRackViewProps) {
@@ -202,17 +239,25 @@ export function AddonRackView(props: AddonRackViewProps) {
   `
   const modules = modulesOf(rack)
   const moduleCount = modules.length
+  const patches = props.subscriptions ?? []
+  const keepers = subscribedKeepers(patches)
+  // A subscription that names an installation and run no module of the rack has.
+  const dangling = patches.filter((patch) => patch.moduleId === null)
   const { rackRef, drawn } = useDrawnCables(
     rack.cables.flatMap((cable) => cable.kind === 'lane_output' ? [cable] : []),
+    patches,
     props.selectedModuleId,
-    modules.map((module) => module.id).join('|'),
+    [...modules.map((module) => module.id), ...keepers].join('|'),
   )
   return html`
     <div class="rack" data-testid="addon-rack" ref=${rackRef}>
       <svg class="rack-cables" aria-hidden="true">
-        ${drawn.map(({ key, state, lit, from: [x1, y1], to: [x2, y2] }) => html`
-          <g key=${key} class="rack-cable" data-join=${state} data-lit=${lit}>
-            <path d=${`M ${x1} ${y1} C ${x1} ${y1 - CABLE_RISE}, ${x2} ${y2 - CABLE_RISE}, ${x2} ${y2}`} />
+        ${drawn.map(({ key, kind, state, lit, from: [x1, y1], to: [x2, y2] }) => html`
+          <g key=${key} class="rack-cable" data-lit=${lit}
+            data-join=${kind === 'lane_output' ? state : undefined} data-subscription=${kind === 'subscription' ? state : undefined}>
+            <path d=${kind === 'lane_output'
+              ? `M ${x1} ${y1} C ${x1} ${y1 - CABLE_RISE}, ${x2} ${y2 - CABLE_RISE}, ${x2} ${y2}`
+              : `M ${x1} ${y1} C ${x1} ${y1 + CABLE_DROP}, ${x2} ${y2 - CABLE_DROP}, ${x2} ${y2}`} />
             <circle cx=${x1} cy=${y1} r="3" />
             <circle cx=${x2} cy=${y2} r="3" />
           </g>
@@ -224,6 +269,33 @@ export function AddonRackView(props: AddonRackViewProps) {
       ${rack.shared.map((group) => section('묶음', group.runId, group.modules))}
       ${rack.solo.length > 0 && section('혼자 도는 모듈', null, rack.solo)}
       ${rack.unplaced.length > 0 && section('지금 선언으로 붙은 기록이 없는 모듈', null, rack.unplaced)}
+      ${keepers.length > 0 && html`
+        <section class="rack-group rack-keepers" aria-label="Keeper 구독" data-testid="addon-rack-keepers">
+          <header class="rack-group-h">
+            <span>Keeper</span>
+            <span>구독한 출력을 다음 턴에 읽음</span>
+          </header>
+          <div class="rack-keeper-row">
+            ${keepers.map((keeper) => html`
+              <span key=${keeper} class="rack-keeper" data-keeper-jack=${keeper}>
+                <span class="mono">${keeper}</span>
+                <span>구독 ${patches.filter((patch) => patch.subscription.keeperName === keeper).length}</span>
+              </span>
+            `)}
+          </div>
+          ${dangling.map(({ subscription, reading }) => html`
+            <div key=${`${subscription.keeperName}:${subscription.runId}:${subscription.installationId}:${subscription.outputId}`}
+              class="rack-refused" data-testid="addon-rack-dangling-subscription">
+              <span>
+                <span class="mono">${subscription.keeperName}</span> 의 구독
+                <span class="mono"> ${subscription.installationId}.${subscription.outputId}</span> · 묶음
+                <span class="mono"> ${subscription.runId}</span> · 랙에 그런 모듈이 없음
+              </span>
+              ${reading !== null && reading.kind === 'unavailable' && html`<span class="rack-reason">${reading.reason}</span>`}
+            </div>
+          `)}
+        </section>
+      `}
       ${rack.refusedFiles.map((line) => html`
         <div key=${line.sourcePath} class="rack-refused" data-testid="addon-rack-refused" title=${line.sourcePath}>
           <span>${fileName(line.sourcePath)} · 읽히지 않음</span>
@@ -247,7 +319,14 @@ function incomingLine(cable: RackCable) {
   }
 }
 
-export function AddonModuleFacts({ module, rack }: { readonly module: RackModule; readonly rack: Rack }) {
+export interface AddonModuleFactsProps {
+  readonly module: RackModule
+  readonly rack: Rack
+  /** Keeper subscriptions beside the modules they read; null when they were not read. */
+  readonly subscriptions: readonly SubscriptionPatch[] | null
+}
+
+export function AddonModuleFacts({ module, rack, subscriptions }: AddonModuleFactsProps) {
   const wiring = readableWiring(module)
   const peers = rack.shared.find((group) => group.runId === module.runId)?.modules.filter((peer) => peer.id !== module.id) ?? []
   const incoming = rack.cables.filter((cable) => cable.toModuleId === module.id)
@@ -260,6 +339,12 @@ export function AddonModuleFacts({ module, rack }: { readonly module: RackModule
       : [])
   const worker = module.instance
   const effects = effectsOf(module, rack)
+  const subscribers = (subscriptions ?? []).filter((patch) => patch.moduleId === module.id)
+  // A subscription that names this installation in a run it is not in: it reads nothing here.
+  const strays = (subscriptions ?? []).filter((patch) => patch.moduleId === null && patch.subscription.installationId === module.installationId)
+  // A subscription to an output this module does not have reads nothing; it is listed apart.
+  const hasOutput = (patch: SubscriptionPatch) => wiring !== null && wiring.outputs.includes(patch.subscription.outputId)
+  const subscribingKeepers = subscribedKeepers(subscribers.filter(hasOutput))
   return html`
     <section class="wka-card rack-facts" aria-label=${`${module.title} 모듈`} data-testid="addon-module-facts" data-lamp=${module.lamp}>
       <div class="wka-h">
@@ -300,9 +385,35 @@ export function AddonModuleFacts({ module, rack }: { readonly module: RackModule
           <dt>내보내는 것</dt>
           <dd>
             ${wiring.outputs.length === 0 ? '없음' : wiring.outputs.map((output) => html`
-              <div key=${output}><span class="mono">${output}</span>${readers(output).length > 0 && ` → ${readers(output).join(', ')}`}</div>
+              <div key=${output}>
+                <span class="mono">${output}</span>${readers(output).length > 0 && ` → ${readers(output).join(', ')}`}
+                ${subscribers.filter((patch) => patch.subscription.outputId === output).map((patch) => html`
+                  <div key=${patch.subscription.keeperName} class="rack-subscriber"
+                    data-subscriber=${patch.subscription.keeperName} data-subscription=${subscriptionState(patch)}>
+                    Keeper <span class="mono">${patch.subscription.keeperName}</span> 구독 · ${readingText(patch)}
+                  </div>
+                `)}
+              </div>
             `)}
           </dd>
+          ${(strays.length > 0 || subscribers.some((patch) => !hasOutput(patch))) && html`
+            <dt>끊긴 구독</dt>
+            <dd>
+              ${subscribers.filter((patch) => !hasOutput(patch)).map((patch) => html`
+                <div key=${`${patch.subscription.keeperName}:${patch.subscription.outputId}`} class="rack-reason"
+                  data-subscriber=${patch.subscription.keeperName} data-subscription="no_output">
+                  Keeper <span class="mono">${patch.subscription.keeperName}</span> 가 <span class="mono">${patch.subscription.outputId}</span> 를 구독함
+                  · 이 모듈에 그런 출력이 없음
+                </div>
+              `)}
+              ${strays.map(({ subscription }) => html`
+                <div key=${`${subscription.keeperName}:${subscription.runId}:${subscription.outputId}`} class="rack-reason">
+                  Keeper <span class="mono">${subscription.keeperName}</span> 가 묶음 <span class="mono">${subscription.runId}</span> 의
+                  <span class="mono"> ${subscription.outputId}</span> 를 구독함 · 이 모듈은 그 묶음에 없음
+                </div>
+              `)}
+            </dd>
+          `}
           <dt>Keeper 도구</dt>
           <dd>${wiring.exportedTools.length === 0 ? '없음' : html`<span class="mono">${wiring.exportedTools.join(' ')}</span>`}</dd>
           <dt>모델에 묻는 것</dt>
@@ -312,11 +423,18 @@ export function AddonModuleFacts({ module, rack }: { readonly module: RackModule
         `}
         ${module.pastRecords > 0 && html`<dt>지난 기록</dt><dd>${module.pastRecords}건</dd>`}
       </dl>
-      ${effects.length > 0 && html`
+      ${(effects.length > 0 || subscribingKeepers.length > 0) && html`
         <div class="rack-effects" data-testid="addon-module-effects">
           <h4>이으면 생기는 일</h4>
           ${module.lamp !== 'on' && html`<p class="rack-effects-note">지금은 켜져 있지 않음 · 아래는 켜져 있을 때 생기는 일</p>`}
-          <ul>${effects.map((effect, idx) => html`<li key=${idx} data-effect=${effect.kind}>${effectLine(effect)}</li>`)}</ul>
+          <ul>
+            ${effects.map((effect, idx) => html`<li key=${idx} data-effect=${effect.kind}>${effectLine(effect)}</li>`)}
+            ${subscribingKeepers.length > 0 && html`
+              <li data-effect="keeper_reads">
+                Keeper <span class="mono">${subscribingKeepers.join(' ')}</span> 가 다음에 돌 때 새 관측의 참조를 봄 · Keeper 를 깨우지는 않음
+              </li>
+            `}
+          </ul>
         </div>
       `}
     </section>

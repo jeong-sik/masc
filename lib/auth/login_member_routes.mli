@@ -103,3 +103,25 @@ val delete
   -> Authz_browser_request.request
   -> user_id:string
   -> Login_routes.answer
+
+(** [GET /api/v1/auth/members/<id>/access], for an Admin: what one person may
+    do now, read from the same state and the same checks a request meets.
+    Answers 200 with [user_id], [role], [status], [held] (as {!list}), [acts]
+    ([true] while the person is active and holds no reduction, the only state
+    in which they act at all), [permissions] (every permission of the catalog
+    in declaration order, each with [held] for the role and [tools], the
+    names of the catalog tools that need it, sorted), [runtimes] (the Runtimes the person owns,
+    with the effects of their Self grant), [keepers] (the Keepers the person
+    owns, with the Runtime of the latest assignment or [null]) and
+    [open_pats] (the PATs neither revoked nor past their deadline). With
+    [~tool], the answer adds [tool]: [answer] is ["allowed"], ["outside_role"],
+    ["unregistered"] or ["not_acting"], from {!Auth.tool_access}, with the
+    [permission] the tool needs or [null]. A PAT can narrow an allowed tool
+    further; the answer is the one a browser session of the person gets. 400
+    on an invalid [user_id], 404 when no such person, 401/403 as {!list}. *)
+val access
+  :  Login_routes.t
+  -> Authz_browser_request.request
+  -> user_id:string
+  -> tool:string option
+  -> Login_routes.answer

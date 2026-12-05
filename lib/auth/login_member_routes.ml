@@ -27,17 +27,19 @@ let held state user_id =
        state.S.revocation_pending)
 ;;
 
+let role_of state user_id =
+  if P.has_admin_assignment state.S.principals user_id
+  then Authz_invite_event.Admin
+  else if P.has_player_assignment state.S.principals user_id
+  then Authz_invite_event.Player
+  else Authz_invite_event.Member
+;;
+
 let member state (user_id, (principal : P.principal)) =
   match Authz_external_identity.to_body principal.identity with
   | Error error -> Error error
   | Ok identity ->
-    let role =
-      if P.has_admin_assignment state.S.principals user_id
-      then Authz_invite_event.Admin
-      else if P.has_player_assignment state.S.principals user_id
-      then Authz_invite_event.Player
-      else Authz_invite_event.Member
-    in
+    let role = role_of state user_id in
     Ok
       (`Assoc
           [ "user_id", `String (Authz_types.User_id.to_string user_id)
@@ -293,4 +295,132 @@ let delete (t : R.t) request ~user_id =
                   { user_id = target_id; identity = principal.identity }))
           ~on_ok:(fun () ->
             { R.status = R.No_content_204; headers = [ "cache-control", "no-store" ]; body = "" })))
+;;
+
+(* ---- what one person may do ---- *)
+
+let tool_role = function
+  | Authz_invite_event.Admin -> Masc_domain.Admin
+  | Authz_invite_event.Member -> Masc_domain.Worker
+  | Authz_invite_event.Player -> Masc_domain.Player
+;;
+
+(* The catalog tools that need [permission], sorted. A tool the catalog
+   names without metadata needs nothing it can show and is left out. *)
+let tools_needing permission =
+  List.filter
+    (fun name ->
+      match Tool_catalog.registered_metadata name with
+      | None -> false
+      | Some (metadata : Tool_catalog.metadata) ->
+        String.equal
+          (Masc_domain.permission_to_string metadata.required_permission)
+          (Masc_domain.permission_to_string permission))
+    (Tool_catalog.known_names ())
+;;
+
+let permission_rows role =
+  List.map
+    (fun permission ->
+      `Assoc
+        [ "name", `String (Masc_domain.permission_to_string permission)
+        ; "held", `Bool (Masc_domain.has_permission role permission)
+        ; "tools", `List (List.map (fun name -> `String name) (tools_needing permission))
+        ])
+    Masc_domain.all_of_permission
+;;
+
+let effect_names effects =
+  `List
+    (List.map
+       (fun effect_ -> `String (Authz_types.Effect.to_string effect_))
+       (Authz_types.Effect.Set.elements effects))
+;;
+
+let runtime_rows state user_id =
+  List.map
+    (fun (runtime_id, (runtime : Authz_runtime_state.runtime)) ->
+      `Assoc
+        [ "runtime_id", `String (Authz_types.Runtime_id.to_string runtime_id)
+        ; ( "provider_account_id"
+          , `String (Authz_types.Provider_account_id.to_string runtime.provider_account_id) )
+        ; "effects", effect_names runtime.self_effects
+        ])
+    (Authz_runtime_state.owned_by state.S.runtimes user_id)
+;;
+
+let keeper_rows state user_id =
+  List.map
+    (fun ((_ : Authz_types.Keeper_id.t), (keeper : Authz_keeper_state.keeper)) ->
+      `Assoc
+        [ "engine_name", `String (Authz_types.Engine_name.to_string keeper.engine_name)
+        ; ( "runtime_id"
+          , match keeper.runtime with
+            | None -> `Null
+            | Some runtime_id -> `String (Authz_types.Runtime_id.to_string runtime_id) )
+        ])
+    (Authz_keeper_state.owned_by state.S.keepers user_id)
+;;
+
+(* A PAT acts until it is revoked or its deadline passes. *)
+let open_pats state user_id ~now_ms =
+  List.length
+    (List.filter
+       (fun ((_ : Authz_types.Pat_id.t), (pat : Authz_pat_state.pat)) ->
+         match pat.status, pat.expires_at_ms with
+         | Authz_pat_state.Revoked, (None | Some _) -> false
+         | Authz_pat_state.Open, None -> true
+         | Authz_pat_state.Open, Some deadline -> now_ms < deadline)
+       (Authz_pat_state.of_user state.S.pats user_id))
+;;
+
+let tool_answer ~acts ~role tool_name =
+  let answer, permission =
+    match acts, Auth.tool_access ~role ~tool_name with
+    | false, (Auth.Tool_in_role permission | Auth.Tool_outside_role permission) ->
+      "not_acting", `String (Masc_domain.permission_to_string permission)
+    | false, Auth.Tool_unregistered -> "not_acting", `Null
+    | true, Auth.Tool_in_role permission ->
+      "allowed", `String (Masc_domain.permission_to_string permission)
+    | true, Auth.Tool_outside_role permission ->
+      "outside_role", `String (Masc_domain.permission_to_string permission)
+    | true, Auth.Tool_unregistered -> "unregistered", `Null
+  in
+  `Assoc [ "name", `String tool_name; "answer", `String answer; "permission", permission ]
+;;
+
+let access (t : R.t) request ~user_id ~tool =
+  match R.admin_reading t request with
+  | Error answer -> answer
+  | Ok state ->
+    with_target_user_id user_id (fun user_id ->
+      match P.find state.S.principals user_id with
+      | None -> refused R.Not_found_404 "no such member"
+      | Some (principal : P.principal) ->
+        let invite_role = role_of state user_id in
+        let role = tool_role invite_role in
+        let held = held state user_id in
+        let acts =
+          match principal.status, held with
+          | P.Active, [] -> true
+          | P.Active, _ :: _ | P.Disabled, ([] | _ :: _) -> false
+        in
+        let tool_field =
+          match tool with
+          | None -> []
+          | Some tool_name -> [ "tool", tool_answer ~acts ~role tool_name ]
+        in
+        R.json
+          R.Ok_200
+          ([ "user_id", `String (Authz_types.User_id.to_string user_id)
+           ; "role", `String (Authz_invite_event.role_label invite_role)
+           ; "status", `String (status_name principal.status)
+           ; "held", `List (List.map (fun label -> `String label) held)
+           ; "acts", `Bool acts
+           ; "permissions", `List (permission_rows role)
+           ; "runtimes", `List (runtime_rows state user_id)
+           ; "keepers", `List (keeper_rows state user_id)
+           ; "open_pats", `Int (open_pats state user_id ~now_ms:(R.ms_of (t.R.now ())))
+           ]
+           @ tool_field))
 ;;

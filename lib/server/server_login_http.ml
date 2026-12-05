@@ -234,6 +234,20 @@ let member_post_action t request reqd =
           respond reqd (Login_member_routes.revoke_admin t browser ~user_id ~body))))
 ;;
 
+(* [GET /api/v1/auth/members/<id>/access]. The id is one path segment; the
+   only query key read is [tool]. *)
+let member_access t request reqd =
+  with_entry ~prefix:member_entry_prefix request reqd (fun rest ->
+    match String.split_on_char '/' rest with
+    | [ user_id; "access" ] when not (String.equal user_id "") ->
+      let tool =
+        Uri.get_query_param (Uri.of_string request.Httpun.Request.target) "tool"
+      in
+      with_browser request reqd (fun browser ->
+        respond reqd (Login_member_routes.access t browser ~user_id ~tool))
+    | _ -> Http.Response.not_found reqd)
+;;
+
 let delete_member t request reqd =
   with_entry ~prefix:member_entry_prefix request reqd (fun user_id ->
     if String.equal user_id "" || String.contains user_id '/'
@@ -306,6 +320,7 @@ let add_routes t router =
   |> Server_route.prefix_delete access invite_entry_prefix (revoke_invite t)
   |> Server_route.get access members_path (list_members t)
   |> Server_route.prefix_post access member_entry_prefix (member_post_action t)
+  |> Server_route.prefix_get access member_entry_prefix (member_access t)
   |> Server_route.prefix_delete access member_entry_prefix (delete_member t)
   |> Server_route.post access pats_path (issue_pat t)
   |> Server_route.get access pats_path (list_pats t)

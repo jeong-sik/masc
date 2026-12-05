@@ -1,9 +1,9 @@
 id = "operator-quiz"
-revision = "0.6.3"
+revision = "0.6.4"
 title = "Operator quiz"
 ui_category = "memory_judgment"
 contributions = ["derive", "act"]
-image = "masc-lane-operator-quiz:0.2.3"
+image = "masc-lane-operator-quiz:0.2.4"
 command = ["python3", "server.py", "--state", "/state"]
 
 [world]

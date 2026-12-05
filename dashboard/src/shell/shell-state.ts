@@ -342,10 +342,12 @@ export function isEnospcExhausted(obs: HostDiskObservation | null): boolean {
 }
 
 /**
- * The server announces a disk change only when the used capacity crosses a
- * half percent (`Keeper_disk_pressure.reading`). That step is fine enough for
- * the whole-percent label and the 80/90 thresholds below; a finer label or
- * threshold needs a finer step there.
+ * The level is the server's judgement (`Keeper_disk_pressure`), sent as
+ * `status`: it warns and turns critical on the free space it measures. The
+ * used share only labels the level; a threshold of its own here would warn
+ * where the server says the disk is fine. The server announces a change only
+ * when the used capacity crosses a half percent, fine enough for the
+ * whole-percent label.
  */
 export function classifyDiskPressure(obs: HostDiskObservation | null): DiskPressureSummary {
   if (!obs) {
@@ -373,21 +375,21 @@ export function classifyDiskPressure(obs: HostDiskObservation | null): DiskPress
     return { level: 'unavailable', label: '디스크 상태 미확인', detail: '서버가 호스트 디스크 상태를 확인하지 못했습니다.' }
   }
 
-  if (statusLower === 'critical' || statusLower === 'degraded' || statusLower === 'error' || (pct !== null && pct >= 90)) {
+  if (statusLower === 'critical' || statusLower === 'degraded' || statusLower === 'error') {
     return {
       level: 'critical',
       label: pctLabel ? `디스크 ${pctLabel}` : '디스크 위험',
-      detail: pctLabel && pct !== null && pct >= 90
-        ? `호스트 디스크 사용률 ${pctLabel} (위험 임계치 90% 이상)`
+      detail: pctLabel
+        ? `호스트 디스크 사용률 ${pctLabel} · 서버가 여유 공간이 위험하다고 판정했습니다`
         : `호스트 디스크 상태: ${obs.status ?? 'critical'}`,
     }
   }
-  if (statusLower === 'warning' || (pct !== null && pct >= 80)) {
+  if (statusLower === 'warning') {
     return {
       level: 'warning',
       label: pctLabel ? `디스크 ${pctLabel}` : '디스크 주의',
       detail: pctLabel
-        ? `호스트 디스크 사용률 ${pctLabel} (주의 임계치 80% 이상)`
+        ? `호스트 디스크 사용률 ${pctLabel} · 서버가 여유 공간이 적다고 판정했습니다`
         : '호스트 디스크 경고 상태',
     }
   }

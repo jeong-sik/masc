@@ -1,4 +1,4 @@
-(** MASC Web Dashboard — SPA (Preact + HTM)
+(** MASC Web Dashboard — SPA (React + HTM)
 
     The dashboard is now a TypeScript SPA built with Vite.
     Source: dashboard/src/

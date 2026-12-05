@@ -82,7 +82,7 @@ MASC가 명시적으로 **하지 않는 것**:
 | Inference | Multi-Provider Runtime (`lib/runtime_model/`, `lib/runtime/`) | `runtime.toml`에 선언된 HTTP API 바인딩 및 공식 CLI 레인(Claude Code, Codex, Antigravity, ACP) 순서대로 failover; 할당량 소진 프로바이더는 후보 순서 뒤로 감우선순위화(#43375). |
 | Build | dune 3.13+ | `dune-project` 기반. opam package: `masc`. |
 | Coverage | bisect_ppx | `BISECT_FILE` 환경변수 필수. |
-| Dashboard | Preact + HTM + Vite | TypeScript SPA. `dashboard/` 소스, `assets/dashboard/` 빌드 산출물. |
+| Dashboard | React + HTM + Vite | TypeScript SPA. `dashboard/` 소스, `assets/dashboard/` 빌드 산출물. |
 
 ## 5. Library Structure
 

@@ -107,7 +107,7 @@ lib/                             subsystem modules and libraries
 └── masc_tui/                    TUI v2 libraries (core, term, keymap, ui, protocol, net, store, screens_*, app)
 
 packages/                        embedded Agent Core
-dashboard/                       TypeScript + Preact SPA
+dashboard/                       TypeScript + React SPA
 config/                          seeds embedded into the binary: runtime.toml, prompts, tools/*.toml
 docs/                            manuals, runbooks, docs/spec, docs/rfc
 scripts/                         build, install, local operations; scripts/ci/ holds the lint suite

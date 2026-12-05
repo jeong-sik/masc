@@ -16,7 +16,7 @@ dashboard:
 dev-dashboard:
 	cd dashboard && pnpm dev
 
-# Build everything: main masc + Preact dashboard.
+# Build everything: main masc + React dashboard.
 build-all: build
 
 # Build and install local binaries into ~/.local/bin (or PREFIX).

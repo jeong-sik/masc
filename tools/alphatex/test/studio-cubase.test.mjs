@@ -148,6 +148,8 @@ test('refuses a file that is not a Cubase project, and a Cubase import into anot
     { studioCode: 'invalid', message: /only into a Cubase project/ })
   await assert.rejects(studioCommand(root, { op: 'reimport', id: 'native-song', revision: 'x', name: 'song.cpr', data }),
     { studioCode: 'invalid', message: /only into a Cubase project/ })
+  await assert.rejects(studioCommand(root, { op: 'arrangement', id: 'native-song' }), { studioCode: 'invalid', message: /kept for Cubase projects/ })
+  await assert.rejects(studioCommand(root, { op: 'arrangement', id: phrase.id }), { studioCode: 'invalid', message: /kept for Cubase projects/ })
   const made = await studioCommand(root, { op: 'import', name: 'song.cpr', data })
   await assert.rejects(studioCommand(root, { op: 'reimport', id: made.id, revision: made.revision, name: 'song.cpr', data, title: 'x' }),
     { studioCode: 'invalid', message: /Unexpected import fields/ })

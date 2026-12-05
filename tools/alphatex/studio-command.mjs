@@ -340,6 +340,7 @@ async function dispatch(projectRoot, request, markSaveEffect) {
   if (typeof request.id === 'string' && request.id.startsWith('native-')) {
     if (request.op === 'waveform' || request.audioEdit !== undefined) throw fault('invalid', 'Audio edits require a WAV project')
     if (request.op === 'reimport') throw fault('invalid', 'Import a Cubase project again only into a Cubase project')
+    if (request.op === 'arrangement') throw fault('invalid', 'Arrangement events are kept for Cubase projects')
     return nativeCommand(root, request, { readOwned, markSaveEffect, fork: (midi, parts) => createProject(root, request, {
       midi, parts, info: { kind: 'midi', sourceName: basename(midi.name) }, original: Buffer.from(midi.original, 'base64'),
     }, markSaveEffect) })

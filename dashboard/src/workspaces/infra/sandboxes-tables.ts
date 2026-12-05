@@ -10,6 +10,7 @@ import { useMemo } from 'preact/hooks'
 import { DataTable, type DataTableColumn } from '../../components/primitives'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { findSameValueColumns } from './same-value-columns'
+import type { DockerKeeper, MicroVmGuest, SshPool, UnboundKeeper } from './sandboxes-model'
 import {
   bindingWord,
   formatSshHost,
@@ -21,12 +22,8 @@ import {
   shimWord,
   socketWord,
   wordKey,
-  type DockerKeeper,
-  type MicroVmGuest,
-  type SshPool,
-  type UnboundKeeper,
   type Word,
-} from './sandboxes-model'
+} from './sandboxes-words'
 
 const VIRTUALIZE_AFTER_ROWS = 30
 /** Past this many Keepers a pool shows the rest as "+n". */

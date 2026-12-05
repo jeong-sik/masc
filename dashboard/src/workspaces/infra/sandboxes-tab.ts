@@ -29,6 +29,12 @@ import { HostStorageCard } from './host-storage-card'
 import { Ago } from './repos-sections'
 import {
   decodeSandboxFleet,
+  type SandboxFleet,
+  type SandboxFleetRead,
+  type ShimParity,
+  type Unobserved,
+} from './sandboxes-model'
+import {
   microVmSegments,
   probeWord,
   reasonWord,
@@ -38,11 +44,7 @@ import {
   shimWord,
   volumeGcWord,
   wordKey,
-  type SandboxFleet,
-  type SandboxFleetRead,
-  type ShimParity,
-  type Unobserved,
-} from './sandboxes-model'
+} from './sandboxes-words'
 import { DockerTable, MicroVmTable, SshPoolTable, UnboundTable, WordPill, WordText } from './sandboxes-tables'
 import { formatUnixTs, type WorkspaceInspectPayload, type WorkspaceViewProps } from './types'
 import './sandboxes.css'

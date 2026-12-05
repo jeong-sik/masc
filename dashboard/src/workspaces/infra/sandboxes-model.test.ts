@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { decodeSandboxFleet, type SandboxFleet } from './sandboxes-model'
 import {
-  decodeSandboxFleet,
   guestSpecWord,
   microVmSegments,
   networkWord,
@@ -10,8 +10,7 @@ import {
   scopeWord,
   shimNeedsAction,
   volumeGcWord,
-  type SandboxFleet,
-} from './sandboxes-model'
+} from './sandboxes-words'
 
 const BASE = {
   probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_000 },

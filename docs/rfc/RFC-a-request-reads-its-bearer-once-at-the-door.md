@@ -243,7 +243,7 @@ D4 는 처음에 단계 2 에 있었다. 1b 로 옮긴 이유는 두 가지다.
 ## 7. 열린 질문
 
 1. 아래 층에서 raw token 이 신원 판정 말고 다른 데 쓰이는가. 예를 들어 Add-on worker 나 Keeper stream 으로 전달되는가. 단계 1 전에 `auth_token` 을 넘기는 자리를 모두 분류한다. 판정에만 쓰이면 D1 의 `token` 필드는 D5 의 「이름이 다르다」와 OAuth `verify_token` 에만 남는다.
-   - 답(3a 조사). 아래 층에서는 신원·권한 판정에만 쓰인다. 호출자 신원, 실행 권한, lane·browser·board 조회, Add-on 노출이다. Keeper stream 은 `process_single_turn` 이 `~auth_token:None` 을 넘기고, `execute_keeper_stream_tool_streaming` 이 `?auth_token:_` 로 버린다. SDK adapter(`Mcp_sdk_adapter_masc.dispatch_request`)도 `?auth_token:_` 로 버린다. transport 에서는 actor 주입(`Server_mcp_actor_injection.reduce`)이 token 이 있는지만 보고, OAuth step-up 이 OAuth access 기록을 한 번 읽는다.
+   - 답(3a 조사). 아래 층에서는 신원·권한 판정에만 쓰인다. 호출자 신원, 실행 권한, lane·browser·board 조회, Add-on 노출이다. Keeper stream 은 `process_single_turn` 이 `~auth_token:None` 을 넘기고, `execute_keeper_stream_tool_streaming` 이 `?auth_token:_` 로 버린다. SDK adapter(`Mcp_sdk_adapter_masc.dispatch_request`)도 `?auth_token:_` 로 버린다. transport 에서는 OAuth step-up 이 OAuth access 기록을 한 번 읽는다. actor 주입(`Mcp_actor_injection`)은 token 을 보지 않고 자격 이름을 넣는다(RFC keeper-events-reach-their-readers D7).
 2. 후보 B(메모리 스냅샷)를 따로 할 것인가. 「요청마다 owner 현재 파일과 대조」 결정을 바꾸므로 운영자 결정이 먼저 필요하다. 이 RFC 가 끝난 뒤 남는 조회 한 번이 여전히 문제일 때 다시 묻는다.
 3. 이름이 token 주인과 다른 `tools/call` 의 alias 규칙을 주체 위의 순수 함수로 옮길 것인가. canonical alias credential 이 있는지는 여전히 파일을 봐야 하므로, 읽기가 0 이 되지는 않는다.
 4. stdio 는 프로세스가 사는 동안 token 이 고정이다. 요청마다 한 번 대조하는 결정을 stdio 에도 그대로 둘 것인가. 이 RFC 는 그대로 둔다.

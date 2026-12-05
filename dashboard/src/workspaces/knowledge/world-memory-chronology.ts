@@ -221,6 +221,7 @@ export function WorldMemoryReplacementRoute({
   readonly onShowRecord: () => void
 }) {
   const { relation, seq } = event
+  const formats = chronologyFormatsByLanguage[currentUiLang()]
   const date = recordDate(event.timestampSec)
   if (!date || seq === null || relation?.kind !== 'supersedes') return null
   const endpoint = (id: string, label: string, title: string) => html`
@@ -235,8 +236,8 @@ export function WorldMemoryReplacementRoute({
       <header class="mg-replacement-header">
         <h4>기억의 대체 관계</h4>
         <div class="mg-replacement-date mono">
-          <time dateTime=${date.toISOString()}>${dayKey(date)} ${RECORD_TIME.format(date)}</time>
-          <span aria-label=${`리비전 ${NUMBER.format(seq)}`}>r${NUMBER.format(seq)}</span>
+          <time dateTime=${date.toISOString()}>${dayKey(date)} ${formats.recordTime.format(date)}</time>
+          <span aria-label=${`리비전 ${formats.number.format(seq)}`}>r${formats.number.format(seq)}</span>
         </div>
       </header>
       <div class="mg-replacement-endpoints" role="group" aria-label="현재 공개 기억">

@@ -950,7 +950,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       return jsonResponse({ error: 'unexpected memory request' }, 404)
     })
     globalThis.fetch = fetchMock
-    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await renderDive(container)
     const world = within(container)
     fireEvent.click(await world.findByRole('button', { name: '현재 기억을 지도에서 보기' }))
     const route = await world.findByRole('region', { name: '선택한 대체 관계' })

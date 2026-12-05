@@ -95,6 +95,10 @@ export interface PulseShellSnapshot {
     readonly tasks_done_24h: number | null
     readonly tasks_awaiting_verification: number | null
     readonly tasks_in_progress: number | null
+    /** Tasks whose latest verdict is a rejection the producer has not
+     *  answered, and when the oldest of those rejections was committed. */
+    readonly unanswered_rejections: number | null
+    readonly oldest_unanswered_rejection_at: string | null
     readonly turns_24h: number | null
     readonly cost_24h_usd: number | null
     readonly verifications_passed_24h: number | null
@@ -288,7 +292,7 @@ export type AttentionSeverity = 'critical' | 'warn' | 'info'
 
 export interface PulseAttentionItem {
   readonly id: string
-  readonly kind: 'approval' | 'ask' | 'keeper_failure' | 'gate' | 'goal_confirmation' | 'verification'
+  readonly kind: 'approval' | 'ask' | 'keeper_failure' | 'gate' | 'goal_confirmation' | 'verification' | 'unanswered_rejection'
   readonly severity: AttentionSeverity
   /** The Keeper the row is about; `null` for a row that names none: a Goal
    *  waiting for its completion to be confirmed, or a verification request,

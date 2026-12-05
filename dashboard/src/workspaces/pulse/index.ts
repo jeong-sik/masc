@@ -54,6 +54,7 @@ import {
   attentionRowsHidden,
   attentionRowsShown,
 } from './pulse-attention-clock'
+import { buildUnansweredRejectionRows, unansweredRejectionCount } from './pulse-unanswered-rejections'
 import {
   buildWaitingDecisionRows,
   waitingDecisionSourceNotes,
@@ -375,8 +376,9 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           goalConfirmations: waitingGoalConfirmations,
           verifications: waitingVerifications,
         }),
+        ...buildUnansweredRejectionRows(bundle.shell.kind === 'value' ? bundle.shell.data.scorecard : null),
       ]),
-    [bundle.approvals, bundle.asks, keepersList, waitingGates, waitingGoalConfirmations, waitingVerifications],
+    [bundle.approvals, bundle.asks, bundle.shell, keepersList, waitingGates, waitingGoalConfirmations, waitingVerifications],
   )
 
   const fleetGroups = useMemo(
@@ -426,6 +428,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   } else if (bundle.keepers.kind === 'value' && bundle.keepers.refreshError) {
     attentionErrors.push(`Keeper 상태 갱신 실패: ${bundle.keepers.refreshError.message}`)
   }
+  if (bundle.shell.kind === 'failed') attentionErrors.push(`답 없는 반려 조회 실패: ${bundle.shell.error.message}`)
   attentionErrors.push(...waitingDecisionNotes.errors)
   const attentionUnchecked: string[] = []
   if (bundle.approvals.kind === 'absent' || bundle.approvals.kind === 'unreported') {
@@ -437,17 +440,28 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   if (bundle.keepers.kind === 'absent' || bundle.keepers.kind === 'unreported') {
     attentionUnchecked.push('Keeper 상태 (미확인)')
   }
+  // The scorecard carries the count. A scorecard that was not read, or was
+  // read and names no count, leaves the rejections unchecked.
+  if (
+    bundle.shell.kind === 'absent' || bundle.shell.kind === 'unreported'
+    || (bundle.shell.kind === 'value' && unansweredRejectionCount(bundle.shell.data.scorecard) === null)
+  ) {
+    attentionUnchecked.push('답 없는 반려 (미확인)')
+  }
   attentionUnchecked.push(...waitingDecisionNotes.unchecked)
   const attentionLoading =
     bundle.approvals.kind === 'loading' || bundle.asks.kind === 'loading' || bundle.keepers.kind === 'loading'
-    || waitingDecisionNotes.loading
+    || bundle.shell.kind === 'loading' || waitingDecisionNotes.loading
   const attentionStale = late.approvals || late.asks || late.keepers
+  // A row that reports a state and asks nobody for a decision does not turn
+  // the pill to a warning on its own.
+  const attentionAsksSomeone = attentionItems.some((item) => item.severity !== 'info')
   const attentionPillTone: 'bad' | 'warn' | 'info' | 'ok' =
     attentionErrors.length > 0
       ? 'bad'
-      : attentionItems.length > 0 || attentionUnchecked.length > 0
+      : attentionAsksSomeone || attentionUnchecked.length > 0
         ? 'warn'
-        : attentionLoading
+        : attentionItems.length > 0 || attentionLoading
           ? 'info'
           : 'ok'
   const attentionPillText =
@@ -860,7 +874,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                     ? html`<div class="pulse-empty">일부 소스 조회 실패로 대기열을 확정할 수 없습니다</div>`
                     : attentionUnchecked.length > 0
                       ? html`<div class="pulse-empty">확인된 대기 항목은 없습니다. 미확인 소스가 있어 대기열이 비었는지는 확인할 수 없습니다.</div>`
-                      : html`<div class="pulse-empty" data-testid="pulse-attn-empty">도구 승인·Keeper 질문·사람 판단을 기다리는 Channel Gate·Goal 확인·멈춘 검증·Keeper 오류 없음.</div>`)
+                      : html`<div class="pulse-empty" data-testid="pulse-attn-empty">도구 승인·Keeper 질문·사람 판단을 기다리는 Channel Gate·Goal 확인·멈춘 검증·답 없는 반려·Keeper 오류 없음.</div>`)
                 : html`
                   <div class="pulse-attn-list">
                     ${attentionRowsShown(attentionItems, attentionExpanded).map((item) => html`

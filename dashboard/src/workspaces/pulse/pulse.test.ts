@@ -235,6 +235,8 @@ describe('Pulse Workspace — Model & Formatters', () => {
           tasks_done_24h: 12,
           tasks_awaiting_verification: 3,
           tasks_in_progress: 2,
+          unanswered_rejections: null,
+          oldest_unanswered_rejection_at: null,
           turns_24h: 400_000,
           cost_24h_usd: 0,
           verifications_passed_24h: 10,
@@ -275,6 +277,8 @@ describe('Pulse Workspace — Model & Formatters', () => {
         tasks_done_24h: done,
         tasks_awaiting_verification: awaiting,
         tasks_in_progress: null,
+        unanswered_rejections: null,
+        oldest_unanswered_rejection_at: null,
         turns_24h: null,
         cost_24h_usd: null,
         verifications_passed_24h: null,
@@ -398,6 +402,8 @@ describe('Pulse Workspace — Model & Formatters', () => {
           tasks_done_24h: 1,
           tasks_awaiting_verification: 0,
           tasks_in_progress: 0,
+          unanswered_rejections: null,
+          oldest_unanswered_rejection_at: null,
           turns_24h: 10,
           cost_24h_usd: 1.5,
           verifications_passed_24h: 1,
@@ -427,6 +433,8 @@ describe('Pulse Workspace — Model & Formatters', () => {
         tasks_done_24h: 1,
         tasks_awaiting_verification: 0,
         tasks_in_progress: 0,
+        unanswered_rejections: null,
+        oldest_unanswered_rejection_at: null,
         turns_24h: 10,
         cost_24h_usd: null,
         verifications_passed_24h: 1,
@@ -1131,6 +1139,9 @@ describe('PulseWorkspace DOM Integration', () => {
       if (path.includes('/api/v1/runtime/metrics')) {
         return json({ state: 'ready', window_minutes: 1440, observed_at: 1_795_200_000, attributed_entries: 0, unattributed_entries: 0, runtimes: [] })
       }
+      if (path.includes('/api/v1/dashboard/shell')) {
+        return json({ scorecard_24h: { unanswered_rejections: 0, oldest_unanswered_rejection_at: null } })
+      }
       // The refresh button also asks the shell to read its three queues again.
       if (path.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
       if (path.includes('/api/v1/dashboard/planning')) return json({ goals: [] })
@@ -1349,11 +1360,27 @@ describe('PulseWorkspace DOM Integration', () => {
   })
 
   // Pulse's own sources, and the three queues the shell reads.
-  const queueFetch = (own: { readonly pending?: readonly unknown[]; readonly asks?: readonly unknown[] } = {}) =>
+  // A workspace with no unanswered rejection, as the shell scorecard says it.
+  const NO_REJECTIONS = { unanswered_rejections: 0, oldest_unanswered_rejection_at: null }
+  const queueFetch = (own: {
+    readonly pending?: readonly unknown[]
+    readonly asks?: readonly unknown[]
+    readonly scorecard?: Readonly<Record<string, unknown>>
+    readonly shellStatus?: number
+  } = {}) =>
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.includes('/api/v1/dashboard/shell')) {
+        if (own.shellStatus !== undefined) {
+          return new Response(JSON.stringify({ error: 'shell unavailable' }), {
+            status: own.shellStatus,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return json({ scorecard_24h: own.scorecard ?? NO_REJECTIONS })
+      }
       if (url.includes('/api/v1/keepers/tool-approvals')) return json({ pending: own.pending ?? [] })
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: own.asks ?? [] })
       if (url.includes('/api/v1/runtime/resolved')) return json(EMPTY_RESOLVED)
@@ -1449,6 +1476,50 @@ describe('PulseWorkspace DOM Integration', () => {
       .toEqual(['/work/inbox', '/work/inbox', '/work/inbox', '/work/tasks'])
   })
 
+  it('lists the rejections nobody has answered as one row that opens their filter in Work', async () => {
+    const oldest = new Date(Date.now() - 2 * 3600 * 1000).toISOString()
+    vi.stubGlobal('fetch', queueFetch({ scorecard: { unanswered_rejections: 2, oldest_unanswered_rejection_at: oldest } }))
+    const onNavigate = vi.fn()
+    const view = render(
+      html`<${PulseWorkspace} subroute="" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
+    )
+    const rows = (): HTMLElement[] => [...view.container.querySelectorAll<HTMLElement>('.pulse-attn-row')]
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    const [row] = rows()
+    expect(row?.querySelector('.pulse-attn-title')?.textContent?.trim()).toBe('답 없는 반려 · Task 2개')
+    // The row asks nobody for a decision: it is not a warning, and alone it does not turn the queue's pill to one.
+    expect(row?.getAttribute('data-sev')).toBe('info')
+    const pill = [...view.container.querySelectorAll<HTMLElement>('[aria-label="주의 필요 대기열"] .pulse-pill')]
+      .find((each) => each.textContent?.trim() === '1건')
+    expect(pill?.getAttribute('data-tone')).toBe('info')
+    expect(row?.querySelector('[data-testid="pulse-attn-age"]')?.textContent?.trim()).toBe('2h')
+    row?.querySelector<HTMLButtonElement>('.btn-primary')?.click()
+    expect(onNavigate).toHaveBeenCalledWith('/work/tasks?view=rejected')
+  })
+
+  it('does not call the queue empty when the scorecard names no count of unanswered rejections', async () => {
+    vi.stubGlobal('fetch', queueFetch({ scorecard: {} }))
+    const view = render(
+      html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+    await waitFor(() =>
+      expect(view.container.querySelector('[data-attention-unchecked="true"]')?.textContent ?? '')
+        .toContain('답 없는 반려 (미확인)'))
+    expect(view.container.querySelector('.pulse-attn-list')).toBeNull()
+    expect(view.container.querySelector('[data-testid="pulse-attn-empty"]')).toBeNull()
+  })
+
+  it('reports a scorecard read that failed and does not call the queue empty', async () => {
+    vi.stubGlobal('fetch', queueFetch({ shellStatus: 500 }))
+    const view = render(
+      html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+    const alerts = (): string =>
+      [...view.container.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent ?? '').join('\n')
+    await waitFor(() => expect(alerts()).toContain('답 없는 반려 조회 실패'))
+    expect(view.container.querySelector('[data-testid="pulse-attn-empty"]')).toBeNull()
+  })
+
   it('follows the shell queues after it is on screen', async () => {
     vi.stubGlobal('fetch', queueFetch())
     const view = render(
@@ -1472,7 +1543,7 @@ describe('PulseWorkspace DOM Integration', () => {
     pendingGateApprovals.value = []
     await waitFor(() => expect(view.container.querySelector('[data-attention-elsewhere="true"]')).toBeNull())
     expect(titles()).toEqual([])
-    expect(empty()?.textContent).toBe('도구 승인·Keeper 질문·사람 판단을 기다리는 Channel Gate·Goal 확인·멈춘 검증·Keeper 오류 없음.')
+    expect(empty()?.textContent).toBe('도구 승인·Keeper 질문·사람 판단을 기다리는 Channel Gate·Goal 확인·멈춘 검증·답 없는 반려·Keeper 오류 없음.')
   })
 
   it('does not call the queue empty while a shell source is unread, and reports one that failed', async () => {
@@ -1507,7 +1578,7 @@ describe('PulseWorkspace DOM Integration', () => {
     hitlSourceStatus.value = SHELL_SOURCES_READ
     await waitFor(() =>
       expect(view.container.querySelector('[data-testid="pulse-attn-empty"]')?.textContent)
-        .toBe('도구 승인·Keeper 질문·사람 판단을 기다리는 Channel Gate·Goal 확인·멈춘 검증·Keeper 오류 없음.'))
+        .toBe('도구 승인·Keeper 질문·사람 판단을 기다리는 Channel Gate·Goal 확인·멈춘 검증·답 없는 반려·Keeper 오류 없음.'))
   })
 
   it('reads the shell queues again from its refresh button', async () => {

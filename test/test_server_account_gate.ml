@@ -30,7 +30,7 @@ let inventory () =
   [ exact "/api/v1/dashboard/board" Route_access.Always_public
   ; exact
       "/api/v1/dashboard/nav-event"
-      (Route_access.Public_read Route_access.Open_when_strict)
+      (Route_access.Ready_read Route_access.Anyone)
   ; prefix Server_account_route.keeper_prefix Route_access.Read_auth
   ]
 ;;
@@ -211,7 +211,7 @@ let test_reconcile_refuses_a_prefix_without_a_slash () =
 let test_head_is_answered_by_the_get_route () =
   let entries =
     [ exact ~methods:[ get ] "/api/v1/dashboard/board"
-        (Route_access.Public_read Route_access.Credential_when_strict)
+        (Route_access.Ready_read Route_access.Signed_in)
     ]
   in
   check bool "HEAD reaches the GET route" true

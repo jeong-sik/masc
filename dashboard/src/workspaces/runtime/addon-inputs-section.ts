@@ -46,8 +46,9 @@ function reads(input: RackInput): string {
 export function AddonInputsSection({ rows, candidates, locked, onChange }: AddonInputsSectionProps) {
   const [chosen, setChosen] = useState('')
   /**
-   * The id the admin typed; null while they have typed none. The field then shows an id for the chosen output that
-   * no input of the file has, worked out each time it is drawn, so it steps on when the file takes that id.
+   * What the admin typed into the id field, an emptied field included; null while they have typed nothing. The
+   * field then shows an id for the chosen output that no input of the file has, worked out each time it is drawn,
+   * so it steps on when the file takes that id. The field always shows the id a press would send.
    */
   const [typedId, setTypedId] = useState<string | null>(null)
   const idListId = useId()
@@ -70,7 +71,10 @@ export function AddonInputsSection({ rows, candidates, locked, onChange }: Addon
   // An id another kind of input holds is not a wire to move: replacing it would turn that input into this one.
   const heldByAnotherKind = held !== null && held.input.kind !== 'lane_output'
   const ready = candidate !== null && sourceId !== '' && !heldByAnotherKind
-  const blocked = locked ?? (heldByAnotherKind ? '그 id 는 다른 종류의 입력이 쓰고 있어요.' : undefined)
+  const blocked = locked
+    ?? (heldByAnotherKind ? '그 id 는 다른 종류의 입력이 쓰고 있어요.'
+      : candidate !== null && sourceId === '' ? '입력 id 를 적어 주세요.'
+      : undefined)
   const change = (asked: InputChange) => {
     void onChange(asked).then((saved) => {
       if (!saved || asked.kind === 'remove_source') return
@@ -107,10 +111,10 @@ export function AddonInputsSection({ rows, candidates, locked, onChange }: Addon
             </select>
             <input type="text" list=${idListId} value=${shownId} placeholder="입력 id" aria-label="입력 id"
               disabled=${locked !== null}
-              onInput=${(event: Event) => {
-                // An emptied field is one the admin has typed nothing into: it is filled in for the chosen output again.
-                const typed = (event.currentTarget as HTMLInputElement).value
-                setTypedId(typed === '' ? null : typed)
+              onInput=${(event: Event) => setTypedId((event.currentTarget as HTMLInputElement).value)}
+              onFocusOut=${() => {
+                // A field left empty goes back to the id for the chosen output; while it has the focus it stays as typed.
+                if (typedId !== null && typedId.trim() === '') setTypedId(null)
               }} />
             <datalist id=${idListId}>
               ${inFile.filter((row) => row.input.kind === 'lane_output').map((row) => html`<option key=${row.input.sourceId} value=${row.input.sourceId}></option>`)}

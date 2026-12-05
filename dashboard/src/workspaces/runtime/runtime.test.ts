@@ -2579,11 +2579,21 @@ describe('workspaces/runtime', () => {
     expect(idField().value).toBe('producer-runs')
     await choose('producer · 출력 전체')
     expect(idField().value).toBe('producer')
-    // An id the admin typed stays through another choice, and an emptied field is filled in again.
+    // The field shows the id a press would send: emptied, it is empty and nothing can be sent.
+    await typeId('')
+    expect(idField().value).toBe('')
+    expect(joinButton().disabled).toBe(true)
+    expect(joinButton().title).toBe('입력 id 를 적어 주세요.')
+    // Left empty, it goes back to the id for the chosen output.
+    await act(() => { idField().dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    expect(idField().value).toBe('producer')
+    expect(joinButton().disabled).toBe(false)
+    // An id the admin typed stays through another choice.
     await typeId('mine')
     await choose('producer / runs')
     expect(idField().value).toBe('mine')
     await typeId('')
+    await act(() => { idField().dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
     expect(idField().value).toBe('producer-runs')
     // Another writer joins under the very id the form had filled in.
     writeElsewhere([laneOutput('producer-runs')])

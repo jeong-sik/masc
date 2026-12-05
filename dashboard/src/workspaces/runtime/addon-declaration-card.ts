@@ -281,7 +281,8 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       // The save was refused: what is shown is read again, and the change is not sent a second time.
       const now = await fetchDocument(true)
       if (now !== null) follow(now)
-      else setNotice({ tone: 'err', text: '저장하지 않았고, 파일을 다시 읽지도 못했어요. 새로고침한 뒤 다시 해 주세요.' })
+      // What the server said of the save stays; that the file could not be read again is added to it.
+      else setNotice((held) => ({ tone: 'err', text: `${held === null ? '저장하지 않았어요.' : held.text} 파일을 다시 읽지도 못했어요. 새로고침한 뒤 다시 해 주세요.` }))
     })
     return saved
   }

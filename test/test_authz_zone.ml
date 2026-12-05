@@ -368,6 +368,9 @@ let refusal_name : Authz_state.refusal -> string = function
   | Authz_state.Keeper _ -> "Keeper"
   | Authz_state.Purge_unreadable _ -> "Purge_unreadable"
   | Authz_state.Purge _ -> "Purge"
+  | Authz_state.Permission_set_unreadable _ -> "Permission_set_unreadable"
+  | Authz_state.Permission_set_attachment_unreadable _ -> "Permission_set_attachment_unreadable"
+  | Authz_state.Permission_set _ -> "Permission_set"
 ;;
 
 let error_name : Z.error -> string = function

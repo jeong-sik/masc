@@ -275,6 +275,9 @@ let state_refusal : S.refusal -> state_refusal = function
   | S.Keeper_unreadable _
   | S.Keeper _
   | S.Purge_unreadable _
+  | S.Permission_set_unreadable _
+  | S.Permission_set_attachment_unreadable _
+  | S.Permission_set _
   | S.Purge _ -> No_request_leads_here
 ;;
 

@@ -138,11 +138,12 @@ val read_codex_after_spent_usage_refusal :
      on this account. *)
   Runtime_execution.codex_app_server ->
   background
-(** Refresh the operator projection after a spent-usage refusal. Neither the
-    refusal nor this account-wide read attributes a metered limit_id to the
-    rejected call. Preserve the turn's existing observation, including when
-    only one bucket is reported; no reset is inferred. Runs on the server's
-    root switch, with at most one read per scope. Read failures are logged. *)
+(** Read the account's usage after a spent-usage refusal, record it for the
+    operator projection, and rest [scope] on its answer as
+    {!read_after_account_refusal} does: the refusal names no metered limit,
+    and the read lists every one of them ({!account_refusal_read_of_report}).
+    Runs on the server's root switch, with at most one read per scope. Read
+    failures are logged and leave the turn's observation as it was. *)
 
 module For_testing : sig
   val start_background :
@@ -161,14 +162,12 @@ end
     {!Runtime_provider_usage_window.Gates_model_calls} count. *)
 type account_refusal_read =
   | Spent_until of float
-      (** The spent gating windows all belong to one limit; the latest
-          stated reset among them, Unix epoch seconds. *)
+      (** The earliest time one spent limit has room again, Unix epoch
+          seconds: per limit the latest stated reset of its spent gating
+          windows, and across limits the earliest of those. A refusal that
+          does not name its limit was refused by one of them, so it is not
+          held past its own limit's reset. *)
   | Spent_without_reset  (** A spent gating window states no reset. *)
-  | Spent_in_several_limits of string option list
-      (** Spent gating windows belong to more than one limit (their limit
-          ids, sorted; [None] for a window that names none). A refusal does
-          not name the limit that refused it, so no reset is the rest: the
-          scope rests on the hard-quota fallback, as [Spent_without_reset]. *)
   | No_window_spent
       (** Every gating window has headroom, and the read rests nothing.
           After a 403 the refusal is not a spent quota (a blocked client, a

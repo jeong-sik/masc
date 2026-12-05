@@ -2392,20 +2392,32 @@ let check_refusal_observation_kept ~scope =
     (Runtime_quota_window.is_exhausted ~scope ~now)
 ;;
 
-let test_spent_usage_read_unattributed_reset_keeps_the_observation () =
-  check_refusal_observation_kept
-    ~scope:(read_after_spent_usage_refusal ~provider_id:"spent-usage-unattributed"
-      (codex_spent_window ~resets_at:(reset_a_week_ahead ()) ()))
+(* The read's stated reset replaces the observation, so the walk does not
+   call the account again before it. *)
+let check_rests_until ~scope expected =
+  check (option (float 0.0)) "the read's reset rests the account" (Some (Float.of_int expected))
+    (Runtime_quota_window.active_until ~scope ~now:(Unix.gettimeofday ()))
 ;;
 
-let test_spent_usage_read_unrelated_buckets_keep_the_observation () =
+let test_spent_usage_read_rests_until_the_spent_limit_resets () =
+  let reset = reset_a_week_ahead () in
+  check_rests_until
+    ~scope:(read_after_spent_usage_refusal ~provider_id:"spent-usage-one-limit"
+      (codex_spent_window ~resets_at:reset ()))
+    reset
+;;
+
+(* The refusal names neither limit, so a limit spent for the week must not
+   hold a call whose limit has room in an hour. *)
+let test_spent_usage_read_rests_until_the_earliest_spent_limit () =
   let later = reset_a_week_ahead () in
   let earlier = later - seconds_per_week + 3600 in
   let report = Printf.sprintf
     {|{"id":3,"result":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"resetsAt":%d}},"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":100,"resetsAt":%d}},"unrelated":{"primary":{"usedPercent":100,"resetsAt":%d}}}}}|}
     earlier earlier later in
-  check_refusal_observation_kept
+  check_rests_until
     ~scope:(read_after_spent_usage_refusal ~provider_id:"spent-usage-multiple-buckets" report)
+    earlier
 ;;
 
 let test_spent_usage_read_without_a_reset_keeps_the_observation () =
@@ -9662,10 +9674,10 @@ let () =
         ; test_case "rate limits read without turn" `Quick test_rate_limits_read_without_turn
         ; test_case "thread delete answers each id" `Quick test_thread_delete_answers_each_id
         ; test_case "background read outlives the turn" `Quick test_background_read_outlives_the_turn
-        ; test_case "unattributed single bucket preserves refusal" `Quick
-            test_spent_usage_read_unattributed_reset_keeps_the_observation
-        ; test_case "unrelated spent buckets preserve refusal" `Quick
-            test_spent_usage_read_unrelated_buckets_keep_the_observation
+        ; test_case "a spent-usage read rests until the spent limit resets" `Quick
+            test_spent_usage_read_rests_until_the_spent_limit_resets
+        ; test_case "two spent limits rest until the earliest has room" `Quick
+            test_spent_usage_read_rests_until_the_earliest_spent_limit
         ; test_case "spent-usage read without a reset keeps the observation" `Quick
             test_spent_usage_read_without_a_reset_keeps_the_observation
         ; test_case "spent-usage read with a past reset keeps the observation" `Quick

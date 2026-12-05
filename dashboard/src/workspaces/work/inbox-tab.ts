@@ -105,6 +105,9 @@ import { ROUTE, entityPath } from '../../routes/paths'
 type InboxSource = InboxEntry['kind']
 type InboxFilter = 'all' | InboxSource | 'audit'
 const allInboxSources: readonly InboxSource[] = ['tool_approval', 'keeper_ask', 'channel_gate', 'goal_confirmation', 'schedule_failure']
+// One array for every render: the load and the effects below are keyed on which sources a
+// session may read, and a new empty array each render would start them again without end.
+const noInboxSources: readonly InboxSource[] = []
 const emptyRows: readonly never[] = []
 
 type AskAnswerDraft =
@@ -539,7 +542,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   const canReadMember = canAccessMemberWorkspace(session)
   const canDecideAdmin = canAccessAdmin(session)
   const [pendingAlwaysAllow, setPendingAlwaysAllow] = useState<'workspace' | 'external' | null>(null)
-  const availableSources = canReadMember ? allInboxSources : ([] as readonly InboxSource[])
+  const availableSources = canReadMember ? allInboxSources : noInboxSources
   const approvalsObs = resourceCache.observe<ReturnType<typeof decodeToolApprovals>>(inboxReads.tool_approval.key).value
   const asksObs = resourceCache.observe<ReturnType<typeof decodeKeeperAsks>>(inboxReads.keeper_ask.key).value
   const gateObs = resourceCache.observe<ReturnType<typeof decodeGatePayload>>(inboxReads.channel_gate.key).value

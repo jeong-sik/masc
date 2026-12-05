@@ -16,10 +16,6 @@ type value_range =
       ; max_inclusive : float option
       }
 
-type reload_class =
-  | Next_turn
-  | Process_restart
-
 (* [Toml_and_env]: the TOML key seeds the variable, and a variable set in the
    process environment is a caller override that wins. [Toml_only]: the TOML key
    is the only input and the process environment is not read, so the shell that
@@ -67,7 +63,6 @@ type setting =
   ; value_range : value_range
   ; value_meaning : (string -> (unit, string) result) option
   ; default : default
-  ; reload_class : reload_class
   ; consumers : string list
   ; category : category
   ; description : string
@@ -118,7 +113,6 @@ let display_credential_presence = function
 let row
     ?(range = Unbounded)
     ?meaning
-    ?(reload_class = Process_restart)
     ~effective
     ~env_name
     ~exposure
@@ -135,7 +129,6 @@ let row
   ; value_range = range
   ; value_meaning = meaning
   ; default
-  ; reload_class
   ; consumers
   ; category
   ; description
@@ -145,7 +138,6 @@ let row
 let setting
     ?range
     ?meaning
-    ?reload_class
     ~effective
     ~env_name
     ~exposure
@@ -155,7 +147,7 @@ let setting
     ~category
     description
   =
-  row ?range ?meaning ?reload_class ~effective ~env_name ~exposure ~value_kind
+  row ?range ?meaning ~effective ~env_name ~exposure ~value_kind
     ~default:(Shown default) ~consumers ~category description
 ;;
 
@@ -165,7 +157,6 @@ let setting
 let shipped_setting
     ?range
     ?meaning
-    ?reload_class
     ~effective
     ~env_name
     ~toml_key
@@ -174,7 +165,7 @@ let shipped_setting
     ~category
     description
   =
-  row ?range ?meaning ?reload_class ~effective ~env_name
+  row ?range ?meaning ~effective ~env_name
     ~exposure:(Toml_and_env toml_key) ~value_kind ~default:(Shipped toml_key)
     ~consumers ~category description
 ;;
@@ -185,7 +176,6 @@ let shipped_setting
 let shipped_file_setting
     ?range
     ?meaning
-    ?reload_class
     ~effective
     ~env_name
     ~toml_key
@@ -194,7 +184,7 @@ let shipped_file_setting
     ~category
     description
   =
-  row ?range ?meaning ?reload_class ~effective ~env_name
+  row ?range ?meaning ~effective ~env_name
     ~exposure:(Toml_only toml_key) ~value_kind ~default:(Shipped toml_key)
     ~consumers ~category description
 ;;
@@ -520,10 +510,7 @@ let all =
         ]
       ~category:Turn
       "No-progress threshold for a provider call attempt and a tool's provider sub-call"
-  ; (* The intake reads this at every turn, from a file that is read once at
-       server start: a change takes a restart, so the row leaves the reload
-       class at its default. *)
-    setting
+  ; setting
       ~range:
         (int_range
            ~min:Env_config_keeper.KeeperAdmissionBounds.max_events_floor
@@ -1004,19 +991,17 @@ let all =
         ]
       ~category:Sandbox
       "MicroVM guest CPU count"
-  ; (* Read at each guest boot, from a file that is read once at server start:
-       a change takes a restart, so this row says so. It raises only for a value
-       the operator set, like the two rows above. Its unset default is the
-       host's resolver, and a host whose resolver a guest cannot use must not
-       stop the config from loading: that is the file the operator sets the key
-       in. The guest boot refuses instead, naming this key. *)
+  ; (* Read at each guest boot. It raises only for a value the operator set,
+       like the two rows above. Its unset default is the host's resolver, and
+       a host whose resolver a guest cannot use must not stop the config from
+       loading: that is the file the operator sets the key in. The guest boot
+       refuses instead, naming this key. *)
     setting
       ~meaning:
         (fun text ->
            Result.map
              (fun (_ : Ipaddr.t option) -> ())
              (Env_config_sandbox.Runtime.microvm_dns_configured text))
-      ~reload_class:Process_restart
       ~effective:
         (Reader
            (fun () ->
@@ -1268,17 +1253,6 @@ let category_label = function
   | Lane_addons -> "lane_addons"
 ;;
 
-let reload_class_label = function
-  | Next_turn -> "next_turn"
-  | Process_restart -> "process_restart"
-;;
-
-let requires_restart setting =
-  match setting.reload_class with
-  | Next_turn -> false
-  | Process_restart -> true
-;;
-
 let json_of_int_opt = function
   | Some value -> `Int value
   | None -> `Null
@@ -1319,8 +1293,6 @@ let setting_to_yojson row =
     ; "type", `String (value_kind_label row.value_kind)
     ; "range", range_to_yojson row.value_range
     ; "default", `String (default_display row)
-    ; "reload_class", `String (reload_class_label row.reload_class)
-    ; "requires_restart", `Bool (requires_restart row)
     ; "consumers", `List (List.map (fun value -> `String value) row.consumers)
     ; "category", `String (category_label row.category)
     ; "description", `String row.description

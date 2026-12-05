@@ -1,8 +1,7 @@
 module Registry = Keeper_runtime_setting_registry
 
 type change =
-  { row : Registry.setting
-  ; table : string
+  { table : string
   ; key : string
   ; value : Toml_line_editor.value
   }
@@ -49,7 +48,6 @@ let error_message = function
 ;;
 
 let toml_key { table; key; _ } = table ^ "." ^ key
-let requires_restart { row; _ } = Registry.requires_restart row
 
 (* [Toml_line_editor] edits a key inside one table, so a registry key has to be
    [<table>.<key>]. A test holds every row to that shape. *)
@@ -123,7 +121,7 @@ let parse ~key ~value =
             { toml_key = key; expected = expected_of_kind row.Registry.value_kind })
      | Some parsed ->
        let table, name = split_toml_key key in
-       Ok { row; table; key = name; value = parsed })
+       Ok { table; key = name; value = parsed })
 ;;
 
 let conflicting changes =

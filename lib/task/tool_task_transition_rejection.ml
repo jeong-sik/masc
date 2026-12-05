@@ -28,3 +28,25 @@ let payload (rejection : Masc_domain.Task_error.transition_rejected) =
               rejection.valid_next_actions)
        ] @ owner_fields)
     (Masc_domain.Task_error.transition_rejection_message rejection)
+
+(* The backlog moved between the caller's read and this call. The two versions
+   are fields, so a caller reads them without parsing the message. A call that
+   names the backlog's present version may succeed, which is what [recoverable]
+   says of a deterministic refusal. *)
+let backlog_version_conflict_payload ~task_id ~action ~requested_agent ~expected ~actual =
+  Workflow_rejection_payload.payload
+    ~rule_id:"task_backlog_version_conflict"
+    ~recoverable:true
+    ~extra_fields:
+      [ "task_id", `String task_id
+      ; "action", `String action
+      ; "requested_agent", `String requested_agent
+      ; "expected_version", `Int expected
+      ; "current_version", `Int actual
+      ]
+    (Printf.sprintf
+       "Backlog version conflict: the call expected version %d and the backlog is at \
+        version %d"
+       expected
+       actual)
+;;

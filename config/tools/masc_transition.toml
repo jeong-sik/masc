@@ -29,7 +29,9 @@ enum = ["claim", "start", "cancel", "release", "submit_for_verification"]
 name = "expected_version"
 type = "integer"
 description = """
-Optional CAS guard (current backlog.version). Transition fails if mismatched"""
+Optional CAS guard (current backlog.version). A mismatch is refused with \
+rule_id task_backlog_version_conflict; the refusal carries expected_version and \
+current_version"""
 
 [[params]]
 name = "expected_workspace"

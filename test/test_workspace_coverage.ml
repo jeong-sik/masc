@@ -929,7 +929,11 @@ let test_operator_task_recovery_requires_exact_owner_and_version () =
          ~reason:"owner session is irrecoverable"
          ()
      with
-     | Error (Masc_domain.Task (Masc_domain.Task_error.InvalidState _)) -> ()
+     | Error
+         (Masc_domain.Task
+            (Masc_domain.Task_error.BacklogVersionConflict { expected; actual })) ->
+       Alcotest.(check int) "version the operator named" (observed_version + 1) expected;
+       Alcotest.(check int) "version the backlog is at" observed_version actual
      | Ok _ -> Alcotest.fail "recovery accepted a stale backlog version"
      | Error err -> Alcotest.fail (Masc_domain.masc_error_to_string err));
     assert_claimed_by config "task-001" claude;

@@ -258,8 +258,16 @@ let handle_transition ~tool_name ~start_time ctx args =
     | Error (Masc_domain.Task (Masc_domain.Task_error.InvalidState message)) ->
       invalid_state_response message
     | Error (Masc_domain.Task (Masc_domain.Task_error.BacklogVersionConflict { expected; actual })) ->
-      invalid_state_response
-        (Printf.sprintf "Version mismatch (expected %d, got %d)" expected actual)
+      let data =
+        Tool_task_transition_rejection.backlog_version_conflict_payload
+          ~task_id
+          ~action:action_s
+          ~requested_agent:ctx.agent_name
+          ~expected
+          ~actual
+      in
+      Tool_result.make_err ~tool_name ~start_time
+        ~class_:Tool_result.Workflow_rejection ~data (Yojson.Safe.to_string data)
     | (Error (Masc_error.Task (Masc_error.Task_error.NotFound _ | (Masc_error.Task_error.AlreadyClaimed _ | (Masc_error.Task_error.InvalidId _ | Masc_error.Task_error.VerificationSuperseded _)))) | Error (Masc_error.Agent _ | (Masc_error.Auth _ | Masc_error.System _)) | Ok _) as result -> result_to_response ~tool_name ~start_time result
   in
   match result, !submission_receipt with

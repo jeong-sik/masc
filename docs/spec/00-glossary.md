@@ -3113,8 +3113,8 @@ status: reference
   "지금 누가 들고 있는지" 를 알려면 `rule_id` 와 `current_assignee` 를 읽는다.
   응답 필드도 같은 구분을 지킨다. `current_assignee` 는 홀더이고, `requested_agent` 는
   그 전이를 요청한 쪽이라 홀더와 다를 수 있다(홀더가 아닌 에이전트가 `Release` 를
-  시도한 거절이 그 예이며, `stale_task_id_not_found`·`task_transition_invalid_state`
-  처럼 홀더와 무관한 거절에도 같은 이름으로 실린다). claim 관측 payload 의
+  시도한 거절이 그 예이며, `task_transition_invalid_state`·
+  `task_backlog_version_conflict` 처럼 홀더와 무관한 거절에도 같은 이름으로 실린다). claim 관측 payload 의
   `claimed_by` 는 claim 한 쪽을 가리키며 `todo_claim.winner_actor_id` 와 같은 이름이
   들어간다. 그러므로 세 필드를 한 이름으로 뭉뚱그리면 들고 있는 쪽과 요청한 쪽이
   뒤바뀐다.

@@ -1,5 +1,52 @@
 ## [Unreleased]
 
+## [0.83.37] - 2026-12-05
+
+### Added
+
+- The Artifacts tab shows whether a published artifact is shared outside, and an Admin can turn the sharing on or off there and copy the link. The draft editor says so while the artifact is shared, because publishing a revision then makes it public at once (#57155).
+- TUI: the Work Tasks table orders the Tasks in flight (the `Active` and
+  `Awaiting verification` chips) by how long each has been in its state and
+  shows that time in an age column. The cursor follows the Task it was on
+  when a refresh moves rows (#57224).
+- TUI: the Pulse attention card says on its bottom line when a read behind
+  its rows failed, is still out, was not sent or has aged, and its badge
+  turns critical when a read failed. A read that can no longer answer is
+  not counted as out (#57225).
+
+### Changed
+
+- The TUI talks to account servers only. A `/health` answer without
+  `account_mode: "Multi_account"` is a decode error, and the TUI no longer
+  probes the dashboard shell for a host identity, reads
+  `.masc/auth/admin.token`, or opens the MCP host observer stream (#57230).
+- `keeper_memory_search` records a `Retrieved` event for a fact that left Memory when `source=absorbed`, `dropped` or `all` returns it, so whether a shed fact was needed again can be counted; the event shape and readers are unchanged, and memory diff rows for facts that left now count those later searches (#57270).
+
+### Removed
+
+- The decoder branch that rebuilt the `runtime_exhausted` MASC internal-error
+  envelope from stored JSON, and `runtime_exhaustion_reason_of_json`, which
+  only it called. Nothing wrote that kind; the live store holds no such rows.
+  A stored envelope of this kind now reads as no typed error, as any unknown
+  kind does. The constructor and its encoder stay for the removal that
+  follows (#57259).
+
+### Fixed
+
+- The dashboard sends the session CSRF token with the changes it makes through `api/core.ts` (`post`, `put`, `patch`, `del`, `postControlPlane`); a signed-in browser used to get 403 from the server for them (#57154).
+- The dashboard decides whether a workspace `baseUrl` stays on the page's origin with the URL parser instead of the first characters; a value such as `/\host` used to pass as a path on this origin and then sent requests, with their CSRF header, to another host (#57199).
+- When another tab signs in again, the CSRF token the page holds goes stale and the server refuses every change; the legacy writers in `api/core.ts` (`post`, `put`, `patch`, `del`, `postControlPlane`) now read the session again and send the change once more with the current token, instead of failing until the page is reloaded (#57202).
+- The TUI opens the machine stream with the account credential. It opened
+  that stream without one, and the server checks `CanPlayMachine` on it (#57230).
+
+### Documentation
+
+- RFC `tui-slot-knows-the-read-it-waits-for` gains three stage-2 notes in
+  its open questions: how the executor's follow-up read looks on screen
+  after a second notice, that a retry carries no trace of the failed read
+  it follows, and why a change hiding the Work Inbox banner during a
+  re-read was not pushed. Stages 2 and 3 stay on hold (#57261).
+
 ## [0.83.36] - 2026-12-05
 
 ### Internal

@@ -107,47 +107,6 @@ let test_lossy_terminal_wire_never_manufactures_typed_cause () =
            (D.of_wire wire)))
 ;;
 
-let check_runtime_failure_reason raw_error expected_code =
-  let terminal = Legacy.of_code raw_error in
-  match Unified_types.registry_failure_reason_of_terminal_reason terminal ~raw_error ~terminal_error_origin:Unified_types.Terminal_error_not_from_a_candidate with
-  | Some (Registry.Provider_runtime_error { code; detail }) ->
-    Alcotest.(check string) "provider runtime code" expected_code code;
-    Alcotest.(check bool)
-      "detail preserves structured source"
-      true
-      (String.contains detail '{')
-  | Some other ->
-    Alcotest.failf
-      "expected Provider_runtime_error, got %s"
-      (Registry.failure_reason_to_string other)
-  | None -> Alcotest.fail "expected structured runtime failure reason"
-;;
-
-let test_registry_failure_reason_preserves_no_provider_runtime_reason () =
-  let raw_error =
-    "Internal error: [masc_agent_core_error] \
-     {\"kind\":\"runtime_exhausted\",\"runtime_id\":\"runtime.strict_tool_candidates\",\
-     \"reason\":\"no_providers_available\"}"
-  in
-  check_runtime_failure_reason
-    raw_error
-    "runtime_exhausted_no_providers_available"
-;;
-
-let test_registry_failure_reason_does_not_classify_free_form_detail () =
-  let raw_error =
-    Keeper_internal_error.core_error_of_masc_internal_error
-      (Keeper_internal_error.Runtime_exhausted
-         { runtime_id = "runtime.opaque_detail"
-         ; reason =
-             Keeper_internal_error.Other_detail
-               "connection refused; HTTP 429; wall-clock timeout"
-         })
-    |> Agent_core.Error.to_string
-  in
-  check_runtime_failure_reason raw_error "runtime_exhausted_provider_failure"
-;;
-
 let test_registry_failure_reason_preserves_typed_configuration_error () =
   let classify core_error =
     let raw_error = Agent_core.Error.to_string core_error in
@@ -400,14 +359,6 @@ let () =
         ] )
     ; ( "registry failure reason"
       , [ Alcotest.test_case
-            "structured runtime no-provider reason is preserved"
-            `Quick
-            test_registry_failure_reason_preserves_no_provider_runtime_reason
-        ; Alcotest.test_case
-            "free-form runtime detail stays generic"
-            `Quick
-            test_registry_failure_reason_does_not_classify_free_form_detail
-        ; Alcotest.test_case
             "typed configuration error stays typed"
             `Quick
             test_registry_failure_reason_preserves_typed_configuration_error

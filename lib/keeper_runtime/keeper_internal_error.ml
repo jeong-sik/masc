@@ -112,22 +112,6 @@ let runtime_exhaustion_reason_to_json = function
   | Session_conflict -> `String "session_conflict"
   | Other_detail msg -> `Assoc [ "tag", `String "other_detail"; "message", `String msg ]
 
-let runtime_exhaustion_reason_of_json = function
-  | `String "connection_refused" -> Some Connection_refused
-  | `String "dns_failure" -> Some Dns_failure
-  | `String "no_providers_available" -> Some No_providers_available
-  | `String "all_providers_failed" -> Some All_providers_failed
-  | `String "candidates_filtered_after_cycles" -> Some Candidates_filtered_after_cycles
-  | `String "session_conflict" -> Some Session_conflict
-  | `Assoc fields ->
-    (match List.assoc_opt "tag" fields with
-     | Some (`String "other_detail") ->
-       (match List.assoc_opt "message" fields with
-         | Some (`String msg) -> Some (Other_detail msg)
-         | _ -> None)
-     | _ -> None)
-  | _ -> None
-
 type accept_rejection_kind =
   | Accept_no_usable_progress
   | Accept_predicate_rejected
@@ -994,21 +978,6 @@ and parse_masc_internal_error_json (json : Yojson.Safe.t) :
   match json with
   | `Assoc fields -> (
       match List.assoc_opt "kind" fields with
-      | Some (`String "runtime_exhausted") -> (
-          match string_opt_of_assoc "runtime_id" json with
-          | Some runtime_id ->
-            let reason_opt =
-              match List.assoc_opt "reason"
-                      (match json with `Assoc fields -> fields | _ -> []) with
-              | Some json_val ->
-                  runtime_exhaustion_reason_of_json json_val
-              | None -> None
-            in
-            (match reason_opt with
-             | Some reason ->
-               Some (Runtime_exhausted { runtime_id; reason })
-             | None -> None)
-          | None -> None)
       | Some (`String "resumable_cli_session") -> (
           match string_opt_of_assoc "runtime_id" json, string_opt_of_assoc "detail" json with
           | Some runtime_id, Some detail ->

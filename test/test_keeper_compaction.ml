@@ -1392,8 +1392,12 @@ let test_only_accepted_acp_history_uses_keeper_turn_identity () =
   let compacted = ref false in
   let mark_compacted () = compacted := true in
   let unwritable_keeper = "acp-unwritable-history" in
+  (* A store that holds the tables under another version is refused; a file
+     with no tables at all is a new store and gets them. *)
   exec_all (Store.db_path ~keepers_dir ~keeper_id:unwritable_keeper)
-    [ "PRAGMA user_version = 999;" ];
+    [ "CREATE TABLE canonical_turns (seq INTEGER PRIMARY KEY);"
+    ; "PRAGMA user_version = 999;"
+    ];
   publish
     (prepare ~keeper_name:unwritable_keeper 1 "accepted but not saved" mark_compacted)
     (Ok ());

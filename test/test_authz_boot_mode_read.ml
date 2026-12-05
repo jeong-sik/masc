@@ -180,7 +180,7 @@ let test_check_config_without_the_lease () =
     write_config dirs {|{}|};
     check "no login client" (Ok ());
     write_config dirs {|{"account_mode":"Multi_account"}|};
-    let unknown = B.Config_unreadable {|auth_config_of_yojson: unknown field "account_mode"|} in
+    let unknown = B.Config_unreadable {|auth_config_of_yojson: unknown field "account_mode" (google, github)|} in
     check "a removed key" (Error unknown);
     check_decision
       "and the boot refuses it with the same reason"
@@ -261,23 +261,12 @@ let test_turned_off () =
   with_dirs (fun dirs ->
     bootstrap dirs;
     turn_off dirs;
-    (* A historical Off record refuses boot under every valid config, whether the
-       external store is intact or missing. *)
-    List.iter
-      (fun config ->
-         write_config dirs config;
-         check_decision "historical Off refuses boot" (Read.Stop (Read.Refuse (B.Accounts_turned_off, []))) dirs)
-      [ {|{}|}
-      ; {|{}|}
-      ];
+    write_config dirs {|{}|};
+    (* A historical Off record refuses boot whether the external store is
+       intact or missing. *)
+    check_decision "historical Off refuses boot" (Read.Stop (Read.Refuse (B.Accounts_turned_off, []))) dirs;
     Sys.remove dirs.store;
-    List.iter
-      (fun config ->
-         write_config dirs config;
-         check_decision "historical Off without store refuses boot" (Read.Stop (Read.Refuse (B.Accounts_turned_off, []))) dirs)
-      [ {|{}|}
-      ; {|{}|}
-      ])
+    check_decision "historical Off without store refuses boot" (Read.Stop (Read.Refuse (B.Accounts_turned_off, []))) dirs)
 ;;
 
 let test_install_record_lost () =
@@ -472,7 +461,7 @@ let test_boot_multi_account () =
           Alcotest.(check string) ("the reason of " ^ label) (B.refusal_to_string refusal) first)
       [ ( "a removed key"
         , {|{"enabled":false}|}
-        , B.Config_unreadable {|auth_config_of_yojson: unknown field "enabled"|} )
+        , B.Config_unreadable {|auth_config_of_yojson: unknown field "enabled" (google, github)|} )
       ; ( "a login client that does not decode"
         , {|{"github":{"client_id":""}}|}
         , B.Config_unreadable

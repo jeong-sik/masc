@@ -123,7 +123,13 @@ let validate_object_fields ~context ~names = function
       | [] -> Ok fields
       | (name, _) :: rest ->
         if not (List.mem name names)
-        then Error (Printf.sprintf "%s: unknown field %S" context name)
+        then
+          Error
+            (Printf.sprintf
+               "%s: unknown field %S (%s)"
+               context
+               name
+               (String.concat ", " names))
         else if List.mem name seen
         then Error (Printf.sprintf "%s: duplicate field %S" context name)
         else loop (name :: seen) rest

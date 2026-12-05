@@ -9,13 +9,13 @@ module Tool_spec = Tool_spec
 module Tool_dispatch = Tool_dispatch
 module Types = Masc_domain
 
-let strict_unknown_tool_denial_count ~agent_name ~tool_class =
+let unknown_tool_denial_count ~agent_name ~tool_class =
   Masc.Otel_metric_store.metric_value_or_zero
-    Masc.Otel_metric_store.metric_auth_strict_unknown_tool_denials
+    Masc.Otel_metric_store.metric_auth_unknown_tool_denials
     ~labels:[ ("agent_name", agent_name); ("tool_class", tool_class) ]
     ()
 
-let keeper_strict_auth_regression_tools =
+let keeper_tools_a_worker_may_call =
   [
     "tool_search_files";
     "tool_execute";
@@ -132,24 +132,24 @@ let authorize_tool ~agent_name ~role ~tool_name =
   Auth.authorize_tool_for_principal ~agent_name ~role
     ~pat_binding:Authz_types.Pat_binding.Not_pat ~tool_name
 
-let test_authorize_unknown_non_masc_tool_strict_denied () =
+let test_authorize_unknown_non_masc_tool_denied () =
   let before =
-    strict_unknown_tool_denial_count
+    unknown_tool_denial_count
       ~agent_name:"worker_agent" ~tool_class:"external"
   in
   match
     authorize_tool ~agent_name:"worker_agent" ~role:Masc_domain.Worker
       ~tool_name:"external_unknown_tool"
   with
-  | Ok () -> fail "unknown non-masc tool should be denied in strict mode"
+  | Ok () -> fail "unknown non-masc tool should be denied"
   | Error (Masc_domain.Auth (Masc_domain.Auth_error.Forbidden _)) ->
       check (float 0.0001) "denial counter increments"
         (before +. 1.0)
-        (strict_unknown_tool_denial_count
+        (unknown_tool_denial_count
            ~agent_name:"worker_agent" ~tool_class:"external")
   | Error e -> fail (Printf.sprintf "wrong error: %s" (Masc_domain.masc_error_to_string e))
 
-let test_authorize_retired_dotted_tool_prefixes_strict_denied () =
+let test_authorize_retired_dotted_tool_prefixes_denied () =
   List.iter
     (fun tool_name ->
        match
@@ -160,7 +160,7 @@ let test_authorize_retired_dotted_tool_prefixes_strict_denied () =
        | Error e -> fail (Masc_domain.masc_error_to_string e))
     [ "decision.unlisted_tool"; "experiment.unlisted_tool"; "client.unlisted_tool" ]
 
-let test_authorize_tool_known_keeper_tool_strict_worker_allowed () =
+let test_authorize_tool_known_keeper_tool_worker_allowed () =
   (match Tool_catalog.registered_metadata "masc_browser_session" with
    | Some metadata ->
      check bool "browser lifecycle requires write authority" true
@@ -174,7 +174,7 @@ let test_authorize_tool_known_keeper_tool_strict_worker_allowed () =
          | Ok () ->
              authorize_tool ~agent_name:"keeper-delta-agent"
                ~role:Masc_domain.Worker ~tool_name)
-      (Ok ()) keeper_strict_auth_regression_tools
+      (Ok ()) keeper_tools_a_worker_may_call
   in
   match result with
   | Ok () -> ()
@@ -213,13 +213,13 @@ let test_authorize_tool_enforces_catalog_permission () =
     [ "masc_start"; "masc_keeper_up"; "masc_keeper_reset"; "masc_keeper_down" ]
 ;;
 
-let test_authorize_tool_unknown_keeper_prefix_strict_denied () =
+let test_authorize_tool_unknown_keeper_prefix_denied () =
   let result =
     authorize_tool ~agent_name:"keeper-delta-agent"
       ~role:Masc_domain.Worker ~tool_name:"keeper_totally_fake"
   in
   match result with
-  | Ok () -> fail "unknown keeper_* prefix should not bypass strict auth"
+  | Ok () -> fail "unknown keeper_* prefix should not bypass the catalog"
   | Error (Masc_domain.Auth (Masc_domain.Auth_error.Forbidden _)) -> ()
   | Error e -> fail (Printf.sprintf "wrong error: %s" (Masc_domain.masc_error_to_string e))
 
@@ -246,17 +246,17 @@ let () =
       test_case "admin permissions" `Quick test_admin_permissions;
     ];
     "authorization", [
-      test_case "strict unknown non-masc tool denied"
-        `Quick test_authorize_unknown_non_masc_tool_strict_denied;
-      test_case "strict retired dotted tool prefixes denied"
-        `Quick test_authorize_retired_dotted_tool_prefixes_strict_denied;
-      test_case "strict known keeper tool allows worker"
-        `Quick test_authorize_tool_known_keeper_tool_strict_worker_allowed;
-      test_case "strict unknown internal tool denied"
+      test_case "unknown non-masc tool denied"
+        `Quick test_authorize_unknown_non_masc_tool_denied;
+      test_case "retired dotted tool prefixes denied"
+        `Quick test_authorize_retired_dotted_tool_prefixes_denied;
+      test_case "known keeper tool allows worker"
+        `Quick test_authorize_tool_known_keeper_tool_worker_allowed;
+      test_case "unknown internal tool denied"
         `Quick test_authorize_tool_unknown_internal_denied;
-      test_case "strict catalog permission enforced"
+      test_case "catalog permission enforced"
         `Quick test_authorize_tool_enforces_catalog_permission;
-      test_case "strict fake keeper prefix denied"
-        `Quick test_authorize_tool_unknown_keeper_prefix_strict_denied;
+      test_case "fake keeper prefix denied"
+        `Quick test_authorize_tool_unknown_keeper_prefix_denied;
     ];
   ]

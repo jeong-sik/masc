@@ -19,8 +19,9 @@ def rejected(code, message, status="failed_before_effect"):
 
 def source_action(record, fields=None):
     paging = {key: fields[key] for key in ("offset", "timing_offset", "bars_offset") if fields and key in fields}
+    source = {key: record[key] for key in ("part_id", "track_index") if key in record}
     return {"kind": "arrangement_source", "project_id": record["project_id"], "revision": record["expected_revision"],
-            "part_id": record["part_id"], "start_tick": record["start_tick"], "end_tick": record["end_tick"], **paging}
+            **source, "start_tick": record["start_tick"], "end_tick": record["end_tick"], **paging}
 
 
 class ArrangementRequests:
@@ -85,6 +86,8 @@ class ArrangementRequests:
         row = db.execute("SELECT draft_part_id, document FROM requests WHERE project = ? AND id = ?", key).fetchone()
         record = json.loads(row[1]) if row else None
         if kind == "request_arrangement":
+            if ("part_id" in fields) == ("track_index" in fields):
+                return rejected("invalid", "Choose a MIDI part or an audio track as the source")
             if record:
                 if any(record.get(k) != v for k, v in fields.items()):
                     return rejected("conflict", "This request ID already belongs to another selection")

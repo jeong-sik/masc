@@ -94,8 +94,9 @@ export function bindArrangementPort(assetUrl, lifetime) {
     const headers = await context(bound)
     const ids = JSON.stringify({ project_id, request_id })
     const operationId = await operationIdFor(current)
-    const message = 'Music Studio 편곡 요청입니다. music_get_arrangement를 다음 인자로 호출해 선택 구간, 원본 음표와 지시를 읽어주세요. ' +
-      ids + '\n베이스 파트를 music_propose_arrangement로 제출해 주세요. 작업자가 원곡과 비교해 듣고 적용합니다.'
+    const message = 'Music Studio 편곡 요청입니다. music_get_arrangement를 다음 인자로 호출해 선택 구간, 원본과 지시를 읽어주세요. ' +
+      ids + '\n원본이 오디오 트랙이면 music_read_waveform으로 그 구간의 소리를 읽을 수 있습니다. ' +
+      '요청한 파트를 music_propose_arrangement로 제출해 주세요. 작업자가 원곡과 비교해 듣고 적용합니다.'
     const response = await fetchAt('/api/v1/keepers/chat/stream', bound, { method: 'POST', headers: { ...headers, Accept: 'text/event-stream' },
       body: JSON.stringify({ name: current.keeper, expected_workspace: workspace, request_id: operationId, message }) })
     if (!response.ok) {

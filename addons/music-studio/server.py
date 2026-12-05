@@ -39,11 +39,13 @@ NAME = {**TEXT, "maxLength": 192}
 NOTE = closed({"tick": OFFSET, "duration": {**OFFSET, "minimum": 1}, "pitch": MIDI_BYTE,
                "velocity": {**MIDI_BYTE, "minimum": 1}})
 ARRANGEMENT_ID = {"project_id": TEXT, "request_id": NAME}
-ARRANGEMENT_PART = closed({"name": NAME, "program": MIDI_BYTE})
+ARRANGEMENT_PART = closed({"name": NAME, "program": MIDI_BYTE, "percussion": {"type": "boolean"}}, ["name"])
 ARRANGEMENT_NOTES = {"type": "array", "items": NOTE, "minItems": 1}
 ACTIONS = {
+    # The source is a MIDI part, or an audio track of a Cubase project.
     "request_arrangement": action("request_arrangement", {**ARRANGEMENT_ID, "expected_revision": TEXT, "part_id": TEXT,
-                                  "start_tick": OFFSET, "end_tick": OFFSET, "keeper": NAME, "instruction": TEXT}),
+                                  "track_index": OFFSET, "start_tick": OFFSET, "end_tick": OFFSET, "keeper": NAME,
+                                  "instruction": TEXT}, optional=("part_id", "track_index")),
     **{kind: action(kind, ARRANGEMENT_ID) for kind in ("get_arrangement", "apply_arrangement", "discard_arrangement")},
     "list_arrangements": action("list_arrangements", {"project_id": TEXT, "offset": OFFSET}, optional=("offset",)),
     "list": action("list", {"offset": OFFSET}, optional=("offset",)),
@@ -80,9 +82,10 @@ def arguments_of(kind):
 # Names on the public catalog describe music operations. The private port supplies identity.
 EXPORTS = {
     "music_get_arrangement": ("arrangement_source", closed({**ARRANGEMENT_ID, "offset": OFFSET, "timing_offset": OFFSET, "bars_offset": OFFSET}, list(ARRANGEMENT_ID)),
-                              "Read the assigned range and instructions. source.notes are overlapping notes in project ticks; source.timing gives active tempo/meter and changes; source.bars gives Guitar Pro score bars in playback order. Page each via its next_offset using offset, timing_offset, or bars_offset respectively."),
+                              "Read the assigned range and instructions. source.notes are overlapping notes in project ticks; source.timing gives active tempo/meter and changes; source.bars gives Guitar Pro score bars in playback order. Page each via its next_offset using offset, timing_offset, or bars_offset respectively. "
+                              "When the source is a Cubase audio track, source.events lists its events overlapping the range instead of notes; read its sound over the range with music_read_waveform and source.track.index."),
     "music_propose_arrangement": ("propose_arrangement", closed({**ARRANGEMENT_ID, "new_part": ARRANGEMENT_PART, "notes": ARRANGEMENT_NOTES}),
-                                  "Submit a new melodic MIDI part for audition. Supply absolute ticks wholly inside the assigned half-open range and a GM program. This does not save the song."),
+                                  "Submit a new MIDI part for audition. Supply absolute ticks wholly inside the assigned half-open range, and either a GM program or percussion:true for drums. This does not save the song."),
     "music_projects": ("shared_projects", closed({"offset": OFFSET}, []),
                        "List Studio project IDs shared with you. Use music_inspect for titles, tracks and revisions."),
     "music_inspect": ("inspect", arguments_of("inspect"),

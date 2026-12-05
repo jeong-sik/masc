@@ -28,10 +28,11 @@ afterEach(() => { close?.(); close = undefined; document.body.replaceChildren();
 
 type Song = Omit<typeof source, 'parts'> & { parts: { id: string; name: string; channel: number; notes: typeof source.tracks[number]['notes'] }[] }
 
-async function editor(song: Song = source, recordDiagnostic?: (event: string, outcome: string, reason: string) => Promise<void>, arrangements?: object) {
+async function editor(song: Song = source, recordDiagnostic?: (event: string, outcome: string, reason: string) => Promise<void>, arrangements?: object,
+  reply?: (req: { op: string }) => unknown) {
   const host = document.createElement('main')
   document.body.append(host)
-  const command = vi.fn(async (req: { op: string }) => req.op === 'list' ? { projects: [song] } : song)
+  const command = vi.fn(async (req: { op: string }) => reply?.(req) ?? (req.op === 'list' ? { projects: [song] } : song))
   close = mountStudio(host, { command, recordDiagnostic, arrangements, signal: new AbortController().signal, project: song.id,
     remember() {}, recall() {} })
   const field = (id: string) => host.querySelector<HTMLInputElement>('[data-el=' + id + ']')!
@@ -493,6 +494,110 @@ it('sends the selected bars and reopens the approved take while protecting pendi
   expect(k('range').textContent).toContain('2–4마디')
 })
 
+it('sends a Cubase audio track as the source of the selected bars', async () => {
+  const song = { ...source, kind: 'cubase', ticks: 7680 }
+  const arrangement = { tracks: [
+    { index: 0, name: 'Bass', kind: 'Instrument', events: [{}] },
+    { index: 1, name: 'Vox', kind: 'Audio', events: [{}] },
+    { index: 2, name: 'Empty', kind: 'Audio', events: [] },
+  ] }
+  let current: Record<string, unknown> | undefined
+  const action = vi.fn(async (kind: string, args: Record<string, unknown>) => {
+    if (kind === 'request_arrangement') current = { ...args, state: 'requested' }
+    if (kind === 'list_arrangements') return { items: current ? [current] : [], next_offset: null }
+    return current
+  })
+  const notify = vi.fn(async () => {})
+  const { field } = await editor(song, undefined, { action, notify }, req => req.op === 'arrangement' ? arrangement : undefined)
+  const lane = field('tracks').querySelector('canvas')!
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 35))
+  vi.spyOn(lane, 'getContext').mockReturnValue(null)
+  Object.defineProperty(lane, 'setPointerCapture', { value() {} })
+  pointer(lane, 'pointerdown', 112, 12)
+  pointer(lane, 'pointerup', 388, 12)
+  const panel = field('arrangePanel') as unknown as HTMLDetailsElement
+  panel.open = true
+  panel.dispatchEvent(new Event('toggle'))
+  const sourceSelect = panel.querySelector<HTMLSelectElement>('[data-k=source]')!
+  // Only audio tracks with events are offered, after the selected MIDI track.
+  await vi.waitFor(() => expect([...sourceSelect.options].map(o => o.textContent)).toEqual(['선택한 MIDI 트랙', '오디오 · Vox']))
+  sourceSelect.value = '1'
+  sourceSelect.dispatchEvent(new Event('change'))
+  expect(panel.querySelector('[data-k=range]')!.textContent).toBe('오디오 · Vox · 2–4마디')
+  const form = panel.querySelector('form')!
+  form.querySelector<HTMLInputElement>('[name=keeper]')!.value = 'music-sensei'
+  form.querySelector<HTMLInputElement>('[name=instruction]')!.value = '보컬 아래 드럼'
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({ track_index: 1, start_tick: 1920, end_tick: 7680 })))
+  expect(action.mock.calls.find(([kind]) => kind === 'request_arrangement')![1]).not.toHaveProperty('part_id')
+  await vi.waitFor(() => expect(panel.querySelector('[data-k=detail]')!.textContent).toContain('오디오 · Vox'))
+})
+
+it('sends bars by number from a Cubase song with only audio tracks, and keeps the chosen track across a save', async () => {
+  const panel = document.createElement('details')
+  document.body.append(panel)
+  const song = { ...source, kind: 'cubase', tracks: [], parts: [] }
+  let reads = 0
+  const action = vi.fn(async (kind: string, args: Record<string, unknown>) =>
+    kind === 'list_arrangements' ? { items: [], next_offset: null } : { ...args, state: 'requested' })
+  const notify = vi.fn(async () => {})
+  const audioTracks = vi.fn(async () => { reads++; return [{ index: 0, name: 'Vox' }, { index: 1, name: 'Click' }] })
+  const barsRange = (first: number, last: number) => first >= 1 && last >= first ? { startTick: (first - 1) * 1920, endTick: last * 1920, firstBar: first, lastBar: last } : null
+  const view = arrangementPanel(panel, { action, notify }, { active: () => true, stopAudition() {}, rangeLabel: () => '', audition: async () => true, audioTracks, barsRange })
+  close = () => view.close()
+  view.update(song, undefined, undefined, false, false)
+  panel.open = true
+  panel.dispatchEvent(new Event('toggle'))
+  const k = <T extends HTMLElement>(name: string) => panel.querySelector<T>('[data-k=' + name + ']')!
+  await vi.waitFor(() => expect(k<HTMLSelectElement>('source').options.length).toBe(3))
+  expect(k<HTMLButtonElement>('barsRow').hidden).toBe(true)
+  k<HTMLSelectElement>('source').value = '1'
+  k<HTMLSelectElement>('source').dispatchEvent(new Event('change'))
+  expect(k<HTMLElement>('barsRow').hidden).toBe(false)
+  k<HTMLInputElement>('fromBar').value = '2'
+  k<HTMLInputElement>('toBar').value = '3'
+  k<HTMLInputElement>('toBar').dispatchEvent(new Event('input'))
+  expect(k('range').textContent).toBe('오디오 · Click · 2–3마디')
+  // Saving makes a new revision: the list is read again and Click stays chosen.
+  view.update({ ...song, revision: 'r2' }, undefined, undefined, false, false)
+  await vi.waitFor(() => expect(reads).toBe(2))
+  await vi.waitFor(() => expect(k<HTMLSelectElement>('source').value).toBe('1'))
+  const form = panel.querySelector('form')!
+  form.querySelector<HTMLInputElement>('[name=keeper]')!.value = 'music-sensei'
+  form.querySelector<HTMLInputElement>('[name=instruction]')!.value = '클릭에 맞춘 드럼'
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({ track_index: 1, start_tick: 1920, end_tick: 5760, expected_revision: 'r2' })))
+})
+
+it('shows one list of audio tracks when an earlier read of it answers last', async () => {
+  const panel = document.createElement('details')
+  document.body.append(panel)
+  const song = { ...source, kind: 'cubase' }
+  const answers: Array<(tracks: Array<{ index: number, name: string }>) => void> = []
+  const audioTracks = () => new Promise<Array<{ index: number, name: string }>>(resolve => { answers.push(resolve) })
+  const view = arrangementPanel(panel, { action: vi.fn(async () => ({ items: [], next_offset: null })) },
+    { active: () => true, stopAudition() {}, rangeLabel: () => '', audition: async () => true, audioTracks })
+  close = () => view.close()
+  view.update(song, source.tracks[0], undefined, false, false)
+  view.update({ ...song, revision: 'r2' }, source.tracks[0], undefined, false, false)
+  // The newer revision's list answers first; the older one, which still had
+  // another track, answers last and is not shown.
+  answers[1]!([{ index: 1, name: 'Vox' }])
+  answers[0]!([{ index: 0, name: 'Old take' }, { index: 1, name: 'Vox' }])
+  const options = () => [...panel.querySelector<HTMLSelectElement>('[data-k=source]')!.options].map(o => o.textContent)
+  await vi.waitFor(() => expect(options()).toEqual(['선택한 MIDI 트랙', '오디오 · Vox']))
+  await new Promise(resolve => setTimeout(resolve, 20))
+  expect(options()).toEqual(['선택한 MIDI 트랙', '오디오 · Vox'])
+})
+
+it('offers no source choice for a song that is not a Cubase project', async () => {
+  const reply = vi.fn((_req: { op: string }) => undefined)
+  const { field } = await editor(source, undefined, { action: vi.fn(async () => ({ items: [], next_offset: null })) }, reply)
+  const panel = field('arrangePanel') as unknown as HTMLDetailsElement
+  expect(panel.querySelector<HTMLElement>('[data-k=sourceRow]')!.hidden).toBe(true)
+  expect(reply.mock.calls.some(([req]) => req.op === 'arrangement')).toBe(false)
+})
+
 it.each(['requested', 'proposed'])('rereads the take when the Keeper turn ends during a %s request', async state => {
   const row = { state: 'requested', keeper: 'music-sensei', project_id: 'riff', request_id: 'id',
     expected_revision: 'r1', part_id: 'track', instruction: '베이스 추가', start_tick: 0, end_tick: 1920 }
@@ -521,7 +626,7 @@ it.each(['requested', 'proposed'])('rereads the take when the Keeper turn ends d
 it('keeps an auditioned later-page request selected across refresh and stops audio on settlement or a failed exact read', async () => {
   const panel = document.createElement('details')
   document.body.append(panel)
-  const select = () => panel.querySelector('select')!
+  const select = () => panel.querySelector<HTMLSelectElement>('[data-k=history]')!
   const button = (key: string) => panel.querySelector<HTMLButtonElement>('[data-k=' + key + ']')!
   let state = 'proposed', failRead = false
   const row = (id: string) => ({ project_id: source.id, expected_revision: source.revision, request_id: id,

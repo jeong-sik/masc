@@ -249,9 +249,9 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
 
 ### 1.10 구성원이 읽는 것
 
-§1.8 이 못 본 것으로 적은 「로그인한 사람(Member)이 읽는 것」을 계정 서버에서 쟀다. 서버는 `~/me` 와 다른 작업 폴더에서 도는 0.83.38 이고 터널 뒤에 있다. 호스트와 작업 폴더 경로는 적지 않는다. 운영자(Admin)가 초대(`POST /api/v1/auth/invites`, 역할 `member`)를 만들었고 받는 사람이 Google 로 가입했다(2026-12-05 밤). 가입한 사람의 `GET /api/v1/auth/whoami` 는 `principal.kind` 가 `human`, `role` 이 `worker` 다(실측).
+§1.8 이 못 본 것으로 적은 「로그인한 사람(Member)이 읽는 것」을 계정 서버에서 쟀다. 서버는 `~/me` 와 다른 작업 폴더에서 도는 0.83.38 이고(측정을 시작하기 전에 `initialize` 응답의 `serverInfo.version` 으로 한 번 읽었다) 터널 뒤에 있다. 호스트와 작업 폴더 경로는 적지 않는다. 운영자(Admin)가 초대(`POST /api/v1/auth/invites`, 역할 `member`)를 만들었고 받는 사람이 Google 로 가입했다(2026-12-05 밤). 가입한 사람의 `GET /api/v1/auth/whoami` 는 `principal.kind` 가 `human`, `role` 이 `worker` 다(실측).
 
-구성원 열은 그 사람의 브라우저 세션이 아니라, 그 사람이 발급한 읽기 전용 PAT(effect `read_state` 하나)를 `Authorization: Bearer` 로 보낸 값이다. 운영자 열은 운영자 브라우저 세션이다. 세 열은 같은 읽기 목록 19행을 GET 으로 불렀다. 대상은 운영자가 쓴 Board 글 하나, wiki 페이지 하나, artifact 하나(공유 끔)다. 운영자 열과 자격 없음 열은 2026-12-05 에, 구성원 열은 2026-12-06 에 쟀다.
+구성원 열은 그 사람의 브라우저 세션이 아니라, 그 사람이 발급한 읽기 전용 PAT(effect `read_state` 하나)를 `Authorization: Bearer` 로 보낸 값이다. 운영자 열은 운영자 브라우저 세션이다. 세 열은 같은 읽기 목록 19행을 GET 으로 불렀다. 대상은 운영자가 쓴 Board 글 하나, wiki 페이지 하나, artifact 하나(공유 끔)다. 운영자 열과 자격 없음 열은 2026-12-05 에, 구성원 열은 2026-12-06 에 쟀다(날짜는 KST 다).
 
 | 읽기 (`GET`) | 운영자 세션 | 구성원 PAT | 자격 없음 |
 |---|---|---|---|

@@ -81,8 +81,9 @@ A token with `read_state` calls the tools that need only `read_state`, such as
    ```
 
    The other preset, **Read-Only**, holds `read_state` alone.
-   It calls `masc_whoami` and the server's tools that read, and the other
-   eight tools above refuse it. A script that issues a token itself
+   It calls `masc_whoami` and the server's tools that need only
+   `read_state`, and the other eight tools above refuse it. A script that
+   issues a token itself
    (`POST /api/v1/auth/pats`) sends the labels of `allowed_effects` in
    ascending order; another order is refused.
 
@@ -140,7 +141,7 @@ whose text holds your principal, your role and `"binding":{"kind":"pat",...}`.
 | 200 | A JSON-RPC answer. A tool that refused is still a 200, with `isError`. |
 | 202 | A notification was taken. |
 | 204 | `DELETE /mcp` ended the session. |
-| 400 | The body is not one JSON-RPC message, the `Accept` header does not take both `application/json` and `text/event-stream`, the MCP routing headers disagree with the body, or a method that needs a session came without `Mcp-Session-Id` (`POST`, `DELETE`) or with one that is not a valid id (`POST`). |
+| 400 | The body is not one JSON-RPC message, the `Accept` header does not take both `application/json` and `text/event-stream`, the MCP routing headers disagree with the body, a method that needs a session came without `Mcp-Session-Id` (`POST`, `DELETE`), or the `Mcp-Session-Id` it came with is not a valid id (`POST`, `DELETE`). |
 | 401 | No credential, or one the server does not take: a revoked or expired PAT, an old bearer such as `admin.token`. |
 | 403 | A browser session without the same origin or the CSRF token. |
 | 404 | A method that needs a session came with an `Mcp-Session-Id` the server does not have. Send `initialize` again. |

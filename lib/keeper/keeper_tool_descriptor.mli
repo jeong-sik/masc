@@ -76,8 +76,8 @@ type input_translation =
   | Identity of identity_validation
   | Shape_changing of { translate : Yojson.Safe.t -> Yojson.Safe.t }
 (** [Shape_changing] public input is validated once against the descriptor
-    schema, then translated. The translated shape is checked by the runtime
-    handler's typed boundary, not by the public schema again. *)
+    schema, then translated. The runtime handler reads the translated shape;
+    the public schema does not check it again. *)
 
 type runtime_handler =
   | Tool_lane_addon of Lane_addon_tool_export.t

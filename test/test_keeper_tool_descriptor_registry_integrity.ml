@@ -859,9 +859,10 @@ let test_translation_validation_policy_is_typed_for_all_descriptors () =
 ;;
 
 (* A call that carries every argument the declaration lists passes the one
-   public-schema check, and the translated shape names only declared
-   arguments. The argument list and each value's type come from the
-   descriptor schema, which the loader builds from the declaration. *)
+   public-schema check. The translation then drops the case flag, folds it
+   into the pattern, and passes every other argument through unchanged.
+   The argument list and each value's type come from the descriptor schema,
+   which the loader builds from the declaration. *)
 let test_grep_accepts_every_declared_argument () =
   let descriptor = required_public_descriptor "Grep" in
   let value_for name =
@@ -876,7 +877,8 @@ let test_grep_accepts_every_declared_argument () =
   in
   let declared = schema_property_names descriptor.input_schema in
   Alcotest.(check bool) "Grep declares arguments" true (declared <> []);
-  let input = `Assoc (List.map (fun name -> name, value_for name) declared) in
+  let fields = List.map (fun name -> name, value_for name) declared in
+  let input = `Assoc fields in
   match
     Resolution.prepare_model_input_for_descriptor
       ~tool_name:"Grep"
@@ -888,13 +890,29 @@ let test_grep_accepts_every_declared_argument () =
       "a call with every declared argument was rejected: %s"
       (Tool_result.data validation_result |> Yojson.Safe.to_string)
   | Ok (`Assoc translated) ->
+    Alcotest.(check bool)
+      "the case flag is not passed on"
+      false
+      (List.mem_assoc "-i" translated);
+    (match List.assoc_opt "pattern" translated, List.assoc_opt "pattern" fields with
+     | Some (`String got), Some (`String original) ->
+       Alcotest.(check string)
+         "a true case flag prefixes the pattern"
+         ("(?i)" ^ original)
+         got
+     | _ -> Alcotest.fail "pattern is missing or not a string");
     List.iter
-      (fun (key, _) ->
-         Alcotest.(check bool)
-           "translated key is declared"
-           true
-           (List.mem key declared))
-      translated
+      (fun (key, value) ->
+         if not (String.equal key "-i" || String.equal key "pattern")
+         then
+           match List.assoc_opt key translated with
+           | Some got ->
+             Alcotest.(check bool)
+               "another argument keeps its value"
+               true
+               (Yojson.Safe.equal value got)
+           | None -> Alcotest.failf "argument %s was dropped" key)
+      fields
   | Ok other ->
     Alcotest.failf
       "translated input is not an object: %s"

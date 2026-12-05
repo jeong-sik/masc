@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  summarizeCreditBalanceEntries,
   summarizeRuntimeCalls,
   analyzeWindowBurn,
   computeScopeImpact,
@@ -7,9 +8,7 @@ import {
   credentialSourceLabel,
   decodeRuntimeMetrics24h,
   enrichQuotaScopes,
-  filterAndSortQuotaScopes,
   formatDurationKo,
-  summarizeCreditBalancesByCurrency,
   summarizeScopeHistory,
 } from './quota-scope-view'
 import type {
@@ -306,33 +305,6 @@ describe('quota-scope-view', () => {
       resting: 1,
     })
 
-    // Default 'usable' filter hides the exhausted/resting scope immediately
-    expect(
-      filterAndSortQuotaScopes(enriched, { filter: 'usable', sort: 'default', query: '' }).map((i) => i.primaryProviderId),
-    ).toEqual(['codex_b', 'glm', 'vibe'])
-
-    // Utilization ascending -> lowest utilization (most headroom) first, null last
-    expect(
-      filterAndSortQuotaScopes(enriched, { filter: 'all', sort: 'util_asc', query: '' }).map((i) => i.primaryProviderId),
-    ).toEqual(['codex_b', 'glm', 'claude_exhausted', 'vibe'])
-
-    // Soonest reset first
-    expect(
-      filterAndSortQuotaScopes(enriched, { filter: 'all', sort: 'reset_soon', query: '' }).map((i) => i.primaryProviderId),
-    ).toEqual(['codex_b', 'glm', 'claude_exhausted', 'vibe'])
-
-    // Search matches account email and impacted keeper name
-    expect(
-      filterAndSortQuotaScopes(enriched, { filter: 'all', sort: 'default', query: 'ops-b@example' }).map((i) => i.primaryProviderId),
-    ).toEqual(['codex_b'])
-    expect(
-      filterAndSortQuotaScopes(enriched, { filter: 'all', sort: 'default', query: 'wkbl-data' }).map((i) => i.primaryProviderId),
-    ).toEqual(['codex_b'])
-    // Search matches where the credential lives
-    expect(
-      filterAndSortQuotaScopes(enriched, { filter: 'all', sort: 'default', query: 'CODEX_B_API_KEY' }).map((i) => i.primaryProviderId),
-    ).toEqual(['codex_b'])
-
     // Impact mapping
     const impact = computeScopeImpact(enriched[1]!.scopeRuntimes, lanes, assignments)
     expect(impact).toEqual({
@@ -486,33 +458,11 @@ describe('quota-scope-view', () => {
     })
 
     // Multi-currency totals never sum across currencies
-    expect(summarizeCreditBalancesByCurrency(enriched)).toEqual([
+    expect(summarizeCreditBalanceEntries(enriched).map((entry) => entry.formatted)).toEqual([
       '$74.75',
       'CNY 50.00',
       '2,500.75 credits',
     ])
-
-    // Default 'usable' hides xAI (missing key) and OpenRouter Empty ($0)
-    const visibleIds = filterAndSortQuotaScopes(enriched, {
-      filter: 'usable',
-      sort: 'default',
-      query: '',
-    }).map((i) => i.primaryProviderId)
-    expect(visibleIds).not.toContain('xai')
-    expect(visibleIds).not.toContain('openrouter_empty')
-    expect(visibleIds).toContain('codex')
-    expect(visibleIds).toContain('deepseek')
-    expect(visibleIds).toContain('openrouter')
-    expect(visibleIds).toContain('claude_overage')
-    expect(visibleIds).toContain('openai')
-
-    // Searching on the default 'usable' filter still finds unusable scopes (e.g. xAI / missing key)
-    const searchedMissing = filterAndSortQuotaScopes(enriched, {
-      filter: 'usable',
-      sort: 'default',
-      query: '자격 증명 미설정',
-    }).map((i) => i.primaryProviderId)
-    expect(searchedMissing).toEqual(['xai'])
   })
 
   it('handles counts_other_use, unclassified_limit, key caps, cumulative spend, Kimi booster, Ollama reset, and honest credential kinds', () => {
@@ -803,7 +753,7 @@ describe('quota-scope-view', () => {
     expect(byId.get('expired_rest')!.isUsable).toBe(true)
     expect(byId.get('expired_rest')!.isResting).toBe(false)
     expect(byId.get('ds_rmb')!.classification.badge).toBe('CNY 50.00')
-    expect(summarizeCreditBalancesByCurrency([byId.get('ds_rmb')!])).toEqual(['CNY 50.00'])
+    expect(summarizeCreditBalanceEntries([byId.get('ds_rmb')!]).map((entry) => entry.formatted)).toEqual(['CNY 50.00'])
   })
 
   it('joins each account to the runtimes the accounts read lists, not to every runtime of its provider', () => {

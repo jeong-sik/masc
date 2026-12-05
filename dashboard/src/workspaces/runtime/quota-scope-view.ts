@@ -22,8 +22,6 @@ import {
   type SetupAccountEmail,
 } from './types'
 
-export type QuotaScopeFilter = 'usable' | 'credits' | 'healthy_sub' | 'api_ready' | 'unusable' | 'all'
-export type QuotaScopeSort = 'default' | 'util_desc' | 'util_asc' | 'reset_soon' | 'name'
 export type QuotaGroupKey = 'credits' | 'healthy_sub' | 'api_ready' | 'unusable'
 
 export type UnusableReason =
@@ -694,12 +692,6 @@ export function summarizeCreditBalanceEntries(
     }))
 }
 
-export function summarizeCreditBalancesByCurrency(
-  items: readonly EnrichedQuotaScope[],
-): readonly string[] {
-  return summarizeCreditBalanceEntries(items).map((entry) => entry.formatted)
-}
-
 /** Joins each account to the runtimes the accounts read lists for it
  *  (`runtime_ids`). A listed id the runtime document does not hold (the two
  *  documents are two reads) joins nothing. */
@@ -833,13 +825,6 @@ function compareNullableAsc(a: number | null, b: number | null): number {
   return 0
 }
 
-function compareNullableDesc(a: number | null, b: number | null): number {
-  if (a !== null && b !== null) return b - a
-  if (a !== null) return -1
-  if (b !== null) return 1
-  return 0
-}
-
 export function compareDefaultQuotaScopeOrder(a: EnrichedQuotaScope, b: EnrichedQuotaScope): number {
   const rankDiff = groupRank(a.group) - groupRank(b.group)
   if (rankDiff !== 0) return rankDiff
@@ -857,63 +842,4 @@ export function compareDefaultQuotaScopeOrder(a: EnrichedQuotaScope, b: Enriched
       return compareNullableAsc(a.soonestResetSec, b.soonestResetSec)
         || a.displayName.localeCompare(b.displayName)
   }
-}
-
-export function compareQuotaScopes(
-  a: EnrichedQuotaScope,
-  b: EnrichedQuotaScope,
-  sort: QuotaScopeSort,
-): number {
-  switch (sort) {
-    case 'util_desc':
-      return compareNullableDesc(a.maxPct, b.maxPct) || a.displayName.localeCompare(b.displayName)
-    case 'util_asc':
-      return compareNullableAsc(a.maxPct, b.maxPct) || a.displayName.localeCompare(b.displayName)
-    case 'reset_soon':
-      return compareNullableAsc(a.soonestResetSec, b.soonestResetSec) || a.displayName.localeCompare(b.displayName)
-    case 'name':
-      return a.displayName.localeCompare(b.displayName) || a.scope.scope.localeCompare(b.scope.scope)
-    case 'default':
-    default:
-      return compareDefaultQuotaScopeOrder(a, b)
-  }
-}
-
-export function filterAndSortQuotaScopes(
-  items: readonly EnrichedQuotaScope[],
-  opts: {
-    readonly filter: QuotaScopeFilter
-    readonly sort: QuotaScopeSort
-    readonly query: string
-  },
-): readonly EnrichedQuotaScope[] {
-  const needle = opts.query.trim().toLowerCase()
-  const filtered = items.filter((item) => {
-    // When searching on the default 'usable' tab, include unusable scopes so
-    // operators can directly search for missing/refused/exhausted providers.
-    if (opts.filter === 'usable' && needle.length === 0 && !item.isUsable) return false
-    if (opts.filter === 'credits' && item.group !== 'credits') return false
-    if (opts.filter === 'healthy_sub' && item.group !== 'healthy_sub') return false
-    if (opts.filter === 'api_ready' && item.group !== 'api_ready') return false
-    if (opts.filter === 'unusable' && item.group !== 'unusable') return false
-    if (needle.length > 0) {
-      const haystacks = [
-        item.displayName,
-        item.scope.scope,
-        item.credentialSourceLabel,
-        ...item.scope.providers.map((p) => p.id),
-        ...item.scope.providers.map((p) => p.display_name),
-        ...item.accountLines,
-        ...item.creditHighlights,
-        ...(item.apiUnreportedKind !== null ? [apiUnreportedBadgeLabel(item.apiUnreportedKind)] : []),
-        ...item.impact.keepers,
-        ...item.impact.laneIds,
-        ...(item.usability.kind === 'unusable' ? [unusableReasonLabel(item.usability.reason)] : []),
-      ]
-      if (!haystacks.some((h) => h.toLowerCase().includes(needle))) return false
-    }
-    return true
-  })
-
-  return [...filtered].sort((a, b) => compareQuotaScopes(a, b, opts.sort))
 }

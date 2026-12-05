@@ -442,9 +442,35 @@ type schedule_turn_result =
   | Turn_completed | Turn_checkpointed | Turn_input_required | Turn_cancelled
   | Turn_skipped | Turn_failed | Turn_rested
 
-type schedule_reaction_stage =
-  | Reaction_arrived | Reaction_started | Reaction_finished
-  | Reaction_acked | Reaction_cancelled | Reaction_conflict | Reaction_unobserved
+type schedule_reaction_stage = Schedule_contract_values.reaction_projection_status =
+  | Reaction_conflicting_terminal_evidence
+  | Reaction_matched_terminal_cancelled
+  | Reaction_matched_consumed_ack
+  | Reaction_matched_turn_finished
+  | Reaction_matched_turn_started
+  | Reaction_matched_stimulus
+  | Reaction_not_found
+  | Reaction_quarantined
+  | Reaction_read_error
+  | Reaction_missing_stimulus_id
+  | Reaction_invalid_stimulus_id
+  | Reaction_unrecognized_receipt
+(** The server's own words for [keeper_reaction_evidence.projection_status]:
+    one definition writes them on the row and reads them here. *)
+
+type schedule_queue_status = Schedule_contract_values.queue_projection_status =
+  | Queue_matched_pending
+  | Queue_retained_terminal_wake
+  | Queue_withdrawn_at_cancel
+  | Queue_not_found
+  | Queue_matched_terminal_completed
+  | Queue_matched_terminal_cancelled
+  | Queue_terminal_projection_pending
+  | Queue_transfer_projection_pending
+  | Queue_evidence_invalid
+  | Queue_read_error
+  | Queue_unrecognized_receipt
+(** The server's own words for [keeper_queue_evidence.projection_status]. *)
 
 type schedule_reaction = {
   stage : schedule_reaction_stage;
@@ -473,7 +499,7 @@ type schedule_observation = {
   scheduled_by : string option;
   payload_text : schedule_payload_text option;
   last_run : schedule_run option;
-  pending_in_queue : bool;
+  queue : schedule_queue_status option;
   hold_reason : string option;
 }
 

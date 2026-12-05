@@ -62,11 +62,23 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                     Option.bind observation.last_run (fun run -> run.reaction))
                 in
                 match reaction with
-                | Some r when r.stage = Wire_work.Reaction_finished || r.stage = Wire_work.Reaction_acked ->
-                    if r.outcome = Some Wire_work.Turn_completed then finished + 1, failed
-                    else if r.outcome = Some Wire_work.Turn_failed then finished, failed + 1
-                    else finished, failed
-                | Some _ | None -> finished, failed)
+                | None -> finished, failed
+                | Some r ->
+                    (match r.stage with
+                     | Wire_work.Reaction_matched_turn_finished | Wire_work.Reaction_matched_consumed_ack ->
+                         if r.outcome = Some Wire_work.Turn_completed then finished + 1, failed
+                         else if r.outcome = Some Wire_work.Turn_failed then finished, failed + 1
+                         else finished, failed
+                     | Wire_work.Reaction_conflicting_terminal_evidence
+                     | Wire_work.Reaction_matched_terminal_cancelled
+                     | Wire_work.Reaction_matched_turn_started
+                     | Wire_work.Reaction_matched_stimulus
+                     | Wire_work.Reaction_not_found
+                     | Wire_work.Reaction_quarantined
+                     | Wire_work.Reaction_read_error
+                     | Wire_work.Reaction_missing_stimulus_id
+                     | Wire_work.Reaction_invalid_stimulus_id
+                     | Wire_work.Reaction_unrecognized_receipt -> finished, failed))
               (0, 0) page.rows
           in
           Some

@@ -32,36 +32,71 @@ let dispatch_label say = function
   | Wake_running -> say ~ko:"전달 시도 중" ~en:"Dispatch running"
   | Wake_never -> say ~ko:"회차 기록 없음" ~en:"No recorded runs"
 
+(* What the Keeper's event queue holds for a succeeded wake. Reached when the
+   reaction ledger recorded nothing past the stimulus, or has no row. *)
+let queue_label say row (queue : schedule_queue_status option) =
+  match queue with
+  | None -> dispatch_label say row.last_disposition, Theme.Status_attention
+  | Some Queue_matched_pending ->
+      say ~ko:"Keeper 큐 대기" ~en:"Waiting in Keeper queue", Theme.Status_attention
+  | Some (Queue_retained_terminal_wake | Queue_withdrawn_at_cancel | Queue_matched_terminal_cancelled) ->
+      say ~ko:"큐에서 취소" ~en:"Queue cancelled", Theme.Status_historical
+  | Some Queue_matched_terminal_completed ->
+      say ~ko:"큐 처리 확인" ~en:"Queue ACK recorded", Theme.Status_active
+  | Some Queue_not_found ->
+      say ~ko:"전달 성공 · 턴 확인 전" ~en:"Dispatched · turn not yet seen", Theme.Status_attention
+  | Some Queue_terminal_projection_pending ->
+      say ~ko:"큐 종료 기록 반영 중" ~en:"Queue close being recorded", Theme.Status_active
+  | Some Queue_transfer_projection_pending ->
+      say ~ko:"다른 Keeper 로 옮기는 중" ~en:"Moving to another Keeper", Theme.Status_active
+  | Some Queue_evidence_invalid ->
+      say ~ko:"큐 기록 불일치" ~en:"Queue record mismatch", Theme.Status_attention
+  | Some Queue_read_error ->
+      say ~ko:"큐 조회 실패" ~en:"Queue read failed", Theme.Status_attention
+  | Some Queue_unrecognized_receipt ->
+      say ~ko:"전달 영수증 해석 실패" ~en:"Dispatch receipt unreadable", Theme.Status_attention
+
 let last_run_label ~lang row =
   let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
-  let pending = Option.exists (fun o -> o.pending_in_queue) row.observation in
+  let queue = Option.bind row.observation (fun o -> o.queue) in
   let reaction = Option.bind row.observation (fun o -> Option.bind o.last_run (fun run -> run.reaction)) in
   match row.last_disposition, reaction with
   | Wake_failed _, _ -> dispatch_label say row.last_disposition, Theme.Status_critical
   | Wake_running, _ -> dispatch_label say row.last_disposition, Theme.Status_attention
   | Wake_never, _ -> dispatch_label say row.last_disposition, Theme.Status_historical
-  | Wake_succeeded, Some { stage = Reaction_conflict; _ } ->
-      say ~ko:"종료 기록 충돌" ~en:"Conflicting records", Theme.Status_attention
-  | Wake_succeeded, Some { stage = Reaction_acked; outcome; _ } ->
-      (match outcome with
-      | Some Turn_completed -> turn_label say outcome, Theme.Status_ok
-      | Some Turn_failed -> turn_label say outcome, Theme.Status_critical
-      | Some (Turn_checkpointed | Turn_input_required | Turn_cancelled | Turn_skipped | Turn_rested) ->
-          turn_label say outcome, Theme.Status_attention
-      | None -> say ~ko:"큐 처리 확인" ~en:"Queue ACK recorded", Theme.Status_active)
-  | Wake_succeeded, Some { stage = Reaction_cancelled; _ } ->
-      say ~ko:"큐에서 취소" ~en:"Queue cancelled", Theme.Status_historical
-  | Wake_succeeded, Some { stage = Reaction_finished; outcome; _ } ->
-      turn_label say outcome,
-      (match outcome with
-       | Some Turn_failed -> Theme.Status_critical
-       | Some (Turn_completed | Turn_checkpointed | Turn_input_required
-              | Turn_cancelled | Turn_skipped | Turn_rested) | None -> Theme.Status_attention)
-  | Wake_succeeded, Some { stage = Reaction_started; _ } ->
-      say ~ko:"턴 시작 관측" ~en:"Turn start observed", Theme.Status_attention
-  | Wake_succeeded, (Some { stage = (Reaction_arrived | Reaction_unobserved); _ } | None) ->
-      if pending then say ~ko:"Keeper 큐 대기" ~en:"Waiting in Keeper queue", Theme.Status_attention
-      else dispatch_label say row.last_disposition, Theme.Status_attention
+  | Wake_succeeded, None -> queue_label say row queue
+  | Wake_succeeded, Some { stage; outcome; _ } ->
+      (match stage with
+      | Reaction_conflicting_terminal_evidence ->
+          say ~ko:"종료 기록 충돌" ~en:"Conflicting records", Theme.Status_attention
+      | Reaction_matched_terminal_cancelled ->
+          say ~ko:"큐에서 취소" ~en:"Queue cancelled", Theme.Status_historical
+      | Reaction_matched_consumed_ack ->
+          (match outcome with
+          | Some Turn_completed -> turn_label say outcome, Theme.Status_ok
+          | Some Turn_failed -> turn_label say outcome, Theme.Status_critical
+          | Some (Turn_checkpointed | Turn_input_required | Turn_cancelled | Turn_skipped | Turn_rested) ->
+              turn_label say outcome, Theme.Status_attention
+          | None -> say ~ko:"큐 처리 확인" ~en:"Queue ACK recorded", Theme.Status_active)
+      | Reaction_matched_turn_finished ->
+          turn_label say outcome,
+          (match outcome with
+           | Some Turn_failed -> Theme.Status_critical
+           | Some (Turn_completed | Turn_checkpointed | Turn_input_required
+                  | Turn_cancelled | Turn_skipped | Turn_rested) | None -> Theme.Status_attention)
+      | Reaction_matched_turn_started ->
+          say ~ko:"턴 시작 관측" ~en:"Turn start observed", Theme.Status_attention
+      | Reaction_quarantined ->
+          say ~ko:"반응 기록 해석 실패" ~en:"Reaction record unreadable", Theme.Status_attention
+      | Reaction_read_error ->
+          say ~ko:"반응 기록 조회 실패" ~en:"Reaction record read failed", Theme.Status_attention
+      | Reaction_missing_stimulus_id ->
+          say ~ko:"반응 추적 불가 · ID 없음" ~en:"Reaction untraceable · no id", Theme.Status_attention
+      | Reaction_invalid_stimulus_id ->
+          say ~ko:"반응 추적 불가 · ID 오류" ~en:"Reaction untraceable · bad id", Theme.Status_attention
+      | Reaction_unrecognized_receipt ->
+          say ~ko:"전달 영수증 해석 실패" ~en:"Dispatch receipt unreadable", Theme.Status_attention
+      | Reaction_matched_stimulus | Reaction_not_found -> queue_label say row queue)
 
 let lines ~lang ~tz_offset_sec ~width ~show_history row work =
   let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
@@ -108,12 +143,19 @@ let lines ~lang ~tz_offset_sec ~width ~show_history row work =
   let timeline run =
     let evidence =
       match run.reaction with
-      | Some ({ stage = (Reaction_started | Reaction_finished | Reaction_acked | Reaction_cancelled); _ } as r) ->
-          [ say ~ko:"Keeper 턴 시작" ~en:"Keeper turn started", r.turn_started_at;
-            turn_label say r.outcome, r.turn_finished_at;
-            say ~ko:"큐 처리 확인" ~en:"Queue ACK recorded", r.acked_at;
-            say ~ko:"큐 취소" ~en:"Queue cancelled", r.cancelled_at ]
-      | Some { stage = (Reaction_arrived | Reaction_conflict | Reaction_unobserved); _ } | None -> []
+      | Some ({ stage; _ } as r) ->
+          (match stage with
+           | Reaction_matched_turn_started | Reaction_matched_turn_finished
+           | Reaction_matched_consumed_ack | Reaction_matched_terminal_cancelled ->
+               [ say ~ko:"Keeper 턴 시작" ~en:"Keeper turn started", r.turn_started_at;
+                 turn_label say r.outcome, r.turn_finished_at;
+                 say ~ko:"큐 처리 확인" ~en:"Queue ACK recorded", r.acked_at;
+                 say ~ko:"큐 취소" ~en:"Queue cancelled", r.cancelled_at ]
+           | Reaction_conflicting_terminal_evidence | Reaction_matched_stimulus
+           | Reaction_not_found | Reaction_quarantined | Reaction_read_error
+           | Reaction_missing_stimulus_id | Reaction_invalid_stimulus_id
+           | Reaction_unrecognized_receipt -> [])
+      | None -> []
     in
     let events =
       [ say ~ko:"회차 예정" ~en:"Run due", run.planned_at;

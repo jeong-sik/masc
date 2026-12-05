@@ -12,6 +12,16 @@ module Ctx = Server_auth_context
 (* The dashboard routes below answer only a server that finished starting. *)
 let () = Masc.Server_startup_state.mark_state_ready () |> Result.get_ok
 
+(* The route test registers a fusion run in the process-wide registry. The
+   registry can be installed once per process and never swapped back, so this
+   executable installs a fresh one before any test runs: the run lives only in
+   a registry this file owns. *)
+let () =
+  match Fusion_run_registry.install_global (Fusion_run_registry.create ()) with
+  | Ok () -> ()
+  | Error Fusion_run_registry.Already_installed ->
+    failwith "a fusion run registry was installed before this test module started"
+
 let readers = testable Readers.pp_operator_keepers Readers.equal_operator_keepers
 let operator_keeper = "operator-pool-fixture"
 let chat_path = "/api/v1/keepers/" ^ operator_keeper ^ "/chat/history"
@@ -266,6 +276,28 @@ let test_a_pat_without_read_state_stays_outside_the_pool () =
     check bool "the same PAT without Read_state does not" false (reads_with without_read_state)
 ;;
 
+(* A Player never reaches the pool through a route: the gate's Read_auth
+   refuses it first. The judgment itself must refuse one too, so a Player
+   caller is judged directly. *)
+let test_a_player_stays_outside_the_pool () =
+  with_pool (Published (keeper_readers "everyone")) @@ fun fx ->
+  match decide ~scope:Ctx.Private_read (Masc_test_rbac_fixture.worker_headers fx) with
+  | Error (_ : Server_auth_gate_wrappers.keeper_access_refusal) ->
+    fail "the Member session was refused under everyone"
+  | Ok (member, state) ->
+    let reads_with (who : Masc.Auth_gate.authenticated) =
+      Ctx.can_read_keeper_private ~state who ~keeper:operator_keeper
+    in
+    let player =
+      { member with
+        Masc.Auth_gate.principal = Authz_types.Principal.Human fx.player_user_id
+      ; role = Masc_domain.Player
+      }
+    in
+    check bool "the Member session reads" true (reads_with member);
+    check bool "a Player caller does not" false (reads_with player)
+;;
+
 (* The routes judge with the caller the request binds: a route that read for
    everyone would show a Member the Operator Keeper's run and projection under
    "admins". *)
@@ -444,6 +476,8 @@ let () =
             test_a_member_reads_an_operator_keeper_only_with_everyone
         ; test_case "a PAT without Read_state stays outside the pool" `Quick
             test_a_pat_without_read_state_stays_outside_the_pool
+        ; test_case "a Player stays outside the pool" `Quick
+            test_a_player_stays_outside_the_pool
         ] )
     ; ( "routes"
       , [ test_case "the routes read with the request's caller" `Quick

@@ -43,14 +43,12 @@ let apple_listing_rows raw =
              (match apple_listing_row_id fields with
               | None -> Error "container list has a row without a container id"
               | Some id ->
+                (* Any state but running is not live for a lookup by name. *)
                 let state =
-                  match List.assoc_opt "status" fields with
-                  | Some (`Assoc status) ->
-                    (match List.assoc_opt "state" status with
-                     | Some (`String state) ->
-                       if String.equal state "running" then Listed_running else Listed_stopped
-                     | Some _ | None -> Listed_state_unreported)
-                  | Some _ | None -> Listed_state_unreported
+                  match Keeper_microvm_inventory_json.apple_state_of_row fields with
+                  | Keeper_microvm_inventory_json.Apple_running -> Listed_running
+                  | Keeper_microvm_inventory_json.(Apple_stopped | Apple_other_state _) -> Listed_stopped
+                  | Keeper_microvm_inventory_json.Apple_state_unreported -> Listed_state_unreported
                 in
                 Ok ((id, state) :: rows))
            | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) ->

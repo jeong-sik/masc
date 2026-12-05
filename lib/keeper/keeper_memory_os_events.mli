@@ -20,8 +20,10 @@
 type event_kind =
   | Retrieved of { query : string }
   (** The fact was among the results [keeper_memory_search] or
-      [keeper_memory_select] returned for [query]. Assessment without delivery
-      does not create a retrieval event. *)
+      [keeper_memory_select] returned for [query]. A fact that left Memory is
+      retrieved too when a search over what left ([source=absorbed],
+      [dropped] or [all]) returns it. Assessment without delivery does not
+      create a retrieval event. *)
 
 type event =
   { recorded_at : float (** Unix seconds, the producer's clock. *)

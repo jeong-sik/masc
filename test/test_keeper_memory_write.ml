@@ -3612,6 +3612,41 @@ let test_search_records_a_retrieval_per_ordinary_match () =
   | _ -> Alcotest.fail "expected one decision-log line per search"
 ;;
 
+(* A fact that left Memory and comes back in a search answer is retrieved
+   like a current one: source=absorbed, source=dropped and source=all record
+   it, so whether a fact was needed after it left can be counted (RFC
+   a-memory-found-after-it-left-is-recorded-as-found). A miss records
+   nothing. *)
+let test_search_records_a_retrieval_of_a_fact_that_left () =
+  with_temp_dir @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "left-search-events" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let ordinary = fact "west deployment" in
+  let retired = fact "west legacy plan" and removed = fact "west discarded plan" in
+  replace_current_facts ~keepers_dir ~keeper_id:meta.name [ ordinary; retired; removed ];
+  let id = Masc.Keeper_memory_os_types.memory_id in
+  supersede_tool ~config ~meta ~old:(id retired) "use the new plan";
+  ignore (retract_tool ~config ~meta
+    ~args:(make_retract_args ~memory_id:(id removed) ~reason:"discarded"));
+  let recorded () =
+    List.map (fun (e : Events.event) -> e.memory_id) (events_for ~keepers_dir ~keeper_id:meta.name) in
+  (* The ids one search adds to the sidecar, sorted: the answer order is
+     tested elsewhere. *)
+  let search source query =
+    let before = List.length (recorded ()) in
+    ignore (Runtime.keeper_memory_search_json ~config ~meta ~ctx_work:(empty_ctx ())
+      ~args:(`Assoc [ "source", `String source; "query", `String query ]));
+    List.filteri (fun index _ -> index >= before) (recorded ()) |> List.sort String.compare in
+  Alcotest.(check (list string)) "an absorbed fact in the answer is retrieved"
+    [ id retired ] (search "absorbed" "west");
+  Alcotest.(check (list string)) "a dropped fact in the answer is retrieved"
+    [ id removed ] (search "dropped" "west");
+  Alcotest.(check (list string)) "source=all records current and left facts alike"
+    (List.sort String.compare [ id ordinary; id retired; id removed ]) (search "all" "west");
+  Alcotest.(check (list string)) "a miss records nothing" [] (search "dropped" "nothing here")
+;;
+
 (* A successful retract records removal in its own journal row, which
    outlives the fact; it writes no sidecar event (#37433). A retract of an id
    no fact has records nothing. *)
@@ -4449,6 +4484,10 @@ let () =
             "search records a retrieval per ordinary match"
             `Quick
             test_search_records_a_retrieval_per_ordinary_match
+        ; tool_case
+            "search records a retrieval of a fact that left"
+            `Quick
+            test_search_records_a_retrieval_of_a_fact_that_left
         ; tool_case
             "retract records removal and survives re-adding the claim"
             `Quick

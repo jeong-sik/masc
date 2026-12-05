@@ -11,21 +11,33 @@
 
 (** {1 Hardening — security policy and resource limits} *)
 module Hardening : sig
+  (** The four limits below are [runtime.toml] settings under [[sandbox]]. Their
+      defaults are in the runtime.toml this build carries. A process that never
+      runs the boot load, such as a test executable, reads the [*_env] name. *)
+
+  val pids_limit_env : string
+  val pids_limit_toml_key : string
+
   val pids_limit : unit -> int
-  (** Docker [--pids-limit].  Floored at 32.
-      Env: [MASC_KEEPER_SANDBOX_PIDS_LIMIT].  Default: 128. *)
+  (** Docker [--pids-limit].  Floored at 32. *)
+
+  val nofile_limit_env : string
+  val nofile_limit_toml_key : string
 
   val nofile_limit : unit -> int
-  (** Soft and hard [nofile] inside the container.  Floored at 1024.
-      Env: [MASC_KEEPER_SANDBOX_NOFILE_LIMIT].  Default: 245760. *)
+  (** Soft and hard [nofile] inside the container.  Floored at 1024. *)
+
+  val memory_env : string
+  val memory_toml_key : string
 
   val memory : unit -> string
-  (** Docker [--memory] string (e.g. ["2g"], ["512m"]).
-      Env: [MASC_KEEPER_SANDBOX_MEMORY].  Default: ["2g"]. *)
+  (** Docker [--memory] string (e.g. ["2g"], ["512m"]). *)
+
+  val tmpfs_size_env : string
+  val tmpfs_size_toml_key : string
 
   val tmpfs_size : unit -> string
-  (** Writable [/tmp] tmpfs size inside the read-only rootfs.
-      Env: [MASC_KEEPER_SANDBOX_TMPFS_SIZE].  Default: ["256m"]. *)
+  (** Writable [/tmp] tmpfs size inside the read-only rootfs. *)
 
   val relax_fs : unit -> bool
   (** When true, omit [--read-only] and drop [/tmp]'s [noexec] bit.
@@ -55,10 +67,15 @@ end
 
 (** {1 Runtime — image and execution mode} *)
 module Runtime : sig
+  val microvm_remove_timeout_sec_env : string
+  val microvm_remove_timeout_sec_toml_key : string
+
   val microvm_remove_timeout_sec : unit -> float
-  (** How long to wait for a microvm guest to be removed. Removing one is a
-      VM shutdown: measured at 63-67s, against a Cleanup_rm bucket of 10s and
-      an Io bucket of 30s that were both sized for docker. *)
+  (** How long to wait for a microvm guest to be removed, floored at 30s.
+      Removing one is a VM shutdown: measured at 63-67s, against a Cleanup_rm
+      bucket of 10s and an Io bucket of 30s that were both sized for docker.
+      [runtime.toml] [sandbox.microvm_remove_timeout_sec]; the default is in
+      the runtime.toml this build carries. *)
 
   (** Why a text cannot be a guest's nameserver. Each case is an address that
       means something on the host and nothing inside the guest. *)
@@ -161,24 +178,34 @@ module Runtime : sig
       {!microvm_cpus} for the rest. The boot and the sandbox status both ask
       this, so what the dashboard shows is what the guest was given. *)
 
+  val microvm_work_volume_size_env : string
+  val microvm_work_volume_size_toml_key : string
+
   val microvm_work_volume_size : unit -> string
-  (** [MASC_KEEPER_MICROVM_WORK_VOLUME_SIZE], default [256g]. Ceiling of the
-      per-keeper work volume that holds the keeper's working tree;
-      the image is sparse. *)
+  (** Ceiling of the per-keeper work volume that holds the keeper's working
+      tree; the image is sparse. [runtime.toml]
+      [sandbox.microvm_work_volume_size]; the default is in the runtime.toml
+      this build carries. *)
+
+  val microvm_build_volume_size_env : string
+  val microvm_build_volume_size_toml_key : string
 
   val microvm_build_volume_size : unit -> string
-  (** [MASC_KEEPER_MICROVM_BUILD_VOLUME_SIZE], default [128g], sized against
-      one keeper's measured 87 GB of [_build] across three checkouts.
-      Ceiling of the per-keeper build volume that holds derived [_build]
-      output,
-      `Apple_container` only; the image is sparse. *)
+  (** Ceiling of the per-keeper build volume that holds derived [_build]
+      output, `Apple_container` only; the image is sparse. The default was
+      sized against one keeper's measured 87 GB of [_build] across three
+      checkouts. [runtime.toml] [sandbox.microvm_build_volume_size]; the
+      default is in the runtime.toml this build carries. *)
+
+  val docker_playground_container_root_env : string
+  val docker_playground_container_root_toml_key : string
 
   val docker_playground_container_root : unit -> string
   (** Container-side root under which keeper playground bundles are
       mounted.  Host [<base_path>/.masc/playground/<keeper>/…] maps to
       [<container_playground_root>/<keeper>/…] inside the container.
-      Env: [MASC_KEEPER_DOCKER_PLAYGROUND_ROOT].
-      Default: ["/home/keeper/playground"]. *)
+      [runtime.toml] [sandbox.docker_playground_root]; the default is in the
+      runtime.toml this build carries. *)
 end
 
 (** {1 Preflight — runtime feasibility check} *)
@@ -187,22 +214,32 @@ module Preflight : sig
   (** Master switch for keeper_up / diagnostics preflight.
       Env: [MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED].  Default: [true]. *)
 
+  (** The three SSH readiness values below are [runtime.toml] settings under
+      [[sandbox]], named [ssh_preflight_*]. Their defaults are in the
+      runtime.toml this build carries. A process that never runs the boot
+      load, such as a test executable, reads the [*_env] name. *)
+
+  val ssh_ttl_sec_env : string
+  val ssh_ttl_sec_toml_key : string
+
   val ssh_ttl_sec : unit -> int
   (** How long an SSH readiness observation is reused, in seconds, for a
-      refusal and for a call that may write.
-      Env: [MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC]. Default: [60]. [0] disables
-      caching, which is useful for deterministic tests. *)
+      refusal and for a call that may write. [0] disables caching, which is
+      useful for deterministic tests. *)
+
+  val ssh_read_ttl_sec_env : string
+  val ssh_read_ttl_sec_toml_key : string
 
   val ssh_read_ttl_sec : unit -> int
   (** How long a read-only call reuses an observation that found the endpoint
       readable, in seconds. A value below {!ssh_ttl_sec} has no effect, and
-      [ssh_ttl_sec = 0] still disables caching.
-      Env: [MASC_KEEPER_SSH_PREFLIGHT_READ_TTL_SEC]. Default: [300]. *)
+      [ssh_ttl_sec = 0] still disables caching. *)
+
+  val ssh_disk_free_min_kib_env : string
+  val ssh_disk_free_min_kib_toml_key : string
 
   val ssh_disk_free_min_kib : unit -> int
-  (** Minimum available space under the endpoint remote root, in KiB.
-      Env: [MASC_KEEPER_SSH_PREFLIGHT_DISK_FREE_MIN_KIB]. Default: [1048576]
-      (1 GiB). *)
+  (** Minimum available space under the endpoint remote root, in KiB. *)
 end
 
 (** {1 Shell_timeout — typed-bucket per-command timeout SSOT}

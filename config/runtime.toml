@@ -145,6 +145,41 @@ max_bytes = 10485760
 # these are build outputs.
 max_bytes = 67108864
 
+[sandbox]
+# Docker --pids-limit for a hardened Keeper container, 32 or more.
+pids_limit = 128
+# Soft and hard nofile limit inside a hardened Keeper container, 1024 or more.
+nofile_limit = 245760
+# Docker --memory for a hardened Keeper container, such as "2g" or "512m".
+memory = "2g"
+# Size of the writable /tmp tmpfs inside a hardened Keeper container's
+# read-only root filesystem.
+tmpfs_size = "256m"
+# Seconds to wait for a microVM guest to be removed, 30 or more. Removing one
+# is a VM shutdown, measured at 63 to 67 seconds on container 1.3.0.
+microvm_remove_timeout_sec = 180.0
+# Ceiling of the per-Keeper microVM work volume that holds the working tree.
+# The image is sparse.
+microvm_work_volume_size = "256g"
+# Ceiling of the per-Keeper microVM build volume that holds derived _build
+# output, Apple container only. It was sized against one Keeper's measured
+# 87 GB of _build across three checkouts. The image is sparse.
+microvm_build_volume_size = "128g"
+# Container-side root under which Keeper playground bundles are mounted:
+# <base_path>/.masc/playground/<keeper>/ on the host is
+# <docker_playground_root>/<keeper>/ inside the container.
+docker_playground_root = "/home/keeper/playground"
+# Seconds an SSH endpoint's readiness observation is reused for a refusal and
+# for a call that may write, 0 or more; 0 turns the reuse off.
+ssh_preflight_ttl_sec = 60
+# Seconds a read-only call reuses an observation that found the endpoint
+# readable, 0 or more. A value below ssh_preflight_ttl_sec has no effect, and
+# ssh_preflight_ttl_sec = 0 still turns the reuse off.
+ssh_preflight_read_ttl_sec = 300
+# Free space an SSH endpoint's remote root needs, in KiB, 0 or more. 1048576
+# is 1 GiB.
+ssh_preflight_disk_free_min_kib = 1048576
+
 [maintenance]
 # Day-file retention for the JSONL stores under .masc, shared by the startup
 # prune and the periodic maintenance prune. Must be a positive integer.

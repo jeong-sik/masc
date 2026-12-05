@@ -1,5 +1,65 @@
 ## [Unreleased]
 
+## [0.83.41] - 2026-12-05
+
+### Added
+
+- Music Studio shows an opened Cubase CPR as an arrangement: a ruler in bars
+  under the project's time signatures, the tempo curve, markers, and every
+  audio event, audio part and MIDI part at its place. Picking the project
+  folder draws the clips' waveforms from uncompressed WAV, RF64/BW64 and
+  AIFF/AIFC files read in the browser, without uploading them (#57205).
+- Music Studio draws the notes of a Cubase MIDI part inside its box in the
+  arrangement, over the part's pitch range, and pointing at the part shows
+  its note count and lowest and highest note in Cubase's names (middle C is
+  C3). Where events overlap, the one drawn last shows its notes or wave, as
+  Cubase hides an event behind the one in front (#57219).
+- Music Studio draws a Cubase arrangement in the project's own colors:
+  each track and event in its color, and a track without one grey, as
+  Cubase draws it. A muted event is drawn grey, fades are drawn as curves,
+  and each wave is drawn at the gain its event volume and fades give it.
+  An audio event is labelled by its clip, or by its own name with the
+  clip's in brackets once the two differ. Pointing at an event shows mute,
+  volume and fade lengths (#57305).
+- The execution payload's task rows for Work (`view=tasks`) carry `unanswered_rejection`: `{verification_id, authority, committed_at, delivery}` while the Task's latest verdict is a rejection nobody has answered, and `null` otherwise. `delivery` is `awaiting_delivery` until the rejection is written to the producer's Keeper queue and `delivered` after. The shell payload's `scorecard_24h` carries `unanswered_rejections`, how many the backlog holds, and `oldest_unanswered_rejection_at`. Both read what the backlog already holds; no state is added (#57359).
+- Work > Tasks marks a Task whose rejection nobody has answered with a "반려됨" badge and counts its age from the rejection, and has a "반려됨" filter that lists those Tasks, the longest rejected first (`/work/tasks?view=rejected`). The Pulse attention list carries one row, "답 없는 반려 · Task N개", timed by the oldest rejection, that opens that filter; it is an `info` row under those that wait on a person, and the list says so when the scorecard could not be read (#57360).
+
+### Fixed
+
+- The Music Studio CPR inspector lists every track of a Cubase project, including tempo, signature and chord tracks that Cubase stores inside another track, and indents tracks under their folder (#57176).
+- A Cubase project with an empty chord track no longer reports its timeline
+  as partly read (#57219).
+- Opening a Cubase project whose track list was read in full but some of
+  whose events were not now reaches the Music Lane as
+  `cpr_open / partial / partial_timeline` instead of `ok / inspected`
+  (#57219).
+- The CPR reader refuses class names over 255 bytes and runs of more than
+  eight base class declarations, which no Cubase project writes, so that
+  overlapping objects in a crafted file cannot make it read the same
+  bytes again for every event (#57305).
+- A file call (`Edit`, `Write`, `Read`) by a microVM or remote_ssh Keeper is
+  attributed to its repository again. The tool hook ran the host's Git on the
+  playground path, which holds none of such a Keeper's tree, so every call
+  was `unaddressed` / `checkout_unavailable`. The endpoint's own Git, through
+  the sandbox read lane, now names the checkout's origin, joined to the
+  registered catalog by canonical URL (#57320).
+- Runtime → Lane Add-ons: 선언된 설치에 Detach 를 누르면 대상 이름과 「선언 파일이 지워집니다」를 보여 주고 확인을 받는다. 수동 인스턴스는 그대로 즉시 Detach 한다. Attach 에 성공하면 제어 패널이 첫 live 모듈이 아니라 새 인스턴스를 가리킨다. (#57322, #57324) (#57324)
+- Repository activity (`/api/v1/ide/repository-activity`, the Repos screen's
+  recent Keeper writes) and file activity place a write by the attribution
+  recorded with the call: the codebase of the measured checkout's origin and
+  the path below it. Keepers clone repositories into folders of their own,
+  so the `repos/<id>/` path the routes required matched no write; a row
+  without an attribution is still placed by that path (#57326).
+
+### Internal
+
+- The Music Studio CPR reader reads a Cubase project's tempo map, time
+  signatures and the events of every track: audio events with their clips,
+  audio and MIDI parts, markers and ranges. A contradictory tempo map,
+  signature or endless value makes the timeline partial instead of wrong
+  (#57204).
+- Dashboard: drop the unused `maxIssues` option of the drift error formatter, stop exporting `formatIssues`, and correct its doc comment: `<root>` marks an issue without a `path` (#57342).
+
 ## [0.83.40] - 2026-12-05
 
 ### Added

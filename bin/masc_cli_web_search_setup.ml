@@ -136,16 +136,6 @@ let show ~runtime_config_path (observation : Web_search_setup.observation) =
     "API keys are read from the environment of the process that starts the server. \
      Export them there; this command does not store them."
 
-(* Whether a running server picks a change up is the registry's to say, per
-   key. A key it does not name is reported as needing a restart, the answer
-   that does not promise an effect that has not happened. *)
-let needs_restart change =
-  Option.fold
-    ~none:true
-    ~some:Keeper_runtime_setting_registry.requires_restart
-    (Keeper_runtime_setting_registry.find_by_toml_key
-       (Web_search_setup.toml_key (Web_search_setup.change_key change)))
-
 (* The file the server reads: [MASC_CONFIG_DIR] first, then the workspace's own
    [.masc/config]. The settings overlay below is seeded from the same
    resolution, so the file shown, the file written and the state computed are
@@ -330,8 +320,7 @@ let run_locally ~refuse ~base_path operation =
                   then print_endline "web search settings already are as requested"
                   else begin
                     print_endline "web search settings are written";
-                    if List.exists needs_restart changes
-                    then print_endline "A running server reads these when it restarts."
+                    print_endline "A running server reads these when it restarts."
                   end;
                   print_endline "");
                show ~runtime_config_path shown;
@@ -365,8 +354,7 @@ let run_through_server ~clock ~refuse ~base_path server changes =
            | Some Remote.Unchanged -> print_endline "web search settings already are as requested\n"
            | Some (Remote.Saved _) ->
              print_endline "web search settings are written through the running server";
-             if List.exists needs_restart changes
-             then print_endline "The running server applies these when it restarts.";
+             print_endline "The running server applies these when it restarts.";
              print_endline "");
           show ~runtime_config_path:source.Remote.path shown;
           0))

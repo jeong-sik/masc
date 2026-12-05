@@ -65,10 +65,6 @@ val parse : key:string -> value:string -> (change, error) result
 val toml_key : change -> string
 (** The dotted key the change writes. *)
 
-val requires_restart : change -> bool
-(** Whether a running server picks the change up only when it restarts, as the
-    registry says for the row. *)
-
 val edit_text : change list -> string -> (string, error) result
 (** The runtime.toml text with every change applied, by the same rules as
     {!apply}, without reading or writing a file: a command that saves through

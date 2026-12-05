@@ -523,9 +523,8 @@ let application_status doc (row : Keeper_runtime_setting_registry.setting) =
      | Some applied, Some configured when same_setting_value row applied configured -> "applied"
      | Some _, Some _ | Some _, None | None, Some _ | None, None -> "pending_restart")
   | Some _, Config_boot_overrides.Default ->
-    if Keeper_runtime_setting_registry.requires_restart row
-    then "pending_restart"
-    else "pending_effect_boundary"
+    (* The file is applied once, when the server starts. *)
+    "pending_restart"
   | None, Config_boot_overrides.Boot_override ->
     (* The boot snapshot still serves the removed TOML value until restart.
        Absence in the edited document is therefore a pending removal, not
@@ -579,8 +578,6 @@ let settings_projection_to_yojson doc =
           | Ok _ -> `Null
           | Result.Error message -> `String message )
       ; "applied_at", applied_at_json application_status
-      ; "reload_class", `String (Keeper_runtime_setting_registry.reload_class_label row.reload_class)
-      ; "requires_restart", `Bool (Keeper_runtime_setting_registry.requires_restart row)
       ; "application_status", `String application_status
       ; "consumers", `List (List.map (fun value -> `String value) row.consumers)
       ]
@@ -623,7 +620,6 @@ let overlay_application_to_yojson doc =
     classified
     |> List.filter_map (fun (key, status) ->
       if String.equal status "pending_restart"
-         || String.equal status "pending_effect_boundary"
       then Some (`String key)
       else None)
   in

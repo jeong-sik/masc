@@ -547,11 +547,6 @@ type reload_scope = Shared_types.Config_reload_scope.t =
 
 let reload_scope_to_string = Shared_types.Config_reload_scope.to_string
 
-let reload_scope_of_registry = function
-  | Registry.Next_turn -> Next_turn
-  | Registry.Process_restart -> Restart_required
-;;
-
 let strip_toml_quotes (s : string) : string =
   let t = String.trim s in
   let len = String.length t in
@@ -1639,7 +1634,9 @@ let runtime_schema_json ~now ~base_path =
            if is_cred then "secret" else Registry.value_kind_label row.value_kind
          in
          let writable = Option.is_some toml_key_opt in
-         let r_scope = reload_scope_of_registry row.reload_class in
+         (* The file is applied once, when the server starts, so a value a
+            registry row reads from it takes effect on restart. *)
+         let r_scope = Restart_required in
          let range_json =
            match row.value_range with
            | Registry.Unbounded -> `Null
@@ -2619,7 +2616,7 @@ let reload_scope_for_ops ?known_provider_ids ~target ops =
          match target with
          | Target_runtime ->
            (match Registry.find_by_toml_key full_key with
-            | Some row -> reload_scope_of_registry row.reload_class
+            | Some (_ : Registry.setting) -> Restart_required
             | None ->
               classify_runtime_key_reload_scope ?known_provider_ids full_key)
          | Target_keeper _ | Target_keeper_create ->

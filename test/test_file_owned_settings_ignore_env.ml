@@ -389,10 +389,9 @@ let admission_runtime_toml value =
 ;;
 
 (* One row followed end to end, the turn admission bound. The registry names it
-   under [turn], the file's value reaches the intake's reader past another
-   value in the environment, and a change takes a restart. A row moved back to
-   the environment, a renamed key, or a turn-boundary reload class fails here;
-   the probe above skips a row that leaves the file-owned set. *)
+   under [turn], and the file's value reaches the intake's reader past another
+   value in the environment. A row moved back to the environment or a renamed
+   key fails here; the probe above skips a row that leaves the file-owned set. *)
 let test_the_turn_admission_bound_comes_from_the_file () =
   Config_boot_overrides.reset_for_tests ();
   (match R.find_by_toml_key admission_key with
@@ -400,8 +399,7 @@ let test_the_turn_admission_bound_comes_from_the_file () =
    | Some row ->
      check string "the row is the admission bound's" Admission.max_events_env_key
        row.env_name;
-     check bool "the file alone feeds the row" false (R.reads_process_env row);
-     check bool "a change takes a restart" true (R.requires_restart row));
+     check bool "the file alone feeds the row" false (R.reads_process_env row));
   with_env Admission.max_events_env_key (Some "9") (fun () ->
     with_runtime_toml (admission_runtime_toml 7) (fun base_path ->
       (match Keeper_runtime_config.load_and_apply ~base_path with
@@ -597,21 +595,6 @@ let test_a_name_that_is_not_declared_still_reads_the_environment () =
   Config_boot_overrides.reset_for_tests ()
 ;;
 
-(* A process applies runtime.toml once, when it starts; Keeper_runtime_config
-   has no hot-reload path. A row the file can set therefore takes effect after
-   a restart, and the settings surfaces read the row's reload class to say so.
-   [memory_os] facts_max_bytes kept the next-turn class it had as an
-   environment variable and promised a change the running server never made. *)
-let test_a_row_the_file_sets_applies_on_restart () =
-  let next_turn =
-    List.filter_map
-      (fun (row : R.setting) ->
-         if R.requires_restart row then None else Some row.env_name)
-      R.toml_settings
-  in
-  check (list string) "rows the file sets that say they apply next turn" [] next_turn
-;;
-
 let () =
   run
     "File_owned_settings_ignore_env"
@@ -646,8 +629,6 @@ let () =
             test_a_declared_name_answers_from_the_file_only
         ; test_case "a name that is not declared still reads the environment" `Quick
             test_a_name_that_is_not_declared_still_reads_the_environment
-        ; test_case "a row the file sets applies on restart" `Quick
-            test_a_row_the_file_sets_applies_on_restart
         ] )
     ]
 ;;

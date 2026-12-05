@@ -2037,8 +2037,6 @@ describe('runtime.toml raw config API', () => {
           effective_value: null,
           effective_error: 'expected a boolean',
           applied_at: null,
-          reload_class: 'restart',
-          requires_restart: false,
           application_status: 'invalid',
           consumers: ['Keeper_memory_os'],
         }],

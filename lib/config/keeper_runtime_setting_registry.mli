@@ -1,9 +1,9 @@
 (** Typed authority for Keeper-owned runtime settings.
 
     A setting is public only when this registry names its environment variable,
-    optional [runtime.toml] key, value contract, default, effect boundary, and
-    concrete runtime consumers.  Runtime loaders, operator JSON, documentation,
-    and census tests project this data instead of maintaining parallel lists. *)
+    optional [runtime.toml] key, value contract, default, and concrete runtime
+    consumers.  Runtime loaders, operator JSON, documentation, and census tests
+    project this data instead of maintaining parallel lists. *)
 
 type value_kind =
   | Boolean
@@ -22,10 +22,6 @@ type value_range =
       ; min_exclusive : float option
       ; max_inclusive : float option
       }
-
-type reload_class =
-  | Next_turn
-  | Process_restart
 
 (** How a row is fed. [Toml_and_env key]: the TOML key seeds the variable, and a
     variable set in the process environment is a caller override that wins.
@@ -82,7 +78,6 @@ type setting =
             refuses. The row's reader decides by the same function, so
             validating the file's text and reading the value agree. *)
   ; default : default
-  ; reload_class : reload_class
   ; consumers : string list
   ; category : category
   ; description : string
@@ -130,12 +125,7 @@ val effective_value : setting -> string
 
 val value_kind_label : value_kind -> string
 val value_range_label : value_range -> string
-val reload_class_label : reload_class -> string
 val category_label : category -> string
-
-val requires_restart : setting -> bool
-(** [true] for settings whose next effect boundary requires a fiber or process
-    restart. *)
 
 val schema_to_yojson : unit -> Yojson.Safe.t
 (** Machine-readable catalog used by operator surfaces and generated docs. *)

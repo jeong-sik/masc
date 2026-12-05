@@ -2,6 +2,7 @@
 // All fetch calls go through this module for consistent auth and typing
 
 import type { OperatorActionRequest, OperatorActionResult } from '../types'
+import { getActiveCsrfToken } from '../core/auth'
 import { sanitizeDashboardActorName } from '../lib/dashboard-actor'
 import { credentiallessRequest, noteRefusal, replayedRefusal } from './credentialless-refusal'
 import { isAbortError } from '../lib/async-state'
@@ -323,6 +324,42 @@ async function reportRejectedCredential(
 
 type CredentialedRequestInit = RequestInit & { reportCredentialRefusal?: boolean }
 
+const CSRF_HEADER = 'x-masc-csrf-token'
+// The server asks for the token on every method except these two (`method_of` in
+// `lib/server/server_auth_gate_wrappers.ml`).
+const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD'])
+
+/**
+ * The URL parser decides where a request goes, not the first characters of the path:
+ * `/\host/x`, and `/` followed by a tab or newline and `/host/x`, all resolve to another host.
+ * The base is the page's own origin, so an absolute URL passes only when it names that origin.
+ * A value the parser refuses, or a page without an origin to compare with, does not pass.
+ */
+function staysOnThisOrigin(path: string): boolean {
+  const origin = window.location.origin
+  try {
+    return new URL(path, origin).origin === origin
+  } catch {
+    return false
+  }
+}
+
+/**
+ * A signed-in browser sends its session cookie with every same-origin request, and the server
+ * refuses a change that carries the cookie without the session's CSRF token. Every legacy
+ * writer sends through `credentialedFetch`, so the header is added here once.
+ */
+function withSessionCsrf(path: string, init: RequestInit): RequestInit {
+  if (READ_METHODS.has((init.method ?? 'GET').toUpperCase())) return init
+  if (!staysOnThisOrigin(path)) return init // the token never leaves this origin
+  const token = getActiveCsrfToken()
+  if (token === null) return init
+  const headers = new Headers(init.headers)
+  if (headers.has(CSRF_HEADER)) return init
+  headers.set(CSRF_HEADER, token)
+  return { ...init, headers: Object.fromEntries(headers) }
+}
+
 async function credentialedFetch(path: string, init: CredentialedRequestInit): Promise<Response> {
   const { reportCredentialRefusal = true, ...requestInit } = init
   const owner = captureDashboardCredentialOwner()
@@ -335,7 +372,7 @@ async function credentialedFetch(path: string, init: CredentialedRequestInit): P
     const replayed = replayedRefusal(credentialless)
     if (replayed !== null) return replayed
   }
-  const response = await fetch(path, requestInit)
+  const response = await fetch(path, withSessionCsrf(path, requestInit))
   if (requestInit.signal?.aborted) throw new DOMException('Request cancelled', 'AbortError')
   //Auth refusal path; when a credentialless 401 is kept moved off the caller's path.
   // The refusal is kept from a copy of the body while the caller already has

@@ -393,31 +393,29 @@ let all =
       ~consumers:[ "Env_config_keeper.KeeperRuntime"; "Keeper logging" ]
       ~category:Diagnostics
       "Enable keeper debug logging"
-  ; setting
+  ; shipped_file_setting
       ~range:
         (int_range
            ~min:Env_config_keeper.KeeperTurn.batch_limit_min
            ~max:Env_config_keeper.KeeperTurn.batch_limit_max
            ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperTurn.batch_limit ())))
-      ~env_name:"MASC_KEEPER_BATCH_LIMIT"
-      ~exposure:(Toml_only "turn.batch_limit")
+      ~env_name:Env_config_keeper.KeeperTurn.batch_limit_env
+      ~toml_key:Env_config_keeper.KeeperTurn.batch_limit_toml_key
       ~value_kind:Integer
-      ~default:(display_int Env_config_keeper.KeeperTurn.batch_limit_default)
       ~consumers:[ "Keeper_config.keeper_batch_limit"; "Keeper unified turn" ]
       ~category:Turn
       "Maximum batch size processed by one keeper cycle"
-  ; setting
+  ; shipped_file_setting
       ~range:
         (float_range
            ~min:Env_config_keeper.KeeperTurn.temperature_min
            ~max:Env_config_keeper.KeeperTurn.temperature_max
            ())
       ~effective:(Reader (fun () -> display_file_float (Env_config_keeper.KeeperTurn.temperature ())))
-      ~env_name:"MASC_KEEPER_UNIFIED_TEMP"
-      ~exposure:(Toml_only "turn.temperature")
+      ~env_name:Env_config_keeper.KeeperTurn.temperature_env
+      ~toml_key:Env_config_keeper.KeeperTurn.temperature_toml_key
       ~value_kind:Float
-      ~default:(display_float Env_config_keeper.KeeperTurn.temperature_default)
       ~consumers:[ "Keeper_config.keeper_unified_temperature"; "Runtime_inference" ]
       ~category:Turn
       "Fallback sampling temperature for keeper turns"
@@ -512,7 +510,7 @@ let all =
         ]
       ~category:Turn
       "No-progress threshold for a provider call attempt and a tool's provider sub-call"
-  ; setting
+  ; shipped_file_setting
       ~range:
         (int_range
            ~min:Env_config_keeper.KeeperAdmissionBounds.max_events_floor
@@ -520,9 +518,8 @@ let all =
            ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperAdmissionBounds.max_events ())))
       ~env_name:Env_config_keeper.KeeperAdmissionBounds.max_events_env_key
-      ~exposure:(Toml_only "turn.admission_max_events")
+      ~toml_key:Env_config_keeper.KeeperAdmissionBounds.max_events_toml_key
       ~value_kind:Integer
-      ~default:(display_int Env_config_keeper.KeeperAdmissionBounds.max_events_default)
       ~consumers:
         [ "Env_config_keeper.KeeperAdmissionBounds"
         ; "Keeper_heartbeat_stimulus_intake ready_batch"
@@ -1011,7 +1008,7 @@ let all =
        three times on 2026-10-29. The file is read once at server start, so a
        change takes a restart; a running guest booted with another size is
        replaced at the keeper's next turn rather than adopted. *)
-    setting
+    shipped_file_setting
       ~meaning:
         (fun text ->
            Result.map
@@ -1024,16 +1021,15 @@ let all =
               | Ok memory -> Keeper_microvm_guest_size.memory_argv memory
               | Error detail -> raise (Env_config_core.Config_error detail))))
       ~env_name:"MASC_KEEPER_MICROVM_MEMORY"
-      ~exposure:(Toml_only "sandbox.microvm_memory")
+      ~toml_key:Env_config_sandbox.Runtime.microvm_memory_toml_key
       ~value_kind:String
-      ~default:Env_config_sandbox.Runtime.microvm_memory_default
       ~consumers:
         [ "Keeper_turn_sandbox_runtime microvm boot"
         ; "Keeper_sandbox_control resource_config"
         ]
       ~category:Sandbox
       "MicroVM guest memory: a whole number followed by m or g"
-  ; setting
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ())
       ~effective:
         (Reader
@@ -1042,9 +1038,8 @@ let all =
               | Ok cpus -> display_int (Keeper_microvm_guest_size.cpus_count cpus)
               | Error detail -> raise (Env_config_core.Config_error detail))))
       ~env_name:"MASC_KEEPER_MICROVM_CPUS"
-      ~exposure:(Toml_only "sandbox.microvm_cpus")
+      ~toml_key:Env_config_sandbox.Runtime.microvm_cpus_toml_key
       ~value_kind:Integer
-      ~default:(string_of_int Env_config_sandbox.Runtime.microvm_cpus_default)
       ~consumers:
         [ "Keeper_turn_sandbox_runtime microvm boot"
         ; "Keeper_sandbox_control resource_config"

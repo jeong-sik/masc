@@ -9,7 +9,8 @@
 
     Four properties of the reader:
 
-    1. Without a file value the documented default applies (32 events).
+    1. Without a file value the default in the runtime.toml this build
+       carries applies (32 events).
     2. The file value wins over the default.
     3. A value in the process environment does not reach the reader.
     4. The reader stays inside [1, 256] for any integer the store holds.
@@ -46,7 +47,9 @@ let with_process_env value f =
 let test_default_max_events () =
   with_file_value None (fun () ->
     check int "max_events default = 32" 32 (B.max_events ());
-    check int "the exposed default is the one the reader uses" 32 B.max_events_default)
+    check int "the default is the one this build's runtime.toml carries"
+      (Shipped_runtime_toml.int B.max_events_toml_key)
+      (B.max_events ()))
 ;;
 
 (* --- 2. The runtime file's value wins ------------------------------ *)

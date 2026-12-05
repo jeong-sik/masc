@@ -189,10 +189,10 @@ let test_the_workspace_default_is_typed_and_refuses_a_bad_value () =
   with_boot_override "MASC_KEEPER_MICROVM_CPUS" None @@ fun () ->
   (match Sandbox_runtime.microvm_guest_size ~memory:None ~cpus:None with
    | Ok resolved ->
-     check size_testable "unset is the built-in size"
+     check size_testable "unset is the size this build's runtime.toml names"
        (size
-          ~memory:Sandbox_runtime.microvm_memory_default
-          ~cpus:Sandbox_runtime.microvm_cpus_default)
+          ~memory:(Shipped_runtime_toml.string Sandbox_runtime.microvm_memory_toml_key)
+          ~cpus:(Shipped_runtime_toml.int Sandbox_runtime.microvm_cpus_toml_key))
        resolved
    | Error detail -> fail detail);
   with_boot_override "MASC_KEEPER_MICROVM_MEMORY" (Some "12g") (fun () ->
@@ -223,7 +223,8 @@ let test_the_process_environment_does_not_set_the_workspace_size () =
   with_boot_override "MASC_KEEPER_MICROVM_MEMORY" None @@ fun () ->
   with_boot_override "MASC_KEEPER_MICROVM_CPUS" None @@ fun () ->
   let default_memory_mib =
-    Size.memory_mib (memory_exn Sandbox_runtime.microvm_memory_default)
+    Size.memory_mib
+      (memory_exn (Shipped_runtime_toml.string Sandbox_runtime.microvm_memory_toml_key))
   in
   (match Sandbox_runtime.microvm_memory () with
    | Ok memory ->
@@ -233,7 +234,8 @@ let test_the_process_environment_does_not_set_the_workspace_size () =
   (match Sandbox_runtime.microvm_cpus () with
    | Ok cpus ->
      check int "no file value: the default, not the variable"
-       Sandbox_runtime.microvm_cpus_default (Size.cpus_count cpus)
+       (Shipped_runtime_toml.int Sandbox_runtime.microvm_cpus_toml_key)
+       (Size.cpus_count cpus)
    | Error detail -> fail detail);
   with_boot_override "MASC_KEEPER_MICROVM_MEMORY" (Some "3g") (fun () ->
     match Sandbox_runtime.microvm_memory () with

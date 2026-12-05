@@ -7,8 +7,7 @@ export type SetEagerState<S> = (next: S | ((prev: S) => S)) => void
  *
  * React may run an updater later, while it renders. An updater that also writes
  * somewhere else (a flag, a list, a record the caller reads on the next line)
- * then writes too late, and the caller reads the old value. Preact ran the
- * updater inside the setter, and code written for it counts on that.
+ * then writes too late, and the caller reads the old value.
  *
  * Here the setter runs the updater at once, against the newest value, and hands
  * React the result. `latest` holds that newest value, including a change React

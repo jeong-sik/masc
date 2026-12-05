@@ -7,7 +7,7 @@ import {
   type SyntheticEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react'
-import { useFocusScope } from '../../../design-system/headless-preact/use-focus-scope'
+import { useFocusScope } from '../../../design-system/headless-react/use-focus-scope'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import {
   fetchConfigSchemaApi,

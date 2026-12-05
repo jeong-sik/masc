@@ -1,5 +1,5 @@
 /**
- * Virtualized `@tanstack/preact-table` v9 data grid primitive.
+ * Virtualized `@tanstack/react-table` v9 data grid primitive.
  *
  * - Right-aligned `tabular-nums slashed-zero` on numeric columns (`.is-num`).
  * - Honest `Observed<T>` formatting (`"없음"` for absent, `"미보고"` for unreported, `"0"` for zero).

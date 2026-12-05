@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 //
-// Tests for headless-preact/useFocusScope. Verifies the Preact-side
+// Tests for headless-react/useFocusScope. Verifies the React-side
 // lifecycle wiring (mount → activate, unmount → deactivate, active
 // toggle → re-activate) on top of the unit-tested FocusScope core.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
@@ -9,9 +9,6 @@ import { html } from '../../src/lib/html'
 import { useRef, useEffect } from 'react'
 import { useFocusScope } from './use-focus-scope'
 
-// Flush Preact's useEffect macrotasks. Preact 10 schedules effects via
-// the host's queueMicrotask + a follow-up timer in happy-dom; a single
-// setTimeout wait covers both phases reliably.
 // The focus move lands after the render, so the assertion waits for the id it
 // expects rather than for a duration. A fixed window is a bet on how much CPU
 // the worker gets: 20ms held on an idle machine and lost one run in three under
@@ -57,7 +54,6 @@ function Probe({ active = true }: ProbeProps): unknown {
 describe('useFocusScope', () => {
   it('activates on mount: focus moves to first tabbable inside the container', async () => {
     render(html`<${Probe} />`, { container })
-    // Allow Preact's effect to flush.
     await expectFocus('b1')
   })
 

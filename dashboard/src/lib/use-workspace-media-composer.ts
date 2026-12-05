@@ -1,5 +1,5 @@
 /**
- * Shared Preact hook for authenticated inline Markdown image & document upload
+ * Shared hook for authenticated inline Markdown image & document upload
  * authoring across live Dashboard Markdown editors (`WikiTab`, `ArtifactsTab`, `TasksTab`).
  *
  * Delegates binary transport directly to `uploadAttachment` (`POST /api/v1/attachments`),

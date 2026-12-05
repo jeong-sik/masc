@@ -1,7 +1,7 @@
 import { html } from '../../lib/html'
 import { type ReactNode, useEffect, useRef, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { useFocusScope } from '../../../design-system/headless-preact/use-focus-scope'
+import { useFocusScope } from '../../../design-system/headless-react/use-focus-scope'
 import { isDismissEscape } from '../../lib/keyboard'
 
 export function ChatPreviewModal({

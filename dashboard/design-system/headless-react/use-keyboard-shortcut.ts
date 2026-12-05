@@ -1,5 +1,5 @@
 /**
- * useKeyboardShortcut + useKeyboardShortcutHost — Preact adapters
+ * useKeyboardShortcut + useKeyboardShortcutHost — React adapters
  * over headless-core/KeyboardShortcutManager.
  *
  * The host hook binds a single document-level

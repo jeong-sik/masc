@@ -1,4 +1,4 @@
-// Pure TS unit tests for IdGenerator. No DOM, no Preact runtime.
+// Pure TS unit tests for IdGenerator. No DOM, no React runtime.
 import { describe, it, expect } from 'vitest'
 import { createIdGenerator } from './id-generator'
 

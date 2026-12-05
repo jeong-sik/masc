@@ -8,7 +8,7 @@
 
 import { html } from '../../lib/html'
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useFocusScope } from '../../../design-system/headless-preact/use-focus-scope'
+import { useFocusScope } from '../../../design-system/headless-react/use-focus-scope'
 import { isEditableTarget } from '../../lib/keyboard'
 import { SplitHandle, useSplitSize } from './split-handle'
 

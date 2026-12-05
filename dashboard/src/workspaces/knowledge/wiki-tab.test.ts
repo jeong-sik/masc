@@ -15,7 +15,7 @@ function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
 }
 
-// Under jsdom, Preact runs after-paint effects only when an act() scope ends,
+// React runs the effects of an update made inside act() when that act() scope ends,
 // so each round lets fetches settle and then flushes the effects they caused.
 async function settle(rounds = 8): Promise<void> {
   for (let i = 0; i < rounds; i++) {

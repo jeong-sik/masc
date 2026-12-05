@@ -1,5 +1,5 @@
 /**
- * Lean Preact wrapper over `@tanstack/virtual-core` for high-density lists & tables.
+ * Lean wrapper over `@tanstack/virtual-core` for high-density lists & tables.
  */
 
 import { html } from '../../lib/html'

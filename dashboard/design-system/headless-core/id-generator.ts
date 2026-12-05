@@ -14,10 +14,10 @@
  *     id sequences — sufficient for SSR/hydration determinism
  *
  * Out of scope (will land later if/when the dashboard adopts SSR):
- *   - Tree-aware id allocation (Preact useId is the right primitive there)
+ *   - Tree-aware id allocation (React's useId is the right primitive there)
  *   - Web crypto seeded UUIDs
  *
- * No external dependencies. Pure TS. Safe to import from headless-preact
+ * No external dependencies. Pure TS. Safe to import from a headless-react
  * adapter or any other framework adapter.
  */
 

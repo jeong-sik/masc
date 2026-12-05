@@ -63,7 +63,7 @@ export function RefreshButton(props: RefreshButtonProps) {
     try {
       await props.onRefresh()
     } finally {
-      // A read may end after the toolbar is gone: Preact drops a state set on
+      // A read may end after the toolbar is gone: React drops a state set on
       // a component that is no longer there.
       await shownLongEnough
       if (lastPress.current === thisPress) setBusy(false)

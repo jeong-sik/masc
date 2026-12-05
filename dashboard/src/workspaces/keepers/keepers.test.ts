@@ -3100,9 +3100,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => expect(cfg.getByLabelText('keeper.activation_mode')).toBeTruthy())
 
     const select = cfg.getByLabelText('keeper.activation_mode') as HTMLSelectElement
-    // The Preact test helper maps change to input in compat mode, even for selects.
-    select.value = 'autonomous'
-    fireEvent(select, new Event('change', { bubbles: true }))
+    fireEvent.change(select, { target: { value: 'autonomous' } })
 
     fireEvent.click(cfg.getByRole('button', { name: '변경분 Diff 미리보기' }))
     await waitFor(() => {

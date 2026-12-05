@@ -14,7 +14,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react'
-import { useFocusScope } from '../../design-system/headless-preact/use-focus-scope'
+import { useFocusScope } from '../../design-system/headless-react/use-focus-scope'
 import { authSession, canAccessMemberWorkspace } from '../core/auth'
 import { focusNavigationControl } from '../lib/keyboard'
 import {

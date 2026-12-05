@@ -24,7 +24,7 @@ describe('ErrorBoundary a11y', () => {
   beforeEach(() => {
     container = document.createElement('div')
     document.body.appendChild(container)
-    // Preact prints the caught error to console.error during render —
+    // React prints the caught error to console.error —
     // silence the noise so test output stays readable.
     errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
   })

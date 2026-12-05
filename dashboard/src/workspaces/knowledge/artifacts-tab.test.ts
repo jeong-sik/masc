@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { html } from '../../lib/html'
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, type AuthSession } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
@@ -1048,12 +1048,7 @@ describe('ArtifactsTab external sharing', () => {
     fireEvent.click(await waitFor(() => view.getByTestId('artifact-share-toggle')))
     await waitFor(() => expect(server.posts).toBe(1))
 
-    // Preact listens for `change` on a select; `fireEvent.change` sends `input` instead.
-    const select = view.getByLabelText('리비전 선택') as HTMLSelectElement
-    await act(() => {
-      select.value = '2'
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-    })
+    fireEvent.change(view.getByLabelText('리비전 선택'), { target: { value: '2' } })
     // The other revision is read before the change lands, so the page first says "off".
     await waitFor(() => expect(view.getByTestId('artifact-share-toggle').textContent).toContain('외부 공유 켜기'))
     expect(view.container.textContent).toContain('revision 2')

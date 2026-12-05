@@ -65,7 +65,7 @@ dashboard/design-system/
 │  ├─ source.test.ts         ← hex-free, duplicate-free, and 4px grid enforcement tests
 │  └─ build/tokens.json      ← generated DTCG 2025.10 artifact
 ├─ headless-core/            ← framework-agnostic FocusScope, KeyboardShortcutManager, LayeredOverlay, IdGenerator
-└─ headless-preact/          ← Preact hook adapters (`useFocusScope`, `useKeyboardShortcut`, `useLayeredOverlay`, `useId`)
+└─ headless-react/           ← React hook adapters (`useFocusScope`, `useKeyboardShortcut`, `useLayeredOverlay`, `useId`)
 ```
 
 Consuming generated CSS artifact:

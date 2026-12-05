@@ -102,8 +102,7 @@ describe('ErrorBoundary', () => {
     const [err, info] = firstCall
     expect(err).toBeInstanceOf(Error)
     expect((err as Error).message).toBe('boom')
-    // info is an object (Preact passes { componentStack } when available,
-    // but shape is best-effort across runtimes).
+    // React passes { componentStack }.
     expect(typeof info).toBe('object')
   })
 

@@ -4,7 +4,7 @@
  * - Authenticated `fetch` SSE streaming against `GET /api/v1/dashboard/execute-output/:keeper`
  *   (session cookie via `credentials: same-origin` + `sessionEpoch` + `AbortController` — never raw EventSource)
  * - Handles `snapshot`, `no_task`, `task_opened`, `line`, `task_closed`, `gap` events
- * - Pure ANSI SGR rendering via `parseAnsiSgr` as Preact text nodes (never `dangerouslySetInnerHTML`)
+ * - Pure ANSI SGR rendering via `parseAnsiSgr` as text nodes (never `dangerouslySetInnerHTML`)
  * - Capped DOM line buffer (2,000 lines) with head-drop notice
  * - Default-collapsed Host Container / VM Logs disclosure (`GET /api/v1/gate/keeper-sandbox-logs`)
  */

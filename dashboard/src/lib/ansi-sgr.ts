@@ -2,7 +2,7 @@
  * Pure, XSS-safe ANSI SGR escape sequence parser.
  *
  * Converts ANSI SGR sequences (`\x1b[...m`) into typed `AnsiSpan[]` segments
- * intended to be rendered as Preact text nodes (never `dangerouslySetInnerHTML`).
+ * intended to be rendered as text nodes (never `dangerouslySetInnerHTML`).
  * Strips non-SGR CSI/OSC/ESC control sequences safely.
  */
 

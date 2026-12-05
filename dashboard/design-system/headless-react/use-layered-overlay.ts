@@ -1,8 +1,8 @@
 /**
- * useLayeredOverlay — Preact adapter over
+ * useLayeredOverlay — React adapter over
  * headless-core/createLayeredOverlay.
  *
- * Returns the active set as Preact state plus stable callbacks for
+ * Returns the active set as React state plus stable callbacks for
  * toggle/clear/isActive. Subscribes to controller changes on mount
  * and disposes the listener on unmount, so callers can mount the
  * IDE toolbar without managing subscription lifecycle themselves.

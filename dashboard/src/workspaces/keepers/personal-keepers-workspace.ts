@@ -24,7 +24,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type SyntheticEvent,
 } from 'react'
-import { useFocusScope } from '../../../design-system/headless-preact/use-focus-scope'
+import { useFocusScope } from '../../../design-system/headless-react/use-focus-scope'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { kSigil } from '../../components/keeper-badge'
 import {

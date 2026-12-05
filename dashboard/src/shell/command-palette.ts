@@ -24,7 +24,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type SyntheticEvent,
 } from 'react'
-import { useFocusScope } from '../../design-system/headless-preact/use-focus-scope'
+import { useFocusScope } from '../../design-system/headless-react/use-focus-scope'
 import {
   authSession,
   bootstrapAuthSession,

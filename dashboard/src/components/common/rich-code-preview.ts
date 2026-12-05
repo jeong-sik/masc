@@ -15,7 +15,7 @@
  *   `json`, `diff[:lang]`, `yaml`, `toml`, `sql`, `c_like`, `python`, `css`,
  *   `markdown`) with line numbers, Copy, and Wrap toggle.
  *
- * Exported both as a Preact component (`<RichCodePreviewCard>`) AND as
+ * Exported both as a component (`<RichCodePreviewCard>`) AND as
  * `enhanceRichCode(root)` for HTML-rendered Markdown (`MarkdownContent`).
  */
 
@@ -605,7 +605,7 @@ export function HighlightedCodeBlock({
  * Scan rendered HTML inside `root` for fenced `<pre><code>` blocks and mount:
  * - Interactive Pele/Mermaid diagrams, AlphaTex scores, or Structured charts
  * - Enhanced syntax-highlighted code blocks with line numbers, Copy, and Wrap
- * Returns a cleanup callback that unmounts all Preact subtrees cleanly.
+ * Returns a cleanup callback that removes every tree it mounted.
  */
 export function enhanceRichCode(root: HTMLElement): () => void {
   const mounted: Array<{ readonly host: HTMLElement; readonly pre: HTMLElement; readonly island: Island }> = []

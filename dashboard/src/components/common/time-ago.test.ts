@@ -173,7 +173,7 @@ describe('TimeAgo component', () => {
       const before = container.querySelector('time')!.textContent
       // Advance clock by 5 minutes.
       vi.advanceTimersByTime(5 * 60_000)
-      // Let preact flush.
+      // Let the render flush.
       await flushUi()
       const after = container.querySelector('time')!.textContent
       // We don't assert equality on the exact label, just that something

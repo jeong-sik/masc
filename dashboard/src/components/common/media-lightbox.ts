@@ -1,5 +1,5 @@
 /**
- * Unified Native-Preact Media Lightbox for Images & Videos across Markdown,
+ * Unified Media Lightbox for Images & Videos across Markdown,
  * Keeper Chat, Board, Wiki, and Published Artifacts.
  *
  * Replaces duplicate `MarkdownImageLightbox` + inline `WorkspaceChatImage`

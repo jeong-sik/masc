@@ -1,6 +1,6 @@
 /**
  * Ultra-lean inline SVG stroke icons for the A+ Shell chrome.
- * Keeps `lucide-preact` out of the critical first-load JS chunk.
+ * Keeps `lucide-react` out of the critical first-load JS chunk.
  */
 
 import { html } from '../lib/html'

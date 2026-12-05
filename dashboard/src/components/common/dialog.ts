@@ -1,7 +1,7 @@
 import { isDismissEscape } from '../../lib/keyboard'
 import { html } from '../../lib/html'
 import { type ReactNode, useEffect, useRef, useState, type SyntheticEvent } from 'react'
-import { useFocusScope } from '../../../design-system/headless-preact/use-focus-scope'
+import { useFocusScope } from '../../../design-system/headless-react/use-focus-scope'
 
 interface DialogOverlayProps {
   labelledBy: string

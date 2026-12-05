@@ -6,6 +6,14 @@
 // the value is kept: 1 a 64-bit integer, 4 a 64-bit float, 2 or 8 an archive
 // object or a reference back to one, which is not followed here.
 // Tags are four-character codes written byte-reversed: 'braF' is Farb.
+//
+// Every reader here takes `claim(from, to)`, which refuses bytes another event
+// or track has already read. Objects only keep their own place apart, so two
+// events could otherwise share one long tail and read it once each. Bytes are
+// claimed before they are read, except an object's class name, which the
+// archive keeps short. An attribute object's own body is not claimed here: a
+// crossfade stores the next event in one, and that event claims its bytes
+// when its list reaches it.
 import { Reader, UnreadableLayout } from './cubase-archive.mjs'
 
 const unreadable = message => { throw new UnreadableLayout(message) }
@@ -39,20 +47,31 @@ function own(body, next, width) {
   return next(body)
 }
 
-function attributes(body, next, width) {
+function attributes(body, next, width, claim) {
   const found = new Map()
+  const claimNext = size => { claim(body.pos, body.pos + size); return body.pos }
+  claimNext(4)
   for (let count = body.u32(); count; count--) {
+    claimNext(4 + 2)
     const tag = String.fromCharCode(...body.bytes.subarray(body.pos, body.pos + 4))
     body.take(4)
     const type = Number(body.number(2))
     let value = null
     const kind = type & 0xf
-    if (kind === 1) value = body.view.getBigInt64(body.take(8))
-    else if (kind === 4) value = f64(body)
-    else if (kind !== 2 && kind !== 8) unreadable('Unknown Cubase attribute')
-    else if (!empty(body, width)) {
-      if (writesObject(body, width)) value = next(body)
-      else body.take(width)
+    if (kind === 1) {
+      claimNext(8)
+      value = body.view.getBigInt64(body.take(8))
+    } else if (kind === 4) {
+      claimNext(8)
+      value = f64(body)
+    } else if (kind !== 2 && kind !== 8) unreadable('Unknown Cubase attribute')
+    else {
+      const token = claimNext(width)
+      if (empty(body, width)) value = null
+      else if (writesObject(body, width)) {
+        value = next(body)
+        claim(token + width, value.body.pos)
+      } else body.take(width)
     }
     found.set(tag, value)
   }
@@ -60,9 +79,13 @@ function attributes(body, next, width) {
 }
 
 // A fade is a linear curve through points from (0, 0) up to (length, 1) for a
-// fade-in, or down to 0 for a fade-out, in samples from where the fade starts.
-// A fade with no curve has no length. The f64 after the curve is 0.5 in every
-// project read so far; what it changes is not known.
+// fade-in, or from (0, 1) down to (length, 0) for a fade-out, in samples from
+// where the fade starts. A fade with no curve has no length. The f64 after the
+// curve is 0.5 in every project read so far; what it changes is not known.
+// Cubase writes the last point at the length, give or take rounding, which
+// with points in order of x also keeps every point finite.
+const rounding = 1e-9
+const fadeEnds = { MFadeIn: [0, 1], MFadeOut: [1, 0] }
 function fade(object, next, width, type) {
   if (object.name !== type) unreadable('Unknown Cubase fade')
   const body = object.body
@@ -73,8 +96,11 @@ function fade(object, next, width, type) {
     const c = curve.body, points = []
     for (let n = c.u32(); n; n--) points.push([f64(c), f64(c)])
     const [low, length, bottom, top] = [f64(c), f64(c), f64(c), f64(c)]
+    const [first, last] = fadeEnds[type]
     if (c.pos !== c.end || points.length < 2 || low !== 0 || bottom !== 0 || top !== 1
-        || !(length > 0) || !Number.isFinite(length) || points[0][0] !== 0
+        || !(length > 0) || points[0][0] !== 0
+        || points[0][1] !== first || points.at(-1)[1] !== last
+        || !(Math.abs(points.at(-1)[0] - length) <= length * rounding)
         || points.some(([x, y], i) => !(x >= (i ? points[i - 1][0] : 0)) || !(y >= 0 && y <= 1))) {
       unreadable('Invalid Cubase fade curve')
     }
@@ -88,9 +114,10 @@ function fade(object, next, width, type) {
 // After the clip: attributes, a u32, the fade-in and fade-out slots, an f64
 // snap point, the event's name, a u32, the f32 volume as a linear gain, six
 // more bytes, and from class version 6 on a volume curve node.
-export function audioEventDetails(object, next, width) {
+export function audioEventDetails(object, next, width, claim) {
   const body = object.body
-  const found = attributes(body, next, width)
+  const found = attributes(body, next, width, claim)
+  claim(body.pos, body.end)
   body.take(4)
   const fadeIn = empty(body, width) ? null : fade(own(body, next, width), next, width, 'MFadeIn')
   const fadeOut = empty(body, width) ? null : fade(own(body, next, width), next, width, 'MFadeOut')
@@ -110,8 +137,8 @@ export function audioEventDetails(object, next, width) {
 
 // A track's color: an attribute after the track's name-bearing node, as an
 // index into the project's event colors. A track without one is uncolored.
-export function trackColorIndex(body, next, width) {
-  const color = attributes(body, next, width).get(colorTag)
+export function trackColorIndex(body, next, width, claim) {
+  const color = attributes(body, next, width, claim).get(colorTag)
   if (color === undefined) return undefined
   if (typeof color !== 'bigint' || color < 0n || color > 0xffffn) unreadable('Invalid Cubase track color')
   return Number(color)
@@ -121,9 +148,9 @@ export function trackColorIndex(body, next, width) {
 // its track list. It holds a name, two lists of named ARGB colors and a u16.
 // Cubase draws with the first list. The second is the same in most projects;
 // in older ones it holds a newer default set.
-export function eventColors(body, next, width) {
-  const set = attributes(body, next, width).get(eventColorsTag)
-  if (!set?.body) unreadable('Missing Cubase event colors')
+export function eventColors(body, next, width, claim) {
+  const set = attributes(body, next, width, claim).get(eventColorsTag)
+  if (set?.name !== 'UColorSet') unreadable('Missing Cubase event colors')
   const list = set.body
   list.string()
   const colors = () => {

@@ -57,6 +57,11 @@ export class Reader {
 // Class names are ASCII identifiers. Reading one backwards stops at the first
 // byte that cannot belong to such a name.
 const classNameByte = byte => byte > 0x20 && byte < 0x7f
+// Cubase's longest class name is under 50 bytes and its classes declare at
+// most a few bases. Bounding both bounds the work of reading an object's
+// header, which callers that claim bytes read before claiming them.
+const maxClassName = 255
+const maxBases = 8
 
 // An archive token is one of:
 //   all ones minus one  declares a base class; the object's own token follows
@@ -89,7 +94,9 @@ export function archiveReader(chunk, width) {
     return known.value
   }
   function declaration(input) {
-    const name = input.string()
+    const size = input.u32()
+    if (size > maxClassName) throw new UnreadableLayout('Invalid Cubase class name')
+    const name = input.text(size)
     const version = Number(input.number(2))
     return { name, version }
   }
@@ -129,7 +136,8 @@ export function archiveReader(chunk, width) {
   return function next(input) {
     const start = input.pos
     let token = input.number(width)
-    while (token === inline - 1n) {
+    for (let bases = 0; token === inline - 1n; bases++) {
+      if (bases === maxBases) throw new UnreadableLayout('Invalid Cubase class declaration')
       declaration(input)
       token = input.number(width)
     }

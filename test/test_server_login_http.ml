@@ -1692,6 +1692,27 @@ let a_person_keeps_keepers_over_mcp () =
       "and takes it out"
       ("false", {|{"keeper_id":"keeper-1","readers":"owner_only","record":"set"}|})
       (result owner "masc_my_keeper_readers" ~arguments:(readers "owner_only"));
+    (* The route of the person's page calls the same function. *)
+    let over_the_page value =
+      let reply =
+        send
+          admin
+          router
+          ~meth:"POST"
+          ~path:Masc.Auth_preview_keeper.readers_path
+          ~headers:(("Content-Type", "application/json") :: changing ~csrf ())
+          ~body:(Yojson.Safe.to_string (readers value))
+      in
+      reply.status, reply.body
+    in
+    Alcotest.(check (pair int string))
+      "the page of the person puts it in the pool"
+      (200, {|{"keeper_id":"keeper-1","readers":"shared_pool","record":"set"}|})
+      (over_the_page "shared_pool");
+    Alcotest.(check (pair int string))
+      "and takes it out over the page"
+      (200, {|{"keeper_id":"keeper-1","readers":"owner_only","record":"set"}|})
+      (over_the_page "owner_only");
     let listed =
       listed_keepers t (user_of t admin) [ "keeper-1", Some "account-1.claude-sonnet-5-5" ]
     in

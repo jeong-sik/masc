@@ -453,6 +453,37 @@ let test_a_person_keeper_joins_the_pool_when_its_owner_puts_it_there () =
     (reads (Masc_test_rbac_fixture.pat_headers fx.admin_pat));
   check bool "pool: a Player does not" false
     (reads (Masc_test_rbac_fixture.player_session_headers fx));
+  (* A Player and a PAT without Read_state never reach the judgment through a
+     route, since Read_auth refuses them first, so the judgment is asked
+     directly with the Admin session's caller changed. *)
+  (match decide ~keeper ~scope:Ctx.Private_read admin with
+   | Error (_ : Server_auth_gate_wrappers.keeper_access_refusal) ->
+     fail "pool: the Admin session was refused"
+   | Ok (caller, state) ->
+     let judged (who : Masc.Auth_gate.authenticated) = Ctx.can_read_keeper_private ~state who ~keeper in
+     let player =
+       { caller with
+         Masc.Auth_gate.principal = Authz_types.Principal.Human fx.player_user_id
+       ; role = Masc_domain.Player
+       }
+     in
+     let without_read_state =
+       { caller with
+         Masc.Auth_gate.pat_binding =
+           Authz_types.Pat_binding.Pat
+             { Authz_types.Pat_scope.scope =
+                 { Authz_types.Authorization_scope.all with
+                   allowed_effects =
+                     Authz_types.Effect_scope.only
+                       (Authz_types.Effect.Set.singleton Authz_types.Effect.Use_tool)
+                 }
+             ; expires_at = None
+             }
+       }
+     in
+     check bool "judged: the Admin session reads it" true (judged caller);
+     check bool "judged: a Player does not" false (judged player);
+     check bool "judged: a PAT without Read_state does not" false (judged without_read_state));
   check bool "pool: the Admin session sends it no turn" false
     (admits ~keeper ~meth:`POST ~scope:Ctx.Private_mutate
        (Masc_test_rbac_fixture.admin_headers ~unsafe:true fx));
@@ -467,11 +498,26 @@ let test_a_person_keeper_joins_the_pool_when_its_owner_puts_it_there () =
   check (pair int string) "its owner puts it back"
     (200, answered "shared_pool" "set")
     (set_readers fx ~by:fx.worker_user_id keeper_id "shared_pool");
+  (* A Member who does not own a Keeper reads it once its owner shares it. *)
+  let admins_keeper_id = "pooled-admin" in
+  let admins_keeper = "kp-pooled-admin" in
+  Masc_test_rbac_fixture.create_person_keeper
+    fx
+    ~owner:fx.admin_user_id
+    ~keeper_id:admins_keeper_id
+    ~engine_name:admins_keeper;
+  let member_reads () = admits ~keeper:admins_keeper ~scope:Ctx.Private_read owner in
+  check bool "alone: a Member does not read the Admin's Keeper" false (member_reads ());
+  check int "the Admin puts their own Keeper in the pool" 200
+    (fst (set_readers fx ~by:fx.admin_user_id admins_keeper_id "shared_pool"));
+  check bool "pool: a Member who does not own it reads it" true (member_reads ());
   commit_as_admin
     fx
     ~kind:Authz_record.Kind.Principal
     (Authz_principal_event.to_body (Authz_principal_event.Disabled { user_id = fx.worker_user_id }));
-  check bool "a disabled owner's Keeper leaves the pool" false (reads admin)
+  check bool "a disabled owner's Keeper leaves the pool" false (reads admin);
+  check int "and a disabled owner writes no readers change" 403
+    (fst (set_readers fx ~by:fx.worker_user_id keeper_id "owner_only"))
 ;;
 
 (* The routes judge with the caller the request binds: a route that read for

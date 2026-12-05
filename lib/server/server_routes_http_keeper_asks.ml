@@ -173,6 +173,14 @@ let ask_followup_frame_json ~workspace ~state_ready ~keeper_name ~ask_id frame =
 
 let stream_keeper_ask_followup ~sw:_ ~clock ~base_path ~workspace ~state_ready ~keeper_name
     ~(ask : Keeper_ask.ask) ~resolution request reqd =
+  match Server_keeper_event_readers.current () with
+  | None -> Server_auth_gate_wrappers.respond_request_authority_missing reqd
+  | Some admission ->
+  (* Who reads the Keeper can change while the follow-up runs (RFC
+     keeper-events-reach-their-readers D6), so every frame is judged again.
+     A reader that lost the Keeper before the first frame gets the refusal
+     the route gives it now; after it, the stream ends. *)
+  let reads_now () = Server_keeper_event_readers.reads_keeper admission ~keeper:keeper_name in
   Eio.Switch.run @@ fun stream_sw ->
   let response = ref None in
   let stream_closed = ref false in
@@ -180,6 +188,13 @@ let stream_keeper_ask_followup ~sw:_ ~clock ~base_path ~workspace ~state_ready ~
   let send frame =
     Eio.Mutex.use_ro send_mu (fun () ->
       if !stream_closed then ()
+      else if not (reads_now ()) then (
+        stream_closed := true;
+        match !response with
+        | Some output -> Server_sse_response.close output
+        | None ->
+          respond_json_value_with_cors ~status:`Forbidden request reqd
+            (Stream.keeper_chat_stream_error_json "caller is not authorized for this Keeper"))
       else
         let output = match !response with
           | Some output -> output
@@ -213,8 +228,11 @@ let stream_keeper_ask_followup ~sw:_ ~clock ~base_path ~workspace ~state_ready ~
         ~on_source:(fun identity source -> send (Followup_source (identity,source)))
         ~base_path ~keeper_name ~ask ~resolution () with
     | Error detail ->
-      respond_json_value_with_cors ~status:`Service_unavailable request reqd
-        (Stream.keeper_chat_stream_error_json detail)
+      (* A frame that went out, or the refusal of a reader that lost the
+         Keeper, already answered the request. *)
+      if not !stream_closed && Option.is_none !response then
+        respond_json_value_with_cors ~status:`Service_unavailable request reqd
+          (Stream.keeper_chat_stream_error_json detail)
     | Ok followup -> send (Followup_completed
         {answered_at=followup.answered_at;stimulus_id=followup.stimulus_id})
   with

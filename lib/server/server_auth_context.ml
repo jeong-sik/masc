@@ -121,12 +121,20 @@ let in_operator_keeper_pool caller =
   | Some Runtime_keeper_readers.Admins | None -> false
 ;;
 
+let not_revoked (state : Authz_state.t) subject =
+  match Authz_state.revocation state subject with
+  | Authz_records.Revocation_state.Not_pending -> true
+  | Authz_records.Revocation_state.Pending -> false
+;;
+
 (* A Person Keeper is in the same pool while its owner put it there and the
-   owner's account is active (D6). *)
+   owner acts: active, and not held by a revocation the store gave up (D6). *)
 let in_person_keeper_pool ~state caller ~owner ~keeper_id =
   match Authz_keeper_state.find state.Authz_state.keepers ~owner keeper_id with
   | Some { Authz_keeper_state.readers = Authz_keeper_event.Shared_pool; _ } ->
-    Authz_principal_state.is_active state.Authz_state.principals owner && holds_read_state caller
+    Authz_principal_state.is_active state.Authz_state.principals owner
+    && not_revoked state (Authz_records.Subject.Principal (Authz_types.Principal.Human owner))
+    && holds_read_state caller
   | Some { Authz_keeper_state.readers = Authz_keeper_event.Owner_only; _ } | None -> false
 ;;
 
@@ -259,12 +267,6 @@ let gate_error_answer reason =
     else Login_routes.Forbidden_403
   in
   refused status (Auth_gate.reason_to_string reason)
-;;
-
-let not_revoked (state : Authz_state.t) subject =
-  match Authz_state.revocation state subject with
-  | Authz_records.Revocation_state.Not_pending -> true
-  | Authz_records.Revocation_state.Pending -> false
 ;;
 
 let multi_account_binding_active ~permission binding =

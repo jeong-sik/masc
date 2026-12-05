@@ -393,17 +393,18 @@ describe('Chat Blocks & History Decoding — Empty Tool Toggle & Blocks Wire Par
     ).toBe(true)
   })
 
-  it('drops a history row without an id, and the page read keeps the rows that have one', async () => {
+  it('drops a history row that is not an object or has no id, and the page read keeps the rest', async () => {
     const row = { role: 'assistant', content: 'visible', ts: 1_700_000_070 }
     expect(decodeHistoryRow({ ...row, id: 'msg-kept' })?.id).toBe('msg-kept')
     expect(decodeHistoryRow(row)).toBeNull()
     expect(decodeHistoryRow({ ...row, id: '  ' })).toBeNull()
+    expect(decodeHistoryRow(null)).toBeNull()
 
     // The page read filters the dropped rows out instead of failing.
     const mockFetch = vi.fn(async () =>
       new Response(
         JSON.stringify({
-          messages: [row, { ...row, id: '  ' }, { ...row, id: 'msg-kept' }],
+          messages: [null, row, { ...row, id: '  ' }, { ...row, id: 'msg-kept' }],
           has_more: false,
           next_cursor: null,
         }),

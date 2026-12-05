@@ -95,6 +95,8 @@ export type RackCable =
       readonly sourceId: string
       readonly installationId: string
       readonly outputId: string | null
+      /** The module the state was judged against; null when nothing lists the producer or several workers claim it. */
+      readonly fromModuleId: string | null
       /**
        * As `Lane_addon_runtime.resolve_lane_output` decides among running workers: only `connected` is served.
        * `producer_stopped` is a listed installation with no running worker, `producer_missing` one nothing lists,
@@ -272,15 +274,19 @@ function moduleOf(
   }
 }
 
-function joinState(consumer: RackModule, installationId: string, modules: readonly RackModule[]): Extract<RackCable, { kind: 'lane_output' }>['state'] {
+type Join = Pick<Extract<RackCable, { kind: 'lane_output' }>, 'state' | 'fromModuleId'>
+
+function joinOf(consumer: RackModule, installationId: string, modules: readonly RackModule[]): Join {
   const named = modules.filter((module) => module.installationId === installationId)
   const running = named.filter((module) => module.live)
-  if (running.length > 1) return 'producer_ambiguous'
+  if (running.length > 1) return { state: 'producer_ambiguous', fromModuleId: null }
   const producer = running[0] ?? named[0]
-  if (producer === undefined) return 'producer_missing'
+  if (producer === undefined) return { state: 'producer_missing', fromModuleId: null }
   // A run mismatch stays after the producer starts, so it is named before a stopped producer.
-  if (producer.runId !== null && producer.runId !== consumer.runId) return 'other_run'
-  return producer.live ? 'connected' : 'producer_stopped'
+  const state = producer.runId !== null && producer.runId !== consumer.runId ? 'other_run'
+    : producer.live ? 'connected'
+      : 'producer_stopped'
+  return { state, fromModuleId: producer.id }
 }
 
 function cablesOf(modules: readonly RackModule[]): readonly RackCable[] {
@@ -294,7 +300,7 @@ function cablesOf(modules: readonly RackModule[]): readonly RackCable[] {
       return {
         kind: 'lane_output', toModuleId: module.id, sourceId: input.sourceId,
         installationId: input.installationId, outputId: input.outputId,
-        state: joinState(module, input.installationId, modules),
+        ...joinOf(module, input.installationId, modules),
       }
     })
     const records = wiring.value.records.map((record): RackCable => ({

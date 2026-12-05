@@ -4,11 +4,65 @@
  */
 
 import { html } from 'htm/preact'
+import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { DECLARATION_STATE_LABEL } from './addon-configuration'
 import { effectsOf, type Rack, type RackCable, type RackContribution, type RackEffect, type RackLamp, type RackModule, type RackRecordKind, type RackSourceKind, type RackTrigger, type RackWiring } from './addon-rack'
 import type { LaneAddonConfiguration } from './types'
 
-type JoinState = Extract<RackCable, { kind: 'lane_output' }>['state']
+type OutputCable = Extract<RackCable, { kind: 'lane_output' }>
+type JoinState = OutputCable['state']
+
+interface DrawnCable {
+  readonly key: string
+  readonly state: JoinState
+  readonly lit: boolean
+  readonly from: readonly [number, number]
+  readonly to: readonly [number, number]
+}
+
+/** Distance of a jack from the panel corner, and how far a cable rises above the panels it joins. */
+const JACK_INSET = 14
+const CABLE_RISE = 18
+
+/**
+ * Where each module-to-module cable starts and ends, measured from the drawn panels. The panels are laid out
+ * by CSS, so their places are read from the DOM after layout and again whenever the rack changes size.
+ */
+function useDrawnCables(cables: readonly OutputCable[], selectedModuleId: string | null) {
+  const rackRef = useRef<HTMLDivElement>(null)
+  const [drawn, setDrawn] = useState<readonly DrawnCable[]>([])
+  const wanted = cables.flatMap((cable) => cable.fromModuleId === null ? [] : [{ ...cable, fromModuleId: cable.fromModuleId }])
+  const signature = wanted.map((cable) => `${cable.fromModuleId}>${cable.toModuleId}:${cable.sourceId}:${cable.state}`).join('|')
+  useLayoutEffect(() => {
+    const rack = rackRef.current
+    if (rack === null) return undefined
+    const measure = () => {
+      const origin = rack.getBoundingClientRect()
+      const panels = new Map<string, DOMRect>()
+      for (const panel of rack.querySelectorAll<HTMLElement>('[data-module-id]')) {
+        panels.set(panel.dataset.moduleId ?? '', panel.getBoundingClientRect())
+      }
+      setDrawn(wanted.flatMap((cable): DrawnCable[] => {
+        const from = panels.get(cable.fromModuleId)
+        const to = panels.get(cable.toModuleId)
+        if (from === undefined || to === undefined) return []
+        return [{
+          key: `${cable.fromModuleId}>${cable.toModuleId}:${cable.sourceId}`,
+          state: cable.state,
+          lit: selectedModuleId === cable.fromModuleId || selectedModuleId === cable.toModuleId,
+          from: [from.right - JACK_INSET - origin.left, from.top - origin.top],
+          to: [to.left + JACK_INSET - origin.left, to.top - origin.top],
+        }]
+      }))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(measure)
+    observer.observe(rack)
+    return () => observer.disconnect()
+  }, [signature, selectedModuleId])
+  return { rackRef, drawn }
+}
 
 const LAMP_LABEL: Readonly<Record<RackLamp, string>> = { on: '켜짐', busy: '바뀌는 중', off: '꺼짐', trouble: '문제 있음' }
 const CONTRIBUTION_LABEL: Readonly<Record<RackContribution, string>> = { observe: '관측', derive: '가공', act: '조작' }
@@ -107,8 +161,21 @@ export function AddonRackView(props: AddonRackViewProps) {
     </section>
   `
   const moduleCount = rack.shared.reduce((count, group) => count + group.modules.length, 0) + rack.solo.length + rack.unplaced.length
+  const { rackRef, drawn } = useDrawnCables(
+    rack.cables.flatMap((cable) => cable.kind === 'lane_output' ? [cable] : []),
+    props.selectedModuleId,
+  )
   return html`
-    <div class="rack" data-testid="addon-rack">
+    <div class="rack" data-testid="addon-rack" ref=${rackRef}>
+      <svg class="rack-cables" aria-hidden="true">
+        ${drawn.map(({ key, state, lit, from: [x1, y1], to: [x2, y2] }) => html`
+          <g key=${key} class="rack-cable" data-join=${state} data-lit=${lit}>
+            <path d=${`M ${x1} ${y1} C ${x1} ${y1 - CABLE_RISE}, ${x2} ${y2 - CABLE_RISE}, ${x2} ${y2}`} />
+            <circle cx=${x1} cy=${y1} r="3" />
+            <circle cx=${x2} cy=${y2} r="3" />
+          </g>
+        `)}
+      </svg>
       ${configuration !== null && !configuration.complete && html`
         <div class="ap-error" role="status">선언 폴더를 다 읽지 못했습니다. 랙에 빠진 모듈이 있습니다.</div>
       `}

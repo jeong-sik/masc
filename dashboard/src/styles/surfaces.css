@@ -1185,7 +1185,7 @@ body[data-resizing="row"] {
 }
 
 /* Runtime → Add-ons: the rack. A lamp colour is always paired with its written state. */
-.rack { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.rack { position: relative; display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
 .rack-group { border: 1px solid var(--line-1); border-radius: var(--radius-md); background: var(--bg-1); }
 .rack-group-h {
   display: flex; align-items: baseline; gap: var(--sp-2); padding: var(--sp-1) var(--sp-2);
@@ -1222,3 +1222,12 @@ body[data-resizing="row"] {
 .rack-effects { border-top: 1px solid var(--line-1); padding-top: var(--sp-2); font-size: var(--fs-12); }
 .rack-effects h4 { margin: 0 0 var(--sp-1); font-size: var(--fs-11); font-weight: 600; color: var(--fg-3); }
 .rack-effects ul { display: flex; flex-direction: column; gap: var(--sp-0); margin: 0; padding-left: var(--sp-3); }
+/* Module-to-module cables: solid when the output is served, dashed when it is not. The facts card says the same in words. */
+.rack-cables { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.rack-cable { color: var(--fg-3); }
+.rack-cable[data-join="connected"] { color: var(--ok-fg); }
+.rack-cable[data-join="other_run"], .rack-cable[data-join="producer_ambiguous"] { color: var(--warn-fg); }
+.rack-cable path { fill: none; stroke: currentColor; stroke-width: 2; stroke-dasharray: 4 3; }
+.rack-cable[data-join="connected"] path { stroke-dasharray: none; }
+.rack-cable[data-lit="true"] path { stroke-width: 3; }
+.rack-cable circle { fill: var(--bg-1); stroke: currentColor; stroke-width: 2; }

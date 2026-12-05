@@ -634,7 +634,6 @@ let all =
       "Enable memory recall prompt injection"
   ; shipped_file_setting
       ~range:(int_range ~min:1 ())
-      ~reload_class:Next_turn
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperMemoryOs.facts_max_bytes ())))
       ~env_name:Env_config_keeper.KeeperMemoryOs.facts_max_bytes_env_key
       ~toml_key:Env_config_keeper.KeeperMemoryOs.facts_max_bytes_toml_key

@@ -12,8 +12,9 @@ related: ["workspace-media-and-rich-embed", "workspace-documents-arrive-as-pages
 
 ## 0. 요약
 
-Keeper 가 답에 `![[media:att_…]]` 로 동영상을 넣으면 Dashboard 는 「이미지를 불러올 수 없습니다」를 띄운다.
-같은 동영상을 첨부로 보내면 `<video>` 로 재생된다. 미디어가 그려지는지는 지금 「어디에 실렸나」에 달려 있다.
+Keeper 가 답에 `![[media:att_…]]` 로 동영상을 넣으면 TUI 는 링크만 보여 준다.
+같은 동영상을 첨부로 보내면 포스터와 `/play` 가 붙는다. TUI 에서 미디어가 그려지는지는 지금 「어디에 실렸나」에 달려 있다.
+Dashboard 는 두 자리 모두 카드로 그린다(§1).
 
 이 RFC 는 채팅에서 미디어가 실린 자리(첨부·Markdown 본문)와 상관없이 종류대로 그려지게 한다.
 종류는 이미지·동영상·오디오·MIDI·YouTube·코드·수식이다.

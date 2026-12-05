@@ -150,7 +150,7 @@ let package_catalog_payload state fields =
                         | Error error ->
                             let detail = Lane_addon_worker.error_to_string error in
                             if engine_silent error then silent := Some (package.id, detail);
-                            Some (Lane_addon_catalog.Image_unverified detail)))))) in
+                            Some (Lane_addon_catalog.Image_unverified detail))))) in
   let answers = List.map (fun (manifest_path, loaded) -> ask manifest_path loaded) manifests in
   Ok (catalog |> Lane_addon_catalog.record_images answers |> Lane_addon_catalog.to_json)
 

@@ -5344,7 +5344,9 @@ let test_pillar2_scroll_bounds_all_surfaces () =
     ~needle:"BOARD_LAST_SENTINEL"
     ~get_off:(fun m -> m.knowledge.detail_scroll_offset)
     m_board_p1;
-  (* 10e. 3 Knowledge > Memory pane 1 & pinned Window_revs with World_diff (unconditional 2-row heat bar) *)
+  (* 10e. 3 Knowledge > Memory pane 1 & pinned Window_revs with World_diff (unconditional 2-row heat bar).
+     The World pane opens on the list of statements; [cycle_world_chart]
+     switches the fixture to the chart and change rows this section scrolls. *)
   let world_diff_40 : Wire_knowledge.memory_diff =
     {
       scope = Wire_knowledge.Scope_world;
@@ -5406,7 +5408,8 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         |> Knowledge_store.set_tab Nav.Knowledge_memory
         |> Knowledge_store.set_memory_diff ~keeper:None
              ~window:Knowledge_store.Window_24h
-             (Observed.known ~observed_at:t0 world_diff_40);
+             (Observed.known ~observed_at:t0 world_diff_40)
+        |> Knowledge_store.cycle_world_chart;
     }
   in
   assert_scroll_exact ~label:"Knowledge > Memory pane 1 (World_diff)"

@@ -592,6 +592,28 @@ Scout calls `keeper_artifact_transfer` with `{"action":"host_list"}` and uses th
 
 Each Keeper gets its own directories. The files travel through the selected sandbox’s file operations. A host file manager can copy an individual file to a mounted or synced drive using the host’s own account.
 
+#### Hand operator evidence to a Keeper task
+
+Operator sessions cannot write into a Keeper sandbox, and a Keeper cannot read
+host paths such as an operator playground
+(`<base-path>/.masc/playground/<operator>/evidence/`). This exchange directory is
+the formal path for that handoff. The host copies the evidence file into
+`to-keeper/`:
+
+```sh
+exchange=$(masc keeper-files <keeper>)
+cp "<base-path>/.masc/playground/<operator>/evidence/screen-1.png" "$exchange/to-keeper/"
+```
+
+The Keeper then lists the drop with `{"action":"host_list"}` and copies it into
+its own sandbox with
+`{"action":"from_host","name":"screen-1.png","path":"evidence/operator/screen-1.png"}`.
+Passing the file's SHA-256 as `from_host`'s optional `sha256` argument fails the
+copy when the bytes differ. Because the file now lives inside the Keeper's
+sandbox root, the Keeper cites it in a task submission as
+`artifact:evidence/operator/screen-1.png`, and the verifier reads it like any
+other submitted artifact.
+
 ## Choose a Keeper sandbox
 
 Choose `sandbox_profile` for the Keeper's file operations and commands. Choose

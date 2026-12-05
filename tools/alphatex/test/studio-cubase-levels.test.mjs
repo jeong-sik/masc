@@ -90,6 +90,41 @@ test('the layer Cubase keeps for an event decides which overlapping one sounds, 
   assert.deepEqual(await Promise.all([0, 1, 2, 3].map(async track => peaks(await levels(root, id, track, 0, 960, 1))[0])), [-6, -18.1, -18.1, -18.1])
 })
 
+test('a part lies where its own layer puts it, a muted event on top reads no file, and an unread layer gives no level', async t => {
+  // A take on layer 2, under or over a part of another file for its first
+  // half second, and alone for the next.
+  const part = (layer, file = 'quiet.wav') => (w, clip) => w.track('MAudioTrackEvent', 'Part', [
+    () => w.audio(0, second, 0, clip(w, 'loud.wav'), { layer: 2 }),
+    () => w.a.object('MAudioPartEvent', () => {
+      w.place(0, 480)
+      w.a.object('MAudioPart', () => {
+        w.a.put(string('Takes'), uint(0)); w.a.ref(w.conductor.tempo); w.a.ref(w.conductor.signatures); w.a.put(uint(1))
+        w.audio(0, second, 0, clip(w, file))
+      })
+      w.partTail({ layer })
+    }),
+  ])
+  // The event on the higher layer cannot be read past its fade.
+  const unreadable = (w, clip) => w.track('MAudioTrackEvent', 'Odd', [
+    () => w.audio(0, second, 0, clip(w, 'loud.wav'), { layer: 3 }),
+    () => w.audio(0, second, 0, clip(w, 'quiet.wav'), { layer: 5, fadeIn: [[0, 0], [4800, 1]], odd: { fadeIn: 'MFadeX' } }),
+  ])
+  // A muted event over the loud one, of a file that is not there.
+  const hidden = (w, clip) => w.track('MAudioTrackEvent', 'Hidden', [
+    () => w.audio(0, second, 0, clip(w, 'loud.wav')),
+    () => w.audio(0, second, 0, clip(w, 'gone.wav'), { muted: true }),
+  ])
+  // The part whose layer is unknown plays the take's file, which is read for
+  // the half where the take is alone: the first half still gives no level.
+  const { root, id } = await project(t, [part(3), part(1), part(null, 'loud.wav'), unreadable, hidden])
+  const reads = await Promise.all([0, 1, 2, 3, 4].map(track => levels(root, id, track, 0, 960, 2)))
+  assert.deepEqual(reads.map(read => [peaks(read), read.unread]), [
+    [[-18.1, -6], []], [[-6, -6], []],
+    [['unread', -6], [{ file: 'loud.wav', status: 'details' }]], [['unread', 'unread'], [{ file: 'quiet.wav', status: 'details' }]],
+    [[null, null], []],
+  ])
+})
+
 test('an audio part plays its events only within its window, and a muted part or event in it plays none', async t => {
   const part = (w, clip, muted, innerMuted = false) => () => w.a.object('MAudioPartEvent', () => {
     w.place(960, 480, 0, muted ? 2 : 0)

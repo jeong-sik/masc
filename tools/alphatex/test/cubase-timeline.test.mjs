@@ -128,8 +128,8 @@ for (const width of [4, 8]) {
       { type: 'range', id: 3, name: 'Chorus', start: 7680, length: 3840, offset: 0 },
     ])
     assert.deepEqual(result.tracks[1].events, [
-      { type: 'midi-part', name: 'Riff', start: 0, length: 7680, offset: 0, muted: false, notes: [], otherEvents: 0 },
-      { type: 'midi-part', name: 'Riff', start: 7680, length: 7680, offset: 0, muted: false, notes: [], otherEvents: 0 },
+      { type: 'midi-part', name: 'Riff', start: 0, length: 7680, offset: 0, muted: false, notes: [], otherEvents: 0, layer: -1 },
+      { type: 'midi-part', name: 'Riff', start: 7680, length: 7680, offset: 0, muted: false, notes: [], otherEvents: 0, layer: -1 },
     ])
     const [fill] = result.tracks[2].events
     assert.equal(fill.type, 'audio-part')

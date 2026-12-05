@@ -1,7 +1,7 @@
 // What one Cubase track plays over a range of ticks, as a level per column,
 // read from the waveform summaries of its audio files. A Keeper reads it as
 // numbers: where the beats fall, where it is silent, where it grows louder.
-import { eventGain, stackLayer } from './studio-web/cubase-event-details.mjs'
+import { eventGain, stacked } from './studio-web/cubase-event-details.mjs'
 import { inspectCubaseProject } from './studio-web/cubase-project.mjs'
 import { secondsAtTick, tickAtSeconds } from './studio-web/cubase-timeline.mjs'
 import { decodeSummary, summaryFrames } from './studio-web/cubase-wave-summary.mjs'
@@ -15,30 +15,28 @@ const decibels = value => value > 0 ? Math.round(200 * Math.log10(value)) / 10 :
 const clipKey = clip => clip.folder + '\0' + clip.file + '\0' + clip.secondsPerSample
 
 // The audio a track plays: its audio events and, within each audio part's
-// window, the events inside it, in the order they lie on top of each other:
-// by layer, then by place in the list, a later one higher. Only the top one
-// sounds. A muted event, or one in a muted part, sounds nothing and still
-// covers what lies under it, as Cubase plays it: with a muted event moved
-// over another, a mixdown is silent there.
+// window, the events inside it, bottom first in the order Cubase stacks
+// them (stacked). Only the top one sounds. A muted event, or one in a muted
+// part, sounds nothing and still covers what lies under it, as Cubase plays
+// it: with a muted event moved over another, a mixdown is silent there. An
+// event whose layer, or whose part's layer, could not be read is unknown.
 export function playedAudio(track, tempo) {
   const played = []
-  const add = (event, at, window, order, silent) => {
+  const add = (event, at, window, silent, unknown) => {
     const end = tickAtSeconds(tempo, secondsAtTick(tempo, at) + event.length * event.clip.secondsPerSample)
     const from = Math.max(at, window.from), to = Math.min(end, window.to)
-    if (to > from) played.push({ event, at, from, to, order, silent })
+    if (to > from) played.push({ event, at, from, to, silent, unknown })
   }
-  track.events.forEach((event, index) => {
-    const outer = [stackLayer(event), index]
-    if (event.type === 'audio') add(event, event.start, { from: -Infinity, to: Infinity }, [...outer, 0, 0], event.muted)
+  for (const event of stacked(track.events)) {
+    if (event.type === 'audio') add(event, event.start, { from: -Infinity, to: Infinity }, event.muted, event.layer === null)
     if (event.type === 'audio-part') {
       const window = { from: event.start, to: event.start + event.length }
-      event.events.forEach((inner, i) => add(inner, event.start - event.offset + inner.start, window,
-        [...outer, stackLayer(inner), i], event.muted || inner.muted))
+      for (const inner of stacked(event.events)) {
+        add(inner, event.start - event.offset + inner.start, window, event.muted || inner.muted, event.layer === null || inner.layer === null)
+      }
     }
-  })
-  // Bottom first, as soundingSpans takes a later one as higher.
-  const below = (a, b) => a.order.findIndex((v, i) => v !== b.order[i])
-  return played.sort((a, b) => { const i = below(a, b); return i === -1 ? 0 : a.order[i] - b.order[i] })
+  }
+  return played
 }
 
 // The spans of [start, end) where one event sounds, the top one of those
@@ -125,7 +123,7 @@ function spanLevels(event, summary, fx, fy) {
 // block's energy evenly over its frames, so a column beside a loud block may
 // show a little. `summaryOf` gives a clip's decoded summary, or null when
 // there is none; a column that plays a file without one, or an event whose
-// volume and fades could not be read, says so and gives no level.
+// details or layer could not be read, says so and gives no level.
 export function trackLevels(spans, tempo, { start, end, columns }, summaryOf) {
   const seconds = tick => secondsAtTick(tempo, tick)
   const out = []
@@ -135,7 +133,8 @@ export function trackLevels(spans, tempo, { start, end, columns }, summaryOf) {
     while (s < spans.length && spans[s].to <= a) s++
     let peak = 0, energy = 0, unread = false
     for (let i = s; i < spans.length && spans[i].from < b; i++) {
-      const { played: { event, at, silent }, from, to } = spans[i]
+      const { played: { event, at, silent, unknown }, from, to } = spans[i]
+      if (unknown) { unread = true; continue }
       if (silent) continue
       const summary = summaryOf(event.clip)
       if (!summary || event.volume === undefined) { unread = true; continue }
@@ -167,10 +166,10 @@ export async function cubaseTrackLevels(original, request, summaryFor) {
   const spans = soundingSpans(playedAudio(track, doc.tempo), start, end)
   const summaries = new Map(), unread = new Map()
   let made = false
-  for (const { played: { event, silent } } of spans) {
-    if (silent) continue
+  for (const { played: { event, silent, unknown } } of spans) {
     const key = clipKey(event.clip)
-    if (event.volume === undefined) unread.set(key + '\0details', { file: event.clip.file, status: 'details' })
+    if (unknown || event.volume === undefined) unread.set(key + '\0details', { file: event.clip.file, status: 'details' })
+    if (unknown || silent) continue
     if (summaries.has(key)) continue
     const read = await summaryFor({ folder: event.clip.folder, file: event.clip.file, seconds_per_sample: event.clip.secondsPerSample }, { make: !made })
     made ||= read.made === true

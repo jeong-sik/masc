@@ -55,6 +55,28 @@ export const defaultEventColors = [0xffe53636, 0xffe57636, 0xffe5ba3b, 0xffd5e84
 export function cubaseProject(width, { tempo = [[120, 0, 0, 0]], signatures = [[0, 4, 4]], rehearsal = 120,
   colors = defaultEventColors, alternateColors = colors, colorSet = 'UColorSet', audioEventVersion = 6 } = {}, tracks) {
   const a = archive(width)
+  // Cubase ends a part event, after its part, with attributes and the
+  // event's layer, and a MIDI part event with four more bytes. Each part
+  // event written here gets that tail with layer -1, unless the test writes
+  // its own inside the event with w.partTail: `layer` sets the layer, and
+  // `layer: null` writes no tail at all.
+  const object = a.object, tailOf = { MAudioPartEvent: ['enaL', 'treV'], MMidiPartEvent: ['treV'] }
+  let partEvent = null
+  const partTail = ({ layer = -1 } = {}) => {
+    const { type } = partEvent
+    partEvent.tailed = true
+    if (layer === null) return
+    a.put(uint(tailOf[type].length), ...tailOf[type].map(tag => Buffer.concat([Buffer.from(tag), uint(1, 2), uint(0, 8)])), uint(layer >>> 0))
+    if (type === 'MMidiPartEvent') a.put(uint(0))
+  }
+  a.object = (type, fill, version) => {
+    if (!(type in tailOf)) return object(type, fill, version)
+    const outer = partEvent
+    partEvent = { type, tailed: false }
+    try {
+      return object(type, () => { fill(); if (!partEvent.tailed) partTail() }, version)
+    } finally { partEvent = outer }
+  }
   const conductor = { tempo: undefined, signatures: undefined }
   function domain() {
     a.put(uint(0))
@@ -110,7 +132,7 @@ export function cubaseProject(width, { tempo = [[120, 0, 0, 0]], signatures = [[
     if (audioEventVersion === 6) a.object(odd.volumeCurve ?? 'VolumeCurveDataNode', () => a.put(Buffer.alloc(20)))
   }
   const w = {
-    a, place, conductor, domain,
+    a, place, conductor, domain, partTail,
     // A MIDI part's events, as the reader expects them: the first part with
     // events declares the event classes, later parts declare none.
     midiPart: (name, events) => a.object('MMidiPart', () => {

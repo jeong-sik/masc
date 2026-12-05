@@ -105,7 +105,7 @@ test('the arrangement summary keeps what MIDI cannot hold', async () => {
   const { arrangement } = await importCubase('song.cpr', bytes)
   assert.deepEqual(arrangement.tracks[0], {
     index: 0, name: 'Vox', kind: 'Audio', depth: 0, color: '#30cccc',
-    events: [{ index: 0, type: 'audio', start_tick: 1920, muted: true, end_tick: 3840, name: 'Lead', clip: 'Take', file: 'take.wav',
+    events: [{ index: 0, type: 'audio', start_tick: 1920, muted: true, layer: -1, end_tick: 3840, name: 'Lead', clip: 'Take', file: 'take.wav',
       offset_s: 0.5, volume_db: -6.02, fade_in_s: 0.25, fade_out_s: 0, color: '#e5ba3b' }],
   })
   assert.equal(arrangement.tracks[1].color, '#929395')

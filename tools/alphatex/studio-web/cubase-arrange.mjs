@@ -98,7 +98,12 @@ export function layoutRows(tracks, tempo) {
       e.next = labelled.has(e.start) ? e.start : following.get(e.start)
       labelled.add(e.start)
     }
-    const row = { track, index, y, height, events }
+    // The order Cubase stacks them in, bottom first, and that of the events
+    // inside each audio part: the one on top is drawn last and is the one
+    // the pointer describes.
+    const stack = stacked(events, e => e.event)
+    for (const e of stack) if (e.event.type === 'audio-part') e.inner = stacked(e.event.events)
+    const row = { track, index, y, height, events, stack }
     y += height
     return row
   })
@@ -355,10 +360,8 @@ export function arrangeView(host, palette) {
     // audio part holds, which lie on the part. A shared audio part's events
     // are the same objects in every copy, so a box is kept by its row entry
     // and the event's place in the part.
-    // Events are drawn bottom first, so the one that sounds lies on top.
-    const drawn = stacked(row.events, item => item.event)
     const boxes = [], boxOf = new Map()
-    for (const item of drawn) {
+    for (const item of row.stack) {
       const { event, start, end: stop } = item
       if (event.type === 'marker' || event.type === 'range') continue
       const x = start * scale - left, w = stop === null ? 2 : Math.max(2, (stop - start) * scale)
@@ -367,8 +370,7 @@ export function arrangeView(host, palette) {
       boxOf.set(item, box)
       boxes.push(box)
       if (event.type !== 'audio-part') continue
-      box.events = stacked(event.events)
-      for (const inner of box.events) {
+      for (const inner of item.inner) {
         const at = start - event.offset + inner.start, end = eventSpan({ ...inner, start: at }, doc.tempo).end
         const own = { at, a: Math.max(box.a, Math.floor(at * scale - left)), b: end === null ? box.a : Math.min(box.b, Math.ceil(end * scale - left)) }
         box.inner.push(own)
@@ -376,7 +378,7 @@ export function arrangeView(host, palette) {
       }
     }
     shownSpans(boxes, width).forEach((spans, i) => { boxes[i].spans = spans })
-    for (const item of drawn) {
+    for (const item of row.stack) {
       const { event, start, end: stop, next } = item
       const x = start * scale - left
       if (event.type === 'marker' || event.type === 'range') {
@@ -412,7 +414,7 @@ export function arrangeView(host, palette) {
       // An audio part holds audio events placed in its own time, from its
       // offset; Cubase shows their waves inside the part.
       if (event.type === 'audio-part') {
-        box.events.forEach((inner, i) => {
+        item.inner.forEach((inner, i) => {
           const muted = event.muted || inner.muted
           paintWave(ctx, muted ? colors.secondary : colorOf(inner), row, inner, box.inner[i].at, box.inner[i].spans, left)
           paintFades(ctx, colors.ink, row, inner, box.inner[i].at, box.inner[i].spans, left)
@@ -566,7 +568,7 @@ export function arrangeView(host, palette) {
     const r = el.lanes.getBoundingClientRect()
     const tick = (e.clientX - r.left + el.lanes.scrollLeft) / scale, y = e.clientY - r.top + el.lanes.scrollTop
     const row = layout?.rows.find(row => y >= row.y && y < row.y + row.height)
-    const hit = row?.events.findLast(e => tick >= e.start && tick <= (e.end ?? e.start) + 4 / scale)
+    const hit = row?.stack.findLast(e => tick >= e.start && tick <= (e.end ?? e.start) + 4 / scale)
     el.readout.textContent = hit ? describe(row.track, hit) : ''
   }
   el.lanes.onpointerleave = () => { el.readout.textContent = '' }

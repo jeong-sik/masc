@@ -157,7 +157,9 @@ function color(doc, index) {
 }
 
 function eventSummary(doc, event, index, at = event.start) {
-  const base = { index, type: event.type, start_tick: round(at), muted: event.muted }
+  // Of overlapping audio, only the one on the highest layer sounds; null
+  // where the layer could not be read.
+  const base = { index, type: event.type, start_tick: round(at), muted: event.muted, layer: event.layer }
   if (event.type === 'audio') {
     const period = event.clip.secondsPerSample, start = secondsAtTick(doc.tempo, at)
     const fade = f => f ? round(f.length * period) : 0

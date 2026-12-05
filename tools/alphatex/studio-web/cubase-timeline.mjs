@@ -3,7 +3,7 @@
 // and offset are in its own: an audio event counts samples of its clip, a part
 // counts ticks.
 import { UnreadableLayout, archiveReader, byteClaims } from './cubase-archive.mjs'
-import { audioEventDetails, eventColors, mutedFlag, trackColorIndex } from './cubase-event-details.mjs'
+import { audioEventDetails, eventColors, mutedFlag, partEventLayer, trackColorIndex } from './cubase-event-details.mjs'
 import { midiPartEvents } from './cubase-midi.mjs'
 
 export const ticksPerQuarter = 480
@@ -207,10 +207,11 @@ export function readArrangement(archive, width) {
     return { name, file, folder, secondsPerSample }
   }
 
-  // An event whose details after the clip cannot be read is still placed.
+  // An event whose details after the clip cannot be read is still placed,
+  // with its layer unknown.
   function audioEvent(object) {
     if (object.name !== 'MAudioEvent') return null
-    const event = { type: 'audio', ...placement(object.body), clip: clip(next(object.body)) }
+    const event = { type: 'audio', ...placement(object.body), clip: clip(next(object.body)), layer: null }
     try {
       Object.assign(event, audioEventDetails(object, next, width, claimDetails))
       if (event.colorIndex !== undefined) highestColor = Math.max(highestColor, event.colorIndex)
@@ -253,7 +254,13 @@ export function readArrangement(archive, width) {
       }
     })
     if (found.name !== (type === 'midi' ? 'MMidiPart' : 'MAudioPart')) unreadable('Unknown Cubase part')
-    return { type: type + '-part', ...place, ...found.value }
+    // Each copy keeps its own layer after the part; one that cannot be read
+    // is unknown.
+    let layer = null
+    try {
+      layer = partEventLayer(body, type === 'midi', next, width, claimDetails)
+    } catch (error) { partial(error) }
+    return { type: type + '-part', ...place, ...found.value, layer }
   }
 
   function marker(object) {

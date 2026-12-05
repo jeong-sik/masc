@@ -93,7 +93,8 @@ EXPORTS = {
                       "A Cubase project also lists its arrangement tracks under cubase.tracks, paged by track_offset."),
     "music_read_events": ("read_events", READ_EVENTS,
                           "Read one Cubase track's events in project ticks at the inspected revision: audio events with clip, mute, "
-                          "volume_db and fades in seconds, MIDI and audio parts, and the events inside an audio part. Take track_index "
+                          "volume_db and fades in seconds, MIDI and audio parts, and the events inside an audio part. Each has its layer: "
+                          "of overlapping audio, the one on the highest layer sounds (null: unreadable). Take track_index "
                           "from inspect's cubase.tracks. Give start_tick and end_tick to read a range. Follow next_offset for more."),
     "music_read_waveform": ("read_waveform", READ_WAVEFORM,
                             "Read what one Cubase audio track plays over [start_tick,end_tick) at the inspected revision, as columns "

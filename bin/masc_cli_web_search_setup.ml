@@ -320,8 +320,7 @@ let run_locally ~refuse ~base_path operation =
                   then print_endline "web search settings already are as requested"
                   else begin
                     print_endline "web search settings are written";
-                    if not (List.is_empty changes)
-                    then print_endline "A running server reads these when it restarts."
+                    print_endline "A running server reads these when it restarts."
                   end;
                   print_endline "");
                show ~runtime_config_path shown;
@@ -355,8 +354,7 @@ let run_through_server ~clock ~refuse ~base_path server changes =
            | Some Remote.Unchanged -> print_endline "web search settings already are as requested\n"
            | Some (Remote.Saved _) ->
              print_endline "web search settings are written through the running server";
-             if not (List.is_empty changes)
-             then print_endline "The running server applies these when it restarts.";
+             print_endline "The running server applies these when it restarts.";
              print_endline "");
           show ~runtime_config_path:source.Remote.path shown;
           0))

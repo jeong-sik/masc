@@ -62,9 +62,6 @@ type change =
   | Unset of key
       (** Remove the key, so the reader's default applies again. *)
 
-val change_key : change -> key
-(** The key a change sets or removes. *)
-
 type settings =
   { searxng_url : string option
   ; provider : string option

@@ -81,10 +81,10 @@ The SSH test provisions the Keeper with the server's Keeper Up API. Use
 `--startup-timeout` to give server readiness and provisioning more time, and
 `--lifecycle-timeout` to give the lifecycle script more time on a busy host.
 
-For a deliberately small disposable guest, set
-`MASC_KEEPER_SSH_PREFLIGHT_DISK_FREE_MIN_KIB` to the disk reserve needed for
-that run. The harness forwards this existing MASC setting to its isolated
-server.
+For a deliberately small disposable guest, pass `--ssh-disk-free-min-kib`
+with the disk reserve needed for that run. The harness writes it as
+`[sandbox] ssh_preflight_disk_free_min_kib` into its isolated server's
+runtime.toml, because the server reads that value from the file only.
 
 ### Read the run's evidence
 

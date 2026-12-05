@@ -3,7 +3,7 @@
 import copy
 from email.message import Message
 import importlib.util
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import subprocess
@@ -67,6 +67,41 @@ class OperatorTransportTest(unittest.TestCase):
         self.assertEqual(argv[-1], url)
         self.assertIn(b'header = "Cookie: test=dummy"\n', invoke.call_args.kwargs['input'])
         require_completion.assert_called_once_with(output, 'final', 'fixture', 'op-1')
+
+
+class ArgumentTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        output = str(Path(directory.name) / 'evidence')
+        self.ssh = ['--backend', 'remote_ssh', '--binary', 'masc', '--ssh-endpoint-config', 'endpoint.toml',
+                    '--ssh-bootstrap', 'bootstrap', '--guest-shim', 'shim', '--output-dir', output]
+        self.docker = ['--backend', 'docker', '--binary', 'masc', '--image', 'image', '--output-dir', output]
+
+    def accepted(self, argv):
+        with mock.patch.object(smoke, 'run') as run, mock.patch('sys.stdout', new_callable=StringIO):
+            smoke.main(argv)
+        args, _transition, _expected_guest = run.call_args.args
+        return args
+
+    def refused(self, argv):
+        with (
+            mock.patch.object(smoke, 'run') as run,
+            mock.patch('sys.stderr', new_callable=StringIO) as stderr,
+            self.assertRaises(SystemExit),
+        ):
+            smoke.main(argv)
+        run.assert_not_called()
+        return stderr.getvalue()
+
+    def test_the_ssh_disk_reserve_is_an_ssh_argument_of_zero_or_more(self):
+        # The server reads this reserve from runtime.toml only, so the
+        # argument is the one way a run sets it.
+        self.assertEqual(self.accepted(self.ssh + ['--ssh-disk-free-min-kib', '0']).ssh_disk_free_min_kib, 0)
+        self.assertIsNone(self.accepted(self.ssh).ssh_disk_free_min_kib)
+        self.assertIsNone(self.accepted(self.docker).ssh_disk_free_min_kib)
+        self.assertIn('must be 0 or more', self.refused(self.ssh + ['--ssh-disk-free-min-kib', '-1']))
+        self.assertIn('use no SSH fixture options', self.refused(self.docker + ['--ssh-disk-free-min-kib', '0']))
 
 
 class CheckpointProofTest(unittest.TestCase):

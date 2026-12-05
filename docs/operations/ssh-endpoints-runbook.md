@@ -367,10 +367,11 @@ own login.
 
 A workspace preflight pass is reused between calls. Read, Grep, a read authority
 and Execute with `intent=auto` reuse a successful result for
-`MASC_KEEPER_SSH_PREFLIGHT_READ_TTL_SEC` seconds, default 300. A refusal
-and every call that may write reuse it for `MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC`
-seconds, default 60, so a freed disk or a repaired workspace is noticed within
-that time. A cold workspace check uses up to six SSH connections. Admission
+`ssh_preflight_read_ttl_sec` seconds under `[sandbox]` in runtime.toml,
+default 300. A refusal and every call that may write reuse it for
+`ssh_preflight_ttl_sec` seconds, default 60, so a freed disk or a repaired
+workspace is noticed within that time. A cold workspace check uses up to six
+SSH connections. Admission
 checks the login live after workspace readiness passes.
 
 The Dashboard's Keeper sandbox settings select from the current runtime
@@ -550,7 +551,7 @@ sentence saying so is not.
 | `remote_ssh_root_missing` | Declared `remote_root` is absent. | Rerun bootstrap or restore the declared root. |
 | `remote_ssh_keeper_root_missing` | `remote_root/<keeper>` is absent. | Bootstrap that keeper identity/root. |
 | `remote_ssh_disk_probe_failed` | `df -Pk` failed or returned an unknown shape. Refuses the same calls as `remote_ssh_disk_low`. | Fix remote coreutils/permissions and rerun preflight. |
-| `remote_ssh_disk_low` | Available KiB is below the configured floor (`MASC_KEEPER_SSH_PREFLIGHT_DISK_FREE_MIN_KIB`). Only a call declared as writing is refused: Write, Edit, a checkout, an Execute with `intent=request_effect`, and `keeper up`. Read, Grep, a read authority and an Execute with `intent=auto` still run, including an `auto` command the Gate judges and approves as an effect. | Free/expand disk or deliberately change the floor. |
+| `remote_ssh_disk_low` | Available KiB is below the configured floor (`[sandbox] ssh_preflight_disk_free_min_kib` in runtime.toml). Only a call declared as writing is refused: Write, Edit, a checkout, an Execute with `intent=request_effect`, and `keeper up`. Read, Grep, a read authority and an Execute with `intent=auto` still run, including an `auto` command the Gate judges and approves as an effect. | Free/expand disk or deliberately change the floor. |
 | `remote_github_identity_missing` | During SSH admission, the Keeper's `gh auth status` failed and the connectivity probe did not establish an API outage. | Check the Keeper's endpoint login with `masc keeper-github status` before re-provisioning it. |
 | `remote_github_unreachable` | During SSH admission, `gh auth status` failed and the endpoint could not reach `api.github.com`. | Repair the SSH endpoint's network and DNS, then re-check auth. |
 | `remote_ssh_env_invalid` | A typed env entry is malformed. | Correct the caller input; every entry must be `NAME=value`. |

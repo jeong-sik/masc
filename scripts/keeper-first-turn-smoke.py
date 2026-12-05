@@ -806,8 +806,6 @@ def run(args, transition=None, expected_guest=None):
                 (home / '.ssh').mkdir(mode=0o700)
             allowed_env = {'PATH', 'LANG', 'LC_ALL', 'TMPDIR', 'DOCKER_HOST',
                            'DOCKER_CONTEXT', 'DOCKER_CONFIG'}
-            if ssh:
-                allowed_env.add('MASC_KEEPER_SSH_PREFLIGHT_DISK_FREE_MIN_KIB')
             env = {k: v for k, v in os.environ.items() if k in allowed_env}
             env.pop('DOCKER_CONTEXT', None)
             env.pop('DOCKER_CONFIG', None)
@@ -845,6 +843,10 @@ def run(args, transition=None, expected_guest=None):
             content = content.replace('http://127.0.0.1:9/v1', model_endpoint)
             content = content.replace('streaming = true', 'streaming = false')
             (config / 'runtime.toml').write_text(content if not ssh else content + '\n' + ssh_config)
+            if ssh and args.ssh_disk_free_min_kib is not None:
+                # The server reads the disk reserve from runtime.toml only.
+                command([binary, 'config', 'set', '--base-path', str(base),
+                         f'sandbox.ssh_preflight_disk_free_min_kib={args.ssh_disk_free_min_kib}'], env)
             if ssh:
                 bootstrap = str(Path(args.ssh_bootstrap).resolve(strict=True))
                 shim = str(Path(args.guest_shim).resolve(strict=True))
@@ -1035,6 +1037,9 @@ def main(argv=None, *, transition=None, expected_guest=None):
     parser.add_argument('--image', help='Existing image in the Docker or Kata store')
     parser.add_argument('--ssh-endpoint-config', help='TOML snippet for one disposable SSH endpoint')
     parser.add_argument('--ssh-bootstrap', help='Installed masc-exec-ssh-bootstrap from the same release')
+    parser.add_argument('--ssh-disk-free-min-kib', type=int,
+                        help='Free KiB the SSH endpoint remote root needs, written to the isolated '
+                        "runtime.toml as [sandbox] ssh_preflight_disk_free_min_kib (default: the build's value)")
     parser.add_argument('--between-turns', help='Optional executable that receives the Keeper name '
                         'and performs a guest lifecycle operation between the two SSH turns')
     parser.add_argument('--startup-timeout', type=int, default=60,
@@ -1052,7 +1057,10 @@ def main(argv=None, *, transition=None, expected_guest=None):
             parser.error('remote_ssh requires --ssh-endpoint-config, --ssh-bootstrap and --guest-shim')
         if args.between_turns and transition is not None:
             parser.error('provide one lifecycle transition')
-    elif not args.image or args.ssh_endpoint_config or args.ssh_bootstrap or args.between_turns or transition is not None:
+        if args.ssh_disk_free_min_kib is not None and args.ssh_disk_free_min_kib < 0:
+            parser.error('--ssh-disk-free-min-kib must be 0 or more')
+    elif (not args.image or args.ssh_endpoint_config or args.ssh_bootstrap or args.between_turns
+          or args.ssh_disk_free_min_kib is not None or transition is not None):
         parser.error('Docker and Kata require --image and use no SSH fixture options')
     try:
         if args.backend == 'remote_ssh':

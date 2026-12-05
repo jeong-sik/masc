@@ -60,7 +60,8 @@ type t
     changed scope retires its outstanding loads. Of an unchanged scope, loads
     made in [keeper_turn] or earlier remain and a load from a later turn is
     retired; loads made here record [keeper_turn]. A turn resumed under the
-    same [keeper_turn] keeps its own loads.
+    same [keeper_turn] keeps its own loads while its compaction epoch reads;
+    an [Unreadable] bind keeps none, the turn's own loads included.
     The surface digest includes each source identity and complete schema,
     including attached tools absent from [Keeper_capability_surface].
     [current_task_id] reads the authoritative work identity at each load,

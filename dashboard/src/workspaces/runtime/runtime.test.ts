@@ -1832,6 +1832,8 @@ describe('workspaces/runtime', () => {
       listFails: false,
       /** Reading a declaration file answers 500 while this is set. */
       readFails,
+      /** How many reads of a declaration file had come in when the last save came in. */
+      readsAtSave: 0,
       apply() { this.applied = this.text },
     }
     const listed = (id: string, path: string, text: string) => ({
@@ -1850,6 +1852,7 @@ describe('workspaces/runtime', () => {
         }
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
         saves.push(body)
+        server.readsAtSave = reads.length
         if (server.hold !== null) await server.hold
         if (body.expected_source_revision !== revisionOf(server.text)) {
           return jsonResponse({ error: 'declaration source changed; read the current document before saving', code: 'revision_conflict', current: documentOf(quizPath, server.text) }, 409)
@@ -1901,14 +1904,16 @@ describe('workspaces/runtime', () => {
     // The switch works with the editor closed: it reads the file and saves that text with the key changed.
     await pressPower()
     expect(saves[0]).toEqual({ mode: 'save', file_name: 'quiz.toml', source_text: declarationOff, expected_source_revision: revisionOf(declarationOn) })
-    // The card read the file when it was drawn, and the switch read it again before it saved. The answer of the
-    // save is the file, so nothing reads it a third time.
-    const readPath = `/api/v1/lane-addons/declaration?source_path=${encodeURIComponent('/cfg/lane-addons/quiz.toml')}`
-    expect(reads).toEqual([readPath, readPath])
+    // Every read is of this module's file. The read the card makes when it is drawn and the one the switch makes
+    // may go out as one request, so they are not counted.
+    expect(new Set(reads)).toEqual(new Set([`/api/v1/lane-addons/declaration?source_path=${encodeURIComponent('/cfg/lane-addons/quiz.toml')}`]))
     expect(card().querySelector('textarea')).toBeNull()
     // The list still says enabled. The switch offers the way back and says the server has yet to apply the file.
     await vi.waitFor(() => expect(power().textContent?.trim()).toBe('켜기'))
     expect(awaitsServer()).toBe(true)
+    // The answer of the save is the file: nothing reads it again after the save went out.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(reads).toHaveLength(server.readsAtSave)
     await pressPower()
     expect(saves[1]).toEqual({ mode: 'save', file_name: 'quiz.toml', source_text: declarationOn, expected_source_revision: revisionOf(declarationOff) })
     await vi.waitFor(() => expect(power().textContent?.trim()).toBe('끄기'))

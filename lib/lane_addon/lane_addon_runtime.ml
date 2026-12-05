@@ -4720,6 +4720,18 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ~config ~ope
             let* outcome = match e.configuration with None -> Ok Not_declared | Some owner -> remove owner in
             Ok (answer ~instance_id:e.instance_id (entry_fields e) outcome)))
 
+(* Why the privacy owner of a declaration's document was not settled.
+   [Records_unsettled] and [Owner_write_failed] are faults of what the server
+   already holds. [Connection_unresolved] is the connection the declaration
+   asks for resolving to no read visibility: an upstream with no declaration,
+   a cycle, a Fusion run with no owner. *)
+type document_owner_fault =
+  | Records_unsettled of string
+  | Connection_unresolved of string
+  | Owner_write_failed of string
+let document_owner_fault_message = function
+  | Records_unsettled message | Connection_unresolved message | Owner_write_failed message -> message
+
 let retain_configured_document_owner m (d : Lane_addon_config.declaration) visibility =
   match visibility with
   | Shared | Operator_only -> offload (fun () ->
@@ -5050,27 +5062,38 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                        | Error _ -> (visibilities, true))
                    | Owned_by _ | Owner_unreadable | Unowned -> (visibilities, hold))
                  ([], false) faults in
-             if unreadable_hold then Error "declaration retains a binding whose read visibility cannot be read"
+             if unreadable_hold
+             then Error (Records_unsettled "declaration retains a binding whose read visibility cannot be read")
              else
              match List.sort_uniq Stdlib.compare (live @ past @ unreadable) with
              | [visibility] -> Ok visibility
              | [] -> desired_visibility [] d
-             | _ -> Error "declaration has ambiguous retained ownership" in
+                 |> Result.map_error (fun message -> Connection_unresolved message)
+             | _ -> Error (Records_unsettled "declaration has ambiguous retained ownership") in
            let document_owner =
              let* visibility = retained_visibility in
-             let* () = retain_configured_document_owner m d visibility in
+             let* () = retain_configured_document_owner m d visibility
+               |> Result.map_error (fun message -> Owner_write_failed message) in
              Ok visibility in
            if not d.enabled then (
              (* Disabling keeps the document and its privacy owner. Cleanup
                 must not depend on an upstream connection or an available image. *)
              (match document_owner with
-              | Ok _ -> () | Error message -> add_issue ~id:d.id d.source_path message);
+              | Ok _ -> ()
+              (* Nothing ran under this revision, and the connection the
+                 declaration asks for resolves to no read visibility. No owner
+                 record is touched. A declaration that is off asks for no
+                 worker, so it has not failed to apply that connection; turned
+                 on, the same fault is its issue below. *)
+              | Error (Connection_unresolved _) -> ()
+              | Error (Records_unsettled message | Owner_write_failed message) ->
+                  add_issue ~id:d.id d.source_path message);
              List.iter (retire sw) (live_for d.id);
              List.iter (retire_past sw)
                (List.filter (fun (owner, fields) -> owner.id = d.id && not (record_is_detached fields)) histories))
            else
            let admitted =
-             let* visibility = document_owner in
+             let* visibility = document_owner |> Result.map_error document_owner_fault_message in
              let* () = preserve_state_runtime
                ~configuration:(Some {id=d.id; source_path=d.source_path; revision=d.revision})
                ~package:d.package

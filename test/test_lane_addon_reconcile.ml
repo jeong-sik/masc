@@ -1582,6 +1582,45 @@ let test_disabled_declaration_with_unreadable_record_keeps_the_document_owner ()
       (issues_of "dos-counter" result <> []);
     remove_seeded_files config)
 
+(* A declaration that is off asks for no worker. A lane_output source whose
+   producer has no declaration then resolves to no read visibility, which is a
+   fault of a connection nobody asked to run: the declaration reads inactive
+   and carries no issue. Turned on, the same connection is its issue. *)
+let test_disabled_declaration_with_an_absent_upstream_is_inactive () =
+  with_fixture (fun _ _ config directory packages state ->
+    let manifest = package packages "ready" in
+    let path = Filename.concat directory "consumer.toml" in
+    let source ~enabled = Printf.sprintf {|enabled = %b
+id = "consumer"
+run_id = "declared-world"
+manifest_path = %S
+[binding]
+[[binding.sources]]
+source_id = "upstream"
+kind = "lane_output"
+installation_id = "absent"
+selection = "latest_completed"
+|} enabled manifest in
+    let messages result = issues_of "consumer" result |> List.map (text "message") in
+    write path (source ~enabled:true);
+    let on = reconcile config directory in
+    check (list string) "turned on, the absent upstream is the declaration's issue"
+      ["upstream installation is unavailable"] (messages on);
+    check_application config "consumer" "failed";
+    write path (source ~enabled:false);
+    let off = reconcile config directory in
+    check (list string) "turned off, the connection it does not run is no issue" [] (messages off);
+    check_application config "consumer" "inactive";
+    let root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
+    check bool "no owner record is written for a visibility that was never resolved" true
+      (Lane_addon_document_owner.read ~root ~source_path:path = Ok None);
+    write path (source ~enabled:true);
+    let again = reconcile config directory in
+    check (list string) "turned on again, the issue is back"
+      ["upstream installation is unavailable"] (messages again);
+    check_application config "consumer" "failed";
+    check (list string) "no worker was started for it at any point" [] (starts state))
+
 (* A configuration owner that cannot be read leaves the record unattributed,
    so it could hold any declaration's worker. It is not the same as a record
    whose configuration is null, which belongs to no declaration. *)
@@ -2291,6 +2330,8 @@ let () = run "Lane Add-on TOML reconciliation" ["declarative optional extension"
     test_detached_unreadable_record_keeps_the_document_owner;
   test_case "a disabled declaration with unreadable records keeps its document owner" `Quick
     test_disabled_declaration_with_unreadable_record_keeps_the_document_owner;
+  test_case "a disabled declaration with an absent upstream is inactive" `Quick
+    test_disabled_declaration_with_an_absent_upstream_is_inactive;
   test_case "a record with an unreadable owner holds every declaration" `Quick
     test_record_with_unreadable_owner_holds_every_declaration;
   test_case "a record without a sequence is a fault of its owner" `Quick

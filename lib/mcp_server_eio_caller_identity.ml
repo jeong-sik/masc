@@ -79,9 +79,12 @@ let resolve_owner_keeper_identity config owner_name =
     - [Ephemeral] — system-minted (own generated ["agent-…"] fallback,
       a [`System_fallback] identity, or a cached ephemeral name).
     - [Resolved_external] — a name that did not originate in this
-      process as a fallback (a [`Supplied] session identity, whose
-      [_agent_name] came with an earlier call, or a cached non-ephemeral
-      name). It must not be reclassified by
+      process as a fallback: a cached non-ephemeral name, or a
+      [`Supplied] session identity that the current call's marker did not
+      name. The marker names no one when it is absent, or when it is the
+      literal "unknown", which [caller_agent_name_from_arguments] reads as
+      absent while [Client_identity.from_mcp_params] keeps it. It must not
+      be reclassified by
       string shape, because that rewrites explicit generated aliases to
       the bearer-token owner. *)
 type minted_name =

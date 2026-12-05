@@ -46,14 +46,16 @@ import {
   detachDeletesDeclaration,
   detachDeclarationOutcome,
 } from './addon-detach'
-import { configurationOf, rackOf } from './addon-rack'
+import { configurationOf, rackOf, runMoveOf } from './addon-rack'
 import { AddonModuleFacts, AddonRackView, type SubscriptionEditing } from './addon-rack-view'
 import {
   decodeSubscriptionConfig,
   saveRequest,
+  subscribedKeepers,
   subscriptionPatches,
   SUBSCRIPTIONS_PATH,
   withSubscription,
+  withSubscriptionMoved,
   withoutSubscription,
   type LaneSubscription,
   type SubscriptionConfig,
@@ -187,6 +189,7 @@ type BrowserLaneState =
  */
 const WHOLE_RACK_KEY = ''
 const SUBSCRIPTIONS_CACHE_KEY = 'runtime:lane-subscriptions'
+const declaredRunKey = (epoch: number, sourcePath: string): string => `${epoch}:${sourcePath}`
 
 export function AddonsTab(props: WorkspaceViewProps) {
   const music = useMusicInstallation()
@@ -207,6 +210,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const [subscriptionsSaving, setSubscriptionsSaving] = useState(false)
   /** Declaration saves answered after their card was gone: the card that is drawn then reads its file again. */
   const [lateDeclarationSaves, setLateDeclarationSaves] = useState(0)
+  // The run each declaration file names, as its card last read it, by session and path: a card that is gone may still
+  // be answered, and what it read is of its own file. The list states the run the server applied; the two differ
+  // until the server applies a file that names another run.
+  const [declaredRuns, setDeclaredRuns] = useState<ReadonlyMap<string, string | null>>(new Map())
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // After a successful Attach the panel follows the new instance, not the first live module (#57322).
   const [attachedSelectId, setAttachedSelectId] = useState<string | null>(null)
@@ -480,6 +487,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
         },
         unsubscribe: (subscription) =>
           void saveSubscriptions(subscriptionsObs.data, withoutSubscription(subscriptionsObs.data, subscription), `${subscription.keeperName} 구독 삭제`),
+        move: (subscription, runId) =>
+          void saveSubscriptions(subscriptionsObs.data, withSubscriptionMoved(subscriptionsObs.data, subscription, runId), `${subscription.keeperName} 구독을 ${runId} 로 옮김`),
       }
     : null
   // The rack holds every declared module and every live worker; a retained
@@ -494,6 +503,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ?? modules.find((module) => module.live)
       ?? modules[0]
       ?? null
+  const selectedDeclaredRun = selectedModule === null || selectedModule.sourcePath === null
+    ? null
+    : declaredRuns.get(declaredRunKey(epoch, selectedModule.sourcePath)) ?? null
   const selectedInstance = showPast
     ? past.find((i) => i.instance_id === selectedId)
       ?? past.find((i) => i.instance_id === addressedInstanceId)
@@ -935,16 +947,28 @@ export function AddonsTab(props: WorkspaceViewProps) {
       `}
 
       ${selectedModule !== null && rack !== null && html`
-        <${AddonModuleFacts} module=${selectedModule} rack=${rack} subscriptions=${subscriptions} subscriptionEditing=${subscriptionEditing} />
+        <${AddonModuleFacts} module=${selectedModule} rack=${rack} subscriptions=${subscriptions} subscriptionEditing=${subscriptionEditing}
+          pendingRun=${selectedDeclaredRun !== null && selectedDeclaredRun !== selectedModule.runId ? selectedDeclaredRun : null} />
       `}
 
-      ${selectedModule !== null && selectedModule.sourcePath !== null && selectedModule.enabled !== null && canAdminAddons && html`
+      ${selectedModule !== null && rack !== null && selectedModule.sourcePath !== null && selectedModule.enabled !== null && canAdminAddons && html`
         <${AddonDeclarationCard}
           key=${`${epoch}:${selectedModule.id}`}
           sourcePath=${selectedModule.sourcePath}
           enabled=${selectedModule.enabled}
           listedRevision=${selectedModule.sourceRevision}
           lateSaves=${lateDeclarationSaves}
+          run=${{
+            applied: selectedModule.runId,
+            known: [...new Set(modules.flatMap((module) => (module.runId === null ? [] : [module.runId])))],
+            moveOf: (targetRun: string, fileRun: string | null) => runMoveOf(selectedModule, targetRun, rack, fileRun),
+            onRead: (run: string | null) => {
+              if (selectedModule.sourcePath === null) return
+              const key = declaredRunKey(epoch, selectedModule.sourcePath)
+              setDeclaredRuns((held) => (held.has(key) && held.get(key) === run ? held : new Map(held).set(key, run)))
+            },
+            subscribers: subscribedKeepers((subscriptions ?? []).filter((patch) => patch.moduleId === selectedModule.id && !patch.runUnknown)),
+          }}
           onSaved=${(cardGone: boolean) => {
             if (cardGone) setLateDeclarationSaves((count) => count + 1)
             void loadAddons('manual')

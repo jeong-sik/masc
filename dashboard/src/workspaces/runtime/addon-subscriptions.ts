@@ -122,6 +122,15 @@ export function withoutSubscription(config: SubscriptionConfig, removed: LaneSub
 }
 
 /**
+ * The configuration with one subscription naming another run, as the list a save sends. Where the Keeper already
+ * subscribes to that output in that run, the two are one.
+ */
+export function withSubscriptionMoved(config: SubscriptionConfig, moved: LaneSubscription, runId: string): readonly LaneSubscription[] {
+  const next = config.entries.map((entry) => (keyOf(entry.subscription) === keyOf(moved) ? { ...moved, runId } : entry.subscription))
+  return [...new Map(next.map((subscription) => [keyOf(subscription), subscription])).values()]
+}
+
+/**
  * The body of a save. A save replaces the whole configuration and names the revision it was read at, so a
  * configuration that changed in between is not written over; a configuration without a file has no revision to name.
  */

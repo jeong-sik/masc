@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { rackOf } from './addon-rack'
 import {
-  decodeSubscriptionConfig, reachesKeeper, saveRequest, subscribedKeepers, subscriptionPatches, subscriptionState, withSubscription, withoutSubscription,
+  decodeSubscriptionConfig, reachesKeeper, saveRequest, subscribedKeepers, subscriptionPatches, subscriptionState, withSubscription,
+  withSubscriptionMoved, withoutSubscription,
 } from './addon-subscriptions'
 import type { LaneAddonDeclaration, LaneAddonInstanceRow } from './types'
 
@@ -142,6 +143,24 @@ describe('saving subscriptions', () => {
     expect(saveRequest({ sourceRevision: null, entries: [] }, [added])).toEqual({
       operation: 'save', subscriptions: [subscription('kohai', 'study', 'documents', 'summary')],
     })
+  })
+
+  it('makes one subscription name another run, and leaves one where the Keeper already subscribes there', () => {
+    const left = decodeSubscriptionConfig({
+      source_path: '/cfg/lane-subscriptions.toml', source_revision: 'f'.repeat(64),
+      subscriptions: [
+        subscription('sensei', 'old', 'documents'), subscription('deshi', 'old', 'documents'), subscription('deshi', 'study', 'documents'),
+        { ...subscription('sensei', 'old', 'documents'), output_id: 'summary' },
+      ],
+      reader_states: [],
+    })
+    const at = (keeperName: string, runId: string, outputId = 'changes') => ({ keeperName, runId, installationId: 'documents', outputId })
+    // Only the one named moves: the same Keeper's subscription to another output of the module stays where it is.
+    expect(withSubscriptionMoved(left, at('sensei', 'old'), 'study')).toEqual([
+      at('sensei', 'study'), at('deshi', 'old'), at('deshi', 'study'), at('sensei', 'old', 'summary'),
+    ])
+    // deshi subscribes there already: the one that is moved and the one that is there are one.
+    expect(withSubscriptionMoved(left, at('deshi', 'old'), 'study')).toEqual([at('sensei', 'old'), at('deshi', 'study'), at('sensei', 'old', 'summary')])
   })
 
   it('does not add a subscription that is there, and removes exactly the one named', () => {

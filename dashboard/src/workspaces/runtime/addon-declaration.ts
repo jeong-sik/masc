@@ -69,8 +69,13 @@ export function decodeDeclarationReceipt(raw: unknown): DeclarationReceipt {
 const TABLE_HEADER = /^\s*\[/
 /** The one form of the key this edits: a bare key with a boolean, and an optional comment. */
 const ENABLED_LINE = /^(\s*enabled\s*=\s*)(true|false)(\s*(?:#.*)?)$/
-/** Any assignment to the key, bare or quoted, whatever its value. */
-const ANY_ENABLED_LINE = /^\s*(?:enabled|"enabled"|'enabled')\s*=/
+/** The one form of `run_id` this edits: a basic or a literal string on its line, and an optional comment. */
+const RUN_ID_LINE = /^(\s*run_id\s*=\s*)("(?:[^"\\]|\\.)*"|'[^']*')(\s*(?:#.*)?)$/
+/** Any assignment to a top-level key of these two, bare or quoted, whatever its value. */
+const ANY_ASSIGNMENT: Readonly<Record<'enabled' | 'run_id', RegExp>> = {
+  enabled: /^\s*(?:enabled|"enabled"|'enabled')\s*=/,
+  run_id: /^\s*(?:run_id|"run_id"|'run_id')\s*=/,
+}
 const BYTE_ORDER_MARK = '\uFEFF'
 
 /** How many brackets a line leaves open, outside its strings and its comment. Multi-line strings are refused before this is asked. */
@@ -92,20 +97,23 @@ function bracketsLeftOpen(line: string): number {
 }
 
 /**
- * Where the text sets its top-level `enabled`, or null when it does not. Lines of an array that is still open
- * are part of that value: one of them may start with `[` without being a table, or hold the word without setting it.
+ * Where the text sets a top-level key, or null when it does not. Lines of an array that is still open are part of
+ * that value: one of them may start with `[` without being a table, or hold the word without setting it.
  */
-function topLevelEnabled(sourceText: string): Result<{ readonly lines: readonly string[]; readonly index: number | null }, string> {
+function topLevelAssignment(
+  sourceText: string,
+  key: keyof typeof ANY_ASSIGNMENT,
+): Result<{ readonly lines: readonly string[]; readonly index: number | null }, string> {
   const lines = sourceText.split('\n')
   const assigned: number[] = []
   let open = 0
   for (const [index, line] of lines.entries()) {
     if (open === 0 && TABLE_HEADER.test(line)) break
     if (line.includes('"""') || line.includes("'''")) return err('a multi-line string stands before the first table')
-    if (open === 0 && ANY_ENABLED_LINE.test(line)) assigned.push(index)
+    if (open === 0 && ANY_ASSIGNMENT[key].test(line)) assigned.push(index)
     open += bracketsLeftOpen(line)
   }
-  if (assigned.length > 1) return err('enabled is set more than once')
+  if (assigned.length > 1) return err(`${key} is set more than once`)
   return ok({ lines, index: assigned[0] ?? null })
 }
 
@@ -114,7 +122,7 @@ const UNEDITABLE_FORM = 'enabled is written in a form this does not edit'
 
 /** What the text says of its top-level `enabled`. A missing key means enabled (`Lane_addon_config`). */
 export function enabledOf(sourceText: string): Result<boolean, string> {
-  const found = topLevelEnabled(sourceText)
+  const found = topLevelAssignment(sourceText, 'enabled')
   if (!found.ok) return found
   const { lines, index } = found.value
   if (index === null) return ok(true)
@@ -142,7 +150,7 @@ export function enabledToGoBy(file: DeclarationDocument | null, listedRevision: 
  * adds the key on the first line, before any table.
  */
 export function withEnabled(sourceText: string, enabled: boolean): Result<string, string> {
-  const found = topLevelEnabled(sourceText)
+  const found = topLevelAssignment(sourceText, 'enabled')
   if (!found.ok) return found
   const { lines, index } = found.value
   if (index === null) {
@@ -156,5 +164,55 @@ export function withEnabled(sourceText: string, enabled: boolean): Result<string
   if (match === null) return err(UNEDITABLE_FORM)
   const edited = [...lines]
   edited[index] = `${match[1]}${enabled ? 'true' : 'false'}${match[3]}${line.endsWith('\r') ? '\r' : ''}`
+  return ok(edited.join('\n'))
+}
+
+const RUN_ID_FORM = 'run_id is written in a form this does not edit'
+/** A basic string whose escapes TOML and JSON read alike. TOML has neither `\/` nor an escape for a surrogate. */
+const SHARED_BASIC_STRING = /^"(?:[^"\\\u007f]|\\[btnfr"\\]|\\u(?![dD][89a-fA-F])[0-9a-fA-F]{4})*"$/
+/** Half of a surrogate pair on its own: JSON writes it as an escape TOML refuses. */
+const LONE_SURROGATE = /\p{Cs}/u
+// A raw control character cannot stand in a TOML basic string.
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/
+
+/** The line that sets the top-level `run_id`, in its three parts. A declaration must set it, so a text without one is refused. */
+function runIdLine(sourceText: string): Result<{ readonly lines: readonly string[]; readonly index: number; readonly parts: RegExpExecArray }, string> {
+  const found = topLevelAssignment(sourceText, 'run_id')
+  if (!found.ok) return found
+  const { lines, index } = found.value
+  if (index === null) return err('run_id is not set')
+  const parts = RUN_ID_LINE.exec(withoutCarriageReturn(lines[index] ?? ''))
+  return parts === null ? err(RUN_ID_FORM) : ok({ lines, index, parts })
+}
+
+/** The run the text names. A string with an escape that TOML and JSON do not both read is not read. */
+export function runIdOf(sourceText: string): Result<string, string> {
+  const found = runIdLine(sourceText)
+  if (!found.ok) return found
+  const literal = found.value.parts[2] ?? ''
+  if (literal.startsWith("'")) return ok(literal.slice(1, -1))
+  if (!SHARED_BASIC_STRING.test(literal)) return err(RUN_ID_FORM)
+  try {
+    const value: unknown = JSON.parse(literal)
+    return typeof value === 'string' ? ok(value) : err(RUN_ID_FORM)
+  } catch {
+    return err(RUN_ID_FORM)
+  }
+}
+
+/**
+ * The declaration text with its top-level `run_id` set: the module moves to that run, which may be a run of its
+ * own. The line is edited in place, so comments and order stay. The server takes any string that is not blank.
+ */
+export function withRunId(sourceText: string, runId: string): Result<string, string> {
+  if (runId.trim() === '') return err('run_id is blank')
+  if (CONTROL_CHARACTER.test(runId)) return err('run_id holds a control character')
+  if (LONE_SURROGATE.test(runId)) return err('run_id holds half of a surrogate pair')
+  const found = runIdLine(sourceText)
+  if (!found.ok) return found
+  const { lines, index, parts } = found.value
+  const edited = [...lines]
+  // A JSON string is a TOML basic string once control characters are out: every escape JSON writes is one TOML reads.
+  edited[index] = `${parts[1]}${JSON.stringify(runId)}${parts[3]}${(lines[index] ?? '').endsWith('\r') ? '\r' : ''}`
   return ok(edited.join('\n'))
 }

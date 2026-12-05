@@ -1722,6 +1722,8 @@ describe('workspaces/runtime', () => {
       /** A save, or a read, waits for this before it is answered. */
       hold: null as Promise<void> | null,
       holdRead: null as Promise<void> | null,
+      /** The module's declaration file. It names the run the list states until a test writes another. */
+      declaration: { text: 'id = "documents"\nrun_id = "study"\n', revision: 'src' },
     }
     const revision = () => String(server.revision).padStart(64, '0')
     const saves: Record<string, unknown>[] = []
@@ -1740,6 +1742,10 @@ describe('workspaces/runtime', () => {
         }
         return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: revision(), subscriptions: server.subscriptions, reader_states: [] })
       }
+      if (url.startsWith('/api/v1/lane-addons/declaration')) return jsonResponse({
+        file_name: 'documents.toml', source_path: '/cfg/lane-addons/documents.toml', source_text: server.declaration.text,
+        source_revision: server.declaration.revision, desired_revision: null, validation: { valid: true, messages: [] },
+      })
       if (url === '/api/v1/lane-addons') return jsonResponse({
         configuration: {
           directory: '/cfg/lane-addons', complete: true, issues: [],
@@ -1833,6 +1839,27 @@ describe('workspaces/runtime', () => {
     answer()
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
     expect(addButton().closest('form')!.querySelector('input')!.disabled).toBe(false)
+
+    // A subscription left in another run is made to name the run the module is in.
+    server.subscriptions = [...server.subscriptions, { ...wire('ronin', 'changes'), run_id: 'old-run' }]
+    server.revision += 1
+    await act(() => container.querySelector<HTMLButtonElement>('.refresh-btn[data-label="새로고침"]')!.click())
+    await vi.waitFor(() => expect(facts().querySelector('[data-move-subscription="ronin"]')).not.toBeNull())
+    await act(() => facts().querySelector<HTMLButtonElement>('[data-move-subscription="ronin"]')!.click())
+    await vi.waitFor(() => expect(server.subscriptions).toContainEqual(wire('ronin', 'changes')))
+    expect(server.subscriptions).not.toContainEqual({ ...wire('ronin', 'changes'), run_id: 'old-run' })
+    await vi.waitFor(() => expect(subscribers()).toContain('ronin'))
+
+    // The declaration file names a run the server has yet to apply. A subscription made now would name the run the
+    // module leaves, so none is made here until the list states the new run; one that is there can still be removed.
+    expect(container.querySelector('[data-testid="addon-module-pending-run"]')).toBeNull()
+    server.declaration = { text: 'id = "documents"\nrun_id = "elsewhere"\n', revision: 'ahead' }
+    const openDeclaration = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="addon-declaration"] button'))
+      .find((entry) => entry.textContent?.trim() === '열기')!
+    await act(() => openDeclaration.click())
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-module-pending-run"]')?.textContent).toContain('elsewhere'))
+    expect(facts().querySelector('form[data-subscribe-output]')).toBeNull()
+    expect(facts().querySelector('[data-subscriber="ronin"] button')).not.toBeNull()
   })
 
   it('does not ask for the subscription configuration in a session that is not an admin\'s', async () => {
@@ -2057,6 +2084,167 @@ describe('workspaces/runtime', () => {
     await pick('quiz')
     await vi.waitFor(() => expect(power().textContent?.trim()).toBe('켜기'))
     expect(awaitsServer()).toBe(true)
+  })
+
+  it('moves a module to another run by one line of its file, after saying what the move changes', async () => {
+    const { card, pressPower, awaitsServer, refreshList, server, saves, revisionOf } = await mountDeclarationCard(declarationOn)
+    const field = () => card().querySelector<HTMLInputElement>('[data-testid="addon-declaration-run"] input')!
+    const moveButton = () => card().querySelector<HTMLButtonElement>('[data-testid="addon-declaration-move"]')!
+    const effects = () => Array.from(card().querySelectorAll('[data-testid="addon-declaration-move-effects"] li')).map((line) => line.getAttribute('data-move'))
+    const type = async (name: string) => {
+      field().value = name
+      await act(() => { field().dispatchEvent(new Event('input', { bubbles: true })) })
+    }
+    // Nothing to move to yet, and the run it is in is not a move. No worker record states the run of this module,
+    // so the card knows it once it has read the file.
+    expect(moveButton().disabled).toBe(true)
+    await vi.waitFor(() => expect(card().querySelector('[data-testid="addon-declaration-run"] .mono')?.textContent).toBe('quiz'))
+    await type('quiz')
+    expect(moveButton().disabled).toBe(true)
+    expect(effects()).toEqual([])
+    // A name no module has is a run of its own. This module is stopped, so no worker is replaced.
+    await type(' study ')
+    expect(effects()).toEqual(['joins'])
+    expect(moveButton().disabled).toBe(false)
+    // Someone else wrote the file since the card read it. The move reads it as it is now and changes one line of that.
+    const elsewhere = `${declarationOn}# a note left by another writer\n`
+    server.text = elsewhere
+    await act(() => moveButton().click())
+    const moved = elsewhere.replace('run_id = "quiz"', 'run_id = "study"')
+    await vi.waitFor(() => expect(saves).toEqual([
+      { mode: 'save', file_name: 'quiz.toml', source_text: moved, expected_source_revision: revisionOf(elsewhere) },
+    ]))
+    // The file names the new run and the list still has the old worker record: the card says both.
+    await vi.waitFor(() => expect(card().querySelector('[data-testid="addon-declaration-run"]')?.textContent).toContain('study'))
+    expect(field().value).toBe('')
+    // The switch still works on the moved file.
+    await pressPower()
+    expect(saves.at(-1)).toMatchObject({ source_text: moved.replace('enabled = true', 'enabled = false'), expected_source_revision: revisionOf(moved) })
+    await vi.waitFor(() => expect(awaitsServer()).toBe(true))
+    server.apply()
+    await refreshList()
+    await vi.waitFor(() => expect(awaitsServer()).toBe(false))
+  })
+
+  it('tells the joins of a move by the run the file names when no worker record states the run', async () => {
+    // `source` has no worker; its file names run rA. `reader` runs in rB and names the output of `source`.
+    const path = (id: string) => `/cfg/lane-addons/${id}.toml`
+    const file = (id: string, run: string, revision: string) => ({
+      file_name: `${id}.toml`, source_path: path(id), source_text: `id = "${id}"\nrun_id = "${run}"\n`,
+      source_revision: revision, desired_revision: null, validation: { valid: true, messages: [] },
+    })
+    let releaseReader = () => {}
+    const readerHeld = new Promise<void>((resolve) => { releaseReader = resolve })
+    const files = {
+      /** The run the file of `reader` names. */
+      readerRun: 'rB',
+      /** A read of the file of `source` waits for this before it is answered. */
+      sourceHeld: null as Promise<void> | null,
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons/declaration')) {
+        if (!url.includes('reader.toml')) {
+          if (files.sourceHeld !== null) await files.sourceHeld
+          return jsonResponse(file('source', 'rA', 'file'))
+        }
+        await readerHeld
+        return jsonResponse(file('reader', files.readerRun, files.readerRun === 'rB' ? 'src' : 'ahead'))
+      }
+      if (url === '/api/v1/lane-addons') return jsonResponse({
+        configuration: {
+          directory: '/cfg/lane-addons', complete: true, issues: [],
+          declarations: [
+            { id: 'source', source_path: path('source'), enabled: false, instance_id: null, source_revision: 'file', desired_revision: 'rev-source', application: { kind: 'inactive' } },
+            { id: 'reader', source_path: path('reader'), enabled: true, instance_id: 'w-reader', source_revision: 'src', desired_revision: 'rev-reader', application: { kind: 'applied', instance_id: 'w-reader' } },
+          ],
+        },
+        instances: [{
+          instance_id: 'w-reader', addon_id: 'reader', title: 'reader', revision: 'r1', incarnation: 'i1', run_id: 'rB', runtime_presence: 'live',
+          phase: { kind: 'attached' }, observation_seq: 1, rows_count: 0, action_schema: null,
+          configuration: { id: 'reader', source_path: path('reader'), revision: 'rev-reader' },
+          binding: { sources: [{ source_id: 'source-screen', kind: 'lane_output', installation_id: 'source', output_id: 'screen', selection: 'latest_completed' }] },
+          visibility: { kind: 'shared' },
+          package: { outputs: { digest: {} }, exported_tools: [], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' },
+        }],
+        rows: [], coverage: [],
+      })
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await vi.waitFor(() => expect(container.querySelector('button[data-module-id="source"]')).not.toBeNull())
+    await act(() => container.querySelector<HTMLButtonElement>('button[data-module-id="source"]')!.click())
+    const run = () => container.querySelector('[data-testid="addon-declaration-run"]')!
+    await vi.waitFor(() => expect(run().querySelector('.mono')?.textContent).toBe('rA'))
+    // The module's own card says which run the file names, where no worker record states one.
+    expect(container.querySelector('[data-testid="addon-module-pending-run"]')?.textContent).toContain('rA')
+    const effects = async (target: string) => {
+      const field = run().querySelector('input')!
+      field.value = target
+      await act(() => { field.dispatchEvent(new Event('input', { bubbles: true })) })
+      return Array.from(container.querySelectorAll('[data-testid="addon-declaration-move-effects"] li')).map((line) => line.getAttribute('data-move'))
+    }
+    // To the run of the reader: the join is made. Anywhere else: the reader was not joined, so nothing is lost.
+    expect(await effects('rB')).toEqual(['joins', 'readers_gained'])
+    expect(await effects('rC')).toEqual(['joins'])
+
+    // What one module's file names is not said of another: `reader`, whose file has yet to be read, has no such line,
+    // and none once its file is read and names the run its worker is in.
+    await act(() => container.querySelector<HTMLButtonElement>('button[data-module-id="reader"]')!.click())
+    await vi.waitFor(() => expect(container.querySelector('button[data-module-id="reader"]')?.getAttribute('aria-pressed')).toBe('true'))
+    expect(container.querySelector('[data-testid="addon-module-pending-run"]')).toBeNull()
+    await act(async () => { releaseReader() })
+    await vi.waitFor(() => expect(run().querySelector('.mono')?.textContent).toBe('rB'))
+    expect(container.querySelector('[data-testid="addon-module-pending-run"]')).toBeNull()
+
+    // A card that is gone is still answered, and what it read is of its own file: the read `source` asked for comes
+    // back while `reader` is shown, and what `reader`'s file names stays said.
+    const pick = async (id: string) => {
+      await act(() => container.querySelector<HTMLButtonElement>(`button[data-module-id="${id}"]`)!.click())
+      await vi.waitFor(() => expect(container.querySelector(`button[data-module-id="${id}"]`)?.getAttribute('aria-pressed')).toBe('true'))
+    }
+    await pick('source')
+    await vi.waitFor(() => expect(run().querySelector('.mono')?.textContent).toBe('rA'))
+    let releaseSource = () => {}
+    files.sourceHeld = new Promise<void>((resolve) => { releaseSource = resolve })
+    const open = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="addon-declaration"] button')).find((entry) => entry.textContent?.trim() === '열기')!
+    await act(() => open.click())
+    files.readerRun = 'rZ'
+    await pick('reader')
+    const pending = () => container.querySelector('[data-testid="addon-module-pending-run"]')?.textContent ?? ''
+    await vi.waitFor(() => expect(pending()).toContain('rZ'))
+    await act(async () => { releaseSource() })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(pending()).toContain('rZ')
+  })
+
+  it('keeps the name typed when the server refuses the move', async () => {
+    const { card, server, saves } = await mountDeclarationCard(declarationOn)
+    const field = () => card().querySelector<HTMLInputElement>('[data-testid="addon-declaration-run"] input')!
+    field().value = 'study'
+    await act(() => { field().dispatchEvent(new Event('input', { bubbles: true })) })
+    // The file changes between the read the move makes and its save: the server refuses the save.
+    let release = () => {}
+    server.hold = new Promise<void>((resolve) => { release = resolve })
+    await act(() => card().querySelector<HTMLButtonElement>('[data-testid="addon-declaration-move"]')!.click())
+    await vi.waitFor(() => expect(saves).toHaveLength(1))
+    server.text = `${declarationOn}# written meanwhile\n`
+    await act(async () => { release() })
+    await vi.waitFor(() => expect(card().querySelector('[role="alert"]')?.textContent).toContain('선언 저장 실패'))
+    expect(field().value).toBe('study')
+    expect(card().querySelector('[data-testid="addon-declaration-run"]')?.textContent).toContain('quiz')
+  })
+
+  it('opens the editor instead of moving a declaration whose run_id it cannot read with certainty', async () => {
+    const quoted = 'id = "quiz"\n"run_id" = "quiz"\nenabled = true\n'
+    const { card, saves } = await mountDeclarationCard(quoted)
+    const field = card().querySelector<HTMLInputElement>('[data-testid="addon-declaration-run"] input')!
+    field.value = 'study'
+    await act(() => { field.dispatchEvent(new Event('input', { bubbles: true })) })
+    await act(() => card().querySelector<HTMLButtonElement>('[data-testid="addon-declaration-move"]')!.click())
+    await vi.waitFor(() => expect(card().querySelector('textarea')?.value).toBe(quoted))
+    expect(card().querySelector('[role="alert"]')?.textContent).toContain('run_id')
+    expect(saves).toEqual([])
   })
 
   it('saves an edited declaration against the revision it was read at and keeps the draft when the server refuses', async () => {

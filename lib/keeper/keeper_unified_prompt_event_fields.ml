@@ -198,9 +198,9 @@ let board_event_fields
     else fields
   in
   let fields = fields @ board_event_note_fields event.event_kind in
-  (* A comment row names the commenter and what they said, because a wake that
-     names no content is one the reader has to spend a masc_board_post_get on
-     before it can act. *)
+  (* A row that carries someone else's action names who acted and what they
+     wrote, so the reader can act on the wake without reading the source
+     first. *)
   if Keeper_world_observation.is_answered_ask_event event then fields
   else
     let fields = match event.latest_external_author, event.latest_external_preview with

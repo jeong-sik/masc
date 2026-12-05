@@ -1,5 +1,43 @@
 ## [Unreleased]
 
+## [0.83.40] - 2026-12-05
+
+### Added
+
+- The dashboard Tasks tab opens a link to a task its list does not hold: it asks `GET /api/v1/dashboard/tasks/inspection` where the workspace holds that task. A task the archive pass moved out of the backlog is shown without the transition, cancel, delete and Goal-link controls, which all work on the backlog; a finished task past the list's window is shown with them. A deleted task, an id neither store holds and a failed lookup each get their own notice instead of "not in the list". An empty filter result offers what was typed as a task id (#57311).
+- The detailed Keeper row (`/api/v1/gate/keepers?detailed=true`) carries `turn_failure_streak`: `{count, since}`, the run of failed turns the registry already holds, while the Keeper's phase is Running, and `null` otherwise. `since` is the streak's own start and is `null` for a streak restored when the Keeper was registered again; `failing_since` also takes a heartbeat failure's start and cannot say that. No state is added (#57314).
+- The Dashboard's Pulse attention row for a failing Keeper starts with how many turns in a row have failed ("연속 실패 63회"), read from the row's `turn_failure_streak`, and says the start is not known for a streak restored when the Keeper was registered again. The order of rows is unchanged (#57315).
+- The TUI's Keeper banner says how many turns in a row a failing Keeper has failed, and says the start is not known for a streak restored when the Keeper was registered again. The count and "failing since" now come first on the banner's line, ahead of the blocker summary, so the pane's width no longer cuts them off (#57316).
+
+### Changed
+
+- The workspace curator's neighbor ranking compares each short query term (under three code points) with the workspace once per in-memory index instead of once per query, so a pass over thousands of pending facts reaches its first model call; rankings and scores are unchanged (#57294, #57299). (#57299)
+- A `config.json` with a key the boot does not read now names the keys it may
+  hold: `auth_config_of_yojson: unknown field "enabled" (google, github)`
+  (#57319).
+- The counter of tool calls refused because the tool catalog does not hold the
+  tool is `masc_auth_unknown_tool_denials_total`; it was
+  `masc_auth_strict_unknown_tool_denials_total` (#57319).
+
+### Fixed
+
+- A blame or diff for a microVM or remote_ssh Keeper (`/api/v1/git/blame`,
+  `/api/v1/git/diff`) first lists the file's earlier contents it reads. A
+  checkout cloned with `--filter=blob:none` lacks them, and the sandbox's
+  Git searched every promisor pack for about 45 s before failing, so the
+  view answered 503 past the 15 s read timeout. It now answers 409
+  `workspace_history_not_in_checkout` without running Git (#57301).
+- Dashboard: on the Add-ons rack, a module's declaration card reads the file
+  when it is drawn and when the list shows the server read another one, so
+  its switch goes by the file while the file is ahead of what the server
+  applied, also after another module was picked or another writer changed
+  the file; a lane output whose producer the consumer's readers may not read
+  is shown as refused; a failed reader is listed apart among the modules a
+  producer wakes; and a Keeper-only module says which of its tool names its
+  Keeper loses to another module (#57303).
+- The persistent per-Keeper memory search judges short query terms (under three code points) with the same matcher as the transient index instead of SQL `LIKE`, so both indexes give the same answer for any claim bytes and a query with about a thousand short terms no longer fails on SQLite's expression depth (#57309).
+- When a bus closes without an end event or an attempt restarts, the reply draft no longer carries narration left over from the closed bus or the restarted attempt (#57329).
+
 ## [0.83.39] - 2026-12-05
 
 ### Fresh state required

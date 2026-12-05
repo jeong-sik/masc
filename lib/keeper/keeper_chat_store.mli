@@ -128,9 +128,9 @@ type speaker_authority = Keeper_chat_types.speaker_authority =
 val authority_label : speaker_authority -> string
 val authority_of_label : string -> speaker_authority option
 
-(** Rich chat block produced by the backend parser. The chat projection
-    carries them to the terminal UI, and the chat connectors project them
-    for their channels. *)
+(** Rich chat block produced by the backend parser. Chat history rows
+    carry them to the dashboard and the terminal UI, and the chat
+    connectors project them for their channels. *)
 type chat_block = Keeper_chat_types.chat_block
 
 (** Identity of the user-line author. [speaker_id] / [speaker_name] are
@@ -236,10 +236,9 @@ type chat_message = Keeper_chat_types.chat_message = {
           line and on rows written before voice transport; the dashboard
           renders a play button when present. *)
   blocks : chat_block list option;
-      (** Rich chat blocks parsed from assistant reply text.
-          Persisted server-side so the dashboard can prefer backend blocks
-          over its local parser. [None] on rows written before this field
-          and on non-assistant rows. *)
+      (** Rich chat blocks parsed from assistant reply text. Chat history
+          reads return them to the dashboard and the terminal UI. [None] on
+          rows written before this field and on non-assistant rows. *)
   mentions : Keeper_identity.Keeper_id.t list;
       (** Mention ids parsed once at append from the
           persisted user content (plus connector-supplied explicit

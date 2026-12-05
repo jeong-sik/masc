@@ -990,7 +990,7 @@ let dispatch_account_overlay_key ~now (m : Model.t)
         | Rbac.Allowed -> (
             match Operator_accounts.key_target acct with
             | Operator_accounts.Key_for_provider provider_id ->
-                Update_actions.open_setup_account_key_modal m
+                Update_action_modals.open_setup_account_key_modal m
                   ~integration_default:provider_id ~expected_scope_id:acct.scope_id ()
             | Operator_accounts.Key_by_login ->
                 warn ~ko:"로그인 계정에는 API 키를 넣지 않습니다"

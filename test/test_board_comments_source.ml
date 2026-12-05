@@ -30,9 +30,11 @@ let seed base_path =
     | Error error -> Alcotest.fail (Board.Post_publication_failure.to_string error) in
   store, post
 
+let reader_name = "comments-source-reader"
+
 let append store (post : Board.post) content =
   Board.add_comment ~reader:Masc_board_handlers.Board_access.Operator store ~lookup:Recipient_lookup.none_declared
-    ~post_id:(Board.Post_id.to_string post.id) ~author:"comments-source-reader"
+    ~post_id:(Board.Post_id.to_string post.id) ~author:reader_name
     ~content ~ttl_hours:0 ()
 
 let has_comment store (comment : Board.comment) =
@@ -429,6 +431,22 @@ let check_runtime_failure label result =
      | Tool_result.Failed { Tool_result.class_ = Tool_result.Runtime_failure; _ } -> true
      | Tool_result.Failed _ | Tool_result.Completed _ | Tool_result.Deferred _ -> false)
 
+(* Someone else's reaction on a post the keeper did not write wakes the keeper
+   only when the keeper commented there, so it is judged from the same comments
+   source as [self_commented_on_post]. *)
+let reaction_wake ~post_id =
+  let meta = match Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String reader_name]) with
+    | Ok meta -> meta
+    | Error error -> Alcotest.fail error in
+  let reactor = "comments-source-reactor" in
+  let signal : Board_dispatch.board_signal =
+    { kind = Board_dispatch.Board_reaction_changed
+          { target_type = Board.Reaction_post; target_id = post_id; user_id = reactor;
+            emoji = "eyes"; reacted = true }
+    ; post_id; author = reactor; title = ""; content = ""; hearth = None; updated_at = None }
+  in
+  Keeper_world_observation_board_signal.wake_reason ~meta ~signal
+
 type query_source = Initial_missing | Present_empty | Non_regular | Invalid_row | Torn_tail
 
 let test_query_boundary source base_path =
@@ -458,7 +476,7 @@ let test_query_boundary source base_path =
     let observed = observe_comments restarted post in
     let missing_comment_id = Board.Comment_id.to_string (Board.Comment_id.generate ()) in
     let module Signal = Keeper_world_observation_board_signal in
-    let self_ids = [Option.get (Keeper_identity.Keeper_id.of_string "comments-source-reader")] in
+    let self_ids = [Option.get (Keeper_identity.Keeper_id.of_string reader_name)] in
     let self_status = Signal.self_commented_on_post ~self_ids ~post_id in
     (match source with
      | Initial_missing | Present_empty ->
@@ -475,7 +493,18 @@ let test_query_boundary source base_path =
        Alcotest.(check bool) "complete HTTP detail succeeds" true (detail_status ~reader post_id = `OK);
        Alcotest.(check bool) "complete empty source can establish no self comment" true
          (match self_status with Signal.Available false -> true
-          | Signal.Available true | Signal.Unavailable _ -> false)
+          | Signal.Available true | Signal.Unavailable _ -> false);
+       Alcotest.(check bool) "a reaction on a thread without own comments does not wake" true
+         (match reaction_wake ~post_id with
+          | Signal.Available Signal.Not_addressed -> true
+          | Signal.Available (Signal.Wake _ | Signal.Unaddressed_comment _)
+          | Signal.Unavailable _ -> false);
+       ignore (require (append restarted post "own comment"));
+       Alcotest.(check bool) "a reaction after an own comment wakes" true
+         (match reaction_wake ~post_id with
+          | Signal.Available (Signal.Wake Signal.Reaction_after_self_activity) -> true
+          | Signal.Available (Signal.Wake _ | Signal.Unaddressed_comment _ | Signal.Not_addressed)
+          | Signal.Unavailable _ -> false)
      | Non_regular | Invalid_row | Torn_tail ->
        check_runtime_failure "MCP query refuses an incomplete source" result;
        Alcotest.(check bool) "failed tool read carries no complete page" true
@@ -485,6 +514,12 @@ let test_query_boundary source base_path =
        Alcotest.(check bool) "Keeper refuses to infer self-comment absence" true
          (match self_status with
           | Signal.Unavailable { error = Board.Read_source_unavailable (Board.Io_error _); _ } -> true
+          | Signal.Unavailable _ | Signal.Available _ -> false);
+       Alcotest.(check bool) "a reaction is not judged without the comments source" true
+         (match reaction_wake ~post_id with
+          | Signal.Unavailable
+              { operation = Signal.Get_comments
+              ; error = Board.Read_source_unavailable (Board.Io_error _); _ } -> true
           | Signal.Unavailable _ | Signal.Available _ -> false);
        (match Board.read_comments restarted ~post_id with
         | Error (Board.Read_source_unavailable (Board.Io_error _)) -> ()

@@ -104,17 +104,20 @@ let broadcast_keeper_tool_call_event
       ()
   =
   try
-    Sse.broadcast
-      (keeper_tool_call_event_json
-         ~keeper_name
-         ~keeper_turn_id
-         ~tool_name
-         ~duration_ms
-         ~disposition
-         ?error_text
-         ~extra_fields
-         ~ts
-         ())
+    Option.iter
+      (fun about ->
+        Sse.broadcast ~about
+          (keeper_tool_call_event_json
+             ~keeper_name
+             ~keeper_turn_id
+             ~tool_name
+             ~duration_ms
+             ~disposition
+             ?error_text
+             ~extra_fields
+             ~ts
+             ()))
+      (Keeper_event_topic.of_keeper_name keeper_name)
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->

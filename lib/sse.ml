@@ -1238,14 +1238,10 @@ let broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_commit
       ; ext_about = about
       }
 
-(* WORKAROUND: [about] defaults to [Workspace] in layer 1 of the native stack
-   for RFC keeper-events-reach-their-readers, so every producer keeps
-   compiling and behaving as before. Root fix: layer 2 of the same stack makes
-   [about] required and has every producer choose it; the stack merges whole,
-   so main never carries this default. *)
+(* [about] has no default: every producer names what its event is about (RFC
+   keeper-events-reach-their-readers D1). *)
 let broadcast_impl ?(buffer = true) ?(notify_external = true)
-    ?(event_type = "message") ?on_fanout ?on_committed ?(about = About.Workspace) target
-    payload =
+    ?(event_type = "message") ?on_fanout ?on_committed ~about target payload =
   if broadcast_is_unobservable target ~buffer ~notify_external
   then Transport_metrics.inc_sse_broadcast_skipped_no_observer ()
   else
@@ -1253,36 +1249,36 @@ let broadcast_impl ?(buffer = true) ?(notify_external = true)
       target payload
 
 (** Publish to the [All] target. *)
-let broadcast ?about json = broadcast_impl ?about All (Value json)
+let broadcast ~about json = broadcast_impl ~about All (Value json)
 
 (** Broadcast event to sessions matching [target].
     - [All]: same recipients as [broadcast]
     - [Observers]: dashboard / read-only viewers only *)
-let broadcast_to ?about target json = broadcast_impl ?about target (Value json)
+let broadcast_to ~about target json = broadcast_impl ~about target (Value json)
 
-let broadcast_to_sse_observers ?about json =
-  broadcast_impl ?about ~notify_external:false Observers (Value json)
+let broadcast_to_sse_observers ~about json =
+  broadcast_impl ~about ~notify_external:false Observers (Value json)
 
-let broadcast_to_with_commit ?about target ~on_committed json =
+let broadcast_to_with_commit ~about target ~on_committed json =
   match target with
   | Presence_only ->
       invalid_arg "broadcast_to_with_commit: presence is not replayed"
   | All | Observers | Instance_observers _ | Account_observers ->
-      broadcast_impl ?about ~on_committed:(fun _ -> on_committed ()) target (Value json)
+      broadcast_impl ~about ~on_committed:(fun _ -> on_committed ()) target (Value json)
 
-let broadcast_encoded_to_with_receipts ?about target ~on_fanout ~on_committed encoded =
+let broadcast_encoded_to_with_receipts ~about target ~on_fanout ~on_committed encoded =
   match target with
   | Presence_only ->
       invalid_arg "broadcast_encoded_to_with_receipts: presence is not replayed"
   | All | Observers | Instance_observers _ | Account_observers ->
-      broadcast_impl ?about ~on_fanout ~on_committed target (Encoded encoded)
+      broadcast_impl ~about ~on_fanout ~on_committed target (Encoded encoded)
 
 (** Broadcast an ephemeral presence/awareness event. Presence events are live
     only: they are not replay-buffered and do not fan out through generic
     external subscribers. Durable consumers continue to receive the caller's
     normal [broadcast] / [broadcast_to] emission. *)
-let broadcast_presence ?about json =
-  broadcast_impl ?about ~buffer:false ~notify_external:false ~event_type:"presence"
+let broadcast_presence ~about json =
+  broadcast_impl ~about ~buffer:false ~notify_external:false ~event_type:"presence"
     Presence_only (Value json)
 
 (** Send a JSON-RPC message to a specific session.
@@ -1449,5 +1445,5 @@ let cleanup_stale ?(max_age_s=1800.0) () =
   end
 
 let () =
-  Dashboard_agent_core_bridge.set_broadcast_hook (fun json ->
-    broadcast_to Observers json)
+  Dashboard_agent_core_bridge.set_broadcast_hook (fun ~about json ->
+    broadcast_to ~about Observers json)

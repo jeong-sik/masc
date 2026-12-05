@@ -64,6 +64,7 @@
   masc.keeper_runtime
   masc.keeper_registry
   masc.auth
+  masc.sse_about
   masc.fs_compat
   masc.sqlite_file
   masc.http_client

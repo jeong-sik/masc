@@ -1,6 +1,6 @@
 (** See [Dashboard_agent_core_bridge.mli]. *)
 
-let broadcast_hook = Atomic.make (fun _json -> ())
+let broadcast_hook = Atomic.make (fun ~about:(_ : Sse_about.t) (_ : Yojson.Safe.t) -> ())
 let set_broadcast_hook f = Atomic.set broadcast_hook f
 
 let per_provider_cap = 200
@@ -93,7 +93,9 @@ let broadcast_sample_entry entry =
         ("ts_unix", `Float recorded_at);
       ]
   in
-  try Atomic.get broadcast_hook json
+  (* A sample is a provider call's telemetry and names no agent, so it is
+     about the workspace (RFC keeper-events-reach-their-readers D1). *)
+  try Atomic.get broadcast_hook ~about:Sse_about.Workspace json
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->

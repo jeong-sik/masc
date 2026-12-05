@@ -3,7 +3,7 @@ let notices () = Atomic.get notice_count
 
 (* The workspace invalidation worker coalesces per base path and names the
    one it drained; the observers it tells are the process's. *)
-let publish ~base_path:_ = Sse.broadcast_to_sse_observers Schedule_invalidation_event.json
+let publish ~base_path:_ = Sse.broadcast_to_sse_observers ~about:Sse_about.Workspace Schedule_invalidation_event.json
 
 (* A reader woken by the publication reads the fleet schedule list, which is
    cached; dropping it first makes that read see the write (RFC-0480 §3.4). *)

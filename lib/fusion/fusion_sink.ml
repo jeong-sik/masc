@@ -470,11 +470,15 @@ let broadcast_run_status ~registry ~run_id =
        | Eio.Cancel.Cancelled _ as exn -> raise exn
        | exn -> Log.Keeper.warn "fusion addon hint run_id=%s failed: %s"
            run_id (Printexc.to_string exn));
-      Sse.broadcast
-        (`Assoc
-           [ ("type", `String "fusion_run_status")
-           ; ("run", Fusion_run_registry.run_to_yojson run)
-           ])
+      (* A fusion run is the deliberation of the Keeper that started it. *)
+      Option.iter
+        (fun about ->
+          Sse.broadcast ~about
+            (`Assoc
+               [ ("type", `String "fusion_run_status")
+               ; ("run", Fusion_run_registry.run_to_yojson run)
+               ]))
+        (Keeper_event_topic.of_keeper_name run.Fusion_run_registry.keeper)
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->

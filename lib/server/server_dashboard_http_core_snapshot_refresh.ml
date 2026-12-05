@@ -32,7 +32,7 @@ let start_operator_snapshot_refresh_loop ~state ~sw ~clock ~mono_clock =
             Sse_wire.encode_json (`Assoc ["type", `String "operator_snapshot";
               "payload", payload; "ts_unix", `Float (Time_compat.now ())])) in
           if is_current () && Owner.publication_is_current owner publication then
-            Sse.broadcast_encoded_to_with_receipts target
+            Sse.broadcast_encoded_to_with_receipts ~about:Sse_about.Operators target
               ~on_fanout:(fun _ -> ()) ~on_committed:(fun _ -> ()) encoded
           else retain_if_superseded publication
       | Superseded -> !enqueue ()

@@ -56,4 +56,8 @@ module For_testing : sig
     config:Workspace.config ->
     bus:Agent_core.Event_bus.t ->
     unit
+
+  val relay_about : Agent_core.Event_bus.event -> Sse_about.t option
+  (** The hub topic the bridge relays an event with: a scoped event is its
+      scope's Keeper's. [None]: the event is stored and not sent. *)
 end

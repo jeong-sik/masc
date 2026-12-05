@@ -851,7 +851,9 @@ let run_turn
   let manifest_keeper_turn_id = keeper_turn_id in
   let event_scope = match event_scope with
     | Some scope -> scope
-    | None -> Keeper_turn_scope.create ~keeper_turn_id:manifest_keeper_turn_id
+    | None ->
+      Keeper_turn_scope.create ~keeper_turn_id:manifest_keeper_turn_id
+        ~keeper_name:meta.name
   in
   let schema_execution_scope =
     if Schema_observation.enabled () then

@@ -60,7 +60,7 @@ let sha256_hex text = Auth.sha256_hash text
 
 let announce_v2_dataset ~dataset ?(extra = []) () =
   match
-    Sse.broadcast_to Sse.Observers
+    Sse.broadcast_to ~about:Sse_about.Workspace Sse.Observers
       (`Assoc
         ([ "type", `String "tui_v2_dataset_changed"
          ; "dataset", `String dataset

@@ -6,7 +6,7 @@ let changed () =
      reported like any failure; the caller's next suspension point still
      sees it. *)
   match
-    Sse.broadcast_to_sse_observers
+    Sse.broadcast_to_sse_observers ~about:Sse_about.Workspace
       (`Assoc [ "type", `String changed_event; "ts_unix", `Float (Time_compat.now ()) ])
   with
   | () -> ()

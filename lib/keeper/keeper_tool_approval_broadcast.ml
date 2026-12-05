@@ -2,7 +2,12 @@ let waits_changed_event = "keeper_tool_approval_waits_changed"
 let mode_changed_event = "keeper_tool_approval_mode_changed"
 
 let broadcast ~event ~keeper_name =
-  try Sse.broadcast (`Assoc [ "type", `String event; "name", `String keeper_name ]) with
+  try
+    Option.iter
+      (fun about ->
+        Sse.broadcast ~about (`Assoc [ "type", `String event; "name", `String keeper_name ]))
+      (Keeper_event_topic.of_keeper_name keeper_name)
+  with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->
     Log.Keeper.warn

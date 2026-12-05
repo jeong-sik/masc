@@ -613,7 +613,9 @@ let run_keeper_cycle
                let turn_state =
                  { turn_state with last_execution = Some initial_execution }
                in
-               let event_scope = Keeper_turn_scope.create ~keeper_turn_id in
+               let event_scope =
+                 Keeper_turn_scope.create ~keeper_turn_id ~keeper_name:meta.name
+               in
                let turn_event_bus_state =
                  Keeper_unified_turn_event_bus.create
                    ?event_bus

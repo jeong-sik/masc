@@ -114,7 +114,7 @@ let broadcast_cached_surface ?(target = Sse.Observers) ~encoding ~event_type (js
                 ; "ts_unix", Sse_wire.encode_json (`Float (Time_compat.now ()))
                 ]
             in
-            Sse.broadcast_encoded_to_with_receipts target ~on_fanout ~on_committed encoded;
+            Sse.broadcast_encoded_to_with_receipts ~about:Sse_about.Workspace target ~on_fanout ~on_committed encoded;
             `Published
         end)
     in

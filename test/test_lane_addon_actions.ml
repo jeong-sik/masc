@@ -1007,7 +1007,7 @@ let test_private_addon_events_are_scoped_to_their_readers () =
       let owner_only = payload (`Assoc [ "kind", `String "keeper"; "keeper", `String "owner" ]) in
       let operator_only = payload (visibility "operator") in
       let shared = payload (visibility "shared") in
-      List.iter (Sse.broadcast_to Sse.Observers) [ owner_only; operator_only; shared ];
+      List.iter (Sse.broadcast_to ~about:Sse.About.Workspace Sse.Observers) [ owner_only; operator_only; shared ];
       let received stream =
         let rec drain acc =
           match Sse.take_delivery_nonblocking stream with
@@ -1089,7 +1089,7 @@ let test_replay_rejects_replaced_session_identity () =
           ; "instance_id", `String "shared-instance"
           ; "visibility", `Assoc [ "kind", `String "shared" ] ]
       in
-      List.iter (Sse.broadcast_to Sse.Observers) [ owner_only; operator_only; shared ];
+      List.iter (Sse.broadcast_to ~about:Sse.About.Workspace Sse.Observers) [ owner_only; operator_only; shared ];
       let replay =
         (Sse.replay_after_for_session ~may_read:(fun _ -> true)
           ~client_id:owner_client_id ~session_id ~kind:Sse.Observer 0).deliveries

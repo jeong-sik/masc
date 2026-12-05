@@ -276,7 +276,7 @@ let test_nonexternal_boundary_and_release () =
         check bool "the original non-external Goal publisher reaches the input" true
           (!current = [Input.Store Input.Goals]);
         check int "non-external still bypasses transports" 0 !external_calls;
-        Sse.broadcast_to_sse_observers Schedules.json;
+        Sse.broadcast_to_sse_observers ~about:Sse.About.Workspace Schedules.json;
         check bool "the Schedule publication uses the same boundary" true
           (!current = [Input.Store Input.Schedule; Input.Store Input.Goals]));
       Goals.changed ();
@@ -291,13 +291,13 @@ let test_internal_scope_and_presence_bypass () =
     let remove_old = Sse.subscribe_publication_inputs
         ~observer_instance_id:"old" (fun _ -> incr old) in
     Fun.protect ~finally:(fun () -> remove_current (); remove_old ()) (fun () ->
-      Sse.broadcast_to (Sse.Instance_observers "current") (`Assoc ["type", `String "change"]);
+      Sse.broadcast_to ~about:Sse.About.Workspace (Sse.Instance_observers "current") (`Assoc ["type", `String "change"]);
       check int "current workspace instance receives its publication" 1 !seen;
       check int "old instance receives none" 0 !old;
-      Sse.broadcast_presence (`Assoc ["type", `String "change"]);
+      Sse.broadcast_presence ~about:Sse.About.Workspace (`Assoc ["type", `String "change"]);
       check int "presence never calls observation inputs" 1 !seen;
       remove_current (); remove_current ();
-      Sse.broadcast_to_sse_observers Goals.(
+      Sse.broadcast_to_sse_observers ~about:Sse.About.Workspace Goals.(
         `Assoc ["type", `String changed_event]);
       check int "idempotent removal cannot retain the callback" 1 !seen;
       check int "removing one listener preserves another" 1 !old))
@@ -311,7 +311,7 @@ let test_listener_failure_cannot_replace_publication () =
     let remove_good = Sse.subscribe_publication_inputs
         (fun _ -> incr received) in
     Fun.protect ~finally:(fun () -> remove_good (); remove_bad ()) (fun () ->
-      Sse.broadcast_to_with_commit Sse.Observers
+      Sse.broadcast_to_with_commit ~about:Sse.About.Workspace Sse.Observers
         ~on_committed:(fun _ -> committed := true)
         (`Assoc ["type", `String "input"]);
       check bool "the publication keeps its original receipt" true !committed;
@@ -328,7 +328,7 @@ let test_listener_preserves_the_callers_actual_cancellation () =
             Eio.Cancel.cancel cancellation reason;
             raise (Eio.Cancel.Cancelled Exit)) in
       Fun.protect ~finally:remove (fun () ->
-        Sse.broadcast_to_sse_observers Goals.(
+        Sse.broadcast_to_sse_observers ~about:Sse.About.Workspace Goals.(
           `Assoc ["type", `String changed_event]);
         published := true;
         Eio.Fiber.check ())) with
@@ -354,7 +354,7 @@ let test_source_to_change_worker_without_output_feedback () =
           ~config:(Proactive_refresh.default_config ~label:"source-to-reader" ~interval_s:60.0)
           ~compute:(fun () -> incr calls; !calls)
           ~on_result:(fun count ->
-            Sse.broadcast_to_sse_observers
+            Sse.broadcast_to_sse_observers ~about:Sse.About.Workspace
               (`Assoc ["type", `String "operator_snapshot"]);
             Dataset.announce_dashboard_observation
               ~scope:`Workspace `Health;
@@ -393,7 +393,7 @@ let test_transport_lifecycle_to_worker_without_delivery_feedback () =
           ~on_result:(fun json ->
             Sse.sync_transport_snapshot ();
             TM.observe_broadcast_duration 0.001;
-            Sse.broadcast_to_sse_observers
+            Sse.broadcast_to_sse_observers ~about:Sse.About.Workspace
               (`Assoc ["type", `String "transport_health_snapshot"; "payload", json]);
             Eio.Stream.add reads json);
         Eio.Promise.await never))

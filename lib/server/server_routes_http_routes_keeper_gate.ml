@@ -148,7 +148,7 @@ let handle_gate_mode_body_for_lane
               (operator_error_json message)
           | Ok (change : Keeper_gate_mode.change) ->
             Server_dashboard_http.invalidate_gate_snapshots ~base_path:config.base_path;
-            Sse.broadcast
+            Sse.broadcast ~about:Sse_about.Workspace
               (`Assoc
                  [ "type", `String sse_type
                  ; "mode", `String (Keeper_gate_mode.to_string mode)

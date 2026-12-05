@@ -58,6 +58,7 @@ let progress_to_jsonrpc p =
 module Tracker = struct
   type t = {
     task_id: string;
+    about: Sse_about.t option;
     mutable current: float;
     total_steps: int;  (* immutable - set at creation *)
     mutable completed_steps: int;
@@ -68,13 +69,14 @@ module Tracker = struct
       See wire-up comment below for INVARIANT. *)
   let wired = ref false
 
-  let notify_ref : (task_id:string -> progress:float -> ?message:string -> ?estimated_remaining:float -> unit -> unit) ref =
-    ref (fun ~task_id ~progress ?message:_ ?estimated_remaining:_ () ->
+  let notify_ref : (task_id:string -> about:Sse_about.t option -> progress:float -> ?message:string -> ?estimated_remaining:float -> unit -> unit) ref =
+    ref (fun ~task_id ~about:_ ~progress ?message:_ ?estimated_remaining:_ () ->
       Log.Misc.error ~keeper_name:task_id "BUG: notify_ref not wired up! task=%s progress=%.2f" task_id progress
     )
 
-  let create ~task_id ?(total_steps=100) () = {
+  let create ~task_id ~about ?(total_steps=100) () = {
     task_id;
+    about;
     current = 0.0;
     total_steps;
     completed_steps = 0;
@@ -92,7 +94,8 @@ module Tracker = struct
       else
         None
     in
-    !notify_ref ~task_id:t.task_id ~progress:t.current ?message ?estimated_remaining ()
+    !notify_ref ~task_id:t.task_id ~about:t.about ~progress:t.current ?message
+      ?estimated_remaining ()
 
   (** Increment step count.
       WARNING: Logs if called more times than total_steps (indicates caller bug). *)
@@ -112,15 +115,13 @@ end
 (** Module-level state - encapsulated for clarity and testability *)
 module State = struct
   type t = {
-    mutable sse_broadcast: Yojson.Safe.t -> unit;
+    mutable sse_broadcast: about:Sse_about.t -> Yojson.Safe.t -> unit;
     trackers: (string, Tracker.t) Hashtbl.t;
     mutex: Eio.Mutex.t;
   }
 
   let create () = {
-    sse_broadcast = (fun _ ->
-      ()
-    );
+    sse_broadcast = (fun ~about:(_ : Sse_about.t) (_ : Yojson.Safe.t) -> ());
     trackers = Hashtbl.create 32;
     mutex = Eio.Mutex.create ();
   }
@@ -133,7 +134,7 @@ module State = struct
   (** Reset for testing only *)
   let reset () =
     with_lock (fun () ->
-      global.sse_broadcast <- (fun _ -> ());
+      global.sse_broadcast <- (fun ~about:(_ : Sse_about.t) (_ : Yojson.Safe.t) -> ());
       Hashtbl.clear global.trackers
     )
 end
@@ -145,16 +146,21 @@ let set_sse_callback callback =
   )
 
 (** Send progress notification via SSE *)
-let notify ~task_id ~progress ?message ?estimated_remaining () =
-  let p = { task_id; progress; message; estimated_remaining } in
-  let json = progress_to_jsonrpc p in
-  (* Read callback under lock, call outside to avoid deadlock *)
-  let callback = State.with_lock (fun () -> State.global.sse_broadcast) in
-  try callback json
-  with
-  | Eio.Cancel.Cancelled _ as e -> raise e
-  | e ->
-    Log.Misc.error "SSE broadcast failed: %s" (Printexc.to_string e)
+let notify ~task_id ~about ~progress ?message ?estimated_remaining () =
+  match about with
+  (* The producer could not name what the task is about, logged that, and sends
+     nothing (RFC keeper-events-reach-their-readers D1). *)
+  | None -> ()
+  | Some about ->
+    let p = { task_id; progress; message; estimated_remaining } in
+    let json = progress_to_jsonrpc p in
+    (* Read callback under lock, call outside to avoid deadlock *)
+    let callback = State.with_lock (fun () -> State.global.sse_broadcast) in
+    (try callback ~about json
+     with
+     | Eio.Cancel.Cancelled _ as e -> raise e
+     | e ->
+       Log.Misc.error "SSE broadcast failed: %s" (Printexc.to_string e))
 
 (** Wire up the forward reference
     INVARIANT: This assignment MUST happen exactly once, after notify is defined.
@@ -166,8 +172,8 @@ let () =
   Tracker.wired := true
 
 (** Start tracking a task *)
-let start_tracking ~task_id ?total_steps () =
-  let tracker = Tracker.create ~task_id ?total_steps () in
+let start_tracking ~task_id ~about ?total_steps () =
+  let tracker = Tracker.create ~task_id ~about ?total_steps () in
   State.with_lock (fun () ->
     Hashtbl.replace State.global.trackers task_id tracker
   );

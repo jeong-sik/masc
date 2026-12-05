@@ -181,7 +181,7 @@ type server_state = private {
   workspace_runtime : workspace_runtime;
   session_registry : Session.registry;
   on_sse_broadcast :
-    (Yojson.Safe.t -> unit) option Atomic.t;
+    (about:Sse_about.t -> Yojson.Safe.t -> unit) option Atomic.t;
   sw : Eio.Switch.t option;
   proc_mgr : Eio_unix.Process.mgr_ty Eio.Resource.t option;
   fs : Eio.Fs.dir_ty Eio.Path.t option;
@@ -341,11 +341,10 @@ val create_state_eio :
 (** {1 SSE broadcast} *)
 
 val set_sse_callback :
-  server_state -> (Yojson.Safe.t -> unit) -> unit
+  server_state -> (about:Sse_about.t -> Yojson.Safe.t -> unit) -> unit
 (** Pins the SSE push callback (atomic, so cross-fiber
     visibility is safe). *)
 
-val sse_broadcast : server_state -> Yojson.Safe.t -> unit
-(** Pushes [notification] to every connected SSE client
-    via {!set_sse_callback}'s installed callback.  No-op
-    when no callback is installed. *)
+val sse_broadcast : server_state -> about:Sse_about.t -> Yojson.Safe.t -> unit
+(** Pushes [notification], about [about], through {!set_sse_callback}'s
+    installed callback. No-op when no callback is installed. *)

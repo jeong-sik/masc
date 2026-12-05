@@ -13,4 +13,4 @@
 (test
  (name test_server_login_http)
  (modules test_server_login_http)
- (libraries masc_test_deps account_page_reading masc.build_version masc.markup_document masc.mcp_transport_protocol masc.sse_wire digestif ptime))
+ (libraries masc_test_deps account_page_reading masc.build_version masc.fusion_core masc.markup_document masc.mcp_transport_protocol masc.sse_wire digestif ptime))

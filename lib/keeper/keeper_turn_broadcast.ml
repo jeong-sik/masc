@@ -7,12 +7,15 @@ let publish ~keeper_name ~event fields =
      bookkeeping, so it is reported like any failure; the caller's next
      suspension point still sees it. *)
   match
-    Sse.broadcast_to Sse.Observers
-      (`Assoc
-        ([ "type", `String event
-         ; "name", `String keeper_name
-         ; "ts_unix", `Float (Time_compat.now ())
-         ] @ fields))
+    Option.iter
+      (fun about ->
+        Sse.broadcast_to ~about Sse.Observers
+          (`Assoc
+            ([ "type", `String event
+             ; "name", `String keeper_name
+             ; "ts_unix", `Float (Time_compat.now ())
+             ] @ fields)))
+      (Keeper_event_topic.of_keeper_name keeper_name)
   with
   | () -> ()
   | exception exn ->

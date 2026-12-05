@@ -1,6 +1,6 @@
 let announce () =
   match
-    Sse.broadcast_to Sse.Observers
+    Sse.broadcast_to ~about:Sse_about.Workspace Sse.Observers
       (Skill_catalog_published_event.json ~ts_unix:(Time_compat.now ()))
   with
   | () -> ()

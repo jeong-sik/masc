@@ -255,14 +255,36 @@ let of_fields fields =
           (browser_observation_of_fields fields))
   | Some _ | None -> Error (event_type ^ " carries no dataset name")
 
+(* What a dataset change is about (RFC keeper-events-reach-their-readers D3).
+   [None]: the change names a Keeper whose name is not an engine name, so it is
+   not sent ([Keeper_event_topic] logs it). *)
+let about = function
+  | Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests
+  | Harness_verdicts | Goals | Runtime_config | Clients
+  | Account_emails | Provider_usage | Provider_standing | Keeper_costs | Runtime_probe
+  | Runtime_metrics | Lanes | World_memory | Play_seats | Machine_live _ | Play_room _
+  | Lane_addons _ | Browser_observation _ -> Some Sse_about.Workspace
+  | Keeper_metrics { keeper }
+  | Keeper_oauth_attempts { keeper }
+  | Memory_health { keeper } -> Keeper_event_topic.of_keeper_name keeper
+  | Dashboard_observation payload ->
+    (match payload.Sse_event.Types.scope with
+     | `Keeper keeper -> Keeper_event_topic.of_keeper_name keeper
+     | `Operation { Sse_event.Types.keeper_name; operation_id = _ } ->
+       Keeper_event_topic.of_keeper_name keeper_name
+     | `Workspace | `Artifact _ -> Some Sse_about.Workspace)
+
 let announce_with_fields fields dataset =
   let name = dataset_name dataset in
   match
-    Sse.broadcast_to Sse.Observers
-      (`Assoc
-        ([ "type", `String event_type; "dataset", `String name ]
-         @ keeper_field dataset @ fields
-         @ [ "ts_unix", `Float (Time_compat.now ()) ]))
+    Option.iter
+      (fun about ->
+        Sse.broadcast_to ~about Sse.Observers
+          (`Assoc
+            ([ "type", `String event_type; "dataset", `String name ]
+             @ keeper_field dataset @ fields
+             @ [ "ts_unix", `Float (Time_compat.now ()) ])))
+      (about dataset)
   with
   | () -> ()
   | exception exn ->

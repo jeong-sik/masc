@@ -57,7 +57,10 @@ let create_keeper ~expected_config_revision (ctx : _ context)
     (p : parsed_args) : tool_result =
   Log.Keeper.info "create_keeper: starting for name=%s" p.name;
   let task_id = Printf.sprintf "keeper_create_%s" p.name in
-  let tracker = Progress.start_tracking ~task_id ~total_steps:7 () in
+  let tracker =
+    Progress.start_tracking ~task_id ~about:(Keeper_event_topic.of_keeper_name p.name)
+      ~total_steps:7 ()
+  in
   Progress.Tracker.step tracker ~message:"Resolving keeper configuration" ();
   let activation_mode =
     Dashboard_utils.first_some p.activation_mode_opt p.profile_defaults.activation_mode

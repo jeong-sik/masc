@@ -82,8 +82,7 @@ let multi_account_binding_active ~binding =
     ~permission:Masc_domain.CanPlayMachine
     binding
 
-let serve ~state ~name ~reqd ~sw ~clock ~machine ~presence ~may_read
-    (credential : sse_credential) =
+let serve ~state ~name ~reqd ~sw ~clock ~machine ~presence (credential : sse_credential) =
   let scope = Mcp_server.workspace_scope state in
   let config = scope.config in
   let current () =
@@ -138,6 +137,31 @@ let serve ~state ~name ~reqd ~sw ~clock ~machine ~presence ~may_read
              in
              apply_participation participation) with
            | Ok admitted -> admitted | Error _ -> false) in
+      (* A play token gets a Keeper's changes only while that Keeper holds the
+         seat of this machine (RFC keeper-events-reach-their-readers §6-4). The
+         stream's own fiber refreshes the holder; the reader only reads it, so
+         it does not block the publisher that asks. An unreadable seat passes no
+         Keeper's changes; the seat route reports the same failure to the page. *)
+      let seat_holders = Atomic.make [] in
+      let refresh_seat_holders () =
+        Atomic.set seat_holders
+          (match machine with
+           | Machine_lane.Msx -> []
+           | Machine_lane.Dos ->
+             (match Server_play_seat_observation.read ~config with
+              | Ok (Server_play_seat_observation.Seat_machine { controller = Some holder; saves_name = _ }) ->
+                [ holder ]
+              | Ok (Server_play_seat_observation.Seat_machine { controller = None; saves_name = _ })
+              | Ok Server_play_seat_observation.Seat_no_machine
+              | Error (_ : string) -> []))
+      in
+      let may_read = function
+        | Sse_about.Workspace -> true
+        | Sse_about.Operators -> false
+        | Sse_about.Keeper keeper ->
+          List.mem (Authz_types.Engine_name.to_string keeper) (Atomic.get seat_holders)
+      in
+      refresh_seat_holders ();
       let queue = Server_sse_pump.Queue.create ~max_queued_events:Sse.stream_capacity in
       let expiry_wake = Eio.Stream.create 1 in
       let expiry_mu = Stdlib.Mutex.create () in
@@ -155,7 +179,13 @@ let serve ~state ~name ~reqd ~sw ~clock ~machine ~presence ~may_read
       Server_sse_pump.Queue.push queue Snapshot;
       let guard () = current () && sync_presence () in
       let pump () = Server_sse_pump.run ~source:(Server_sse_pump.Queue.source queue)
-          ~step:(fun change -> if guard () then Server_sse_pump.Send (frame change) else Send_last unavailable)
+          ~step:(fun change ->
+            (* A DOS controller changing hands announces only a Machine change
+               (Machine_live), so it refreshes the holder too. *)
+            (match change with
+             | Seats | Snapshot | Machine -> refresh_seat_holders ()
+             | Room | Keeper _ -> ());
+            if guard () then Server_sse_pump.Send (frame change) else Send_last unavailable)
           ~closed:(fun () -> Server_sse_response.await_closed response)
           ~send:(Server_sse_response.send response) |> ignore in
       let transport () =
@@ -218,8 +248,8 @@ let add_routes router =
       | Error detail ->
           respond_refusal request reqd Server_refusal.Code.(Play Invalid_play_observation) detail
       | Ok (machine, presence) ->
-        (match Server_auth_context.current (), Server_keeper_event_readers.current () with
-         | Some { Server_auth_context.caller; state = authz_state }, Some admission ->
+        (match Server_auth_context.current () with
+         | Some { Server_auth_context.caller; state = authz_state } ->
            (match state.Mcp_server.sw, state.clock with
             | None, _ | _, None ->
               respond_refusal request reqd Server_refusal.Code.Not_ready
@@ -227,10 +257,8 @@ let add_routes router =
             | Some sw, Some clock ->
               let expires_at = expires_at_of_multi_account ~authz_state caller in
               serve ~state ~name ~reqd ~sw ~clock ~machine ~presence
-                ~may_read:(Server_keeper_event_readers.may_read admission)
                 { role = caller.Auth_gate.role; binding = caller.Auth_gate.binding; expires_at })
-         | None, (Some _ | None) -> Server_auth_gate_wrappers.respond_engine_starting reqd
-         | Some _, None -> Server_auth_gate_wrappers.respond_request_authority_missing reqd))
+         | None -> Server_auth_gate_wrappers.respond_engine_starting reqd))
 
 module For_testing = struct
   let observe_seat_expiry = observe_seat_expiry

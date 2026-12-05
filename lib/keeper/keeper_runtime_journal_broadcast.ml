@@ -3,12 +3,15 @@ let child_content_appended_event = "keeper_child_content_appended"
 
 let appended ~event ~keeper_name =
   try
-    Sse.broadcast
-      (`Assoc
-        [ "type", `String event
-        ; "name", `String keeper_name
-        ; "ts_unix", `Float (Time_compat.now ())
-        ])
+    Option.iter
+      (fun about ->
+        Sse.broadcast ~about
+          (`Assoc
+            [ "type", `String event
+            ; "name", `String keeper_name
+            ; "ts_unix", `Float (Time_compat.now ())
+            ]))
+      (Keeper_event_topic.of_keeper_name keeper_name)
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->

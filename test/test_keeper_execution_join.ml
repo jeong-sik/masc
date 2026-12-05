@@ -572,8 +572,8 @@ let bridged_turn_started bus ~session_turn =
 let test_a_turn_frame_names_its_keeper_turn () =
   Eio_main.run @@ fun _env ->
   let bus = Agent_core.Event_bus.create () in
-  let first = bridged_turn_started (Masc.Keeper_turn_scope.bus bus ~scope:(Masc.Keeper_turn_scope.create ~keeper_turn_id:41)) ~session_turn:0 in
-  let second = bridged_turn_started (Masc.Keeper_turn_scope.bus bus ~scope:(Masc.Keeper_turn_scope.create ~keeper_turn_id:42)) ~session_turn:0 in
+  let first = bridged_turn_started (Masc.Keeper_turn_scope.bus bus ~scope:(Masc.Keeper_turn_scope.create ~keeper_turn_id:41 ~keeper_name:"keeper-a")) ~session_turn:0 in
+  let second = bridged_turn_started (Masc.Keeper_turn_scope.bus bus ~scope:(Masc.Keeper_turn_scope.create ~keeper_turn_id:42 ~keeper_name:"keeper-a")) ~session_turn:0 in
   check (option int) "same ordinal, first keeper turn" (Some 41)
     (int_of_field (member "keeper_turn_id" first));
   check (option int) "same ordinal, next keeper turn" (Some 42)
@@ -610,9 +610,69 @@ let test_native_log_preserves_producer_attribution () =
   in
   observe
     ~bus:(Masc.Keeper_turn_scope.bus base_bus
-      ~scope:(Masc.Keeper_turn_scope.create ~keeper_turn_id:41))
+      ~scope:(Masc.Keeper_turn_scope.create ~keeper_turn_id:41 ~keeper_name:"keeper-a"))
     ~expected_turn:(Some 41);
   observe ~bus:base_bus ~expected_turn:None
+;;
+
+(* A native turn names its agent [agent_core-<runtime>]. The bridge takes the
+   Keeper from the event's caller scope, never from that name (RFC
+   keeper-events-reach-their-readers D1). *)
+let scoped_tool_called bus =
+  let config =
+    Agent_core.Event_bus.subscription_config ~capacity:4
+      ~overflow:Agent_core.Event_bus.Drop_oldest
+    |> Result.get_ok
+  in
+  let subscription = Agent_core.Event_bus.subscribe ~config bus in
+  let invocation =
+    Agent_core.Tool_contract.Invocation.create ~tool_use_id:"scoped-call" ~turn:1
+      ~schedule:{ Agent_core.Tool_contract.planned_index = 0; batch_index = 0;
+        batch_size = 1; execution_mode = Agent_core.Tool_contract.Serial }
+      ~completion:Agent_core.Tool_contract.Continue_after_success
+  in
+  Agent_core.Event_bus.publish bus
+    (Agent_core.Event_bus.mk_event
+       (Agent_core.Event_bus.ToolCalled
+          { invocation; agent_name = "agent_core-x"; tool_name = "read_file"; input = `Assoc [] }));
+  match Agent_core.Event_bus.drain subscription with
+  | [ event ] -> event
+  | events -> failf "expected one delivered event, got %d" (List.length events)
+
+let test_a_scoped_event_is_about_its_scopes_keeper () =
+  Eio_main.run @@ fun _env ->
+  let base_bus = Agent_core.Event_bus.create () in
+  let topic bus = Bridge.For_testing.relay_about (scoped_tool_called bus) in
+  let owner = Masc.Keeper_event_topic.of_keeper_name "kp-scope-owner" in
+  let turn_bus =
+    Masc.Keeper_turn_scope.bus base_bus
+      ~scope:(Masc.Keeper_turn_scope.create ~keeper_turn_id:7 ~keeper_name:"kp-scope-owner")
+  in
+  check bool "a turn's tool call is about the turn's Keeper" true (topic turn_bus = owner);
+  check bool "not about the agent name the runtime gave it" true
+    (topic turn_bus <> Masc.Keeper_event_topic.of_keeper_name "agent_core-x");
+  (match owner with
+   | Some (Masc.Sse.About.Keeper keeper) ->
+     check bool "an event a Keeper caused outside a turn is about that Keeper" true
+       (topic
+          (Agent_core.Event_bus.with_caller_scope base_bus
+             (Masc.Keeper_turn_scope.actor_scope keeper))
+        = owner)
+   | Some (Masc.Sse.About.Workspace | Masc.Sse.About.Operators) | None ->
+     fail "kp-scope-owner is an engine name");
+  check bool "a turn whose Keeper name is not an engine name is not sent" true
+    (Option.is_none
+       (topic
+          (Masc.Keeper_turn_scope.bus base_bus
+             ~scope:(Masc.Keeper_turn_scope.create ~keeper_turn_id:8
+                       ~keeper_name:"not an engine name"))));
+  let foreign =
+    match Agent_core.Caller_scope.of_string "foreign" with
+    | Ok scope -> scope
+    | Error error -> fail error
+  in
+  check bool "a scope masc never makes names no reader and is not sent" true
+    (Option.is_none (topic (Agent_core.Event_bus.with_caller_scope base_bus foreign)))
 ;;
 
 let test_keeper_scope_rejects_ambiguous_identity () =
@@ -983,6 +1043,8 @@ let () =
             test_native_log_preserves_producer_attribution
         ; test_case "keeper scope rejects ambiguous identity" `Quick
             test_keeper_scope_rejects_ambiguous_identity
+        ; test_case "a scoped event is about its scope's Keeper" `Quick
+            test_a_scoped_event_is_about_its_scopes_keeper
         ; test_case "a frame off a turn names no keeper turn" `Quick
             test_a_frame_off_a_turn_names_no_keeper_turn
         ; test_case "a scope that is not a keeper turn writes null and no extra key" `Quick

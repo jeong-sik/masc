@@ -61,7 +61,9 @@ let chat_appended ~target ~keeper_name ?connector ?server_name ?channel_name ?au
       | None -> fields
       | Some clip -> fields @ [ ("audio", `Assoc (audio_clip_to_json clip)) ]
     in
-    Sse.broadcast_to target (`Assoc fields)
+    Option.iter
+      (fun about -> Sse.broadcast_to ~about target (`Assoc fields))
+      (Keeper_event_topic.of_keeper_name keeper_name)
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->
@@ -91,8 +93,11 @@ let operation_event_to_json ~keeper_name ~operation_id ~position ~event =
 
 let operation_event ~keeper_name ~operation_id ~position ~event =
   try
-    Sse.broadcast_to Sse.Observers
-      (operation_event_to_json ~keeper_name ~operation_id ~position ~event)
+    Option.iter
+      (fun about ->
+        Sse.broadcast_to ~about Sse.Observers
+          (operation_event_to_json ~keeper_name ~operation_id ~position ~event))
+      (Keeper_event_topic.of_keeper_name keeper_name)
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->

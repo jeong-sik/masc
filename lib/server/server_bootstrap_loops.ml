@@ -157,7 +157,7 @@ let board_sse_event_params event =
 let publish_board_sse_event event =
   let params = board_sse_event_params event in
   Server_dashboard_http_core_cache.invalidate_board_projections ();
-  Sse.broadcast
+  Sse.broadcast ~about:Sse_about.Workspace
     (`Assoc
        [ "jsonrpc", `String "2.0"
        ; "method", `String "notifications/board"
@@ -1611,7 +1611,7 @@ let install_workspace_message_mutation_invalidation
         let target = Sse.Instance_observers (Server_observer_scope.instance_id scope) in
         if Mcp_server.Workspace_scope_epoch.equal scope.epoch
              (Mcp_server.workspace_scope state).epoch then
-          Sse.broadcast_to target (`Assoc [
+          Sse.broadcast_to ~about:Sse_about.Workspace target (`Assoc [
             "type", `String "workspace_message_delivery_changed";
             "request_id", `String change.Workspace_message_change.request_id;
             "mention_delivery", `String (Masc_domain.message_mention_delivery_to_string

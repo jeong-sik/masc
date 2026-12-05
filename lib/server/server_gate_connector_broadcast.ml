@@ -1,6 +1,6 @@
 let announce connector_id =
   match
-    Sse.broadcast_to Sse.Observers
+    Sse.broadcast_to ~about:Sse_about.Workspace Sse.Observers
       (Gate_connector_changed_event.json ~connector:connector_id ~ts_unix:(Time_compat.now ()))
   with
   | () -> ()

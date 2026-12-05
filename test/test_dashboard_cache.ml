@@ -182,7 +182,7 @@ let test_disconnect_reentry_preserves_latest_commit ~env () =
       register probe_session;
       let sent = ref 0 in
       while Sse.exists probe_session && !sent <= 1024 do
-        Sse.broadcast_to Observers filler;
+        Sse.broadcast_to ~about:Sse.About.Workspace Observers filler;
         incr sent
       done;
       Alcotest.(check bool) "the probe queue eventually overflowed" false
@@ -193,7 +193,7 @@ let test_disconnect_reentry_preserves_latest_commit ~env () =
       register ~on_disconnect:(fun _ ->
         disconnected := true;
         Server_dashboard_http_execution_surfaces.broadcast_operator_digest first) session;
-      for _ = 1 to capacity do Sse.broadcast_to Observers filler done;
+      for _ = 1 to capacity do Sse.broadcast_to ~about:Sse.About.Workspace Observers filler done;
       let before = Sse.current_id () in
       Server_dashboard_http_execution_surfaces.broadcast_operator_digest second;
       Server_dashboard_http_execution_surfaces.broadcast_operator_digest first;

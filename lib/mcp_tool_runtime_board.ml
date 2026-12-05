@@ -306,7 +306,7 @@ let dispatch ~reader ~config ~agent_name ~arguments ~(state : Mcp_server.server_
           ("post_id", `String post_id);
           ("timestamp", `String (Masc_domain.now_iso ()));
         ] in
-        Mcp_server.sse_broadcast state notification;
+        Mcp_server.sse_broadcast state ~about:Sse_about.Workspace notification;
         let projected_result =
           result_after_activity_projection
             ~primary_result:result_tr
@@ -353,7 +353,7 @@ let dispatch ~reader ~config ~agent_name ~arguments ~(state : Mcp_server.server_
           ("content", `String (board_notification_content content));
           ("timestamp", `String (Masc_domain.now_iso ()));
         ] in
-        Mcp_server.sse_broadcast state notification;
+        Mcp_server.sse_broadcast state ~about:Sse_about.Workspace notification;
         let projected_result =
           result_after_activity_projection
             ~primary_result:result_tr
@@ -437,7 +437,7 @@ let dispatch ~reader ~config ~agent_name ~arguments ~(state : Mcp_server.server_
           ("post_id", `String post_id);
           ("timestamp", `String (Masc_domain.now_iso ()));
         ] in
-        Mcp_server.sse_broadcast state notification;
+        Mcp_server.sse_broadcast state ~about:Sse_about.Workspace notification;
         result_after_activity_projection
           ~primary_result:result_tr
           ~operation:Event_kind.Board.Deleted

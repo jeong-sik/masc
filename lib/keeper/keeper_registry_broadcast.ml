@@ -28,8 +28,11 @@ let composite_changed ~base_path ~name ~ts_unix =
         ; "ts_unix", `Float ts_unix
         ]
     in
-    Sse.broadcast_to Sse.Observers json;
-    Sse.broadcast_presence json
+    Option.iter
+      (fun about ->
+        Sse.broadcast_to ~about Sse.Observers json;
+        Sse.broadcast_presence ~about json)
+      (Keeper_event_topic.of_keeper_name name)
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->

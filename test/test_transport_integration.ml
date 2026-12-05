@@ -17,12 +17,12 @@ let test_dead_subscriber_auto_removed () =
       ~callback:(fun _ev -> incr received)
       ();
     (* First broadcast: subscriber is alive *)
-    Masc.Sse.broadcast (`Assoc [("n", `Int 1)]);
+    Masc.Sse.broadcast ~about:Masc.Sse.About.Workspace (`Assoc [("n", `Int 1)]);
     Alcotest.(check int) "received while alive" 1 !received;
     (* Kill the subscriber *)
     alive := false;
     (* Second broadcast: subscriber should be auto-removed *)
-    Masc.Sse.broadcast (`Assoc [("n", `Int 2)]);
+    Masc.Sse.broadcast ~about:Masc.Sse.About.Workspace (`Assoc [("n", `Int 2)]);
     Alcotest.(check int) "not received after death" 1 !received;
     (* Verify it was removed from registry *)
     let count_before = Masc.Sse.external_subscriber_count () in

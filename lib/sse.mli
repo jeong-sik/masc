@@ -248,13 +248,13 @@ val current_id : unit -> int
 
 (** {1 Broadcast} *)
 
-val broadcast : ?about:About.t -> Yojson.Safe.t -> unit
-val broadcast_to : ?about:About.t -> broadcast_target -> Yojson.Safe.t -> unit
-(** [about] is [Workspace] when omitted. Layer 2 of the native stack for RFC
-    keeper-events-reach-their-readers makes it required on every broadcast
-    function; the stack merges whole. *)
+val broadcast : about:About.t -> Yojson.Safe.t -> unit
+val broadcast_to : about:About.t -> broadcast_target -> Yojson.Safe.t -> unit
+(** Every broadcast names what it is about. A [Keeper] or [Operators] event
+    reaches a session only if its reader function admits it (RFC
+    keeper-events-reach-their-readers D1). *)
 
-val broadcast_to_sse_observers : ?about:About.t -> Yojson.Safe.t -> unit
+val broadcast_to_sse_observers : about:About.t -> Yojson.Safe.t -> unit
 (** Send to the observer sessions only, without external subscribers. It does
     not suspend: the fan-out holds a [Stdlib.Mutex], checks each session's
     queue capacity before adding to it, and disconnects a full session instead
@@ -262,7 +262,7 @@ val broadcast_to_sse_observers : ?about:About.t -> Yojson.Safe.t -> unit
     ({!subscribe_publication_inputs}) still see the event. *)
 
 val broadcast_to_with_commit
-  : ?about:About.t -> broadcast_target -> on_committed:(unit -> unit) -> Yojson.Safe.t -> unit
+  : about:About.t -> broadcast_target -> on_committed:(unit -> unit) -> Yojson.Safe.t -> unit
 (** The non-yielding callback runs once the replay buffer and live queues have
     accepted the delivery and failed sessions have been unregistered. A later
     diagnostic or external-subscriber exception does not undo that receipt.
@@ -270,14 +270,14 @@ val broadcast_to_with_commit
     is rejected because presence is not replayable. *)
 
 val broadcast_encoded_to_with_receipts :
-  ?about:About.t -> broadcast_target -> on_fanout:(int -> unit) -> on_committed:(int -> unit) ->
+  about:About.t -> broadcast_target -> on_fanout:(int -> unit) -> on_committed:(int -> unit) ->
   Sse_wire.encoded_json -> unit
 (** Send pre-encoded replayable data. [on_fanout] runs after replay insertion
     and queue attempts, before failed sessions are unregistered. [on_committed]
     has the stronger receipt documented by {!broadcast_to_with_commit}. Both
     callbacks receive the event ID and must not yield. *)
 
-val broadcast_presence : ?about:About.t -> Yojson.Safe.t -> unit
+val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 (** Deliver an ephemeral presence event to the presence sessions. It is not
     replay-buffered and does not reach external subscribers. *)
 val send_to : string -> Yojson.Safe.t -> unit

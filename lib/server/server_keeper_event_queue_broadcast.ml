@@ -1,7 +1,10 @@
 let announce (base_path, keeper_name) =
   match
-    Sse.broadcast_to Sse.Observers
-      (Keeper_event_queue_changed_event.to_json ~keeper_name)
+    Option.iter
+      (fun about ->
+        Sse.broadcast_to ~about Sse.Observers
+          (Keeper_event_queue_changed_event.to_json ~keeper_name))
+      (Keeper_event_topic.of_keeper_name keeper_name)
   with
   | () -> ()
   | exception (Eio.Cancel.Cancelled _ as e) -> raise e

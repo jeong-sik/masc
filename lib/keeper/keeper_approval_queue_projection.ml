@@ -64,16 +64,19 @@ let pending_entry_json_fields
 
 let broadcast_pending entry audit_receipt =
   try
-    Sse.broadcast
-      (`Assoc
-          [ "type", `String approval_sse_pending_event
-          ; ( "payload"
-            , `Assoc
-                (pending_entry_json_fields
-                   ~include_input:true
-                   entry
-                 @ [ "audit", Keeper_approval.Audit.receipt_to_yojson audit_receipt ]) )
-          ])
+    Option.iter
+      (fun about ->
+        Sse.broadcast ~about
+          (`Assoc
+              [ "type", `String approval_sse_pending_event
+              ; ( "payload"
+                , `Assoc
+                    (pending_entry_json_fields
+                       ~include_input:true
+                       entry
+                     @ [ "audit", Keeper_approval.Audit.receipt_to_yojson audit_receipt ]) )
+              ]))
+      (Keeper_event_topic.of_keeper_name entry.keeper_name)
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->
@@ -169,15 +172,18 @@ let record_summary_updated ~now (entry : pending_approval) =
        ~extra_fields:(origin_json_fields entry @ summary_audit_extras entry)
        ());
   try
-    Sse.broadcast
-      (`Assoc
-         [ "type", `String approval_sse_summary_event
-         ; ( "payload"
-           , `Assoc
-               (pending_entry_json_fields
-                  ~include_input:false
-                  entry) )
-         ])
+    Option.iter
+      (fun about ->
+        Sse.broadcast ~about
+          (`Assoc
+             [ "type", `String approval_sse_summary_event
+             ; ( "payload"
+               , `Assoc
+                   (pending_entry_json_fields
+                      ~include_input:false
+                      entry) )
+             ]))
+      (Keeper_event_topic.of_keeper_name entry.keeper_name)
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->
@@ -252,19 +258,22 @@ let resolve_entry
      snapshot without this resolution. *)
   Keeper_gate_broadcast.before_gate_changed ~base_path;
   (try
-     Sse.broadcast
-       (`Assoc
-           [ "type", `String approval_sse_resolved_event
-           ; ( "payload"
-             , `Assoc
-                 [ "id", `String entry.id
-                 ; "keeper_name", `String entry.keeper_name
-                 ; "tool_name", `String entry.tool_name
-                 ; "decision", `String decision_str
-                 ; ( "audit"
-                   , Keeper_approval.Audit.resolved_receipt_to_yojson resolved_receipt )
-                 ] )
-           ])
+     Option.iter
+       (fun about ->
+         Sse.broadcast ~about
+           (`Assoc
+               [ "type", `String approval_sse_resolved_event
+               ; ( "payload"
+                 , `Assoc
+                     [ "id", `String entry.id
+                     ; "keeper_name", `String entry.keeper_name
+                     ; "tool_name", `String entry.tool_name
+                     ; "decision", `String decision_str
+                     ; ( "audit"
+                       , Keeper_approval.Audit.resolved_receipt_to_yojson resolved_receipt )
+                     ] )
+               ]))
+       (Keeper_event_topic.of_keeper_name entry.keeper_name)
    with
    | Eio.Cancel.Cancelled _ as e -> raise e
    | exn ->

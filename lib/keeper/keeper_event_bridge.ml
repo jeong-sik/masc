@@ -157,8 +157,11 @@ let emit_native_event_log (evt : Agent_core.Event_bus.event) (json : Yojson.Safe
 let caller_scope_fields = function
   | None -> [ "keeper_turn_id", `Null ]
   | Some scope ->
-    (match Keeper_turn_scope.keeper_turn_id scope with
-     | Ok keeper_turn_id -> [ "keeper_turn_id", `Int keeper_turn_id ]
+    (match Keeper_turn_scope.decode scope with
+     | Ok (Keeper_turn_scope.Turn { keeper_turn_id; keeper = _ }) ->
+       [ "keeper_turn_id", `Int keeper_turn_id ]
+     (* An event a Keeper caused outside a turn, such as its audit entry. *)
+     | Ok (Keeper_turn_scope.Actor _) -> [ "keeper_turn_id", `Null ]
      | Error detail ->
        Log.Server.error "keeper event bridge: %s; the row carries no keeper turn" detail;
        [ "keeper_turn_id", `Null ])
@@ -500,6 +503,9 @@ type pending_relay =
   ; appended : bool
   ; broadcasted : bool
   ; relay_class : relay_class
+  ; about : Sse_about.t option
+      (** What the relayed event is about. [None]: its agent is a Keeper whose
+          name is not an engine name; the event is stored but not sent. *)
   }
 
 type relay_result =
@@ -585,7 +591,9 @@ let broadcast_drop_marker
       ; "attempts", `Int attempts
       ]
   in
-  try Sse.broadcast_to All marker with
+  (* RFC keeper-events-reach-their-readers §1.3: a relay drop is not about one
+     Keeper. *)
+  try Sse.broadcast_to ~about:Sse_about.Workspace All marker with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->
     (* P2 silent-failure fix: previously only logged.  The drop
@@ -601,6 +609,62 @@ let broadcast_drop_marker
       (Printexc.to_string exn)
 ;;
 
+(* The agent an event is attributed to, read from its typed constructor. A
+   [Custom] event's publisher keeps the attribution in its payload. *)
+let event_agent_name (evt : Agent_core.Event_bus.event) =
+  match evt.payload with
+  | Agent_core.Event_bus.AgentStarted { agent_name; _ }
+  | Agent_core.Event_bus.AgentCompleted { agent_name; _ }
+  | Agent_core.Event_bus.AgentYielded { agent_name; _ }
+  | Agent_core.Event_bus.AgentInputRequired { agent_name; _ }
+  | Agent_core.Event_bus.AgentFailed { agent_name; _ }
+  | Agent_core.Event_bus.AgentCancelled { agent_name; _ }
+  | Agent_core.Event_bus.ToolCalled { agent_name; _ }
+  | Agent_core.Event_bus.ToolCompleted { agent_name; _ }
+  | Agent_core.Event_bus.ToolApprovalCompleted { agent_name; _ }
+  | Agent_core.Event_bus.TurnStarted { agent_name; _ }
+  | Agent_core.Event_bus.TurnCompleted { agent_name; _ }
+  | Agent_core.Event_bus.TurnReady { agent_name; _ } -> Some agent_name
+  | Agent_core.Event_bus.HandoffRequested { from_agent; _ }
+  | Agent_core.Event_bus.HandoffCompleted { from_agent; _ } -> Some from_agent
+  | Agent_core.Event_bus.Custom (_, payload) -> payload_agent_name payload
+  | Agent_core.Event_bus.ElicitationCompleted _
+  | Agent_core.Event_bus.InferenceTelemetry _ -> None
+;;
+
+(* What a relayed event is about (RFC keeper-events-reach-their-readers D1).
+
+   Only [Keeper_turn_scope] scopes the bus, so a scoped event is the scope's
+   Keeper's, never the workspace's: a native turn names its agent
+   [agent_core-<runtime>], which no access rule knows. A scope that names no
+   Keeper, or does not decode, names no reader, so the event is not sent.
+
+   An unscoped event is about the Keeper the engine runs under its agent name,
+   or else about the workspace. When the access state cannot be trusted, the
+   event is treated as a Keeper's, so only that Keeper's readers can get it. *)
+let relay_about (evt : Agent_core.Event_bus.event) =
+  match evt.meta.caller_scope with
+  | Some scope ->
+    (match Keeper_turn_scope.decode scope with
+     | Ok (Keeper_turn_scope.Turn { keeper = Some keeper; keeper_turn_id = _ })
+     | Ok (Keeper_turn_scope.Actor keeper) -> Some (Sse_about.Keeper keeper)
+     (* [Keeper_turn_scope.create] logged the name. *)
+     | Ok (Keeper_turn_scope.Turn { keeper = None; keeper_turn_id = _ }) -> None
+     | Error detail ->
+       Log.Server.error "keeper event bridge: %s; the event is not sent" detail;
+       None)
+  | None ->
+    (match event_agent_name evt with
+     | None -> Some Sse_about.Workspace
+     | Some agent_name ->
+       (match Runtime_account_access.engine_keeper_admission agent_name with
+        | Runtime_account_access.Registered_operator_keeper
+        | Runtime_account_access.Active_person_keeper _
+        | Runtime_account_access.Owner_disabled _
+        | Runtime_account_access.Authz_uncertain -> Keeper_event_topic.of_keeper_name agent_name
+        | Runtime_account_access.Unregistered_keeper -> Some Sse_about.Workspace))
+;;
+
 let prepare_pending_event evt =
   match native_event_to_json evt with
   | None -> None
@@ -612,7 +676,7 @@ let prepare_pending_event evt =
     let json = Inference_utils.sanitize_json_utf8 json in
     emit_native_event_log evt json;
     Some { json; attempts = 0; appended = false; broadcasted = false
-         ; relay_class = Source_event }
+         ; relay_class = Source_event; about = relay_about evt }
 ;;
 
 let subscription_loss_notice ~source_id ~sequence count =
@@ -626,8 +690,9 @@ let subscription_loss_notice ~source_id ~sequence count =
                            ; "sequence", `Int sequence ]
       ]
   in
+  (* A subscription loss names no agent. *)
   { json; attempts = 0; appended = false; broadcasted = false
-  ; relay_class = Subscription_loss }
+  ; relay_class = Subscription_loss; about = Some Sse_about.Workspace }
 ;;
 
 let deliver_pending_with
@@ -709,7 +774,11 @@ let deliver_pending ?store_ref (pending : pending_relay) =
     | Subscription_loss -> Sse.Observers
   in
   let broadcast_json ~on_committed json =
-    Sse.broadcast_to_with_commit target ~on_committed json
+    match pending.about with
+    | Some about -> Sse.broadcast_to_with_commit ~about target ~on_committed json
+    (* [Keeper_event_topic] logged the name; the event is kept in the store and
+       not sent (D1), which completes its broadcast stage. *)
+    | None -> on_committed ()
   in
   try deliver_pending_with ~append_json ~broadcast_json pending with
   | Eio.Cancel.Cancelled _ as e -> raise e
@@ -938,4 +1007,5 @@ let start ~sw ~clock ~(config : Workspace.config) ~bus =
 module For_testing = struct
   let emit_native_event_log = emit_native_event_log
   let start_with_preparation_hook = start_impl
+  let relay_about = relay_about
 end

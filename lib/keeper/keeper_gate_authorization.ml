@@ -94,15 +94,20 @@ let broadcast_failed_authorization_audits ~keeper_name ~source receipts =
        | Ok () -> ()
        | Error _ ->
          (try
-            Sse.broadcast
-              (`Assoc
-                  [ "type", `String approval_sse_audit_event
-                  ; ( "payload"
-                    , `Assoc
-                        [ "id", Json_util.string_opt_to_json id
-                        ; "audit", Keeper_approval.Audit.receipt_to_yojson receipt
-                        ] )
-                  ])
+            (* An approval event goes to the Keeper's readers (RFC
+               keeper-events-reach-their-readers §6-3). *)
+            Option.iter
+              (fun about ->
+                Sse.broadcast ~about
+                  (`Assoc
+                      [ "type", `String approval_sse_audit_event
+                      ; ( "payload"
+                        , `Assoc
+                            [ "id", Json_util.string_opt_to_json id
+                            ; "audit", Keeper_approval.Audit.receipt_to_yojson receipt
+                            ] )
+                      ]))
+              (Keeper_event_topic.of_keeper_name keeper_name)
           with
           | Eio.Cancel.Cancelled _ as exn ->
             (* Authorization is already committed.  This observation lane must

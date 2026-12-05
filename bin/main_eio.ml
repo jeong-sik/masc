@@ -713,7 +713,7 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
                 {|{"jsonrpc":"2.0","method":"notifications/shutdown","params":{"reason":"%s","message":"Server is shutting down, please reconnect"}}|}
                 signal_name
             in
-            Sse.broadcast (Yojson.Safe.from_string shutdown_data);
+            Sse.broadcast ~about:Sse.About.Workspace (Yojson.Safe.from_string shutdown_data);
             (* Each subscriptions/listen stream gets its cancellation and
                completion result now, while its sender can still write them;
                the delay below lets them go out before the switch is cancelled.

@@ -532,7 +532,7 @@ type workspace_runtime =
 type server_state = {
   workspace_runtime: workspace_runtime;
   session_registry: Session.registry;
-  on_sse_broadcast: (Yojson.Safe.t -> unit) option Atomic.t;  (* SSE push callback, Atomic for cross-fiber visibility *)
+  on_sse_broadcast: (about:Sse_about.t -> Yojson.Safe.t -> unit) option Atomic.t;  (* SSE push callback, Atomic for cross-fiber visibility *)
   sw: Eio.Switch.t option; (* Request/runtime fibers for HTTP/MCP handlers *)
   proc_mgr: Eio_unix.Process.mgr_ty Eio.Resource.t option; (* For agent spawning *)
   fs: Eio.Fs.dir_ty Eio.Path.t option; (* For filesystem access *)
@@ -1381,7 +1381,7 @@ let set_sse_callback state callback =
   Atomic.set state.on_sse_broadcast (Some callback)
 
 (** Broadcast to all SSE clients *)
-let sse_broadcast state notification =
+let sse_broadcast state ~about notification =
   match Atomic.get state.on_sse_broadcast with
-  | Some push -> push notification
+  | Some push -> push ~about notification
   | None -> ()

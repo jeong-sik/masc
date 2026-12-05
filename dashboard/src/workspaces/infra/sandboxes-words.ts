@@ -17,6 +17,7 @@ import type {
   ProbeState,
   Reachability,
   ReachabilityCode,
+  SandboxFleet,
   ShimParity,
   ShimStatus,
   SocketStatus,
@@ -31,12 +32,12 @@ import type {
 
 export type Tone = 'ok' | 'info' | 'idle' | 'warn' | 'bad' | 'muted'
 
-/** What the screen shows for a code: words, a tone, and the code as the
- *  server wrote it, for a tooltip. */
+/** What the screen shows for a code: words, a tone, and a tooltip with the
+ *  code as the server wrote it or the detail behind the words. */
 export interface Word {
   readonly text: string
   readonly tone: Tone
-  /** Null when the server sent no code. */
+  /** Null when there is nothing behind the words. */
   readonly raw: string | null
 }
 
@@ -55,9 +56,10 @@ function wordOf<K extends string>(read: CodeRead<K>, wordings: Readonly<Record<K
   }
 }
 
-/** Rows with equal keys show the same words in the same tone. */
+/** Rows with equal keys show the same words, tone and tooltip, so a column
+ *  folded on this key drops no row's own detail. */
 export function wordKey(word: Word): string {
-  return `${word.tone} ${word.text}`
+  return JSON.stringify([word.tone, word.text, word.raw])
 }
 
 const PROBE_WORDS: Record<ProbeKind, Wording> = {
@@ -94,10 +96,12 @@ export function shimNeedsAction(shim: ShimParity): boolean {
   }
 }
 
+/** `present` means the backend's container list, which keeps stopped
+ *  containers too, names the guest. Whether it runs is not reported. */
 const PRESENCE_WORDS: Record<GuestPresence, Wording> = {
-  present: { text: '실행 중', tone: 'ok' },
+  present: { text: '컨테이너 있음', tone: 'ok' },
   probe_pending: { text: '확인 중', tone: 'info' },
-  absent: { text: '꺼짐', tone: 'idle' },
+  absent: { text: '컨테이너 없음', tone: 'idle' },
   unavailable: { text: '확인 못 함', tone: 'warn' },
 }
 
@@ -249,7 +253,7 @@ export function volumeGcWord(report: VolumeGcReport | null): Word {
   return report.reason !== null ? { ...outcome, text: `${outcome.text} · ${report.reason}` } : outcome
 }
 
-// ── MicroVM running bar ─────────────────────────────────────────────────
+// ── MicroVM container bar ───────────────────────────────────────────────
 
 export interface Segment {
   readonly word: Word
@@ -268,7 +272,7 @@ function presenceOrder(read: CodeRead<GuestPresence>): number {
   }
 }
 
-/** The guests counted by state for the "n / m" bar, running first. */
+/** The guests counted by state for the "n / m" bar, listed first. */
 export function microVmSegments(guests: readonly MicroVmGuest[]): readonly Segment[] {
   const byKey = new Map<string, { readonly word: Word; readonly order: number; count: number }>()
   for (const guest of guests) {
@@ -283,6 +287,13 @@ export function microVmSegments(guests: readonly MicroVmGuest[]): readonly Segme
     .map(({ word, count }) => ({ word, count }))
 }
 
-export function runningGuests(guests: readonly MicroVmGuest[]): number {
+/** Guests the container list names, running or stopped. */
+export function listedGuests(guests: readonly MicroVmGuest[]): number {
   return guests.filter((guest) => guest.presence.kind === 'known' && guest.presence.code === 'present').length
+}
+
+/** The server could not read the SSH endpoint settings, so it sent no pools
+ *  and counted no Keepers in them: those counts are unknown, not zero. */
+export function sshEndpointsUnread(fleet: SandboxFleet): boolean {
+  return fleet.unobserved.some((item) => item.scope.kind === 'known' && item.scope.code === 'remote_ssh_endpoints')
 }

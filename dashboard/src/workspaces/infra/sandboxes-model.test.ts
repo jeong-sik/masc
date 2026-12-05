@@ -6,7 +6,7 @@ import {
   networkWord,
   presenceWord,
   reachabilityWord,
-  runningGuests,
+  listedGuests,
   scopeWord,
   shimNeedsAction,
   volumeGcWord,
@@ -31,7 +31,7 @@ describe('decodeSandboxFleet', () => {
     })
     const [guest] = fleet.guests
     expect(guest).toBeDefined()
-    expect(presenceWord(guest!)).toEqual({ text: '실행 중', tone: 'ok', raw: 'present' })
+    expect(presenceWord(guest!)).toEqual({ text: '컨테이너 있음', tone: 'ok', raw: 'present' })
     expect(guestSpecWord(guest!)).toEqual({
       text: 'Apple 컨테이너 · 2코어 · 2048MiB · 호스트 네트워크',
       tone: 'muted',
@@ -48,7 +48,7 @@ describe('decodeSandboxFleet', () => {
     })
     const [guest] = fleet.guests
     expect(presenceWord(guest!)).toEqual({ text: 'running', tone: 'warn', raw: 'running' })
-    expect(runningGuests(fleet.guests)).toBe(0)
+    expect(listedGuests(fleet.guests)).toBe(0)
     expect(guestSpecWord(guest!).text).toBe('firecracker · bridge')
     expect(guestSpecWord(guest!).tone).toBe('warn')
     expect(networkWord(fleet.docker[0]!.network)).toEqual({ text: 'bridge', tone: 'warn', raw: 'bridge' })
@@ -91,11 +91,11 @@ describe('microVmSegments', () => {
       ],
     })
     expect(microVmSegments(fleet.guests).map(({ word, count }) => [word.text, count])).toEqual([
-      ['실행 중', 2],
-      ['꺼짐', 1],
+      ['컨테이너 있음', 2],
+      ['컨테이너 없음', 1],
       ['booting', 1],
     ])
-    expect(runningGuests(fleet.guests)).toBe(2)
+    expect(listedGuests(fleet.guests)).toBe(2)
   })
 })
 

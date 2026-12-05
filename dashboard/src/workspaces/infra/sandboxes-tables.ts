@@ -137,10 +137,13 @@ function ConfigButton(props: { readonly keeper: string | null; readonly label: s
 
 /** The socket code, the socket file's name, and the kind of file found in
  *  its place. */
-function socketTitle(guest: MicroVmGuest): string | undefined {
-  const parts = [socketWord(guest).raw, guest.socket?.pathBasename ?? null, guest.socket?.fileKind ?? null]
+/** The socket word with its code, file name and kind behind it, so a folded
+ *  column keeps what each row's cell says on hover. */
+function socketCellWord(guest: MicroVmGuest): Word {
+  const word = socketWord(guest)
+  const parts = [word.raw, guest.socket?.pathBasename ?? null, guest.socket?.fileKind ?? null]
     .filter((part): part is string => part !== null)
-  return parts.length > 0 ? parts.join(' · ') : undefined
+  return { ...word, raw: parts.length > 0 ? parts.join(' · ') : null }
 }
 
 function microVmColumns(onOpen: (keeper: string) => void): readonly SandboxColumn<MicroVmGuest>[] {
@@ -165,8 +168,8 @@ function microVmColumns(onOpen: (keeper: string) => void): readonly SandboxColum
       header: '소켓',
       sortable: true,
       sortValue: (guest) => socketWord(guest).text,
-      cell: (guest) => html`<${WordText} word=${socketWord(guest)} title=${socketTitle(guest)} />`,
-      same: { label: '', word: socketWord },
+      cell: (guest) => html`<${WordText} word=${socketCellWord(guest)} />`,
+      same: { label: '', word: socketCellWord },
     },
     {
       id: 'shim',
@@ -295,14 +298,19 @@ function sshPoolColumns(onOpen: (keeper: string) => void): readonly SandboxColum
   ]
 }
 
-export function SshPoolTable(props: { readonly pools: readonly SshPool[]; readonly onOpen: (keeper: string) => void }) {
+export function SshPoolTable(props: {
+  readonly pools: readonly SshPool[]
+  /** The server could not read the endpoint settings: no pools is not none. */
+  readonly endpointsUnread: boolean
+  readonly onOpen: (keeper: string) => void
+}) {
   const columns = useMemo(() => sshPoolColumns(props.onOpen), [props.onOpen])
   return html`
     <${SandboxTable}
       title="SSH 풀"
       rows=${props.pools}
       columns=${columns}
-      emptyText="등록된 풀 없음"
+      emptyText=${props.endpointsUnread ? '엔드포인트 설정을 읽지 못해 알 수 없음' : '등록된 풀 없음'}
       getRowId=${(pool: SshPool, index: number) => pool.name ?? `ssh-${index}`}
       maxHeight=${300}
       testId="sandbox-ssh-pools"

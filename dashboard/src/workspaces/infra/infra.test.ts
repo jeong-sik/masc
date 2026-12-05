@@ -477,7 +477,7 @@ describe('workspaces/infra', () => {
     // the table and are said once above it.
     const same = container.querySelector('[data-testid="sandbox-microvm-same"]')!.textContent
     expect(same).toContain('상태')
-    expect(same).toContain('실행 중')
+    expect(same).toContain('컨테이너 있음')
     expect(same).toContain('Shim')
     expect(same).toContain('일치')
     expect(same).toContain('2/2')
@@ -530,6 +530,84 @@ describe('workspaces/infra', () => {
     expect(line.textContent).toContain('SSH 활성 세션')
     expect(line.textContent).toContain('서버가 아직 세지 않습니다')
     expect(container.textContent).toContain('미보고 / 4')
+  })
+
+  it('keeps a pool column whose rows read alike but explain apart on hover', async () => {
+    const pool = (name: string, root: string, detail: string) => ({
+      pool_name: name, host: 'studio.local', port: 22, unix_user: 'masc', remote_root: root,
+      max_sessions: 4, active_sessions: null,
+      reachability: { status: 'unreachable', rtt_ms: null, detail },
+      keeper_sessions: [],
+    })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) !== '/api/v1/infra/sandboxes') return jsonResponse({})
+      return jsonResponse({
+        schema_version: 1,
+        instance_id: 'inst-pools-apart',
+        generated_at_unix: 1_700_000_300,
+        data: {
+          probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_300 },
+          summary: { ssh_keepers: 0 },
+          shim_parity: { status: 'matched' },
+          microvm_guests: [],
+          ssh_pools: [
+            pool('a', '/srv/a', 'Connection refused'),
+            pool('b', '/srv/b', 'TCP connect timed out after 1.5s'),
+          ],
+          ssh_unbound_keepers: [],
+          docker_keepers: [],
+          volume_gc_report: null,
+          host_storage: null,
+          unobserved_reasons: [{ scope: 'remote_ssh_sessions', reason: 'ssh_active_sessions_unreported' }],
+        },
+      })
+    }) as typeof fetch
+
+    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="sandbox-ssh-pools"] th')).not.toBeNull())
+
+    // Both read 연결 불가 at studio.local, but each failed for its own reason
+    // under its own root: those columns stay, so every row keeps its tooltip.
+    const headers = [...container.querySelectorAll('[data-testid="sandbox-ssh-pools"] th')].map((th) => th.textContent ?? '')
+    expect(headers.some((header) => header.includes('호스트'))).toBe(true)
+    expect(headers.some((header) => header.includes('RTT / 도달성'))).toBe(true)
+    const titles = [...container.querySelectorAll('[data-testid="sandbox-ssh-pools"] [title]')].map((node) => node.getAttribute('title'))
+    expect(titles).toEqual(expect.arrayContaining(['Connection refused', 'TCP connect timed out after 1.5s', '/srv/a', '/srv/b']))
+    // The session cell and the empty Keeper list do agree, and fold.
+    expect(container.querySelector('[data-testid="sandbox-ssh-pools-same"]')?.textContent).toContain('세션')
+  })
+
+  it('reads the SSH counts as unknown when the server could not read the endpoint settings', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) !== '/api/v1/infra/sandboxes') return jsonResponse({})
+      return jsonResponse({
+        schema_version: 1,
+        instance_id: 'inst-endpoints-unread',
+        generated_at_unix: 1_700_000_300,
+        data: {
+          probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_300 },
+          summary: { ssh_keepers: 0 },
+          shim_parity: { status: 'matched' },
+          microvm_guests: [],
+          ssh_pools: [],
+          ssh_unbound_keepers: [],
+          docker_keepers: [],
+          volume_gc_report: null,
+          host_storage: null,
+          unobserved_reasons: [{ scope: 'remote_ssh_endpoints', reason: 'endpoints file is not valid TOML' }],
+        },
+      })
+    }) as typeof fetch
+
+    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="sandbox-kpi-ssh-pools"]')).not.toBeNull())
+
+    expect(container.querySelector('[data-testid="sandbox-unobserved-reasons"]')?.textContent).toContain('endpoints file is not valid TOML')
+    expect(container.querySelector('[data-testid="sandbox-kpi-ssh-pools"]')?.textContent).toContain('미관측')
+    expect(container.querySelector('[data-testid="sandbox-kpi-ssh-keepers"]')?.textContent).toContain('미관측')
+    const poolLine = container.querySelector('[data-testid="sandbox-ssh-pools"]')?.textContent ?? ''
+    expect(poolLine).toContain('엔드포인트 설정을 읽지 못해 알 수 없음')
+    expect(poolLine).not.toContain('등록된 풀 없음')
   })
 
   it('renders ssh_unbound_keepers and wires sandbox/keeper settings deep links', async () => {

@@ -35,13 +35,14 @@ import {
   type Unobserved,
 } from './sandboxes-model'
 import {
+  listedGuests,
   microVmSegments,
   probeWord,
   reasonWord,
-  runningGuests,
   scopeWord,
   shimNeedsAction,
   shimWord,
+  sshEndpointsUnread,
   volumeGcWord,
   wordKey,
 } from './sandboxes-words'
@@ -96,17 +97,24 @@ function ShimDisclosure(props: { readonly shim: ShimParity; readonly open: boole
   `
 }
 
-/** One unit per tile. MicroVM reads "running / declared" over a bar split
- *  by state; the SSH pools and the Keepers bound to them are counted apart. */
+/** One unit per tile. MicroVM reads "listed / declared" over a bar split
+ *  by state: the server reports whether a guest's container exists, not
+ *  whether it runs. The SSH pools and the Keepers bound to them are counted
+ *  apart, and read as unknown while the endpoint settings are unread. */
 function SandboxTiles(props: { readonly fleet: SandboxFleet }) {
   const { fleet } = props
   const declared = fleet.guests.length
   const segments = microVmSegments(fleet.guests)
+  const endpointsUnread = sshEndpointsUnread(fleet)
   return html`
     <section class="ov-kpis" aria-label="샌드박스 요약">
-      <div class="ov-kpi" data-testid="sandbox-kpi-microvm">
-        <div class="ov-kpi-k">MicroVM 실행</div>
-        <div class="ov-kpi-v tnum">${declared === 0 ? '없음' : `${runningGuests(fleet.guests)} / ${declared}`}</div>
+      <div
+        class="ov-kpi"
+        data-testid="sandbox-kpi-microvm"
+        title="컨테이너 목록(멈춘 컨테이너 포함)에 있는 게스트 / 선언된 게스트. 실행 중인지는 서버가 보내지 않아요."
+      >
+        <div class="ov-kpi-k">MicroVM 컨테이너</div>
+        <div class="ov-kpi-v tnum">${declared === 0 ? '없음' : `${listedGuests(fleet.guests)} / ${declared}`}</div>
         ${declared > 0 && html`
           <div
             class="sbx-kpi-bar"
@@ -133,11 +141,11 @@ function SandboxTiles(props: { readonly fleet: SandboxFleet }) {
       </div>
       <div class="ov-kpi" data-testid="sandbox-kpi-ssh-pools">
         <div class="ov-kpi-k">SSH 풀</div>
-        <div class="ov-kpi-v tnum">${fleet.pools.length}</div>
+        <div class="ov-kpi-v tnum">${endpointsUnread ? '미관측' : fleet.pools.length}</div>
       </div>
       <div class="ov-kpi" data-testid="sandbox-kpi-ssh-keepers">
         <div class="ov-kpi-k">SSH 풀에 연결된 Keeper</div>
-        <div class="ov-kpi-v tnum">${fleet.sshKeepers ?? '미보고'}</div>
+        <div class="ov-kpi-v tnum">${endpointsUnread ? '미관측' : fleet.sshKeepers ?? '미보고'}</div>
       </div>
       <div class="ov-kpi" data-testid="sandbox-kpi-docker">
         <div class="ov-kpi-k">Docker Keeper</div>
@@ -389,7 +397,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
           <${UnobservedList} items=${fleet.unobserved} />
 
           <${MicroVmTable} guests=${fleet.guests} onOpen=${openKeeperSandboxConfig} />
-          <${SshPoolTable} pools=${fleet.pools} onOpen=${openKeeperSandboxConfig} />
+          <${SshPoolTable} pools=${fleet.pools} endpointsUnread=${sshEndpointsUnread(fleet)} onOpen=${openKeeperSandboxConfig} />
           <${DockerTable} keepers=${fleet.docker} onOpen=${openKeeperSandboxConfig} />
 
           <${HostStorageCard} hostStorage=${fleet.hostStorage} onInspect=${props.onInspect} />

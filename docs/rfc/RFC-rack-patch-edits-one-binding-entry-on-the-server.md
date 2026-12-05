@@ -1,7 +1,7 @@
 ---
 rfc: "rack-patch-edits-one-binding-entry-on-the-server"
 title: "A Rack Patch Edits One Binding Entry on the Server"
-status: Draft
+status: Active
 created: 2026-12-06
 updated: 2026-12-06
 author: vincent

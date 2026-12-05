@@ -601,6 +601,34 @@ let save_declaration state caller request reqd =
           | Ok args -> Runtime.save_declaration ~access ~config:(Mcp_server.workspace_config state) args in
         respond_declaration request reqd result)
 
+(* RFC rack-patch-edits-one-binding-entry-on-the-server 3.1: the declaration
+   text with one binding.sources entry put in, replaced or taken out. No file
+   is read or written and no configuration lock is taken. The caller saves the
+   answer through the declaration route above, which checks authority,
+   validity and the revision as it does for any other text. *)
+let edit_declaration _state _caller request reqd =
+    Http.Request.read_body_async reqd (fun body ->
+      let result =
+        let* json = decode_body body
+          |> Result.map_error (fun message -> Lane_addon_binding_edit.Invalid_request message) in
+        let* (edit : Lane_addon_binding_edit.request) = Lane_addon_binding_edit.request_of_json json in
+        (* Parsing and the line editor block, so they run off the Eio domain,
+           as the loader's work does for a save. *)
+        Systhread_host.run ~label:"lane-addon-declaration-edit" (fun () ->
+          Lane_addon_binding_edit.edit edit.source_text edit.change) in
+      match result with
+      | Ok source_text ->
+          respond_json_value_with_cors request reqd (`Assoc ["source_text", `String source_text])
+      | Error refusal ->
+          let status = match refusal with
+            | Lane_addon_binding_edit.Invalid_request _ -> `Bad_request
+            | Lane_addon_binding_edit.No_such_source _ -> `Not_found
+            | Lane_addon_binding_edit.Source_exists _ -> `Conflict
+            | Lane_addon_binding_edit.Uneditable_form _ -> `Code 422 in
+          respond_json_value_with_cors ~status request reqd
+            (`Assoc [ "error", `String (Lane_addon_binding_edit.refusal_message refusal);
+                      "code", `String (Lane_addon_binding_edit.refusal_code refusal) ]))
+
 type operator_command = Describe_operator | Invoke_operator of Yojson.Safe.t
 type operator_request = {
   instance_id : string; expected_incarnation : string; command : operator_command;
@@ -855,6 +883,7 @@ let add_routes ~sw ~clock router =
              respond request reqd result))
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/declaration" read_declaration
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/declaration" save_declaration
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/declaration/edit" edit_declaration
   |> Server_route.post (Server_route.Private_token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/operator" operator_control
   |> Server_route.get (Server_route.Self_authenticated Route_access.External_oauth_callback) "/addons/oauth/callback" operator_callback
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons" get_inspect

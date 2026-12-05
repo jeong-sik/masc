@@ -181,10 +181,63 @@ let test_a_withdrawn_question_refuses_its_answer () =
     check string "says it was withdrawn" "withdrawn" (text "state" body);
     check (list string) "the open one stays listed" [ "quiz-2" ] (row_ids (snd (call "/api/v1/lane-addons/asks"))))
 
+(* RFC rack-patch-edits-one-binding-entry-on-the-server 3.1: the edit route
+   answers a declaration text with one binding.sources entry changed. It is
+   given the text and reads no file; the declaration file this writes is there
+   to see that the route leaves it alone. *)
+let test_the_declaration_edit_answers_a_text () =
+  with_routes [] (fun ~config ~store:_ ~fx:_ ~call ~worker ->
+    let post ?headers body = call ?headers ~body "/api/v1/lane-addons/declaration/edit" in
+    let declaration =
+      "id = \"consumer\"\nrun_id = \"world\"\nmanifest_path = \"package/lane.toml\"\n\n[binding]\n# inputs\nsources = []\n" in
+    (* The same text stands as a declaration file, to see that the route leaves it and its directory alone. *)
+    let directory = Masc.Lane_addon_runtime.configuration_directory config in
+    let rec make_directory path =
+      if not (Sys.file_exists path) then (make_directory (Filename.dirname path); Unix.mkdir path 0o700) in
+    make_directory directory;
+    let file = Filename.concat directory "consumer.toml" in
+    Out_channel.with_open_bin file (fun channel -> output_string channel declaration);
+    let request source_text kind fields =
+      `Assoc [ "source_text", `String source_text
+             ; "change", `Assoc ([ "kind", `String kind; "source_id", `String "first" ] @ fields) ] in
+    let lane_output =
+      [ "fields", `Assoc [ "kind", `String "lane_output"; "installation_id", `String "producer"
+                         ; "selection", `String "latest_completed" ] ] in
+    let contains needle haystack =
+      match Str.search_forward (Str.regexp_string needle) haystack 0 with
+      | _ -> true
+      | exception Not_found -> false in
+    check int "anonymous may not edit" 401 (fst (post ~headers:[] (request declaration "add_source" lane_output)));
+    check int "a worker token may not edit" 403 (fst (post ~headers:worker (request declaration "add_source" lane_output)));
+    let status, body = post (request declaration "add_source" lane_output) in
+    check int "the edited text is answered" 200 status;
+    let added = text "source_text" body in
+    check bool "the entry is written as a table" true
+      (contains "[[binding.sources]]\nsource_id = \"first\"\n" added);
+    check bool "the comment above the key it replaced stays" true (contains "# inputs\n" added);
+    let status, body = post (request added "add_source" lane_output) in
+    check int "an id the text holds is not added again" 409 status;
+    check string "and says so" "source_exists" (text "code" body);
+    let status, body = post (request declaration "replace_source" lane_output) in
+    check int "an id the text does not hold is not replaced" 404 status;
+    check string "and says so" "no_such_source" (text "code" body);
+    let status, body = post (request added "remove_source" []) in
+    check int "the entry is taken out again" 200 status;
+    check bool "and the entry is gone" false (contains "[[binding.sources]]" (text "source_text" body));
+    let status, body = post (request "id = \"consumer\"\nbinding.sources = []\n" "add_source" lane_output) in
+    check int "a spelling that is not edited" 422 status;
+    check string "is named as such" "uneditable_form" (text "code" body);
+    let status, body = post (request declaration "put_source" lane_output) in
+    check int "an unknown change" 400 status;
+    check string "is an invalid request" "invalid_request" (text "code" body);
+    check string "the declaration file is as it was" declaration (In_channel.with_open_bin file In_channel.input_all);
+    check (list string) "and nothing else was written beside it" [ "consumer.toml" ] (Array.to_list (Sys.readdir directory)))
+
 let () =
   run "Lane_addon_ask_routes"
     [ "routes",
       [ test_case "the list shows open questions in the Keeper form" `Quick
           test_the_list_shows_open_questions_in_the_keeper_form
       ; test_case "the operator answers once" `Quick test_the_operator_answers_once
-      ; test_case "a withdrawn question refuses its answer" `Quick test_a_withdrawn_question_refuses_its_answer ] ]
+      ; test_case "a withdrawn question refuses its answer" `Quick test_a_withdrawn_question_refuses_its_answer
+      ; test_case "the declaration edit answers a text" `Quick test_the_declaration_edit_answers_a_text ] ]

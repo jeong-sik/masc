@@ -1,0 +1,324 @@
+(* One binding.sources entry put into or taken out of a declaration text
+   (RFC rack-patch-edits-one-binding-entry-on-the-server). Every text the edit
+   answers is read back with the loader's parser and judged here by a reading
+   of its own, not by the module's. *)
+open Alcotest
+module Edit = Lane_addon_binding_edit
+module Editor = Toml_line_editor
+
+(* ── an independent reading of a text ────────────────────────────────── *)
+
+let rec json_of = function
+  | Otoml.TomlString value -> `String value
+  | Otoml.TomlInteger value -> `Int value
+  | Otoml.TomlFloat value -> `Float value
+  | Otoml.TomlBoolean value -> `Bool value
+  | Otoml.TomlOffsetDateTime value | Otoml.TomlLocalDateTime value
+  | Otoml.TomlLocalDate value | Otoml.TomlLocalTime value -> `String ("moment " ^ value)
+  | Otoml.TomlArray values | Otoml.TomlTableArray values -> `List (List.map json_of values)
+  | Otoml.TomlTable fields | Otoml.TomlInlineTable fields ->
+      `Assoc (List.sort compare (List.map (fun (key, value) -> key, json_of value) fields))
+
+let read text =
+  match Otoml.Parser.from_string_result text with
+  | Ok document -> json_of document
+  | Error message -> failf "the text does not parse: %s\n%s" message text
+
+let show json = Yojson.Safe.to_string json
+let member key = function `Assoc fields -> List.assoc_opt key fields | _ -> None
+let sources text =
+  match Option.bind (member "binding" (read text)) (member "sources") with
+  | Some (`List entries) -> entries
+  | Some other -> failf "binding.sources is %s" (show other)
+  | None -> failf "the text has no binding.sources:\n%s" text
+(* The document with binding.sources taken out: what an edit must leave alone. *)
+let outside_sources text =
+  match read text with
+  | `Assoc root ->
+      `Assoc (List.map (fun (key, value) -> match key, value with
+        | "binding", `Assoc binding -> key, `Assoc (List.remove_assoc "sources" binding)
+        | _ -> key, value) root)
+  | other -> other
+let lines text = fst (Editor.split_lines text)
+
+let entry id fields = `Assoc (List.sort compare (("source_id", `String id) :: fields))
+let lane_output_fields =
+  [ "kind", Editor.String "lane_output"; "installation_id", Editor.String "producer";
+    "output_id", Editor.String "hello"; "selection", Editor.String "latest_completed" ]
+let lane_output_entry id =
+  entry id [ "kind", `String "lane_output"; "installation_id", `String "producer";
+             "output_id", `String "hello"; "selection", `String "latest_completed" ]
+let add id = Edit.Add_source { source_id = id; fields = lane_output_fields }
+let replace id = Edit.Replace_source { source_id = id; fields = lane_output_fields }
+let remove id = Edit.Remove_source { source_id = id }
+
+let edited label text change =
+  match Edit.edit text change with
+  | Ok result -> result
+  | Error refusal -> failf "%s: refused: %s" label (Edit.refusal_message refusal)
+
+let check_json label expected actual = check string label (show expected) (show actual)
+let check_sources label expected text = check_json label (`List expected) (`List (sources text))
+
+(* Every line of [original] except [dropped] stands in [result] in the same order. *)
+let check_lines_kept label ?(dropped = []) original result =
+  let rec kept original result = match original, result with
+    | [], _ -> true
+    | line :: rest, _ when List.mem line dropped -> kept rest result
+    | _ :: _, [] -> false
+    | line :: rest, other :: after ->
+        if String.equal line other then kept rest after else kept original after in
+  check bool (label ^ ": the other lines stand as they were") true (kept (lines original) (lines result))
+
+let head = "id = \"consumer\"\nrun_id = \"world\"\nmanifest_path = \"package/lane.toml\"\n"
+let toml_entry id body = "[[binding.sources]]\nsource_id = \"" ^ id ^ "\"\n" ^ body
+
+(* ── texts that are edited ───────────────────────────────────────────── *)
+
+let sources_before text =
+  match Option.bind (member "binding" (read text)) (member "sources") with
+  | Some (`List entries) -> entries
+  | Some _ | None -> []
+(* A text with no binding.sources at all gains the empty key the loader asks for. *)
+let document_with_a_sources_key text =
+  match read text with
+  | `Assoc root ->
+      let binding = match List.assoc_opt "binding" root with Some (`Assoc fields) -> fields | _ -> [] in
+      let binding = if List.mem_assoc "sources" binding then binding
+        else List.sort compare (("sources", `List []) :: binding) in
+      `Assoc (List.sort compare (("binding", `Assoc binding) :: List.remove_assoc "binding" root))
+  | other -> other
+
+let add_then_remove label text =
+  let added = edited (label ^ ": add") text (add "probe") in
+  check_sources (label ^ ": the entry is the last one") (sources_before text @ [lane_output_entry "probe"]) added;
+  check_json (label ^ ": nothing outside binding.sources changed") (outside_sources text) (outside_sources added);
+  let removed = edited (label ^ ": remove") added (remove "probe") in
+  check_json (label ^ ": added and removed, the text reads as it did") (document_with_a_sources_key text) (read removed);
+  added, removed
+
+let test_an_empty_inline_array_becomes_entries () =
+  let text = head ^ "\n[binding]\n# why this binding exists\nsources = []  # none yet\nlanguage = \"ko\"\n" in
+  let added, removed = add_then_remove "sources = []" text in
+  check_lines_kept "sources = []" ~dropped:["sources = []  # none yet"] text added;
+  check bool "the comment above the key stays" true (List.mem "# why this binding exists" (lines added));
+  check bool "the removed text is not the original bytes: the empty array moved" false (String.equal removed text);
+  let multiline = head ^ "\n[binding]\nsources = [\n]\nlanguage = \"ko\"\n" in
+  ignore (add_then_remove "a multi-line empty array" multiline)
+
+let test_entries_are_added_beside_entries () =
+  let text = head ^ "\n[binding]\nlanguage = \"ko\"\n\n# the first input\n"
+    ^ toml_entry "first" "kind = \"msx_capture\"\n"
+    ^ "\n[[binding.records]]\nsource_id = \"board\"\nkind = \"board\"\nvisibilities = [\"public\"]\n\n[tool_hooks]\nx = 1\n" in
+  let added, removed = add_then_remove "entries with records and a table after" text in
+  check_lines_kept "entries with records and a table after" text added;
+  check string "added and removed, the bytes are the original" text removed
+
+let test_a_text_without_a_binding_header () =
+  let bare = head in
+  let added = edited "no binding at all" bare (add "probe") in
+  check_sources "no binding at all: the entry is there" [lane_output_entry "probe"] added;
+  let entries_only = head ^ "\n" ^ toml_entry "only" "kind = \"msx_capture\"\n" in
+  let removed = edited "entries without a header: remove the last" entries_only (remove "only") in
+  check_sources "the loader still finds an empty sources key" [] removed;
+  check bool "a [binding] header was written for it" true (List.mem "[binding]" (lines removed))
+
+let test_replace_is_the_whole_entry () =
+  let text = head ^ "\n[binding]\n\n# about the input\n"
+    ^ toml_entry "input" "kind = \"snapshot_file\"\npath = \"x.json\"  # where\n" in
+  let replaced = edited "another kind" text (replace "input") in
+  check_sources "the entry holds the request's fields and nothing else" [lane_output_entry "input"] replaced;
+  check bool "the comment above the entry stays" true (List.mem "# about the input" (lines replaced));
+  let moved = edited "another producer" replaced
+    (Edit.Replace_source { source_id = "input"; fields =
+       [ "kind", Editor.String "lane_output"; "installation_id", Editor.String "other";
+         "selection", Editor.String "latest_completed" ] }) in
+  check_sources "the wire is moved and the output it no longer names is gone"
+    [ entry "input" [ "kind", `String "lane_output"; "installation_id", `String "other";
+                      "selection", `String "latest_completed" ] ] moved;
+  check string "the values the entry already holds leave the bytes alone" replaced
+    (edited "the same values" replaced (replace "input"));
+  check string "and so do the same values in another order" replaced
+    (edited "the same values reordered" replaced
+       (Edit.Replace_source { source_id = "input"; fields = List.rev lane_output_fields }));
+  (* A text the line editor did not write: it would spell these values another
+     way, so only a text that is not rewritten comes back byte for byte. *)
+  let by_hand = head ^ "\n[binding]\n\n[[binding.sources]]\nsource_id = 'input'\nkind = 'lane_output'" in
+  check string "a text written by hand is answered as it was given" by_hand
+    (edited "the same values, spelled by hand" by_hand
+       (Edit.Replace_source { source_id = "input"; fields = [ "kind", Editor.String "lane_output" ] }))
+
+let test_values_keep_their_kind () =
+  let text = head ^ "\n[binding]\nsources = []\n" in
+  let added = edited "typed fields" text
+    (Edit.Add_source { source_id = "typed"; fields =
+       [ "kind", Editor.String "x"; "count", Editor.Int 3; "ratio", Editor.Float 30.0; "on", Editor.Bool true ] }) in
+  check_sources "an integer, a float and a boolean are written as such"
+    [ entry "typed" [ "kind", `String "x"; "count", `Int 3; "ratio", `Float 30.0; "on", `Bool true ] ] added;
+  let elsewhere = head ^ "ratio = nan\nsince = 2026-12-06\n\n[binding]\nsources = []\n" in
+  ignore (edited "a nan and a date elsewhere do not stop the edit" elsewhere (add "probe"));
+  (* The loader's JSON tells 0.0 from -0.0, so a replacement with the other is a change. *)
+  let zero = head ^ "\n[binding]\n\n" ^ toml_entry "z" "ratio = 0.0\n" in
+  let negative = edited "minus zero" zero
+    (Edit.Replace_source { source_id = "z"; fields = [ "ratio", Editor.Float (-0.0) ] }) in
+  check_sources "minus zero is written, not taken for the zero the entry held"
+    [ entry "z" [ "ratio", `Float (-0.0) ] ] negative
+
+let test_line_endings () =
+  let no_newline = head ^ "\n[binding]\nsources = []" in
+  let added = edited "no trailing newline" no_newline (add "probe") in
+  check bool "the result ends with a newline" true (String.ends_with ~suffix:"\n" added);
+  let crlf = String.concat "\r\n" (String.split_on_char '\n' (head ^ "\n[binding]\nsources = []\n")) in
+  check_sources "a CRLF text is edited and still read" [lane_output_entry "probe"] (edited "CRLF" crlf (add "probe"))
+
+(* ── texts that are refused ──────────────────────────────────────────── *)
+
+let check_refusal label expected text change =
+  match Edit.edit text change with
+  | Error refusal when refusal = expected -> ()
+  | Error refusal -> failf "%s: refused for another reason: %s" label (Edit.refusal_message refusal)
+  | Ok result -> failf "%s: edited, but should be refused:\n%s" label result
+let check_form label reason text change = check_refusal label (Edit.Uneditable_form reason) text change
+
+let test_the_four_conditions () =
+  check_form "an open value" Edit.Text_does_not_parse (head ^ "[binding]\nsources = [\n") (add "a");
+  check_form "a byte order mark" Edit.Text_does_not_parse ("\xEF\xBB\xBF" ^ head ^ "[binding]\nsources = []\n") (add "a");
+  (* The loader's parser reads a basic string continued over a line break with
+     a backslash; the line editor counts the bracket on its second line as an
+     array left open. *)
+  check_form "a value the line editor reads as open" Edit.Value_left_open
+    (head ^ "note = \"first \\\n[ second\"\n\n[binding]\nsources = []\n") (add "a");
+  check_form "a dotted key" Edit.Binding_set_by_a_top_level_key (head ^ "binding.sources = []\n") (add "a");
+  check_form "an inline table" Edit.Binding_set_by_a_top_level_key (head ^ "binding = { sources = [] }\n") (add "a");
+  check_form "an inline table beside entries" Edit.Binding_set_by_a_top_level_key
+    (head ^ "binding = { language = \"ko\" }\n\n" ^ toml_entry "a" "kind = \"msx_capture\"\n") (remove "a");
+  check_form "binding is an array of tables" Edit.Binding_is_not_a_table (head ^ "[[binding]]\nlanguage = \"ko\"\n") (add "a");
+  let inline_entries = head ^ "[binding]\nsources = [{ source_id = \"a\", kind = \"msx_capture\" }]\n" in
+  check_form "an inline array with entries: add" Edit.Sources_is_an_inline_array_with_entries inline_entries (add "b");
+  check_form "an inline array with entries: remove what it holds" Edit.Sources_is_an_inline_array_with_entries
+    inline_entries (remove "a");
+  check_form "a standard table at the path" Edit.Sources_is_not_an_array (head ^ "[binding.sources]\nx = 1\n") (add "a");
+  check_form "an entry without an id" Edit.Entry_without_a_one_line_source_id
+    (head ^ "[[binding.sources]]\nkind = \"msx_capture\"\n") (add "a");
+  check_form "an id that is not written on one line" Edit.Entry_without_a_one_line_source_id
+    (head ^ "[[binding.sources]]\nsource_id = \"\"\"\na\"\"\"\n") (add "b");
+  (* The parser reads no entry from a header with no body. An entry appended
+     beside it would be one this could not take out again. *)
+  check_form "a header with no body" Edit.Entry_without_a_one_line_source_id
+    (head ^ "[binding]\n[[binding.sources]]\n") (add "a");
+  check_form "two entries with one id" Edit.Entries_share_a_source_id
+    (head ^ toml_entry "a" "kind = \"msx_capture\"\n" ^ toml_entry "a" "kind = \"dos_capture\"\n") (replace "a")
+
+let source_entries text =
+  match Otoml.Parser.from_string_result text with
+  | Ok document -> (match Option.bind (member "binding" (json_of document)) (member "sources") with
+      | Some (`List entries) -> entries
+      | Some _ | None -> [])
+  | Error _ -> []
+
+(* Stopped by one of the two reasons found only after the lines were changed.
+   Which of the two depends on what the line editor happened to write. *)
+let check_stopped_after_the_edit label text change =
+  match Edit.edit text change with
+  | Ok result -> failf "%s: edited, but should be refused:\n%s" label result
+  | Error refusal ->
+      check bool (label ^ ": " ^ Edit.refusal_message refusal) true
+        (refusal = Edit.Uneditable_form Edit.Edited_text_does_not_parse
+         || refusal = Edit.Uneditable_form Edit.Edited_text_reads_differently)
+
+(* These texts pass the four conditions. The line editor does not know an
+   entry's sub-tables, and here it writes a text that no longer says what was
+   asked; only the comparison after the edit stops it. Take that comparison
+   out of [Edit.edit] and the edits that leave a text that still parses are
+   answered [Ok]. *)
+let test_the_comparison_after_the_edit () =
+  let detached = head ^ "\n[binding]\n\n" ^ toml_entry "a" "kind = \"msx_capture\"\n"
+    ^ "\n[tool_hooks]\nx = 1\n\n[binding.sources.extra]\nk = 1\n" in
+  (match Editor.upsert_table_array_entry detached ~path:"binding.sources" ~id_key:"source_id" ~id:"new"
+           ~fields:(List.map (fun (key, value) -> key, Some value) lane_output_fields) with
+   | Ok alone ->
+       check bool "the line editor alone answers a text that parses, with the sub-table moved to the new entry" true
+         (List.exists (fun entry -> member "source_id" entry = Some (`String "new") && member "extra" entry <> None)
+            (source_entries alone))
+   | Error _ -> fail "the line editor refused the detached sub-table; this fixture no longer shows the hazard");
+  check_form "a sub-table that stands after another table: add" Edit.Edited_text_reads_differently detached (add "new");
+  check_stopped_after_the_edit "remove beside a detached sub-table" detached (remove "a");
+  let nested = head ^ "\n[binding]\n\n" ^ toml_entry "a" "kind = \"msx_capture\"\n\n[binding.sources.extra]\nk = 1\n" in
+  check_form "an entry with a sub-table: replace" Edit.Edited_text_reads_differently nested (replace "a");
+  check_stopped_after_the_edit "a field named as the entry's sub-table" nested
+    (Edit.Replace_source { source_id = "a"; fields = [ "kind", Editor.String "msx_capture"; "extra", Editor.String "x" ] });
+  let with_items = head ^ "\n[binding]\n\n" ^ toml_entry "a" "kind = \"msx_capture\"\n\n[[binding.sources.items]]\nk = 1\n" in
+  check_stopped_after_the_edit "an entry with a nested array of tables: replace" with_items (replace "a");
+  let dotted = head ^ "\n[binding]\n\n" ^ toml_entry "a" "kind = \"msx_capture\"\nmeta.x = 1\n" in
+  check_stopped_after_the_edit "an entry with a dotted key: replace" dotted (replace "a");
+  (* Not a sub-table: the line editor writes a control character as an escape,
+     and the loader's parser reads that escape together with the hex digits
+     after it. *)
+  check_stopped_after_the_edit "a control character followed by four hex digits"
+    (head ^ "\n[binding]\nsources = []\n")
+    (Edit.Add_source { source_id = "c"; fields = [ "kind", Editor.String "\001abcd" ] })
+
+let test_the_id_is_judged_after_the_form () =
+  let text = head ^ "\n[binding]\n\n" ^ toml_entry "held" "kind = \"msx_capture\"\n" in
+  check_refusal "add an id the text holds" (Edit.Source_exists "held") text (add "held");
+  check_refusal "replace an id the text does not hold" (Edit.No_such_source "absent") text (replace "absent");
+  check_refusal "remove an id the text does not hold" (Edit.No_such_source "absent") text (remove "absent");
+  let inline_entries = head ^ "[binding]\nsources = [{ source_id = \"held\", kind = \"msx_capture\" }]\n" in
+  check_form "a text that is not edited answers its form, whatever the id" Edit.Sources_is_an_inline_array_with_entries
+    inline_entries (add "held");
+  let open_value = text ^ "\n[notes]\ntext = \"first \\\n[ second\"\n" in
+  check_form "so does one the line editor reads as open: an id it holds" Edit.Value_left_open open_value (add "held");
+  check_form "and an id it does not hold" Edit.Value_left_open open_value (remove "absent");
+  check (list string) "each refusal has its code"
+    [ "invalid_request"; "no_such_source"; "source_exists"; "uneditable_form" ]
+    (List.map Edit.refusal_code
+       [ Edit.Invalid_request "x"; Edit.No_such_source "x"; Edit.Source_exists "x";
+         Edit.Uneditable_form Edit.Text_does_not_parse ])
+
+(* ── the request ─────────────────────────────────────────────────────── *)
+
+let test_request () =
+  let parse text = Edit.request_of_json (Yojson.Safe.from_string text) in
+  check bool "an addition is read with its fields in order and in their kinds" true
+    (parse {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"kind":"lane_output","n":3,"r":1.5,"on":true}}}|}
+     = Ok { Edit.source_text = "t"; change = Edit.Add_source { source_id = "a"; fields =
+         [ "kind", Editor.String "lane_output"; "n", Editor.Int 3; "r", Editor.Float 1.5; "on", Editor.Bool true ] } });
+  check bool "a replacement is read" true
+    (parse {|{"source_text":"t","change":{"kind":"replace_source","source_id":"a","fields":{}}}|}
+     = Ok { Edit.source_text = "t"; change = Edit.Replace_source { source_id = "a"; fields = [] } });
+  check bool "a removal is read" true
+    (parse {|{"source_text":"t","change":{"kind":"remove_source","source_id":"a"}}|}
+     = Ok { Edit.source_text = "t"; change = Edit.Remove_source { source_id = "a" } });
+  List.iter (fun (label, text) ->
+    match parse text with
+    | Ok _ -> failf "%s: accepted" label
+    | Error refusal -> check string label "invalid_request" (Edit.refusal_code refusal))
+    [ "an unknown kind", {|{"source_text":"t","change":{"kind":"put_source","source_id":"a","fields":{}}}|};
+      "an unknown key in the request", {|{"source_text":"t","file_name":"x.toml","change":{"kind":"remove_source","source_id":"a"}}|};
+      "an unknown key in the change", {|{"source_text":"t","change":{"kind":"remove_source","source_id":"a","fields":{}}}|};
+      "a key given twice in the change", {|{"source_text":"t","change":{"kind":"remove_source","source_id":"a","source_id":"b"}}|};
+      "a key given twice in the fields", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"kind":"x","kind":"y"}}}|};
+      "source_id inside the fields", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"source_id":"b"}}}|};
+      "an array field", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"visibilities":["public"]}}}|};
+      "a null field", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"output_id":null}}}|};
+      "a number that is not finite", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"r":1e999}}}|};
+      "an integer too large to write", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"n":123456789012345678901234567890}}}|};
+      "no fields on an addition", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a"}}|};
+      "a source_id that is not a string", {|{"source_text":"t","change":{"kind":"remove_source","source_id":3}}|};
+      "a source_text that is not a string", {|{"source_text":3,"change":{"kind":"remove_source","source_id":"a"}}|};
+      "a change that is not an object", {|{"source_text":"t","change":"remove_source"}|};
+      "a request that is not an object", {|["t"]|} ]
+
+let () = run "lane_addon_binding_edit" [ "edit", [
+  test_case "an empty inline array becomes entries and back" `Quick test_an_empty_inline_array_becomes_entries;
+  test_case "entries are added beside entries, records and tables" `Quick test_entries_are_added_beside_entries;
+  test_case "a text without a binding header" `Quick test_a_text_without_a_binding_header;
+  test_case "a replacement is the whole entry" `Quick test_replace_is_the_whole_entry;
+  test_case "values keep their kind" `Quick test_values_keep_their_kind;
+  test_case "line endings" `Quick test_line_endings;
+  test_case "the four conditions refuse a text" `Quick test_the_four_conditions;
+  test_case "the comparison after the edit refuses what the line editor gets wrong" `Quick
+    test_the_comparison_after_the_edit;
+  test_case "the id is judged after the form" `Quick test_the_id_is_judged_after_the_form;
+  test_case "the request" `Quick test_request;
+]]

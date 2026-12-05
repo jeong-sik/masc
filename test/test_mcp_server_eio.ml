@@ -2680,7 +2680,7 @@ let test_execute_tool_explicit_generated_alias_claim_next_not_rewritten_by_crede
       ~workspace_scope:(Mcp_server.workspace_scope state)
       ~bearer:(Masc_test_deps.gate_principal ~role:Masc_domain.Admin "stable-admin") state
       ~name:"keeper_task_claim"
-      ~arguments:(`Assoc [ ("agent_name", `String "dashboard-eager-manta") ])
+      ~arguments:(`Assoc [ ("_agent_name", `String "dashboard-eager-manta") ])
   in
   check_rejected_without_mutation ~tool_name:"keeper_task_claim"
     (Tool_result.is_success result) ((Tool_result.message result));
@@ -2708,7 +2708,7 @@ let test_execute_tool_hyphenated_generated_alias_claim_next_rejected_without_mut
       ~mcp_session_id:"sid-hyphenated-generated-alias"
       ~bearer:(Masc_test_deps.gate_principal ~role:Masc_domain.Admin "mu-king") state
       ~name:"keeper_task_claim"
-      ~arguments:(`Assoc [ ("agent_name", `String "mu-king-warm-heron") ])
+      ~arguments:(`Assoc [ ("_agent_name", `String "mu-king-warm-heron") ])
   in
   Alcotest.(check bool) "claim_next rejected by public MCP path" false
     (Tool_result.is_success result);

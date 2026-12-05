@@ -61,7 +61,7 @@ import type {
   LaneAddonsPayload,
   WorkspaceViewProps,
 } from './types'
-import { LANE_ADDONS_CACHE_KEY } from './types'
+import { LANE_ADDONS_CACHE_KEY, LANE_ADDONS_CACHE_OPTIONS, LANE_ADDONS_PATH } from './types'
 
 function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse {
   const ctx = 'GET /api/v1/lane-addons/asks'
@@ -241,11 +241,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
       refreshMusicInstallation(startEpoch, reason),
       resourceCache.fetch<LaneAddonsPayload>(
         LANE_ADDONS_CACHE_KEY,
-        (signal) => apiGet<LaneAddonsPayload>('/api/v1/lane-addons', {
+        (signal) => apiGet<LaneAddonsPayload>(LANE_ADDONS_PATH, {
           signal,
           decode: decodeLaneAddonsPayload,
         }),
-        { ttlMs: 15_000, topics: ['lane_addon', 'lane_addon_exports_changed'], reason },
+        { ...LANE_ADDONS_CACHE_OPTIONS, reason },
       ),
       resourceCache.fetch<LaneAddonAsksResponse>(
         'runtime:lane-addons-asks',

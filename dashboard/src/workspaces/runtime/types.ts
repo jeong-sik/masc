@@ -724,6 +724,14 @@ export interface LaneAddonsPayload {
  */
 export const LANE_ADDONS_CACHE_KEY = 'runtime:lane-addons'
 
+/** The read behind {@link LANE_ADDONS_CACHE_KEY}, and the cache options every
+ *  reader of that entry passes, so the entry keeps one TTL and topic set. */
+export const LANE_ADDONS_PATH = '/api/v1/lane-addons'
+export const LANE_ADDONS_CACHE_OPTIONS = {
+  ttlMs: 15_000,
+  topics: ['lane_addon', 'lane_addon_exports_changed'],
+} as const
+
 export interface BrowserClientRow {
   readonly clientId: string
   readonly browser: string

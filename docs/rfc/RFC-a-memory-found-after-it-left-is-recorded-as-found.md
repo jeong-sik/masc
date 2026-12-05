@@ -70,8 +70,9 @@ Keeper 는 Memory 를 떠난 기억도 검색한다.
 ### 3.2 바꾸지 않는 것
 
 - 사건 모양. 새 필드도 새 kind 도 없다. 디코더와 저장된 줄이 그대로라 hard cut 이 없다.
-- 읽는 쪽. 대시보드와 TUI 는 현재 기억에만 사건을 붙인다. 떠난 기억의 사건은 지금처럼 붙지 않는다.
+- 읽는 쪽. 기억마다 사건을 붙이는 곳은 요청한 id 에만 붙인다(`Keeper_memory_os_events.summaries_for`, `read_event_heat_table ~wanted`). 떠난 기억의 사건은 지금처럼 붙지 않는다.
   - 같은 글이 다시 들어오면 id 가 같아 그 사건이 붙는다. 그 글이 찾혔다는 것은 사실이다.
+  - memory diff 의 `retrieval_heat.total_events` 는 사건 파일의 모든 줄을 센다(`lib/server/server_dashboard_http_memory_v2.ml:630-645`). 이 수는 새 사건만큼 늘어난다. 뜻은 「사건 파일의 줄 수」 그대로다.
 - Librarian 질문. 이 RFC 에서 바꾸지 않는다(§6 의 R1).
 
 ### 3.3 새 kind 를 만들지 않는 이유
@@ -79,7 +80,7 @@ Keeper 는 Memory 를 떠난 기억도 검색한다.
 `Retrieved_left {query; how}` 같은 kind 를 따로 둘 수도 있다.
 
 - 장점: 읽는 쪽이 archive 를 읽지 않고도 「떠난 뒤 찾힘」을 안다.
-- 단점: 같은 사실을 두 곳에 적는다. 떠난 시각은 이미 archive 의 `at` 에 있다. 새 kind 는 디코더와 읽는 쪽 셋(`mcp_server_eio_resource.ml`, `server_dashboard_http_keeper_memory_reads.ml`, `keeper_durable_store.ml`)을 같이 바꾼다.
+- 단점: 같은 사실을 두 곳에 적는다. 떠난 시각은 이미 archive 의 `at` 에 있다. 새 kind 는 디코더와 읽는 쪽 넷(`mcp_server_eio_resource.ml`, `server_dashboard_http_keeper_memory_reads.ml`, `server_dashboard_http_memory_v2.ml`, `keeper_durable_store.ml`)을 같이 바꾼다.
 
 떠난 뒤 찾혔는지는 사건 시각과 archive 의 `at` 을 견주면 나온다.
 그 읽기가 필요한 곳은 R2 하나다. 그래서 파생으로 두고 저장하지 않는다.

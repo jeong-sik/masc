@@ -709,6 +709,62 @@ let a_callback_that_is_refused () =
     each_drawn_once "a callback that is refused" !nonces)
 ;;
 
+let latest_ring_seq () =
+  match Log.Ring.recent ~limit:1 () with
+  | entry :: _ -> entry.Log.Ring.seq
+  | [] -> -1
+;;
+
+let auth_lines_since since_seq =
+  List.map
+    (fun (entry : Log.Ring.entry) -> entry.message)
+    (Log.Ring.recent ~limit:50 ~module_filter:"Auth" ~since_seq ())
+;;
+
+(* Every refusal that is a 403 reads the same to the person, so the server log
+   is where the operator reads which refusal it was. One line names the provider and
+   the refusal, and no line holds a value of the person or of the invitation. *)
+let a_refused_login_is_logged_by_name () =
+  with_installation (fun t ->
+    let logged label ~status ~provider_name ~refusal ~private_values run =
+      let before = latest_ring_seq () in
+      Alcotest.(check int) (label ^ ": status") status (code (run ()));
+      let lines = auth_lines_since before in
+      (match List.filter (String.ends_with ~suffix:refusal) lines with
+       | [ line ] -> Alcotest.(check bool) (label ^ ": the provider") true (contains ~sub:provider_name line)
+       | other -> Alcotest.failf "%s: one line should name %s, found %d" label refusal (List.length other));
+      List.iter
+        (fun value ->
+          List.iter
+            (fun line ->
+              Alcotest.(check bool) (label ^ ": nothing of the person or the invitation") false (contains ~sub:value line))
+            lines)
+        private_values
+    in
+    logged
+      "no invitation (Google)"
+      ~status:403
+      ~provider_name:"Google"
+      ~refusal:"not_invited"
+      ~private_values:[ "google-sub-7"; admin_token ]
+      (fun () -> sign_in t (browser ()) R.Google ~who:7);
+    logged
+      "no invitation (GitHub)"
+      ~status:403
+      ~provider_name:"GitHub"
+      ~refusal:"not_invited"
+      ~private_values:[ "424242" ]
+      (fun () -> sign_in t (browser ()) R.Github ~who:424242);
+    Alcotest.(check int) "the first joins" 200 (code (sign_in ~fields:invited t (browser ()) R.Google ~who:1));
+    logged
+      "a spent invitation"
+      ~status:409
+      ~provider_name:"Google"
+      ~refusal:"admission_refused/invitation_consumed"
+      ~private_values:[ "google-sub-2"; admin_token; "invite-admin" ]
+      (fun () -> sign_in ~fields:invited t (browser ()) R.Google ~who:2))
+;;
+
 let a_sign_out_or_a_read_that_is_refused () =
   with_installation (fun t ->
     let b = browser () in
@@ -1038,6 +1094,7 @@ let () =
     ; ( "refused"
       , [ Alcotest.test_case "start" `Quick a_start_that_is_refused
         ; Alcotest.test_case "callback" `Quick a_callback_that_is_refused
+        ; Alcotest.test_case "a refused login is logged by name" `Quick a_refused_login_is_logged_by_name
         ; Alcotest.test_case "sign-out and read" `Quick a_sign_out_or_a_read_that_is_refused
         ] )
     ]

@@ -621,6 +621,89 @@ let conflicts_are_the_writer_races () =
     ]
 ;;
 
+(* The log names a refusal with [refusal_label], because the page tells the
+   person one sentence per status. Each shape keeps its own label, and a label
+   holds no value of the person or of the invitation. The sentence of the same
+   refusal does hold them: that is the check that the values reach a sentence
+   at all, so a label without them says something. *)
+let a_refusal_is_named_without_its_values () =
+  let user = get (User_id.of_string "user-sentinel") in
+  let author = Author.Authenticated (Principal.Human (get (User_id.of_string "author-sentinel"))) in
+  let invite = get (Invite_id.of_string "invite-sentinel") in
+  let registration = get (Registration_id.of_string "registration-sentinel") in
+  let given_workspace = get (Workspace_id.of_string "given-workspace-sentinel") in
+  let installed_workspace = get (Workspace_id.of_string "installed-workspace-sentinel") in
+  let namespace = get (Account_home_namespace.of_string "namespace-sentinel") in
+  let admission refusal = Login.Admission_refused refusal in
+  let invitation consume = admission (P.Invitation consume) in
+  let entry consume = admission (P.Registration consume) in
+  let cases =
+    [ "not_invited", Login.Not_invited, []
+    ; "disabled", Login.Disabled user, [ "user-sentinel" ]
+    ; "blocked", Login.Blocked user, [ "user-sentinel" ]
+    ; "uncertain", Login.Uncertain, []
+    ; "already_joined", Login.Already_joined user, [ "user-sentinel" ]
+    ; "invitation_unknown", Login.Invitation_unknown, []
+    ; ( "admission_refused/author_is_not_the_person"
+      , admission (P.Author_is_not_the_person { author; user_id = user })
+      , [ "author-sentinel"; "user-sentinel" ] )
+    ; ( "admission_refused/invitation_not_issued"
+      , invitation (Authz_invite_state.Invitation_not_issued invite)
+      , [ "invite-sentinel" ] )
+    ; "admission_refused/invitation_revoked", invitation (Authz_invite_state.Invitation_revoked invite), [ "invite-sentinel" ]
+    ; ( "admission_refused/invitation_consumed"
+      , invitation (Authz_invite_state.Invitation_consumed invite)
+      , [ "invite-sentinel" ] )
+    ; ( "admission_refused/invitation_expired"
+      , invitation
+          (Authz_invite_state.Invitation_expired { invite_id = invite; expires_at_ms = 123456789; at_ms = 987654321 })
+      , [ "invite-sentinel"; "123456789"; "987654321" ] )
+    ; ( "admission_refused/registration_not_found"
+      , entry (Authz_registration_state.Registration_not_found registration)
+      , [ "registration-sentinel" ] )
+    ; ( "admission_refused/registration_removed"
+      , entry (Authz_registration_state.Registration_removed registration)
+      , [ "registration-sentinel" ] )
+    ; ( "admission_refused/registration_consumed"
+      , entry (Authz_registration_state.Registration_consumed registration)
+      , [ "registration-sentinel" ] )
+    ; ( "admission_refused/registration_identity_differs"
+      , entry (Authz_registration_state.Identity_differs registration)
+      , [ "registration-sentinel" ] )
+    ; "admission_refused/user_id_taken", admission (P.User_id_taken user), [ "user-sentinel" ]
+    ; ( "admission_refused/identity_bound"
+      , admission (P.Identity_bound { identity = google "sub-sentinel"; user_id = user })
+      , [ "sub-sentinel"; "user-sentinel" ] )
+    ; ( "admission_refused/workspace_differs"
+      , admission (P.Workspace_differs { given = given_workspace; workspace_id = installed_workspace })
+      , [ "given-workspace-sentinel"; "installed-workspace-sentinel" ] )
+    ; ( "admission_refused/namespace_taken"
+      , admission (P.Namespace_taken { namespace; user_id = user })
+      , [ "namespace-sentinel"; "user-sentinel" ] )
+    ; "not_bootstrapped", Login.Not_bootstrapped, []
+    ; "id_not_drawn", Login.Id_not_drawn Authz_id.Empty, []
+    ; "body_not_built", Login.Body_not_built (Authz_body.Repeated_name "name-sentinel"), [ "name-sentinel" ]
+    ; "commit_failed", Login.Commit_failed Z.Store_holds_no_answer, []
+    ]
+  in
+  List.iter
+    (fun (expected, refusal, values) ->
+      let label = Login.refusal_label refusal in
+      Alcotest.(check string) "the label" expected label;
+      let sentence = Login.refusal_to_string refusal in
+      List.iter
+        (fun value ->
+          Alcotest.(check bool) (expected ^ ": the sentence holds " ^ value) true (contains ~sub:value sentence);
+          Alcotest.(check bool) (expected ^ ": the label holds " ^ value) false (contains ~sub:value label))
+        values)
+    cases;
+  let labels = List.map (fun (expected, _, _) -> expected) cases in
+  Alcotest.(check int)
+    "no two shapes share a label"
+    (List.length labels)
+    (List.length (List.sort_uniq String.compare labels))
+;;
+
 let () =
   Alcotest.run
     "authz_login"
@@ -643,6 +726,7 @@ let () =
         ; Alcotest.test_case "blocked" `Quick a_blocked_principal_does_not_sign_in
         ; Alcotest.test_case "a stopped log" `Quick a_stopped_log_signs_nobody_in
         ; Alcotest.test_case "conflicts" `Quick conflicts_are_the_writer_races
+        ; Alcotest.test_case "labels" `Quick a_refusal_is_named_without_its_values
         ] )
     ]
 ;;

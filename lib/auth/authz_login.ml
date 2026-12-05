@@ -44,6 +44,41 @@ let refusal_to_string = function
   | Commit_failed error -> Authz_zone.error_to_string error
 ;;
 
+let admission_refusal_label = function
+  | Principals.Author_is_not_the_person { author = _; user_id = _ } -> "author_is_not_the_person"
+  | Principals.Invitation consume ->
+    (match consume with
+     | Authz_invite_state.Invitation_not_issued (_ : Invite_id.t) -> "invitation_not_issued"
+     | Authz_invite_state.Invitation_revoked (_ : Invite_id.t) -> "invitation_revoked"
+     | Authz_invite_state.Invitation_consumed (_ : Invite_id.t) -> "invitation_consumed"
+     | Authz_invite_state.Invitation_expired { invite_id = _; expires_at_ms = _; at_ms = _ } ->
+       "invitation_expired")
+  | Principals.Registration consume ->
+    (match consume with
+     | Authz_registration_state.Registration_not_found (_ : Registration_id.t) -> "registration_not_found"
+     | Authz_registration_state.Registration_removed (_ : Registration_id.t) -> "registration_removed"
+     | Authz_registration_state.Registration_consumed (_ : Registration_id.t) -> "registration_consumed"
+     | Authz_registration_state.Identity_differs (_ : Registration_id.t) -> "registration_identity_differs")
+  | Principals.User_id_taken (_ : User_id.t) -> "user_id_taken"
+  | Principals.Identity_bound { identity = _; user_id = _ } -> "identity_bound"
+  | Principals.Workspace_differs { given = _; workspace_id = _ } -> "workspace_differs"
+  | Principals.Namespace_taken { namespace = _; user_id = _ } -> "namespace_taken"
+;;
+
+let refusal_label = function
+  | Not_invited -> "not_invited"
+  | Disabled (_ : User_id.t) -> "disabled"
+  | Blocked (_ : User_id.t) -> "blocked"
+  | Uncertain -> "uncertain"
+  | Already_joined (_ : User_id.t) -> "already_joined"
+  | Invitation_unknown -> "invitation_unknown"
+  | Admission_refused refusal -> "admission_refused/" ^ admission_refusal_label refusal
+  | Not_bootstrapped -> "not_bootstrapped"
+  | Id_not_drawn (_ : Authz_id.error) -> "id_not_drawn"
+  | Body_not_built (_ : Authz_body.error) -> "body_not_built"
+  | Commit_failed (_ : Authz_zone.error) -> "commit_failed"
+;;
+
 let is_conflict = function
   | Already_joined _ -> true
   | Admission_refused refusal ->

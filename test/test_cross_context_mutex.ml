@@ -320,17 +320,21 @@ let test_bounded_wait_and_release_together_leave_the_lock_free () =
   Alcotest.(check bool) "lock is free" true (free_now lock)
 ;;
 
-let test_bounded_wait_cancelled_leaves_the_lock_to_its_owner () =
-  Eio_main.run @@ fun _env ->
-  Eio.Switch.run @@ fun sw ->
-  let lock = Lock.create () in
-  let owner = hold ~sw lock in
+type cancellable_wait =
+  { context : Eio.Cancel.t
+  ; outcome : cancellation_outcome Eio.Promise.t
+  ; entered : bool ref
+  }
+
+(* Forks a fiber that waits for [lock] inside a cancellation context of its
+   own, and returns once it waits. *)
+let wait_cancellably ~sw lock =
   let never, _ = Eio.Promise.create () in
   let entered = ref false in
   let context, resolve_context = Eio.Promise.create () in
-  let result, resolve_result = Eio.Promise.create () in
+  let outcome, resolve_outcome = Eio.Promise.create () in
   Eio.Fiber.fork ~sw (fun () ->
-    let outcome =
+    let result =
       try
         Eio.Cancel.sub (fun cancel_context ->
           Eio.Promise.resolve resolve_context cancel_context;
@@ -345,16 +349,77 @@ let test_bounded_wait_cancelled_leaves_the_lock_to_its_owner () =
       | Eio.Cancel.Cancelled _ -> Cancelled
       | exn -> Raised (Printexc.to_string exn)
     in
-    Eio.Promise.resolve resolve_result outcome);
-  Eio.Cancel.cancel (Eio.Promise.await context) Requested_cancel;
-  (match Eio.Promise.await result with
+    Eio.Promise.resolve resolve_outcome result);
+  { context = Eio.Promise.await context; outcome; entered }
+;;
+
+let check_was_cancelled wait =
+  (match Eio.Promise.await wait.outcome with
    | Cancelled -> ()
    | Returned -> Alcotest.fail "cancelled waiter returned"
    | Raised detail -> Alcotest.failf "cancelled waiter raised: %s" detail);
-  Alcotest.(check bool) "callback did not run" false !entered;
+  Alcotest.(check bool) "callback did not run" false !(wait.entered)
+;;
+
+let test_bounded_wait_cancelled_leaves_the_lock_to_its_owner () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let lock = Lock.create () in
+  let owner = hold ~sw lock in
+  let wait = wait_cancellably ~sw lock in
+  Eio.Cancel.cancel wait.context Requested_cancel;
+  check_was_cancelled wait;
   Alcotest.(check bool) "owner still holds the lock" false (free_now lock);
   leave owner;
   Alcotest.(check bool) "lock is free after the owner leaves" true (free_now lock)
+;;
+
+(* The owner leaves and its release wakes the waiting fiber. Before that fiber
+   runs, the caller is cancelled: the fiber takes the lock, and the call ends
+   in the cancellation without having run its callback. The lock it was given
+   is given back. *)
+let test_bounded_wait_cancelled_after_the_release_gives_the_lock_back () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let lock = Lock.create () in
+  let owner = hold ~sw lock in
+  let wait = wait_cancellably ~sw lock in
+  Eio.Promise.resolve owner.release ();
+  Eio.Fiber.yield ();
+  Eio.Cancel.cancel wait.context Requested_cancel;
+  check_was_cancelled wait;
+  Eio.Promise.await owner.left;
+  Alcotest.(check bool) "lock is free" true (free_now lock)
+;;
+
+exception Wait_failed
+
+(* As above, with a [stop_waiting] that raises in place of the cancellation. *)
+let test_bounded_wait_that_raises_after_the_release_gives_the_lock_back () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let lock = Lock.create () in
+  let owner = hold ~sw lock in
+  let stop, resolve_stop = Eio.Promise.create () in
+  let entered = ref false in
+  let waiter =
+    Eio.Fiber.fork_promise ~sw (fun () ->
+      Lock.with_lock_until
+        lock
+        ~stop_waiting:(fun () ->
+          Eio.Promise.await stop;
+          raise Wait_failed)
+        (fun () -> entered := true))
+  in
+  Eio.Promise.resolve owner.release ();
+  Eio.Promise.resolve resolve_stop ();
+  (match Eio.Promise.await waiter with
+   | Error Wait_failed -> ()
+   | Error exn -> Alcotest.failf "the wait raised %s" (Printexc.to_string exn)
+   | Ok (Some ()) | Ok None -> Alcotest.fail "the wait that raised returned");
+  Eio.Promise.await owner.left;
+  Alcotest.(check bool) "callback did not run" false !entered;
+  Alcotest.(check bool) "lock is free" true (free_now lock)
 ;;
 
 let () =
@@ -384,6 +449,10 @@ let () =
             test_bounded_wait_and_release_together_leave_the_lock_free
         ; Alcotest.test_case "cancelled wait leaves the lock to its owner" `Quick
             test_bounded_wait_cancelled_leaves_the_lock_to_its_owner
+        ; Alcotest.test_case "cancelled after the release gives the lock back" `Quick
+            test_bounded_wait_cancelled_after_the_release_gives_the_lock_back
+        ; Alcotest.test_case "raising after the release gives the lock back" `Quick
+            test_bounded_wait_that_raises_after_the_release_gives_the_lock_back
         ] )
     ]
 ;;

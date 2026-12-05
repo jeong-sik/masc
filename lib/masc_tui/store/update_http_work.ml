@@ -1,6 +1,8 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
+(* A decision POST that failed leaves its attention item actionable again,
+   records an incident, and toasts the failure. *)
 let fail_decision_post ~now ~attention_id ~context err (m : Model.t) =
   let attention =
     match attention_id with

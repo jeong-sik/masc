@@ -23,8 +23,6 @@ let setup_login_reply_is_current ~owner (origin : Msg.setup_login_origin) runtim
       Option.exists (Wire_runtime.equal_setup_login_owner owner)
         (Runtime_store.setup_login_owner ~login_id runtime)
 
-(* A decision POST that failed leaves its attention item actionable again,
-   records an incident, and toasts the failure. *)
 let api_error_other_code = function
   | Msg.Http_error { api_error = Some err; _ } -> (
       match err.Wire_common.code with

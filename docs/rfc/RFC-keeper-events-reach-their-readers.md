@@ -400,34 +400,50 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 
 ### D7. MCP 로 Keeper 를 읽거나 움직이는 길도 같은 판정을 쓴다
 
-- 운영자가 정했다(2026-12-05). MCP 도구와 resource 도 HTTP 와 같은 함수로 부른 사람을 본다. 사람 Keeper 가 자기 턴에서 다른 Keeper 를 고르면 주인을 부른 사람으로 본다. 운영자 Keeper 를 다루는 PAT 효과를 하나 더한다.
+- 운영자가 정했다(2026-12-05). MCP 도구와 resource 도 HTTP 와 같은 함수로 부른 쪽을 판정한다. 사람 Keeper 가 자기 턴에서 다른 Keeper 를 고르면 주인을 부른 쪽으로 본다. 운영자 Keeper 를 다루는 PAT 효과를 하나 더한다.
 
-#### 판정 값
+#### 부른 쪽 값
 
-- 판정은 HTTP 와 같은 `check_keeper_access` 로 한다(`lib/server/server_auth_context.ml:121`). 이 함수는 `Auth_gate.authenticated` 를 받는다.
-- Keeper 를 고르는 handler 는 판정 값을 필수 인자로 받는다. 부르는 곳마다 자기 판정 값을 넘긴다. 넘기지 않는 곳은 컴파일되지 않는다.
+- 판정은 HTTP 와 같은 `check_keeper_access` 로 한다(`lib/server/server_auth_context.ml:121`).
+  - 이 함수는 `Auth_gate`, 권한 상태, 실린 runtime 설정만 쓴다. `lib/server` 의 다른 것은 쓰지 않는다.
+  - 그래서 범위 타입과 함께 `lib/server` 밖, `Auth_gate` 와 같은 라이브러리로 내린다.
+- 이 함수는 `Auth_gate.authenticated` 대신 「부른 쪽 값」을 받는다. Keeper 를 고르는 handler 는 이 값을 필수 인자로 받는다. 넘기지 않는 곳은 컴파일되지 않는다.
 
-| 부르는 곳 | 판정 값 |
-|---|---|
-| HTTP 길 | 그 길에 묶인 부른 사람으로 만든다. MCP 와 handler 를 같이 쓰는 HTTP 길도 같다 |
-| MCP `tools/call`, `resources/read` | 서버가 HTTP 문에서 받은 `Auth_gate.authenticated` 로 만들어 executor 에 넘긴다 |
-| stdio MCP | 붙을 때 낸 PAT 나 서비스 자격으로 만든다 |
-| 사람 Keeper 의 턴 | 주인 계정을 부른 사람으로 보고 만든다. 주인이 못 하는 일은 그 Keeper 도 못 한다 |
-| 운영자 Keeper 의 턴 | 판정하지 않는다. 판정 값의 갈래 이름이 이것을 드러낸다 |
+| 갈래 | 만드는 곳 | 판정 |
+|---|---|---|
+| `Caller` | HTTP 길, MCP executor, stdio. 부를 때마다 받아들인 자격(`Auth_gate.authenticated`)으로 만든다 | 지금 HTTP 규칙 그대로 |
+| `Person_keeper_turn` | 사람 Keeper 의 턴. 주인은 `Runtime_account_access.engine_keeper_admission` 의 `Active_person_keeper` 가 알려 준다(`lib/runtime/runtime_account_access.mli:373`) | 아래 「사람 Keeper 의 턴」 |
+| `Operator_keeper_turn` | 운영자 Keeper 의 턴 | 늘 참이다. 판정하지 않는 곳이 타입에 남는다 |
+| `Unresolved_turn` | 턴 도중 주인을 찾지 못한 턴 | 늘 거짓이다 |
 
-- executor 는 `lib` 에 있고 판정 함수는 `lib/server` 에 있다(§1.9). 판정 값을 넘기면 `lib` 가 `lib/server` 를 부르지 않는다.
-  - executor 가 지금 받는 `Auth.request_principal` 은 이름 문자열·역할·PAT 묶음만 남긴 꼴이다(`lib/auth/auth.ml:25`). 그래서 서버가 판정 값을 만들어 넘긴다.
+- MCP executor 는 지금 이름 문자열·역할·PAT 묶음만 남긴 `Auth.request_principal` 을 받는다(`lib/auth/auth.ml:25`). 서버가 `Auth_gate.authenticated` 를 함께 넘긴다.
+- stdio 는 붙을 때가 아니라 부를 때마다 자격을 판정한다. 붙을 때 한 번 읽은 역할을 계속 쓰지 않는다(D2 와 같다).
+- `lib/runtime` 에서 handler 를 부르는 callback 도 이 값을 넘긴다. lane evidence 의 전달 callback 처럼 지금 `~caller:string` 만 받는 것은 타입을 바꾼다.
 - Keeper 의 턴은 HTTP 문을 지나지 않는다. 지금은 턴을 도는 Keeper 이름으로 부른다(`Own_turn`, `lib/keeper/keeper_tool_surface.ml:806`).
-  - 사람 Keeper 는 주인 계정으로 판정한다. 그래서 주인의 다른 Keeper 에는 지금처럼 위임한다. 주인이 Member 이면 운영자 Keeper 에는 위임하지 못한다.
-  - 운영자 Keeper 사이 위임은 지금처럼 된다.
-- 부른 사람의 이름도 자격에 묶는다.
+
+#### 사람 Keeper 의 턴
+
+- 주인을 부른 쪽으로 보되, 세션도 PAT 도 아닌 사람으로 본다.
+- 주인의 사람 Keeper 는 `Private_read` 와 `Private_mutate` 가 참이다. 그래서 주인의 다른 Keeper 에는 지금처럼 위임한다.
+- 풀에 든 Keeper(D6)는 주인이 `CanReadState` 를 가지면 `Private_read` 가 참이다.
+- 그 밖은 거짓이다. 주인이 Admin 이어도 Admin 세션처럼 보지 않는다.
+  - Admin 의 PAT 를 Admin 세션처럼 보지 않는 것과 같은 까닭이다(§3.15). 사람 Keeper 가 운영자 Keeper 를 움직이려면 따로 켜는 길이 있어야 한다. 이 RFC 는 그 길을 만들지 않는다.
+- 운영자 Keeper 사이 위임은 지금처럼 된다.
+
+#### 이름
+
+- 부른 쪽의 이름을 자격에 묶는다.
   - Bearer 로 온 부름은 인자의 agent 이름을 자격의 이름으로 바꾼다(`lib/server/server_mcp_transport_http.ml:214`).
-  - 쿠키 세션과 stdio 도 같은 규칙을 쓴다. 인자로 온 이름은 판정에도 기록에도 쓰지 않는다.
-  - stdio 의 자격 이름은 `user:<id>` 꼴이다(`lib/mcp_server_eio.ml:184`).
+  - 쿠키 세션과 stdio 도 같은 규칙을 쓴다. 인자로 온 이름은 판정에도 기록에도 쓰지 않는다. stdio 의 자격 이름은 `user:<id>` 꼴이다(`lib/mcp_server_eio.ml:184`).
+- Keeper 를 고르는 인자는 판정 전에 한 번 Keeper 이름 타입으로 바꾼다. 바꾸는 함수는 handler 가 Keeper 를 찾는 함수와 같다.
+  - 판정한 이름을 handler 에 넘긴다. handler 는 원래 문자열을 다시 읽지 않는다.
+  - Keeper 이름으로 바꿀 수 없는 인자는 Keeper 를 고르는 도구에서 거절한다. 앞뒤 공백이나 대소문자가 다른 이름도 그렇다.
+- `masc_agent_timeline` 처럼 Keeper 와 Keeper 가 아닌 agent 를 다 받는 도구는, executor 가 대상을 Keeper 와 agent 로 갈라 넘긴다.
+  - Keeper 인지는 Keeper meta 저장소가 정한다.
+  - handler 는 Keeper 갈래에서만 Keeper 의 채팅을 읽는다.
 
 #### 도구마다 적는 Keeper 칸
 
-- 범위 타입(`Private_read` 등 넷)과 판정 값 타입을 `lib/server` 밖의 작은 라이브러리로 내린다. 도구 목록, handler, 서버 판정이 같은 타입을 쓴다.
 - 도구 목록(`lib/tool/tool_catalog.ml`)의 행마다 Keeper 칸을 적는다.
   - 행을 만드는 함수가 이 칸을 필수 인자로 받는다. 칸을 적지 않은 새 도구는 컴파일되지 않는다. MSX 도구처럼 목록을 만들어 붙이는 행도 같다.
   - resource 는 resource 를 고르는 `match` 가 같은 칸을 돌려준다.
@@ -436,16 +452,16 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 | 칸 | 뜻 | 판정 |
 |---|---|---|
 | `No_keeper` | Keeper 의 원문을 싣지 않고 Keeper 를 움직이지 않는다. 상태 칸은 실어도 된다 | 하지 않는다 |
-| `Names_keeper` | 인자 하나가 Keeper 이름이다. 칸에 인자 이름과 범위를 적는다 | executor 가 schema 로 바꾼 인자로 판정한다. 거짓이면 부르지 않고 거절한다 |
-| `Resolves_keeper` | 목록, schedule id, 확인 토큰처럼 다른 인자가 Keeper 를 가리킨다 | handler 가 Keeper 를 찾은 뒤 판정 값으로 판정한다 |
-| `Carries_keepers` | 여러 Keeper 의 행이나 Keeper 의 원문 칸을 싣는다 | handler 가 판정 값으로 못 읽는 Keeper 의 행이나 원문 칸을 뺀다. 무엇을 빼는지는 아래 표에 도구마다 적는다 |
+| `Names_keeper` | 인자 하나가 Keeper 이름이다. 칸에 인자 이름과 범위를 적는다 | executor 가 이름을 바꿔 판정하고, 판정한 이름을 handler 에 넘긴다. 거짓이면 부르지 않고 거절한다 |
+| `Resolves_keeper` | 목록, schedule id, 확인 토큰처럼 다른 인자가 Keeper 를 가리킨다 | handler 가 Keeper 를 찾은 뒤 부른 쪽 값으로 판정한다 |
+| `Carries_keepers` | 여러 Keeper 의 행이나 Keeper 의 원문 칸을 싣는다 | handler 가 부른 쪽 값으로 못 읽는 Keeper 의 행이나 원문 칸을 뺀다. 무엇을 빼는지는 아래 표에 도구마다 적는다 |
 | `Own_keepers` | 부른 사람 자신의 Keeper 만 고른다 | 하지 않는다. handler 가 부른 사람과 `keeper_id` 로 찾는다 |
 
-- `Names_keeper` 의 인자:
-  - 선택 인자가 없으면 Keeper 를 고르지 않은 것이다. 인자가 없을 때 다른 Keeper 를 고르는 도구는 `Resolves_keeper` 로 적는다.
-  - Keeper 목록에 없는 agent 이름이면 판정하지 않는다. Keeper 이면 권한 상태에 없어도 판정하고, 그때는 거짓이다(D5 의 등록되지 않은 이름과 같다).
+- 선택 인자가 없으면 Keeper 를 고르지 않은 것이다. 인자가 없을 때 다른 Keeper 를 고르는 도구는 `Resolves_keeper` 로 적는다.
 - 아직 없는 Keeper 를 고르는 부름은 `CanAdmin` 을 요구한다. `masc_keeper_up` 으로 새로 만드는 것과 `masc_schedule_create` 의 `allow_unregistered_keeper` 다. HTTP 의 Keeper 만들기와 같다.
-- PAT 로 Keeper 를 움직이는 범위(`Private_mutate`, `Sandbox_or_stop`, `Operator_admin`)는 HTTP 처럼 PAT 범위에 `Manage_own_keeper` 도 있어야 한다(`pat_allows_keeper_mutation`, `lib/server/server_auth_gate_wrappers.ml:361`).
+- PAT 로 Keeper 를 바꾸는 도구는 HTTP 처럼 PAT 범위에 `Manage_own_keeper` 도 있어야 한다.
+  - 바꾸는 도구는 도구 목록이 읽기만 하는 도구로 적지 않은 도구다.
+  - HTTP 도 안전하지 않은 method 에만 이 효과를 본다(`pat_allows_keeper_mutation`, `lib/server/server_auth_gate_wrappers.ml:389`).
 - 행은 남기고 원문 칸만 빼는 본보기는 fleet composite 의 `secret_projection` 이다(층 5). 행을 통째로 빼는 본보기는 `/api/v1/keepers/turns` 다(`lib/server/server_routes_http_keeper_control.ml:270`).
 
 #### 도구와 범위
@@ -484,6 +500,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 - PAT 를 만드는 길(`POST /api/v1/auth/pats`)은 Admin 세션이 아니면 이 효과를 거절한다.
 - `check_keeper_access` 는 운영자 Keeper 에서 이 효과를 든 PAT 를 Admin 세션처럼 본다.
   - 판정할 때마다 PAT 주인이 지금 Admin 인지 본다. 주인을 Member 로 내리면 다음 판정부터 거짓이다.
+  - 운영자 Keeper 를 바꾸는 도구는 위 규칙대로 `Manage_own_keeper` 도 요구한다. `masc mcp-config` 의 PAT 는 둘 다 든다(`Authz_local_operator.mcp_pat_scope`).
   - 사람 Keeper 판정은 바뀌지 않는다.
   - 이 효과는 HTTP, MCP, 사건 길의 `Keeper k` 주제에서 똑같이 통한다. 모두 이 함수를 쓰기 때문이다.
   - `Operators` 주제와 `/api/v1/operator` 는 그대로 `CanAdmin` 이다(D2). PAT 는 `CanAdmin` 을 가질 수 없다.
@@ -590,11 +607,11 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 - 그래서 채팅 기록과 실시간 채팅 사건을 풀용으로 따로 만들어야 한다. 턴 기록과 composite 에서도 원문을 빼야 한다.
 - 운영자는 원문까지 나누기로 정했다(D6).
 
-### 3.14 handler 나 executor 가 `check_keeper_access` 를 바로 부른다
+### 3.14 판정 함수를 값으로 넘긴다
 
-- `check_keeper_access` 는 `lib/server` 의 다른 것을 쓰지 않는다. 그래서 `Auth_gate` 옆으로 옮겨 executor 와 handler 가 바로 부를 수 있다. 판정 값을 넘기는 것보다 단순해 보인다.
-- 하지만 부르는 곳마다 `Auth_gate.authenticated` 가 있어야 한다. Keeper 의 턴에는 없다.
-- 판정 값을 넘기면 HTTP, MCP, Keeper 의 턴이 같은 꼴로 넘긴다. 운영자 Keeper 의 턴처럼 판정하지 않는 곳도 타입에 드러난다.
+- D7 첫 판의 길이다. 서버가 판정 함수를 만들어 executor 와 handler 에 넘긴다.
+- 하지만 사람 Keeper 의 턴은 이 함수를 만들 수 없다. 판정 함수는 `lib/server` 에 있고 `Auth_gate.authenticated` 를 받는데, 턴에는 둘 다 없다.
+- 부른 쪽을 데이터로 넘기면 HTTP, MCP, Keeper 의 턴이 같은 꼴로 넘긴다. 갈래가 타입에 남아서, 시험이 갈래마다 값을 만들 수 있다.
 
 ### 3.15 PAT 주인이 Admin 이면 Admin 세션으로 본다
 
@@ -629,9 +646,9 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 | 5 | 공유 풀 판정과 운영자 Keeper 설정. `check_keeper_access` 가 범위마다 풀을 본다. fleet composite 가 행마다 `secret_projection` 을 같은 판정으로 거른다. fusion run 목록과 상세도 run 의 Keeper 로 거른다. `[keeper_readers] operator_keepers` 를 runtime 설정과 같이 싣고 저장할 때 검사한다(D6) | `lib/server/server_auth_context.{ml,mli}`, `lib/auth_gate.mli`(`holds` 내보내기), `config/runtime.toml`, 설정 모듈 `lib/runtime/runtime_keeper_readers.{ml,mli}`, `lib/runtime/runtime_toml.ml`(읽기와 저장 검사), `lib/runtime/runtime.ml`(실린 값), `lib/server/server_dashboard_http_composite_enrich.ml`, `lib/server/server_dashboard_fusion_run_projection.ml` | `test/test_keeper_readers_shared_pool.ml`(바이너리 값, 싣기와 저장 검사, 실린 설정이 없을 때, 풀의 Member·서비스 자격, `Read_state` 없는 PAT, fusion run·fleet composite 길이 부른 사람으로 판정하는지), `test/test_dashboard_http_core.ml`(fleet composite), `test/test_dashboard_fusion_run_projection.ml`(fusion run) |
 | 6 | 사람 Keeper 스위치. Keeper 기록의 `readers`, `Readers_set` 사건, 주인이 쓰는 HTTP·MCP·대시보드 길, 주인 상태 판정(D6) | `lib/auth/authz_keeper_event.{ml,mli}`, `lib/auth/authz_keeper_state.{ml,mli}`, `lib/auth/authz_keeper.{ml,mli}`, `lib/server/server_auth_context.ml`, `lib/auth_preview_keeper.ml`, `lib/server/server_person_mcp.ml`, 대시보드 개인 Keeper 화면 | 권한 로그 시험(주인만 쓴다), `test/test_server_login_http.ml`(넣고 빼기, 꺼진 주인) |
 | 7 | PAT 효과 `Manage_operator_keeper`. 판정은 범위가 이 효과를 이름으로 적었을 때만 센다. PAT 를 만드는 길은 Admin 세션에만 이 효과를 준다. `check_keeper_access` 가 운영자 Keeper 에서 이 효과를 Admin 세션처럼 본다. `masc mcp-config` 가 이 효과를 넣는다. 대시보드 토큰 목록이 새 라벨을 읽는다(D7) | `lib/auth/authz_types.{ml,mli}`, `lib/auth/authz_scope_body.ml`, `lib/auth/login_pat_routes.ml`, `lib/auth/authz_local_operator.{ml,mli}`, `lib/server/server_auth_context.ml`, `dashboard/src/accounts/tokens-wire.ts` | PAT 발급(Admin 세션만 이 효과), `all` PAT 에는 효과가 없다, 효과를 든 PAT 와 효과 없는 PAT 의 판정, 주인을 Member 로 내린 뒤의 판정 |
-| 8 | 범위 타입과 판정 값 타입을 작은 라이브러리로 내린다. 서버가 판정 값을 executor 에 넘긴다. 쿠키 세션과 stdio 의 이름을 자격에 묶는다(D7) | `lib/server/server_auth_context.{ml,mli}`, 새 라이브러리, `lib/mcp_server_eio_execute.ml`, `lib/mcp_server_eio.ml`, `lib/server/server_mcp_transport_http.ml` | 쿠키 세션과 stdio 가 다른 이름을 넣어도 기록에 자격 이름이 남는다 |
-| 9 | 도구 목록과 resource 의 Keeper 칸. executor 가 `Names_keeper` 를 판정한다. `Resolves_keeper` handler 가 판정 값을 받는다. 같은 handler 를 쓰는 HTTP 길과 Keeper 의 턴도 판정 값을 넘긴다(D7) | `lib/tool/tool_catalog.ml`, `lib/mcp_server_eio_resource.ml`, `lib/mcp_server_eio_execute.ml`, schedule·sandbox·운영자 확인·delegate handler, `lib/keeper/keeper_tool_surface.ml`(턴의 판정 값), `/api/v1/gate/keeper-status`·`/api/v1/operator/confirm` 길 | §8 의 MCP 시험(Keeper 하나를 고르는 도구, Keeper 의 턴) |
-| 10 | `Carries_keepers` handler 가 판정 값으로 못 읽는 Keeper 의 행이나 원문 칸을 뺀다(D7) | `masc_keeper_status`, `masc_keeper_audit`, waiting inventory, schedule 목록, world memory resource, `masc://events` 의 handler, `/api/v1/dashboard/scheduled-automation` 길 | §8 의 MCP 시험(여러 Keeper 를 싣는 도구) |
+| 8 | 범위 타입, 부른 쪽 값 타입, `check_keeper_access` 를 `Auth_gate` 와 같은 라이브러리로 내린다. 서버가 `Caller` 를 executor 에 넘긴다. 쿠키 세션과 stdio 의 이름을 자격에 묶는다(D7) | `lib/server/server_auth_context.{ml,mli}`, `Auth_gate` 옆 새 모듈, `lib/mcp_server_eio_execute.ml`, `lib/mcp_server_eio.ml`, `lib/server/server_mcp_transport_http.ml` | 쿠키 세션과 stdio 가 다른 이름을 넣어도 기록에 자격 이름이 남는다 |
+| 9 | 도구 목록과 resource 의 Keeper 칸. executor 가 Keeper 이름을 바꿔 판정하고 판정한 이름을 넘긴다. `Resolves_keeper` handler 가 부른 쪽 값을 받는다. 같은 handler 를 쓰는 HTTP 길, lane evidence callback, Keeper 의 턴도 부른 쪽 값을 넘긴다(D7) | `lib/tool/tool_catalog.ml`, `lib/mcp_server_eio_resource.ml`, `lib/mcp_server_eio_execute.ml`, schedule·sandbox·운영자 확인·delegate·timeline handler, `lib/keeper/keeper_tool_surface.ml`(턴의 부른 쪽 값), lane evidence callback, `/api/v1/gate/keeper-status`·`/api/v1/operator/confirm` 길 | §8 의 MCP 시험(Keeper 하나를 고르는 도구, Keeper 의 턴, 이름) |
+| 10 | `Carries_keepers` handler 가 부른 쪽 값으로 못 읽는 Keeper 의 행이나 원문 칸을 뺀다(D7) | `masc_keeper_status`, `masc_keeper_audit`, waiting inventory, schedule 목록, world memory resource, `masc://events` 의 handler, `/api/v1/dashboard/scheduled-automation` 길 | §8 의 MCP 시험(여러 Keeper 를 싣는 도구) |
 
 - 층 2 의 세션 시험은 고치기 전 코드에서 먼저 돌린다. 실패한 hosted run 을 PR 본문에 적고 나서 고친다.
 - 층 2 는 41개 파일과 훅을 부르는 곳을 바꾼다. 대부분 `~about:Workspace` 한 줄이다. 훅 타입을 바꾸면 컴파일러가 훅을 부르는 곳을 모두 짚는다.
@@ -653,7 +670,8 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - 풀의 사람은 공유된 Keeper 의 첨부를 열지 못한다.
 - MCP(D7):
   - 층 9 가 들어가기 전에 운영자는 `masc mcp-config` 로 PAT 를 새로 받고 클라이언트 설정을 바꾼다. 그래야 운영자의 MCP 클라이언트가 운영자 Keeper 에 위임하고 그 답을 읽는다.
-  - Member 의 MCP 세션은 남의 Keeper 의 원문을 읽지 못하고, 그 Keeper 에 턴을 보내거나 멈추지 못한다. Member 의 사람 Keeper 도 자기 턴에서 그렇다. 상태 칸은 그대로 본다.
+  - Member 의 MCP 세션은 남의 Keeper 의 원문을 읽지 못하고, 그 Keeper 에 턴을 보내거나 멈추지 못한다. Member 의 사람 Keeper 도 자기 턴에서 그렇다. `masc_keeper_status` 처럼 행을 남기는 도구에서는 상태 칸을 그대로 본다.
+  - Admin 의 사람 Keeper 도 자기 턴에서 운영자 Keeper 를 움직이지 못한다.
   - 주인은 MCP 로 자기 사람 Keeper 의 memory resource 를 읽는다.
   - 쿠키 세션과 stdio 의 MCP 부름은 인자로 준 이름 대신 자격 이름으로 기록된다. stdio 는 `user:<id>` 꼴이다.
 - 사건 JSON 꼴은 그대로다.
@@ -721,14 +739,17 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
     - 운영자 Keeper 를 고른 `masc_keeper_msg`, `masc_keeper_delegate`, `masc_keeper_sandbox_stop` 은 거절돼야 한다.
     - 운영자 Keeper 의 `masc_keeper_status` 에는 원문 칸이 없고 상태 칸은 있어야 한다.
     - `masc_keeper_waiting_inventory` 와 `masc_schedule_list` 에 남의 Keeper 행이 없어야 한다.
-    - 자기 Keeper 를 깨우는 일정을 만든 뒤 `masc_schedule_update` 로 운영자 Keeper 를 가리키게 하면 거절돼야 한다.
+    - `masc_schedule_update` 는 지금 wake 대상과 새 wake 대상을 둘 다 판정해야 한다.
     - `masc_keeper_delegate_status_many` 에 남의 Keeper 원소를 섞으면 그 원소만 오류로 답해야 한다.
     - Keeper 가 아닌 agent 이름의 `masc_agent_timeline` 은 그대로 읽는다.
   - 주인은 자기 사람 Keeper 의 `masc://keepers/{keeper}/memory` 를 읽는다.
   - `everyone` 이면 Member 가 운영자 Keeper 의 원문을 읽는다. 턴은 여전히 못 보낸다.
   - Member 의 사람 Keeper 가 자기 턴에서 운영자 Keeper 에 위임하면 거절된다. 주인의 다른 사람 Keeper 에는 위임한다. 운영자 Keeper 사이 위임은 지금처럼 돈다.
-  - `Manage_operator_keeper` 를 이름으로 적은 운영자 PAT 는 운영자 Keeper 를 읽고 턴을 보낸다. 효과 없는 PAT 와 `all` PAT 는 못 한다. 주인을 Member 로 내리면 효과가 있어도 못 한다.
-  - `Manage_own_keeper` 가 없는 PAT 는 Keeper 를 움직이지 못한다.
+  - Admin 의 사람 Keeper 도 자기 턴에서 운영자 Keeper 에 위임하면 거절된다.
+  - 턴 도중 주인을 찾지 못하면(`Unresolved_turn`) Keeper 를 고르는 도구가 모두 거절된다.
+  - 판정한 Keeper 이름과 handler 가 쓰는 이름이 같다. 앞뒤 공백이나 대소문자가 다른 이름은 Keeper 를 고르는 도구에서 거절되고, `masc_agent_timeline` 에서는 Keeper 의 채팅을 싣지 않는다.
+  - `Manage_operator_keeper` 와 `Manage_own_keeper` 를 이름으로 적은 운영자 PAT 는 운영자 Keeper 를 읽고 턴을 보낸다. `Manage_operator_keeper` 만 적은 PAT 는 읽기만 한다. 효과 없는 PAT 와 `all` PAT 는 못 한다. 주인을 Member 로 내리면 효과가 있어도 못 한다.
+  - `Manage_own_keeper` 가 없는 PAT 는 Keeper 를 바꾸는 도구를 부르지 못한다. 읽기만 하는 도구는 부른다.
   - Member 세션이 `Manage_operator_keeper` 를 든 PAT 를 만들려 하면 거절된다.
   - 같은 handler 를 쓰는 HTTP 길(`/api/v1/gate/keeper-status`, `/api/v1/dashboard/scheduled-automation`, `/api/v1/operator/confirm`)도 같은 판정을 따른다.
   - 쿠키 세션이 인자에 다른 `_agent_name` 을 넣어도 기록에는 계정 이름이 남는다.

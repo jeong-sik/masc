@@ -293,6 +293,7 @@ let test_schedule_reaction_problem_is_not_a_dispatch_label () =
     [
       ("no queue evidence", None);
       ("not_found", Some (evidence_with_status (queue_word Queue_not_found)));
+      ("read_error", Some (evidence_with_status (queue_word Queue_read_error)));
     ]
   in
   List.iter
@@ -308,18 +309,15 @@ let test_schedule_reaction_problem_is_not_a_dispatch_label () =
           let what = reaction_word stage ^ " with " ^ queue_name in
           Alcotest.(check string) ("label of " ^ what) label (label_en row);
           Alcotest.(check bool)
-            (what ^ " is not the dispatch label")
-            true
-            (label_en row <> dispatch_accepted_label);
-          Alcotest.(check bool)
             (what ^ " asks for attention")
             true
             (theme_of row = Theme.Status_attention))
         queues)
     problems
 
-(* A reaction the ledger could not trace leaves a queue result in front. A
-   conflict between ledger records still shows first. *)
+(* An outcome the queue observed shows before a reaction the ledger could not
+   trace; a queue that could not tell either leaves the reaction problem in
+   front. A conflict between ledger records still shows first. *)
 let test_schedule_queue_result_shows_before_an_untraced_reaction () =
   let label_of reaction queue =
     label_en
@@ -329,12 +327,16 @@ let test_schedule_queue_result_shows_before_an_untraced_reaction () =
             ~queue:(evidence_with_status (queue_word queue))
             ()))
   in
-  Alcotest.(check string) "missing stimulus id with a completed queue"
+  (* A receipt older than stimulus_id: the server writes these two together. *)
+  Alcotest.(check string) "missing stimulus id with an unrecognized receipt"
+    "Reaction untraceable · no id"
+    (label_of Reaction_missing_stimulus_id Queue_unrecognized_receipt);
+  Alcotest.(check string) "read error with a completed queue"
     "Queue ACK recorded"
-    (label_of Reaction_missing_stimulus_id Queue_matched_terminal_completed);
-  Alcotest.(check string) "read error with a pending queue"
+    (label_of Reaction_read_error Queue_matched_terminal_completed);
+  Alcotest.(check string) "unreadable record with a pending queue"
     "Waiting in Keeper queue"
-    (label_of Reaction_read_error Queue_matched_pending);
+    (label_of Reaction_quarantined Queue_matched_pending);
   Alcotest.(check string) "conflicting records with a pending queue"
     "Conflicting records"
     (label_of Reaction_conflicting_terminal_evidence Queue_matched_pending)

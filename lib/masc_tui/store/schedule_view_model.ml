@@ -57,17 +57,19 @@ let queue_label say row (queue : schedule_queue_status option) =
   | Some Queue_unrecognized_receipt ->
       say ~ko:"전달 영수증 해석 실패" ~en:"Dispatch receipt unreadable", Theme.Status_attention
 
-(* A reaction the ledger could not trace gives way to a queue result, and
-   shows only when the queue holds nothing about the wake. *)
+(* A reaction the ledger could not trace gives way to an outcome the queue
+   observed. A queue that could not tell either, or holds nothing about the
+   wake, leaves the reaction problem in front. *)
 let untraced_reaction_label say row (queue : schedule_queue_status option) problem =
   match queue with
   | Some
       ( Queue_matched_pending | Queue_retained_terminal_wake | Queue_withdrawn_at_cancel
       | Queue_matched_terminal_completed | Queue_matched_terminal_cancelled
-      | Queue_terminal_projection_pending | Queue_transfer_projection_pending
-      | Queue_evidence_invalid | Queue_read_error | Queue_unrecognized_receipt ) ->
+      | Queue_terminal_projection_pending | Queue_transfer_projection_pending ) ->
       queue_label say row queue
-  | Some Queue_not_found | None -> problem, Theme.Status_attention
+  | Some (Queue_evidence_invalid | Queue_read_error | Queue_unrecognized_receipt | Queue_not_found)
+  | None ->
+      problem, Theme.Status_attention
 
 let last_run_label ~lang row =
   let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in

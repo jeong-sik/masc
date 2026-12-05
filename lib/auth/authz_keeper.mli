@@ -46,6 +46,15 @@ val assign
   -> runtime_id:Authz_types.Runtime_id.t
   -> (unit, error) result
 
+(** Writes the record by which [user_id], the owner of [keeper_id], decides
+    who besides them reads it (RFC keeper-events-reach-their-readers D6). *)
+val set_readers
+  :  Authz_zone.t
+  -> user_id:Authz_types.User_id.t
+  -> keeper_id:Authz_types.Keeper_id.t
+  -> Authz_keeper_event.readers
+  -> (unit, error) result
+
 (** Registers [engine_name] as an operator Keeper (D3). [author] must be
     [Author.Local_operator] or an active Admin [Human]. *)
 val register_operator

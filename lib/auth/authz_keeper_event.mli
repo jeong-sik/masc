@@ -21,20 +21,41 @@
     and effects of that pair. The policy is data in the log, so a turn is
     decided against what the owner wrote, never against a default in code.
 
+    {b Readers.} The owner decides who besides them reads the Keeper's private
+    records: only the owner, or the shared pool of every credential that
+    holds [CanReadState] (RFC keeper-events-reach-their-readers D6). A Keeper
+    is made [Owner_only].
+
     {b Body.}
     [{"event":"made","keeper_id":...,"user_id":...,"engine_name":...,"policy_id":...,"turn_scope":{...}}]
-    [{"event":"assigned","keeper_id":...,"runtime_id":...}], and
+    [{"event":"assigned","keeper_id":...,"runtime_id":...}],
+    [{"event":"readers_set","keeper_id":...,"readers":...}], and
     [{"event":"operator_registered","engine_name":...}], with the
-    members in this order. [turn_scope] is a body of {!Authz_scope_body} and
-    every other value a string. An assignment names no person: its
-    author is the owner who gives the Runtime. The labels are on disk and
-    renaming one orphans every record written with it. A body with other
-    members, the same members in another order, or a member of another type is
-    refused.
+    members in this order. [turn_scope] is a body of {!Authz_scope_body},
+    [readers] a label of {!readers_to_string}, and every other value a
+    string. An assignment and a readers change name no person: the author is
+    the owner. The labels are on disk and renaming one orphans every record
+    written with it. A body with other members, the same members in another
+    order, or a member of another type is refused.
 
     This module does not know who may write the record ({!Authz_record.admits}
     and {!Authz_state} decide that), whether the Keeper was made before, nor
     whose the Runtime is. *)
+
+(** Who reads a Person Keeper's private records besides its owner. *)
+type readers =
+  | Owner_only
+  | Shared_pool
+      (** Every credential that holds [CanReadState], while the owner is
+          active. The pool reads the records in full, tool results included. *)
+
+(** [owner_only] or [shared_pool]. The record holds it on disk. *)
+val readers_to_string : readers -> string
+
+(** The readers of a label of {!readers_to_string}. *)
+val readers_of_string : string -> readers option
+
+val equal_readers : readers -> readers -> bool
 
 type t =
   | Made of
@@ -50,6 +71,10 @@ type t =
       { keeper_id : Authz_types.Keeper_id.t
       ; runtime_id : Authz_types.Runtime_id.t
           (** The Runtime its turns run on, from now on. *)
+      }
+  | Readers_set of
+      { keeper_id : Authz_types.Keeper_id.t
+      ; readers : readers  (** Who reads it from now on. *)
       }
   | Operator_registered of Authz_types.Engine_name.t
 
@@ -73,6 +98,7 @@ type error =
   | Invalid_runtime_id of Authz_id.error
   | Invalid_policy_id of Authz_id.error
   | Invalid_turn_scope of Authz_scope_body.error
+  | Invalid_readers of string  (** Not a label of {!readers_to_string}. *)
 
 val error_to_string : error -> string
 

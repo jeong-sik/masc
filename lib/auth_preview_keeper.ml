@@ -188,6 +188,7 @@ let assign zone user_id ~body =
            ; engine_name = _
            ; policy_id = _
            ; turn_scope = _
+           ; readers = _
            }
          when Authz_types.Runtime_id.equal current runtime_id -> Ok (assigned "existing")
        | Some (_ : Ks.keeper) | None ->

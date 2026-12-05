@@ -109,13 +109,25 @@ type keeper_access_scope =
    scope. Operator Keepers are in the pool when the published runtime.toml
    says [keeper_readers] operator_keepers = "everyone". With no published
    configuration they are not. *)
+let holds_read_state caller =
+  match Auth_gate.holds caller Masc_domain.CanReadState with
+  | Ok (_ : Auth_gate.allowed) -> true
+  | Error (_ : Auth_gate.reason) -> false
+;;
+
 let in_operator_keeper_pool caller =
   match Runtime.operator_keeper_readers () with
-  | Some Runtime_keeper_readers.Everyone ->
-    (match Auth_gate.holds caller Masc_domain.CanReadState with
-     | Ok (_ : Auth_gate.allowed) -> true
-     | Error (_ : Auth_gate.reason) -> false)
+  | Some Runtime_keeper_readers.Everyone -> holds_read_state caller
   | Some Runtime_keeper_readers.Admins | None -> false
+;;
+
+(* A Person Keeper is in the same pool while its owner put it there and the
+   owner's account is active (D6). *)
+let in_person_keeper_pool ~state caller ~owner ~keeper_id =
+  match Authz_keeper_state.find state.Authz_state.keepers ~owner keeper_id with
+  | Some { Authz_keeper_state.readers = Authz_keeper_event.Shared_pool; _ } ->
+    Authz_principal_state.is_active state.Authz_state.principals owner && holds_read_state caller
+  | Some { Authz_keeper_state.readers = Authz_keeper_event.Owner_only; _ } | None -> false
 ;;
 
 (* A browser session may change a Keeper; a PAT may only when its scope holds
@@ -158,9 +170,12 @@ let check_keeper_access ~state ~caller ~scope ~keeper =
      | Private_read -> operates || in_operator_keeper_pool caller
      | Private_mutate | Sandbox_or_stop | Operator_admin ->
        operates && pat_allows_keeper_mutation caller)
-  | Some (Authz_keeper_state.Person (owner, (_ : Authz_types.Keeper_id.t))) ->
+  | Some (Authz_keeper_state.Person (owner, keeper_id)) ->
     (match scope with
-     | Private_read | Private_mutate -> caller_owns_person_keeper caller owner
+     | Private_read ->
+       caller_owns_person_keeper caller owner
+       || in_person_keeper_pool ~state caller ~owner ~keeper_id
+     | Private_mutate -> caller_owns_person_keeper caller owner
      | Sandbox_or_stop -> is_admin_session caller || caller_owns_person_keeper caller owner
      | Operator_admin -> false)
   | None -> false

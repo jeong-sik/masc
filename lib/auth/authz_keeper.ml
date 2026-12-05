@@ -70,6 +70,10 @@ let assign zone ~user_id ~keeper_id ~runtime_id =
   write zone ~user_id (Authz_keeper_event.Assigned { keeper_id; runtime_id })
 ;;
 
+let set_readers zone ~user_id ~keeper_id readers =
+  write zone ~user_id (Authz_keeper_event.Readers_set { keeper_id; readers })
+;;
+
 let register_operator zone ~author engine_name =
   write_as zone ~author (Authz_keeper_event.Operator_registered engine_name)
 ;;

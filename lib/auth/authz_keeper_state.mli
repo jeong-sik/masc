@@ -8,9 +8,11 @@
     every Keeper record of a bootstrapped log.
 
     {b Who may write.} An active human principal makes a Keeper for
-    themselves, and gives it a Runtime they own. An Admin makes none for
-    another person, gives no Runtime to the Keeper of another person, and
-    gives their own Keeper no Runtime of another person. The local operator
+    themselves, gives it a Runtime they own, and decides who reads it
+    ({!Authz_keeper_event.readers}). An Admin makes none for another
+    person, gives no Runtime to the Keeper of another person, puts no
+    Keeper of another person in the shared pool, and gives their own
+    Keeper no Runtime of another person. The local operator
     or an active human Admin can register an operator Keeper engine name (D3).
     A service and the system authors write no Keeper records.
 
@@ -35,6 +37,9 @@ type keeper =
   ; turn_scope : Authz_types.Authorization_scope.t  (** The limits of that policy. *)
   ; runtime : Authz_types.Runtime_id.t option
       (** The Runtime of the latest assignment; [None] until the first. *)
+  ; readers : Authz_keeper_event.readers
+      (** Who besides the owner reads its private records: [Owner_only]
+          when made, then what the owner's latest readers change says. *)
   }
 
 type t
@@ -75,8 +80,9 @@ type refusal =
   | Policy_named_before of Authz_types.Policy_id.t
       (** Another Keeper's record named this policy id. *)
   | Not_made of Authz_types.Keeper_id.t
-      (** An assignment to a Keeper its author never made. A Keeper of that
-          id that another person made is not theirs to give a Runtime. *)
+      (** An assignment or a readers change for a Keeper its author never
+          made. A Keeper of that id that another person made is not theirs
+          to change. *)
   | Made_for_another of
       { author : Authz_types.User_id.t
       ; user_id : Authz_types.User_id.t

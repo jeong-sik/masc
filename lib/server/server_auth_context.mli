@@ -75,8 +75,10 @@ type keeper_access_scope =
       (** Operator Keeper -> Admin session, and every credential that holds
           [CanReadState] ({!Auth_gate.holds}) when runtime.toml says
           [operator_keepers = "everyone"] under [\[keeper_readers\]] (RFC
-          keeper-events-reach-their-readers D6). Person Keeper -> Owner-only
-          (Admin DENIED); unregistered -> denied. *)
+          keeper-events-reach-their-readers D6). Person Keeper -> Owner, and
+          every credential that holds [CanReadState] while the owner put the
+          Keeper in the shared pool ([Authz_keeper_event.Shared_pool]) and the
+          owner is active; otherwise Admin DENIED. Unregistered -> denied. *)
   | Private_mutate
       (** Operator Keeper -> Admin session only; Person Keeper -> Owner-only
           (Admin DENIED); unregistered -> denied. *)

@@ -38,7 +38,7 @@ import {
   type LaneRunsResponse,
 } from '../../api/dashboard-exact-lane-runs'
 import { runtimeIsAvailable } from './runtime-liveness'
-import type { RuntimeProviderAdmission } from '../../api/schemas/runtime-resolved'
+import type { ProviderAdmissionPool, RuntimeProviderAdmission } from '../../api/schemas/runtime-resolved'
 
 export type { ProviderUsageHistoryPoint, ProviderUsageHistoryResponse } from '../../api/provider-usage-history'
 
@@ -261,6 +261,7 @@ export interface RuntimeResolvedPayload {
   readonly assignments: readonly RuntimeAssignment[]
   readonly media?: RuntimeMediaOverrides | null
   readonly provider_admission?: readonly RuntimeProviderAdmission[]
+  readonly provider_admission_pools?: readonly ProviderAdmissionPool[]
 }
 
 /** GET /api/v1/runtime/accounts: the operator's provider accounts, admin only. */

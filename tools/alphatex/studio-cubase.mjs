@@ -224,5 +224,10 @@ export async function importCubase(name, original, { reserved = [] } = {}) {
   if (end > maxTick) refuse('it ends too late to convert')
   const tracks = [transport(doc, end, warnings), ...music.map(t => [...t.events, meta(t.end, 0x2f, [])])]
   return { kind: 'cubase', title: basename(name, extname(name)) || name, warnings: [...warnings],
-    bytes: await encodeMidiFile({ division: ticksPerQuarter, tracks }), arrangement }
+    bytes: await encodeMidiFile({ division: ticksPerQuarter, tracks }) }
+}
+
+// The arrangement of a stored CPR.
+export function cubaseProjectArrangement(original) {
+  return cubaseArrangement(inspectCubaseProject(new Uint8Array(original.buffer, original.byteOffset, original.byteLength), 'project.cpr'))
 }

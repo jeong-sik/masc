@@ -15,10 +15,11 @@ const decibels = value => value > 0 ? Math.round(200 * Math.log10(value)) / 10 :
 const clipKey = clip => clip.folder + '\0' + clip.file + '\0' + clip.secondsPerSample
 
 // Why a stretch gives no level: the layer of its event, or of its part,
-// could not be read, so what lies on top there is not known.
+// could not be read, so what lies on top there is not known; or the part's
+// events were not all read, so what it plays is not known.
 const eventUnknown = event => event.layer !== null ? null
   : { key: clipKey(event.clip) + '\0details', entry: { file: event.clip.file, status: 'details' } }
-const partUnknown = part => part.layer !== null ? null
+const partUnknown = part => part.layer !== null && part.eventsComplete ? null
   : { key: '\0part\0' + part.name, entry: { part: part.name, status: 'details' } }
 
 // The audio a track plays, bottom first in the order Cubase stacks it

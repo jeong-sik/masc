@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { inspectCubaseProject } from '../studio-web/cubase-project.mjs'
-import { curveAt, eventGain, stacked } from '../studio-web/cubase-event-details.mjs'
+import { curveAt, eventGain, partEventLayer, stacked } from '../studio-web/cubase-event-details.mjs'
 import { arrangeView, cubaseTrackColor, eventName, layoutRows } from '../studio-web/cubase-arrange.mjs'
 import { Reader, UnreadableLayout, archiveReader, byteClaims } from '../studio-web/cubase-archive.mjs'
 import { cubaseProject, defaultEventColors, float, string, uint } from './cubase-fixture.mjs'
@@ -471,6 +471,13 @@ test('a part event keeps its own layer after its part, and the events inside it 
   assert.deepEqual([doc.tracks[0].events.map(e => e.layer), doc.timelineComplete], [[4, 7], true])
   const [row] = layoutRows(doc.tracks, doc.tempo).rows
   assert.deepEqual(row.stack[0].inner.map(e => e.clip.name), ['B', 'A'])
+  // The tail is claimed to its end, so no other node reads its bytes again.
+  for (const midi of [false, true]) {
+    const tail = Buffer.concat([uint(0), uint(5), ...(midi ? [uint(0)] : [])])
+    const body = new Reader(new Uint8Array(tail.buffer, tail.byteOffset, tail.byteLength)), claimed = []
+    assert.equal(partEventLayer(body, midi, () => assert.fail('no attribute holds a node'), 4, (a, b) => claimed.push([a, b])), 5)
+    assert.equal(Math.max(...claimed.map(([, b]) => b)), tail.length)
+  }
   // A part event that ends without its tail, or with more after it, has no
   // layer, and the project is read only in part.
   for (const tail of [() => {}, () => uint(9)]) {

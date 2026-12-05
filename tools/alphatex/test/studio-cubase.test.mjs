@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { importMidiSource } from '../midi-source.mjs'
-import { importCubase } from '../studio-cubase.mjs'
+import { cubaseProjectArrangement, importCubase } from '../studio-cubase.mjs'
 import { studioCommand } from '../studio-command.mjs'
 import { cubaseProject, uint } from './cubase-fixture.mjs'
 
@@ -93,7 +93,7 @@ test('a tempo ramp plays as sixteenth steps that last as long as the ramp', asyn
   assert.equal(tempos.at(-1)[1], 1e6)
 })
 
-test('the arrangement summary keeps what MIDI cannot hold', async () => {
+test('the arrangement summary keeps what MIDI cannot hold, read from the stored CPR on each request', async t => {
   const bytes = cubaseProject(4, {}, w => {
     w.a.put(uint(2))
     w.track('MAudioTrackEvent', 'Vox', [
@@ -102,7 +102,7 @@ test('the arrangement summary keeps what MIDI cannot hold', async () => {
     ], 'MListNode', { color: 8 })
     w.track('MMarkerTrackEvent', 'Markers', [() => w.marker('MMarkerEvent', 'Chorus', 1, 3840, 0)])
   })
-  const { arrangement } = await importCubase('song.cpr', bytes)
+  const arrangement = cubaseProjectArrangement(bytes)
   assert.deepEqual(arrangement.tracks[0], {
     index: 0, name: 'Vox', kind: 'Audio', depth: 0, color: '#30cccc',
     events: [{ index: 0, type: 'audio', start_tick: 1920, muted: true, layer: -1, end_tick: 3840, name: 'Lead', clip: 'Take', file: 'take.wav',
@@ -111,6 +111,13 @@ test('the arrangement summary keeps what MIDI cannot hold', async () => {
   assert.equal(arrangement.tracks[1].color, '#929395')
   assert.deepEqual(arrangement.markers, [{ start_tick: 3840, name: 'Chorus' }])
   assert.deepEqual(arrangement.complete, { track_list: true, timeline: true })
+  // The library serves it from the CPR, not from a file kept beside it, so a
+  // project imported before a reader change reads as a new import does.
+  const root = await library(t)
+  const made = await studioCommand(root, { op: 'import', name: 'song.cpr', data: bytes.toString('base64') })
+  const [source] = (await readdir(join(root, 'studio-' + made.id, 'sources'))).filter(n => !n.startsWith('.'))
+  await writeFile(join(root, 'studio-' + made.id, 'sources', source, 'arrangement.json'), '{"tracks":[]}')
+  assert.deepEqual(await studioCommand(root, { op: 'arrangement', id: made.id }), arrangement)
 })
 
 test('a Cubase project in the library keeps parts across saves and imports, and each revision its own CPR', async t => {

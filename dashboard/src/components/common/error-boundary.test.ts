@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { render } from '@testing-library/react'
+import { act, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ErrorBoundary } from './error-boundary'
 
@@ -181,8 +181,7 @@ describe('ErrorBoundary', () => {
     )
     await flushUi()
 
-    captured.reset?.()
-    await flushUi()
+    await act(() => { captured.reset?.() })
 
     // After reset, child renders normally.
     expect(container.querySelector('[data-testid="ok"]')?.textContent).toBe('ok')

@@ -1,8 +1,8 @@
 import { html } from './html'
 import { Component, type ReactNode, Suspense } from 'react'
-import { render } from '@testing-library/react'
+import { act, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createPreloadableLazy } from './lazy-component'
+import { createPreloadableLazy, loadFailureShown } from './lazy-component'
 
 class TestErrorBoundary extends Component<
   { children: ReactNode; onError?: (err: Error) => void },
@@ -13,6 +13,7 @@ class TestErrorBoundary extends Component<
     return { error }
   }
   override componentDidCatch(error: Error) {
+    loadFailureShown(error)
     this.props.onError?.(error)
   }
   override render() {
@@ -23,10 +24,14 @@ class TestErrorBoundary extends Component<
   }
 }
 
+// Waited for inside act(): outside it React keeps a fallback it has shown on
+// screen for 300ms, however soon the component it waits for arrives.
 async function flush(rounds = 4): Promise<void> {
-  for (let i = 0; i < rounds; i++) {
-    await new Promise((r) => setTimeout(r, 0))
-  }
+  await act(async () => {
+    for (let i = 0; i < rounds; i++) {
+      await new Promise((r) => setTimeout(r, 0))
+    }
+  })
 }
 
 describe('createPreloadableLazy', () => {

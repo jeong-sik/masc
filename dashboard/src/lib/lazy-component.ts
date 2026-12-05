@@ -6,10 +6,39 @@ export interface PreloadableLazy<P extends object> {
   readonly preload: () => Promise<void>
 }
 
+/** Failed loads that a render still throws and no error boundary has shown yet. */
+const unshownFailures = new Set<{ readonly error: unknown; readonly forget: () => void }>()
+
+/**
+ * Keeps a failed load failed until an error boundary shows `error`, then calls
+ * `forget`, which lets the next render load again. Returns how to stop waiting.
+ *
+ * A failure cannot be forgotten as it is thrown. React may render a component
+ * more than once before it shows anything, and after an error it renders once
+ * more by itself: a render that found the failure already forgotten would start
+ * a new load, and the error would never reach a boundary.
+ */
+export function whenLoadFailureShown(error: unknown, forget: () => void): () => void {
+  const failure = { error, forget }
+  unshownFailures.add(failure)
+  return () => { unshownFailures.delete(failure) }
+}
+
+/** Called by the error boundary that shows `error`, once it is on screen. */
+export function loadFailureShown(error: unknown): void {
+  for (const failure of [...unshownFailures]) {
+    if (failure.error !== error) continue
+    unshownFailures.delete(failure)
+    failure.forget()
+  }
+}
+
 /**
  * Suspense-compatible lazy component with synchronous fast-path once preloaded
  * and transient-error recovery (unlike `React.lazy()`, a failed
  * background preload or chunk load clears its pending flight so retries succeed).
+ * A load that failed for a render is tried again once the error boundary above
+ * has shown the failure (`loadFailureShown`), or when `preload()` is called.
  */
 export function createPreloadableLazy<P extends object>(
   loader: () => Promise<ComponentType<P>>,
@@ -17,13 +46,18 @@ export function createPreloadableLazy<P extends object>(
   let resolved: ComponentType<P> | null = null
   let pending: Promise<void> | null = null
   let wantRenderError = false
-  let renderError: unknown = null
+  let renderFailure: { readonly error: unknown; readonly stopWaiting: () => void } | null = null
+
+  const forgetRenderFailure = () => {
+    renderFailure?.stopWaiting()
+    renderFailure = null
+  }
 
   const ensureLoad = (forRender: boolean): Promise<void> => {
     if (resolved !== null) return Promise.resolve()
     if (forRender) wantRenderError = true
     if (pending === null) {
-      renderError = null
+      forgetRenderFailure()
       const run = loader().then(
         (comp) => {
           resolved = comp
@@ -37,7 +71,9 @@ export function createPreloadableLazy<P extends object>(
             const shouldRecord = wantRenderError
             pending = null
             wantRenderError = false
-            if (shouldRecord) renderError = err
+            if (shouldRecord) {
+              renderFailure = { error: err, stopWaiting: whenLoadFailureShown(err, forgetRenderFailure) }
+            }
           }
           throw err
         },
@@ -49,11 +85,7 @@ export function createPreloadableLazy<P extends object>(
 
   function PreloadableLazyComponent(props: P): ReactElement {
     if (resolved !== null) return h(resolved, props)
-    if (renderError !== null) {
-      const err = renderError
-      renderError = null
-      throw err
-    }
+    if (renderFailure !== null) throw renderFailure.error
     throw ensureLoad(true)
   }
   PreloadableLazyComponent.displayName = 'PreloadableLazy'

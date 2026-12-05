@@ -114,10 +114,10 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
         })
       }
       if (url === '/api/v1/keepers/tool-approvals') return jsonResponse({ pending: [] })
-      if (url === '/api/v1/keepers/asks') return jsonResponse({ asks: [] })
+      if (url === '/api/v1/keepers/asks?include_resolved=false') return jsonResponse({ asks: [] })
       if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
-      if (url === '/api/v1/dashboard/planning') return jsonResponse({ goals: [] })
-      if (url === '/api/v1/verification/requests') return jsonResponse({ requests: [] })
+      if (url === '/api/v1/dashboard/planning?view=work') return jsonResponse({ goals: [] })
+      if (url === '/api/v1/verification/requests?view=awaiting') return jsonResponse({ requests: [] })
       return jsonResponse({ ok: true })
     })
 
@@ -169,10 +169,10 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
           })
         }
         if (url === '/api/v1/keepers/tool-approvals') return jsonResponse({ pending: [] })
-        if (url === '/api/v1/keepers/asks') return jsonResponse({ asks: [] })
+        if (url === '/api/v1/keepers/asks?include_resolved=false') return jsonResponse({ asks: [] })
         if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
-        if (url === '/api/v1/dashboard/planning') return jsonResponse({ goals: [] })
-        if (url === '/api/v1/verification/requests') return jsonResponse({ requests: [] })
+        if (url === '/api/v1/dashboard/planning?view=work') return jsonResponse({ goals: [] })
+        if (url === '/api/v1/verification/requests?view=awaiting') return jsonResponse({ requests: [] })
         return jsonResponse({ ok: true })
       })
 
@@ -519,7 +519,8 @@ describe('the gate while the server cannot be reached', () => {
     let finishBeta!: (response: Response) => void
     const betaReadiness = new Promise<Response>((resolve) => { finishBeta = resolve })
     const readReadiness = vi.fn(async (url: string) => {
-      if (url === '/ws/beta/health/ready') return betaReadiness
+      // A copy for each read: the gate reads readiness again once the session is asked for, and a body is read once.
+      if (url === '/ws/beta/health/ready') return (await betaReadiness).clone()
       return jsonResponse({ ready: false, step: 'starting_executors' }, 503)
     })
     answerReadiness = readReadiness

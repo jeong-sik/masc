@@ -9,6 +9,7 @@
  */
 
 import { html, lazy } from './lib/html'
+import { loadFailureShown } from './lib/lazy-component'
 import {
   Component,
   type ReactNode,
@@ -138,6 +139,8 @@ class WorkspaceErrorBoundary extends Component<BoundaryProps, BoundaryState> {
   }
 
   override componentDidCatch(error: Error): void {
+    // From here on the failure is on screen: a chunk that failed to load may be asked for again.
+    loadFailureShown(error)
     recordIncident({
       severity: 'error',
       source: 'workspace',

@@ -1,6 +1,7 @@
 import { html } from '../../lib/html'
 import { Component, type ReactNode } from 'react'
 import { AlertOctagon, AlertTriangle, RefreshCcw, RotateCw } from 'lucide-react'
+import { loadFailureShown } from '../../lib/lazy-component'
 
 interface ErrorBoundaryInfo {
   componentStack?: string
@@ -45,6 +46,8 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorBoundaryInfo) {
+    // From here on the failure is on screen: a lazy component that threw it may load again.
+    loadFailureShown(error)
     console.error(`[ErrorBoundary:${this.props.label ?? 'unknown'}]`, error)
     this.props.onError?.(error, info)
   }

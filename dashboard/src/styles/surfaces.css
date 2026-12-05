@@ -1232,3 +1232,12 @@ body[data-resizing="row"] {
 .rack-cable[data-join="connected"] path { stroke-dasharray: none; }
 .rack-cable[data-lit="true"] path { stroke-width: 3; }
 .rack-cable circle { fill: var(--bg-1); stroke: currentColor; stroke-width: 2; }
+.rack-declaration { display: flex; flex-direction: column; gap: var(--sp-2); }
+.rack-declaration-text {
+  width: 100%; resize: vertical; padding: var(--sp-2); font-size: var(--fs-12); line-height: 1.5; tab-size: 2;
+  color: inherit; background: var(--input-bg); border: 1px solid var(--input-border); border-radius: var(--radius-sm);
+}
+.rack-declaration-foot {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2);
+  font-size: var(--fs-11); color: var(--fg-3);
+}

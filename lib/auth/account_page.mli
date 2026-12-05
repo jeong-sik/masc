@@ -12,9 +12,14 @@
     uses this frame writes no [style] attribute: a nonce covers a [<style>]
     element and never an attribute, so the policy would drop it. *)
 
-(** [/accounts/console], the address a sign-in and the CLI send a person to.
-    The account server redirects it to the account workspace of the
-    dashboard. *)
+(** [/dashboard#account], the account workspace of the dashboard: the address
+    the CLI prints, and where {!console_path} redirects. *)
+val dashboard_account_path : string
+
+(** [/accounts/console], the address a sign-in returns to when it was asked
+    for {!dashboard_account_path}. A return address with a fragment is
+    refused ({!Oidc_login_transaction.Local_path}), so the sign-in returns
+    here and the account server redirects it to {!dashboard_account_path}. *)
 val console_path : string
 
 (** [style-src 'nonce-<value>']: the directive a policy needs so that a

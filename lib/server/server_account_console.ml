@@ -6,7 +6,7 @@ let page_path = Account_page.console_path
 let dashboard_path = "/dashboard"
 let dashboard_deep_link_prefix = dashboard_path ^ "/"
 let dashboard_assets_prefix = dashboard_path ^ "/assets/"
-let console_redirect_target = dashboard_path ^ "#account"
+let console_redirect_target = Account_page.dashboard_account_path
 
 (* The page and the assets of the dashboard inside the dashboard bundle. *)
 let dashboard_bundle_page = Server_dashboard_bundle_health.page

@@ -1,5 +1,6 @@
 (* See the interface. *)
 
+let dashboard_account_path = "/dashboard#account"
 let console_path = "/accounts/console"
 
 let style_source ~nonce = "style-src " ^ Csp_nonce.source nonce

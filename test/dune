@@ -4632,7 +4632,8 @@
 (test
  (name test_workspace_memory_ledger)
  (modules test_workspace_memory_ledger)
- (libraries alcotest unix masc.agent_core.digest yojson masc masc.fs_compat masc.prompt_registry))
+ (libraries alcotest unix masc.agent_core.digest yojson masc masc.fs_compat masc.prompt_registry
+  masc.config_dir_resolver))
 
 (test
  (name test_keeper_memory_search_index)

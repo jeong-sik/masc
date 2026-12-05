@@ -927,6 +927,7 @@ let load_persisted_compaction_anchor ~base_path ~keeper_name =
 ;;
 
 let commit_compaction
+      ?max_anchor_bytes
       ~base_path
       ~keeper_name
       ~trigger
@@ -939,6 +940,7 @@ let commit_compaction
   | Some keepers_dir ->
     (match
        Keeper_compaction.compact_evicted_messages
+         ?max_anchor_bytes
          ~keepers_dir
          ~keeper_id:keeper_name
          ~trigger
@@ -961,14 +963,34 @@ let commit_compaction
        false)
 ;;
 
-let commit_compaction_for_evicted ~base_path ~keeper_name ~trigger ~first_atom ~state messages =
+let commit_compaction_for_evicted
+      ?max_anchor_bytes ~base_path ~keeper_name ~trigger ~first_atom ~state messages =
   commit_compaction
+    ?max_anchor_bytes
     ~base_path
     ~keeper_name
     ~trigger
     ~state
     ~eviction:{ Keeper_compaction_atom.prefix = first_atom; later = [] }
     messages
+;;
+
+(* An anchor committed while answering a size refusal rides ahead of the
+   shorter range and is part of the request that has to fit. The provider
+   just refused a request of [last_composed_bytes], so that size bounds the
+   window it accepts; the anchor's budget is the one for the smaller of that
+   and the window the trigger declares. Without it the rung that drops a
+   turn carried the dropped turn's text back in through the anchor, and the
+   shorter request was refused again (#57397). *)
+let refusal_anchor_budget ~trigger (state : attempt_state) =
+  Option.map
+    (fun refused_bytes ->
+       Int.min
+         (Keeper_compaction.effective_anchor_budget trigger)
+         (Keeper_compaction.anchor_budget_for_window
+            ~capacity_bytes:refused_bytes
+            ~reserved_bytes:0))
+    !(state.last_composed_bytes)
 ;;
 
 (* Select the oldest completed tool-round cycle(s) inside the current turn
@@ -3083,13 +3105,16 @@ let history_rungs (ctx : try_provider_ctx) ~(state : attempt_state) ~(continuity
         on_boundary_front front;
         Option.iter
           (fun msgs ->
+             let trigger =
+               Keeper_compaction.Provider_context_overflow
+                 { provider_limit_tokens = !(state.last_input_limit) }
+             in
              ignore
                (commit_compaction_for_evicted
+                  ?max_anchor_bytes:(refusal_anchor_budget ~trigger state)
                   ~base_path:ctx.base_path
                   ~keeper_name:ctx.keeper_name
-                  ~trigger:
-                    (Keeper_compaction.Provider_context_overflow
-                       { provider_limit_tokens = !(state.last_input_limit) })
+                  ~trigger
                   ~first_atom:front.first_atom
                   ~state
                   msgs
@@ -3145,13 +3170,16 @@ let history_rungs (ctx : try_provider_ctx) ~(state : attempt_state) ~(continuity
       (fun error front ->
         Option.iter
           (fun msgs ->
+             let trigger =
+               Keeper_compaction.Provider_context_overflow
+                 { provider_limit_tokens = !(state.last_input_limit) }
+             in
              ignore
                (commit_compaction_for_evicted
+                  ?max_anchor_bytes:(refusal_anchor_budget ~trigger state)
                   ~base_path:ctx.base_path
                   ~keeper_name:ctx.keeper_name
-                  ~trigger:
-                    (Keeper_compaction.Provider_context_overflow
-                       { provider_limit_tokens = !(state.last_input_limit) })
+                  ~trigger
                   ~first_atom:front.first_atom
                   ~state
                   msgs

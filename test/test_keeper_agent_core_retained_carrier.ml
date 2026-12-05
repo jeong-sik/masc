@@ -184,6 +184,27 @@ streaming = false
 
 let carries_receipt body index = contains (overflow_label index) body
 
+(* Whether the request carries a message of [role] whose text is exactly
+   [text], as the conversation holds it. The compaction anchor ahead of a
+   range quotes earlier statements inside its own text, so a turn it
+   summarizes is not a message the request carries. *)
+let carries_message ~role ~text body =
+  let open Yojson.Safe.Util in
+  let text_of_part part =
+    match member "text" part with
+    | `String value -> Some value
+    | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null -> None
+  in
+  List.exists
+    (fun message ->
+       member "role" message = `String role
+       &&
+       match member "content" message with
+       | `String content -> String.equal content text
+       | `List parts -> List.exists (fun part -> text_of_part part = Some text) parts
+       | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null -> false)
+    (Yojson.Safe.from_string body |> member "messages" |> to_list)
+
 let carries_every_receipt body = List.for_all (carries_receipt body) overflow_indices
 
 (* A request that goes by address carries no receipt body, names the blob of
@@ -272,8 +293,10 @@ let test_the_history_recovery_resends_keep_the_address_form () =
     check_by_address run "the resend of the same range" same_range;
     check bool "the resend of the same range still carries the failed turn" true
       (contains failed_answer_label same_range);
+    (* The anchor committed at the turn start (#54398) summarizes the turn
+       before the boundary; the range itself opens at the boundary. *)
     check bool "the resend of the same range opens at the turn boundary" false
-      (contains completed_answer_label same_range);
+      (carries_message ~role:"assistant" ~text:completed_answer_label same_range);
     check_by_address run "the resend from where this turn began" this_turn;
     check bool "the resend from where this turn began leaves the failed turn out" false
       (contains failed_answer_label this_turn);

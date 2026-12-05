@@ -113,6 +113,11 @@ val compaction_bytes_of_tokens : int -> int
     monotonic anchor growth from crowding out the live retained tail. *)
 val anchor_budget_for_window : capacity_bytes:int -> reserved_bytes:int -> int
 
+(** The byte budget an anchor committed for [trigger] is bounded to:
+    [max_anchor_bytes] when given, otherwise {!anchor_budget_for_window} over
+    the window the trigger names. *)
+val effective_anchor_budget : ?max_anchor_bytes:int -> compaction_trigger -> int
+
 (** When [measure_message_bytes (anchor_to_message anchor)] exceeds
     [max_anchor_bytes], drop the oldest entries of the heaviest observation
     type (recording [archived_epochs_through]) until the pinned anchor fits,

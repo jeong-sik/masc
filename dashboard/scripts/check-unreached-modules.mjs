@@ -1,13 +1,11 @@
 // Fails when a module under dashboard/src is not reachable from a production
 // entry, or when production code reaches a test helper.
 //
-// The dashboard ships two bundles: index.html loads src/main.ts, and
-// vite.accounts.config.ts builds src/accounts/index.html, which loads
-// src/accounts/main.ts. TypeScript follows every import from those two files
-// (value and type imports, re-exports, import() with a literal path). A module
-// it does not reach runs on no screen, yet tsc and vitest keep compiling and
-// passing it, so it stays green until someone edits it for a screen that is
-// not there. #55162 and #55180 deleted 1,138 such files.
+// The dashboard ships one bundle: index.html loads src/main.ts. TypeScript
+// follows every import from that file (value and type imports, re-exports,
+// import() with a literal path). A module it does not reach runs on no
+// screen, yet tsc and vitest keep compiling and passing it, so it stays green
+// until someone edits it for a screen that is not there. #55162 and #55180 deleted 1,138 such files.
 //
 // Test helpers are the modules only tests import. They live in a directory
 // named test-support or fixtures, or in a file named *.test-fixture.ts, and
@@ -19,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
 const dashboard = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const ENTRIES = ['src/main.ts', 'src/accounts/main.ts']
+const ENTRIES = ['src/main.ts']
 const TEST_SUPPORT_DIRECTORIES = new Set(['test-support', 'fixtures'])
 const TEST_SUPPORT_SUFFIX = '.test-fixture.ts'
 

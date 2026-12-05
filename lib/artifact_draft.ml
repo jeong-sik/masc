@@ -777,8 +777,8 @@ let block_conflict_to_json (c : block_conflict) =
 let storage_unavailable_message = "Shared draft storage is unavailable."
 
 let journal_undecodable_message =
-  "This document's shared draft was written in a format this server cannot \
-   read. An operator must remove it before the draft can be opened again."
+  "This document's shared draft file cannot be read by this server. An \
+   operator must remove it before the draft can be opened again."
 
 let save_unavailable_message = function
   | Invalid_actor -> "actor must be nonblank UTF-8"

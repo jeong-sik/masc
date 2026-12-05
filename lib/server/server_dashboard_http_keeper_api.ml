@@ -657,7 +657,9 @@ let handle_keeper_get_subroutes state req request reqd =
        (LT-16b, upcoming). *)
     let json =
       Server_dashboard_http.dashboard_fleet_composite_json
-        ~config:(Mcp_server.workspace_config state) ()
+        ~config:(Mcp_server.workspace_config state)
+        ~reads_keeper:(Server_auth_context.current_private_reader ())
+        ()
     in
     Http.Response.json_value ~compress:true ~request:req json reqd
   | Some Route.(Keeper (Composite, name)) -> (

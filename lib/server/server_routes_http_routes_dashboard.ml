@@ -42,16 +42,18 @@ let respond_goal_tree_workspace_refusal req reqd error =
       ~content_type:"application/json; charset=utf-8" body reqd)
 ;;
 
-let fusion_run_list_response ~reader ~registry =
+let fusion_run_list_response ~reader ~reads_keeper ~registry =
   Server_dashboard_fusion_run_projection.list_response
     ~reader
+    ~reads_keeper
     ~generated_at:(Masc_domain.now_iso ())
     ~registry
 ;;
 
-let fusion_run_detail_response ~reader ~registry ~path =
+let fusion_run_detail_response ~reader ~reads_keeper ~registry ~path =
   Server_dashboard_fusion_run_projection.detail_response
     ~reader
+    ~reads_keeper
     ~generated_at:(Masc_domain.now_iso ())
     ~registry
     ~path
@@ -311,7 +313,10 @@ let add_routes ~sw ~clock router =
   |> Server_route.get Server_route.Public_read "/api/v1/dashboard/fusion-runs" (fun state req reqd ->
          Server_auth.with_board_access (fun reader _actor ->
          let json =
-           fusion_run_list_response ~reader ~registry:(Fusion_run_registry.global ())
+           fusion_run_list_response
+             ~reader
+             ~reads_keeper:(Server_auth_context.current_private_reader ())
+             ~registry:(Fusion_run_registry.global ())
          in
          Http.Response.json_value ~compress:true ~request:req json reqd
        ))
@@ -322,6 +327,7 @@ let add_routes ~sw ~clock router =
          let status, json =
            fusion_run_detail_response
              ~reader
+             ~reads_keeper:(Server_auth_context.current_private_reader ())
              ~registry:(Fusion_run_registry.global ())
              ~path:(Http.Request.path req)
          in

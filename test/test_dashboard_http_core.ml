@@ -3991,14 +3991,70 @@ let test_dashboard_fleet_composite_envelope_is_cached () =
      read), so an uncached poll costs N reads. This guards that regression. *)
   with_test_env @@ fun ~env:_ ~sw:_ ~config ->
   ignore (Workspace.init config ~agent_name:None);
-  let json1 = Server_dashboard_http.dashboard_fleet_composite_json ~config () in
-  let json2 = Server_dashboard_http.dashboard_fleet_composite_json ~config () in
+  let every_keeper (_ : string) = true in
+  let json1 =
+    Server_dashboard_http.dashboard_fleet_composite_json ~config ~reads_keeper:every_keeper ()
+  in
+  let json2 =
+    Server_dashboard_http.dashboard_fleet_composite_json ~config ~reads_keeper:every_keeper ()
+  in
   let open Yojson.Safe.Util in
   let gen1 = json1 |> member "generated_at" |> to_float in
   let gen2 = json2 |> member "generated_at" |> to_float in
   Alcotest.(check bool)
     "second fleet-composite poll hits cache (identical generated_at)"
     true (gen1 = gen2)
+
+(* RFC keeper-events-reach-their-readers D6: the fleet envelope is cached for
+   every caller, and each call leaves out [secret_projection] on the rows of
+   the Keepers its reader does not read. *)
+let test_dashboard_fleet_composite_leaves_out_unread_secret_projection () =
+  with_test_env @@ fun ~env:_ ~sw:_ ~config ->
+  ignore (Workspace.init config ~agent_name:None);
+  let base_path = config.Workspace.base_path in
+  let read_keeper = "composite-read-keeper" in
+  let other_keeper = "composite-other-keeper" in
+  let meta name =
+    match
+      Masc_test_deps.meta_of_json_fixture
+        (`Assoc [ "name", `String name; "trace_id", `String ("trace-" ^ name) ])
+    with
+    | Ok meta -> meta
+    | Error detail -> Alcotest.failf "meta fixture %s: %s" name detail
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      Masc.Keeper_registry.For_testing.unregister ~base_path read_keeper;
+      Masc.Keeper_registry.For_testing.unregister ~base_path other_keeper)
+    (fun () ->
+       List.iter
+         (fun name ->
+            ignore
+              (Masc.Keeper_registry.For_testing.register ~base_path name (meta name)
+               : Masc.Keeper_registry.registry_entry))
+         [ read_keeper; other_keeper ];
+       let projections reads_keeper =
+         Server_dashboard_http.dashboard_fleet_composite_json ~config ~reads_keeper ()
+         |> Yojson.Safe.Util.member "snapshots"
+         |> Yojson.Safe.Util.to_list
+         |> List.filter_map (function
+           | `Assoc fields ->
+             (match List.assoc_opt "keeper" fields with
+              | Some (`String name) -> Some (name, List.mem_assoc "secret_projection" fields)
+              | Some (_ : Yojson.Safe.t) | None -> None)
+           | (_ : Yojson.Safe.t) -> None)
+         |> List.sort compare
+       in
+       let rows = Alcotest.(list (pair string bool)) in
+       Alcotest.check rows "a reader of every Keeper keeps every projection"
+         [ other_keeper, true; read_keeper, true ]
+         (projections (fun (_ : string) -> true));
+       Alcotest.check rows "a reader of one Keeper keeps only that projection"
+         [ other_keeper, false; read_keeper, true ]
+         (projections (String.equal read_keeper));
+       Alcotest.check rows "a caller who reads no Keeper keeps none"
+         [ other_keeper, false; read_keeper, false ]
+         (projections (fun (_ : string) -> false)))
 
 let test_offline_keeper_composite_exposes_secret_projection () =
   with_test_env @@ fun ~env:_ ~sw:_ ~config ->
@@ -7935,6 +7991,8 @@ let () =
             test_h2_cached_payload_timeout_is_504;
           test_case "fleet-composite envelope is cached across polls" `Quick
             test_dashboard_fleet_composite_envelope_is_cached;
+          test_case "fleet-composite leaves out an unread Keeper's secret projection" `Quick
+            test_dashboard_fleet_composite_leaves_out_unread_secret_projection;
           test_case "keeper path extraction uses shared name grammar" `Quick
             test_keeper_name_extractors_use_shared_grammar;
           test_case "asks list publishes the written alternative capability" `Quick

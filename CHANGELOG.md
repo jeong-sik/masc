@@ -8,6 +8,7 @@
 - The detailed Keeper row (`/api/v1/gate/keepers?detailed=true`) carries `turn_failure_streak`: `{count, since}`, the run of failed turns the registry already holds, while the Keeper's phase is Running, and `null` otherwise. `since` is the streak's own start and is `null` for a streak restored when the Keeper was registered again; `failing_since` also takes a heartbeat failure's start and cannot say that. No state is added (#57314).
 - The Dashboard's Pulse attention row for a failing Keeper starts with how many turns in a row have failed ("연속 실패 63회"), read from the row's `turn_failure_streak`, and says the start is not known for a streak restored when the Keeper was registered again. The order of rows is unchanged (#57315).
 - The TUI's Keeper banner says how many turns in a row a failing Keeper has failed, and says the start is not known for a streak restored when the Keeper was registered again. The count and "failing since" now come first on the banner's line, ahead of the blocker summary, so the pane's width no longer cuts them off (#57316).
+- Dashboard Infra → Logs can read one Lane Add-on installation's rows from yesterday's and today's daily log files: `GET /api/v1/dashboard/logs?installation=<id>` matches `details.installation_id`, so rare worker stderr lines stay findable after the live timeline or the ring has moved on. (#57330)
 
 ### Changed
 
@@ -18,6 +19,8 @@
 - The counter of tool calls refused because the tool catalog does not hold the
   tool is `masc_auth_unknown_tool_denials_total`; it was
   `masc_auth_strict_unknown_tool_denials_total` (#57319).
+- Eight Keeper time settings take their defaults from the runtime.toml this build carries instead of numbers in `Env_config_keeper`: `[heartbeat] interval_sec`, `snapshot_sec` and `sleep_chunk_sec`, `[turn] lane_admission_wait_budget_sec`, `[supervisor] sweep_sec`, `[wire_capture] retention_days`, and `[vision] candidate_backoff_base_sec` and `candidate_backoff_max_sec`. A workspace file without the keys gets the same values as before, and a build whose file lacks one reports an error. The settings surface shows the supervisor sweep default as `30` instead of `30.0` (#57325, #57307).
+- The Keeper lifecycle listener retry interval, the crash record drain interval and the fallback cap for provider rests are read when they are used instead of once when the module loads, so a runtime.toml value reaches them. Their defaults, 0.25, 2.0 and 900.0 seconds, come from the runtime.toml this build carries; a build whose file lacks one reports an error. The settings surface shows the drain and cap defaults as `2` and `900` instead of `2.0` and `900.0` (#57331, #57307).
 
 ### Fixed
 
@@ -37,6 +40,11 @@
   Keeper loses to another module (#57303).
 - The persistent per-Keeper memory search judges short query terms (under three code points) with the same matcher as the transient index instead of SQL `LIKE`, so both indexes give the same answer for any claim bytes and a query with about a thousand short terms no longer fails on SQLite's expression depth (#57309).
 - When a bus closes without an end event or an attempt restarts, the reply draft no longer carries narration left over from the closed bus or the restarted attempt (#57329).
+
+### Upgrade notes
+
+- `MASC_KEEPER_LANE_ADMISSION_WAIT_BUDGET_SEC`, `MASC_KEEPER_VISION_CANDIDATE_BACKOFF_BASE_SEC` and `MASC_KEEPER_VISION_CANDIDATE_BACKOFF_MAX_SEC` are no longer read. Set `[turn] lane_admission_wait_budget_sec`, `[vision] candidate_backoff_base_sec` and `[vision] candidate_backoff_max_sec` in the workspace runtime.toml instead; the settings surface lists the three as file settings (#57325, #57307).
+- `MASC_KEEPER_BOOTSTRAP_LISTENER_RETRY_INTERVAL_SEC`, `MASC_KEEPER_CRASH_PERSIST_DRAIN_INTERVAL_SEC` and `MASC_KEEPER_RATE_LIMIT_BACKOFF_CAP_SEC` are no longer read. Set `[bootstrap] listener_retry_interval_sec`, `[turn] crash_persist_drain_interval_sec` and `[heartbeat] rate_limit_backoff_cap_sec` in the workspace runtime.toml instead; the settings surface lists the three as file settings. `bootstrap` is now a reserved runtime.toml table and cannot name a provider (#57331, #57307).
 
 ## [0.83.39] - 2026-12-05
 

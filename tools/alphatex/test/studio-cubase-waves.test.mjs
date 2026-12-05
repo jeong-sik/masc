@@ -33,19 +33,26 @@ const levels = reply => [...decodeSummary(Buffer.from(reply.data, 'base64')).max
 const summaryOf = async (file, size = file.size) =>
   Buffer.from(encodeSummary(peaksSummary(await filePeaks(file)), { bytes: size, modified: file.lastModified })).toString('base64')
 
-test('a summary keeps the lowest, highest and RMS level of every 1024 frames, and a damaged one is refused', async () => {
-  const file = wave([...Array(summaryFrames).fill(0.5).flatMap(v => [v, -v]), ...Array(10).fill(0).flatMap(() => [0.25, 0.25])], { channels: 2, bits: 16 })
+test('a summary keeps the lowest, highest and RMS level of every 1024 frames and where its largest sample lies, and a damaged one is refused', async () => {
+  // A quiet block with one loud click at frame 700, then ten frames.
+  const first = Array(summaryFrames).fill(0).flatMap((_, i) => i === 700 ? [0.5, -0.5] : [0.125, -0.125])
+  const file = wave([...first, ...Array(10).fill(0).flatMap(() => [0.25, 0.25])], { channels: 2, bits: 16 })
   const bytes = encodeSummary(peaksSummary(await filePeaks(file)), { bytes: file.size, modified: 7 })
   const back = decodeSummary(bytes)
   assert.deepEqual([back.rate, back.frames, back.channels, back.file], [second, summaryFrames + 10, 2, { bytes: file.size, modified: 7 }])
   const near = values => [...values].map(v => Math.round(v * 1000) / 1000)
-  assert.deepEqual([near(back.min), near(back.max), near(back.rms)], [[-0.5, 0.25], [0.5, 0.25], [0.5, 0.25]])
-  assert.equal(bytes.length, 48 + 2 * 6)
+  assert.deepEqual([near(back.min), near(back.max), near(back.rms)], [[-0.5, 0.25], [0.5, 0.25], [0.126, 0.25]])
+  // The click lies in the 128-frame piece from 640; the last block's middle
+  // is past its ten frames, so it ends at the last one.
+  assert.deepEqual([...back.peakAt], [704, 9])
+  assert.equal(bytes.length, 48 + 2 * 8)
   const swapped = Buffer.from(bytes)
   swapped.writeInt16LE(32767, 48)
   const silent = Buffer.from(bytes)
   silent.writeUInt32LE(0, 24)
-  for (const damaged of [bytes.subarray(0, 50), Buffer.concat([Buffer.from('XXXX'), bytes.subarray(4)]), Buffer.concat([bytes, Buffer.alloc(6)]), swapped, silent]) {
+  const pastEnd = Buffer.from(bytes)
+  pastEnd.writeUInt16LE(10, 48 + 8 + 6)
+  for (const damaged of [bytes.subarray(0, 50), Buffer.concat([Buffer.from('XXXX'), bytes.subarray(4)]), Buffer.concat([bytes, Buffer.alloc(8)]), swapped, silent, pastEnd]) {
     assert.throws(() => decodeSummary(damaged))
   }
 })

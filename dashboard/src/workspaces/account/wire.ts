@@ -4,7 +4,8 @@
  * Covers:
  * - `GET /api/v1/auth/whoami`, `POST /auth/logout`
  * - `GET/POST/DELETE /api/v1/auth/pats`
- * - `GET /api/v1/auth/members` + Stack A lifecycle (`disable`, `enable`, `grant-admin`, `revoke-admin`, `DELETE`)
+ * - `GET /api/v1/auth/members` + lifecycle (`disable`, `enable`, `grant-admin`, `revoke-admin`, `DELETE`);
+ *   one person's access is in `member-access.ts`
  * - `GET/POST/DELETE /api/v1/auth/invites`
  * - `GET/POST/DELETE /api/v1/auth/allowlist`
  */
@@ -234,7 +235,7 @@ export function formatIdentity(identity: ExternalIdentity): string {
 
 // ── Members & Stack A Lifecycle Mutations (Admin-only) ──────────────────
 
-export type MemberRole = 'admin' | 'member' | 'unrecognised'
+export type MemberRole = 'admin' | 'member' | 'player' | 'unrecognised'
 export type MemberStatus = 'active' | 'disabled' | 'unrecognised'
 export type HeldChange = 'revoke' | 'disable' | 'delete' | 'unrecognised'
 
@@ -259,6 +260,19 @@ export interface MemberRecord {
 
 const KNOWN_HELD: ReadonlySet<string> = new Set(['revoke', 'disable', 'delete'])
 
+/** The role label of `Authz_invite_event.role_label`: admin, member or player. */
+export function decodeMemberRole(raw: unknown): MemberRole {
+  return raw === 'admin' || raw === 'member' || raw === 'player' ? raw : 'unrecognised'
+}
+
+export function decodeMemberStatus(raw: unknown): MemberStatus {
+  return raw === 'active' || raw === 'disabled' ? raw : 'unrecognised'
+}
+
+export function decodeHeld(raw: readonly unknown[]): HeldChange[] {
+  return raw.map((h) => (typeof h === 'string' && KNOWN_HELD.has(h) ? (h as HeldChange) : 'unrecognised'))
+}
+
 export function decodeMembersList(raw: unknown): readonly MemberRecord[] {
   if (!isRecord(raw) || !Array.isArray(raw.members)) {
     throw new Error('Invalid members payload')
@@ -271,19 +285,9 @@ export function decodeMembersList(raw: unknown): readonly MemberRecord[] {
     if (!userId) throw new Error('Member missing user_id')
     if (seen.has(userId)) throw new Error(`Duplicate member user_id: ${userId}`)
     seen.add(userId)
-    const role: MemberRole = row.role === 'admin'
-      ? 'admin'
-      : row.role === 'member'
-        ? 'member'
-        : 'unrecognised'
-    const status: MemberStatus = row.status === 'active'
-      ? 'active'
-      : row.status === 'disabled'
-        ? 'disabled'
-        : 'unrecognised'
-    const held: HeldChange[] = row.held.map((h) =>
-      typeof h === 'string' && KNOWN_HELD.has(h) ? (h as HeldChange) : 'unrecognised',
-    )
+    const role = decodeMemberRole(row.role)
+    const status = decodeMemberStatus(row.status)
+    const held = decodeHeld(row.held)
     out.push({
       userId,
       identity: decodeExternalIdentity(row.identity),

@@ -88,6 +88,10 @@ let respond_keeper_access_refusal reqd = function
   | Refused answer -> Ctx.respond reqd answer
 ;;
 
+let respond_request_authority_missing reqd =
+  respond_keeper_access_refusal reqd Request_authority_missing
+;;
+
 let decide_on_zone
       ?(forbid_query_token = false)
       ~zone
@@ -106,13 +110,23 @@ let decide_on_zone
         | Error reason -> Error (Refused (Ctx.gate_error_answer reason))
         | Ok allowed ->
           let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-          Ok (allowed, state)))
+          Ok (allowed, state, gate_req)))
+;;
+
+(* The judged request is bound to the fiber for the handler, which receives
+   the request without its credentials, and handed to [f] for a caller that
+   builds a stream's reader itself (RFC keeper-events-reach-their-readers D2). *)
+let authorize_on_zone_admitted ?forbid_query_token ~zone ~now_ms route_access request reqd f =
+  match decide_on_zone ?forbid_query_token ~zone ~now_ms route_access request with
+  | Error reason -> respond_keeper_access_refusal reqd reason
+  | Ok (allowed, state, gate_req) ->
+    let admission = Server_keeper_event_readers.admission gate_req in
+    Server_keeper_event_readers.with_admission admission (fun () -> f allowed state admission)
 ;;
 
 let authorize_on_zone ?forbid_query_token ~zone ~now_ms route_access request reqd f =
-  match decide_on_zone ?forbid_query_token ~zone ~now_ms route_access request with
-  | Error reason -> respond_keeper_access_refusal reqd reason
-  | Ok (allowed, state) -> f allowed state
+  authorize_on_zone_admitted ?forbid_query_token ~zone ~now_ms route_access request reqd
+    (fun allowed state (_ : Server_keeper_event_readers.admission) -> f allowed state)
 ;;
 
 let with_human_member reqd ~on_member =
@@ -369,13 +383,13 @@ let decide_keeper_subpath ~scope ~keeper request =
     in
     (match decide_on_zone ~zone ~now_ms:(now_ms ()) route_access request with
      | Error reason -> Error reason
-     | Ok (Auth_gate.Authenticated caller, authz_state) ->
+     | Ok (Auth_gate.Authenticated caller, authz_state, (_ : Auth_gate.request)) ->
        if not (Ctx.check_keeper_access ~state:authz_state ~caller ~scope ~keeper)
        then Error (Refused (Ctx.refused Login_routes.Forbidden_403 "caller is not authorized for this Keeper"))
        else if is_unsafe && not (pat_allows_keeper_mutation caller)
        then Error (Refused (Ctx.gate_error_answer Auth_gate.Pat_scope_lacks_own_keeper))
        else Ok (caller, authz_state)
-     | Ok ((Auth_gate.Anonymous | Auth_gate.Judged_by_route), _) ->
+     | Ok ((Auth_gate.Anonymous | Auth_gate.Judged_by_route), _, (_ : Auth_gate.request)) ->
        Error (Refused (Ctx.gate_error_answer Auth_gate.Credential_required)))
 ;;
 

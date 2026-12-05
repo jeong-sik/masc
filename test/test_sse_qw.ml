@@ -16,7 +16,7 @@ let register_exn ~credential:auth session_id ~last_event_id =
   let (_ : Session.McpSessionStore.mcp_session) =
     Session.McpSessionStore.get_or_create ~id:session_id ()
   in
-  match Sse.register ~on_disconnect:ignore ~credential:auth session_id ~last_event_id with
+  match Sse.register ~may_read:(fun _ -> true) ~on_disconnect:ignore ~credential:auth session_id ~last_event_id with
   | Ok result -> result
   | Error e ->
       Alcotest.fail

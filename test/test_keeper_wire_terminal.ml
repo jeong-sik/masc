@@ -1110,7 +1110,7 @@ let test_a_queue_cancel_sends_each_member_its_cancelled_end () =
   let ids = [ "op-queue-cancel-a"; "op-queue-cancel-b" ] in
   let observed = ref [] in
   let sub_id = "test-queue-cancel-observer" in
-  Sse.subscribe_external ~id:sub_id ~callback:(fun ev -> observed := ev :: !observed) ();
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id:sub_id ~callback:(fun ev -> observed := ev :: !observed) ();
   let sinks =
     List.map (fun operation_id ->
       let received, sink = collect_sink () in
@@ -1172,7 +1172,7 @@ let test_a_cancel_after_a_cut_turn_closes_its_items_first () =
   let closing = [ "TEXT_MESSAGE_END"; "TOOL_CALL_END"; "RUN_FINISHED" ] in
   let observed = ref [] in
   let sub_id = "test-cut-turn-observer" in
-  Sse.subscribe_external ~id:sub_id ~callback:(fun ev -> observed := ev :: !observed) ();
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id:sub_id ~callback:(fun ev -> observed := ev :: !observed) ();
   let received, sink = collect_sink () in
   let unregister =
     Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
@@ -1241,7 +1241,7 @@ let test_a_rerun_after_a_cut_turn_closes_its_items_live () =
     ];
   let observed = ref [] in
   let sub_id = "test-rerun-after-cut-observer" in
-  Sse.subscribe_external ~id:sub_id ~callback:(fun ev -> observed := ev :: !observed) ();
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id:sub_id ~callback:(fun ev -> observed := ev :: !observed) ();
   let received, sink = collect_sink () in
   let unregister =
     Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
@@ -1307,7 +1307,7 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
   in
   let sse_received = ref [] in
   let sub_id = "test-connector-observer-live" in
-  Sse.subscribe_external ~id:sub_id
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id:sub_id
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
   let sink_received = ref [] in
   let unregister_sink =
@@ -1413,7 +1413,7 @@ let test_connector_bus_projects_batch_members_and_settles_interruption () =
   in
   let sse_received = ref [] in
   let sub_id = "test-connector-batch-observer" in
-  Sse.subscribe_external ~id:sub_id
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id:sub_id
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external sub_id) @@ fun () ->
   let events =
@@ -1478,7 +1478,7 @@ let test_dashboard_and_unrouted_buses_skip_on_publish_projection () =
   let keeper_name = "no-on-publish" in
   let sse_received = ref [] in
   let sub_id = "test-no-on-publish-observer" in
-  Sse.subscribe_external ~id:sub_id
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id:sub_id
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external sub_id) @@ fun () ->
   List.iter (fun (label, channel) ->
@@ -1510,7 +1510,7 @@ let test_connector_bus_masks_internal_event_error_detail () =
   let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id:op_str () in
   let sse_received = ref [] in
   let sub_id = "test-connector-error-mask" in
-  Sse.subscribe_external ~id:sub_id
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id:sub_id
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external sub_id) @@ fun () ->
   let events =
@@ -1547,7 +1547,7 @@ let test_connector_delivery_failure_ends_the_run_after_the_turn_finished () =
   let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id:op_str () in
   let sse_received = ref [] in
   let sub_id = "test-connector-delivery-fail" in
-  Sse.subscribe_external ~id:sub_id
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id:sub_id
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
   let received, sink = collect_sink () in
   let unregister_sink =

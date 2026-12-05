@@ -17,7 +17,7 @@ let ag_ui_event_of_masc_event (delivery : Sse.delivery) =
 
 let presence_session_id raw_session_id = "presence:" ^ raw_session_id
 
-let handle_ag_ui_events ~deps request reqd =
+let handle_ag_ui_events ~deps ~may_read request reqd =
   let origin = deps.get_origin request in
   let session_id = Mcp_session.get_or_generate (get_session_id_any request) in
   let protocol_version = get_protocol_version_for_session ~session_id request in
@@ -42,7 +42,7 @@ let handle_ag_ui_events ~deps request reqd =
               let owned_info : sse_conn_info option Atomic.t = Atomic.make None in
               let disconnected = Atomic.make false in
               (match
-                 Sse.register ~kind:Sse.Observer ~credential session_id
+                 Sse.register ~kind:Sse.Observer ~may_read ~credential session_id
                    ~last_event_id:(Option.value ~default:0 last_event_id)
                    ~on_disconnect:(fun removal ->
                      Atomic.set disconnected true;
@@ -101,7 +101,7 @@ let handle_ag_ui_events ~deps request reqd =
                                 (* No AG-UI client reads a replay gap yet, so
                                    only the deliveries are sent. *)
                                 (Sse.replay_after_for_session
-                                   ~client_id ~session_id ~kind:Sse.Observer last_id).Sse.deliveries
+                                   ~client_id ~may_read ~session_id ~kind:Sse.Observer last_id).Sse.deliveries
                               | None -> []
                             in
                             drain_sse info ~prime ~replay
@@ -117,7 +117,7 @@ let handle_ag_ui_events ~deps request reqd =
                             Log.Server.error "ag-ui drain loop error: %s"
                               (Printexc.to_string exn)))))))
 
-let handle_presence_events ~deps request reqd =
+let handle_presence_events ~deps ~may_read request reqd =
   let origin = deps.get_origin request in
   let raw_session_id = Mcp_session.get_or_generate (get_session_id_any request) in
   let session_id = presence_session_id raw_session_id in
@@ -136,7 +136,7 @@ let handle_presence_events ~deps request reqd =
           let owned_info : sse_conn_info option Atomic.t = Atomic.make None in
           let disconnected = Atomic.make false in
           (match
-             Sse.register ~kind:Sse.Presence ~credential session_id ~last_event_id:0
+             Sse.register ~kind:Sse.Presence ~may_read ~credential session_id ~last_event_id:0
                ~on_disconnect:(fun removal ->
                  Atomic.set disconnected true;
                  stop_removed_sse_conn ~session_id owned_info removal)

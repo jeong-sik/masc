@@ -36,7 +36,7 @@ let field_of_frame ~field frame =
 let hearing ~event ~field ~who ~read f =
   let id = Printf.sprintf "operator-asks-announce-%d-%s" (Unix.getpid ()) event in
   let heard = ref [] in
-  Sse.subscribe_external ~id
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id
     ~callback:(fun (ev : Sse.external_event) ->
       match field_of_frame ~field ev.Sse.ext_frame with
       | Some (name, value) when String.equal name event && String.equal value who ->

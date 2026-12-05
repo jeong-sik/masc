@@ -1,0 +1,16 @@
+;; What a hub event is about (RFC keeper-events-reach-their-readers D1).
+;;
+;; The hub and the producers that reach it through a hook both name a topic,
+;; and the producers do not call the hub, so the topic lives below both of
+;; them. It knows an engine name and nothing about sessions.
+
+(include_subdirs no)
+
+(library
+ (name masc_sse_about)
+ (public_name masc.sse_about)
+ (modules sse_about)
+ (wrapped false)
+ (flags
+  (:standard -w +4 -w +33 -w +37))
+ (libraries masc.auth))

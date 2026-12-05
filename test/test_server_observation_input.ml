@@ -11,7 +11,7 @@ module Telemetry = Dashboard_agent_core_bridge
 let root = "/tmp/masc-observation-input"
 
 let event payload : Sse.external_event =
-  { ext_payload = payload; ext_frame = ""; ext_event_id = 1 }
+  { ext_payload = payload; ext_frame = ""; ext_event_id = 1; ext_about = Sse.About.Workspace }
 ;;
 
 let test_exact_input_identities () =
@@ -267,7 +267,7 @@ let test_nonexternal_boundary_and_release () =
   Eio_main.run (fun _env ->
     let current = ref [] and external_calls = ref 0 in
     let external_id = "observation-input-external-boundary" in
-    Sse.subscribe_external ~id:external_id
+    Sse.subscribe_external ~may_read:(fun _ -> true) ~id:external_id
       ~callback:(fun _ -> incr external_calls) ();
     Fun.protect ~finally:(fun () -> Sse.unsubscribe_external external_id) (fun () ->
       Eio.Switch.run (fun sw ->

@@ -570,7 +570,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                                       ~protocol_version
                                       "Internal server error")))))))
 
-let serve_get_mcp ~deps ~profile ~sse_kind ~caller request reqd =
+let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
   if not (deps.is_ready ()) then
     respond_not_ready ~deps request reqd
   else
@@ -846,12 +846,13 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller request reqd =
                match standalone_observer_instance with
                | Some observer_instance_id ->
                  Sse.register_standalone_observer_with_client ~credential
-                    ~observer_instance_id
+                    ~observer_instance_id ~may_read
                     ~admit:(fun credential ->
                       check_standalone_observer_connect_guard ~observer_instance_id ~credential)
                     ~on_disconnect session_id ~last_event_id
                | None ->
                  Sse.register_session_with_client ~kind:session_kind ~credential ?observer_instance_id
+                    ~may_read
                     ~admit:(fun _credential -> check_sse_connect_guard session_id)
                     ~on_disconnect session_id ~last_event_id)
            with
@@ -902,7 +903,7 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller request reqd =
               let replay =
                 Option.map
                   (Sse.replay_after_for_session
-                     ?observer_instance_id ~client_id ~session_id ~kind:session_kind)
+                     ?observer_instance_id ~client_id ~may_read ~session_id ~kind:session_kind)
                   last_event_id
               in
               let observer_headers =
@@ -1048,9 +1049,9 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller request reqd =
               session_id client_count Sse.max_clients))))))))
 
 
-let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = `Agent_stream) request reqd =
+let handle_get_mcp ~deps ~may_read ?(profile = Full) ?(sse_kind = `Agent_stream) request reqd =
   let serve caller =
-    serve_get_mcp ~deps ~profile ~sse_kind ~caller request reqd
+    serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd
   in
   match profile with
   | Full | Managed_agent | Operator_remote -> serve (Ok deps.principal)

@@ -378,12 +378,12 @@ let test_store_and_deadline_publish_sse () =
         let register path session_id =
           let auth = Masc_test_deps.sse_credential "pending-confirm-test" in
           ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
-          match Masc.Sse.register ~kind:Observer ~on_disconnect:ignore ~credential:auth session_id ~last_event_id:0 with
+          match Masc.Sse.register ~may_read:(fun _ -> true) ~kind:Observer ~on_disconnect:ignore ~credential:auth session_id ~last_event_id:0 with
           | Ok (_, stream) -> stream
           | Error error -> fail (Masc.Sse.registration_error_to_string error) in
         let current_stream = register base_path current_session in
         let external_calls = ref 0 in
-        Masc.Sse.subscribe_external ~id:external_id
+        Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:external_id
           ~callback:(fun _ -> incr external_calls) ();
         let receive stream =
           Eio.Time.with_timeout_exn clock 5.0 (fun () -> Masc.Sse.take_delivery stream) in
@@ -428,7 +428,7 @@ let test_store_and_deadline_publish_sse () =
           check bool "uncleared expiry does not emit twice" true
             (Option.is_none (Masc.Sse.take_delivery_nonblocking current_stream));
           check int "no external subscriber callback" 0 !external_calls;
-          let replay = Masc.Sse.replay_after_for_session
+          let replay = Masc.Sse.replay_after_for_session ~may_read:(fun _ -> true)
             ~session_id:current_session ~kind:Observer before_id in
           check bool "write and deadline are replayed" true
             (List.exists (fun event -> event.Masc.Sse.event_id = written.event_id) replay.deliveries

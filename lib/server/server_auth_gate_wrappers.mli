@@ -27,6 +27,20 @@ val authorize_on_zone
   -> (Auth_gate.allowed -> Authz_state.t -> unit)
   -> unit
 
+val authorize_on_zone_admitted
+  :  ?forbid_query_token:bool
+  -> zone:Authz_zone.t
+  -> now_ms:int
+  -> Route_access.t
+  -> Httpun.Request.t
+  -> Http_reqd.t
+  -> (Auth_gate.allowed -> Authz_state.t -> Server_keeper_event_readers.admission -> unit)
+  -> unit
+(** As {!authorize_on_zone}, and hands [f] the request it judged with the
+    route access, from which a stream builds its reader function
+    ({!Server_keeper_event_readers.may_read}). Both bind that admission to
+    the fiber that runs [f] ({!Server_keeper_event_readers.current}). *)
+
 (** Respond with 503 [{"error": sentence, "code": "server_booting", "step": step}]
     and [Retry-After: 1]. [step] is the current {!Startup_progress.step} word. *)
 val respond_engine_starting : Http_reqd.t -> unit
@@ -64,6 +78,10 @@ val decide_keeper_subpath
     response or charging another rate-limit unit. *)
 
 val respond_keeper_access_refusal : Http_reqd.t -> keeper_access_refusal -> unit
+
+val respond_request_authority_missing : Http_reqd.t -> unit
+(** 500: a handler behind a zone gate found no admitted request bound to its
+    fiber. Only a wiring fault reaches it, so the client is not told to retry. *)
 
 val authorize_keeper_subpath
   :  scope:Server_auth_context.keeper_access_scope

@@ -600,6 +600,7 @@
   test_workspace_message_seq_resume
   test_domain_pool
   test_sse
+  test_sse_keeper_topics
   test_graphql_api
   test_session
   test_progress
@@ -955,6 +956,7 @@
   test_workspace_message_seq_resume
   test_domain_pool
   test_sse
+  test_sse_keeper_topics
   test_graphql_api
   test_session
   test_progress

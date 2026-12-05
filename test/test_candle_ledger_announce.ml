@@ -42,7 +42,7 @@ let test_ledger_appends_announce_their_keepers () =
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     let heard = ref [] and ledger_changes = ref 0 in
     let id = "candle-ledger-announce" in
-    Sse.subscribe_external ~id
+    Sse.subscribe_external ~may_read:(fun _ -> true) ~id
       ~callback:(fun (sse : Sse.external_event) ->
         match
           Json_util.assoc_string_opt "type" sse.ext_payload,
@@ -89,7 +89,7 @@ let test_receipt_projection_has_its_own_event () =
     Eio.Switch.run @@ fun sw ->
     let ledger_events = ref 0 and receipts = Eio.Stream.create max_int in
     let id = "candle-receipt-events" in
-    Sse.subscribe_external ~id ~callback:(fun (sse : Sse.external_event) ->
+    Sse.subscribe_external ~may_read:(fun _ -> true) ~id ~callback:(fun (sse : Sse.external_event) ->
       match sse.ext_payload with
       | `Assoc fields when List.assoc_opt "type" fields = Some (`String Workspace_dataset_event.event_type) ->
         (match Workspace_dataset_event.of_fields fields with

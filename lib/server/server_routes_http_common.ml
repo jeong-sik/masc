@@ -229,23 +229,27 @@ let mcp_transport_http_deps ~admitted ?handle_request_override ()
     principal = admitted;
   }
 
+(* [may_read] judges the request this gate admitted again on every call
+   (RFC keeper-events-reach-their-readers D2); a stream registers it with the
+   hub. *)
 let with_multi_account_mcp_gate ~access request reqd ~on_authorized =
   match Runtime_account_access.current_multi_account_zone () with
   | None -> Server_auth_gate_wrappers.respond_engine_starting reqd
   | Some (zone, now_ms) ->
-    Server_auth_gate_wrappers.authorize_on_zone
+    Server_auth_gate_wrappers.authorize_on_zone_admitted
       ~forbid_query_token:true
       ~zone
       ~now_ms:(now_ms ())
       access
       request
       reqd
-      (fun allowed authz_state ->
+      (fun allowed authz_state admission ->
         match allowed with
         | Auth_gate.Authenticated caller ->
           let principal = principal_of_auth_gate_caller caller in
+          let may_read = Server_keeper_event_readers.may_read admission in
           Server_auth_context.with_caller ~caller ~state:authz_state (fun () ->
-            on_authorized ~principal)
+            on_authorized ~principal ~may_read)
         | Auth_gate.Anonymous | Auth_gate.Judged_by_route ->
           Server_auth_context.respond
             reqd
@@ -257,9 +261,9 @@ let handle_get_mcp ?(profile = Server_mcp_transport_http.Full) ?sse_kind
     ~access:(mcp_profile_access profile)
     request
     reqd
-    ~on_authorized:(fun ~principal ->
+    ~on_authorized:(fun ~principal ~may_read ->
       let deps = mcp_transport_http_deps ~admitted:principal () in
-      Server_mcp_transport_http.handle_get_mcp ~deps ~profile ?sse_kind request reqd)
+      Server_mcp_transport_http.handle_get_mcp ~deps ~may_read ~profile ?sse_kind request reqd)
 
 let handle_unified_post_mcp
     ?person_installation
@@ -394,7 +398,7 @@ let handle_delete_mcp ?(profile = Server_mcp_transport_http.Full) request reqd =
     ~access:(mcp_profile_access profile)
     request
     reqd
-    ~on_authorized:(fun ~principal ->
+    ~on_authorized:(fun ~principal ~may_read:(_ : Sse.About.t -> bool) ->
       let deps = mcp_transport_http_deps ~admitted:principal () in
       Server_mcp_transport_http.handle_delete_mcp ~deps ~profile request reqd)
 
@@ -403,18 +407,18 @@ let handle_ag_ui_events request reqd =
     ~access:Route_access.Read_auth
     request
     reqd
-    ~on_authorized:(fun ~principal ->
+    ~on_authorized:(fun ~principal ~may_read ->
       let deps = mcp_transport_http_deps ~admitted:principal () in
-      Server_mcp_transport_http.handle_ag_ui_events ~deps request reqd)
+      Server_mcp_transport_http.handle_ag_ui_events ~deps ~may_read request reqd)
 
 let handle_presence_events request reqd =
   with_multi_account_mcp_gate
     ~access:Route_access.Read_auth
     request
     reqd
-    ~on_authorized:(fun ~principal ->
+    ~on_authorized:(fun ~principal ~may_read ->
       let deps = mcp_transport_http_deps ~admitted:principal () in
-      Server_mcp_transport_http.handle_presence_events ~deps request reqd)
+      Server_mcp_transport_http.handle_presence_events ~deps ~may_read request reqd)
 
 (* Cached + offloaded dashboard read response.
 

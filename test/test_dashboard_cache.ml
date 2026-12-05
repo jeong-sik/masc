@@ -50,7 +50,7 @@ let test_reentrant_broadcast_tracks_commit_order () =
   let second = `Assoc [ "test_nonce", `Int nonce; "value", `String "second" ] in
   let subscriber = "dashboard-cache-reentrant-" ^ string_of_int nonce in
   let reentered = Atomic.make false in
-  Sse.subscribe_external ~id:subscriber ~callback:(fun event ->
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber ~callback:(fun event ->
     if Json_util.assoc_member_opt "payload" event.Sse.ext_payload = Some first
        && Atomic.compare_and_set reentered false true then
       Server_dashboard_http_execution_surfaces.broadcast_operator_digest second) ();
@@ -75,7 +75,7 @@ let test_reentrant_unchanged_broadcast_is_deduplicated () =
   let payload = `Assoc [ "test_nonce", `Int nonce; "value", `String "same" ] in
   let subscriber = "dashboard-cache-echo-" ^ string_of_int nonce in
   let calls = ref 0 in
-  Sse.subscribe_external ~id:subscriber ~callback:(fun event ->
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber ~callback:(fun event ->
     if Json_util.assoc_member_opt "payload" event.Sse.ext_payload = Some payload then begin
       incr calls;
       if !calls < 4 then
@@ -165,7 +165,7 @@ let test_disconnect_reentry_preserves_latest_commit ~env () =
   let auth = Masc_test_deps.sse_credential "dashboard-cache-test" in
   let register ?(on_disconnect = ignore) session_id =
     ignore (Session.McpSessionStore.get_or_create ~id:session_id ());
-    match Sse.register ~kind:Observer ~on_disconnect ~credential:auth session_id
+    match Sse.register ~may_read:(fun _ -> true) ~kind:Observer ~on_disconnect ~credential:auth session_id
             ~last_event_id:(Sse.current_id ()) with
     | Ok _ -> ()
     | Error error -> Alcotest.fail (Sse.registration_error_to_string error)
@@ -628,7 +628,7 @@ let test_task_mutation_wakes_health_before_slow_subscriber ~clock () =
   in
   let generation_at_health = ref None in
   let observed = ref None in
-  Masc.Sse.subscribe_external ~id:subscriber
+  Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber
     ~callback:(fun (event : Masc.Sse.external_event) ->
       if Yojson.Safe.Util.member "type" event.ext_payload = `String "execution_snapshot" then (
         Eio.Promise.resolve mark_entered ();
@@ -684,7 +684,7 @@ let test_task_mutation_preserves_health_cancellation () =
   let generation_before =
     Server_dashboard_http_execution_surfaces.For_testing.execution_publication_generation ~owner:execution_test_owner ()
   in
-  Masc.Sse.subscribe_external ~id:subscriber
+  Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber
     ~callback:(fun (event : Masc.Sse.external_event) ->
       if Yojson.Safe.Util.member "type" event.ext_payload = `String "execution_snapshot"
       then incr deliveries) ();

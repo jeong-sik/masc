@@ -13,11 +13,14 @@
 
 val handle_ag_ui_events :
   deps:Server_mcp_transport_http_types.deps ->
+  may_read:(Sse.About.t -> bool) ->
   Httpun.Request.t ->
   Http_reqd.t ->
   unit
-(** [handle_ag_ui_events ~deps request reqd] handles
-    [GET /ag-ui/events].
+(** [handle_ag_ui_events ~deps ~may_read request reqd] handles
+    [GET /ag-ui/events]. [may_read] is the stream's reader function, used for
+    its live deliveries and its replay
+    ({!Server_keeper_event_readers.may_read}).
 
     {1 Lifecycle}
 
@@ -68,11 +71,12 @@ val handle_ag_ui_events :
 
 val handle_presence_events :
   deps:Server_mcp_transport_http_types.deps ->
+  may_read:(Sse.About.t -> bool) ->
   Httpun.Request.t ->
   Http_reqd.t ->
   unit
-(** [handle_presence_events ~deps request reqd] handles
-    [GET /events/presence].
+(** [handle_presence_events ~deps ~may_read request reqd] handles
+    [GET /events/presence]. [may_read] is the stream's reader function.
 
     The stream registers a {!Sse.Presence} session under a namespaced
     session id so the dashboard can keep its durable [/mcp] observer

@@ -1268,7 +1268,7 @@ let test_submit_is_nonblocking_and_exactly_deduplicated () =
       Keeper_approval.Audit.For_testing.reset_store ();
       cleanup_dir base_path)
     (fun () ->
-       Masc.Sse.subscribe_external
+       Masc.Sse.subscribe_external ~may_read:(fun _ -> true)
          ~id:subscriber_id
          ~callback:(fun (event : Masc.Sse.external_event) ->
            sse_frames := event.Masc.Sse.ext_frame :: !sse_frames)
@@ -7076,7 +7076,7 @@ let test_audit_append_failure_keeps_resolution_rule_and_grant_committed () =
        in
        let audit_frames = ref [] in
        let subscriber_id = "approval-audit-append-failure" in
-       Masc.Sse.subscribe_external
+       Masc.Sse.subscribe_external ~may_read:(fun _ -> true)
          ~id:subscriber_id
          ~callback:(fun (event : Masc.Sse.external_event) ->
            audit_frames := event.Masc.Sse.ext_frame :: !audit_frames)
@@ -7168,7 +7168,7 @@ let test_cancelled_audit_observation_preserves_committed_allow () =
        ignore (install_exn ~base_path);
        Keeper_approval.Audit.For_testing.set_append_jsonl
          (fun _path _json -> failwith "deterministic audit append failure");
-       Masc.Sse.subscribe_external
+       Masc.Sse.subscribe_external ~may_read:(fun _ -> true)
          ~id:subscriber_id
          ~callback:(fun _ ->
            raise
@@ -7844,7 +7844,7 @@ let test_approval_waiting_invalidation_follows_committed_state () =
           | Error error -> Alcotest.fail
               (Masc.Keeper_approval_queue_result.storage_error_to_string error) in
         health_counts := List.length entries :: !health_counts);
-      Sse.subscribe_external ~id:subscriber
+      Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber
         ~callback:(collect events) ();
       let input = `Assoc [ "target", `String "observe" ] in
       let approval_id = submit ~base_path ~keeper_name ~input in
@@ -7862,7 +7862,7 @@ let test_approval_waiting_invalidation_follows_committed_state () =
         (List.rev !events |> List.map Yojson.Safe.Util.to_string);
       Waiting.install_health_change_observer (fun ~base_path:_ ->
         raise (Eio.Cancel.Cancelled Exit));
-      Sse.subscribe_external ~id:"approval-waiting-cancel"
+      Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"approval-waiting-cancel"
         ~callback:(fun (event : Sse.external_event) ->
           if Yojson.Safe.Util.member "type" event.ext_payload
              = `String "keeper_waiting_inventory_changed" then (

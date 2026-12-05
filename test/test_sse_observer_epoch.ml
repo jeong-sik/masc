@@ -20,7 +20,7 @@ let with_observer f =
           Wire.negotiate_observer ~instance_id ~current_event_id:(Sse.current_id ())
             ~headers ~last_event_id
         in
-        match Sse.register ~kind:Sse.Observer ~on_disconnect:ignore ~credential:auth session_id
+        match Sse.register ~may_read:(fun _ -> true) ~kind:Sse.Observer ~on_disconnect:ignore ~credential:auth session_id
                 ~last_event_id:(Option.value ~default:0 cursor) with
         | Error error -> fail (Sse.registration_error_to_string error)
         | Ok (_, stream) -> handshake, cursor, stream
@@ -73,7 +73,7 @@ let test_same_instance_replays_disconnected_tool_result () =
       match cursor with
       | None -> fail "same-instance cursor lost"
       | Some event_id ->
-        let replay = Sse.replay_after_for_session ~session_id ~kind:Sse.Observer event_id in
+        let replay = Sse.replay_after_for_session ~may_read:(fun _ -> true) ~session_id ~kind:Sse.Observer event_id in
         check bool "nothing expired past the cursor" true (replay.Sse.continuity = Sse.Continuous);
         replay.Sse.deliveries
     in
@@ -132,7 +132,7 @@ let test_account_observers_reach_no_session () =
     Fun.protect
       ~finally:(fun () -> unsubscribe (); Sse.unsubscribe_external external_id)
       (fun () ->
-        Sse.subscribe_external ~observer_instance_id:"instance-a" ~id:external_id
+        Sse.subscribe_external ~may_read:(fun _ -> true) ~observer_instance_id:"instance-a" ~id:external_id
           ~callback:(fun (event : Sse.external_event) ->
             external_events := event.ext_payload :: !external_events)
           ();
@@ -151,7 +151,7 @@ let test_account_observers_reach_no_session () =
           List.map (fun (delivery : Sse.delivery) -> delivery.payload) replay.Sse.deliveries
         in
         check bool "the session's replay leaves the private row out" true
-          (payloads (Sse.replay_after_for_session ~session_id ~kind:Sse.Observer before)
+          (payloads (Sse.replay_after_for_session ~may_read:(fun _ -> true) ~session_id ~kind:Sse.Observer before)
            = [ shared ]);
         check bool "the account observer replay has both" true
           (payloads (Sse.replay_after_for_account_observer ~observer_instance_id:"instance-a" before)
@@ -168,7 +168,7 @@ let delivery ~event_id ~emitted_at =
   ; frame = Wire.format_event_yojson ~id:event_id payload
   ; payload
   ; emitted_at
-  ; audience = Sse.Broadcast_audience Sse.Observers
+  ; audience = Sse.Broadcast_audience { target = Sse.Observers; about = Sse.About.Workspace }
   }
 ;;
 
@@ -183,7 +183,7 @@ let with_empty_buffer f =
 ;;
 
 let continuity after =
-  (Sse.replay_after_for_session ~session_id:"gap-observer" ~kind:Sse.Observer after).Sse.continuity
+  (Sse.replay_after_for_session ~may_read:(fun _ -> true) ~session_id:"gap-observer" ~kind:Sse.Observer after).Sse.continuity
 ;;
 
 (* The buffer keeps [MASC_SSE_REPLAY_BUFFER_SIZE] events (1000 at most), so
@@ -213,7 +213,7 @@ let test_age_eviction_is_a_gap () =
     check (list int) "the kept event is still replayed" [ 6 ]
       (List.map
          (fun (event : Sse.delivery) -> event.event_id)
-         (Sse.replay_after_for_session ~session_id:"gap-observer" ~kind:Sse.Observer 3).Sse.deliveries))
+         (Sse.replay_after_for_session ~may_read:(fun _ -> true) ~session_id:"gap-observer" ~kind:Sse.Observer 3).Sse.deliveries))
 ;;
 
 let test_a_gap_reaches_the_observer_headers () =

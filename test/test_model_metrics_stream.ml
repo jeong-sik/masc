@@ -30,7 +30,8 @@ let event topic =
   { Masc.Sse.ext_frame = "";
     ext_payload = `Assoc (["type", `String Masc.Workspace_dataset_event.event_type;
       "dataset", `String "dashboard_observation"] @ fields);
-    ext_event_id = 1 }
+    ext_event_id = 1;
+    ext_about = Masc.Sse.About.Workspace }
 
 let test_cold_and_subsequent_direct_reads () = with_workspace (fun config ->
   let now = Unix.gettimeofday () in
@@ -100,7 +101,7 @@ let test_subscribe_read_and_retirement () = with_workspace (fun config ->
   let id = "test-model-query-debt" in
   let owed = ref false in
   Fun.protect ~finally:(fun () -> Masc.Sse.unsubscribe_external id) (fun () ->
-    Masc.Sse.subscribe_external ~id
+    Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id
       ~callback:(fun event -> if Stream.is_invalidation event then owed := true) ();
     let kept, initial = read config ~now Kept.empty in
     append config (row ~id:"after-first-read" ~at:now);
@@ -143,7 +144,7 @@ let test_late_rest_admission_notifies_expiry ~warmer_had_deadline () =
     let notices = ref [] in
     let accepted_body = ref None in
     let id = "test-late-model-metrics-response" in
-    Masc.Sse.subscribe_external ~id
+    Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id
       ~callback:(fun event ->
         if Stream.is_invalidation event then notices := !accepted_body :: !notices) ();
     Fun.protect ~finally:(fun () -> Masc.Sse.unsubscribe_external id) (fun () ->

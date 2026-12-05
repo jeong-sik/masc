@@ -1022,7 +1022,7 @@ let test_turn () =
           (List.length
              (List.filter_map
                 of_her_keeper
-                (Sse.replay_after_for_session
+                (Sse.replay_after_for_session ~may_read:(fun _ -> true)
                    ~observer_instance_id:"turn-test"
                    ~session_id:"turn-test-hub-session"
                    ~kind:Sse.Observer

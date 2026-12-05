@@ -24,7 +24,7 @@ let with_observed_backlog ?before_backlog_announce test =
       Workspace_dataset_event.install_store_observers ?before_backlog_announce ();
       let heard = ref 0 in
       let id = "backlog-announce" in
-      Sse.subscribe_external ~id
+      Sse.subscribe_external ~may_read:(fun _ -> true) ~id
         ~callback:(fun (event : Sse.external_event) ->
           match event.ext_payload with
           | `Assoc fields

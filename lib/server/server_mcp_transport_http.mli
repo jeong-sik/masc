@@ -160,6 +160,7 @@ val handle_post_mcp :
   unit
 val handle_get_mcp :
   deps:deps ->
+  may_read:(Sse.About.t -> bool) ->
   ?profile:tool_profile ->
   ?sse_kind:[ `Agent_stream | `Observer ] ->
   Httpun.Request.t ->
@@ -168,7 +169,9 @@ val handle_get_mcp :
 (** An authenticated Observer without a session header, query or cookie uses
     a fresh server-generated connection id, scoped to the admitted workspace.
     It does not initialize an MCP session. Supplied session ids and other
-    stream kinds keep the initialized-session registration checks. *)
+    stream kinds keep the initialized-session registration checks.
+    [may_read] is the stream's reader function, registered with the hub and
+    used for its replay ({!Server_keeper_event_readers.may_read}). *)
 val handle_delete_mcp :
   deps:deps ->
   ?profile:tool_profile ->
@@ -176,9 +179,9 @@ val handle_delete_mcp :
   Http_reqd.t ->
   unit
 val handle_ag_ui_events :
-  deps:deps -> Httpun.Request.t -> Http_reqd.t -> unit
+  deps:deps -> may_read:(Sse.About.t -> bool) -> Httpun.Request.t -> Http_reqd.t -> unit
 val handle_presence_events :
-  deps:deps -> Httpun.Request.t -> Http_reqd.t -> unit
+  deps:deps -> may_read:(Sse.About.t -> bool) -> Httpun.Request.t -> Http_reqd.t -> unit
 
 module For_testing : sig
   val with_disconnect_hook :

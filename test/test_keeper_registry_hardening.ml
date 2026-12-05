@@ -170,7 +170,7 @@ let hearing_row_signals ~base_path f =
     (Digest.to_hex (Digest.string base_path)) in
   let heard = ref [] in
   if not (Sys.file_exists base_path) then Unix.mkdir base_path 0o755;
-  Masc.Sse.subscribe_external ~id
+  Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id
     ~callback:(fun (event : Masc.Sse.external_event) ->
       match
         Json_util.assoc_string_opt "type" event.ext_payload,

@@ -2418,7 +2418,7 @@ let test_once_replay_publishes_what_a_raising_publication_did_not () =
 let test_durable_enqueue_waiting_event_is_sent_once () =
   with_temp_dir "keeper-queue-waiting-event" (fun base_path ->
     let events = ref 0 in
-    Masc.Sse.subscribe_external ~id:"queue-waiting-event"
+    Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"queue-waiting-event"
       ~callback:(fun (event : Masc.Sse.external_event) ->
         if Json_util.assoc_string_opt "type" event.ext_payload
            = Some "keeper_waiting_inventory_changed"

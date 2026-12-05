@@ -12,7 +12,7 @@ let test_dead_subscriber_auto_removed () =
     let alive = ref true in
     let received = ref 0 in
     let sub_id = "integration-test-dead" in
-    Masc.Sse.subscribe_external ~id:sub_id
+    Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:sub_id
       ~is_alive:(fun () -> !alive)
       ~callback:(fun _ev -> incr received)
       ();

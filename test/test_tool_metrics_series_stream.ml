@@ -9,7 +9,8 @@ let event topic =
       (["type", `String Masc.Workspace_dataset_event.event_type;
         "dataset", `String (Masc.Workspace_dataset_event.dataset_name
           (Masc.Workspace_dataset_event.Dashboard_observation payload))] @ fields)
-  ; ext_event_id = 1 }
+  ; ext_event_id = 1
+  ; ext_about = Masc.Sse.About.Workspace }
 
 let test_invalidation_uses_typed_topic () =
   Alcotest.(check bool) "metric writer accepted" true (Stream.is_invalidation (event `Tool_metrics));
@@ -28,7 +29,7 @@ let test_source_notification_wakes_until_withdrawn () =
     Masc.Sse.unsubscribe_external id;
     Fs_compat.remove_tree base_path) (fun () ->
     let seen = ref 0 in
-    Masc.Sse.subscribe_external ~id
+    Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id
       ~callback:(fun notification -> if Stream.is_invalidation notification then incr seen) ();
     Masc.Workspace_dataset_event.announce_dashboard_observation
       ~scope:`Workspace `Tool_metrics;

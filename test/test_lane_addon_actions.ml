@@ -916,7 +916,7 @@ let test_observation_commit_announces_lane_inventory () = with_fixture (fun cloc
   Runtime.For_testing.with_inventory_change_observer Server_lane_inventory.refresh (fun () ->
   let heard = ref [] in
   let subscription = "lane-inventory-announce" in
-  Sse.subscribe_external
+  Sse.subscribe_external ~may_read:(fun _ -> true)
     ~id:subscription
     ~callback:(fun (event : Sse.external_event) ->
       match event.ext_payload with
@@ -968,7 +968,7 @@ let test_private_addon_events_are_scoped_to_their_readers () =
   let subscription = "private-addon-external-" ^ string_of_int (Random.bits ()) in
   let register session_id auth =
     ignore (Session.McpSessionStore.get_or_create ~id:session_id ());
-    match Sse.register ~kind:Sse.Observer ~on_disconnect:ignore ~credential:auth session_id ~last_event_id:0 with
+    match Sse.register ~may_read:(fun _ -> true) ~kind:Sse.Observer ~on_disconnect:ignore ~credential:auth session_id ~last_event_id:0 with
     | Ok (client_id, stream) -> client_id, stream
     | Error error -> fail (Sse.registration_error_to_string error)
   in
@@ -993,7 +993,7 @@ let test_private_addon_events_are_scoped_to_their_readers () =
       in
       let shared_external = ref 0 in
       let private_external = ref 0 in
-      Sse.subscribe_external
+      Sse.subscribe_external ~may_read:(fun _ -> true)
         ~id:subscription
         ~callback:(fun (event : Sse.external_event) ->
           match event.ext_payload with
@@ -1031,7 +1031,7 @@ let test_private_addon_events_are_scoped_to_their_readers () =
       check int "an external subscriber without identity sees shared" 1 !shared_external;
       check int "an external subscriber without identity sees no private event" 0 !private_external;
       let replay (session_id, client_id) =
-        (Sse.replay_after_for_session
+        (Sse.replay_after_for_session ~may_read:(fun _ -> true)
           ~client_id ~session_id ~kind:Sse.Observer 0).deliveries
         |> List.map (fun (delivery : Sse.delivery) -> delivery.payload)
       in
@@ -1057,7 +1057,7 @@ let test_replay_rejects_replaced_session_identity () =
   let session_id = "private-replacement-" ^ string_of_int (Random.bits ()) in
   ignore (Session.McpSessionStore.get_or_create ~id:session_id ());
   let register auth =
-    match Sse.register ~kind:Sse.Observer ~on_disconnect:ignore ~credential:auth session_id ~last_event_id:0 with
+    match Sse.register ~may_read:(fun _ -> true) ~kind:Sse.Observer ~on_disconnect:ignore ~credential:auth session_id ~last_event_id:0 with
     | Ok (client_id, _) -> client_id
     | Error error -> fail (Sse.registration_error_to_string error)
   in
@@ -1091,7 +1091,7 @@ let test_replay_rejects_replaced_session_identity () =
       in
       List.iter (Sse.broadcast_to Sse.Observers) [ owner_only; operator_only; shared ];
       let replay =
-        (Sse.replay_after_for_session
+        (Sse.replay_after_for_session ~may_read:(fun _ -> true)
           ~client_id:owner_client_id ~session_id ~kind:Sse.Observer 0).deliveries
         |> List.map (fun (delivery : Sse.delivery) -> delivery.payload)
       in

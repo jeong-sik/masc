@@ -9,6 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { decorateColorLiterals } from './color-swatch'
 import { Marked, Renderer, type TokenizerObject, type Tokens } from 'marked'
 import { enhanceRichCode } from './rich-code-preview'
+import { hydrateExternalLinkPreviews } from './markdown-link-previews'
 import {
   clearEmbedMetadataCache,
   hydrateEmbedCards,
@@ -19,7 +20,7 @@ import {
 } from './markdown-embed-runtime'
 import { hydrateLinkPreviewSlots } from './link-preview-runtime'
 import { MediaLightbox, type MediaLightboxContent } from './media-lightbox'
-import { sessionEpoch } from '../../core/auth'
+import { authSession, canWriteWorkspaceContent, sessionEpoch } from '../../core/auth'
 import { sanitizeHtml } from '../../lib/dompurify'
 import { escapeHtml } from '../../lib/html-escape'
 import {
@@ -736,6 +737,7 @@ export function MarkdownContent({
 }) {
   const root = useRef<HTMLDivElement>(null)
   const epoch = sessionEpoch.value
+  const previewLinks = document && !streaming && canWriteWorkspaceContent(authSession.value)
   const lightboxLeaseRef = useRef<WorkspaceMediaObjectUrlLease | null>(null)
   // The request whose answer the lightbox may still show; a newer open or a
   // close replaces it, so a late answer releases its lease instead.
@@ -831,6 +833,12 @@ export function MarkdownContent({
     if (!element || !linkRewrites || !htmlStr.includes('<a')) return undefined
     return rewriteLinks(element, linkRewrites)
   }, [htmlStr, linkRewrites])
+
+  useEffect(() => {
+    const element = root.current
+    if (!element || !previewLinks || !htmlStr.includes('<a')) return undefined
+    return hydrateExternalLinkPreviews(element, epoch)
+  }, [epoch, htmlStr, linkRewrites, previewLinks])
 
   const classes = ['markdown-content', className].filter(Boolean).join(' ')
   return html`

@@ -299,39 +299,27 @@ let fleet_turns_24h_from_pulse ~now ~base_path (keeper_names : string list) : in
   if !seeded > 0 then Some !total else None
 ;;
 
-let verifications_24h_of_runs ~now (runs : Verification_run_registry.run list)
-  : (int * int) option
-  =
-  match runs with
-  | [] -> None
-  | _ :: _ ->
-    let cutoff = now -. Masc_time_constants.day in
-    let passed = ref 0 in
-    let rejected = ref 0 in
-    List.iter
-      (fun (run : Verification_run_registry.run) ->
-        match run.status with
-        | Verification_run_registry.Running -> ()
-        | Verification_run_registry.Completed { outcome; elapsed_s; _ } ->
-          let finished_at = run.started_at +. Float.max 0.0 elapsed_s in
-          if finished_at >= cutoff && finished_at <= now +. 300.0
-          then (
-            match outcome with
-            | Verification_run_registry.Approved _ -> incr passed
-            | Verification_run_registry.Rejected _ -> incr rejected
-            | Verification_run_registry.Infrastructure_unavailable _
-            | Verification_run_registry.Not_reviewed _
-            | Verification_run_registry.Commit_failed _
-            | Verification_run_registry.Execution_pending _
-            | Verification_run_registry.Execution_repair_required _
-            | Verification_run_registry.Raised _
-            | Verification_run_registry.Review_cancelled _
-            | Verification_run_registry.Superseded_by _ -> ()))
-      runs;
-    Some (!passed, !rejected)
-;;
 
 let scorecard_future_skew_s = 300.0
+
+(* Verdicts of the last day, counted from the task event log. The review
+   registry keeps only its newest completed rows, so a count taken from it
+   stops rising on a day with more verdicts than it keeps. A log that could
+   not be read is no count, not a count of zero. *)
+let verifications_24h_of_events ~config ~now : (int * int) option =
+  match
+    Dashboard_task_loop.read
+      config
+      ~window_start:(now -. Masc_time_constants.day)
+      ~window_end:(now +. scorecard_future_skew_s)
+  with
+  | Ok { loop; unreadable_rows = _ } -> Some (loop.approved, loop.rejected)
+  | Error error ->
+    Log.Dashboard.warn
+      "scorecard verdict counts unread: %s"
+      (Dated_jsonl.read_error_to_string error);
+    None
+;;
 
 let board_posts_24h_in_process ~config ~now ~light : int option =
   if light || not (String.equal (Board_dispatch.backend_name ()) "jsonl")
@@ -522,11 +510,7 @@ let dashboard_shell_payload_json
             configured_names
         in
         let verif_passed_opt, verif_rejected_opt =
-          match
-            verifications_24h_of_runs
-              ~now:started_at
-              (Verification_run_registry.list_runs (Verification_run_registry.global ()))
-          with
+          match verifications_24h_of_events ~config ~now:started_at with
           | Some (passed, rejected) -> Some passed, Some rejected
           | None -> None, None
         in

@@ -817,6 +817,23 @@ let add_routes ~sw ~clock router =
                    Server_dashboard_http_keeper_memory_health.keeper_memory_health_row_http_json
                      ~base_path ~keeper)))
              reqd)
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/task-loop" (fun state req reqd ->
+         let config = Mcp_server.workspace_config state in
+         match
+           Server_dashboard_http_task_loop.window_days_of_query
+             (Server_utils.query_param req Server_dashboard_http_task_loop.days_param)
+         with
+         | Error message ->
+           respond_json_value_with_cors ~status:`Bad_request req reqd
+             (`Assoc [ "error", `String message ])
+         | Ok days ->
+           respond_cached_read ~request:req ~reqd
+             ~cache_key:
+               (Server_dashboard_http_task_loop.cache_key ~base_path:config.base_path ~days)
+             ~ttl:standard_cache_ttl_s
+             (Pool_work.io ~name:__FUNCTION__ (fun () ->
+                Server_dashboard_http_task_loop.http_json config ~days
+                  ~now:(Unix.gettimeofday ()))))
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/runtime-observables" (fun _state req reqd ->
          let prepared =
            Server_dashboard_http_runtime_observables.runtime_observables_http_prepared ()

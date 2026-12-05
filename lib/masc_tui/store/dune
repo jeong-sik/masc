@@ -7,7 +7,8 @@
   update_action_focus
   update_action_views
   update_action_exports
-  update_action_requests)
+  update_action_requests
+  update_slash_lanes)
  (libraries
   masc.shared_types
   masc_tui_core

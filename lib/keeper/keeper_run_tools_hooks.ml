@@ -469,6 +469,10 @@ let assemble_hooks
                   { reported = !client_reported_in_attempt })
             !usage_report_of_attempt)
         ~on_agent_core_response_usage:(fun ~task_id ~response_id ~ordinal ~model usage ->
+          (* The meter reads the same request-scope reading as the turn's
+             spend. Only an Agent Core attempt calls this, so an official
+             client's own usage scope never adds to it. *)
+          Keeper_run_tools_hook_accumulator.record_meter_response acc ~model usage;
           record_spend
             "an Agent Core response"
             (Keeper_turn_spend.observe_agent_core_response
@@ -809,6 +813,24 @@ let assemble_hooks
                    of it. *)
                 (if post_tool_round
                  then Option.iter (record_block Prompt_block_id.Arrived_stimuli) (arrived_stimuli_text ()));
+                (* The Keeper's own readings for this turn, when its TOML asks
+                   for them. Only an Agent Core attempt carries the line: an
+                   official client takes this assembly once and runs its own
+                   tool loop on it, so the line would hold one stale reading,
+                   and that client's usage arrives in its own scope. *)
+                (match profile_defaults.Keeper_types_profile_defaults.meter with
+                 | None -> ()
+                 | Some mode ->
+                   (match !usage_report_of_attempt with
+                    | Some Runtime_execution.Client_usage_stream | None -> ()
+                    | Some Runtime_execution.Each_agent_core_response ->
+                      if Keeper_turn_meter.carried_on_round mode ~post_tool_round
+                      then
+                        record_block
+                          Prompt_block_id.Meter
+                          (Keeper_turn_meter.render
+                             acc.Keeper_run_tools_hook_accumulator.meter
+                             ~now:(Mtime_clock.now ()))));
                 let consumed_operator_note =
                   match Keeper_operator_note.pending ~config ~keeper:meta.name with
                   | None -> false

@@ -44,9 +44,12 @@ type hook_accumulator =
     (* Source-bound invalidations rendered into the active runtime attempt's
        first-round prompt; overwritten per attempt and retired strictly after
        committed receipt settlement. *)
+  ; mutable meter : Keeper_turn_meter.t
+    (* This turn's Agent Core responses and its start, written by the
+       response-usage hook and read when a request is assembled. *)
   }
 
-let create ~meta ~tool_surface =
+let create ~meta ~tool_surface ~turn_started =
   { meta
   ; tool_calls = []
   ; committed_inline_execution_ids_rev = Some []
@@ -60,6 +63,7 @@ let create ~meta ~tool_surface =
   ; extra_system_context_assembly = None
   ; wire_prompt_tokens = None
   ; delivered_source_invalidations = []
+  ; meter = Keeper_turn_meter.start ~started:turn_started
   }
 ;;
 
@@ -126,4 +130,8 @@ let record_wire_prompt_tokens
             ; prompt_n = sum.prompt_n + prompt_n
             })
   | Some { timings = Some _; _ } | Some { timings = None; _ } | None -> ()
+;;
+
+let record_meter_response (acc : hook_accumulator) ~model sample =
+  acc.meter <- Keeper_turn_meter.observe acc.meter ~model sample
 ;;

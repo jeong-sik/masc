@@ -590,6 +590,7 @@ let test_checkpoint_history_is_not_current_tool_execution () =
         ; config_root = "fixture"
         ; runtime_config_path = Some "fixture/runtime.toml"
         }
+      ~turn_started:(Mtime.of_uint64_ns 0L)
   in
   check int "a resumed no-tool invocation has no executed calls" 0
     (List.length acc.tool_calls);
@@ -612,6 +613,7 @@ let test_extra_context_receipt_follows_latest_assembly () =
         ; config_root = "fixture"
         ; runtime_config_path = Some "fixture/runtime.toml"
         }
+      ~turn_started:(Mtime.of_uint64_ns 0L)
   in
   let observe expected =
     let actual = Option.bind acc.extra_system_context_assembly

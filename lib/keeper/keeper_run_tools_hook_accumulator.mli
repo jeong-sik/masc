@@ -27,13 +27,18 @@ type hook_accumulator =
     (** Source-bound invalidations rendered into the winning runtime attempt's
         first-round prompt. Overwritten per runtime attempt and retired only
         after the turn and its receipt have committed. *)
+  ; mutable meter : Keeper_turn_meter.t
+    (** This turn's Agent Core responses and the time it began, for the
+        {!Prompt_block_id.Meter} line. *)
   }
 
 val create :
   meta:Keeper_meta_contract.keeper_meta ->
   tool_surface:Keeper_agent_tool_surface.tool_surface_metrics ->
+  turn_started:Mtime.t ->
   hook_accumulator
-(** Begin a new invocation with no executed calls. *)
+(** Begin a new invocation with no executed calls. [turn_started] is a
+    monotonic reading taken when the Keeper turn began. *)
 
 val set_delivered_source_invalidations :
   hook_accumulator -> Keeper_memory_source_current.invalidation list -> unit
@@ -70,3 +75,8 @@ val take_execution_ids :
     [wire_prompt_tokens]. A response that does not report both adds nothing. *)
 val record_wire_prompt_tokens :
   hook_accumulator -> Agent_core.Types.api_response -> unit
+
+(** Add one Agent Core response to the meter: the same request-scope reading
+    the turn's spend records, [None] when the response reported no usage. *)
+val record_meter_response :
+  hook_accumulator -> model:string -> Keeper_usage_resolution.sample option -> unit

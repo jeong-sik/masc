@@ -66,8 +66,11 @@ val validate_mcp_session_profile :
 val validate_mcp_session_delete_profile :
   profile:tool_profile -> string -> (unit, string) result
 val method_from_body : string -> string option
+(** A [tools/call] body with the admitted credential's name as its
+    [_agent_name], replacing any the client sent, for every credential
+    ({!Mcp_actor_injection.inject_agent_name_into_body}). Other bodies are
+    returned as they were. *)
 val body_with_canonical_http_actor :
-  auth_token:string option ->
   principal:Auth.request_principal ->
   string ->
   string

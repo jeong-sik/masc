@@ -154,63 +154,81 @@ let handle_request
     request_str
 ;;
 
-let run_stdio ~zone ?auth_token ~sw ~env state =
-  let handle_request ~clock ~sw ~mcp_session_id state request_str =
-    (* The stdio door authenticates each request against the multi-account
-       authorization zone (scoped PAT or Service credential). PAT and Service
-       tokens never carry [Admin]. *)
-    let authorization =
-      match auth_token with
-      | None ->
-        Error (Mcp_error_code.Auth_error, "Unauthorized: bearer token required")
-      | Some raw_token ->
-        let now_ms = int_of_float (Eio.Time.now clock *. 1000.0) in
-        (match Authz_zone.read zone with
-         | Error (_ : Authz_zone.uncertain) ->
-           Error (Mcp_error_code.Internal_error, "Authorization zone unavailable")
-         | Ok trusted ->
-           (match Authz_credential_token.read raw_token with
-            | Authz_credential_token.Pat_token pat ->
-              (match Authz_pat.authenticate trusted ~now_ms pat with
-               | Ok { Authz_pat.user_id; pat_id; pat_scope } ->
-                 let allowed_effects =
-                   pat_scope.Authz_types.Pat_scope.scope
-                     .Authz_types.Authorization_scope.allowed_effects
-                 in
-                 if Authz_types.Effect_scope.mem Authz_types.Effect.Read_state allowed_effects
-                 then
-                   Ok
-                     (Auth.request_principal_of_auth_gate
-                        ~agent_name:("user:" ^ Authz_types.User_id.to_string user_id)
-                        ~role:Masc_domain.Worker
-                        ~pat_binding:(Authz_types.Pat_binding.Pat pat_scope)
-                        ~binding_id:(Authz_types.Pat_id.to_string pat_id))
-                 else
-                   Error
-                     ( Mcp_error_code.Auth_error
-                     , "Forbidden: PAT lacks Read_state effect for stdio" )
-               | Error (_ : Authz_pat.refusal) ->
-                 Error (Mcp_error_code.Auth_error, "Unauthorized: invalid or expired bearer token"))
-            | Authz_credential_token.Service_credential_token svc ->
-              (match Authz_service_credential.authenticate trusted svc with
-               | Ok { Authz_service_credential.service_id; credential_id } ->
+(* The stdio door authenticates each request against the multi-account
+   authorization zone (scoped PAT or Service credential). PAT and Service
+   tokens never carry [Admin]. The credential names the caller of a
+   [tools/call]: a name in its arguments is replaced (RFC
+   keeper-events-reach-their-readers D7). *)
+let stdio_admission ~zone ~auth_token ~now_ms request_str =
+  let principal =
+    match auth_token with
+    | None ->
+      Error (Mcp_error_code.Auth_error, "Unauthorized: bearer token required")
+    | Some raw_token ->
+      (match Authz_zone.read zone with
+       | Error (_ : Authz_zone.uncertain) ->
+         Error (Mcp_error_code.Internal_error, "Authorization zone unavailable")
+       | Ok trusted ->
+         (match Authz_credential_token.read raw_token with
+          | Authz_credential_token.Pat_token pat ->
+            (match Authz_pat.authenticate trusted ~now_ms pat with
+             | Ok { Authz_pat.user_id; pat_id; pat_scope } ->
+               let allowed_effects =
+                 pat_scope.Authz_types.Pat_scope.scope
+                   .Authz_types.Authorization_scope.allowed_effects
+               in
+               if Authz_types.Effect_scope.mem Authz_types.Effect.Read_state allowed_effects
+               then
                  Ok
                    (Auth.request_principal_of_auth_gate
-                      ~agent_name:("service:" ^ Authz_types.Service_id.to_string service_id)
+                      ~agent_name:("user:" ^ Authz_types.User_id.to_string user_id)
                       ~role:Masc_domain.Worker
-                      ~pat_binding:Authz_types.Pat_binding.Not_pat
-                      ~binding_id:(Authz_types.Service_credential_id.to_string credential_id))
-               | Error (_ : Authz_service_credential.refusal) ->
-                 Error (Mcp_error_code.Auth_error, "Unauthorized: invalid or expired bearer token"))
-            | Authz_credential_token.Player_credential_token (_ : Authz_credential_token.Player_credential.t) ->
-              Error
-                ( Mcp_error_code.Auth_error
-                , "Forbidden: this stdio endpoint requires CanReadState" )
-            | Authz_credential_token.Pat_malformed
-            | Authz_credential_token.Service_credential_malformed
-            | Authz_credential_token.Player_credential_malformed
-            | Authz_credential_token.No_prefix ->
-              Error (Mcp_error_code.Auth_error, "Unauthorized: invalid or expired bearer token")))
+                      ~pat_binding:(Authz_types.Pat_binding.Pat pat_scope)
+                      ~binding_id:(Authz_types.Pat_id.to_string pat_id))
+               else
+                 Error
+                   ( Mcp_error_code.Auth_error
+                   , "Forbidden: PAT lacks Read_state effect for stdio" )
+             | Error (_ : Authz_pat.refusal) ->
+               Error (Mcp_error_code.Auth_error, "Unauthorized: invalid or expired bearer token"))
+          | Authz_credential_token.Service_credential_token svc ->
+            (match Authz_service_credential.authenticate trusted svc with
+             | Ok { Authz_service_credential.service_id; credential_id } ->
+               Ok
+                 (Auth.request_principal_of_auth_gate
+                    ~agent_name:("service:" ^ Authz_types.Service_id.to_string service_id)
+                    ~role:Masc_domain.Worker
+                    ~pat_binding:Authz_types.Pat_binding.Not_pat
+                    ~binding_id:(Authz_types.Service_credential_id.to_string credential_id))
+             | Error (_ : Authz_service_credential.refusal) ->
+               Error (Mcp_error_code.Auth_error, "Unauthorized: invalid or expired bearer token"))
+          | Authz_credential_token.Player_credential_token (_ : Authz_credential_token.Player_credential.t) ->
+            Error
+              ( Mcp_error_code.Auth_error
+              , "Forbidden: this stdio endpoint requires CanReadState" )
+          | Authz_credential_token.Pat_malformed
+          | Authz_credential_token.Service_credential_malformed
+          | Authz_credential_token.Player_credential_malformed
+          | Authz_credential_token.No_prefix ->
+            Error (Mcp_error_code.Auth_error, "Unauthorized: invalid or expired bearer token")))
+  in
+  Result.map
+    (fun (principal : Auth.request_principal) ->
+      ( principal
+      , Mcp_actor_injection.inject_agent_name_into_body
+          ~agent_name:principal.Auth.agent_name
+          request_str ))
+    principal
+;;
+
+let run_stdio ~zone ?auth_token ~sw ~env state =
+  let handle_request ~clock ~sw ~mcp_session_id state request_str =
+    let authorization =
+      stdio_admission
+        ~zone
+        ~auth_token
+        ~now_ms:(int_of_float (Eio.Time.now clock *. 1000.0))
+        request_str
     in
     let rejection ~code ~message =
       match Yojson.Safe.from_string request_str with
@@ -228,9 +246,9 @@ let run_stdio ~zone ?auth_token ~sw ~env state =
       | _ | exception Yojson.Json_error _ -> None
     in
     match authorization with
-    | Ok principal ->
+    | Ok (principal, named_request) ->
       handle_request ~clock ~sw ?mcp_session_id ~sender:principal ?auth_token
-        state request_str
+        state named_request
     | Error (code, message) ->
       (match rejection ~code ~message with
        | Some response -> response

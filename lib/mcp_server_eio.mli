@@ -127,6 +127,19 @@ val clear_resource_subscriptions_for_session : string -> unit
 
 (** {1 Stdio Transport - Eio Native} *)
 
+(** How {!run_stdio} admits one request: [auth_token], a scoped PAT that
+    holds [Read_state] or a Service credential, authenticated against [zone]
+    at [now_ms], is the caller, named [user:<id>] or [service:<id>]. With it
+    comes the request with that name as the [_agent_name] of a [tools/call],
+    replacing any the client sent (RFC keeper-events-reach-their-readers D7).
+    The error is the code and message the request is refused with. *)
+val stdio_admission :
+  zone:Authz_zone.t ->
+  auth_token:string option ->
+  now_ms:int ->
+  string ->
+  (Auth.request_principal * string, Mcp_error_code.t * string) result
+
 (** Run MCP server in stdio mode with Eio.
 
     Reads JSON-RPC requests from stdin, writes responses to stdout.

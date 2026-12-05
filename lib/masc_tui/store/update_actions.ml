@@ -636,7 +636,7 @@ and execute_action ~now (m : Model.t) action =
                   }
                 , [] )
             | Drafts.Btw_idle | Drafts.Btw_sending _ | Drafts.Btw_streaming _ ->
-                Update_nav.submit_inline_modal ~now m)
+                Update_nav_submit.submit_inline_modal ~now m)
         | Some
             (Nav.Inline_action
                ( Nav.Gate_reject _
@@ -698,7 +698,7 @@ and execute_action ~now (m : Model.t) action =
                | Nav.Addon_detach_confirm _
                | Nav.Addon_invoke_action _
                | Nav.Setup_login_input_form _ )) ->
-            Update_nav.submit_inline_modal ~now m
+            Update_nav_submit.submit_inline_modal ~now m
         | Some Nav.Ask_answer -> (
             match m.ask_modal with
             | None -> (m, [])

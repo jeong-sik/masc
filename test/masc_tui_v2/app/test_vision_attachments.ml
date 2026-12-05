@@ -1469,7 +1469,7 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
       check int "board_uploading_count incremented on paste" 1
         (pending_board_uploads m_b_up);
       let m_b_blocked, b_blocked_cmds =
-        Update_nav.submit_inline_modal ~now:t0 m_b_up
+        Update_nav_submit.submit_inline_modal ~now:t0 m_b_up
       in
       check int "Board_new_post blocked while board_uploading_count > 0" 0
         (List.length (Cmd.flatten b_blocked_cmds));
@@ -1495,7 +1495,7 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
         (List.length (board_files m_b_ready));
       (* Submit -> emits Post_board_create AND preserves board_attachments until ack *)
       let m_b_sub, b_sub_cmds =
-        Update_nav.submit_inline_modal ~now:t0 m_b_ready
+        Update_nav_submit.submit_inline_modal ~now:t0 m_b_ready
       in
       check bool "Board_new_post submits attachment_ids" true
         (List.exists
@@ -1528,7 +1528,7 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
            (board_files m_b_fail));
       (* Retry succeeds -> modal closes AND board_attachments cleared *)
       let m_b_retry, retry_cmds =
-        Update_nav.submit_inline_modal ~now:t0 m_b_fail
+        Update_nav_submit.submit_inline_modal ~now:t0 m_b_fail
       in
       check bool "retry emits Post_board_create with preserved attachment_ids"
         true

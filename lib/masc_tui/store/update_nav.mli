@@ -1,7 +1,7 @@
-(** Navigation, dive stack, filter queries, palette filtering, inline modal
-    submission, voice PTT, [/btw] side-query, and Channel 1 fast-path approval
-    helpers shared by {!Update_actions}, the modules split out of it, and
-    {!Update_input}. *)
+(** Navigation, dive stack, filter queries, palette filtering, opening an inline
+    form, voice PTT, [/btw] side-query, and Channel 1 fast-path approval helpers
+    shared by {!Update_actions}, the modules split out of it, and
+    {!Update_input}. {!Update_nav_submit} submits the inline form. *)
 
 open Masc_tui_core
 open Masc_tui_keymap
@@ -300,7 +300,6 @@ val fast_approve_top : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 val fast_deny_top : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 val teleport_blocked : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 val toggle_voice : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
-val submit_inline_modal : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 
 val post_keeper_operator_note :
   keeper:string -> text:string -> modal_submission_id:int option ->
@@ -380,3 +379,15 @@ val log_detail_visible_tree_lines :
   Masc_tui_ui.Json_tree.line list ->
   Masc_tui_ui.Json_tree.line list * int
 val extract_embedded_json : string -> (string option * Yojson.Safe.t) option
+
+(** {1 Read by {!Update_nav_submit}} *)
+
+val discord_reply_form :
+  Model.t -> Nav.inline_action_kind ->
+  (Wire_discord_reply.target * Wire_work.expected_workspace) option
+(** The target and workspace of a reply form that names the workspace in view.
+    *)
+
+val active_attention_query : Model.t -> string
+(** The Work filter query while the Work inbox is in front with no overlay and
+    no inspector; the empty string otherwise. *)

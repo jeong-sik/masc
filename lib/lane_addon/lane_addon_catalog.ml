@@ -104,12 +104,16 @@ let record_images answers catalog =
   let is_package = function Package _ -> true | Issue _ -> false in
   if List.length answers <> List.length (List.filter is_package catalog.entries) then
     invalid_arg "Lane_addon_catalog.record_images: one answer per package row";
-  let rec keep entries answers = match entries, answers with
-    | [], [] -> []
-    | Package {manifest_path; metadata; image = _} :: entries, answer :: answers ->
-        Package {manifest_path; metadata; image = answer} :: keep entries answers
-    | (Issue _ as issue) :: entries, answers -> issue :: keep entries answers
-    | _ -> invalid_arg "Lane_addon_catalog.record_images: one answer per package row" in
+  let rec keep entries answers = match entries with
+    | [] -> (match answers with
+        | [] -> []
+        | _ :: _ -> invalid_arg "Lane_addon_catalog.record_images: one answer per package row")
+    | Package {manifest_path; metadata; image = _} :: rest_entries ->
+        (match answers with
+         | answer :: rest_answers ->
+             Package {manifest_path; metadata; image = answer} :: keep rest_entries rest_answers
+         | [] -> invalid_arg "Lane_addon_catalog.record_images: one answer per package row")
+    | (Issue _ as issue) :: rest_entries -> issue :: keep rest_entries answers in
   { catalog with entries = keep catalog.entries answers }
 
 let of_json json =

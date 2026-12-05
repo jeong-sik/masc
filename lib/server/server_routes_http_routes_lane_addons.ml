@@ -95,8 +95,11 @@ let get_inspect = (fun state request reqd ->
    silent engine costs one control timeout here, not one per package row. *)
 let engine_silent (error : Lane_addon_worker.error) =
   match error with
-  | Docker_failed { detail; _ } | Engine_failed { detail; _ } -> String.starts_with ~prefix:"timed out" detail
-  | _ -> false
+  | Docker_failed { detail; _ } | Engine_failed { detail; _ } ->
+      String.starts_with ~prefix:"timed out" detail
+  | Invalid_package _ | Engine_fault _ | Lifecycle _ | Protocol_failed _
+  | Host_refusal _ | Invalid_observation _ | Stopped ->
+      false
 
 (* The catalog asks the engine the question Attach asks
    ([Lane_addon_worker.inspect_image], the image label included) for every

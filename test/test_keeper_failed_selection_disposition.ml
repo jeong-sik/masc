@@ -105,7 +105,7 @@ let wait ~after =
    (pinned in test_keeper_keepalive_helpers).
    The rest is the provider's answer: a stated 5 s waits 5 s, not a cadence. *)
 let test_a_refusal_without_a_suffix_waits_for_the_failed_path () =
-  let cap_sec = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec in
+  let cap_sec = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec () in
   let floor_sec = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_floor_sec in
   check_decision "a rate limit stating 5 s"
     (wait ~after:5.0)

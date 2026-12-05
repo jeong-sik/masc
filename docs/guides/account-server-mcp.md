@@ -38,7 +38,7 @@ to 128 characters of `A-Za-z0-9._:-` is a 400, `Invalid MCP session ID`.
 
 | Tool | What it does | Effect the PAT needs |
 | --- | --- | --- |
-| `masc_whoami` | Who the server takes the credential for, and the role. | `read_state` |
+| `masc_whoami` | Who the server takes the credential for, how a person signs in, and the role. | `read_state` |
 | `masc_my_runtimes` | Your subscriptions and the Runtimes on them. | `manage_own_provider` |
 | `masc_my_keepers` | Your Keepers, each with its Runtime and who reads it. | `manage_own_keeper` |
 | `masc_my_keeper_create` | Makes a Keeper you own. | `manage_own_keeper` |
@@ -135,7 +135,9 @@ When `$sid` is empty, the first request was refused or the server is still
 starting (see below): run it again without `-o /dev/null` and read the status
 line. The second answer is a
 `text/event-stream` with one event. Its `data:` line is a JSON-RPC result
-whose text holds your principal, your role and `"binding":{"kind":"pat",...}`.
+whose text holds your principal, `"identity_provider"` (`google`, `github` or
+`local_operator`; a service has none), your role and
+`"binding":{"kind":"pat",...}`.
 
 | Status | Meaning |
 | --- | --- |

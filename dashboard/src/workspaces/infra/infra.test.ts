@@ -783,7 +783,7 @@ describe('workspaces/infra', () => {
     expect(container.textContent).toContain('60 / 300')
 
     const kindTrigger = container.querySelector('[data-testid="logs-kind-filter"]') as HTMLButtonElement
-    expect(kindTrigger.textContent).toContain('종류: ALL')
+    expect(kindTrigger.textContent).toContain('종류: LOGS')
     kindTrigger.click()
     await flushUi(10)
     const eventsOpt = container.querySelector('[data-testid="logs-kind-option-EVENTS"]') as HTMLButtonElement
@@ -791,7 +791,53 @@ describe('workspaces/infra', () => {
     eventsOpt.click()
     await flushUi(15)
     expect(kindTrigger.textContent).toContain('종류: EVENTS')
-    expect(container.textContent).toContain('0 / 300')
+    expect(container.textContent).toContain('0 / 0')
+  })
+
+  it('keeps log lines through an event burst, shows events when chosen, and writes the viewer\'s clock', async () => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>
+    const stream = startObserverStream({ fetchImpl: async () =>
+      new Response(new ReadableStream<Uint8Array>({ start: c => { controller = c } }),
+        { headers: observerHeaders }) })
+    await vi.waitFor(() => expect(observerConnected.value).toBe(true))
+    const logTs = '2026-11-25T00:00:01Z'
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/api/v1/dashboard/logs/stream')) return pendingSseResponse()
+      if (url.includes('/api/v1/dashboard/logs')) {
+        return jsonResponse({ entries: [{ seq: 1, ts: logTs, level: 'INFO', module: 'keeper_runtime', message: 'the only log line' }] })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    try {
+      await vi.waitFor(() => expect(container.textContent).toContain('the only log line'))
+      const burst = Array.from({ length: 1_200 }, (_, i) => `data: {"type":"keeper_turn","summary":"burst event ${i}"}\n\n`).join('')
+      controller.enqueue(new TextEncoder().encode(burst))
+      const kindTrigger = container.querySelector<HTMLButtonElement>('[data-testid="logs-kind-filter"]')!
+      kindTrigger.click()
+      await vi.waitFor(() => {
+        expect(container.querySelector('[data-testid="logs-kind-option-EVENTS"]')?.textContent).toContain('1000개')
+      })
+
+      // The burst filled only the event buffer: the log line is held and shown first.
+      expect(kindTrigger.textContent).toContain('종류: LOGS')
+      expect(container.querySelector('[data-testid="logs-kind-option-LOGS"]')?.textContent).toContain('1개')
+      expect(container.textContent).toContain('1 / 1')
+      expect(container.textContent).not.toContain('burst event')
+      const at = new Date(logTs)
+      const two = (part: number) => String(part).padStart(2, '0')
+      expect(container.querySelector('.v2-logs-row .tnum')?.textContent?.trim())
+        .toBe(`${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`)
+
+      container.querySelector<HTMLButtonElement>('[data-testid="logs-kind-option-EVENTS"]')!.click()
+      await vi.waitFor(() => expect(container.textContent).toContain('burst event'))
+      expect(container.textContent).toContain('1000 / 1000')
+      expect(container.textContent).not.toContain('the only log line')
+    } finally {
+      controller.close()
+      await stream
+    }
   })
 
   describe('Activity & Logs read overlap', () => {

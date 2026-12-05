@@ -70,7 +70,8 @@ Keeper 는 Memory 를 떠난 기억도 검색한다.
 ### 3.2 바꾸지 않는 것
 
 - 사건 모양. 새 필드도 새 kind 도 없다. 디코더와 저장된 줄이 그대로라 hard cut 이 없다.
-- 읽는 쪽. 기억마다 사건을 붙이는 곳은 요청한 id 에만 붙인다(`Keeper_memory_os_events.summaries_for`, `read_event_heat_table ~wanted`). 떠난 기억의 사건은 지금처럼 붙지 않는다.
+- 읽는 쪽. 사건은 읽는 쪽이 요청한 id 에만 붙는다(`Keeper_memory_os_events.summaries_for`, `read_event_heat_table ~wanted`). Keeper 기억 화면은 현재 기억만 요청해서, 떠난 기억의 사건은 붙지 않는다.
+  - memory diff 는 바뀌기 전 기억(`before`)과 창 안에서 들어왔다 떠난 기억도 요청한다(`lib/server/server_dashboard_http_memory_v2.ml:759-767`). 이 행의 검색 횟수와 heat 에는 떠난 뒤의 검색도 더해진다. 옛 판이 바뀐 뒤에도 찾힌다는 것은 사실이라 그대로 둔다.
   - 같은 글이 다시 들어오면 id 가 같아 그 사건이 붙는다. 그 글이 찾혔다는 것은 사실이다.
   - memory diff 의 `retrieval_heat.total_events` 는 사건 파일의 모든 줄을 센다(`lib/server/server_dashboard_http_memory_v2.ml:630-645`). 이 수는 새 사건만큼 늘어난다. 뜻은 「사건 파일의 줄 수」 그대로다.
 - Librarian 질문. 이 RFC 에서 바꾸지 않는다(§6 의 R1).
@@ -98,7 +99,8 @@ Keeper 는 Memory 를 떠난 기억도 검색한다.
   - 결과가 없으면 사건도 없다.
   - 현재 기억 검색이 남기는 사건은 그대로다.
 - 운영. 배포 뒤 사건 파일에서 archive 에 있는 id 의 `Retrieved` 를 센다.
-  - 0 이 이어지면 Keeper 가 떠난 기억을 결과로 받은 적이 없다는 뜻이다. 지금과 달리 이 0 은 측정값이다.
+  - 0 이 이어지면 Keeper 가 query 를 주고 떠난 기억을 결과로 받은 적이 없다는 뜻이다. 지금과 달리 이 0 은 측정값이다.
+- 한계. query 없이 훑은 결과는 사건으로 남지 않는다. `Retrieved` 는 빈 query 를 받지 않고, 도구는 거절된 사건마다 경고를 남긴다. 현재 기억도 같다. decision 로그의 `matched_memory_ids` 에는 id 가 남는다.
 
 ## 6. 이 RFC 밖
 

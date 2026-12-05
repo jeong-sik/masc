@@ -3,6 +3,7 @@
  */
 
 import { signal, type ReadonlySignal } from '@preact/signals'
+import { SECONDS_PER_DAY } from '../lib/format-time'
 
 export type TimeWindow = '24h' | '7d' | '30d'
 
@@ -34,12 +35,17 @@ export function setTimeWindow(next: TimeWindow): void {
   }
 }
 
-export function timeWindowSeconds(win: TimeWindow): number {
+/** The window in whole days. */
+export function timeWindowDays(win: TimeWindow): number {
   switch (win) {
-    case '24h': return 86_400
-    case '7d': return 7 * 86_400
-    case '30d': return 30 * 86_400
+    case '24h': return 1
+    case '7d': return 7
+    case '30d': return 30
   }
+}
+
+export function timeWindowSeconds(win: TimeWindow): number {
+  return timeWindowDays(win) * SECONDS_PER_DAY
 }
 
 /**

@@ -33,6 +33,7 @@ import {
 } from '../runtime/operator-accounts-read'
 import { observedAbsent, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { timeWindowProviderDays, type TimeWindow } from '../../core/time-window'
+import { decodeTaskLoop, taskLoopPath, type TaskLoopReading } from './pulse-task-loop'
 import type {
   PulseApprovalItem,
   PulseAskItem,
@@ -458,6 +459,7 @@ export const PULSE_CACHE_KEYS = {
   keepers: 'pulse:keepers',
   costs: 'pulse:costs:24h',
   usage: (win: TimeWindow) => `pulse:usage:${win}`,
+  taskLoop: (win: TimeWindow) => `pulse:task-loop:${win}`,
   runtimeResolved: 'runtime:resolved',
   runtimeMetrics24h: 'runtime:metrics:24h',
   approvals: 'pulse:approvals',
@@ -486,6 +488,7 @@ export interface PulseLoadBundle {
   readonly board: Observed<readonly PulseBoardPost[]>
   readonly worldMemory: Observed<PulseWorldMemoryDigest>
   readonly candle: Observed<PulseCandleDigest>
+  readonly taskLoop: Observed<TaskLoopReading>
 }
 
 export function readPulseBundle(win: TimeWindow): PulseLoadBundle {
@@ -509,6 +512,7 @@ export function readPulseBundle(win: TimeWindow): PulseLoadBundle {
     board: resourceCache.observe<readonly PulseBoardPost[]>(PULSE_CACHE_KEYS.board).value,
     worldMemory: resourceCache.observe<PulseWorldMemoryDigest>(PULSE_CACHE_KEYS.worldMemory).value,
     candle: resourceCache.observe<PulseCandleDigest>(PULSE_CACHE_KEYS.candle).value,
+    taskLoop: resourceCache.observe<TaskLoopReading>(PULSE_CACHE_KEYS.taskLoop(win)).value,
   }
 }
 
@@ -527,6 +531,7 @@ const PULSE_RESOURCE_TOPICS = {
   goals: ['goal', 'goals', 'goal_projection_changed', 'verification_requests', 'task'],
   board: ['board', 'board_changed', 'board_post', 'board_comment'],
   worldMemory: ['memory', 'world_memory'],
+  taskLoop: ['task'],
   candle: ['candle', 'goal'],
 } as const
 
@@ -543,6 +548,7 @@ export const PULSE_OBSERVER_TOPICS: ReadonlySet<string> = new Set<string>([
   ...PULSE_RESOURCE_TOPICS.goals,
   ...PULSE_RESOURCE_TOPICS.board,
   ...PULSE_RESOURCE_TOPICS.worldMemory,
+  ...PULSE_RESOURCE_TOPICS.taskLoop,
   ...PULSE_RESOURCE_TOPICS.candle,
 ])
 
@@ -611,6 +617,11 @@ export async function loadPulseBundle(
       PULSE_CACHE_KEYS.board,
       (signal) => wrapResult(apiGet('/api/v1/dashboard/board?sort_by=recent&limit=24&exclude_system=true', { signal, decode: decodeBoardPosts })),
       { ttlMs: 20_000, topics: PULSE_RESOURCE_TOPICS.board, reason, retainOnRetryableError: true },
+    ),
+    resourceCache.fetch<TaskLoopReading>(
+      PULSE_CACHE_KEYS.taskLoop(win),
+      (signal) => wrapResult(apiGet(taskLoopPath(win), { signal, decode: decodeTaskLoop })),
+      { ttlMs: 60_000, topics: PULSE_RESOURCE_TOPICS.taskLoop, reason, retainOnRetryableError: true },
     ),
     resourceCache.fetch<PulseWorldMemoryDigest>(
       PULSE_CACHE_KEYS.worldMemory,

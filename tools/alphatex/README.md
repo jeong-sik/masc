@@ -436,6 +436,20 @@ keeps the added parts; **새 프로젝트로 넣기** starts another project ins
 TUI, `:import FILE.cpr` puts a project in the library and `:open FILE.cpr`
 only shows it.
 
+A library Cubase project draws its waveforms without a folder pick. The host
+reads the audio files the project's clips name, one after another, and keeps
+a summary of each: the lowest and highest sample and the RMS level of every
+1024 frames. It looks in the folder Cubase stored and, for a project put in
+from the TUI, in the `Audio` folder beside the CPR. It reads only regular WAV
+and AIFF files there that are not themselves links, and does not copy the
+audio. A file that iCloud Drive or another file provider has not downloaded
+is shown as not downloaded and is not read, since reading it would download
+it. A kept summary is used again until the file's size or modification time
+changes, and stays when the file is gone. A folder picked in the arrangement
+adds the summaries of the files it holds to the library, when each file has
+the size the host knows for it. The kept summaries are coarser than a picked
+folder's when zoomed in far.
+
 To edit the notes from a Cubase project, use **File → Export → DAWproject**
 in Cubase editions with that export, or export a Standard MIDI File. Open the
 result in Studio. Supported beat-based MIDI clips open in the piano roll with

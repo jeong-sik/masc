@@ -1,6 +1,6 @@
 import { TerminalScreen } from './terminal-screen.mjs'
 import { readdir, readFile } from 'node:fs/promises'
-import { join, resolve, basename, extname } from 'node:path'
+import { join, resolve, basename, dirname, extname } from 'node:path'
 import { homedir } from 'node:os'
 import { emitKeypressEvents } from 'node:readline'
 import cliTruncate from 'cli-truncate'
@@ -49,6 +49,8 @@ export async function studioRequest(entry, { projectRoot, signal }) {
   if (entry.kind === 'studio-new') return { op: 'new', title: entry.name }
   const request = { op: 'import', name: basename(entry.path), data: (await readFile(entry.path, { signal })).toString('base64') }
   if (extname(entry.path).toLowerCase() !== '.cpr') return request
+  // The host also looks for the clips' audio files in the Audio folder beside the CPR.
+  request.folder = dirname(resolve(entry.path))
   const { projects } = await studioCommand(projectRoot, { op: 'list' })
   const cubase = projects.filter(p => p.kind === 'cubase')
   const target = cubase.find(p => p.sourceName === basename(entry.path))

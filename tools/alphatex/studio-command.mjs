@@ -1,7 +1,7 @@
 import { constants } from 'node:fs'
 import { link, lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
-import { basename, extname, join, resolve } from 'node:path'
+import { basename, extname, isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { checkedAudioEdit, fullAudioEdit, importStudioAudio, renderStudioAudio, zoomStudioAudio } from './studio-audio.mjs'
@@ -10,7 +10,8 @@ import { auditionMidi } from './studio-audition-midi.mjs'
 import { nativeCommand, nativeEntries } from './studio-native.mjs'
 import { recordStudioDiagnostic } from './studio-diagnostics.mjs'
 import { applySourceEdits, blankBacking, describePerformance, importBacking, normalizeParts, performanceMidi, validatePartRoutes } from './studio-performance.mjs'
-import { importCubase } from './studio-cubase.mjs'
+import { cubaseAudioFiles, importCubase } from './studio-cubase.mjs'
+import { clipKey, clipWaves, pickedWaves } from './studio-cubase-waves.mjs'
 
 const uuid = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/
 const directoryName = id => 'studio-' + id
@@ -76,6 +77,15 @@ export async function studioList(projectRoot) {
 // names the source it was saved against.
 const cubaseSourceKey = original => hash(original)
 const cubaseFiles = ['original', 'backing.mid', 'arrangement.json', 'source.json']
+// The folder the project's CPR was last read from, which only the TUI knows.
+// The host also looks for clip files in its Audio folder, as Cubase does for
+// a moved project. It belongs to the project, like its waveform summaries.
+const cprFolderFile = 'cpr-folder.json'
+function cprFolderOf(folder) {
+  if (folder === undefined) return null
+  if (typeof folder !== 'string' || !isAbsolute(folder) || folder.includes('\0')) throw fault('invalid', 'Give the CPR folder as an absolute path')
+  return folder
+}
 // Writes a source unless a complete one is there. Returns whether it wrote one.
 async function writeCubaseSource(folder, source) {
   await mkdir(join(folder, 'sources'), { recursive: true, mode: 0o700 })
@@ -107,11 +117,18 @@ async function readCubaseSource(folder, key) {
   const { name, warnings } = JSON.parse(meta)
   return { key, original, backing, name, warnings }
 }
+async function cprFolderRead(folder) {
+  try { return JSON.parse(await readOwned(join(folder, cprFolderFile))).folder } catch (error) {
+    if (error.code === 'ENOENT') return null
+    throw error
+  }
+}
 
 async function publishProject(root, info, document, { original, backingMidi, waveform, cubase }, markSaveEffect) {
   const staging = await mkdtemp(join(root, '.studio-import-'))
   try {
     if (cubase) await writeCubaseSource(staging, cubase)
+    if (cubase?.cprFolder) await writeFile(join(staging, cprFolderFile), JSON.stringify({ folder: cubase.cprFolder }), { mode: 0o600 })
     await writeFile(join(staging, 'info.json'), JSON.stringify(info), { mode: 0o600 })
     await writeFile(join(staging, 'document.json'), document, { mode: 0o600 })
     await link(join(staging, 'document.json'), join(staging, 'revision-' + hash(document)))
@@ -167,6 +184,7 @@ async function createProject(root, request, fork = null, markSaveEffect) {
   validatePartRoutes(parts, projection.tracks)
   const cubase = info.kind === 'cubase'
     ? { key: cubaseSourceKey(original), original, backing: backing.bytes, arrangement: backing.arrangement ?? fork.arrangement,
+        cprFolder: fork ? fork.cprFolder : cprFolderOf(request.folder),
         name: sourceName, warnings: backing.warnings ?? [] } : null
   const document = Buffer.from(JSON.stringify({ parts, changes: source.changes, insertions: source.insertions,
     ...(source.orders ? { orders: source.orders } : {}), ...(cubase ? { source: cubase.key } : {}) }))
@@ -228,12 +246,15 @@ async function reimportCubase(state, request, markSaveEffect) {
   const midi = importMidiSource(backing.bytes)
   validatePartRoutes(state.parts, describePerformance(state.info, midi).tracks)
   const key = cubaseSourceKey(original)
-  const wrote = await writeCubaseSource(state.folder,
-    { key, original, backing: backing.bytes, arrangement: backing.arrangement, name, warnings: backing.warnings })
+  const cprFolder = cprFolderOf(request.folder)
+  const wrote = await writeCubaseSource(state.folder, { key, original, backing: backing.bytes, arrangement: backing.arrangement,
+    name, warnings: backing.warnings })
   await readCubaseSource(state.folder, key)
   try {
-    return await saveDraft(state.folder, state.revision, { parts: state.parts, changes: midi.changes, insertions: midi.insertions,
+    const revision = await saveDraft(state.folder, state.revision, { parts: state.parts, changes: midi.changes, insertions: midi.insertions,
       ...(midi.orders ? { orders: midi.orders } : {}), source: key }, markSaveEffect)
+    if (cprFolder) await replaceFile(join(state.folder, cprFolderFile), JSON.stringify({ folder: cprFolder }))
+    return revision
   } catch (error) {
     // A source no revision names is removed with the attempt that wrote it.
     if (wrote && error.studioCode === 'conflict') await rm(join(state.folder, 'sources', key), { recursive: true, force: true })
@@ -335,12 +356,15 @@ async function dispatch(projectRoot, request, markSaveEffect) {
     await mkdir(projectRoot, { recursive: true, mode: 0o700 })
     return createProject(await directory(projectRoot), request)
   }
-  if (!['open', 'save', 'save-as', 'export', 'waveform', 'reimport', 'arrangement'].includes(request.op)) throw fault('invalid', 'Unknown Studio command')
+  if (!['open', 'save', 'save-as', 'export', 'waveform', 'reimport', 'arrangement', 'waves', 'put_waves'].includes(request.op)) {
+    throw fault('invalid', 'Unknown Studio command')
+  }
   const root = await directory(projectRoot)
   if (typeof request.id === 'string' && request.id.startsWith('native-')) {
     if (request.op === 'waveform' || request.audioEdit !== undefined) throw fault('invalid', 'Audio edits require a WAV project')
     if (request.op === 'reimport') throw fault('invalid', 'Import a Cubase project again only into a Cubase project')
     if (request.op === 'arrangement') throw fault('invalid', 'Arrangement events are kept for Cubase projects')
+    if (request.op === 'waves' || request.op === 'put_waves') throw fault('invalid', 'Waveform summaries are kept for Cubase projects')
     return nativeCommand(root, request, { readOwned, markSaveEffect, fork: (midi, parts) => createProject(root, request, {
       midi, parts, info: { kind: 'midi', sourceName: basename(midi.name) }, original: Buffer.from(midi.original, 'base64'),
     }, markSaveEffect) })
@@ -350,7 +374,7 @@ async function dispatch(projectRoot, request, markSaveEffect) {
     if (request.revision !== state.revision) throw fault('conflict', 'Project changed in another editor; reopen to use its latest revision')
   }
   if (request.op === 'reimport') {
-    if (Object.keys(request).some(key => !['op', 'id', 'revision', 'name', 'data'].includes(key))) throw fault('invalid', 'Unexpected import fields')
+    if (Object.keys(request).some(key => !['op', 'id', 'revision', 'name', 'data', 'folder'].includes(key))) throw fault('invalid', 'Unexpected import fields')
     state = await readProject(root, request.id, await reimportCubase(state, request, markSaveEffect))
   }
   const { info, original } = state
@@ -360,6 +384,10 @@ async function dispatch(projectRoot, request, markSaveEffect) {
     if (!state.cubaseSource) throw fault('invalid', 'Arrangement events are kept for Cubase projects')
     return JSON.parse(await readOwned(join(state.folder, 'sources', state.cubaseSource, 'arrangement.json')))
   }
+  if (request.op === 'waves' || request.op === 'put_waves') {
+    if (!state.cubaseSource) throw fault('invalid', 'Waveform summaries are kept for Cubase projects')
+    return cubaseWaves(state, request)
+  }
   if (info.kind === 'audio') return audioCommand(root, state, request, markSaveEffect)
   if (request.op === 'waveform' || request.audioEdit !== undefined) throw fault('invalid', 'Audio edits require a WAV project')
   const parts = request.parts === undefined ? state.parts : normalizeParts(request.parts)
@@ -367,8 +395,9 @@ async function dispatch(projectRoot, request, markSaveEffect) {
   const projection = describePerformance(info, midi)
   validatePartRoutes(parts, projection.tracks)
   if (request.op === 'save-as') {
-    const arrangement = state.cubaseSource ? JSON.parse(await readOwned(join(state.folder, 'sources', state.cubaseSource, 'arrangement.json'))) : undefined
-    return createProject(root, request, { ...state, midi, parts, arrangement }, markSaveEffect)
+    const cubase = state.cubaseSource ? { cprFolder: await cprFolderRead(state.folder),
+      arrangement: JSON.parse(await readOwned(join(state.folder, 'sources', state.cubaseSource, 'arrangement.json'))) } : {}
+    return createProject(root, request, { ...state, midi, parts, ...cubase }, markSaveEffect)
   }
   if (request.op === 'export') {
     if (request.format === 'original' && original !== null) return { name: info.sourceName, data: original.toString('base64') }
@@ -382,6 +411,47 @@ async function dispatch(projectRoot, request, markSaveEffect) {
       ...(state.cubaseSource ? { source: state.cubaseSource } : {}) }, markSaveEffect) : state.revision
   return { id: info.id, title: info.title, kind: info.kind, revision, parts,
     source: original === null ? null : { name: info.sourceName, data: original.toString('base64') }, ...projection }
+}
+
+// Waveform summaries of the audio files a Cubase project's clips name. A file
+// is named by its folder and name as the CPR stores them, never by a path the
+// host would read: without them, the files and whether a summary is kept;
+// with them, that file's summary, which the host makes when it has none or
+// the file changed; as put_waves, one Studio made from a picked folder.
+async function cubaseWaves(state, request) {
+  const one = request.folder !== undefined || request.file !== undefined
+  const fields = ['op', 'id', ...(one ? ['folder', 'file'] : []), ...(request.op === 'put_waves' ? ['data'] : [])]
+  if (Object.keys(request).some(key => !fields.includes(key))) throw fault('invalid', 'Unexpected waveform fields')
+  if (!one && request.op === 'put_waves') throw fault('invalid', 'Choose an audio file of the project')
+  const clips = cubaseAudioFiles(state.original), cprFolder = await cprFolderRead(state.folder)
+  await mkdir(join(state.folder, 'waves'), { recursive: true, mode: 0o700 })
+  const waves = await directory(join(state.folder, 'waves'))
+  if (!one) {
+    const kept = new Set(await readdir(waves))
+    return { files: clips.map(({ folder, file }) => ({ folder, file, kept: kept.has(clipKey({ folder, file }) + '.bin') })) }
+  }
+  const clip = clips.find(c => c.folder === request.folder && c.file === request.file)
+  if (!clip) throw fault('invalid', 'The Cubase project names no such audio file')
+  const path = join(waves, clipKey(clip) + '.bin')
+  let kept = null
+  try { kept = await readOwned(path) } catch (error) { if (error.code !== 'ENOENT') throw error }
+  if (request.op === 'put_waves') {
+    const bytes = originalBytes(request.data)
+    await pickedWaves(clip, cprFolder, bytes, kept)
+    await replaceFile(path, bytes)
+    return { status: 'ready' }
+  }
+  const read = await clipWaves(clip, cprFolder, kept)
+  if (read.made) await replaceFile(path, read.bytes)
+  return { status: read.status, ...(read.bytes ? { data: read.bytes.toString('base64') } : {}) }
+}
+
+async function replaceFile(path, bytes) {
+  const staging = `${path}.${randomUUID()}.tmp`
+  try {
+    await writeFile(staging, bytes, { mode: 0o600, flag: 'wx' })
+    await rename(staging, path)
+  } finally { await rm(staging, { force: true }) }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

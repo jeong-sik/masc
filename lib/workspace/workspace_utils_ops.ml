@@ -563,7 +563,10 @@ let lease_queue_name ~scope ~key = String.concat "\000" [ "workspace-lease"; sco
 (* Returns when the lifetime the lease was acquired with has passed. A commit
    under the lease renews it in the backend and not here, so a holder that
    outlives this gives the mutex back while its lease may still be good; the
-   next fiber then polls, as it would have without the mutex. *)
+   next fiber then polls, as it would have without the mutex. The backend
+   compares wall-clock times and this sleeps a length of time, so a wall
+   clock set forward ends the backend's lease first; a fiber behind a holder
+   that is still at work then waits for this before it attempts. *)
 let lease_ended clock lease () =
   Eio.Time.sleep clock (float_of_int lease.lease_ttl_seconds)
 

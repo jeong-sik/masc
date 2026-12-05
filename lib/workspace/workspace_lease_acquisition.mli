@@ -50,11 +50,15 @@ val in_turn
     makes more attempts, and only the holder of the mutex attempts the lease.
 
     [lease_ended] returns when the lifetime the lease was acquired with has
-    passed. A fiber still inside [run] then gives the mutex back, so the next
-    fiber polls and takes the lease over as any other caller may
-    ({!while_lease_lasts}).
+    passed, and must not raise. A fiber still inside [run] then gives the
+    mutex back, so the next fiber polls and takes the lease over as any other
+    caller may ({!while_lease_lasts}). Until then a fiber behind the holder
+    makes no attempt, also when the lease's store has stopped counting the
+    lease sooner than [lease_ended] says.
 
-    [run] is called exactly once unless the caller is cancelled first. *)
+    [run] is called exactly once, unless the acquisition ends before the
+    lease has answered: in a cancelled wait, or in an exception of [sleep]
+    or [attempt]. *)
 
 val while_lease_lasts
   :  lease_ended:(unit -> unit)
@@ -66,7 +70,9 @@ val while_lease_lasts
     [give_back] is called if [lease_ended] returns while [work] still runs.
 
     [work] is called exactly once, also when the caller is already
-    cancelled: it is what releases the lease. A value [work] returns is
-    returned even if the caller was cancelled meanwhile; the cancellation is
-    then the caller's to meet at its next cancellation point, as after a
-    lock taken without a wait beside it. *)
+    cancelled: it is what releases the lease. In that one case nothing waits
+    on [lease_ended], and the mutex is held until [work] ends. A value [work]
+    returns is returned even if the caller was cancelled meanwhile; the
+    cancellation is then the caller's to meet at its next cancellation point,
+    as after a lock taken without a wait beside it. An exception of
+    [lease_ended] cancels [work] and is raised. *)

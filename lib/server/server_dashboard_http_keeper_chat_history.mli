@@ -4,8 +4,9 @@ val keeper_chat_history_json :
   Workspace.config -> string ->
   (Yojson.Safe.t, Server_keeper_chat_history_read.error) result
 (** Body for [GET /chat/history]: the chat-store tail window plus every
-    autonomous turn retention still holds. Every row carries a stable [id] —
-    the dashboard history schema silently drops rows without one. *)
+    autonomous turn retention still holds. Every row carries a stable [id]:
+    a chat-store row carries its message id, and an autonomous row one built
+    from its turn id. *)
 
 val keeper_chat_history_page_json :
   ?max_total:int -> Workspace.config -> string ->

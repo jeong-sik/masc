@@ -651,10 +651,7 @@ let handle_keeper_get_subroutes state req request reqd =
        Shape:
          { "generated_at": 1234567890.1,
            "count": 3,
-           "snapshots": [ <snapshot JSON>, ... ] }
-
-       Consumed by [dashboard/src/components/fleet-fsm-matrix.ts]
-       (LT-16b, upcoming). *)
+           "snapshots": [ <snapshot JSON>, ... ] } *)
     let json =
       Server_dashboard_http.dashboard_fleet_composite_json
         ~config:(Mcp_server.workspace_config state)

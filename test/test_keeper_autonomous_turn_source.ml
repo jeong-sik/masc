@@ -629,7 +629,7 @@ let test_wake_prompt_resolution_order () =
     (fun () -> ignore (resolve ()))
 ;;
 
-(* Every row of the full-history body carries a non-blank [id]. The autonomous
+(* Every row of the full-history body carries a non-empty [id]. The autonomous
    rows are projected from turn records instead of the chat store, so the
    projection has to mint one. The dashboard, the TUI and the Linux app do not
    read this body: they read /chat/history/page, which carries chat-store rows
@@ -669,9 +669,8 @@ let test_dashboard_history_autonomous_rows_carry_id () =
 
 let test_transcript_rows_keep_stream_contract () =
   (* Positive control for the page route's omission (#42200): the transcript
-     route keeps [stream_contract] because the dashboard reads it there.
-     Threading [~omit_stream_contract:true] into the transcript call site
-     fails this. *)
+     route keeps [stream_contract] on its rows. Threading
+     [~omit_stream_contract:true] into the transcript call site fails this. *)
   with_workspace @@ fun config ->
   let base_dir = (config : Workspace.config).base_path in
   let masc_dir = Common.masc_dir_from_base_path ~base_path:base_dir in

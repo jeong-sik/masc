@@ -99,10 +99,10 @@ let dashboard_fleet_composite_json ~(config : Workspace.config) ~reads_keeper ()
      endpoint (keeper_api.ml) — the same [Dashboard_cache.get_or_compute] +
      [Domain_pool_ref.submit_io_or_inline] layer, keyed by [base_path] so distinct
      workspaces do not cross-contaminate. [generated_at] is stamped at compute
-     time; the dashboard already treats it as a possibly-stale value for
-     runtime-attention arithmetic (fleet-fsm-matrix.ts). This is a fleet-level
-     envelope cache, not a second per-keeper cache layered on the projection
-     rebuild cycle, so it does not re-introduce projection-staleness drift. *)
+     time, so a cached envelope reports when it was computed, not when it was
+     served. This is a fleet-level envelope cache, not a second per-keeper
+     cache layered on the projection rebuild cycle, so it does not
+     re-introduce projection-staleness drift. *)
   let cache_key =
     Server_dashboard_http_keeper_api_types.fleet_composite_cache_key
       ~base_path:config.base_path
@@ -115,10 +115,7 @@ let dashboard_fleet_composite_json ~(config : Workspace.config) ~reads_keeper ()
       `Assoc
         (* generated_at is a unix-second number (not ISO8601 string) to match the
            sibling timestamps in this same envelope (snapshots[].started_at /
-           last_progress_at / ended_at are all `Float) and the dashboard's
-           runtime-attention staleness arithmetic (fleet-fsm-matrix.ts:558 computes
-           `generatedAt - latest`, which requires a number). The dashboard valibot
-           schema FleetCompositeSnapshotSchema declares generated_at: number(). *)
+           last_progress_at / ended_at are all `Float). *)
         [ "generated_at", `Float (Unix.gettimeofday ())  (* NDT-OK: compute-time wall-clock; envelope SWR-cached per-TTL; HTTP response surface, not replayable *)
         ; "count", `Int (List.length snapshots)
         ; snapshots_field, `List snapshots

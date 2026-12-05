@@ -177,11 +177,6 @@ val auth_dir_from_base_path : base_path:string -> string
     {!Keeper_identity} can both compute it without depending on each
     other (RFC P2 cycle-break prep). *)
 
-val agents_dir_from_base_path : base_path:string -> string
-(** [<base_path>/.masc/auth/agents]. Same SSOT motivation as
-    {!auth_dir_from_base_path}; this is where keeper credential JSON
-    files live ([<agent_name>.json]). *)
-
 val max_tool_result_wire_bytes : int
 (** Ceiling for one tool result on the wire, below which an official-client
     CLI does not spill it to a file the Keeper cannot read.

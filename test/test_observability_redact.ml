@@ -274,9 +274,8 @@ let test_json_masks_listed_keys_only () =
     Alcotest.(check (option string)) path (Some expected)
       (Option.map Yojson.Safe.to_string actual)) (redacted_json_paths input)
 
-(* The Auth log sink runs the same JSON pass on its details: the collision
-   payload of Auth_credential_token.collision_log_to_yojson is kept for
-   correlation, and a value under a listed key is masked. *)
+(* The Auth log sink runs the same JSON pass on its details: a correlation
+   payload is kept, and a value under a listed key is masked. *)
 let test_log_sink_masks_listed_keys_only () =
   let input =
     `Assoc

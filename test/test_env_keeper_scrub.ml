@@ -23,7 +23,7 @@ let unknown_host_keys_are_not_inherited () =
     [ "ANTHROPIC_API_KEY"; "OPENAI_API_KEY"; "GEMINI_API_KEY"
     ; "AWS_ACCESS_KEY_ID"; "AWS_SECRET_ACCESS_KEY"
     ; "MY_CUSTOM_SECRET"; "FOO_PASSWORD"; "BAR_CREDENTIALS"
-    ; "MASC_ADMIN_TOKEN"; "MASC_INTERNAL_MCP_TOKEN"
+    ; "MASC_TOKEN"
     ; "SERVICE_TOKEN"; "SECOND_SERVICE_TOKEN"
     ; "MASC_KEEPER_UNKNOWN_RUNTIME_KNOB"
     ]
@@ -36,16 +36,14 @@ let unknown_host_keys_are_not_inherited () =
 ;;
 
 let unknown_masc_keys_are_not_inherited () =
-  Alcotest.(check bool) "MASC_ADMIN_TOKEN denied" false
-    (Env_keeper_scrub.is_allowed "MASC_ADMIN_TOKEN");
-  Alcotest.(check bool) "MASC_INTERNAL_MCP_TOKEN denied" false
-    (Env_keeper_scrub.is_allowed "MASC_INTERNAL_MCP_TOKEN")
+  Alcotest.(check bool) "MASC_TOKEN denied" false
+    (Env_keeper_scrub.is_allowed "MASC_TOKEN")
 ;;
 
 let filter_environment_keeps_only_allowed () =
   let input =
     [| "ANTHROPIC_API_KEY=sk-ant-secret"
-     ; "MASC_ADMIN_TOKEN=admin-secret"
+     ; "MASC_TOKEN=operator-pat"
      ; "PATH=/usr/bin:/bin"
      ; "HOME=/tmp"
      ; "MASC_BASE_PATH=/app"
@@ -62,8 +60,8 @@ let filter_environment_keeps_only_allowed () =
   in
   Alcotest.(check bool) "ANTHROPIC_API_KEY stripped" false
     (List.mem "ANTHROPIC_API_KEY" keys);
-  Alcotest.(check bool) "MASC_ADMIN_TOKEN stripped" false
-    (List.mem "MASC_ADMIN_TOKEN" keys);
+  Alcotest.(check bool) "MASC_TOKEN stripped" false
+    (List.mem "MASC_TOKEN" keys);
   Alcotest.(check bool) "PATH preserved" true (List.mem "PATH" keys);
   Alcotest.(check bool) "HOME preserved" true (List.mem "HOME" keys);
   Alcotest.(check bool) "MASC_BASE_PATH preserved" true

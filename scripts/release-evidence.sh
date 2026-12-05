@@ -252,8 +252,6 @@ fi
 # never pollute the developer's default base path (~/.config/masc/default-base-path).
 (cd "$base_path" && exec env \
   MASC_BASE_PATH="$base_path" \
-  MASC_ADMIN_TOKEN= \
-  MASC_INTERNAL_MCP_TOKEN= \
   MASC_TOKEN= \
   MASC_KEEPER_AUTONOMOUS_ENABLED=false \
   "$installed_bin" --base-path "$base_path" --port "$PORT") >"$server_log" 2>&1 &

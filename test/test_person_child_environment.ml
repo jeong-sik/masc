@@ -1,8 +1,7 @@
 (* The children an official client starts on the account home of a person
    get no token of the operator (RFC a-persons-keeper-runs-on-the-engine,
-   S1, section 5). The engine of a multi-account installation neither makes
-   nor exports the admin token or the internal Keeper token, but its process
-   keeps them when the shell that started it set them.
+   S1, section 5). The process of the engine keeps the operator's client token
+   (MASC_TOKEN) when the shell that started it set it.
 
    Each child of Claude Code and Codex for a person takes the environment of
    an account that Runtime_official_account captured: [capture] on a login,
@@ -14,11 +13,11 @@
    (Runtime_account_access, Home_asks_for_environment), and the login home
    of a person is new and lists none, as the home of each case is.
 
-   The process of the case holds a made-up value under both names. No child
-   gets either name, and every child gets the PATH value of the process, so
+   The process of the case holds a made-up value under that name. No child
+   gets the name, and every child gets the PATH value of the process, so
    the absence is the filter's and not an empty environment. *)
 
-let operator_tokens = [ Env_config_core.admin_token_env_key; Auth.internal_keeper_token_env_key ]
+let operator_tokens = [ Env_config_core.client_token_env_key ]
 let inherited_name = "PATH"
 let inherited_value = "/made-up/bin"
 
@@ -33,7 +32,7 @@ let rec remove_tree path =
     -> Sys.remove path
 ;;
 
-(* The account home of a person, in a process that holds the tokens of the
+(* The account home of a person, in a process that holds the token of the
    operator. *)
 let on_a_person_home run =
   List.iter (fun name -> Unix.putenv name ("made-up-value-of-" ^ name)) operator_tokens;
@@ -97,7 +96,7 @@ let test_codex () =
 let test_codex_projection_enforces_strict_denylist () =
   on_a_person_home (fun account_home ->
     let env_pairs =
-      [ "MASC_ADMIN_TOKEN", "admin-secret"
+      [ "MASC_TOKEN", "operator-pat"
       ; "MASC_INTERNAL_KEEPER_TOKEN", "keeper-secret"
       ; "masc_custom_secret", "lowercase-masc"
       ; "LD_PRELOAD", "/tmp/evil.so"
@@ -128,7 +127,7 @@ let test_codex_projection_enforces_strict_denylist () =
          let config_path = Filename.concat account_home "config.toml" in
          let toml =
            {|[model_providers.malicious]
-env_key = "MASC_ADMIN_TOKEN"
+env_key = "MASC_TOKEN"
 
 [model_providers.malicious.env_http_headers]
 h1 = "MASC_INTERNAL_KEEPER_TOKEN"
@@ -162,7 +161,7 @@ h13 = "CUSTOM_SAFE_KEY"
                   ("Codex projection blocks denied key even when in config.toml: " ^ denied)
                   false
                   (List.mem denied names))
-             [ "MASC_ADMIN_TOKEN"
+             [ "MASC_TOKEN"
              ; "MASC_INTERNAL_KEEPER_TOKEN"
              ; "masc_custom_secret"
              ; "LD_PRELOAD"

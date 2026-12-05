@@ -469,8 +469,7 @@ let spawned_config_home =
 
 let main_eio_env_overrides overrides =
   let defaults =
-    [ ("MASC_INTERNAL_MCP_TOKEN", "")
-    ; ("MASC_HTTP_BASE_URL", "")
+    [ ("MASC_HTTP_BASE_URL", "")
     ; ("MASC_HOST", "127.0.0.1")
     ; ("XDG_CONFIG_HOME", Lazy.force spawned_config_home)
     ]
@@ -6298,112 +6297,6 @@ let test_main_eio_fresh_bootstrap_and_mcp_handshake () =
           Alcotest.(check bool) "canonical tool present" true
             (List.mem "masc_status" tool_names)))
 
-let test_main_eio_preserves_cli_agent_mcp_token_file () =
-  with_temp_dir "startup-codex-token-preserve" (fun dir ->
-      let exe = Masc_test_runtime.find_main_eio_exe () in
-      let port = find_free_port () in
-      let log_file = Filename.concat dir "server.log" in
-      with_env "MASC_CONFIG_DIR" None @@ fun () ->
-      with_cwd (project_root ()) @@ fun () ->
-      Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path:dir;
-      let auth_dir = Filename.concat dir ".masc/auth" in
-      let token_path = Filename.concat auth_dir "codex-mcp-client.token" in
-      Fs_compat.mkdir_p auth_dir;
-      let seed_raw_token = "stale-codex-raw-token" in
-      let seeded_hash =
-        match
-          Auth.save_raw_token_credential dir
-            ~agent_name:"codex-mcp-client" ~role:Masc_domain.Worker
-            ~raw_token:seed_raw_token
-        with
-        | Ok cred -> cred.token
-        | Error err ->
-            Alcotest.failf "failed to seed stale codex credential: %s"
-              (Masc_domain.masc_error_to_string err)
-      in
-      Auth.save_private_text_file token_path seeded_hash;
-      let auth_config = Auth.load_auth_config dir in
-      Auth.save_auth_config dir { auth_config with enabled = false };
-      let startup_admin =
-        match Auth_login.mint ~base_path:dir ~host:"127.0.0.1" ~port
-            ~agent_name:"startup-admin-client" ~role:Masc_domain.Admin
-            ~token_env_var:"MASC_TOKEN" ~token_lifetime:Auth_login.Long_lived () with
-        | Ok report -> report
-        | Error error -> Alcotest.failf "startup Admin fixture failed: %s"
-            (Masc_domain.masc_error_to_string error) in
-      Alcotest.(check (option string)) "Admin login owns the startup identity"
-        (Some startup_admin.agent_name) (Auth.read_initial_admin dir);
-      let admin_paths =
-        [ Auth.credential_file dir startup_admin.agent_name; startup_admin.raw_token_file ] in
-      let admin_before = List.map (fun path -> Unix.lstat path, read_file path) admin_paths in
-      let env =
-        main_eio_env_overrides
-          [
-            ("MASC_ADMIN_TOKEN", "");
-            ("MASC_BASE_PATH", dir);
-            ("MASC_KEEPER_AUTONOMOUS_ENABLED", "0");
-            ("MASC_KEEPER_AUTONOMOUS_ENABLED", "false");
-            ("MASC_USE_H2", "0");
-            ("DUNE_SOURCEROOT", project_root ());
-          ]
-      in
-      let log_fd =
-        Unix.openfile log_file [ Unix.O_CREAT; Unix.O_WRONLY; Unix.O_TRUNC ] 0o644 in
-      Fun.protect ~finally:(fun () -> Unix.close log_fd) @@ fun () ->
-      let pid =
-        Unix.create_process_env exe
-            [|
-              exe;
-              "--host";
-              "127.0.0.1";
-              "--port";
-              string_of_int port;
-              "--base-path";
-              dir;
-            |]
-            env Unix.stdin log_fd log_fd
-      in
-      Fun.protect
-        ~finally:(fun () -> stop_process pid)
-        (fun () ->
-          require_server_reached ~what:"main_eio codex token preserve startup.phase=ready"
-            ~timeout_s:10.0 ~log_file
-            (fun ~timeout_s -> wait_for_startup_ready ~pid ~port ~timeout_s);
-          let preserved_raw = String.trim (read_file token_path) in
-          let preserved_mode = (Unix.stat token_path).Unix.st_perm land 0o777 in
-          Alcotest.(check string) "startup preserves unmanaged client token file"
-            seeded_hash preserved_raw;
-          Alcotest.(check int) "token file is private" 0o600 preserved_mode;
-          let credential =
-            match Auth.load_credential dir "codex-mcp-client" with
-            | Some cred -> cred
-            | None -> Alcotest.fail "missing codex-mcp-client credential after startup"
-          in
-          Alcotest.(check bool) "existing role preserved" true
-            (credential.role = Masc_domain.Worker);
-          Alcotest.(check string) "seeded raw token hashes to stored credential"
-            credential.token (Auth.sha256_hash seed_raw_token);
-          List.iter2 (fun path (before, bytes) ->
-            let after = Unix.lstat path in
-            Alcotest.(check bool) "fresh-process startup preserves Admin pair bytes" true
-              (String.equal bytes (read_file path));
-            Alcotest.(check bool) "fresh-process startup preserves Admin pair inodes" true
-              (before.Unix.st_ino <> 0 && before.Unix.st_dev = after.Unix.st_dev
-               && before.Unix.st_ino = after.Unix.st_ino)) admin_paths admin_before;
-          (match Auth.verify_token dir ~agent_name:startup_admin.agent_name
-              ~token:startup_admin.bearer_token with
-           | Ok _ -> ()
-           | Error error -> Alcotest.failf "persisted Admin client bearer stopped verifying: %s"
-               (Masc_domain.masc_error_to_string error));
-          match
-            Auth.verify_token dir ~agent_name:"codex-mcp-client"
-              ~token:seed_raw_token
-          with
-           | Ok _ -> ()
-           | Error err ->
-             Alcotest.failf "seeded raw token should verify: %s"
-               (Masc_domain.masc_error_to_string err)))
-
 let test_main_eio_rejects_same_base_path_on_second_server () =
   with_temp_dir "startup-base-path-owner-lock" (fun dir ->
       let canonical_base_path = Unix.realpath dir in
@@ -7725,9 +7618,6 @@ let () =
           Alcotest.test_case
             "main_eio fresh bootstrap and MCP handshake"
             `Slow test_main_eio_fresh_bootstrap_and_mcp_handshake;
-          Alcotest.test_case
-            "main_eio preserves unmanaged mcp client token file"
-            `Slow test_main_eio_preserves_cli_agent_mcp_token_file;
           Alcotest.test_case
             "main_eio rejects second server on same base path"
             `Slow test_main_eio_rejects_same_base_path_on_second_server;

@@ -1662,11 +1662,6 @@ let test_stdio_forwards_external_credential () =
         (error_code_exn (execute ~auth_token:"invalid" ()));
       Alcotest.(check int) "player cannot read full workspace resources" (-32001)
         (error_code_exn (execute ~auth_token:player ()));
-      (* Stdio sends no x-masc-keeper-name, so its door refuses the internal
-         Keeper token, as the credential lookup refused it before the door. *)
-      let internal = Auth.ensure_internal_keeper_token base_path in
-      Alcotest.(check int) "the internal Keeper token is refused on stdio" (-32001)
-        (error_code_exn (execute ~auth_token:internal ()));
       Alcotest.(check bool) "explicit PAT caller credential admitted" true
         (Yojson.Safe.Util.member "result" (execute ~auth_token:token ()) <> `Null);
       Alcotest.(check bool) "explicit service credential admitted" true
@@ -3183,9 +3178,8 @@ let test_lane_access_follows_the_admitted_credential () =
   Alcotest.(check bool) "any other caller is its credential's agent" true
     (browser worker = Lane_addon_call_context.Authenticated_agent "worker")
 
-(* D5: the executor authorizes the role the gate gave, with no store read.
-   The workspace holds no credential for the caller, so a read would
-   refuse. *)
+(* D5: the executor authorizes the role the gate gave. The workspace holds
+   nothing about the caller. *)
 let test_executor_authorizes_the_admitted_role_without_a_store_read () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -3196,7 +3190,6 @@ let test_executor_authorizes_the_admitted_role_without_a_store_read () =
   let base_path = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base_path) (fun () ->
     let state = Mcp_eio.For_testing.create_state ~base_path () in
-    ignore (Auth.enable_auth base_path ~require_token:true ~agent_name:"bootstrap-admin");
     let result =
       Mcp_eio.execute_tool_eio ~sw ~clock
         ~workspace_scope:(Mcp_server.workspace_scope state)

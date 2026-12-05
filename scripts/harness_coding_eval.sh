@@ -314,7 +314,7 @@ start_live_server() {
     return 1
   fi
   # Keep the eval within the identity of its own private workspace.
-  unset MCP_TOKEN MCP_AUTH_TOKEN MASC_ADMIN_TOKEN MASC_TOKEN
+  unset MCP_TOKEN MCP_AUTH_TOKEN MASC_TOKEN
 
   # Launch the executable recorded in experiment.json. run-local builds again
   # and may replace that binary after the experiment inputs have been frozen.

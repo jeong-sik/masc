@@ -8,9 +8,8 @@
 (** An invite's name: the [who] its presses are recorded under.
 
     A lowercase ASCII letter, then up to {!max_name_length} - 1 lowercase
-    letters or digits. No hyphen: a hyphenated credential name is read as a
-    generated nickname or a keeper transport alias ([Auth_nickname]), which
-    can resolve it to a different name. *)
+    letters or digits. No hyphen, so an invite name never has the shape of a
+    generated nickname ([<type>-<adjective>-<animal>]). *)
 module Name : sig
   type t = private string
 

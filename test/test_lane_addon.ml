@@ -2343,7 +2343,8 @@ let test_machine_activity_applies_to_worker_calls () = with_fixture (fun env _sw
 let test_machine_export_host_admission () = with_fixture (fun env _sw config dir state ->
   let clock = Eio.Stdenv.clock env in
   ignore (Workspace.init config ~agent_name:(Some "fixture-operator"));
-  ignore (Auth.enable_auth config.base_path ~agent_name:"fixture-operator" ~require_token:true);
+  Auth.save_auth_config config.base_path
+    { Masc_domain.default_auth_config with enabled = true; require_token = true };
   Fun.protect ~finally:(fun () -> Auth.disable_auth config.base_path) (fun () ->
     let path = manifest dir "dos-export" in
     let original = In_channel.with_open_bin path In_channel.input_all in

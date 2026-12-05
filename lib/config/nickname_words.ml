@@ -1,11 +1,5 @@
-(** Shared adjective/animal word lists for MASC agent nicknames.
-
-    Single source of truth consumed by both the workspace-side generator
-    ([Nickname.generate]) and the auth-side classifier ([Auth_nickname]). Auth
-    sits below masc_workspace in the module graph and cannot depend on
-    [Nickname]; it previously kept an inline copy of these lists. Both paths now
-    read from here so the adjective/animal vocabulary cannot drift between the
-    generator and the classifier. *)
+(** Adjective/animal word lists for MASC agent nicknames, read by the
+    generator ([Nickname.generate]) and its strict classifier. *)
 
 let adjectives =
   [| "swift"

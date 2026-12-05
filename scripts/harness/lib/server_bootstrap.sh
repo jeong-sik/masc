@@ -170,7 +170,7 @@ harness_issue_operator_pat() {
   fi
 
   if ! config="$(
-    env -u MCP_TOKEN -u MASC_ADMIN_TOKEN -u MASC_TOKEN \
+    env -u MCP_TOKEN -u MASC_TOKEN \
       MASC_BASE_PATH="$base_path" \
       "$server_exe" mcp-config \
       --base-path "$base_path" \
@@ -204,7 +204,7 @@ harness_login_operator() {
     echo "server executable missing for the operator login: $server_exe" >&2
     return 1
   fi
-  if ! env -u MCP_TOKEN -u MASC_ADMIN_TOKEN -u MASC_TOKEN \
+  if ! env -u MCP_TOKEN -u MASC_TOKEN \
       MASC_BASE_PATH="$base_path" \
       "$server_exe" login --base-path "$base_path" --port "$port" >/dev/null; then
     echo "masc login failed for base_path=$base_path" >&2
@@ -232,7 +232,6 @@ harness_start_server() {
   (
     export MASC_BASE_PATH="$base_path"
     unset MCP_TOKEN
-    unset MASC_ADMIN_TOKEN
     unset MASC_TOKEN
     # Connector credentials stay out too: a harness server joining the real
     # Slack/Discord workspaces is an isolation hole, not a feature (#28807).

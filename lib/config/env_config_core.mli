@@ -286,11 +286,9 @@ val config_dir_env_key : string
 
 val jsonl_retention_days_env_key : string
 (** Named so [Env_config_snapshot] reports the knob without restating its
-    spelling, the way {!admin_token_env_key} already is. *)
+    spelling. *)
 
-val admin_token_env_key : string
 val client_token_env_key : string
-val admin_token_opt : unit -> string option
 
 (** {1 Logging / telemetry} *)
 

@@ -126,11 +126,6 @@
  (modules test_eio_process_capture_reap)
  (libraries masc_process eio eio_main alcotest unix))
 
-(test
- (name test_auth_credential_optional_fields)
- (modules test_auth_credential_optional_fields)
- (libraries masc_types yojson))
-
 (include stanzas/test_oidc_id_token_signature.inc)
 (include stanzas/test_oidc_google.inc)
 (include stanzas/test_oidc_login_transaction.inc)
@@ -448,11 +443,6 @@
    ; A key exported in the shell would turn TypeSafe AI Jev on in every
    ; board-attention test; the cases that need it set it themselves.
    (TYPESAFEAI_API_KEY "")
-   ; The operator tokens of the shell would be registered in the temporary
-   ; installation of every case that boots a server, and a value the startup
-   ; refuses fails that boot. The cases that need a token set it themselves.
-   (MASC_ADMIN_TOKEN "")
-   (MASC_INTERNAL_MCP_TOKEN "")
    ; A bootstrap mode of the shell (skip, empty) would change the config root
    ; of every case that boots a server. The empty value reads as unset.
    (MASC_CONFIG_BOOTSTRAP "")
@@ -501,10 +491,7 @@
   test_workspace_state_recovery
   test_exec_tap
   test_auth
-  test_auth_credential_hash_collision
   test_mcp_auth_reject_observability
-  test_auth_credential_index_cache
-  test_auth_error_kind
   test_mcp_error_code
   test_error_body_wire_shape
   test_log_ring_bounds
@@ -517,7 +504,6 @@
   test_operator_control_snapshot_state
   test_operator_control_judgment
   test_with_cleanups_on_release
-  test_auth_login
   test_audit_log
   test_console_sink
   test_http_negotiation
@@ -641,7 +627,6 @@
   test_process_timeout_counter
   test_timeout_origin
   test_inference_utils
-  test_auth_load_credential_of
   test_dashboard_harness_health
   test_keeper_timing
   test_keeper_noop_backoff
@@ -856,10 +841,7 @@
   test_workspace_state_recovery
   test_exec_tap
   test_auth
-  test_auth_credential_hash_collision
   test_mcp_auth_reject_observability
-  test_auth_credential_index_cache
-  test_auth_error_kind
   test_mcp_error_code
   test_error_body_wire_shape
   test_log_ring_bounds
@@ -873,7 +855,6 @@
   test_operator_control_snapshot_state
   test_operator_control_judgment
   test_with_cleanups_on_release
-  test_auth_login
   test_audit_log
   test_console_sink
   test_http_negotiation
@@ -997,7 +978,6 @@
   test_process_timeout_counter
   test_timeout_origin
   test_inference_utils
-  test_auth_load_credential_of
   test_dashboard_harness_health
   test_keeper_timing
   test_keeper_noop_backoff
@@ -2717,9 +2697,7 @@
 
 (include stanzas/test_outbound_address.inc)
 
-(include stanzas/test_auth_rotate_shared_tokens_10304.inc)
 
-(include stanzas/test_auth_token_uniqueness_audit.inc)
 
 (include stanzas/test_base_path_prod_guard.inc)
 
@@ -2780,14 +2758,7 @@
 (include stanzas/test_sandbox_image_recipe.inc)
 (include stanzas/test_sandbox_image_version.inc)
 (include stanzas/test_sandbox_image_catalog.inc)
-(include stanzas/test_auth_token_inventory.inc)
-(include stanzas/test_credential_expiry.inc)
 (include stanzas/test_csp_nonce.inc)
-(include stanzas/test_auth_token_prune_transaction.inc)
-(include stanzas/test_auth_token_rotation_transaction.inc)
-(include stanzas/test_auth_file_backed_transaction.inc)
-(include stanzas/test_auth_regular_read_boundary.inc)
-(include stanzas/test_auth_credential_index_authority.inc)
 (include stanzas/test_config_root_embedded_seed.inc)
 (include stanzas/test_builtin_skill_package.inc)
 (include stanzas/test_builtin_skill_judgement.inc)

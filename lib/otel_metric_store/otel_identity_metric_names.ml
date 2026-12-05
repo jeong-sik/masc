@@ -3,29 +3,6 @@
     Included by {!Otel_metric_store} so existing callers keep using
     [Otel_metric_store.metric_*] bindings unchanged. *)
 
-let metric_auth_bearer_token_mismatch = Otel_metric_store_core.declare_counter "masc_auth_bearer_token_mismatch_total"
-
 let metric_auth_strict_unknown_tool_denials =
   Otel_metric_store_core.declare_counter "masc_auth_strict_unknown_tool_denials_total"
 ;;
-
-let metric_auth_credential_ambiguous_lookup =
-  Otel_metric_store_core.declare_counter "masc_auth_credential_ambiguous_lookup_total"
-;;
-
-let metric_auth_credential_hash_collision =
-  Otel_metric_store_core.declare_counter "masc_auth_credential_hash_collision_total"
-;;
-
-let metric_auth_credential_index_cache_hits =
-  Otel_metric_store_core.declare_counter "masc_auth_credential_index_cache_hits_total"
-;;
-
-let metric_auth_credential_index_cache_misses =
-  Otel_metric_store_core.declare_counter "masc_auth_credential_index_cache_misses_total"
-;;
-
-let metric_auth_credential_unreadable_index_miss =
-  Otel_metric_store_core.declare_counter "masc_auth_credential_unreadable_index_miss_total"
-;;
-

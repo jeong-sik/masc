@@ -601,8 +601,9 @@ let test_runtime_tool_authority_matches_effects () =
   List.iter
     (fun tool_name ->
       (match
-         Auth.authorize_tool_for_role
+         Auth.authorize_tool_for_principal
            ~agent_name:"runtime-probe-worker"
+           ~pat_binding:Authz_types.Pat_binding.Not_pat
            ~role:Masc_domain.Worker
            ~tool_name
        with
@@ -612,8 +613,9 @@ let test_runtime_tool_authority_matches_effects () =
          failf "unexpected Worker authorization error: %s"
            (Masc_domain.masc_error_to_string error));
       match
-        Auth.authorize_tool_for_role
+        Auth.authorize_tool_for_principal
           ~agent_name:"runtime-probe-admin"
+          ~pat_binding:Authz_types.Pat_binding.Not_pat
           ~role:Masc_domain.Admin
           ~tool_name
       with

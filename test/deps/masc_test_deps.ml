@@ -540,16 +540,6 @@ let sse_credential ?(role = Masc_domain.Worker) agent_name =
     Admin holds every permission. *)
 let operator_principal = gate_principal ~role:Masc_domain.Admin "test-operator"
 
-(** The principal [Auth_gate] admits for a credential a test issued through
-    the workspace credential store (a Play invite, [Auth.create_token]): the
-    credential's owner holding its role. *)
-let principal_of_issued_token ~base_path token =
-  match Auth.find_credential_by_token base_path ~token with
-  | Ok credential ->
-    gate_principal ~role:credential.Masc_domain.role credential.Masc_domain.agent_name
-  | Error error ->
-    failwith ("principal_of_issued_token: " ^ Masc_domain.masc_error_to_string error)
-
 (* Which sandbox a fixture's keeper runs in.
 
    Nothing used to answer this, so the profile came from the placeholder

@@ -98,6 +98,17 @@
 }
 
 /* ── Repository table ── */
+/* A status every repository shares, said once above the table. */
+.rp-same {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  margin: 0;
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+}
+
 .rp-repos .dtable tbody tr {
   cursor: pointer;
 }
@@ -133,6 +144,9 @@
   .rp-repos .dtable th:nth-child(1) { width: 26%; }
   .rp-repos .dtable th:nth-child(2) { width: 22%; }
   .rp-repos .dtable th:nth-child(3) { width: 16%; }
+  /* With the status said above the table, the time column is second. */
+  .rp-repos.rp-repos-status-above .dtable th:nth-child(2) { width: 16%; }
+  .rp-repos.rp-repos-status-above .dtable th:nth-child(3) { width: auto; }
 
   /* Each state column is as wide as its longest word ("도는 중", "변경 요청"
      with its note, "미확인"), so the title keeps the rest. */

@@ -15,6 +15,8 @@ import {
   groupWritesByFile,
   lastSyncFact,
   parseRepoStatus,
+  repoStateFact,
+  repoStatusKey,
   repoStatusLabel,
   syncStall,
   type RepoSyncClock,
@@ -153,6 +155,16 @@ describe('workspaces/infra repos-model', () => {
       expect(syncStall(clock({ auto_sync: null }), NOW)).toBeNull()
       expect(syncStall(clock({ sync_interval: null }), NOW)).toBeNull()
       expect(syncStall(clock({ updated_at: null }), NOW)).toBeNull()
+    })
+
+    it('reads a stalled sync as a warning, and keys a row by what its status cell draws', () => {
+      expect(repoStateFact(clock(), NOW)).toEqual({ text: '가져오는 중', tone: 'warn' })
+      expect(repoStateFact(clock({ updated_at: NOW - 120 }), NOW)).toEqual({ text: '가져오는 중', tone: 'info' })
+      expect(repoStatusKey(clock(), NOW)).not.toBe(repoStatusKey(clock({ updated_at: NOW - 120 }), NOW))
+      // Only automatic sync turned off draws a chip; one not reported draws none.
+      const active = clock({ status: { kind: 'active' } })
+      expect(repoStatusKey(active, NOW)).toBe(repoStatusKey({ ...active, auto_sync: null }, NOW))
+      expect(repoStatusKey(active, NOW)).not.toBe(repoStatusKey({ ...active, auto_sync: false }, NOW))
     })
 
     it('words the time by what the status says it was', () => {

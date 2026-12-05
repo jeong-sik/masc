@@ -88,6 +88,21 @@ export function syncStall(clock: RepoSyncClock, nowSec: number): SyncStall | nul
   return ageSec > clock.sync_interval ? { ageSec, intervalSec: clock.sync_interval } : null
 }
 
+/** The status word of a repository. A sync still "in progress" past the
+ *  repository's own interval reads as a warning instead of ordinary progress. */
+export function repoStateFact(clock: RepoSyncClock, nowSec: number): Fact {
+  const label = repoStatusLabel(clock.status)
+  return syncStall(clock, nowSec) === null ? label : { text: label.text, tone: 'warn' }
+}
+
+/** What the status cell of a repository row draws: the status word, and the
+ *  chip that says automatic sync is off. Rows with the same key draw the same
+ *  cell. */
+export function repoStatusKey(clock: RepoSyncClock, nowSec: number): string {
+  const fact = repoStateFact(clock, nowSec)
+  return JSON.stringify([fact.tone, fact.text, clock.auto_sync === false])
+}
+
 /** "5분", "2시간", "7일": a bare magnitude for "N째" / "N마다". */
 export function formatSpan(seconds: number): string {
   const s = Math.max(0, Math.round(seconds))

@@ -416,13 +416,6 @@ describe('post', () => {
     expect(readCacheMode('/api/v1/dashboard/telemetry/summary')).toBe('no-store')
   })
 
-  // This route repeats byte-identically, so it looks eligible on traffic
-  // grounds alone. It is excluded because its body names environment variables
-  // and host paths, and listing it is what would persist them to disk.
-  it('keeps the secret-bearing composite route out of the browser cache', () => {
-    expect(readCacheMode('/api/v1/keepers/composite')).toBe('no-store')
-  })
-
   it('leaves an unrecognised route on the conservative default', () => {
     expect(readCacheMode('/api/v1/some/route/added/later')).toBe('no-store')
   })

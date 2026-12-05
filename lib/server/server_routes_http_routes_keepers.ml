@@ -275,7 +275,7 @@ let add_routes ~sw ~clock router =
               (fun state _agent_name req reqd ->
                 Keeper_api.handle_keeper_get_subroutes state req request reqd)
               request reqd
-          | Some Server_dashboard_http_keeper_get_route.Fleet_composite | None ->
+          | None ->
             (match
                Keeper_api.keeper_get_permission
                  ~include_thinking:

@@ -525,17 +525,16 @@ const DASHBOARD_BOOTSTRAP_WARM_PATHS = new Set([
  *      changes on every read can never answer 304, so listing it would buy a
  *      digest computation and nothing else. `/dashboard/bootstrap` and
  *      `/activity/events` fail this and are absent.
- *   2. The body carries no secret projection. `/keepers/composite` embeds
- *      `secret_projection` -- environment variable names and host paths, no
- *      values -- and listing a route is precisely what would put those on
- *      disk, so it stays `no-store` despite repeating byte-identically.
+ *   2. The body carries no secret projection -- environment variable names
+ *      and host paths, even without values. Listing a route is precisely what
+ *      would put those on disk.
  * Baseline measured 2026-08-13 against a live server: initial routes carried
  * 1,741,479 of the 2,132,911 bytes one refresh cycle transfers (81.6%).
  * Expanded in 2026-09 to cover execution, config, keeper-memory-health, tasks history,
  * workspace, planning, and tool-metrics where server-side
  * weak ETags and 304 fast-paths eliminate repetitive JSON transfer and deserialization.
- * Condition 2 costs 49,743 of those bytes (2.3%); condition 1 excludes dynamic
- * non-repeatable routes that no caching strategy could recover.
+ * Condition 1 excludes dynamic non-repeatable routes that no caching strategy
+ * could recover.
  *
  * Listing a route cannot serve a stale body: `no-cache` stores the response but
  * revalidates before every use, so the server's ETag decides what the client

@@ -9,7 +9,6 @@ let prefix = "/api/v1/keepers/"
 
 let pp ppf = function
   | None -> Format.pp_print_string ppf "None"
-  | Some R.Fleet_composite -> Format.pp_print_string ppf "Fleet_composite"
   | Some (R.Keeper (route, name)) ->
     Format.fprintf ppf "Keeper (%s, %S)" (R.suffix route) name
 ;;
@@ -60,7 +59,6 @@ let test_keeper_name () =
 ;;
 
 let test_composite () =
-  check routed "all keepers" (Some R.Fleet_composite) (R.of_path (prefix ^ "composite"));
   check
     routed
     "one keeper"

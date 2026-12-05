@@ -15,7 +15,12 @@ val compute_cost_latency_json :
 (** Operator-only runtime history of a reading; see
     {!Model_inference_metrics.runtime_metrics_json}. *)
 val runtime_metrics_json :
-  observed_at:float -> window_minutes:int -> Model_inference_metrics_kept.reading -> Yojson.Safe.t
+  observed_at:float
+  -> window_minutes:int
+  -> bucket_minutes:int
+  -> Model_inference_metrics_kept.reading
+  -> Yojson.Safe.t
 
 (** {!runtime_metrics_json} of a reading from nothing kept. *)
-val compute_runtime_metrics_json : base_path:string -> window_minutes:int -> Yojson.Safe.t
+val compute_runtime_metrics_json :
+  base_path:string -> window_minutes:int -> bucket_minutes:int -> Yojson.Safe.t

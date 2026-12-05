@@ -60,6 +60,13 @@ type bucket_metric =
         [Some 0.0] when valid pairs report zero cache reads. *)
   ; b_cached_input : cached_input option
     (** Totals from the same successful calls used by [b_cache_hit_ratio]. *)
+  ; b_input_tokens : int option
+    (** Inclusive input tokens of the entries the row's token totals read,
+        inside the bucket. [None] when none of them reported input. *)
+  ; b_output_tokens : int option
+    (** Output tokens of the same entries; [None] when none reported. *)
+  ; b_cache_read_tokens : int option
+    (** Cache reads of the same entries; [None] when none reported. *)
   }
 
 type model_bucketed =

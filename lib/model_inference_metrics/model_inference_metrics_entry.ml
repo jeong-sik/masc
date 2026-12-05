@@ -64,6 +64,9 @@ type bucket_metric =
   ; b_total_cost_usd : float option
   ; b_cache_hit_ratio : float option
   ; b_cached_input : cached_input option
+  ; b_input_tokens : int option
+  ; b_output_tokens : int option
+  ; b_cache_read_tokens : int option
   }
 
 type model_bucketed =

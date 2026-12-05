@@ -54,32 +54,40 @@ let spend_of_counted = function
   | Turn_without_ledger_row (_ : raw_entry) -> None
 ;;
 
+(* What a group spent: each successful entry whose usage is its own ledger
+   row, and every reading. A failed decision carries no usage, so its
+   readings are all here and nothing counts twice. *)
+let spend_entries_of (counted : counted list) : raw_entry list =
+  List.filter_map spend_of_counted counted
+  |> List.filter (fun e -> not (is_error_entry e))
+;;
+
+let as_turns (entries : raw_entry list) : counted list =
+  List.map (fun entry -> Turn entry) entries
+;;
+
+let group_counted (counted : counted list) : counted list StringMap.t =
+  List.fold_left
+    (fun m c ->
+       let model = (counted_entry c).model in
+       let prev =
+         match StringMap.find_opt model m with
+         | Some l -> l
+         | None -> []
+       in
+       StringMap.add model (c :: prev) m)
+    StringMap.empty
+    counted
+;;
+
 let aggregate_counted (counted : counted list) : model_stats list =
-  let tbl : counted list StringMap.t =
-    List.fold_left
-      (fun m c ->
-         let model = (counted_entry c).model in
-         let prev =
-           match StringMap.find_opt model m with
-           | Some l -> l
-           | None -> []
-         in
-         StringMap.add model (c :: prev) m)
-      StringMap.empty
-      counted
-  in
+  let tbl = group_counted counted in
   StringMap.fold
     (fun model_id counted acc ->
        let entries = List.filter_map turn_of_counted counted in
        let n = List.length entries in
        let success_entries = List.filter (fun e -> not (is_error_entry e)) entries in
-       (* What the turns spent: a successful turn's own row and every reading
-          no decision describes. A failed decision carries no usage, so its
-          readings are all here and nothing counts twice. *)
-       let spend_entries =
-         List.filter_map spend_of_counted counted
-         |> List.filter (fun e -> not (is_error_entry e))
-       in
+       let spend_entries = spend_entries_of counted in
        let tok_vals =
          List.filter_map (fun e -> e.tok_per_sec) success_entries |> Array.of_list
        in
@@ -265,7 +273,7 @@ let aggregate_counted (counted : counted list) : model_stats list =
 ;;
 
 let aggregate_by_model (entries : raw_entry list) : model_stats list =
-  aggregate_counted (List.map (fun entry -> Turn entry) entries)
+  aggregate_counted (as_turns entries)
 ;;
 
 let runtime_counted (entries : raw_entry list) : counted list =
@@ -286,28 +294,30 @@ let runtime_counted (entries : raw_entry list) : counted list =
 
 (* ── Time-bucketed aggregation ──────────────────────────── *)
 
-(** Bucket entries for a single model. Returns oldest-first list of
-    non-empty buckets. *)
-let bucket_entries_for_model (entries : raw_entry list) ~(bucket_sec : int)
-  : bucket_metric list
-  =
+(** Bucket one row's entries. Returns oldest-first list of non-empty
+    buckets: a bucket exists when a turn or a reading falls in it. A
+    bucket's turns, outcomes, latency and cost read its turns; its usage
+    and cache read what the row's totals read. *)
+let bucket_counted (counted : counted list) ~(bucket_sec : int) : bucket_metric list =
   let bsec = if bucket_sec <= 0 then 60 else bucket_sec in
   let bsec_f = Float.of_int bsec in
-  let tbl : raw_entry list IntMap.t =
+  let tbl : counted list IntMap.t =
     List.fold_left
-      (fun m e ->
-         let key = int_of_float (Float.floor (e.ts_unix /. bsec_f)) in
+      (fun m c ->
+         let key = int_of_float (Float.floor ((counted_entry c).ts_unix /. bsec_f)) in
          let prev =
            match IntMap.find_opt key m with
            | Some l -> l
            | None -> []
          in
-         IntMap.add key (e :: prev) m)
+         IntMap.add key (c :: prev) m)
       IntMap.empty
-      entries
+      counted
   in
   IntMap.fold
-    (fun key bucket_entries acc ->
+    (fun key bucket_counted acc ->
+       let bucket_entries = List.filter_map turn_of_counted bucket_counted in
+       let spend_entries = spend_entries_of bucket_counted in
        let n = List.length bucket_entries in
        let lat_vals =
          List.filter_map (fun e -> e.latency_ms) bucket_entries |> Array.of_list
@@ -315,7 +325,7 @@ let bucket_entries_for_model (entries : raw_entry list) ~(bucket_sec : int)
        Array.sort Float.compare lat_vals;
        let success_count = count_if (fun e -> not (is_error_entry e)) bucket_entries in
        let error_count = count_if is_error_entry bucket_entries in
-       let cached_input = cached_input_of_entries bucket_entries in
+       let cached_input = cached_input_of_entries spend_entries in
        let cache_hit_ratio =
          Option.map (fun paired ->
            Float.of_int paired.ci_cache_read_tokens /. Float.of_int paired.ci_input_tokens)
@@ -335,12 +345,33 @@ let bucket_entries_for_model (entries : raw_entry list) ~(bucket_sec : int)
          ; b_total_cost_usd = complete_sum ( +. ) (fun e -> e.cost_usd) bucket_entries
          ; b_cache_hit_ratio = cache_hit_ratio
          ; b_cached_input = cached_input
+         ; b_input_tokens =
+             sum_int_opt (List.filter_map (fun e -> e.input_tokens) spend_entries)
+         ; b_output_tokens =
+             sum_int_opt (List.filter_map (fun e -> e.output_tokens) spend_entries)
+         ; b_cache_read_tokens =
+             sum_int_opt (List.filter_map (fun e -> e.cache_read_tokens) spend_entries)
          }
        in
        bucket :: acc)
     tbl
     []
   |> List.sort (fun a b -> Float.compare a.b_ts_start b.b_ts_start)
+;;
+
+let aggregate_counted_with_buckets ~bucket_minutes (counted : counted list)
+  : model_stats list
+  =
+  let stats = aggregate_counted counted in
+  if bucket_minutes <= 0
+  then stats
+  else (
+    let by_model = group_counted counted in
+    List.map
+      (fun (s : model_stats) ->
+         let rows = Option.value ~default:[] (StringMap.find_opt s.model_id by_model) in
+         { s with buckets = bucket_counted rows ~bucket_sec:(bucket_minutes * 60) })
+      stats)
 ;;
 
 let group_entries_by_model (entries : raw_entry list) : (string * raw_entry list) list =
@@ -389,21 +420,10 @@ let latency_histogram (entries : raw_entry list) : latency_bucket list =
 open Result.Syntax
 
 let aggregate_entries ~window_minutes ~bucket_minutes ~cost_read entries =
-  let models = aggregate_by_model entries in
-  let models_with_buckets =
-    if bucket_minutes <= 0 then models
-    else
-      let by_model_map = List.fold_left
-          (fun acc (model, es) -> StringMap.add model es acc) StringMap.empty
-          (group_entries_by_model entries) in
-      List.map (fun (s : model_stats) ->
-        let model_entries = Option.value ~default:[] (StringMap.find_opt s.model_id by_model_map) in
-        { s with buckets = bucket_entries_for_model model_entries ~bucket_sec:(bucket_minutes * 60) }) models
-  in
   let total_error_entries = count_if is_error_entry entries in
   Ok { window_minutes
   ; bucket_minutes
-  ; models = models_with_buckets
+  ; models = aggregate_counted_with_buckets ~bucket_minutes (as_turns entries)
   ; total_entries = List.length entries
   ; total_error_entries
   ; latency_buckets = latency_histogram entries
@@ -440,7 +460,7 @@ let aggregate_buckets ~base_path ~window_min ~bucket_min =
        ( List.map
            (fun (model_id, es) ->
               { mb_model_id = model_id
-              ; mb_buckets = bucket_entries_for_model es ~bucket_sec
+              ; mb_buckets = bucket_counted (as_turns es) ~bucket_sec
               })
            by_model
          |> List.sort (fun a b -> String.compare a.mb_model_id b.mb_model_id)

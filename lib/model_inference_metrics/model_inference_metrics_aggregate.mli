@@ -10,6 +10,11 @@ val aggregate_counted : counted list -> model_stats list
     cost figures read the turns; usage and cache totals read the successful
     turns that have their own ledger row and every reading. *)
 
+val aggregate_counted_with_buckets : bucket_minutes:int -> counted list -> model_stats list
+(** {!aggregate_counted}, each row with its buckets of [bucket_minutes]: a
+    bucket exists when a turn or a reading falls in it. A non-positive
+    [bucket_minutes] leaves the buckets empty. *)
+
 val runtime_counted : raw_entry list -> counted list
 (** Each entry under the runtime that made it, as its [model]: a decision
     under the runtime that answered it, a reading no decision describes

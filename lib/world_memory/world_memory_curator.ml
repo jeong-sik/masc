@@ -11,12 +11,14 @@ type batch_report =
   }
 
 (* The shared ledger claim each proposer's source facts were classified
-   into, read once per batch (RFC world-promotion-joins-the-ledger-claim
-   §3.1). A source fact maps to its ledger fact by its Keeper and its ordinary
-   memory id. A promotion names a claim when its classified sources name
-   exactly one claim and none sits in a conflict; otherwise it keeps the text
-   identity. A ledger that cannot be read names no claim. *)
+   into, read once per batch off the caller's domain (RFC
+   world-promotion-joins-the-ledger-claim §3.1). A source fact maps to its
+   ledger fact by its Keeper and its ordinary memory id. A promotion names a
+   claim when its classified sources name exactly one claim and none sits in a
+   conflict; otherwise it keeps the text identity. A ledger that cannot be read
+   names no claim. *)
 let shared_claims ~base_path =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   match Workspace_memory_ledger.load ~base_path with
   | Error detail ->
     Log.Server.warn "world_memory promotions read no shared ledger: %s" detail;
@@ -34,6 +36,14 @@ let shared_claims ~base_path =
         (Hashtbl.create 1024)
         (Workspace_memory_ledger.dispositions ledger)
     in
+    let corroborated = Hashtbl.create 1024 in
+    List.iter
+      (fun (provenance : Workspace_memory_ledger.claim_provenance) ->
+         Hashtbl.replace corroborated provenance.claim_id
+           (match provenance.stage with
+            | Workspace_memory_ledger.Observed -> false
+            | Workspace_memory_ledger.Consolidated | Workspace_memory_ledger.Crystallized -> true))
+      (Workspace_memory_ledger.all_claim_provenance ledger);
     fun ~keeper_id ~source_fact_ids ->
       let dispositions =
         List.filter_map (fun source -> Hashtbl.find_opt by_source (keeper_id, source)) source_fact_ids
@@ -55,16 +65,7 @@ let shared_claims ~base_path =
       in
       match in_conflict, claims with
       | false, [ claim_id ] ->
-        let corroborated =
-          match Workspace_memory_ledger.claim_provenance ledger ~claim_id with
-          | Some { Workspace_memory_ledger.stage = Workspace_memory_ledger.Observed; _ } | None -> false
-          | Some
-              { Workspace_memory_ledger.stage =
-                  Workspace_memory_ledger.Consolidated | Workspace_memory_ledger.Crystallized
-              ; _ } ->
-            true
-        in
-        Some { claim_id; corroborated }
+        Some { claim_id; corroborated = Option.value ~default:false (Hashtbl.find_opt corroborated claim_id) }
       | true, _ | false, ([] | _ :: _ :: _) -> None
 
 let process_promotions_sync ~base_path ~now ~keeper_id promotions =

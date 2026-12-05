@@ -2038,21 +2038,78 @@ let resolve_promotion_fact_on_db db ~scope ~claim =
      | Some _ | None -> Ok (fact_id, None))
 ;;
 
+(* The shared claims a fact's proposers' sources name, one entry per
+   proposer. A facet-synthesis fact lists world fact ids, not memory ids, so
+   it names none. *)
+let names_shared_claims ~shared_claim (f : world_fact) =
+  match f.provenance with
+  | Proposed_by { keeper_id; source_fact_ids } -> [ shared_claim ~keeper_id ~source_fact_ids ]
+  | Cross_keeper_synthesized { keeper_ids; source_world_fact_ids } ->
+    List.map
+      (fun keeper_id -> shared_claim ~keeper_id ~source_fact_ids:source_world_fact_ids)
+      keeper_ids
+;;
+
+(* A fact keyed on its text (current or v0.78.0 id), not on a shared claim. *)
+let is_text_fact (f : world_fact) =
+  String.equal f.fact_id (fact_id_of_claim ~scope:f.scope ~claim:f.claim)
+  || String.equal f.fact_id (legacy_newline_fact_id_of_claim ~scope:f.scope ~claim:f.claim)
+;;
+
+let merge_fact_provenance provenance (f : world_fact) =
+  match f.provenance with
+  | Proposed_by { keeper_id; source_fact_ids } -> merge_provenance ~existing:provenance ~keeper_id ~source_fact_ids
+  | Cross_keeper_synthesized { keeper_ids; source_world_fact_ids } ->
+    List.fold_left
+      (fun provenance keeper_id ->
+         merge_provenance ~existing:provenance ~keeper_id ~source_fact_ids:source_world_fact_ids)
+      provenance
+      keeper_ids
+;;
+
+let lifecycle_rank = function
+  | Working -> 0
+  | Consolidated -> 1
+  | Canonical -> 2
+  | Superseded | Molted -> -1
+;;
+
+let higher_lifecycle a b = if lifecycle_rank b > lifecycle_rank a then b else a
+
+(* A promotion that names no shared claim but whose text a shared claim's
+   fact shows joins that fact, as an equal text joined a text fact before. *)
+let join_same_text_in_tx db ~now ~keeper_id ~(target : world_fact) ~facets ~source_fact_ids =
+  let provenance = merge_provenance ~existing:target.provenance ~keeper_id ~source_fact_ids in
+  let lifecycle =
+    if List.length (keepers_of_provenance provenance) >= 2
+    then higher_lifecycle target.lifecycle Canonical
+    else target.lifecycle
+  in
+  upsert_fact_in_tx db ~now ~actor:("librarian:" ^ keeper_id) ~fact_id:target.fact_id
+    ~claim:target.claim ~category:target.category
+    ~facets:(union_facets_preserving_existing ~existing:target.facets ~incoming:facets)
+    ~scope:target.scope ~provenance ~lifecycle
+;;
+
 (* A promotion whose source facts the shared ledger classified into one claim
    joins that claim's world fact (RFC world-promotion-joins-the-ledger-claim
    §3.1). The fact shows the latest promotion's text and keeps every proposer
-   in its provenance. Active facts proposed earlier, under another text or
-   before their sources were classified, that now resolve to the same claim
-   fold into it: each is superseded by the claim's fact. The fact is
-   [Canonical] once two Keepers proposed it, [Consolidated] while the ledger
-   counts more than one Keeper supporting the claim, and never steps down.
-   [None] when the claim's fact is terminal. *)
+   in its provenance. Active text facts in the scope fold into it, each
+   superseded by the claim's fact: those whose proposers' sources name this
+   claim and no other, and the one holding the promotion's own text unless
+   its sources name another claim. The fact is [Canonical] once two Keepers
+   proposed it and [Consolidated] while the ledger counts more than one
+   Keeper supporting the claim; it never stands below itself or a fact it
+   folds. [None] when the claim's fact is terminal. *)
 let join_shared_claim_in_tx db ~now ~keeper_id ~scope ~claim ~facets ~category ~source_fact_ids
     ~(shared : shared_claim) ~shared_claim =
   let fact_id = fact_id_of_shared_claim ~scope ~claim_id:shared.claim_id in
   let* existing = get_fact_on_db db ~fact_id in
   match existing with
-  | Some prev when not (is_active_lifecycle prev.lifecycle) -> Ok None
+  | Some prev when not (is_active_lifecycle prev.lifecycle) ->
+    Log.Server.warn "world_memory promotion of shared claim %s dropped: its fact %s is %s"
+      shared.claim_id fact_id (lifecycle_to_string prev.lifecycle);
+    Ok None
   | Some _ | None ->
     let* active = list_facts_on_db ~include_inactive:false db in
     let joining =
@@ -2060,13 +2117,11 @@ let join_shared_claim_in_tx db ~now ~keeper_id ~scope ~claim ~facets ~category ~
         (fun (f : world_fact) ->
            (not (String.equal f.fact_id fact_id))
            && String.equal f.scope scope
+           && is_text_fact f
            &&
-           match f.provenance with
-           | Proposed_by { keeper_id; source_fact_ids } ->
-             (match shared_claim ~keeper_id ~source_fact_ids with
-              | Some (other : shared_claim) -> String.equal other.claim_id shared.claim_id
-              | None -> false)
-           | Cross_keeper_synthesized _ -> false)
+           let named = List.filter_map Fun.id (names_shared_claims ~shared_claim f) in
+           List.for_all (fun (other : shared_claim) -> String.equal other.claim_id shared.claim_id) named
+           && (named <> [] || String.equal f.claim claim))
         active
     in
     let proposed =
@@ -2074,30 +2129,17 @@ let join_shared_claim_in_tx db ~now ~keeper_id ~scope ~claim ~facets ~category ~
       | Some prev -> merge_provenance ~existing:prev.provenance ~keeper_id ~source_fact_ids
       | None -> Proposed_by { keeper_id; source_fact_ids }
     in
-    let provenance =
-      List.fold_left
-        (fun provenance (f : world_fact) ->
-           match f.provenance with
-           | Proposed_by { keeper_id; source_fact_ids } ->
-             merge_provenance ~existing:provenance ~keeper_id ~source_fact_ids
-           | Cross_keeper_synthesized _ -> provenance)
-        proposed
-        joining
-    in
+    let provenance = List.fold_left merge_fact_provenance proposed joining in
     let reached =
       if List.length (keepers_of_provenance provenance) >= 2 then Canonical
       else if shared.corroborated then Consolidated
       else Working
     in
     let lifecycle =
-      match existing, reached with
-      | None, reached -> reached
-      | Some prev, reached ->
-        (match prev.lifecycle, reached with
-         | Canonical, (Working | Consolidated | Canonical | Superseded | Molted) -> Canonical
-         | Consolidated, (Working | Consolidated | Superseded | Molted) -> Consolidated
-         | Consolidated, Canonical -> Canonical
-         | (Working | Superseded | Molted), reached -> reached)
+      List.fold_left
+        (fun lifecycle (f : world_fact) -> higher_lifecycle lifecycle f.lifecycle)
+        reached
+        (Option.to_list existing @ joining)
     in
     let facets =
       List.fold_left
@@ -2194,6 +2236,21 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
                      touch fact;
                      apply_promos (fact :: acc) (List.rev_append edges joined_edges) rest)
                 | None ->
+                let* active = list_facts_on_db ~include_inactive:false db in
+                (match
+                   List.find_opt
+                     (fun (f : world_fact) ->
+                        String.equal f.scope scope && String.equal f.claim claim && not (is_text_fact f))
+                     active
+                 with
+                 | Some target ->
+                   let* joined =
+                     join_same_text_in_tx db ~now ~keeper_id ~target ~facets:promo_facets
+                       ~source_fact_ids:promo.source_fact_ids
+                   in
+                   touch joined;
+                   apply_promos (joined :: acc) joined_edges rest
+                 | None ->
                 let* fact_id, existing_opt = resolve_promotion_fact_on_db db ~scope ~claim in
                 (match existing_opt with
                  | Some prev when not (is_active_lifecycle prev.lifecycle) ->
@@ -2247,7 +2304,7 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
                      | Some prev -> prev.revision <> upserted.revision
                    in
                    if changed then touch upserted;
-                   apply_promos (upserted :: acc) joined_edges rest)
+                   apply_promos (upserted :: acc) joined_edges rest))
             in
             let* upserted_facts, joined_edges = apply_promos [] [] promotions in
             (* Bounded, idempotent O(F) per-(scope, facet) cross-Keeper synthesis

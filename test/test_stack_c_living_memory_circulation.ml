@@ -1297,6 +1297,8 @@ let test_world_promotions_join_their_ledger_claim () =
   let alpha = pending "keeper-alpha" "The nightly job runs at 03:00 KST"
   and beta = pending "keeper-beta" "Nightly batch starts at 03:00 KST"
   and gamma = pending "keeper-gamma" "The 03:00 KST nightly job is the only batch"
+  and zeta = pending "keeper-zeta" "The nightly job runs at 03:00 KST"
+  and delta = pending "keeper-delta" "Nightly batch starts at 03:00 KST"
   and solo = pending "keeper-alpha" "Reviews name the head they read"
   and echo = pending "keeper-beta" "A review names the head it read" in
   let promote ~now (p : Ledger.pending_fact) =
@@ -1319,11 +1321,14 @@ let test_world_promotions_join_their_ledger_claim () =
     | Proposed_by { keeper_id; _ } -> [ keeper_id ]
     | Cross_keeper_synthesized { keeper_ids; _ } -> keeper_ids
   in
-  (* gamma promotes before the ledger classified its source: a text fact. *)
+  (* gamma promotes before the ledger classified its source: a text fact.
+     zeta holds alpha's exact text, and the ledger never classifies it. *)
   promote ~now:100.0 gamma;
   let text_id = WM_types.fact_id_of_claim ~scope ~claim:gamma.claim in
   check string "an unclassified promotion keeps its text identity" "working"
     (WM_types.lifecycle_to_string (get text_id).lifecycle);
+  promote ~now:110.0 zeta;
+  let zeta_text_id = WM_types.fact_id_of_claim ~scope ~claim:zeta.claim in
   let ledger =
     match
       Ledger.apply Ledger.empty ~selected:[ alpha; beta; gamma; solo; echo ]
@@ -1348,11 +1353,21 @@ let test_world_promotions_join_their_ledger_claim () =
     (WM_types.lifecycle_to_string (get nightly).lifecycle);
   check string "gamma's text fact is superseded by the claim's fact" "superseded"
     (WM_types.lifecycle_to_string (get text_id).lifecycle);
+  check string "an unclassified fact with the promoted text folds in too" "superseded"
+    (WM_types.lifecycle_to_string (get zeta_text_id).lifecycle);
   promote ~now:300.0 beta;
   let joined = get nightly in
   check string "the claim's fact shows the latest promotion's text" beta.claim joined.claim;
   check (list string) "every proposer stays in the provenance"
-    [ "keeper-alpha"; "keeper-beta"; "keeper-gamma" ] (List.sort String.compare (keepers joined));
+    [ "keeper-alpha"; "keeper-beta"; "keeper-gamma"; "keeper-zeta" ] (List.sort String.compare (keepers joined));
+  (* delta's source is never classified, but its text is the claim's text. *)
+  promote ~now:350.0 delta;
+  (match WM_store.get_fact ~base_path:root ~fact_id:(WM_types.fact_id_of_claim ~scope ~claim:delta.claim) with
+   | Ok None -> ()
+   | Ok (Some _) -> fail "an unclassified promotion of the claim's text made a second fact"
+   | Error err -> fail (WM_store.error_to_string err));
+  check bool "an unclassified promotion of the claim's text joins the claim's fact" true
+    (List.mem "keeper-delta" (keepers (get nightly)));
   promote ~now:400.0 solo;
   let reviews = WM_types.fact_id_of_shared_claim ~scope ~claim_id:(claim_id "Reviews name the head they read") in
   check string "a corroborated claim one Keeper proposed is Consolidated" "consolidated"

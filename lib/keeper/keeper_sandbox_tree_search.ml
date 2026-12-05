@@ -137,6 +137,14 @@ let read_statuses =
    sees the output at its bound and says so; here it is not a failure. *)
 let git_ran = {|case "$g" in 0|141) ;; *) |} ^ exit_with Git_failed ^ {|;; esac|}
 
+(* How many paths one check takes. The check keeps the regular ones by
+   rebuilding ["$@"] a path at a time, which costs the square of its size:
+   in a 12,653-file checkout, xargs's own batches (about 3,300 paths) took
+   17.6 s and ran past the 15 s read timeout, while batches of 128 took
+   1.2 s and of 256 1.7 s (12-04, in a guest). Search checks its matched
+   paths in groups of the same size. *)
+let check_group = 200
+
 (* The paths in ["$@"], relative to the working directory: the regular ones
    (after following a link) kept, then one batch: [b], their count, the
    paths, their sizes, and what each resolves to. *)
@@ -158,7 +166,7 @@ let files_script =
     "\n"
     [ checkout_prelude
     ; "exec 4>&1"
-    ; {|st=$( { { git --no-pager -c core.fsmonitor=false ls-files --cached --others --exclude-standard --full-name -z -- 3>&- 4>&-; echo "g$?" >&3; } | { xargs -0 -r sh -c "$4" sh 3>&- 4>&-; echo "x$?" >&3; } | head -c "$3" >&4; } 3>&1 )|}
+    ; {|st=$( { { git --no-pager -c core.fsmonitor=false ls-files --cached --others --exclude-standard --full-name -z -- 3>&- 4>&-; echo "g$?" >&3; } | { xargs -0 -r -n |} ^ string_of_int check_group ^ {| sh -c "$4" sh 3>&- 4>&-; echo "x$?" >&3; } | head -c "$3" >&4; } 3>&1 )|}
     ; read_statuses
     ; git_ran
     ; {|[ "$x" = 0 ] || |} ^ exit_with Check_failed
@@ -341,8 +349,6 @@ let files_with ~(run : run) ~root ~dir ~max_bytes =
    Ok ({ checkout; files } : catalog))
   |> unreadable
 ;;
-
-let check_group = 200
 
 let rec groups items =
   match items with

@@ -139,6 +139,29 @@ let failed error =
 
 let player_pat_refused = "a Player guest cannot manage personal access tokens"
 
+(* Why a scope that parsed is still refused to this person. RFC
+   keeper-events-reach-their-readers D7: a scope that names
+   [Manage_operator_keeper] acts on Operator Keepers like an Admin session, so
+   only an Admin's session issues one. *)
+type scope_refusal = Operator_keeper_effect_needs_admin
+
+let scope_refusal_text = function
+  | Operator_keeper_effect_needs_admin ->
+    "only an Admin can issue a PAT whose scope names "
+    ^ Authz_types.Effect.to_string Authz_types.Effect.Manage_operator_keeper
+;;
+
+let admit_scope ~is_admin (scope : Authz_types.Authorization_scope.t) =
+  match
+    ( Authz_types.Effect_scope.names
+        Authz_types.Effect.Manage_operator_keeper
+        scope.Authz_types.Authorization_scope.allowed_effects
+    , is_admin )
+  with
+  | true, false -> Error Operator_keeper_effect_needs_admin
+  | true, true | false, (true | false) -> Ok ()
+;;
+
 let issue (t : R.t) request ~body =
   match R.acting_reading t request with
   | Error answer -> answer
@@ -149,15 +172,20 @@ let issue (t : R.t) request ~body =
       match issue_request ~now_ms:(ms_of (t.R.now ())) body with
       | Error text -> refused R.Bad_request_400 text
       | Ok (scope, expires_at_ms) ->
-        (match Authz_pat.issue t.R.zone ~user_id ~draw:t.R.draw ~scope ~expires_at_ms with
-         | Error error -> failed error
-         | Ok token ->
-           R.json
-             R.Ok_200
-             [ ( "pat_id"
-               , `String (Authz_types.Pat_id.to_string (Authz_credential_token.Pat.id token)) )
-             ; "token", `String (Authz_credential_token.Pat.to_string token)
-             ]))
+        (match
+           admit_scope ~is_admin:(Authz_principal_state.is_admin state.S.principals user_id) scope
+         with
+         | Error refusal -> refused R.Forbidden_403 (scope_refusal_text refusal)
+         | Ok () ->
+           (match Authz_pat.issue t.R.zone ~user_id ~draw:t.R.draw ~scope ~expires_at_ms with
+            | Error error -> failed error
+            | Ok token ->
+              R.json
+                R.Ok_200
+                [ ( "pat_id"
+                  , `String (Authz_types.Pat_id.to_string (Authz_credential_token.Pat.id token)) )
+                ; "token", `String (Authz_credential_token.Pat.to_string token)
+                ])))
 ;;
 
 (* [find_active] decides, so the expiry rule stays in one place. A listed id

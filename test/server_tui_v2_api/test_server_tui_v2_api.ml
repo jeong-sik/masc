@@ -2933,51 +2933,6 @@ let test_v25_neutral_keeper_groups_and_config_entity_metadata () =
 (* ── 7. Track A Red-Team Audit Fixes (A3, A4, A5, A6, A7) ─────────────── *)
 
 let test_track_a_scorecard_and_capabilities () =
-  let now = 1_760_000_000.0 in
-  (* Empty registry returns None (never fabricates 0/0) *)
-  Alcotest.(check (option (pair int int)))
-    "empty verification runs -> None"
-    None
-    (Server_dashboard_http_core.verifications_24h_of_runs ~now []);
-  let make_run ~id ~started_at status : Masc.Verification_run_registry.run =
-    { verification_id = id
-    ; task_id = "task-" ^ id
-    ; producer = "alpha"
-    ; authority_kind = "system_verifier"
-    ; authority_actor = "verifier"
-    ; started_at
-    ; status
-    }
-  in
-  let runs =
-    [ make_run ~id:"v1" ~started_at:(now -. 3600.0)
-        (Masc.Verification_run_registry.Completed
-           { outcome = Approved { reason = "ok" }
-           ; evaluator_runtime = None
-           ; elapsed_s = 10.0
-           ; tools = []
-           })
-    ; make_run ~id:"v2" ~started_at:(now -. 1800.0)
-        (Masc.Verification_run_registry.Completed
-           { outcome = Rejected { reason = "missing proof" }
-           ; evaluator_runtime = None
-           ; elapsed_s = 5.0
-           ; tools = []
-           })
-    ; make_run ~id:"v3" ~started_at:(now -. 172_800.0)
-        (Masc.Verification_run_registry.Completed
-           { outcome = Approved { reason = "stale" }
-           ; evaluator_runtime = None
-           ; elapsed_s = 1.0
-           ; tools = []
-           })
-    ; make_run ~id:"v4" ~started_at:(now -. 100.0) Masc.Verification_run_registry.Running
-    ]
-  in
-  Alcotest.(check (option (pair int int)))
-    "trailing 24h passed/rejected counts"
-    (Some (1, 1))
-    (Server_dashboard_http_core.verifications_24h_of_runs ~now runs);
   (* Capabilities advertised on shell payload and bootstrap, NOT on unauthenticated public health *)
   let expected_caps =
     [ "memory_v2"; "infra_sandboxes"; "candle_ledger"; "config_schema"; "task_goal_link" ]
@@ -3064,6 +3019,16 @@ let test_track_a_scorecard_and_capabilities () =
       ; "board_posts_24h"
       ; "cost_24h_usd"
       ];
+    (* The verdict counts are read from the task event log, which holds no
+       verdict here: a count of zero, where an unread log would be null. *)
+    Alcotest.(check bool)
+      "no verdict in the event log is a count of zero"
+      true
+      (match sc with
+       | `Assoc fs ->
+         List.assoc_opt "verifications_passed_24h" fs = Some (`Int 0)
+         && List.assoc_opt "verifications_rejected_24h" fs = Some (`Int 0)
+       | _ -> false);
     Alcotest.(check bool)
       "a fresh workspace has no unanswered rejection"
       true

@@ -418,6 +418,59 @@ export function modulesOf(rack: Rack): readonly RackModule[] {
   return [...rack.shared.flatMap((group) => group.modules), ...rack.solo, ...rack.unplaced]
 }
 
+/** What moving a module to another run changes, as far as the rack can say. */
+export interface RunMove {
+  /** The modules already in the target run; none when the module gets a run of its own. */
+  readonly joins: readonly string[]
+  /** Its worker is replaced: a declaration that names a run other than the one the worker runs in is another revision. */
+  readonly restarts: boolean
+  /** Installations whose output it reads in the run it leaves, and installations of the target run whose output it names. */
+  readonly inputsLost: readonly string[]
+  readonly inputsGained: readonly string[]
+  /** Modules that read its output in the run it leaves, and modules of the target run that name it. */
+  readonly readersLost: readonly string[]
+  readonly readersGained: readonly string[]
+  /** The other ends of joins the rack cannot speak of: the run of one end is not known here. */
+  readonly unknown: readonly string[]
+}
+
+/** The joins a run decides. One the server refuses for another reason stays refused wherever the module goes. */
+const RUN_DECIDES: ReadonlySet<RackJoin> = new Set<RackJoin>(['connected', 'producer_stopped', 'other_run'])
+
+/**
+ * A join is served between two modules of one run, so a move is told from the runs of both ends. The module is in
+ * the run its worker record states. One without a record is in the run its file names (`declaredRun`); the rack
+ * reads no file, so it draws the joins of such a module as if both ends were in one run.
+ */
+export function runMoveOf(module: RackModule, targetRun: string, rack: Rack, declaredRun: string | null): RunMove {
+  const modules = modulesOf(rack)
+  const runOf = (moduleId: string | null): string | null => modules.find((other) => other.id === moduleId)?.runId ?? null
+  const fromRun = module.runId ?? declaredRun
+  const ends = rack.cables.flatMap((cable): readonly { readonly side: 'input' | 'reader'; readonly name: string; readonly run: string | null }[] => {
+    if (cable.kind !== 'lane_output' || !RUN_DECIDES.has(cable.state)) return []
+    const reads = cable.toModuleId === module.id
+    const isRead = cable.fromModuleId === module.id
+    // A module that reads its own output takes both ends along.
+    if (reads === isRead) return []
+    return reads
+      ? [{ side: 'input', name: cable.installationId, run: runOf(cable.fromModuleId) }]
+      : [{ side: 'reader', name: cable.toModuleId, run: runOf(cable.toModuleId) }]
+  })
+  const unique = (names: readonly string[]): readonly string[] => [...new Set(names)]
+  const told = (side: 'input' | 'reader', changes: (joinedBefore: boolean, joinedAfter: boolean) => boolean): readonly string[] =>
+    unique(ends.flatMap((end) =>
+      end.side === side && end.run !== null && fromRun !== null && changes(end.run === fromRun, end.run === targetRun) ? [end.name] : []))
+  return {
+    joins: modules.filter((other) => other.id !== module.id && other.runId === targetRun).map((other) => other.id),
+    restarts: module.live && module.runId !== targetRun,
+    inputsLost: told('input', (before, after) => before && !after),
+    inputsGained: told('input', (before, after) => !before && after),
+    readersLost: told('reader', (before, after) => before && !after),
+    readersGained: told('reader', (before, after) => !before && after),
+    unknown: unique(ends.flatMap((end) => (end.run === null || fromRun === null ? [end.name] : []))),
+  }
+}
+
 export type RackTrigger = 'keeper_tool' | 'msx_change' | 'dos_change' | 'browser_change' | 'fusion_change'
 export type RackJoin = Extract<RackCable, { kind: 'lane_output' }>['state']
 /** Who finds a module's exported tool names: the server decides it by read visibility and by the kind of service. */

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { decodeDeclarationDocument, decodeDeclarationReceipt, enabledOf, enabledToGoBy, withEnabled } from './addon-declaration'
+import {
+  decodeDeclarationDocument, decodeDeclarationReceipt, enabledOf, enabledToGoBy, runIdOf, withEnabled, withRunId,
+} from './addon-declaration'
 
 const document = (sourceText: string) => ({
   file_name: 'quiz.toml', source_path: '/cfg/lane-addons/quiz.toml', source_text: sourceText,
@@ -50,6 +52,45 @@ describe('enabledOf', () => {
     expect(enabledOf('id = "q"\nenabled = false # off\r\n')).toEqual({ ok: true, value: false })
     expect(enabledOf('id = "q"\n\n[exact_outputs.grade]\nenabled = false\n')).toEqual({ ok: true, value: true })
     expect(enabledOf('id = "q"\nenabled = "no"\n').ok).toBe(false)
+  })
+})
+
+describe('withRunId', () => {
+  it('names another run in place and keeps the comment, the other lines and the line endings', () => {
+    const text = 'id = "quiz"\nrun_id = "quiz"  # alone\r\nenabled = true\n\n[binding]\nsources = []\n'
+    expect(runIdOf(text)).toEqual({ ok: true, value: 'quiz' })
+    expect(withRunId(text, 'study')).toEqual({
+      ok: true, value: 'id = "quiz"\nrun_id = "study"  # alone\r\nenabled = true\n\n[binding]\nsources = []\n',
+    })
+  })
+
+  it('writes a name that needs escaping as a string TOML reads, and reads it back', () => {
+    const moved = withRunId("run_id = 'old'\n", 'a "b" \\ c')
+    expect(moved).toEqual({ ok: true, value: 'run_id = "a \\"b\\" \\\\ c"\n' })
+    expect(runIdOf(moved.ok ? moved.value : '')).toEqual({ ok: true, value: 'a "b" \\ c' })
+    // A literal string has no escapes: what stands between the quotes is the name.
+    expect(runIdOf("run_id = 'a\\b'  # literal\n")).toEqual({ ok: true, value: 'a\\b' })
+  })
+
+  it('refuses a blank name, a control character and a text it cannot read with certainty', () => {
+    expect(withRunId('run_id = "a"\n', '  ').ok).toBe(false)
+    expect(withRunId('run_id = "a"\n', 'a\nb').ok).toBe(false)
+    // A declaration must name its run: a text that does not is not given one here.
+    expect(withRunId('id = "q"\n', 'b').ok).toBe(false)
+    expect(withRunId('"run_id" = "a"\n', 'b').ok).toBe(false)
+    expect(withRunId('run_id = "a"\nrun_id = "b"\n', 'c').ok).toBe(false)
+    expect(withRunId('run_id = """a"""\n', 'b').ok).toBe(false)
+    expect(withRunId('run_id = 7\n', 'b').ok).toBe(false)
+    // The key of the same name inside a table is not the declaration's run.
+    expect(withRunId('id = "q"\n\n[binding]\nrun_id = "a"\n', 'b').ok).toBe(false)
+    // An escape JSON does not have is not read here, nor one TOML does not have: `\\/`, and a surrogate.
+    expect(runIdOf('run_id = "a\\e"\n').ok).toBe(false)
+    expect(runIdOf('run_id = "a\\/b"\n').ok).toBe(false)
+    expect(runIdOf('run_id = "\\ud83d\\ude00"\n').ok).toBe(false)
+    expect(runIdOf('run_id = "\\u00e9"\n')).toEqual({ ok: true, value: 'é' })
+    // Half of a surrogate pair cannot be written; a whole pair is written as it is.
+    expect(withRunId('run_id = "a"\n', 'a\ud83d').ok).toBe(false)
+    expect(withRunId('run_id = "a"\n', 'a\ud83d\ude00')).toEqual({ ok: true, value: 'run_id = "a\ud83d\ude00"\n' })
   })
 })
 

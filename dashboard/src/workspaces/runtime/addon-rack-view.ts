@@ -239,6 +239,8 @@ export interface SubscriptionEditing {
   readonly busy: boolean
   readonly subscribe: (subscription: LaneSubscription) => void
   readonly unsubscribe: (subscription: LaneSubscription) => void
+  /** Makes a subscription name another run: the one its module is in now. */
+  readonly move: (subscription: LaneSubscription, runId: string) => void
 }
 
 function UnsubscribeButton(props: { readonly subscription: LaneSubscription; readonly editing: SubscriptionEditing }) {
@@ -378,15 +380,27 @@ function incomingLine(cable: RackCable) {
   }
 }
 
+/** Why a worker record still states another run than the file names, by what the last configuration pass did with the declaration. */
+const PENDING_RUN_REASON: Readonly<Record<NonNullable<RackModule['application']>, string>> = {
+  applied: '서버가 아직 반영하지 않음',
+  starting: '서버가 아직 반영하지 않음',
+  cleaning: '서버가 아직 반영하지 않음',
+  unknown: '서버가 아직 반영하지 않음',
+  inactive: '선언이 꺼져 있음',
+  failed: '서버가 이 선언을 붙이지 못함',
+}
+
 export interface AddonModuleFactsProps {
   readonly module: RackModule
   readonly rack: Rack
   /** Keeper subscriptions beside the modules they read; null when they were not read. */
   readonly subscriptions: readonly SubscriptionPatch[] | null
   readonly subscriptionEditing: SubscriptionEditing | null
+  /** The run the declaration file names where it is not the run of the worker record; null where they agree or no file was read. */
+  readonly pendingRun: string | null
 }
 
-export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEditing }: AddonModuleFactsProps) {
+export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEditing, pendingRun }: AddonModuleFactsProps) {
   const wiring = readableWiring(module)
   const peers = rack.shared.find((group) => group.runId === module.runId)?.modules.filter((peer) => peer.id !== module.id) ?? []
   const incoming = rack.cables.filter((cable) => cable.toModuleId === module.id)
@@ -407,8 +421,9 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
   // The Keepers that find the references: not one whose subscription the server cannot read, nor one that may not
   // read this module.
   const subscribingKeepers = subscribedKeepers(subscribers.filter((patch) => hasOutput(patch) && reachesKeeper(patch)))
-  // A subscription names an installation and a run; a module that has both can be subscribed to.
-  const subscribable = subscriptionEditing !== null && module.installationId !== null && module.runId !== null
+  // A subscription names an installation and a run; a module that has both can be subscribed to. While the file
+  // names a run the server has yet to apply, a subscription made here would name the run the module leaves.
+  const subscribable = subscriptionEditing !== null && module.installationId !== null && module.runId !== null && pendingRun === null
     ? { editing: subscriptionEditing, installationId: module.installationId, runId: module.runId }
     : null
   return html`
@@ -432,6 +447,11 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
           ${module.runId === null
             ? '모름'
             : html`<span class="mono">${module.runId}</span>${peers.length > 0 && html` · 같이 있는 모듈 ${peers.map((peer) => peer.id).join(', ')}`}`}
+          ${pendingRun !== null && html`
+            <div class="rack-reason" data-testid="addon-module-pending-run">
+              선언 파일은 묶음 <span class="mono">${pendingRun}</span> 를 가리킴${module.runId !== null && ` · ${PENDING_RUN_REASON[module.application ?? 'unknown']}`}${module.runId !== null && subscriptionEditing !== null && ' · 그 묶음에서 뜬 뒤에 구독을 더하거나 옮길 수 있음'}
+            </div>
+          `}
         </dd>
         ${worker !== null && html`
           <dt>worker</dt>
@@ -496,7 +516,13 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
               ${strays.map(({ subscription }) => html`
                 <div key=${`${subscription.keeperName}:${subscription.runId}:${subscription.outputId}`} class="rack-reason">
                   Keeper <span class="mono">${subscription.keeperName}</span> 가 묶음 <span class="mono">${subscription.runId}</span> 의
-                  <span class="mono"> ${subscription.outputId}</span> 를 구독함 · 이 모듈은 그 묶음에 없음
+                  <span class="mono"> ${subscription.outputId}</span> 를 구독함 · 이 모듈은 그 묶음에 없음${subscribable !== null && ' · 옮긴 구독은 이 묶음의 관측을 처음부터 읽음'}
+                  ${subscribable !== null && html`
+                    <button type="button" class="btn-ghost rack-unsubscribe" disabled=${subscribable.editing.busy}
+                      data-move-subscription=${subscription.keeperName}
+                      aria-label=${`Keeper ${subscription.keeperName} 의 ${subscription.outputId} 구독을 이 묶음으로 옮기기`}
+                      onClick=${() => subscribable.editing.move(subscription, subscribable.runId)}>이 묶음으로 옮기기</button>
+                  `}
                   ${subscriptionEditing !== null && html`<${UnsubscribeButton} subscription=${subscription} editing=${subscriptionEditing} />`}
                 </div>
               `)}

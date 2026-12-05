@@ -14,22 +14,39 @@
  */
 
 import { html } from 'htm/preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useId, useRef, useState } from 'preact/hooks'
 import { apiGet, apiMutate, currentSessionEpoch, isEpochCurrent } from '../../core'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   decodeDeclarationDocument,
   decodeDeclarationReceipt,
   enabledToGoBy,
+  runIdOf,
   withEnabled,
+  withRunId,
   type DeclarationDocument,
   type DeclarationReceipt,
 } from './addon-declaration'
+import type { RunMove } from './addon-rack'
 
 const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
 const REVISION_SHOWN = 12
 const MIN_ROWS = 8
 const MAX_ROWS = 28
+
+/** The run of the module, and what the rack knows of a move to another. */
+export interface DeclarationRun {
+  /** The run the module's worker record states; null when no record does. */
+  readonly applied: string | null
+  /** The runs the rack has, to choose from. Any other name starts a run of its own. */
+  readonly known: readonly string[]
+  /** What a move to the target changes. `declaredRun` is the run the file names, where this card has read one. */
+  readonly moveOf: (targetRun: string, declaredRun: string | null) => RunMove
+  /** Told the run the file names each time this card reads the file; null when it reads none. */
+  readonly onRead: (declaredRun: string | null) => void
+  /** Keepers that subscribe to this module. A subscription names the run, so theirs stay with the run it leaves. */
+  readonly subscribers: readonly string[]
+}
 
 export interface AddonDeclarationCardProps {
   readonly sourcePath: string
@@ -39,6 +56,7 @@ export interface AddonDeclarationCardProps {
   readonly listedRevision: string | null
   /** How many declaration saves were answered after their card was gone. The card that is there then reads the file again. */
   readonly lateSaves: number
+  readonly run: DeclarationRun
   /**
    * Called when a save is answered: the list is asked for again, though that read may still come before the pass
    * that applies the file. `cardGone` says the card that made the save was no longer drawn.
@@ -67,7 +85,12 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
    * another card is answered, and it is the answer of a save made here.
    */
   const [seen, setSeen] = useState<{ readonly document: DeclarationDocument; readonly lateSaves: number } | null>(null)
-  const see = (document: DeclarationDocument) => setSeen({ document, lateSaves: props.lateSaves })
+  /** What this card holds of the file. The tab is told the run it names: the module's other cards go by it too. */
+  const see = (document: DeclarationDocument | null) => {
+    setSeen(document === null ? null : { document, lateSaves: props.lateSaves })
+    const names = document === null ? null : runIdOf(document.sourceText)
+    props.run.onRead(names !== null && names.ok ? names.value : null)
+  }
   /** Whether this card is still drawn when a save it made is answered. */
   const drawn = useRef(true)
   useEffect(() => () => { drawn.current = false }, [])
@@ -79,6 +102,15 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   // The file says one thing and the server still runs by another.
   const awaitsServer = enabledNow !== props.enabled
   const dirty = open && read !== null && draft !== read.sourceText
+  const [runTarget, setRunTarget] = useState('')
+  const runListId = useId()
+  // The run the file names when this card has read it; the run of the worker record otherwise. The two differ
+  // while the server has yet to apply a file that names another run.
+  const fileRun = seen === null ? null : runIdOf(seen.document.sourceText)
+  const declaredRun = fileRun !== null && fileRun.ok ? fileRun.value : null
+  const runNow = declaredRun ?? props.run.applied
+  const targetRun = runTarget.trim()
+  const move = targetRun === '' || targetRun === runNow ? null : props.run.moveOf(targetRun, declaredRun)
 
   const fetchDocument = async (quiet = false): Promise<DeclarationDocument | null> => {
     const startEpoch = currentSessionEpoch()
@@ -100,9 +132,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     if (seen !== null && seen.lateSaves === props.lateSaves && seen.document.sourceRevision === props.listedRevision) return undefined
     let wanted = true
     void fetchDocument(true).then((document) => {
-      if (!wanted) return
-      if (document === null) setSeen(null)
-      else see(document)
+      if (wanted) see(document)
     })
     return () => { wanted = false }
   }, [props.sourcePath, props.listedRevision, props.lateSaves])
@@ -114,18 +144,19 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     setOpen(true)
   }
 
-  const save = async (from: DeclarationDocument, sourceText: string) => {
+  /** Whether the server wrote the text. */
+  const save = async (from: DeclarationDocument, sourceText: string): Promise<boolean> => {
     const startEpoch = currentSessionEpoch()
     const res = await apiMutate<DeclarationReceipt>('POST', DECLARATION_PATH, {
       mode: 'save', file_name: from.fileName, source_text: sourceText, expected_source_revision: from.sourceRevision,
     }, { decode: decodeDeclarationReceipt })
-    if (!isEpochCurrent(startEpoch)) return
+    if (!isEpochCurrent(startEpoch)) return false
     if (!res.ok) {
       const changedElsewhere = res.error.kind === 'conflict_cas'
         ? ' 파일이 그사이 바뀌었어요. 다시 읽으면 여기서 고친 글은 사라져요.'
         : ''
       setNotice({ tone: 'err', text: `선언 저장 실패: ${res.error.message}${changedElsewhere}` })
-      return
+      return false
     }
     setRead(res.value.document)
     setDraft(res.value.document.sourceText)
@@ -133,6 +164,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     setNotice({ tone: 'ok', text: savedText(res.value) })
     pushShellToast(`${res.value.document.fileName} ${res.value.state === 'unchanged' ? '변경 없음' : '저장'}`, 'success')
     props.onSaved(!drawn.current)
+    return true
   }
 
   const during = async (work: () => Promise<void>) => {
@@ -164,6 +196,21 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     setNotice({ tone: 'err', text: `enabled 를 대신 바꾸지 못했어요(${next.error}). 아래 글에서 직접 고쳐 주세요.` })
   })
 
+  /** Like the switch, the move reads the file as it is now and changes one line of it. */
+  const moveRun = () => during(async () => {
+    const document = await fetchDocument()
+    if (document === null) return
+    see(document)
+    const next = withRunId(document.sourceText, targetRun)
+    if (next.ok) {
+      // A move the server refused keeps the name, to be sent again.
+      if (await save(document, next.value)) setRunTarget('')
+      return
+    }
+    show(document)
+    setNotice({ tone: 'err', text: `run_id 를 대신 바꾸지 못했어요(${next.error}). 아래 글에서 직접 고쳐 주세요.` })
+  })
+
   const rows = Math.min(MAX_ROWS, Math.max(MIN_ROWS, draft.split('\n').length + 1))
   return html`
     <section class="wka-card rack-declaration" aria-label="선언 파일" data-testid="addon-declaration">
@@ -186,6 +233,40 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
           파일은 ${enabledNow ? '켜짐' : '꺼짐'}이고, 서버는 아직 ${props.enabled ? '켜짐' : '꺼짐'}으로 알고 있어요. 서버가 설정을 다시 읽으면 바뀌어요.
         </div>
       `}
+      <div class="rack-declaration-run" data-testid="addon-declaration-run">
+        <span>묶음 <span class="mono">${runNow ?? '기록 없음'}</span></span>
+        ${runNow !== null && props.run.applied !== null && runNow !== props.run.applied && html`
+          <span data-testid="addon-declaration-run-awaits-server">· 서버는 아직 <span class="mono">${props.run.applied}</span> 묶음으로 알고 있어요</span>
+        `}
+        <span class="rack-declaration-run-move">
+          <input type="text" list=${runListId} value=${runTarget} placeholder="옮길 묶음 이름" aria-label="옮길 묶음" disabled=${busy}
+            onInput=${(event: Event) => setRunTarget((event.currentTarget as HTMLInputElement).value)} />
+          <datalist id=${runListId}>${props.run.known.map((run) => html`<option key=${run} value=${run}></option>`)}</datalist>
+          <button type="button" class="btn-ghost" data-testid="addon-declaration-move" disabled=${busy || dirty || move === null}
+            title=${dirty ? '고친 글을 먼저 저장하거나 닫아 주세요.' : undefined}
+            onClick=${() => void moveRun()}>묶음 옮기기</button>
+        </span>
+      </div>
+      ${move !== null && html`
+        <ul class="rack-declaration-move" data-testid="addon-declaration-move-effects">
+          <li data-move="joins">${move.joins.length === 0
+            ? html`<span class="mono">${targetRun}</span> 는 이 모듈 혼자 있는 새 묶음이 됨`
+            : html`<span class="mono">${targetRun}</span> 에서 <span class="mono">${move.joins.join(' ')}</span> 와 같은 묶음이 됨`}</li>
+          ${move.restarts && html`<li data-move="restarts">worker 가 내려갔다가 새로 뜸</li>`}
+          ${move.inputsLost.length > 0 && html`<li data-move="inputs_lost"><span class="mono">${move.inputsLost.join(' ')}</span> 의 출력을 받는 연결이 끊김</li>`}
+          ${move.inputsGained.length > 0 && html`<li data-move="inputs_gained"><span class="mono">${move.inputsGained.join(' ')}</span> 의 출력을 받는 연결이 이어짐</li>`}
+          ${move.readersLost.length > 0 && html`<li data-move="readers_lost"><span class="mono">${move.readersLost.join(' ')}</span> 가 이 모듈의 출력을 받는 연결이 끊김</li>`}
+          ${move.readersGained.length > 0 && html`<li data-move="readers_gained"><span class="mono">${move.readersGained.join(' ')}</span> 가 이 모듈의 출력을 받는 연결이 이어짐</li>`}
+          ${move.unknown.length > 0 && html`
+            <li data-move="unknown"><span class="mono">${move.unknown.join(' ')}</span> 와의 연결은 한쪽 묶음을 몰라 어떻게 되는지 말하지 못함</li>
+          `}
+          ${props.run.subscribers.length > 0 && html`
+            <li data-move="subscriptions_stay">
+              Keeper <span class="mono">${props.run.subscribers.join(' ')}</span> 의 구독은 떠나는 묶음을 가리킨 채 남음 · 옮긴 뒤 모듈 상세의 끊긴 구독에서 옮기거나 지울 수 있음
+            </li>
+          `}
+        </ul>
+      `}
       ${open && read !== null && html`
         <textarea class="rack-declaration-text mono" aria-label="선언 TOML" spellcheck=${false} rows=${rows}
           value=${draft} onInput=${(event: Event) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}></textarea>
@@ -194,7 +275,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
           <span class="mono">${read.fileName} · ${read.sourceRevision.slice(0, REVISION_SHOWN)}</span>
           <span style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
             <button type="button" class="btn-ghost" disabled=${busy} onClick=${() => void openEditor()}>다시 읽기</button>
-            <button type="button" class="btn-primary" disabled=${busy || !dirty} onClick=${() => void during(() => save(read, draft))}>저장</button>
+            <button type="button" class="btn-primary" disabled=${busy || !dirty} onClick=${() => void during(async () => { await save(read, draft) })}>저장</button>
           </span>
         </div>
       `}

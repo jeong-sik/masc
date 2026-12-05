@@ -1253,8 +1253,11 @@ body[data-resizing="row"] {
 .rack-subscriber { color: var(--fg-2); }
 .rack-subscriber[data-subscription="unavailable"], .rack-subscriber[data-subscription="keeper_cannot_read"] { color: var(--warn-fg); }
 .rack-subscribe { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-top: var(--sp-1); }
-.rack-subscribe input {
+.rack-subscribe input, .rack-declaration-run-move input {
   min-width: 0; flex: 1 1 8rem; padding: var(--sp-0) var(--sp-2); font-size: var(--fs-12); color: inherit;
   background: var(--input-bg); border: 1px solid var(--input-border); border-radius: var(--radius-sm);
 }
 .rack-unsubscribe { margin-left: var(--sp-2); padding: 0 var(--sp-1); font-size: var(--fs-11); }
+.rack-declaration-run { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); font-size: var(--fs-12); }
+.rack-declaration-run-move { display: flex; flex: 1 1 14rem; gap: var(--sp-1); }
+.rack-declaration-move { display: flex; flex-direction: column; gap: var(--sp-0); margin: 0; padding-left: var(--sp-3); font-size: var(--fs-12); }

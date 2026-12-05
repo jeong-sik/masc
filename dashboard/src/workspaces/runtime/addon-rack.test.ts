@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decodeWiring, effectsOf, modulesOf, rackOf, type Rack, type RackModule } from './addon-rack'
+import { decodeWiring, effectsOf, modulesOf, rackOf, runMoveOf, type Rack, type RackModule } from './addon-rack'
 import type { LaneAddonApplication, LaneAddonDeclaration, LaneAddonInstanceRow, LaneAddonsPayload } from './types'
 
 const dir = '/w/.masc/config/lane-addons'
@@ -381,5 +381,70 @@ describe('effectsOf', () => {
       other('own-twin', { exportedTools: ['t2'], visibility: sensei }),
       other('of-another-keeper', { exportedTools: ['t3'], visibility: { kind: 'keeper', keeper: 'deshi' } }),
     ])).toEqual([[3, 'one_keeper', ['t1', 't2']]])
+  })
+})
+
+describe('runMoveOf', () => {
+  const live = (id: string, run: string, sources: readonly Record<string, unknown>[] = []) =>
+    worker({ instanceId: `i-${id}`, declarationId: id, run, sources })
+
+  it('says which joins a move to another run breaks and which it makes', () => {
+    // `m` is in r1. It reads `up` (r1) and `far` (r2); `near` (r1) and `yonder` (r2) read it.
+    const ids = ['m', 'up', 'near', 'far', 'yonder', 'bystander']
+    const rack = rackOf(payload(
+      ids.map((id) => declaration(id, { instance_id: `i-${id}` })),
+      [
+        live('m', 'r1', [laneOutput('up', 'screen'), laneOutput('far', 'screen')]),
+        live('up', 'r1'), live('near', 'r1', [laneOutput('m', 'screen')]),
+        live('far', 'r2'), live('yonder', 'r2', [laneOutput('m', 'screen')]), live('bystander', 'r2'),
+      ],
+    ), [])
+    // The worker record states the run; what the file names is not asked.
+    expect(runMoveOf(find(rack, 'm'), 'r2', rack, 'r9')).toEqual({
+      joins: ['far', 'yonder', 'bystander'], restarts: true,
+      inputsLost: ['up'], inputsGained: ['far'], readersLost: ['near'], readersGained: ['yonder'], unknown: [],
+    })
+    // A run of its own: what it had in r1 goes, and nothing comes.
+    expect(runMoveOf(find(rack, 'm'), 'alone', rack, null)).toEqual({
+      joins: [], restarts: true, inputsLost: ['up'], inputsGained: [], readersLost: ['near'], readersGained: [], unknown: [],
+    })
+    // Back to the run its worker is in (the file named another and the server has not applied it): it is not one
+    // of those it joins, and the worker stays.
+    expect(runMoveOf(find(rack, 'm'), 'r1', rack, 'r2')).toEqual({
+      joins: ['up', 'near'], restarts: false, inputsLost: [], inputsGained: [], readersLost: [], readersGained: [], unknown: [],
+    })
+    // A module nothing joins loses nothing; one that is not running has no worker to replace.
+    expect(runMoveOf(find(rack, 'bystander'), 'r1', rack, null)).toMatchObject({ joins: ['m', 'up', 'near'], inputsLost: [], readersLost: [] })
+    const stopped = rackOf(payload([declaration('idle')], [worker({ instanceId: 'i-idle', declarationId: 'idle', run: 'r1', live: false })]), [])
+    expect(runMoveOf(find(stopped, 'idle'), 'r2', stopped, null).restarts).toBe(false)
+  })
+
+  it('goes by the run the file names for a module no worker record states the run of, and says what it cannot tell', () => {
+    // `x` has no worker record: the rack draws its reader as joined, whatever run its file names.
+    const rack = rackOf(payload(
+      [declaration('x'), declaration('reader', { instance_id: 'i-reader' }), declaration('twin', { instance_id: 'i-twin' })],
+      [live('reader', 'rB', [laneOutput('x', 'screen')]), live('twin', 'rA', [laneOutput('x', 'screen')])],
+    ), [])
+    const x = find(rack, 'x')
+    expect(x.runId).toBeNull()
+    // The file names rA: `twin` reads it there and `reader`, in rB, never did.
+    expect(runMoveOf(x, 'rC', rack, 'rA')).toMatchObject({ readersLost: ['twin'], readersGained: [], unknown: [] })
+    expect(runMoveOf(x, 'rB', rack, 'rA')).toMatchObject({ readersLost: ['twin'], readersGained: ['reader'], unknown: [] })
+    // No file read: neither end can be told.
+    expect(runMoveOf(x, 'rB', rack, null)).toMatchObject({ readersLost: [], readersGained: [], unknown: ['reader', 'twin'] })
+    // The other way round: `reader` moves, and the run of what it reads is not known here.
+    expect(runMoveOf(find(rack, 'reader'), 'rA', rack, null)).toMatchObject({ inputsLost: [], inputsGained: [], unknown: ['x'] })
+  })
+
+  it('leaves out a join the run does not decide, and a module that reads its own output', () => {
+    const rack = rackOf(payload(
+      [declaration('own', { instance_id: 'i-own' }), declaration('shut', { instance_id: 'i-shut' })],
+      [
+        live('own', 'r1', [laneOutput('own', 'screen'), laneOutput('nowhere', 'screen'), laneOutput('shut', 'screen')]),
+        worker({ instanceId: 'i-shut', declarationId: 'shut', run: 'r1', visibility: { kind: 'operator' } }),
+      ],
+    ), [])
+    expect(rack.cables.flatMap((cable) => (cable.kind === 'lane_output' ? [cable.state] : []))).toEqual(['connected', 'producer_missing', 'visibility_refused'])
+    expect(runMoveOf(find(rack, 'own'), 'r2', rack, null)).toMatchObject({ inputsLost: [], inputsGained: [], readersLost: [], readersGained: [], unknown: [] })
   })
 })

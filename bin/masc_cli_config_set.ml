@@ -56,8 +56,7 @@ let write_locally ~refuse ~base_path changes =
      | Error error -> refuse (Runtime_setting_set.error_message error)
      | Ok changed ->
        report_local ~path ~changed changes;
-       if changed && List.exists Runtime_setting_set.requires_restart changes
-       then print_endline "A running server reads these when it restarts.";
+       if changed then print_endline "A running server reads these when it restarts.";
        0)
 
 let report_server ~outcome changes =
@@ -67,8 +66,7 @@ let report_server ~outcome changes =
     Printf.printf "%s already as requested in the running server's runtime.toml\n" keys
   | Masc_cli_runtime_config_remote.Saved { path } ->
     Printf.printf "set %s in %s through the running server\n" keys path;
-    if List.exists Runtime_setting_set.requires_restart changes
-    then print_endline "The running server applies these when it restarts."
+    print_endline "The running server applies these when it restarts."
 
 let run ~base_path ~port ~assignments =
   let refuse message = prerr_endline message; 1 in

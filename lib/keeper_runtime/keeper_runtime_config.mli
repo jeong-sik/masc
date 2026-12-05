@@ -163,7 +163,7 @@ val setting_schema_to_yojson : unit -> Yojson.Safe.t
 
 val settings_projection_to_yojson :
   Keeper_toml_loader.toml_doc -> Yojson.Safe.t
-(** Per-setting configured/effective source, effect boundary, and consumer
+(** Per-setting configured/effective source, application status, and consumer
     projection. Effective values reflect the current process snapshot; a newly
     saved startup overlay remains visibly pending until restart. *)
 

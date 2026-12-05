@@ -601,7 +601,7 @@ let save_declaration state caller request reqd =
           | Ok args -> Runtime.save_declaration ~access ~config:(Mcp_server.workspace_config state) args in
         respond_declaration request reqd result)
 
-(* RFC rack-patch-edits-one-binding-entry-on-the-server 3.1: the declaration
+(* docs/guides/lane-declaration-editor.md: the declaration
    text with one binding.sources entry put in, replaced or taken out. No file
    is read or written and no configuration lock is taken. The caller saves the
    answer through the declaration route above, which checks authority,

@@ -1742,6 +1742,7 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/lane-addons/declaration')) return jsonResponse({
         file_name: 'documents.toml', source_path: '/cfg/lane-addons/documents.toml', source_text: server.declaration.text,
         source_revision: server.declaration.revision, desired_revision: null, validation: { valid: true, messages: [] },
+        run_id: null, binding: null,
       })
       if (url === '/api/v1/lane-addons') return jsonResponse({
         configuration: {
@@ -1891,7 +1892,7 @@ describe('workspaces/runtime', () => {
     }
     const documentOf = (path: string, text: string) => ({
       file_name: path.slice(path.lastIndexOf('/') + 1), source_path: path, source_text: text, source_revision: revisionOf(text),
-      desired_revision: 'rev', validation: { valid: true, messages: [] },
+      desired_revision: 'rev', validation: { valid: true, messages: [] }, run_id: null, binding: null,
     })
     const server = {
       text: initialText,
@@ -2129,6 +2130,7 @@ describe('workspaces/runtime', () => {
     const file = (id: string, run: string, revision: string) => ({
       file_name: `${id}.toml`, source_path: path(id), source_text: `id = "${id}"\nrun_id = "${run}"\n`,
       source_revision: revision, desired_revision: null, validation: { valid: true, messages: [] },
+      run_id: run, binding: { sources: [] },
     })
     let releaseReader = () => {}
     const readerHeld = new Promise<void>((resolve) => { releaseReader = resolve })
@@ -2299,6 +2301,401 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => expect(card().querySelector('textarea')?.value).toBe(quoted))
     expect(card().querySelector('[role="alert"]')?.textContent).toContain('enabled')
     expect(saves).toEqual([])
+  })
+
+  /**
+   * The Add-ons tab over `consumer` and `producer` in one run, with a fake server that keeps the file of `consumer`
+   * as a list of sources. Like the real one, the edit route answers the text it is given with one entry changed and
+   * writes nothing, and the save refuses another revision than the file has. `producer` runs and has the port `runs`.
+   * `workerSources` is the binding the worker of `consumer` runs with; undefined when it has no worker.
+   */
+  const mountInputs = async (fileSources: readonly Record<string, unknown>[] | null, workerSources?: readonly Record<string, unknown>[]) => {
+    type Source = Record<string, unknown>
+    const path = (id: string) => `/cfg/lane-addons/${id}.toml`
+    const head = 'id = "consumer"\nrun_id = "world"\nmanifest_path = "p/lane.toml"\n\n[binding]\n'
+    const textOf = (sources: readonly Source[]) => sources.length === 0
+      ? `${head}sources = []\n`
+      : `${head}\n${sources.map((source) => `[[binding.sources]]\n${Object.entries(source).map(([key, value]) => `${key} = ${JSON.stringify(value)}`).join('\n')}\n`).join('\n')}`
+    const revisionOf = (text: string) => {
+      let sum = 0
+      for (const char of text) sum = (sum * 31 + char.charCodeAt(0)) >>> 0
+      return sum.toString(16).padStart(8, '0').repeat(8)
+    }
+    // A file the loader refuses is a text with no reading of its sources.
+    const unreadable = 'id = "consumer"\nbinding.sources = []\n'
+    const known = new Map<string, readonly Source[]>()
+    const remember = (sources: readonly Source[]) => { const text = textOf(sources); known.set(text, sources); return text }
+    const server = {
+      text: fileSources === null ? unreadable : remember(fileSources),
+      /** What the edit route answers instead of an edited text. */
+      editRefusal: null as { readonly status: number; readonly body: Record<string, unknown> } | null,
+      /** The run the loader reads from the file. */
+      runId: 'world',
+      /** Runs once the edit route has its answer: another writer between the edit and the save. */
+      afterEdit: null as (() => void) | null,
+      /** The edit route waits for this before it answers. */
+      editHold: null as Promise<void> | null,
+    }
+    const documentOf = (text: string) => {
+      const sources = known.get(text)
+      return {
+        file_name: 'consumer.toml', source_path: path('consumer'), source_text: text, source_revision: revisionOf(text),
+        desired_revision: sources === undefined ? null : 'rev-consumer', validation: { valid: sources !== undefined, messages: [] },
+        run_id: sources === undefined ? null : server.runId, binding: sources === undefined ? null : { sources },
+      }
+    }
+    const workerOf = (id: string, sources: readonly Source[], outputs: Record<string, unknown>) => ({
+      instance_id: `i-${id}`, addon_id: id, title: id, revision: 'pkg-rev', incarnation: `i-${id}`, run_id: 'world',
+      runtime_presence: 'live', phase: { kind: 'attached' }, observation_seq: 1, rows_count: 0, action_schema: null,
+      configuration: { id, source_path: path(id), revision: `rev-${id}` }, binding: { sources }, visibility: { kind: 'shared' },
+      package: { outputs, exported_tools: [], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' },
+    })
+    const listed = (id: string, instanceId: string | null) => ({
+      id, source_path: path(id), enabled: true, source_revision: id === 'consumer' ? revisionOf(server.text) : `src-${id}`,
+      instance_id: instanceId, desired_revision: `rev-${id}`,
+      application: instanceId === null ? { kind: 'inactive' } : { kind: 'applied', instance_id: instanceId },
+    })
+    const reads: string[] = []
+    const edits: Record<string, unknown>[] = []
+    const saves: Record<string, unknown>[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/lane-addons/declaration/edit') {
+        const body = JSON.parse(String(init?.body)) as { source_text: string; change: { kind: string; source_id: string; fields?: Source } }
+        edits.push(body)
+        if (server.editHold !== null) await server.editHold
+        if (server.editRefusal !== null) return jsonResponse(server.editRefusal.body, server.editRefusal.status)
+        const before = known.get(body.source_text) ?? []
+        const holds = before.some((source) => source.source_id === body.change.source_id)
+        if (body.change.kind === 'add_source' && holds) return jsonResponse({ error: 'the id is taken', code: 'source_exists' }, 409)
+        if (body.change.kind !== 'add_source' && !holds) return jsonResponse({ error: 'no entry has the id', code: 'no_such_source' }, 404)
+        const entry = { source_id: body.change.source_id, ...body.change.fields }
+        const after = body.change.kind === 'add_source' ? [...before, entry]
+          : body.change.kind === 'replace_source' ? before.map((source) => (source.source_id === body.change.source_id ? entry : source))
+          : before.filter((source) => source.source_id !== body.change.source_id)
+        const answer = jsonResponse({ source_text: remember(after) })
+        server.afterEdit?.()
+        return answer
+      }
+      if (url.startsWith('/api/v1/lane-addons/declaration')) {
+        if (init?.method !== 'POST') {
+          reads.push(url)
+          return jsonResponse(documentOf(server.text))
+        }
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        saves.push(body)
+        if (body.expected_source_revision !== revisionOf(server.text)) {
+          return jsonResponse({ error: 'declaration source changed; read the current document before saving', code: 'revision_conflict', current: documentOf(server.text) }, 409)
+        }
+        server.text = String(body.source_text)
+        return jsonResponse({ document: documentOf(server.text), write: { state: 'saved', durability: 'durable', detail: null }, application: 'pending_reconciliation' })
+      }
+      if (url === '/api/v1/lane-addons') return jsonResponse({
+        configuration: {
+          directory: '/cfg/lane-addons', complete: true, issues: [],
+          declarations: [listed('consumer', workerSources === undefined ? null : 'i-consumer'), listed('producer', 'i-producer')],
+        },
+        instances: [
+          workerOf('producer', [], { runs: { lanes: ['runs'] } }),
+          ...(workerSources === undefined ? [] : [workerOf('consumer', workerSources, {})]),
+        ],
+        rows: [], coverage: [],
+      })
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await vi.waitFor(() => expect(container.querySelector('button[data-module-id="consumer"]')).not.toBeNull())
+    await act(() => container.querySelector<HTMLButtonElement>('button[data-module-id="consumer"]')!.click())
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-declaration"] [data-testid^="addon-inputs"]')).not.toBeNull())
+    const card = () => container.querySelector('[data-testid="addon-declaration"]')!
+    const rows = () => Array.from(card().querySelectorAll('[data-testid="addon-inputs"] li')).map((row) => `${row.getAttribute('data-source-id')}:${row.getAttribute('data-standing')}`)
+    const joinButton = () => card().querySelector<HTMLButtonElement>('[data-testid="addon-input-join"]')!
+    const choose = async (label: string) => {
+      const select = card().querySelector<HTMLSelectElement>('select[aria-label="이을 출력"]')!
+      const option = Array.from(select.options).find((entry) => entry.textContent === label)!
+      select.value = option.value
+      await act(() => { select.dispatchEvent(new Event('change', { bubbles: true })) })
+    }
+    const typeId = async (sourceId: string) => {
+      const field = card().querySelector<HTMLInputElement>('input[aria-label="입력 id"]')!
+      field.value = sourceId
+      await act(() => { field.dispatchEvent(new Event('input', { bubbles: true })) })
+    }
+    const laneOutput = (sourceId: string, outputId?: string): Source => ({
+      source_id: sourceId, kind: 'lane_output', installation_id: 'producer', ...(outputId === undefined ? {} : { output_id: outputId }), selection: 'latest_completed',
+    })
+    /** Another writer's file: the list is not told, so the card still shows what it read. */
+    const writeElsewhere = (sources: readonly Source[]) => { server.text = remember(sources) }
+    const removes = () => Array.from(card().querySelectorAll<HTMLButtonElement>('[data-testid="addon-input-remove"]'))
+    const idField = () => card().querySelector<HTMLInputElement>('input[aria-label="입력 id"]')!
+    const alert = () => card().querySelector('[role="alert"]')?.textContent ?? ''
+    return { server, card, rows, joinButton, choose, typeId, textOf, revisionOf, laneOutput, reads, edits, saves, writeElsewhere, removes, idField, alert }
+  }
+
+  it('joins a module to another module\'s output: the file is read, the server changes one entry, and the text is saved', async () => {
+    const { card, rows, joinButton, choose, textOf, revisionOf, laneOutput, reads, edits, saves } = await mountInputs([])
+    expect(rows()).toEqual([])
+    const options = Array.from(card().querySelectorAll('select[aria-label="이을 출력"] option')).map((option) => option.textContent)
+    expect(options).toEqual(['이을 출력 고르기', 'producer · 출력 전체', 'producer / runs'])
+    // Nothing is chosen yet.
+    expect(joinButton().disabled).toBe(true)
+    await choose('producer / runs')
+    expect(joinButton().textContent?.trim()).toBe('잇기')
+    // The id is filled in as a value the admin can change, not shown as a hint.
+    expect(card().querySelector<HTMLInputElement>('input[aria-label="입력 id"]')!.value).toBe('producer-runs')
+    const readsBefore = reads.length
+    await act(() => joinButton().click())
+    const before = textOf([])
+    const after = textOf([laneOutput('producer-runs', 'runs')])
+    await vi.waitFor(() => expect(saves).toEqual([
+      { mode: 'save', file_name: 'consumer.toml', source_text: after, expected_source_revision: revisionOf(before) },
+    ]))
+    // The change reads the file as it is now, and the server is given that text and the one entry.
+    expect(reads.length).toBeGreaterThan(readsBefore)
+    expect(edits).toEqual([{
+      source_text: before,
+      change: { kind: 'add_source', source_id: 'producer-runs', fields: { kind: 'lane_output', installation_id: 'producer', output_id: 'runs', selection: 'latest_completed' } },
+    }])
+    // The file holds the input and no worker runs with it yet.
+    await vi.waitFor(() => expect(rows()).toEqual(['producer-runs:file_only']))
+    expect(card().querySelector('[data-testid="addon-inputs"] li')?.textContent).toContain('worker 에 아직 없음')
+    // The form is empty again, so a second press does not join the same output twice.
+    await vi.waitFor(() => expect(card().querySelector<HTMLInputElement>('input[aria-label="입력 id"]')!.value).toBe(''))
+    expect(joinButton().disabled).toBe(true)
+  })
+
+  it('moves a wire with the id it has and takes it out, while the worker still holds the old one', async () => {
+    const applied = { source_id: 'scores', kind: 'lane_output', installation_id: 'producer', output_id: 'runs', selection: 'latest_completed' }
+    const { card, rows, joinButton, choose, typeId, edits, saves, removes } = await mountInputs([applied], [applied])
+    expect(rows()).toEqual(['scores:applied'])
+    await choose('producer · 출력 전체')
+    await typeId('scores')
+    // An id the file holds is a wire to move, not a new one.
+    expect(joinButton().textContent?.trim()).toBe('선 옮기기')
+    await act(() => joinButton().click())
+    await vi.waitFor(() => expect(saves).toHaveLength(1))
+    expect(edits[0]?.change).toEqual({
+      kind: 'replace_source', source_id: 'scores', fields: { kind: 'lane_output', installation_id: 'producer', selection: 'latest_completed' },
+    })
+    // The same id now names two inputs: the one the file holds and the one the worker still runs with.
+    await vi.waitFor(() => expect(rows()).toEqual(['scores:file_only', 'scores:worker_only']))
+    // Only the file's input can be taken out: the worker's is not in the file.
+    expect(removes()).toHaveLength(1)
+    expect(removes()[0]?.getAttribute('aria-label')).toBe('scores 빼기')
+    await vi.waitFor(() => expect(removes()[0]?.disabled).toBe(false))
+    await act(() => removes()[0]!.click())
+    await vi.waitFor(() => expect(saves).toHaveLength(2))
+    expect(edits[1]?.change).toEqual({ kind: 'remove_source', source_id: 'scores' })
+    await vi.waitFor(() => expect(rows()).toEqual(['scores:worker_only']))
+    expect(removes()).toHaveLength(0)
+    expect(card().querySelector('[data-testid="addon-inputs"] li')?.textContent).toContain('파일에서 빠짐')
+  })
+
+  it('changes the file as it is now, not the file the card read when it was drawn', async () => {
+    const { joinButton, choose, textOf, revisionOf, laneOutput, edits, saves, writeElsewhere } = await mountInputs([])
+    const screen = { source_id: 'screen', kind: 'msx_capture' }
+    writeElsewhere([screen])
+    await choose('producer / runs')
+    await act(() => joinButton().click())
+    await vi.waitFor(() => expect(saves).toHaveLength(1))
+    // Both requests go by the text another writer left, which the card had not seen.
+    expect(edits[0]?.source_text).toBe(textOf([screen]))
+    expect(saves[0]).toEqual({
+      mode: 'save', file_name: 'consumer.toml', source_text: textOf([screen, laneOutput('producer-runs', 'runs')]),
+      expected_source_revision: revisionOf(textOf([screen])),
+    })
+  })
+
+  it('does not touch an input another writer put under the id the admin was shown', async () => {
+    const scores = { source_id: 'scores', kind: 'lane_output', installation_id: 'producer', output_id: 'runs', selection: 'latest_completed' }
+    const { rows, joinButton, choose, typeId, edits, saves, writeElsewhere, removes, alert } = await mountInputs([scores])
+    // The id now names a screen capture, which this form neither takes out nor turns into a wire.
+    writeElsewhere([{ source_id: 'scores', kind: 'msx_capture' }])
+    await act(() => removes()[0]!.click())
+    await vi.waitFor(() => expect(alert()).toContain('파일이 그사이 바뀌어서 입력 scores 를 고치지 않았어요'))
+    expect(edits).toEqual([])
+    expect(saves).toEqual([])
+    // What is shown is the file as it is now.
+    await vi.waitFor(() => expect(rows()).toEqual(['scores:file_only']))
+    expect(removes()).toHaveLength(0)
+    await choose('producer / runs')
+    await typeId('scores')
+    expect(joinButton().disabled).toBe(true)
+  })
+
+  it('does not join an output of the run the file has left', async () => {
+    const { server, joinButton, choose, edits, saves, alert } = await mountInputs([])
+    await choose('producer / runs')
+    // Another writer moved the module to a run of its own; the output on offer is of the run it left.
+    server.runId = 'elsewhere'
+    await act(() => joinButton().click())
+    await vi.waitFor(() => expect(alert()).toContain('파일이 그사이 바뀌어서'))
+    expect(edits).toEqual([])
+    expect(saves).toEqual([])
+  })
+
+  it('sends a refused save once, says so, and shows the file as another writer left it', async () => {
+    const { server, rows, joinButton, choose, edits, saves, writeElsewhere, alert } = await mountInputs([])
+    server.afterEdit = () => {
+      server.afterEdit = null
+      writeElsewhere([{ source_id: 'screen', kind: 'msx_capture' }])
+    }
+    await choose('producer / runs')
+    await act(() => joinButton().click())
+    await vi.waitFor(() => expect(alert()).toContain('파일이 그사이 바뀌어서 저장하지 않았어요'))
+    expect(edits).toHaveLength(1)
+    expect(saves).toHaveLength(1)
+    await vi.waitFor(() => expect(rows()).toEqual(['screen:file_only']))
+    // Nothing is sent again on its own.
+    expect(saves).toHaveLength(1)
+  })
+
+  it('joins a new wire under an id only the worker still holds', async () => {
+    const old = { source_id: 'scores', kind: 'lane_output', installation_id: 'producer', output_id: 'runs', selection: 'latest_completed' }
+    const { rows, joinButton, choose, typeId, edits, saves } = await mountInputs([], [old])
+    expect(rows()).toEqual(['scores:worker_only'])
+    await choose('producer · 출력 전체')
+    await typeId('scores')
+    // The file holds no such id, so there is nothing in it to move.
+    expect(joinButton().textContent?.trim()).toBe('잇기')
+    await act(() => joinButton().click())
+    await vi.waitFor(() => expect(saves).toHaveLength(1))
+    expect((edits[0]?.change as { kind: string }).kind).toBe('add_source')
+  })
+
+  it('keeps an id the admin typed when an output is chosen after it, and moves that wire', async () => {
+    const scores = { source_id: 'scores', kind: 'lane_output', installation_id: 'producer', output_id: 'runs', selection: 'latest_completed' }
+    const { joinButton, choose, typeId, idField, edits, saves } = await mountInputs([scores])
+    await typeId('scores')
+    await choose('producer · 출력 전체')
+    // Choosing an output fills in an id only where none was typed.
+    expect(idField().value).toBe('scores')
+    expect(joinButton().textContent?.trim()).toBe('선 옮기기')
+    await act(() => joinButton().click())
+    await vi.waitFor(() => expect(saves).toHaveLength(1))
+    expect((edits[0]?.change as { kind: string }).kind).toBe('replace_source')
+  })
+
+  it('fills in an id for the chosen output, follows another choice, and steps past an id the file takes', async () => {
+    const { server, joinButton, choose, typeId, idField, edits, saves, writeElsewhere, laneOutput, alert } = await mountInputs([])
+    await choose('producer / runs')
+    expect(idField().value).toBe('producer-runs')
+    await choose('producer · 출력 전체')
+    expect(idField().value).toBe('producer')
+    // The field shows the id a press would send: emptied, it is empty and nothing can be sent.
+    await typeId('')
+    expect(idField().value).toBe('')
+    expect(joinButton().disabled).toBe(true)
+    expect(joinButton().title).toBe('입력 id 를 적어 주세요.')
+    // Leaving the field changes nothing: a button that is off stays off until an id is typed or an output chosen.
+    await act(() => { idField().dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    expect(idField().value).toBe('')
+    expect(joinButton().disabled).toBe(true)
+    // Another choice fills the emptied field in again.
+    await choose('producer / runs')
+    expect(idField().value).toBe('producer-runs')
+    expect(joinButton().disabled).toBe(false)
+    // An id the admin typed stays through another choice, and through leaving the field.
+    await typeId('mine')
+    await choose('producer · 출력 전체')
+    await act(() => { idField().dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    expect(idField().value).toBe('mine')
+    await typeId('')
+    await choose('producer / runs')
+    expect(idField().value).toBe('producer-runs')
+    // Another writer joins under the very id the form had filled in.
+    writeElsewhere([laneOutput('producer-runs')])
+    await act(() => joinButton().click())
+    await vi.waitFor(() => expect(alert()).toContain('the id is taken'))
+    expect(saves).toEqual([])
+    // The form steps to an id the file does not have, so the next press is still a new wire.
+    await vi.waitFor(() => expect(idField().value).toBe('producer-runs-2'))
+    expect(joinButton().textContent?.trim()).toBe('잇기')
+    expect(server.text).toContain('producer-runs')
+    expect(edits).toHaveLength(1)
+  })
+
+  it('keeps what was typed when a move is refused, so the next press is still a move', async () => {
+    const scores = { source_id: 'scores', kind: 'lane_output', installation_id: 'producer', output_id: 'runs', selection: 'latest_completed' }
+    const { server, joinButton, choose, typeId, idField, saves, alert } = await mountInputs([scores])
+    server.editRefusal = { status: 500, body: { error: 'the server could not edit the text' } }
+    await choose('producer · 출력 전체')
+    await typeId('scores')
+    await act(() => joinButton().click())
+    await vi.waitFor(() => expect(alert()).toContain('입력을 고치지 못했어요'))
+    expect(saves).toEqual([])
+    expect(idField().value).toBe('scores')
+    expect(joinButton().textContent?.trim()).toBe('선 옮기기')
+  })
+
+  it('locks the inputs and the text while a change is out, and the inputs while the text holds an edit', async () => {
+    const scores = { source_id: 'scores', kind: 'lane_output', installation_id: 'producer', output_id: 'runs', selection: 'latest_completed' }
+    const whole = { source_id: 'whole', kind: 'lane_output', installation_id: 'producer', selection: 'latest_completed' }
+    const { server, card, removes, saves } = await mountInputs([scores, whole])
+    const open = Array.from(card().querySelectorAll('button')).find((entry) => entry.textContent?.trim() === '열기')!
+    await act(() => open.click())
+    await vi.waitFor(() => expect(card().querySelector('textarea[aria-label="선언 TOML"]')).not.toBeNull())
+    const text = () => card().querySelector<HTMLTextAreaElement>('textarea[aria-label="선언 TOML"]')!
+    let release = () => {}
+    server.editHold = new Promise<void>((resolve) => { release = resolve })
+    await vi.waitFor(() => expect(removes()[0]?.disabled).toBe(false))
+    await act(() => removes()[0]!.click())
+    // The change is out: nothing else can be asked, and the text cannot be typed into and then replaced.
+    await vi.waitFor(() => expect(removes()[0]?.disabled).toBe(true))
+    expect(text().readOnly).toBe(true)
+    release()
+    await vi.waitFor(() => expect(saves).toHaveLength(1))
+    await vi.waitFor(() => expect(text().readOnly).toBe(false))
+    // An edit of the text that is not saved holds the inputs until it is saved or closed.
+    text().value = `${text().value}# edited by hand\n`
+    await act(() => { text().dispatchEvent(new Event('input', { bubbles: true })) })
+    expect(card().querySelector<HTMLSelectElement>('select[aria-label="이을 출력"]')!.disabled).toBe(true)
+    // The wire that is left cannot be taken out either.
+    expect(removes()).toHaveLength(1)
+    expect(removes()[0]?.disabled).toBe(true)
+  })
+
+  it('opens the text when the server does not edit it line by line, and saves nothing', async () => {
+    const { server, card, joinButton, choose, saves } = await mountInputs([])
+    server.editRefusal = { status: 422, body: { error: 'binding is set by a key before the first table header', code: 'uneditable_form' } }
+    await choose('producer / runs')
+    await act(() => joinButton().click())
+    await vi.waitFor(() => expect(card().querySelector('textarea[aria-label="선언 TOML"]')).not.toBeNull())
+    expect(card().querySelector('[role="alert"]')?.textContent).toContain('아래 글에서 직접 고쳐 주세요')
+    expect(card().querySelector('[role="alert"]')?.textContent).toContain('binding is set by a key before the first table header')
+    expect(saves).toEqual([])
+    // With the text open and changed, the form waits for it to be saved or closed.
+    const text = card().querySelector<HTMLTextAreaElement>('textarea[aria-label="선언 TOML"]')!
+    text.value = `${text.value}# edited by hand\n`
+    await act(() => { text.dispatchEvent(new Event('input', { bubbles: true })) })
+    expect(joinButton().disabled).toBe(true)
+    expect(joinButton().title).toBe('고친 글을 먼저 저장하거나 닫아 주세요.')
+  })
+
+  it('says what the server said when the id is taken, and saves nothing', async () => {
+    const { server, card, joinButton, choose, saves } = await mountInputs([])
+    server.editRefusal = { status: 409, body: { error: 'binding.sources already holds an entry with source_id "producer-runs"', code: 'source_exists' } }
+    await choose('producer / runs')
+    await act(() => joinButton().click())
+    await vi.waitFor(() => expect(card().querySelector('[role="alert"]')?.textContent).toContain('already holds an entry'))
+    expect(card().querySelector('textarea[aria-label="선언 TOML"]')).toBeNull()
+    expect(saves).toEqual([])
+  })
+
+  it('offers no change to a file the server does not read', async () => {
+    const { card } = await mountInputs(null)
+    expect(card().querySelector('[data-testid="addon-inputs-unread"]')?.textContent).toContain('글을 고쳐 주세요')
+    expect(card().querySelector('[data-testid="addon-input-join"]')).toBeNull()
+  })
+
+  it('leaves an input that is not a wire between modules alone, and does not turn it into one', async () => {
+    const { card, rows, joinButton, choose, typeId } = await mountInputs([{ source_id: 'screen', kind: 'msx_capture' }])
+    expect(rows()).toEqual(['screen:file_only'])
+    expect(card().querySelector('[data-testid="addon-input-remove"]')).toBeNull()
+    await choose('producer / runs')
+    await typeId('screen')
+    expect(joinButton().disabled).toBe(true)
+    expect(joinButton().title).toBe('그 id 는 다른 종류의 입력이 쓰고 있어요.')
   })
 
   it('gives the declaration card to an admin session only', async () => {

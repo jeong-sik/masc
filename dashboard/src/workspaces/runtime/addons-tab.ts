@@ -46,6 +46,7 @@ import {
   detachDeletesDeclaration,
   detachDeclarationOutcome,
 } from './addon-detach'
+import { inputCandidatesOf } from './addon-inputs'
 import { configurationOf, rackOf, runMoveOf } from './addon-rack'
 import { AddonModuleFacts, AddonRackView, type SubscriptionEditing } from './addon-rack-view'
 import {
@@ -969,6 +970,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
               setDeclaredRuns((held) => (held.has(key) && held.get(key) === run ? held : new Map(held).set(key, run)))
             },
             subscribers: subscribedKeepers((subscriptions ?? []).filter((patch) => patch.moduleId === selectedModule.id && !patch.runUnknown)),
+          }}
+          inputs=${{
+            workerBinding: selectedModule.instance?.binding ?? null,
+            candidatesOf: (runId: string) => inputCandidatesOf(selectedModule.installationId, runId, rack),
           }}
           onSaved=${(cardGone: boolean) => {
             if (cardGone) setLateDeclarationSaves((count) => count + 1)

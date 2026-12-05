@@ -27,6 +27,8 @@ import {
   type DeclarationDocument,
   type DeclarationReceipt,
 } from './addon-declaration'
+import { fileEntryOf, inputRowsOf, requestEditedText, type InputCandidate, type InputChange } from './addon-inputs'
+import { AddonInputsSection } from './addon-inputs-section'
 import type { RunMove } from './addon-rack'
 
 const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
@@ -48,6 +50,14 @@ export interface DeclarationRun {
   readonly subscribers: readonly string[]
 }
 
+/** What the rack knows of the module's inputs, beside what the file says of them. */
+export interface DeclarationInputs {
+  /** The binding the module's worker record states; null when no record does. */
+  readonly workerBinding: unknown
+  /** The outputs a module of that run can be joined to. */
+  readonly candidatesOf: (runId: string) => readonly InputCandidate[]
+}
+
 export interface AddonDeclarationCardProps {
   readonly sourcePath: string
   /** The declaration's `enabled` as the server last applied it. A saved file is applied on the server's next pass. */
@@ -57,6 +67,7 @@ export interface AddonDeclarationCardProps {
   /** How many declaration saves were answered after their card was gone. The card that is there then reads the file again. */
   readonly lateSaves: number
   readonly run: DeclarationRun
+  readonly inputs: DeclarationInputs
   /**
    * Called when a save is answered: the list is asked for again, though that read may still come before the pass
    * that applies the file. `cardGone` says the card that made the save was no longer drawn.
@@ -144,17 +155,21 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     setOpen(true)
   }
 
-  /** Whether the server wrote the text. */
-  const save = async (from: DeclarationDocument, sourceText: string): Promise<boolean> => {
+  /**
+   * Whether the server wrote the text. `afterConflict` is what to say when the file changed in between: the editor
+   * holds a text that a new read would replace, and a change the card made for the admin holds none.
+   */
+  const save = async (
+    from: DeclarationDocument, sourceText: string,
+    afterConflict = ' 파일이 그사이 바뀌었어요. 다시 읽으면 여기서 고친 글은 사라져요.',
+  ): Promise<boolean> => {
     const startEpoch = currentSessionEpoch()
     const res = await apiMutate<DeclarationReceipt>('POST', DECLARATION_PATH, {
       mode: 'save', file_name: from.fileName, source_text: sourceText, expected_source_revision: from.sourceRevision,
     }, { decode: decodeDeclarationReceipt })
     if (!isEpochCurrent(startEpoch)) return false
     if (!res.ok) {
-      const changedElsewhere = res.error.kind === 'conflict_cas'
-        ? ' 파일이 그사이 바뀌었어요. 다시 읽으면 여기서 고친 글은 사라져요.'
-        : ''
+      const changedElsewhere = res.error.kind === 'conflict_cas' ? afterConflict : ''
       setNotice({ tone: 'err', text: `선언 저장 실패: ${res.error.message}${changedElsewhere}` })
       return false
     }
@@ -210,6 +225,67 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     show(document)
     setNotice({ tone: 'err', text: `run_id 를 대신 바꾸지 못했어요(${next.error}). 아래 글에서 직접 고쳐 주세요.` })
   })
+
+  // What the file says of its inputs, once this card has read the file. The worker's own inputs come from the rack.
+  const fileBinding = seen === null ? null : seen.document.binding
+  const inputRows = seen === null ? null : fileBinding === null ? null : inputRowsOf(fileBinding, props.inputs.workerBinding)
+  const fileRunId = seen === null ? null : seen.document.runId
+  const inputCandidates = fileRunId === null ? [] : props.inputs.candidatesOf(fileRunId)
+  const inputsLocked = busy ? '요청을 처리하는 중이에요.' : dirty ? '고친 글을 먼저 저장하거나 닫아 주세요.' : null
+
+  /** What this card holds of the file from now on; the open editor follows it while it holds no edit of its own. */
+  const follow = (document: DeclarationDocument) => {
+    if (open && !dirty) show(document)
+    else see(document)
+  }
+
+  /**
+   * Like the switch, an input change reads the file as it is now. The server changes the one entry in that text
+   * and the text is saved as any other; a text the server does not edit line by line is opened to be edited by
+   * hand. A change to an input the file holds is made only while the file still holds the entry the admin was
+   * shown: the request names an id, and another writer may have put another input under it. Answers whether the
+   * change was saved.
+   */
+  const changeInput = async (change: InputChange): Promise<boolean> => {
+    let saved = false
+    // The run the outputs on offer were read for.
+    const shownRun = fileRunId
+    await during(async () => {
+      const document = await fetchDocument()
+      if (document === null) return
+      follow(document)
+      if (document.binding === null) {
+        setNotice({ tone: 'err', text: '서버가 지금 파일을 읽지 못해서 입력을 고치지 않았어요. 「열기」로 글을 고쳐 주세요.' })
+        return
+      }
+      const entryMoved = change.kind !== 'add_source' && fileEntryOf(document.binding, change.sourceId) !== change.shown
+      // An output is offered for the run the file named. In another run the wire would join nothing.
+      const runMoved = change.kind !== 'remove_source' && document.runId !== shownRun
+      if (entryMoved || runMoved) {
+        setNotice({ tone: 'err', text: `파일이 그사이 바뀌어서 입력 ${change.sourceId} 를 고치지 않았어요. 바뀐 내용을 확인하고 다시 눌러 주세요.` })
+        return
+      }
+      const edited = await requestEditedText(document.sourceText, change)
+      if (!edited.ok) {
+        if (edited.error.stale) return
+        if (edited.error.uneditableForm) {
+          show(document)
+          setNotice({ tone: 'err', text: `이 선언의 입력은 여기서 대신 고치지 못해요(${edited.error.message}). 아래 글에서 직접 고쳐 주세요.` })
+          return
+        }
+        setNotice({ tone: 'err', text: `입력을 고치지 못했어요: ${edited.error.message}` })
+        return
+      }
+      saved = await save(document, edited.value, ' 파일이 그사이 바뀌어서 저장하지 않았어요.')
+      if (saved) return
+      // The save was refused: what is shown is read again, and the change is not sent a second time.
+      const now = await fetchDocument(true)
+      if (now !== null) follow(now)
+      // What the server said of the save stays; that the file could not be read again is added to it.
+      else setNotice((held) => ({ tone: 'err', text: `${held === null ? '저장하지 않았어요.' : held.text} 파일을 다시 읽지도 못했어요. 새로고침한 뒤 다시 해 주세요.` }))
+    })
+    return saved
+  }
 
   const rows = Math.min(MAX_ROWS, Math.max(MIN_ROWS, draft.split('\n').length + 1))
   return html`
@@ -267,8 +343,11 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
           `}
         </ul>
       `}
+      ${seen !== null && html`
+        <${AddonInputsSection} rows=${inputRows} candidates=${inputCandidates} locked=${inputsLocked} onChange=${changeInput} />
+      `}
       ${open && read !== null && html`
-        <textarea class="rack-declaration-text mono" aria-label="선언 TOML" spellcheck=${false} rows=${rows}
+        <textarea class="rack-declaration-text mono" aria-label="선언 TOML" spellcheck=${false} rows=${rows} readOnly=${busy}
           value=${draft} onInput=${(event: Event) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}></textarea>
         ${read.messages.map((message, idx) => html`<div key=${idx} class="rack-reason">${message}</div>`)}
         <div class="rack-declaration-foot">

@@ -6,6 +6,7 @@ import {
 const document = (sourceText: string) => ({
   file_name: 'quiz.toml', source_path: '/cfg/lane-addons/quiz.toml', source_text: sourceText,
   source_revision: 'a'.repeat(64), desired_revision: null, validation: { valid: true, messages: [] },
+  run_id: 'quiz', binding: { sources: [] },
 })
 
 describe('withEnabled', () => {
@@ -121,5 +122,28 @@ describe('declaration wire', () => {
     })
     expect(receipt({ state: 'unchanged', durability: 'unconfirmed', detail: 'fsync failed' }).unconfirmed).toBe('fsync failed')
     expect(() => receipt({ state: 'queued', durability: 'durable', detail: null })).toThrow()
+  })
+})
+
+describe('decodeDeclarationDocument', () => {
+  it('reads the run and the binding the server\'s loader read from the text', () => {
+    const decoded = decodeDeclarationDocument({ ...document('id = "quiz"\n'), binding: { sources: [{ source_id: 'a', kind: 'msx_capture' }] } }, 'test')
+    expect(decoded.runId).toBe('quiz')
+    expect(decoded.binding).toEqual({ sources: [{ source_id: 'a', kind: 'msx_capture' }] })
+  })
+
+  it('reads both as null for a text the loader refuses', () => {
+    const decoded = decodeDeclarationDocument({ ...document('id = ['), run_id: null, binding: null }, 'test')
+    expect(decoded.runId).toBeNull()
+    expect(decoded.binding).toBeNull()
+  })
+
+  it('refuses a document that leaves either out or sends another kind of value', () => {
+    const { run_id: _runId, ...withoutRun } = document('id = "quiz"\n')
+    const { binding: _binding, ...withoutBinding } = document('id = "quiz"\n')
+    expect(() => decodeDeclarationDocument(withoutRun, 'test')).toThrow(/run_id/)
+    expect(() => decodeDeclarationDocument(withoutBinding, 'test')).toThrow(/binding/)
+    expect(() => decodeDeclarationDocument({ ...document('id = "quiz"\n'), run_id: 7 }, 'test')).toThrow(/run_id/)
+    expect(() => decodeDeclarationDocument({ ...document('id = "quiz"\n'), binding: [] }, 'test')).toThrow(/binding/)
   })
 })

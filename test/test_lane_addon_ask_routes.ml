@@ -181,7 +181,7 @@ let test_a_withdrawn_question_refuses_its_answer () =
     check string "says it was withdrawn" "withdrawn" (text "state" body);
     check (list string) "the open one stays listed" [ "quiz-2" ] (row_ids (snd (call "/api/v1/lane-addons/asks"))))
 
-(* RFC rack-patch-edits-one-binding-entry-on-the-server 3.1: the edit route
+(* docs/guides/lane-declaration-editor.md: the edit route
    answers a declaration text with one binding.sources entry changed. It is
    given the text and reads no file; the declaration file this writes is there
    to see that the route leaves it alone. *)

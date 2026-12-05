@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, expect, it, vi } from 'vitest'
 import { currentSessionEpoch } from '../../core/auth'
@@ -42,7 +42,8 @@ it('retries a retained image in the same workspace after an HTTP 503', async () 
 
   // Clicking the loaded image opens the unified lightbox preview modal and Escape closes it.
   fireEvent.click(view.getByRole('button', { name: '도구 출력 크게 보기' }))
-  expect(document.querySelector('[role="dialog"][aria-modal="true"]')).not.toBeNull()
+  // The lightbox is a tree of its own, drawn in the microtask after the click that opens it.
+  await waitFor(() => expect(document.querySelector('[role="dialog"][aria-modal="true"]')).not.toBeNull())
   fireEvent.keyDown(document, { key: 'Escape' })
   expect(document.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull()
 })

@@ -316,12 +316,21 @@ describe('workspaces/infra repos tab', () => {
     // The status the sync left behind arrives with the result, so the notice
     // about the stalled sync is already gone.
     expect(container.querySelector('.rp-detail')?.textContent).not.toContain('째 가져오는 중입니다')
-    // The clone is read again, once, and the screen shows that answer.
+    // The clone is read again and the screen shows that answer.
     await vi.waitFor(() => {
       expect(container.querySelector('.rp-facts')?.textContent).toContain('같음')
     })
     await settled()
-    expect(seen.filter((line) => line === 'GET /api/v1/git/status?repo_id=alpha')).toHaveLength(2)
+    // Two things ask for that read: the row the sync rewrote, and the sync's own
+    // invalidation of what was read before it. When the first read is already
+    // under way as the invalidation arrives, its answer counts as out of date
+    // and the clone is read once more. Then reading stops.
+    const statusReads = () => seen.filter((line) => line === 'GET /api/v1/git/status?repo_id=alpha').length
+    const afterSync = statusReads()
+    expect(afterSync).toBeGreaterThanOrEqual(2)
+    expect(afterSync).toBeLessThanOrEqual(3)
+    await settled()
+    expect(statusReads()).toBe(afterSync)
   })
 
   it('says a sync that did what was asked in a toast, and takes away what the one before left', async () => {

@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { render, act } from '@testing-library/react'
+import { render, act, fireEvent } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   bumpSessionEpoch,
@@ -392,8 +392,9 @@ describe('components/primitives', () => {
       // Nothing draws the list again here: only the scroll itself can move the window.
       const scroller = container.querySelector<HTMLElement>('.vlist')!
       scroller.scrollTop = 3200
-      scroller.dispatchEvent(new Event('scroll'))
-      await new Promise((r) => setTimeout(r, 0))
+      // Sent inside act(): the list draws its new window before the next line. Sent bare, the
+      // draw is left to React's scheduler, and a fixed wait is a bet on when that runs.
+      fireEvent.scroll(scroller)
 
       const indexes = drawnIndexes('.vlist-row')
       expect(indexes).toContain(100)
@@ -497,8 +498,7 @@ describe('components/primitives', () => {
 
       const scroller = container.querySelector<HTMLElement>('.dtable-scroll')!
       scroller.scrollTop = 3800
-      scroller.dispatchEvent(new Event('scroll'))
-      await new Promise((r) => setTimeout(r, 0))
+      fireEvent.scroll(scroller)
 
       const indexes = drawnIndexes('tbody tr[data-index]')
       expect(indexes).toContain(100)
@@ -522,8 +522,7 @@ describe('components/primitives', () => {
       // Row 12 is at the top of the box; with 8 rows kept above it, rows 0-3 leave the DOM.
       const scroller = container.querySelector<HTMLElement>('.dtable-scroll')!
       scroller.scrollTop = 41.5 * 12 + 10
-      scroller.dispatchEvent(new Event('scroll'))
-      await new Promise((r) => setTimeout(r, 0))
+      fireEvent.scroll(scroller)
 
       expect(drawnIndexes('tbody tr[data-index]')[0]).toBe(4)
       const spaceAbove = container.querySelector<HTMLElement>('tbody tr[aria-hidden="true"] td')!
@@ -682,7 +681,7 @@ describe('components/primitives', () => {
       // First nudge into row 0 (4px) so row 10 enters the viewport, then wait for
       // `isScrolling` to settle back to false without triggering a trailing re-render.
       scroller.scrollTop = 4
-      scroller.dispatchEvent(new Event('scroll'))
+      fireEvent.scroll(scroller)
       await new Promise((r) => setTimeout(r, 200))
       const settledCalls = renderItemCalls
 
@@ -690,7 +689,7 @@ describe('components/primitives', () => {
       // `isScrolling` flips false -> true -> false while the visible rows & geometry
       // stay identical, so VirtualList must trigger ZERO extra re-renders.
       scroller.scrollTop = 8
-      scroller.dispatchEvent(new Event('scroll'))
+      fireEvent.scroll(scroller)
       await new Promise((r) => setTimeout(r, 200))
       expect(renderItemCalls).toBe(settledCalls)
 

@@ -10,6 +10,8 @@
 - Move the TUI keeper queue, context and schedules drawer out of `overlays.ml` into `overlay_queue_context.ml`. The 992-line section moves byte for byte, and `overlays.ml` goes from 3,556 to 2,564 lines. `overlays.mli` no longer lists seven overlays; it points at `Nav.overlay`, which has nine kinds. Behaviour does not change (#57249).
 - Move the system gate overlay (server offline, sign-in, media viewer and small-terminal notice) out of `overlays.ml` into its own module, `overlay_system_gate.ml`. The code moves byte for byte and the TUI draws the same screens (#57250).
 - Move the TUI incident and diagnostics drawer out of `overlays.ml` into its own module, `overlay_incidents.ml`. The 613-line section moves byte for byte, and `overlays.ml` goes from 1,839 to 1,227 lines. Behaviour does not change (#57251).
+- Move the TUI ask answer modal out of `overlays.ml` into its own module, `overlay_ask_answer.ml`. The 550-line section moves byte for byte, and `overlays.ml` goes from 1,227 to 676 lines. Behaviour does not change (#57252).
+- Move the TUI palette out of `overlays.ml` into its own module, `overlay_palette.ml`. The 426-line section moves byte for byte, and `overlays.ml` goes from 676 to 250 lines. `palette_modal_rect` is now exported by `Overlay_palette` instead of `Overlays`. Behaviour does not change (#57254).
 
 ## [0.83.34] - 2026-12-05
 

@@ -199,6 +199,164 @@ let test_follower_on_another_domain_gets_every_sequence_once () =
       !breaks !rounds after upto (after + 1) (upto - 1)
       (String.concat "; " (List.map string_of_int got))
 
+(* One installation's rows come from the daily files the sink writes, so the
+   dashboard can show them after the ring has moved on or the server has
+   restarted. They are matched on the top-level [details.installation_id]. *)
+let worker_row ~seq ~level ~message details : Log.Ring.entry =
+  { seq
+  ; ts = Printf.sprintf "2026-12-05T00:00:%02dZ" seq
+  ; level
+  ; source = Log.Structured
+  ; module_name = "LaneAddon"
+  ; keeper_name = Some "system"
+  ; turn_id = None
+  ; message
+  ; details
+  ; category = None
+  ; diagnostic_kind = None
+  ; diagnostic_recorded = true
+  }
+
+let for_installation id = `Assoc [ "installation_id", `String id; "stream", `String "stderr" ]
+
+let write_day dir date entries =
+  let channel = open_out_bin (Log.Ring.log_file_path dir date) in
+  List.iter
+    (fun entry ->
+      output_string channel (Yojson.Safe.to_string (Log.Ring.entry_to_json entry));
+      output_char channel '\n')
+    entries;
+  close_out channel
+
+let fresh_logs_dir name = Filename.temp_dir (Printf.sprintf "masc-test-%s-" name) ""
+
+let read_rows ~dir ~now ?(limit = 10) ?(min_level = 0) installation =
+  match
+    Server_logs_query.read_installation_rows ~logs_dir:dir ~now ~installation ~limit ~min_level
+  with
+  | Ok rows -> rows
+  | Error message -> Alcotest.failf "reading %s failed: %s" installation message
+
+let installation_messages ~dir ~now ?limit ?min_level installation =
+  List.map
+    (fun (entry : Log.Ring.entry) -> entry.message)
+    (read_rows ~dir ~now ?limit ?min_level installation).entries
+
+let test_installation_rows_from_daily_files () =
+  let dir = fresh_logs_dir "installation-rows" in
+  let now = Unix.gettimeofday () in
+  let nested_other =
+    `Assoc
+      [ "installation_id", `String "dos-machine"
+      ; "upstream", `Assoc [ "installation_id", `String "browser-ego" ]
+      ]
+  in
+  let escaped = "odd \"id\" \\ é" in
+  write_day dir (Log.format_utc_date_of (now -. 86_400.))
+    [ worker_row ~seq:1 ~level:Log.Info ~message:"browser-ego: a" (for_installation "browser-ego")
+    ; worker_row ~seq:2 ~level:Log.Info ~message:"dos-machine: b" (for_installation "dos-machine")
+    ];
+  write_day dir (Log.format_utc_date_of now)
+    [ worker_row ~seq:3 ~level:Log.Warn ~message:"browser-ego: c" (for_installation "browser-ego")
+    ; worker_row ~seq:4 ~level:Log.Info ~message:"nested upstream" nested_other
+    ; worker_row ~seq:5 ~level:Log.Debug ~message:"browser-ego: e" (for_installation "browser-ego")
+    ; worker_row ~seq:6 ~level:Log.Info ~message:"browser-ego-2: f" (for_installation "browser-ego-2")
+    ; worker_row ~seq:7 ~level:Log.Info ~message:"no installation" `Null
+    ; worker_row ~seq:8 ~level:Log.Info ~message:"escaped id" (for_installation escaped)
+    ];
+  let read = installation_messages ~dir ~now in
+  Alcotest.(check (list string)) "newest first across both days, on the top-level field"
+    [ "browser-ego: e"; "browser-ego: c"; "browser-ego: a" ] (read "browser-ego");
+  Alcotest.(check (list string)) "limit keeps the newest"
+    [ "browser-ego: e"; "browser-ego: c" ] (read ~limit:2 "browser-ego");
+  Alcotest.(check (list string)) "min_level leaves lower rows out"
+    [ "browser-ego: c" ] (read ~min_level:(Log.level_to_int Log.Warn) "browser-ego");
+  Alcotest.(check (list string)) "another installation, including its nested row"
+    [ "nested upstream"; "dos-machine: b" ] (read "dos-machine");
+  Alcotest.(check (list string)) "an id that JSON escapes" [ "escaped id" ] (read escaped);
+  Alcotest.(check (list string)) "an installation without rows" [] (read "nobody")
+
+let test_installation_rows_missing_torn_and_foreign_rows () =
+  let dir = fresh_logs_dir "installation-rows-torn" in
+  let now = Unix.gettimeofday () in
+  Alcotest.(check (list string)) "no daily file is a day without rows" []
+    (installation_messages ~dir ~now "browser-ego");
+  let today = Log.Ring.log_file_path dir (Log.format_utc_date_of now) in
+  write_day dir (Log.format_utc_date_of now)
+    [ worker_row ~seq:1 ~level:Log.Info ~message:"browser-ego: kept" (for_installation "browser-ego") ];
+  let append text =
+    let channel = open_out_gen [ Open_append; Open_binary ] 0o600 today in
+    output_string channel text;
+    close_out channel
+  in
+  append "{\"details\":{\"installation_id\":\"browser-ego\"";
+  let rows = read_rows ~dir ~now "browser-ego" in
+  Alcotest.(check (list string)) "a torn row leaves the good rows"
+    [ "browser-ego: kept" ]
+    (List.map (fun (entry : Log.Ring.entry) -> entry.message) rows.entries);
+  Alcotest.(check int) "the torn row is counted" 1 rows.unreadable_rows;
+  append "\n{\"details\":{\"installation_id\":\"browser-ego\"}}\n";
+  match
+    Server_logs_query.read_installation_rows ~logs_dir:dir ~now ~installation:"browser-ego"
+      ~limit:10 ~min_level:0
+  with
+  | Ok _ -> Alcotest.fail "a JSON row that is not a log entry was skipped"
+  | Error message ->
+    Alcotest.(check bool) "the error names the file" true
+      (String.starts_with ~prefix:today message)
+
+let empty_query : Server_logs_query.t =
+  { limit = 5
+  ; level_filter = "DEBUG"
+  ; applied_level = Log.Debug
+  ; min_level = 0
+  ; module_filter = ""
+  ; since_seq = None
+  ; before_seq = None
+  ; categories = None
+  ; exclude_categories = None
+  }
+
+let test_installation_conflicts_name_ignored_params () =
+  Alcotest.(check (list string)) "limit and level alone" []
+    (Server_logs_query.installation_conflicts empty_query);
+  Alcotest.(check (list string)) "params an installation read does not apply"
+    [ "module"; "since_seq" ]
+    (Server_logs_query.installation_conflicts
+       { empty_query with module_filter = "LaneAddon"; since_seq = Some 3 })
+
+let test_dashboard_logs_json_names_daily_files_for_an_installation () =
+  let config = Workspace.default_config (fresh_logs_dir "installation-json") in
+  let build ?installation () =
+    Server_dashboard_logs_json.build ?installation ~config ~limit:5 ~level_filter:"all"
+      ~applied_level:Log.Info ~min_level:0 ~module_filter:"" ~since_seq:None
+      ~before_seq:None ~categories:None ~exclude_categories:None
+      ~ring_bounds:(Log.Ring.bounds ()) []
+  in
+  let query_field name json =
+    match member "query" json with
+    | `Assoc fields -> List.assoc_opt name fields
+    | _ -> Alcotest.fail "query is not an object"
+  in
+  let ring = build () in
+  Alcotest.(check string) "ring answer"
+    "\"masc_log_ring\"" (Yojson.Safe.to_string (member "source" ring));
+  Alcotest.(check bool) "ring answer keeps its query shape" true
+    (Option.is_none (query_field "installation" ring)
+     && Option.is_none (query_field "unreadable_rows" ring));
+  let json =
+    build
+      ~installation:{ Server_dashboard_logs_json.installation = "browser-ego"; unreadable_rows = 2 }
+      ()
+  in
+  Alcotest.(check string) "installation answer"
+    "\"system_log_daily_files\"" (Yojson.Safe.to_string (member "source" json));
+  Alcotest.(check (option string)) "installation echoed"
+    (Some "\"browser-ego\"")
+    (Option.map Yojson.Safe.to_string (query_field "installation" json));
+  Alcotest.(check (option string)) "torn rows counted"
+    (Some "2") (Option.map Yojson.Safe.to_string (query_field "unreadable_rows" json))
+
 let () =
   Alcotest.run "log_ring_bounds"
     [
@@ -222,5 +380,16 @@ let () =
         [
           Alcotest.test_case "a follower on another domain gets every sequence once"
             `Quick test_follower_on_another_domain_gets_every_sequence_once;
+        ] );
+      ( "installation rows",
+        [
+          Alcotest.test_case "rows of one installation from the daily files" `Quick
+            test_installation_rows_from_daily_files;
+          Alcotest.test_case "missing files, torn rows and foreign rows" `Quick
+            test_installation_rows_missing_torn_and_foreign_rows;
+          Alcotest.test_case "params an installation read does not apply" `Quick
+            test_installation_conflicts_name_ignored_params;
+          Alcotest.test_case "the logs json names the daily files" `Quick
+            test_dashboard_logs_json_names_daily_files_for_an_installation;
         ] );
     ]

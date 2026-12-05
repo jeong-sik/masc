@@ -26,7 +26,19 @@ let selectors_json = function
          selectors)
 ;;
 
+type installation_answer =
+  { installation : string
+  ; unreadable_rows : int
+  }
+
+let installation_query_fields = function
+  | None -> []
+  | Some { installation; unreadable_rows } ->
+    [ "installation", `String installation; "unreadable_rows", `Int unreadable_rows ]
+;;
+
 let build
+      ?installation
       ~(config : Workspace.config)
       ~limit
       ~level_filter
@@ -55,7 +67,11 @@ let build
     `Assoc
       ([ "generated_at_iso", `String (Masc_domain.now_iso ())
        ; "dashboard_surface", `String "/api/v1/dashboard/logs"
-       ; "source", `String "masc_log_ring"
+       ; ( "source"
+         , `String
+             (match installation with
+              | None -> "masc_log_ring"
+              | Some _ -> "system_log_daily_files") )
        ; ( "retention"
          , `Assoc
              [ "scope", `String "dashboard_logs"
@@ -72,7 +88,7 @@ let build
              ] )
        ; ( "query"
          , `Assoc
-             [ "limit", `Int limit
+             ([ "limit", `Int limit
              ; "level", `String level_filter
              ; "applied_level", `String (Log.level_to_string applied_level)
              ; "min_level", `Int min_level
@@ -81,7 +97,8 @@ let build
              ; "before_seq", Json_util.int_opt_to_json before_seq
              ; "category", selectors_json categories
              ; "exclude_category", selectors_json exclude_categories
-             ] )
+             ]
+             @ installation_query_fields installation) )
        ; "returned", `Int (List.length entries)
        ; "latest_seq", Json_util.int_opt_to_json (entry_seq_json newest)
        ; "oldest_seq", Json_util.int_opt_to_json (entry_seq_json oldest)

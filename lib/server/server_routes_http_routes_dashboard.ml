@@ -565,16 +565,56 @@ let add_routes ~sw ~clock router =
          | Error json ->
            Http.Response.json_value ~status:`Bad_request ~compress:true ~request:req json reqd
          | Ok query ->
-           let entries = Server_logs_query.read query in
-           (* Bounds read after the slice: seqs are monotonic, so the
-              window can only have grown — never claims more history
-              than the slice actually had available. *)
-           let ring_bounds = Log.Ring.bounds () in
-           let json =
-             Server_logs_query.to_json ~config:(Mcp_server.workspace_config state) query
-               ~ring_bounds entries
-           in
-           Http.Response.json_value ~compress:true ~request:req json reqd
+           let config = Mcp_server.workspace_config state in
+           (match Server_logs_query.installation_param req with
+            | None ->
+              let entries = Server_logs_query.read query in
+              (* Bounds read after the slice: seqs are monotonic, so the
+                 window can only have grown — never claims more history
+                 than the slice actually had available. *)
+              let ring_bounds = Log.Ring.bounds () in
+              let json = Server_logs_query.to_json ~config query ~ring_bounds entries in
+              Http.Response.json_value ~compress:true ~request:req json reqd
+            | Some installation ->
+              (* One installation's rows are rare among the rest, so they are
+                 read from yesterday's and today's daily files, which keep
+                 what the ring evicted or did not restore. *)
+              (match Server_logs_query.installation_conflicts query with
+               | _ :: _ as params ->
+                 Http.Response.json_value ~status:`Bad_request ~compress:true ~request:req
+                   (`Assoc
+                     [ "error", `String "installation_query_conflict"
+                     ; ( "message"
+                       , `String "installation reads the daily files and takes only limit and level" )
+                     ; "params", `List (List.map (fun param -> `String param) params)
+                     ])
+                   reqd
+               | [] ->
+                 let logs_dir = Filename.concat (Workspace.masc_dir config) Common.logs_dirname in
+                 (match
+                    Systhread_host.run ~label:"dashboard-logs-installation" (fun () ->
+                      Server_logs_query.read_installation_rows ~logs_dir
+                        ~now:(Unix.gettimeofday ()) ~installation
+                        ~limit:query.Server_logs_query.limit
+                        ~min_level:query.Server_logs_query.min_level)
+                  with
+                  | Error message ->
+                    Http.Response.json_value ~status:`Internal_server_error ~compress:true
+                      ~request:req
+                      (`Assoc
+                        [ "error", `String "log_files_unreadable"
+                        ; "message", `String message
+                        ; "installation", `String installation
+                        ])
+                      reqd
+                  | Ok { Server_logs_query.entries; unreadable_rows } ->
+                    let ring_bounds = Log.Ring.bounds () in
+                    let json =
+                      Server_logs_query.to_json
+                        ~installation:{ Server_dashboard_logs_json.installation; unreadable_rows }
+                        ~config query ~ring_bounds entries
+                    in
+                    Http.Response.json_value ~compress:true ~request:req json reqd)))
        )
   (* surface/section open counters. Aggregate Otel_metric_store
      counters only; the request body is discarded after increment. *)

@@ -6,9 +6,10 @@
 //   node scripts/react-move/codemod.mjs --report f.json also write every count and every "a person decides" site
 //
 // Two passes. The first rewrites imports and template attributes file by file.
-// The second (event-types.mjs) needs the whole program type-checked: it renames
+// The second (typed-pass.mjs) needs the whole program type-checked: it renames
 // the event type of every handler a template gives to an `on*` attribute, and
-// lists each `style` that may hold a string.
+// lists each `style` that may hold a string and each state updater that writes
+// outside itself.
 //
 // Running it twice changes nothing the second time. It is here until the open
 // pull requests that touch dashboard/ have been moved, then it is deleted.
@@ -18,7 +19,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { scanTemplate } from './htm-scan.mjs'
 import { templateEdits } from './templates.mjs'
-import { retypeHandlers } from './event-types.mjs'
+import { typedPass } from './typed-pass.mjs'
 import { BINDING_MODULE, DROPPED_IMPORTS, IMPORTS, TEST_RENDER } from './names.mjs'
 
 const ROOT = resolve(import.meta.dirname, '../..')
@@ -252,11 +253,15 @@ for (const finding of findings) byKind[finding.kind] = (byKind[finding.kind] ?? 
 console.log(`${dry ? 'would change' : 'changed'} ${changed.length} of ${files.length} files`)
 console.log('a person decides:', JSON.stringify(byKind))
 
-const handlers = retypeHandlers({ root: ROOT, dry })
+const handlers = typedPass({ root: ROOT, dry })
 console.log(`${dry ? 'would rename' : 'renamed'} the event type of ${handlers.parameters} handler parameters in ${handlers.files.length} files`,
   JSON.stringify(handlers.byType))
 if (handlers.unknown.length > 0) console.log('event types with no React name listed:', handlers.unknown.join(', '))
 if (handlers.stringStyles.length > 0) console.log('style may be a string, which React refuses:', handlers.stringStyles.join(', '))
+if (handlers.writingUpdaters.length > 0) {
+  console.log('state updaters that write outside themselves (React may run them later than the setter call):')
+  for (const site of handlers.writingUpdaters) console.log(`  ${site}`)
+}
 if (reportPath) {
   writeFileSync(reportPath, JSON.stringify({
     files: files.length, changed: changed.map((file) => relative(ROOT, file)), byKind, findings,

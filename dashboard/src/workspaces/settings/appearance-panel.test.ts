@@ -140,7 +140,8 @@ describe('AppearancePanel, MicrophonePrefsPanel & Account Profile embedding', ()
     const noiseSuppression = container.querySelector<HTMLInputElement>('input[aria-label="소음 억제"]')!
     expect(noiseSuppression.checked).toBe(true)
     await act(async () => {
-      fireEvent.change(noiseSuppression, { target: { checked: false } })
+      // React reads a checkbox from its click, as a person changes it.
+      fireEvent.click(noiseSuppression)
     })
     expect(userPrefs.value.noiseSuppression).toBe(false)
 

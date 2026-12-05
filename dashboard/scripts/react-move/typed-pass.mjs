@@ -1,4 +1,6 @@
-// Second pass of the move: the type of the event an `on*` handler receives.
+// Second pass of the move: what only the type checker can tell.
+//
+// 1. The type of the event an `on*` handler receives.
 //
 // A handler written for Preact names the DOM's event type, `(e: KeyboardEvent)`.
 // React hands the same handler its own synthetic event, which lacks some of the
@@ -11,10 +13,16 @@
 // each use of a property the synthetic event does not have, and each place a
 // renamed handler is also given to addEventListener.
 //
-// The same walk lists each DOM element whose `style` may be a string. React
-// takes an object there and throws on a string when the element renders. The
-// first pass rewrites a string it can see in the template; a variable or a call
-// that holds one is only visible to the type checker.
+// 2. Each DOM element whose `style` may be a string. React takes an object
+// there and throws on a string when the element renders. The first pass
+// rewrites a string it can see in the template; a variable or a call that holds
+// one is only visible to the type checker.
+//
+// 3. Each updater given to a useState setter that writes to something declared
+// outside itself. Preact ran the updater inside the setter; React may run it
+// later, during render, so code that reads the written value on the next line
+// reads the old one. A person decides: most are harmless mirrors, and the ones
+// that are not use useEagerState (src/lib/eager-state.ts).
 
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
@@ -24,15 +32,16 @@ import { EVENT_TYPES } from './names.mjs'
 
 const REACT = 'react'
 const HANDLER_ATTRIBUTE = /^on[A-Z]/
+const MUTATING_METHODS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'set', 'add', 'delete', 'clear'])
 const MAX_IMPORT_LINE = 100
 
 /** @typedef {{ start: number, end: number, text: string }} Edit */
 
 /**
  * @param {{ root: string, dry: boolean }} options
- * @returns {{ files: string[], parameters: number, byType: Record<string, number>, unknown: string[], stringStyles: string[] }}
+ * @returns {{ files: string[], parameters: number, byType: Record<string, number>, unknown: string[], stringStyles: string[], writingUpdaters: string[] }}
  */
-export function retypeHandlers({ root, dry }) {
+export function typedPass({ root, dry }) {
   const config = ts.parseJsonConfigFileContent(
     ts.readConfigFile(join(root, 'tsconfig.json'), ts.sys.readFile).config, ts.sys, root,
   )
@@ -55,6 +64,44 @@ export function retypeHandlers({ root, dry }) {
   const stringStyles = []
   const mayBeString = (/** @type {ts.Type} */ type) =>
     (type.isUnion() ? type.types : [type]).some((part) => (part.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0)
+
+  /** @type {string[]} */
+  const writingUpdaters = []
+  /** The variable a write lands on: `a` for `a = 1`, `a.b.c = 1`, `a.b.push(1)`. */
+  const written = (/** @type {ts.Expression} */ target) => {
+    let base = target
+    while (ts.isPropertyAccessExpression(base) || ts.isElementAccessExpression(base) || ts.isNonNullExpression(base) || ts.isParenthesizedExpression(base)) {
+      base = base.expression
+    }
+    return ts.isIdentifier(base) ? base : null
+  }
+  /** What an updater writes that was declared outside it. */
+  const outsideWrites = (/** @type {ts.ArrowFunction | ts.FunctionExpression} */ updater) => {
+    const sf = updater.getSourceFile()
+    const declaredOutside = (/** @type {ts.Expression} */ target) => {
+      const base = written(target)
+      const declarations = base ? checker.getSymbolAtLocation(base)?.declarations ?? [] : []
+      return declarations.length > 0
+        && declarations.every((declaration) => declaration.getSourceFile() !== sf || declaration.pos < updater.pos || declaration.end > updater.end)
+    }
+    /** @type {Set<string>} */
+    const found = new Set()
+    const walk = (/** @type {ts.Node} */ node) => {
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
+        && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+        if (declaredOutside(node.left)) found.add(node.left.getText(sf))
+      } else if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
+        && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)) {
+        if (declaredOutside(node.operand)) found.add(node.operand.getText(sf))
+      } else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
+        && MUTATING_METHODS.has(node.expression.name.text) && declaredOutside(node.expression.expression)) {
+        found.add(`${node.expression.getText(sf)}()`)
+      }
+      ts.forEachChild(node, walk)
+    }
+    walk(updater.body)
+    return [...found]
+  }
 
   /** The type references a parameter's annotation is made of: `A`, `A | B`, `A & B`. */
   const references = (/** @type {ts.TypeNode} */ type) => {
@@ -149,6 +196,15 @@ export function retypeHandlers({ root, dry }) {
   for (const sf of program.getSourceFiles()) {
     if (!isOurs(sf)) continue
     const visit = (/** @type {ts.Node} */ node) => {
+      const updater = ts.isCallExpression(node) && ts.isIdentifier(node.expression) ? node.arguments[0] : undefined
+      if (updater && (ts.isArrowFunction(updater) || ts.isFunctionExpression(updater))
+        // `Dispatch` is the type of a useState setter. useEagerState's setter runs its updater at once and has its own type.
+        && checker.getTypeAtLocation(/** @type {ts.CallExpression} */ (node).expression).aliasSymbol?.name === 'Dispatch') {
+        const writes = outsideWrites(updater)
+        if (writes.length > 0) {
+          writingUpdaters.push(`${relative(root, sf.fileName).split(sep).join('/')}:${sf.getLineAndCharacterOfPosition(node.getStart()).line + 1} ${writes.join(', ')}`)
+        }
+      }
       if (ts.isTaggedTemplateExpression(node) && ts.isIdentifier(node.tag) && node.tag.text === 'html'
         && !ts.isNoSubstitutionTemplateLiteral(node.template)) {
         const template = node.template
@@ -216,7 +272,10 @@ export function retypeHandlers({ root, dry }) {
     if (!dry) writeFileSync(sf.fileName, output)
     files.push(relative(root, sf.fileName).split(sep).join('/'))
   }
-  return { files: files.sort(), parameters: retyped.size, byType, unknown: [...unknown].sort(), stringStyles: stringStyles.sort() }
+  return {
+    files: files.sort(), parameters: retyped.size, byType, unknown: [...unknown].sort(),
+    stringStyles: stringStyles.sort(), writingUpdaters: writingUpdaters.sort(),
+  }
 }
 
 /** Adds the type names a file now uses to its import from 'react', or writes that import. */

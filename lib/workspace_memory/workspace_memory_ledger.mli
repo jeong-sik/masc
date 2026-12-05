@@ -147,6 +147,11 @@ type corroboration_stage =
 
 val corroboration_stage_to_string : corroboration_stage -> string
 
+(** A claim whose support moved from an earlier fact to the fact an answer
+    merged or revised it into, once the curator joined that fact to the
+    claim (RFC shared-ledger-keeps-support-through-molt-and-revise §3.2). *)
+type carried_support = { claim_id : string; keeper_id : string }
+
 type claim_provenance =
   { claim_id : string
   ; claim : string
@@ -193,7 +198,9 @@ type detailed_reconciliation =
   { reconciliation : reconciliation
   ; retracted_claims : string list
   ; shrank_claims : provenance_change list
+      (** Moved support is not counted as a shrink. *)
   ; dissolved_conflicts : string list
+  ; carried : carried_support list  (** In [dispositions] order. *)
   }
 
 val reconcile : t -> Workspace_memory_context.keeper list -> reconciliation

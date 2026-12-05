@@ -21,8 +21,7 @@ supported before its Keeper merged or revised it into this fact. Join one of
 them when the fact still states the same knowledge. A fact whose number,
 version, identifier, date, threshold or count differs from the claim states
 something else: do not join it, however small the change. Create a claim for
-it instead, or a conflict when another Keeper's fact still states the old
-value.
+it instead.
 
 For each new_facts id, choose one kind and value:
 - join_claim: the id of an existing claim from claims. Only join a claim if the

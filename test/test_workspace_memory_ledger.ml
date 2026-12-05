@@ -650,6 +650,10 @@ let test_a_revised_fact_waits_for_the_curator () =
   Alcotest.(check (list string)) "the claim keeps its support through the new fact" [ claim_id ]
     (List.map fst (Ledger.claims after_join.reconciliation.ledger));
   Alcotest.(check (list string)) "nothing is retracted" [] after_join.retracted_claims;
+  Alcotest.(check (list (pair string string))) "the support moved to the new fact"
+    [ claim_id, "writer" ]
+    (List.map (fun (c : Ledger.carried_support) -> c.claim_id, c.keeper_id) after_join.carried);
+  Alcotest.(check int) "moved support is not a shrink" 0 (List.length after_join.shrank_claims);
   let changed = pending "writer" "The nightly job runs at 04:00" in
   let waiting = Ledger.reconcile_detailed ledger (revised changed.claim) in
   let elsewhere = applied waiting.reconciliation.ledger ~selected:[changed]
@@ -657,8 +661,38 @@ let test_a_revised_fact_waits_for_the_curator () =
   let after_new = Ledger.reconcile_detailed elsewhere (revised changed.claim) in
   Alcotest.(check (list string)) "a changed fact's new claim stays, the old one is retracted" [ claim_id ]
     after_new.retracted_claims;
+  Alcotest.(check int) "support that went elsewhere did not move" 0 (List.length after_new.carried);
   Alcotest.(check (list string)) "only the new claim remains" [ changed.claim ]
     (List.map snd (Ledger.claims after_new.reconciliation.ledger))
+
+(* An ordinary memory id names a claim, not a Keeper, so another Keeper that
+   already holds and classified the revised text must not stand in for the
+   Keeper that revised it: the earlier fact still waits for its own Keeper's
+   fact. *)
+let test_a_revision_waits_for_its_own_keeper () =
+  let earlier = pending "alpha" "The nightly job runs at 03:00" in
+  let revised = pending "alpha" "The nightly job runs at 03:00 KST" in
+  let other = pending "beta" revised.claim in
+  let ledger = applied Ledger.empty ~selected:[earlier; other]
+    [ { Ledger.fact = earlier.fact; decision = Ledger.Create_claim earlier.claim }
+    ; { Ledger.fact = other.fact; decision = Ledger.Create_claim other.claim } ] in
+  let earlier_claim =
+    match List.find_opt (fun (_, text) -> String.equal text earlier.claim) (Ledger.claims ledger) with
+    | Some (id, _) -> id
+    | None -> Alcotest.fail "the earlier claim is missing"
+  in
+  let after = Ledger.reconcile_detailed ledger
+      [ keeper "alpha" ~ordinary:(Context.Available (ordinary [ revised.claim ]))
+          ~departures:(Context.Available
+            { Context.molted = []
+            ; absorbed =
+                [ { Context.earlier = observed earlier.claim
+                  ; into = Os_types.memory_id (observed revised.claim) } ] })
+      ; keeper "beta" ~ordinary:(Context.Available (ordinary [ other.claim ])) ] in
+  Alcotest.(check (list fact_ref)) "the earlier fact waits for its own Keeper's fact" []
+    after.reconciliation.vanished;
+  Alcotest.(check (list (pair fact_ref (list string)))) "the previous claim names alpha's fact"
+    [ revised.fact, [ earlier_claim ] ] (Ledger.Fact_map.bindings after.reconciliation.previous_claims)
 
 (* The same rule through the stores a Keeper writes: the context reads the
    departures from the Keeper's commit log against its snapshot. *)
@@ -974,7 +1008,9 @@ let () =
         ; Alcotest.test_case "the context reads molted facts from the commit log" `Quick
             test_the_context_reads_molted_facts_from_the_commit_log
         ; Alcotest.test_case "a revised fact waits for the curator" `Quick
-            test_a_revised_fact_waits_for_the_curator ] )
+            test_a_revised_fact_waits_for_the_curator
+        ; Alcotest.test_case "a revision waits for its own Keeper" `Quick
+            test_a_revision_waits_for_its_own_keeper ] )
     ; ( "apply"
       , [ Alcotest.test_case "selected decisions make one durable ledger" `Quick
             test_selected_decisions_update_one_durable_ledger

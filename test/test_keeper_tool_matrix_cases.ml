@@ -466,7 +466,6 @@ let keeper_arguments fixture (schema : Masc_domain.tool_schema) =
         [
           ("file_path", `String "keeper-matrix-write.txt");
           ("content", `String "matrix write\n");
-          ("mode", `String "overwrite");
         ]
   | "tool_execute" ->
       `Assoc

@@ -466,7 +466,8 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 - PAT 로 Keeper 를 바꾸는 도구는 HTTP 처럼 PAT 범위에 `Manage_own_keeper` 도 있어야 한다.
   - 바꾸는 도구는 Keeper 칸이 `Names_keeper` 나 `Resolves_keeper` 이고 범위가 `Private_read` 가 아닌 도구다. `Carries_keepers` 는 읽는 도구다.
   - 도구 목록의 `readonly` 값은 보지 않는다. 그 값은 비어 있을 수 있고, runtime 이 덮어쓴다(`lib/tool/tool_catalog.ml:631`).
-  - HTTP 도 안전하지 않은 method 에만 이 효과를 본다(`pat_allows_keeper_mutation`, `lib/server/server_auth_gate_wrappers.ml:389`).
+  - HTTP 의 Keeper 하위 경로도 안전하지 않은 method 에만 이 효과를 본다(`pat_allows_keeper_mutation`, `lib/server/server_auth_context.ml`).
+  - 턴을 보내는 HTTP 길(chat/stream, AG-UI 실행)은 method 를 보지 않는다. 운영자 Keeper 에서는 판정이 이 효과를 본다(아래 PAT 효과). 사람 Keeper 에서는 지금 `Use_tool` 만 본다. MCP 의 `masc_keeper_delegate` 와 이 길을 맞출지는 층 9 전에 정한다.
 - 행은 남기고 원문 칸만 빼는 본보기는 fleet composite 의 `secret_projection` 이다(층 5). 행을 통째로 빼는 본보기는 `/api/v1/keepers/turns` 다(`lib/server/server_routes_http_keeper_control.ml:270`).
 
 #### 도구와 범위
@@ -506,6 +507,8 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 - `check_keeper_access` 는 운영자 Keeper 에서 이 효과를 든 PAT 를 Admin 세션처럼 본다.
   - 판정할 때마다 PAT 주인이 지금 Admin 인지 본다. 주인을 Member 로 내리면 다음 판정부터 거짓이다.
   - 운영자 Keeper 를 바꾸는 도구는 위 규칙대로 `Manage_own_keeper` 도 요구한다. `masc mcp-config` 의 PAT 는 둘 다 든다(`Authz_local_operator.mcp_pat_scope`).
+  - 판정도 운영자 Keeper 에서 `Private_read` 가 아닌 범위마다 PAT 범위에 `Manage_own_keeper` 가 있는지 본다. 턴을 보내는 HTTP 길이 method 를 보지 않기 때문이다.
+  - `Sandbox_or_stop` 은 샌드박스를 읽을 때도 쓴다. 그래서 이 효과만 든 PAT 는 운영자 Keeper 의 샌드박스도 읽지 못한다.
   - 사람 Keeper 판정은 바뀌지 않는다.
   - 이 효과는 HTTP, MCP, 사건 길의 `Keeper k` 주제에서 똑같이 통한다. 모두 이 함수를 쓰기 때문이다.
   - `Operators` 주제와 `/api/v1/operator` 는 그대로 `CanAdmin` 이다(D2). PAT 는 `CanAdmin` 을 가질 수 없다.
@@ -650,7 +653,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 | 4 | 운영 보기는 운영자 Keeper 행에만 사적인 칸을 싣는다. 실행 화면 행은 싣지 않는다(D5) | `lib/operator/operator_view_private_fields.{ml,mli}`(새 파일), `lib/operator/operator_control_snapshot.ml`, `lib/operator/operator_control_snapshot_tool_audit.{ml,mli}`, `lib/dashboard/dashboard_execution_builders.ml` | `test/test_server_dashboard_operator_snapshot_flow.ml`(Admin 의 `/api/v1/operator` 와 SSE 로 내는 요약), `test/test_dashboard_continuity_briefs.ml`(실행 화면 행) |
 | 5 | 공유 풀 판정과 운영자 Keeper 설정. `check_keeper_access` 가 범위마다 풀을 본다. fleet composite 가 행마다 `secret_projection` 을 같은 판정으로 거른다. fusion run 목록과 상세도 run 의 Keeper 로 거른다. `[keeper_readers] operator_keepers` 를 runtime 설정과 같이 싣고 저장할 때 검사한다(D6) | `lib/server/server_auth_context.{ml,mli}`, `lib/auth_gate.mli`(`holds` 내보내기), `config/runtime.toml`, 설정 모듈 `lib/runtime/runtime_keeper_readers.{ml,mli}`, `lib/runtime/runtime_toml.ml`(읽기와 저장 검사), `lib/runtime/runtime.ml`(실린 값), `lib/server/server_dashboard_http_composite_enrich.ml`, `lib/server/server_dashboard_fusion_run_projection.ml` | `test/test_keeper_readers_shared_pool.ml`(바이너리 값, 싣기와 저장 검사, 실린 설정이 없을 때, 풀의 Member·서비스 자격, `Read_state` 없는 PAT, fusion run·fleet composite 길이 부른 사람으로 판정하는지), `test/test_dashboard_http_core.ml`(fleet composite), `test/test_dashboard_fusion_run_projection.ml`(fusion run) |
 | 6 | 사람 Keeper 스위치. Keeper 기록의 `readers`, `Readers_set` 사건, 주인이 쓰는 HTTP·MCP·대시보드 길, 주인 상태 판정(D6) | `lib/auth/authz_keeper_event.{ml,mli}`, `lib/auth/authz_keeper_state.{ml,mli}`, `lib/auth/authz_keeper.{ml,mli}`, `lib/server/server_auth_context.ml`, `lib/auth_preview_keeper.ml`, `lib/server/server_person_mcp.ml`, 대시보드 개인 Keeper 화면 | 권한 로그 시험(주인만 쓴다), `test/test_server_login_http.ml`(넣고 빼기, 꺼진 주인) |
-| 7 | PAT 효과 `Manage_operator_keeper`. 판정은 범위가 이 효과를 이름으로 적었을 때만 센다. PAT 를 만드는 길은 Admin 세션에만 이 효과를 준다. `check_keeper_access` 가 운영자 Keeper 에서 이 효과를 Admin 세션처럼 본다. `masc mcp-config` 가 이 효과를 넣는다. 대시보드 토큰 목록이 새 라벨을 읽는다(D7) | `lib/auth/authz_types.{ml,mli}`, `lib/auth/authz_scope_body.ml`, `lib/auth/login_pat_routes.ml`, `lib/auth/authz_local_operator.{ml,mli}`, `lib/server/server_auth_context.ml`, `dashboard/src/accounts/tokens-wire.ts` | PAT 발급(Admin 세션만 이 효과), `all` PAT 에는 효과가 없다, 효과를 든 PAT 와 효과 없는 PAT 의 판정, 주인을 Member 로 내린 뒤의 판정 |
+| 7 | PAT 효과 `Manage_operator_keeper`. 판정은 범위가 이 효과를 이름으로 적었을 때만 센다. PAT 를 만드는 길은 Admin 세션에만 이 효과를 준다. `check_keeper_access` 가 운영자 Keeper 에서 이 효과를 Admin 세션처럼 본다. `masc mcp-config` 가 이 효과를 넣는다. 대시보드 토큰 목록이 새 라벨을 읽는다(D7) | `lib/auth/authz_types.{ml,mli}`, `lib/auth/authz_scope_body.ml`, `lib/auth/login_pat_routes.ml`, `lib/auth/authz_local_operator.{ml,mli}`, `lib/server/server_auth_context.ml`, `dashboard/src/accounts/tokens-wire.ts` | PAT 발급(Admin 세션만 이 효과), `all` PAT 에는 효과가 없다, 효과를 든 PAT 와 효과 없는 PAT 의 판정, 주인을 Member 로 내린 뒤의 판정, `Manage_own_keeper` 가 없는 PAT 의 턴을 chat/stream 과 AG-UI 가 거절한다 |
 | 8 | 범위 타입과 Keeper 칸 타입은 도구 목록 아래의 작은 라이브러리에, 부른 쪽 값 타입과 `check_keeper_access` 는 `Auth_gate` 와 같은 `masc` 라이브러리에 둔다. 서버가 `Caller` 를 executor 에 넘긴다. 쿠키 세션과 stdio 의 이름을 자격에 묶는다(D7) | `lib/server/server_auth_context.{ml,mli}`, 새 작은 라이브러리, `Auth_gate` 옆 새 모듈, `lib/mcp_server_eio_execute.ml`, `lib/mcp_server_eio.ml`, `lib/server/server_mcp_transport_http.ml` | 쿠키 세션과 stdio 가 다른 이름을 넣어도 기록에 자격 이름이 남는다 |
 | 9 | 도구 목록과 resource 의 Keeper 칸. executor 가 Keeper 이름을 바꿔 판정하고 판정한 이름을 넘긴다. `Resolves_keeper` handler 가 부른 쪽 값을 받는다. 같은 handler 를 쓰는 HTTP 길, lane evidence callback, Keeper 의 턴도 부른 쪽 값을 넘긴다(D7) | `lib/tool/tool_catalog.ml`, `lib/mcp_server_eio_resource.ml`, `lib/mcp_server_eio_execute.ml`, schedule·sandbox·운영자 확인·delegate·timeline handler, `lib/keeper/keeper_tool_surface.ml`(턴의 부른 쪽 값), lane evidence callback, `/api/v1/gate/keeper-status`·`/api/v1/operator/confirm` 길 | §8 의 MCP 시험(Keeper 하나를 고르는 도구, Keeper 의 턴, 이름) |
 | 10 | `Carries_keepers` handler 가 부른 쪽 값으로 못 읽는 Keeper 의 행이나 원문 칸을 뺀다(D7) | `masc_keeper_status`, `masc_keeper_audit`, waiting inventory, schedule 목록, world memory resource, `masc://events` 의 handler, `/api/v1/dashboard/scheduled-automation` 길 | §8 의 MCP 시험(여러 Keeper 를 싣는 도구) |
@@ -709,6 +712,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 - Keeper 마다 읽는 사람 고르기(§3.10).
 - 첨부, 보드 독자, 직접 요청 상대, 게시 artifact 의 호스트 정보를 공유 풀로 옮기기(D6). Keeper memory 와 world memory resource 는 D7 이 `Private_read` 로 옮긴다.
 - D7 이 바꾸지 않는 것. 운영자 Keeper 의 턴 안의 도구와 위임, 간접 깨우기, 주인 기록이 없는 첨부와 브라우저 탭·Space, Shared lane 영수증이다.
+- 운영자 Keeper 를 다루는 PAT 효과를 첨부, 보드 독자, 직접 요청 상대, Keeper 기억 그림(scene·postcard)의 운영자 그리기로 넓히기. 이 길들은 판정이 아니라 Admin 세션인지 본다. 공유 풀도 이 길들에는 닿지 않는다(D6).
 
 ## 8. 검증
 
@@ -753,7 +757,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - Admin 의 사람 Keeper 도 자기 턴에서 운영자 Keeper 에 위임하면 거절된다.
   - 턴 도중 주인을 찾지 못하면(`Unresolved_turn`) Keeper 를 고르는 도구가 모두 거절된다.
   - 판정한 Keeper 이름과 handler 가 쓰는 이름이 같다. 앞뒤 공백이나 대소문자가 다른 이름은 Keeper 를 고르는 도구에서 거절되고, `masc_agent_timeline` 에서는 Keeper 의 채팅을 싣지 않는다.
-  - `Manage_operator_keeper` 와 `Manage_own_keeper` 를 이름으로 적은 운영자 PAT 는 운영자 Keeper 를 읽고 턴을 보낸다. `Manage_operator_keeper` 만 적은 PAT 는 읽기만 한다. 효과 없는 PAT 와 `all` PAT 는 못 한다. 주인을 Member 로 내리면 효과가 있어도 못 한다.
+  - `Manage_operator_keeper` 와 `Manage_own_keeper` 를 이름으로 적은 운영자 PAT 는 운영자 Keeper 를 읽고 턴을 보낸다. `Manage_operator_keeper` 만 적은 PAT 는 읽기만 한다. chat/stream 과 AG-UI 실행도 그 PAT 의 턴을 거절한다. 효과 없는 PAT 와 `all` PAT 는 못 한다. 주인을 Member 로 내리면 효과가 있어도 못 한다.
   - `Manage_own_keeper` 가 없는 PAT 는 Keeper 를 바꾸는 도구를 부르지 못한다. 읽기만 하는 도구는 부른다.
   - Member 세션이 `Manage_operator_keeper` 를 든 PAT 를 만들려 하면 거절된다.
   - 같은 handler 를 쓰는 HTTP 길(`/api/v1/gate/keeper-status`, `/api/v1/dashboard/scheduled-automation`, `/api/v1/operator/confirm`)도 같은 판정을 따른다.

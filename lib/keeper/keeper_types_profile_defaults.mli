@@ -55,3 +55,8 @@ val empty_keeper_profile_defaults : keeper_profile_defaults
 
 val normalize_keeper_group : string option -> string option
 (** Trim a configured group name. A missing or blank group is [None]. *)
+
+val normalize_remote_endpoint : string option -> string option
+(** Trim a configured [remote_endpoint]. A missing or blank one is [None]: the
+    Keeper names no endpoint. Every reader of the field goes through this, so
+    dispatch and the screens agree on which endpoint a Keeper names. *)

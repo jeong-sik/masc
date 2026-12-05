@@ -103,6 +103,7 @@ let ensure_dir = Keeper_fs.ensure_dir
 include Keeper_types_profile_toml
 
 let normalize_keeper_group = Keeper_types_profile_defaults.normalize_keeper_group
+let normalize_remote_endpoint = Keeper_types_profile_defaults.normalize_remote_endpoint
 
 (* ── JSON workspace-seq helpers ───────────────────────────────────────── *)
 

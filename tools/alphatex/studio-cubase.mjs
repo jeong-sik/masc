@@ -19,6 +19,10 @@ const maxEvents = 200000
 // added parts use, so parts added from the bottom up keep theirs when the
 // CPR is put in again. Channel 10 (9 from zero) is General MIDI drums.
 const drumChannel = 9
+// Parts added in Studio or by a Keeper play on MIDI port 0, drum parts on
+// channel 10 too. The source's drums play on port 1, whose key state is its
+// own, so an added drum part never collides with the kit it plays along to.
+const drumPort = 1
 const channelOrder = [15, 14, 13, 12, 11, 10, 8, 7, 6, 5, 4, 3, 2, 1, 0]
 const maxPorts = 4
 const uncolored = '#929395'
@@ -131,7 +135,7 @@ function noteTracks(doc, warnings, reserved) {
   }
   if (drums.length) {
     trimDrums(drums, warnings)
-    for (const drum of drums) out.push({ ...drum, route: { port: 0, channel: drumChannel } })
+    for (const drum of drums) out.push({ ...drum, route: { port: drumPort, channel: drumChannel } })
   }
   return out.map(({ name, notes, route: { port, channel } }) => {
     const events = notes.flatMap(n => [

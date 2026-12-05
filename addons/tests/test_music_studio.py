@@ -175,8 +175,8 @@ process.stdout.write(bytes.toString('base64'))
                                    end_tick=1920, columns=4, keeper="other")["isError"])
 
     def test_keeper_arranges_drums_against_a_cubase_audio_track(self):
-        # A Cubase project with a keys part and a vocal take; the take's file
-        # is on the host. At 120 BPM 480 ticks last half a second.
+        # A Cubase project with a keys part, a drum kit and a vocal take; the
+        # take's file is on the host. At 120 BPM 480 ticks last half a second.
         audio = Path(self.scratch.name) / "audio"
         audio.mkdir()
         make = r'''
@@ -186,9 +186,10 @@ const [folder] = process.argv.slice(1)
 const take = wave(Array(2 * 96000).fill(0.5), { channels: 2, bits: 16 })
 writeFileSync(folder + '/take.wav', Buffer.from(await take.arrayBuffer()))
 const bytes = cubaseProject(4, {}, w => {
-  w.a.put(uint(2))
+  w.a.put(uint(3))
   w.track('MInstrumentTrackEvent', 'Keys', [() => w.a.object('MMidiPartEvent', () => { w.place(0, 1920); w.midiPart('Riff', [() => w.note(0, 60, 100, 480)]) })])
   w.track('MAudioTrackEvent', 'Vox', [() => w.audio(0, 96000, 0, () => w.clip('Take', 'take.wav', { folder: folder + '/' }))])
+  w.track('MDrumTrackEvent', 'Kit', [() => w.a.object('MMidiPartEvent', () => { w.place(0, 1920); w.midiPart('Beat', [() => w.note(0, 36, 100, 240)]) })])
 })
 process.stdout.write(bytes.toString('base64'))
 '''
@@ -216,6 +217,7 @@ process.stdout.write(bytes.toString('base64'))
         heard = self.music("music_read_waveform", **target, revision=song["revision"], track_index=source["track"]["index"],
                            start_tick=0, end_tick=1920, columns=2)["structuredContent"]["result"]
         self.assertEqual([c["peak_db"] for c in heard["columns"]], [-6.0, -6.0])
+        # The kick lands with the kit's own kick: the kit plays on MIDI port 1.
         kick = {"tick": 0, "duration": 240, "pitch": 36, "velocity": 100}
         both = self.music("music_propose_arrangement", **selected, new_part={"name": "Drums", "program": 0, "percussion": True}, notes=[kick])
         self.assertTrue(both["isError"])
@@ -229,6 +231,8 @@ process.stdout.write(bytes.toString('base64'))
         drums = applied["parts"][-1]
         self.assertEqual((drums["name"], drums["channel"], [n["pitch"] for n in drums["notes"]]), ("Drums", 9, [36, 38]))
         self.assertEqual(applied["source"]["data"], cpr)
+        again = self.editor("reimport", id=song["id"], revision=applied["revision"], name="session.cpr", data=cpr)
+        self.assertEqual([p["name"] for p in again["parts"]], ["Drums"])
 
     def test_keeper_reads_an_imported_cubase_project_and_adds_a_part(self):
         # A synthetic CPR from the reader's test writer: one instrument track

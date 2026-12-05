@@ -34,6 +34,7 @@ import {
   subscribeObserverResync,
 } from '../core/observer'
 import { activeContrast, activeTheme, updateUserPrefs } from '../lib/user-prefs'
+import { readCode, type SentCode } from '../lib/wire-decode'
 import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS, WORK_PLANNING_PATH } from '../config/constants'
 import type { ReviewObservation } from '../lib/review-observation'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
@@ -251,13 +252,22 @@ export interface HostDiskFilesystem {
   readonly error: string | null
 }
 
+/** Why the server judged the disk as it did (`Keeper_disk_pressure.status_reasons_of`). */
+const DISK_STATUS_REASONS = [
+  'low_disk_space',
+  'critical_disk_space',
+  'disk_probe_unavailable',
+  'storage_space_exhausted_enospc',
+] as const
+export type DiskStatusReason = typeof DISK_STATUS_REASONS[number]
+
 export interface HostDiskObservation {
   readonly mascRoot: string | null
-  readonly mode: string | null
   readonly status: string | null
   /** The server's `health_status`; `exhausted_enospc` while an ENOSPC is recent. */
   readonly healthStatus: string | null
-  readonly statusReasons: readonly string[]
+  /** Blank reasons dropped; a reason this build does not know stays as written. */
+  readonly statusReasons: readonly SentCode<DiskStatusReason>[]
   readonly exhaustionTotal: number | null
   readonly lastExhaustionTs: number | null
   readonly filesystem: HostDiskFilesystem | null
@@ -291,21 +301,20 @@ export function decodeDiskObservation(raw: unknown): HostDiskObservation | null 
         error: asNonEmptyString(fsRaw.error),
       }
     : null
-  const statusReasons = Array.isArray(raw.status_reasons)
-    ? raw.status_reasons.filter((r): r is string => typeof r === 'string' && r.trim().length > 0).map((r) => r.trim())
-    : []
+  const statusReasons: readonly unknown[] = Array.isArray(raw.status_reasons) ? raw.status_reasons : []
+  const reasons = statusReasons
+    .map((reason) => readCode(reason, DISK_STATUS_REASONS))
+    .filter((reason): reason is SentCode<DiskStatusReason> => reason.kind !== 'absent')
   const mascRoot = asNonEmptyString(raw.masc_root)
-  const mode = asNonEmptyString(raw.mode)
   const status = asNonEmptyString(raw.status)
   const healthStatus = asNonEmptyString(raw.health_status)
   const exhaustionTotal = asFiniteNumber(raw.storage_space_exhaustion_observations_total)
   const lastExhaustionTs = asFiniteNumber(raw.last_storage_space_exhaustion_ts)
   if (
     mascRoot === null
-    && mode === null
     && status === null
     && healthStatus === null
-    && statusReasons.length === 0
+    && reasons.length === 0
     && exhaustionTotal === null
     && lastExhaustionTs === null
     && filesystem === null
@@ -314,10 +323,9 @@ export function decodeDiskObservation(raw: unknown): HostDiskObservation | null 
   }
   return {
     mascRoot,
-    mode,
     status,
     healthStatus,
-    statusReasons,
+    statusReasons: reasons,
     exhaustionTotal,
     lastExhaustionTs,
     filesystem,

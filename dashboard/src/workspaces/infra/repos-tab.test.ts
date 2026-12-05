@@ -108,8 +108,8 @@ describe('workspaces/infra repos tab', () => {
   let container: HTMLDivElement
   let originalFetch: typeof globalThis.fetch
 
-  const mount = () => render(
-    html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+  const mount = (onInspect = vi.fn()) => render(
+    html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${onInspect} />`,
     container,
   )
   const buttonNamed = (name: string) => Array.from(container.querySelectorAll('button'))
@@ -169,23 +169,55 @@ describe('workspaces/infra repos tab', () => {
     expect(seen.filter((line) => line.includes('/api/v1/git/status'))).toEqual(['GET /api/v1/git/status?repo_id=alpha'])
   })
 
-  it('keeps the dot between the address and the clone path inside the path', async () => {
+  it('keeps the clone path off the main screen and opens it in the drawer', async () => {
+    stubServer()
+    const inspect = vi.fn()
+    mount(inspect)
+    await settled()
+    const parts = () => Array.from(container.querySelector('.rp-head-sub')?.children ?? [])
+      .map((part) => part.textContent?.trim())
+    await vi.waitFor(() => { expect(parts()).toEqual(['acme/alpha', '로컬 클론 경로']) })
+    expect(container.textContent).not.toContain('/workspace/alpha')
+
+    buttonNamed('로컬 클론 경로')!.click()
+    expect(inspect).toHaveBeenCalledWith(expect.objectContaining({
+      title: '로컬 클론 경로',
+      subtitle: 'alpha',
+      data: { local_path: '/workspace/alpha' },
+    }))
+  })
+
+  it('draws no clone path button when the server names no path', async () => {
+    stubServer((url) => (url.pathname === '/api/v1/repositories'
+      ? jsonResponse({ repositories: [repoRow('alpha', { local_path: undefined, resolved_local_path: undefined })] })
+      : undefined))
+    mount()
+    await settled()
+    expect(container.querySelector('.rp-detail h2')?.textContent).toBe('alpha')
+    expect(buttonNamed('로컬 클론 경로')).toBeUndefined()
+  })
+
+  it('says a status every repository shares once above the table instead of in a column', async () => {
+    stubServer((url) => (url.pathname === '/api/v1/repositories'
+      ? jsonResponse({ repositories: [repoRow('alpha'), repoRow('beta')] })
+      : undefined))
+    mount()
+    await settled()
+    const headers = Array.from(container.querySelectorAll('.rp-repos th .dtable-sort-label'))
+      .map((label) => label.textContent?.trim())
+    expect(headers).toEqual(['저장소', '마지막 동기화', '열린 PR'])
+    const shared = container.querySelector('[data-testid="infra-repos-same-status"]')
+    expect(shared?.textContent?.replace(/\s+/g, ' ').trim()).toBe('상태 정상 2/2')
+  })
+
+  it('keeps the status column while the repositories differ', async () => {
     stubServer()
     mount()
     await settled()
-    const line = () => container.querySelector('.rp-head-sub')!
-    const parts = () => Array.from(line().children).map((part) => part.className)
-    // alpha has an address on GitHub: the dot is the first thing in its path.
-    await vi.waitFor(() => { expect(parts()).toEqual(['rp-link', 'rp-path']) })
-    expect(line().querySelector('.rp-path')?.firstElementChild?.className).toBe('rp-path-sep')
-    expect(line().textContent?.replace(/\s+/g, '')).toBe('acme/alpha·/workspace/alpha')
-
-    // beta has none: its path starts the line, with no dot before it.
-    buttonNamed('beta')!.click()
-    await settled()
-    expect(parts()).toEqual(['rp-path'])
-    expect(line().querySelector('.rp-path-sep')).toBeNull()
-    expect(line().textContent?.replace(/\s+/g, '')).toBe('/workspace/beta')
+    const headers = Array.from(container.querySelectorAll('.rp-repos th .dtable-sort-label'))
+      .map((label) => label.textContent?.trim())
+    expect(headers).toEqual(['저장소', '상태', '마지막 동기화', '열린 PR'])
+    expect(container.querySelector('[data-testid="infra-repos-same-status"]')).toBeNull()
   })
 
   it('opens both tables with their order written in the header', async () => {

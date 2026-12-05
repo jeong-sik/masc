@@ -1,0 +1,184 @@
+/* Infra > Sandboxes: words in their tone, the running bar, the one-line empty
+   tables and the same-value summary above a table. The host storage card and
+   the shared bar are in infra.css. */
+
+.sbx-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.sbx-head-actions,
+.sbx-inline {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.sbx-inline { display: inline-flex; }
+
+/* ── Words: text in a tone, or a pill when it is the cell's point ── */
+.sbx-word { color: var(--fg-2); }
+.sbx-word[data-tone="ok"] { color: var(--ok-fg); }
+.sbx-word[data-tone="info"] { color: var(--info-fg); }
+.sbx-word[data-tone="idle"],
+.sbx-word[data-tone="muted"] { color: var(--fg-3); }
+.sbx-word[data-tone="warn"] { color: var(--warn-fg); }
+.sbx-word[data-tone="bad"] { color: var(--err-fg); }
+
+.sbx-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--sp-2);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-1);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sbx-pill[data-tone="ok"] { border-color: var(--ok-border); background: var(--ok-soft); color: var(--ok-fg); }
+.sbx-pill[data-tone="info"] { border-color: var(--info-border); background: var(--info-soft); color: var(--info-fg); }
+.sbx-pill[data-tone="idle"] { border-color: var(--idle-border); background: var(--idle-soft); color: var(--fg-3); }
+.sbx-pill[data-tone="warn"] { border-color: var(--warn-border); background: var(--warn-soft); color: var(--warn-fg); }
+.sbx-pill[data-tone="bad"] { border-color: var(--err-border); background: var(--err-soft); color: var(--err-fg); }
+
+.sbx-host { font-size: var(--fs-12); }
+
+/* ── Disk warning: the first line while the disk needs a hand ── */
+.sbx-disk-warning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-md);
+  background: var(--warn-soft);
+  color: var(--fg-1);
+  font-size: var(--fs-12);
+}
+
+.sbx-disk-warning[data-tone="bad"] {
+  border-color: var(--err-border);
+  background: var(--err-soft);
+}
+
+.sbx-disk-warning-bar {
+  flex: 1 1 120px;
+  max-width: 240px;
+}
+
+/* ── MicroVM running: "n / m" over a bar split by state ── */
+.sbx-kpi-bar {
+  display: flex;
+  height: 6px;
+  margin-top: var(--sp-2);
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--bg-3);
+}
+
+.sbx-seg { background: var(--line-2); }
+.sbx-seg[data-tone="ok"] { background: var(--ok); }
+.sbx-seg[data-tone="info"] { background: var(--info); }
+.sbx-seg[data-tone="idle"] { background: var(--idle); }
+.sbx-seg[data-tone="warn"] { background: var(--warn); }
+.sbx-seg[data-tone="bad"] { background: var(--err); }
+
+.sbx-kpi-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-2);
+  margin-top: var(--sp-1);
+  font-size: var(--fs-11);
+}
+
+/* ── Tables: an empty one is a line; a shared column is said once ── */
+.sbx-empty-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-2);
+  margin: 0;
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+}
+
+.sbx-empty-line strong {
+  color: var(--fg-1);
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+
+.sbx-same {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+  margin: 0;
+  font-size: var(--fs-12);
+}
+
+.sbx-same-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--sp-1);
+}
+
+.sbx-same-k,
+.sbx-same-n { color: var(--fg-3); }
+
+/* ── Shim build marks and the unobserved list ── */
+.sbx-shim-ids {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  color: var(--fg-2);
+  font-size: var(--fs-11);
+  overflow-wrap: anywhere;
+}
+
+.sbx-shim-detail {
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.sbx-unobserved-list {
+  margin: var(--sp-1) 0 0;
+  padding-left: var(--sp-4);
+  font-size: var(--fs-12);
+}
+
+/* ── Volume GC: the last pass in a line, the report itself behind it ── */
+.sbx-gc-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding-right: var(--sp-2);
+}
+
+.sbx-gc-trigger {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sbx-gc-summary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-2);
+  min-width: 0;
+  font-size: var(--fs-11);
+  font-weight: 400;
+}
+
+.sbx-gc-raw-btn {
+  flex-shrink: 0;
+  padding: var(--sp-0) var(--sp-2);
+  font-size: var(--fs-11);
+}

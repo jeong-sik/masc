@@ -98,6 +98,17 @@
 }
 
 /* ── Repository table ── */
+/* A status every repository shares, said once above the table. */
+.rp-same {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  margin: 0;
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+}
+
 .rp-repos .dtable tbody tr {
   cursor: pointer;
 }
@@ -133,6 +144,9 @@
   .rp-repos .dtable th:nth-child(1) { width: 26%; }
   .rp-repos .dtable th:nth-child(2) { width: 22%; }
   .rp-repos .dtable th:nth-child(3) { width: 16%; }
+  /* With the status said above the table, the time column is second. */
+  .rp-repos.rp-repos-status-above .dtable th:nth-child(2) { width: 16%; }
+  .rp-repos.rp-repos-status-above .dtable th:nth-child(3) { width: auto; }
 
   /* Each state column is as wide as its longest word ("도는 중", "변경 요청"
      with its note, "미확인"), so the title keeps the rest. */
@@ -214,28 +228,21 @@
 }
 
 /* One line is always reserved, so the head does not grow when the slug
-   arrives. What the line has no room for is cut where a mark can say so, or
-   left out whole:
-   - the address is cut last, and only on a line shorter than it is;
-   - the clone path shows when a piece of it worth reading fits beside the
-     whole address. When none does it wraps to a second line, which the box
-     clips: nothing of the path shows, the dot before it included. */
+   arrives. On a line shorter than the address, the address is cut with an
+   ellipsis; the button that opens the clone path keeps its width. */
 .rp-head-sub {
-  /* What the focus ring of the address reaches past it: 2px away, 2px wide
-     (base.css). The padding keeps the ring inside the clip, and the margins
-     put the text back where it was. */
+  /* What the focus ring of the address or the button reaches past it: 2px
+     away, 2px wide (base.css). The padding keeps the ring inside the clip,
+     and the margins put the text back where it was. */
   --rp-ring-room: 4px;
   display: flex;
-  flex-wrap: wrap;
-  /* The row gap is more than the padding, so the wrapped line starts past
-     the clip. */
-  gap: 1em var(--sp-1);
+  gap: var(--sp-1);
   box-sizing: content-box;
   height: 1.5em;
   margin: calc(var(--sp-0) - var(--rp-ring-room)) calc(-1 * var(--rp-ring-room)) calc(-1 * var(--rp-ring-room));
   padding: var(--rp-ring-room);
-  /* `clip` and not `hidden`: a hidden box can still be scrolled to the
-     wrapped line, as a search in the page does. */
+  /* `clip` and not `hidden`: a hidden box can still be scrolled, as a search
+     in the page does. */
   overflow: clip;
   line-height: 1.5;
   color: var(--fg-3);
@@ -250,36 +257,8 @@
   text-overflow: ellipsis;
 }
 
-/* 6em is the dot and about eight letters of the name. A path that needs less
-   is as long as it needs: the line break counts with `max-width` too. */
-.rp-head-sub > .rp-path {
-  display: flex;
-  flex: 1 1 6em;
-  min-width: 0;
-  max-width: max-content;
-}
-
-.rp-path-sep {
+.rp-head-sub > .rp-textbtn {
   flex: none;
-  margin-right: var(--sp-1);
-}
-
-/* A path too long for its room gives up its directories first, then its last
-   directory name, the part that tells one clone from another. The factor
-   leaves the name alone until the directories are gone: its share of what is
-   missing stays below 1/64 px, the smallest length a browser lays out. */
-.rp-path-dir {
-  flex: 0 1000000 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.rp-path-name {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .rp-body {
@@ -619,15 +598,6 @@
 
 .hst-bar-fill[data-tone="warn"] { background: var(--warn); }
 .hst-bar-fill[data-tone="bad"] { background: var(--err); }
-
-.hst-fs-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-1) var(--sp-3);
-  font-size: var(--fs-11);
-  color: var(--fg-3);
-  overflow-wrap: anywhere;
-}
 
 .hst-empty {
   font-size: var(--fs-12);

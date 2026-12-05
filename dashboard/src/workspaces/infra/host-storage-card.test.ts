@@ -92,7 +92,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     resetRouterForTests()
   })
 
-  it('renders threshold-colored capacity bar, mount metadata, and sorted .masc stores', async () => {
+  it('renders threshold-colored capacity bar, mount metadata in its tooltip, and sorted .masc stores', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(makeObservablesPayload(3))))
 
     const view = render(html`
@@ -119,8 +119,13 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     expect(view.getByTestId('host-storage-status-badge').getAttribute('data-tone')).toBe('warn')
     expect(view.getByTestId('host-storage-capacity').textContent).toContain('80.0 GiB 사용 가능 / 500.0 GiB 전체')
     expect(view.getByTestId('host-storage-capacity').textContent).toContain('84.0%')
-    expect(view.getByTestId('host-storage-capacity').textContent).toContain('/System/Volumes/Data')
-    expect(view.getByTestId('host-storage-capacity').textContent).toContain('/dev/disk3s5')
+    // Mount and device paths stay off the card and show on hover.
+    const capacity = view.getByTestId('host-storage-capacity')
+    expect(capacity.textContent).not.toContain('/System/Volumes/Data')
+    expect(capacity.textContent).not.toContain('/dev/disk3s5')
+    expect(capacity.getAttribute('title')).toContain('/System/Volumes/Data')
+    expect(capacity.getAttribute('title')).toContain('/dev/disk3s5')
+    expect(view.container.textContent).not.toContain('observation_only')
     expect(view.queryByTestId('host-storage-enospc-alert')).toBeNull()
 
     await waitFor(() => {
@@ -192,6 +197,8 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     expect(view.getByTestId('host-storage-status-badge').getAttribute('data-tone')).toBe('bad')
     expect(view.getByTestId('host-storage-enospc-alert').textContent).toContain('ENOSPC')
     expect(view.getByTestId('host-storage-enospc-alert').textContent).toContain('2')
+    // A reason this build does not know shows as the server wrote it.
+    expect(view.getByTestId('host-storage-reasons').textContent).toContain('enospc observed')
 
     await waitFor(() => {
       expect(view.getByTestId('host-storage-stores-toggle').textContent).toContain('7개 스토어')

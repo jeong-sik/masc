@@ -9,9 +9,11 @@ import { formatTimestampKo } from '../../lib/format-time'
 import { DataTable, type DataTableColumn } from '../../components/primitives'
 import {
   REPO_STATUS_RANK,
+  formatCount,
   formatSpan,
   lastSyncFact,
-  repoStatusLabel,
+  repoStateFact,
+  repoStatusKey,
   syncStall,
   type RepoSyncClock,
 } from './repos-model'
@@ -19,19 +21,28 @@ import type { PullsSnapshot } from './repos-pulls-model'
 import { PullAttention } from './repos-pulls'
 import { canAdminRepos } from './repos-reads'
 import { Chip, StateWord, useNowSec } from './repos-sections'
+import { findSameValueColumns } from './same-value-columns'
 import type { InfraRepository } from './types'
 
 const NEW_REPO_SYNC_INTERVAL_S = 300
 const TABLE_SCROLL_AFTER = 8
 const TABLE_SCROLL_HEIGHT = 340
+const STATUS_COLUMN = 'status'
 
 /** The status word. A sync still "in progress" past the repository's own
  *  interval reads as a warning instead of ordinary progress. */
 export function RepoStateWord(props: { readonly repo: RepoSyncClock }) {
-  const nowSec = useNowSec()
-  const label = repoStatusLabel(props.repo.status)
-  const stalled = syncStall(props.repo, nowSec) !== null
-  return html`<${StateWord} fact=${stalled ? { text: label.text, tone: 'warn' } : label} />`
+  return html`<${StateWord} fact=${repoStateFact(props.repo, useNowSec())} />`
+}
+
+/** The status cell of a repository row. `repoStatusKey` names what it draws. */
+function RepoStatusCell(props: { readonly repo: RepoSyncClock }) {
+  return html`
+    <span class="rp-chips">
+      <${RepoStateWord} repo=${props.repo} />
+      ${props.repo.auto_sync === false && html`<${Chip}>자동 동기화 꺼짐<//>`}
+    </span>
+  `
 }
 
 function LastSync(props: { readonly repo: RepoSyncClock }) {
@@ -111,16 +122,11 @@ export function RepoTable(props: {
       `,
     },
     {
-      id: 'status',
+      id: STATUS_COLUMN,
       header: '상태',
       sortable: true,
       sortValue: (repo) => REPO_STATUS_RANK[repo.status.kind],
-      cell: (repo) => html`
-        <span class="rp-chips">
-          <${RepoStateWord} repo=${repo} />
-          ${repo.auto_sync === false && html`<${Chip}>자동 동기화 꺼짐<//>`}
-        </span>
-      `,
+      cell: (repo) => html`<${RepoStatusCell} repo=${repo} />`,
     },
     {
       id: 'synced',
@@ -138,17 +144,38 @@ export function RepoTable(props: {
     },
   ], [pulls, selectedId, onSelect])
 
+  // A status every row shares is said once above the table instead of in a
+  // column. A stalled sync reads apart from one still in time, so the check
+  // reads the clock. The table starts over when the column comes or goes, so
+  // its sort never names a column it no longer has.
+  const nowSec = useNowSec()
+  const [first] = props.repos
+  const statusShared = findSameValueColumns(props.repos, [
+    { id: STATUS_COLUMN, key: (repo: InfraRepository) => repoStatusKey(repo, nowSec) },
+  ]).has(STATUS_COLUMN)
+  const shown = useMemo(
+    () => (statusShared ? columns.filter((column) => column.id !== STATUS_COLUMN) : columns),
+    [columns, statusShared],
+  )
+  const count = formatCount(props.repos.length)
+
   return html`
+    ${statusShared && first !== undefined && html`
+      <p class="rp-same" data-testid="infra-repos-same-status">
+        <span>상태</span> <${RepoStatusCell} repo=${first} /> <span>${count}/${count}</span>
+      </p>
+    `}
     <${DataTable}
+      key=${statusShared ? 'status-above' : 'status-column'}
       data=${props.repos}
-      columns=${columns}
+      columns=${shown}
       getRowId=${(repo: InfraRepository) => repo.id}
       selectedRowId=${selectedId}
       onRowClick=${(repo: InfraRepository) => onSelect(repo.id)}
       initialSort=${{ id: 'name' }}
       maxHeight=${props.repos.length > TABLE_SCROLL_AFTER ? TABLE_SCROLL_HEIGHT : undefined}
       caption="등록된 저장소"
-      className="rp-repos"
+      className=${statusShared ? 'rp-repos rp-repos-status-above' : 'rp-repos'}
     />
   `
 }

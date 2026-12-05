@@ -1,0 +1,412 @@
+/**
+ * Infra > Sandboxes: the four tables. A table with no rows is one line, and
+ * a column that says the same thing in every row leaves the table and is said
+ * once above it (RFC runtime-and-infra-screens D5, rules 3 and 4).
+ */
+
+import { html } from 'htm/preact'
+import type { ComponentChildren } from 'preact'
+import { useMemo } from 'preact/hooks'
+import { DataTable, type DataTableColumn } from '../../components/primitives'
+import { KeeperBadge } from '../../components/keeper-badge'
+import { findSameValueColumns } from './same-value-columns'
+import type { DockerKeeper, MicroVmGuest, SshPool, UnboundKeeper } from './sandboxes-model'
+import {
+  bindingWord,
+  formatSshHost,
+  guestSpecWord,
+  networkWord,
+  presenceWord,
+  reachabilityWord,
+  sessionsText,
+  shimWord,
+  socketWord,
+  wordKey,
+  type Word,
+} from './sandboxes-words'
+
+const VIRTUALIZE_AFTER_ROWS = 30
+/** Past this many Keepers a pool shows the rest as "+n". */
+const POOL_KEEPER_CHIPS = 4
+
+/** Words in their tone. The code the server wrote shows on hover. */
+export function WordText(props: { readonly word: Word; readonly title?: string }) {
+  return html`
+    <span class="sbx-word" data-tone=${props.word.tone} title=${props.title ?? props.word.raw ?? undefined}>
+      ${props.word.text}
+    </span>
+  `
+}
+
+export function WordPill(props: { readonly word: Word; readonly testId?: string }) {
+  return html`
+    <span class="sbx-pill" data-tone=${props.word.tone} data-testid=${props.testId} title=${props.word.raw ?? undefined}>
+      ${props.word.text}
+    </span>
+  `
+}
+
+/** A column that may say the same thing in every row. Rows compare by
+ *  `same.word`; when all agree, the table says `same.label` and the word once
+ *  above itself instead of drawing the column. */
+interface SandboxColumn<R> extends DataTableColumn<R> {
+  readonly same?: { readonly label: string; readonly word: (row: R) => Word }
+}
+
+function SandboxTable<R extends object>(props: {
+  readonly title: string
+  readonly rows: readonly R[]
+  readonly columns: readonly SandboxColumn<R>[]
+  /** What the single line of an empty table says after the title. */
+  readonly emptyText: string
+  readonly getRowId: (row: R, index: number) => string
+  readonly maxHeight: number
+  readonly testId: string
+  readonly headExtra?: ComponentChildren
+}) {
+  const { rows, columns } = props
+  const same = useMemo(
+    () => findSameValueColumns(rows, columns.flatMap((column) => {
+      const words = column.same?.word
+      return words === undefined ? [] : [{ id: column.id, key: (row: R) => wordKey(words(row)) }]
+    })),
+    [rows, columns],
+  )
+  const visible = useMemo(() => columns.filter((column) => !same.has(column.id)), [columns, same])
+
+  if (rows.length === 0) {
+    return html`
+      <p class="sbx-empty-line" data-testid=${props.testId}>
+        <strong>${props.title}</strong>
+        <span>${props.emptyText}</span>
+      </p>
+    `
+  }
+
+  const [first] = rows
+  const shared = first === undefined
+    ? []
+    : columns.flatMap((column) => (column.same !== undefined && same.has(column.id)
+      ? [{ id: column.id, label: column.same.label, word: column.same.word(first) }]
+      : []))
+  return html`
+    <section class="v2-sandbox-section" data-testid=${props.testId}>
+      <div class="wka-h">
+        <h3>${props.title} (<span class="tnum">${rows.length}</span>)</h3>
+        ${props.headExtra}
+      </div>
+      ${shared.length > 0 && html`
+        <p class="sbx-same" data-testid=${`${props.testId}-same`}>
+          ${shared.map(({ id, label, word }) => html`
+            <span key=${id} class="sbx-same-item">
+              ${label !== '' && html`<span class="sbx-same-k">${label}</span>`}
+              <${WordText} word=${word} />
+              <span class="sbx-same-n tnum">${rows.length}/${rows.length}</span>
+            </span>
+          `)}
+        </p>
+      `}
+      <${DataTable}
+        key=${visible.map((column) => column.id).join(' ')}
+        data=${rows}
+        columns=${visible}
+        getRowId=${props.getRowId}
+        virtualizeThreshold=${VIRTUALIZE_AFTER_ROWS}
+        maxHeight=${props.maxHeight}
+      />
+    </section>
+  `
+}
+
+function KeeperCell(props: { readonly keeper: string | null; readonly title?: string | null }) {
+  if (props.keeper === null) return html`<span class="mono">${props.title ?? '없음'}</span>`
+  return html`<span title=${props.title ?? props.keeper}><${KeeperBadge} id=${props.keeper} size="sm" /></span>`
+}
+
+function ConfigButton(props: { readonly keeper: string | null; readonly label: string; readonly onOpen: (keeper: string) => void }) {
+  const { keeper } = props
+  if (keeper === null) return html`<span class="dtable-absent">—</span>`
+  return html`
+    <button type="button" class="btn-ghost v2-sandbox-row-btn" onClick=${() => props.onOpen(keeper)}>
+      ${props.label}
+    </button>
+  `
+}
+
+// ── MicroVM guests ──────────────────────────────────────────────────────
+
+/** The socket code, the socket file's name, and the kind of file found in
+ *  its place. */
+/** The socket word with its code, file name and kind behind it, so a folded
+ *  column keeps what each row's cell says on hover. */
+function socketCellWord(guest: MicroVmGuest): Word {
+  const word = socketWord(guest)
+  const parts = [word.raw, guest.socket?.pathBasename ?? null, guest.socket?.fileKind ?? null]
+    .filter((part): part is string => part !== null)
+  return { ...word, raw: parts.length > 0 ? parts.join(' · ') : null }
+}
+
+function microVmColumns(onOpen: (keeper: string) => void): readonly SandboxColumn<MicroVmGuest>[] {
+  return [
+    {
+      id: 'name',
+      header: '게스트 / Keeper',
+      sortable: true,
+      sortValue: (guest) => guest.keeper ?? guest.guestName ?? '',
+      cell: (guest) => html`<${KeeperCell} keeper=${guest.keeper} title=${guest.guestName} />`,
+    },
+    {
+      id: 'presence',
+      header: '상태',
+      sortable: true,
+      sortValue: (guest) => presenceWord(guest).text,
+      cell: (guest) => html`<${WordPill} word=${presenceWord(guest)} />`,
+      same: { label: '상태', word: presenceWord },
+    },
+    {
+      id: 'socket',
+      header: '소켓',
+      sortable: true,
+      sortValue: (guest) => socketWord(guest).text,
+      cell: (guest) => html`<${WordText} word=${socketCellWord(guest)} />`,
+      same: { label: '', word: socketCellWord },
+    },
+    {
+      id: 'shim',
+      header: 'Shim',
+      sortable: true,
+      sortValue: (guest) => shimWord(guest.shim).text,
+      cell: (guest) => html`<${WordPill} word=${shimWord(guest.shim)} />`,
+      same: { label: 'Shim', word: (guest) => shimWord(guest.shim) },
+    },
+    {
+      id: 'spec',
+      header: '백엔드 / 사양',
+      sortable: true,
+      sortValue: (guest) => guestSpecWord(guest).text,
+      cell: (guest) => html`<${WordText} word=${guestSpecWord(guest)} />`,
+      same: { label: '', word: guestSpecWord },
+    },
+    {
+      id: 'actions',
+      header: '설정',
+      cell: (guest) => html`<${ConfigButton} keeper=${guest.keeper} label="설정 →" onOpen=${onOpen} />`,
+    },
+  ]
+}
+
+export function MicroVmTable(props: { readonly guests: readonly MicroVmGuest[]; readonly onOpen: (keeper: string) => void }) {
+  const columns = useMemo(() => microVmColumns(props.onOpen), [props.onOpen])
+  return html`
+    <${SandboxTable}
+      title="MicroVM 게스트"
+      rows=${props.guests}
+      columns=${columns}
+      emptyText="선언된 게스트 없음"
+      getRowId=${(guest: MicroVmGuest, index: number) => guest.guestName ?? guest.keeper ?? `vm-${index}`}
+      maxHeight=${320}
+      testId="sandbox-microvm"
+    />
+  `
+}
+
+// ── SSH pools ───────────────────────────────────────────────────────────
+
+function poolKeepersWord(pool: SshPool): Word {
+  if (pool.keepers === null) return { text: '미보고', tone: 'muted', raw: null }
+  if (pool.keepers.length === 0) return { text: '없음', tone: 'muted', raw: null }
+  return { text: pool.keepers.join(', '), tone: 'muted', raw: null }
+}
+
+function sessionsWord(pool: SshPool): Word {
+  return { text: `활성 ${pool.activeSessions ?? '미보고'} · 최대 ${pool.maxSessions ?? '없음'}`, tone: 'muted', raw: null }
+}
+
+function PoolKeepers(props: { readonly pool: SshPool; readonly onOpen: (keeper: string) => void }) {
+  const { keepers } = props.pool
+  if (keepers === null) return html`<span class="dtable-absent">미보고</span>`
+  if (keepers.length === 0) return html`<span class="mono tnum">0</span>`
+  return html`
+    <div class="v2-sandbox-keeper-links" title=${keepers.join(', ')}>
+      <span class="mono tnum">${keepers.length}</span>
+      ${keepers.slice(0, POOL_KEEPER_CHIPS).map((keeper) => html`
+        <button
+          key=${keeper}
+          type="button"
+          class="btn-ghost v2-sandbox-keeper-chip"
+          title=${`${keeper} 샌드박스 설정 열기`}
+          onClick=${() => props.onOpen(keeper)}
+        >
+          ${keeper}
+        </button>
+      `)}
+      ${keepers.length > POOL_KEEPER_CHIPS && html`<span class="mono tnum">+${keepers.length - POOL_KEEPER_CHIPS}</span>`}
+    </div>
+  `
+}
+
+/** Reachable pools sort by their round trip, ahead of those that are not. */
+function rttSortValue(pool: SshPool): number {
+  const reach = pool.reachability
+  return reach !== null && reach.status.kind === 'known' && reach.status.code === 'reachable' && reach.rttMs !== null
+    ? reach.rttMs
+    : Number.POSITIVE_INFINITY
+}
+
+function sshPoolColumns(onOpen: (keeper: string) => void): readonly SandboxColumn<SshPool>[] {
+  return [
+    {
+      id: 'name',
+      header: 'SSH 풀',
+      sortable: true,
+      accessor: (pool) => pool.name ?? pool.host,
+    },
+    {
+      id: 'host',
+      header: '호스트',
+      sortable: true,
+      sortValue: formatSshHost,
+      cell: (pool) => html`
+        <span class="mono sbx-host" title=${pool.remoteRoot ?? undefined}>${formatSshHost(pool)}</span>
+      `,
+      same: { label: '호스트', word: (pool) => ({ text: formatSshHost(pool), tone: 'muted', raw: pool.remoteRoot }) },
+    },
+    {
+      id: 'rtt',
+      header: 'RTT / 도달성',
+      numeric: true,
+      sortable: true,
+      sortValue: rttSortValue,
+      cell: (pool) => html`<span class="mono tnum"><${WordText} word=${reachabilityWord(pool)} /></span>`,
+      same: { label: '도달성', word: reachabilityWord },
+    },
+    {
+      id: 'sessions',
+      header: '활성 / 최대 세션',
+      numeric: true,
+      cell: (pool) => html`<span class="mono tnum">${sessionsText(pool)}</span>`,
+      same: { label: '세션', word: sessionsWord },
+    },
+    {
+      id: 'keepers',
+      header: '연결 Keepers',
+      sortable: true,
+      sortValue: (pool) => pool.keepers?.length ?? -1,
+      cell: (pool) => html`<${PoolKeepers} pool=${pool} onOpen=${onOpen} />`,
+      same: { label: '연결 Keeper', word: poolKeepersWord },
+    },
+  ]
+}
+
+export function SshPoolTable(props: {
+  readonly pools: readonly SshPool[]
+  /** The server could not read the endpoint settings: no pools is not none. */
+  readonly endpointsUnread: boolean
+  readonly onOpen: (keeper: string) => void
+}) {
+  const columns = useMemo(() => sshPoolColumns(props.onOpen), [props.onOpen])
+  return html`
+    <${SandboxTable}
+      title="SSH 풀"
+      rows=${props.pools}
+      columns=${columns}
+      emptyText=${props.endpointsUnread ? '엔드포인트 설정을 읽지 못해 알 수 없음' : '등록된 풀 없음'}
+      getRowId=${(pool: SshPool, index: number) => pool.name ?? `ssh-${index}`}
+      maxHeight=${300}
+      testId="sandbox-ssh-pools"
+    />
+  `
+}
+
+// ── SSH Keepers with no endpoint ────────────────────────────────────────
+
+function endpointWord(keeper: UnboundKeeper): Word {
+  return { text: keeper.endpoint ?? '미지정', tone: 'muted', raw: null }
+}
+
+function unboundColumns(onOpen: (keeper: string) => void): readonly SandboxColumn<UnboundKeeper>[] {
+  return [
+    {
+      id: 'keeper',
+      header: 'Keeper',
+      sortable: true,
+      sortValue: (row) => row.keeper ?? '',
+      cell: (row) => html`<${KeeperCell} keeper=${row.keeper} />`,
+    },
+    {
+      id: 'binding',
+      header: '연결 상태',
+      cell: (row) => html`<${WordText} word=${bindingWord(row)} />`,
+      same: { label: '상태', word: bindingWord },
+    },
+    {
+      id: 'endpoint',
+      header: '지정 엔드포인트',
+      cell: (row) => html`<${WordText} word=${endpointWord(row)} />`,
+      same: { label: '지정 엔드포인트', word: endpointWord },
+    },
+    {
+      id: 'actions',
+      header: '설정',
+      cell: (row) => html`<${ConfigButton} keeper=${row.keeper} label="키퍼 설정 →" onOpen=${onOpen} />`,
+    },
+  ]
+}
+
+/** Drawn only while there is a Keeper to bind: an empty list needs no line. */
+export function UnboundTable(props: { readonly keepers: readonly UnboundKeeper[]; readonly onOpen: (keeper: string) => void }) {
+  const columns = useMemo(() => unboundColumns(props.onOpen), [props.onOpen])
+  if (props.keepers.length === 0) return null
+  return html`
+    <${SandboxTable}
+      title="엔드포인트 없는 SSH Keeper"
+      rows=${props.keepers}
+      columns=${columns}
+      emptyText="없음"
+      getRowId=${(row: UnboundKeeper, index: number) => row.keeper ?? `unbound-${index}`}
+      maxHeight=${240}
+      testId="sandbox-ssh-unbound"
+      headExtra=${html`<span class="v2-sync-pill v2-sync-pill--warn">엔드포인트 연결 필요</span>`}
+    />
+  `
+}
+
+// ── Docker Keepers ──────────────────────────────────────────────────────
+
+function dockerColumns(onOpen: (keeper: string) => void): readonly SandboxColumn<DockerKeeper>[] {
+  return [
+    {
+      id: 'keeper',
+      header: 'Keeper',
+      sortable: true,
+      sortValue: (row) => row.keeper ?? '',
+      cell: (row) => html`<${KeeperCell} keeper=${row.keeper} />`,
+    },
+    {
+      id: 'network',
+      header: '네트워크',
+      cell: (row) => html`<${WordText} word=${networkWord(row.network)} />`,
+      same: { label: '', word: (row) => networkWord(row.network) },
+    },
+    {
+      id: 'actions',
+      header: '설정',
+      cell: (row) => html`<${ConfigButton} keeper=${row.keeper} label="설정 →" onOpen=${onOpen} />`,
+    },
+  ]
+}
+
+export function DockerTable(props: { readonly keepers: readonly DockerKeeper[]; readonly onOpen: (keeper: string) => void }) {
+  const columns = useMemo(() => dockerColumns(props.onOpen), [props.onOpen])
+  return html`
+    <${SandboxTable}
+      title="Docker Keeper"
+      rows=${props.keepers}
+      columns=${columns}
+      emptyText="Docker 샌드박스를 쓰는 Keeper 없음"
+      getRowId=${(row: DockerKeeper, index: number) => row.keeper ?? `docker-${index}`}
+      maxHeight=${280}
+      testId="sandbox-docker"
+    />
+  `
+}

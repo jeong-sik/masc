@@ -16,10 +16,11 @@ import {
   classifyDiskPressure,
   decodeDiskObservation,
   isEnospcExhausted,
-  type DiskPressureLevel,
+  type HostDiskFilesystem,
   type HostDiskObservation,
 } from '../../shell/shell-state'
 import { StructuredPayloadView } from '../../components/primitives/structured-payload'
+import { diskReasonCodes, diskReasonText, pressureBadgeLabel, pressureTone } from './disk-warning'
 import { formatUnixTs, type WorkspaceInspectPayload } from './types'
 import './infra.css'
 
@@ -46,60 +47,16 @@ export function formatGiB(bytes: number | null | undefined): string {
   return `${(bytes / GIB).toFixed(1)} GiB`
 }
 
-function summarizeRawMetrics(raw: Record<string, unknown> | null): string {
-  if (!raw) return '미보고'
-  const pairs: string[] = []
-  const collect = (obj: Record<string, unknown>, depth: number) => {
-    for (const [k, v] of Object.entries(obj)) {
-      if (typeof v === 'number' && Number.isFinite(v)) {
-        pairs.push(`${k}: ${Number.isInteger(v) ? String(v) : v.toFixed(1)}`)
-      } else if (typeof v === 'boolean') {
-        pairs.push(`${k}: ${v ? 'true' : 'false'}`)
-      } else if (typeof v === 'string' && v.trim()) {
-        const t = v.trim()
-        pairs.push(`${k}: ${t.length > 28 ? `${t.slice(0, 27)}…` : t}`)
-      } else if (depth === 0 && v && typeof v === 'object' && !Array.isArray(v)) {
-        collect(v as Record<string, unknown>, 1)
-      }
-    }
-  }
-  collect(raw, 0)
-  if (pairs.length === 0) {
-    const n = Object.keys(raw).length
-    return n > 0 ? `${n}개 항목` : '비어 있음'
-  }
-  const head = pairs.slice(0, 3).join(' · ')
-  return pairs.length > 3 ? `${head} (+${pairs.length - 3})` : head
-}
-
-function pressureTone(level: DiskPressureLevel, hasData: boolean): 'ok' | 'warn' | 'bad' | 'muted' {
-  if (!hasData) return 'muted'
-  switch (level) {
-    case 'ok':
-      return 'ok'
-    case 'warning':
-    case 'unavailable':
-      return 'warn'
-    case 'critical':
-    case 'exhausted':
-      return 'bad'
-  }
-}
-
-function pressureBadgeLabel(level: DiskPressureLevel, hasData: boolean): string {
-  if (!hasData) return '미보고'
-  switch (level) {
-    case 'ok':
-      return '정상'
-    case 'warning':
-      return '주의'
-    case 'critical':
-      return '위험'
-    case 'exhausted':
-      return 'ENOSPC'
-    case 'unavailable':
-      return '조회 오류'
-  }
+/** Where the disk is mounted and which path was measured, for the capacity
+ *  block's tooltip: paths stay off the card itself. */
+function filesystemTitle(fs: HostDiskFilesystem, mascRoot: string | null): string | undefined {
+  const path = fs.path ?? mascRoot
+  const lines = [
+    ...(fs.mountedOn !== null ? [`마운트: ${fs.mountedOn}`] : []),
+    ...(fs.filesystem !== null ? [`파일시스템: ${fs.filesystem}`] : []),
+    ...(path !== null ? [`경로: ${path}`] : []),
+  ]
+  return lines.length > 0 ? lines.join('\n') : undefined
 }
 
 type StoresLoadState =
@@ -221,7 +178,6 @@ export function HostStorageCard(props: HostStorageCardProps) {
           <span class="hst-badge" data-tone=${tone} data-testid="host-storage-status-badge">
             ${pressureBadgeLabel(pressure.level, decoded !== null)}
           </span>
-          ${decoded?.mode && html`<span class="hst-meta mono">${decoded.mode}</span>`}
         </div>
         <div class="hst-head-actions">
           ${fetchObservables && html`
@@ -277,8 +233,8 @@ export function HostStorageCard(props: HostStorageCardProps) {
       `}
 
       ${decoded && decoded.statusReasons.length > 0 && html`
-        <div class="hst-reasons" role="status">
-          ${decoded.statusReasons.join(' · ')}
+        <div class="hst-reasons" role="status" data-testid="host-storage-reasons" title=${diskReasonCodes(decoded.statusReasons)}>
+          ${decoded.statusReasons.map(diskReasonText).join(' · ')}
         </div>
       `}
 
@@ -290,7 +246,11 @@ export function HostStorageCard(props: HostStorageCardProps) {
           `
         : hasStructuredFs && fs
           ? html`
-              <div class="hst-capacity-block" data-testid="host-storage-capacity">
+              <div
+                class="hst-capacity-block"
+                data-testid="host-storage-capacity"
+                title=${filesystemTitle(fs, decoded?.mascRoot ?? null)}
+              >
                 <div class="hst-capacity-top">
                   <span class="hst-capacity-primary tnum">
                     ${formatGiB(fs.availableBytes)} 사용 가능 / ${formatGiB(fs.totalBytes)} 전체
@@ -313,18 +273,11 @@ export function HostStorageCard(props: HostStorageCardProps) {
                     style=${{ width: `${clampedPct ?? 0}%` }}
                   />
                 </div>
-                <div class="hst-fs-meta mono">
-                  ${fs.mountedOn && html`<span>mount: ${fs.mountedOn}</span>`}
-                  ${fs.filesystem && html`<span>fs: ${fs.filesystem}</span>`}
-                  ${(fs.path ?? decoded?.mascRoot) && html`<span>path: ${fs.path ?? decoded?.mascRoot}</span>`}
-                </div>
               </div>
             `
           : html`
               <div class="hst-empty">
-                ${hostStorage
-                  ? `구조화된 파일시스템 텔레메트리 없음 (${summarizeRawMetrics(hostStorage)})`
-                  : '호스트 스토리지 정보 미보고'}
+                ${hostStorage ? '파일시스템 측정값 미보고' : '호스트 스토리지 정보 미보고'}
               </div>
             `}
 
@@ -423,10 +376,7 @@ export function HostStorageCard(props: HostStorageCardProps) {
           aria-expanded=${rawOpen}
           onClick=${() => setRawOpen((v) => !v)}
         >
-          <span class="hst-raw-summary">
-            <span>원시 JSON</span>
-            <span class="mono tnum hst-meta">${summarizeRawMetrics(hostStorage)}</span>
-          </span>
+          <span class="hst-raw-summary">원시 JSON</span>
           <span aria-hidden="true">${rawOpen ? '▾' : '▸'}</span>
         </button>
         ${rawOpen && html`

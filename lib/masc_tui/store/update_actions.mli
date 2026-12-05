@@ -8,30 +8,3 @@ val execute_action :
 
 val execute_slash :
   now:Clock.Mono.t -> Model.t -> Slash.parsed -> Model.t * Cmd.t list
-
-val send_personal_memory_retraction :
-  now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
-(** Send the open confirmation: its exact [memory_id] with the typed reason,
-    under a new [plan_id]. A blank reason sends nothing. *)
-
-val toggle_shop_receipts : Model.t -> Model.t * Cmd.t list
-
-val apply_staged_tui_pref_if_needed :
-  now:Clock.Mono.t ->
-  key:string ->
-  Model.t ->
-  Config_store.t ->
-  (Model.t * Cmd.t list) option
-
-val save_settings_config :
-  now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
-
-val dry_run_settings_config :
-  now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
-
-val step_settings_pane_lr :
-  now:Clock.Mono.t -> Model.t -> Keymap.move_dir -> Model.t * Cmd.t list
-
-val missing_composer_choice : now:Clock.Mono.t -> Model.t -> Model.t
-
-val open_wardrobe_gift_windows : Model.t -> Model.t * Cmd.t list

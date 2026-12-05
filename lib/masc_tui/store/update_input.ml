@@ -26,7 +26,7 @@ let is_korean_char (s : string) =
       || (cp >= 0x3131 && cp <= 0x318E)
       || (cp >= 0x1100 && cp <= 0x11FF)
 
-let save_settings_config = Update_actions.save_settings_config
+let save_settings_config = Update_action_steps.save_settings_config
 
 let stage_remove_settings_key ~now (m : Model.t) =
   let cfg0 =
@@ -242,13 +242,13 @@ let dispatch_settings_overlay_key ~now (m : Model.t)
         Some ({ m with config = Config_store.toggle_pane m.config }, [])
       else Some (m, [])
   | Keymap.Input.Left ->
-      Some (Update_actions.step_settings_pane_lr ~now m Keymap.Left)
+      Some (Update_action_steps.step_settings_pane_lr ~now m Keymap.Left)
   | Keymap.Input.Right ->
-      Some (Update_actions.step_settings_pane_lr ~now m Keymap.Right)
+      Some (Update_action_steps.step_settings_pane_lr ~now m Keymap.Right)
   | Keymap.Input.Char "h" when is_printable_key norm ->
-      Some (Update_actions.step_settings_pane_lr ~now m Keymap.Left)
+      Some (Update_action_steps.step_settings_pane_lr ~now m Keymap.Left)
   | Keymap.Input.Char "l" when is_printable_key norm ->
-      Some (Update_actions.step_settings_pane_lr ~now m Keymap.Right)
+      Some (Update_action_steps.step_settings_pane_lr ~now m Keymap.Right)
   | Keymap.Input.Char "J" when is_printable_key norm ->
       let max_scroll = settings_dry_run_max_scroll m in
       Some
@@ -278,7 +278,7 @@ let dispatch_settings_overlay_key ~now (m : Model.t)
   | Keymap.Input.Char " " when is_printable_key norm ->
       Some (Update_actions.execute_action ~now m Keymap.Toggle_expand)
   | Keymap.Input.Char "d" when is_printable_key norm ->
-      Some (Update_actions.dry_run_settings_config ~now m)
+      Some (Update_action_steps.dry_run_settings_config ~now m)
   | Keymap.Input.Char "s" when norm.mods.ctrl && not norm.mods.alt ->
       Some (save_settings_config ~now m)
   | Keymap.Input.Char "n" when is_printable_key norm ->
@@ -2002,7 +2002,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                 | Some _ | None -> (m, []))
             | Nav.Keepers -> (
                 match printable_char with
-                | Some "*" -> Update_actions.open_wardrobe_gift_windows m
+                | Some "*" -> Update_action_steps.open_wardrobe_gift_windows m
                 | Some "A"
                   when (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
                        && Option.is_some (Model.selected_keeper_name m)
@@ -2017,7 +2017,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                             Nav.Keeper_memory ->
                     Update_actions.execute_action ~now m
                       Keymap.Open_personal_memory
-                | Some "%" -> Update_actions.toggle_shop_receipts m
+                | Some "%" -> Update_action_steps.toggle_shop_receipts m
                 | Some _ | None -> (m, []))
             | Nav.Knowledge -> (
                 match printable_char with
@@ -2644,7 +2644,7 @@ let dispatch_personal_memory_reason_key ~now (m : Model.t)
   match norm.key with
   | Keymap.Input.Escape -> edit Personal_memory_store.cancel_confirmation
   | Keymap.Input.Enter when (not norm.mods.ctrl) && not norm.mods.alt ->
-      Update_actions.send_personal_memory_retraction ~now m
+      Update_action_steps.send_personal_memory_retraction ~now m
   | Keymap.Input.Backspace -> edit Personal_memory_store.backspace_reason
   | Keymap.Input.Char "u" when norm.mods.ctrl && not norm.mods.alt ->
       edit Personal_memory_store.clear_reason
@@ -3764,7 +3764,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         | Keymap.Input.Tab when norm.mods.shift -> move (-1) ~wrap:true
                         | Keymap.Input.Tab -> (
                             match selected with
-                            | None -> Some (Update_actions.missing_composer_choice ~now m, [])
+                            | None -> Some (Update_action_steps.missing_composer_choice ~now m, [])
                             | Some index ->
                                 Option.map
                                   (fun cand -> (Composer_popup.apply cand m, []))

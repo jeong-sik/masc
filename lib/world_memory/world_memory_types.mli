@@ -137,6 +137,18 @@ val fact_id_of_claim : scope:string -> claim:string -> string
     are always written under {!fact_id_of_claim}. *)
 val legacy_newline_fact_id_of_claim : scope:string -> claim:string -> string
 
+(** The fact ID of a shared ledger claim within [scope] (RFC
+    world-promotion-joins-the-ledger-claim §3.1). *)
+val fact_id_of_shared_claim : scope:string -> claim_id:string -> string
+
+(** The shared ledger claim a promotion's source facts were classified into.
+    [corroborated] is true when the ledger counts more than one Keeper
+    supporting the claim. *)
+type shared_claim =
+  { claim_id : string
+  ; corroborated : bool
+  }
+
 val world_fact_to_json : world_fact -> Yojson.Safe.t
 
 type world_edge =

@@ -10,9 +10,67 @@ type batch_report =
   ; digest_changed : bool
   }
 
+(* The shared ledger claim each proposer's source facts were classified
+   into, read once per batch (RFC world-promotion-joins-the-ledger-claim
+   §3.1). A source fact maps to its ledger fact by its Keeper and its ordinary
+   memory id. A promotion names a claim when its classified sources name
+   exactly one claim and none sits in a conflict; otherwise it keeps the text
+   identity. A ledger that cannot be read names no claim. *)
+let shared_claims ~base_path =
+  match Workspace_memory_ledger.load ~base_path with
+  | Error detail ->
+    Log.Server.warn "world_memory promotions read no shared ledger: %s" detail;
+    fun ~keeper_id:_ ~source_fact_ids:_ -> None
+  | Ok ledger ->
+    let by_source =
+      List.fold_left
+        (fun map (fact, disposition) ->
+           match (fact : Workspace_memory_ledger.fact_ref) with
+           | Workspace_memory_ledger.Ordinary { keeper_id; claim_sha256 } ->
+             let memory_id = Keeper_memory_os_types.ordinary_memory_id_of_digest claim_sha256 in
+             Hashtbl.replace map (keeper_id, memory_id) disposition;
+             map
+           | Workspace_memory_ledger.Source_bound _ -> map)
+        (Hashtbl.create 1024)
+        (Workspace_memory_ledger.dispositions ledger)
+    in
+    fun ~keeper_id ~source_fact_ids ->
+      let dispositions =
+        List.filter_map (fun source -> Hashtbl.find_opt by_source (keeper_id, source)) source_fact_ids
+      in
+      let in_conflict =
+        List.exists
+          (function
+            | Workspace_memory_ledger.Conflict_member _ -> true
+            | Workspace_memory_ledger.Claim_member _ | Workspace_memory_ledger.Excluded _ -> false)
+          dispositions
+      in
+      let claims =
+        List.filter_map
+          (function
+            | Workspace_memory_ledger.Claim_member claim_id -> Some claim_id
+            | Workspace_memory_ledger.Conflict_member _ | Workspace_memory_ledger.Excluded _ -> None)
+          dispositions
+        |> List.sort_uniq String.compare
+      in
+      match in_conflict, claims with
+      | false, [ claim_id ] ->
+        let corroborated =
+          match Workspace_memory_ledger.claim_provenance ledger ~claim_id with
+          | Some { Workspace_memory_ledger.stage = Workspace_memory_ledger.Observed; _ } | None -> false
+          | Some
+              { Workspace_memory_ledger.stage =
+                  Workspace_memory_ledger.Consolidated | Workspace_memory_ledger.Crystallized
+              ; _ } ->
+            true
+        in
+        Some { claim_id; corroborated }
+      | true, _ | false, ([] | _ :: _ :: _) -> None
+
 let process_promotions_sync ~base_path ~now ~keeper_id promotions =
   let* upserted_facts, synthesized_facts, edges_added, digest, digest_changed =
-    Store.apply_promotion_batch ~base_path ~now ~keeper_id promotions
+    Store.apply_promotion_batch ~base_path ~now ~keeper_id
+      ~shared_claim:(shared_claims ~base_path) promotions
   in
   Ok { upserted_facts; synthesized_facts; edges_added; digest; digest_changed }
 ;;

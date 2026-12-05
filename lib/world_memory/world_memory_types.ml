@@ -298,6 +298,23 @@ let fact_id_of_claim ~scope ~claim =
   "wf-" ^ String.sub hex 0 24
 ;;
 
+(* The fact a shared ledger claim names (RFC
+   world-promotion-joins-the-ledger-claim §3.1): promotions whose source facts
+   the curator classified into one ledger claim are one world fact, whatever
+   their texts say. *)
+let fact_id_of_shared_claim ~scope ~claim_id =
+  let payload =
+    Yojson.Safe.to_string (`List [ `String "shared_claim"; `String (String.trim scope); `String claim_id ])
+  in
+  let hex = Agent_core_sha256.(digest_string payload |> to_hex) in
+  "wf-" ^ String.sub hex 0 24
+;;
+
+type shared_claim =
+  { claim_id : string
+  ; corroborated : bool
+  }
+
 let legacy_newline_fact_id_of_claim ~scope ~claim =
   let payload = String.trim scope ^ "\n" ^ String.trim claim in
   let hex = Agent_core_sha256.(digest_string payload |> to_hex) in

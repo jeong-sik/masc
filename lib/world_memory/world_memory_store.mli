@@ -220,11 +220,22 @@ val sync_index_batch
     [Molted]) facts without resurrection, performs bounded idempotent
     per-[(scope, facet)] cross-Keeper synthesis with [Synthesizes_from] edges
     and declarative [Working -> Consolidated] transitions, and commits the
-    updated {!world_digest}. *)
+    updated {!world_digest}.
+
+    [shared_claim ~keeper_id ~source_fact_ids] names the shared ledger claim a
+    proposer's source facts were classified into (RFC
+    world-promotion-joins-the-ledger-claim §3.1). A workspace promotion that
+    names one joins that claim's fact: the fact shows the latest text, merges
+    every proposer's provenance, and supersedes the active facts proposed
+    earlier whose sources name the same claim. It is [Canonical] once two
+    Keepers proposed it and [Consolidated] while the claim is
+    [corroborated]; it never steps down. Other promotions keep the text
+    identity. The returned edges include the supersede edges. *)
 val apply_promotion_batch
   :  base_path:string
   -> now:float
   -> keeper_id:string
+  -> shared_claim:(keeper_id:string -> source_fact_ids:string list -> shared_claim option)
   -> Librarian_lifecycle.world_promotion list
   -> (world_fact list * world_fact list * world_edge list * world_digest * bool, store_error) result
 

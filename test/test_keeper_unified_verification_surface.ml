@@ -77,7 +77,6 @@ let sample_board_event : WO.pending_board_event =
     updated_at = 0.0;
     explicit_mention = false;
     matched_targets = [];
-    replies_after_own_comment = None;
     latest_external_author = None;
     latest_external_preview = None;
   }
@@ -1558,11 +1557,9 @@ let own_post_comment =
   }
 ;;
 
-(* The post author is the one participant who never commented on their own
-   thread, so [check_self_comment_status] answers [`Never] and the row carries
-   no replies after an own comment. The observation still resolves the
-   commenter and a preview of what they wrote, so the author learns more from
-   the wake than that something happened. *)
+(* A comment on the Keeper's own post. The row names the commenter and a
+   preview of what they wrote, so the author learns more from the wake than
+   that something happened. *)
 let test_a_comment_on_your_own_post_says_who_and_what () =
   let commented_on_by_someone_else =
     { sample_board_event with
@@ -1570,7 +1567,6 @@ let test_a_comment_on_your_own_post_says_who_and_what () =
     ; title = None
     ; preview = None
     ; hearth = None
-    ; replies_after_own_comment = None
     ; latest_external_author = Some "bob"
     ; latest_external_preview = Some "I hit this too, here is the trace"
     }
@@ -1584,68 +1580,7 @@ let test_a_comment_on_your_own_post_says_who_and_what () =
   check bool "the commenter is named" true
     (contains_sub "latest_external_author=\"bob\"" world_state);
   check bool "what they said reaches the author" true
-    (contains_sub "I hit this too, here is the trace" world_state);
-  (* The count keeps its condition: with no own comment there is no "since own"
-     to count from, so stating it would be false rather than merely absent. *)
-  check bool "no since-own count without an own comment" false
-    (contains_sub "new_replies_since_own" world_state);
-  check bool "no reply offset without an own comment" false
-    (contains_sub "new_replies_comment_offset" world_state)
-
-(* A thread with three replies after the Keeper's comment, the oldest of them
-   sixth in the thread. The row names the count, where the thread read starts
-   at them, and the two ids at either end. The id in the middle is not in the
-   row: the row keeps its size however many replies pile up. *)
-let oldest_reply_id = "c-0ca32143f0b39bebaab0d8e7d7b723c1"
-let middle_reply_id = "c-5f89fad928ec2ef5b94968bf02460ec9"
-let newest_reply_id = "c-9d2e6b1f4a7c3e8b5d0f2a6c9e1b4d7a"
-let oldest_reply_offset = 5
-
-let test_a_reply_after_your_own_comment_still_counts () =
-  let comment_id raw =
-    match Masc.Board.Comment_id.of_string raw with
-    | Ok id -> id
-    | Error _ -> fail ("fixture comment id " ^ raw)
-  in
-  let replied_after_me =
-    { sample_board_event with
-      event_kind = WO.Board_comment_added own_post_comment
-    ; title = None
-    ; preview = None
-    ; hearth = None
-    ; replies_after_own_comment =
-        Some
-          { Masc.Keeper_world_observation_board_signal.comment_offset =
-              oldest_reply_offset
-          ; oldest = comment_id oldest_reply_id
-          ; newer = [ comment_id middle_reply_id; comment_id newest_reply_id ]
-          }
-    ; latest_external_author = Some "carol"
-    ; latest_external_preview = Some "two of us saw it"
-    }
-  in
-  let obs = { base_observation with pending_board_events = [ replied_after_me ] } in
-  let { Masc.Keeper_unified_prompt.world_state; _ } =
-    build_prompt ~meta:minimal_meta obs
-  in
-  check bool "count still rendered for a participant" true
-    (contains_sub "new_replies_since_own=\"3\"" world_state);
-  check bool "the offset the thread read starts at is rendered" true
-    (contains_sub
-       (Printf.sprintf "new_replies_comment_offset=\"%d\"" oldest_reply_offset)
-       world_state);
-  check bool "the oldest reply id is rendered" true
-    (contains_sub
-       (Printf.sprintf "oldest_new_reply_id=\"%s\"" oldest_reply_id)
-       world_state);
-  check bool "the newest reply id is rendered" true
-    (contains_sub
-       (Printf.sprintf "newest_new_reply_id=\"%s\"" newest_reply_id)
-       world_state);
-  check bool "a reply between the two ends is not listed" false
-    (contains_sub middle_reply_id world_state);
-  check bool "commenter still named" true
-    (contains_sub "latest_external_author=\"carol\"" world_state)
+    (contains_sub "I hit this too, here is the trace" world_state)
 
 let test_board_and_own_post_rows_escape_external_fields () =
   let hostile_event : WO.pending_board_event =
@@ -1822,9 +1757,6 @@ let () =
           test_case
             "prompt: a comment on your own post says who and what"
             `Quick test_a_comment_on_your_own_post_says_who_and_what;
-          test_case
-            "prompt: a reply after your own comment still counts"
-            `Quick test_a_reply_after_your_own_comment_still_counts;
           test_case
             "prompt: Board and own-post fields escape external newlines"
             `Quick test_board_and_own_post_rows_escape_external_fields;

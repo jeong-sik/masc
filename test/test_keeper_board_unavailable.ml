@@ -567,9 +567,7 @@ let test_queued_comment_keeps_its_author_and_body () =
   ignore (add_comment ~post_id ~author:"later-author" "later reply" : string);
   let event = comment_event ~meta ~post_id ~comment_id:first ~author:"first-author" "first reply" in
   check (option string) "queued author" (Some "first-author") event.latest_external_author;
-  check (option string) "queued body" (Some "first reply") event.latest_external_preview;
-  check bool "unrelated later replies are not attached" true
-    (Option.is_none event.replies_after_own_comment)
+  check (option string) "queued body" (Some "first reply") event.latest_external_preview
 ;;
 
 let test_board_replay_routes_exact_replies () =

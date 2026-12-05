@@ -63,8 +63,6 @@ type pending_board_event =
   ; updated_at : float
   ; explicit_mention : bool
   ; matched_targets : string list
-  ; replies_after_own_comment :
-      Keeper_world_observation_board_signal.replies_after_own_comment option
   ; latest_external_author : string option
   ; latest_external_preview : string option
   }
@@ -665,7 +663,7 @@ let pending_board_event_of_board_observation
       { event_kind; post_id = observation.post_id; author = observation.author
       ; title; preview; hearth; post_kind; updated_at
       ; explicit_mention = matched.explicit_mention; matched_targets = matched.matched_targets
-      ; replies_after_own_comment = None; latest_external_author; latest_external_preview })
+      ; latest_external_author; latest_external_preview })
 ;;
 
 (* Fusion answers are the deliberation result the keeper requested,
@@ -750,7 +748,6 @@ let pending_board_event_of_fusion_completion
   ; updated_at = arrived_at
   ; explicit_mention = false
   ; matched_targets = []
-  ; replies_after_own_comment = None
   ; latest_external_author = None
   ; latest_external_preview = None
   }
@@ -801,7 +798,6 @@ let pending_board_event_of_composition_completion
   ; updated_at = arrived_at
   ; explicit_mention = false
   ; matched_targets = []
-  ; replies_after_own_comment = None
   ; latest_external_author = None
   ; latest_external_preview = None
   }
@@ -820,7 +816,6 @@ let pending_board_event_of_owned_job_completion ~base_path ~keeper_name ~arrived
     ; updated_at = arrived_at
     ; explicit_mention = false
     ; matched_targets = []
-    ; replies_after_own_comment = None
     ; latest_external_author = None
     ; latest_external_preview = None })
     (Keeper_owned_job_completion_result.check result)
@@ -884,7 +879,6 @@ let pending_board_event_of_delegate_completion
   ; updated_at = arrived_at
   ; explicit_mention = false
   ; matched_targets = []
-  ; replies_after_own_comment = None
   ; latest_external_author = None
   ; latest_external_preview = None
   }
@@ -922,7 +916,6 @@ let pending_board_event_of_scheduled_wake
   ; updated_at = arrived_at
   ; explicit_mention = false
   ; matched_targets = []
-  ; replies_after_own_comment = None
   ; latest_external_author = None
   ; latest_external_preview = None
   }
@@ -972,7 +965,6 @@ let pending_board_event_of_external_attention
   ; updated_at = item.received_at
   ; explicit_mention
   ; matched_targets
-  ; replies_after_own_comment = None
   ; latest_external_author = Some actor
   ; latest_external_preview = Some (short_preview ~max_len:80 item.content_preview)
   }
@@ -1065,7 +1057,6 @@ let pending_board_event_of_ask_answer
   ; updated_at = answered_at
   ; explicit_mention = true
   ; matched_targets = [ meta.name ]
-  ; replies_after_own_comment = None
   ; latest_external_author = Some who
   ; latest_external_preview = Some (short_preview ~max_len:80 body)
   }
@@ -1101,7 +1092,6 @@ let pending_board_event_of_completion_authority_rejection
   ; updated_at = arrived_at
   ; explicit_mention = false
   ; matched_targets = []
-  ; replies_after_own_comment = None
   ; latest_external_author =
       Some (Masc_domain.completion_authority_actor rejection.car_authority)
   ; latest_external_preview = Some (short_preview ~max_len:80 rejection.car_reason)
@@ -1149,7 +1139,6 @@ let pending_board_event_of_task_cancellation
   ; updated_at = arrived_at
   ; explicit_mention = false
   ; matched_targets = []
-  ; replies_after_own_comment = None
   ; latest_external_author = Some cancellation.tc_cancelled_by
   ; latest_external_preview = Some (short_preview ~max_len:80 reason_text)
   }
@@ -1189,7 +1178,6 @@ let pending_board_event_of_task_outcome
   ; updated_at = arrived_at
   ; explicit_mention = false
   ; matched_targets = []
-  ; replies_after_own_comment = None
   ; latest_external_author =
       Some (Masc_domain.completion_authority_actor outcome.to_authority)
   ; latest_external_preview = None

@@ -5,12 +5,24 @@
     names actually installed by the loader, scoped to the current work and
     the deferred tools offered by that work.
 
-    A load lives for the Keeper turn that made it and the one turn after it.
-    That is the boundary it exists to cross: the loading turn may end before
-    calling the tool, and the next turn, restarted or not, is placed with it
-    rather than asking again. A load still uncalled when a further turn is
-    bound is retired there; a tool that was called is carried by history
-    instead. *)
+    A load lives while the compaction epoch it was made in is the one being
+    bound, called or not. The loading turn may end before calling the tool,
+    and later turns of that epoch, restarted or not, are placed with it
+    rather than asking again. The tool array opens every request, so a load
+    retired at a turn boundary rewrote the next turn's cached prefix; the
+    epoch changes only when the window front moves, where that prefix is
+    rewritten anyway (RFC a-request-part-sits-where-its-change-rate-fits
+    §3.7). A tool that was called is carried by history instead. *)
+
+(** The compaction epoch of the Keeper's history when a scope is bound:
+    [No_epoch] before the first commit, [Epoch id] for the latest committed
+    anchor, [Unreadable] when the compaction store could not be read. An
+    [Unreadable] epoch equals no epoch, itself included, so no load crosses a
+    bind it was made or bound under. *)
+type compaction_epoch =
+  | No_epoch
+  | Epoch of int
+  | Unreadable
 
 type source =
   | Builtin
@@ -44,11 +56,11 @@ val restore
 type t
 
 (** Bind the restored receipts to this exact trace, Task (or no Task),
-    absolute Keeper turn, and ordered deferred surface. A changed scope
-    retires its outstanding loads. Of an unchanged scope, only loads made in
-    [keeper_turn] or the turn immediately before it remain; loads made here
-    record [keeper_turn]. A turn resumed under the same [keeper_turn] keeps
-    its own loads.
+    compaction epoch, absolute Keeper turn, and ordered deferred surface. A
+    changed scope retires its outstanding loads. Of an unchanged scope, loads
+    made in [keeper_turn] or earlier remain and a load from a later turn is
+    retired; loads made here record [keeper_turn]. A turn resumed under the
+    same [keeper_turn] keeps its own loads.
     The surface digest includes each source identity and complete schema,
     including attached tools absent from [Keeper_capability_surface].
     [current_task_id] reads the authoritative work identity at each load,
@@ -58,6 +70,7 @@ val create
   -> trace_id:Keeper_id.Trace_id.t
   -> task_id:Keeper_id.Task_id.t option
   -> keeper_turn:int
+  -> compaction_epoch:compaction_epoch
   -> current_task_id:(unit -> (Keeper_id.Task_id.t option, string) result)
   -> surface:surface_entry list
   -> t

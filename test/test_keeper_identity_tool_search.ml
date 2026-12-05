@@ -105,6 +105,7 @@ let make_receipts
       ?(trace = "search-test")
       ?task
       ?(keeper_turn = 1)
+      ?(compaction_epoch = Load_receipts.No_epoch)
       ?current_task_id
       ~context
       offering
@@ -117,6 +118,7 @@ let make_receipts
     ~trace_id:(trace_id trace)
     ~task_id:task
     ~keeper_turn
+    ~compaction_epoch
     ~current_task_id
     ~surface:(receipt_surface offering)
 ;;
@@ -129,6 +131,7 @@ let bind_digest_surface context surface =
     ~trace_id:(trace_id "digest-compat")
     ~task_id:None
     ~keeper_turn:2
+    ~compaction_epoch:Load_receipts.No_epoch
     ~current_task_id:(fun () -> Ok None)
     ~surface
 ;;
@@ -136,7 +139,7 @@ let bind_digest_surface context surface =
 let stored_load_snapshot context =
   match
     Agent_core.Context.get_scoped
-      context Agent_core.Context.Session "keeper_outstanding_tool_loads"
+      context Agent_core.Context.Session "keeper_tool_loads_within_compaction_epoch"
   with
   | Some snapshot -> snapshot
   | None -> fail "binding must persist its load scope"
@@ -228,13 +231,14 @@ let test_surface_digest_preserves_legacy_bytes () =
        (stored_surface_digest [ attached; builtin ]))
 ;;
 
-let legacy_load_context () =
+let stored_load_context () =
   let context = Agent_core.Context.create_sync () in
   Agent_core.Context.set_scoped context Agent_core.Context.Session
-    "keeper_outstanding_tool_loads"
+    "keeper_tool_loads_within_compaction_epoch"
     (`Assoc
       [ "trace_id", `String "digest-compat"; "task_id", `Null
       ; "surface_sha256", `String "60bb24bfdcb8814dec7cab1de724320708a887242a303f86f351178c77e6133b"
+      ; "compaction_epoch", `Assoc [ "kind", `String "none" ]
       ; "pending", `List [ `Assoc
           [ "name", `String "remote.inspect"; "keeper_turn", `Int 1
           ; "tool_use_id", `String "legacy-load"; "turn", `Int 1; "planned_index", `Int 0 ] ]
@@ -242,11 +246,11 @@ let legacy_load_context () =
   context
 ;;
 
-let test_legacy_digest_keeps_outstanding_load () =
-  let context = legacy_load_context () in
+let test_stored_digest_keeps_outstanding_load () =
+  let context = stored_load_context () in
   let attached = digest_golden_attached () in
   let receipts = bind_digest_surface context [ attached ] in
-  check (list string) "the pre-upgrade load crosses the turn unchanged"
+  check (list string) "the stored load crosses the turn unchanged"
     [ "remote.inspect" ] (Load_receipts.pending_names receipts);
   let moved = { attached with source = Load_receipts.Attached
       { provider_id = "provider-a"; endpoint = "https://other.invalid/mcp"
@@ -259,8 +263,25 @@ let test_legacy_digest_keeps_outstanding_load () =
     (Load_receipts.pending_names returned)
 ;;
 
+(* The one-turn lifetime kept its loads under another key. That state is
+   not read: a Keeper with a load stored there asks for the tool again. *)
+let test_one_turn_key_is_not_read () =
+  let context = Agent_core.Context.create_sync () in
+  Agent_core.Context.set_scoped context Agent_core.Context.Session
+    "keeper_outstanding_tool_loads"
+    (`Assoc
+      [ "trace_id", `String "digest-compat"; "task_id", `Null
+      ; "surface_sha256", `String "60bb24bfdcb8814dec7cab1de724320708a887242a303f86f351178c77e6133b"
+      ; "pending", `List [ `Assoc
+          [ "name", `String "remote.inspect"; "keeper_turn", `Int 1
+          ; "tool_use_id", `String "one-turn-load"; "turn", `Int 1; "planned_index", `Int 0 ] ]
+      ]);
+  let receipts = bind_digest_surface context [ digest_golden_attached () ] in
+  check (list string) "nothing is outstanding" [] (Load_receipts.pending_names receipts)
+;;
+
 let test_surface_serializer_error_preserves_context () =
-  let context = legacy_load_context () in
+  let context = stored_load_context () in
   let receipts = bind_digest_surface context [ digest_golden_attached () ] in
   let before = stored_load_snapshot context in
   let invalid = digest_input_schema (`Assoc
@@ -1246,9 +1267,9 @@ let test_load_survives_purge_checkpoint_and_resume () =
         ~restored
         ~trace_id:(trace_id "search-test")
         ~task_id:(Some (task_id "task-901"))
-        (* The turn after the one that loaded it: the boundary a load
-           exists to cross. *)
+        (* A later turn of the epoch the load was made in. *)
         ~keeper_turn:2
+        ~compaction_epoch:Load_receipts.No_epoch
         ~current_task_id:(fun () -> Ok (Some (task_id "task-901")))
         ~surface:(receipt_surface offering)
     in
@@ -1339,6 +1360,7 @@ let test_work_and_surface_changes_retire_loads () =
           ~trace_id:(trace_id trace)
           ~task_id:task
           ~keeper_turn:1
+          ~compaction_epoch:Load_receipts.No_epoch
           ~current_task_id:(fun () -> Ok task)
           ~surface
       in
@@ -1349,6 +1371,7 @@ let test_work_and_surface_changes_retire_loads () =
           ~trace_id:(trace_id "search-test")
           ~task_id:(Some (task_id "task-901"))
           ~keeper_turn:1
+          ~compaction_epoch:Load_receipts.No_epoch
           ~current_task_id:(fun () -> Ok (Some (task_id "task-901")))
           ~surface:(receipt_surface offering)
       in
@@ -1381,38 +1404,61 @@ let test_work_and_surface_changes_retire_loads () =
     changed "same named service moved endpoints" moved)
 ;;
 
-(* A load crosses one turn boundary and no more. Held until the Task or
-   surface changed instead, a tool a turn loaded and never called rode every
-   request of every later turn of that Task. *)
-let test_an_uncalled_load_retires_after_the_following_turn () =
+(* An uncalled load stays placed for the rest of its compaction epoch.
+   Retired at the turn boundary after the one that made it, it rewrote the
+   tool array -- the front of the next turn's request -- and the provider
+   wrote that whole request again (RFC a-request-part-sits-where-its-change-
+   rate-fits §1.7, §3.7). The epoch changes only when the window front moves. *)
+let test_an_uncalled_load_stays_for_its_compaction_epoch () =
   let offering = offered two_offered in
   with_receipt_fixture offering (fun _env context _receipts _agent p ->
     execute p.tool (names_input [ "atlassian_jira_search" ]) |> loaded_output |> ignore;
-    let bind keeper_turn =
-      make_receipts ~task:(task_id "task-901") ~keeper_turn ~context offering
+    let bind ?(compaction_epoch = Load_receipts.No_epoch) keeper_turn =
+      make_receipts ~task:(task_id "task-901") ~keeper_turn ~compaction_epoch ~context offering
     in
     check (list string) "a resumed loading turn keeps its own load"
       [ "atlassian_jira_search" ] (Load_receipts.pending_names (bind 1));
-    let following = bind 2 in
-    check (list string) "the following turn is placed with the load"
+    check (list string) "a later turn of the epoch is placed with it"
       [ "atlassian_jira_search" ]
-      (placed_names (placement ~receipts:following offering |> require_placement));
+      (placed_names (placement ~receipts:(bind 4) offering |> require_placement));
     Load_receipts.loaded
-      following
-      ~invocation:(invocation "load-in-turn-2")
+      (bind 3)
+      ~invocation:(invocation "load-in-turn-3")
       ~names:[ "atlassian_confluence_search" ]
       ~apply:(fun () -> ())
     |> (function Ok () -> () | Error error -> fail (Load_receipts.error_to_string error));
-    let after = bind 3 in
-    check (list string) "a load the following turn never called is retired"
-      [ "atlassian_confluence_search" ] (Load_receipts.pending_names after);
-    check (list string) "and is no longer placed"
-      [ "atlassian_confluence_search" ]
-      (placed_names (placement ~receipts:after offering |> require_placement));
-    check (list string) "every uncalled load is gone two boundaries on"
-      [] (Load_receipts.pending_names (bind 4));
-    check (list string) "binding an earlier turn again does not revive it"
-      [] (Load_receipts.pending_names (bind 2)))
+    check (list string) "binding an earlier turn drops a load from a later one"
+      [ "atlassian_jira_search" ] (Load_receipts.pending_names (bind 2));
+    check (list string) "an epoch commit retires the uncalled load"
+      [] (Load_receipts.pending_names (bind ~compaction_epoch:(Load_receipts.Epoch 1) 5));
+    check (list string) "the old epoch does not revive it"
+      [] (Load_receipts.pending_names (bind 5)))
+;;
+
+(* A load made while the compaction store could not be read cannot show that
+   its window is still the one being bound. Inside that turn its loads still
+   accumulate. *)
+let test_an_unreadable_epoch_carries_no_load () =
+  let offering = offered two_offered in
+  let context = Agent_core.Context.create_sync () in
+  let bind compaction_epoch =
+    make_receipts ~task:(task_id "task-901") ~keeper_turn:1 ~compaction_epoch ~context offering
+  in
+  let unreadable = bind Load_receipts.Unreadable in
+  let load name =
+    Load_receipts.loaded unreadable ~invocation:(invocation ("load-" ^ name)) ~names:[ name ]
+      ~apply:(fun () -> ())
+    |> function Ok () -> () | Error error -> fail (Load_receipts.error_to_string error)
+  in
+  load "atlassian_jira_search";
+  load "atlassian_confluence_search";
+  check (list string) "sibling loads of the unreadable turn both stand"
+    [ "atlassian_confluence_search"; "atlassian_jira_search" ]
+    (Load_receipts.pending_names unreadable);
+  check (list string) "the next unreadable bind carries none of them"
+    [] (Load_receipts.pending_names (bind Load_receipts.Unreadable));
+  check (list string) "nor does a readable one"
+    [] (Load_receipts.pending_names (bind Load_receipts.No_epoch))
 ;;
 
 let test_scoped_dispatch_survives_loading_and_preparation_refusal_keeps_receipt () =
@@ -1498,7 +1544,7 @@ let test_invalid_restore_does_not_replace_live_state () =
   Agent_core.Context.set_scoped
     source
     Agent_core.Context.Session
-    "keeper_outstanding_tool_loads"
+    "keeper_tool_loads_within_compaction_epoch"
     (`Assoc [ "pending", `List [] ]);
   let target = Agent_core.Context.create_sync () in
   let _ = make_receipts ~context:target (offered two_offered) in
@@ -1730,8 +1776,10 @@ let () =
     ; ( "successful load continuity"
       , [ test_case "surface digest preserves legacy canonical bytes" `Quick
             test_surface_digest_preserves_legacy_bytes
-        ; test_case "legacy digest keeps its outstanding load" `Quick
-            test_legacy_digest_keeps_outstanding_load
+        ; test_case "stored digest keeps its outstanding load" `Quick
+            test_stored_digest_keeps_outstanding_load
+        ; test_case "loads stored under the one-turn key are not read" `Quick
+            test_one_turn_key_is_not_read
         ; test_case "surface serializer error preserves Context" `Quick
             test_surface_serializer_error_preserves_context
         ; test_case "sibling loads survive and consume individually" `Quick
@@ -1748,8 +1796,10 @@ let () =
             test_runtime_attempt_keeps_the_expanded_tool_set
         ; test_case "work and surface changes retire loads" `Quick
             test_work_and_surface_changes_retire_loads
-        ; test_case "an uncalled load retires after the following turn" `Quick
-            test_an_uncalled_load_retires_after_the_following_turn
+        ; test_case "an uncalled load stays for its compaction epoch" `Quick
+            test_an_uncalled_load_stays_for_its_compaction_epoch
+        ; test_case "an unreadable epoch carries no load" `Quick
+            test_an_unreadable_epoch_carries_no_load
         ; test_case "invalid restore preserves live state" `Quick
             test_invalid_restore_does_not_replace_live_state
         ] )

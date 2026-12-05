@@ -46,8 +46,8 @@ type attached_surface =
         (** This turn's successful-load state, restored into the same Context
             that the running agent checkpoints. *)
   ; keeper_turn_id : int
-        (** The absolute Keeper-lane turn this surface is built for. Bounds
-            how long an uncalled load stays placed
+        (** The absolute Keeper-lane turn this surface is built for. A load
+            recorded under a later turn is not placed
             ({!Keeper_tool_load_receipts.create}). *)
   }
 

@@ -860,12 +860,32 @@ let make_tool_bundle_for_descriptors_with_policy
                { Keeper_tool_load_receipts.source = Keeper_tool_load_receipts.Builtin
                ; schema = tool.schema }) deferred_builtin_tools
       in
+      let compaction_epoch =
+        if String.equal (String.trim config.base_path) ""
+        then Keeper_tool_load_receipts.No_epoch
+        else
+          match
+            Keeper_compaction.latest_anchor
+              ~keepers_dir:
+                (Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path)
+              ~keeper_id:meta.name
+          with
+          | Ok None -> Keeper_tool_load_receipts.No_epoch
+          | Ok (Some anchor) -> Keeper_tool_load_receipts.Epoch anchor.Keeper_compaction.epoch_id
+          | Error err ->
+            Log.Keeper.warn
+              ~keeper_name:meta.name
+              "compaction store unreadable; tool loads are not carried past this turn: %s"
+              (Keeper_compaction.store_error_to_string err);
+            Keeper_tool_load_receipts.Unreadable
+      in
       let receipts =
         Keeper_tool_load_receipts.create
           ~restored:surface.load_receipts
           ~trace_id:meta.runtime.trace_id
           ~task_id:meta.current_task_id
           ~keeper_turn:surface.keeper_turn_id
+          ~compaction_epoch
           ~current_task_id:(fun () ->
             match
               Keeper_owner_registry.get

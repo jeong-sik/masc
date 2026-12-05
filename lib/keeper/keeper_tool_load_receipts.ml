@@ -29,10 +29,16 @@ type load =
   ; planned_index : int
   }
 
+type compaction_epoch =
+  | No_epoch
+  | Epoch of int
+  | Unreadable
+
 type scope =
   { trace_id : Keeper_id.Trace_id.t
   ; task_id : Keeper_id.Task_id.t option
   ; surface_sha256 : Agent_core_sha256.t
+  ; compaction_epoch : compaction_epoch
   }
 
 type snapshot =
@@ -57,7 +63,7 @@ type t =
   ; mutable snapshot : snapshot
   }
 
-let context_key = "keeper_outstanding_tool_loads"
+let context_key = "keeper_tool_loads_within_compaction_epoch"
 open Result.Syntax
 
 let exact_fields expected = function
@@ -91,8 +97,36 @@ let decode_load json =
   Ok (name, { keeper_turn; tool_use_id; turn; planned_index })
 ;;
 
+let decode_compaction_epoch = function
+  | `Assoc _ as json ->
+    let* kind = Json_util.require_string json "kind" in
+    (match kind with
+     | "none" ->
+       let* (_ : Yojson.Safe.t) = exact_fields [ "kind" ] json in
+       Ok No_epoch
+     | "epoch" ->
+       let* json = exact_fields [ "kind"; "id" ] json in
+       let* id = nonnegative_int json "id" in
+       Ok (Epoch id)
+     | "unreadable" ->
+       let* (_ : Yojson.Safe.t) = exact_fields [ "kind" ] json in
+       Ok Unreadable
+     | other -> Error ("unknown compaction_epoch kind " ^ other))
+  | _ -> Error "compaction_epoch must be an object"
+;;
+
+let compaction_epoch_to_json = function
+  | No_epoch -> `Assoc [ "kind", `String "none" ]
+  | Epoch id -> `Assoc [ "kind", `String "epoch"; "id", `Int id ]
+  | Unreadable -> `Assoc [ "kind", `String "unreadable" ]
+;;
+
 let decode_snapshot json =
-  let* json = exact_fields [ "trace_id"; "task_id"; "surface_sha256"; "pending" ] json in
+  let* json =
+    exact_fields
+      [ "trace_id"; "task_id"; "surface_sha256"; "compaction_epoch"; "pending" ]
+      json
+  in
   let* trace_id = Json_util.require_string json "trace_id" in
   let* trace_id = Keeper_id.Trace_id.of_string trace_id in
   let* task_id =
@@ -107,6 +141,9 @@ let decode_snapshot json =
     | Some digest -> Ok digest
     | None -> Error "surface_sha256 must be a SHA-256 digest"
   in
+  let* compaction_epoch =
+    decode_compaction_epoch (Yojson.Safe.Util.member "compaction_epoch" json)
+  in
   let* rows = Json_field.list json "pending" |> Json_field.require in
   let* pending =
     List.fold_left
@@ -119,7 +156,7 @@ let decode_snapshot json =
       (Ok Names.empty)
       rows
   in
-  Ok { scope = { trace_id; task_id; surface_sha256 }; pending }
+  Ok { scope = { trace_id; task_id; surface_sha256; compaction_epoch }; pending }
 ;;
 
 let snapshot_to_json { scope; pending } =
@@ -131,6 +168,7 @@ let snapshot_to_json { scope; pending } =
           ~some:(fun id -> `String (Keeper_id.Task_id.to_string id))
           scope.task_id )
     ; "surface_sha256", `String (Agent_core_sha256.to_hex scope.surface_sha256)
+    ; "compaction_epoch", compaction_epoch_to_json scope.compaction_epoch
     ; ( "pending"
       , `List
           (Names.bindings pending
@@ -202,10 +240,24 @@ let surface_digest surface =
     emit "]")
 ;;
 
+(* An unreadable epoch equals nothing, itself included: a load made while
+   the compaction store could not be read cannot show that the window it was
+   made in is still the one being bound. *)
+let equal_compaction_epoch a b =
+  match a, b with
+  | No_epoch, No_epoch -> true
+  | Epoch a, Epoch b -> Int.equal a b
+  | Unreadable, (No_epoch | Epoch _ | Unreadable)
+  | (No_epoch | Epoch _), Unreadable
+  | No_epoch, Epoch _
+  | Epoch _, No_epoch -> false
+;;
+
 let equal_scope a b =
   Keeper_id.Trace_id.equal a.trace_id b.trace_id
   && Option.equal Keeper_id.Task_id.equal a.task_id b.task_id
   && Agent_core_sha256.equal a.surface_sha256 b.surface_sha256
+  && equal_compaction_epoch a.compaction_epoch b.compaction_epoch
 ;;
 
 let store context snapshot =
@@ -217,39 +269,35 @@ let store context snapshot =
 ;;
 
 (* Where a load stands relative to the Keeper turn now being bound. A load
-   exists to cross exactly one turn boundary: the turn that made it may end
-   before calling the tool, and the turn after it -- including after a
-   restart -- must not have to ask again. A following turn that ran without
-   calling it leaves nothing to carry, so the boundary after that retires it;
-   a tool actually called is carried by history, not by this state. Held
-   open instead, a load stayed on every request until the Task or surface
-   changed.
+   lives while the compaction epoch it was made in is the one being bound
+   (the scope compares the epoch): the turn that made it may end before
+   calling the tool, and no later turn of that epoch has to ask again. The
+   tool array is the front of every request, so retiring an uncalled load at
+   a turn boundary rewrote the cached prefix of the next turn; the epoch
+   changes only when the window front moves, where that prefix is rewritten
+   anyway (RFC a-request-part-sits-where-its-change-rate-fits §3.7). A tool
+   actually called is carried by history, not by this state.
 
    The counter is the absolute Keeper-lane turn number the Keeper Owner
    allocated at turn entry ([Keeper_turn_allocation]); every turn of either
    lane takes a new one, whether it succeeds, fails or never commits. A
    provider attempt resumed inside the same turn binds under the same number,
-   so its own loads stay. A load from a later turn than the
-   one being bound belongs to no turn of this timeline. *)
+   so its own loads stay. A load from a later turn than the one being bound
+   belongs to no turn of this timeline. *)
 type standing =
-  | Loaded_this_turn
-  | Loaded_previous_turn
-  | Retired
+  | Loaded_up_to_this_turn
+  | Loaded_after_this_turn
 
 let standing ~keeper_turn (load : load) =
-  if Int.equal load.keeper_turn keeper_turn
-  then Loaded_this_turn
-  else if Int.equal load.keeper_turn (keeper_turn - 1)
-  then Loaded_previous_turn
-  else Retired
+  if load.keeper_turn <= keeper_turn then Loaded_up_to_this_turn else Loaded_after_this_turn
 ;;
 
 let outstanding ~keeper_turn pending =
   Names.filter
     (fun _ load ->
        match standing ~keeper_turn load with
-       | Loaded_this_turn | Loaded_previous_turn -> true
-       | Retired -> false)
+       | Loaded_up_to_this_turn -> true
+       | Loaded_after_this_turn -> false)
     pending
 ;;
 
@@ -258,10 +306,13 @@ let create
       ~trace_id
       ~task_id
       ~keeper_turn
+      ~compaction_epoch
       ~current_task_id
       ~surface
   =
-  let scope = { trace_id; task_id; surface_sha256 = surface_digest surface } in
+  let scope =
+    { trace_id; task_id; surface_sha256 = surface_digest surface; compaction_epoch }
+  in
   let snapshot =
     match restored.snapshot with
     | Some snapshot when equal_scope snapshot.scope scope ->
@@ -318,8 +369,12 @@ let loaded t ~invocation ~names ~apply =
       |> Result.map_error (fun detail -> Work_scope_unavailable detail)
     in
     let scope = { t.snapshot.scope with task_id } in
+    (* Only the Task can differ from the bound scope here; the epoch is the
+       bound one, so an [Unreadable] bind keeps its own loads of this turn. *)
     let previous =
-      if equal_scope t.snapshot.scope scope then t.snapshot.pending else Names.empty
+      if Option.equal Keeper_id.Task_id.equal t.snapshot.scope.task_id task_id
+      then t.snapshot.pending
+      else Names.empty
     in
     apply ();
     let receipt : load =

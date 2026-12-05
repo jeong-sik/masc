@@ -421,11 +421,7 @@ let inspector_viewport_window ~img_px:(img_w, img_h) ~zoom ~pan_x ~pan_y ~cols
 let inspector_modal_rect ~(outer : Rect.t) =
   let w = Int.min (Int.max 0 (outer.w - 4)) 104 in
   let h = Int.min (Int.max 0 (outer.h - 2)) 36 in
-  let cw = Int.max 0 (Int.min outer.w w) in
-  let ch = Int.max 0 (Int.min outer.h h) in
-  let x = outer.x + ((outer.w - cw) / 2) in
-  let y = outer.y + ((outer.h - ch) / 2) in
-  Rect.make ~x ~y ~w:cw ~h:ch
+  Rect.centered ~outer ~w ~h
 
 let inspector_canvas_rect_of_modal (modal_r : Rect.t) =
   if modal_r.w < 4 || modal_r.h < 6 then Rect.empty

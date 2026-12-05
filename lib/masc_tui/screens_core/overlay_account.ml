@@ -4,13 +4,6 @@ open Masc_tui_ui
 open Masc_tui_protocol
 open Masc_tui_store
 
-let center_rect ~(outer : Rect.t) ~w ~h =
-  let cw = Int.max 0 (Int.min outer.w w) in
-  let ch = Int.max 0 (Int.min outer.h h) in
-  let x = outer.x + ((outer.w - cw) / 2) in
-  let y = outer.y + ((outer.h - ch) / 2) in
-  Rect.make ~x ~y ~w:cw ~h:ch
-
 let mode_label ~(lang : Say.lang) (session : Rbac.auth_session) =
   match session with
   | Rbac.Probing_health | Rbac.Probing_identity _ ->
@@ -131,7 +124,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
   let desired_w = Int.max 76 (Int.min 116 (rect.w * 4 / 5)) in
   let w = Int.min (Int.max 0 (rect.w - 2)) desired_w in
   let h = Int.min (Int.max 0 (rect.h - 2)) (Int.max 22 (rect.h - 2)) in
-  let modal_r = center_rect ~outer:rect ~w ~h in
+  let modal_r = Rect.centered ~outer:rect ~w ~h in
   if Rect.is_empty modal_r then ()
   else
     let lang = model.lang in

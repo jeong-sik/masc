@@ -7,20 +7,11 @@ open Masc_tui_store
 
 let caps = Presenter.default_capabilities
 
-(* ---------- Shared Modal Geometry Helpers ---------- *)
-
-let center_rect ~(outer : Rect.t) ~w ~h =
-  let cw = Int.max 0 (Int.min outer.w w) in
-  let ch = Int.max 0 (Int.min outer.h h) in
-  let x = outer.x + ((outer.w - cw) / 2) in
-  let y = outer.y + ((outer.h - ch) / 2) in
-  Rect.make ~x ~y ~w:cw ~h:ch
-
 let palette_modal_rect ~(rect : Rect.t) =
   let desired_w = Int.max 74 (rect.w * 2 / 3) in
   let w = Int.min (Int.max 0 (rect.w - 2)) (Int.min 104 desired_w) in
   let h = Int.min (Int.max 0 (rect.h - 2)) 22 in
-  center_rect ~outer:rect ~w ~h
+  Rect.centered ~outer:rect ~w ~h
 
 (* ---------- Overlay 1: Ctrl+K Universal Command & Entity Palette ---------- *)
 
@@ -571,7 +562,7 @@ let render_incidents_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     if rect.w >= 110 then
       Rect.make ~x:(Rect.right rect - drawer_w - 1) ~y:(rect.y + 1) ~w:drawer_w
         ~h:drawer_h
-    else center_rect ~outer:rect ~w:drawer_w ~h:drawer_h
+    else Rect.centered ~outer:rect ~w:drawer_w ~h:drawer_h
   in
   if Rect.is_empty drawer_r then ()
   else
@@ -1121,7 +1112,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) ~active_tab =
   let w = Int.min (Int.max 0 (rect.w - 2)) (Int.max 76 (rect.w * 3 / 4)) in
   let h = Int.min (Int.max 0 (rect.h - 2)) 24 in
-  let modal_r = center_rect ~outer:rect ~w ~h in
+  let modal_r = Rect.centered ~outer:rect ~w ~h in
   if Rect.is_empty modal_r then ()
   else
     let lang = model.lang in
@@ -2123,7 +2114,7 @@ let render_help_overlay grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) =
   let w = Int.min (Int.max 0 (rect.w - 4)) 128 in
   let h = Int.min (Int.max 0 (rect.h - 2)) 28 in
-  let modal_r = center_rect ~outer:rect ~w ~h in
+  let modal_r = Rect.centered ~outer:rect ~w ~h in
   if Rect.is_empty modal_r then ()
   else
     let lang = model.lang in
@@ -2272,7 +2263,7 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       ->
         let w = Int.min (Int.max 0 (rect.w - 4)) 78 in
         let h = Int.min (Int.max 0 (rect.h - 2)) 15 in
-        center_rect ~outer:rect ~w ~h
+        Rect.centered ~outer:rect ~w ~h
   in
   if Rect.is_empty modal_r then ()
   else
@@ -2994,7 +2985,7 @@ let ask_modal_rect ~(rect : Rect.t) =
   let w = Int.min max_w (Int.min 96 desired_w) in
   let desired_h = Int.max 16 (rect.h - 4) in
   let h = Int.min max_h (Int.min 32 desired_h) in
-  center_rect ~outer:rect ~w ~h
+  Rect.centered ~outer:rect ~w ~h
 
 let split_graphemes_for_caret ~max_w ~cursor text =
   let norm_text, clusters = Grapheme.segment text in

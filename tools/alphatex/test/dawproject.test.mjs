@@ -79,7 +79,6 @@ test('unsupported musical timing, loops and aliases fail without publishing a pa
     [xml.replace('<RealPoint time="4" value="120"/>', '<RealPoint time="4" value="120" interpolation="linear"/><RealPoint time="6" value="150"/>'), /tempo ramps/],
     [xml.replace('value="100" unit="bpm"', 'value="0" unit="bpm"'), /tempo/],
     [xml.replace('channel="0" key="65"', 'channel="16" key="65"'), /note channel/],
-    [xml.replace('key="58"', 'key="65"').replace('time="3" duration="2"', 'time="2" duration="2"'), /overlapping/],
     [arrangement('<Lanes><Audio><File path="elsewhere.wav"/></Audio></Lanes>'), /no audible MIDI/],
   ]) {
     await assert.rejects(studioCommand(root, { op: 'import', name: 'invalid.dawproject', data: archive(invalid).toString('base64') }), expected)
@@ -146,12 +145,39 @@ test('nominally linear flat segments and same-time jumps convert to exact tempo 
     [[0, [9, 39, 192]], [3840, [6, 26, 128]], [4800, [7, 161, 32]]])
 })
 
-test('independent drum tracks keep MIDI channel ten when key releases are unambiguous', async () => {
-  const lanes = '<Lanes><Notes track="bass"><Note time="0" duration="1" channel="9" key="36" vel="1"/></Notes><Notes track="lead"><Note time="0" duration="0.5" channel="9" key="38" vel="1"/></Notes></Lanes>'
-  const file = await importDawproject('drums.dawproject', archive(arrangement(lanes)))
-  const perf = midiSourcePattern(importMidiSource(file.bytes))
-  assert.deepEqual(perf.notes.map(n => [n.channel, n.pitch]).sort((a, b) => a[1] - b[1]), [[9, 36], [9, 38]])
-  await assert.rejects(importDawproject('ambiguous.dawproject', archive(arrangement(lanes.replace('key="38"', 'key="36"')))), /simultaneous percussion voices/)
+test('overlapping notes of one pitch on a track go to a further layer of it, on a free channel', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'masc-dawproject-layers-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  // The bass's second note starts at beat 3, while its first, of the same
+  // key, sounds until beat 4; the clip cuts it at beat 4.5.
+  const overlapping = xml.replace('key="58"', 'key="65"').replace('time="3" duration="2"', 'time="2" duration="2"')
+  const song = await studioCommand(root, { op: 'import', name: 'layers.dawproject', data: archive(overlapping).toString('base64') })
+  const byName = Object.fromEntries(song.tracks.map(track => [track.name, [track.channel, track.notes.map(compact)]]))
+  assert.deepEqual(byName, { '베이스': [0, [[1920, 1920, 65, 95]]], '베이스 (2)': [2, [[2880, 1440, 65, 127]]], Lead: [1, [[2400, 480, 65, 95]]] })
+  assert.ok(song.warnings.some(warning => warning.includes('further layers')))
+  // A note that starts as the last of its pitch ends needs no layer.
+  const touching = xml.replace('key="58"', 'key="65"')
+  const next = await studioCommand(root, { op: 'import', name: 'touching.dawproject', data: archive(touching.replace('time="3" duration="2"', 'time="2" duration="2"').replace('duration="3" channel="0" key="65" vel="0.75" rel="0.25"/><Note time="2"', 'duration="2" channel="0" key="65" vel="0.75" rel="0.25"/><Note time="2"')).toString('base64') })
+  assert.deepEqual(next.tracks.map(track => track.name).sort(), ['Lead', '베이스'])
+})
+
+test('independent drum tracks keep MIDI channel ten, and a drum note ends where the next of its pitch starts', async () => {
+  const drums = (bass, lead) => '<Lanes><Notes track="bass">' + bass + '</Notes><Notes track="lead">' + lead + '</Notes></Lanes>'
+  const hit = (time, duration, key = 36, vel = 1) => `<Note time="${time}" duration="${duration}" channel="9" key="${key}" vel="${vel}"/>`
+  const played = async lanes => {
+    const file = await importDawproject('drums.dawproject', archive(arrangement(lanes)))
+    return { file, notes: midiSourcePattern(importMidiSource(file.bytes)).notes.map(n => [n.channel, n.pitch, n.start, n.duration, n.velocity]).sort((a, b) => a[2] - b[2] || a[1] - b[1]) }
+  }
+  assert.deepEqual((await played(drums(hit(0, 1), hit(0, 0.5, 38)))).notes, [[9, 36, 0, 960, 127], [9, 38, 0, 480, 127]])
+  const cut = await played(drums(hit(0, 1), hit(0.5, 1)))
+  assert.deepEqual(cut.notes, [[9, 36, 0, 480, 127], [9, 36, 480, 960, 127]])
+  assert.ok(cut.file.warnings.some(warning => warning.includes('end where the next one starts')))
+  // Two hits of one pitch at one moment play once, at the louder velocity.
+  const once = await played(drums(hit(0, 1), hit(0, 0.5, 36, 0.5)))
+  assert.deepEqual(once.notes, [[9, 36, 0, 480, 127]])
+  // On one track too, a drum note ends rather than moving to a layer.
+  assert.deepEqual((await played(drums(hit(0, 1) + hit(0.5, 1), ''))).notes, [[9, 36, 0, 480, 127], [9, 36, 480, 960, 127]])
+  assert.ok(once.file.warnings.some(warning => warning.includes('play once')))
 })
 
 test('adjacent drum keys keep their release before the next attack in SMF track order', async () => {
@@ -163,8 +189,10 @@ test('adjacent drum keys keep their release before the next attack in SMF track 
     assert.deepEqual(perf.diagnostics, [])
     assert.deepEqual(perf.events.filter(e => e.tick === 960 && e.kind === 'channel').map(e => e.bytes[0]), [0x89, 0x99])
   }
-  const reverse = archive(arrangement(lanes(noteAt(1), noteAt(0))))
-  const original = Buffer.from(reverse)
-  await assert.rejects(importDawproject('reverse.dawproject', reverse), /ambiguous MIDI release order/)
-  assert.deepEqual(reverse, original)
+  // A later track's note ending as an earlier track's starts would be
+  // released after that attack; it ends a tick before.
+  const reverse = await importDawproject('reverse.dawproject', archive(arrangement(lanes(noteAt(1), noteAt(0)))))
+  const perf = midiSourcePattern(importMidiSource(reverse.bytes))
+  assert.deepEqual(perf.diagnostics, [])
+  assert.deepEqual(perf.events.filter(e => e.kind === 'channel' && e.tick >= 959 && e.tick <= 960).map(e => [e.tick, e.bytes[0]]), [[959, 0x89], [960, 0x99]])
 })

@@ -429,8 +429,11 @@ in Cubase editions with that export, or export a Standard MIDI File. Open the
 result in Studio. MIDI clips open in the piano roll with their track names,
 note timing and velocities. A timeline in seconds, as Cubase writes it, is
 placed in beats by the project's tempo steps; a tempo ramp, or a clip whose
-notes use another time unit than its timeline, is refused. The original
-DAWproject archive remains available for download.
+notes use another time unit than its timeline, is refused. Overlapping notes
+of one pitch play as they do for a Cubase project put in the library: on
+General MIDI channel 10 a drum note ends where the next one starts, and
+other notes go to a further layer of their track on a free channel. The
+original DAWproject archive remains available for download.
 Audio recordings and plug-ins remain in the original project. For a new song
 choose **새 MIDI 곡** in the browser or enter `:new TITLE` in the terminal. A Guitar
 Pro file is optional.

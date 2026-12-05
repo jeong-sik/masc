@@ -274,54 +274,81 @@ function arrangementNotes(lanes, tracks, warnings, beatsAt) {
   return horizon
 }
 
+// Each track's notes as SMF tracks, as a Cubase project put in the library
+// plays them. One MIDI channel holds one note of a pitch at a time, so:
+// General MIDI percussion (channel ten) keeps its channel across tracks, and
+// a drum note ends where the next one of its pitch starts; other notes of
+// one pitch that overlap go to a further layer of their track, a track of
+// its own on a free channel.
 function midiTracks(tracks, warnings) {
-  const used = new Set(), requested = new Set(), output = [], drums = new Map()
+  const used = new Set(), requested = new Set(), drums = []
   for (const track of tracks.values()) for (const n of track.notes) requested.add(n.channel)
-  for (const { name, notes, horizon } of tracks.values()) {
+  const freeChannel = () => {
+    const ch = Array.from({ length: 16 }, (_, n) => n).find(n => n !== 9 && !requested.has(n) && !used.has(n))
+    if (ch === undefined) fail('track routing exceeds a single MIDI port')
+    used.add(ch)
+    return ch
+  }
+  const layered = []
+  for (const [order, { name, notes, horizon }] of [...tracks.values()].entries()) {
     if (!notes.length) continue
-    const events = [], mapping = new Map()
-    for (const note of notes) {
-      if (!mapping.has(note.channel)) {
-        let ch = note.channel
+    const mapping = new Map(), layers = [[]], until = new Map()
+    for (const source of notes.toSorted((a, b) => a.tick - b.tick || a.pitch - b.pitch)) {
+      if (!mapping.has(source.channel)) {
+        let ch = source.channel
         if (used.has(ch) && ch !== 9) {
-          ch = Array.from({ length: 16 }, (_, n) => n).find(n => n !== 9 && !requested.has(n) && !used.has(n))
-          if (ch === undefined) fail('track routing exceeds a single MIDI port')
+          ch = freeChannel()
           warnings.add('Independent tracks sharing a MIDI channel were assigned separate playback channels.')
         }
-        used.add(ch); mapping.set(note.channel, ch)
+        used.add(ch); mapping.set(source.channel, ch)
       }
-      const ch = mapping.get(note.channel)
-      if (ch === 9) {
-        if (!drums.has(note.pitch)) drums.set(note.pitch, [])
-        drums.get(note.pitch).push({ tick: note.tick, off: note.off, track: output.length })
-      }
-      events.push({ tick: note.tick, kind: 'channel', bytes: [0x90 | ch, note.pitch, note.velocity] },
-        { tick: note.off, kind: 'channel', bytes: [0x80 | ch, note.pitch, note.release] })
+      const note = { ...source, channel: mapping.get(source.channel) }
+      if (note.channel === 9) { drums.push({ note, order }); layers[0].push(note); continue }
+      // The first layer free for this channel and pitch.
+      const key = note.channel * 128 + note.pitch, ends = until.get(key) ?? []
+      let layer = ends.findIndex(off => off <= note.tick)
+      if (layer === -1) layer = ends.length
+      ends[layer] = note.off
+      until.set(key, ends)
+      ;(layers[layer] ??= []).push(note)
     }
+    if (layers.length > 1) warnings.add('Overlapping notes of one pitch are kept on further layers of their track.')
+    layers.forEach((list, layer) => layered.push({ name: name + (layer ? ` (${layer + 1})` : ''), notes: list, horizon, layer }))
+  }
+  // Each further layer plays its base channels on free ones.
+  for (const track of layered.filter(t => t.layer > 0)) {
+    const moved = new Map()
+    track.notes = track.notes.map(note => {
+      if (!moved.has(note.channel)) moved.set(note.channel, freeChannel())
+      return { ...note, channel: moved.get(note.channel) }
+    })
+  }
+  // At one tick the Studio transport merges SMF tracks in track order, so a
+  // drum note on a later track ends a tick before the next one on an earlier
+  // track starts.
+  drums.sort((a, b) => a.note.tick - b.note.tick || a.order - b.order)
+  const lastDrum = new Map()
+  for (const entry of drums) {
+    const before = lastDrum.get(entry.note.pitch)
+    if (before && (before.note.off > entry.note.tick || before.note.off === entry.note.tick && before.order > entry.order)) {
+      warnings.add('Overlapping drum notes of one pitch end where the next one starts.')
+      before.note.off = Math.max(before.note.tick + 1, entry.note.tick - (before.order > entry.order ? 1 : 0))
+      // Two hits of one pitch at one tick play once, at the louder velocity.
+      if (before.note.tick === entry.note.tick) {
+        entry.note.velocity = Math.max(entry.note.velocity, before.note.velocity)
+        before.note.dropped = true
+        warnings.add('Drum notes of one pitch at the same moment play once.')
+      }
+    }
+    lastDrum.set(entry.note.pitch, entry)
+  }
+  const output = layered.filter(t => t.notes.some(n => !n.dropped)).map(({ name, notes, horizon }) => {
+    const events = notes.filter(n => !n.dropped).flatMap(note => [
+      { tick: note.tick, kind: 'channel', bytes: [0x90 | note.channel, note.pitch, note.velocity] },
+      { tick: note.off, kind: 'channel', bytes: [0x80 | note.channel, note.pitch, note.release] }])
     events.sort((a, b) => a.tick - b.tick || a.bytes[0] - b.bytes[0])
-    const active = new Set()
-    for (const event of events) {
-      const key = (event.bytes[0] & 15) * 128 + event.bytes[1]
-      if (event.bytes[0] < 0x90) active.delete(key)
-      else if (active.has(key)) fail('overlapping notes on the same track, channel and key need separate MIDI channels')
-      else active.add(key)
-    }
-    output.push([{ tick: 0, kind: 'meta', type: 3, data: [...Buffer.from(name)] }, ...events, end(horizon)])
-  }
-  // General MIDI percussion keeps its reserved channel across independent
-  // drum tracks. Check key lifetimes across those tracks before publishing.
-  for (const spans of drums.values()) {
-    spans.sort((a, b) => a.tick - b.tick)
-    for (let i = 1; i < spans.length; i++) {
-      const before = spans[i - 1], after = spans[i]
-      if (after.tick < before.off) fail('simultaneous percussion voices on the same key need separate MIDI ports')
-      // At the same tick the Studio transport merges SMF1 tracks in track
-      // order. A release on a later track would stop the next drum attack.
-      if (after.tick === before.off && before.track > after.track) {
-        fail('same-key drum notes meet across tracks in an ambiguous MIDI release order; put those notes on one drum track before import')
-      }
-    }
-  }
+    return [{ tick: 0, kind: 'meta', type: 3, data: [...Buffer.from(name)] }, ...events, end(horizon)]
+  })
   if (!output.length) fail('the arrangement has no audible MIDI notes to import')
   return output
 }

@@ -10,8 +10,24 @@ type metadata = {
 }
 (** Current manifest metadata, including its optional primary navigation
     category. Unknown declared categories remain package issues. *)
+
+type image_state =
+  | Image_available
+      (** The engine holds the image the package pins, with the label the
+          installation requires: the question Attach asks again. *)
+  | Image_unverified of string
+      (** The engine could not confirm that image. The string is the engine's
+          or the inspector's own reason, read before Attach (#57273). *)
+
 type entry =
-  | Package of { manifest_path : string; metadata : metadata }
+  | Package of {
+      manifest_path : string;
+      metadata : metadata;
+      image : image_state option;
+        (** What the engine answered when the catalog was listed. [None] is a
+            package that runs no container image, or a listing that did not
+            ask. *)
+    }
   | Issue of { path : string; message : string }
 type t = { root : string; entries : entry list }
 
@@ -27,6 +43,24 @@ val discover :
     is a path check, not an atomic filesystem sandbox: the loader
     opens independently, so a concurrent writer can replace a checked manifest
     or ancestor before that open, as in the existing preview path.
-    Unreadable/invalid manifests remain issues, not empty-success placeholders. *)
+    Unreadable/invalid manifests remain issues, not empty-success placeholders.
+    Discovery reads manifests only; whether the engine holds a package's image
+    is a separate question, answered by [record_images]. *)
+
+val record_images : image_state option list -> t -> t
+(** [record_images answers catalog] keeps the engine's answers on the package
+    rows: one answer per package row in catalog order, none for an issue row.
+    The caller asks the engine for every package row first
+    ([Lane_addon_worker.inspect_image], the question Attach asks), so a
+    package whose pinned image the engine lacks is listed with that reason
+    instead of as an installed package that fails only at Attach. Rows keep
+    their order. Raises [Invalid_argument] when the answer count is not the
+    package row count. *)
+
 val to_json : t -> Yojson.Safe.t
+(** A package row carries its answer as ["image"]: [{"state","available"}] or
+    [{"state","unverified";"detail",reason}]. A row without an answer carries
+    no ["image"] field, so a reader written before the question was asked
+    still decodes the catalog. *)
+
 val of_json : Yojson.Safe.t -> (t, string) result

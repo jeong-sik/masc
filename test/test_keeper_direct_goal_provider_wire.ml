@@ -677,7 +677,7 @@ let test_completion_observation_survives_tool_reply approved () =
      backlog_revision=Some 1;running_keeper_fiber_count=0;connected_surfaces=[];
      connected_surface_failures=[];own_recent_board_posts=[];fleet_messages=[];own_recent_actions=Ok []} in
   let turn_decision = Keeper_world_observation.keeper_cycle_decision ~meta observation in
-  let rendered = Prompt.build_prompt ~turn_decision
+  let rendered = Prompt.build_prompt ~origin_channel:None ~turn_decision
       ~current_task:Keeper_world_observation_inputs.No_current_task ~observation () in
   let previous = ref None in
   let issued_requests = ref [] in

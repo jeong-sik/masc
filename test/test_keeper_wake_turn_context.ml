@@ -175,7 +175,7 @@ let user_message ?turn_decision ?current_task ?active_goal_summaries
     | None -> Inputs.No_current_task
   in
   let { Prompt.world_state = user; _ } =
-    Prompt.build_prompt ~turn_decision
+    Prompt.build_prompt ~origin_channel:None ~turn_decision
       ~current_task ?active_goal_summaries ~observation ()
   in
   user
@@ -743,7 +743,7 @@ let test_current_task_unavailable_is_explicit () =
   let task_id = task_id_exn "task-42" in
   let decision = WO.keeper_cycle_decision ~meta base_observation in
   let { Prompt.world_state; _ } =
-    Prompt.build_prompt
+    Prompt.build_prompt ~origin_channel:None
       ~turn_decision:decision
       ~current_task:
         (Inputs.Current_task_unavailable
@@ -761,7 +761,7 @@ let test_current_task_missing_is_explicit () =
   let task_id = task_id_exn "task-42" in
   let decision = WO.keeper_cycle_decision ~meta base_observation in
   let { Prompt.world_state; _ } =
-    Prompt.build_prompt
+    Prompt.build_prompt ~origin_channel:None
       ~turn_decision:decision
       ~current_task:(Inputs.Current_task_missing { task_id; recovery = None })
       ~observation:base_observation ()
@@ -780,7 +780,7 @@ let test_recovered_current_task_is_non_authoritative () =
     { recovery_path = "/tmp/backlog.last-good"; primary_error = "decode failed" }
   in
   let { Prompt.world_state; _ } =
-    Prompt.build_prompt
+    Prompt.build_prompt ~origin_channel:None
       ~turn_decision:decision
       ~current_task:
         (Inputs.Recovered_current_task { task = recovered_task; recovery })
@@ -1092,7 +1092,7 @@ let test_build_prompt_carries_the_wiki_layer () =
   let access = direct_wiki_reader () in
   let wiki_layer_bytes ?wiki_contents () =
     let { Prompt.world_partition; world_state; _ } =
-      Prompt.build_prompt ~turn_decision:decision ~current_task:Inputs.No_current_task
+      Prompt.build_prompt ~origin_channel:None ~turn_decision:decision ~current_task:Inputs.No_current_task
         ~workspace_memory_access:access ?wiki_contents ~observation:base_observation () in
     let bytes =
       Masc.Keeper_context_layers.receipt_to_json world_partition
@@ -1158,6 +1158,63 @@ let test_threaded_stimulus_decision_renders_wake_reason () =
     (contains ~needle:"- Scheduler: reactive turn (external stimulus)." threaded);
   check bool "bootstrap reason listed" true
     (contains ~needle:"bootstrap" threaded)
+
+(* #57328: a turn the scheduler runs did not start from a channel message, so
+   its final text reaches no channel. The trigger says so, and when the wake
+   carries the channel the work came from, it names that channel and, for a
+   connector keeper_surface_post reaches, the surface that posts there. *)
+let test_woken_turn_hears_where_its_text_goes () =
+  let decision =
+    WO.keeper_cycle_decision
+      ~event_queue_triggers:[ WO.Bootstrap_stimulus ]
+      ~meta base_observation
+  in
+  let world origin_channel =
+    let { Prompt.world_state; _ } =
+      Prompt.build_prompt ~origin_channel ~turn_decision:decision
+        ~current_task:Inputs.No_current_task ~observation:base_observation ()
+    in
+    world_state
+  in
+  let render name vars =
+    match Prompt_registry.render_prompt_template name vars with
+    | Ok text -> text
+    | Error detail -> fail detail
+  in
+  let unrouted = world None in
+  check bool "without a channel the text stays in the operator view" true
+    (contains
+       ~needle:(render Prompt_names.keeper_world_autonomous_trigger_reply_operator_view [])
+       unrouted);
+  let discord =
+    match
+      Keeper_continuation_channel.discord ~guild_id:(Some "guild-1") ~channel_id:"channel-1"
+        ~parent_channel_id:None ~thread_id:None ~reply_to_message_id:"message-1"
+        ~user_id:"user-1" ()
+    with
+    | Ok channel -> channel
+    | Error detail -> fail detail
+  in
+  check bool "a Discord origin is named with the surface that posts there" true
+    (contains
+       ~needle:
+         (render Prompt_names.keeper_world_autonomous_trigger_reply_posts_to_origin
+            [ "origin", Keeper_continuation_channel.describe discord; "surface", "discord" ])
+       (world (Some discord)));
+  let keeper_route =
+    match Keeper_continuation_channel.keeper ~keeper_name:"asking-keeper" with
+    | Ok channel -> channel
+    | Error detail -> fail detail
+  in
+  let keeper_world = world (Some keeper_route) in
+  check bool "a Keeper origin is named" true
+    (contains
+       ~needle:
+         (render Prompt_names.keeper_world_autonomous_trigger_reply_names_origin
+            [ "origin", Keeper_continuation_channel.describe keeper_route ])
+       keeper_world);
+  check bool "a Keeper origin names no post surface" false
+    (contains ~needle:"keeper_surface_post with surface" keeper_world)
 
 let test_bootstrap_stimulus_keeps_reactive_channel () =
   let decision =
@@ -1454,7 +1511,7 @@ let test_autonomous_turn_recovers_task_free_work_from_history () =
     let evidence = read_evidence recent_work in
     let decision = WO.keeper_cycle_decision
         ~event_queue_triggers:[WO.Bootstrap_stimulus] ~meta base_observation in
-    let prepared = Prompt.prepare_prompt ~turn_decision:decision
+    let prepared = Prompt.prepare_prompt ~origin_channel:None ~turn_decision:decision
         ~current_task:Inputs.No_current_task ~observation:base_observation () in
     let prompt = Prompt.project_prompt prepared ~recent_work () in
     List.iter (fun text -> check bool ("history recovered: " ^ text) true
@@ -1552,9 +1609,9 @@ let test_prepared_prompt_keeps_turn_inputs_and_request_authority () =
       {ledger_sha256="original-ledger";claim_count=1;conflict_count=0;classified_count=1;
        excluded_count=0;building=Ok None;
        briefing=Ok (Masc.Workspace_memory_briefing.Current {source_ids=["c1"];text="UNSELECTED_PRIVATE_BODY"})} in
-    let prepared = Prompt.prepare_prompt ~turn_decision:decision ~current_task:(held "task-original-owner")
+    let prepared = Prompt.prepare_prompt ~origin_channel:None ~turn_decision:decision ~current_task:(held "task-original-owner")
         ~workspace_memory:memory ~wiki_contents:one_wiki_page ~observation () in
-    let foreign = Prompt.prepare_prompt ~turn_decision:fresh_decision ~current_task:(held "task-other-owner")
+    let foreign = Prompt.prepare_prompt ~origin_channel:None ~turn_decision:fresh_decision ~current_task:(held "task-other-owner")
         ~observation:base_observation () in
     ignore (Prompt.project_prompt foreign ());
     let layer parts name =
@@ -1610,7 +1667,7 @@ let test_prepared_prompt_keeps_turn_inputs_and_request_authority () =
       (contains ~needle:"ORIGINAL_ACTION_INPUT" restored.world_state);
     check bool "a later request does not borrow the previous route" true
       (original.world_state = (project unavailable).world_state);
-    let fresh = Prompt.prepare_prompt ~turn_decision:fresh_decision ~current_task:Inputs.No_current_task
+    let fresh = Prompt.prepare_prompt ~origin_channel:None ~turn_decision:fresh_decision ~current_task:Inputs.No_current_task
         ~observation:base_observation () |> fun prepared -> Prompt.project_prompt prepared () in
     check bool "a fresh consumed wake does not reinsert an earlier answer" false
       (contains ~needle:answer.post_id fresh.user_message))
@@ -1737,6 +1794,8 @@ let () =
         [
           test_case "stimulus decision renders wake reason" `Quick
             test_threaded_stimulus_decision_renders_wake_reason;
+          test_case "a woken turn hears where its text goes" `Quick
+            test_woken_turn_hears_where_its_text_goes;
           test_case "bootstrap keeps the reactive channel" `Quick
             test_bootstrap_stimulus_keeps_reactive_channel;
           test_case "preview invents no wake reason" `Quick

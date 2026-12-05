@@ -12,7 +12,11 @@ type error =
 
 type size = Fill_frame | Up_to of int
 
-type row = { fact : Ledger.pending_fact; neighbors : Ledger.pending_fact list }
+type row =
+  { fact : Ledger.pending_fact
+  ; neighbors : Ledger.pending_fact list
+  ; previous_claims : string list
+  }
 
 type ids =
   { fact_ids : (string * Ledger.fact_ref) list
@@ -124,6 +128,12 @@ let build ~ledger rows =
               "path", path_json pending.fact; "claim", `String pending.claim;
               "member_of", member_of] :: shown, claims, conflicts)
       ([], no_entries, no_entries) facts in
+  (* The claims an earlier version of a selected fact supported join the
+     claim table, so the model can join one when the fact restates it. *)
+  let claims =
+    List.fold_left (fun claims row ->
+      List.fold_left (fun claims claim_id -> snd (entry "c" claims claim_id)) claims row.previous_claims)
+      claims rows in
   let table field known entries =
     traverse (fun (local, id) -> match String_map.find_opt id known with
       | Some text -> Ok (`Assoc ["id", `String local; field, `String text])
@@ -134,8 +144,12 @@ let build ~ledger rows =
   let* new_facts = traverse (fun row ->
       let* id = local numbering row.fact in
       let* neighbors = traverse (local numbering) row.neighbors in
+      let* previous = traverse (fun claim_id -> match String_map.find_opt claim_id claims.by_id with
+        | Some local -> Ok local
+        | None -> Error "a previous claim is outside the claim table") row.previous_claims in
       Ok ((id, row.fact),
-          `Assoc ["id", `String id; "neighbors", `List (List.map (fun id -> `String id) neighbors)]))
+          `Assoc ["id", `String id; "neighbors", `List (List.map (fun id -> `String id) neighbors);
+                  "previous_claims", `List (List.map (fun id -> `String id) previous)]))
       rows in
   Ok (`Assoc ["new_facts", `List (List.map snd new_facts); "facts", `List (List.rev shown);
               "claims", `List claim_rows; "conflicts", `List conflict_rows],
@@ -178,7 +192,7 @@ let selected_ids batch = batch.ids.selected_ids
 let claim_ids batch = batch.ids.claim_ids
 let conflict_ids batch = batch.ids.conflict_ids
 
-let batch_schema = "workspace.memory.classification-batch.v4"
+let batch_schema = "workspace.memory.classification-batch.v5"
 
 (* [null] is [Fill_frame]: no count bound, the frame decides. *)
 let size_to_json = function
@@ -241,12 +255,19 @@ let batch_of_json ~ledger ~render json =
         if String.equal (claim_sha256 fact) Agent_core_sha256.(digest_string claim |> to_hex)
         then Ok { Ledger.fact; claim } else Error "snapshot claim does not match its source hash"
       | None, (None | Some _) | Some _, None -> Error "snapshot names a fact outside its id map" in
+    let claim_of_local = texts claim_ids in
     let* rows = snapshot_array (fun row ->
-        let* fields = snapshot_fields ["id"; "neighbors"] row in
+        let* fields = snapshot_fields ["id"; "neighbors"; "previous_claims"] row in
         let* fact = let* id = snapshot_text (List.assoc "id" fields) in pending id in
         let* neighbors = snapshot_array (fun neighbor -> let* id = snapshot_text neighbor in pending id)
             (List.assoc "neighbors" fields) in
-        Ok { fact; neighbors }) (List.assoc "new_facts" input_fields) in
+        let* previous_claims = snapshot_array (fun local ->
+            let* local = snapshot_text local in
+            match String_map.find_opt local claim_of_local with
+            | Some claim_id -> Ok claim_id
+            | None -> Error "snapshot names a previous claim outside its id map")
+            (List.assoc "previous_claims" fields) in
+        Ok { fact; neighbors; previous_claims }) (List.assoc "new_facts" input_fields) in
     let* () = if rows = [] then Error "classification batch has no selected facts" else check_rows rows in
     let* () = match size with
       | Up_to count when List.length rows > count -> Error "snapshot selects more facts than its up_to"
@@ -279,21 +300,24 @@ type ranked = { rows_rev : row list; count : int }
 let query (fact : Ledger.pending_fact) = keeper_id fact.fact, fact.claim
 
 (* Rank only the pending facts not ranked yet, below [size]. *)
-let rank_through ~rank ~sources pending ranked size =
+let rank_through ~rank ~sources ~previous_claims pending ranked size =
   if size <= ranked.count then Ok ranked
   else
     let fresh = List.filteri (fun index _ -> index >= ranked.count && index < size) pending in
     let* rankings = rank (List.map query fresh)
       |> Result.map_error (fun error -> Index_unavailable (Index.error_to_string error)) in
-    let rows = List.map2 (fun fact hits ->
-      { fact; neighbors = List.map (fun (ordinal, _) -> sources.(ordinal)) hits }) fresh rankings in
+    let rows = List.map2 (fun (fact : Ledger.pending_fact) hits ->
+      { fact
+      ; neighbors = List.map (fun (ordinal, _) -> sources.(ordinal)) hits
+      ; previous_claims = Option.value ~default:[] (Ledger.Fact_map.find_opt fact.fact previous_claims) })
+      fresh rankings in
     Ok { rows_rev = List.rev_append rows ranked.rows_rev; count = size }
 
 (* A probe batch records no ranking work of its own; [prepare] records the
    whole preparation's work on the batch it keeps. *)
 let unranked = { Index.index_builds = 0; indexed_rows = 0; queries_executed = 0 }
 
-let prepare ~neighbor_limit ~render ~ledger ~current ~pending ~size ~frame ~measure =
+let prepare ~neighbor_limit ~render ~ledger ~current ~previous_claims ~pending ~size ~frame ~measure =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
   if neighbor_limit < 0 then Error Invalid_limit
   else match size, pending with
@@ -305,7 +329,7 @@ let prepare ~neighbor_limit ~render ~ledger ~current ~pending ~size ~frame ~meas
       (* The oldest [prefix] facts, ranked and rendered, and the bytes the
          caller would send for them. *)
       let attempt ranked prefix =
-        let* ranked = rank_through ~rank ~sources pending ranked prefix in
+        let* ranked = rank_through ~rank ~sources ~previous_claims pending ranked prefix in
         let rows = List.take prefix (List.rev ranked.rows_rev) in
         let* batch = render_batch ~render ~ledger ~size ~index_stats:unranked rows in
         let* bytes = measure batch |> Result.map_error (fun detail -> Measure_failed detail) in

@@ -38,7 +38,7 @@ let test_classification_reopens_exact_batches_and_applies_only_selected () = wit
   let b = fact ~path:"notes/b.md" "writer" a.claim in
   let c = fact "writer" "Other pending evidence" in
   let neighbor = fact "reviewer" a.claim in
-  let full = some (requested (Request.prepare ~neighbor_limit:1 ~render ~ledger:Ledger.empty
+  let full = some (requested (Request.prepare ~previous_claims:Ledger.Fact_map.empty ~neighbor_limit:1 ~render ~ledger:Ledger.empty
       ~current:[a;b;c;neighbor] ~pending:[a;b;c] ~size:Request.Fill_frame ~frame:max_int ~measure:(fun _ -> Ok 0))) in
   let narrowed = some (requested (Request.narrow ~render ~ledger:Ledger.empty full)) in
   List.iter (fun (request_id, original) ->
@@ -68,7 +68,7 @@ let test_classification_reopens_exact_batches_and_applies_only_selected () = wit
 
 let test_pending_and_neighbor_boundaries_are_strict () =
   let a = fact "writer" "Shared original evidence" and b = fact "other" "Shared original evidence" in
-  let full = some (requested (Request.prepare ~neighbor_limit:1 ~render ~ledger:Ledger.empty
+  let full = some (requested (Request.prepare ~previous_claims:Ledger.Fact_map.empty ~neighbor_limit:1 ~render ~ledger:Ledger.empty
       ~current:[a;b] ~pending:[a] ~size:Request.Fill_frame ~frame:max_int ~measure:(fun _ -> Ok 0))) in
   let snapshot = Request.batch_to_json full in
   let refused ?(ledger = Ledger.empty) raw =

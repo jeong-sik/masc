@@ -297,7 +297,19 @@ let log_entries_of_reconciliation (detailed : Ledger.detailed_reconciliation) =
          , `Assoc [ "kind", `String "conflict_dissolved"; "conflict_id", `String conflict_id ] ))
       detailed.dissolved_conflicts
   in
-  retracted @ shrank @ dissolved
+  let carried =
+    List.map
+      (fun (c : Ledger.carried_support) ->
+         ( "claim:" ^ c.claim_id
+         , Printf.sprintf "Claim %s support moved to a revised fact of %s" c.claim_id c.keeper_id
+         , `Assoc
+             [ "kind", `String "claim_support_moved"
+             ; "claim_id", `String c.claim_id
+             ; "keeper_id", `String c.keeper_id
+             ] ))
+      detailed.carried
+  in
+  retracted @ shrank @ dissolved @ carried
 ;;
 
 let log_entries_of_assignments ~ledger (assignments : Ledger.assignment list) =
@@ -602,6 +614,7 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context
            ~render
            ~ledger
            ~current:reconciliation.current_facts
+           ~previous_claims:reconciliation.previous_claims
            ~pending
            ~size:request.size
            ~frame:max_int

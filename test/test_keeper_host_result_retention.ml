@@ -27,7 +27,7 @@ let project_with_producer ?(result_scope=None) ?(hooks=Agent_core.Hooks.empty)
     | Some read -> Host.Arrived_stimuli_reader read
     | None -> Host.Arrived_stimuli_from_workspace
   in
-  match Host.dynamic_tools ~result_scope ~base_path ~arrived_stimuli
+  match Host.dynamic_tools ~continuation_channel:None ~result_scope ~base_path ~arrived_stimuli
     ~content_transport:Runtime_official_client_tool.Mcp
     ~accepts_image_input:true ~tool_approval:None ~runtime_label:"host-result-fixture"
     ~keeper_name ~turn_count:7 ~tools:[tool] ~loading_plan
@@ -69,7 +69,7 @@ let test_screenshot_receipt_names_bytes_by_address () = with_workspace (fun base
           Llm_provider.Types.Image {media_type="image/png";
             source=Llm_provider.Types.Base64 payload}];_meta=None}) in
   let terminal_error = ref None in
-  let screenshot = match Host.dynamic_tools ~result_scope:None ~base_path
+  let screenshot = match Host.dynamic_tools ~continuation_channel:None ~result_scope:None ~base_path
       ~arrived_stimuli:Host.Arrived_stimuli_from_workspace
       ~content_transport:Runtime_official_client_tool.Mcp ~accepts_image_input:true
       ~tool_approval:None ~runtime_label:"host-result-fixture" ~keeper_name ~turn_count:7
@@ -103,7 +103,7 @@ let test_screenshot_receipt_names_bytes_by_address () = with_workspace (fun base
    tool names, so blob maintenance never expands it as an artifact manifest. *)
 let test_host_response_names_each_payload () = with_workspace (fun base_path ->
   let open Yojson.Safe.Util in
-  let producer = get (Outbox.host_producer ~base_path ~keeper_name
+  let producer = get (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
       ~runtime_label:"host-result-fixture" ~turn_count:7) in
   let respond ~min_result_bytes content content_blocks =
     get (Outbox.host_response producer ~min_result_bytes ~success:true ~content ~content_blocks) in
@@ -339,8 +339,8 @@ let test_retention_failure_preserves_authoritative_failure () = with_workspace (
      | None -> false))
 
 let test_producer_identity_and_vendor_coexistence () = with_workspace (fun base_path ->
-  let first = get (Outbox.host_producer ~base_path ~keeper_name ~runtime_label:"Claude" ~turn_count:1)
-  and replacement = get (Outbox.host_producer ~base_path ~keeper_name ~runtime_label:"Antigravity" ~turn_count:1) in
+  let first = get (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name ~runtime_label:"Claude" ~turn_count:1)
+  and replacement = get (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name ~runtime_label:"Antigravity" ~turn_count:1) in
   let retain ?(invocation_index=0) producer = get (Outbox.retain_host_result producer ~invocation_index
     ~call_id:"same-client-local-call-id" ~tool_name:"Execute" ~arguments:(Outbox.Known (`Assoc [])) ~response:(`String marker)) in
   retain first; retain first;
@@ -350,15 +350,15 @@ let test_producer_identity_and_vendor_coexistence () = with_workspace (fun base_
   check int "distinct physical invocation survives identical client id and returned bytes" 2
     (List.length (Outbox.receipt_ids (load base_path)));
   retain replacement;
-  get (Outbox.retain ~base_path ~keeper_name
+  get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
     {thread_id="actual-vendor-thread";turn_id="actual-vendor-turn";call_id="actual-vendor-call";
      tool_name="Execute";arguments=Outbox.Known (`Assoc []);response=`String "original vendor result"});
   check int "replacement host and vendor sources retain their own identities" 4
     (List.length (Outbox.receipt_ids (load base_path))))
 
 let test_shared_context_preserves_each_retained_result () = with_workspace (fun base_path ->
-  let first = get (Outbox.host_producer ~base_path ~keeper_name ~runtime_label:"client-a" ~turn_count:1)
-  and second = get (Outbox.host_producer ~base_path ~keeper_name ~runtime_label:"client-b" ~turn_count:1) in
+  let first = get (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name ~runtime_label:"client-a" ~turn_count:1)
+  and second = get (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name ~runtime_label:"client-b" ~turn_count:1) in
   let arguments = Outbox.Known (`Assoc ["page",`String (String.make 4096 'a'); "offset",`Int 0]) in
   let response = `Assoc ["ok",`Bool true; "content",`String "retained \"original\" 한글"] in
   for index = 0 to 19 do
@@ -367,7 +367,7 @@ let test_shared_context_preserves_each_retained_result () = with_workspace (fun 
   done;
   get (Outbox.retain_host_result second ~invocation_index:0 ~call_id:"reused-id"
     ~tool_name:"Read" ~arguments ~response:(`Assoc ["ok",`Bool false; "error",`String "not executed"]));
-  get (Outbox.retain ~base_path ~keeper_name
+  get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
     {thread_id="vendor-thread";turn_id="vendor-turn";call_id="vendor-call";
      tool_name="Read";arguments;response});
   let snapshot = load base_path in
@@ -420,7 +420,7 @@ let retain_old_host_image_receipt base_path ~call_id image =
       ~scope:"official_client_original_tool_result" image with
     | Ok block -> block
     | Error error -> fail (Agent_core.Error.to_string error) in
-  let producer = get (Outbox.host_producer ~base_path ~keeper_name
+  let producer = get (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
       ~runtime_label:"old-host-fixture" ~turn_count:1) in
   get (Outbox.retain_host_result producer ~invocation_index:0 ~call_id
          ~tool_name:"Screenshot" ~arguments:(Outbox.Known (`Assoc []))
@@ -436,7 +436,7 @@ let test_carrier_names_media_by_identity () = with_workspace (fun base_path ->
   let items = match Runtime_official_client_tool.project_content Codex
       ~content:"screenshot taken" ~content_blocks:(Some [image]) with
     | Ok items -> items | Error detail -> fail detail in
-  get (Outbox.retain ~base_path ~keeper_name
+  get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
     {thread_id="vendor-thread";turn_id="vendor-turn";call_id="codex-image-call";
      tool_name="Screenshot";arguments=Outbox.Known (`Assoc []);
      response=`Assoc ["id",`Int 9; "result",`Assoc ["success",`Bool true; "contentItems",`List items]]});
@@ -632,7 +632,7 @@ let test_mcp_reused_string_id_keeps_physical_invocations () = with_workspace (fu
 
 let test_host_invocation_index_validation () =
   List.iter (fun index_fields -> with_workspace (fun base_path ->
-    let producer = get (Outbox.host_producer ~base_path ~keeper_name ~runtime_label:"index-validation" ~turn_count:0) in
+    let producer = get (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name ~runtime_label:"index-validation" ~turn_count:0) in
     get (Outbox.retain_host_result producer ~invocation_index:0
       ~call_id:"call" ~tool_name:"Execute" ~arguments:(Outbox.Known (`Assoc [])) ~response:(`String marker));
     let session_path = get (Keeper_official_client_session_store.path ~base_path ~keeper_name) in
@@ -653,7 +653,7 @@ let test_host_invocation_index_validation () =
     [ []; ["host_invocation_index",`Int (-1)]; ["host_invocation_index",`String "0"];
       ["host_invocation_index",`Int 0;"host_invocation_index",`Int 1] ];
   with_workspace (fun base_path ->
-    let producer = get (Outbox.host_producer ~base_path ~keeper_name ~runtime_label:"negative-index" ~turn_count:0) in
+    let producer = get (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name ~runtime_label:"negative-index" ~turn_count:0) in
     match Outbox.retain_host_result producer ~invocation_index:(-1)
       ~call_id:"call" ~tool_name:"Execute" ~arguments:(Outbox.Known (`Assoc [])) ~response:(`String marker) with
     | Error _ -> check int "invalid producer index creates no receipt" 0
@@ -663,7 +663,7 @@ let test_host_invocation_index_validation () =
 (* A Read of a file whose line was cut inside a Korean syllable returns bytes
    that [Safe_ops.parse_json_safe] repairs to U+FFFD on every later read. *)
 let test_original_that_reads_back_different_creates_no_receipt () = with_workspace (fun base_path ->
-  let producer = get (Outbox.host_producer ~base_path ~keeper_name ~runtime_label:"invalid-utf8" ~turn_count:0) in
+  let producer = get (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name ~runtime_label:"invalid-utf8" ~turn_count:0) in
   let retain invocation_index response = Outbox.retain_host_result producer ~invocation_index
     ~call_id:"call" ~tool_name:"Read" ~arguments:(Outbox.Known (`Assoc [])) ~response in
   let cut_mid_syllable = "\xEB\xA1\x9C\xEA\xB7\xB8\xEC\x9D" in
@@ -722,10 +722,10 @@ let vendor_receipt ~call_id ~tool_name response =
 let retain_vendor_receipts ?(keeper_name = keeper_name) base_path = function
   | [] -> ()
   | first :: rest ->
-    get (Outbox.retain ~base_path ~keeper_name first);
+    get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name first);
     let directory = outbox_directory ~keeper_name base_path in
     List.iter (fun (receipt : Outbox.receipt) ->
-      let body = Yojson.Safe.to_string (Keeper_client_tool_outbox_codec.to_json receipt) in
+      let body = Yojson.Safe.to_string (Keeper_client_tool_outbox_codec.to_json ~origin:(Keeper_continuation_channel.to_yojson (Keeper_continuation_channel.unrouted "test receipt")) receipt) in
       Out_channel.with_open_gen [Open_wronly; Open_creat; Open_excl; Open_binary] 0o600
         (Filename.concat directory (sha256_hex body ^ ".json"))
         (fun channel -> Out_channel.output_string channel body)) rest
@@ -861,7 +861,7 @@ let test_carrier_step_switches_once_and_only_when_shorter () = with_workspace (f
   check_reduction "no receipts leave the refusal to the memory hook" Reprojection.Unchanged
     (Outbox.carrier_reprojection empty ~then_:memory ~refusal);
   check int "the memory hook is asked" 1 !memory_calls;
-  get (Outbox.retain ~base_path ~keeper_name
+  get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
     (vendor_receipt ~call_id:"tiny" ~tool_name:"Ping" (`String "ok")));
   let tiny_snapshot = load base_path in
   let tiny = Outbox.carrier ~base_path ~artifact_reader_available:true tiny_snapshot in
@@ -940,7 +940,7 @@ let test_address_form_keeps_base64_out () = with_workspace (fun base_path ->
   let items = match Runtime_official_client_tool.project_content Codex
       ~content:"screenshot taken" ~content_blocks:(Some [image]) with
     | Ok items -> items | Error detail -> fail detail in
-  get (Outbox.retain ~base_path ~keeper_name
+  get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
     {thread_id="vendor-thread";turn_id="vendor-turn";call_id="codex-image-call";
      tool_name="Screenshot";arguments=Outbox.Known (`Assoc []);
      response=`Assoc ["id",`Int 9; "result",`Assoc ["success",`Bool true; "contentItems",`List items]]});
@@ -1023,7 +1023,7 @@ let test_planned_marker_is_as_long_as_the_stored_one () = with_workspace (fun ba
    while the receipts it carried stay. The next run writes it again. *)
 let test_maintenance_keeps_receipt_blobs_and_the_next_run_rewrites () =
   with_workspace (fun base_path ->
-  let producer = get (Outbox.host_producer ~base_path ~keeper_name
+  let producer = get (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
       ~runtime_label:"carrier-fixture" ~turn_count:1) in
   let body = String.make 8192 'm' in
   let response = get (Outbox.host_response producer ~min_result_bytes:0 ~success:true
@@ -1071,7 +1071,7 @@ let test_run_carrier_loads_once () = with_workspace (fun base_path ->
       (`String (String.make 2048 'u'))));
   let retained = Outbox.run_carrier ~read_media:None ~base_path ~keeper_name ~artifact_reader_available:true ~viewer:Outbox.Unowned_only in
   let snapshot, carrier = get (Outbox.run_carrier_load retained) in
-  get (Outbox.retain ~base_path ~keeper_name
+  get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
     (vendor_receipt ~call_id:"run-late" ~tool_name:"Read" (`String "written after the load")));
   let later_snapshot, later_carrier = get (Outbox.run_carrier_load retained) in
   check int "the run holds the two receipts written before its first load" 2
@@ -1141,7 +1141,7 @@ let test_a_superseding_run_keeps_a_form_that_is_not_shorter () = with_workspace 
   check form "a run without receipts has nothing to switch" Outbox.Inline
     (Outbox.carrier_form none);
   check (list string) "a run without receipts carries nothing" [] (Outbox.carrier_context none);
-  get (Outbox.retain ~base_path ~keeper_name
+  get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
     (vendor_receipt ~call_id:"tiny" ~tool_name:"Ping" (`String "ok")));
   let inline = Outbox.developer_context (load base_path) in
   let _, tiny = get (superseding_load (run_of base_path)) in
@@ -1356,7 +1356,7 @@ let test_an_appended_block_is_recorded_in_the_raw_trace () = with_workspace (fun
   | records -> failf "one projection record is expected, got %d" (List.length records))
 
 let retain_readable_media base_path =
-  let producer = get (Outbox.host_producer ~base_path ~keeper_name
+  let producer = get (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
     ~runtime_label:"retained-reading-fixture" ~turn_count:1) in
   let document = "original document bytes" and audio = "original audio bytes" in
   let response = get (Outbox.host_response producer ~min_result_bytes:max_int
@@ -1507,7 +1507,7 @@ let test_later_host_attachments_are_read_after_a_history_timeout () = with_works
 
 let test_retained_readings_require_host_lineage () = with_workspace (fun base_path ->
   let response, _, _, _ = retain_readable_media base_path in
-  get (Outbox.retain ~base_path ~keeper_name
+  get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
     (vendor_receipt ~call_id:"opaque-vendor" ~tool_name:"Read" response));
   let calls = ref 0 in
   let _, read_media = retained_reader base_path
@@ -1557,7 +1557,7 @@ let test_retained_reader_cancellation_does_not_cache_partial_snapshot () = with_
 
 let test_held_producer_attachment_is_not_read () = with_workspace (fun base_path ->
   Eio.Switch.run @@ fun sw ->
-  let producer = get (Outbox.start_host_producer ~sw ~base_path ~keeper_name
+  let producer = get (Outbox.start_host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~sw ~base_path ~keeper_name
     ~runtime_label:"live-reading-producer" ~turn_count:1) in
   let response = get (Outbox.host_response producer ~min_result_bytes:max_int ~success:true ~content:"pending"
     ~content_blocks:(Some [Llm_provider.Types.Document {media_type="application/pdf";

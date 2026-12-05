@@ -81,7 +81,7 @@ let test_tool_outbox_receipts exe () = with_workspace (fun root _keepers _traces
     let path = Filename.concat directory (Codec.filename json) in
     write path (Yojson.Safe.to_string json);
     path in
-  let readable = put (Codec.to_json
+  let readable = put (Codec.to_json ~origin:(Keeper_continuation_channel.to_yojson (Keeper_continuation_channel.unrouted "test receipt"))
     { Codec.thread_id = "thread"; turn_id = "turn"; call_id = "call-current"
     ; tool_name = "Execute"; arguments = Codec.Known call_arguments
     ; response = `Assoc ["outcome", `String "completed"] }) in
@@ -94,7 +94,8 @@ let test_tool_outbox_receipts exe () = with_workspace (fun root _keepers _traces
     [ "thread_id", `String "thread"; "turn_id", `String "turn"
     ; "call_id", `String "call-earlier"; "tool_name", `String "Execute"
     ; "arguments", call_arguments
-    ; "response", `Assoc ["outcome", `String "completed"] ] in
+    ; "response", `Assoc ["outcome", `String "completed"]
+    ; "origin", (Keeper_continuation_channel.to_yojson (Keeper_continuation_channel.unrouted "test receipt")) ] in
   let refused = put earlier in
   let status, output = invoke exe root in
   check bool ("a receipt this build cannot read stops deployment: " ^ output) true
@@ -105,7 +106,22 @@ let test_tool_outbox_receipts exe () = with_workspace (fun root _keepers _traces
     (String_util.contains_substring output (refused ^ ": invalid tool outbox arguments"));
   check string "the refused receipt is left as it was" (Yojson.Safe.to_string earlier)
     (read refused);
-  check bool "the readable receipt is still there" true (Sys.file_exists readable))
+  check bool "the readable receipt is still there" true (Sys.file_exists readable);
+  (* #57328: a receipt written before [origin] existed has the old key set. The
+     report keeps the first refusal only, so it is checked alone. *)
+  Sys.remove refused;
+  let before_origin = `Assoc
+    [ "thread_id", `String "thread"; "turn_id", `String "turn"
+    ; "call_id", `String "call-before-origin"; "tool_name", `String "Execute"
+    ; "arguments", `Assoc ["known", call_arguments]
+    ; "response", `Assoc ["outcome", `String "completed"] ] in
+  let refused_without_origin = put before_origin in
+  let status, output = invoke exe root in
+  check bool ("a receipt without an origin stops deployment: " ^ output) true
+    (status <> Unix.WEXITED 0);
+  check bool ("the refusal names its key set: " ^ output) true
+    (String_util.contains_substring output
+       (refused_without_origin ^ ": invalid tool outbox fields")))
 
 (* #48087: #47996 made [audience] required on a Board stimulus and the deploy
    check did not read the reaction ledger. An ACK row carries the transition

@@ -226,7 +226,7 @@ let test_notify_resumes_the_waiting_task () =
     let task = start_waiting_task ~sw ~clock config ~request_ids:[ request_id ] in
     notify config;
     check int "no receipt yet: nothing resumed" 1 !(task.attempts);
-    get (Outbox.retain ~base_path:config.base_path ~keeper_name (receipt_for ~request_id));
+    get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path:config.base_path ~keeper_name (receipt_for ~request_id));
     check bool "the owner's run reads it" true
       (outbox_has config ~viewer:(Outbox.Owner_and_unowned task.scope) request_id);
     check bool "another run does not" false
@@ -241,7 +241,7 @@ let test_arrived_is_safe_to_repeat () =
   with_workspace (fun ~sw ~clock config ->
     let request_id = "kmsg-repeated" in
     let task = start_waiting_task ~sw ~clock config ~request_ids:[ request_id ] in
-    get (Outbox.retain ~base_path:config.base_path ~keeper_name (receipt_for ~request_id));
+    get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path:config.base_path ~keeper_name (receipt_for ~request_id));
     get (Keeper_receipt_wait_resolution.arrived ~base_path:config.base_path ~keeper_name);
     get (Keeper_receipt_wait_resolution.arrived ~base_path:config.base_path ~keeper_name);
     await ~clock task.finished;
@@ -267,14 +267,14 @@ let test_a_task_waits_for_every_request () =
     let task = start_waiting_task ~sw ~clock config ~request_ids:[ first; second ] in
     check (list string) "both requests are owned and pending" [ first; second ]
       (pending_requests config);
-    get (Outbox.retain ~base_path:config.base_path ~keeper_name (receipt_for ~request_id:first));
+    get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path:config.base_path ~keeper_name (receipt_for ~request_id:first));
     notify config;
     check int "one receipt is not enough" 1 !(task.attempts);
     check (list string) "the other request is still pending" [ second ]
       (pending_requests config);
     check bool "the first receipt is hidden from other runs" false
       (outbox_has config ~viewer:Outbox.Unowned_only first);
-    get (Outbox.retain ~base_path:config.base_path ~keeper_name (receipt_for ~request_id:second));
+    get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path:config.base_path ~keeper_name (receipt_for ~request_id:second));
     check bool "the second receipt is hidden from other runs" false
       (outbox_has config ~viewer:Outbox.Unowned_only second);
     notify config;
@@ -419,7 +419,7 @@ let settle_lost config ~request_id ~writes =
        ~request_id
        ~retain:(fun () ->
          incr writes;
-         Keeper_execute_background.retain_source_lost_receipt
+         Keeper_execute_background.retain_source_lost_receipt ~origin:(Keeper_continuation_channel.unrouted "test receipt")
            ~base_path:config.base_path
            ~keeper_name
            ~request_id
@@ -430,7 +430,7 @@ let test_a_late_sweep_after_the_receipt_was_consumed_writes_nothing () =
   with_workspace (fun ~sw ~clock config ->
     let request_id = "kmsg-consumed" in
     let task = start_waiting_task ~sw ~clock config ~request_ids:[ request_id ] in
-    get (Outbox.retain ~base_path:config.base_path ~keeper_name (receipt_for ~request_id));
+    get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path:config.base_path ~keeper_name (receipt_for ~request_id));
     notify config;
     await ~clock task.finished;
     get
@@ -460,7 +460,7 @@ let test_a_late_sweep_while_the_resumed_run_works_writes_nothing () =
     let task =
       start_waiting_task ~hold_resume:release ~sw ~clock config ~request_ids:[ request_id ]
     in
-    get (Outbox.retain ~base_path:config.base_path ~keeper_name (receipt_for ~request_id));
+    get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path:config.base_path ~keeper_name (receipt_for ~request_id));
     notify config;
     await ~clock task.resumed;
     get

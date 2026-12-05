@@ -2850,7 +2850,7 @@ let test_original_result_survives_a_vendor_session_change () =
                  | Some pending -> Keeper_client_tool_outbox.settle_consumption pending
                      ~stop_reason:result.Runtime_agent.stop_reason |> get)
               | Error error -> fail (Agent_core.Error.to_string error) in
-            let retain turn_id value = Keeper_client_tool_outbox.retain ~base_path ~keeper_name
+            let retain turn_id value = Keeper_client_tool_outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
               {thread_id="original-codex-session";turn_id;call_id="original-call";
                tool_name="Execute";arguments=Keeper_client_tool_outbox.Known (`String "original-effect-no-replay");response=`String value}
               |> get in

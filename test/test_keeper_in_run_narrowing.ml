@@ -180,7 +180,7 @@ let with_turn ?(receipts = []) ?(reader = false) ?(counting = Per_byte) ~window 
   let config = Workspace.default_config base_path in
   ignore (Workspace.init config ~agent_name:(Some keeper_name));
   List.iteri (fun index body ->
-    get (Outbox.retain ~base_path ~keeper_name
+    get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
       {thread_id="retained-thread";turn_id="retained-turn";
        call_id=Printf.sprintf "retained-call-%d" index;tool_name="Read";
        arguments=Outbox.Known (`String "no-effect-replay");

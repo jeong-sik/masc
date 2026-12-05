@@ -2330,7 +2330,14 @@ let arrived_stimuli_of_input_source = function
   | Keeper_request_source.Keeper_history _ -> Arrived_stimuli_from_workspace
 ;;
 
-let dynamic_tools ~result_scope ?base_path ~arrived_stimuli ~content_transport ~accepts_image_input ~tool_approval ~runtime_label
+let tool_result_origin = function
+  | Some channel -> channel
+  | None ->
+    Keeper_continuation_channel.unrouted
+      "the turn that ran this tool had no originating channel"
+;;
+
+let dynamic_tools ~result_scope ?base_path ~continuation_channel ~arrived_stimuli ~content_transport ~accepts_image_input ~tool_approval ~runtime_label
     ~keeper_name ~turn_count ~tools ~loading_plan
     ~hooks ~event_bus ~context_injector ~context ~terminal_effect_state
     ~terminal_error ~pre_tool_rejects
@@ -2352,8 +2359,10 @@ let dynamic_tools ~result_scope ?base_path ~arrived_stimuli ~content_transport ~
         let producer = match scope with
           | None -> Keeper_client_tool_outbox.host_producer
               ~base_path ~keeper_name ~runtime_label ~turn_count
+              ~origin:(tool_result_origin continuation_channel)
           | Some sw -> Keeper_client_tool_outbox.start_host_producer
-              ~sw ~base_path ~keeper_name ~runtime_label ~turn_count in
+              ~sw ~base_path ~keeper_name ~runtime_label ~turn_count
+              ~origin:(tool_result_origin continuation_channel) in
         producer |> Result.map Option.some
         |> Result.map_error (config_error ~field:"tool_result_producer") in
     let next_dynamic_invocation_index = Atomic.make 0 in

@@ -216,7 +216,7 @@ let test_ended_run_is_waited_for_only_while_its_receipt_is_there () =
       "an ended run with no receipt"
       (call config (args request_id));
     get
-      (Outbox.retain
+      (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt")
          ~base_path
          ~keeper_name
          (Background.receipt_of_unfinished
@@ -332,7 +332,7 @@ let test_an_ended_schedule_is_waited_for_only_while_its_receipt_is_there () =
       "an ended wake with no receipt"
       (call config (schedule_args "sched-ended"));
     get
-      (Outbox.retain
+      (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt")
          ~base_path
          ~keeper_name
          (Keeper_schedule_receipt.receipt
@@ -355,7 +355,7 @@ let test_a_receipt_under_the_schedule_id_is_not_the_schedules () =
       ~delivery:"receipt" ~receipt_key:(Some (receipt_key_of "sched-again"));
     cancel_schedule config ~schedule_id:"sched-again";
     get
-      (Outbox.retain
+      (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt")
          ~base_path
          ~keeper_name
          { Outbox.thread_id = "execute_background"
@@ -370,7 +370,7 @@ let test_a_receipt_under_the_schedule_id_is_not_the_schedules () =
       "an ended wake whose outbox holds only another producer's receipt"
       (call config (schedule_args "sched-again"));
     get
-      (Outbox.retain
+      (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt")
          ~base_path
          ~keeper_name
          (Keeper_schedule_receipt.receipt
@@ -478,7 +478,7 @@ let test_every_accepted_wait_is_kept () =
     in
     wait_until_ended ~clock ~base_path ended;
     get
-      (Outbox.retain
+      (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt")
          ~base_path
          ~keeper_name
          (Background.receipt_of_unfinished

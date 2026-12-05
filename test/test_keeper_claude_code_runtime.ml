@@ -7242,7 +7242,7 @@ let test_original_outbox_result_is_delivered_on_start_and_resume () =
     Fun.protect ~finally:Fs_compat.clear_fs f) in
   let get = function Ok value -> value | Error detail -> fail detail in
   let retain turn_id value = store (fun () ->
-    Keeper_client_tool_outbox.retain ~base_path ~keeper_name
+    Keeper_client_tool_outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
       {thread_id="original-codex-session";turn_id;call_id="original-call";
        tool_name="Execute";arguments=Keeper_client_tool_outbox.Known (`String "original-effect-no-replay");response=`String value}
     |> get) in
@@ -7297,7 +7297,7 @@ let test_rejecting_keeper_accept_preserves_loaded_and_new_originals () =
     (fun _ -> incr effects;
       Ok {Agent_core.Types.content="MASC_TOOL_RESULT";content_blocks=None;_meta=None}) in
   Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
-    store (fun () -> Keeper_client_tool_outbox.retain ~base_path ~keeper_name
+    store (fun () -> Keeper_client_tool_outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
       {thread_id="previous-thread";turn_id="previous-turn";call_id="previous-call";
        tool_name="Execute";arguments=Keeper_client_tool_outbox.Known (`String "no-effect-replay");
        response=`String "PREVIOUS_ORIGINAL_RESULT"} |> get);
@@ -7348,7 +7348,7 @@ module Retained_overflow = struct
   let indices = List.init 6 Fun.id
 
   let retain base_path = store (fun () -> List.iter (fun index ->
-    Keeper_client_tool_outbox.retain ~base_path ~keeper_name
+    Keeper_client_tool_outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
       {thread_id="overflow-thread";turn_id="overflow-turn";
        call_id=Printf.sprintf "overflow-call-%d" index;tool_name="Read";
        arguments=Keeper_client_tool_outbox.Known (`String "no-effect-replay");

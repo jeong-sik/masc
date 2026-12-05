@@ -87,7 +87,7 @@ let project ~arrived_stimuli ~result_scope ~base_path =
   let tool = Agent_core.Tool.create ~name:"CompleteEffect" ~description:"Complete an effect once"
       ~parameters:[]
       (fun _ -> Ok {Agent_core.Types.content=tool_text;content_blocks=None;_meta=None}) in
-  match Host.dynamic_tools ~result_scope:(Some result_scope) ~base_path ~arrived_stimuli
+  match Host.dynamic_tools ~continuation_channel:None ~result_scope:(Some result_scope) ~base_path ~arrived_stimuli
     ~content_transport:Runtime_official_client_tool.Mcp
     ~accepts_image_input:true ~tool_approval:None ~runtime_label:"arrived-preview-fixture"
     ~keeper_name ~turn_count:7 ~tools:[tool] ~loading_plan:Host.All_on_demand

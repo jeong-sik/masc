@@ -91,6 +91,7 @@ module For_testing : sig
 end
 
 val run :
+  ?continuation_channel:Keeper_continuation_channel.t ->
   ?on_guidance_prepared:(unit -> (unit, Agent_core.Error.t) result) ->
   input_source:Keeper_request_source.t ->
   media_store:Agent_core.History.media_store ->

@@ -439,6 +439,7 @@ type runtime_attempt =
 
     This is not a nested Agent-call entry point. *)
 val run_named :
+  ?continuation_channel:Keeper_continuation_channel.t ->
   runtime_id:string ->
   ?keeper_name:string ->
   walk_owner:walk_owner ->

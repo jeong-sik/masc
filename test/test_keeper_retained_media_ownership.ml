@@ -84,7 +84,7 @@ let test_ack_preserves_original_media () =
   in
   let producer =
     require
-      (Outbox.host_producer
+      (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt")
          ~base_path ~keeper_name ~runtime_label:"retained-ownership-fixture" ~turn_count:1)
   in
   let response =
@@ -155,7 +155,7 @@ let with_fixture f =
   let base_path = Filename.temp_dir "retained-owner-fault-" "" in
   Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree base_path);
   let keeper_name = "retained-media-owner" in
-  let producer = require (Outbox.host_producer ~base_path ~keeper_name
+  let producer = require (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
     ~runtime_label:"retained-ownership-fixture" ~turn_count:1) in
   let originals = [ "%PDF-1.4\noriginal bytes\n"; "RIFF original audio bytes" ] in
   let blocks = List.map2

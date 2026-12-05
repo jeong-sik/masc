@@ -18,14 +18,14 @@ let test_same_process_owner_and_independent_result () = with_workspace (fun base
   Eio_main.run (fun env ->
     Fs_compat.set_fs env#fs;
     Eio.Switch.run (fun sw ->
-      let producer = get (Outbox.start_host_producer ~sw ~base_path ~keeper_name
+      let producer = get (Outbox.start_host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~sw ~base_path ~keeper_name
         ~runtime_label:"active-producer" ~turn_count:1) in
       retain producer;
       check (list string) "own live result is not a wake or consumption source" [] (ids base_path);
       let independent : Outbox.receipt =
         {thread_id="finished-vendor";turn_id="finished-turn";call_id="other-original";
          tool_name="independent";arguments=Outbox.Known (`Assoc []);response=`String "independent-result"} in
-      get (Outbox.retain ~base_path ~keeper_name independent);
+      get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name independent);
       let ready = load base_path in
       check int "independent result remains available" 1 (List.length (Outbox.receipt_ids ready));
       get (Outbox.acknowledge ready);
@@ -44,7 +44,7 @@ let test_cancellation_releases_owner_without_consuming () = with_workspace (fun 
     Eio_main.run (fun env ->
       Fs_compat.set_fs env#fs;
       Eio.Switch.run (fun sw ->
-        let producer = get (Outbox.start_host_producer ~sw ~base_path ~keeper_name
+        let producer = get (Outbox.start_host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~sw ~base_path ~keeper_name
           ~runtime_label:"cancelled-producer" ~turn_count:2) in
         retain producer;
         check (list string) "producer is active before cancellation" [] (ids base_path);
@@ -66,7 +66,7 @@ let test_cancelled_owner_excludes_results_until_protected_worker_drains () = wit
     Eio.Fiber.fork ~sw:outer_scope (fun () ->
       let original_interrupt =
         match Eio.Switch.run (fun owner_scope ->
-            let producer = get (Outbox.start_host_producer ~sw:owner_scope ~base_path ~keeper_name
+            let producer = get (Outbox.start_host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~sw:owner_scope ~base_path ~keeper_name
               ~runtime_label:"protected-settlement-producer" ~turn_count:3) in
             Eio.Fiber.fork ~sw:owner_scope (fun () ->
               Eio.Promise.resolve signal_worker_ready ();
@@ -109,7 +109,7 @@ let test_result_written_after_switch_release_loads () = with_workspace (fun base
   Eio_main.run (fun env ->
     Fs_compat.set_fs env#fs;
     let producer = Eio.Switch.run (fun sw ->
-      get (Outbox.start_host_producer ~sw ~base_path ~keeper_name
+      get (Outbox.start_host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~sw ~base_path ~keeper_name
         ~runtime_label:"outlived-turn-producer" ~turn_count:1)) in
     retain producer;
     let ready = load base_path in
@@ -131,7 +131,7 @@ let test_projected_call_after_its_turn_ended_reaches_the_next_turn () =
             content_blocks=None;_meta=None}) in
       let terminal_error = ref None in
       let tool = Eio.Switch.run (fun result_scope ->
-        match Keeper_official_client_host.dynamic_tools ~result_scope:(Some result_scope)
+        match Keeper_official_client_host.dynamic_tools ~continuation_channel:None ~result_scope:(Some result_scope)
             ~base_path ~arrived_stimuli:Keeper_official_client_host.Arrived_stimuli_disabled
             ~content_transport:Runtime_official_client_tool.Mcp ~accepts_image_input:true
             ~tool_approval:None ~runtime_label:"outlived-turn-host" ~keeper_name ~turn_count:1

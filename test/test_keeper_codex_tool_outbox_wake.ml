@@ -48,7 +48,7 @@ let receipt turn_id : Keeper_client_tool_outbox.receipt =
    response=`String "private-completed-result"}
 
 let retain config result =
-  get (Keeper_client_tool_outbox.retain ~base_path:config.Workspace.base_path ~keeper_name result)
+  get (Keeper_client_tool_outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path:config.Workspace.base_path ~keeper_name result)
 let snapshot config =
   get (Keeper_client_tool_outbox.load ~base_path:config.Workspace.base_path ~keeper_name ~viewer:Keeper_client_tool_outbox.Every_receipt)
 let pending config =

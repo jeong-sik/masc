@@ -62,7 +62,7 @@ let waitable_run ~base_path ~keeper_name request_id =
       ( Tool_result.Workflow_rejection
       , "No background run of this Keeper has this request_id." )
   | Keeper_msg_async.Found entry ->
-    (match Keeper_execute_background.request_arguments entry with
+    (match Keeper_execute_background.request entry with
      | None ->
        Error
          ( Tool_result.Workflow_rejection

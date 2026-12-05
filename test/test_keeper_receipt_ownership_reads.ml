@@ -41,7 +41,7 @@ let with_workspace f =
 
 let retain base_path request_id =
   get
-    (Outbox.retain
+    (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt")
        ~base_path
        ~keeper_name
        (Background.receipt_of_unfinished

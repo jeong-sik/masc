@@ -1683,6 +1683,15 @@ let a_person_keeps_keepers_over_mcp () =
          owner
          "masc_my_keeper_assign"
          ~arguments:(`Assoc [ "runtime_id", `String "account-1.claude-sonnet-5-5"; "keeper_id", `String "keeper-1" ]));
+    let readers value = `Assoc [ "keeper_id", `String "keeper-1"; "readers", `String value ] in
+    check
+      "its owner puts the Keeper in the shared pool"
+      ("false", {|{"keeper_id":"keeper-1","readers":"shared_pool","record":"set"}|})
+      (result owner "masc_my_keeper_readers" ~arguments:(readers "shared_pool"));
+    check
+      "and takes it out"
+      ("false", {|{"keeper_id":"keeper-1","readers":"owner_only","record":"set"}|})
+      (result owner "masc_my_keeper_readers" ~arguments:(readers "owner_only"));
     let listed =
       listed_keepers t (user_of t admin) [ "keeper-1", Some "account-1.claude-sonnet-5-5" ]
     in
@@ -1704,6 +1713,10 @@ let a_person_keeps_keepers_over_mcp () =
       "and gives the first person's Keeper no Runtime"
       ("true", error_json "No Keeper of yours has this name.")
       (result theirs "masc_my_keeper_assign" ~arguments:give_the_first_runtime);
+    check
+      "nor puts it in the shared pool"
+      ("true", error_json "No Keeper of yours has this name.")
+      (result theirs "masc_my_keeper_readers" ~arguments:(readers "shared_pool"));
     (* A Keeper name is a person's own (issue #51073). *)
     check
       "they make a Keeper of the same name"

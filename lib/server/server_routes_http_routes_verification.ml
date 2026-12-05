@@ -424,7 +424,7 @@ let add_routes router =
            Http.Request.read_body_async reqd (fun body ->
              commit_goal_confirmation_body ~config:(Mcp_server.workspace_config state)
                ~operator_id body |> respond_goal_confirmation ~cors reqd))
-  |> Server_route.get Server_route.Public_read "/api/v1/verification/requests" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/verification/requests" (fun state req reqd ->
          let request = req in let task_id = trimmed_query_param req "task_id" in
          let limit =
            match trimmed_query_param req "limit" with
@@ -503,16 +503,16 @@ let add_routes router =
             in
             Http.Response.json_value ~compress:true ~request:req json reqd)
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/verification/summary" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/verification/summary" (fun state req reqd ->
          let base_path = (Mcp_server.workspace_config state).base_path in
          let json = Dashboard_verification.summary_json ~base_path () in
          Http.Response.json_value ~compress:true ~request:req json reqd
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/verification/specs" (fun _state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/verification/specs" (fun _state req reqd ->
          let json = Dashboard_tla_specs.specs_json () in
          Http.Response.json_value ~compress:true ~request:req json reqd
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/verification/tlc-results" (fun _state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/verification/tlc-results" (fun _state req reqd ->
          let json = Dashboard_tla_specs.tlc_results_json () in
          Http.Response.json_value ~compress:true ~request:req json reqd
        )

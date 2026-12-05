@@ -161,7 +161,7 @@ let add_routes router =
   router
   |> Server_route.get operator "/api/v1/music/capabilities" capabilities
   |> Server_route.post operator "/api/v1/music/command" command
-  |> Server_route.prefix_get Server_route.Public_read_open_when_strict "/api/v1/music/assets/" asset
+  |> Server_route.prefix_get Server_route.Ready_read_anyone "/api/v1/music/assets/" asset
 
 module For_testing = struct
   let matches_workspace_manifest = matches_workspace_manifest

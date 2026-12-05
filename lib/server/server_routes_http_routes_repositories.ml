@@ -635,14 +635,14 @@ let handle_discover_repositories state _agent_name req reqd =
 
 let add_routes router =
   router
-  |> Server_route.get Server_route.Public_read "/api/v1/repositories" handle_list_repositories
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/repositories" handle_list_repositories
   (* Exact, so it is found before the [/:id] prefix route below. *)
-  |> Server_route.get Server_route.Public_read "/api/v1/repositories/pulls" (fun _state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/repositories/pulls" (fun _state req reqd ->
            Http.Response.json_value ~request:req
              (Repository_pulls.snapshot_to_yojson
                 (Repository_pulls.current ()))
              reqd)
-  |> Server_route.prefix_get Server_route.Public_read repositories_prefix handle_get_repository_path
+  |> Server_route.prefix_get Server_route.Ready_read_signed_in repositories_prefix handle_get_repository_path
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/repositories" handle_add_repository
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/repositories/discover" handle_discover_repositories
   |> Server_route.prefix_delete (Server_route.Token_permission Masc_domain.CanAdmin) repositories_prefix handle_remove_repository

@@ -51,7 +51,15 @@ type goal = Goal_document.goal = {
   updated_at : string;
 }
 (** A workspace-shared goal. Creation and transition actors are event
-    provenance. [priority] is clamped to [1..5] on every write. *)
+    provenance. [priority] is {!min_priority} (listed first) to
+    {!max_priority}: a write outside it is {!Rejected} and a stored row
+    outside it does not decode. *)
+
+val min_priority : int
+val max_priority : int
+
+val priority_in_range : int -> bool
+(** Whether an int is a Goal priority. *)
 
 type criterion = Criterion of {
   revision : string;
@@ -404,6 +412,8 @@ val upsert_goal_with_events :
     - [Set_due_date] with a value that {!Goal_due.read} cannot read, on both
       creation and update. Nothing is written. [Keep_due_date] (the default)
       preserves the stored date, and [Clear_due_date] removes it.
+    - [priority] outside {!priority_in_range}, on both creation and update.
+      Nothing is written; the value is not moved to the nearest bound.
     - [measure] and a non-blank [procedure] are both required
       whenever the upsert creates a new row — including an explicit
       previously-unknown [id]. The create/update split is decided inside the

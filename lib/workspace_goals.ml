@@ -107,16 +107,24 @@ let parse_optional_priority args field =
   match Json_util.assoc_member_opt field args with
   | None | Some `Null -> Ok None
   | Some (`Int n) ->
-    if n < 1 || n > 5
-    then
+    if Goal_store.priority_in_range n
+    then Ok (Some n)
+    else
       Error
         { field
-        ; constraint_violated = Min_int 1
-        ; message = "priority must be between 1 and 5"
-        ; expected = Some "1..5"
+        ; constraint_violated =
+            (if n < Goal_store.min_priority
+             then Min_int Goal_store.min_priority
+             else Max_int Goal_store.max_priority)
+        ; message =
+            Printf.sprintf
+              "priority must be between %d and %d"
+              Goal_store.min_priority
+              Goal_store.max_priority
+        ; expected =
+            Some (Printf.sprintf "%d..%d" Goal_store.min_priority Goal_store.max_priority)
         ; received = Some (Int.to_string n)
         }
-    else Ok (Some n)
   | Some json ->
     Error
       (make_type_field_error

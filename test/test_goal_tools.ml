@@ -424,6 +424,59 @@ let test_goal_list_rejects_status_filter () =
   | [] -> fail "expected status field error"
 ;;
 
+(* The tool names the field and the range before the store is asked. *)
+let test_goal_upsert_refuses_out_of_range_priority () =
+  with_workspace
+  @@ fun config ->
+  List.iter
+    (fun (priority, constraint_violated) ->
+       let error_json =
+         expect_error
+           (Tool_workspace.dispatch
+              (workspace_ctx config)
+              ~name:"masc_goal_upsert"
+              ~args:
+                (`Assoc
+                    [ "title", `String "Measured service"
+                    ; "measure", Goal_measure.to_yojson (Goal_measure_fixture.done_when "1")
+                    ; "procedure", `String "p99"
+                    ; "priority", `Int priority
+                    ]))
+       in
+       check
+         string
+         "an out-of-range priority is a validation error"
+         "validation_error"
+         (get_string_field error_json "error_code");
+       (match
+          Yojson.Safe.Util.member "field_errors" error_json |> Yojson.Safe.Util.to_list
+        with
+        | field_error :: _ ->
+          check string "field" "priority" (get_string_field field_error "field");
+          check
+            string
+            "the bound the value is beyond"
+            constraint_violated
+            (get_string_field field_error "constraint");
+          check
+            string
+            "message"
+            "priority must be between 1 and 5"
+            (get_string_field field_error "message");
+          check string "expected range" "1..5" (get_string_field field_error "expected");
+          check
+            string
+            "received value"
+            (Int.to_string priority)
+            (get_string_field field_error "received")
+        | [] -> fail "expected a priority field error");
+       match Goal_store.list_goals_result config () with
+       | Ok [] -> ()
+       | Ok goals -> fail (Printf.sprintf "%d goal(s) were stored" (List.length goals))
+       | Error _ -> fail "the Goal store became unreadable")
+    [ 0, "min_int(1)"; 6, "max_int(5)" ]
+;;
+
 let test_goal_creation_emits_an_event () =
   with_workspace
   @@ fun config ->
@@ -1569,6 +1622,10 @@ let () =
             "list rejects status filter"
             `Quick
             test_goal_list_rejects_status_filter
+        ; test_case
+            "upsert refuses an out-of-range priority"
+            `Quick
+            test_goal_upsert_refuses_out_of_range_priority
         ; test_case "list returns short rows" `Quick test_goal_list_returns_short_rows
         ; test_case "list detailed returns whole rows" `Quick
             test_goal_list_detailed_returns_whole_rows

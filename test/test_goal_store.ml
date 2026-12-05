@@ -627,12 +627,8 @@ let test_phaseless_row_no_longer_decodes () =
   | Goal_store.Missing_after_init | Goal_store.Unreadable _ | Goal_store.Nonregular _ | Goal_store.Not_json _ ->
     fail "a phase-less row must be a schema rejection"
 
-let test_priorityless_row_no_longer_decodes () =
-  with_workspace @@ fun config ->
-  (* Same contract as phase (#23901): a row without an int [priority] is a
-     decode error, not a silent 3 — a silent default would dress a corrupt
-     row up as a plausible medium-priority goal. The live store was
-     measured at zero such rows (2026-09-02, 79 goals). *)
+(* A store of one row that is complete except for what [priority] gives. *)
+let write_store_with_row_priority config priority =
   Workspace.write_json config (Goal_store.goals_path config)
     (`Assoc
       [
@@ -642,26 +638,55 @@ let test_priorityless_row_no_longer_decodes () =
           `List
             [
               `Assoc
-                [
-                  ("id", `String "no-priority");
-                  ("criterion_revision", `String "fixture-revision");
-                  ("title", `String "Priority-less row");
-                  ("measure", Goal_measure.to_yojson Goal_measure_fixture.measure);
-                  ("procedure", `String "tests");
-                  ("due_date", `Null);
-                  ("phase", `String "Executing");
-                  ("last_review_note", `Null);
-                  ("last_review_at", `Null);
-                  ("created_at", `String (iso_now ()));
-                  ("updated_at", `String (iso_now ()));
-                ];
+                ([
+                   ("id", `String "priority-row");
+                   ("criterion_revision", `String "fixture-revision");
+                   ("title", `String "Priority row");
+                   ("measure", Goal_measure.to_yojson Goal_measure_fixture.measure);
+                   ("procedure", `String "tests");
+                   ("due_date", `Null);
+                   ("phase", `String "Executing");
+                   ("last_review_note", `Null);
+                   ("last_review_at", `Null);
+                   ("created_at", `String (iso_now ()));
+                   ("updated_at", `String (iso_now ()));
+                 ]
+                 @ priority);
             ] );
-      ]);
+      ])
+
+let check_rejected_on_priority label config =
   match (unavailable config).reason with
   | Goal_store.Schema_rejected { field; _ } ->
-    check string "priority-less store rejected on the priority member" "priority" field
+    check string (label ^ " is rejected on the priority member") "priority" field
   | Goal_store.Missing_after_init | Goal_store.Unreadable _ | Goal_store.Nonregular _ | Goal_store.Not_json _ ->
-    fail "a priority-less row must be a schema rejection"
+    fail (label ^ " must be a schema rejection")
+
+let test_priorityless_row_no_longer_decodes () =
+  with_workspace @@ fun config ->
+  (* Same contract as phase (#23901): a row without an int [priority] is a
+     decode error, not a silent 3 — a silent default would dress a corrupt
+     row up as a plausible medium-priority goal. The live store was
+     measured at zero such rows (2026-09-02, 79 goals). *)
+  write_store_with_row_priority config [];
+  check_rejected_on_priority "a priority-less row" config
+
+(* An int outside the range is the same corrupt row: reading 9 as 5 shows a
+   priority nobody wrote, and the next write would store it. The bounds are
+   priorities and decode as written. *)
+let test_out_of_range_priority_row_does_not_decode () =
+  List.iter (fun priority ->
+    with_workspace @@ fun config ->
+    write_store_with_row_priority config [ "priority", `Int priority ];
+    check_rejected_on_priority (Printf.sprintf "a row with priority %d" priority) config)
+    [ Goal_store.min_priority - 1; Goal_store.max_priority + 1; -1; 99 ];
+  List.iter (fun priority ->
+    with_workspace @@ fun config ->
+    write_store_with_row_priority config [ "priority", `Int priority ];
+    match (available config).goals with
+    | [ goal ] -> check int "a bound decodes as written" priority goal.priority
+    | goals -> fail (Printf.sprintf "expected one goal, read %d" (List.length goals)))
+    [ Goal_store.min_priority; Goal_store.max_priority ]
 
 (* A goal in [phase], for fixtures. Creation makes Executing goals; the
    phase is then seeded through a Goal transaction. *)
@@ -875,6 +900,46 @@ let upsert_exn config ?id ?title ?measure ?procedure ?due_date ?priority () =
   match Goal_store.upsert_goal_with_events ~actor:"test" config ?id ?title ?measure ?procedure ?due_date ?priority () with
   | Ok (goal, _, _) -> goal
   | Error error -> fail (write_error_msg error)
+
+(* The store refuses a priority outside the range on creation and on update,
+   and writes nothing: it does not store the nearest bound. *)
+let test_out_of_range_priority_write_is_refused () =
+  with_workspace @@ fun config ->
+  let measure = Goal_measure_fixture.done_when "400ms" in
+  let created =
+    upsert_exn config ~title:"Measured service" ~measure ~procedure:"p99" ~priority:2 () in
+  let primary = Goal_store.goals_path config in
+  let mirror = goals_recovery_path config in
+  let before = Fs_compat.load_file primary, Fs_compat.load_file mirror in
+  List.iter (fun priority ->
+    let attempts =
+      [ "an update", (fun () ->
+          Goal_store.upsert_goal_with_events config ~actor:"editor"
+            ~id:created.id ~priority ());
+        "a creation", (fun () ->
+          Goal_store.upsert_goal_with_events config ~actor:"editor"
+            ~title:"Another service" ~measure ~procedure:"p99" ~priority ()) ] in
+    List.iter (fun (label, attempt) ->
+      (match attempt () with
+       | Error (Goal_store.Rejected detail) ->
+         check string "the refusal names the range and the value"
+           (Printf.sprintf "priority must be an integer from 1 to 5, got %d" priority)
+           detail
+       | Error error -> fail (write_error_msg error)
+       | Ok _ -> fail (Printf.sprintf "%s with priority %d was accepted" label priority));
+      check string "the refusal leaves the primary as it was"
+        (fst before) (Fs_compat.load_file primary);
+      check string "the refusal leaves the recovery mirror as it was"
+        (snd before) (Fs_compat.load_file mirror))
+      attempts)
+    [ Goal_store.min_priority - 1; Goal_store.max_priority + 1; -1; 99 ];
+  List.iter (fun priority ->
+    let updated = upsert_exn config ~id:created.id ~priority () in
+    check int "a bound is returned as given" priority updated.priority;
+    match (available config).goals with
+    | [ stored ] -> check int "a bound is stored as given" priority stored.priority
+    | goals -> fail (Printf.sprintf "expected one goal, read %d" (List.length goals)))
+    [ Goal_store.max_priority; Goal_store.min_priority ]
 
 let test_blank_criterion_edits_preserve_store_and_outbox () =
   List.iter (fun phase ->
@@ -2387,6 +2452,10 @@ let () =
             test_phaseless_row_no_longer_decodes;
           test_case "priority-less row no longer decodes" `Quick
             test_priorityless_row_no_longer_decodes;
+          test_case "out-of-range priority row does not decode" `Quick
+            test_out_of_range_priority_row_does_not_decode;
+          test_case "out-of-range priority write is refused" `Quick
+            test_out_of_range_priority_write_is_refused;
           test_case "dropped phase serializes without status" `Quick
             test_dropped_phase_serializes_without_status;
           test_case "list_goals filters by phase" `Quick

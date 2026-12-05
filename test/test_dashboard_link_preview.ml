@@ -63,9 +63,32 @@ let test_image_url_detection () =
   check bool "png is image" true
     (Server_dashboard_http_link_preview.infer_image_url
        "https://example.com/demo.png");
+  check bool "the extension belongs to the path" true
+    (Server_dashboard_http_link_preview.infer_image_url
+       "https://example.com/demo.avif?width=320");
   check bool "html is not image" false
     (Server_dashboard_http_link_preview.infer_image_url
        "https://example.com/page.html")
+
+let test_structured_open_graph () =
+  let html =
+    {|<head>
+        <title>Fallback title</title>
+        <meta property="og:url" content="https://user:pass@example.com/page">
+        <link rel="canonical" href="../article">
+        <meta property="og:image:url" content="cover.webp">
+        <meta property="og:image:alt" content="Keeper &amp; operator">
+      </head>
+      <body><meta property="og:title" content="Page body text"></body>|}
+  in
+  let preview = Server_dashboard_http_link_preview.extract_html_preview_fields
+      ~url:"https://example.com/releases/latest/page" html in
+  check (option string) "use the document head" (Some "Fallback title") preview.title;
+  check (option string) "resolve the canonical link after ignoring credentials"
+    (Some "https://example.com/releases/article") preview.canonical_url;
+  check (option string) "structured preview image"
+    (Some "https://example.com/releases/latest/cover.webp") preview.image_url;
+  check (option string) "image alternative text" (Some "Keeper & operator") preview.image_alt
 
 let test_normalize_request_url_rejects_non_http () =
   match
@@ -100,6 +123,7 @@ let () =
           test_case "extract html preview fields utf8 truncation" `Quick
             test_extract_html_preview_fields_utf8_truncation;
           test_case "image url detection" `Quick test_image_url_detection;
+          test_case "structured Open Graph metadata" `Quick test_structured_open_graph;
           test_case "multibyte title survives the byte cap" `Quick
             test_extract_html_preview_fields_multibyte_boundary;
           test_case "normalize rejects non-http" `Quick

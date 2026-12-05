@@ -1,12 +1,13 @@
 (** Server_dashboard_http_link_preview — dashboard
     link-preview HTTP route + extractor helpers.
 
-    External surface (5 entries):
+    External surface:
     - {b parser helpers} ({!normalize_request_url},
       {!infer_image_url},
       {!extract_html_preview_fields}) consumed directly by
       [test/test_dashboard_link_preview.ml].
-    - {b HTTP route entry} ({!dashboard_link_previews_http_json})
+    - {b HTTP route entries} ({!dashboard_link_previews_http_json},
+      {!dashboard_link_preview_thumbnail})
       consumed by
       {!Server_routes_http_routes_dashboard}.
     - {b extractor record} ({!preview_extract}) returned
@@ -15,7 +16,6 @@
 
     Internal helpers stay private at this boundary
     ([is_http_scheme], [image_extensions],
-    [head_fragment_re], [first_head_fragment],
     [meta_content], [title_tag], [resolve_relative_url],
     [cache_payload] type + [cache_*] helpers,
     [list_header_ci], [is_success_status] /
@@ -30,6 +30,7 @@ type preview_extract = {
   description : string option;
   site_name : string option;
   image_url : string option;
+  image_alt : string option;
   canonical_url : string option;
   favicon_url : string option;
 }
@@ -75,3 +76,11 @@ val dashboard_link_previews_http_json :
     and returns the JSON envelope on success.  Errors
     surface as [Error message] strings consumed by the
     surrounding HTTP wrapper. *)
+
+val dashboard_link_preview_thumbnail :
+  state:Mcp_server.server_state ->
+  id:string ->
+  (string * string) option
+(** Fetch a bounded raster image using the metadata already observed for
+    this page. Returns the MIME type and body. The browser receives the
+    image from MASC and does not contact the external image host. *)

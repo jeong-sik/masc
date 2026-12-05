@@ -199,6 +199,68 @@
 }
 
 
+/* External page preview */
+.markdown-content a.masc-link-preview {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  max-width: 42rem;
+  min-height: 4.75rem;
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+  color: var(--fg-1);
+  text-decoration: none;
+}
+
+.markdown-content a.masc-link-preview:hover,
+.markdown-content a.masc-link-preview:focus-visible {
+  border-color: var(--focus);
+  background: var(--bg-2);
+}
+
+.masc-link-preview-copy {
+  display: grid;
+  align-content: center;
+  gap: var(--sp-1);
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--sp-3) var(--sp-4);
+}
+
+.masc-link-preview-source,
+.masc-link-preview-label {
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.masc-link-preview-title,
+.masc-link-preview-description {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.masc-link-preview-description {
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.markdown-content .masc-link-preview img.masc-link-preview-image {
+  width: min(30%, 9rem);
+  height: auto;
+  min-height: 4.75rem;
+  max-height: 8rem;
+  margin: 0;
+  align-self: center;
+  border-radius: 0;
+  object-fit: cover;
+}
+
 /* GitHub Alert Callouts (> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]) */
 .markdown-content blockquote.masc-callout {
   margin-block: var(--sp-3);

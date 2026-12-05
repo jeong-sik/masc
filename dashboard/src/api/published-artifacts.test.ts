@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authSession, resetAuthStateForTests } from '../core/auth'
+import { authSession, registerWorkspaceTargets, resetAuthStateForTests } from '../core/auth'
 import { Schema } from '../lib/wire-schema'
 import { makeSignedInSession } from '../test-support/auth-session'
 import nativeInventory from './fixtures/published-artifacts-native.json'
 import { get, getPublic, getWithResponse, post } from './core'
-import { ArtifactPublicationSchema, captureArtifactWorkspace, fetchPublishedArtifact, fetchWorkspacePublishedArtifact, fetchPublicArtifact, fetchPublishedArtifacts, setPublishedArtifactShared } from './published-artifacts'
+import { ArtifactPublicationSchema, captureArtifactWorkspace, fetchPublishedArtifact, fetchWorkspacePublishedArtifact, fetchPublicArtifact, fetchPublishedArtifacts, publishArtifact, setPublishedArtifactShared } from './published-artifacts'
 import { fetchArtifactChecks, resolveArtifactCheck, setArtifactCheck } from './published-artifact-checks'
 
 vi.mock('./core', async (importOriginal) => {
@@ -98,6 +98,34 @@ describe('published artifact native wire contract', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(post).not.toHaveBeenCalled()
     expect(resolveArtifactCheck(artifact, { checks: [{ ...check, body_sha256: '0'.repeat(64) }], diagnostics: [] }).kind).toBe('unknown')
+  })
+
+  it('publishes and reads linked material within the signed-in workspace', async () => {
+    authSession.value = makeSignedInSession({ csrfToken: 'csrf-material' })
+    registerWorkspaceTargets([{ id: 'work', label: 'Work', baseUrl: '/ws/work' }])
+    const draft = { title: 'Run proof', summary: 'Run proof', format: 'markdown', content: '# Proof', goal_id: 'goal-1' } as const
+    const { content, ...metadata } = draft
+    const artifact = { ...nativeInventory.artifacts[0]!, ...metadata }
+    const workspace = { basePath: '/workspace', mascRoot: '/runtime' }
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(init?.credentials).toBe('same-origin')
+      const headers = new Headers(init?.headers)
+      expect(headers.has('authorization')).toBe(false)
+      if (init?.method === 'POST') {
+        expect(String(input)).toBe('/ws/work/api/v1/published-artifacts')
+        expect(headers.get('x-masc-csrf-token')).toBe('csrf-material')
+        expect(JSON.parse(String(init.body))).toEqual({
+          ...draft, expected_workspace: { base_path: '/workspace', masc_root: '/runtime' },
+        })
+        return Response.json({ schema: 'masc.published_artifact.v1', artifact, revision_url: artifact.url })
+      }
+      expect(String(input)).toBe(`/ws/work/api/v1/published-artifacts/${artifact.id}?revision=${artifact.revision}`)
+      return Response.json({ artifact, content, revisions: [artifact] })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    expect((await publishArtifact(draft, workspace)).artifact.goal_id).toBe(draft.goal_id)
+    expect((await fetchPublishedArtifact(artifact.id, String(artifact.revision))).content).toBe(content)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
   it.each([

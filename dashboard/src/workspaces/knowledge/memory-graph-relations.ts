@@ -10,7 +10,6 @@ import {
   useRef,
   useState,
   type FocusEvent as ReactFocusEvent,
-  type WheelEvent as ReactWheelEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import type { GraphEdgePath, GraphNodeBox } from './memory-graph-model'
@@ -120,6 +119,16 @@ export function OffscreenMemoryRelations({ currentId, edges, visibleEdges, nodes
       if (layer?.contains(document.activeElement)) canvas.current?.focus({ preventScroll: true })
     }
   }, [canvas])
+  // The canvas pans on wheel with a listener of its own on an element around
+  // this list. That listener hears a wheel before any React handler runs, so
+  // the list keeps its wheel from the canvas the same way: on the element.
+  useEffect(() => {
+    const layer = layerRef.current
+    if (!layer) return
+    const keepFromCanvas = (event: WheelEvent) => event.stopPropagation()
+    layer.addEventListener('wheel', keepFromCanvas, { passive: true })
+    return () => layer.removeEventListener('wheel', keepFromCanvas)
+  }, [])
   useEffect(() => {
     const layer = layerRef.current
     if (!open || !layer) return
@@ -135,7 +144,6 @@ export function OffscreenMemoryRelations({ currentId, edges, visibleEdges, nodes
   }, [open])
   return html`
     <div className="mg-atlas-offscreen" ref=${layerRef}
-      onWheel=${(event: ReactWheelEvent) => event.stopPropagation()}
       onFocus=${(event: ReactFocusEvent) => {
         if (event.target instanceof HTMLElement) focusedControl.current = event.target
       }}

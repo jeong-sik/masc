@@ -7,7 +7,8 @@
 //
 // Two passes. The first rewrites imports and template attributes file by file.
 // The second (event-types.mjs) needs the whole program type-checked: it renames
-// the event type of every handler a template gives to an `on*` attribute.
+// the event type of every handler a template gives to an `on*` attribute, and
+// lists each `style` that may hold a string.
 //
 // Running it twice changes nothing the second time. It is here until the open
 // pull requests that touch dashboard/ have been moved, then it is deleted.
@@ -255,6 +256,7 @@ const handlers = retypeHandlers({ root: ROOT, dry })
 console.log(`${dry ? 'would rename' : 'renamed'} the event type of ${handlers.parameters} handler parameters in ${handlers.files.length} files`,
   JSON.stringify(handlers.byType))
 if (handlers.unknown.length > 0) console.log('event types with no React name listed:', handlers.unknown.join(', '))
+if (handlers.stringStyles.length > 0) console.log('style may be a string, which React refuses:', handlers.stringStyles.join(', '))
 if (reportPath) {
   writeFileSync(reportPath, JSON.stringify({
     files: files.length, changed: changed.map((file) => relative(ROOT, file)), byKind, findings,

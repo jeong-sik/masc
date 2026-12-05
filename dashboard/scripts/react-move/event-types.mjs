@@ -10,6 +10,11 @@
 // and renames the type of its first parameter to React's. After it, tsc reports
 // each use of a property the synthetic event does not have, and each place a
 // renamed handler is also given to addEventListener.
+//
+// The same walk lists each DOM element whose `style` may be a string. React
+// takes an object there and throws on a string when the element renders. The
+// first pass rewrites a string it can see in the template; a variable or a call
+// that holds one is only visible to the type checker.
 
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
@@ -25,7 +30,7 @@ const MAX_IMPORT_LINE = 100
 
 /**
  * @param {{ root: string, dry: boolean }} options
- * @returns {{ files: string[], parameters: number, byType: Record<string, number>, unknown: string[] }}
+ * @returns {{ files: string[], parameters: number, byType: Record<string, number>, unknown: string[], stringStyles: string[] }}
  */
 export function retypeHandlers({ root, dry }) {
   const config = ts.parseJsonConfigFileContent(
@@ -46,6 +51,10 @@ export function retypeHandlers({ root, dry }) {
   const byType = {}
   /** @type {Set<string>} */
   const unknown = new Set()
+  /** @type {string[]} */
+  const stringStyles = []
+  const mayBeString = (/** @type {ts.Type} */ type) =>
+    (type.isUnion() ? type.types : [type]).some((part) => (part.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0)
 
   /** The type references a parameter's annotation is made of: `A`, `A | B`, `A & B`. */
   const references = (/** @type {ts.TypeNode} */ type) => {
@@ -158,8 +167,12 @@ export function retypeHandlers({ root, dry }) {
             else onComponents.push({ handler, tag, name })
           }
           for (const attribute of element.attrs) {
-            if (!HANDLER_ATTRIBUTE.test(attribute.name) || attribute.holes.length !== 1 || attribute.staticText !== '') continue
-            given(attribute.name, checker.getTypeAtLocation(holes[attribute.holes[0] - 1]))
+            if (attribute.holes.length !== 1 || attribute.staticText !== '') continue
+            const value = holes[attribute.holes[0] - 1]
+            if (tag === undefined && attribute.name === 'style' && mayBeString(checker.getTypeAtLocation(value))) {
+              stringStyles.push(`${relative(root, sf.fileName).split(sep).join('/')}:${sf.getLineAndCharacterOfPosition(value.getStart()).line + 1}`)
+            }
+            if (HANDLER_ATTRIBUTE.test(attribute.name)) given(attribute.name, checker.getTypeAtLocation(value))
           }
           // `...${props}`: each handler among the properties is given under its own name.
           for (const hole of element.spreads) {
@@ -203,7 +216,7 @@ export function retypeHandlers({ root, dry }) {
     if (!dry) writeFileSync(sf.fileName, output)
     files.push(relative(root, sf.fileName).split(sep).join('/'))
   }
-  return { files: files.sort(), parameters: retyped.size, byType, unknown: [...unknown].sort() }
+  return { files: files.sort(), parameters: retyped.size, byType, unknown: [...unknown].sort(), stringStyles: stringStyles.sort() }
 }
 
 /** Adds the type names a file now uses to its import from 'react', or writes that import. */

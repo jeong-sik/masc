@@ -194,9 +194,11 @@ function LightboxBody({
                 className=${zoom.kind === 'fit' ? 'media-lightbox-stage is-fit' : 'media-lightbox-stage is-zoomed'}
                 data-testid="lightbox-stage"
                 style=${zoom.kind === 'percent'
-                  ? (naturalSize
-                      ? `width: ${Math.max(1, Math.round((naturalSize.width * zoom.value) / 100))}px;`
-                      : `width: ${zoom.value}%;`)
+                  ? {
+                      width: naturalSize
+                        ? `${Math.max(1, Math.round((naturalSize.width * zoom.value) / 100))}px`
+                        : `${zoom.value}%`,
+                    }
                   : undefined}
               >
                 <img

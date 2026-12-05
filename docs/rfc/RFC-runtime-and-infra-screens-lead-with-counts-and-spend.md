@@ -352,8 +352,8 @@ Runtime · Quotas                                              [새로고침]
 
 탭마다 바꾸는 것:
 - **Sandboxes:**
-  - 위 숫자 칸을 바꾼다. MicroVM 은 컨테이너가 있는 게스트 수를 「n / m」 분할 막대로, SSH 풀은 풀 수와 연결된 Keeper 수를 따로 적는다.
-    서버의 `presence: present` 는 컨테이너 목록(`container list --all`, 멈춘 것 포함)에 이름이 있다는 뜻이다. 실행 여부는 보내지 않으므로 실행 수라고 적지 않는다.
+  - 위 숫자 칸을 바꾼다. MicroVM 실행 수를 「n / m」 분할 막대로, SSH 풀은 풀 수와 연결된 Keeper 수를 따로 적는다.
+    컨테이너 목록(`container list --all`)은 멈춘 컨테이너도 담는다. 서버의 `presence` 는 목록 행의 상태로 `running`·`stopped` 를 가르고, 그 밖의 상태나 상태가 없는 행은 `present`(있음, 실행 여부 모름)로 쓴다. 실행 수는 `running` 만 센다.
   - 디스크 경고가 있으면 맨 위로 올린다.
   - 표는 규칙 3·4 를 따른다.
   - 볼륨 GC 시각은 epoch 대신 「n분 전」으로 적는다.

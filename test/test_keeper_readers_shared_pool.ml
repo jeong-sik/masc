@@ -544,6 +544,78 @@ let test_a_person_keeper_joins_the_pool_when_its_owner_puts_it_there () =
     (fst (set_readers fx ~by:fx.worker_user_id keeper_id "owner_only"))
 ;;
 
+(* RFC keeper-events-reach-their-readers D7: a Person Keeper's turn asks as
+   its owner, a person. The owner's own Keepers take the owner's scopes, a
+   Keeper in the shared pool is read when the owner's role holds
+   CanReadState, and nothing else is true, an Admin owner included. *)
+let current_state (fx : Masc_test_rbac_fixture.t) =
+  match Authz_zone.read fx.zone with
+  | Ok trusted -> (trusted :> Authz_zone.snapshot).Authz_zone.state
+  | Error (_ : Authz_zone.uncertain) -> fail "the zone is uncertain"
+;;
+
+let turn_of name =
+  match Authz_types.Engine_name.of_string name with
+  | Ok engine_name -> Masc.Keeper_access.Person_keeper_turn engine_name
+  | Error (_ : Authz_id.error) -> failf "%s is not an engine name" name
+;;
+
+let test_a_person_keepers_turn_asks_as_its_owner () =
+  (with_pool (Published (keeper_readers "admins")) @@ fun fx ->
+   let create ~owner keeper_id =
+     Masc_test_rbac_fixture.create_person_keeper fx ~owner ~keeper_id ~engine_name:("kp-" ^ keeper_id)
+   in
+   create ~owner:fx.worker_user_id "turn-a";
+   create ~owner:fx.worker_user_id "turn-b";
+   create ~owner:fx.admin_user_id "turn-admin";
+   let judge caller scope keeper =
+     Masc.Keeper_access.check ~state:(current_state fx) ~caller ~scope ~keeper
+   in
+   let a = turn_of "kp-turn-a" in
+   check bool "a turn reads its owner's other Keeper" true (judge a Ctx.Private_read "kp-turn-b");
+   check bool "sends it a turn" true (judge a Ctx.Private_mutate "kp-turn-b");
+   check bool "and stops it" true (judge a Ctx.Sandbox_or_stop "kp-turn-b");
+   check bool "but is not its operator" false (judge a Ctx.Operator_admin "kp-turn-b");
+   check bool "it does not read another person's Keeper" false
+     (judge a Ctx.Private_read "kp-turn-admin");
+   check int "the Admin puts their Keeper in the pool" 200
+     (fst (set_readers fx ~by:fx.admin_user_id "turn-admin" "shared_pool"));
+   check bool "it reads another person's Keeper in the pool" true
+     (judge a Ctx.Private_read "kp-turn-admin");
+   check bool "but sends it no turn" false (judge a Ctx.Private_mutate "kp-turn-admin");
+   check bool "it does not read an Operator Keeper under admins" false
+     (judge a Ctx.Private_read operator_keeper);
+   let admins_turn = turn_of "kp-turn-admin" in
+   check bool "an Admin's Keeper's turn is not an Admin session" false
+     (judge admins_turn Ctx.Private_read operator_keeper);
+   check bool "nor moves an Operator Keeper" false
+     (judge admins_turn Ctx.Private_mutate operator_keeper);
+   check bool "an Operator Keeper's turn is not judged" true
+     (judge Masc.Keeper_access.Operator_keeper_turn Ctx.Private_mutate "kp-turn-admin");
+   check bool "an unresolved turn passes nothing" false
+     (judge Masc.Keeper_access.Unresolved_turn Ctx.Private_read "kp-turn-b");
+   check bool "a turn named for an Operator Keeper is no person's" false
+     (judge (turn_of operator_keeper) Ctx.Private_read "kp-turn-b");
+   commit_as_admin
+     fx
+     ~kind:Authz_record.Kind.Principal
+     (Authz_principal_event.to_body (Authz_principal_event.Disabled { user_id = fx.worker_user_id }));
+   check bool "a disabled owner's Keeper's turn passes nothing" false
+     (judge a Ctx.Private_read "kp-turn-b"));
+  with_pool (Published (keeper_readers "everyone")) @@ fun fx ->
+  Masc_test_rbac_fixture.create_person_keeper
+    fx ~owner:fx.worker_user_id ~keeper_id:"turn-everyone" ~engine_name:"kp-turn-everyone";
+  let judge scope =
+    Masc.Keeper_access.check
+      ~state:(current_state fx)
+      ~caller:(turn_of "kp-turn-everyone")
+      ~scope
+      ~keeper:operator_keeper
+  in
+  check bool "everyone: a Member's Keeper's turn reads an Operator Keeper" true (judge Ctx.Private_read);
+  check bool "everyone: and sends it no turn" false (judge Ctx.Private_mutate)
+;;
+
 (* The routes judge with the caller the request binds: a route that read for
    everyone would show a Member the Operator Keeper's run and projection under
    "admins". *)
@@ -773,6 +845,8 @@ let () =
             test_demoting_the_owner_ends_the_effect
         ; test_case "a Person Keeper joins the pool when its owner puts it there" `Quick
             test_a_person_keeper_joins_the_pool_when_its_owner_puts_it_there
+        ; test_case "a Person Keeper's turn asks as its owner" `Quick
+            test_a_person_keepers_turn_asks_as_its_owner
         ] )
     ; ( "routes"
       , [ test_case "the routes read with the request's caller" `Quick

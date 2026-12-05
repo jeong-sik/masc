@@ -50,9 +50,10 @@ export const defaultEventColors = [0xffe53636, 0xffe57636, 0xffe5ba3b, 0xffd5e84
 // tracks; later nodes point back at them, as in a saved project. `tracks`
 // writes the track count and then each track through the writer it is given.
 // After the track list the root holds the event colors, twice, unless
-// `colors` is null; `alternateColors` writes a different second list.
+// `colors` is null; `alternateColors` writes a different second list, and
+// `colorSet` another class in place of the color set.
 export function cubaseProject(width, { tempo = [[120, 0, 0, 0]], signatures = [[0, 4, 4]], rehearsal = 120,
-  colors = defaultEventColors, alternateColors = colors, audioEventVersion = 6 } = {}, tracks) {
+  colors = defaultEventColors, alternateColors = colors, colorSet = 'UColorSet', audioEventVersion = 6 } = {}, tracks) {
   const a = archive(width)
   const conductor = { tempo: undefined, signatures: undefined }
   function domain() {
@@ -83,8 +84,10 @@ export function cubaseProject(width, { tempo = [[120, 0, 0, 0]], signatures = [[
   // `next` writes the event a crossfade stores inside this one, and
   // `previous` gives the event that holds this one, which is named by a
   // reference back to it. A fade is a list of [x, y] points in samples from
-  // its start.
-  function eventTail({ name = '', volume = 1, fadeIn = null, fadeOut = null, color, next, previous }) {
+  // its start. `odd` writes what Cubase would not: `fadeIn` and `fadeOut`
+  // class names, the `curve` class, a fade `range` of [low, length, bottom,
+  // top], or the `volumeCurve` class.
+  function eventTail({ name = '', volume = 1, fadeIn = null, fadeOut = null, color, next, previous, odd = {} }) {
     const attributes = [
       ...(color === undefined ? [] : [() => a.put(Buffer.from('braF'), uint(1, 2), uint(color, 8))]),
       ...(next ? [() => { a.put(Buffer.from('tNFC'), uint(0x92, 2)); next() }] : []),
@@ -93,17 +96,18 @@ export function cubaseProject(width, { tempo = [[120, 0, 0, 0]], signatures = [[
     a.put(uint(attributes.length))
     for (const write of attributes) write()
     a.put(uint(0xffffffff))
-    for (const [type, points] of [['MFadeIn', fadeIn], ['MFadeOut', fadeOut]]) {
+    for (const [type, points] of [[odd.fadeIn ?? 'MFadeIn', fadeIn], [odd.fadeOut ?? 'MFadeOut', fadeOut]]) {
       if (!points) { a.none(); continue }
       a.object(type, () => {
-        a.object('MLinearInterpolator', () => {
-          a.put(uint(points.length), ...points.flat().map(v => float(v)), float(0), float(points.at(-1)[0]), float(0), float(1))
+        a.object(odd.curve ?? 'MLinearInterpolator', () => {
+          const range = odd.range ?? [0, points.at(-1)[0], 0, 1]
+          a.put(uint(points.length), ...points.flat().map(v => float(v)), ...range.map(v => float(v)))
         })
         a.put(float(0.5))
       })
     }
     a.put(float(0), string(name), uint(0), float(volume, 4), uint(0), uint(0, 2))
-    if (audioEventVersion === 6) a.object('VolumeCurveDataNode', () => a.put(Buffer.alloc(20)))
+    if (audioEventVersion === 6) a.object(odd.volumeCurve ?? 'VolumeCurveDataNode', () => a.put(Buffer.alloc(20)))
   }
   const w = {
     a, place, conductor, domain,
@@ -170,7 +174,7 @@ export function cubaseProject(width, { tempo = [[120, 0, 0, 0]], signatures = [[
     if (colors === null) return a.put(uint(0))
     // An integer attribute before the colors, as in a saved project.
     a.put(uint(2), Buffer.from('treV'), uint(1, 2), uint(1, 8), Buffer.from('oCvE'), uint(0x12, 2))
-    a.object('UColorSet', () => { a.put(string('Event Colors')); colorList(colors); colorList(alternateColors); a.put(uint(0, 2)) })
+    a.object(colorSet, () => { a.put(string('Event Colors')); colorList(colors); colorList(alternateColors); a.put(uint(0, 2)) })
   }))
   const word = n => uint(n, width)
   const chunk = (tag, data) => Buffer.concat([Buffer.from(tag), word(data.length), data])

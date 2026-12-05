@@ -6,7 +6,7 @@ import { barTicks, secondsAtTick, tickAtSeconds, ticksPerQuarter } from './cubas
 import { trackColor } from './piano-roll.mjs'
 import { AudioFileError, filePeaks, indexFiles, matchClipFile, peakBetween } from './cubase-audio.mjs'
 import { noteName, pitchRange } from './cubase-midi.mjs'
-import { eventGain } from './cubase-event-details.mjs'
+import { curveAt, eventGain } from './cubase-event-details.mjs'
 
 const RULER = 28
 const ROW = 46
@@ -390,7 +390,7 @@ export function arrangeView(host, palette) {
       const box = boxOf.get(item)
       if (event.type === 'audio') {
         paintWave(ctx, color, row, event, start, box.spans, left)
-        paintFades(ctx, colors.ink, row, event, start, left)
+        paintFades(ctx, colors.ink, row, event, start, box.spans, left)
       }
       // An audio part holds audio events placed in its own time, from its
       // offset; Cubase shows their waves inside the part.
@@ -398,7 +398,7 @@ export function arrangeView(host, palette) {
         event.events.forEach((inner, i) => {
           const muted = event.muted || inner.muted
           paintWave(ctx, muted ? colors.secondary : colorOf(inner), row, inner, box.inner[i].at, box.inner[i].spans, left)
-          paintFades(ctx, colors.ink, row, inner, box.inner[i].at, left)
+          paintFades(ctx, colors.ink, row, inner, box.inner[i].at, box.inner[i].spans, left)
         })
       }
       if (event.type === 'midi-part') paintNotes(ctx, color, row, event, start - event.offset, box.spans, left)
@@ -428,21 +428,32 @@ export function arrangeView(host, palette) {
     }
   }
 
-  // A fade's curve across the wave's height, from where the fade starts.
-  // Fades narrower than two pixels are not drawn.
-  function paintFades(ctx, color, row, event, at, left) {
-    if (!doc.tempo) return
+  // A fade's curve across the wave's height, drawn through the middle of each
+  // column the event shows, so a fade costs at most one step per column
+  // however many points it has or copies of it lie in the row. Fades narrower
+  // than two pixels are not drawn.
+  function paintFades(ctx, color, row, event, at, spans, left) {
+    if (!doc.tempo || !spans.length || (!event.fadeIn && !event.fadeOut)) return
     const top = row.y + 16, bottom = row.y + row.height - 4
     const origin = secondsAtTick(doc.tempo, at), period = event.clip.secondsPerSample
-    const px = sample => tickAtSeconds(doc.tempo, origin + sample * period) * scale - left
+    const columnOf = sample => tickAtSeconds(doc.tempo, origin + sample * period) * scale - left
+    const sampleAt = px => (secondsAtTick(doc.tempo, (left + px + 0.5) / scale) - origin) / period
     ctx.strokeStyle = color
     ctx.globalAlpha = 0.7
+    ctx.beginPath()
     for (const [fade, from] of [[event.fadeIn, 0], [event.fadeOut, event.length - (event.fadeOut?.length ?? 0)]]) {
-      if (!fade || px(from + fade.length) - px(from) < 2) continue
-      ctx.beginPath()
-      fade.points.forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo'](px(from + x), bottom - y * (bottom - top)))
-      ctx.stroke()
+      if (!fade) continue
+      const a = columnOf(from), b = columnOf(from + fade.length)
+      if (b - a < 2) continue
+      for (let i = 0; i < spans.length; i += 2) {
+        const first = Math.max(spans[i], Math.floor(a)), last = Math.min(spans[i + 1], Math.ceil(b))
+        for (let px = first; px < last; px++) {
+          const y = bottom - curveAt(fade.points, Math.max(0, Math.min(fade.length, sampleAt(px) - from))) * (bottom - top)
+          ctx[px === first ? 'moveTo' : 'lineTo'](px + 0.5, y)
+        }
+      }
     }
+    ctx.stroke()
     ctx.globalAlpha = 1
   }
 

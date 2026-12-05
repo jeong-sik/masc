@@ -132,6 +132,9 @@ export function readArrangement(archive, width) {
     return true
   }
   const clips = new Map(), parts = new Map()
+  // The highest color index any track or event names, checked against the
+  // project's colors once they are read.
+  let highestColor = -1
   function partial(error) {
     if (!(error instanceof UnreadableLayout)) throw error
     result.timelineComplete = false
@@ -208,7 +211,10 @@ export function readArrangement(archive, width) {
   function audioEvent(object) {
     if (object.name !== 'MAudioEvent') return null
     const event = { type: 'audio', ...placement(object.body), clip: clip(next(object.body)) }
-    try { Object.assign(event, audioEventDetails(object, next, width)) } catch (error) { partial(error) }
+    try {
+      Object.assign(event, audioEventDetails(object, next, width, claimDetails))
+      if (event.colorIndex !== undefined) highestColor = Math.max(highestColor, event.colorIndex)
+    } catch (error) { partial(error) }
     return event
   }
 
@@ -217,13 +223,19 @@ export function readArrangement(archive, width) {
   // those bytes again, once for every node that claims them, so it is refused.
   // A refused body's bytes up to the overlap are claimed as well: each byte is
   // looked at once, however many nodes overlap.
-  let claimed = null
-  function claim(body) {
-    claimed ??= new Uint8Array(size)
-    const from = body.pos - origin, to = body.end - origin
-    const overlap = claimed.subarray(from, to).indexOf(1)
-    claimed.fill(1, from, overlap === -1 ? to : from + overlap)
-    if (overlap !== -1) unreadable('Overlapping Cubase parts')
+  const claim = claimer('Overlapping Cubase parts')
+  // What follows an event's clip and a track's node is claimed the same way,
+  // in its own map: part bodies hold events, so the two kinds of claim nest.
+  const claimDetails = claimer('Overlapping Cubase event details')
+  function claimer(refusal) {
+    let claimed = null
+    return (start, end) => {
+      claimed ??= new Uint8Array(size)
+      const from = start - origin, to = end - origin
+      const overlap = claimed.subarray(from, to).indexOf(1)
+      claimed.fill(1, from, overlap === -1 ? to : from + overlap)
+      if (overlap !== -1) unreadable(refusal)
+    }
   }
 
   // A MIDI part whose events cannot be read is still placed, without notes.
@@ -241,7 +253,7 @@ export function readArrangement(archive, width) {
   function part(type, object) {
     const body = object.body, place = placement(body)
     const found = remembered(parts, next(body), node => {
-      claim(node.body)
+      claim(node.body.pos, node.body.end)
       return {
         name: node.name, value: {
           name: node.body.string(),
@@ -316,8 +328,11 @@ export function readArrangement(archive, width) {
         const entry = { name: node.body.string(), kind: kinds.get(track.name) ?? track.name, depth, events: [] }
         result.tracks.push(entry)
         try {
-          const color = trackColorIndex(track.body, next, width)
-          if (color !== undefined) entry.colorIndex = color
+          const color = trackColorIndex(track.body, next, width, claimDetails)
+          if (color !== undefined) {
+            entry.colorIndex = color
+            highestColor = Math.max(highestColor, color)
+          }
         } catch (error) { partial(error) }
         if (node.name === 'MTrackList') stack.push(children(node.body))
         else if (node.name === 'MListNode') {
@@ -332,7 +347,10 @@ export function readArrangement(archive, width) {
         result.trackListComplete = false
       }
     }
-    try { result.eventColors = eventColors(root.body, next, width) } catch (error) { partial(error) }
+    try {
+      result.eventColors = eventColors(root.body, next, width, claimDetails)
+      if (highestColor >= result.eventColors.length) unreadable('Unknown Cubase color')
+    } catch (error) { partial(error) }
   } catch (error) {
     if (!(error instanceof UnreadableLayout)) throw error
     result.trackListComplete = false

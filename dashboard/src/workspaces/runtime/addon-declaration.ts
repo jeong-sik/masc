@@ -65,40 +65,85 @@ export function decodeDeclarationReceipt(raw: unknown): DeclarationReceipt {
   }
 }
 
-/** A line that starts a table or an array of tables; top-level keys end there. */
+/** A line that starts a table or an array of tables, when no value is open; top-level keys end there. */
 const TABLE_HEADER = /^\s*\[/
 /** The one form of the key this edits: a bare key with a boolean, and an optional comment. */
-const ENABLED_LINE = /^(\s*enabled\s*=\s*)(?:true|false)(\s*(?:#.*)?)$/
+const ENABLED_LINE = /^(\s*enabled\s*=\s*)(true|false)(\s*(?:#.*)?)$/
 /** Any assignment to the key, bare or quoted, whatever its value. */
 const ANY_ENABLED_LINE = /^\s*(?:enabled|"enabled"|'enabled')\s*=/
+const BYTE_ORDER_MARK = '\uFEFF'
+
+/** How many brackets a line leaves open, outside its strings and its comment. Multi-line strings are refused before this is asked. */
+function bracketsLeftOpen(line: string): number {
+  let open = 0
+  let quote: '"' | "'" | null = null
+  for (let at = 0; at < line.length; at += 1) {
+    const char = line[at]
+    if (quote !== null) {
+      // Only a basic string has escapes.
+      if (quote === '"' && char === '\\') at += 1
+      else if (char === quote) quote = null
+    } else if (char === '"' || char === "'") quote = char
+    else if (char === '#') break
+    else if (char === '[' || char === '{') open += 1
+    else if (char === ']' || char === '}') open -= 1
+  }
+  return open
+}
+
+/**
+ * Where the text sets its top-level `enabled`, or null when it does not. Lines of an array that is still open
+ * are part of that value: one of them may start with `[` without being a table, or hold the word without setting it.
+ */
+function topLevelEnabled(sourceText: string): Result<{ readonly lines: readonly string[]; readonly index: number | null }, string> {
+  const lines = sourceText.split('\n')
+  const assigned: number[] = []
+  let open = 0
+  for (const [index, line] of lines.entries()) {
+    if (open === 0 && TABLE_HEADER.test(line)) break
+    if (line.includes('"""') || line.includes("'''")) return err('a multi-line string stands before the first table')
+    if (open === 0 && ANY_ENABLED_LINE.test(line)) assigned.push(index)
+    open += bracketsLeftOpen(line)
+  }
+  if (assigned.length > 1) return err('enabled is set more than once')
+  return ok({ lines, index: assigned[0] ?? null })
+}
+
+const withoutCarriageReturn = (line: string): string => (line.endsWith('\r') ? line.slice(0, -1) : line)
+const UNEDITABLE_FORM = 'enabled is written in a form this does not edit'
+
+/** What the text says of its top-level `enabled`. A missing key means enabled (`Lane_addon_config`). */
+export function enabledOf(sourceText: string): Result<boolean, string> {
+  const found = topLevelEnabled(sourceText)
+  if (!found.ok) return found
+  const { lines, index } = found.value
+  if (index === null) return ok(true)
+  const match = ENABLED_LINE.exec(withoutCarriageReturn(lines[index] ?? ''))
+  return match === null ? err(UNEDITABLE_FORM) : ok(match[2] === 'true')
+}
 
 /**
  * The declaration text with its top-level `enabled` set. The text is edited
  * in place, so comments and order stay. A text this cannot read with
  * certainty is refused, and the operator edits it by hand.
  *
- * A missing key means enabled (`Lane_addon_config`), so turning such a text
- * on changes nothing and turning it off adds the key on the first line,
- * before any table.
+ * Turning on a text that does not set the key changes nothing; turning it off
+ * adds the key on the first line, before any table.
  */
 export function withEnabled(sourceText: string, enabled: boolean): Result<string, string> {
-  const lines = sourceText.split('\n')
-  const firstTable = lines.findIndex((line) => TABLE_HEADER.test(line))
-  const topLevel = firstTable < 0 ? lines : lines.slice(0, firstTable)
-  if (topLevel.some((line) => line.includes('"""') || line.includes("'''"))) {
-    return err('a multi-line string stands before the first table')
-  }
-  const assigned = topLevel.flatMap((line, index) => ANY_ENABLED_LINE.test(line.replace(/\r$/, '')) ? [index] : [])
-  if (assigned.length > 1) return err('enabled is set more than once')
-  const [index] = assigned
-  if (index === undefined) {
-    return ok(enabled ? sourceText : `enabled = false\n${sourceText}`)
+  const found = topLevelEnabled(sourceText)
+  if (!found.ok) return found
+  const { lines, index } = found.value
+  if (index === null) {
+    if (enabled) return ok(sourceText)
+    // A byte-order mark stays the first character of the file.
+    const mark = sourceText.startsWith(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK : ''
+    return ok(`${mark}enabled = false\n${sourceText.slice(mark.length)}`)
   }
   const line = lines[index] ?? ''
-  const carriageReturn = line.endsWith('\r') ? '\r' : ''
-  const match = ENABLED_LINE.exec(carriageReturn === '' ? line : line.slice(0, -1))
-  if (match === null) return err('enabled is written in a form this does not edit')
+  const match = ENABLED_LINE.exec(withoutCarriageReturn(line))
+  if (match === null) return err(UNEDITABLE_FORM)
   const edited = [...lines]
-  edited[index] = `${match[1]}${enabled ? 'true' : 'false'}${match[2]}${carriageReturn}`
+  edited[index] = `${match[1]}${enabled ? 'true' : 'false'}${match[3]}${line.endsWith('\r') ? '\r' : ''}`
   return ok(edited.join('\n'))
 }

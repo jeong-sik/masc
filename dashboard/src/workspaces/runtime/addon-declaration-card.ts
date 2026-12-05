@@ -15,6 +15,7 @@ import { pushShellToast } from '../../shell/shell-state'
 import {
   decodeDeclarationDocument,
   decodeDeclarationReceipt,
+  enabledOf,
   withEnabled,
   type DeclarationDocument,
   type DeclarationReceipt,
@@ -27,9 +28,9 @@ const MAX_ROWS = 28
 
 export interface AddonDeclarationCardProps {
   readonly sourcePath: string
-  /** The declaration's `enabled` as the last configuration pass read it. */
+  /** The declaration's `enabled` as the server last applied it. A saved file is applied on the server's next pass. */
   readonly enabled: boolean
-  /** The list is read again after a save: the server applies a saved declaration on its next pass. */
+  /** Asks for the list again after a save. That read may still come before the pass that applies the file. */
   readonly onSaved: () => void
 }
 
@@ -52,6 +53,13 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
+  /** What this card last saved the file's `enabled` as, until the list shows the server applied it. */
+  const [written, setWritten] = useState<boolean | null>(null)
+  // The list caught up: from here it speaks for the file again, also when someone else changes it later.
+  if (written !== null && written === props.enabled) setWritten(null)
+  const awaitsServer = written !== null && written !== props.enabled
+  // The switch follows the file this card wrote, not a list that has yet to hear of it.
+  const enabledNow = awaitsServer ? written : props.enabled
   const dirty = open && read !== null && draft !== read.sourceText
 
   const fetchDocument = async (): Promise<DeclarationDocument | null> => {
@@ -88,6 +96,8 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     }
     setRead(res.value.document)
     setDraft(res.value.document.sourceText)
+    const saved = enabledOf(res.value.document.sourceText)
+    setWritten(saved.ok ? saved.value : null)
     setNotice({ tone: 'ok', text: savedText(res.value) })
     pushShellToast(`${res.value.document.fileName} ${res.value.state === 'unchanged' ? '변경 없음' : '저장'}`, 'success')
     props.onSaved()
@@ -96,8 +106,11 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const during = async (work: () => Promise<void>) => {
     setBusy(true)
     setNotice(null)
-    await work()
-    setBusy(false)
+    try {
+      await work()
+    } finally {
+      setBusy(false)
+    }
   }
 
   const openEditor = () => during(async () => {
@@ -109,7 +122,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const switchPower = () => during(async () => {
     const document = await fetchDocument()
     if (document === null) return
-    const next = withEnabled(document.sourceText, !props.enabled)
+    const next = withEnabled(document.sourceText, !enabledNow)
     if (next.ok) {
       await save(document, next.value)
       return
@@ -126,7 +139,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
         <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
           <button type="button" class="btn-ghost" data-testid="addon-declaration-power" disabled=${busy || dirty}
             title=${dirty ? '고친 글을 먼저 저장하거나 닫아 주세요.' : undefined}
-            onClick=${() => void switchPower()}>${props.enabled ? '끄기' : '켜기'}</button>
+            onClick=${() => void switchPower()}>${enabledNow ? '끄기' : '켜기'}</button>
           ${open
             ? html`<button type="button" class="btn-ghost" disabled=${busy} onClick=${() => { setOpen(false); setNotice(null) }}>닫기</button>`
             : html`<button type="button" class="btn-ghost" disabled=${busy} onClick=${() => void openEditor()}>열기</button>`}
@@ -134,6 +147,11 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       </div>
       ${notice !== null && html`
         <div class=${notice.tone === 'err' ? 'ap-error' : 'dtable-absent'} role=${notice.tone === 'err' ? 'alert' : 'status'}>${notice.text}</div>
+      `}
+      ${awaitsServer && html`
+        <div class="dtable-absent" data-testid="addon-declaration-awaits-server">
+          파일은 ${written ? '켜짐' : '꺼짐'}으로 저장됐고, 서버는 아직 ${props.enabled ? '켜짐' : '꺼짐'}으로 알고 있어요. 서버가 설정을 다시 읽으면 바뀌어요.
+        </div>
       `}
       ${open && read !== null && html`
         <textarea class="rack-declaration-text mono" aria-label="선언 TOML" spellcheck=${false} rows=${rows}

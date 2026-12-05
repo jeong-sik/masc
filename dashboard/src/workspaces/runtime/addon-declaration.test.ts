@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decodeDeclarationReceipt, withEnabled } from './addon-declaration'
+import { decodeDeclarationReceipt, enabledOf, withEnabled } from './addon-declaration'
 
 const document = (sourceText: string) => ({
   file_name: 'quiz.toml', source_path: '/cfg/lane-addons/quiz.toml', source_text: sourceText,
@@ -26,11 +26,30 @@ describe('withEnabled', () => {
     expect(withEnabled(text, false)).toEqual({ ok: true, value: `enabled = false\n${text}` })
   })
 
+  it('follows an array that is still open: its rows are no tables, and the key after it is the one it changes', () => {
+    const text = 'id = "quiz"\nmatrix = [\n  [1, 2],\n  ["enabled = true]", 3], # ]\n]\nenabled = false\n\n[binding]\nsources = []\n'
+    expect(enabledOf(text)).toEqual({ ok: true, value: false })
+    expect(withEnabled(text, true)).toEqual({ ok: true, value: text.replace('enabled = false', 'enabled = true') })
+    expect(withEnabled(text, false)).toEqual({ ok: true, value: text })
+  })
+
+  it('keeps a byte-order mark first when it adds the key', () => {
+    expect(withEnabled('﻿id = "quiz"\n', false)).toEqual({ ok: true, value: '﻿enabled = false\nid = "quiz"\n' })
+  })
+
   it('refuses a text it cannot read with certainty', () => {
     expect(withEnabled('id = "q"\n"enabled" = true\n', false).ok).toBe(false)
     expect(withEnabled('id = "q"\nenabled = "yes"\n', false).ok).toBe(false)
     expect(withEnabled('enabled = true\nenabled = false\n', false).ok).toBe(false)
     expect(withEnabled('note = """\nenabled = true\n"""\n', false).ok).toBe(false)
+  })
+})
+
+describe('enabledOf', () => {
+  it('reads the top-level key, a missing key as enabled, and refuses a form it does not edit', () => {
+    expect(enabledOf('id = "q"\nenabled = false # off\r\n')).toEqual({ ok: true, value: false })
+    expect(enabledOf('id = "q"\n\n[exact_outputs.grade]\nenabled = false\n')).toEqual({ ok: true, value: true })
+    expect(enabledOf('id = "q"\nenabled = "no"\n').ok).toBe(false)
   })
 })
 

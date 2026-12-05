@@ -1,3 +1,6 @@
+import {
+  parseQueueStatus, parseReactionStatus, type QueueStatus, type ReactionStatus, type UnknownStatus,
+} from './schedule-status'
 import { asNonEmptyString, asSafeInt, asStringArray, isRecord, type ScheduleFailureItem } from './types'
 
 const schedulePath = '/api/v1/dashboard/scheduled-automation'
@@ -46,7 +49,7 @@ export function scheduleTimeParts(at: string) {
 }
 
 interface ScheduleReaction {
-  readonly status: string | null
+  readonly status: ReactionStatus | UnknownStatus
   readonly turnStartedAt: string | null
   readonly turnFinishedAt: string | null
   readonly ackAt: string | null
@@ -102,7 +105,7 @@ export interface ScheduleRow {
   readonly message: string | null
   readonly action: unknown
   readonly lastWake: ScheduleRun | null
-  readonly queueStatus: string | null
+  readonly queueStatus: QueueStatus | UnknownStatus | null
   readonly hold: { readonly kind: string; readonly at: string | null } | null
 }
 
@@ -197,7 +200,7 @@ function readDefinition(kind: unknown, body: Record<string, unknown> | null): Sc
 function readReaction(raw: unknown): ScheduleReaction | null {
   if (!isRecord(raw)) return null
   return {
-    status: asNonEmptyString(raw.projection_status),
+    status: parseReactionStatus(raw.projection_status),
     turnStartedAt: timestamp(raw.turn_started_recorded_at_iso, raw.turn_started_recorded_at),
     turnFinishedAt: timestamp(raw.turn_finished_recorded_at_iso, raw.turn_finished_recorded_at),
     ackAt: timestamp(raw.event_queue_ack_recorded_at_iso, raw.event_queue_ack_recorded_at),
@@ -258,7 +261,7 @@ function readSchedule(r: unknown): ScheduleRow | null {
     message: payload?.kind === 'masc.keeper_wake' && typeof body?.message === 'string' ? body.message : null,
     action: payload?.kind === 'masc.lane_act' ? body?.action : undefined,
     lastWake: isRecord(r.last_wake) ? readRun(r.last_wake, r.keeper_reaction_evidence, r.dispatch_receipt) : null,
-    queueStatus: isRecord(r.keeper_queue_evidence) ? asNonEmptyString(r.keeper_queue_evidence.projection_status) : null,
+    queueStatus: isRecord(r.keeper_queue_evidence) ? parseQueueStatus(r.keeper_queue_evidence.projection_status) : null,
     hold: holdKind ? { kind: holdKind, at: timestamp(hold?.observed_at_iso, hold?.observed_at) } : null,
   }
 }
@@ -344,12 +347,26 @@ export function isTerminalSchedule(status: string | null): boolean {
 
 export function observedKeeperReaction(run: ScheduleRun): ScheduleReaction | null {
   const reaction = run.reaction
-  switch (reaction?.status) {
+  if (reaction === null) return null
+  const status = reaction.status
+  if (typeof status !== 'string') return null
+  switch (status) {
     case 'matched_consumed_ack':
     case 'matched_turn_started':
     case 'matched_turn_finished':
     case 'matched_terminal_cancelled': return reaction
-    default: return null
+    case 'conflicting_terminal_evidence':
+    case 'matched_stimulus':
+    case 'not_found':
+    case 'quarantined':
+    case 'read_error':
+    case 'missing_stimulus_id':
+    case 'invalid_stimulus_id':
+    case 'unrecognized_receipt': return null
+    default: {
+      const _exhaustive: never = status
+      return _exhaustive
+    }
   }
 }
 
@@ -408,25 +425,70 @@ export function turnOutcome(outcome: string | null): string {
   }
 }
 
-export function runStatus(run: ScheduleRun | null, queueStatus?: string | null): ScheduleLabel {
-  if (run === null) return ['회차 기록 없음', 'idle']
-  if (run.status === 'failed' || run.status === 'running') return dispatchOutcome(run)
-  switch (run.reaction?.status) {
+const MISSING_STATUS_TEXT = '값 없음'
+
+function unknownStatusText(status: UnknownStatus): string {
+  return status.raw ?? MISSING_STATUS_TEXT
+}
+
+// null means the reaction axis has nothing to say and the queue axis decides.
+function reactionAxisLabel(reaction: ScheduleReaction): ScheduleLabel | null {
+  const status = reaction.status
+  if (typeof status !== 'string') return [`알 수 없는 반응 상태 · ${unknownStatusText(status)}`, 'warn']
+  switch (status) {
     case 'matched_consumed_ack': {
-      const outcome = run.reaction.outcome
+      const outcome = reaction.outcome
       if (outcome === null) return ['큐 처리 확인', 'info']
       return [turnOutcome(outcome), outcome === 'failed' ? 'err' : outcome === 'completed' ? 'ok' : 'info']
     }
     case 'matched_terminal_cancelled': return ['큐에서 취소', 'idle']
     case 'matched_turn_finished':
-      return [turnOutcome(run.reaction.outcome), run.reaction.outcome === 'failed' ? 'err' : 'info']
+      return [turnOutcome(reaction.outcome), reaction.outcome === 'failed' ? 'err' : 'info']
     case 'matched_turn_started': return ['턴 시작 관측', 'info']
     case 'conflicting_terminal_evidence': return ['종료 기록 충돌', 'warn']
+    case 'quarantined': return ['반응 기록 해석 실패', 'warn']
+    case 'read_error': return ['반응 기록 조회 실패', 'warn']
+    case 'missing_stimulus_id': return ['반응 추적 불가 · ID 없음', 'warn']
+    case 'invalid_stimulus_id': return ['반응 추적 불가 · ID 오류', 'warn']
+    case 'unrecognized_receipt': return ['전달 영수증 해석 실패', 'warn']
+    case 'matched_stimulus':
+    case 'not_found': return null
+    default: {
+      const _exhaustive: never = status
+      return _exhaustive
+    }
   }
-  if (queueStatus === 'matched_pending') return ['Keeper 큐 대기', 'warn']
-  if (queueStatus === 'matched_terminal_completed') return ['큐 처리 확인', 'ok']
-  if (queueStatus === 'matched_terminal_cancelled' || queueStatus === 'withdrawn_at_cancel'
-      || queueStatus === 'retained_terminal_wake') return ['큐에서 취소', 'idle']
+}
+
+// null means the queue axis has nothing to say and the receipt and run status decide.
+function queueAxisLabel(queueStatus: QueueStatus | UnknownStatus): ScheduleLabel | null {
+  if (typeof queueStatus !== 'string') return [`알 수 없는 큐 상태 · ${unknownStatusText(queueStatus)}`, 'warn']
+  switch (queueStatus) {
+    case 'matched_pending': return ['Keeper 큐 대기', 'warn']
+    case 'matched_terminal_completed': return ['큐 처리 확인', 'ok']
+    case 'matched_terminal_cancelled':
+    case 'withdrawn_at_cancel':
+    case 'retained_terminal_wake': return ['큐에서 취소', 'idle']
+    case 'terminal_projection_pending': return ['큐 종료 기록 반영 중', 'info']
+    case 'transfer_projection_pending': return ['다른 Keeper 로 옮기는 중', 'info']
+    case 'evidence_invalid': return ['큐 기록 불일치', 'warn']
+    case 'read_error': return ['큐 조회 실패', 'warn']
+    case 'unrecognized_receipt': return ['전달 영수증 해석 실패', 'warn']
+    case 'not_found': return null
+    default: {
+      const _exhaustive: never = queueStatus
+      return _exhaustive
+    }
+  }
+}
+
+export function runStatus(run: ScheduleRun | null, queueStatus?: QueueStatus | UnknownStatus | null): ScheduleLabel {
+  if (run === null) return ['회차 기록 없음', 'idle']
+  if (run.status === 'failed' || run.status === 'running') return dispatchOutcome(run)
+  const reactionLabel = run.reaction === null ? null : reactionAxisLabel(run.reaction)
+  if (reactionLabel !== null) return reactionLabel
+  const queueLabel = queueStatus == null ? null : queueAxisLabel(queueStatus)
+  if (queueLabel !== null) return queueLabel
   if (run.receipt === 'masc.lane_act.handed_over') return ['Lane 인계', 'info']
   if (run.receipt === 'masc.keeper_receipt.delivered') return ['예약 영수증 전달', 'info']
   if (run.status === 'succeeded') return ['전달 성공 · 턴 확인 전', 'info']

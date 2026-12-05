@@ -2,7 +2,10 @@ import { html } from 'htm/preact'
 import { render } from 'preact'
 import { describe, expect, it } from 'vitest'
 import lookup from '../../api/fixtures/scheduled-automation-lookup-found.json'
-import { decodeScheduleDetail, decodeScheduleFailures, decodeSchedulesResponse, schedulePagePath, scheduleRunFailure } from './schedule-observation'
+import {
+  decodeScheduleDetail, decodeScheduleFailures, decodeSchedulesResponse, runStatus, schedulePagePath,
+  scheduleRunFailure, type ScheduleLabel,
+} from './schedule-observation'
 import { ScheduleRunHistory, ScheduleScopeSummary } from './schedule-view'
 
 describe('schedule observations', () => {
@@ -160,5 +163,111 @@ describe('schedule observations', () => {
     })
     expect(decodeSchedulesResponse({ status: 'invalid_cursor', cursor_error: 'cursor mismatch', requests: [] }))
       .toEqual({ state: 'unavailable', reason: 'cursor mismatch' })
+  })
+})
+
+describe('schedule run status labels', () => {
+  const SUCCESS_LABEL = '전달 성공 · 턴 확인 전'
+
+  // A succeeded wake whose evidence carries the given projection statuses.
+  function labelFor(reaction: string | null, queue: string | null): ScheduleLabel {
+    const page = decodeSchedulesResponse({
+      status: 'ok',
+      requests: [{
+        ...lookup.request,
+        dispatch_receipt: null,
+        last_wake: { ...lookup.request.last_wake, status: 'succeeded', settlement_kind: null, error: null },
+        keeper_reaction_evidence: reaction === null ? null : { projection_status: reaction },
+        keeper_queue_evidence: queue === null ? null : { projection_status: queue },
+      }],
+    })
+    if (page.state !== 'available') throw new Error(page.reason)
+    const row = page.rows[0]!
+    return runStatus(row.lastWake, row.queueStatus)
+  }
+
+  it('gives each reaction problem its own label instead of the success label', () => {
+    const expected: ReadonlyArray<readonly [string, ScheduleLabel]> = [
+      ['conflicting_terminal_evidence', ['종료 기록 충돌', 'warn']],
+      ['quarantined', ['반응 기록 해석 실패', 'warn']],
+      ['read_error', ['반응 기록 조회 실패', 'warn']],
+      ['missing_stimulus_id', ['반응 추적 불가 · ID 없음', 'warn']],
+      ['invalid_stimulus_id', ['반응 추적 불가 · ID 오류', 'warn']],
+      ['unrecognized_receipt', ['전달 영수증 해석 실패', 'warn']],
+    ]
+    for (const [status, label] of expected) {
+      expect.soft(labelFor(status, null), status).toEqual(label)
+      expect.soft(labelFor(status, 'matched_pending'), status).toEqual(label)
+    }
+  })
+
+  it('keeps the existing reaction labels and falls through on matched_stimulus and not_found', () => {
+    expect(labelFor('matched_turn_started', null)).toEqual(['턴 시작 관측', 'info'])
+    expect(labelFor('matched_terminal_cancelled', null)).toEqual(['큐에서 취소', 'idle'])
+    expect(labelFor('matched_consumed_ack', null)).toEqual(['큐 처리 확인', 'info'])
+    expect(labelFor('matched_stimulus', null)).toEqual([SUCCESS_LABEL, 'info'])
+    expect(labelFor('not_found', null)).toEqual([SUCCESS_LABEL, 'info'])
+    expect(labelFor('matched_stimulus', 'matched_pending')).toEqual(['Keeper 큐 대기', 'warn'])
+    expect(labelFor('not_found', 'evidence_invalid')).toEqual(['큐 기록 불일치', 'warn'])
+  })
+
+  it('gives each queue value its label when there is no reaction', () => {
+    const expected: ReadonlyArray<readonly [string, ScheduleLabel]> = [
+      ['matched_pending', ['Keeper 큐 대기', 'warn']],
+      ['matched_terminal_completed', ['큐 처리 확인', 'ok']],
+      ['matched_terminal_cancelled', ['큐에서 취소', 'idle']],
+      ['withdrawn_at_cancel', ['큐에서 취소', 'idle']],
+      ['retained_terminal_wake', ['큐에서 취소', 'idle']],
+      ['terminal_projection_pending', ['큐 종료 기록 반영 중', 'info']],
+      ['transfer_projection_pending', ['다른 Keeper 로 옮기는 중', 'info']],
+      ['evidence_invalid', ['큐 기록 불일치', 'warn']],
+      ['read_error', ['큐 조회 실패', 'warn']],
+      ['unrecognized_receipt', ['전달 영수증 해석 실패', 'warn']],
+      ['not_found', [SUCCESS_LABEL, 'info']],
+    ]
+    for (const [status, label] of expected) {
+      expect.soft(labelFor(null, status), status).toEqual(label)
+    }
+    expect(labelFor(null, null)).toEqual([SUCCESS_LABEL, 'info'])
+  })
+
+  it('shows the raw text of a spelling it does not know on each axis', () => {
+    expect(labelFor('future_reaction_value', null)).toEqual(['알 수 없는 반응 상태 · future_reaction_value', 'warn'])
+    expect(labelFor('future_reaction_value', 'matched_pending'))
+      .toEqual(['알 수 없는 반응 상태 · future_reaction_value', 'warn'])
+    expect(labelFor(null, 'future_queue_value')).toEqual(['알 수 없는 큐 상태 · future_queue_value', 'warn'])
+  })
+
+  it('says the status text is missing when the evidence object has none', () => {
+    const page = decodeSchedulesResponse({
+      status: 'ok',
+      requests: [{
+        ...lookup.request,
+        dispatch_receipt: null,
+        last_wake: { ...lookup.request.last_wake, status: 'succeeded', settlement_kind: null, error: null },
+        keeper_reaction_evidence: {},
+        keeper_queue_evidence: { projection_status: '' },
+      }],
+    })
+    if (page.state !== 'available') throw new Error(page.reason)
+    const row = page.rows[0]!
+    expect(row.lastWake?.reaction?.status).toEqual({ kind: 'unknown', raw: null })
+    expect(row.queueStatus).toEqual({ kind: 'unknown', raw: null })
+    expect(runStatus(row.lastWake, row.queueStatus)).toEqual(['알 수 없는 반응 상태 · 값 없음', 'warn'])
+  })
+
+  it('puts a failed dispatch before the evidence axes', () => {
+    const page = decodeSchedulesResponse({
+      status: 'ok',
+      requests: [{
+        ...lookup.request,
+        last_wake: { ...lookup.request.last_wake, status: 'failed', settlement_kind: null },
+        keeper_reaction_evidence: { projection_status: 'quarantined' },
+        keeper_queue_evidence: { projection_status: 'read_error' },
+      }],
+    })
+    if (page.state !== 'available') throw new Error(page.reason)
+    const row = page.rows[0]!
+    expect(runStatus(row.lastWake, row.queueStatus)).toEqual(['전달 실패', 'err'])
   })
 })

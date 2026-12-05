@@ -328,7 +328,7 @@ let test_replay_failure_keeps_historical_evidence_readable () =
     (reference |> member "post_id" |> to_string);
   check bool "no invented lifecycle or completion timestamp" true
     (member "status" reference = `Null && member "finished_at" reference = `Null);
-  check bool "replay is complete" false (replay |> member "incomplete" |> to_bool);
+  check string "replay is complete" "complete" (replay |> member "status" |> to_string);
   let status, detail = Server_routes_http_routes_dashboard.For_testing.fusion_run_detail_response ~reader:Masc_board_handlers.Board_access.Operator ~reads_keeper:every_keeper
       ~registry
       ~path:("/api/v1/dashboard/fusion-runs/" ^ lost_id) in

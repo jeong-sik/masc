@@ -7,5 +7,8 @@ val render :
   rect:Masc_tui_core.Rect.t ->
   Masc_tui_term.Cell_grid.t ->
   unit
-(** Render the active overlay in [model.nav.overlay] over a dimmed canvas
-    backdrop (no-op when [model.nav.overlay = None]). *)
+(** Draws the overlay in [model.nav.overlay] into [rect] by calling that
+    kind's module. Draws nothing when [model.nav.overlay = None] or [rect] is
+    empty. Dimming the canvas behind the overlay is the caller's job;
+    {!Chrome.render_frame} does it before it invokes its [render_overlay]
+    callback, which the TUI binary binds to this function. *)

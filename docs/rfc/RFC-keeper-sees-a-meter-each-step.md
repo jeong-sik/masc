@@ -19,6 +19,7 @@ related: ["keeper-context-window-in-tokens"]
 5. 실험 방식(운영자, 2026-12-06): 운영 Keeper 를 모델 등급별로 짝지어 한쪽만 켜고 7일 견준다. 최상위 등급과 하위 등급은 따로 판정한다.
 6. 요청별 사용량을 내지 않는 레인(운영자, 2026-12-06): 아는 칸만 싣고 모르는 칸은 「모름」으로 적는다. 레인별로 끄는 설정은 두지 않는다.
 7. 누적 범위(운영자, 2026-12-06): 이번 Keeper 턴 하나다.
+8. 붙는 단계(운영자, 2026-12-06): 최상위 등급 레인 Keeper 는 매 provider 요청, 하위 등급 레인 Keeper 는 턴의 첫 요청에만 붙인다(§3 의 task-514, §4.3).
 
 ## 2. 왜
 
@@ -30,6 +31,7 @@ related: ["keeper-context-window-in-tokens"]
 
 - 매 provider 요청 직전 `Keeper_run_tools_hooks` 의 `before_turn_params` hook 이 프롬프트 블록을 붙인다. 블록 종류는 닫힌 합타입 `Prompt_block_id.t`(15종)이고, 붙인 블록은 `record_block` 으로 receipt 에 남는다. 새 종류를 기록 없이 붙이면 컴파일이 깨진다.
 - 블록마다 `Prompt_block_id.injected_on_post_tool_round` 로 도구 결과 뒤 요청에 다시 붙을지가 정해진다.
+- 추가 컨텍스트는 요청 맨 뒤의 User 역할 메시지로 실린다(agent_core `Agent_turn.context_message`). 도구 결과 뒤 요청에 상태를 다시 붙이면 모델이 「또 누가 말했다」로 읽는다. DeepSeek·GLM 도구 루프가 그 상태에 매 단계 다시 답한 기록이 있어서(task-514, 2026-08-24), 시계(`Temporal_summary`) 같은 상태 블록은 첫 요청에만 싣는다. 매 요청 실리는 블록은 승인 상관키(`Completion_authority`)처럼 없으면 판단이 틀어지는 것들이다.
 - 요청별 토큰·비용은 `Cost_ledger` 행이다. 행의 범위(`Runtime_usage_scope`)는 요청 하나, 공식 클라이언트 턴 하나, 대화 누적으로 갈리고, 범위가 다른 행은 더하면 안 된다. 사용량을 내지 않는 런타임은 `Usage_missing` 이다.
 - 다음 요청 크기 예측은 `Keeper_next_request_forecast` 에 있다.
 - 명령 시간은 이미 모델이 정한다(`Execute` 의 `timeout_sec`·`run_in_background`). 이 RFC 는 그 부분을 건드리지 않는다.
@@ -55,13 +57,17 @@ meter: round 7 · last request 41,200 input tokens (cache 88%) · this turn 212,
 
 ### 4.2 붙는 자리
 
-- `Prompt_block_id` 에 `Meter` 를 더하고, `before_turn_params` 가 매 요청 끝에 붙인다. 도구 결과 뒤 요청에도 붙는다(`injected_on_post_tool_round Meter = true`).
+- `Prompt_block_id` 에 `Meter` 를 더하고, `before_turn_params` 가 추가 시스템 컨텍스트 맨 끝에 붙인다. 블록 종류로는 도구 결과 뒤 요청에 실릴 수 있게 선언한다(`injected_on_post_tool_round Meter = true`). 실제로 도구 결과 뒤에 붙일지는 Keeper 설정이 정한다(§4.3).
 - 다른 블록처럼 `record_block` 으로 receipt 에 남는다.
 - 맨 끝에 붙여 앞부분의 캐시 접두사를 바꾸지 않는다. 바뀌는 것은 한 줄뿐이다.
 
 ### 4.3 켜고 끄기
 
-- Keeper TOML 의 `[keeper] meter = true` 로 켠다. 없으면 끈다. 실험 동안만 두는 설정이다. §5 판정 뒤에는 모두 켜고 설정을 지우거나, 블록과 설정을 함께 지운다.
+- Keeper TOML 의 `[keeper] meter` 로 정한다. 값은 닫힌 두 가지다.
+  - `"every_round"`: 매 provider 요청에 붙인다. 최상위 등급 레인 Keeper 에 쓴다.
+  - `"first_round"`: 턴의 첫 요청에만 붙인다. 하위 등급 레인 Keeper 에 쓴다(task-514).
+  - 키가 없으면 붙이지 않는다. 그 밖의 값은 설정 오류로 거절한다.
+- 실험 동안만 두는 설정이다. §5 판정 뒤에는 등급별로 남길 값만 기본으로 굳히고 설정을 지우거나, 블록과 설정을 함께 지운다.
 
 ### 4.4 붙이지 않는 것
 
@@ -90,6 +96,7 @@ meter: round 7 · last request 41,200 input tokens (cache 88%) · this turn 212,
 ## 7. 위험
 
 - 요청마다 수십 토큰이 늘어난다.
+- 매 요청 모드에서 모델이 계기판 줄에 매번 답할 수 있다(task-514 와 같은 꼴). 최상위 등급에만 쓰고, §5 에서 요청 수와 턴 길이가 늘었는지 본다.
 - 비용을 본 약한 모델이 일을 일찍 끝낼 수 있다. §5 의 통과율로 잡는다.
 - 범위가 다른 사용량을 더하면 틀린 숫자가 나간다. §4.1 의 범위 규칙을 시험으로 고정한다.
 

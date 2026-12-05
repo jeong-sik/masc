@@ -72,7 +72,9 @@ related: ["curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside", "#572
 - 지금 `LIKE` 는 거르는 데만 쓰인다. 행을 남길지는 OCaml 의 `count_short_term_hits > 0` 이 정한다.
 - 두 비교는 같은 범위를 본다. SQLite `LIKE` 와 `contains_substring_ci` 는 둘 다 ASCII 만 대소문자를 무시한다. 단어 경계는 `LIKE` 가 보지 않고 OCaml 만 본다. 그래서 `LIKE` 에 걸린 행은 OCaml 판정의 상위 집합이다.
 - 표는 같은 `contains_query_term_ci` 로 같은 판정을 미리 해 둔 것이다. 그래서 남는 행과 점수가 같다.
-- Python 대리에서 무작위 질의 8개의 상위 31개가 모두 같았다.
+- Python 대리에서 무작위 질의 8개의 상위 31개가 모두 같았다. 독립 리뷰가 옛 OCaml 경로와 새 경로를 실제 sqlite3 로 나란히 돌린 무작위 질의 33,600개에서도 행·점수·순서의 차이가 0건이었다.
+- 같다는 말은 claim 이 유효한 UTF-8 이고 NUL 이 없을 때다. SQLite `LIKE` 는 NUL 에서 글을 끊고 code point 로 비교한다. `contains_query_term_ci` 는 바이트로 비교한다. 그래서 NUL 이나 깨진 UTF-8 이 든 claim 은 옛 경로에서 걸러지고 새 경로에서 남을 수 있다. 측정한 설치의 claim 9,205개에는 둘 다 없었다.
+- 짧은 낱말이 약 1,000개를 넘는 질의는 옛 경로에서 SQLite 식 깊이 한도로 실패했다. 새 경로는 `LIKE` 를 쓰지 않아 답한다.
 
 ### 3.4 고른 이유와 다른 길
 
@@ -87,14 +89,18 @@ related: ["curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside", "#572
 
 - 큐레이터의 묶음 크기, 좁히기, 거절 처리.
 - `compile_query` 의 3글자 경계와 `contains_query_term_ci` 의 규칙.
-- `keeper_memory_search` 처럼 질의 하나로 끝나는 검색. 질의가 하나면 표를 만들며 훑는 양이 지금 `LIKE` 가 훑는 양과 같아서 얻는 것이 없다.
+- Keeper 검색의 영구 색인(`search_persistent`, `rank_persistent_for_facts`). 이 길은 `LIKE` 를 그대로 쓴다. 메모리 안 색인의 `rank`·`rank_by`·`rank_many` 는 같은 `search` 를 지나며 부를 때마다 표를 새로 만든다. 질의가 하나면 표를 만들며 훑는 양이 `LIKE` 가 훑던 양과 같아서 얻는 것도 잃는 것도 거의 없다.
 
 ## 4. 확인 방법
 
-- 시험. 짧은 낱말과 trigram 낱말이 섞인 질의, 짧은 낱말만 있는 질의, 같은 낱말이 두 번 든 질의, 「RC」·「SRC」 같은 경계 낱말을 fixture 로 둔다. 한 `with_excluding_owners` 안에서 여러 질의를 돌려 순위와 점수가 지금 경로와 같은지 본다.
+- 시험. 짧은 낱말과 trigram 낱말이 섞인 질의, 짧은 낱말만 있는 질의, 같은 낱말이 두 번 든 질의, 「RC」·「SRC」 같은 경계 낱말을 fixture 로 둔다.
+  - 아직 `LIKE` 를 쓰는 영구 색인과 새 메모리 안 색인이 같은 facts 에 같은 claim·점수·순서를 내는지 본다.
+  - 한 `with_excluding_owners` 안에서 여러 질의가 표를 나눠 써도 각 질의가 혼자 돌 때와 같은 답을 내는지 본다.
 - 운영. 배포 뒤 다시 띄우고, 큐레이터 레인의 첫 모델 호출이 exact lane 기록에 남는지 본다. #57294 의 닫는 조건이다.
 
 ## 5. 이 RFC 밖
 
 - 좁히기 뒤 `prepare` 가 다시 열리면 색인과 표를 다시 만든다. 한 통과 안에서 순위를 이어 쓰는 일은 측정 뒤에 본다.
+- 표를 채우는 비용. `contains_query_term_ci` 는 부를 때마다 낱말을 다시 자르고, 짧은 ASCII 낱말이면 claim 을 소문자로 복사한다. 리뷰의 합성 벤치에서 표 채우기가 가장 컸고, 표를 나눠 쓴 뒤 질의 비용의 약 74%는 trigram `MATCH` 와 bm25 였다. 다음 병목은 `MATCH` 다.
+- 표는 색인의 job 들이 겹치지 않는다는 약속에 기댄다. 같은 `Sqlite3.db` 도 이 약속에 기대 왔다. 지금 운영 호출처는 job 안에서 `rank` 를 차례로 부른다.
 - `rank_many` 와 `rank_many_excluding_owners` 는 시험만 부른다. 운영 경로는 `with_excluding_owners` 하나다. 지우는 일은 따로 한다.

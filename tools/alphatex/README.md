@@ -398,7 +398,8 @@ In the terminal, use `r` for the range, `g` for gain, `f` for fades, Space to au
 ### Cubase files
 
 Open a local `.cpr` to inspect its application version, project sections and
-tracks. The browser reads the selected file on the device. In the macOS TUI,
+tracks. Tracks inside a folder appear under that folder. The browser reads the
+selected file on the device. In the macOS TUI,
 press **o** in the inspector to open that same file in the registered Cubase
 application. CPR inspection is read-only. An unfamiliar arrangement layout
 can produce a partial track list.

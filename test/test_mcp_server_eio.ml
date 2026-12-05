@@ -1599,6 +1599,40 @@ let test_stdio_modern_calls_do_not_reuse_legacy_identity () =
         (Yojson.Safe.Util.member "result" response <> `Null)) responses;
     Alcotest.(check int) "stdio EOF removed legacy identity" before (Client_registry_eio.total_count ()))
 
+(* RFC keeper-events-reach-their-readers D7: the credential names a stdio
+   caller. A name the client put in the arguments of a tools/call is
+   replaced, and a tool's own agent_name, a target, stays. *)
+let test_stdio_admission_names_the_caller_by_its_credential () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base_path) (fun () ->
+    Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+      let body =
+        {|{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"masc_status","arguments":{"_agent_name":"someone-else","agent_name":"target-agent"}}}|}
+      in
+      let admit auth_token =
+        Mcp_eio.stdio_admission ~zone:fx.zone ~auth_token ~now_ms:(fx.now_ms ()) body
+      in
+      (match admit (Some (Authz_credential_token.Pat.to_string fx.worker_pat)) with
+       | Error ((_ : Masc.Mcp_error_code.t), message) -> Alcotest.failf "the PAT was refused: %s" message
+       | Ok (principal, named) ->
+         let expected = "user:" ^ Authz_types.User_id.to_string fx.worker_user_id in
+         Alcotest.(check string) "the PAT names the caller" expected principal.Auth.agent_name;
+         let arguments =
+           Yojson.Safe.Util.(Yojson.Safe.from_string named |> member "params" |> member "arguments")
+         in
+         Alcotest.(check (option string)) "a name the client chose is replaced" (Some expected)
+           Yojson.Safe.Util.(arguments |> member "_agent_name" |> to_string_option);
+         Alcotest.(check (option string)) "the tool's target agent_name stays" (Some "target-agent")
+           Yojson.Safe.Util.(arguments |> member "agent_name" |> to_string_option));
+      match admit None with
+      | Ok ((_ : Auth.request_principal), (_ : string)) -> Alcotest.fail "a request without a token was admitted"
+      | Error (code, (_ : string)) ->
+        Alcotest.(check int) "a request without a token is refused as unauthenticated"
+          (Masc.Mcp_error_code.to_wire_code Masc.Mcp_error_code.Auth_error)
+          (Masc.Mcp_error_code.to_wire_code code)))
+
 let test_stdio_forwards_external_credential () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -4850,6 +4884,8 @@ let eio_tests = [
     test_stdio_modern_calls_do_not_reuse_legacy_identity;
   "stdio forwards external credential", `Quick,
     test_stdio_forwards_external_credential;
+  "stdio admission names the caller by its credential", `Quick,
+    test_stdio_admission_names_the_caller_by_its_credential;
   "handle initialize operator profile", `Quick,
     test_handle_request_initialize_operator_profile;
   "handle tools/list", `Quick, test_handle_request_tools_list;

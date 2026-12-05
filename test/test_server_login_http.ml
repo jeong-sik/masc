@@ -537,6 +537,72 @@ let a_browser_signs_in_acts_and_signs_out () =
     Alcotest.(check int) "the spent and the removed entry" 2 (listed "/api/v1/auth/allowlist" "registrations");
     Alcotest.(check int) "the first Admin's invitation" 1 (listed "/api/v1/auth/invites" "invites");
     Alcotest.(check int) "the Admin and the Member" 2 (listed "/api/v1/auth/members" "members");
+    (* What one person may do, as an Admin reads it. *)
+    let member_id =
+      let reply = send admin t.router ~meth:"GET" ~path:"/api/v1/auth/members" in
+      let is_member item = Yojson.Safe.Util.member "role" item = `String "member" in
+      match member "members" reply with
+      | Some (`List items) ->
+        (match List.find_opt is_member items with
+         | Some item -> Yojson.Safe.Util.(to_string (member "user_id" item))
+         | None -> Alcotest.failf "no Member in %S" reply.body)
+      | _ -> Alcotest.failf "no members in %S" reply.body
+    in
+    let access ?(query = "") browser =
+      send browser t.router ~meth:"GET" ~path:("/api/v1/auth/members/" ^ member_id ^ "/access" ^ query)
+    in
+    let read = access admin in
+    Alcotest.(check int) ("access: " ^ read.body) 200 read.status;
+    Alcotest.(check (option string))
+      "the role"
+      (Some "member")
+      (Option.map Yojson.Safe.Util.to_string (member "role" read));
+    Alcotest.(check (option bool)) "the Member acts" (Some true) (Option.map Yojson.Safe.Util.to_bool (member "acts" read));
+    let held_permission name =
+      match member "permissions" read with
+      | Some (`List rows) ->
+        (match List.find_opt (fun row -> Yojson.Safe.Util.member "name" row = `String name) rows with
+         | Some row -> Yojson.Safe.Util.(to_bool (member "held" row))
+         | None -> Alcotest.failf "no %s in %S" name read.body)
+      | _ -> Alcotest.failf "no permissions in %S" read.body
+    in
+    Alcotest.(check bool) "a Member reads state" true (held_permission "CanReadState");
+    Alcotest.(check bool) "a Member does not administer" false (held_permission "CanAdmin");
+    let tools_of name =
+      match member "permissions" read with
+      | Some (`List rows) ->
+        (match List.find_opt (fun row -> Yojson.Safe.Util.member "name" row = `String name) rows with
+         | Some row -> Yojson.Safe.Util.(List.map to_string (to_list (member "tools" row)))
+         | None -> Alcotest.failf "no %s in %S" name read.body)
+      | _ -> Alcotest.failf "no permissions in %S" read.body
+    in
+    Alcotest.(check bool) "the status tool needs the read" true (List.mem "masc_status" (tools_of "CanReadState"));
+    Alcotest.(check bool) "stopping a Keeper is not a read" false (List.mem "masc_keeper_down" (tools_of "CanReadState"));
+    (match member "permissions" read with
+     | Some (`List rows) ->
+       Alcotest.(check int) "every permission is listed" (List.length Masc_domain.all_of_permission) (List.length rows)
+     | _ -> Alcotest.failf "no permissions in %S" read.body);
+    Alcotest.(check bool) "no tool asked, no tool answered" true (Option.is_none (member "tool" read));
+    let tool_answer name =
+      let reply = access admin ~query:("?tool=" ^ name) in
+      Alcotest.(check int) (name ^ ": " ^ reply.body) 200 reply.status;
+      match member "tool" reply with
+      | Some tool -> Yojson.Safe.Util.(to_string (member "answer" tool))
+      | None -> Alcotest.failf "no tool in %S" reply.body
+    in
+    Alcotest.(check string) "a Member reads the status" "allowed" (tool_answer "masc_status");
+    Alcotest.(check string) "a Member does not stop a Keeper" "outside_role" (tool_answer "masc_keeper_down");
+    Alcotest.(check string) "a tool the catalog does not hold" "unregistered" (tool_answer "no_such_tool_for_access");
+    Alcotest.(check int) "a Member reads no one's access" 403 (access a_member).status;
+    Alcotest.(check int) "no session reads no access" 401 (access (fresh_browser ())).status;
+    Alcotest.(check int)
+      "an id no one has"
+      404
+      (send admin t.router ~meth:"GET" ~path:"/api/v1/auth/members/user-nobody/access").status;
+    Alcotest.(check int)
+      "a path past access"
+      404
+      (send admin t.router ~meth:"GET" ~path:("/api/v1/auth/members/" ^ member_id ^ "/access/more")).status;
     List.iter
       (fun path ->
         Alcotest.(check int) (path ^ " for a Member") 403 (send a_member t.router ~meth:"GET" ~path).status;
@@ -2421,6 +2487,7 @@ let the_route_table () =
       ; "/api/v1/auth/invites"
       ; "/api/v1/auth/invites/"
       ; "/api/v1/auth/members"
+      ; "/api/v1/auth/members/"
       ; "/api/v1/auth/members/"
       ; "/api/v1/auth/members/"
       ; "/api/v1/auth/pats"

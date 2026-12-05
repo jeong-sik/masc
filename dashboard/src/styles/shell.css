@@ -1819,6 +1819,11 @@
   background: var(--err-soft);
 }
 
+.ap-inline-panel--col {
+  flex-direction: column;
+  align-items: stretch;
+}
+
 .ap-danger-btn,
 .btn-ghost.ap-danger-btn {
   border-color: var(--err-border);

@@ -65,25 +65,6 @@ export function decodeDeclarationReceipt(raw: unknown): DeclarationReceipt {
   }
 }
 
-/** What a declaration card saved, and the file revision the list showed when it did. */
-export interface DeclarationWrite {
-  readonly enabled: boolean
-  readonly listedRevision: string
-}
-
-/** By module id. */
-export type DeclarationWrites = ReadonlyMap<string, DeclarationWrite>
-
-/**
- * The writes the server has not read past. A write is over once the list shows another file revision than it showed
- * at the write: the server then read the written file, or a later one by someone else. The same map is returned
- * when every write is still pending.
- */
-export function pendingWrites(writes: DeclarationWrites, listed: ReadonlyMap<string, string | null>): DeclarationWrites {
-  const pending = [...writes].filter(([moduleId, write]) => listed.get(moduleId) === write.listedRevision)
-  return pending.length === writes.size ? writes : new Map(pending)
-}
-
 /** A line that starts a table or an array of tables, when no value is open; top-level keys end there. */
 const TABLE_HEADER = /^\s*\[/
 /** The one form of the key this edits: a bare key with a boolean, and an optional comment. */
@@ -139,6 +120,17 @@ export function enabledOf(sourceText: string): Result<boolean, string> {
   if (index === null) return ok(true)
   const match = ENABLED_LINE.exec(withoutCarriageReturn(lines[index] ?? ''))
   return match === null ? err(UNEDITABLE_FORM) : ok(match[2] === 'true')
+}
+
+/**
+ * The `enabled` a module's switch goes by. Where the file is ahead of what the server last read, it is read from
+ * the file. Where the server has read this very file the list is the server's own reading of it, and so is it
+ * where the file's `enabled` is in a form this does not read.
+ */
+export function enabledToGoBy(file: DeclarationDocument | null, listedRevision: string | null, listedEnabled: boolean): boolean {
+  if (file === null || file.sourceRevision === listedRevision) return listedEnabled
+  const says = enabledOf(file.sourceText)
+  return says.ok ? says.value : listedEnabled
 }
 
 /**

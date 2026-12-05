@@ -1637,8 +1637,9 @@ describe('workspaces/runtime', () => {
    * The Add-ons tab over two stopped declarations, with a fake server that keeps the file of `quiz`. Like the real one
    * it refuses a save that names another revision than the file has, and answers `unchanged` to the text it already
    * holds. `applied` is the text the server last read: the list speaks of that, and a save does not change it.
+   * The card reads the file when it is drawn, so `reads` has that read before any the switch or the editor makes.
    */
-  const mountDeclarationCard = async (initialText: string) => {
+  const mountDeclarationCard = async (initialText: string, readFails = false) => {
     const quizPath = '/cfg/lane-addons/quiz.toml'
     const otherPath = '/cfg/lane-addons/other.toml'
     const otherText = 'id = "other"\n'
@@ -1658,6 +1659,8 @@ describe('workspaces/runtime', () => {
       hold: null as Promise<void> | null,
       /** The list answers 500 while this is set. */
       listFails: false,
+      /** Reading a declaration file answers 500 while this is set. */
+      readFails,
       apply() { this.applied = this.text },
     }
     const listed = (id: string, path: string, text: string) => ({
@@ -1671,6 +1674,7 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/lane-addons/declaration')) {
         if (init?.method !== 'POST') {
           reads.push(url)
+          if (server.readFails) return jsonResponse({ error: 'declaration file is unreadable' }, 500)
           return jsonResponse(url.includes('other.toml') ? documentOf(otherPath, otherText) : documentOf(quizPath, server.text))
         }
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
@@ -1720,13 +1724,16 @@ describe('workspaces/runtime', () => {
   const declarationOn = 'id = "quiz"\nenabled = true\nrun_id = "quiz"\n'
   const declarationOff = 'id = "quiz"\nenabled = false\nrun_id = "quiz"\n'
 
-  it('switches a declaration by the file its card wrote while the list still shows what the server applied', async () => {
+  it('switches a declaration by its file while the list still shows what the server applied', async () => {
     const { card, power, pressPower, awaitsServer, refreshList, server, reads, saves, revisionOf } = await mountDeclarationCard(declarationOn)
     expect(power().textContent?.trim()).toBe('끄기')
     // The switch works with the editor closed: it reads the file and saves that text with the key changed.
     await pressPower()
     expect(saves[0]).toEqual({ mode: 'save', file_name: 'quiz.toml', source_text: declarationOff, expected_source_revision: revisionOf(declarationOn) })
-    expect(reads).toEqual([`/api/v1/lane-addons/declaration?source_path=${encodeURIComponent('/cfg/lane-addons/quiz.toml')}`])
+    // The card read the file when it was drawn, and the switch read it again before it saved.
+    const readPath = `/api/v1/lane-addons/declaration?source_path=${encodeURIComponent('/cfg/lane-addons/quiz.toml')}`
+    expect(reads.length).toBeGreaterThanOrEqual(2)
+    expect(new Set(reads)).toEqual(new Set([readPath]))
     expect(card().querySelector('textarea')).toBeNull()
     // The list still says enabled. The switch offers the way back and says the server has yet to apply the file.
     await vi.waitFor(() => expect(power().textContent?.trim()).toBe('켜기'))
@@ -1743,7 +1750,7 @@ describe('workspaces/runtime', () => {
     await refreshList()
     await vi.waitFor(() => expect(awaitsServer()).toBe(false))
     expect(power().textContent?.trim()).toBe('켜기')
-    // Someone else turns it on and the server reads that too: what this card wrote earlier no longer counts.
+    // Someone else turns it on and the server reads that too: the card reads the file again and goes by it.
     server.text = declarationOn
     server.apply()
     await refreshList()
@@ -1754,25 +1761,41 @@ describe('workspaces/runtime', () => {
     expect(saves.at(-1)).toEqual({ mode: 'save', file_name: 'quiz.toml', source_text: declarationOff, expected_source_revision: revisionOf(declarationOn) })
   })
 
-  it('keeps what a card wrote while another module is picked, and drops it when the server reads a later file', async () => {
+  it('keeps the file\'s word when the list catches up with an earlier save only', async () => {
+    const { power, pressPower, awaitsServer, refreshList, server } = await mountDeclarationCard(declarationOn)
+    await pressPower()
+    await vi.waitFor(() => expect(awaitsServer()).toBe(true))
+    // The server reads the file that says off. Nothing reads the list again until the next save does.
+    server.apply()
+    await pressPower()
+    // That read shows the first save applied: off. The file says on again, and the card goes by the file.
+    await vi.waitFor(() => expect(awaitsServer()).toBe(true))
+    expect(power().textContent?.trim()).toBe('끄기')
+    server.apply()
+    await refreshList()
+    await vi.waitFor(() => expect(awaitsServer()).toBe(false))
+    expect(power().textContent?.trim()).toBe('끄기')
+  })
+
+  it('goes by the file after another module was picked, after a list read failed, and after another writer', async () => {
     const { power, pressPower, awaitsServer, refreshList, pick, server } = await mountDeclarationCard(declarationOn)
     await pressPower()
     await vi.waitFor(() => expect(awaitsServer()).toBe(true))
-    // The other module's card knows nothing of it; coming back, this module's card still does.
+    // The other module's card has its own file; coming back, this module's card reads its file again.
     await pick('other')
     expect(power().textContent?.trim()).toBe('끄기')
     expect(awaitsServer()).toBe(false)
     await pick('quiz')
-    expect(power().textContent?.trim()).toBe('켜기')
+    await vi.waitFor(() => expect(power().textContent?.trim()).toBe('켜기'))
     expect(awaitsServer()).toBe(true)
-    // A list read that fails says nothing about the file: the write is still there when the list is back.
+    // A list read that fails takes the card away; when the list is back the card reads the file again.
     server.listFails = true
     await refreshList()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-declaration"]')).toBeNull())
     server.listFails = false
     await refreshList()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-declaration"]')).not.toBeNull())
-    expect(power().textContent?.trim()).toBe('켜기')
+    await vi.waitFor(() => expect(power().textContent?.trim()).toBe('켜기'))
     expect(awaitsServer()).toBe(true)
     // Another writer turns it on again before the list ever showed it off, and the server reads that file:
     // the list keeps saying enabled, and it is right.
@@ -1783,7 +1806,7 @@ describe('workspaces/runtime', () => {
     expect(power().textContent?.trim()).toBe('끄기')
   })
 
-  it('records a save that is answered after another module was picked', async () => {
+  it('shows a save that was answered after another module was picked', async () => {
     const { power, awaitsServer, pick, server, saves } = await mountDeclarationCard(declarationOn)
     let answer = () => {}
     server.hold = new Promise<void>((resolve) => { answer = resolve })
@@ -1795,19 +1818,6 @@ describe('workspaces/runtime', () => {
     await pick('quiz')
     await vi.waitFor(() => expect(power().textContent?.trim()).toBe('켜기'))
     expect(awaitsServer()).toBe(true)
-  })
-
-  it('forgets what a card wrote when the session changes', async () => {
-    const { power, pressPower, awaitsServer } = await mountDeclarationCard(declarationOn)
-    await pressPower()
-    await vi.waitFor(() => expect(awaitsServer()).toBe(true))
-    await act(() => { bumpSessionEpoch() })
-    // The new session reads the list anew, and what the last one wrote is not its to remember.
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="addon-declaration"]')).not.toBeNull()
-      expect(awaitsServer()).toBe(false)
-    })
-    expect(power().textContent?.trim()).toBe('끄기')
   })
 
   it('saves an edited declaration against the revision it was read at and keeps the draft when the server refuses', async () => {
@@ -1845,6 +1855,17 @@ describe('workspaces/runtime', () => {
     // Reading again is the reader's own step, and it replaces the draft.
     await act(() => button('다시 읽기').click())
     await vi.waitFor(() => expect(card().querySelector('textarea')!.value).toBe(`${edited}# elsewhere\n`))
+  })
+
+  it('leaves the list to speak when the file cannot be read as the card is drawn, and says so when asked to read', async () => {
+    const { card, button, power, reads } = await mountDeclarationCard(declarationOn, true)
+    await vi.waitFor(() => expect(reads).toHaveLength(1))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(card().querySelector('[role="alert"]')).toBeNull()
+    expect(power().textContent?.trim()).toBe('끄기')
+    await act(() => button('열기').click())
+    await vi.waitFor(() => expect(card().querySelector('[role="alert"]')?.textContent).toContain('declaration file is unreadable'))
+    expect(card().querySelector('textarea')).toBeNull()
   })
 
   it('opens the editor instead of switching a declaration whose enabled it cannot read with certainty', async () => {

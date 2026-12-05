@@ -38,7 +38,6 @@ import {
 import { pushShellToast } from '../../shell/shell-state'
 import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, type PackagePreview } from './addon-attach'
 import { decodeLaneAddonsPayload } from './addon-configuration'
-import { pendingWrites, type DeclarationWrites } from './addon-declaration'
 import { AddonDeclarationCard } from './addon-declaration-card'
 import { rackOf } from './addon-rack'
 import { AddonModuleFacts, AddonRackView } from './addon-rack-view'
@@ -145,7 +144,6 @@ type BrowserLaneState =
  * streams, Browser Lane). It is never `null`, so a narrow container can always open that pane.
  */
 const WHOLE_RACK_KEY = ''
-const NO_DECLARATION_WRITES: DeclarationWrites = new Map()
 
 export function AddonsTab(props: WorkspaceViewProps) {
   const music = useMusicInstallation()
@@ -162,10 +160,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const asksObs = resourceCache.observe<LaneAddonAsksResponse>('runtime:lane-addons-asks').value
   // A click picks a module in the rack, or a record in the past list.
   const [selectedModuleId, setSelectedModuleId] = useState<string | null>(null)
-  /** What declaration cards saved, per module, until the list shows the server read the file again. */
-  const [declarationWrites, setDeclarationWrites] = useState<{ readonly epoch: number; readonly writes: DeclarationWrites }>(
-    { epoch, writes: NO_DECLARATION_WRITES },
-  )
+  /** Declaration saves answered so far: the card of a module reads its file again after each. */
+  const [declarationSaves, setDeclarationSaves] = useState(0)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // A new instance address clears an earlier click choice so the address wins.
   useEffect(() => {
@@ -376,24 +372,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
     ? rackOf({ ...addonsObs.data, configuration, instances }, asksObs.kind === 'value' ? asksObs.data.asks ?? [] : [])
     : null
   const modules = rack === null ? [] : [...rack.shared.flatMap((group) => group.modules), ...rack.solo, ...rack.unplaced]
-  // Kept in step while rendering: a write of another session is dropped, and so is one the server has read past.
-  // While the list is not there, nothing can be told.
-  const pendingDeclarationWrites = declarationWrites.epoch !== epoch ? NO_DECLARATION_WRITES
-    : rack === null ? declarationWrites.writes
-      : pendingWrites(declarationWrites.writes, new Map(modules.map((module) => [module.id, module.sourceRevision])))
-  if (declarationWrites.epoch !== epoch || pendingDeclarationWrites !== declarationWrites.writes) {
-    setDeclarationWrites({ epoch, writes: pendingDeclarationWrites })
-  }
-  // The revision is the one the list showed when the card was drawn. Without one, nothing says when the write is
-  // over, so it is not kept.
-  const recordDeclarationWrite = (moduleId: string, listedRevision: string | null, enabled: boolean | null) => {
-    setDeclarationWrites((current) => {
-      const writes = new Map(current.writes)
-      if (enabled === null || listedRevision === null) writes.delete(moduleId)
-      else writes.set(moduleId, { enabled, listedRevision })
-      return { epoch: current.epoch, writes }
-    })
-  }
   // The rack holds every declared module and every live worker; a retained
   // record is reached from the past list. An explicit click wins; otherwise
   // the address names the module (#56660), then the first live one.
@@ -780,9 +758,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
           key=${`${epoch}:${selectedModule.id}`}
           sourcePath=${selectedModule.sourcePath}
           enabled=${selectedModule.enabled}
-          written=${pendingDeclarationWrites.get(selectedModule.id)?.enabled ?? null}
-          onWritten=${(enabled: boolean | null) => recordDeclarationWrite(selectedModule.id, selectedModule.sourceRevision, enabled)}
-          onSaved=${() => void loadAddons('manual')}
+          listedRevision=${selectedModule.sourceRevision}
+          saves=${declarationSaves}
+          onSaved=${() => { setDeclarationSaves((count) => count + 1); void loadAddons('manual') }}
         />
       `}
 

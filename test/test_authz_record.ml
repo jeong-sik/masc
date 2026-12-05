@@ -404,6 +404,7 @@ let kind_labels_are_the_names_on_disk () =
     ; "delegate_policy"
     ; "principal"
     ; "internal_service_credential"
+    ; "player_credential"
     ; "permission_revocation"
     ; "trigger_evidence"
     ; "lease_terminal_evidence"
@@ -421,7 +422,6 @@ let kind_labels_are_the_names_on_disk () =
     ; "runtime"
     ; "keeper"
     ; "operator_keeper"
-    ; "player_credential"
     ; "purge"
     ]
     (List.map R.Kind.to_string R.Kind.all)

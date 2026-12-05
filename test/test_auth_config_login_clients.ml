@@ -27,7 +27,7 @@ let client =
     ~client_secret_env:"MASC_CLIENT_SECRET"
 ;;
 
-let with_member member value = `Assoc [ "enabled", `Bool true; member.name, value ]
+let with_member member value = `Assoc [ member.name, value ]
 
 let client_with field value =
   match client with
@@ -58,7 +58,7 @@ let refused member label json =
 ;;
 
 let absent member () =
-  match decode (`Assoc [ "enabled", `Bool true ]) with
+  match decode (`Assoc []) with
   | Error message -> Alcotest.fail message
   | Ok cfg ->
     Alcotest.(check bool) "no member, no client" true (member.read cfg = None);
@@ -120,8 +120,7 @@ let variable_names member () =
 let both_members () =
   let json =
     `Assoc
-      [ "enabled", `Bool true
-      ; ( "google"
+      [ ( "google"
         , client_json
             ~client_id:"g.apps.example"
             ~redirect_uri:"https://masc.example/auth/oidc/callback"

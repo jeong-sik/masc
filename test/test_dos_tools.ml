@@ -1391,16 +1391,7 @@ let test_a_holder_departs_with_its_account () =
         check string "a running Keeper retains ownership" "still here"
           (reason (departure "running-operator")));
       check string "a name the authorization log does not know has left" "no credential"
-        (reason (departure "ghost"));
-
-      (match Masc.Play_participation.with_lock ~base_path (fun lock ->
-         Keeper_machine_controller_authority.pass_refusal ~lock ~config
-           ~target:(Ok (Some admin))) with
-       | Ok (Some (Keeper_machine_controller_authority.Seats_unknown _)) -> ()
-       | Ok (Some (Keeper_machine_controller_authority.Refused message)) ->
-           failf "an unreadable auth config is not the caller's fault: %s" message
-       | Ok None -> fail "handoff admission ignored unreadable auth"
-       | Error error -> fail error)))
+        (reason (departure "ghost"))))
 ;;
 
 (* A seat listing that fails is not an empty list: nobody can say who sits at

@@ -377,7 +377,7 @@ let decide_keeper_subpath ~scope ~keeper request =
      | Ok (Auth_gate.Authenticated caller, authz_state, (_ : Auth_gate.request)) ->
        if not (Ctx.check_keeper_access ~state:authz_state ~caller ~scope ~keeper)
        then Error (Refused (Ctx.refused Login_routes.Forbidden_403 "caller is not authorized for this Keeper"))
-       else if is_unsafe && not (Ctx.pat_allows_keeper_mutation caller)
+       else if is_unsafe && not (Keeper_access.pat_allows_keeper_mutation caller)
        then Error (Refused (Ctx.gate_error_answer Auth_gate.Pat_scope_lacks_own_keeper))
        else Ok (caller, authz_state)
      | Ok ((Auth_gate.Anonymous | Auth_gate.Judged_by_route), _, (_ : Auth_gate.request)) ->
@@ -416,7 +416,7 @@ let with_keeper_body_mutation_auth handler request reqd =
       (fun allowed authz_state ->
          match allowed with
          | Auth_gate.Authenticated caller ->
-           if not (Ctx.pat_allows_keeper_mutation caller)
+           if not (Keeper_access.pat_allows_keeper_mutation caller)
            then
              Ctx.respond
                reqd

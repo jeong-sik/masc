@@ -114,6 +114,13 @@ val reason_to_string : reason -> string
     keeper-events-reach-their-readers D6). *)
 val holds : authenticated -> Masc_domain.permission -> (allowed, reason) result
 
+(** The role of [principal] in [state]: [Admin] while an Admin assignment is
+    in force, [Player] for a Player, and [Worker] otherwise; a service is a
+    [Worker]. The gate reads it in the snapshot that authenticated a request,
+    and a Person Keeper's turn reads its owner's role with it (RFC
+    keeper-events-reach-their-readers D7). *)
+val role_of : Authz_state.t -> Authz_types.Principal.t -> Masc_domain.agent_role
+
 (** What the server took from the request. [method_], [origin] and [csrf] are
     read for a browser session (design 5.3). *)
 type request =

@@ -21,6 +21,7 @@
   workspace_task_id
   workspace_utils_backend_setup
   workspace_utils
+  workspace_lease_acquisition
   workspace_utils_ops
   workspace_utils_paths_backend
   workspace_agent_record

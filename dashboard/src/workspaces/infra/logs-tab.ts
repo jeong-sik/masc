@@ -40,9 +40,11 @@ import { isSseResponse, readSse } from '../../lib/sse-reader'
 import { PopoverMenu, StructuredPayloadView, VirtualList } from '../../components/primitives'
 import {
   addToTimeline,
+  allViewCut,
   EMPTY_TIMELINE,
   heldCount,
   heldEntries,
+  TIMELINE_KIND_LIMIT,
   TIMELINE_VIEWS,
   viewCount,
   viewEntries,
@@ -65,6 +67,13 @@ type SnapshotState =
 interface PendingTimeline {
   readonly buffers: TimelineBuffers
   readonly resetLogs: boolean
+}
+
+/** What an empty list says, for the view it is empty in. */
+const EMPTY_VIEW_TEXT: Readonly<Record<TimelineView, string>> = {
+  LOGS: '표시할 로그가 없습니다.',
+  EVENTS: '표시할 이벤트가 없습니다.',
+  ALL: '표시할 로그 또는 이벤트가 없습니다.',
 }
 
 function normalizeLevel(raw: unknown): TimelineLevel {
@@ -455,6 +464,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
     : 'LOADING'
 
   const shown = useMemo(() => viewEntries(timeline, kindFilter), [timeline, kindFilter])
+  const allCut = useMemo(() => (kindFilter === 'ALL' ? allViewCut(timeline) : null), [timeline, kindFilter])
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     return shown.filter((item) => {
@@ -543,6 +553,16 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
           <span class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
             ${filtered.length} / ${shown.length}
           </span>
+          ${allCut !== null && html`
+            <span
+              class="mono tnum"
+              data-testid="logs-all-floor"
+              style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}
+              title=${`한쪽 버퍼가 ${TIMELINE_KIND_LIMIT.toLocaleString('ko-KR')}개로 가득 차서, ALL 은 두 종류가 모두 남아 있는 ${formatUnixTs(allCut.floor)} 부터 보여요. 그 전 ${allCut.hidden}개는 LOGS·EVENTS 에서 보세요.`}
+            >
+              ${formatTimeHms(allCut.floor)} 부터
+            </span>
+          `}
         </div>
       </header>
 
@@ -659,7 +679,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
                   ? '관리자(Admin) 권한이 필요한 활동·로그 뷰입니다.'
                   : snapshot.kind === 'loading'
                     ? '로그 불러오는 중…'
-                    : '표시할 로그 또는 이벤트가 없습니다.'}
+                    : EMPTY_VIEW_TEXT[kindFilter]}
               </div>`}
             renderItem=${(item: TimelineEntry) => {
               const isSel = selectedEntry?.id === item.id

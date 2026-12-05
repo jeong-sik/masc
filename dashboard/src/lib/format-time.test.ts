@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { afterAll, beforeAll, describe, it, expect } from 'vitest'
 import {
   formatElapsed, formatDuration, formatDurationCompound, formatDurationMs,
   formatElapsedCompact, formatDelta, formatCompactAge,
@@ -188,10 +188,17 @@ describe('readInstantMs', () => {
 })
 
 describe('formatTimeHms', () => {
+  // CI runs on UTC, where a clock read in UTC gives the same answer. Nine
+  // hours off UTC, only the viewer's clock gives these.
+  const zone = process.env.TZ
+  beforeAll(() => { process.env.TZ = 'Asia/Seoul' })
+  afterAll(() => {
+    if (zone === undefined) delete process.env.TZ
+    else process.env.TZ = zone
+  })
+
   it('writes the viewer\'s clock on 24 hours', () => {
-    const afterMidnight = new Date(2026, 11, 6, 0, 4, 5)
-    const afternoon = new Date(2026, 11, 6, 15, 4, 5)
-    expect(formatTimeHms(afterMidnight.getTime() / 1000)).toBe('00:04:05')
-    expect(formatTimeHms(afternoon.getTime() / 1000)).toBe('15:04:05')
+    expect(formatTimeHms(Date.UTC(2026, 11, 5, 15, 4, 5) / 1000)).toBe('00:04:05')
+    expect(formatTimeHms(Date.UTC(2026, 11, 6, 6, 4, 5) / 1000)).toBe('15:04:05')
   })
 })

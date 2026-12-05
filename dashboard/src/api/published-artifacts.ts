@@ -1,6 +1,6 @@
 import { authSession, canAccessMemberWorkspace } from '../core/auth'
-import { apiGet, apiMutate } from '../core/transport'
-import { unwrapResult } from '../lib/result'
+import { apiGet, apiMutate, type ApiError } from '../core/transport'
+import { isOk, type Result } from '../lib/result'
 import { Schema } from '../lib/wire-schema'
 import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS, get, getPublic, getWithResponse, post } from './core'
 
@@ -105,6 +105,13 @@ export function requireArtifactWorkspaceRead(headers: Headers): void {
   }
 }
 
+// A member-session request returns a Result. A refused one throws the
+// transport's error unchanged, as the unbound request path does.
+function memberValue<A>(result: Result<A, ApiError>): A {
+  if (isOk(result)) return result.value
+  throw result.error
+}
+
 // A publication is sent once. Callers retain the returned identity before
 // readback; a failed response/readback must never trigger an automatic retry.
 export async function publishArtifact(request: ArtifactPublicationRequest, workspace: ArtifactWorkspace): Promise<ArtifactPublication> {
@@ -112,7 +119,7 @@ export async function publishArtifact(request: ArtifactPublicationRequest, works
   const body = { ...request, expected_workspace: artifactWorkspaceBody(workspace) }
   const headers = artifactWorkspaceHeaders(workspace)
   const raw = canAccessMemberWorkspace(authSession.peek())
-    ? unwrapResult(await apiMutate<unknown>('POST', path, body, { headers, timeoutMs: DEFAULT_POST_TIMEOUT_MS }))
+    ? memberValue(await apiMutate<unknown>('POST', path, body, { headers, timeoutMs: DEFAULT_POST_TIMEOUT_MS }))
     : await post<unknown>(path, body, headers, DEFAULT_POST_TIMEOUT_MS, undefined, true)
   const result = Schema.decodeUnknownSync(ArtifactPublicationSchema)(raw)
   if (request.id !== undefined && (result.artifact.id !== request.id
@@ -192,7 +199,7 @@ export async function fetchPublishedArtifact(id: string, revision: string | unde
   const path = artifactRequestPath(id, revision)
   const headers = workspace ? artifactWorkspaceHeaders(workspace) : undefined
   const raw = canAccessMemberWorkspace(authSession.peek())
-    ? unwrapResult(await apiGet<unknown>(path, { signal, headers, timeoutMs: DEFAULT_GET_TIMEOUT_MS }))
+    ? memberValue(await apiGet<unknown>(path, { signal, headers, timeoutMs: DEFAULT_GET_TIMEOUT_MS }))
     : await get<unknown>(path, {
       signal, ...(headers ? { extraHeaders: headers } : {}),
       ...(consumeWithinTimeout || signal ? { consumeWithinTimeout: true } : {}),

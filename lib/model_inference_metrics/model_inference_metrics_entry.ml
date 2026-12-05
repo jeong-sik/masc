@@ -178,11 +178,16 @@ let read_error_to_string = function
         malformed_rows schema_violation_rows
   | Costs_unavailable error -> Dated_jsonl.read_error_to_string error
 
+type ledger_row =
+  | Own_ledger_row
+  | No_ledger_row
+
 type raw_entry =
   { model : string
   ; executed_runtime_id : string option
     (** Exact observed answerer from the decision, never inferred from an API model name. *)
   ; inference_key : Cost_ledger.inference_key option
+  ; ledger_row : ledger_row
   ; ts_unix : float
   ; outcome : Keeper_decision_outcome.t
   ; stop_reason : string option
@@ -215,6 +220,11 @@ type raw_entry =
   ; streaming_inter_chunk_count : int option
   ; streaming_inter_chunk_avg_ms : float option
   }
+
+type counted =
+  | Turn of raw_entry
+  | Turn_without_ledger_row of raw_entry
+  | Reading of raw_entry
 
 (* ── Parse-level failure variants ─────────────────────────────────────────────
    A typed reason every dropped record carries so silent-default substitutions

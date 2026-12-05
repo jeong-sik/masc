@@ -157,11 +157,22 @@ type aggregate =
 
 val read_error_to_string : read_error -> string
 
+(** Whether the cost ledger holds an entry's spend as a row of the entry. *)
+type ledger_row =
+  | Own_ledger_row
+      (** A ledger row, alone or merged with the decision it resolves. *)
+  | No_ledger_row
+      (** A decision whose turn row the ledger lacks: the row failed to
+          append, or the run stopped before writing it. A later execution
+          settles the turn's readings as rows of their own, if it settles
+          them, so the decision's usage is not a ledger spend. *)
+
 type raw_entry =
   { model : string
   ; executed_runtime_id : string option
     (** Exact observed answerer from the decision, never inferred from an API model name. *)
   ; inference_key : Cost_ledger.inference_key option
+  ; ledger_row : ledger_row
   ; ts_unix : float
   ; outcome : Keeper_decision_outcome.t
   ; stop_reason : string option
@@ -190,6 +201,24 @@ type raw_entry =
   ; streaming_inter_chunk_count : int option
   ; streaming_inter_chunk_avg_ms : float option
   }
+
+(** How one entry counts in an aggregate.
+
+    A Keeper turn's decision counts once, as a turn. A reading that no
+    decision describes ([Cost_ledger.Resolved_attempt_delta]) is a [Reading]
+    of its turn: the requests a turn sent before its last one, every request
+    of a failed turn. *)
+type counted =
+  | Turn of raw_entry
+      (** A turn whose spend is its own ledger row. Counts for turns,
+          outcomes, latency, tools and cost and, unless it failed, for usage.
+          A failed decision carries no usage: its readings are [Reading]s. *)
+  | Turn_without_ledger_row of raw_entry
+      (** A decision without its turn row ({!No_ledger_row}). Counts for
+          turns, outcomes, latency, tools and cost; its usage does not count,
+          because the ledger records that spend, if at all, as [Reading]s. *)
+  | Reading of raw_entry
+      (** Counts for usage only. *)
 
 type parse_error =
   | Not_assoc

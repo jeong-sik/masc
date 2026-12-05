@@ -3,6 +3,19 @@
 open Model_inference_metrics_entry
 
 val aggregate_by_model : raw_entry list -> model_stats list
+(** Every entry counts as a turn of its [model]. *)
+
+val aggregate_counted : counted list -> model_stats list
+(** One row per entry [model]. Turn, outcome, latency, tool, coverage and
+    cost figures read the turns; usage and cache totals read the successful
+    turns that have their own ledger row and every reading. *)
+
+val runtime_counted : raw_entry list -> counted list
+(** Each entry under the runtime that made it, as its [model]: a decision
+    under the runtime that answered it, a reading no decision describes
+    under the runtime its attempt ran on. A decision without its turn row
+    is a {!Turn_without_ledger_row}. An entry that names neither runtime is
+    left out. *)
 val latency_histogram : raw_entry list -> latency_bucket list
 val compute : base_path:string -> window_minutes:int -> (aggregate, read_error) result
 

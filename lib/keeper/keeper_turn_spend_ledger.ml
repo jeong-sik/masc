@@ -45,6 +45,7 @@ let write ~masc_root ~agent_name ~trace_id ~keeper_turn_id resolved =
              (Cost_ledger.Resolved_attempt_delta
                 { routing_run_id = resolved.routing_run_id
                 ; lane_attempt_index = resolved.lane_attempt_index
+                ; runtime_id = resolved.runtime_id
                 ; reading_index = reading.reading_index
                 })
            ~response_id:reading.response_id

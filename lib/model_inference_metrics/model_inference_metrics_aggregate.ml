@@ -37,23 +37,49 @@ let cached_input_of_entries (entries : raw_entry list) : cached_input option =
     | Keeper_decision_outcome.(Success | Checkpoint | Input_required), _, _
     | Keeper_decision_outcome.Failed, _, _ -> total) None entries
 
-let aggregate_by_model (entries : raw_entry list) : model_stats list =
-  let tbl : raw_entry list StringMap.t =
+let counted_entry = function
+  | Turn entry | Turn_without_ledger_row entry | Reading entry -> entry
+;;
+
+let turn_of_counted = function
+  | Turn entry | Turn_without_ledger_row entry -> Some entry
+  | Reading (_ : raw_entry) -> None
+;;
+
+(* The usage a counted entry adds: a turn's own ledger row and a reading's.
+   A decision without its turn row adds none; the ledger holds that spend,
+   if at all, as readings. *)
+let spend_of_counted = function
+  | Turn entry | Reading entry -> Some entry
+  | Turn_without_ledger_row (_ : raw_entry) -> None
+;;
+
+let aggregate_counted (counted : counted list) : model_stats list =
+  let tbl : counted list StringMap.t =
     List.fold_left
-      (fun m e ->
+      (fun m c ->
+         let model = (counted_entry c).model in
          let prev =
-           match StringMap.find_opt e.model m with
+           match StringMap.find_opt model m with
            | Some l -> l
            | None -> []
          in
-         StringMap.add e.model (e :: prev) m)
+         StringMap.add model (c :: prev) m)
       StringMap.empty
-      entries
+      counted
   in
   StringMap.fold
-    (fun model_id entries acc ->
+    (fun model_id counted acc ->
+       let entries = List.filter_map turn_of_counted counted in
        let n = List.length entries in
        let success_entries = List.filter (fun e -> not (is_error_entry e)) entries in
+       (* What the turns spent: a successful turn's own row and every reading
+          no decision describes. A failed decision carries no usage, so its
+          readings are all here and nothing counts twice. *)
+       let spend_entries =
+         List.filter_map spend_of_counted counted
+         |> List.filter (fun e -> not (is_error_entry e))
+       in
        let tok_vals =
          List.filter_map (fun e -> e.tok_per_sec) success_entries |> Array.of_list
        in
@@ -144,16 +170,16 @@ let aggregate_by_model (entries : raw_entry list) : model_stats list =
          ; p50_latency_ms = percentile_opt lat_vals 50.0
          ; p95_latency_ms = percentile_opt lat_vals 95.0
          ; total_input_tokens =
-             sum_int_opt (List.filter_map (fun e -> e.input_tokens) success_entries)
+             sum_int_opt (List.filter_map (fun e -> e.input_tokens) spend_entries)
          ; total_output_tokens =
-             sum_int_opt (List.filter_map (fun e -> e.output_tokens) success_entries)
+             sum_int_opt (List.filter_map (fun e -> e.output_tokens) spend_entries)
          ; total_cache_read_tokens =
-             sum_int_opt (List.filter_map (fun e -> e.cache_read_tokens) success_entries)
-         ; cached_input = cached_input_of_entries success_entries
+             sum_int_opt (List.filter_map (fun e -> e.cache_read_tokens) spend_entries)
+         ; cached_input = cached_input_of_entries spend_entries
          ; total_cache_creation_tokens =
-             sum_int_opt (List.filter_map (fun e -> e.cache_creation_tokens) success_entries)
+             sum_int_opt (List.filter_map (fun e -> e.cache_creation_tokens) spend_entries)
          ; total_reasoning_tokens =
-             sum_int_opt (List.filter_map (fun e -> e.reasoning_tokens) success_entries)
+             sum_int_opt (List.filter_map (fun e -> e.reasoning_tokens) spend_entries)
          ; usage_sample_count
          ; telemetry_sample_count
          ; usage_missing_count
@@ -167,7 +193,10 @@ let aggregate_by_model (entries : raw_entry list) : model_stats list =
          ; total_cost_usd =
              (* A failed call can still incur a reported charge. Failed calls
                 without reported cost did not contribute to the model total
-                before; successful calls still need complete cost coverage. *)
+                before; successful calls still need complete cost coverage.
+                Readings do not add cost: an attempt row writes an unreported
+                cost as 0.0, and the row's decoder does not yet say which
+                zero is a known one. *)
              entries
              |> List.filter (fun e -> Option.is_some e.cost_usd || not (is_error_entry e))
              |> complete_sum ( +. ) (fun e -> e.cost_usd)
@@ -233,6 +262,26 @@ let aggregate_by_model (entries : raw_entry list) : model_stats list =
   |> List.sort (fun a b ->
        let cmp = Int.compare b.entry_count a.entry_count in
        if cmp <> 0 then cmp else String.compare a.model_id b.model_id)
+;;
+
+let aggregate_by_model (entries : raw_entry list) : model_stats list =
+  aggregate_counted (List.map (fun entry -> Turn entry) entries)
+;;
+
+let runtime_counted (entries : raw_entry list) : counted list =
+  List.filter_map
+    (fun (entry : raw_entry) ->
+       match entry.inference_key, entry.executed_runtime_id, entry.ledger_row with
+       | Some (Cost_ledger.Attempt_inference { attempt; turn = _ }), _,
+         (Own_ledger_row | No_ledger_row) ->
+         Some (Reading { entry with model = attempt.runtime_id })
+       | (Some (Cost_ledger.Turn_inference _) | None), Some runtime_id, Own_ledger_row ->
+         Some (Turn { entry with model = runtime_id })
+       | (Some (Cost_ledger.Turn_inference _) | None), Some runtime_id, No_ledger_row ->
+         Some (Turn_without_ledger_row { entry with model = runtime_id })
+       | (Some (Cost_ledger.Turn_inference _) | None), None,
+         (Own_ledger_row | No_ledger_row) -> None)
+    entries
 ;;
 
 (* ── Time-bucketed aggregation ──────────────────────────── *)

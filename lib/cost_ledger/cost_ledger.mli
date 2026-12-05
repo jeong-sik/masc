@@ -28,16 +28,22 @@ type source =
     [Resolved_delta] is one Keeper turn's spend, resolved from those
     observations: the spend its decision record describes.
 
-    [Resolved_attempt_delta reading] is the spend of one reading of one
-    attempt that no decision record describes: an attempt of a failed turn,
-    one a later attempt replaced, or one whose server stopped before the turn
-    committed. It is a spend like [Resolved_delta] and adds to it. *)
+    [Resolved_attempt_delta reading] is the spend of one reading that no
+    decision record describes: a reading of the turn's last attempt before
+    the one the turn reports, every reading of an attempt a later attempt
+    replaced, every reading of a failed turn, and a reading whose server
+    stopped before the turn committed. It is a spend like [Resolved_delta]
+    and adds to it. *)
 type attempt_reading =
   { routing_run_id : string
         (** The run that made the attempt. A server that restarts during a
             turn runs that turn's attempts again from index 0, so the lane
             index alone does not name an attempt. *)
   ; lane_attempt_index : int
+  ; runtime_id : string
+        (** The runtime the attempt ran on. It is a fact about the attempt,
+            not part of the reading's identity: [compare_attempt_reading]
+            does not read it. *)
   ; reading_index : int
         (** The reading's position in its attempt. An official client can
             number two client turns of one attempt alike, so the ordinal

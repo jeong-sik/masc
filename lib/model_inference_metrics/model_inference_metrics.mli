@@ -258,11 +258,17 @@ val compute_cost_latency_json :
     @since 2.300.0 *)
 
 (** Operator-only runtime history of a reading
-    ({!Model_inference_metrics_kept.refresh}). Groups by the exact executed
-    runtime from decision records; unpaired cost observations and records
-    without an answerer remain unattributed. The window and store diagnostics
-    accompany the samples. A failed decision-log read returns an unavailable
-    history, never empty or partial totals labelled as ready. *)
+    ({!Model_inference_metrics_kept.refresh}). A decision counts as one turn
+    of the exact runtime that answered it. A reading no decision describes
+    (an earlier request of the turn, every request of a failed turn) counts
+    for the runtime its attempt ran on: it adds to that runtime's usage and
+    cache totals and to its [reading_count], never to its turns, outcomes,
+    latency or cost. A decision whose turn row the ledger lacks counts as a
+    turn without usage: the ledger records that spend, if at all, as
+    readings. Unpaired turn cost rows and decisions without an answerer
+    remain unattributed. The window and store diagnostics accompany
+    the samples. A failed decision-log read returns an unavailable history,
+    never empty or partial totals labelled as ready. *)
 val runtime_metrics_json :
   observed_at:float -> window_minutes:int -> Model_inference_metrics_kept.reading -> Yojson.Safe.t
 

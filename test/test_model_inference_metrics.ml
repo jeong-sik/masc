@@ -1097,6 +1097,7 @@ let test_an_attempt_reading_beside_the_turn_is_not_a_conflict () =
           (("usage_projection", `String "resolved_attempt_delta")
            :: ("routing_run_id", `String "run-of-the-failed-attempt")
            :: ("lane_attempt_index", `Int 0)
+           :: ("runtime_id", `String "runtime-of-the-failed-attempt")
            :: ("reading_index", `Int 0)
            :: List.remove_assoc "usage_projection" fields)
       | json -> json
@@ -1837,6 +1838,7 @@ let test_usage_signal_uses_tokens_not_cost () =
     { model = "runtime"
     ; executed_runtime_id = None
     ; inference_key = None
+    ; ledger_row = Model_inference_metrics_entry.Own_ledger_row
     ; ts_unix = 0.0
     ; outcome = Keeper_decision_outcome.Success
     ; stop_reason = None
@@ -2357,6 +2359,119 @@ let test_runtime_history_keeps_non_error_outcomes () =
     check (list string) "recent records retain yielded outcome identity" outcomes
       (row |> member "recent_entries" |> to_list |> List.map (fun row -> row |> member "outcome" |> to_string)))
 
+(* One ledger row as the Keeper writes it, with the cache reads the
+   runtime reported. *)
+let ledger_row ~trace_id ~keeper_turn_id ~ordinal ~ts ~input ~output ~cache_read
+    usage_projection =
+  Cost_ledger.to_json
+    ~extra_fields:[ "cache_read_tokens", `Int cache_read ]
+    { Cost_ledger.agent = "keeper"
+    ; task_id = None
+    ; model = "runtime_lane_fixture"
+    ; usage =
+        Cost_ledger.Usage_reported
+          { input_tokens = input; output_tokens = output; cost_usd = 0.0 }
+    ; usage_projection
+    ; timestamp = iso_of_unix ts
+    ; ts_unix = ts
+    ; source =
+        Cost_ledger.Auto_trajectory
+          { trace_id; keeper_turn_id; agent_core_turn_ordinal = ordinal }
+    }
+
+let attempt_reading ~run ~lane ~runtime ~reading =
+  Cost_ledger.Resolved_attempt_delta
+    { routing_run_id = run; lane_attempt_index = lane; runtime_id = runtime
+    ; reading_index = reading }
+
+(* A turn first tries one runtime, which fails after one request, then a
+   second runtime that answers on its third request. A later turn fails on
+   the second runtime after two requests. A third turn answers in one
+   request, but its turn row never reached the ledger, so the next execution
+   settled that request as a reading. A turn's last request pairs with its
+   decision; every other request is a reading of the runtime that sent it.
+   The runtime rows add up to the raw provider rows, count three turns, and
+   count the third turn's request once. *)
+let test_runtime_history_counts_every_reading () =
+  let base = test_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+    let path = make_keeper_dir base "readings" in
+    let now = now_unix () in
+    let lane = "agent-core.lane" and fallback = "fallback.lane" in
+    let answered = function
+      | `Assoc fields -> `Assoc (("provider_context", `Assoc [
+          "runtime_id", `String lane;
+          "executed_runtime_id", `String lane]) :: fields)
+      | _ -> fail "fixture is not an object" in
+    let seed = "three-requests" in
+    let trace_id, keeper_turn_id, ordinal =
+      inference_identity_values ~identity_seed:seed ~model:"unused" ~ts:0. () in
+    let ts = now -. 60. in
+    let rowless_seed = "turn-row-never-appended" in
+    let rowless_trace, rowless_turn, _ =
+      inference_identity_values ~identity_seed:rowless_seed ~model:"unused" ~ts:0. () in
+    write_decisions path [
+      answered (success_entry ~model:"model" ~ts ~identity_seed:seed
+        ~input_tokens:1500 ~output_tokens:30 ~cache_read_tokens:1400 ());
+      error_entry ~runtime_id:lane ~answerer:(`Answered lane) ~ts:(now -. 30.) ();
+      answered (success_entry ~model:"model" ~ts:(now -. 20.) ~identity_seed:rowless_seed
+        ~input_tokens:900 ~output_tokens:9 ~cache_read_tokens:600 ()) ];
+    (* (runtime, run, lane, reading, turn, input, output, cache read) of
+       each request that no decision describes. *)
+    let readings = [
+      fallback, "run-a", 0, 0, (trace_id, keeper_turn_id), 700, 7, 0;
+      lane, "run-a", 1, 0, (trace_id, keeper_turn_id), 1000, 10, 800;
+      lane, "run-a", 1, 1, (trace_id, keeper_turn_id), 1200, 20, 1000;
+      lane, "run-b", 0, 0, ("trace-failed", 2), 500, 5, 0;
+      lane, "run-b", 0, 1, ("trace-failed", 2), 600, 6, 300;
+      lane, "run-c", 0, 0, (rowless_trace, rowless_turn), 900, 9, 600 ] in
+    let reading_rows = List.map
+      (fun (runtime, run, lane_index, reading, (trace_id, keeper_turn_id), input, output,
+            cache_read) ->
+        ledger_row ~trace_id ~keeper_turn_id ~ordinal:reading ~ts:(now -. 40.)
+          ~input ~output ~cache_read
+          (attempt_reading ~run ~lane:lane_index ~runtime ~reading)) readings in
+    let turn_row =
+      ledger_row ~trace_id ~keeper_turn_id ~ordinal ~ts ~input:1500 ~output:30
+        ~cache_read:1400 Cost_ledger.Resolved_delta in
+    let raw_rows = List.map
+      (fun (_, _, _, reading, (trace_id, keeper_turn_id), input, output, cache_read) ->
+        ledger_row ~trace_id ~keeper_turn_id ~ordinal:reading ~ts:(now -. 40.)
+          ~input ~output ~cache_read
+          (Cost_ledger.Raw_observation Runtime_usage_scope.Per_request)) readings
+      @ [ ledger_row ~trace_id ~keeper_turn_id ~ordinal ~ts ~input:1500 ~output:30
+            ~cache_read:1400 (Cost_ledger.Raw_observation Runtime_usage_scope.Per_request) ] in
+    write_costs base (turn_row :: reading_rows @ raw_rows);
+    let open Yojson.Safe.Util in
+    let json = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 in
+    let row id = json |> member "runtimes" |> to_list
+      |> List.find (fun row -> row |> member "runtime_id" = `String id) in
+    let int_of key row = row |> member key |> to_int in
+    let main = row lane and other = row fallback in
+    check int "three turns ran on the lane" 3 (int_of "entry_count" main);
+    check int "two answered" 2 (int_of "success_count" main);
+    check int "one failed" 1 (int_of "error_count" main);
+    check int "five readings beside the answers" 5 (int_of "reading_count" main);
+    check int "every request's input, once" (1000 + 1200 + 1500 + 500 + 600 + 900)
+      (int_of "total_input_tokens" main);
+    check int "every request's output, once" (10 + 20 + 30 + 5 + 6 + 9)
+      (int_of "total_output_tokens" main);
+    check int "every request's cache reads, once" (800 + 1000 + 1400 + 0 + 300 + 600)
+      (int_of "total_cache_read_tokens" main);
+    check int "cache pairs from every request" 6
+      (main |> member "cached_input" |> int_of "sample_count");
+    check int "the answers are the recent turns" 2
+      (main |> member "recent_entries" |> to_list |> List.length);
+    check int "the failed attempt's runtime ran no turn" 0 (int_of "entry_count" other);
+    check int "its reading counts for it" 700 (int_of "total_input_tokens" other);
+    check int "turns" 3 (int_of "attributed_entries" json);
+    check int "readings" 6 (int_of "attributed_readings" json);
+    check int "nothing unattributed" 0 (int_of "unattributed_entries" json);
+    let raw_input = List.fold_left (fun total row ->
+      total + (row |> member "input_tokens" |> to_int)) 0 raw_rows in
+    check int "the runtime rows add up to the raw provider rows" raw_input
+      (int_of "total_input_tokens" main + int_of "total_input_tokens" other))
+
 let test_decision_outcome_validation () =
   let now = now_unix () in
   let with_telemetry_outcome outcome_field =
@@ -2533,6 +2648,7 @@ let () =
       test_case "evicted refresh cannot overwrite its replacement" `Quick test_metrics_cache_eviction_ignores_late_refresh;
       test_case "cold sync failure and clock rollback cache semantics" `Quick test_metrics_cache_sync_cold_failure_and_clock_rollback;
       test_case "runtime history preserves yielded non-error outcomes" `Quick test_runtime_history_keeps_non_error_outcomes;
+      test_case "runtime history counts every reading" `Quick test_runtime_history_counts_every_reading;
       test_case "decision outcome validation" `Quick test_decision_outcome_validation;
       test_case "unrenderable timestamp is a typed invalid row" `Quick test_unrenderable_decision_timestamp;
       test_case "runtime history includes retained rotated logs" `Quick test_runtime_history_reads_rotated_decisions;

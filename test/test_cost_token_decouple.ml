@@ -417,7 +417,11 @@ let test_upstream_provider_lands_on_request_rows_only () =
   let request = Cost_ledger.Raw_observation Runtime_usage_scope.Per_request in
   let attempt =
     Cost_ledger.Resolved_attempt_delta
-      { routing_run_id = "run-1"; lane_attempt_index = 0; reading_index = 0 }
+      { routing_run_id = "run-1"
+      ; lane_attempt_index = 0
+      ; runtime_id = "runtime-1"
+      ; reading_index = 0
+      }
   in
   check string "raw observation records upstream_provider" "Anthropic"
     (string_field (row ~telemetry request) "upstream_provider");
@@ -602,28 +606,41 @@ let attempt_row =
   { (raw_row Runtime_usage_scope.Per_request) with
     usage_projection =
       Cost_ledger.Resolved_attempt_delta
-        { routing_run_id = "run-before-restart"; lane_attempt_index = 2; reading_index = 1 }
+        { routing_run_id = "run-before-restart"
+        ; lane_attempt_index = 2
+        ; runtime_id = "runtime-before-restart"
+        ; reading_index = 1
+        }
   }
 ;;
 
-(* An attempt's resolved reading names its attempt and position, and a
-   caller's field of the same name cannot rename it. *)
+(* An attempt's resolved reading names its attempt, the runtime that ran it
+   and its position, and a caller's field of the same name cannot rename
+   them. *)
 let test_an_attempt_row_round_trips_its_reading () =
   let json =
     Cost_ledger.to_json
-      ~extra_fields:[ "lane_attempt_index", `Int 9; "routing_run_id", `String "other-run" ]
+      ~extra_fields:
+        [ "lane_attempt_index", `Int 9
+        ; "routing_run_id", `String "other-run"
+        ; "runtime_id", `String "other-runtime"
+        ]
       attempt_row
   in
   check int "the row's own attempt" 2 (int_field json "lane_attempt_index");
   check string "the row's own run" "run-before-restart"
     (Yojson.Safe.Util.(json |> member "routing_run_id" |> to_string));
+  check string "the row's own runtime" "runtime-before-restart"
+    (Yojson.Safe.Util.(json |> member "runtime_id" |> to_string));
   check int "its reading" 1 (int_field json "reading_index");
   check_null_field json "usage_scope";
   match decoded_projection json with
-  | Cost_ledger.Resolved_attempt_delta { routing_run_id; lane_attempt_index; reading_index } ->
+  | Cost_ledger.Resolved_attempt_delta
+      { routing_run_id; lane_attempt_index; runtime_id; reading_index } ->
     check (triple string int int) "the reading survives the wire"
       ("run-before-restart", 2, 1)
-      (routing_run_id, lane_attempt_index, reading_index)
+      (routing_run_id, lane_attempt_index, reading_index);
+    check string "the runtime survives the wire" "runtime-before-restart" runtime_id
   | Cost_ledger.Raw_observation _ | Cost_ledger.Resolved_delta ->
     fail "an attempt row decoded as another projection"
 ;;
@@ -638,7 +655,11 @@ let test_attempts_of_two_runs_have_distinct_keys () =
     { attempt_row with
       usage_projection =
         Cost_ledger.Resolved_attempt_delta
-          { routing_run_id = "run-after-restart"; lane_attempt_index = 2; reading_index = 1 }
+          { routing_run_id = "run-after-restart"
+          ; lane_attempt_index = 2
+          ; runtime_id = "runtime-before-restart"
+          ; reading_index = 1
+          }
     }
   in
   match Cost_ledger.inference_key attempt_row, Cost_ledger.inference_key after_restart with
@@ -657,6 +678,14 @@ let test_an_attempt_row_without_its_reading_is_rejected () =
   match Cost_ledger.of_json (without_field "reading_index" (Cost_ledger.to_json attempt_row)) with
   | Error _ -> ()
   | Ok _ -> fail "an attempt row without its reading was accepted"
+;;
+
+(* A reading counts for the runtime that made it, so a row that does not
+   name that runtime cannot be read. *)
+let test_an_attempt_row_without_its_runtime_is_refused () =
+  match Cost_ledger.of_json (without_field "runtime_id" (Cost_ledger.to_json attempt_row)) with
+  | Error _ -> ()
+  | Ok _ -> fail "an attempt row without its runtime was accepted"
 ;;
 
 let test_a_manual_attempt_row_is_rejected () =
@@ -937,6 +966,8 @@ let () =
             test_attempts_of_two_runs_have_distinct_keys;
           test_case "an attempt row without its run is refused" `Quick
             test_an_attempt_row_without_its_run_is_refused;
+          test_case "an attempt row without its runtime is refused" `Quick
+            test_an_attempt_row_without_its_runtime_is_refused;
           test_case "a manual attempt row is rejected" `Quick
             test_a_manual_attempt_row_is_rejected;
           test_case "an attempt reading keys apart from the turn" `Quick

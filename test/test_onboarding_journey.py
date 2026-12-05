@@ -1112,7 +1112,7 @@ class Journey(StepByStep):
         sandbox.assert_called_once_with('/bin/masc', '/saved', 9123, refresh_owner=True)
 
     REFUSED_CONFIG = ('Multi_account needs a config.json that decodes: '
-                      'auth_config_of_yojson: unknown field "enabled"')
+                      'auth_config_of_yojson: unknown field "enabled" (google, github)')
 
     def test_a_config_the_boot_refuses_ends_the_journey_before_anything_is_run(self):
         # No boot runs a server on this workspace. The journey says why and

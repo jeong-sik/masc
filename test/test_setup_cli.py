@@ -360,7 +360,7 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                                     env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn('Multi_account needs a config.json that decodes: '
-                          'auth_config_of_yojson: unknown field "enabled"', result.stderr)
+                          'auth_config_of_yojson: unknown field "enabled" (google, github)', result.stderr)
             self.assertIn('No workspace files were changed and no server was started.', result.stderr)
             self.assertEqual(sorted(str(path.relative_to(workspace)) for path in workspace.rglob('*')),
                              ['.masc', '.masc/auth', '.masc/auth/config.json'])

@@ -344,7 +344,7 @@ let a_workspace_that_asks_for_accounts_is_an_account_installation () =
      that the boot decides it), in the boot's words. *)
   let boot_sentence =
     Authz_boot_mode.refusal_to_string
-      (Authz_boot_mode.Config_unreadable {|auth_config_of_yojson: unknown field "account_mode"|})
+      (Authz_boot_mode.Config_unreadable {|auth_config_of_yojson: unknown field "account_mode" (google, github)|})
   in
   check bool "with the sentence the boot stops with" true
     (String.starts_with ~prefix:boot_sentence

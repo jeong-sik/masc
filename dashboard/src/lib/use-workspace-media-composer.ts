@@ -334,10 +334,15 @@ export function useWorkspaceMediaComposer({
   const insertSnippet = useCallback((snippet: string) => {
     const el = textareaRef.current
     const currentText = valueRef.current
-    const start = el && typeof document !== 'undefined' && document.activeElement === el
+    // The textarea knows where the caret is while it has focus, except between an
+    // insert and the render that shows it: until then the textarea still holds the
+    // text and caret from before, and the place that insert left is the one to use.
+    const caretInTextarea = el && typeof document !== 'undefined' && document.activeElement === el
+      && pendingCursorRef.current === null
+    const start = caretInTextarea
       ? (el.selectionStart ?? currentText.length)
       : Math.min(selectionRef.current.start, currentText.length)
-    const end = el && typeof document !== 'undefined' && document.activeElement === el
+    const end = caretInTextarea
       ? (el.selectionEnd ?? currentText.length)
       : Math.min(selectionRef.current.end, currentText.length)
     const { value: nextText, cursor: nextCursor } = insertTextAtSelection(currentText, start, end, snippet)

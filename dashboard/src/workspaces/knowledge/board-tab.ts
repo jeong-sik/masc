@@ -13,6 +13,7 @@
  */
 
 import { html } from '../../lib/html'
+import { useEagerState } from '../../lib/eager-state'
 import {
   useCallback,
   useEffect,
@@ -306,7 +307,8 @@ export function BoardTab(props: WorkspaceViewProps) {
   const routedCommentId = route.workspace === 'knowledge' && route.subroute === 'board' && route.entityId === selectedPostId
     ? route.query.comment?.trim() || null
     : null
-  const [detail, setDetail] = useState<BoardDetailData | null>(null)
+  // Loading more comments reads what its updater decided on the next line, so the updater runs at once.
+  const [detail, setDetail] = useEagerState<BoardDetailData | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailRefreshing, setDetailRefreshing] = useState(false)
   const [loadingMoreComments, setLoadingMoreComments] = useState(false)

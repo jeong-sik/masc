@@ -625,7 +625,9 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
         const url = String(input)
         const method = (init?.method ?? 'GET').toUpperCase()
         if (url.endsWith('/api/v1/published-artifacts')) {
-          return Promise.resolve(jsonResponse({ artifacts: [], diagnostics: [] }))
+          // The list holds the imported artifact once the import has been asked for, as the server's does.
+          const artifacts = importRequests.length > 0 ? [makeArtifactSummary(importedId, '가져온 설계서', 'markdown')] : []
+          return Promise.resolve(jsonResponse({ artifacts, diagnostics: [] }))
         }
         if (url.endsWith('/api/v1/published-artifact-checks')) {
           return Promise.resolve(jsonResponse({ checks: [], diagnostics: [] }))

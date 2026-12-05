@@ -13,6 +13,7 @@
 import { ok } from '../../lib/result'
 import type { WorkspaceInspectPayload } from '../types'
 import { html, lazy } from '../../lib/html'
+import { useEagerState } from '../../lib/eager-state'
 import {
   Suspense,
   useCallback,
@@ -573,7 +574,9 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
 function KeeperChatView(props: KeeperChatTabProps) {
   const { keeper } = props
   const ownershipKey = keeperOwnershipKey(keeper.ownership)
-  const [messagesState, setMessagesState] = useState<KeeperMessagesState>(() => ({
+  // A stream marks its own record (entryCreated, terminal) inside the updaters below and reads
+  // the marks right after, so each updater runs when the setter is called.
+  const [messagesState, setMessagesState] = useEagerState<KeeperMessagesState>(() => ({
     keeperName: keeper.name,
     entries: [],
   }))

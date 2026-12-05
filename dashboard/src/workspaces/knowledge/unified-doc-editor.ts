@@ -20,6 +20,7 @@
  */
 
 import { html } from '../../lib/html'
+import { useEagerState } from '../../lib/eager-state'
 import {
   useCallback,
   useEffect,
@@ -479,7 +480,9 @@ export function ArtifactDraftEditor({
   // each block first became dirty — NEVER bumped by remote SSE deltas so saving
   // after a concurrent edit always passes the true pre-SSE `expected` rev to
   // trigger server 3-way diff3 instead of silently overwriting remote commits.
-  const [dirtyTextByBlock, setDirtyTextByBlock] = useState<DraftDirtyBlockMap>(() =>
+  // The unsaved edits. Saving reads `dirtyRef` on the line after it changes them, so the
+  // setter applies each change at once and `dirtyRef` holds the newest map before React renders it.
+  const [dirtyTextByBlock, setDirtyTextByBlock, dirtyRef] = useEagerState<DraftDirtyBlockMap>(() =>
     initialDirtyBlocks ? { ...initialDirtyBlocks } : {},
   )
   const [remoteChangedDirtyIds, setRemoteChangedDirtyIds] = useState<readonly string[]>([])
@@ -519,8 +522,6 @@ export function ArtifactDraftEditor({
   const mountedRef = useRef(true)
   const draftRef = useRef<DraftFullView | null>(null)
   draftRef.current = draft
-  const dirtyRef = useRef<DraftDirtyBlockMap>(dirtyTextByBlock)
-  dirtyRef.current = dirtyTextByBlock
   const savingRef = useRef(saving)
   savingRef.current = saving
   const onDirtyChangeRef = useRef(onDirtyChange)
@@ -729,7 +730,6 @@ export function ArtifactDraftEditor({
               }
             }
             if (!changed) return prev
-            dirtyRef.current = next
             return next
           })
           setRemoteChangedDirtyIds((prev) => {
@@ -787,7 +787,6 @@ export function ArtifactDraftEditor({
             if (Object.keys(patch).length > 0) {
               setDirtyTextByBlock((prev) => {
                 const next: Record<string, DraftDirtyBlockEntry> = { ...prev, ...patch }
-                dirtyRef.current = next
                 return next
               })
             }
@@ -928,7 +927,6 @@ export function ArtifactDraftEditor({
       if (prev[blockId] === undefined) return prev
       const next = { ...prev }
       delete next[blockId]
-      dirtyRef.current = next
       return next
     })
     setRemoteChangedDirtyIds((prev) => prev.filter((id) => id !== blockId))
@@ -1719,7 +1717,6 @@ export function ArtifactDraftEditor({
                             baseRev: existing?.baseRev ?? conflictState.currentRev,
                           },
                         }
-                        dirtyRef.current = updated
                         return updated
                       })
                     }
@@ -1836,7 +1833,6 @@ export function ArtifactDraftEditor({
                                     originalBody: prev[block.id]?.originalBody ?? block.body,
                                   },
                                 }
-                                dirtyRef.current = updated
                                 return updated
                               })
                             }}

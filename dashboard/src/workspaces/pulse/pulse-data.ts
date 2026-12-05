@@ -46,6 +46,7 @@ import type {
   PulseProviderUsageSnapshot,
   PulseReportedNoWindows,
   PulseShellSnapshot,
+  PulseTurnFailureStreak,
   PulseTurnSlot,
   PulseUsageUtilization,
   PulseWorldMemoryDigest,
@@ -61,6 +62,19 @@ function asStr(v: unknown): string | null {
 
 function asNum(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? v : null
+}
+
+/** The run of failed turns: a whole count above zero, and its start: a
+ *  number, or null when the server does not know it. Any other shape is no
+ *  streak: not a streak of zero, and not a streak whose start is not known. */
+function decodeTurnFailureStreak(raw: unknown): PulseTurnFailureStreak | null {
+  if (!isRecord(raw)) return null
+  const count = raw.count
+  if (typeof count !== 'number' || !Number.isInteger(count) || count <= 0) return null
+  const rawSince = raw.since ?? null
+  if (rawSince === null) return { count, since: null }
+  const since = asNum(rawSince)
+  return since === null ? null : { count, since }
 }
 
 function decodeShell(raw: unknown): PulseShellSnapshot {
@@ -146,6 +160,7 @@ export function decodePulseKeepers(raw: unknown): PulseKeeperRow[] {
       operator_disposition: asStr(item.operator_disposition),
       operator_disposition_reason: asStr(item.operator_disposition_reason),
       failing_since: asNum(item.failing_since),
+      turn_failure_streak: decodeTurnFailureStreak(item.turn_failure_streak),
       runtime_lane_failures: decodeKeeperLaneFailures(item.runtime_lane_observation),
       last_failure: lastFailure,
       recent_turns: decodeTurnSlots(item.recent_turns),

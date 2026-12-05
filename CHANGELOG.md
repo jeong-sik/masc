@@ -1,5 +1,57 @@
 ## [Unreleased]
 
+## [0.83.39] - 2026-12-05
+
+### Fresh state required
+
+- `.masc/auth/config.json` holds the login clients (`google`, `github`) and
+  nothing else. A file that still has `enabled`, `require_token`,
+  `account_mode`, `workspace_secret_hash`, `token_expiry_hours` or
+  `shared_source` stops the boot with `Multi_account needs a config.json that
+  decodes: auth_config_of_yojson: unknown field "<key>"`. Every earlier build
+  wrote the first four, so delete them before starting this build:
+  `f=<base>/.masc/auth/config.json; jq 'del(.enabled, .require_token,
+  .account_mode, .workspace_secret_hash, .token_expiry_hours, .shared_source)'
+  "$f" > "$f.next" && chmod 600 "$f.next" && mv "$f.next" "$f"` (#57228).
+
+### Added
+
+- Dashboard: the module picked on the Add-ons rack has a card for its
+  declaration file. An admin reads the TOML, edits and saves it against the
+  revision it was read at, and switches the module on or off; the switch
+  edits only the top-level `enabled` and leaves comments and order as they
+  are (#57285).
+- `[keeper_readers] operator_keepers` in `runtime.toml` sets who reads Operator Keepers. `"admins"`, the shipped value, keeps an Operator Keeper's private content (its reasoning, prompts, tool arguments and results) to Admin browser sessions. `"everyone"` opens it to every credential that holds `CanReadState`: Member sessions, PATs with `Read_state` and service credentials, but not Players. With `"everyone"`, any secret inside a tool argument or result reaches all of these readers. Sending turns, stopping a Keeper, its sandbox and its operator settings stay with Admin browser sessions. An installation whose `runtime.toml` has no `[keeper_readers]` table reads the shipped value; an unknown value fails the load and the editor save (#57302).
+
+### Changed
+
+- The doctor's check for a workspace whose `config.json` the boot refuses is
+  named `auth_config_refused`; it was `unknown_account_mode` (#57228).
+- The DOS controller judges every holder and handoff target by the
+  authorization log. A workspace with auth switched off no longer lets a
+  self-declared name keep or receive the machine, because auth can no longer
+  be switched off (#57228).
+- The fleet composite leaves out `secret_projection` for Keepers the caller cannot read. `GET /api/v1/dashboard/fusion-runs` lists only the runs of Keepers the caller can read, and the detail of another Keeper's run answers 404 like an absent run (#57302).
+
+### Removed
+
+- The old credential store is gone: the modules under `lib/auth` that read and
+  wrote `.masc/auth/agents/`, raw token files, the workspace secret and the
+  internal Keeper token, and their tests. The gate admits callers from the
+  authorization log alone, and `Auth` keeps the gate principal and the
+  permission checks the dispatcher runs (#57227).
+- `MASC_ADMIN_TOKEN` and `MASC_INTERNAL_MCP_TOKEN` are read by nothing, and the
+  scripts and test environments stop clearing them (#57227).
+- The counters `masc_auth_credential_index_cache_hits_total`,
+  `..._misses_total`, `masc_auth_credential_ambiguous_lookup_total`,
+  `masc_auth_bearer_token_mismatch_total`,
+  `masc_auth_credential_hash_collision_total` and
+  `masc_auth_credential_unreadable_index_miss_total` are gone with the store
+  they counted (#57227).
+- The `legacy_attribution` authorization record kind and its body codec. No
+  build wrote one, and replay already refused it (#57228).
+- The dashboard schema modules `api/schemas/keeper-composite.ts` and `api/schemas/keeper-chat-history.ts`, which no screen imported, are gone with their test files, their two lines in the unreached-module pending list and their two lines in the Valibot allowlist. `dashboard/docs/API_CONTRACT.md` and a server test comment named the removed history schema as the reason every history row carries an `id`; both now describe the reader that exists, `decodeHistoryRow` on the page route, and that rule has a test. No screen changes (#57293).
+
 ## [0.83.38] - 2026-12-05
 
 ### Fresh state required

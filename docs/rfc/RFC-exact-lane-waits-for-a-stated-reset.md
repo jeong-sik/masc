@@ -3,7 +3,7 @@ rfc: "exact-lane-waits-for-a-stated-reset"
 title: "exact lane 은 provider 가 말한 시각 전에는 그 slot 을 부르지 않는다"
 status: Draft
 created: 2026-11-09
-updated: 2026-11-15
+updated: 2026-12-06
 author: claude
 supersedes: []
 superseded_by: null
@@ -110,7 +110,7 @@ RFC-provider-path-rest §6 이 미룬 Phase 2 중 exact lane 부분이 이 문�
 | HTTP 429 와 Retry-After | candidate `retry_after = Some s` | `noted_at + s` 까지 기다린다 |
 | 시각 없는 고갈(`note_observed_exhausted`, `note_read_without_reset`) | scope `Observed` | 순서만 |
 | Retry-After 없는 429, Claude `Rate_throttled`, Codex rate 거절 | candidate `retry_after = None` | 순서만 |
-| Codex 사용량 읽기(거절한 `limit_id` 를 모름) | 쉼으로 적지 않음 (`runtime_provider_usage_read.ml:611-623`) | 그대로 |
+| Codex 사용량 거절 뒤 읽기 `Spent_until t` (찬 한도 중 가장 이른 재개, 2026-12-06) | scope `Until` (`runtime_provider_usage_read.ml`, RFC-provider-path-rest 6.2) | 기다린다 |
 
 #39190 triage 의 조건은 기록하는 쪽이 이미 지킨다.
 

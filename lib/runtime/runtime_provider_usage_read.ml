@@ -572,24 +572,34 @@ end
    session window that way. The provider's usage endpoint answers the question
    with counts: a window that gates model calls and whose used count reached
    its limit is spent until its stated reset. Only that answer rests the
-   scope; the status alone rests nothing. Codex account snapshots cannot
-   attribute a bucket to a refused call. *)
+   scope; the status alone rests nothing. *)
 
 type account_refusal_read =
   | Spent_until of float
   | Spent_without_reset
-  | Spent_in_several_limits of string option list
   | No_window_spent
 
-(* The latest stated reset among the spent gating windows: every one of them
-   refuses calls until it resets. A spent gating window that states no reset
-   rests the scope on the hard-quota fallback, whatever the others say. *)
-(* The spent gating windows of one limit. Codex reads every metered limit
-   ([rateLimitsByLimitId]) and a spent-usage refusal does not name the limit
-   that refused the call, so spent windows of two limits cannot say how long
-   the refused call stays refused: one bucket may reset in an hour and another
-   in a week. Only a single spent limit names the rest; within it the latest
-   reset is when every spent window of that limit has room again. *)
+(* Every value, or [None] when one of them is missing. *)
+let all_stated values =
+  List.fold_right
+    (fun value acc ->
+       match value, acc with
+       | Some value, Some values -> Some (value :: values)
+       | None, (Some _ | None) | Some _, None -> None)
+    values
+    (Some [])
+;;
+
+(* How long a refused call stays refused, from the spent gating windows.
+   Within one limit every spent window refuses calls until it resets, so the
+   limit has room again at the latest of their resets. A refusal that does not
+   name its limit (a Codex spent-usage refusal: the read lists every metered
+   limit of [rateLimitsByLimitId]) was refused by one of the spent limits, so
+   it has room again no later than the earliest of those times. Resting until
+   then never holds the scope past the refused limit's own reset: a limit
+   spent for a week does not hold a call whose limit resets in an hour. A
+   spent window that states no reset leaves that bound unknown, and the scope
+   rests on the hard-quota fallback. *)
 let account_refusal_read_of_report (report : Runtime_provider_usage_window.report) =
   let spent =
     List.filter
@@ -598,42 +608,34 @@ let account_refusal_read_of_report (report : Runtime_provider_usage_window.repor
          && Runtime_provider_usage_window.window_is_spent window)
       report.windows
   in
+  let room_of_limit limit_id =
+    let resets =
+      List.filter_map
+        (fun (window : Runtime_provider_usage_window.window) ->
+           if Option.equal String.equal window.limit_id limit_id
+           then Some window.resets_at
+           else None)
+        spent
+    in
+    match all_stated resets with
+    | None | Some [] -> None
+    | Some (first :: rest) -> Some (Float.of_int (List.fold_left Int.max first rest))
+  in
   match
     List.sort_uniq
       (Option.compare String.compare)
       (List.map (fun (window : Runtime_provider_usage_window.window) -> window.limit_id) spent)
   with
   | [] -> No_window_spent
-  | _ :: _ :: _ as limit_ids -> Spent_in_several_limits limit_ids
-  | [ _ ] ->
-    List.fold_left
-      (fun acc (window : Runtime_provider_usage_window.window) ->
-         match acc, window.resets_at with
-         | Spent_without_reset, (Some _ | None)
-         | (No_window_spent | Spent_until _ | Spent_in_several_limits _), None ->
-           Spent_without_reset
-         | (No_window_spent | Spent_in_several_limits _), Some resets_at ->
-           Spent_until (Float.of_int resets_at)
-         | Spent_until held, Some resets_at ->
-           Spent_until (Float.max held (Float.of_int resets_at)))
-      No_window_spent
-      spent
+  | _ :: _ as limit_ids ->
+    (match all_stated (List.map room_of_limit limit_ids) with
+     | None | Some [] -> Spent_without_reset
+     | Some (first :: rest) -> Spent_until (List.fold_left Float.min first rest))
 ;;
 
 let account_refusal_read_to_string = function
   | Spent_until resets_at -> Printf.sprintf "a gating window is spent until %.0f" resets_at
   | Spent_without_reset -> "a gating window is spent and states no reset"
-  | Spent_in_several_limits limit_ids ->
-    Printf.sprintf
-      "gating windows of %d limits are spent (%s) and the refusal names none of them"
-      (List.length limit_ids)
-      (String.concat
-         ", "
-         (List.map
-            (function
-              | Some limit_id -> limit_id
-              | None -> "a window without a limit id")
-            limit_ids))
   | No_window_spent -> "no gating window is spent"
 ;;
 
@@ -664,18 +666,11 @@ let rest_on_account_refusal_read ~scope ~observed_at read =
         resets_at
         observed_at;
       Spent_without_reset
-    | Spent_until _ | Spent_without_reset | Spent_in_several_limits _ | No_window_spent ->
-      read
+    | Spent_until _ | Spent_without_reset | No_window_spent -> read
   in
   (match read with
    | Spent_until resets_at -> Runtime_quota_window.note_read_spent_until ~scope ~resets_at
    | Spent_without_reset -> Runtime_quota_window.note_read_without_reset ~scope
-   | Spent_in_several_limits _ ->
-     Log.Runtime_agent.info
-       "provider usage read for %s: %s; the scope rests on the hard-quota fallback"
-       (Runtime_quota_window.scope_to_string scope)
-       (account_refusal_read_to_string read);
-     Runtime_quota_window.note_read_without_reset ~scope
    | No_window_spent -> ());
   read
 ;;
@@ -690,17 +685,23 @@ let read_after_account_refusal ~fetch ~scope http =
   Ok (rest_on_account_refusal_read ~scope ~observed_at (account_refusal_read_of_report report))
 ;;
 
-(* The refusal carries no metered limit_id. The read's default snapshot and
-   per-limit map identify observed buckets, not the bucket of that failed
-   call. Even a single reported bucket cannot establish that attribution.
-   Keep the turn's Observed evidence and refresh only the operator projection. *)
+(* The refusal names no metered limit, and the read lists every one of them,
+   so it rests the scope the way an HTTP refusal read does
+   ({!account_refusal_read_of_report}). Without it the turn's observation
+   ended at the hard-quota fallback and a lane asked an account spent for
+   the week again every few minutes. *)
 let read_codex_after_spent_usage_refusal ~clock ~cwd ~scope ~account codex =
   read_client_in_background ~clock ~cwd ~scope (fun ~mgr ~clock ~cwd ~scope ->
     Result.map
-      (fun (_observed_at, _report) ->
+      (fun (observed_at, report) ->
+        let read =
+          rest_on_account_refusal_read ~scope ~observed_at
+            (account_refusal_read_of_report report)
+        in
         Log.Runtime_agent.info
-          "Codex usage read for %s has no rejected limit_id attribution; keeping the refusal observation without a reset"
-          (Runtime_quota_window.scope_to_string scope))
+          "Codex usage read for %s after a spent-usage refusal: %s"
+          (Runtime_quota_window.scope_to_string scope)
+          (account_refusal_read_to_string read))
       (read_codex_report ~mgr ~clock ~cwd ~scope ~account codex))
 ;;
 

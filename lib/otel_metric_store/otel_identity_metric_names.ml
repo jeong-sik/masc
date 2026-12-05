@@ -1,8 +1,6 @@
-(** Auth, identity, and config metric-name constants.
+(** The auth metric name: a tool call refused because the tool catalog
+    does not hold the tool. {!Otel_metric_store} includes this module. *)
 
-    Included by {!Otel_metric_store} so existing callers keep using
-    [Otel_metric_store.metric_*] bindings unchanged. *)
-
-let metric_auth_strict_unknown_tool_denials =
-  Otel_metric_store_core.declare_counter "masc_auth_strict_unknown_tool_denials_total"
+let metric_auth_unknown_tool_denials =
+  Otel_metric_store_core.declare_counter "masc_auth_unknown_tool_denials_total"
 ;;

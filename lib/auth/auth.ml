@@ -96,9 +96,9 @@ let unknown_tool_class tool_name =
   if String.trim tool_name = "" then "empty" else "external"
 ;;
 
-let record_strict_unknown_tool_denial ~agent_name ~tool_name =
+let record_unknown_tool_denial ~agent_name ~tool_name =
   Auth_metric_store.inc_counter
-    Auth_metric_store.metric_auth_strict_unknown_tool_denials
+    Auth_metric_store.metric_auth_unknown_tool_denials
     ~labels:[ "agent_name", agent_name; "tool_class", unknown_tool_class tool_name ]
     ()
 ;;
@@ -116,7 +116,7 @@ let authorize_tool_for_principal ~agent_name ~role ~pat_binding ~tool_name
         ~pat_binding
         ~permission:metadata.required_permission
   | None ->
-    let () = record_strict_unknown_tool_denial ~agent_name ~tool_name in
+    let () = record_unknown_tool_denial ~agent_name ~tool_name in
     Error
       (Auth
          (Auth_error.Forbidden

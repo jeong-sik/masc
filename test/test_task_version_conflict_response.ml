@@ -50,25 +50,32 @@ let claim config ~expected_version =
         ])
 ;;
 
+(* A version behind the backlog is what a caller holds after another write;
+   a version ahead of it is refused the same way. *)
 let test_conflict_names_both_versions () =
   with_workspace
   @@ fun config ->
   let current = (Workspace.read_backlog config).version in
-  let refused = claim config ~expected_version:(current + 1) in
-  check bool "the call is refused" false (Tool_result.is_success refused);
-  check bool "as a workflow rejection" true
-    (Tool_result.failure_class refused = Some Tool_result.Workflow_rejection);
-  let data = Tool_result.data refused in
-  let open Yojson.Safe.Util in
-  check string "rule" "task_backlog_version_conflict"
-    (data |> member "diagnosis" |> member "rule_id" |> to_string);
-  check bool "a corrected call may succeed" true (data |> member "recoverable" |> to_bool);
-  check int "the version the call named" (current + 1)
-    (data |> member "expected_version" |> to_int);
-  check int "the version the backlog is at" current
-    (data |> member "current_version" |> to_int);
-  check string "the task the call named" "task-001" (data |> member "task_id" |> to_string);
-  check int "the backlog did not move" current (Workspace.read_backlog config).version
+  List.iter
+    (fun named ->
+       let refused = claim config ~expected_version:named in
+       check bool "the call is refused" false (Tool_result.is_success refused);
+       check bool "as a workflow rejection" true
+         (Tool_result.failure_class refused = Some Tool_result.Workflow_rejection);
+       let data = Tool_result.data refused in
+       let open Yojson.Safe.Util in
+       check string "rule" "task_backlog_version_conflict"
+         (data |> member "diagnosis" |> member "rule_id" |> to_string);
+       check bool "a corrected call may succeed" true
+         (data |> member "recoverable" |> to_bool);
+       check int "the version the call named" named
+         (data |> member "expected_version" |> to_int);
+       check int "the version the backlog is at" current
+         (data |> member "current_version" |> to_int);
+       check string "the task the call named" "task-001"
+         (data |> member "task_id" |> to_string);
+       check int "the backlog did not move" current (Workspace.read_backlog config).version)
+    [ current - 1; current + 1 ]
 ;;
 
 (* [recoverable] is a claim about the next call: the same call, naming the

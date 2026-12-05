@@ -25,6 +25,7 @@ import {
   decodePatsList,
   decodeWhoami,
   formatIdentity,
+  formatIdentityProviderName,
   grantAdminMember,
   registerAllowlist,
   revokeAdminMember,
@@ -552,6 +553,12 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect(decodeWhoami({ principal: human, role: 'worker', identity_provider: null }).identityProvider).toBeNull()
     expect(() => decodeWhoami({ principal: human, role: 'worker', identity_provider: 7 })).toThrow()
     expect(() => decodeWhoami({ principal: human, role: 'worker', identity_provider: '' })).toThrow()
+
+    expect(formatIdentityProviderName('google')).toBe('Google')
+    expect(formatIdentityProviderName('github')).toBe('GitHub')
+    expect(formatIdentityProviderName('local_operator')).toBe('Local Operator')
+    expect(formatIdentityProviderName('unrecognised')).toBe('Unknown provider')
+    expect(formatIdentityProviderName(null)).toBe('—')
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url

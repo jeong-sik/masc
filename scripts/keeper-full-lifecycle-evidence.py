@@ -129,13 +129,13 @@ SCENARIOS = [
     {
         "id": "V13",
         "name": "config_application_boundary",
-        "authority_transition": "raw save -> per-key startup/fiber/turn application state",
+        "authority_transition": "raw save -> per-key application state at restart",
         "user_outcome": "effective value and restart requirement are explicit",
         "evidence": [
             "configured_value",
             "effective_value",
             "applied_at",
-            "reload_class",
+            "application_status",
         ],
         "targets": [
             "@test/runtest-test_runtime_toml_overrides",

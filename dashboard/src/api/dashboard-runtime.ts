@@ -1223,8 +1223,6 @@ export interface RuntimeKeeperSetting {
   effective_value: string | null
   effective_error: string | null
   applied_at: number | null
-  reload_class: string
-  requires_restart: boolean
   application_status: string
   consumers: string[]
 }
@@ -2295,8 +2293,6 @@ function normalizeRuntimeKeeperSettings(raw: unknown): RuntimeKeeperSetting[] | 
       effective_value: asNullableString(value.effective_value),
       effective_error: asNullableString(value.effective_error),
       applied_at: asNumber(value.applied_at) ?? null,
-      reload_class: asString(value.reload_class) ?? 'unknown',
-      requires_restart: asBoolean(value.requires_restart) ?? false,
       application_status: asString(value.application_status) ?? 'unknown',
       consumers: asStringArray(value.consumers) ?? [],
     }]

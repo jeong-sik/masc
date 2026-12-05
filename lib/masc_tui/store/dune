@@ -3,6 +3,8 @@
 (library
  (name masc_tui_store)
  (wrapped true)
+ (private_modules
+  update_action_focus)
  (libraries
   masc.shared_types
   masc_tui_core

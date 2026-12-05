@@ -1730,10 +1730,10 @@ describe('workspaces/runtime', () => {
     // The switch works with the editor closed: it reads the file and saves that text with the key changed.
     await pressPower()
     expect(saves[0]).toEqual({ mode: 'save', file_name: 'quiz.toml', source_text: declarationOff, expected_source_revision: revisionOf(declarationOn) })
-    // The card read the file when it was drawn, and the switch read it again before it saved.
+    // The card read the file when it was drawn, and the switch read it again before it saved. The answer of the
+    // save is the file, so nothing reads it a third time.
     const readPath = `/api/v1/lane-addons/declaration?source_path=${encodeURIComponent('/cfg/lane-addons/quiz.toml')}`
-    expect(reads.length).toBeGreaterThanOrEqual(2)
-    expect(new Set(reads)).toEqual(new Set([readPath]))
+    expect(reads).toEqual([readPath, readPath])
     expect(card().querySelector('textarea')).toBeNull()
     // The list still says enabled. The switch offers the way back and says the server has yet to apply the file.
     await vi.waitFor(() => expect(power().textContent?.trim()).toBe('켜기'))
@@ -1804,6 +1804,23 @@ describe('workspaces/runtime', () => {
     await refreshList()
     await vi.waitFor(() => expect(awaitsServer()).toBe(false))
     expect(power().textContent?.trim()).toBe('끄기')
+  })
+
+  it('lets the list speak when the file cannot be read after the list moved', async () => {
+    const { power, pressPower, awaitsServer, refreshList, server } = await mountDeclarationCard(declarationOn)
+    await pressPower()
+    server.apply()
+    await refreshList()
+    await vi.waitFor(() => expect(awaitsServer()).toBe(false))
+    expect(power().textContent?.trim()).toBe('켜기')
+    // Another writer turns it on and the server reads that, and this card's read of the file fails: what it held
+    // before is no longer the file, so it says nothing of it.
+    server.text = `${declarationOn}# elsewhere\n`
+    server.apply()
+    server.readFails = true
+    await refreshList()
+    await vi.waitFor(() => expect(power().textContent?.trim()).toBe('끄기'))
+    expect(awaitsServer()).toBe(false)
   })
 
   it('shows a save that was answered after another module was picked', async () => {

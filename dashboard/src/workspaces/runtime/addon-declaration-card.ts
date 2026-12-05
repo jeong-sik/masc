@@ -14,7 +14,7 @@
  */
 
 import { html } from 'htm/preact'
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { apiGet, apiMutate, currentSessionEpoch, isEpochCurrent } from '../../core'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -37,10 +37,13 @@ export interface AddonDeclarationCardProps {
   readonly enabled: boolean
   /** The revision of the file as the server last read it, from the list; null when the list carries none. */
   readonly listedRevision: string | null
-  /** How many declaration saves the tab has seen answered. A save may be answered after its card is gone. */
-  readonly saves: number
-  /** Asks for the list again after a save. That read may still come before the pass that applies the file. */
-  readonly onSaved: () => void
+  /** How many declaration saves were answered after their card was gone. The card that is there then reads the file again. */
+  readonly lateSaves: number
+  /**
+   * Called when a save is answered: the list is asked for again, though that read may still come before the pass
+   * that applies the file. `cardGone` says the card that made the save was no longer drawn.
+   */
+  readonly onSaved: (cardGone: boolean) => void
 }
 
 interface Notice {
@@ -59,11 +62,15 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   /** The file the draft was started from; its revision is what a save names. */
   const [read, setRead] = useState<DeclarationDocument | null>(null)
   /**
-   * The file as this card last saw it, and the count of saves at that time. It is read when the card is drawn, when
-   * the list moves and when a save is answered, and it is the answer of a save made here.
+   * The file as this card last saw it, and the count of late saves at that time; null before the first read and
+   * after a read that failed. It is read when the card is drawn, when the list moves and when a save made from
+   * another card is answered, and it is the answer of a save made here.
    */
-  const [seen, setSeen] = useState<{ readonly document: DeclarationDocument; readonly saves: number } | null>(null)
-  const see = (document: DeclarationDocument) => setSeen({ document, saves: props.saves })
+  const [seen, setSeen] = useState<{ readonly document: DeclarationDocument; readonly lateSaves: number } | null>(null)
+  const see = (document: DeclarationDocument) => setSeen({ document, lateSaves: props.lateSaves })
+  /** Whether this card is still drawn when a save it made is answered. */
+  const drawn = useRef(true)
+  useEffect(() => () => { drawn.current = false }, [])
   const [draft, setDraft] = useState('')
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -87,15 +94,18 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   }
 
   // The file is read when the card is drawn, and again when what is held here may no longer be the file: the list
-  // shows a revision this card has not seen, or a save was answered since. A read that fails leaves the list to speak.
+  // shows a revision this card has not seen, or a save made from another card was answered since. After a read that
+  // fails nothing is held, so the list speaks until something moves again.
   useEffect(() => {
-    if (seen !== null && seen.saves === props.saves && seen.document.sourceRevision === props.listedRevision) return undefined
+    if (seen !== null && seen.lateSaves === props.lateSaves && seen.document.sourceRevision === props.listedRevision) return undefined
     let wanted = true
     void fetchDocument(true).then((document) => {
-      if (wanted && document !== null) see(document)
+      if (!wanted) return
+      if (document === null) setSeen(null)
+      else see(document)
     })
     return () => { wanted = false }
-  }, [props.sourcePath, props.listedRevision, props.saves])
+  }, [props.sourcePath, props.listedRevision, props.lateSaves])
 
   const show = (document: DeclarationDocument) => {
     see(document)
@@ -122,7 +132,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     see(res.value.document)
     setNotice({ tone: 'ok', text: savedText(res.value) })
     pushShellToast(`${res.value.document.fileName} ${res.value.state === 'unchanged' ? '변경 없음' : '저장'}`, 'success')
-    props.onSaved()
+    props.onSaved(!drawn.current)
   }
 
   const during = async (work: () => Promise<void>) => {

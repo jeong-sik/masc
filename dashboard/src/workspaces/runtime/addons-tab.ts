@@ -160,8 +160,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const asksObs = resourceCache.observe<LaneAddonAsksResponse>('runtime:lane-addons-asks').value
   // A click picks a module in the rack, or a record in the past list.
   const [selectedModuleId, setSelectedModuleId] = useState<string | null>(null)
-  /** Declaration saves answered so far: the card of a module reads its file again after each. */
-  const [declarationSaves, setDeclarationSaves] = useState(0)
+  /** Declaration saves answered after their card was gone: the card that is drawn then reads its file again. */
+  const [lateDeclarationSaves, setLateDeclarationSaves] = useState(0)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // A new instance address clears an earlier click choice so the address wins.
   useEffect(() => {
@@ -759,8 +759,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
           sourcePath=${selectedModule.sourcePath}
           enabled=${selectedModule.enabled}
           listedRevision=${selectedModule.sourceRevision}
-          saves=${declarationSaves}
-          onSaved=${() => { setDeclarationSaves((count) => count + 1); void loadAddons('manual') }}
+          lateSaves=${lateDeclarationSaves}
+          onSaved=${(cardGone: boolean) => {
+            if (cardGone) setLateDeclarationSaves((count) => count + 1)
+            void loadAddons('manual')
+          }}
         />
       `}
 

@@ -1,5 +1,5 @@
 (* One binding.sources entry put into or taken out of a declaration text
-   (RFC rack-patch-edits-one-binding-entry-on-the-server). Every text the edit
+   (docs/guides/lane-declaration-editor.md). Every text the edit
    answers is read back with the loader's parser and judged here by a reading
    of its own, not by the module's. *)
 open Alcotest

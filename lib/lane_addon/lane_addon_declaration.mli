@@ -11,7 +11,7 @@ type document = private {
   run_id : string option; binding : Yojson.Safe.t option;
   (** The run and the binding the loader read from [source_text], so a reader
       of the document knows what the file declares without a TOML grammar of
-      its own (RFC rack-patch-edits-one-binding-entry-on-the-server 3.4).
+      its own (docs/guides/lane-declaration-editor.md).
       Both are [None] when the loader refuses the text, which is when
       [desired_revision] is [None]. *)
   messages : string list;

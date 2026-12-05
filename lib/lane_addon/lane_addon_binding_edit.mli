@@ -1,6 +1,6 @@
 (** One [binding.sources] entry of a Lane Add-on declaration, put into or taken
     out of the declaration's TOML text
-    (RFC rack-patch-edits-one-binding-entry-on-the-server).
+    (docs/guides/lane-declaration-editor.md).
 
     Text in, text out. Nothing here reads a file, loads a package or takes a
     lock, and nothing decides whether the edited declaration is valid: the

@@ -233,7 +233,8 @@ let run_tool_case_process tool_name =
   (* The child is a test_ executable, so the #9921 guard
      (Fs_compat_base_io.test_exec_home_guard) refuses its writes under HOME.
      Cases make their base path under TMPDIR, so HOME and TMPDIR are
-     sibling folders of [tmp_root]. *)
+     sibling folders of [tmp_root]. Each case then sets its own HOME
+     (Test_keeper_tool_matrix_cases.run_case). *)
   let child_home = Filename.concat tmp_root "home" in
   let child_tmp = Filename.concat tmp_root "tmp" in
   Unix.mkdir child_home 0o700;

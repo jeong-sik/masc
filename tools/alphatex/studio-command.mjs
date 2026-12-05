@@ -335,7 +335,7 @@ async function dispatch(projectRoot, request, markSaveEffect) {
     await mkdir(projectRoot, { recursive: true, mode: 0o700 })
     return createProject(await directory(projectRoot), request)
   }
-  if (!['open', 'save', 'save-as', 'export', 'waveform', 'reimport'].includes(request.op)) throw fault('invalid', 'Unknown Studio command')
+  if (!['open', 'save', 'save-as', 'export', 'waveform', 'reimport', 'arrangement'].includes(request.op)) throw fault('invalid', 'Unknown Studio command')
   const root = await directory(projectRoot)
   if (typeof request.id === 'string' && request.id.startsWith('native-')) {
     if (request.op === 'waveform' || request.audioEdit !== undefined) throw fault('invalid', 'Audio edits require a WAV project')
@@ -353,6 +353,12 @@ async function dispatch(projectRoot, request, markSaveEffect) {
     state = await readProject(root, request.id, await reimportCubase(state, request, markSaveEffect))
   }
   const { info, original } = state
+  // A Cubase project's arrangement: its tracks with their events, markers and
+  // how much of the CPR was read.
+  if (request.op === 'arrangement') {
+    if (!state.cubaseSource) throw fault('invalid', 'Arrangement events are kept for Cubase projects')
+    return JSON.parse(await readOwned(join(state.folder, 'sources', state.cubaseSource, 'arrangement.json')))
+  }
   if (info.kind === 'audio') return audioCommand(root, state, request, markSaveEffect)
   if (request.op === 'waveform' || request.audioEdit !== undefined) throw fault('invalid', 'Audio edits require a WAV project')
   const parts = request.parts === undefined ? state.parts : normalizeParts(request.parts)

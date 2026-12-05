@@ -49,6 +49,7 @@ For example, ask the invited Keeper, “기타 트랙 첫 마디를 읽고 점8�
 | --- | --- |
 | `music_projects` | List the project IDs shared with this Keeper, paging with `next_offset`. |
 | `music_inspect` | Find the current revision, track IDs, PPQ and initial tempo/meter, or WAV frame settings. |
+| `music_read_events` | Read one Cubase track's events in project ticks: audio events with their clip, mute, volume in dB and fades in seconds, MIDI and audio parts, and the events inside an audio part. `music_inspect` lists the Cubase tracks and their indexes under `cubase.tracks`. |
 | `music_read_notes` | Read a page of notes from one track at that revision, including pitch, tick, duration, velocity, channel, tempo and meter. |
 | `music_add_phrase` | Save a batch of notes atomically in an editable part or a new part. Supply either `part_id` or `new_part` with a name and a zero-based General MIDI program. For a drum part, supply a name and `percussion: true`. |
 | `music_get_arrangement` | Read the assigned request, source notes overlapping its range and timing at its start. |

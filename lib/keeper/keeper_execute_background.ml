@@ -13,6 +13,17 @@ let context_key = "execute_background"
 
 let arguments_field = "arguments"
 
+(* The channel of the turn that started the run, kept in the request record so
+   a receipt written after a restart names it too. *)
+let origin_field = "origin"
+
+let origin_of_call = function
+  | Some channel -> channel
+  | None ->
+    Keeper_continuation_channel.unrouted
+      "the turn that started this background run had no originating channel"
+;;
+
 type ending =
   | Finished of Keeper_tool_execution.t
   | Unfinished of { cause : string }
@@ -95,11 +106,12 @@ let started_json ~request_id ~elapsed_ms =
 
 (* The receipt is committed even when the wake cannot be: the maintenance
    pulse finds a retained receipt on its next pass. *)
-let deliver ~base_path ~keeper_name ~request_id ~arguments ending =
+let deliver ~base_path ~keeper_name ~origin ~request_id ~arguments ending =
   match
     Outbox.retain
       ~base_path
       ~keeper_name
+      ~origin
       (receipt ~request_id ~arguments:(Outbox.Known arguments) ending)
   with
   | Error detail -> Error detail
@@ -159,17 +171,17 @@ let holds_receipt ~base_path ~keeper_name ~request_id =
     (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt)
 ;;
 
-let deliver_unfinished_unless_held ~base_path ~keeper_name ~request_id ~arguments ~cause =
+let deliver_unfinished_unless_held ~base_path ~keeper_name ~origin ~request_id ~arguments ~cause =
   match holds_receipt ~base_path ~keeper_name ~request_id with
   | Error detail -> Error detail
   | Ok true -> Ok ()
   | Ok false ->
-    deliver ~base_path ~keeper_name ~request_id ~arguments (Unfinished { cause })
+    deliver ~base_path ~keeper_name ~origin ~request_id ~arguments (Unfinished { cause })
 ;;
 
-let record_unfinished ~base_path ~keeper_name ~request_id ~arguments ~cause =
+let record_unfinished ~base_path ~keeper_name ~origin ~request_id ~arguments ~cause =
   match
-    deliver_unfinished_unless_held ~base_path ~keeper_name ~request_id ~arguments ~cause
+    deliver_unfinished_unless_held ~base_path ~keeper_name ~origin ~request_id ~arguments ~cause
   with
   | Ok () -> ()
   | Error detail ->
@@ -186,7 +198,7 @@ let record_unfinished ~base_path ~keeper_name ~request_id ~arguments ~cause =
    The two writes below happen after the command's end is known, so each is
    protected: a cancellation that arrives during them must not drop the
    receipt. *)
-let worker ~config ~meta ~arguments ~run ~request_id request_sw =
+let worker ~config ~meta ~origin ~arguments ~run ~request_id request_sw =
   let start_time = Tool_timing.start () in
   let keeper_name = meta.Keeper_meta_contract.name in
   let base_path = config.Workspace.base_path in
@@ -198,7 +210,7 @@ let worker ~config ~meta ~arguments ~run ~request_id request_sw =
   | execution ->
     (match
        Eio.Cancel.protect (fun () ->
-         deliver ~base_path ~keeper_name ~request_id ~arguments (Finished execution))
+         deliver ~base_path ~keeper_name ~origin ~request_id ~arguments (Finished execution))
      with
      | Ok () -> async_result ~start_time execution
      | Error detail ->
@@ -217,7 +229,7 @@ let worker ~config ~meta ~arguments ~run ~request_id request_sw =
   | exception exn ->
     let cause = raised_cause ~detail:(Printexc.to_string exn) in
     Eio.Cancel.protect (fun () ->
-      record_unfinished ~base_path ~keeper_name ~request_id ~arguments ~cause);
+      record_unfinished ~base_path ~keeper_name ~origin ~request_id ~arguments ~cause);
     Tool_result.make_err
       ~tool_name
       ~class_:Tool_result.Runtime_failure
@@ -229,7 +241,7 @@ let worker ~config ~meta ~arguments ~run ~request_id request_sw =
 (* [Keeper_msg_async] calls this inside its own cancellation guard for a worker
    it cut off, whether the command was running or had not started. The request
    id is the one [on_accepted] stored. *)
-let abort_receipt ~base_path ~keeper_name ~arguments ~accepted
+let abort_receipt ~base_path ~keeper_name ~origin ~arguments ~accepted
   (Keeper_msg_async.Worker_cancelled { cancelled_by; reason = _ })
   =
   match Atomic.get accepted with
@@ -238,6 +250,7 @@ let abort_receipt ~base_path ~keeper_name ~arguments ~accepted
     deliver_unfinished_unless_held
       ~base_path
       ~keeper_name
+      ~origin
       ~request_id
       ~arguments
       ~cause:(cancelled_cause cancelled_by)
@@ -251,8 +264,9 @@ let refusal ~class_ ?(effect_disposition = Tool_result.Proven_pre_effect) fields
        (`Assoc ([ "ok", `Bool false; "message", `String message ] @ fields)))
 ;;
 
-let defer ~config ~meta ~args run =
+let defer ?continuation_channel ~config ~meta ~args run =
   let started = Tool_timing.start () in
+  let origin = origin_of_call continuation_channel in
   let keeper_name = meta.Keeper_meta_contract.name in
   let base_path = config.Workspace.base_path in
   if not (Keeper_client_tool_outbox_wake.route_can_consume meta)
@@ -277,17 +291,23 @@ let defer ~config ~meta ~args run =
       let accepted = Atomic.make None in
       (match
          Keeper_msg_async.submit_with_request_id
-           ~request_context:[ context_key, `Assoc [ arguments_field, shown ] ]
+           ~request_context:
+             [ ( context_key
+               , `Assoc
+                   [ arguments_field, shown
+                   ; origin_field, Keeper_continuation_channel.to_yojson origin
+                   ] )
+             ]
            ~on_accepted:(fun request_id ->
              Atomic.set accepted (Some request_id);
              Ok ())
            ~on_worker_aborted:
-             (abort_receipt ~base_path ~keeper_name ~arguments:shown ~accepted)
+             (abort_receipt ~base_path ~keeper_name ~origin ~arguments:shown ~accepted)
            ~background_sw
            ~base_path
            ~caller:keeper_name
            ~f:(fun ~request_id request_sw ->
-             worker ~config ~meta ~arguments:shown ~run ~request_id request_sw)
+             worker ~config ~meta ~origin ~arguments:shown ~run ~request_id request_sw)
            ~keeper_name
            ()
        with
@@ -320,6 +340,25 @@ let defer ~config ~meta ~args run =
             again."))
 ;;
 
+type request =
+  { arguments : Yojson.Safe.t
+  ; origin : Keeper_continuation_channel.t
+  }
+
+(* A record without a decodable origin names no channel, so its receipt says
+   why rather than borrowing one. *)
+let request_origin fields =
+  match List.assoc_opt origin_field fields with
+  | None ->
+    Keeper_continuation_channel.unrouted "the request record of this run names no origin"
+  | Some json ->
+    (match Keeper_continuation_channel.of_yojson json with
+     | Ok channel -> channel
+     | Error detail ->
+       Keeper_continuation_channel.unrouted
+         ("the origin in the request record of this run does not decode: " ^ detail))
+;;
+
 let unfinished_entry (entry : Keeper_msg_async.entry) =
   match entry.Keeper_msg_async.request_context with
   | None -> None
@@ -327,12 +366,12 @@ let unfinished_entry (entry : Keeper_msg_async.entry) =
     (match List.assoc_opt context_key context with
      | Some (`Assoc fields) ->
        Option.map
-         (fun arguments -> entry, arguments)
+         (fun arguments -> entry, { arguments; origin = request_origin fields })
          (List.assoc_opt arguments_field fields)
      | Some _ | None -> None)
 ;;
 
-let request_arguments entry = Option.map snd (unfinished_entry entry)
+let request entry = Option.map snd (unfinished_entry entry)
 
 let source_lost_cause = function
   | Outbox.Known _ -> "The run has no worker and left no receipt. " ^ effect_unknown
@@ -345,7 +384,7 @@ let source_lost_cause = function
 (* The wait that asked for this run is resolved by the caller afterwards, so
    this does not wake the Keeper: a wake before the wait is resolved would
    find the receipt owned and read nothing. *)
-let retain_source_lost_receipt ~base_path ~keeper_name ~request_id ~arguments =
+let retain_source_lost_receipt ~base_path ~keeper_name ~origin ~request_id ~arguments =
   match holds_receipt ~base_path ~keeper_name ~request_id with
   | Error detail -> Error detail
   | Ok true -> Ok ()
@@ -353,6 +392,7 @@ let retain_source_lost_receipt ~base_path ~keeper_name ~request_id ~arguments =
     Outbox.retain
       ~base_path
       ~keeper_name
+      ~origin
       (receipt
          ~request_id
          ~arguments
@@ -370,10 +410,11 @@ let deliver_unfinished_runs ~base_path =
       (fun (entry : Keeper_msg_async.entry) ->
          match unfinished_entry entry with
          | None -> ()
-         | Some (entry, arguments) ->
+         | Some (entry, { arguments; origin }) ->
            record_unfinished
              ~base_path
              ~keeper_name:entry.Keeper_msg_async.keeper_name
+             ~origin
              ~request_id:entry.Keeper_msg_async.request_id
              ~arguments
              ~cause:restart_cause)

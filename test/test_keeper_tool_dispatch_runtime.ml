@@ -6479,7 +6479,7 @@ let test_direct_execute_post_effect_artifact_failure_closes_official_client_loop
             let terminal_error = ref None in
             let projected =
               match
-                Masc.Keeper_official_client_host.dynamic_tools ~result_scope:None
+                Masc.Keeper_official_client_host.dynamic_tools ~continuation_channel:None ~result_scope:None
                   ~arrived_stimuli:Masc.Keeper_official_client_host.Arrived_stimuli_disabled
                   ~accepts_image_input:true
                   ~content_transport:Runtime_official_client_tool.Codex
@@ -6564,7 +6564,7 @@ let test_direct_pre_effect_and_readonly_failures_remain_correction_capable () =
             let terminal_error = ref None in
             let projected =
               match
-                Masc.Keeper_official_client_host.dynamic_tools ~result_scope:None
+                Masc.Keeper_official_client_host.dynamic_tools ~continuation_channel:None ~result_scope:None
                   ~arrived_stimuli:Masc.Keeper_official_client_host.Arrived_stimuli_disabled
                   ~accepts_image_input:true
                   ~content_transport:Runtime_official_client_tool.Codex
@@ -7807,7 +7807,7 @@ let test_peer_delegate_schema_reaches_model_wires () =
           ~tools:[Agent_core.Tool.schema_to_json tool] () |> Yojson.Safe.from_string in
       let api_tool = request |> member "tools" |> Yojson.Safe.Util.to_list |> List.hd in
       check_schema "OpenAI request" (api_tool |> member "function" |> member "parameters");
-      let dynamic = Masc.Keeper_official_client_host.dynamic_tools ~result_scope:None
+      let dynamic = Masc.Keeper_official_client_host.dynamic_tools ~continuation_channel:None ~result_scope:None
           ~arrived_stimuli:Masc.Keeper_official_client_host.Arrived_stimuli_disabled
           ~content_transport:Runtime_official_client_tool.Codex
           ~accepts_image_input:true

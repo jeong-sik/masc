@@ -1057,7 +1057,7 @@ let observe_failed_dispatch ~observe_transport_uncertain = function
   | Runtime_codex_app_server.Runtime_shutting_down -> ()
 ;;
 
-let run_without_lifecycle ~on_guidance_prepared ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~turn_timeout_s ~quota_scope ~keeper_name ~keeper_turn_id
+let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~turn_timeout_s ~quota_scope ~keeper_name ~keeper_turn_id
     ~pre_tool_rejects ~base_path ~goal ~goal_blocks
     ~system_prompt ~tools ~loading_plan ~initial_messages ~project_history
     ~on_transmitted_model_input ~hooks
@@ -1415,6 +1415,7 @@ let run_without_lifecycle ~on_guidance_prepared ~on_failed_execution ~input_sour
     in
     let* (host_dynamic_tools, _) =
       Host.dynamic_tools
+        ~continuation_channel
         ~result_scope:None
         ~arrived_stimuli:Host.Arrived_stimuli_disabled
         ~content_transport:Runtime_official_client_tool.Codex
@@ -1512,6 +1513,7 @@ let run_without_lifecycle ~on_guidance_prepared ~on_failed_execution ~input_sour
     in
     let* (host_dynamic_tools, result_producer) =
       Host.dynamic_tools
+        ~continuation_channel
         ~result_scope:(Some result_scope)
         ~base_path
         ~arrived_stimuli:(Host.arrived_stimuli_of_input_source input_source)
@@ -1825,7 +1827,9 @@ let run_without_lifecycle ~on_guidance_prepared ~on_failed_execution ~input_sour
                 tool_name=receipt.tool_name;
                 arguments=Keeper_client_tool_outbox.Known receipt.arguments;
                 response} in
-             let* () = Keeper_client_tool_outbox.retain ~base_path ~keeper_name receipt in
+             let* () =
+               Keeper_client_tool_outbox.retain ~base_path ~keeper_name
+                 ~origin:(Host.tool_result_origin continuation_channel) receipt in
              (* The receipt is committed even if notification cannot commit.
                 Startup and the existing maintenance pulse rediscover it.
                 Completion_review runs in a disposable scratch workspace with
@@ -2241,7 +2245,7 @@ let resolve_input_rejected_for_shrink_retry ~base_path ~keeper_name ~runtime_id
 ;;
 (* Uncertainty cannot erase stronger evidence from an earlier attempt. The
    compare-and-set also preserves an effect observed concurrently. *)
-let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?argument_source ?on_memory_capacity_refusal ?official_task_reference ?composed_context ~accepts_image_input ?required_native_posture ?official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~turn_timeout_s ~keeper_name ?keeper_turn_id ~pre_tool_rejects ~base_path ~outbox_viewer ~read_retained_media ~goal ~goal_blocks
+let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?argument_source ?on_memory_capacity_refusal ?official_task_reference ?composed_context ~accepts_image_input ?required_native_posture ?official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~turn_timeout_s ~keeper_name ?keeper_turn_id ~pre_tool_rejects ~base_path ~outbox_viewer ~read_retained_media ~goal ~goal_blocks
     ~system_prompt ~tools ?(loading_plan = Keeper_official_client_host.All_on_demand) ~initial_messages ~model_input_projection
     ~on_transmitted_model_input ~hooks
     ~context_injector ~context
@@ -2377,7 +2381,7 @@ let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?ar
         (* A read in an abandoned attempt cannot certify a tool-only answer
            from the next one. Effect evidence remains cumulative. *)
         Atomic.set successful_tool_completion No_successful_tool_completion;
-        run_without_lifecycle ~on_guidance_prepared ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation ~context_window
+        run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation ~context_window
           ~configured_reasoning_effort ~turn_timeout_s
           ~required_native_posture
           ~runtime_id

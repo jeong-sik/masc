@@ -92,7 +92,7 @@ let with_carrier_run ?(accept = fun (_ : Agent_core.Types.api_response) -> true)
   let config = Workspace.default_config base_path in
   ignore (Workspace.init config ~agent_name:(Some keeper_name));
   List.iter (fun index ->
-    get (Outbox.retain ~base_path ~keeper_name
+    get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
       {thread_id="overflow-thread";turn_id="overflow-turn";
        call_id=Printf.sprintf "overflow-call-%d" index;tool_name="Read";
        arguments=Outbox.Known (`String "no-effect-replay");
@@ -109,7 +109,7 @@ let with_carrier_run ?(accept = fun (_ : Agent_core.Types.api_response) -> true)
         requests := !requests @ [body];
         (match !requests with
          | [_] ->
-           get (Outbox.retain ~base_path ~keeper_name
+           get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
              {thread_id="late-thread";turn_id="late-turn";call_id="late-call";
               tool_name="Read";arguments=Outbox.Known (`String "no-effect-replay");
               response=`String late_label})

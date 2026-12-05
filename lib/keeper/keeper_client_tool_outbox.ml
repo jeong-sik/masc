@@ -40,6 +40,7 @@ type delivery_frontier = Open of entry Producer_map.t | Closed of entry Producer
 
 type host_producer =
   { producer_id : string; runtime_label : string; turn_count : int
+  ; origin : Keeper_continuation_channel.t
   ; base_path : string; keeper_name : string
   ; outbox_directory : string; consumed_directory : string
   ; delivery : delivery_frontier Atomic.t }
@@ -61,18 +62,20 @@ let rec update_live_producers change =
   if not (Atomic.compare_and_set live_producers current (change current))
   then update_live_producers change
 
-let host_producer ~base_path ~keeper_name ~runtime_label ~turn_count =
+let host_producer ~base_path ~keeper_name ~runtime_label ~turn_count ~origin =
   if String.trim runtime_label = "" then Error "tool result producer label is empty"
   else if turn_count < 0 then Error "tool result producer turn count is negative"
   else
     let* outbox_directory = directory ~base_path ~keeper_name in
     let* consumed_directory =
       Keeper_official_client_paths.consumed_results_dir ~base_path ~keeper_name in
-    Ok {producer_id = Random_id.uuid_v7 ();runtime_label;turn_count;base_path;keeper_name;
+    Ok {producer_id = Random_id.uuid_v7 ();runtime_label;turn_count;origin;base_path;keeper_name;
         outbox_directory;consumed_directory;
         delivery=Atomic.make (Open Producer_map.empty)}
 
-let to_json = Keeper_client_tool_outbox_codec.to_json
+let to_json ~origin result =
+  Keeper_client_tool_outbox_codec.to_json
+    ~origin:(Keeper_continuation_channel.to_yojson origin) result
 
 let filename json =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
@@ -89,9 +92,24 @@ let read path =
     let* json = decode path body in
     Ok (Some json)
 
+(* Every committed receipt passed [validate], so a loaded entry has an origin
+   this type reads. The codec checks only the field's shape; the channel is
+   decoded here, where its type lives, and a receipt whose origin does not
+   decode is refused like any other malformed receipt. *)
+let origin_of_json = function
+  | `Assoc fields ->
+    (match List.assoc_opt "origin" fields with
+     | Some origin -> Keeper_continuation_channel.of_yojson origin
+     | None -> Error "tool outbox receipt has no origin")
+  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
+    Error "tool outbox receipt must be an object"
+
 let validate path json =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-    Keeper_client_tool_outbox_codec.validate ~path json)
+    let* () = Keeper_client_tool_outbox_codec.validate ~path json in
+    origin_of_json json
+    |> Result.map (fun (_ : Keeper_continuation_channel.t) -> ())
+    |> Result.map_error (fun detail -> "invalid tool outbox origin: " ^ detail))
 
 let retain_json ~base_path ~keeper_name json =
   let* directory = directory ~base_path ~keeper_name in
@@ -112,13 +130,14 @@ let retain_json ~base_path ~keeper_name json =
   let* persisted = read path in
   if persisted = Some json then Ok {path;json} else Error "tool outbox receipt readback differs"
 
-let retain ~base_path ~keeper_name result =
-  retain_json ~base_path ~keeper_name (to_json result) |> Result.map (fun _ -> ())
+let retain ~base_path ~keeper_name ~origin result =
+  retain_json ~base_path ~keeper_name (to_json ~origin result) |> Result.map (fun _ -> ())
 
 let retain_host_result_with_delivery producer ~invocation_index ~call_id ~tool_name ~arguments ~response =
   let json = Keeper_client_tool_outbox_codec.host_to_json
       ~producer_id:producer.producer_id ~runtime_label:producer.runtime_label
-      ~turn_count:producer.turn_count ~invocation_index ~call_id ~tool_name ~arguments ~response in
+      ~turn_count:producer.turn_count ~invocation_index ~call_id ~tool_name ~arguments ~response
+      ~origin:(Keeper_continuation_channel.to_yojson producer.origin) in
   let* entry =
     retain_json ~base_path:producer.base_path ~keeper_name:producer.keeper_name json
   in
@@ -361,9 +380,9 @@ let inspect_committed ~base_path ~keeper_name =
           path, Result.map (fun (_ : Yojson.Safe.t) -> ()) (read_committed path))
        paths)
 
-let start_host_producer ~sw ~base_path ~keeper_name ~runtime_label ~turn_count =
+let start_host_producer ~sw ~base_path ~keeper_name ~runtime_label ~turn_count ~origin =
   Eio.Switch.check sw;
-  let* producer = host_producer ~base_path ~keeper_name ~runtime_label ~turn_count in
+  let* producer = host_producer ~base_path ~keeper_name ~runtime_label ~turn_count ~origin in
   let producer_id = producer.producer_id in
   (* Add before the hook is registered, so the removal can never come first
      and leave the producer live for good. The hook runs once every fiber of
@@ -495,6 +514,14 @@ let receipt_summary snapshot ~receipt_id =
           Some { Summary.call_id; tool_name; outcome }
         | None, _ | _, None -> None)
      | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> None)
+;;
+
+let receipt_origin snapshot ~receipt_id =
+  match
+    List.find_opt (fun entry -> String.equal receipt_id (id_of_entry entry)) snapshot.entries
+  with
+  | None -> Error ("tool outbox holds no receipt " ^ receipt_id)
+  | Some entry -> origin_of_json entry.json
 ;;
 
 let summary_reader ~base_path ~keeper_name ~viewer ~on_unavailable =

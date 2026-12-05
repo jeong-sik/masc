@@ -67,17 +67,17 @@ let notify ~base_path ~keeper_name ~receipt_key =
       (Printexc.to_string exn)
 ;;
 
-let retain_once ~base_path ~keeper_name ~receipt_key ending =
+let retain_once ~base_path ~keeper_name ~origin ~receipt_key ending =
   let* snapshot = Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt in
   if Outbox.contains_call
        snapshot
        ~call_id:(Schedule_supported_kinds.receipt_key_to_string receipt_key)
   then Ok ()
-  else Outbox.retain ~base_path ~keeper_name (receipt ~receipt_key ending)
+  else Outbox.retain ~base_path ~keeper_name ~origin (receipt ~receipt_key ending)
 ;;
 
-let deliver ~base_path ~keeper_name ~receipt_key ending =
-  let* () = retain_once ~base_path ~keeper_name ~receipt_key ending in
+let deliver ~base_path ~keeper_name ~origin ~receipt_key ending =
+  let* () = retain_once ~base_path ~keeper_name ~origin ~receipt_key ending in
   notify ~base_path ~keeper_name ~receipt_key;
   Ok ()
 ;;
@@ -91,10 +91,11 @@ let source_lost_cause =
 (* The wait that asked for this schedule is resolved by the caller afterwards,
    so this does not wake the Keeper: a wake before the wait is resolved would
    find the receipt owned and read nothing. *)
-let retain_unfinished ~base_path ~keeper_name ~receipt_key =
+let retain_unfinished ~base_path ~keeper_name ~origin ~receipt_key =
   retain_once
     ~base_path
     ~keeper_name
+    ~origin
     ~receipt_key
     (Unfinished { cause = source_lost_cause })
 ;;

@@ -31,6 +31,7 @@ val publish_accepted_history :
     outcome. Reserved exceptions and Keeper interrupts propagate. *)
 
 val run :
+  ?continuation_channel:Keeper_continuation_channel.t ->
   ?on_guidance_prepared:(unit -> (unit, Agent_core.Error.t) result) ->
   input_limit:Llm_provider.Input_budget.t ->
   (* The declared [max-context] of the runtime this attempt runs on

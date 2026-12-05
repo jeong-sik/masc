@@ -1020,7 +1020,7 @@ let test_a_receipt_of_another_producer_under_the_schedule_id_does_not_stop_the_w
   @@ fun config ->
   let base_path = config.Workspace_utils.base_path in
   (match
-     Keeper_client_tool_outbox.retain
+     Keeper_client_tool_outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt")
        ~base_path
        ~keeper_name:"schedule-keeper"
        { Keeper_client_tool_outbox.thread_id = "execute_background"

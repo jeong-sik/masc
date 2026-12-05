@@ -23,8 +23,13 @@ type receipt = Keeper_client_tool_outbox_codec.receipt =
     it does not authorize resuming that vendor session or executing a tool. *)
 
 val retain :
-  base_path:string -> keeper_name:string ->
+  base_path:string -> keeper_name:string -> origin:Keeper_continuation_channel.t ->
   receipt -> (unit, string) result
+(** [origin] is the channel the call that produced the result came from: the
+    [continuation_channel] of the turn that made the call, or an [unrouted]
+    value that says why there is none. It is written into the receipt, and a
+    wake for the receipt carries it, so the turn the receipt wakes knows where
+    the work was asked for. *)
 
 (** Whose receipts a read may carry. A background-run request whose receipt an
     unsettled chat execution waits for is owned by that execution
@@ -48,17 +53,19 @@ val receipt_visible : viewer -> owner:Keeper_execution_scope_id.t option -> bool
 type host_producer
 val host_producer :
   base_path:string -> keeper_name:string -> runtime_label:string -> turn_count:int ->
-  (host_producer, string) result
+  origin:Keeper_continuation_channel.t -> (host_producer, string) result
 (** One host-owned dynamic-tool projection with fixed workspace/Keeper
     authority and a fresh source identity. This standalone producer is never
     live, so {!load} offers its results as soon as they are written; real
     runtime projections use [start_host_producer].
     Its label and claim ordinal describe the host; neither impersonates vendor
-    session/turn coordinates or authorizes tool replay. *)
+    session/turn coordinates or authorizes tool replay. Every receipt it
+    writes carries [origin], as {!retain} does. *)
 
 val start_host_producer :
   sw:Eio.Switch.t -> base_path:string -> keeper_name:string ->
-  runtime_label:string -> turn_count:int -> (host_producer, string) result
+  runtime_label:string -> turn_count:int -> origin:Keeper_continuation_channel.t ->
+  (host_producer, string) result
 (** Bind this producer to its real runtime switch. The producer is live from
     this call until [sw]'s release hooks run, after every child and protected
     worker of [sw] has drained. While it is live, {!load} leaves its results
@@ -202,6 +209,12 @@ val receipt_summary : snapshot -> receipt_id:string -> Summary.t option
     [None] when the snapshot holds no receipt with this identity. It reads the
     loaded snapshot only: nothing is read from disk and nothing is
     acknowledged. *)
+
+val receipt_origin :
+  snapshot -> receipt_id:string -> (Keeper_continuation_channel.t, string) result
+(** The channel the receipt's call came from. [Error] when the snapshot holds
+    no such receipt; a loaded receipt always has an origin that decodes, since
+    {!load} refuses one that does not. *)
 
 val summary_reader :
   base_path:string ->

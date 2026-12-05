@@ -81,7 +81,7 @@ let test_tool_outbox_receipts exe () = with_workspace (fun root _keepers _traces
     let path = Filename.concat directory (Codec.filename json) in
     write path (Yojson.Safe.to_string json);
     path in
-  let readable = put (Codec.to_json
+  let readable = put (Codec.to_json ~origin:(Keeper_continuation_channel.to_yojson (Keeper_continuation_channel.unrouted "test receipt"))
     { Codec.thread_id = "thread"; turn_id = "turn"; call_id = "call-current"
     ; tool_name = "Execute"; arguments = Codec.Known call_arguments
     ; response = `Assoc ["outcome", `String "completed"] }) in

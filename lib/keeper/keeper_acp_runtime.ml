@@ -2428,6 +2428,7 @@ let native_cwd_of_posture ~base_path ~keeper_name ~required_native_posture nativ
 ;;
 
 let run_without_lifecycle
+      ~continuation_channel
       ~on_guidance_prepared
       ~result_scope
       ~capacity_bytes
@@ -2877,6 +2878,7 @@ let run_without_lifecycle
   let terminal_error = ref None in
   let* dynamic_tools, result_producer =
     Host.dynamic_tools
+      ~continuation_channel
       ~result_scope:(Some result_scope)
       ~base_path
       ~arrived_stimuli:(Host.arrived_stimuli_of_input_source input_source)
@@ -4158,6 +4160,7 @@ let compact_once_for_overflow
 ;;
 
 let run
+      ?continuation_channel
       ?(on_guidance_prepared = fun () -> Ok ())
       ~input_limit
       ~input_source
@@ -4285,6 +4288,7 @@ let run
          ~attempt:(fun ~capacity:capacity_bytes ->
            sent_start_bytes := None;
            run_without_lifecycle
+             ~continuation_channel
              ~on_guidance_prepared
              ~result_scope
              ~capacity_bytes

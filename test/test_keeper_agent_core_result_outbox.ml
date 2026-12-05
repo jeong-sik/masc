@@ -30,7 +30,7 @@ let run_case ?(host=false) scenario () =
     Fs_compat.remove_tree base_path);
   let config = Workspace.default_config base_path in
   ignore (Workspace.init config ~agent_name:(Some keeper_name));
-  let host_producer = get (Outbox.host_producer ~base_path ~keeper_name ~runtime_label:"source-client-fixture" ~turn_count:4) in
+  let host_producer = get (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name ~runtime_label:"source-client-fixture" ~turn_count:4) in
   let next_host_invocation_index = ref 0 in
   let retain turn_id = if host then
       let invocation_index = !next_host_invocation_index in
@@ -38,7 +38,7 @@ let run_case ?(host=false) scenario () =
       get (Outbox.retain_host_result host_producer ~invocation_index ~call_id:turn_id
         ~tool_name:"Execute" ~arguments:(Outbox.Known (`Assoc ["command",`String "already-executed-effect"]))
         ~response:(`Assoc ["content",`String marker;"success",`Bool true]))
-    else get (Outbox.retain ~base_path ~keeper_name (receipt turn_id)) in
+    else get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name (receipt turn_id)) in
   let snapshot () = get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt) in
   retain "original-turn";
   let original_ids = Outbox.receipt_ids (snapshot ()) in

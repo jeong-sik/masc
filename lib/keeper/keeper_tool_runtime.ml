@@ -180,6 +180,7 @@ let handle_shell_ir ctx ~(dispatch : Keeper_shell_tool_command.dispatch) descrip
         then
           Some
             (Keeper_execute_background.defer
+               ?continuation_channel:ctx.continuation_channel
                ~config:ctx.config
                ~meta:ctx.meta
                ~args)

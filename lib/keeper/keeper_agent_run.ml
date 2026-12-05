@@ -1621,6 +1621,7 @@ let run_turn
                 dispatch_input
                   ~dispatch:(fun ~checkpoint initial_messages ->
                     Keeper_turn_driver.run_named
+                      ?continuation_channel
                       ~on_memory_capacity_refusal:s.Keeper_run_tools_hooks.on_memory_capacity_refusal
                       ~runtime_id:(match native_resume with
                         | None -> runtime_id_string

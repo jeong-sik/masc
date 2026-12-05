@@ -846,9 +846,14 @@ val arrived_stimuli_of_input_source : Keeper_request_source.t -> arrived_stimuli
     {!Arrived_stimuli_disabled} and {!Keeper_request_source.Keeper_history} to
     {!Arrived_stimuli_from_workspace}. *)
 
+val tool_result_origin : Keeper_continuation_channel.t option -> Keeper_continuation_channel.t
+(** The [origin] a result of this turn's tools is retained with: the turn's
+    [continuation_channel], or an [unrouted] value that says the turn had none. *)
+
 val dynamic_tools :
   result_scope:Eio.Switch.t option ->
   ?base_path:string ->
+  continuation_channel:Keeper_continuation_channel.t option ->
   arrived_stimuli:arrived_stimuli_source ->
   content_transport:Runtime_official_client_tool.content_transport ->
   accepts_image_input:bool ->

@@ -138,10 +138,10 @@ let test_outbox_keeps_the_receipt () =
       ~arguments
       ~cause:Background.restart_cause
   in
-  get (Outbox.retain ~base_path ~keeper_name finished);
-  get (Outbox.retain ~base_path ~keeper_name unfinished);
+  get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name finished);
+  get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name unfinished);
   (* The same receipt again leaves one file: the name is the content digest. *)
-  get (Outbox.retain ~base_path ~keeper_name unfinished);
+  get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name unfinished);
   let snapshot = get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt) in
   check int "two receipts" 2 (List.length (Outbox.receipt_ids snapshot));
   let context = String.concat "\n" (Outbox.developer_context snapshot) in
@@ -192,7 +192,7 @@ let test_receipt_names_known_and_unknown_arguments () =
   let config = Workspace.default_config base_path in
   ignore (Workspace.init config ~agent_name:(Some keeper_name));
   get
-    (Outbox.retain
+    (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt")
        ~base_path
        ~keeper_name
        (Background.receipt_of_unfinished
@@ -200,7 +200,7 @@ let test_receipt_names_known_and_unknown_arguments () =
           ~arguments
           ~cause:Background.restart_cause));
   get
-    (Keeper_execute_background.retain_source_lost_receipt
+    (Keeper_execute_background.retain_source_lost_receipt ~origin:(Keeper_continuation_channel.unrouted "test receipt")
        ~base_path
        ~keeper_name
        ~request_id:"req-unknown"
@@ -241,7 +241,7 @@ let test_a_receipt_with_bare_arguments_is_refused () =
   let config = Workspace.default_config base_path in
   ignore (Workspace.init config ~agent_name:(Some keeper_name));
   get
-    (Outbox.retain
+    (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt")
        ~base_path
        ~keeper_name
        (Background.receipt_of_unfinished
@@ -258,6 +258,7 @@ let test_a_receipt_with_bare_arguments_is_refused () =
       ; "tool_name", `String "tool_execute"
       ; "arguments", arguments
       ; "response", `Assoc [ "outcome", `String "unfinished" ]
+      ; "origin", (Keeper_continuation_channel.to_yojson (Keeper_continuation_channel.unrouted "test receipt"))
       ]
   in
   Out_channel.with_open_bin
@@ -283,6 +284,155 @@ let test_a_receipt_with_bare_arguments_is_refused () =
 (* The arrival line points at a receipt by the SHA-256 of its file. The model
    holds the request id of the run, so [receipt_summary] reads the id and the
    outcome back from the receipt a background run wrote. *)
+(* A receipt carries the channel its call came from, and the outbox reads it
+   back as the type it wrote. A Discord channel stays a Discord channel; a run
+   started without one names why. A stored origin that is not a channel makes
+   the receipt unreadable, as any malformed receipt is. *)
+let discord_channel () =
+  get
+    (Keeper_continuation_channel.discord
+       ~guild_id:(Some "guild-1")
+       ~channel_id:"channel-1"
+       ~parent_channel_id:None
+       ~thread_id:None
+       ~reply_to_message_id:"message-1"
+       ~user_id:"user-1"
+       ())
+;;
+
+let test_a_receipt_keeps_the_channel_it_came_from () =
+  Eio_main.run
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  Masc_test_deps.init_eio_clock ~sw env;
+  Fs_compat.set_fs env#fs;
+  let base_path = Filename.temp_dir "execute-background-origin-" "" in
+  Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree base_path);
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:(Some keeper_name));
+  let channel = discord_channel () in
+  let unrouted = Keeper_continuation_channel.unrouted "no channel in this test" in
+  get
+    (Outbox.retain
+       ~base_path
+       ~keeper_name
+       ~origin:channel
+       (Background.receipt_of_execution
+          ~request_id:"req-discord"
+          ~arguments
+          (Keeper_tool_execution.success_data payload)));
+  get
+    (Outbox.retain
+       ~base_path
+       ~keeper_name
+       ~origin:unrouted
+       (Background.receipt_of_unfinished
+          ~request_id:"req-none"
+          ~arguments
+          ~cause:Background.restart_cause));
+  let snapshot = get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt) in
+  let origin_of request_id =
+    let receipt_id =
+      List.find
+        (fun receipt_id ->
+           match Outbox.receipt_summary snapshot ~receipt_id with
+           | Some summary -> String.equal summary.Outbox.Summary.call_id request_id
+           | None -> false)
+        (Outbox.receipt_ids snapshot)
+    in
+    get (Outbox.receipt_origin snapshot ~receipt_id)
+  in
+  check
+    bool
+    "the Discord receipt names its channel"
+    true
+    (Keeper_continuation_channel.same_route channel (origin_of "req-discord"));
+  check
+    string
+    "the receipt without a channel stays unrouted"
+    "unrouted"
+    (Keeper_continuation_channel.kind_label (origin_of "req-none"));
+  check
+    bool
+    "an unknown receipt id has no origin"
+    true
+    (Result.is_error (Outbox.receipt_origin snapshot ~receipt_id:"absent"));
+  let broken =
+    `Assoc
+      [ "thread_id", `String "execute_background"
+      ; "turn_id", `String "req-broken"
+      ; "call_id", `String "req-broken"
+      ; "tool_name", `String "tool_execute"
+      ; "arguments", `Assoc [ "known", arguments ]
+      ; "response", `Assoc [ "outcome", `String "unfinished" ]
+      ; "origin", `Assoc [ "kind", `String "discord" ]
+      ]
+  in
+  Out_channel.with_open_bin
+    (Filename.concat
+       (outbox_directory ~base_path)
+       (Keeper_client_tool_outbox_codec.filename broken))
+    (fun out -> Out_channel.output_string out (Yojson.Safe.to_string broken));
+  match Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt with
+  | Ok _ -> fail "a receipt whose origin is not a channel was read"
+  | Error detail ->
+    check
+      bool
+      "the refusal names the origin"
+      true
+      (String_util.contains_substring detail "invalid tool outbox origin")
+;;
+
+(* The request record keeps the origin, so a receipt written after a restart
+   names the same channel. A record without one says it names none. *)
+let entry_with context : Keeper_msg_async.entry =
+  { request_id = "req-record"
+  ; keeper_name
+  ; base_path = "/nonexistent"
+  ; submitted_by = keeper_name
+  ; request_context = Some [ "execute_background", context ]
+  ; status = Keeper_msg_async.Running
+  ; submitted_at = 0.0
+  ; completed_at = None
+  }
+;;
+
+let test_the_request_record_keeps_the_origin () =
+  let channel = discord_channel () in
+  let with_origin =
+    entry_with
+      (`Assoc
+          [ "arguments", arguments
+          ; "origin", Keeper_continuation_channel.to_yojson channel
+          ])
+  in
+  (match Keeper_execute_background.request with_origin with
+   | None -> fail "a background run record was not recognized"
+   | Some { Keeper_execute_background.arguments = recorded; origin } ->
+     check bool "the arguments are the recorded ones" true (recorded = arguments);
+     check
+       bool
+       "the origin is the recorded channel"
+       true
+       (Keeper_continuation_channel.same_route channel origin));
+  match Keeper_execute_background.request (entry_with (`Assoc [ "arguments", arguments ])) with
+  | None -> fail "a record without an origin was not recognized"
+  | Some { Keeper_execute_background.origin; _ } ->
+    check
+      string
+      "a record without an origin is unrouted"
+      "unrouted"
+      (Keeper_continuation_channel.kind_label origin);
+    check
+      bool
+      "the unrouted origin says the record names none"
+      true
+      (String_util.contains_substring
+         (Keeper_continuation_channel.describe origin)
+         "names no origin")
+;;
+
 let test_summary_names_the_request_and_the_outcome () =
   Eio_main.run
   @@ fun env ->
@@ -313,7 +463,7 @@ let test_summary_names_the_request_and_the_outcome () =
       ~cause:Background.restart_cause
   in
   List.iter
-    (fun receipt -> get (Outbox.retain ~base_path ~keeper_name receipt))
+    (fun receipt -> get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name receipt))
     [ finished; failed; unfinished ];
   let snapshot = get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt) in
   let summaries =
@@ -414,6 +564,14 @@ let () =
             "a receipt with bare arguments is refused"
             `Quick
             test_a_receipt_with_bare_arguments_is_refused
+        ; test_case
+            "a receipt keeps the channel it came from"
+            `Quick
+            test_a_receipt_keeps_the_channel_it_came_from
+        ; test_case
+            "the request record keeps the origin"
+            `Quick
+            test_the_request_record_keeps_the_origin
         ; test_case
             "summary names the request and the outcome"
             `Quick

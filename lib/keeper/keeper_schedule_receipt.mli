@@ -27,6 +27,7 @@ val receipt :
 val deliver :
   base_path:string ->
   keeper_name:string ->
+  origin:Keeper_continuation_channel.t ->
   receipt_key:Schedule_supported_kinds.receipt_key ->
   ending ->
   (unit, string) result
@@ -38,6 +39,7 @@ val deliver :
 val retain_unfinished :
   base_path:string ->
   keeper_name:string ->
+  origin:Keeper_continuation_channel.t ->
   receipt_key:Schedule_supported_kinds.receipt_key ->
   (unit, string) result
 (** Writes one [Unfinished] receipt for a schedule that ended without one, so a

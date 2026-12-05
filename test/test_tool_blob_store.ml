@@ -1236,11 +1236,11 @@ let test_maintenance_outbox_payloads_are_tool_data () =
           `Assoc ["type",`String "image";"source",partial]]]];
       O.normalized_artifact_ref_to_json artifact;
       `String (O.encode_for_agent_core (O.Stored marker))]] in
-    require (Outbox.retain ~base_path ~keeper_name:"reviewer"
+    require (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name:"reviewer"
       (outbox_vendor_receipt payload payload));
-    require (Outbox.retain ~base_path ~keeper_name:"another-keeper"
+    require (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name:"another-keeper"
       (outbox_vendor_receipt payload payload));
-    let producer = require (Outbox.host_producer ~base_path ~keeper_name:"reviewer"
+    let producer = require (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name:"reviewer"
         ~runtime_label:"host fixture" ~turn_count:1) in
     require (Outbox.retain_host_result producer ~invocation_index:0 ~call_id:"host-call"
       ~tool_name:"fixture" ~arguments:(Outbox.Known payload) ~response:payload);
@@ -1277,7 +1277,7 @@ let test_maintenance_keeps_host_receipt_blob_addresses () =
     let image = "\x89PNG\r\n\x1a\nreceipt image bytes" in
     let document = "receipt document bytes, not a manifest" in
     let text = String.make 8192 'r' in
-    let producer = require (Outbox.host_producer ~base_path ~keeper_name:"reviewer"
+    let producer = require (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name:"reviewer"
         ~runtime_label:"host fixture" ~turn_count:1) in
     let response = require (Outbox.host_response producer
         ~min_result_bytes:0 ~success:true ~content:text
@@ -1322,7 +1322,7 @@ let test_maintenance_keeps_codex_receipt_blob_addresses () =
         item "inputImage" "imageUrl" url]]] in
     let response = require (Outbox.codex_response ~base_path
         ~min_result_bytes:Masc.Keeper_turn_driver_try_provider.aged_result_min_bytes frame) in
-    require (Outbox.retain ~base_path ~keeper_name (outbox_vendor_receipt `Null response));
+    require (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name (outbox_vendor_receipt `Null response));
     let directory = require (Keeper_official_client_paths.outbox_dir ~base_path ~keeper_name) in
     let file = match Sys.readdir directory with
       | [|name|] -> In_channel.with_open_bin (Filename.concat directory name) In_channel.input_all
@@ -1360,19 +1360,22 @@ let test_maintenance_outbox_opacity_requires_complete_receipt_authority () =
     let snapshot () = In_channel.with_open_bin snapshot_path In_channel.input_all in
     let before = snapshot () in
     let partial = `Assoc ["type",`String "stored";"sha256",`String survivor.sha256] in
-    let vendor = Codec.to_json {thread_id="thread";turn_id="turn";call_id="call";
+    let vendor = Codec.to_json ~origin:(Keeper_continuation_channel.to_yojson (Keeper_continuation_channel.unrouted "test receipt")) {thread_id="thread";turn_id="turn";call_id="call";
       tool_name="fixture";arguments=Codec.Known partial;response=`Null} in
     let change f = match vendor with `Assoc fields -> `Assoc (f fields)
       | _ -> Alcotest.fail "vendor encoder must return an object" in
     let host ?(producer_id="019a0000-0000-7000-8000-000000000001")
         ?(invocation_index=0) ?(turn_count=1) () =
       Codec.host_to_json ~producer_id ~runtime_label:"host fixture" ~turn_count
-        ~invocation_index ~call_id:"host-call" ~tool_name:"fixture" ~arguments:(Codec.Known partial) ~response:`Null in
+        ~invocation_index ~call_id:"host-call" ~tool_name:"fixture" ~arguments:(Codec.Known partial) ~response:`Null
+        ~origin:(Keeper_continuation_channel.to_yojson (Keeper_continuation_channel.unrouted "test receipt")) in
     let json = match shape with
       | `Missing_identity -> change (List.remove_assoc "thread_id")
       | `Empty_identity -> change (fun fields -> ("thread_id",`String " ") :: List.remove_assoc "thread_id" fields)
       | `Duplicate_identity -> change (fun fields -> ("thread_id",`String "other") :: fields)
       | `Unknown_field -> change (fun fields -> ("unknown",`Null) :: fields)
+      | `Missing_origin -> change (List.remove_assoc "origin")
+      | `Untagged_origin -> change (fun fields -> ("origin",`Assoc ["reason",`String "no kind"]) :: List.remove_assoc "origin" fields)
       | `Invalid_producer -> host ~producer_id:"not-a-uuid" ()
       | `Negative_invocation -> host ~invocation_index:(-1) ()
       | `Negative_turn -> host ~turn_count:(-1) ()
@@ -1387,8 +1390,8 @@ let test_maintenance_outbox_opacity_requires_complete_receipt_authority () =
     Alcotest.(check string) "failed scan preserves candidate snapshot" before (snapshot ());
     Alcotest.(check (option string)) "invalid authority cannot delete a candidate"
       (Some "preserve unconfirmed outbox owner") (fetch_ok store ~sha256:survivor.sha256)))
-    [`Missing_identity;`Empty_identity;`Duplicate_identity;`Unknown_field;`Invalid_producer;
-     `Negative_invocation;`Negative_turn;`Wrong_filename]
+    [`Missing_identity;`Empty_identity;`Duplicate_identity;`Unknown_field;`Missing_origin;
+     `Untagged_origin;`Invalid_producer;`Negative_invocation;`Negative_turn;`Wrong_filename]
 ;;
 
 let test_maintenance_outbox_payloads_preserve_reserved_reference_failures () =
@@ -1403,11 +1406,11 @@ let test_maintenance_outbox_payloads_preserve_reserved_reference_failures () =
     let before = snapshot () in
     let payload = `List [`List [`Assoc ["_blob",`Assoc ["sha256",`String survivor.sha256]]]] in
     if host then (
-      let producer = require (Outbox.host_producer ~base_path ~keeper_name:"reviewer"
+      let producer = require (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name:"reviewer"
           ~runtime_label:"host fixture" ~turn_count:1) in
       require (Outbox.retain_host_result producer ~invocation_index:0 ~call_id:"host-call"
         ~tool_name:"fixture" ~arguments:(Outbox.Known `Null) ~response:payload))
-    else require (Outbox.retain ~base_path ~keeper_name:"reviewer"
+    else require (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name:"reviewer"
       (outbox_vendor_receipt payload `Null));
     (match M.run ~base_path ~scope ~mode:M.Delete_previous_candidates with
      | Error (M.Malformed_structured_artifact_reference _) -> ()
@@ -1427,11 +1430,11 @@ let test_maintenance_receipt_shaped_messages_keep_history_ownership () =
     let media = media_put_ok (Tool_blob_media_store.create store) ~media_type:"image/png" ~raw in
     let payload = Agent_core.History.stored_source_to_json ~media_type:"image/png" media in
     if host then (
-      let producer = require (Outbox.host_producer ~base_path ~keeper_name:"reviewer"
+      let producer = require (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name:"reviewer"
           ~runtime_label:"host fixture" ~turn_count:1) in
       require (Outbox.retain_host_result producer ~invocation_index:0 ~call_id:"host-call"
         ~tool_name:"fixture" ~arguments:(Outbox.Known payload) ~response:payload))
-    else require (Outbox.retain ~base_path ~keeper_name:"reviewer"
+    else require (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name:"reviewer"
       (outbox_vendor_receipt payload payload));
     let snapshot = require (Outbox.load ~base_path ~keeper_name:"reviewer" ~viewer:Outbox.Every_receipt) in
     let receipt_id = match Outbox.receipt_ids snapshot with
@@ -1456,7 +1459,7 @@ let test_maintenance_outbox_source_authority_is_exact_and_top_level () =
     let raw = "generic ownership survives a false outbox source" in
     let media = media_put_ok (Tool_blob_media_store.create store) ~media_type:"image/png" ~raw in
     let payload = Agent_core.History.stored_source_to_json ~media_type:"image/png" media in
-    let json = Codec.to_json {thread_id="thread";turn_id="turn";call_id="call";
+    let json = Codec.to_json ~origin:(Keeper_continuation_channel.to_yojson (Keeper_continuation_channel.unrouted "test receipt")) {thread_id="thread";turn_id="turn";call_id="call";
       tool_name="fixture";arguments=Codec.Known payload;response=`Null} in
     let filename = Codec.filename json in
     let directory = match shape with

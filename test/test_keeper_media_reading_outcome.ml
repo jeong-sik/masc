@@ -116,7 +116,7 @@ let test_pending_carrier_keeps_all_originals_and_freezes_once () = with_fixture 
         {original=b;disposition=Approval_consumed "consumed"};
         {original=a;disposition=Rejected_approval {approval_id="rejected";reason="do not run"}};
         {original=a;disposition=Request_not_sent}]) in
-  let producer = strings (Outbox.host_producer ~base_path:base ~keeper_name:keeper
+  let producer = strings (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path:base ~keeper_name:keeper
       ~runtime_label:"fixture" ~turn_count:1) in
   let response = strings (Outbox.host_response producer ~min_result_bytes:max_int
       ~success:false ~content:"original host tool failed"

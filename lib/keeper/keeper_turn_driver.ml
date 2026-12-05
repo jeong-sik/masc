@@ -1853,6 +1853,7 @@ let read_provider_progress ~base_path ~keeper_name () =
 ;;
 
 let run_named
+    ?continuation_channel
     ~runtime_id
     ?(keeper_name = "")
     ~walk_owner
@@ -2947,7 +2948,7 @@ let run_named
                  observe ~runtime_id:attempt_runtime_id ~tools ~transmitted)
               on_request_attribution
           in
-          Keeper_codex_runtime.run ~on_guidance_prepared ~input_source ~media_store ?on_native_tool_completion ?on_native_tool_progress
+          Keeper_codex_runtime.run ?continuation_channel ~on_guidance_prepared ~input_source ~media_store ?on_native_tool_completion ?on_native_tool_progress
             ?argument_source:official_argument_source
             ?on_memory_capacity_refusal
             ?on_tool_execution
@@ -3121,7 +3122,7 @@ let run_named
                  observe ~runtime_id:attempt_runtime_id ~tools ~transmitted)
               on_request_attribution
           in
-          Keeper_antigravity_runtime.run ~on_guidance_prepared ~input_source ?on_native_tool_completion
+          Keeper_antigravity_runtime.run ?continuation_channel ~on_guidance_prepared ~input_source ?on_native_tool_completion
             ~host
             ~configured_reasoning_effort:runtime.model.reasoning_effort
             ~turn_timeout_s:runtime.model.turn_timeout_s
@@ -3267,7 +3268,7 @@ let run_named
                    observe ~runtime_id:attempt_runtime_id ~tools ~transmitted)
                 on_request_attribution
             in
-            Keeper_acp_runtime.run ~on_guidance_prepared ~input_limit ~input_source ~media_store
+            Keeper_acp_runtime.run ?continuation_channel ~on_guidance_prepared ~input_limit ~input_source ~media_store
               ~keeper_turn_ref
               ~on_history_ready:(fun update -> pending_history := Some update)
               ?on_native_tool_completion
@@ -3416,7 +3417,7 @@ let run_named
           in
           let native_attempt : Runtime_native_tasks.attempt =
             { routing_run_id; runtime_id = attempt_runtime_id; lane_attempt_index = idx } in
-          Keeper_claude_code_runtime.run ~on_guidance_prepared ~input_source ~media_store ?on_native_tool_progress ?on_native_tool_completion
+          Keeper_claude_code_runtime.run ?continuation_channel ~on_guidance_prepared ~input_source ~media_store ?on_native_tool_progress ?on_native_tool_completion
             ~autocompact_window:(Some autocompact_window)
             ~configured_reasoning_effort:runtime.model.reasoning_effort
             ~turn_timeout_s:runtime.model.turn_timeout_s

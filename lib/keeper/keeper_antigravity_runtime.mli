@@ -1,6 +1,7 @@
 (** Keeper projection for the official Antigravity subscription runtime. *)
 
 val run :
+  ?continuation_channel:Keeper_continuation_channel.t ->
   ?on_guidance_prepared:(unit -> (unit,Agent_core.Error.t) result) ->
   input_source:Keeper_request_source.t ->
   ?argument_source:Keeper_official_client_host.argument_source ->

@@ -28,7 +28,8 @@
     twice leaves one file. *)
 
 val defer
-  :  config:Workspace.config
+  :  ?continuation_channel:Keeper_continuation_channel.t
+  -> config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta
   -> args:Yojson.Safe.t
   -> (turn_sandbox_factory:Keeper_sandbox_factory.t option -> Keeper_tool_execution.t)
@@ -48,7 +49,13 @@ val defer
     available, or when the request is not accepted. When acceptance is
     uncertain ([Reconciliation_required]) the command may start, and the result
     says so. A copy of [args] with credential patterns masked is kept in the
-    request record and copied into receipts; [run] has [args] unchanged. *)
+    request record and copied into receipts; [run] has [args] unchanged.
+
+    [continuation_channel] is the channel of the turn that made the call. It
+    is kept in the request record and written as the [origin] of every receipt
+    of the run, including one written after a restart, so the turn the receipt
+    wakes knows where the run was asked for. Without it the origin is an
+    [unrouted] value that says so. *)
 
 val deliver_unfinished_runs : base_path:string -> unit
 (** Startup, before {!Keeper_msg_async.recover_lost_disk_records}. Every
@@ -59,13 +66,21 @@ val deliver_unfinished_runs : base_path:string -> unit
     is logged and recovery settles the record anyway, so that run gets no
     receipt. *)
 
-val request_arguments : Keeper_msg_async.entry -> Yojson.Safe.t option
-(** The masked arguments a background run keeps in its request record. [None]
-    when the request is not a background Execute run. *)
+type request =
+  { arguments : Yojson.Safe.t
+  ; origin : Keeper_continuation_channel.t
+  }
+
+val request : Keeper_msg_async.entry -> request option
+(** The masked arguments and the origin a background run keeps in its request
+    record. [None] when the request is not a background Execute run. A record
+    that names no origin, or one that does not decode, gives an [unrouted]
+    origin that says which. *)
 
 val retain_source_lost_receipt
   :  base_path:string
   -> keeper_name:string
+  -> origin:Keeper_continuation_channel.t
   -> request_id:string
   -> arguments:Keeper_client_tool_outbox.arguments
   -> (unit, string) result

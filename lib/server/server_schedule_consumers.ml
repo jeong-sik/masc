@@ -955,10 +955,22 @@ let dispatch_keeper_receipt config (request : Schedule_domain.schedule_request)
     | Owner_meta_not_current _
     | Owner_meta_unavailable _ -> Ok ()
   in
+  (* The channel stamped when the schedule was created is where the work was
+     asked for; a schedule created outside a channel records none. *)
+  let* origin =
+    Schedule_payload_projection.body_result_delivery payload
+    |> Result.map (function
+      | Some channel -> channel
+      | None ->
+        Keeper_continuation_channel.unrouted
+          "the schedule that wrote this receipt records no result destination")
+    |> terminal_dispatch_result
+  in
   let* () =
     Keeper_schedule_receipt.deliver
       ~base_path
       ~keeper_name
+      ~origin
       ~receipt_key
       (Keeper_schedule_receipt.Delivered
          { schedule_id = request.schedule_id; message })

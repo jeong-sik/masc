@@ -3,9 +3,10 @@ title = "Choose Who Reads My Keeper"
 description = """
 Choose who besides you reads one of your Keepers. With "shared_pool", \
 everyone in the workspace who can read its state reads the Keeper's \
-chats, traces and tool results in full, secrets in tool results included, \
-while your account is active. With "owner_only", only you read it. \
-Sending turns and stopping the Keeper stay yours. The answer is JSON with \
+chats, traces, tool results and memory in full, secrets in tool results \
+included, while your account is active. With "owner_only", the pool reads \
+it no more. The pool only reads: sending the Keeper turns stays yours. \
+The answer is JSON with \
 record "set", or "existing" when the Keeper already has those readers. A \
 Keeper that is not yours is answered as one that is not there."""
 additional_properties = false
@@ -25,5 +26,5 @@ type = "string"
 required = true
 enum = ["owner_only", "shared_pool"]
 description = """
-owner_only: only you read it. shared_pool: everyone who can read the \
-workspace state reads it in full."""
+owner_only: the shared pool does not read it. shared_pool: everyone who \
+can read the workspace state reads it in full."""

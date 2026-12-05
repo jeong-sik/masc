@@ -99,8 +99,9 @@ module Kind : sig
           Self grant in the same record (design 4.2-4.3, plan D1). The body is
           that of {!Authz_runtime_event}. *)
     | Keeper
-      (** A person makes a Keeper and is its owner, and gives it one of
-          their Runtimes (design 4.3, plan D1-5). The body is that of
+      (** A person makes a Keeper and is its owner, gives it one of their
+          Runtimes (design 4.3, plan D1-5), and decides who reads it (RFC
+          keeper-events-reach-their-readers D6). The body is that of
           {!Authz_keeper_event}. *)
     | Operator_keeper
       (** The local operator or an active Admin registers an operator Keeper
@@ -131,7 +132,8 @@ end
     whose session it is, and so does a [Pat] record: the person whose PAT it
     is, a [Provider_account] record: the person who links the account, and a
     [Runtime] record: the person who makes the Runtime. A [Keeper] record
-    is written by the person who makes or assigns their Keeper. An
+    is written by the person who makes their Keeper, assigns it, or
+    changes who reads it. An
     [Operator_keeper] record is written by the local operator or an
     authenticated [Human] (whose Admin role {!Authz_keeper_state} checks); a
     [Service] principal never writes one. A [Player_credential] record is

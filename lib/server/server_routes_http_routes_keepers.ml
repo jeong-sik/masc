@@ -160,7 +160,7 @@ let add_routes ~sw ~clock router =
        | None ->
        match Keeper_memory_personal.route path with
        | Some name ->
-         (* Personal rows: Operator Keeper -> Admin; Person Keeper -> Owner-only (D4). *)
+         (* Personal rows: whoever reads the Keeper privately (D4; the shared pool, D6). *)
          Server_auth_gate_wrappers.with_keeper_subpath_auth
            ~scope:Server_auth_context.Private_read
            ~keeper:name
@@ -337,8 +337,8 @@ let add_routes ~sw ~clock router =
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/keepers/turns" (fun state request reqd ->
          Server_routes_http_keeper_control.handle_keeper_turns_list state request reqd)
 
-  (* The per-keeper approval stance the gate consults per call. D4: Person
-     Keeper Owner-only (Admin DENIED); Operator Keeper Admin-only. *)
+  (* The per-keeper approval stance the gate consults per call. Its rows follow
+     who reads each Keeper privately (D4; the shared pool, D6). *)
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/keepers/tool-approval-mode" (fun state request reqd ->
          Server_routes_http_keeper_control.handle_keeper_tool_approval_mode_get state request reqd)
   |> Server_route.post (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/tool-approval-mode"

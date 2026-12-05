@@ -4724,7 +4724,9 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ~config ~ope
    [Records_unsettled] and [Owner_write_failed] are faults of what the server
    already holds. [Connection_unresolved] is the connection the declaration
    asks for resolving to no read visibility: an upstream with no declaration,
-   a cycle, a Fusion run with no owner. *)
+   a cycle, a Fusion run with no owner. A Fusion run history that could not be
+   read lands here too: [Lane_addon_sources.fusion_owner] answers one message
+   for an unknown run and for an unreadable history. *)
 type document_owner_fault =
   | Records_unsettled of string
   | Connection_unresolved of string
@@ -4775,7 +4777,9 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
           match List.filter (fun (candidate : Lane_addon_config.declaration) -> String.equal candidate.id id)
             snapshot.declarations with
           | [producer] -> desired_visibility (d.id :: visiting) producer
-          | [] -> Error "upstream installation is unavailable"
+          (* The id is named: the declaration that reports this may read the
+             missing one through another that is off and reports nothing. *)
+          | [] -> Error (Printf.sprintf "upstream installation %s is unavailable" id)
           | _ -> Error "upstream installation identity is ambiguous") d.binding in
     m.configuration_visibility <- List.filter_map (fun (d : Lane_addon_config.declaration) ->
       match desired_visibility [] d with Ok visibility -> Some (d.id, visibility) | Error _ -> None) snapshot.declarations;
@@ -5080,12 +5084,22 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                 must not depend on an upstream connection or an available image. *)
              (match document_owner with
               | Ok _ -> ()
-              (* Nothing ran under this revision, and the connection the
-                 declaration asks for resolves to no read visibility. No owner
-                 record is touched. A declaration that is off asks for no
-                 worker, so it has not failed to apply that connection; turned
-                 on, the same fault is its issue below. *)
-              | Error (Connection_unresolved _) -> ()
+              (* No record of this revision states a read visibility, and the
+                 connection the declaration asks for resolves to none. A
+                 declaration that is off asks for no worker, so it has not
+                 failed to apply that connection; turned on, the same fault is
+                 its issue below. The owner record is not touched. One that
+                 names other bytes than the file now holds was to be decided
+                 again here and was not, and that much is still said. *)
+              | Error (Connection_unresolved message) ->
+                  (match offload (fun () -> Lane_addon_document_owner.read
+                           ~root:(Lane_addon_store.root m.store) ~source_path:d.source_path) with
+                   | Ok None -> ()
+                   | Ok (Some owner) ->
+                       if not (Lane_addon_document_owner.admits owner ~source_revision:d.source_revision)
+                       then add_issue ~id:d.id d.source_path
+                         ("the document owner on record names other bytes and was not decided again: " ^ message)
+                   | Error detail -> add_issue ~id:d.id d.source_path detail)
               | Error (Records_unsettled message | Owner_write_failed message) ->
                   add_issue ~id:d.id d.source_path message);
              List.iter (retire sw) (live_for d.id);

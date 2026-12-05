@@ -83,13 +83,14 @@ type InitialSort = { readonly id: string; readonly desc?: boolean }
  *  column while the table stays, as when a column every row agrees on is
  *  said once above the table: a sort on a column that left is dropped, and a
  *  table that opened in a column's order goes back to it rather than to an
- *  order no header names. */
+ *  order no header names. The same array comes back while nothing left. */
 function sortingForColumns(
   sorting: SortingState,
   columnIds: ReadonlySet<string>,
   initialSort: InitialSort | undefined,
 ): SortingState {
   const kept = sorting.filter((entry) => columnIds.has(entry.id))
+  if (kept.length === sorting.length) return sorting
   if (kept.length > 0 || initialSort === undefined || !columnIds.has(initialSort.id)) return kept
   return [{ id: initialSort.id, desc: initialSort.desc === true }]
 }
@@ -152,8 +153,10 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   }, [props.columns])
   const columnIds = useMemo(() => new Set(columnMetaById.keys()), [columnMetaById])
   // The table keeps its rows, scroll and focus when its columns change; only
-  // the order follows the columns it has. The sorted rows are cached on this
-  // array, so it changes only when the order does.
+  // the order follows the columns it has. The order is the state itself while
+  // no sorted column left. When one did, the dropped order is kept in the
+  // state too, so the column coming back does not bring its old order back
+  // with no press.
   const initialSortId = props.initialSort?.id
   const initialSortDesc = props.initialSort?.desc === true
   const shownSorting = useMemo(
@@ -164,6 +167,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     ),
     [sorting, columnIds, initialSortId, initialSortDesc],
   )
+  if (shownSorting !== sorting) setSorting(shownSorting)
 
   const tanstackColumns = useMemo(() => {
     const helper = createColumnHelper<typeof TABLE_FEATURES, T>()
@@ -187,17 +191,17 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     )
   }, [props.columns])
 
-  const dataArray = useMemo(() => [...props.data], [props.data])
+  // A row caches each column's value the first time it is read. New column
+  // definitions may read newer data (an open-PR count that arrived later), so
+  // they get new rows.
+  const dataArray = useMemo(() => [...props.data], [props.data, tanstackColumns])
 
   const table = useTable<typeof TABLE_FEATURES, T>({
     features: TABLE_FEATURES,
     data: dataArray,
     columns: tanstackColumns,
     state: { sorting: shownSorting },
-    onSortingChange: (updater) => setSorting((current) => {
-      const shown = sortingForColumns(current, columnIds, props.initialSort)
-      return typeof updater === 'function' ? updater(shown) : updater
-    }),
+    onSortingChange: setSorting,
     // A table that opens in a column's order always says its order: a press
     // on a header turns the order round or moves it to that column. It never
     // leaves the rows in an order that no header names.

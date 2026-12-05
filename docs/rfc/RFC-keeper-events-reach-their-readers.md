@@ -366,11 +366,11 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - 코드에는 기본값이 없다.
 - runtime 설정을 실을 때 같이 싣는다. `typesafeai`, `admission_allowances`, `official_client_seats` 를 싣는 자리다(`set_loaded`, `lib/runtime/runtime.ml:1104`).
   - 편집기로 저장하면 저장 함수가 검사한 설정을 `set_loaded` 로 다시 싣는다(`commit_config_text_locked_attempt`, `lib/runtime/runtime.ml:3129`). 다시 띄우지 않아도 판정이 바뀐다.
-  - 손으로 쓴 값은 다시 띄울 때나 다음 편집기 저장 때 실린다. 서버는 손으로 고친 것을 알아채지 못한다(`lib/server/server_runtime_config_broadcast.mli:17`).
+  - 손으로 쓴 값은 다시 띄울 때 실린다. 편집기, setup 같은 곳이 다음에 runtime.toml 을 저장할 때도 실린다. 서버는 손으로 고친 것을 알아채지 못한다(`lib/server/server_runtime_config_broadcast.mli:17`).
   - 판정은 실린 값을 읽는다. 파일을 읽지 않는다(D2).
 - 모르는 값은 싣지 않는다.
   - runtime.toml 을 읽을 때마다 이 절도 읽는다. 설정 파서가 이 절을 `Runtime_keeper_readers.parse` 에 맡긴다(`lib/runtime/runtime_toml.ml`).
-  - 모르는 값이면 그 읽기가 실패한다. 다른 절의 잘못된 값과 같다. 손으로 잘못 쓴 값은 runtime.toml 을 읽는 모든 곳을 실패시킨다.
+  - 모르는 값이면 그 읽기가 실패한다. 다른 절의 잘못된 값과 같다. 손으로 잘못 쓴 값은 `Runtime_toml` 을 거쳐 runtime.toml 을 읽는 곳을 모두 실패시킨다. 파일을 Otoml 로 따로 읽는 곳(`lib/board_tool_adapter/board_tool_handlers.ml`, `lib/fusion/fusion_config_loader.ml`)은 이 절을 보지 않는다.
   - 편집기 저장도 같은 읽기로 검사한다(`validate_save_text`). 모르는 값이면 저장이 실패하고 실린 값은 그대로다.
 
 #### 사람 Keeper — 주인이 넣는다

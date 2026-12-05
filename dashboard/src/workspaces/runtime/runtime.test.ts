@@ -1656,12 +1656,13 @@ describe('workspaces/runtime', () => {
           source_path: '/cfg/lane-subscriptions.toml', source_revision: 'a'.repeat(64),
           subscriptions: [
             subscription('sensei', 'study', 'documents'), subscription('deshi', 'study', 'documents'), subscription('sensei', 'old-run', 'documents'),
-            subscription('kohai', 'study', 'documents', 'summary'),
+            subscription('kohai', 'study', 'documents', 'summary'), subscription('senpai', 'study', 'documents'),
           ],
           reader_states: [
             { subscription: subscription('sensei', 'study', 'documents'), instance_id: 'w-documents', after_sequence: 1, latest_sequence: 3, new_observations: true, replaced: false },
             { subscription: subscription('deshi', 'study', 'documents'), instance_id: 'w-documents', after_sequence: 3, latest_sequence: 3, new_observations: false, replaced: false },
             { subscription: subscription('sensei', 'old-run', 'documents'), unavailable: 'subscribed installation unavailable' },
+            { subscription: subscription('senpai', 'study', 'documents'), unavailable: 'subscription cursor is unreadable' },
           ],
         })
       }
@@ -1679,7 +1680,7 @@ describe('workspaces/runtime', () => {
     })
     expect(inspects).toEqual([{ operation: 'inspect' }])
     // One jack per Keeper, however many outputs it reads.
-    expect(Array.from(keepers.querySelectorAll('[data-keeper-jack]')).map((jack) => jack.getAttribute('data-keeper-jack'))).toEqual(['sensei', 'deshi', 'kohai'])
+    expect(Array.from(keepers.querySelectorAll('[data-keeper-jack]')).map((jack) => jack.getAttribute('data-keeper-jack'))).toEqual(['sensei', 'deshi', 'kohai', 'senpai'])
     // The subscription to a run this installation is not in reads nothing: it is listed with what the server says of it.
     expect(keepers.querySelectorAll('[data-testid="addon-rack-dangling-subscription"]')).toHaveLength(1)
     const dangling = keepers.querySelector('[data-testid="addon-rack-dangling-subscription"]')!
@@ -1689,9 +1690,11 @@ describe('workspaces/runtime', () => {
     const facts = container.querySelector('[data-testid="addon-module-facts"]')!
     expect(Array.from(facts.querySelectorAll('[data-subscriber]')).map((line) => [line.getAttribute('data-subscriber'), line.getAttribute('data-subscription')]))
       // The module has no output `summary`: that subscription reads nothing, and is said so.
-      .toEqual([['sensei', 'unread'], ['deshi', 'read'], ['kohai', 'no_output']])
+      .toEqual([['sensei', 'unread'], ['deshi', 'read'], ['senpai', 'unavailable'], ['kohai', 'no_output']])
+    // The Keepers that find references in their next turn: not one whose subscription reads nothing or cannot be read.
     expect(facts.querySelector('[data-effect="keeper_reads"]')?.textContent).toContain('sensei deshi')
     expect(facts.querySelector('[data-effect="keeper_reads"]')?.textContent).not.toContain('kohai')
+    expect(facts.querySelector('[data-effect="keeper_reads"]')?.textContent).not.toContain('senpai')
     expect(facts.textContent).toContain('끊긴 구독')
 
     // A module no Keeper subscribes to says nothing of Keepers.

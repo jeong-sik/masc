@@ -391,7 +391,8 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
   const strays = (subscriptions ?? []).filter((patch) => patch.moduleId === null && patch.subscription.installationId === module.installationId)
   // A subscription to an output this module does not have reads nothing; it is listed apart.
   const hasOutput = (patch: SubscriptionPatch) => wiring !== null && wiring.outputs.includes(patch.subscription.outputId)
-  const subscribingKeepers = subscribedKeepers(subscribers.filter(hasOutput))
+  // The Keepers that find the references: not one whose subscription the server cannot read.
+  const subscribingKeepers = subscribedKeepers(subscribers.filter((patch) => hasOutput(patch) && subscriptionState(patch) !== 'unavailable'))
   // A subscription names an installation and a run; a module that has both can be subscribed to.
   const subscribable = subscriptionEditing !== null && module.installationId !== null && module.runId !== null
     ? { editing: subscriptionEditing, installationId: module.installationId, runId: module.runId }

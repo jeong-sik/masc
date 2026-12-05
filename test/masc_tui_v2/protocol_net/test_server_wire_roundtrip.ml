@@ -1083,6 +1083,86 @@ let test_task_cancel_roundtrip () =
             "the cancel commits instead of a no-op" false outcome.Workspace.noop
       | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error))
 
+(* GET /api/v1/dashboard/execution?view=planning. The server writes a Task
+   row's unanswered rejection with [Dashboard_execution.task_list_rows],
+   [Server_execution_task_view] keeps that key for the view the TUI reads,
+   and [Wire_work.decode_task] reads it back. A key or a delivery word that
+   one side renames fails here. *)
+let test_task_row_unanswered_rejection_roundtrip () =
+  let task id : Masc_domain.task =
+    { id
+    ; title = "Task " ^ id
+    ; description = ""
+    ; task_status =
+        Masc_domain.InProgress
+          { assignee = "sample-keeper"; started_at = "2026-12-01T00:00:00Z" }
+    ; priority = 3
+    ; files = []
+    ; created_at = "2026-11-30T00:00:00Z"
+    ; created_by = None
+    ; predecessor_task_id = None
+    ; contract = None
+    ; handoff_context = None
+    ; cycle_count = 0
+    ; execution_links = Masc_domain.no_execution_links
+    }
+  in
+  let committed_at = "2026-12-01T06:00:00Z" in
+  let rejection task_id : Masc_domain.pending_completion_rejection =
+    { task_id
+    ; verification_id = "vrf-" ^ task_id
+    ; producer = "sample-keeper"
+    ; reason = "the row leaves the reason to the handoff"
+    ; authority = Masc_domain.Human_operator { operator_id = "operator-test" }
+    ; committed_at
+    }
+  in
+  let rows =
+    Dashboard_execution.task_list_rows
+      ~goal_task_index:(Hashtbl.create 1)
+      ~unanswered_rejections:
+        [ Workspace.Rejection_delivered (rejection "task-delivered")
+        ; Workspace.Rejection_awaiting_delivery (rejection "task-waiting")
+        ]
+      [ task "task-plain"; task "task-delivered"; task "task-waiting" ]
+  in
+  let planning_rows =
+    match
+      Server_execution_task_view.project Server_execution_task_view.Planning
+        (`Assoc [ ("tasks", `List rows) ])
+    with
+    | `Assoc fields -> (
+        match List.assoc_opt "tasks" fields with
+        | Some (`List rows) -> rows
+        | Some _ | None -> Alcotest.fail "the planning view lost its task rows")
+    | _ -> Alcotest.fail "the planning view is not an object"
+  in
+  let read_back row =
+    match Wire_work.decode_task row with
+    | Error message -> Alcotest.fail message
+    | Ok task ->
+        let rejection =
+          match task.Wire_work.unanswered_rejection with
+          | None -> "none"
+          | Some { Wire_work.committed_at = at; delivery = Wire_work.Delivered }
+            ->
+              "delivered at " ^ at
+          | Some
+              { Wire_work.committed_at = at
+              ; delivery = Wire_work.Awaiting_delivery
+              } ->
+              "awaiting delivery at " ^ at
+        in
+        (task.Wire_work.id, rejection)
+  in
+  Alcotest.(check (list (pair string string)))
+    "each row's rejection is read back as the server wrote it"
+    [ ("task-plain", "none")
+    ; ("task-delivered", "delivered at " ^ committed_at)
+    ; ("task-waiting", "awaiting delivery at " ^ committed_at)
+    ]
+    (List.map read_back planning_rows)
+
 (* POST /api/v1/tools/masc_schedule_create validates the body against the
    tool schema, then the tool reads a Keeper wake, a recurrence and exactly
    one due input from it. The body the form sent before is refused by the
@@ -2419,6 +2499,9 @@ let () =
             test_goal_transition_workspace_roundtrip;
           Alcotest.test_case "task cancel body -> commit_operator_cancel_json"
             `Quick test_task_cancel_roundtrip;
+          Alcotest.test_case
+            "task_list_rows through the planning view -> decode_task" `Quick
+            test_task_row_unanswered_rejection_roundtrip;
           Alcotest.test_case "schedule create body -> masc_schedule_create"
             `Quick test_schedule_create_roundtrip;
         ] );

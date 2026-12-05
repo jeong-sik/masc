@@ -215,12 +215,11 @@ type task_goal_link =
   | Unlinked
   | Linked of string
 
-type rejection_delivery =
-  | Rejection_awaiting_delivery
-      (** Committed, not yet written to the producer's Keeper queue. *)
-  | Rejection_delivered
-      (** Written to that queue. It says the queue holds it, not that the
-          producer read it. *)
+type rejection_delivery = Shared_types.Completion_rejection_delivery.t =
+  | Awaiting_delivery
+  | Delivered
+(** The server's own words for the delivery: one definition writes them on
+    the row and reads them here. *)
 
 type unanswered_rejection = {
   committed_at : string;

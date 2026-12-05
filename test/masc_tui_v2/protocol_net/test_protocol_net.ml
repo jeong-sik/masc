@@ -707,14 +707,14 @@ let test_wire_work () =
            "committed_at": "2026-11-22T00:00:00Z", "delivery": "delivered" }|}
      = Some
          { Wire_work.committed_at = "2026-11-22T00:00:00Z"
-         ; delivery = Wire_work.Rejection_delivered
+         ; delivery = Wire_work.Delivered
          });
   Alcotest.(check bool) "a rejection still to be delivered" true
     (rejection_of "waiting rejection"
        {|{ "committed_at": "2026-11-22T00:00:00Z", "delivery": "awaiting_delivery" }|}
      = Some
          { Wire_work.committed_at = "2026-11-22T00:00:00Z"
-         ; delivery = Wire_work.Rejection_awaiting_delivery
+         ; delivery = Wire_work.Awaiting_delivery
          });
   List.iter
     (fun (label, rejection) ->

@@ -653,9 +653,9 @@ type task_goal_link =
   | Unlinked
   | Linked of string
 
-type rejection_delivery =
-  | Rejection_awaiting_delivery
-  | Rejection_delivered
+type rejection_delivery = Shared_types.Completion_rejection_delivery.t =
+  | Awaiting_delivery
+  | Delivered
 
 type unanswered_rejection = {
   committed_at : string;
@@ -731,14 +731,11 @@ let decode_unanswered_rejection = function
   | None | Some `Null -> Ok None
   | Some (`Assoc _ as obj) -> (
       let* committed_at = required_nonblank_string obj "committed_at" in
-      let* delivery = required_nonblank_string obj "delivery" in
-      match delivery with
-      | "awaiting_delivery" ->
-          Ok (Some { committed_at; delivery = Rejection_awaiting_delivery })
-      | "delivered" -> Ok (Some { committed_at; delivery = Rejection_delivered })
-      | other ->
-          Error
-            (Printf.sprintf "unknown unanswered_rejection delivery %S" other))
+      let* delivery =
+        decode_enum ~field:"delivery"
+          Shared_types.Completion_rejection_delivery.of_string obj
+      in
+      Ok (Some { committed_at; delivery }))
   | Some bad -> field_type_error "unanswered_rejection" "an object or null" bad
 
 let[@inline] task_req_int key = function

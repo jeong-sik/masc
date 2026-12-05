@@ -99,7 +99,7 @@ let test_todo_reads_as_its_creation () =
 
 (* --- a Task whose rejection nobody has answered --- *)
 
-let rejected ?(delivery = Wire_work.Rejection_delivered) ~started ~rejected_at id
+let rejected ?(delivery = Wire_work.Delivered) ~started ~rejected_at id
     : Wire_work.task =
   {
     (task id (in_progress started)) with
@@ -119,7 +119,7 @@ let test_a_rejected_task_counts_from_the_rejection () =
   Alcotest.check since "still to be delivered: the same instant"
     (Some (unix_of 6))
     (Work_store.task_state_since_unix
-       (rejected ~delivery:Wire_work.Rejection_awaiting_delivery ~started:(at 1)
+       (rejected ~delivery:Wire_work.Awaiting_delivery ~started:(at 1)
           ~rejected_at:(at 6) "b"));
   Alcotest.check since
     "a rejection time that is no instant gives none, not the first start" None

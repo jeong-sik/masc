@@ -506,7 +506,7 @@ let task_badge_cases =
       (fun delivery ->
         Alcotest.(check bool) "an unanswered rejection" true
           (tone (rejected delivery) = Theme.Status_critical))
-      [ Wire_work.Rejection_delivered; Wire_work.Rejection_awaiting_delivery ]
+      [ Wire_work.Delivered; Wire_work.Awaiting_delivery ]
   in
   [ Alcotest.test_case "a Task in progress is badged as active" `Quick
       a_task_in_progress_is_active

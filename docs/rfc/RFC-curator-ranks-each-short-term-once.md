@@ -3,7 +3,7 @@ rfc: "curator-ranks-each-short-term-once"
 title: "The Curator Scans Each Short Term Once per Index"
 status: Draft
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-06
 author: vincent
 related: ["curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside", "#57294", "#57196"]
 ---
@@ -99,6 +99,16 @@ Keeper 검색의 영구 색인(`search_persistent`, `rank_persistent_for_facts`)
 - 큐레이터의 묶음 크기, 좁히기, 거절 처리.
 - `compile_query` 의 3글자 경계와 `contains_query_term_ci` 의 규칙.
 - 메모리 안 색인의 `rank`·`rank_by`·`rank_many` 는 같은 `search` 를 지나며 부를 때마다 표를 새로 만든다. 질의가 하나면 표를 만들며 훑는 양이 `LIKE` 가 훑던 양과 같아서 얻는 것도 잃는 것도 거의 없다.
+
+### 3.7 첫 묶음은 레인이 선언한 창 안에서 (2026-12-06 추가)
+
+짧은 낱말 비용을 줄인 뒤에도, 운영(밀린 기억 8,231개)에서 큐레이터는 32분 넘게 첫 요청을 보내지 못했다. 원인은 §3.4 표의 넷째 길이 말한 전제다. 첫 묶음이 `frame:max_int` 라서 밀린 기억 전부의 순위를 매긴 뒤에야 모델을 부른다.
+
+- 요청의 frame 은 레인 slot 들이 선언한 입력 창 가운데 가장 큰 값이다. HTTP slot 은 레지스트리가 얼린 `window`, CLI slot 은 런타임의 `max-context` 다.
+- frame 은 렌더한 프롬프트의 바이트로 잰다. 토큰 하나는 1바이트 이상이라, 바이트로 창 안이면 토큰으로도 창 안이다.
+- 준비는 묶음이 frame 을 채울 때까지만 순위를 매긴다. 새 숫자는 없다. 묶음 크기는 선언된 창에서 나온다.
+- 창이 더 작은 slot 은 크기로 거절하고, 좁히기가 묶음을 반으로 줄인다. 다른 크기 거절과 같다.
+- 창을 선언한 slot 이 없는 레인은 지금처럼 한도가 없다.
 
 ## 4. 확인 방법
 

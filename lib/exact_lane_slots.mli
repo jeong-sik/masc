@@ -21,6 +21,11 @@ val of_resolved_lane : Runtime_exact_output_registry.resolved_lane -> t list
 
 val id : t -> string
 val kind : t -> Exact_lane_walk.kind
+
+val window : t -> int option
+(** The input window, in tokens, a request to the slot is admitted against:
+    an HTTP slot's frozen registry window, a CLI runtime's resolved
+    max-context. [None] when the slot declares none. *)
 val quota_scope_of : t -> Runtime_quota_window.scope option
 val candidate_backpressure_of : t -> Runtime_candidate_backpressure.candidate option
 

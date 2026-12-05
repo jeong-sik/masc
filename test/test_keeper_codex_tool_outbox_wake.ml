@@ -96,6 +96,44 @@ let test_restart_discovers_and_deduplicates () =
     check int "notification is not receipt ACK" 1
       (List.length (Keeper_client_tool_outbox.receipt_ids (snapshot config))))
 
+(* #57328: the wake carries the channel the receipt's call came from, read
+   from the receipt itself, and a woken turn continues on it. *)
+let test_wake_carries_the_receipt_origin () =
+  with_workspace (fun config _ _ ->
+    let channel =
+      get
+        (Keeper_continuation_channel.discord ~guild_id:(Some "guild-1")
+           ~channel_id:"channel-1" ~parent_channel_id:None ~thread_id:None
+           ~reply_to_message_id:"message-1" ~user_id:"user-1" ())
+    in
+    get
+      (Keeper_client_tool_outbox.retain ~origin:channel
+         ~base_path:config.Workspace.base_path ~keeper_name (receipt "turn-discord"));
+    notify config;
+    let selection = only_selection config in
+    (match selection.source.payload with
+     | Keeper_event_queue.Tool_result_ready { tr_channel; _ } ->
+       check bool "the wake names the receipt's channel" true
+         (Keeper_continuation_channel.same_route channel tr_channel)
+     | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap | Fusion_completed _
+     | Schedule_due _ | Connector_attention _ | Hitl_resolved _ | Ask_answered _
+     | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
+     | Delegate_completed _ | Composition_completed _ | Owned_job_completed _
+     | Task_outcome _ -> fail "the wake must point at the receipt");
+    (match Keeper_event_queue.continuation_channel_of_payload selection.source.payload with
+     | Some continued ->
+       check bool "the woken turn continues on that channel" true
+         (Keeper_continuation_channel.same_route channel continued)
+     | None -> fail "a tool result wake must carry its channel");
+    let decoded =
+      get (Keeper_event_queue.stimulus_of_yojson
+             (Keeper_event_queue.stimulus_to_yojson selection.source)) in
+    check bool "the channel survives the queue wire" true
+      (Keeper_event_queue.stimulus_identity_equal selection.source decoded);
+    notify config;
+    check int "a second notify of the same receipt adds no row" 1
+      (List.length (pending config)))
+
 let test_failed_turn_can_be_notified_again () =
   with_workspace (fun config _ _ ->
     retain config (receipt "turn-1");
@@ -465,6 +503,7 @@ let () =
       test_case "result data is independent from the ordinary held carrier" `Quick
         test_receipt_carrier_has_independent_held_identity;
       test_case "restart discovery is durable and deduplicated" `Quick test_restart_discovers_and_deduplicates;
+      test_case "the wake carries the receipt's origin" `Quick test_wake_carries_the_receipt_origin;
       test_case "provider failure retries result delivery until exact ACK" `Quick test_failed_turn_can_be_notified_again;
       test_case "turn entry reads the outbox once for all rows" `Quick test_turn_entry_reads_the_outbox_once;
       test_case "paused owner is preserved" `Quick test_paused_owner_keeps_its_result;

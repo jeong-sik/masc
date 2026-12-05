@@ -166,6 +166,31 @@ let get_tasks_safe config =
   if not (is_initialized config) then []
   else (read_backlog config).tasks
 
+(* The backlog keeps a rejection from the verdict until its Task is submitted
+   again, completed, cancelled, deleted or put back to Todo: first as one
+   still to be delivered, then as one written to the producer's Keeper queue. *)
+type unanswered_rejection =
+  | Rejection_awaiting_delivery of Masc_domain.pending_completion_rejection
+  | Rejection_delivered of Masc_domain.pending_completion_rejection
+
+let rejection_of_unanswered = function
+  | Rejection_awaiting_delivery rejection | Rejection_delivered rejection -> rejection
+;;
+
+let get_tasks_with_unanswered_rejections_safe config =
+  if not (is_initialized config)
+  then [], []
+  else (
+    let backlog = read_backlog config in
+    ( backlog.tasks
+    , List.map
+        (fun rejection -> Rejection_awaiting_delivery rejection)
+        backlog.pending_completion_rejections
+      @ List.map
+          (fun rejection -> Rejection_delivered rejection)
+          backlog.delivered_completion_rejections ))
+;;
+
 let list_leaf_json_names config dir =
   list_dir config dir
   |> List.filter (fun name ->

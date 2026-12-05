@@ -323,7 +323,8 @@ let test_execution_task_views () =
   let task id assignee = `Assoc [
     "id", `String id; "title", `String id; "status", `String "claimed";
     "assignee", `String assignee; "claimed_at", `String "today";
-    "handoff_context", `Null; "contract", `Assoc [] ] in
+    "handoff_context", `Null; "contract", `Assoc [];
+    "unanswered_rejection", `Assoc ["delivery", `String "delivered"] ] in
   let rows = [task "old" "other"; task "first" "　핀　"; task "second" "핀"] in
   let counts = `Assoc ["shown", `Int 3; "total", `Int 20] in
   let stale = `Assoc ["cache_state", `String "stale"; "stale_reason", `String "read failed"] in
@@ -349,6 +350,13 @@ let test_execution_task_views () =
     (Json_util.assoc_member_opt "handoff_context" (first Tasks) = Some `Null);
   Alcotest.(check bool) "TUI keeps lifecycle timestamps" true
     (Json_util.assoc_string_opt "claimed_at" (first Planning) = Some "today");
+  Alcotest.(check bool) "Work keeps the unanswered rejection" true
+    (Json_util.assoc_member_opt "unanswered_rejection" (first Tasks)
+     = Some (`Assoc ["delivery", `String "delivered"]));
+  List.iter (fun view ->
+    Alcotest.(check bool) "a view whose reader does not read it is not given it" true
+      (Json_util.assoc_member_opt "unanswered_rejection" (first view) = None))
+    [Planning; linked];
   check Planning "keepers" (Some (`List [`Assoc ["name", `String "핀";
     "meta", `Assoc ["sandbox_profile", `String "ssh"]; "turn_count", `Int 0]]));
   check Planning "candle" (Some `Null);

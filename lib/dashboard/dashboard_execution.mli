@@ -25,12 +25,23 @@ val task_json :
   Masc_domain.task ->
   Yojson.Safe.t
 
-(** List projection. Long descriptions become UTF-8-safe previews marked
-    [detail_level=summary] with the full description SHA-256 revision. Other
-    fields remain complete; {!task_json} still returns the full description. *)
-val task_list_json :
+(** The rows of the execution payload's ["tasks"], one per Task in the order
+    given. A row is the list projection: long descriptions become UTF-8-safe
+    previews marked [detail_level=summary] with the full description SHA-256
+    revision, other fields remain complete, and {!task_json} still returns
+    the full description. Each row also carries ["unanswered_rejection"].
+    That field is [`Null] unless the
+    Task's latest verdict is a rejection nobody has answered; then
+    it carries the verification id, the authority, when the rejection was
+    committed and ["delivery"]: ["awaiting_delivery"] until the rejection is
+    written to the producer's Keeper queue, ["delivered"] after. The backlog
+    drops the rejection when the Task is submitted again, completed,
+    cancelled, deleted or put back to Todo, so the field is a read of the
+    backlog and adds no state. *)
+val task_list_rows :
   goal_task_index:(string, string list) Hashtbl.t ->
-  Masc_domain.task -> Yojson.Safe.t
+  unanswered_rejections:Workspace.unanswered_rejection list ->
+  Masc_domain.task list -> Yojson.Safe.t list
 
 (** How many terminal tasks inside the recency window the execution payload
     carries. *)

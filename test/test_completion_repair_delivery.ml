@@ -137,6 +137,34 @@ let test_commit_gap authority () =
     reconcile recovered ~delivered:0 ~retained:0;
     check_rejection recovered ~verification_id ~authority)
 
+(* The screens read a rejection from the same backlog read as its Task. *)
+let test_the_reader_carries_a_rejection_until_the_producer_answers () =
+  with_workspace (fun config ->
+    persist_producer config;
+    let verification_id = "vrf-unanswered" in
+    prepare_submission config verification_id;
+    let unanswered () = snd (W.get_tasks_with_unanswered_rejections_safe config) in
+    Alcotest.(check int) "nothing before the verdict" 0 (List.length (unanswered ()));
+    commit config ~authority:system ~verification_id (D.Verdict_rejected { reason });
+    (match unanswered () with
+     | [ W.Rejection_awaiting_delivery rejection ] ->
+       Alcotest.(check string) "the rejected Task" task_id rejection.D.task_id;
+       Alcotest.(check string) "its verification" verification_id
+         rejection.D.verification_id
+     | [] | [ W.Rejection_delivered _ ] | _ :: _ :: _ ->
+       Alcotest.fail "a committed rejection waits for delivery");
+    reconcile config ~delivered:1 ~retained:0;
+    (match unanswered () with
+     | [ W.Rejection_delivered rejection ] ->
+       Alcotest.(check string) "the same verification" verification_id
+         rejection.D.verification_id
+     | [] | [ W.Rejection_awaiting_delivery _ ] | _ :: _ :: _ ->
+       Alcotest.fail "a delivered rejection stays until the producer answers");
+    Alcotest.(check int) "the Task list is the same read" 1
+      (List.length (fst (W.get_tasks_with_unanswered_rejections_safe config)));
+    ignore (submit_repair config);
+    Alcotest.(check int) "a resubmission answers it" 0 (List.length (unanswered ())))
+
 let snapshot_path config =
   Filename.concat
     (Filename.concat
@@ -1064,4 +1092,6 @@ let () =
       ; Alcotest.test_case "corrupt primary preserves queue and pending rejection" `Quick test_corrupt_primary_blocks_wake_without_changing_queue
       ; Alcotest.test_case "absent delivered observations preserve Task list and claim" `Quick test_backlog_without_delivered_observations_lists_and_claims
       ; Alcotest.test_case "corrupt outbox fails closed" `Quick test_corrupt_explicit_outbox_is_not_empty
+      ; Alcotest.test_case "the reader carries a rejection until the producer answers" `Quick
+          test_the_reader_carries_a_rejection_until_the_producer_answers
       ] ]

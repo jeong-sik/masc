@@ -95,6 +95,81 @@ let test_multi_goal_projection_is_stable () =
   check (option string) "second projection" (Some "goal-a") (goal_id_of second)
 ;;
 
+(* A row also says whether the Task's latest verdict is a rejection nobody
+   has answered. The backlog holds that; the row only reads it. *)
+let rejection ~task_id : pending_completion_rejection =
+  { task_id
+  ; verification_id = "verification-of-" ^ task_id
+  ; producer = "producer"
+  ; reason = "the row leaves the reason to the handoff"
+  ; authority = Human_operator { operator_id = "operator" }
+  ; committed_at = "2026-12-01T00:00:00Z"
+  }
+;;
+
+let test_rows_carry_the_unanswered_rejection () =
+  let idx = index [] in
+  let tasks =
+    [ make_task ~id:"task-plain"
+    ; make_task ~id:"task-delivered"
+    ; make_task ~id:"task-waiting"
+    ]
+  in
+  let rows =
+    DE.task_list_rows
+      ~goal_task_index:idx
+      ~unanswered_rejections:
+        [ Workspace_query.Rejection_delivered (rejection ~task_id:"task-delivered")
+        ; Workspace_query.Rejection_awaiting_delivery (rejection ~task_id:"task-waiting")
+        ; Workspace_query.Rejection_delivered (rejection ~task_id:"task-not-in-the-list")
+        ]
+      tasks
+  in
+  let text name json = Yojson.Safe.Util.(json |> member name |> to_string) in
+  check
+    (list string)
+    "one row per Task, in the order given"
+    [ "task-plain"; "task-delivered"; "task-waiting" ]
+    (List.map (text "id") rows);
+  let without_rejection = function
+    | `Assoc fields -> `Assoc (List.remove_assoc "unanswered_rejection" fields)
+    | _ -> fail "object required"
+  in
+  List.iter2
+    (fun plain row ->
+       check
+         string
+         "a rejection changes no other field of its row"
+         (Yojson.Safe.to_string (without_rejection plain))
+         (Yojson.Safe.to_string (without_rejection row)))
+    (DE.task_list_rows ~goal_task_index:idx ~unanswered_rejections:[] tasks)
+    rows;
+  (* [member] answers [`Null] for a missing key, so the field is looked up. *)
+  let rejection_field = function
+    | `Assoc fields ->
+      (match List.assoc_opt "unanswered_rejection" fields with
+       | Some value -> value
+       | None -> fail "every row carries the field")
+    | _ -> fail "object required"
+  in
+  match List.map rejection_field rows with
+  | [ plain; delivered; waiting ] ->
+    check bool "a Task nobody rejected carries null" true (plain = `Null);
+    check string "delivered" "delivered" (text "delivery" delivered);
+    check string "awaiting delivery" "awaiting_delivery" (text "delivery" waiting);
+    check
+      string
+      "the verification"
+      "verification-of-task-delivered"
+      (text "verification_id" delivered);
+    check string "when it was committed" "2026-12-01T00:00:00Z" (text "committed_at" delivered);
+    let authority = Yojson.Safe.Util.member "authority" delivered in
+    check string "authority kind" "human_operator" (text "kind" authority);
+    check string "authority actor" "operator" (text "actor" authority);
+    check bool "no reason on the row" true (Yojson.Safe.Util.member "reason" delivered = `Null)
+  | _ -> fail "three rows expected"
+;;
+
 let () =
   run
     "dashboard_goal_id_projection"
@@ -108,6 +183,12 @@ let () =
             test_multi_goal_projects_first
         ; test_case "multi-goal projection is stable" `Quick
             test_multi_goal_projection_is_stable
+        ] )
+    ; ( "task rows"
+      , [ test_case
+            "rows carry the unanswered rejection"
+            `Quick
+            test_rows_carry_the_unanswered_rejection
         ] )
     ]
 ;;

@@ -18,12 +18,23 @@ let test_preview () =
   let index = Hashtbl.create 1 in
   Hashtbl.add index "task-preview" ["goal-preview"];
   let full t = Dashboard_execution.task_json ~goal_task_index:index t in
-  let preview t = Dashboard_execution.task_list_json ~goal_task_index:index t in
+  let row_of t =
+    match Dashboard_execution.task_list_rows ~goal_task_index:index ~unanswered_rejections:[] [t] with
+    | [row] -> row
+    | _ -> fail "one row per Task" in
+  (* The list row's own field; the full detail does not carry it. *)
+  let preview t = match row_of t with
+    | `Assoc fields -> `Assoc (List.remove_assoc "unanswered_rejection" fields)
+    | _ -> fail "object required" in
   let field json name = Yojson.Safe.Util.(json |> member name |> to_string) in
   let description = String.make 159 'x' ^ "한글" ^ String.make 65536 'y' ^ " distant search" in
   let t = task description in
   check bool "fixture carries handoff evidence" true (Option.is_some t.handoff_context);
   check bool "fixture carries completion contract" true (Option.is_some t.contract);
+  check bool "a row with no rejection carries the field as null" true
+    (match row_of t with
+     | `Assoc fields -> List.assoc_opt "unanswered_rejection" fields = Some `Null
+     | _ -> false);
   let row = preview t and complete = full t in
   check string "summary marker" "summary" (field row "detail_level");
   check string "does not split Korean character" (String.make 159 'x') (field row "description");

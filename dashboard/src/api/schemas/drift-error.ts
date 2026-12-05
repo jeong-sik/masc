@@ -1,9 +1,9 @@
 // Shared base for schema-at-boundary parse errors.
 //
-// Subclasses are kept thin (2-line) so callers can keep writing
-// `instanceof CompositeSchemaDriftError` — there is a real test caller
-// in components/fsm-hub.integration.test.ts that relies on the
-// per-endpoint class identity.
+// Each subclass belongs to one schema module, and its constructor is a
+// single `super('<domain>', issues)` call. `parseOrThrow` takes that
+// class as the constructor to throw, and the module's tests assert on
+// it with `toThrow(<Subclass>)`.
 //
 // `parseOrThrow` wraps `v.safeParse` with `abortEarly: true` so a
 // fully-drifted payload does not retain hundreds of issue objects on

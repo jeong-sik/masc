@@ -249,7 +249,8 @@ export function decodeWiring(instance: LaneAddonInstanceRow): Result<RackWiring,
 }
 
 /** The declaration a worker record was started from. */
-function configurationOf(instance: LaneAddonInstanceRow): { readonly id: string; readonly revision: string } | null {
+/** The declaration that owns this instance, as the instance row reports it. */
+export function configurationOf(instance: LaneAddonInstanceRow): { readonly id: string; readonly revision: string } | null {
   const configuration = instance.configuration
   if (!isJsonRecord(configuration)) return null
   const { id, revision } = configuration

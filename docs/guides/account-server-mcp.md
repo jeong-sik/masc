@@ -22,7 +22,7 @@ header, and each later request sends that header back. A client of revision
 | `initialize` | The negotiated revision and the server, and the new session in the `Mcp-Session-Id` response header. |
 | `server/discover` | The supported revisions, for a client of revision 2026-07-28. |
 | `ping` | An empty result. |
-| `tools/list` | The tools of the server. For a person, an Admin or a Member, the nine tools below are on the list too. |
+| `tools/list` | The tools of the server. For a person, an Admin or a Member, the tools below are on the list too. |
 | `tools/call` | The result of the tool. |
 | a notification | 202 with no body. |
 
@@ -151,9 +151,9 @@ has none), your role and `"binding":{"kind":"pat",...}`.
 | 413 | The message is over the size limit: 20 MiB by default, 64 KiB while the server is still starting. |
 | 503 | The server cannot read its accounts, or `GET` or `DELETE /mcp` came while the server is still starting. Try again later. |
 
-While the server is still starting, `POST /mcp` answers a person with the nine
-tools only. There it issues no session and answers a message over 64 KiB with
-a 413. Send `initialize` again once the server is up.
+While the server is still starting, `POST /mcp` answers a person with the tools
+in the table above only. There it issues no session and answers a message over
+64 KiB with a 413. Send `initialize` again once the server is up.
 
 ## Conversations
 

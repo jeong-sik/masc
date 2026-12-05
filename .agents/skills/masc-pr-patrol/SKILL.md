@@ -54,16 +54,19 @@ snapshot=$(gh api "repos/$repo/pulls/$pr")
 head=$(printf '%s' "$snapshot" | jq -r '.head.sha')
 gh pr diff "$pr" --repo "$repo"
 # 전체 diff 와 소스 문맥을 읽고 검토한 head 를 지정한다.
+# 판정문은 쓰기가 되는 작업 폴더의 파일로 쓰고 -F 로 보낸다.
+# -f 와 --raw-field 는 파일을 읽지 않고 "@경로" 글자를 그대로 본문으로 보낸다.
 gh api --method POST "repos/$repo/pulls/$pr/reviews" \
-  -f event=APPROVE -f commit_id="$head"
+  -f event=APPROVE -f commit_id="$head" -F body=@review.md
 ```
 
 변경 범위가 달라지면 다시 리뷰한다. 소스 검토가 끝나면
 CI를 기다리지 않고 승인한다. 게시 뒤 리뷰 ID·상태·commit_id를
 재조회하고 결과가 불명확하면 기존 효과를 확인한 뒤에만 후속 처리한다.
 
-커밋 author·committer 계정은 여러 Keeper 세션이 공유할 수 있다. GitHub 리뷰의 계정·commit_id는
-실제 작성·push 세션과 리뷰 세션의 독립성, 검토한 base·전체 diff를 증명하지 않는다.
+승인 자격은 GitHub 규칙을 따른다. PR 을 연 계정만 자기 PR 을 승인하지 못한다.
+커밋 author·committer 계정은 승인 자격과 상관없다. 여러 세션이 한 계정으로 커밋하기 때문이다.
+GitHub 리뷰의 commit_id 는 검토한 base·전체 diff 를 증명하지 않는다.
 같은 계정의 이후 정식 승인은 그 계정의 이전 변경 요청을 대체하며 다른 계정의 요청은 남는다.
 같은 GitHub 계정의 Keeper는 별도 공식 계정으로 세지 않는다. 원래 지적이 실제 해결됐는지도 확인한다.
 일반 head에는 Actions API를 읽지 않는다. GitHub 계정 제한 때문에 자기 PR에 공식 APPROVE를 쓸 수 없으면

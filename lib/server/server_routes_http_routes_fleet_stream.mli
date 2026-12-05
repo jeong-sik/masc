@@ -7,7 +7,7 @@
       can tell a quiet fleet from a dead connection.
 
     The route takes the same read authorization as the other operator reads
-    ([with_public_read]), so a client that sends [expected_base_path] and
+    ([with_ready_read_signed_in]), so a client that sends [expected_base_path] and
     [expected_masc_root] is refused before the first frame when the server
     holds another workspace.
 

@@ -160,7 +160,7 @@ let continuity_row_of_keeper ~(now_ts : float) keeper
   in
   (* The row carries no private field of the Keeper: no tool name and no
      preview of what it said (RFC keeper-events-reach-their-readers D5). A
-     Member reads this route ([Public_read]), and only an Admin session reads
+     Member reads this route ([Ready_read_signed_in]), and only an Admin session reads
      an Operator Keeper's private fields. *)
   Ok {
     tone_rank = Dashboard_utils.tone_rank tone;

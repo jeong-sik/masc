@@ -5436,7 +5436,7 @@ let check_public_health ~name (status, headers, body) =
     (List.mem_assoc server_timing_header headers)
 ;;
 
-let test_health_says_only_the_public_probe_without_a_credential_under_strict_auth () =
+let test_health_says_only_the_public_probe_without_a_credential () =
   with_health_routes @@ fun routes ->
   check_public_health ~name:Server_health_paths.health
     (health_answer routes.health_router Server_health_paths.health);
@@ -7547,9 +7547,9 @@ let () =
             "OpenAPI and main_eio env overrides ignore shell MASC_HTTP_BASE_URL" `Quick
             test_openapi_and_main_eio_env_ignore_shell_public_http_base_url;
           Alcotest.test_case
-            "health says only the public probe without a credential under strict auth"
+            "health says only the public probe without a credential"
             `Quick
-            test_health_says_only_the_public_probe_without_a_credential_under_strict_auth;
+            test_health_says_only_the_public_probe_without_a_credential;
           Alcotest.test_case "health answers a reader in full" `Quick
             test_health_answers_a_reader_in_full;
           Alcotest.test_case "health refuses a credential it cannot accept" `Quick

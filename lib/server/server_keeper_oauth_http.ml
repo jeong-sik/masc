@@ -300,8 +300,8 @@ let handle_disconnect ~clock state _agent_name req reqd =
 let add_routes ~clock router =
   router
   |> Server_route.get (Server_route.Self_authenticated Route_access.External_oauth_callback) Server_keeper_oauth.callback_path (handle_callback ~clock)
-  |> Server_route.get Server_route.Public_read "/api/v1/keepers/oauth/providers" handle_providers
-  |> Server_route.get Server_route.Public_read "/api/v1/keepers/oauth/attached-tools" handle_attached_tools
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/keepers/oauth/providers" handle_providers
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/keepers/oauth/attached-tools" handle_attached_tools
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/attempt-status" handle_attempt_status
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/client" handle_set_client
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/disconnect" (handle_disconnect ~clock)

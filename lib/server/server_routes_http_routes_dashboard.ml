@@ -276,7 +276,7 @@ let add_routes ~sw ~clock router =
        "/api/v1/dashboard/execute-output/"
        (handle_execute_output_stream ~sw ~clock)
 
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/shell" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/shell" (fun state req reqd ->
          let light = Server_utils.bool_query_param req "light" ~default:false in
          let timing = Server_timing.create () in
          let config = Mcp_server.workspace_config state in
@@ -310,7 +310,7 @@ let add_routes ~sw ~clock router =
      re-fetches on the [fusion_run_status] SSE event. Registry reads are O(runs)
      in-memory, so no Dashboard_cache layer; each run serializes through the shared
      Fusion_run_registry.run_to_yojson so the shape matches the SSE delta. *)
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/fusion-runs" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/fusion-runs" (fun state req reqd ->
          Server_auth.with_board_access (fun reader _actor ->
          let json =
            fusion_run_list_response
@@ -320,7 +320,7 @@ let add_routes ~sw ~clock router =
          in
          Http.Response.json_value ~compress:true ~request:req json reqd
        ))
-  |> Server_route.prefix_get Server_route.Public_read
+  |> Server_route.prefix_get Server_route.Ready_read_signed_in
        Server_dashboard_fusion_run_projection.detail_prefix
        (fun state req reqd ->
          Server_auth.with_board_access (fun reader _actor ->
@@ -344,7 +344,7 @@ let add_routes ~sw ~clock router =
      Verification_run_registry.run_to_yojson so the panel and any later SSE delta
      read one shape. Registry reads are O(runs) in-memory, so no Dashboard_cache
      layer. *)
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/verification-runs" (fun _state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/verification-runs" (fun _state req reqd ->
          let runs =
            Verification_run_registry.list_runs (Verification_run_registry.global ())
          in
@@ -357,7 +357,7 @@ let add_routes ~sw ~clock router =
          in
          Http.Response.json_value ~compress:true ~request:req json reqd
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/goal-verification-runs" (fun _state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/goal-verification-runs" (fun _state req reqd ->
          let runs =
            Goal_verification_run_registry.list_runs
              (Goal_verification_run_registry.global ())
@@ -469,7 +469,7 @@ let add_routes ~sw ~clock router =
                json
                reqd)
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/workspace" handle_dashboard_workspace
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/workspace" handle_dashboard_workspace
   |> Server_routes_http_routes_setup.add_routes
   |> Server_route.get (Server_route.Permission runtime_probe_read_permission) "/api/v1/dashboard/runtime-probe" (fun _state req reqd ->
        let force = Server_utils.bool_query_param req "force" ~default:false in
@@ -479,7 +479,7 @@ let add_routes ~sw ~clock router =
      Settings surface. Read-only projection of the runtime.toml SSOT
      singletons (no credentials, no raw TOML), so a public read mirrors the
      other dashboard read surfaces. *)
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/runtime-defaults" (fun _state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/runtime-defaults" (fun _state req reqd ->
          let prepared = Server_dashboard_runtime_defaults_json.current_prepared () in
          Server_cached_read_http.respond_prepared ~request:req reqd prepared)
   (* Single resolved-runtime document (bugs #14/#15/#36): effective
@@ -487,7 +487,7 @@ let add_routes ~sw ~clock router =
      keeper fleet joined against [runtime.assignments] with the
      [runtime].default rider made explicit. Read-only projection, same
      public-read posture as /api/v1/dashboard/runtime-defaults. *)
-  |> Server_route.get Server_route.Public_read "/api/v1/runtime/resolved" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/runtime/resolved" (fun state req reqd ->
          let json =
            Server_dashboard_runtime_resolved_json.build
              ~generated_at_iso:(Masc_domain.now_iso ())
@@ -556,7 +556,7 @@ let add_routes ~sw ~clock router =
      timeout-circuit-open counts so operators can correlate slow endpoints
      (Server-Timing header) with cache contention without external telemetry.
      Read-only; no env tuning side-effect. *)
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/cache-stats" (fun _state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/cache-stats" (fun _state req reqd ->
          let json = Dashboard_cache.stats () in
          Http.Response.json_value ~compress:true ~request:req json reqd
        )
@@ -596,12 +596,12 @@ let add_routes ~sw ~clock router =
                  (`Assoc [ ("ok", `Bool false); ("error", `String message) ])
                  reqd)
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/config" (fun _state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/config" (fun _state req reqd ->
          respond_cached_read ~request:req ~reqd ~cache_key:"config_introspect"
            ~ttl:config_cache_ttl_s
            (Pool_work.cpu ~name:__FUNCTION__ Env_config_introspect.to_json)
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/project-snapshot" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/project-snapshot" (fun state req reqd ->
          let timing = Server_timing.create () in
          (* wait-free read via
             [Dashboard_snapshot.current ()].namespace_truth when the
@@ -614,7 +614,7 @@ let add_routes ~sw ~clock router =
          in
          Http.Response.json_value ~compress:true ~request:req ~extra_headers:(Server_timing.extra_header timing) json reqd
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/execution" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/execution" (fun state req reqd ->
          (* The producer prepares all encodings once per snapshot. Requests
             select bytes and validate the identity ETag without recompression. *)
          let timing = Server_timing.create () in
@@ -647,7 +647,7 @@ let add_routes ~sw ~clock router =
                 ~extra_headers:(headers @ Server_timing.extra_header timing)
                 (fun () -> body) reqd)
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/execution/publication" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/execution/publication" (fun state req reqd ->
          (* What a ready execution alert names: the last announced projection,
             served as sent. A read never computes the projection, so an alert
             and the read it causes cannot start another publication. *)
@@ -660,13 +660,13 @@ let add_routes ~sw ~clock router =
          | None ->
              Http.Response.json_value ~status:`Not_found ~request:req
                (`Assoc [ "error", `String "no execution projection has been announced yet" ]) reqd)
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/execution-trust" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/execution-trust" (fun state req reqd ->
          let prepared =
            dashboard_execution_trust_http_prepared ~state ~sw ~clock req
          in
          Server_cached_read_http.respond_prepared ~request:req reqd prepared
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/board" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/board" (fun state req reqd ->
          let config = Mcp_server.workspace_config state in
          Server_auth.with_board_access (fun reader actor ->
          Server_cached_read_http.respond ~request:req reqd
@@ -733,7 +733,7 @@ let add_routes ~sw ~clock router =
              Server_dashboard_http_keeper_memory_health.workspace_memory_context_http_json
                ~base_path) in
            Http.Response.json_value ~compress:true ~request:req json reqd)
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/keeper-memory-health" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/keeper-memory-health" (fun state req reqd ->
          let base_path = (Mcp_server.workspace_config state).base_path in
          (* [?keeper=] answers that Keeper's row alone, so a reader told that
             one Keeper's row moved reads that row instead of the fleet. *)
@@ -754,7 +754,7 @@ let add_routes ~sw ~clock router =
                    Server_dashboard_http_keeper_memory_health.keeper_memory_health_row_http_json
                      ~base_path ~keeper)))
              reqd)
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/runtime-observables" (fun _state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/runtime-observables" (fun _state req reqd ->
          let prepared =
            Server_dashboard_http_runtime_observables.runtime_observables_http_prepared ()
          in
@@ -861,7 +861,7 @@ let add_routes ~sw ~clock router =
          )
        )
 
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/planning" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/planning" (fun state req reqd ->
          let config = Mcp_server.workspace_config state in
          let payload = match Server_utils.query_param req "view" with
            | Some "work" -> cached_work_planning_payload ~config
@@ -874,11 +874,11 @@ let add_routes ~sw ~clock router =
      payloads.  Slice list, error contract, and per-slice
      exception capture all live in the SSOT; this handler is
      just the auth + transport wrapper. *)
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/bootstrap" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/bootstrap" (fun state req reqd ->
          let json = dashboard_bootstrap_http_json ~include_request_auth:false ~state ~sw ~clock req in
          Http.Response.json_value_on_cpu ~compress:true ~request:req json reqd
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/goals" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/goals" (fun state req reqd ->
          let scope = Mcp_server.workspace_scope state in
          let config = scope.config in
          let cached, fresh = match Server_utils.query_param req "view" with
@@ -985,7 +985,7 @@ let add_routes ~sw ~clock router =
            | Ok (Candle_hold_release.Superseded { goal_id }) ->
              respond_json_value_with_cors ~status:`Conflict req reqd
                (`Assoc ["ok", `Bool false; "outcome", `String "superseded"; "goal_id", `String goal_id])))
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/goals/detail" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/goals/detail" (fun state req reqd ->
          let config = Mcp_server.workspace_config state in
          match Server_auth.validate_read_workspace_precondition ~config req with
          | Error error ->
@@ -1005,7 +1005,7 @@ let add_routes ~sw ~clock router =
            respond_cached_read ~request:req ~reqd ~cache_key ~ttl:standard_cache_ttl_s
              (Pool_work.cpu ~name:__FUNCTION__ (fun () -> dashboard_goal_detail_http_json ~config ~goal_id))
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/tasks/search-text" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/tasks/search-text" (fun state req reqd ->
          let config = Mcp_server.workspace_config state in
          let status, json = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
            Server_dashboard_task_search_text.read ~config)
@@ -1013,7 +1013,7 @@ let add_routes ~sw ~clock router =
          Http.Response.json_value ~status:(status :> Httpun.Status.t)
            ~compress:true ~request:req json reqd
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/tasks/detail" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/tasks/detail" (fun state req reqd ->
          let task_id = Server_utils.query_param req "task_id" in
          let config = Mcp_server.workspace_config state in
          let status, json = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
@@ -1022,7 +1022,7 @@ let add_routes ~sw ~clock router =
          Http.Response.json_value ~status:(status :> Httpun.Status.t)
            ~compress:true ~request:req json reqd
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/tasks/inspection" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/tasks/inspection" (fun state req reqd ->
          let task_id=Server_utils.query_param req "task_id" in
          let config=Mcp_server.workspace_config state in
          let status,json=Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
@@ -1031,13 +1031,13 @@ let add_routes ~sw ~clock router =
          Http.Response.json_value ~status:(status :> Httpun.Status.t)
            ~compress:true ~request:req json reqd
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/tasks/history/page" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/tasks/history/page" (fun state req reqd ->
          Server_routes_http_dashboard_handlers.handle_dashboard_task_history_page state req reqd
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/tasks/history" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/tasks/history" (fun state req reqd ->
          handle_dashboard_task_history state req reqd
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/tools" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/tools" (fun state req reqd ->
            let request = req in
            let keeper =
              Option.bind (Server_utils.query_param request "keeper") (fun raw ->
@@ -1080,7 +1080,7 @@ let add_routes ~sw ~clock router =
   (* Schedule projection, served by its owner. The no-query aggregate keeps its
      shared live cache; an exact schedule_id lookup reads the same ledger and
      row encoder without adding a client-controlled cache key. *)
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/scheduled-automation" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/scheduled-automation" (fun state req reqd ->
          match
            Server_dashboard_http.dashboard_scheduled_automation_query_http_response
              ~config:(Mcp_server.workspace_config state)
@@ -1091,7 +1091,7 @@ let add_routes ~sw ~clock router =
          | Server_dashboard_http.Scheduled_automation_json json ->
            Http.Response.json_value ~compress:true ~request:req json reqd
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/tool-quality" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/tool-quality" (fun state req reqd ->
          let n =
            let raw = match Server_utils.query_param req "n" with
              | Some s -> int_of_string_opt s |> Option.value ~default:5000
@@ -1166,14 +1166,14 @@ let add_routes ~sw ~clock router =
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/diagnostics/heap-roots" (fun _state _agent_name req reqd ->
             let json = Server_diagnostics_heap_roots.report_json () in
             Http.Response.json_value ~compress:true ~request:req json reqd)
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/transport-health" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/transport-health" (fun state req reqd ->
          (* No route cache here. The producer reads live Transport_metrics on
             every request and only reuses prepared bytes when the live metrics
             tree is unchanged within a short coalescing window (#27652). *)
          let prepared = dashboard_transport_health_http_prepared ~state in
          Server_cached_read_http.respond_prepared ~request:req reqd prepared
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/clients" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/clients" (fun state req reqd ->
          (* Everyone attached to this workspace in one reading: directory
             agents, state-backed sessions, and runtime fibers, merged with
             each row's source by [Workspace.get_active_agent_sources_observed].
@@ -1212,7 +1212,7 @@ let add_routes ~sw ~clock router =
          in
          Http.Response.json_value ~compress:true ~request:req json reqd
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/harness-health" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/harness-health" (fun state req reqd ->
          let since = Server_utils.query_param req "since" in
          let until = Server_utils.query_param req "until" in
          let base_path = (Mcp_server.workspace_config state).base_path in
@@ -1241,8 +1241,8 @@ let add_routes ~sw ~clock router =
                Http.Response.json_value ~request:req
                  (`Assoc [ "ok", `Bool true ]) reqd))
   (* ── Telemetry unified view ── *)
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/telemetry" handle_telemetry
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/telemetry/summary" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/telemetry" handle_telemetry
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/telemetry/summary" (fun state req reqd ->
          let timing = Server_timing.create () in
          (* wait-free read via
             [Dashboard_snapshot.telemetry_prepared_for_config] when the

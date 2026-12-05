@@ -874,7 +874,7 @@ let test_gift_windows () =
     check int "invalid historical ownership remains an error" 503
       (get ~router ~headers:person (path other)).status)
 
-let test_router_strict_auth_needs_a_read_token () =
+let test_router_needs_a_read_token () =
   with_router (fun ~config ~fx router ->
     let operator = Masc_test_rbac_fixture.admin_headers fx in
     let reader = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
@@ -1501,7 +1501,7 @@ let () =
       ; test_case "fresh Gate roster keeps cache, auth and workspace boundaries" `Quick
           test_gate_fresh_roster_bypasses_cache_with_auth_and_workspace
       ; test_case "joined gift window receipts and access" `Quick test_gift_windows
-      ; test_case "strict auth needs a read token" `Quick test_router_strict_auth_needs_a_read_token
+      ; test_case "the router needs a read token" `Quick test_router_needs_a_read_token
       ; test_case "historical shop receipts remain scoped to committed purchases" `Quick test_shop_receipt_history
       ; test_case "GET leaves keeper metadata untouched" `Quick test_router_leaves_keeper_metadata_untouched
       ; test_case "directives bind full workspace before effects" `Quick test_directives_bind_full_workspace_before_effects ]

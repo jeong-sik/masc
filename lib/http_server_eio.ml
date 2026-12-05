@@ -715,11 +715,11 @@ module Router = struct
   module type Wrappers = sig
     type state
 
-    val with_public_read
+    val with_ready_read_signed_in
       :  (state -> Httpun.Request.t -> Http_reqd.t -> unit)
       -> request_handler
 
-    val with_public_read_open_when_strict
+    val with_ready_read_anyone
       :  (state -> Httpun.Request.t -> Http_reqd.t -> unit)
       -> request_handler
 
@@ -768,10 +768,10 @@ module Router = struct
 
     type _ auth =
       | Always_public : request_handler auth
-      | Public_read : state_handler auth
-      | Public_read_open_when_strict : state_handler auth
-      | Public_read_on_canonical_host :
-          { when_strict : Route_access.strict_reading }
+      | Ready_read_signed_in : state_handler auth
+      | Ready_read_anyone : state_handler auth
+      | Ready_read_on_canonical_host :
+          { reader : Route_access.reader }
           -> state_handler auth
       | Read_auth : state_handler auth
       | Permission : Masc_domain.permission -> state_handler auth
@@ -815,10 +815,10 @@ module Router = struct
 
     type _ auth =
       | Always_public : request_handler auth
-      | Public_read : state_handler auth
-      | Public_read_open_when_strict : state_handler auth
-      | Public_read_on_canonical_host :
-          { when_strict : Route_access.strict_reading }
+      | Ready_read_signed_in : state_handler auth
+      | Ready_read_anyone : state_handler auth
+      | Ready_read_on_canonical_host :
+          { reader : Route_access.reader }
           -> state_handler auth
       | Read_auth : state_handler auth
       | Permission : Masc_domain.permission -> state_handler auth
@@ -833,9 +833,9 @@ module Router = struct
 
     let access : type h. h auth -> Route_access.t = function
       | Always_public -> Route_access.Always_public
-      | Public_read -> Route_access.Public_read Route_access.Credential_when_strict
-      | Public_read_open_when_strict -> Route_access.Public_read Route_access.Open_when_strict
-      | Public_read_on_canonical_host { when_strict } -> Route_access.Public_read when_strict
+      | Ready_read_signed_in -> Route_access.Ready_read Route_access.Signed_in
+      | Ready_read_anyone -> Route_access.Ready_read Route_access.Anyone
+      | Ready_read_on_canonical_host { reader } -> Route_access.Ready_read reader
       | Read_auth -> Route_access.Read_auth
       | Permission permission -> Route_access.Permission permission
       | Token_permission permission -> Route_access.Token_permission permission
@@ -853,15 +853,15 @@ module Router = struct
       match auth with
       | Always_public -> handler
       | Self_authenticated _ -> handler
-      | Public_read -> W.with_public_read handler
-      | Public_read_open_when_strict -> W.with_public_read_open_when_strict handler
-      | Public_read_on_canonical_host { when_strict } ->
-        let public_read =
-          match when_strict with
-          | Route_access.Credential_when_strict -> W.with_public_read handler
-          | Route_access.Open_when_strict -> W.with_public_read_open_when_strict handler
+      | Ready_read_signed_in -> W.with_ready_read_signed_in handler
+      | Ready_read_anyone -> W.with_ready_read_anyone handler
+      | Ready_read_on_canonical_host { reader } ->
+        let ready_read =
+          match reader with
+          | Route_access.Signed_in -> W.with_ready_read_signed_in handler
+          | Route_access.Anyone -> W.with_ready_read_anyone handler
         in
-        W.with_canonical_loopback_host public_read
+        W.with_canonical_loopback_host ready_read
       | Read_auth -> W.with_read_auth handler
       | Permission permission -> W.with_permission_auth ~permission handler
       | Token_permission permission ->

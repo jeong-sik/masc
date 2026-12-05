@@ -719,7 +719,7 @@ let test_authenticated_graphql_post_reads_its_body () =
 (* HTTP/1 serves GET /api/v1/board/sub-boards/<id> under Auth_gate, so a
    token-less read is refused. The authenticated member read comes back as
    the sub-board, not as a post lookup for "sub-boards/<id>". *)
-let test_board_reads_require_a_token_under_strict_auth () =
+let test_board_reads_require_a_token () =
   with_gateway
     ~prepare_workspace:(fun base_path ->
       base_path)
@@ -1002,7 +1002,7 @@ let () =
             test_auth_refusals_preserve_next_authenticated_post
         ] )
     ; ( "board read gate"
-      , [ test_case "strict auth refuses token-less Board reads" `Quick
-            test_board_reads_require_a_token_under_strict_auth
+      , [ test_case "token-less Board reads are refused" `Quick
+            test_board_reads_require_a_token
         ] )
     ]

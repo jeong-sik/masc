@@ -757,7 +757,7 @@ let observe_current ?actor ?(light = true) ~config ~sw ~clock ~proc_mgr () =
     let snapshot_observation = Dashboard_projection_cache.operator_snapshot_observation
         ~actor:effective_actor ~view:"summary" ~include_messages:false ~include_keepers:true
         ~include_summary_fields:false ~lightweight_summary:true
-        (* A Member reads the execution view ([Public_read]), so no Keeper row
+        (* A Member reads the execution view ([Ready_read_signed_in]), so no Keeper row
            carries private fields (RFC keeper-events-reach-their-readers D5). *)
         ~audience:Dashboard_projection_read.Every_reader ctx
     in

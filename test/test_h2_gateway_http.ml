@@ -14,10 +14,8 @@ let rec remove_tree path =
     Unix.rmdir path)
   else Sys.remove path
 
-(* [Server_auth.http_auth_strict_enabled] is also true for a bind host or a
-   base URL that is not loopback. The fixture serves loopback, so a case
-   decides strict auth with [strict] alone and a shell that exports either
-   variable does not decide it instead (#51058). *)
+(* The fixture serves loopback, so a case clears the bind host and the base
+   URL a shell may export for another host (#51058). *)
 let with_loopback_identity run =
   Masc_test_deps.with_process_env Env_config_core.http_base_url_env_key None (fun () ->
     Masc_test_deps.with_process_env Env_config_core.host_env_key None run)
@@ -44,7 +42,7 @@ let with_gateway ?https_port ?(on_routes = fun _ -> ()) ?(with_runtime = fun ~en
         let player =
           Authz_credential_token.Player_credential.to_string fx.player_credential
         in
-        (* A Player holds only CanPlayMachine (D2): strict Public_read
+        (* A Player holds only CanPlayMachine (D2): Ready_read_signed_in
            paths demand CanReadState, so positive read assertions use this
            Worker PAT while Player assertions lock the designed refusal. *)
         let reader = Authz_credential_token.Pat.to_string fx.worker_pat in
@@ -124,7 +122,7 @@ let test_upgrade_only_lsp_route_is_unavailable_on_h2 () =
       check int "the upgrade-only LSP route is unavailable on h2" 426
         (status ~meth:`GET client "/api/v1/ide/lsp"))
 
-(* A route registered as [Public_read] asks for a credential under unified
+(* A route registered as [Ready_read_signed_in] asks for a credential under unified
    Auth_gate RBAC on HTTP/2 as on HTTP/1.1. *)
 let test_public_read_follows_the_router () =
   with_gateway ~make_routes:production (fun ~player ~reader client ->
@@ -1046,26 +1044,26 @@ let test_other_methods_carry_no_health_body () =
           ])
       [ "no credential", None; "a reader", Some reader ])
 
-(* Strict auth opens a request without a credential only when the route it
-   reaches asks for none: [Always_public] or [Public_read Open_when_strict].
+(* A request without a credential opens only a route that asks for none:
+   [Always_public] or [Ready_read Anyone].
    The open paths are spelled as clients send them, so renaming a shared
    constant cannot move both sides. The browser <audio> element cannot send a
    bearer token, so the voice clip's file name is its capability, and a shared
    artifact link carries its id. The closed paths are guarded on HTTP/1; if one
-   opened under strict auth, the H1/H2 parity tests would compare two open
+   opened without a credential, the H1/H2 parity tests would compare two open
    doors and prove nothing. *)
-let test_strict_auth_opens_a_path_by_its_kind () =
+let test_a_credential_free_request_opens_a_path_by_its_kind () =
   let module Router = Masc.Http_server_eio.Router in
   let captured = ref None in
   with_gateway ~on_routes:(fun routes -> captured := Some routes) ~make_routes:production
     (fun ~player:_ ~reader:_ _client -> ());
   let routes = match !captured with Some routes -> routes | None -> fail "no routes" in
-  let opens_when_strict path =
+  let opens_without_a_credential path =
     match Router.resolve routes (Httpun.Request.create `GET path) with
     | `Matched (route : Router.route) ->
       (match route.access with
-       | Always_public | Public_read Open_when_strict -> true
-       | Public_read Credential_when_strict | Read_auth | Permission _ | Token_permission _
+       | Always_public | Ready_read Anyone -> true
+       | Ready_read Signed_in | Read_auth | Permission _ | Token_permission _
        | Private_token_permission _ | Tool _ | Tool_observation _ | Tool_actor _
        | Self_authenticated _ | Manage_own_provider | Manage_own_keeper -> false)
     | `Method_not_allowed | `Not_found -> false
@@ -1073,7 +1071,7 @@ let test_strict_auth_opens_a_path_by_its_kind () =
   let artifact = "artifact-" ^ String.make 32 'a' in
   let sha256 = String.make 64 'a' in
   List.iter
-    (fun (path, expected) -> check bool path expected (opens_when_strict path))
+    (fun (path, expected) -> check bool path expected (opens_without_a_credential path))
     [ "/api/v1/voice/audio/abc123", true
     ; "/api/v1/published-artifacts/" ^ artifact, true
     ; "/play", true
@@ -1126,8 +1124,8 @@ let () =
         ; test_case "bound Goal tree bypasses stale cache" `Quick test_goal_tree_bound_read_bypasses_stale_cache
         ; test_case "Goal reads reflect committed linked Tasks" `Quick test_goal_reads_follow_task_commits
         ; test_case "bound Goal timeout answers while read pool is busy" `Quick test_bound_goal_timeout_answers_while_read_pool_is_busy
-        ; test_case "strict auth opens a path by its kind" `Quick
-            test_strict_auth_opens_a_path_by_its_kind
+        ; test_case "a request without a credential opens a path by its kind" `Quick
+            test_a_credential_free_request_opens_a_path_by_its_kind
         
 ] )
     ]

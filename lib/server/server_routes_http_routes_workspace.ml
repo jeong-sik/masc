@@ -158,7 +158,7 @@ let json_response ~status req reqd json =
    off; 4 KiB keeps it. *)
 let read_failure_log_max_bytes = 4096
 
-(* The 500 of a Public_read workspace route whose Git run
+(* The 500 of a Ready_read_signed_in workspace route whose Git run
    or file system read failed. [detail] is Git's argv and standard error or an
    exception's text, and either can name a file of the host. It goes to the
    server log only; the body is the fixed sentence of every 500 the HTTP layer
@@ -2679,20 +2679,20 @@ let handle_git_diff_get
 
 let add_routes router =
   router
-  |> Server_route.get Server_route.Public_read "/api/v1/workspace/tree" handle_workspace_tree_get
-  |> Server_route.get Server_route.Public_read "/api/v1/workspace/files" handle_workspace_files_get
-  |> Server_route.get Server_route.Public_read "/api/v1/git/branches" handle_git_branches_get
-  |> Server_route.get Server_route.Public_read "/api/v1/git/worktrees" handle_git_worktrees_get
-  |> Server_route.get Server_route.Public_read "/api/v1/workspace/search"
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/workspace/tree" handle_workspace_tree_get
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/workspace/files" handle_workspace_files_get
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/git/branches" handle_git_branches_get
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/git/worktrees" handle_git_worktrees_get
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/workspace/search"
        handle_workspace_search_get
-  |> Server_route.get Server_route.Public_read "/api/v1/git/status" handle_git_status_get
-  |> Server_route.get Server_route.Public_read "/api/v1/workspace/children"
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/git/status" handle_git_status_get
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/workspace/children"
        handle_workspace_children_get
-  |> Server_route.get Server_route.Public_read "/api/v1/workspace/file" handle_workspace_file_get
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/workspace/file" handle_workspace_file_get
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/workspace/file"
        (fun state _actor request reqd -> handle_workspace_file_post state request reqd)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lsp/question"
        Server_lsp_question.handle
-  |> Server_route.get Server_route.Public_read "/api/v1/git/blame" handle_git_blame_get
-  |> Server_route.get Server_route.Public_read "/api/v1/git/log" handle_git_log_get
-  |> Server_route.get Server_route.Public_read "/api/v1/git/diff" handle_git_diff_get
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/git/blame" handle_git_blame_get
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/git/log" handle_git_log_get
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/git/diff" handle_git_diff_get

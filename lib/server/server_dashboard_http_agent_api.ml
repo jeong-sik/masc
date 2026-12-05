@@ -290,7 +290,7 @@ let tool_metrics_http_entry () =
 let add_agent_api_routes router =
   router
   (* Agent activity -- per-agent tool call stats from telemetry *)
-  |> Server_route.get Server_route.Public_read "/api/v1/agent-activity" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/agent-activity" (fun state req reqd ->
          let hours_result =
            positive_float_param ~name:"hours" ~default:24.0 (Server_utils.query_param req "hours")
          in
@@ -310,7 +310,7 @@ let add_agent_api_routes router =
        )
 
   (* Tool metrics -- restart-safe aggregate stats for dashboard *)
-  |> Server_route.get Server_route.Public_read "/api/v1/tool-metrics" (fun _state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/tool-metrics" (fun _state req reqd ->
          let entry = tool_metrics_http_entry () in
          let body, enc_headers =
            Http_response_payload.select_prepared
@@ -323,7 +323,7 @@ let add_agent_api_routes router =
        )
 
   (* Tool call series -- hourly or daily totals for the Tools page charts *)
-  |> Server_route.get Server_route.Public_read "/api/v1/tool-metrics/series" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/tool-metrics/series" (fun state req reqd ->
          match tool_series_request req with
          | Error detail ->
            Http.Response.json_value

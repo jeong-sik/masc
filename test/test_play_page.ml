@@ -364,7 +364,7 @@ let test_the_guide_over_h2 () =
                 "MASC_HTTP_BASE_URL is not set, so there is no address to join at")));
           Masc_test_deps.with_process_env "MASC_HTTP_BASE_URL" (Some public_base) (fun () ->
             let reply = get Masc.Play_invite.agent_guide_path in
-            check int "H2 guide is public even with strict auth" 200 reply.h2_status;
+            check int "H2 guide is public" 200 reply.h2_status;
             List.iter (fun (name, value) ->
               check (option string) name (Some value) (H2.Headers.get reply.h2_headers name))
               [ "content-type", "text/markdown; charset=utf-8"

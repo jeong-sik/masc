@@ -61,6 +61,5 @@ val add_routes :
   Http_server_eio.Router.t
 (** Register the [GET /api/v1/artifacts/<sha256>] route on
     [router], plus binary-safe [GET /api/v1/artifact-bytes/<sha256>]. Exact
-    bytes require a token-bound operator credential even when
-    general HTTP auth is non-strict; a content digest is not an authorization
-    capability. Returns the augmented router. *)
+    bytes require a token-bound operator credential; a content digest is not
+    an authorization capability. Returns the augmented router. *)

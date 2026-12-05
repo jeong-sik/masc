@@ -32,26 +32,26 @@ let kinds : (string * (Router.t -> Router.t) * Route_access.t) list =
   [ ( "always_public"
     , Server_route.get Server_route.Always_public "/x" plain_handler
     , Route_access.Always_public )
-  ; ( "public_read"
-    , Server_route.get Server_route.Public_read "/x" state_handler
-    , Route_access.Public_read Route_access.Credential_when_strict )
-  ; ( "public_read_open_when_strict"
-    , Server_route.get Server_route.Public_read_open_when_strict "/x" state_handler
-    , Route_access.Public_read Route_access.Open_when_strict )
-  ; ( "public_read_on_canonical_host"
+  ; ( "ready_read_signed_in"
+    , Server_route.get Server_route.Ready_read_signed_in "/x" state_handler
+    , Route_access.Ready_read Route_access.Signed_in )
+  ; ( "ready_read_anyone"
+    , Server_route.get Server_route.Ready_read_anyone "/x" state_handler
+    , Route_access.Ready_read Route_access.Anyone )
+  ; ( "ready_read_on_canonical_host"
     , Server_route.get
-        (Server_route.Public_read_on_canonical_host
-           { when_strict = Route_access.Credential_when_strict })
+        (Server_route.Ready_read_on_canonical_host
+           { reader = Route_access.Signed_in })
         "/x"
         state_handler
-    , Route_access.Public_read Route_access.Credential_when_strict )
-  ; ( "public_read_on_canonical_host_open_when_strict"
+    , Route_access.Ready_read Route_access.Signed_in )
+  ; ( "ready_read_on_canonical_host_anyone"
     , Server_route.get
-        (Server_route.Public_read_on_canonical_host
-           { when_strict = Route_access.Open_when_strict })
+        (Server_route.Ready_read_on_canonical_host
+           { reader = Route_access.Anyone })
         "/x"
         state_handler
-    , Route_access.Public_read Route_access.Open_when_strict )
+    , Route_access.Ready_read Route_access.Anyone )
   ; ( "read_auth"
     , Server_route.get Server_route.Read_auth "/x" state_handler
     , Route_access.Read_auth )
@@ -340,67 +340,67 @@ let dispatch_kinds =
           "/self_authenticated"
           (plain "self_authenticated")
           r )
-  ; ( "public_read"
-    , (fun r -> Server_route.get Server_route.Public_read "/public_read" (on_state "public_read") r)
+  ; ( "ready_read_signed_in"
+    , (fun r -> Server_route.get Server_route.Ready_read_signed_in "/ready_read_signed_in" (on_state "ready_read_signed_in") r)
     , fun r ->
         Server_route.get
           Server_route.Always_public
-          "/public_read"
-          (Server_auth_gate_wrappers.with_public_read (on_state "public_read"))
+          "/ready_read_signed_in"
+          (Server_auth_gate_wrappers.with_ready_read_signed_in (on_state "ready_read_signed_in"))
           r )
-  ; ( "public_read_open_when_strict"
+  ; ( "ready_read_anyone"
     , (fun r ->
         Server_route.get
-          Server_route.Public_read_open_when_strict
-          "/public_read_open_when_strict"
-          (on_state "public_read_open_when_strict")
+          Server_route.Ready_read_anyone
+          "/ready_read_anyone"
+          (on_state "ready_read_anyone")
           r)
     , fun r ->
         Server_route.get
           Server_route.Always_public
-          "/public_read_open_when_strict"
-          (Server_auth_gate_wrappers.with_public_read_open_when_strict
-             (on_state "public_read_open_when_strict"))
+          "/ready_read_anyone"
+          (Server_auth_gate_wrappers.with_ready_read_anyone
+             (on_state "ready_read_anyone"))
           r )
-  ; ( "public_read_on_canonical_host"
+  ; ( "ready_read_on_canonical_host"
     , (fun r ->
         Server_route.get
-          (Server_route.Public_read_on_canonical_host
-             { when_strict = Route_access.Credential_when_strict })
-          "/public_read_on_canonical_host"
-          (on_state "public_read_on_canonical_host")
+          (Server_route.Ready_read_on_canonical_host
+             { reader = Route_access.Signed_in })
+          "/ready_read_on_canonical_host"
+          (on_state "ready_read_on_canonical_host")
           r)
     , fun r ->
         (* The shape the dashboard pages had before they carried a kind. *)
         Server_route.get
           Server_route.Always_public
-          "/public_read_on_canonical_host"
+          "/ready_read_on_canonical_host"
           (fun request reqd ->
              Server_canonical_host.with_canonical_loopback_host
                (fun req reqd ->
-                  Server_auth_gate_wrappers.with_public_read
-                    (on_state "public_read_on_canonical_host")
+                  Server_auth_gate_wrappers.with_ready_read_signed_in
+                    (on_state "ready_read_on_canonical_host")
                     req
                     reqd)
                request
                reqd)
           r )
-  ; ( "public_read_on_canonical_host_open_when_strict"
+  ; ( "ready_read_on_canonical_host_anyone"
     , (fun r ->
         Server_route.get
-          (Server_route.Public_read_on_canonical_host
-             { when_strict = Route_access.Open_when_strict })
-          "/public_read_on_canonical_host_open_when_strict"
-          (on_state "public_read_on_canonical_host_open_when_strict")
+          (Server_route.Ready_read_on_canonical_host
+             { reader = Route_access.Anyone })
+          "/ready_read_on_canonical_host_anyone"
+          (on_state "ready_read_on_canonical_host_anyone")
           r)
     , fun r ->
         Server_route.get
           Server_route.Always_public
-          "/public_read_on_canonical_host_open_when_strict"
+          "/ready_read_on_canonical_host_anyone"
           (fun request reqd ->
              Server_canonical_host.with_canonical_loopback_host
-               (Server_auth_gate_wrappers.with_public_read_open_when_strict
-                  (on_state "public_read_on_canonical_host_open_when_strict"))
+               (Server_auth_gate_wrappers.with_ready_read_anyone
+                  (on_state "ready_read_on_canonical_host_anyone"))
                request
                reqd)
           r )
@@ -576,7 +576,7 @@ let with_authentication f =
        let state = Mcp_server.For_testing.create_state ~base_path in
        ignore (Workspace.init (Mcp_server.workspace_config state) ~agent_name:(Some "test"));
        Server_auth.For_testing.restore_server_state (Some state);
-       (* [with_public_read] answers 503 until the server says it is ready. *)
+       (* [with_ready_read_signed_in] answers 503 until the server says it is ready. *)
        (match Server_startup_state.mark_state_ready () with
         | Ok () -> ()
         | Error error -> fail (Server_startup_state.state_ready_error_to_string error));
@@ -1078,10 +1078,10 @@ let test_music_lane_selection () =
 let expected_status =
   [ "always_public", (200, 200, 200, 200)
   ; "self_authenticated", (200, 200, 200, 200)
-  ; "public_read", (401, 403, 200, 200)
-  ; "public_read_on_canonical_host", (401, 403, 200, 200)
-  ; "public_read_open_when_strict", (200, 200, 200, 200)
-  ; "public_read_on_canonical_host_open_when_strict", (200, 200, 200, 200)
+  ; "ready_read_signed_in", (401, 403, 200, 200)
+  ; "ready_read_on_canonical_host", (401, 403, 200, 200)
+  ; "ready_read_anyone", (200, 200, 200, 200)
+  ; "ready_read_on_canonical_host_anyone", (200, 200, 200, 200)
   ; "read_auth", (401, 403, 200, 200)
   ; "permission", (401, 403, 403, 200)
   ; "token_permission", (401, 403, 403, 200)
@@ -1228,16 +1228,16 @@ let location_of response = List.assoc_opt "location" response.headers
 let page_routes () =
   Router.create ()
   |> Server_route.get
-       (Server_route.Public_read_on_canonical_host
-          { when_strict = Route_access.Credential_when_strict })
+       (Server_route.Ready_read_on_canonical_host
+          { reader = Route_access.Signed_in })
        "/page"
        (on_state "page")
   |> Server_route.get
-       (Server_route.Public_read_on_canonical_host
-          { when_strict = Route_access.Open_when_strict })
+       (Server_route.Ready_read_on_canonical_host
+          { reader = Route_access.Anyone })
        "/open_page"
        (on_state "open_page")
-  |> Server_route.get Server_route.Public_read "/plain" (on_state "plain")
+  |> Server_route.get Server_route.Ready_read_signed_in "/plain" (on_state "plain")
 ;;
 
 let check_redirected label response ~target =
@@ -1246,7 +1246,7 @@ let check_redirected label response ~target =
 ;;
 
 (* A request that names [localhost] is redirected whatever state the server is in.
-   [Public_read] alone is not that: it answers 503 until the server is ready. *)
+   [Ready_read_signed_in] alone is not that: it answers 503 until the server is ready. *)
 let test_alias_host_is_redirected_while_the_server_is_not_ready () =
   Eio_main.run @@ fun _env ->
   Masc_test_rbac_fixture.with_fixture (fun fx ->
@@ -1260,11 +1260,11 @@ let test_alias_host_is_redirected_while_the_server_is_not_ready () =
         check_redirected "alias host" (dispatch ~host:"localhost" routes "/page") ~target:"/page";
         check int "canonical host" 503 (dispatch ~headers:reader routes "/page").status;
         check_redirected
-          "open when strict, alias host"
+          "ready read for anyone, alias host"
           (dispatch ~host:"localhost" routes "/open_page")
           ~target:"/open_page";
-        check int "open when strict, canonical host" 503 (dispatch routes "/open_page").status;
-        check int "Public_read alone, alias host" 503
+        check int "ready read for anyone, canonical host" 503 (dispatch routes "/open_page").status;
+        check int "Ready_read_signed_in alone, alias host" 503
           (dispatch ~host:"localhost" ~headers:reader routes "/plain").status))
 ;;
 
@@ -1288,7 +1288,7 @@ let test_alias_host_is_redirected_before_the_workspace_precondition () =
          (dispatch ~headers:reader routes ("/page" ^ query)).status;
        check
          int
-         (label ^ ", Public_read alone, alias host")
+         (label ^ ", Ready_read_signed_in alone, alias host")
          canonical_status
          (dispatch ~host:"localhost" ~headers:reader routes ("/plain" ^ query)).status)
     [ "one parameter", one_parameter, 400; "values that do not match", mismatch, 409 ]
@@ -1311,7 +1311,7 @@ let effective_rows routes =
 ;;
 
 let rows_t = list (triple string (list string) string)
-let public_read = access_json (Route_access.Public_read Route_access.Credential_when_strict)
+let ready_read_signed_in = access_json (Route_access.Ready_read Route_access.Signed_in)
 let read_auth = access_json Route_access.Read_auth
 
 (* A router that was passed to a registration function and is used afterwards
@@ -1331,25 +1331,25 @@ let test_the_later_registration_wins () =
   let routes =
     Router.create ()
     |> Server_route.get (Server_route.Permission Masc_domain.CanAdmin) "/p" state_handler
-    |> Server_route.get Server_route.Public_read "/p" state_handler
+    |> Server_route.get Server_route.Ready_read_signed_in "/p" state_handler
   in
   check int "both registrations are logged" 2 (List.length (Router.routes routes));
-  check rows_t "one row is effective, the later one" [ "/p", [ "GET" ], public_read ] (effective_rows routes);
-  check string "dispatch agrees" public_read (resolved_access routes `GET "/p")
+  check rows_t "one row is effective, the later one" [ "/p", [ "GET" ], ready_read_signed_in ] (effective_rows routes);
+  check string "dispatch agrees" ready_read_signed_in (resolved_access routes `GET "/p")
 ;;
 
 let test_replaced_for_some_methods_only () =
   let routes =
     Router.create ()
     |> Server_route.add Server_route.Read_auth ~path:"/m" ~methods:[ `GET; `POST ] state_handler
-    |> Server_route.get Server_route.Public_read "/m" state_handler
+    |> Server_route.get Server_route.Ready_read_signed_in "/m" state_handler
   in
   check
     rows_t
     "the earlier route keeps the method it still serves"
-    [ "/m", [ "POST" ], read_auth; "/m", [ "GET" ], public_read ]
+    [ "/m", [ "POST" ], read_auth; "/m", [ "GET" ], ready_read_signed_in ]
     (effective_rows routes);
-  check string "GET goes to the later route" public_read (resolved_access routes `GET "/m");
+  check string "GET goes to the later route" ready_read_signed_in (resolved_access routes `GET "/m");
   check string "POST goes to the earlier route" read_auth (resolved_access routes `POST "/m")
 ;;
 
@@ -1357,20 +1357,20 @@ let test_exact_and_prefix_both_apply () =
   let routes =
     Router.create ()
     |> Server_route.prefix_get Server_route.Read_auth "/a/" state_handler
-    |> Server_route.get Server_route.Public_read "/a/b" state_handler
+    |> Server_route.get Server_route.Ready_read_signed_in "/a/b" state_handler
   in
   check
     rows_t
     "both are effective"
-    [ "/a/", [ "GET" ], read_auth; "/a/b", [ "GET" ], public_read ]
+    [ "/a/", [ "GET" ], read_auth; "/a/b", [ "GET" ], ready_read_signed_in ]
     (effective_rows routes);
-  check string "the exact path beats the prefix" public_read (resolved_access routes `GET "/a/b");
+  check string "the exact path beats the prefix" ready_read_signed_in (resolved_access routes `GET "/a/b");
   check string "another path under the prefix" read_auth (resolved_access routes `GET "/a/c");
   (* The same string registered as an exact path and as a prefix is two routes. *)
   let both =
     Router.create ()
     |> Server_route.prefix_get Server_route.Read_auth "/s" state_handler
-    |> Server_route.get Server_route.Public_read "/s" state_handler
+    |> Server_route.get Server_route.Ready_read_signed_in "/s" state_handler
   in
   check int "same string, exact and prefix" 2 (List.length (Router.effective_routes both))
 ;;
@@ -1379,24 +1379,24 @@ let test_prefix_precedence () =
   let same_prefix =
     Router.create ()
     |> Server_route.prefix_get Server_route.Read_auth "/a/" state_handler
-    |> Server_route.prefix_get Server_route.Public_read "/a/" state_handler
+    |> Server_route.prefix_get Server_route.Ready_read_signed_in "/a/" state_handler
   in
-  check rows_t "equal prefixes: the newest" [ "/a/", [ "GET" ], public_read ] (effective_rows same_prefix);
-  check string "equal prefixes: dispatch agrees" public_read (resolved_access same_prefix `GET "/a/x");
+  check rows_t "equal prefixes: the newest" [ "/a/", [ "GET" ], ready_read_signed_in ] (effective_rows same_prefix);
+  check string "equal prefixes: dispatch agrees" ready_read_signed_in (resolved_access same_prefix `GET "/a/x");
   let longest_first =
     Router.create ()
-    |> Server_route.prefix_get Server_route.Public_read "/a/b/" state_handler
+    |> Server_route.prefix_get Server_route.Ready_read_signed_in "/a/b/" state_handler
     |> Server_route.prefix_get Server_route.Read_auth "/a/" state_handler
   in
   let longest_last =
     Router.create ()
     |> Server_route.prefix_get Server_route.Read_auth "/a/" state_handler
-    |> Server_route.prefix_get Server_route.Public_read "/a/b/" state_handler
+    |> Server_route.prefix_get Server_route.Ready_read_signed_in "/a/b/" state_handler
   in
   List.iter
     (fun (name, routes) ->
        check int (name ^ ": both prefixes are effective") 2 (List.length (Router.effective_routes routes));
-       check string (name ^ ": the longest prefix wins") public_read (resolved_access routes `GET "/a/b/x");
+       check string (name ^ ": the longest prefix wins") ready_read_signed_in (resolved_access routes `GET "/a/b/x");
        check string (name ^ ": the shorter prefix elsewhere") read_auth (resolved_access routes `GET "/a/z"))
     [ "longest registered first", longest_first; "longest registered last", longest_last ]
 ;;

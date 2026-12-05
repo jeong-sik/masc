@@ -450,7 +450,7 @@ let status_http_prepared ~project ~tempo_interval_s =
 
 let add_routes router =
   router
-  |> Server_route.get Server_route.Public_read "/api/v1/agents" (fun state request reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/agents" (fun state request reqd ->
          let config = Mcp_server.workspace_config state in
          let agents = Workspace.get_active_agents config in
          let entries =
@@ -469,7 +469,7 @@ let add_routes router =
            ~request
            (json_ok (`Assoc [ "agents", `List entries ]))
            reqd)
-  |> Server_route.get Server_route.Public_read "/api/v1/status" (fun state request reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/status" (fun state request reqd ->
          let config = Mcp_server.workspace_config state in
          let workspace_state = Workspace.read_state config in
          let tempo = Tempo.get_tempo config in
@@ -619,7 +619,7 @@ let add_routes router =
                       reqd))))
   (* [build_presence_snapshot] extracted in main — conflict resolved by taking
      main's helper call instead of our inline construction. *)
-  |> Server_route.get Server_route.Public_read "/api/v1/ide/presence" (fun state request reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/ide/presence" (fun state request reqd ->
          let snapshot = build_presence_snapshot state in
          Http.Response.json_value
            ~compress:true

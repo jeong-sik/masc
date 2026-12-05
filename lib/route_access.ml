@@ -7,13 +7,13 @@ type self_authenticated_reason =
   | Multi_account_dashboard
   | Subpath_dispatch
 
-type strict_reading =
-  | Credential_when_strict
-  | Open_when_strict
+type reader =
+  | Signed_in
+  | Anyone
 
 type t =
   | Always_public
-  | Public_read of strict_reading
+  | Ready_read of reader
   | Read_auth
   | Permission of Masc_domain.permission
   | Token_permission of Masc_domain.permission
@@ -42,13 +42,13 @@ let to_json t =
   in
   match t with
   | Always_public -> kind "always_public" []
-  | Public_read when_strict ->
-    let reading =
-      match when_strict with
-      | Credential_when_strict -> "credential"
-      | Open_when_strict -> "open"
+  | Ready_read reader ->
+    let reader =
+      match reader with
+      | Signed_in -> "signed_in"
+      | Anyone -> "anyone"
     in
-    kind "public_read" [ "when_strict", `String reading ]
+    kind "ready_read" [ "reader", `String reader ]
   | Read_auth -> kind "read_auth" []
   | Permission p -> permission "permission" p
   | Token_permission p -> permission "token_permission" p

@@ -197,12 +197,15 @@ describe('schedule run status labels', () => {
     for (const [status, label] of expected) {
       expect.soft(labelFor(status, null), status).toEqual(label)
       expect.soft(labelFor(status, 'not_found'), status).toEqual(label)
+      expect.soft(labelFor(status, 'read_error'), status).toEqual(label)
     }
   })
 
-  it('shows a queue result before a reaction the ledger could not trace', () => {
-    expect(labelFor('missing_stimulus_id', 'matched_terminal_completed')).toEqual(['큐 처리 확인', 'ok'])
-    expect(labelFor('read_error', 'matched_pending')).toEqual(['Keeper 큐 대기', 'warn'])
+  it('shows results from either axis before problems', () => {
+    // A receipt older than stimulus_id: the server writes these two together.
+    expect(labelFor('missing_stimulus_id', 'unrecognized_receipt')).toEqual(['반응 추적 불가 · ID 없음', 'warn'])
+    expect(labelFor('read_error', 'matched_terminal_completed')).toEqual(['큐 처리 확인', 'ok'])
+    expect(labelFor('quarantined', 'matched_pending')).toEqual(['Keeper 큐 대기', 'warn'])
     expect(labelFor('conflicting_terminal_evidence', 'matched_pending')).toEqual(['종료 기록 충돌', 'warn'])
   })
 

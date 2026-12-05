@@ -24,6 +24,7 @@ related: ["keeper-events-reach-their-readers"]
 4. 화면을 찾기 쉽게 하고 헷갈리지 않게 한다.
 
 - 근거 기준: 코드는 main `463966b2f07` 에서 읽었다.
+- 날짜는 운영자 현지 날짜(KST)다. 머리말의 `updated` 도 같다.
 - 1과 4는 판단을 바꾸지 않아서 이 RFC 를 기다리지 않고 따로 PR 로 간다(§6 의 L0·L1).
 
 ## 0. 요약
@@ -33,6 +34,7 @@ related: ["keeper-events-reach-their-readers"]
 - **[사실]** 남에게 runtime 을 쓰게 하는 `Runtime_grant.Delegated` 는 판단 함수만 읽는다. 만드는 코드는 없다. 만들어지는 grant 는 주인 자신의 `Self` 뿐이다(`lib/auth/authz_keeper_turn.ml:89`).
 - **[결정]** 권한 묶음은 역할 위로 더 주지 않고 역할 안에서 좁히기만 한다(운영자, 12-05).
 - **[결정]** 한 사람에 묶음은 하나다. `Delegated` grant 는 runtime 주인만 준다. 운영자 Keeper 를 사람별로 가르는 축은 두지 않는다. 묶음의 channel 은 늘 전부이고 화면에 보이지 않는다(운영자, 12-06, §8).
+- **[결정]** 묶음은 역할이 Member 인 동안만 쓴다. Admin 으로 올려도 붙은 채 남고, 관리자를 거두면 다시 쓴다. 묶음을 지우는 409 는 지워지지 않은 사람(활성·비활성)을 센다(운영자, 12-06, §8).
 - **[제안]** 권한 묶음(`Permission_set`)은 권한의 부분집합 하나와 `Authorization_scope` 하나를 담는다. Admin 이 만들고 사람에게 붙인다. 묶음이 없는 사람은 지금과 똑같다.
 - **[제안]** 도구 층은 `역할의 권한 ∩ 묶음의 권한` 으로, runtime 층은 지금의 교집합에 묶음의 범위를 하나 더 넣어 판단한다. 새 판단 함수를 만들지 않는다.
 - **[제안]** 사람별 모델 제한은 두 가지를 붙여 만든다. 하나는 묶음 범위의 `runtimes` 이고, 다른 하나는 Admin·runtime 주인이 `Delegated` grant 를 주는 길이다.
@@ -74,7 +76,7 @@ Authorization_scope.inter
 | 하고 싶은 것 | 지금 |
 |---|---|
 | 관리자로 올리기·거두기, 비활성화, 삭제 | 된다. `/api/v1/auth/members/<id>/…` 다섯, Members 화면 |
-| 초대할 때 역할 고르기 | 된다. Admin 또는 Member |
+| 초대할 때 역할 고르기 | 된다. Admin 이 보내는 초대는 Admin·Member·Player 중 하나다(`lib/auth/authz_invite_event.ml` `roles`). 로컬 운영자 경로는 Admin 초대만 보낸다(`lib/auth/authz_invite_state.ml` `apply`) |
 | 내 토큰의 범위 좁히기 | 된다. PAT 의 runtime·channel·effect·만료 |
 | 남의 권한을 역할 안에서 좁히기 | 안 된다 |
 | 내 runtime 을 남이 쓰게 하기 | 판단은 읽지만 만드는 길이 없다(`Delegated` grant) |
@@ -105,12 +107,18 @@ end
 - 같은 묶음을 여러 사람에게 붙인다. 이것이 "그룹" 의 쓰임을 대신한다.
 - Admin 에게는 붙이지 않는다. Admin 을 좁히고 싶으면 관리자를 거두고 Member 로 붙인다. 마지막 Admin 이 스스로 갇히는 길을 만들지 않으려는 것이다.
 - Player 는 권한이 `CanPlayMachine` 하나라 좁힐 것이 없다. 붙이기를 거절한다.
+- 붙인 뒤 역할이 바뀌면(운영자 결정, 12-06):
+  - 묶음은 저장된 역할이 Member 인 동안만 쓴다. `effective_tool_role` 이 PAT 때문에 Admin 을 Worker 로 내린 경우는 Member 로 세지 않는다.
+  - `grant-admin` 으로 올려도 붙이기는 그대로 남는다. Admin 인 동안에는 쓰지 않는다. 그래서 「읽기만」 묶음이 붙은 사람을 올려도 그 Admin 은 `CanAdmin` 을 잃지 않고, 스스로 묶음을 뗄 수 있다.
+  - `revoke-admin` 으로 거두면 남아 있던 묶음을 다시 쓴다.
+  - `grant-admin`·`revoke-admin` 은 묶음 기록을 쓰지 않는다. 역할 기록과 붙이기 기록이 각자 하나의 사실만 담는다.
+  - 보기 API(§4)는 Admin 에게 붙은 묶음을 「붙어 있으나 Admin 이라 쓰지 않음」으로 보인다.
 
 ### 2.3 계산
 
-- 도구 층: `허용 = permissions_for_role 역할 ∩ 묶음.permissions`. 묶음이 없으면 지금과 같다.
+- 도구 층: 저장된 역할이 Member 이고 묶음이 붙어 있으면 `허용 = permissions_for_role 역할 ∩ 묶음.permissions` 이다. 그 밖에는 지금과 같다(`permissions_for_role 역할`).
 - PAT 는 지금처럼 그 위에서 effect 로 한 번 더 좁힌다.
-- runtime 층: `within_limits` 의 교집합에 `묶음.scope` 를 하나 더 넣는다. 출처는 맡긴 사람의 묶음이다. 실행하는 Keeper 는 사람의 정책(`Delegate_policy`)으로 이미 좁혀진다.
+- runtime 층: `within_limits` 의 교집합에 `묶음.scope` 를 하나 더 넣는다. 출처는 맡긴 사람의 묶음이고, 맡긴 사람의 저장된 역할이 Member 일 때만 넣는다. 실행하는 Keeper 는 사람의 정책(`Delegate_policy`)으로 이미 좁혀진다.
 - 거절 이유는 새로 하나 둔다. 도구 층은 `Forbidden { action = "<tool> (permission set <name> lacks <permission>)" }`, runtime 층은 지금의 `Runtime_out_of_scope`·`Channel_out_of_scope`·`Effects_out_of_scope` 를 그대로 쓴다. 다만 어느 출처가 잘랐는지 함께 적는다.
 - 묶음을 바꾸면 그 뒤에 내리는 판단부터 바뀐다. 진행 중인 Keeper 턴이 언제 다시 판단하는지는 L3·L4 에서 코드로 확인해 이 절에 적는다.
 
@@ -124,6 +132,8 @@ end
 | `Permission_set_attachment` | 사람 ↔ 묶음 붙이기·떼기 | Admin |
 
 - 지우는 묶음이 아직 붙어 있으면 409 로 거절한다. 붙은 사람을 먼저 떼게 한다.
+  - 「붙은 사람」은 지워지지 않은 사람이다. 활성인 사람과 비활성인 사람을 모두 센다(운영자 결정, 12-06). 비활성은 `enable` 로 되돌릴 수 있어서, 그 사이에 묶음이 지워지면 다시 켠 사람이 역할 전체로 넓어지기 때문이다.
+  - 사람을 지우면(`Principal` 의 `Deleted`) 그 사람의 붙이기는 replay 에서 함께 사라진다. 떼기 기록을 따로 쓰지 않는다. 같은 id 로 다시 들어와도 옛 묶음이 붙지 않는다.
 - 옛 빌드는 이 두 종류를 모른다. 이 기록이 든 로그를 옛 빌드로 열면 시작하지 않는다. changelog 의 `Fresh state required` 에 적는다.
 
 ## 3. 사람별 Keeper·모델 제한
@@ -136,7 +146,8 @@ end
 - **`Delegated` grant**: 이 사람이 남의 runtime 을 쓰게 한다. 판단은 이미 읽는다. 만드는 쪽만 없다.
   - 주는 사람: runtime 주인만(운영자 결정, 12-06). Admin 도 자기 runtime 만 남에게 준다. 남의 runtime 을 주면 주인이 모르는 사이에 주인의 구독 사용량이 남에게 쓰이기 때문이다.
   - 담는 것: grantee, `allowed_effects`, 만료(없으면 거둘 때까지).
-  - 거두기: 지금의 `Revocation` 기록(`Subject.Grant`)으로 거둔다.
+  - grantee 는 사람(`Principal.Human`)이다. Keeper 턴은 주인 사람의 grant 로 돈다. 오늘의 `self_grant` 도 사람에게만 답한다(`lib/auth/authz_keeper_turn.ml` `self_grant`). §2.3 의 「맡긴 사람의 묶음」도 그 주인 사람의 묶음이다.
+  - 거두기: 지금의 `Permission_revocation` 기록으로 거둔다. 이 기록은 거둘 대상으로 `Subject.Grant` 를 담는다(`lib/auth/authz_record.ml` `Kind`).
   - API: `POST /api/v1/auth/runtimes/<id>/grants`, `DELETE …/grants/<grant_id>`.
 
 ### 3.2 Keeper
@@ -173,22 +184,26 @@ L1 이 이 RFC 보다 먼저 들어간다. 지금 판단을 그대로 보여 준
 | L6 | 묶음 화면: 만들기·고치기·붙이기, 사람 행에 묶음 표시 | 없음 | L2·L3 |
 
 - L3·L4 는 각각 "묶음이 붙은 사람만 판단이 바뀐다" 를 시험으로 보인다. 묶음이 없는 사람의 판단이 그대로인지도 같은 시험에서 확인한다.
+- L3 는 묶음이 붙은 Member 를 Admin 으로 올리면 좁힘이 풀리고, 관리자를 거두면 좁힘이 돌아오는지도 시험한다. L2 는 비활성인 사람에게 붙은 묶음을 지우면 409 인지, 지운 사람의 붙이기가 replay 뒤에 남지 않는지 시험한다.
 - L5 는 grant 를 받은 사람이 받은 runtime 만 쓰고 다른 runtime 은 못 쓰는지, 거둔 뒤에는 못 쓰는지 시험으로 확인한다.
 
 ## 7. 헌법과 대조
 
-- `<gates>`: "하드 게이팅을 기본으로 고려하지 않는다." 묶음은 Admin 이 붙일 때만 작동한다. 묶음이 없으면 판단은 지금과 같다.
-- 새 상태를 더하는 조건: "없으면 durable truth 가 손상될 때만." 묶음과 붙이기는 권한을 정하는 사실이다. 메모리에만 두면 재시작한 뒤 좁혔던 사람이 다시 넓어진다. 그래서 authz 로그에 둔다.
-- "가시성은 authority 가 아니라 projection." L1 의 보기 API 는 판단 함수의 답을 옮길 뿐, 따로 저장하지 않는다.
+- `<gates>`(`docs/constitution.xml`): "하드 게이팅을 기본으로 고려하지 않는다." 묶음은 Admin 이 붙일 때만 작동한다. 묶음이 없으면 판단은 지금과 같다.
+- 아래 두 기준은 헌법이 아니라 운영자의 작업 지침이다. 이 저장소에는 다른 RFC 가 옮겨 적은 문장으로 있다(`docs/rfc/RFC-keeper-world-state-shows-open-work.md`, `docs/rfc/RFC-every-durable-store-has-one-boot-policy.md`, `docs/rfc/RFC-workspace-documents-are-written-together.md`).
+  - 새 상태를 더하는 조건: "없으면 durable truth 가 손상될 때만." 묶음과 붙이기는 권한을 정하는 사실이다. 메모리에만 두면 재시작한 뒤 좁혔던 사람이 다시 넓어진다. 그래서 authz 로그에 둔다.
+  - "가시성은 authority 가 아니라 projection." L1 의 보기 API 는 판단 함수의 답을 옮길 뿐, 따로 저장하지 않는다.
 
 ## 8. 정한 것 (운영자, 12-06)
 
-열린 질문 넷을 운영자가 정했다.
+열린 질문 여섯을 운영자가 정했다. Q5·Q6 은 리뷰에서 나온 빈칸이다.
 
 - **Q1. 한 사람에 묶음 몇 개?** 하나. 여럿이면 교집합이라 붙일수록 줄어들어, 붙일수록 늘어나는 AWS 그룹과 반대로 읽힌다.
 - **Q2. 남의 runtime grant 는 누가 주나?** runtime 주인만. Admin 도 자기 runtime 만 준다.
 - **Q3. 운영자 Keeper 를 사람별로 가르나?** 지금은 가르지 않는다. `CanReadState` 를 빼는 것으로 읽기를 막는다.
 - **Q4. channel 을 화면에 보이나?** 보이지 않는다. 묶음의 `channels` 는 늘 `All` 이다. Admin API 도 channel 을 받지 않는다.
+- **Q5. 묶음이 붙은 Member 를 Admin 으로 올리면?** 붙인 채 두고, Admin 인 동안 쓰지 않는다. 관리자를 거두면 다시 쓴다. 올릴 때 떼는 안은 `grant-admin` 이 기록 둘을 쓰게 되고, 거둘 때 좁힘을 다시 붙여야 해서 고르지 않았다(§2.2).
+- **Q6. 묶음을 지우는 409 는 누구를 세나?** 지워지지 않은 사람 모두다. 활성인 사람만 세면, 비활성인 사람을 다시 켤 때 그 사람이 역할 전체로 넓어진다(§2.4).
 
 ## 9. 재지 못한 것
 

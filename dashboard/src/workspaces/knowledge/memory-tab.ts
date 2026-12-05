@@ -498,6 +498,8 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     }
     if (!linkedId || !linkedKind || linkedTargetAvailable !== true) return
     lastLinkedLocation.current = { id: linkedId, kind: linkedKind, epoch }
+    // A link names a claim or a Keeper scope on the map, which lives in the dive view.
+    setDiveEpoch(epoch)
     if (linkedKind === 'claim') {
       openGraphClaim(linkedId)
     } else {

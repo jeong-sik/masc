@@ -1,9 +1,5 @@
-(** Backend block serializer aligned with
-    dashboard/src/workspaces/keepers/chat-blocks.ts:parseChatMessageBlocks.
-
-    The output JSON is intentionally identical to the dashboard's block
-    shape so the dashboard can prefer server-provided blocks and skip its
-    local parser. *)
+(** Parser of assistant reply text into rich chat blocks, and their JSON
+    codec. The interface says who reads the blocks. *)
 
 type reasoning_visibility_field = Content_withheld | Redacted
 type reasoning_visibility_error = Invalid_visibility_flag | Duplicate_visibility_flag

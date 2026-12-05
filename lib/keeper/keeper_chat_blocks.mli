@@ -1,8 +1,9 @@
-(** Backend mirror of the dashboard's [parseTextToChatBlocks].
+(** Parses assistant reply text into rich chat blocks.
 
-    Turns assistant reply text into a list of rich chat blocks so the
-    server can own the parsing and the dashboard can render server-provided
-    blocks verbatim.
+    Chat history rows carry the blocks to the dashboard and the terminal
+    UI, and the chat connectors project them for their channels. The
+    dashboard renders a reply from its text and takes the thinking, image,
+    attachment and trace blocks from here.
 
     Supported shapes:
     - Explicit server-provided dashboard blocks round-trip through the

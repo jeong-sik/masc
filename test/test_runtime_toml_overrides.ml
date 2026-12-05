@@ -277,6 +277,45 @@ let test_unrelated_runtime_namespaces_are_not_claimed () =
     (Keeper_runtime_config.validation_report_is_valid report);
   check int "no Keeper issues" 0 (List.length report.issues)
 
+(* [memory_os] holds a Keeper setting and the judge model that
+   scripts/memory_os_judge_eval.py asks. The judge is left to the script, and
+   any other key there is still checked against the Keeper settings. *)
+let test_the_memory_os_judge_is_left_to_its_script () =
+  let report =
+    Keeper_runtime_config.validate_doc
+      (parse_or_fail
+         "[memory_os]\njudge = \"provider.model\"\nfacts_max_bytes = 524288\n")
+  in
+  check bool "the judge beside a Keeper setting is valid" true
+    (Keeper_runtime_config.validation_report_is_valid report);
+  check int "no Keeper issues" 0 (List.length report.issues);
+  let misspelt =
+    Keeper_runtime_config.validate_doc
+      (parse_or_fail "[memory_os]\njudge = \"provider.model\"\nfacts_max_byte = 1\n")
+  in
+  match misspelt.issues with
+  | [ issue ] ->
+    check string "the misspelt key is named" "memory_os.facts_max_byte" issue.key;
+    check bool "classified unknown" true
+      (issue.kind = Keeper_runtime_config.Unknown_key);
+    check bool "the misspelt key rejects" true
+      (issue.severity = Keeper_runtime_config.Error)
+  | issues -> failf "expected one issue, got %d" (List.length issues)
+
+(* The file with both keys loads, and the Keeper reads its threshold from it. *)
+let test_a_file_with_the_judge_loads_the_facts_threshold () =
+  with_clean_boot_overrides @@ fun () ->
+  with_base_path @@ fun base_path ->
+  write_toml base_path
+    "[memory_os]\njudge = \"provider.model\"\nfacts_max_bytes = 4096\n";
+  match Keeper_runtime_config.load_and_apply ~base_path with
+  | Error failure ->
+    failf "the file was refused: %s" (Keeper_runtime_config.load_failure_to_string failure)
+  | Ok count ->
+    check int "one Keeper setting applied" 1 count;
+    check int "the threshold is the file's" 4096
+      (Env_config_keeper.KeeperMemoryOs.facts_max_bytes ())
+
 let test_runtime_provider_binding_under_keeper_namespace_is_not_claimed () =
   let report =
     Keeper_runtime_config.validate_doc
@@ -1517,6 +1556,10 @@ let () =
             test_unrelated_runtime_namespaces_are_not_claimed
         ; test_case "provider binding under Keeper namespace remains separately owned" `Quick
             test_runtime_provider_binding_under_keeper_namespace_is_not_claimed
+        ; test_case "the memory_os judge is left to its script" `Quick
+            test_the_memory_os_judge_is_left_to_its_script
+        ; test_case "a file with the judge loads the facts threshold" `Quick
+            test_a_file_with_the_judge_loads_the_facts_threshold
         ; test_case "boot enforces supervisor and rotation bounds" `Quick test_supervisor_and_rotation_bounds_reach_boot
         ; test_case "strict readers fail during boot with or without TOML" `Quick test_strict_reader_validation_happens_at_boot
         ; test_case "load_and_apply records boot override" `Quick test_load_and_apply_records_boot_override

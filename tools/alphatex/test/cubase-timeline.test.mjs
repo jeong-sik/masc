@@ -27,9 +27,10 @@ for (const width of [4, 8]) {
       ])
     })
     const take = { name: 'Take 1', file: 'Vocal_01.wav', folder: '/Volumes/Song/Audio/', secondsPerSample: 1 / 48000 }
+    const plain = { muted: false, name: '', volume: 1, fadeIn: null, fadeOut: null }
     assert.deepEqual(result.tracks, [{ name: 'Vocal', kind: 'Audio', depth: 0, events: [
-      { type: 'audio', start: 1920, length: 2 * second, offset: 0, clip: take },
-      { type: 'audio', start: 7680, length: 1.5 * second, offset: 0.25 * second, clip: take },
+      { type: 'audio', start: 1920, length: 2 * second, offset: 0, clip: take, ...plain },
+      { type: 'audio', start: 7680, length: 1.5 * second, offset: 0.25 * second, clip: take, ...plain },
     ] }])
     assert.equal(result.timelineComplete, true)
   })
@@ -41,8 +42,8 @@ for (const width of [4, 8]) {
       w.a.put(uint(1))
       let inner
       w.track('MAudioTrackEvent', 'Bass', [
-        () => w.audio(0, second, 0, () => w.clip('A', 'a.wav'), () => {
-          inner = w.audio(960, second, 0, () => w.clip('B', 'b.wav'))
+        () => w.audio(0, second, 0, () => w.clip('A', 'a.wav'), {
+          next: () => { inner = w.audio(960, second, 0, () => w.clip('B', 'b.wav')) },
         }),
         () => w.a.ref(inner),
       ])
@@ -127,8 +128,8 @@ for (const width of [4, 8]) {
       { type: 'range', id: 3, name: 'Chorus', start: 7680, length: 3840, offset: 0 },
     ])
     assert.deepEqual(result.tracks[1].events, [
-      { type: 'midi-part', name: 'Riff', start: 0, length: 7680, offset: 0, notes: [], otherEvents: 0 },
-      { type: 'midi-part', name: 'Riff', start: 7680, length: 7680, offset: 0, notes: [], otherEvents: 0 },
+      { type: 'midi-part', name: 'Riff', start: 0, length: 7680, offset: 0, muted: false, notes: [], otherEvents: 0 },
+      { type: 'midi-part', name: 'Riff', start: 7680, length: 7680, offset: 0, muted: false, notes: [], otherEvents: 0 },
     ])
     const [fill] = result.tracks[2].events
     assert.equal(fill.type, 'audio-part')

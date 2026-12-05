@@ -2,7 +2,8 @@
 // 480 to a quarter note. An object's start is in its parent's time; its length
 // and offset are in its own: an audio event counts samples of its clip, a part
 // counts ticks.
-import { UnreadableLayout, archiveReader } from './cubase-archive.mjs'
+import { UnreadableLayout, archiveReader, byteClaims } from './cubase-archive.mjs'
+import { audioEventDetails, eventColors, mutedFlag, trackColorIndex } from './cubase-event-details.mjs'
 import { midiPartEvents } from './cubase-midi.mjs'
 
 export const ticksPerQuarter = 480
@@ -110,17 +111,17 @@ function signatureTrack(body) {
 }
 
 // Timed objects begin with a two-byte flag word, then their start, length and
-// offset.
+// offset. Of the flags only the muted bit is read.
 function placement(body) {
-  body.take(2)
+  const flags = Number(body.number(2))
   const start = f64(body), length = f64(body), offset = f64(body)
   if (![start, length, offset].every(Number.isFinite) || length < 0) unreadable('Invalid Cubase event placement')
-  return { start, length, offset }
+  return { start, length, offset, muted: (flags & mutedFlag) !== 0 }
 }
 
 export function readArrangement(archive, width) {
   const next = archiveReader(archive, width), origin = archive.pos, size = archive.end - origin
-  const result = { tracks: [], tempo: null, signatures: null, trackListComplete: true, timelineComplete: true }
+  const result = { tracks: [], tempo: null, signatures: null, eventColors: null, trackListComplete: true, timelineComplete: true }
   // Every track, event and hit point belongs to one list. A list that names
   // one another list already holds is broken and stops there: lists whose
   // bytes overlap would otherwise walk the same members once per list.
@@ -131,6 +132,9 @@ export function readArrangement(archive, width) {
     return true
   }
   const clips = new Map(), parts = new Map()
+  // The highest color index any track or event names, checked against the
+  // project's colors once they are read.
+  let highestColor = -1
   function partial(error) {
     if (!(error instanceof UnreadableLayout)) throw error
     result.timelineComplete = false
@@ -203,10 +207,15 @@ export function readArrangement(archive, width) {
     return { name, file, folder, secondsPerSample }
   }
 
+  // An event whose details after the clip cannot be read is still placed.
   function audioEvent(object) {
     if (object.name !== 'MAudioEvent') return null
-    const body = object.body
-    return { type: 'audio', ...placement(body), clip: clip(next(body)) }
+    const event = { type: 'audio', ...placement(object.body), clip: clip(next(object.body)) }
+    try {
+      Object.assign(event, audioEventDetails(object, next, width, claimDetails))
+      if (event.colorIndex !== undefined) highestColor = Math.max(highestColor, event.colorIndex)
+    } catch (error) { partial(error) }
+    return event
   }
 
   // A part node never holds another part, so in a file Cubase wrote no two
@@ -214,14 +223,10 @@ export function readArrangement(archive, width) {
   // those bytes again, once for every node that claims them, so it is refused.
   // A refused body's bytes up to the overlap are claimed as well: each byte is
   // looked at once, however many nodes overlap.
-  let claimed = null
-  function claim(body) {
-    claimed ??= new Uint8Array(size)
-    const from = body.pos - origin, to = body.end - origin
-    const overlap = claimed.subarray(from, to).indexOf(1)
-    claimed.fill(1, from, overlap === -1 ? to : from + overlap)
-    if (overlap !== -1) unreadable('Overlapping Cubase parts')
-  }
+  const claim = byteClaims(origin, size, 'Overlapping Cubase parts')
+  // What follows an event's clip and a track's node is claimed the same way,
+  // in its own map: part bodies hold events, so the two kinds of claim nest.
+  const claimDetails = byteClaims(origin, size, 'Overlapping Cubase event details')
 
   // A MIDI part whose events cannot be read is still placed, without notes.
   function midiPart(body) {
@@ -238,7 +243,7 @@ export function readArrangement(archive, width) {
   function part(type, object) {
     const body = object.body, place = placement(body)
     const found = remembered(parts, next(body), node => {
-      claim(node.body)
+      claim(node.body.pos, node.body.end)
       return {
         name: node.name, value: {
           name: node.body.string(),
@@ -253,7 +258,8 @@ export function readArrangement(archive, width) {
 
   function marker(object) {
     const body = object.body, name = body.string(), id = body.u32()
-    return { type: object.name === 'MRangeMarkerEvent' ? 'range' : 'marker', id, name, ...placement(body) }
+    const { start, length, offset } = placement(body)
+    return { type: object.name === 'MRangeMarkerEvent' ? 'range' : 'marker', id, name, start, length, offset }
   }
 
   function trackEvent(object) {
@@ -311,6 +317,17 @@ export function readArrangement(archive, width) {
         nodes.add(node.at)
         const entry = { name: node.body.string(), kind: kinds.get(track.name) ?? track.name, depth, events: [] }
         result.tracks.push(entry)
+        // A track whose attributes cannot be read has a color, unknown (null).
+        try {
+          const color = trackColorIndex(track.body, next, width, claimDetails)
+          if (color !== undefined) {
+            entry.colorIndex = color
+            highestColor = Math.max(highestColor, color)
+          }
+        } catch (error) {
+          entry.colorIndex = null
+          partial(error)
+        }
         if (node.name === 'MTrackList') stack.push(children(node.body))
         else if (node.name === 'MListNode') {
           try { entry.events = timedEvents(node.body, trackEvent) } catch (error) { partial(error) }
@@ -324,6 +341,10 @@ export function readArrangement(archive, width) {
         result.trackListComplete = false
       }
     }
+    try {
+      result.eventColors = eventColors(root.body, next, width, claimDetails)
+      if (highestColor >= result.eventColors.length) unreadable('Unknown Cubase color')
+    } catch (error) { partial(error) }
   } catch (error) {
     if (!(error instanceof UnreadableLayout)) throw error
     result.trackListComplete = false

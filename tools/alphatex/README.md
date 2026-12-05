@@ -407,9 +407,15 @@ can produce a partial track list.
 In the browser the project opens as an arrangement: a ruler in bars under the
 project's time signatures, the tempo curve, markers, and every audio event,
 audio part and MIDI part at its place. A MIDI part shows its notes over the
-part's pitch range. Pointing at an event shows its bar position, clock time
-and, for audio, its file and length, or for a MIDI part its note count and
-lowest and highest note, named as Cubase names them (middle C is C3). Chord
+part's pitch range. An audio event is labelled as Cubase labels it: by its
+clip's name, or by its own name with the clip's in brackets once the two
+differ. Tracks and events take their colors from the project's event colors,
+and a track without a color of its own is drawn grey, as Cubase draws it. Its fades are drawn as lines, and
+its wave is drawn at the volume its event volume and fades give it. A muted
+event is drawn grey. Pointing at an event shows its bar position, clock time
+and, for audio, its file, length, volume and fade lengths, or for a MIDI part
+its note count and lowest and highest note, named as Cubase names them (middle
+C is C3). Chord
 events are not read yet; a project whose chord track holds chords says so under
 the arrangement.
 Choose **프로젝트 폴더에서 파형 읽기** and pick the project folder to draw the

@@ -9,6 +9,8 @@
 - `[memory_os]` now holds a Keeper setting, so a key in it other than `facts_max_bytes` and `judge`, which `scripts/memory_os_judge_eval.py` reads, is refused when the file loads (#57357, #57307).
 - `MASC_KEEPER_MEMORY_OS_RECALL` and `MASC_KEEPER_MEMORY_OS_LIBRARIAN` are no longer read. Set `[memory_os] recall` and `[memory_os] librarian` in the workspace runtime.toml instead; the settings surface lists both as file settings that apply when the server restarts (#57396, #57307).
 - Once an owner puts a Keeper in the shared pool or takes it out, do not downgrade: an older build cannot read that authorization record (#57398).
+- Over stdio and browser sessions, the caller's name comes from the credential. A client that set `_agent_name`, or that a tool's `agent_name` argument named (such as `masc_broadcast`'s), now appears under its credential's name. Every PAT of one account carries the account's user id, so agents that must be told apart need their own accounts or Service credentials (`masc auth service-credential issue --service <name>`) (#57419).
+- stdio callers are named `<id>`, as over HTTP, instead of `user:<id>` or `service:<id>`. A task claimed or a post written over stdio under the old name does not match the new one. A Service credential whose service id is a Keeper's name now acts as that Keeper over stdio, as it already does over HTTP (#57419).
 
 ### Fresh state required
 
@@ -50,6 +52,39 @@
   Keeper subscriptions that stay with the run it leaves. The move edits the
   one `run_id` line of the file in place. A subscription left naming the old
   run can be made to name the run the module is in (#57409).
+- Music Studio puts a Cubase project in the workspace music library through
+  라이브러리에 넣기, or `:import FILE.cpr` in the TUI. The CPR is kept
+  unchanged with MIDI of the notes its parts play and a summary of its
+  arrangement, so an invited Keeper reads its MIDI tracks and adds parts.
+  Putting the same project in again after editing it in Cubase makes a new
+  revision that keeps the added parts (#57333).
+- An invited Keeper reads a library Cubase project's arrangement:
+  `music_inspect` lists its tracks under `cubase.tracks`, and the new
+  `music_read_events` reads one track's audio events with their clip,
+  mute, volume and fades, its MIDI and audio parts, and the events inside
+  an audio part, in project ticks (#57353).
+- A library Cubase project draws its waveforms without a folder pick:
+  the host reads the WAV and AIFF files its clips name and keeps a
+  summary of each, which a picked folder can add to. Files iCloud Drive
+  has not downloaded are reported and not read (#57368).
+- `GET /api/v1/auth/whoami` names the provider a person signs in with (`identity_provider`: `google`, `github` or `local_operator`), and the account profile shows it as a Sign-in line. The provider alone is sent, not the Google `sub` or the GitHub user id. A service credential gets no such member (#57393).
+- An invited Keeper reads a Cubase audio track as levels:
+  `music_read_waveform` gives the peak and RMS in dB of what the track
+  plays, in up to 256 columns over a tick range, with overlaps, mutes,
+  volume and fades applied. The host summarizes the files that sound,
+  one per read (#57405).
+- An arrangement request can take an audio track of a Cubase project as
+  its source, with its bars given by number, and a Keeper can propose a
+  drum part for it. The Keeper reads the track's events and its sound
+  with `music_read_waveform` (#57440).
+- A Keeper whose TOML sets `[keeper] meter = true` sees one line of its own
+  readings at the end of every provider request of an Agent Core attempt:
+  the request's round in the turn, the previous request's input tokens and
+  cache share, this turn's tokens and cost, and the time since the turn
+  began. Unknown usage or cost is written as unknown, not zero. No Keeper
+  has it on by default; official-client lanes never carry it (#57442).
+- `POST /api/v1/lane-addons/declaration/edit` answers a Lane Add-on declaration text with one `binding.sources` entry added, replaced or removed, keeping comments and every other line, except the line of an empty `sources` key it replaces with entries. It reads and writes no file; the answer is saved through the existing declaration route. A text it cannot edit line by line is refused with 422 `uneditable_form` (#57443, #57275).
+- The Lane Add-on declaration document (read route, save receipt, `masc_lane_declaration_read` and `masc_lane_declaration_save`) now carries `run_id` and `binding` as the loader read them, `null` when the loader refuses the text (#57443).
 
 ### Changed
 
@@ -84,6 +119,10 @@
   committed the pull request's commits; those accounts are shared by every
   session and say nothing about who reviewed (#57421).
 - The shared workspace memory ledger keeps the support a Keeper fact gave to a claim when the fact is molted, reading the molted facts from the Keeper's commit log; a dropped, retracted, superseded or support-lost fact still ends its support, and a Keeper whose departures cannot be read loses none (#57424).
+- MCP `tools/call` arguments always carry the caller's name from its credential as `_agent_name`: over a browser session and over stdio too, not only with a bearer token, and also when the call sends no arguments. A name the client sent is replaced, and a tool's own `agent_name` argument is kept. stdio names the caller as HTTP does, by the user's or the service's id (#57419).
+- A Keeper fact that an answer merged or revised into a not yet classified fact keeps its shared ledger support while the workspace memory curator classifies the new fact; the request names the earlier fact's claims as the new fact's `previous_claims`, and the curator prompt joins one only when no number, version, identifier, date, threshold or count changed (#57439).
+- `masc_board_post_get` with a `comment_tail` of 1 or more returns the one-line post header and the comments instead of the post body, as `comment_offset` above 0 and `after_comment_id` already did. The header carries no attachment lines and no vote marker. A read that names no start (`post_id` alone, with or without `comment_limit`), `comment_offset=0` and `comment_tail=0` still return the body (#57451).
+- A World Memory promotion whose source facts the shared workspace ledger classified into one claim joins that claim's world fact instead of keying on its text: the fact shows the latest text, keeps every proposer, supersedes earlier facts whose sources name the same claim, becomes Canonical once two Keepers proposed it and Consolidated while the ledger counts several supporting Keepers (#57458).
 
 ### Removed
 
@@ -94,6 +133,7 @@
   `/accounts/console/base.css`. `/accounts/console` still redirects to
   `/dashboard#account`, and the account guides and CLI help now name
   Account → Invites, Allowlist, Members and Tokens (#57356).
+- The Keeper settings registry no longer carries a reload class: a Keeper runtime setting's runtime.toml or environment value takes effect when the server restarts, because the file is applied once at start and nothing changes a running server's environment. Each `keeper_settings` row of `/api/v1/runtime/config/raw` and each row of `keeper_setting_schema` drops its `reload_class` and `requires_restart` fields, and a saved value is no longer reported as `pending_effect_boundary` (#57403, #57307).
 
 ### Fixed
 
@@ -117,6 +157,8 @@
 - A Keeper request refused for size is resent with a shorter range, and the compaction anchor that rides ahead of it is now budgeted by the smaller of the declared window and the refused request's size. Before, the anchor took a quarter of the declared window and quoted the dropped turn's text back in, so the shorter resend was refused again (#57416).
 - Infra → Sandboxes and the TUI's Infra screen count a MicroVM guest as running only when the container list says it runs. The list keeps stopped containers, and every listed guest used to count as running: the sandboxes answer now writes presence `running` or `stopped` from the listing state, `present` only for a guest listed in another state or without one, and `microvm_running` counts running guests. The dashboard's MicroVM tile says the count is unknown, not 0, while the list has not been read for a guest. A remote_ssh Keeper naming an endpoint the settings do not declare used to vanish from the answer; it is now listed in `ssh_unbound_keepers` with `binding_state` `endpoint_unknown` and the endpoint it names, and the dashboard shows it among the SSH Keepers outside every pool. The answer reads a Keeper's endpoint as dispatch does, trimmed and with a blank one read as none (#57444).
 - The dashboard's disk warning follows the server's judgement. The top bar pill, the first line on Infra → Sandboxes and the storage card's badge and bar color no longer use screen-side thresholds on the used share (80% and 90%); a disk the server, which judges by free space, calls fine is shown as fine at any used share, and a critical color now means the server said critical. A judgement the dashboard does not know, or a missing one, reads as 디스크 상태 미확인. On Infra → Repos and Infra → Sandboxes, a table keeps its sort, scroll and focus when a column every row agrees on folds above it or comes back; a sort on the folded column returns to the table's opening order and stays there when the column returns. A table sorted by a column whose values arrive later, such as open PRs, now sorts by the arrived values (#57447).
+- The managed MCP profile refused every call with arguments to a closed projection, such as `masc_heartbeat` with `{}` or `masc_broadcast` with its `content`, because the server adds the caller's name to them. It now checks the projection without that name and runs the call under the name of its credential, not one an earlier call left in the MCP session (#57419).
+- A Lane Add-on declaration that is turned off no longer reads `failed` because a `lane_output` source it declares names an installation with no declaration. It asks for no worker, so it reads `inactive`; turned on, the same connection is still its issue. The issue of a declaration that is on now names the installation that is missing, or the members of the cycle. A declaration that is off still reports an owner record that names other bytes than its file and could not be decided again (#57438, #57428).
 
 ### Documentation
 
@@ -125,6 +167,7 @@
   moves; loads, Skill names and deferred-tool names that change in between
   travel as a change block at the end of the request. It records the
   2026-12-05 measurement (§1.7) and decision D6 (#57362).
+- The account server MCP guide describes the endpoint as it answers once the server is up: `initialize` opens a session and later requests send `Mcp-Session-Id`, a read-only token calls the tools that need only `read_state`, and a stream opened before a token is revoked stays open. Its 400, 404, 413 and 503 rows follow the code. RFC `before-the-first-invite-an-outsider-reads-only-what-was-chosen` gains section 1.10 with what a signed-in Member reads on the account server (#57389).
 
 ### Internal
 
@@ -136,6 +179,11 @@
 - The coding eval harness sets memory recall and the Librarian for context-recovery cases with `masc config set` in its config copy, before the experiment inputs are frozen, instead of exporting the two environment variables (#57396, #57307).
 - Dashboard: delete the Keeper config response types, which no dashboard code reads because nothing calls `GET /api/v1/keepers/<name>/config` (`KeeperConfig` and 26 declarations only it reached), the unused `UNKNOWN_SANDBOX_PROFILE` and `UNKNOWN_NETWORK_MODE` placeholders, and five sandbox profile helpers nothing calls. The `SandboxProfile` comments no longer name the removed option list (#57404).
 - Move the 41 branches of the TUI's `apply_http_reply` that handle 24 work reply constructors (planning goals, the planning snapshot and backlog, verifications with one verification's evidence, summary, specs and TLC results, schedules with their page and run history, asks, held tool approvals with one approval's decision, approval modes and late approval attempts, shop receipts and Keeper items, the candle ledger, work mutations, harness health and its start, the gate snapshot and gate mutations) out of `update_http.ml` into a new module, `Update_http_work`, with one function per constructor. The `on_work` lens and the two helpers only those branches call, `fail_decision_post` and `verification_evidence_matches_active`, move with them. `apply_http_reply` keeps one branch per constructor that calls the new function, and the rest of the file is byte for byte the same. Behaviour does not change (#57426).
+- The Keeper access judgment moves from the HTTP server library into `masc` as `Keeper_access`, beside `Auth_gate`, with its scope type in a dependency-free library below the tool catalog. It judges a caller the gate authenticated, a Person Keeper's turn as its owner, an Operator Keeper's turn, and an unresolved turn; HTTP routes judge as before (RFC keeper-events-reach-their-readers D7, layer 8a) (#57410).
+- Move twelve arms of the TUI key reducer `execute_action` (sidebar, focus, moving the selection, dive and back, opening the account, help, queue-context and personal-memory surfaces, quit) out of `update_actions.ml` into a new module, `Update_action_focus`. Each arm now calls one function named after its `Keymap.action` constructor; the function body is the arm's old right-hand side. The module is private to `masc_tui_store`. `update_actions.ml` is 7,227 lines where it had 8,293. Behaviour does not change (#57430).
+- Move fifteen arms of the TUI key reducer `execute_action` that change how a surface shows its content (expand, cycle a view, sort or time window, step through revisions, tabs and context items, reset pane sizes, toggle what is listed or charted) into a new private module, `Update_action_views`. For `Cycle_memory_view`, `Toggle_memory_sort`, `Cycle_time_window` and `Cycle_view_mode` the guarded arms stay in `execute_action`, and the moved function is what runs when no guard holds. `update_actions.ml` is 6,018 lines. Behaviour does not change (#57431).
+- Move five arms of the TUI key reducer `execute_action` that take the selected content out of the TUI (copy, copy its hash, copy its public URL, open it outside, share an artifact) into a new private module, `Update_action_exports`. `update_actions.ml` is 5,072 lines. Behaviour does not change (#57432).
+- Move twenty-two arms of the TUI key reducer `execute_action` named for an act on the selection or a request to the server (answering an ask, refresh, approve, delete, link, unbind, vote, provider key and account sign-in, code questions, sandbox probe, Keeper wake, stop and interrupt) into a new private module, `Update_action_requests`. The guarded `Refresh` arm stays in `execute_action`. `execute_action` is 1,179 lines where it had 5,765 before #57430, and `update_actions.ml` is 3,707 lines. Behaviour does not change (#57433).
 
 ## [0.83.41] - 2026-12-05
 

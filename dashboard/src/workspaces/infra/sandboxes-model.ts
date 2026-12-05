@@ -33,8 +33,8 @@ const MICROVM_BACKENDS = ['apple_container', 'microsandbox', 'nerdctl_kata', 'un
 const NETWORK_MODES = ['none', 'inherit', 'policy'] as const
 const REACHABILITIES = ['probe_pending', 'reachable', 'unreachable'] as const
 /** Why a remote_ssh Keeper is in no pool: it names no endpoint, or names one
- *  the endpoint settings do not have. */
-const BINDING_STATES = ['unbound', 'endpoint_missing'] as const
+ *  the endpoint settings do not declare (dispatch's remote_ssh_endpoint_unknown). */
+const BINDING_STATES = ['unbound', 'endpoint_unknown'] as const
 const VOLUME_GC_OUTCOMES = ['reported', 'skipped', 'failed'] as const
 /** A Keeper whose TOML would not load comes as `keeper:<name>`, one string.
  *  It reads as an unknown scope and shows as written. */

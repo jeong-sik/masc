@@ -698,7 +698,7 @@ describe('workspaces/infra', () => {
           shim_parity: { status: 'matched' },
           microvm_guests: [],
           ssh_pools: [],
-          ssh_unbound_keepers: [{ keeper: 'ssh-lost', backend: 'remote_ssh', binding_state: 'endpoint_missing', remote_endpoint: 'nowhere' }],
+          ssh_unbound_keepers: [{ keeper: 'ssh-lost', backend: 'remote_ssh', binding_state: 'endpoint_unknown', remote_endpoint: 'nowhere' }],
           docker_keepers: [],
           volume_gc_report: null,
           host_storage: null,
@@ -714,7 +714,7 @@ describe('workspaces/infra', () => {
     expect(unbound).toContain('ssh-lost')
     expect(unbound).toContain('설정에 없는 엔드포인트')
     expect(unbound).toContain('nowhere')
-    expect(container.textContent).not.toContain('endpoint_missing')
+    expect(container.textContent).not.toContain('endpoint_unknown')
   })
 
   it('handles absent and malformed/whitespace ssh_unbound_keepers rows safely without crashing or emitting broken routes', async () => {

@@ -38,6 +38,7 @@ import {
   microVmSegments,
   probeWord,
   reasonWord,
+  runningCountKnown,
   runningGuests,
   scopeWord,
   shimNeedsAction,
@@ -109,7 +110,9 @@ function SandboxTiles(props: { readonly fleet: SandboxFleet }) {
     <section class="ov-kpis" aria-label="샌드박스 요약">
       <div class="ov-kpi" data-testid="sandbox-kpi-microvm">
         <div class="ov-kpi-k">MicroVM 실행</div>
-        <div class="ov-kpi-v tnum">${declared === 0 ? '없음' : `${runningGuests(fleet.guests)} / ${declared}`}</div>
+        <div class="ov-kpi-v tnum">${declared === 0
+          ? '없음'
+          : `${runningCountKnown(fleet.guests) ? runningGuests(fleet.guests) : '미관측'} / ${declared}`}</div>
         ${declared > 0 && html`
           <div
             class="sbx-kpi-bar"

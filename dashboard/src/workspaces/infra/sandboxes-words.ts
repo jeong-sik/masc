@@ -207,7 +207,7 @@ export function formatSshHost(pool: SshPool): string {
 
 const BINDING_WORDS: Record<BindingState, Wording> = {
   unbound: { text: '연결 안 됨', tone: 'warn' },
-  endpoint_missing: { text: '설정에 없는 엔드포인트', tone: 'bad' },
+  endpoint_unknown: { text: '설정에 없는 엔드포인트', tone: 'bad' },
 }
 
 export function bindingWord(keeper: UnboundKeeper): Word {
@@ -300,6 +300,23 @@ export function microVmSegments(guests: readonly MicroVmGuest[]): readonly Segme
 
 export function runningGuests(guests: readonly MicroVmGuest[]): number {
   return guests.filter((guest) => guest.presence.kind === 'known' && guest.presence.code === 'running').length
+}
+
+/** Whether the container list was read for a guest in this state. */
+const PRESENCE_READ: Record<GuestPresence, boolean> = {
+  running: true,
+  stopped: true,
+  present: true,
+  absent: true,
+  probe_pending: false,
+  unavailable: false,
+}
+
+/** The running count is known once the container list was read for every
+ *  guest. A guest still waiting for the first read, or one the list could not
+ *  be read for, leaves the count unknown rather than zero. */
+export function runningCountKnown(guests: readonly MicroVmGuest[]): boolean {
+  return guests.every((guest) => guest.presence.kind === 'known' && PRESENCE_READ[guest.presence.code])
 }
 
 /** The server could not read the SSH endpoint settings, so it sent no pools

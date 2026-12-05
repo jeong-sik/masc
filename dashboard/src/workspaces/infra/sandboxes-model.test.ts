@@ -6,6 +6,7 @@ import {
   networkWord,
   presenceWord,
   reachabilityWord,
+  runningCountKnown,
   runningGuests,
   scopeWord,
   shimNeedsAction,
@@ -101,6 +102,17 @@ describe('microVmSegments', () => {
     ])
     // A stopped guest and one listed without a state are not running.
     expect(runningGuests(fleet.guests)).toBe(2)
+    // `booting` is a code this build does not know: the count is not known.
+    expect(runningCountKnown(fleet.guests)).toBe(false)
+  })
+
+  it('knows the running count only once the container list was read for every guest', () => {
+    const read = fleetOf({ microvm_guests: [{ keeper: 'a', presence: 'running' }, { keeper: 'b', presence: 'absent' }] })
+    expect(runningCountKnown(read.guests)).toBe(true)
+    const waiting = fleetOf({ microvm_guests: [{ keeper: 'a', presence: 'running' }, { keeper: 'b', presence: 'probe_pending' }] })
+    expect(runningCountKnown(waiting.guests)).toBe(false)
+    const failed = fleetOf({ microvm_guests: [{ keeper: 'a', presence: 'unavailable' }] })
+    expect(runningCountKnown(failed.guests)).toBe(false)
   })
 })
 

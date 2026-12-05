@@ -101,6 +101,9 @@ export const ACCOUNT_SUBTABS = [
 
 export type AccountSubTab = (typeof ACCOUNT_SUBTABS)[number]
 
+/** Work > Tasks. Its `view` values are in `work-tasks-view.ts`. */
+export const WORK_TASKS_PATH = '/work/tasks'
+
 /**
  * Locked Proposal A+ Navigation Manifest:
  * 6 L0 Trunks + 2 Rail Footer Anchors, each with its L1 sub-tabs.
@@ -131,7 +134,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     defaultProvenance: 'SYNCED',
     subtabs: [
       { id: 'goals', label: 'Goals', path: '/work/goals', access: 'member', defaultProvenance: 'SYNCED' },
-      { id: 'tasks', label: 'Tasks', path: '/work/tasks', access: 'member', defaultProvenance: 'SYNCED' },
+      { id: 'tasks', label: 'Tasks', path: WORK_TASKS_PATH, access: 'member', defaultProvenance: 'SYNCED' },
       { id: 'inbox', label: 'Inbox', path: '/work/inbox', access: 'member', defaultProvenance: 'LIVE SSE' },
       { id: 'music', label: 'Music', path: '/work/music', access: 'admin', defaultProvenance: 'SYNCED' },
       { id: 'candle', label: 'Candle', path: '/work/candle', access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
@@ -250,7 +253,7 @@ export const WORKSPACE_NAV_BY_ID: Readonly<Record<WorkspaceId, WorkspaceNavDef>>
 export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'pulse', workspace: 'pulse', subroute: 'overview', path: '/pulse', label: '1 Pulse — Fleet Overview', keywords: ['overview', 'home', 'kpi', 'heartbeat', '펄스', '개요'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
   { id: 'work-goals', workspace: 'work', subroute: 'goals', path: '/work/goals', label: '2 Work → Goals', keywords: ['goal', 'criterion', 'verification', '목표'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
-  { id: 'work-tasks', workspace: 'work', subroute: 'tasks', path: '/work/tasks', label: '2 Work → Tasks & Schedules', keywords: ['task', 'schedule', 'backlog', 'cron', '작업', '일정'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+  { id: 'work-tasks', workspace: 'work', subroute: 'tasks', path: WORK_TASKS_PATH, label: '2 Work → Tasks & Schedules', keywords: ['task', 'schedule', 'backlog', 'cron', '작업', '일정'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'work-inbox', workspace: 'work', subroute: 'inbox', path: '/work/inbox', label: '2 Work → Unified Inbox (HITL)', keywords: ['inbox', 'approval', 'ask', 'gate', '승인', '질문', '인박스'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
   { id: 'work-music', workspace: 'work', subroute: 'music', path: '/work/music', label: 'Work → Music Studio', keywords: ['guitar pro', 'midi', '피아노롤', '악보', '음악'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'work-candle', workspace: 'work', subroute: 'candle', path: '/work/candle', label: '2 Work → Candle & Scorecard', keywords: ['candle', 'ledger', 'reward', 'scorecard', '캔들'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
@@ -293,8 +296,8 @@ const LEGACY_PATH_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   '/inbox': '/work/inbox',
   '/gate': '/work/inbox',
   '/goals': '/work/goals',
-  '/tasks': '/work/tasks',
-  '/schedule': '/work/tasks',
+  '/tasks': WORK_TASKS_PATH,
+  '/schedule': WORK_TASKS_PATH,
   '/candle': '/work/candle',
   '/board': '/knowledge/board',
   '/wiki': '/knowledge/wiki',

@@ -911,6 +911,10 @@ export interface TaskItem {
   readonly handoff: StoredHandoff
 }
 
+/** The server's words for whether a rejection reached its producer's queue. */
+const REJECTION_DELIVERIES = ['awaiting_delivery', 'delivered'] as const
+export type RejectionDelivery = (typeof REJECTION_DELIVERIES)[number]
+
 /** A rejection the backlog still holds for a Task. It holds one from the
  *  verdict until the Task is submitted again, completed, cancelled, deleted
  *  or put back to Todo. */
@@ -921,7 +925,7 @@ export type UnansweredRejection =
       readonly committedAtMs: number
       /** `awaiting_delivery` until the rejection is written to the producer's
        *  Keeper queue. `delivered` says the queue holds it, not that it was read. */
-      readonly delivery: 'awaiting_delivery' | 'delivered'
+      readonly delivery: RejectionDelivery
     }
   /** The row carries a rejection whose time or delivery did not read. */
   | { readonly kind: 'unreadable' }
@@ -934,9 +938,8 @@ export function decodeUnansweredRejection(raw: unknown): UnansweredRejection | n
   if (raw === null || raw === undefined) return null
   if (!isRecord(raw)) return { kind: 'unreadable' }
   const committedAtMs = readInstantMs(asNonEmptyString(raw.committed_at))
-  const delivery = raw.delivery
-  if (committedAtMs === null) return { kind: 'unreadable' }
-  if (delivery !== 'awaiting_delivery' && delivery !== 'delivered') return { kind: 'unreadable' }
+  const delivery = REJECTION_DELIVERIES.find((word) => word === raw.delivery)
+  if (committedAtMs === null || delivery === undefined) return { kind: 'unreadable' }
   return { kind: 'read', committedAtMs, delivery }
 }
 

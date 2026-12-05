@@ -54,7 +54,11 @@ import {
   attentionRowsHidden,
   attentionRowsShown,
 } from './pulse-attention-clock'
-import { buildUnansweredRejectionRows, unansweredRejectionCount } from './pulse-unanswered-rejections'
+import {
+  buildUnansweredRejectionRows,
+  UNANSWERED_REJECTIONS_LABEL,
+  unansweredRejectionCount,
+} from './pulse-unanswered-rejections'
 import {
   buildWaitingDecisionRows,
   waitingDecisionSourceNotes,
@@ -428,7 +432,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   } else if (bundle.keepers.kind === 'value' && bundle.keepers.refreshError) {
     attentionErrors.push(`Keeper 상태 갱신 실패: ${bundle.keepers.refreshError.message}`)
   }
-  if (bundle.shell.kind === 'failed') attentionErrors.push(`답 없는 반려 조회 실패: ${bundle.shell.error.message}`)
+  if (bundle.shell.kind === 'failed') attentionErrors.push(`${UNANSWERED_REJECTIONS_LABEL} 조회 실패: ${bundle.shell.error.message}`)
   attentionErrors.push(...waitingDecisionNotes.errors)
   const attentionUnchecked: string[] = []
   if (bundle.approvals.kind === 'absent' || bundle.approvals.kind === 'unreported') {
@@ -446,7 +450,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     bundle.shell.kind === 'absent' || bundle.shell.kind === 'unreported'
     || (bundle.shell.kind === 'value' && unansweredRejectionCount(bundle.shell.data.scorecard) === null)
   ) {
-    attentionUnchecked.push('답 없는 반려 (미확인)')
+    attentionUnchecked.push(`${UNANSWERED_REJECTIONS_LABEL} (미확인)`)
   }
   attentionUnchecked.push(...waitingDecisionNotes.unchecked)
   const attentionLoading =
@@ -874,7 +878,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                     ? html`<div class="pulse-empty">일부 소스 조회 실패로 대기열을 확정할 수 없습니다</div>`
                     : attentionUnchecked.length > 0
                       ? html`<div class="pulse-empty">확인된 대기 항목은 없습니다. 미확인 소스가 있어 대기열이 비었는지는 확인할 수 없습니다.</div>`
-                      : html`<div class="pulse-empty" data-testid="pulse-attn-empty">도구 승인·Keeper 질문·사람 판단을 기다리는 Channel Gate·Goal 확인·멈춘 검증·답 없는 반려·Keeper 오류 없음.</div>`)
+                      : html`<div class="pulse-empty" data-testid="pulse-attn-empty">도구 승인·Keeper 질문·사람 판단을 기다리는 Channel Gate·Goal 확인·멈춘 검증·${UNANSWERED_REJECTIONS_LABEL}·Keeper 오류 없음.</div>`)
                 : html`
                   <div class="pulse-attn-list">
                     ${attentionRowsShown(attentionItems, attentionExpanded).map((item) => html`

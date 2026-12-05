@@ -16,6 +16,7 @@ import { formatObserved, resourceCache } from '../core/resource-cache'
 import { apiGet } from '../core/transport'
 import { formatTimestampKo } from '../lib/format-time'
 import { navigate } from '../routes/router'
+import { tasksRouteForFilter } from '../routes/work-tasks-view'
 import {
   closeActiveOverlay,
   effectiveHitlSourceStatus,
@@ -547,7 +548,7 @@ export function QueueContextOverlayBody(): VNode {
                 <button
                   type="button"
                   class="btn-ghost"
-                  onClick=${() => { closeActiveOverlay(); navigate('/work/tasks?view=schedules') }}
+                  onClick=${() => { closeActiveOverlay(); navigate(tasksRouteForFilter('schedules')) }}
                 >
                   Open Schedules →
                 </button>

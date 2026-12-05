@@ -183,6 +183,10 @@ let check_form label reason text change = check_refusal label (Edit.Uneditable_f
 let test_the_four_conditions () =
   check_form "an open value" Edit.Text_does_not_parse (head ^ "[binding]\nsources = [\n") (add "a");
   check_form "a byte order mark" Edit.Text_does_not_parse ("\xEF\xBB\xBF" ^ head ^ "[binding]\nsources = []\n") (add "a");
+  (* The loader's parser reads a basic string that runs over a line break; the
+     line editor counts the bracket on its second line as an array left open. *)
+  check_form "a value the line editor reads as open" Edit.Value_left_open
+    (head ^ "note = \"first \\\n[ second\"\n\n[binding]\nsources = []\n") (add "a");
   check_form "a dotted key" Edit.Binding_set_by_a_top_level_key (head ^ "binding.sources = []\n") (add "a");
   check_form "an inline table" Edit.Binding_set_by_a_top_level_key (head ^ "binding = { sources = [] }\n") (add "a");
   check_form "an inline table beside entries" Edit.Binding_set_by_a_top_level_key
@@ -261,6 +265,9 @@ let test_the_id_is_judged_after_the_form () =
   let inline_entries = head ^ "[binding]\nsources = [{ source_id = \"held\", kind = \"msx_capture\" }]\n" in
   check_form "a text that is not edited answers its form, whatever the id" Edit.Sources_is_an_inline_array_with_entries
     inline_entries (add "held");
+  let open_value = text ^ "\n[notes]\ntext = \"first \\\n[ second\"\n" in
+  check_form "so does one the line editor reads as open: an id it holds" Edit.Value_left_open open_value (add "held");
+  check_form "and an id it does not hold" Edit.Value_left_open open_value (remove "absent");
   check (list string) "each refusal has its code"
     [ "invalid_request"; "no_such_source"; "source_exists"; "uneditable_form" ]
     (List.map Edit.refusal_code

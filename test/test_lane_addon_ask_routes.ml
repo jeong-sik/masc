@@ -183,7 +183,8 @@ let test_a_withdrawn_question_refuses_its_answer () =
 
 (* RFC rack-patch-edits-one-binding-entry-on-the-server 3.1: the edit route
    answers a declaration text with one binding.sources entry changed. It is
-   given the text and reads no file, so the workspace holds no declaration. *)
+   given the text and reads no file; the declaration file this writes is there
+   to see that the route leaves it alone. *)
 let test_the_declaration_edit_answers_a_text () =
   with_routes [] (fun ~config ~store:_ ~fx:_ ~call ~worker ->
     let post ?headers body = call ?headers ~body "/api/v1/lane-addons/declaration/edit" in

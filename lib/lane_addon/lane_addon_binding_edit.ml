@@ -7,6 +7,7 @@ type change =
 
 type uneditable =
   | Text_does_not_parse
+  | Value_left_open
   | Binding_set_by_a_top_level_key
   | Binding_is_not_a_table
   | Sources_is_an_inline_array_with_entries
@@ -220,6 +221,12 @@ let form_of text =
   let* document = match parse text with
     | Some document -> Ok (node_of document)
     | None -> uneditable Text_does_not_parse in
+  (* The parser and the line editor do not read every text alike. Where the
+     editor sees a value left open it places no header or key after it, so
+     nothing below could be told from that text. *)
+  let* () = match Editor.find_unclosed_value lines with
+    | None -> Ok ()
+    | Some _ -> uneditable Value_left_open in
   let* () = if binding_set_at_top_level lines then uneditable Binding_set_by_a_top_level_key else Ok () in
   let* binding = match table_field "binding" document with
     | None -> Ok None
@@ -333,6 +340,7 @@ let refusal_code = function
 
 let uneditable_message = function
   | Text_does_not_parse -> "the declaration text does not parse"
+  | Value_left_open -> "the line editor reads a value in the declaration text as left open"
   | Binding_set_by_a_top_level_key ->
       "binding is set by a key before the first table header; write it as a [binding] table"
   | Binding_is_not_a_table -> "binding is not a table"

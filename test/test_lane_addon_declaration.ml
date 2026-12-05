@@ -160,6 +160,9 @@ let test_keeper_create_operator_read_and_edit () = with_fixture (fun clock confi
   check int "save does not start a worker inline" 0 (List.length !started);
   let observed = read config directory "observer.toml" in
   check string "exact source through operator read" bytes (text "source_text" observed);
+  check string "the document names the run the loader read" "editor-world" (text "run_id" observed);
+  check bool "and the binding as the loader read it" true
+    (member "sources" (member "binding" observed) = `List [] && text "value" (member "binding" observed) = "first");
   ignore (reconcile config directory);
   await clock (fun () -> List.length !started=1);
   let original_id = one_live config |> text "instance_id" in
@@ -178,6 +181,8 @@ let test_keeper_create_operator_read_and_edit () = with_fixture (fun clock confi
   check string "identical bytes are not a new edit" "unchanged" (member "write" same |> text "state");
   let changed = save config (request ~revision:(text "source_revision" document) ~mode:"save" ~file_name:"observer.toml" (declaration ~value:"changed" ())) in
   check bool "binding edit changes desired revision" true (text "desired_revision" (member "document" changed) <> text "desired_revision" document);
+  check string "the save receipt's document carries the binding that was saved" "changed"
+    (text "value" (member "binding" (member "document" changed)));
   check string "saved bytes do not pretend current worker has changed" original_id (one_live config |> text "instance_id");
   ignore (reconcile config directory);
   await clock (fun () -> live config=[]);
@@ -445,6 +450,9 @@ let test_invalid_existing_source_can_be_repaired () = with_fixture (fun _clock c
   write path "id = [";
   let broken = read config directory "broken.toml" in
   check bool "invalid source remains readable" false (member "valid" (member "validation" broken) |> Yojson.Safe.Util.to_bool);
+  check bool "a text the loader refuses names no run and no binding" true
+    (let fields = Yojson.Safe.Util.to_assoc broken in
+     List.assoc_opt "run_id" fields = Some `Null && List.assoc_opt "binding" fields = Some `Null);
   write path ("id=\"duplicate\"\n" ^ declaration ());
   let duplicate = read config directory "broken.toml" in
   check bool "duplicate declaration keys remain readable" false

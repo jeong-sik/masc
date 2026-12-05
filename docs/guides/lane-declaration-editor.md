@@ -55,15 +55,50 @@ Keeper는 기존 도구 선택 경로에서 `masc_lane_declaration_read`와
 | 읽기 | `GET /api/v1/lane-addons/declaration` | `source_path` query: 설정 목록에 표시된 정확한 선언 경로 |
 | 생성 | `POST /api/v1/lane-addons/declaration` | `mode="create"`, `file_name`, `source_text` |
 | 수정 | 같은 POST | `mode="save"`, `file_name`, `source_text`, 읽기 결과의 `expected_source_revision` |
+| 입력 항목 하나 고친 글 받기 | `POST /api/v1/lane-addons/declaration/edit` | `source_text`, `change` |
 
 `file_name`은 설정 디렉터리 바로 아래의 `.toml` 파일 이름이다. 임의의 호스트 파일이나
 패키지 구현 파일을 편집하는 통로가 아니다. 생성 요청에는 revision을 넣지 않는다.
 수정 요청은 읽었던 원문의 SHA-256을 요구하며, 빈 문자열이나 null로 이를 대신하지 않는다.
 
 읽기 결과에는 원문과 `source_revision`, `desired_revision`, 검증 진단이 들어 있다.
+loader가 그 원문에서 읽은 `run_id`와 `binding`도 들어 있다. loader가 선언을 거절하면
+둘 다 null이고, 그때는 `desired_revision`도 null이다. 저장 영수증의 `document`와
+Keeper 도구의 결과도 같은 문서다.
 기존 파일이 잘못되어도 원문을 읽어 고칠 수 있다. 저장할 새 선언이 잘못되었거나
 다른 선언의 설치 ID와 충돌하면 파일을 교체하지 않고 오류를 반환한다. 기존 worker는
 그 오류 때문에 중단되지 않는다.
+
+## 입력 항목 하나만 고친 글 받기
+
+`POST /api/v1/lane-addons/declaration/edit`는 선언 원문과 요청 하나를 받아
+`binding.sources`의 항목 하나만 고친 원문을 돌려준다. 파일을 읽지 않고 쓰지 않는다.
+받은 원문은 위의 수정 요청(`mode="save"`)으로 저장한다. 권한, 검증, revision 확인은
+그 저장이 한다.
+
+| `change.kind` | 하는 일 | 거절 |
+|---|---|---|
+| `add_source` | `source_id`와 `fields`로 새 항목을 마지막 항목 뒤에 붙인다 | 그 id가 이미 있으면 409 `source_exists` |
+| `replace_source` | 그 id의 항목이 `source_id`와 `fields`만 갖게 한다. 요청에 없는 옛 필드는 지운다 | 그 id가 없으면 404 `no_such_source` |
+| `remove_source` | 그 id의 항목을 지운다. 마지막 항목이 빠지면 빈 `sources`를 적는다 | 그 id가 없으면 404 `no_such_source` |
+
+`fields`의 값은 문자열, 정수, 실수, 불리언이다. 모르는 `kind`와 키, 두 번 적은 키,
+`fields` 안의 `source_id`는 400 `invalid_request`다. 답은 `{"source_text": …}`이다.
+
+주석과 요청이 가리키지 않은 줄은 그대로 남는다. 다음 조건을 모두 채운 원문만 고친다.
+어긋나면 422 `uneditable_form`으로 답하고, 그 원문은 위의 원문 편집으로 고친다.
+이 판정은 id를 보기 전에 한다.
+
+1. loader의 parser로 읽히고 열린 채 끝나는 값이 없다.
+2. 첫 표 머리줄 앞에 `binding`으로 시작하는 키가 없다(`binding.sources = …`, `binding = { … }`).
+3. `binding`이 없거나 표다. `binding.sources`는 없거나, 빈 배열이거나, 모든 항목이
+   `[[binding.sources]]`로 적혀 있다.
+4. 항목마다 한 줄 문자열 `source_id`가 있고 서로 다르다.
+
+고친 원문은 내보내기 전에 다시 읽어, 원래 문서에 요청만 적용한 것과 같은지 본다.
+항목 아래 하위 표가 있는 선언처럼 줄 단위 편집이 다른 값을 건드리는 경우는 여기서
+422가 된다. 빈 `sources = []`였던 선언은 넣고 뺀 뒤 빈 배열의 자리와 모양이 달라질 수
+있다. 읽은 내용은 같다.
 
 ## 세 revision과 저장 영수증
 

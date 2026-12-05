@@ -1227,9 +1227,13 @@ body[data-resizing="row"] {
 .rack-cables { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .rack-cable { color: var(--fg-3); }
 .rack-cable[data-join="connected"] { color: var(--ok-fg); }
-.rack-cable[data-join="other_run"], .rack-cable[data-join="producer_ambiguous"] { color: var(--warn-fg); }
+.rack-cable[data-join="other_run"], .rack-cable[data-join="producer_ambiguous"], .rack-cable[data-join="visibility_refused"] { color: var(--warn-fg); }
+.rack-cable[data-subscription="read"], .rack-cable[data-subscription="unread"] { color: var(--info-fg); }
+.rack-cable[data-subscription="unavailable"], .rack-cable[data-subscription="keeper_cannot_read"] { color: var(--warn-fg); }
+/* A cable to a Keeper runs across other panels: only those of the picked module are drawn at full strength. */
+.rack-cable[data-subscription][data-lit="false"] { opacity: 0.35; }
 .rack-cable path { fill: none; stroke: currentColor; stroke-width: 2; stroke-dasharray: 4 3; }
-.rack-cable[data-join="connected"] path { stroke-dasharray: none; }
+.rack-cable[data-join="connected"] path, .rack-cable[data-subscription="read"] path, .rack-cable[data-subscription="unread"] path { stroke-dasharray: none; }
 .rack-cable[data-lit="true"] path { stroke-width: 3; }
 .rack-cable circle { fill: var(--bg-1); stroke: currentColor; stroke-width: 2; }
 .rack-declaration { display: flex; flex-direction: column; gap: var(--sp-2); }
@@ -1241,3 +1245,16 @@ body[data-resizing="row"] {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2);
   font-size: var(--fs-11); color: var(--fg-3);
 }
+.rack-keeper-row { display: flex; flex-wrap: wrap; gap: var(--sp-2); padding: var(--sp-2); }
+.rack-keeper {
+  display: inline-flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--line-1); border-radius: var(--radius-sm); border-top: 2px solid var(--info-fg); font-size: var(--fs-12);
+}
+.rack-subscriber { color: var(--fg-2); }
+.rack-subscriber[data-subscription="unavailable"], .rack-subscriber[data-subscription="keeper_cannot_read"] { color: var(--warn-fg); }
+.rack-subscribe { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-top: var(--sp-1); }
+.rack-subscribe input {
+  min-width: 0; flex: 1 1 8rem; padding: var(--sp-0) var(--sp-2); font-size: var(--fs-12); color: inherit;
+  background: var(--input-bg); border: 1px solid var(--input-border); border-radius: var(--radius-sm);
+}
+.rack-unsubscribe { margin-left: var(--sp-2); padding: 0 var(--sp-1); font-size: var(--fs-11); }

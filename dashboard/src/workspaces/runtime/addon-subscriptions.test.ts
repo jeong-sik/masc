@@ -1,0 +1,155 @@
+import { describe, expect, it } from 'vitest'
+import { rackOf } from './addon-rack'
+import {
+  decodeSubscriptionConfig, reachesKeeper, saveRequest, subscribedKeepers, subscriptionPatches, subscriptionState, withSubscription, withoutSubscription,
+} from './addon-subscriptions'
+import type { LaneAddonDeclaration, LaneAddonInstanceRow } from './types'
+
+const subscription = (keeper: string, run: string, installation: string, output = 'changes') =>
+  ({ keeper_name: keeper, run_id: run, installation_id: installation, output_id: output })
+
+const reading = (over: Record<string, unknown> = {}) =>
+  ({ instance_id: 'w-1', after_sequence: 2, latest_sequence: 5, new_observations: true, replaced: false, ...over })
+
+function inspectAnswer(over: Record<string, unknown> = {}) {
+  const read = subscription('sensei', 'study', 'documents')
+  const lost = subscription('deshi', 'study', 'gone')
+  return {
+    source_path: '/cfg/lane-subscriptions.toml', source_revision: 'a'.repeat(64),
+    subscriptions: [read, lost, subscription('sensei', 'study', 'documents', 'summary')],
+    // The server lists reader states in its own order; they are matched by what they name.
+    reader_states: [{ subscription: lost, unavailable: 'subscribed installation unavailable' }, { subscription: read, ...reading() }],
+    ...over,
+  }
+}
+
+describe('decodeSubscriptionConfig', () => {
+  it('reads each subscription with what the server says of its reader', () => {
+    const config = decodeSubscriptionConfig(inspectAnswer())
+    expect(config.sourceRevision).toBe('a'.repeat(64))
+    expect(config.entries).toEqual([
+      {
+        subscription: { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'changes' },
+        reading: { kind: 'reading', instanceId: 'w-1', afterSequence: 2, latestSequence: 5, newObservations: true, replaced: false },
+      },
+      {
+        subscription: { keeperName: 'deshi', runId: 'study', installationId: 'gone', outputId: 'changes' },
+        reading: { kind: 'unavailable', reason: 'subscribed installation unavailable' },
+      },
+      // No reader state came for this one: unknown, which is neither read nor unavailable.
+      { subscription: { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'summary' }, reading: null },
+    ])
+  })
+
+  it('reads a configuration that has no file yet, and refuses an answer it cannot read', () => {
+    expect(decodeSubscriptionConfig({ source_path: '/cfg/x.toml', source_revision: null, subscriptions: [], reader_states: [] }))
+      .toEqual({ sourceRevision: null, entries: [] })
+    expect(() => decodeSubscriptionConfig({})).toThrow()
+    expect(() => decodeSubscriptionConfig(inspectAnswer({ source_revision: 7 }))).toThrow()
+    expect(() => decodeSubscriptionConfig(inspectAnswer({ subscriptions: [{ keeper_name: 'sensei' }] }))).toThrow()
+    expect(() => decodeSubscriptionConfig(inspectAnswer({
+      reader_states: [{ subscription: subscription('sensei', 'study', 'documents'), ...reading({ new_observations: 'yes' }) }],
+    }))).toThrow()
+  })
+})
+
+describe('subscriptionPatches', () => {
+  const declaration = (id: string, instanceId: string | null): LaneAddonDeclaration => ({
+    id, source_path: `/cfg/${id}.toml`, enabled: true, instance_id: instanceId, source_revision: `src-${id}`, desired_revision: `rev-${id}`,
+    application: instanceId === null ? { kind: 'inactive' } : { kind: 'applied', instance_id: instanceId }, title: null, ui_category: null,
+  })
+  const worker = (id: string, run: string, visibility: Record<string, unknown> = { kind: 'shared' }): LaneAddonInstanceRow => ({
+    instance_id: `w-${id}`, addon_id: id, title: id, revision: 'r1', incarnation: 'i1', run_id: run, runtime_presence: 'live',
+    phase: { kind: 'attached' }, observation_seq: 1, rows_count: 0, action_schema: null,
+    configuration: { id, source_path: `/cfg/${id}.toml`, revision: `rev-${id}` },
+    binding: { sources: [] }, visibility,
+    package: { outputs: { changes: {} }, exported_tools: [], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' },
+  })
+
+  it('puts a subscription beside the module of the installation and run it names, and beside none otherwise', () => {
+    const rack = rackOf({
+      configuration: { directory: '/cfg', complete: true, issues: [], declarations: [declaration('documents', 'w-documents'), declaration('idle', null)] },
+      instances: [worker('documents', 'study')], rows: [], coverage: [],
+    }, [])
+    const config = decodeSubscriptionConfig({
+      source_path: '/cfg/lane-subscriptions.toml', source_revision: 'b'.repeat(64),
+      subscriptions: [subscription('sensei', 'study', 'documents'), subscription('deshi', 'study', 'documents'), subscription('sensei', 'other-run', 'documents'), subscription('sensei', 'study', 'nowhere')],
+      reader_states: [
+        { subscription: subscription('sensei', 'study', 'documents'), ...reading() },
+        { subscription: subscription('deshi', 'study', 'documents'), ...reading({ after_sequence: 5, new_observations: false }) },
+        { subscription: subscription('sensei', 'other-run', 'documents'), unavailable: 'subscribed installation unavailable' },
+      ],
+    })
+    const patches = subscriptionPatches(rack, config)
+    expect(patches.map((patch) => [patch.subscription.keeperName, patch.subscription.runId, patch.moduleId, subscriptionState(patch)])).toEqual([
+      ['sensei', 'study', 'documents', 'unread'],
+      ['deshi', 'study', 'documents', 'read'],
+      // The run is part of the name: the same installation in another run is not this module.
+      ['sensei', 'other-run', null, 'unavailable'],
+      ['sensei', 'study', null, 'unknown'],
+    ])
+    expect(subscribedKeepers(patches)).toEqual(['sensei', 'deshi'])
+  })
+
+  it('does not take the operator\'s reading for a Keeper that may not read the module', () => {
+    const rack = rackOf({
+      configuration: { directory: '/cfg', complete: true, issues: [], declarations: [declaration('private', 'w-private'), declaration('mine', 'w-mine')] },
+      instances: [worker('private', 'study', { kind: 'operator' }), worker('mine', 'study', { kind: 'keeper', keeper: 'sensei' })], rows: [], coverage: [],
+    }, [])
+    // The server answers an inspect with the operator's access: every reading here says "readable".
+    const names = [subscription('sensei', 'study', 'private'), subscription('sensei', 'study', 'mine'), subscription('deshi', 'study', 'mine')]
+    const patches = subscriptionPatches(rack, decodeSubscriptionConfig({
+      source_path: '/cfg/lane-subscriptions.toml', source_revision: 'd'.repeat(64),
+      subscriptions: names, reader_states: names.map((name) => ({ subscription: name, ...reading() })),
+    }))
+    expect(patches.map((patch) => [patch.subscription.keeperName, patch.moduleId, subscriptionState(patch), reachesKeeper(patch)])).toEqual([
+      ['sensei', 'private', 'keeper_cannot_read', false],
+      ['sensei', 'mine', 'unread', true],
+      ['deshi', 'mine', 'keeper_cannot_read', false],
+    ])
+  })
+
+  it('puts a subscription beside a module that has no worker record, whose run it cannot check', () => {
+    const rack = rackOf({
+      configuration: { directory: '/cfg', complete: true, issues: [], declarations: [declaration('idle', null)] },
+      instances: [], rows: [], coverage: [],
+    }, [])
+    const [patch] = subscriptionPatches(rack, decodeSubscriptionConfig({
+      source_path: '/cfg/lane-subscriptions.toml', source_revision: 'e'.repeat(64),
+      subscriptions: [subscription('sensei', 'study', 'idle')],
+      reader_states: [{ subscription: subscription('sensei', 'study', 'idle'), unavailable: 'subscribed installation unavailable' }],
+    }))
+    expect(patch).toMatchObject({ moduleId: 'idle', runUnknown: true, keeperMayRead: null })
+  })
+})
+
+describe('saving subscriptions', () => {
+  const config = decodeSubscriptionConfig({
+    source_path: '/cfg/lane-subscriptions.toml', source_revision: 'c'.repeat(64),
+    subscriptions: [subscription('sensei', 'study', 'documents'), subscription('deshi', 'study', 'documents')], reader_states: [],
+  })
+  const held = config.entries.map((entry) => entry.subscription)
+
+  it('sends the whole configuration with the revision it was read at', () => {
+    const added = { keeperName: 'kohai', runId: 'study', installationId: 'documents', outputId: 'summary' }
+    const next = withSubscription(config, added)
+    expect(next).toEqual([...held, added])
+    expect(saveRequest(config, next ?? [])).toEqual({
+      operation: 'save', expected_source_revision: 'c'.repeat(64),
+      subscriptions: [subscription('sensei', 'study', 'documents'), subscription('deshi', 'study', 'documents'), subscription('kohai', 'study', 'documents', 'summary')],
+    })
+    // A configuration without a file has no revision to name.
+    expect(saveRequest({ sourceRevision: null, entries: [] }, [added])).toEqual({
+      operation: 'save', subscriptions: [subscription('kohai', 'study', 'documents', 'summary')],
+    })
+  })
+
+  it('does not add a subscription that is there, and removes exactly the one named', () => {
+    expect(withSubscription(config, { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'changes' })).toBeNull()
+    // Another output, run, installation or Keeper is another subscription.
+    expect(withSubscription(config, { keeperName: 'sensei', runId: 'other', installationId: 'documents', outputId: 'changes' })).toHaveLength(3)
+    expect(withoutSubscription(config, { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'changes' }))
+      .toEqual([{ keeperName: 'deshi', runId: 'study', installationId: 'documents', outputId: 'changes' }])
+    expect(withoutSubscription(config, { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'summary' })).toEqual(held)
+  })
+})

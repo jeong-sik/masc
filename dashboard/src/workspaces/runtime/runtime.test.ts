@@ -1633,6 +1633,223 @@ describe('workspaces/runtime', () => {
     expect(await joinOf('alone')).toBe('other_run')
   })
 
+  it('draws Keeper subscriptions as jacks under the rack and says in a module who reads its outputs', async () => {
+    const declaration = (id: string, instanceId: string) =>
+      ({ id, source_path: `/cfg/lane-addons/${id}.toml`, enabled: true, instance_id: instanceId, source_revision: `src-${id}`, desired_revision: `rev-${id}`, application: { kind: 'applied', instance_id: instanceId } })
+    const worker = (id: string, run: string) => ({
+      instance_id: `w-${id}`, addon_id: id, title: id, revision: 'r1', incarnation: 'i1', run_id: run, runtime_presence: 'live',
+      phase: { kind: 'attached' }, observation_seq: 3, rows_count: 0, action_schema: null,
+      configuration: { id, source_path: `/cfg/lane-addons/${id}.toml`, revision: `rev-${id}` },
+      binding: { sources: [] }, visibility: { kind: 'shared' },
+      package: { outputs: { changes: { lanes: ['changes'] } }, exported_tools: [], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' },
+    })
+    const subscription = (keeper: string, run: string, installation: string, output = 'changes') =>
+      ({ keeper_name: keeper, run_id: run, installation_id: installation, output_id: output })
+    const inspects: unknown[] = []
+    const answer = { failing: false }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/lane-addons/subscriptions') {
+        inspects.push(JSON.parse(String(init?.body)))
+        if (answer.failing) return jsonResponse({ error: 'subscription configuration is unreadable' }, 500)
+        return jsonResponse({
+          source_path: '/cfg/lane-subscriptions.toml', source_revision: 'a'.repeat(64),
+          subscriptions: [
+            subscription('sensei', 'study', 'documents'), subscription('deshi', 'study', 'documents'), subscription('sensei', 'old-run', 'documents'),
+            subscription('kohai', 'study', 'documents', 'summary'), subscription('senpai', 'study', 'documents'),
+          ],
+          reader_states: [
+            { subscription: subscription('sensei', 'study', 'documents'), instance_id: 'w-documents', after_sequence: 1, latest_sequence: 3, new_observations: true, replaced: false },
+            { subscription: subscription('deshi', 'study', 'documents'), instance_id: 'w-documents', after_sequence: 3, latest_sequence: 3, new_observations: false, replaced: false },
+            { subscription: subscription('sensei', 'old-run', 'documents'), unavailable: 'subscribed installation unavailable' },
+            { subscription: subscription('senpai', 'study', 'documents'), unavailable: 'subscription cursor is unreadable' },
+          ],
+        })
+      }
+      if (url === '/api/v1/lane-addons') return jsonResponse({
+        configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [declaration('documents', 'w-documents'), declaration('other', 'w-other')] },
+        instances: [worker('documents', 'study'), worker('other', 'elsewhere')], rows: [], coverage: [],
+      })
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const keepers = await vi.waitFor(() => {
+      const found = container.querySelector('[data-testid="addon-rack-keepers"]')
+      expect(found).not.toBeNull()
+      return found!
+    })
+    expect(inspects).toEqual([{ operation: 'inspect' }])
+    // Where each Keeper stands is not read again each time the Lanes change, so the group says when it was read.
+    expect(keepers.querySelector('[data-testid="addon-subscriptions-read-at"]')?.textContent).toMatch(/\d{1,2}:\d{2}:\d{2}/)
+    // One jack per Keeper, however many outputs it reads.
+    expect(Array.from(keepers.querySelectorAll('[data-keeper-jack]')).map((jack) => jack.getAttribute('data-keeper-jack'))).toEqual(['sensei', 'deshi', 'kohai', 'senpai'])
+    // The subscription to a run this installation is not in reads nothing: it is listed with what the server says of it.
+    expect(keepers.querySelectorAll('[data-testid="addon-rack-dangling-subscription"]')).toHaveLength(1)
+    const dangling = keepers.querySelector('[data-testid="addon-rack-dangling-subscription"]')!
+    expect(dangling.textContent).toContain('old-run')
+    expect(dangling.textContent).toContain('subscribed installation unavailable')
+
+    const facts = container.querySelector('[data-testid="addon-module-facts"]')!
+    expect(Array.from(facts.querySelectorAll('[data-subscriber]')).map((line) => [line.getAttribute('data-subscriber'), line.getAttribute('data-subscription')]))
+      // The module has no output `summary`: that subscription reads nothing, and is said so.
+      .toEqual([['sensei', 'unread'], ['deshi', 'read'], ['senpai', 'unavailable'], ['kohai', 'no_output']])
+    // The Keepers that find references in their next turn: not one whose subscription reads nothing or cannot be read.
+    expect(facts.querySelector('[data-effect="keeper_reads"]')?.textContent).toContain('sensei deshi')
+    expect(facts.querySelector('[data-effect="keeper_reads"]')?.textContent).not.toContain('kohai')
+    expect(facts.querySelector('[data-effect="keeper_reads"]')?.textContent).not.toContain('senpai')
+    expect(facts.textContent).toContain('끊긴 구독')
+
+    // A module no Keeper subscribes to says nothing of Keepers.
+    await act(() => container.querySelector<HTMLButtonElement>('button[data-module-id="other"]')!.click())
+    await vi.waitFor(() => expect(container.querySelector('button[data-module-id="other"]')?.getAttribute('aria-pressed')).toBe('true'))
+    const otherFacts = container.querySelector('[data-testid="addon-module-facts"]')!
+    expect(otherFacts.querySelector('[data-subscriber]')).toBeNull()
+    expect(otherFacts.querySelector('[data-effect="keeper_reads"]')).toBeNull()
+    expect(otherFacts.textContent).not.toContain('끊긴 구독')
+
+    // A read that fails is said, and is not drawn as "no Keeper subscribes".
+    answer.failing = true
+    await act(() => container.querySelector<HTMLButtonElement>('.refresh-btn[data-label="새로고침"]')!.click())
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-subscriptions-unread"]')?.textContent).toContain('subscription configuration is unreadable'))
+    expect(container.querySelector('[data-testid="addon-rack-keepers"]')).toBeNull()
+  })
+
+  it('adds and removes a Keeper subscription by saving the whole configuration against the revision it read', async () => {
+    const wire = (keeper: string, output: string) => ({ keeper_name: keeper, run_id: 'study', installation_id: 'documents', output_id: output })
+    // Like the real server: a save that names another revision than the configuration has is refused.
+    const server = {
+      subscriptions: [wire('sensei', 'changes')], revision: 1,
+      /** A save, or a read, waits for this before it is answered. */
+      hold: null as Promise<void> | null,
+      holdRead: null as Promise<void> | null,
+    }
+    const revision = () => String(server.revision).padStart(64, '0')
+    const saves: Record<string, unknown>[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/lane-addons/subscriptions') {
+        const body = JSON.parse(String(init?.body)) as { operation: string; expected_source_revision?: string; subscriptions?: ReturnType<typeof wire>[] }
+        if (body.operation === 'save') {
+          saves.push(body)
+          if (server.hold !== null) await server.hold
+          if (body.expected_source_revision !== revision()) return jsonResponse({ error: 'subscription configuration revision conflict' }, 400)
+          server.subscriptions = body.subscriptions ?? []
+          server.revision += 1
+        } else if (server.holdRead !== null) {
+          await server.holdRead
+        }
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: revision(), subscriptions: server.subscriptions, reader_states: [] })
+      }
+      if (url === '/api/v1/lane-addons') return jsonResponse({
+        configuration: {
+          directory: '/cfg/lane-addons', complete: true, issues: [],
+          declarations: [{ id: 'documents', source_path: '/cfg/lane-addons/documents.toml', enabled: true, instance_id: 'w-documents', source_revision: 'src', desired_revision: 'rev-documents', application: { kind: 'applied', instance_id: 'w-documents' } }],
+        },
+        instances: [{
+          instance_id: 'w-documents', addon_id: 'documents', title: 'documents', revision: 'r1', incarnation: 'i1', run_id: 'study', runtime_presence: 'live',
+          phase: { kind: 'attached' }, observation_seq: 3, rows_count: 0, action_schema: null,
+          configuration: { id: 'documents', source_path: '/cfg/lane-addons/documents.toml', revision: 'rev-documents' },
+          binding: { sources: [] }, visibility: { kind: 'shared' },
+          package: { outputs: { changes: {}, summary: {} }, exported_tools: [], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' },
+        }],
+        rows: [], coverage: [],
+      })
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const facts = () => container.querySelector('[data-testid="addon-module-facts"]')!
+    const subscribers = () => Array.from(facts().querySelectorAll('[data-subscriber]')).map((line) => line.getAttribute('data-subscriber'))
+    await vi.waitFor(() => expect(subscribers()).toEqual(['sensei']))
+    const subscribe = async (output: string, keeper: string) => {
+      const form = facts().querySelector<HTMLFormElement>(`form[data-subscribe-output="${output}"]`)!
+      const input = form.querySelector('input')!
+      input.value = keeper
+      await act(() => { input.dispatchEvent(new Event('input', { bubbles: true })) })
+      await act(() => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+    }
+    const unsubscribe = async (keeper: string) => {
+      await vi.waitFor(() => expect(facts().querySelector<HTMLButtonElement>(`[data-subscriber="${keeper}"] button`)?.disabled).toBe(false))
+      await act(() => facts().querySelector<HTMLButtonElement>(`[data-subscriber="${keeper}"] button`)!.click())
+    }
+
+    await subscribe('summary', '  deshi ')
+    await vi.waitFor(() => expect(saves).toEqual([
+      { operation: 'save', expected_source_revision: String(1).padStart(64, '0'), subscriptions: [wire('sensei', 'changes'), wire('deshi', 'summary')] },
+    ]))
+    await vi.waitFor(() => expect(subscribers()).toEqual(['sensei', 'deshi']))
+
+    // The same subscription again is not sent: the server would refuse a duplicate.
+    await subscribe('summary', 'deshi')
+    await vi.waitFor(() => expect(container.textContent).toContain('이미'))
+    expect(saves).toHaveLength(1)
+
+    // Another writer adds a subscription. A removal that names the revision this page read is refused, the page says
+    // so and reads the configuration again.
+    server.subscriptions = [...server.subscriptions, wire('kohai', 'changes')]
+    server.revision += 1
+    await unsubscribe('sensei')
+    await vi.waitFor(() => expect(container.textContent).toContain('subscription configuration revision conflict'))
+    await vi.waitFor(() => expect(subscribers()).toEqual(['sensei', 'kohai', 'deshi']))
+    expect(server.subscriptions).toHaveLength(3)
+    // From what it read again, the removal goes through and leaves the other writer's subscription.
+    await unsubscribe('sensei')
+    await vi.waitFor(() => expect(saves.at(-1)).toEqual(
+      { operation: 'save', expected_source_revision: String(3).padStart(64, '0'), subscriptions: [wire('deshi', 'summary'), wire('kohai', 'changes')] },
+    ))
+    await vi.waitFor(() => expect(subscribers()).toEqual(['kohai', 'deshi']))
+
+    // A change made right after another goes by the configuration read after the first: the controls stay held
+    // until then, so it names the new revision and is not refused.
+    const sent = saves.length
+    const addButton = () => facts().querySelector<HTMLButtonElement>('form[data-subscribe-output="changes"] button')!
+    const nameField = () => facts().querySelector<HTMLInputElement>('form[data-subscribe-output="changes"] input')!
+    let readAgain = () => {}
+    server.holdRead = new Promise<void>((resolve) => { readAgain = resolve })
+    await subscribe('changes', 'senpai')
+    await vi.waitFor(() => expect(saves).toHaveLength(sent + 1))
+    // The save is answered and the read after it is still out: the page shows the old revision, and holds.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(nameField().disabled).toBe(true)
+    server.holdRead = null
+    readAgain()
+    await vi.waitFor(() => expect(nameField().disabled).toBe(false))
+    const readRevision = revision()
+    await subscribe('summary', 'senpai')
+    await vi.waitFor(() => expect(saves).toHaveLength(sent + 2))
+    expect(saves.at(-1)).toMatchObject({ expected_source_revision: readRevision })
+    await vi.waitFor(() => expect(subscribers()).toEqual(['kohai', 'senpai', 'deshi', 'senpai']))
+    expect(container.textContent).not.toContain('revision conflict')
+
+    // A save that is answered after the session changed releases the controls for the new session.
+    let answer = () => {}
+    server.hold = new Promise<void>((resolve) => { answer = resolve })
+    await subscribe('changes', 'late')
+    await vi.waitFor(() => expect(saves).toHaveLength(sent + 3))
+    await act(() => { bumpSessionEpoch() })
+    // The new session's controls are its own: the save of the session before, still unanswered, does not hold them.
+    await vi.waitFor(() => expect(container.querySelector('form[data-subscribe-output="changes"]')).not.toBeNull())
+    await vi.waitFor(() => expect(addButton().closest('form')!.querySelector('input')!.disabled).toBe(false))
+    server.hold = null
+    answer()
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(addButton().closest('form')!.querySelector('input')!.disabled).toBe(false)
+  })
+
+  it('does not ask for the subscription configuration in a session that is not an admin\'s', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    const urls: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      urls.push(String(input))
+      return String(input) === '/api/v1/lane-addons'
+        ? jsonResponse({ configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+        : jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-rack"]')).not.toBeNull())
+    expect(urls).not.toContain('/api/v1/lane-addons/subscriptions')
+    expect(container.querySelector('[data-testid="addon-subscriptions-unread"]')).toBeNull()
+  })
+
   /**
    * The Add-ons tab over two stopped declarations, with a fake server that keeps the file of `quiz`. Like the real one
    * it refuses a save that names another revision than the file has, and answers `unchanged` to the text it already
@@ -1661,6 +1878,8 @@ describe('workspaces/runtime', () => {
       listFails: false,
       /** Reading a declaration file answers 500 while this is set. */
       readFails,
+      /** How many reads of a declaration file had come in when the last save came in. */
+      readsAtSave: 0,
       apply() { this.applied = this.text },
     }
     const listed = (id: string, path: string, text: string) => ({
@@ -1679,6 +1898,7 @@ describe('workspaces/runtime', () => {
         }
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
         saves.push(body)
+        server.readsAtSave = reads.length
         if (server.hold !== null) await server.hold
         if (body.expected_source_revision !== revisionOf(server.text)) {
           return jsonResponse({ error: 'declaration source changed; read the current document before saving', code: 'revision_conflict', current: documentOf(quizPath, server.text) }, 409)
@@ -1730,14 +1950,16 @@ describe('workspaces/runtime', () => {
     // The switch works with the editor closed: it reads the file and saves that text with the key changed.
     await pressPower()
     expect(saves[0]).toEqual({ mode: 'save', file_name: 'quiz.toml', source_text: declarationOff, expected_source_revision: revisionOf(declarationOn) })
-    // The card read the file when it was drawn, and the switch read it again before it saved. The answer of the
-    // save is the file, so nothing reads it a third time.
-    const readPath = `/api/v1/lane-addons/declaration?source_path=${encodeURIComponent('/cfg/lane-addons/quiz.toml')}`
-    expect(reads).toEqual([readPath, readPath])
+    // Every read is of this module's file. The read the card makes when it is drawn and the one the switch makes
+    // may go out as one request, so they are not counted.
+    expect(new Set(reads)).toEqual(new Set([`/api/v1/lane-addons/declaration?source_path=${encodeURIComponent('/cfg/lane-addons/quiz.toml')}`]))
     expect(card().querySelector('textarea')).toBeNull()
     // The list still says enabled. The switch offers the way back and says the server has yet to apply the file.
     await vi.waitFor(() => expect(power().textContent?.trim()).toBe('켜기'))
     expect(awaitsServer()).toBe(true)
+    // The answer of the save is the file: nothing reads it again after the save went out.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(reads).toHaveLength(server.readsAtSave)
     await pressPower()
     expect(saves[1]).toEqual({ mode: 'save', file_name: 'quiz.toml', source_text: declarationOn, expected_source_revision: revisionOf(declarationOff) })
     await vi.waitFor(() => expect(power().textContent?.trim()).toBe('끄기'))
@@ -2300,7 +2522,9 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (init?.method === 'POST') {
-        postCalls.push({ url, body: JSON.parse(String(init.body)) as Record<string, unknown> })
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        // The tab reads the Keeper subscriptions with a POST (`operation = inspect`); that read changes nothing.
+        if (!(url === '/api/v1/lane-addons/subscriptions' && body.operation === 'inspect')) postCalls.push({ url, body })
         return jsonResponse({ recorded: true, declaration_id: 'decl-1', ask_id: 'ask-9', answer_count: 1 })
       }
       if (url.startsWith('/api/v1/lane-addons/asks')) {

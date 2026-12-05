@@ -47,7 +47,17 @@ import {
   detachDeclarationOutcome,
 } from './addon-detach'
 import { configurationOf, rackOf } from './addon-rack'
-import { AddonModuleFacts, AddonRackView } from './addon-rack-view'
+import { AddonModuleFacts, AddonRackView, type SubscriptionEditing } from './addon-rack-view'
+import {
+  decodeSubscriptionConfig,
+  saveRequest,
+  subscriptionPatches,
+  SUBSCRIPTIONS_PATH,
+  withSubscription,
+  withoutSubscription,
+  type LaneSubscription,
+  type SubscriptionConfig,
+} from './addon-subscriptions'
 import { actionSchemaOf, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
 import { isActiveMusicLane, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
 import { MachineSpectator, machineStreamSources, type MachineStreamSource } from './machine-spectator'
@@ -151,6 +161,7 @@ type BrowserLaneState =
  * streams, Browser Lane). It is never `null`, so a narrow container can always open that pane.
  */
 const WHOLE_RACK_KEY = ''
+const SUBSCRIPTIONS_CACHE_KEY = 'runtime:lane-subscriptions'
 
 export function AddonsTab(props: WorkspaceViewProps) {
   const music = useMusicInstallation()
@@ -165,8 +176,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const addonsObs = resourceCache.observe<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
   const asksObs = resourceCache.observe<LaneAddonAsksResponse>('runtime:lane-addons-asks').value
+  const subscriptionsObs = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
   // A click picks a module in the rack, or a record in the past list.
   const [selectedModuleId, setSelectedModuleId] = useState<string | null>(null)
+  const [subscriptionsSaving, setSubscriptionsSaving] = useState(false)
   /** Declaration saves answered after their card was gone: the card that is drawn then reads its file again. */
   const [lateDeclarationSaves, setLateDeclarationSaves] = useState(0)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -234,7 +247,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const hasAdminAddonAccess = (): boolean => canAccessAdmin(authSession.peek())
 
-  const loadAddons = (reason: 'mount' | 'sse' | 'manual' = 'mount') => {
+  const loadAddons = (
+    reason: 'mount' | 'sse' | 'manual' = 'mount',
+    // How the Keeper subscriptions are read along; null leaves them as they were read.
+    subscriptionsReason: 'mount' | 'manual' | null = reason === 'sse' ? null : reason,
+  ) => {
     if (!hasAddonMemberAccess()) return Promise.resolve()
     const startEpoch = currentSessionEpoch()
     return Promise.all([
@@ -255,6 +272,20 @@ export function AddonsTab(props: WorkspaceViewProps) {
         }),
         { ttlMs: 15_000, topics: ['lane_addon', 'lane_addon_asks_changed'], reason },
       ),
+      // The whole subscription configuration is the operator's to read. The server answers an inspect on the POST
+      // route a save uses, and for each subscription it syncs the reader's cursor to disk under the lock the
+      // Keepers' turns take: it is asked for when the tab opens, on a refresh by hand, after a save and when the
+      // stream comes back, and not each time the Lanes change.
+      subscriptionsReason !== null && hasAdminAddonAccess()
+        ? resourceCache.fetch<SubscriptionConfig>(
+            SUBSCRIPTIONS_CACHE_KEY,
+            (signal) => apiMutate<SubscriptionConfig>('POST', SUBSCRIPTIONS_PATH, { operation: 'inspect' }, {
+              signal,
+              decode: decodeSubscriptionConfig,
+            }),
+            { ttlMs: 15_000, topics: [], reason: subscriptionsReason },
+          )
+        : Promise.resolve(),
     ]).then(() => {
       if (mountedRef.current && isEpochCurrent(startEpoch)) markViewSynced()
     })
@@ -357,7 +388,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const recover = () => {
       if (!mountedRef.current || !isEpochCurrent(epoch)) return
       resourceCache.invalidateTopic('lane_addon')
-      void loadAddons('sse')
+      // The stream was away: the server may have restarted, so the subscriptions are read again however lately
+      // they were read.
+      void loadAddons('sse', 'manual')
       void loadBrowserLane()
     }
     const unsubReconnect = subscribeObserverReconnect(recover)
@@ -385,6 +418,45 @@ export function AddonsTab(props: WorkspaceViewProps) {
     ? rackOf({ ...addonsObs.data, configuration, instances }, asksObs.kind === 'value' ? asksObs.data.asks ?? [] : [])
     : null
   const modules = rack === null ? [] : [...rack.shared.flatMap((group) => group.modules), ...rack.solo, ...rack.unplaced]
+  // null: not read (this session is not the operator's, or the read is out or failed). Not the same as none.
+  const subscriptions = rack !== null && subscriptionsObs.kind === 'value' ? subscriptionPatches(rack, subscriptionsObs.data) : null
+  // A save replaces the whole configuration and names the revision this render read. The configuration is read
+  // again after it, also when it was refused: a refusal usually means the file moved since.
+  const saveSubscriptions = async (config: SubscriptionConfig, next: readonly LaneSubscription[], done: string) => {
+    if (!hasAdminAddonAccess()) return
+    const startEpoch = currentSessionEpoch()
+    setSubscriptionsSaving(true)
+    try {
+      const res = await apiMutate<SubscriptionConfig>('POST', SUBSCRIPTIONS_PATH, saveRequest(config, next), { decode: decodeSubscriptionConfig })
+      // The answer belongs to the session that asked; another session reads its own configuration.
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (res.ok) {
+        setBanner(null)
+        pushShellToast(done, 'success')
+      } else {
+        setBanner({ kind: 'err', text: `Keeper 구독 저장 실패: ${res.error.message}` })
+      }
+      // The controls stay held until the configuration is read again: a change made from the revision the page
+      // still shows would be refused.
+      await loadAddons('manual')
+    } finally {
+      // Also when the session changed meanwhile: the transport ends the request of the session before at that moment,
+      // so its controls are let go before the new session can start a save of its own.
+      if (mountedRef.current) setSubscriptionsSaving(false)
+    }
+  }
+  const subscriptionEditing: SubscriptionEditing | null = canAdminAddons && subscriptionsObs.kind === 'value'
+    ? {
+        busy: subscriptionsSaving,
+        subscribe: (subscription) => {
+          const next = withSubscription(subscriptionsObs.data, subscription)
+          if (next === null) setBanner({ kind: 'err', text: `Keeper ${subscription.keeperName} 는 이미 ${subscription.outputId} 를 구독하고 있습니다.` })
+          else void saveSubscriptions(subscriptionsObs.data, next, `${subscription.keeperName} 구독 추가`)
+        },
+        unsubscribe: (subscription) =>
+          void saveSubscriptions(subscriptionsObs.data, withoutSubscription(subscriptionsObs.data, subscription), `${subscription.keeperName} 구독 삭제`),
+      }
+    : null
   // The rack holds every declared module and every live worker; a retained
   // record is reached from the past list. An explicit click wins; otherwise
   // the address names the module (#56660), then the first live one.
@@ -656,12 +728,18 @@ export function AddonsTab(props: WorkspaceViewProps) {
         <button type="button" class="btn-ghost" aria-pressed=${showPast} onClick=${() => setShowPast(true)}>지난 기록 (${past.length})</button>
       </div>
 
+      ${subscriptionsObs.kind === 'failed' && html`
+        <div class="dtable-absent" role="status" data-testid="addon-subscriptions-unread">Keeper 구독을 읽지 못했습니다: ${subscriptionsObs.error.message}</div>
+      `}
+
       ${addonsObs.kind === 'failed'
         ? html`<div class="ap-error" role="alert">Lane-Addons 조회 실패: ${addonsObs.error.message}</div>`
         : !showPast
           ? rack === null
             ? html`<div class="dtable-absent">${addonsObs.kind === 'loading' ? '불러오는 중…' : '선언된 Add-on 이 없습니다.'}</div>`
-            : html`<${AddonRackView} rack=${rack} configuration=${configuration}
+            : html`<${AddonRackView} rack=${rack} configuration=${configuration} subscriptions=${subscriptions}
+                subscriptionsReadAt=${subscriptionsObs.kind === 'value' ? subscriptionsObs.updatedAt : null}
+                subscriptionEditing=${subscriptionEditing}
                 selectedModuleId=${selectedModule?.id ?? null} onSelect=${setSelectedModuleId} />`
           : past.length === 0
             ? html`<div class="dtable-absent">${addonsObs.kind === 'loading' ? '불러오는 중…' : '지난 기록이 없습니다.'}</div>`
@@ -790,7 +868,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
         </div>
       `}
 
-      ${selectedModule !== null && rack !== null && html`<${AddonModuleFacts} module=${selectedModule} rack=${rack} />`}
+      ${selectedModule !== null && rack !== null && html`
+        <${AddonModuleFacts} module=${selectedModule} rack=${rack} subscriptions=${subscriptions} subscriptionEditing=${subscriptionEditing} />
+      `}
 
       ${selectedModule !== null && selectedModule.sourcePath !== null && selectedModule.enabled !== null && canAdminAddons && html`
         <${AddonDeclarationCard}

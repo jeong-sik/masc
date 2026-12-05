@@ -525,7 +525,7 @@ const DASHBOARD_BOOTSTRAP_WARM_PATHS = new Set([
  *      changes on every read can never answer 304, so listing it would buy a
  *      digest computation and nothing else. `/dashboard/bootstrap` and
  *      `/activity/events` fail this and are absent.
- *   2. The body carries no secret projection. `/keepers/composite` embeds
+ *   2. The body carries no secret projection. `/keepers/<name>/composite` embeds
  *      `secret_projection` -- environment variable names and host paths, no
  *      values -- and listing a route is precisely what would put those on
  *      disk, so it stays `no-store` despite repeating byte-identically.

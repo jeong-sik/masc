@@ -42,9 +42,7 @@ type keeper_route =
   | Composite
 [@@deriving enumerate]
 
-type t =
-  | Fleet_composite
-  | Keeper of keeper_route * string
+type t = Keeper of keeper_route * string
 
 let all = all_of_keeper_route
 
@@ -89,14 +87,10 @@ let suffix = function
   | Composite -> "/composite"
 ;;
 
-let fleet_composite_path = Types.keeper_api_prefix ^ "composite"
-
 let of_path path =
   let prefix = Types.keeper_api_prefix in
   if not (String.starts_with ~prefix path)
   then None
-  else if String.equal path fleet_composite_path
-  then Some Fleet_composite
   else (
     let plen = String.length prefix in
     let tlen = String.length path in
@@ -124,7 +118,6 @@ let of_path path =
 let permission ?(include_thinking = false) =
   ignore include_thinking;
   function
-  | Fleet_composite -> None
   | Keeper (route, _name) ->
     (match route with
      | Turn_records | Metrics -> Some Masc_domain.CanReadState

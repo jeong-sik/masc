@@ -420,7 +420,7 @@ describe('post', () => {
   // grounds alone. It is excluded because its body names environment variables
   // and host paths, and listing it is what would persist them to disk.
   it('keeps the secret-bearing composite route out of the browser cache', () => {
-    expect(readCacheMode('/api/v1/keepers/composite')).toBe('no-store')
+    expect(readCacheMode('/api/v1/keepers/some-keeper/composite')).toBe('no-store')
   })
 
   it('leaves an unrecognised route on the conservative default', () => {

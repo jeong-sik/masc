@@ -45,7 +45,6 @@ type keeper_route =
   | Composite
 
 type t =
-  | Fleet_composite  (** [/api/v1/keepers/composite]: all keepers, no name. *)
   | Keeper of keeper_route * string
       (** The route and the keeper name between the prefix and the suffix,
           trimmed and never empty. The name is not checked further and can

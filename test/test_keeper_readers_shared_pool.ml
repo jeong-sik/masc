@@ -653,7 +653,7 @@ let test_a_person_keepers_turn_asks_as_its_owner () =
 ;;
 
 (* The routes judge with the caller the request binds: a route that read for
-   everyone would show a Member the Operator Keeper's run and projection under
+   everyone would show a Member the Operator Keeper's run under
    "admins". *)
 let fusion_run_id = "operator-pool-run"
 
@@ -779,41 +779,19 @@ let test_the_routes_read_with_the_request_caller () =
   let run_status ~router headers =
     fst (send_json ~router ~headers ("/api/v1/dashboard/fusion-runs/" ^ fusion_run_id))
   in
-  (* Whether the Operator Keeper's fleet composite row carries its secret
-     projection. *)
-  let keeps_projection ~router headers =
-    let status, body = send_json ~router ~headers "/api/v1/keepers/composite" in
-    check int "the fleet composite answers" 200 status;
-    let rows = Yojson.Safe.Util.(body |> member "snapshots" |> to_list) in
-    match
-      List.find_map
-        (function
-          | `Assoc fields when List.assoc_opt "keeper" fields = Some (`String operator_keeper) ->
-            Some (List.mem_assoc "secret_projection" fields)
-          | (_ : Yojson.Safe.t) -> None)
-        rows
-    with
-    | Some keeps -> keeps
-    | None -> fail "the fleet composite has no row for the Operator Keeper"
-  in
   with_routes (Published (keeper_readers "admins")) (fun ~router fx ->
     let admin = Masc_test_rbac_fixture.admin_headers fx in
     let member = Masc_test_rbac_fixture.worker_headers fx in
     check (list string) "admins: the Admin session lists the run" [ fusion_run_id ]
       (listed_runs ~router admin);
     check int "admins: the Admin session reads the run" 200 (run_status ~router admin);
-    check bool "admins: the Admin session's row keeps the projection" true
-      (keeps_projection ~router admin);
     check (list string) "admins: a Member lists no run" [] (listed_runs ~router member);
-    check int "admins: a Member does not find the run" 404 (run_status ~router member);
-    check bool "admins: a Member's row has no projection" false (keeps_projection ~router member));
+    check int "admins: a Member does not find the run" 404 (run_status ~router member));
   with_routes (Published (keeper_readers "everyone")) (fun ~router fx ->
     let member = Masc_test_rbac_fixture.worker_headers fx in
     check (list string) "everyone: a Member lists the run" [ fusion_run_id ]
       (listed_runs ~router member);
-    check int "everyone: a Member reads the run" 200 (run_status ~router member);
-    check bool "everyone: a Member's row keeps the projection" true
-      (keeps_projection ~router member))
+    check int "everyone: a Member reads the run" 200 (run_status ~router member))
 ;;
 
 (* A turn over HTTP goes through chat/stream or an AG-UI run. Neither route

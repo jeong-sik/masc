@@ -642,23 +642,6 @@ let handle_keeper_get_subroutes state req request reqd =
         ]
     in
     Http.Response.json_value ~compress:true ~request:req json reqd)
-  | Some Route.Fleet_composite ->
-    (* LT-16a: fleet-wide composite snapshot. Enumerates every
-       registered keeper via [Keeper_registry.all] and projects each
-       through [Keeper_composite_observer.observe]. Same purity
-       contract as the per-keeper route below.
-
-       Shape:
-         { "generated_at": 1234567890.1,
-           "count": 3,
-           "snapshots": [ <snapshot JSON>, ... ] } *)
-    let json =
-      Server_dashboard_http.dashboard_fleet_composite_json
-        ~config:(Mcp_server.workspace_config state)
-        ~reads_keeper:(Server_auth_context.current_private_reader ())
-        ()
-    in
-    Http.Response.json_value ~compress:true ~request:req json reqd
   | Some Route.(Keeper (Composite, name)) -> (
     (* Composite lifecycle snapshot derived from the
        registry entry via the [Keeper_composite_observer] pure

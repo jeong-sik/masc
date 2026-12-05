@@ -2,6 +2,8 @@ import { html } from '../../lib/html'
 import { act } from '@testing-library/react'
 import { useState } from 'react'
 import { render } from '@testing-library/react'
+import { flushSync } from 'react-dom'
+import { renderToString } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MasterDetail } from './master-detail'
 
@@ -23,6 +25,15 @@ interface ScreenProps {
   /** The screen does not say what is selected: its panes are two views. */
   readonly twoViews?: boolean
   readonly handle?: { current: ScreenHandle | null }
+  /** Puts a control in the detail that this takes off the screen. */
+  readonly dismiss?: { current: (() => void) | null }
+}
+
+/** A control that takes itself off the screen, with no render of the panes around it. */
+function Dismissible(props: { readonly dismiss: { current: (() => void) | null } }) {
+  const [shown, setShown] = useState(true)
+  props.dismiss.current = () => setShown(false)
+  return shown ? html`<button type="button" data-test="dismissible">Dismiss</button>` : null
 }
 
 /**
@@ -71,6 +82,7 @@ function Screen(props: ScreenProps) {
         >Link drawn for ${selected}</button>
         <button type="button" data-test="close" data-opens-master onClick=${() => setSelected('a')}>Close</button>
         <button type="button" data-test="discard" onClick=${() => setSelected(null)}>Discard</button>
+        ${props.dismiss && html`<${Dismissible} dismiss=${props.dismiss} />`}
       `}
       emptyDetail=${html`<p data-test="waiting">Loading ${selected}</p>`}
       hasSelection=${selected !== null && loaded}
@@ -585,48 +597,52 @@ describe('MasterDetail pane switch', () => {
     expect(document.activeElement).toBe(document.body)
   })
 
-  // A browser runs a pending render between the handlers of one click: after
-  // the handler of the row, before the handler of the pane. `element.click()`
-  // from a script does not, so the render is made immediate here.
+  // A browser gives React one click in two parts: the handlers heard on the
+  // way down, then, after the render they asked for, the handlers heard on
+  // the way up. `element.click()` from a script runs both parts with no
+  // render between, so that render is made here.
   describe('with a render between the handlers of a click', () => {
-    // Before any effect has run: the first thing drawn is the linked item.
-    it('opens on the detail for a link in its first render', () => {
-      render(html`<${Screen} linked="b" />`, { container })
-
-      expect(shownPane()).toBe('detail')
+    const browserClick = (element: HTMLElement) => act(() => {
+      element.addEventListener('click', () => flushSync(() => {}), { once: true })
+      element.click()
     })
 
-    it('shows the detail when a row is picked', () => {
+    // The first thing drawn is the linked item: a render to a string runs no effect.
+    it('opens on the detail for a link in its first render', () => {
+      expect(renderToString(html`<${Screen} linked="b" />`)).toContain('data-pane="detail"')
+    })
+
+    it('shows the detail when a row is picked', async () => {
       render(html`<${Screen} initial="a" />`, { container })
-      button('row-b').click()
+      await browserClick(button('row-b'))
 
       expect(shownPane()).toBe('detail')
       expect(button('detail').textContent).toBe('Detail of b')
     })
 
-    it('shows the detail for a control that its own click takes off the screen', () => {
+    it('shows the detail for a control that its own click takes off the screen', async () => {
       render(html`<${Screen} initial="a" />`, { container })
       const once = button('new-once')
-      once.click()
+      await browserClick(once)
 
       expect(once.isConnected).toBe(false)
       expect(shownPane()).toBe('detail')
     })
 
-    it('stays on the list for a click that picks nothing', () => {
+    it('stays on the list for a click that picks nothing', async () => {
       render(html`<${Screen} initial="a" />`, { container })
-      button('filter').click()
+      await browserClick(button('filter'))
 
       expect(shownPane()).toBe('master')
     })
 
-    // Before any effect has run: an empty detail is not drawn for a frame.
-    it('returns to the list in the render that loses the selection', () => {
+    // An empty detail is not shown in place of the list.
+    it('returns to the list in the render that loses the selection', async () => {
       render(html`<${Screen} />`, { container })
-      button('row-a').click()
+      await browserClick(button('row-a'))
       expect(shownPane()).toBe('detail')
 
-      button('clear').click()
+      await browserClick(button('clear'))
       expect(shownPane()).toBe('master')
     })
 
@@ -642,13 +658,13 @@ describe('MasterDetail pane switch', () => {
 
     // The focus is moved as the pane is hidden, not a frame later: by then a
     // browser has taken it off the hidden element and left it on the page.
-    it('moves the focus out of a pane the stylesheet hides, in the render that hides it', () => {
+    it('moves the focus out of a pane the stylesheet hides, in the render that hides it', async () => {
       render(html`<${Screen} />`, { container })
       const row = button('row-a')
       hideThePaneNotShown()
 
       row.focus()
-      row.click()
+      await browserClick(row)
 
       expect(shownPane()).toBe('detail')
       expect(document.activeElement).toBe(container.querySelector('.md-detail'))
@@ -656,28 +672,28 @@ describe('MasterDetail pane switch', () => {
 
     // A focus that scrolls takes the page to the pane, away from where the
     // reader had it.
-    it('moves the focus without scrolling the page', () => {
+    it('moves the focus without scrolling the page', async () => {
       render(html`<${Screen} />`, { container })
       const row = button('row-a')
       hideThePaneNotShown()
       const focus = vi.spyOn(container.querySelector<HTMLElement>('.md-detail')!, 'focus')
 
       row.focus()
-      row.click()
+      await browserClick(row)
 
       expect(focus).toHaveBeenCalledTimes(1)
       expect(focus).toHaveBeenCalledWith({ preventScroll: true })
     })
 
-    it('moves the focus to the pane shown when the control that had it went away with the other', () => {
+    it('moves the focus to the pane shown when the control that had it went away with the other', async () => {
       render(html`<${Screen} initial="a" />`, { container })
-      button('row-a').click()
+      await browserClick(button('row-a'))
       expect(shownPane()).toBe('detail')
       hideThePaneNotShown()
 
       const discard = button('discard')
       discard.focus()
-      discard.click()
+      await browserClick(discard)
 
       expect(shownPane()).toBe('master')
       expect(discard.isConnected).toBe(false)
@@ -693,13 +709,13 @@ describe('MasterDetail pane switch', () => {
     })
 
     // The reader did not have the focus in the list: there is none to follow.
-    it('does not take the focus for a linked item that gets there later', () => {
+    it('does not take the focus for a linked item that gets there later', async () => {
       const handle: ScreenProps['handle'] = { current: null }
       hideThePaneNotShown()
       render(html`<${Screen} loads linked="b" handle=${handle} />`, { container })
       expect(shownPane()).toBe('master')
 
-      handle.current!.load()
+      await act(() => { handle.current!.load() })
       expect(shownPane()).toBe('detail')
       expect(document.activeElement).toBe(document.body)
     })
@@ -823,14 +839,17 @@ describe('MasterDetail pane switch', () => {
     // away, whether or not the browser raised an event for it.
     it('follows a control that was removed, with an event for it, before its pane was hidden', async () => {
       const handle: ScreenProps['handle'] = { current: null }
-      await act(() => { render(html`<${Screen} initial="a" handle=${handle} />`, { container }) })
+      const dismiss: ScreenProps['dismiss'] = { current: null }
+      await act(() => { render(html`<${Screen} initial="a" handle=${handle} dismiss=${dismiss} />`, { container }) })
       await act(() => { button('row-a').click() })
       hideThePaneNotShown()
 
-      const discard = button('discard')
-      discard.focus()
-      discard.blur()
-      discard.remove()
+      const dismissible = button('dismissible')
+      dismissible.focus()
+      dismissible.blur()
+      // Removed in the same event as the blur, by a render that leaves the panes as they are.
+      void act(() => { dismiss.current!() })
+      expect(dismissible.isConnected).toBe(false)
       await endOfEvent()
 
       await act(() => { handle.current!.select(null) })
@@ -838,24 +857,24 @@ describe('MasterDetail pane switch', () => {
       expect(document.activeElement).toBe(container.querySelector('.md-master'))
     })
 
-    it('leaves the focus on a control outside the panes', () => {
+    it('leaves the focus on a control outside the panes', async () => {
       const handle: ScreenProps['handle'] = { current: null }
       hideThePaneNotShown()
       render(html`<${Screen} loads linked="b" handle=${handle} />`, { container })
       const outside = switchButton('Rows')
       outside.focus()
 
-      handle.current!.load()
+      await act(() => { handle.current!.load() })
       expect(shownPane()).toBe('detail')
       expect(document.activeElement).toBe(outside)
     })
 
     // The focus went from the detail to a control elsewhere, and that control
     // went away: the pane hidden later is not where the focus was.
-    it('leaves the focus nowhere when it was last outside the panes', () => {
+    it('leaves the focus nowhere when it was last outside the panes', async () => {
       const handle: ScreenProps['handle'] = { current: null }
       render(html`<${Screen} initial="a" handle=${handle} />`, { container })
-      button('row-a').click()
+      await browserClick(button('row-a'))
       expect(shownPane()).toBe('detail')
       hideThePaneNotShown()
 
@@ -865,20 +884,20 @@ describe('MasterDetail pane switch', () => {
       outside.focus()
       outside.remove()
 
-      handle.current!.select(null)
+      await act(() => { handle.current!.select(null) })
       expect(shownPane()).toBe('master')
       expect(document.activeElement).toBe(document.body)
     })
 
     // The detail hears the click before the control does: the list is not
     // shown in between, which would take the focus off the control.
-    it('keeps the focus on a control of the detail that selects another item, after a link', () => {
+    it('keeps the focus on a control of the detail that selects another item, after a link', async () => {
       render(html`<${Screen} linked="b" />`, { container })
       hideThePaneNotShown()
 
       const related = button('related')
       related.focus()
-      related.click()
+      await browserClick(related)
 
       expect(shownPane()).toBe('detail')
       expect(button('detail').textContent).toBe('Detail of a')

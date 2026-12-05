@@ -9,7 +9,34 @@ import { toHaveNoViolations } from 'jest-axe'
 // passed (taken from either end, so no file in the remainder is the cause) and
 // the 48-file set failed. Vitest's own per-test limit stays at its 5s default;
 // this raises only the poll budget.
-configure({ asyncUtilTimeout: 5000 })
+//
+// WORKAROUND: React Testing Library ends every waitFor and findBy* by waiting
+// for a zero-delay timer, so that promises still in flight settle before it
+// returns. It calls the global setTimeout and advances fake time itself only
+// for jest's fake timers. After vi.useFakeTimers() that timer never fires and
+// the wait never ends (testing-library/react-testing-library#1197). The same
+// wait is made here on the timer as it was before any test replaced it.
+// Remove asyncWrapper when the library recognises vitest's fake timers.
+const realSetTimeout = globalThis.setTimeout
+configure({
+  asyncUtilTimeout: 5000,
+  asyncWrapper: async (callback) => {
+    const actEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT
+    globalThis.IS_REACT_ACT_ENVIRONMENT = false
+    try {
+      const result = await callback()
+      await new Promise<void>((resolve) => { realSetTimeout(resolve, 0) })
+      return result
+    } finally {
+      globalThis.IS_REACT_ACT_ENVIRONMENT = actEnvironment
+    }
+  },
+})
+
+declare global {
+  // React reads this to tell a test from a page: in a test it warns about updates made outside act().
+  var IS_REACT_ACT_ENVIRONMENT: boolean | undefined
+}
 
 // Wire jest-axe's `toHaveNoViolations` matcher into Vitest's `expect`.
 // Lets `*.a11y.test.ts` files call `expect(await axe(node)).toHaveNoViolations()`.

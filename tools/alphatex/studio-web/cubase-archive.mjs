@@ -13,6 +13,20 @@ export class UnreadableLayout extends CubaseProjectError {
   constructor(message) { super('unreadable_layout', message) }
 }
 
+// Bytes of one chunk that a reader has taken for itself. Claiming a range
+// that holds any byte already taken refuses it, after taking the range's bytes
+// up to that byte, so however ranges overlap each byte is looked at once.
+export function byteClaims(origin, size, refusal) {
+  let claimed = null
+  return (start, end) => {
+    claimed ??= new Uint8Array(size)
+    const from = start - origin, to = end - origin
+    const overlap = claimed.subarray(from, to).indexOf(1)
+    claimed.fill(1, from, overlap === -1 ? to : from + overlap)
+    if (overlap !== -1) throw new UnreadableLayout(refusal)
+  }
+}
+
 export class Reader {
   constructor(bytes, start = 0, end = bytes.byteLength) {
     this.bytes = bytes
@@ -57,6 +71,11 @@ export class Reader {
 // Class names are ASCII identifiers. Reading one backwards stops at the first
 // byte that cannot belong to such a name.
 const classNameByte = byte => byte > 0x20 && byte < 0x7f
+// Cubase's longest class name is under 50 bytes and its classes declare at
+// most a few bases. Bounding both bounds the work of reading an object's
+// header, which callers that claim bytes read before claiming them.
+const maxClassName = 255
+const maxBases = 8
 
 // An archive token is one of:
 //   all ones minus one  declares a base class; the object's own token follows
@@ -89,7 +108,9 @@ export function archiveReader(chunk, width) {
     return known.value
   }
   function declaration(input) {
-    const name = input.string()
+    const size = input.u32()
+    if (size > maxClassName) throw new UnreadableLayout('Invalid Cubase class name')
+    const name = input.text(size)
     const version = Number(input.number(2))
     return { name, version }
   }
@@ -129,7 +150,9 @@ export function archiveReader(chunk, width) {
   return function next(input) {
     const start = input.pos
     let token = input.number(width)
-    while (token === inline - 1n) {
+    let bases = 0
+    for (; token === inline - 1n; bases++) {
+      if (bases === maxBases) throw new UnreadableLayout('Invalid Cubase class declaration')
       declaration(input)
       token = input.number(width)
     }
@@ -139,6 +162,8 @@ export function archiveReader(chunk, width) {
       classes.set(at, { value: type })
       return { ...type, at, body: input.block(Number(input.number(width))) }
     }
+    // Base classes are declared only in front of a new object.
+    if (bases) throw new UnreadableLayout('Invalid Cubase class declaration')
     const at = origin + Number(token)
     if (at >= start) throw new UnreadableLayout('Unknown Cubase object reference')
     const object = new Reader(bytes, at, start)

@@ -58,7 +58,7 @@ related: ["curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside", "#572
 
 - 열쇠는 짧은 낱말 글자 그대로다. 값은 그 낱말이 `contains_query_term_ci` 로 걸리는 행 번호의 정렬된 배열이다.
 - 질의가 처음 보는 짧은 낱말이면 기억 전체를 한 번 훑어 표에 넣는다. 같은 낱말은 다시 훑지 않는다.
-- 행의 소문자 글은 색인을 만들 때 한 번 만든다. 비교마다 새로 만들지 않는다.
+- 판정은 지금과 같은 `String_util.contains_query_term_ci` 다. 비교 한 번의 비용은 그대로이고 횟수만 준다.
 
 ### 3.2 질의 하나
 

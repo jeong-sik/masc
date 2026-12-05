@@ -73,7 +73,10 @@ val classify_workspace_query :
     search, branches, worktrees, log, blame and diff refuse it with 501
     [workspace_keeper_git_not_run] before any git runs, and its tree carries
     no diff badges. Its tree and files are still read as files. [false] for a
-    sandbox Keeper's tree too: its files live in the sandbox, not on the host. *)
+    sandbox Keeper's tree too: its files live in the sandbox, not on the host.
+    There a blame or diff first lists the file's earlier contents it reads,
+    and answers 409 [workspace_history_not_in_checkout] without running when
+    the checkout was cloned without some of them. *)
 val host_runs_git :
   [< `Project
   | `Repository of string
@@ -407,6 +410,19 @@ module For_testing_sandbox_git : sig
 
   (** Git's output as the host runner gives it: lines, empty ones dropped. *)
   val git_output_lines : string -> string list
+
+  (** The [git rev-list] arguments that list the earlier contents of a file
+      a sandbox blame reads; the file's pathspec follows them. *)
+  val blame_history_args : string list
+
+  (** The same for a sandbox diff of [base_ref] or [commit], as the diff
+      route reads its parameters. [Error] where the route refuses them. *)
+  val diff_history_args :
+    base_ref:string option -> commit:string option -> (string list, string) result
+
+  (** Whether [git rev-list --missing=print]'s lines name an object the
+      checkout does not hold. *)
+  val history_missing : string list -> bool
 
   (** The finder's answer from a sandbox listing: every file vetted, paths
       relative to [base]. [Error] when the checkout itself names a secret. *)

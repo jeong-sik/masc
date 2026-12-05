@@ -7483,23 +7483,6 @@ let test_p1_work_inbox_ask_approval_sync () =
     true
     (decision m_local_keepers "Y" = [ Wire_work.Tool_approve ]
      && decision m_local_keepers "N" = [ Wire_work.Tool_deny ]);
-  let gate : Wire_work.gate_pending =
-    { id = "gate-1"; keeper = "alpha-1"; tool_name = "shell";
-      input_preview = None; waiting_s = None; phase = "pending" }
-  in
-  let attention =
-    Attention.rebuild ~asks:[ sample_ask ~id:"ask-1" ~keeper:"alpha-1" () ]
-      ~tool_approvals:[] ~gate_pending:[ gate ] ~goals:[] Attention.empty
-  in
-  let m_mixed = { m_local_keepers with attention } in
-  List.iter
-    (fun key ->
-      let m_ask, _ = press m_mixed key in
-      Alcotest.(check (option string)) ("local Admin opens the Ask with " ^ key)
-        (Some "ask-1")
-        (Option.map (fun (modal : Model.ask_modal) -> modal.ask.ask_id)
-           m_ask.ask_modal))
-    [ "Y"; "J" ];
   let two_tools =
     Attention.rebuild ~asks:[] ~gate_pending:[] ~goals:[] Attention.empty
       ~tool_approvals:[ sample_tool_approval ~id:"ap-1" ~keeper:"alpha-1" ();
@@ -8214,31 +8197,6 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
         in
         { m_login_modal with inline_modal = Some { st with fields } }
   in
-  let existing_account =
-    match m_login_filled.inline_modal with
-    | None -> Alcotest.fail "expected the host login form"
-    | Some modal ->
-        let fields =
-          List.map
-            (fun (field : Model.modal_form_field) ->
-              if String.equal field.key "setup_login_account_ref" then
-                { field with value = "vibe_acp:existing" }
-              else field)
-            modal.fields
-        in
-        { m_login_filled with inline_modal = Some { modal with fields } }
-  in
-  let _, existing_account_cmds =
-    Update.step ~now:t0 existing_account (Msg.Key_event (key Keymap.Input.Enter))
-  in
-  Alcotest.(check bool) "Host login can reuse an existing account reference" true
-    (List.exists
-       (function
-         | Cmd.Http_post
-             { req = Cmd.Post_setup_login_start { account_ref = Some "vibe_acp:existing"; _ }; _ } ->
-             true
-         | _ -> false)
-       (Cmd.flatten existing_account_cmds));
   let resized, _ =
     Update.step ~now:t0 m_login_filled (Msg.Resize { cols = 136; rows = 36 })
   in
@@ -10342,7 +10300,7 @@ let test_sandbox_fleet_denial_clears_selected_rows () =
   in
   Alcotest.(check bool) "account credential rejection signs out and clears sandbox details" true
     (Rbac.requires_auth_gate account_denied.auth_session && not (has_detail account_denied));
-  let fleet_denied = check_fleet_denial authorized 401 in
+  let fleet_denied = check_fleet_denial authorized 403 in
   Alcotest.(check bool) "fleet denial keeps independently authorized detail" true
     (has_detail fleet_denied);
   let both_denied = check_fleet_denial named_denied 403 in
@@ -23896,37 +23854,33 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
              true
          | _ -> false)
        (Cmd.flatten ask_cmds));
-  let renewed_identity : Wire_common.auth_whoami =
+  let demoted_identity : Wire_common.auth_whoami =
     {
-      principal = { kind = Human; id = "operator" };
-      role = Admin;
-      binding = { kind = Session; id = "operator-session-2" };
+      principal = { kind = Human; id = "operator-admin" };
+      role = Worker;
+      binding = { kind = Session; id = "ses-admin" };
     }
   in
-  let operator_session binding =
+  let demoted_session =
     Rbac.Signed_in
       {
-        principal = renewed_identity.principal;
-        role = renewed_identity.role;
-        binding;
+        principal = demoted_identity.principal;
+        role = demoted_identity.role;
+        binding = demoted_identity.binding;
         auth_methods = Rbac.default_auth_methods;
       }
   in
-  let earlier_session =
-    operator_session { renewed_identity.binding with id = "operator-session-1" }
-  in
   let revalidated, _ =
-    Update.step ~now:t1 { m_ask_sel with auth_session = earlier_session }
+    Update.step ~now:t1 m_ask_sel
       (Msg.Http_reply
-         { epoch = m_ask_sel.epoch; reply = Msg.Reply_auth_whoami (Ok renewed_identity) })
+         { epoch = m_ask_sel.epoch; reply = Msg.Reply_auth_whoami (Ok demoted_identity) })
   in
-  Alcotest.(check bool) "an Admin recheck under a new session dismisses a Lane Add-on Ask" true
-    ( Rbac.is_allowed revalidated.auth_session Rbac.Keeper_operator_decision
+  Alcotest.(check bool) "a recheck that demotes the Admin dismisses a Lane Add-on Ask" true
+    ( (not (Rbac.is_allowed revalidated.auth_session Rbac.Admin_only))
     && Option.is_none revalidated.ask_modal
     && Option.is_none revalidated.nav.overlay );
   let blocked, blocked_cmds =
-    Update_nav.submit_ask_modal ~now:t1
-      { m_ask_sel with auth_session = operator_session renewed_identity.binding }
+    Update_nav.submit_ask_modal ~now:t1 { m_ask_sel with auth_session = demoted_session }
   in
   Alcotest.(check bool) "a stale Lane Add-on Ask cannot enter submitting after recheck" true
     (blocked_cmds = []

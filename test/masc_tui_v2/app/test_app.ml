@@ -3553,7 +3553,7 @@ let test_bus_key_hash_and_stream_frames () =
        {|{"ok":false,"ready":true,"status":"degraded","version":"0.1.0"}|});
   Alcotest.(check bool) "health ok=true ready=true is ready" true
     (Cmd_executor.is_health_body_ready
-       {|{"ok":true,"ready":true,"status":"ok","version":"0.1.0"}|})
+       {|{"ok":true,"ready":true,"status":"ok","version":"0.1.0","account_mode":"Multi_account"}|})
 
 let test_setup_login_stream_error_and_single_delivery () =
   let sse_frame json = "data: " ^ json ^ "\n\n" in

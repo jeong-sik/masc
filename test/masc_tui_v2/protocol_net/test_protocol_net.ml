@@ -57,6 +57,7 @@ let test_wire_common () =
       {|{
         "server": "masc",
         "version": "0.78.0",
+        "account_mode": "Multi_account",
         "live": true,
         "ready": true,
         "phase": "ready"
@@ -74,6 +75,7 @@ let test_wire_common () =
       {|{
         "server": "masc",
         "version": "0.78.0",
+        "account_mode": "Multi_account",
         "release_version": "0.78.0",
         "build": { "release_version": "0.78.0", "git_commit": "b8a5dbeb", "runtime_instance_id": "srv-84bc6b04" },
         "health_detail": "full",
@@ -97,7 +99,9 @@ let test_wire_common () =
   | Wire_common.Public_health -> Alcotest.fail "expected Full_health");
   (* Reject full /health that omits effective_masc_root rather than fabricating *)
   let missing_root =
-    parse_json {|{ "version": "0.78.0", "paths": { "effective_base_path": "/srv/masc" } }|}
+    parse_json
+      {|{ "version": "0.78.0", "account_mode": "Multi_account",
+          "paths": { "effective_base_path": "/srv/masc" } }|}
   in
   ignore (expect_err "reject missing masc_root" (Wire_common.decode_server_health missing_root) : string);
   (* Health declares the identity API. The host public response omits account_mode. *)

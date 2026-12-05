@@ -439,6 +439,18 @@ test('an event keeps its layer, and the one on the higher layer is drawn over th
   assert.ok(order[0][0] < order[1][0], JSON.stringify(order))
   listedView.lanes.onpointermove({ clientX: 700 * scale, clientY: 20 })
   assert.match(listedView.readout.textContent, /b\.wav/)
+  // A muted part lies under the event it overlaps, as Cubase draws it, even
+  // on a higher layer.
+  const mutedOver = song(4, {}, audioTrack(w => [
+    () => w.audio(0, 2 * second, 0, () => w.clip('A', 'a.wav')),
+    () => w.a.object('MAudioPartEvent', () => {
+      w.place(480, 960, 0, 2)
+      w.a.object('MAudioPart', () => { w.a.put(string('Takes'), uint(0)); w.a.ref(w.conductor.tempo); w.a.ref(w.conductor.signatures); w.a.put(uint(0)) })
+      w.partTail({ layer: 1 })
+    }),
+  ]))
+  const under = paintCalls(mutedOver).boxes
+  assert.ok(under[0][0] > under[1][0], JSON.stringify(under))
   // A layer that could not be read is taken as on top.
   assert.deepEqual(stacked([{ layer: 2 }, { layer: null }, { layer: -1 }, { layer: 2 }]).map(e => e.layer), [-1, 2, 2, null])
 })

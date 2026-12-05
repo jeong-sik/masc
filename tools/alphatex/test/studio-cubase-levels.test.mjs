@@ -115,14 +115,33 @@ test('a part lies where its own layer puts it, a muted event on top reads no fil
     () => w.audio(0, second, 0, clip(w, 'gone.wav'), { muted: true }),
   ])
   // The part whose layer is unknown plays the take's file, which is read for
-  // the half where the take is alone: the first half still gives no level.
+  // the half where the take is alone: the first half still gives no level,
+  // and the part is named.
   const { root, id } = await project(t, [part(3), part(1), part(null, 'loud.wav'), unreadable, hidden])
   const reads = await Promise.all([0, 1, 2, 3, 4].map(track => levels(root, id, track, 0, 960, 2)))
   assert.deepEqual(reads.map(read => [peaks(read), read.unread]), [
     [[-18.1, -6], []], [[-6, -6], []],
-    [['unread', -6], [{ file: 'loud.wav', status: 'details' }]], [['unread', 'unread'], [{ file: 'quiet.wav', status: 'details' }]],
+    [['unread', -6], [{ part: 'Takes', status: 'details' }]], [['unread', 'unread'], [{ file: 'quiet.wav', status: 'details' }]],
     [[null, null], []],
   ])
+})
+
+test('a part on top covers its whole window, also where no event of it plays, and a muted part covers nothing', async t => {
+  // As Cubase mixed a copied project: a part moved to the front over a take,
+  // its window reaching past its one event, and then the same part muted.
+  const over = muted => (w, clip) => w.track('MAudioTrackEvent', 'Over', [
+    () => w.audio(0, second, 0, clip(w, 'loud.wav')),
+    () => w.a.object('MAudioPartEvent', () => {
+      w.place(0, 960, 0, muted ? 2 : 0)
+      w.a.object('MAudioPart', () => {
+        w.a.put(string('Takes'), uint(0)); w.a.ref(w.conductor.tempo); w.a.ref(w.conductor.signatures); w.a.put(uint(1))
+        w.audio(0, half, 0, clip(w, 'quiet.wav'))
+      })
+      w.partTail({ layer: 1 })
+    }),
+  ])
+  const { root, id } = await project(t, [over(false), over(true)])
+  assert.deepEqual(await Promise.all([0, 1].map(async track => peaks(await levels(root, id, track, 0, 960, 2)))), [[-18.1, null], [-6, -6]])
 })
 
 test('an audio part plays its events only within its window, and a muted part or event in it plays none', async t => {

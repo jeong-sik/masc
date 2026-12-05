@@ -211,9 +211,11 @@ export function partEventLayer(body, midi, next, width, claim) {
 // The order events lie in, bottom first: by layer, then by their place in
 // the list, a later one higher. An event whose layer could not be read
 // (null) is taken as on top, above any layer Cubase stores, so nothing it
-// may hide is taken as sounding. Markers hold no layer and keep their order.
-const unknownLayer = 2 ** 31
-export const stackLayer = event => event.layer ?? unknownLayer
+// may hide is taken as sounding. A muted audio part covers nothing, and
+// Cubase draws it under the events it overlaps: it lies below any layer.
+// Markers hold no layer and keep their order.
+const unknownLayer = 2 ** 31, mutedPartLayer = -(2 ** 31) - 1
+export const stackLayer = event => event.type === 'audio-part' && event.muted ? mutedPartLayer : event.layer ?? unknownLayer
 export function stacked(items, eventOf = item => item) {
   return items.map((item, index) => ({ item, index, layer: stackLayer(eventOf(item)) }))
     .sort((a, b) => a.layer - b.layer || a.index - b.index).map(({ item }) => item)

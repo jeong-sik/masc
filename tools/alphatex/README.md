@@ -413,7 +413,8 @@ differ. Tracks and events take their colors from the project's event colors,
 and a track without a color of its own is drawn grey, as Cubase draws it. Its fades are drawn as lines, and
 its wave is drawn at the volume its event volume and fades give it. A muted
 event is drawn grey. Overlapping events are drawn as Cubase stacks them, the
-one that plays on top. Pointing at an event shows its bar position, clock time
+one that plays on top; a muted audio part is drawn under the events it
+overlaps, as it covers none of them. Pointing at an event shows its bar position, clock time
 and, for audio, its file, length, volume and fade lengths, or for a MIDI part
 its note count and lowest and highest note, named as Cubase names them (middle
 C is C3). Chord

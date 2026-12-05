@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import tomllib
 import unittest
 
 MASC = Path(sys.argv.pop(1)).resolve()
@@ -208,9 +209,11 @@ class ConfigSetCommand(unittest.TestCase):
                       "--base-path", str(base))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(runtime_toml(base).is_file(), "the config root was not seeded")
-        written = runtime_toml(base).read_text()
-        self.assertIn("[autonomous]\nenabled = false", written)
-        self.assertIn("[otel]\nenabled = false", written)
+        # The seed has its own notes inside each table, so the values are read
+        # as TOML, not found by their layout.
+        written = tomllib.loads(runtime_toml(base).read_text())
+        self.assertIs(written["autonomous"]["enabled"], False)
+        self.assertIs(written["otel"]["enabled"], False)
         self.assertIn("autonomous.enabled", result.stdout)
 
     def test_a_second_run_changes_nothing(self):

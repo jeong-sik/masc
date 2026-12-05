@@ -29,6 +29,19 @@ type row = { name : string; scoping_labels : scoping_labels option }
 (** Malformed, duplicate, incomplete or conflicting labels project to [None],
     while every validated guest identity remains present in the inventory. *)
 
+type apple_state =
+  | Apple_running
+  | Apple_stopped
+  | Apple_other_state of string
+  | Apple_state_unreported
+(** What one Apple listing row says its container is doing, from
+    [status.state]. A state other than running or stopped is kept as written.
+    The state is read for display: it never filters a row or decides a
+    guest's presence. *)
+
+val apple_state_of_row : (string * Yojson.Safe.t) list -> apple_state
+(** The state one listing row's fields report. *)
+
 type t
 (** Complete unfiltered decoded inventory. This value is an observation, not
     mutation authority or evidence that a process completed successfully. *)
@@ -41,6 +54,10 @@ val rows : t -> row list
 val presence : guest_name:string -> t -> (presence, presence_error) result
 (** Exact name comparison over all identities. A blank requested name is an
     error; foreign or malformed scoping labels never filter an existing guest. *)
+
+val apple_state : guest_name:string -> t -> apple_state option
+(** The state the listing reported for the guest of this exact name, or [None]
+    when no row names it. *)
 
 val invalid_inventory_message : invalid_inventory -> string
 (** Bounded diagnostic with no inventory content. *)

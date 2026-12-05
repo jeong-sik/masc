@@ -40,6 +40,12 @@ type scoping_labels = Json.scoping_labels =
   }
 
 type row = Json.row = { name : string; scoping_labels : scoping_labels option }
+
+type apple_state = Json.apple_state =
+  | Apple_running
+  | Apple_stopped
+  | Apple_other_state of string
+  | Apple_state_unreported
 type t = Json.t
 
 let inventory_of_apple_json raw =
@@ -47,6 +53,7 @@ let inventory_of_apple_json raw =
 ;;
 
 let rows = Json.rows
+let apple_state = Json.apple_state
 
 let presence ~guest_name inventory =
   Json.presence ~guest_name inventory

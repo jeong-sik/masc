@@ -6,11 +6,11 @@
     its rows; an ask with no question to show gets one line saying so in
     place of the question.
 
-    The card is three quarters as wide as [rect], held between 66 and 96
-    columns, and four rows shorter than [rect], held between 16 and 32 rows.
-    It is never wider than [rect] less two columns or taller than [rect] less
-    two rows. Draws nothing when the model has no ask open or the card's
-    rectangle is empty. *)
+    The card's width is three quarters of [rect]'s, raised to 66 columns and
+    capped at 96, then capped at [rect]'s width less two. Its height is
+    [rect]'s less four rows, raised to 16 and capped at 32, then capped at
+    [rect]'s height less two. Neither goes below zero. Draws nothing when the
+    model has no ask open or the card's rectangle is empty. *)
 
 open Masc_tui_core
 open Masc_tui_term

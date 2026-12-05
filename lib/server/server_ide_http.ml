@@ -111,11 +111,11 @@ let file_activity_json ~codebase ~repo_id ~file_path ~window_hours =
   let tally = Keeper_tool_call_log.file_change_tally ~window_hours () in
   let changes =
     Keeper_tool_call_file_change.for_repo_file
-      ~repo_id ~relative_path:file_path tally.changes
+      ~repo_id ~codebase:(Some codebase) ~relative_path:file_path tally.changes
   in
   let incomplete =
     Keeper_tool_call_file_change.unreadable_for_repo_file
-      ~repo_id ~relative_path:file_path tally.unreadable_rows
+      ~repo_id ~codebase:(Some codebase) ~relative_path:file_path tally.unreadable_rows
   in
   let count_reason reason =
     List.fold_left
@@ -162,19 +162,26 @@ let file_activity_json ~codebase ~repo_id ~file_path ~window_hours =
     ]
 ;;
 
-let repository_activity_json ~repo_id ~window_hours =
+(* A write belongs to the repository by its recorded attribution, joined on
+   the catalog URL's canonical form, or, for a row attributed nowhere, by its
+   [repos/<id>/] path (#57318). *)
+let repository_activity_json ~repo_id ~codebase ~window_hours =
   (* The fleet tally advances its shared ledger cursor once, independent of
      roster size or assignment. No keeper-specific scan or row cap. *)
   let tally = Keeper_tool_call_log.file_change_tally ~window_hours () in
-  let in_repo = function
-    | Keeper_tool_call_file_change.In_repo location -> String.equal location.repo_id repo_id
-    | In_bundle _ | At_absolute_path _ | On_endpoint _ -> false in
-  let changes = List.filter (fun (row : Keeper_tool_call_file_change.t) -> in_repo row.location) tally.changes in
-  let incomplete, unattributed = List.fold_left (fun (known, unknown) row ->
-      match row.Keeper_tool_call_file_change.ur_location with
-      | None -> known, unknown + 1
-      | Some location -> known + (if in_repo location then 1 else 0), unknown)
-      (0, 0) tally.unreadable_rows in
+  let changes = Keeper_tool_call_file_change.in_repository ~repo_id ~codebase tally.changes in
+  let incomplete =
+    List.length
+      (Keeper_tool_call_file_change.unreadable_in_repository ~repo_id ~codebase
+         tally.unreadable_rows)
+  in
+  let unattributed =
+    List.length
+      (List.filter
+         (fun (row : Keeper_tool_call_file_change.unreadable_row) ->
+           Option.is_none row.ur_location && Option.is_none row.ur_address)
+         tally.unreadable_rows)
+  in
   `Assoc ["repo_id", `String repo_id; "window_hours", `Float window_hours;
           "changes", `List (List.map Keeper_tool_call_file_change.to_json changes);
           "incomplete", `Int incomplete; "unattributed", `Int unattributed]
@@ -492,9 +499,10 @@ let add_routes router =
             Http.Response.json_value ~status:`Not_found ~request (json_error detail) reqd
           | Error (`Ambiguous detail) ->
             Http.Response.json_value ~status:`Conflict ~request (json_error detail) reqd
-          | Ok _ ->
+          | Ok (repository : Repo_manager_types.repository) ->
+            let codebase = Agent_observation.canonical_url_of_remote repository.url in
             let data = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-              repository_activity_json ~repo_id ~window_hours) in
+              repository_activity_json ~repo_id ~codebase ~window_hours) in
             Http.Response.json_value ~compress:true ~request (json_ok data) reqd)
   (* Same data, same gate as [/api/v1/keepers/:name/file-changes]: every
      row carries the exact text a keeper wrote (before/after strings, whole

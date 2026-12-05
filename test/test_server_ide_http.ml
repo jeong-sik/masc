@@ -603,6 +603,49 @@ let test_repository_activity_covers_all_writers () =
       (dispatch router (http_request ~meth:`GET ~path ()))))
 ;;
 
+(* A Keeper that cloned its repository into a folder of its own writes under
+   that folder; the attribution recorded with the call names the repository
+   (#57318). The route places the write by that attribution, at the path it
+   measured, and a [repos/<id>/] path the attribution contradicts does not
+   place it. *)
+let test_repository_activity_reads_the_recorded_attribution () =
+  with_ide_server (fun ~base_path ~state:_ ~router ~fx ->
+    let repository = repository_fixture ~id:"masc" ~url:masc_remote ~local_path:base_path in
+    (match Repo_store.save_all ~base_path [repository] with Ok () -> () | Error e -> fail e);
+    Masc.Keeper_tool_call_log.init ~base_path ();
+    let store = match Masc.Keeper_tool_call_log.store () with
+      | Some store -> store | None -> fail "tool-call store was not initialized" in
+    Fun.protect ~finally:(fun () ->
+      Dated_jsonl.prepare_for_directory_removal store;
+      Masc.Keeper_tool_call_log.reset_for_testing ()) (fun () ->
+    let append ~keeper ~target_path ~codebase =
+      Dated_jsonl.append store
+        (`Assoc ["ts", `Float (Unix.gettimeofday ()); "keeper", `String keeper;
+          "route_evidence", `Assoc ["descriptor_id", `String "agent.edit_file"];
+          "action_radius", `Assoc ["target_path", `String target_path];
+          "disposition", `String "completed";
+          "input", `Assoc ["file_path", `String "lib/a.ml"; "old_string", `String "old";
+                           "new_string", `String "new"];
+          "tool_observation", `Assoc
+            ["attribution", `Assoc ["kind", `String "addressed"; "codebase", `String codebase;
+                                    "path", `String "lib/a.ml"; "checkout", `Null];
+             "turn_ref", `String "trace-1#2"; "declared_progress", `Null]]) in
+    append ~keeper:"own-clone" ~target_path:"masc/lib/a.ml" ~codebase:"github.com_jeong-sik_masc";
+    append ~keeper:"elsewhere" ~target_path:"repos/masc/lib/a.ml" ~codebase:"github.com_jeong-sik_wkbl";
+    let admin = Masc_test_rbac_fixture.admin_headers fx in
+    let response = dispatch router (http_request ~meth:`GET ~headers:admin
+      ~path:"/api/v1/ide/repository-activity?repo_id=masc&window_hours=24" ()) in
+    check_status "repository activity" 200 response;
+    let changes = response |> response_body |> Yojson.Safe.from_string
+                  |> Json.member "data" |> Json.member "changes" |> Json.to_list in
+    check (list string) "the write its attribution places here" ["own-clone"]
+      (List.map (fun row -> row |> Json.member "keeper" |> Json.to_string) changes);
+    let location = List.hd changes |> Json.member "location" in
+    check string "located in the repository" "repo" (location |> Json.member "kind" |> Json.to_string);
+    check string "at the path the attribution measured" "lib/a.ml"
+      (location |> Json.member "path" |> Json.to_string)))
+;;
+
 let test_repository_activity_needs_no_canonical_remote () =
   with_ide_server (fun ~base_path ~state:_ ~router ~fx ->
     let local_remote = "/srv/git/local-masc" in
@@ -833,6 +876,8 @@ let () =
             test_repository_activity_covers_all_writers
         ; test_case "repository activity needs no canonical remote" `Quick
             test_repository_activity_needs_no_canonical_remote
+        ; test_case "repository activity reads the recorded attribution" `Quick
+            test_repository_activity_reads_the_recorded_attribution
         ; test_case "GET file activity requires file path" `Quick
             test_get_file_activity_requires_a_file_path
         ; test_case "GET file activity rejects invalid window" `Quick

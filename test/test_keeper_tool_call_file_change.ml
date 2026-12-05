@@ -250,7 +250,7 @@ let test_a_change_on_a_named_endpoint_is_not_a_change_of_the_keepers_clone () =
    | Change.At_absolute_path { path } -> failf "expected On_endpoint, got absolute %s" path);
   let own = change_of (row input) in
   let of_this_file =
-    Change.for_repo_file ~repo_id:"masc"
+    Change.for_repo_file ~repo_id:"masc" ~codebase:None
       ~relative_path:"test/test_keeper_tool_call_file_change.ml"
   in
   check int "the keeper's own edit is a change of the repository file" 1
@@ -268,7 +268,7 @@ let test_a_change_on_a_named_endpoint_is_not_a_change_of_the_keepers_clone () =
   check int "the over-budget row is unreadable" 1 (List.length tally.Change.unreadable_rows);
   check int "and is not an unreadable change of the repository file" 0
     (List.length
-       (Change.unreadable_for_repo_file ~repo_id:"masc"
+       (Change.unreadable_for_repo_file ~repo_id:"masc" ~codebase:None
           ~relative_path:"test/test_keeper_tool_call_file_change.ml" tally.Change.unreadable_rows));
   (* The writer states a name or null. Anything else is not placed anywhere. *)
   let with_radius_endpoint value =
@@ -664,7 +664,7 @@ let test_repo_file_filter_is_exact_and_preserves_order () =
   in
   let changes = (Change.classify_all rows).Change.changes in
   let filtered =
-    Change.for_repo_file ~repo_id:"masc" ~relative_path:"bin/a.ml" changes
+    Change.for_repo_file ~repo_id:"masc" ~codebase:None ~relative_path:"bin/a.ml" changes
   in
   check (list string) "keepers in source order" [ "alpha"; "delta" ]
     (List.map (fun change -> change.Change.keeper) filtered)
@@ -679,13 +679,97 @@ let test_unreadable_filter_uses_independent_resolved_target () =
   let tally = Change.classify_all rows in
   check int "both rows exceed the inline budget" 2 tally.Change.over_budget;
   let filtered =
-    Change.unreadable_for_repo_file ~repo_id:"masc"
+    Change.unreadable_for_repo_file ~repo_id:"masc" ~codebase:None
       ~relative_path:"bin/a.ml" tally.Change.unreadable_rows
   in
   check int "only the exact resolved target" 1 (List.length filtered);
   match (List.hd filtered).Change.ur_reason with
   | Change.Input_exceeded_log_budget -> ()
   | Change.Malformed detail -> failf "expected log budget, got %s" detail
+;;
+
+(* The attribution the producer recorded when the call committed (#57318):
+   a Keeper that cloned its repository into a folder of its own writes under
+   that folder, so the path alone names no repository. *)
+let masc_codebase = "github.com_jeong-sik_masc"
+
+let attributed ~codebase ~path (row : Yojson.Safe.t) =
+  match row with
+  | `Assoc fields ->
+    `Assoc
+      (fields
+       @ [ ( "tool_observation"
+           , `Assoc
+               [ ( "attribution"
+                 , `Assoc
+                     [ ("kind", `String "addressed"); ("codebase", `String codebase)
+                     ; ("path", `String path); ("checkout", `Null) ] )
+               ; ("turn_ref", `String "trace-1#2")
+               ; ("declared_progress", `Null) ] ) ])
+  | _ -> fail "a row is an object"
+
+let test_a_recorded_attribution_places_the_change () =
+  let rows =
+    [ attributed ~codebase:masc_codebase ~path:"lib/a.ml"
+        (row ~keeper:"own-clone" ~target_path:"masc/lib/a.ml" (edit_input ~before:"a" ~after:"b" ()))
+    ; attributed ~codebase:"github.com_jeong-sik_wkbl" ~path:"lib/a.ml"
+        (row ~keeper:"path-says-masc" ~target_path:"repos/masc/lib/a.ml"
+           (edit_input ~before:"c" ~after:"d" ()))
+    ; row ~keeper:"legacy" ~target_path:"repos/masc/lib/a.ml" (edit_input ~before:"e" ~after:"f" ())
+    ; row ~keeper:"scratch" ~target_path:"masc/lib/a.ml" (edit_input ~before:"g" ~after:"h" ())
+    ]
+  in
+  let changes = (Change.classify_all rows).Change.changes in
+  check (list (option string)) "the recorded addresses"
+    [ Some masc_codebase; Some "github.com_jeong-sik_wkbl"; None; None ]
+    (List.map
+       (fun change -> Option.map Agent_observation.Code_address.codebase change.Change.address)
+       changes);
+  let placed = Change.in_repository ~repo_id:"masc" ~codebase:(Some masc_codebase) changes in
+  check (list string) "the attributed write and the legacy path, not the path the address contradicts"
+    [ "own-clone"; "legacy" ] (List.map (fun change -> change.Change.keeper) placed);
+  (match (List.hd placed).Change.location with
+   | Change.In_repo { repo_id; relative_path } ->
+     check string "the repository" "masc" repo_id;
+     check string "the path the attribution measured" "lib/a.ml" relative_path
+   | Change.In_bundle _ | Change.At_absolute_path _ | Change.On_endpoint _ ->
+     fail "a placed change is located in the repository");
+  check (list string) "a catalog URL with no canonical form places legacy paths only"
+    [ "legacy" ]
+    (List.map (fun change -> change.Change.keeper)
+       (Change.in_repository ~repo_id:"masc" ~codebase:None changes));
+  check (list string) "the file filter follows the same rule" [ "own-clone"; "legacy" ]
+    (List.map (fun change -> change.Change.keeper)
+       (Change.for_repo_file ~repo_id:"masc" ~codebase:(Some masc_codebase)
+          ~relative_path:"lib/a.ml" changes))
+;;
+
+let test_an_incomplete_row_is_placed_by_its_attribution () =
+  let tally =
+    Change.classify_all
+      [ attributed ~codebase:masc_codebase ~path:"lib/big.ml"
+          (row ~target_path:"masc/lib/big.ml" (`String "oversized input preview"))
+      ; row ~target_path:"masc/lib/big.ml" (`String "another oversized preview")
+      ]
+  in
+  check int "both rows exceed the inline budget" 2 tally.Change.over_budget;
+  check int "only the attributed one belongs to the repository" 1
+    (List.length
+       (Change.unreadable_in_repository ~repo_id:"masc" ~codebase:(Some masc_codebase)
+          tally.Change.unreadable_rows))
+;;
+
+let test_a_malformed_observation_is_unreadable () =
+  match
+    classify
+      (match row (edit_input ~before:"a" ~after:"b" ()) with
+       | `Assoc fields -> `Assoc (fields @ [ ("tool_observation", `String "not an object") ])
+       | _ -> fail "a row is an object")
+  with
+  | Change.Unreadable (Change.Malformed _) -> ()
+  | Change.Unreadable Change.Input_exceeded_log_budget -> fail "expected Malformed"
+  | Change.File_change _ | Change.Not_a_file_change ->
+    fail "a row whose attribution cannot be read is not projected as attributed nowhere"
 ;;
 
 (* A memo call is projected as the comment line the file received, spelled
@@ -828,6 +912,12 @@ let () =
             test_repo_file_filter_is_exact_and_preserves_order
         ; test_case "unreadable filter uses resolved target" `Quick
             test_unreadable_filter_uses_independent_resolved_target
+        ; test_case "a recorded attribution places the change" `Quick
+            test_a_recorded_attribution_places_the_change
+        ; test_case "an incomplete row is placed by its attribution" `Quick
+            test_an_incomplete_row_is_placed_by_its_attribution
+        ; test_case "a malformed observation is unreadable" `Quick
+            test_a_malformed_observation_is_unreadable
         ] )
     ; ( "memo"
       , [ test_case "a memo projects as the comment line the file received" `Quick

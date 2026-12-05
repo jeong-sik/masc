@@ -369,11 +369,17 @@ end
     it, so an offset means the same thing on either surface. *)
 module Comment_page : sig
   (** Where a page starts. [From_offset] counts from the oldest comment;
-      [Latest] is the page that ends at the newest comment; [After_comment]
-      starts right after the named comment, wherever it sits on this read. *)
+      [Latest] is the page that ends at the newest comment when the caller
+      named no start, and the empty page of [comment_tail=0]; [Tail] is the
+      same page when the caller asked for the newest [comment_tail] comments
+      by name; [After_comment] starts right after the named comment, wherever
+      it sits on this read. [Latest] and [Tail] cut the same page. They differ
+      in what the caller said: [Latest] names no place in the thread, [Tail]
+      names the end of it. *)
   type start =
     | From_offset of int
     | Latest
+    | Tail
     | After_comment of Comment_id.t
 
   type request = private
@@ -381,10 +387,11 @@ module Comment_page : sig
     ; limit : int
     }
   (** Built only by {!request_of_args}: a [From_offset] is [>= 0] and
-      [1 <= limit <= Limits.max_comment_page_limit]. For [Latest], [limit] is
-      the [comment_tail] count, or {!Limits.default_comment_page_limit} when
-      the caller named no page at all; a [comment_tail] of [0] gives a
-      [Latest] request with [limit = 0], an empty page beside the post body. *)
+      [1 <= limit <= Limits.max_comment_page_limit]. For [Tail], [limit] is
+      the [comment_tail] count, [1 <= limit <= Limits.max_comment_page_limit].
+      For [Latest], [limit] is {!Limits.default_comment_page_limit} or the
+      [comment_limit] when the caller named no start, and [0] when
+      [comment_tail] is [0]: an empty page beside the post body. *)
 
   type argument =
     | Comment_offset
@@ -428,7 +435,8 @@ module Comment_page : sig
   (** Reads [comment_offset], [comment_limit] (absent:
       {!Limits.default_comment_page_limit}), [comment_tail] and
       [after_comment_id] from a tool call's arguments. With none of the three
-      start arguments the page starts at the newest comment ([Latest]); an
+      start arguments the page starts at the newest comment ([Latest]); a
+      [comment_tail] of [1] or more starts there too and says so ([Tail]); an
       explicit [comment_offset] (including [0]) starts at that offset, so the
       head of a thread is read with [comment_offset=0]. A count or offset that
       is present but is not a JSON integer is refused, so [null], ["abc"],
@@ -474,18 +482,18 @@ module Comment_page : sig
   (** At most [limit] items from where [request] starts: the longest page
       [fits] accepts, [next_offset] included, found by halving ([fits]
       defaults to accepting every page). [comment_id_of] names an item's
-      comment id for an [After_comment] start. A [Latest] page ends at the
-      last item, so the budget trims its oldest items; a page from any other
-      start is trimmed at its end. A page never stops before its first item:
-      an item larger than the budget is delivered whole and the tool-output
-      boundary decides how it travels, so no comment becomes unreadable.
-      Every page returned is one [fits] accepted; the halving finds the
-      longest such page when [fits] stays false once it turns false, which a
-      page whose size grows with each item satisfies. A page read forward
-      grows with each item. A [Latest] page need not: an older item added to
-      it can be the parent of replies already on it, and a reply printed under
-      its parent is shorter than one that names it. Such a page may then hold
-      fewer items than would fit, never more. *)
+      comment id for an [After_comment] start. A [Latest] or [Tail] page ends
+      at the last item, so the budget trims its oldest items; a page from any
+      other start is trimmed at its end. A page never stops before its first
+      item: an item larger than the budget is delivered whole and the
+      tool-output boundary decides how it travels, so no comment becomes
+      unreadable. Every page returned is one [fits] accepted; the halving
+      finds the longest such page when [fits] stays false once it turns false,
+      which a page whose size grows with each item satisfies. A page read
+      forward grows with each item. A [Latest] or [Tail] page need not: an
+      older item added to it can be the parent of replies already on it, and a
+      reply printed under its parent is shorter than one that names it. Such a
+      page may then hold fewer items than would fit, never more. *)
 
   (** Where a page sits in its thread. Both reading surfaces return it, and a
       caller reads it back without parsing the page's text. *)

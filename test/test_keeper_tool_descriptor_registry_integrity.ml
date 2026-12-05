@@ -1355,13 +1355,17 @@ let test_masc_board_descriptions_disambiguate_post_id_flow () =
     schema_property_description get_schema.input_schema "comment_limit"
     |> Option.value ~default:""
   in
+  let comment_tail_description =
+    schema_property_description get_schema.input_schema "comment_tail"
+    |> Option.value ~default:""
+  in
   check_contains
     "masc_board_post_get schema points to list/search first"
     ~sub:"masc_board_list or masc_board_search first"
     get_schema.description;
   check_contains
     "masc_board_post_get schema advertises the newest-first default read"
-    ~sub:"The default read returns the post body and its newest comments"
+    ~sub:"post_id alone returns the post body and its newest comments"
     get_schema.description;
   check_contains
     "masc_board_post_get schema forbids empty args"
@@ -1416,6 +1420,10 @@ let test_masc_board_descriptions_disambiguate_post_id_flow () =
     "masc_board_post_get schema names the two ways to skip read comments"
     ~sub:"pass after_comment_id (the newest one you read) or comment_tail (the newest N)"
     get_schema.description;
+  check_contains
+    "masc_board_post_get tail description says the tail comes without the body"
+    ~sub:"Newest N comments, no post body (0: body only)."
+    comment_tail_description;
   check_contains
     "masc_board_list schema says it returns post_id"
     ~sub:"return post_id values"

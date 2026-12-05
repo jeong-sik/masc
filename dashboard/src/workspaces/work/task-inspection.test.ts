@@ -25,9 +25,15 @@ describe('decodeTaskInspection', () => {
       .toEqual({ observation: 'not_observed' })
   })
 
-  it('takes the answer for the trimmed id, the one the server looked up', () => {
-    expect(decodeTaskInspection(envelope({ observation: 'archive', task: row }), ' task-9 ').observation)
+  it('takes the answer for the id as the server trims it', () => {
+    expect(decodeTaskInspection(envelope({ observation: 'archive', task: row }), ' \ttask-9\r\n').observation)
       .toBe('archive')
+    // OCaml's String.trim leaves a no-break space, so the server looks up the
+    // longer id and answers with it.
+    const longer = '\u00a0task-9'
+    expect(decodeTaskInspection(envelope({ task_id: longer, observation: 'not_observed' }), longer))
+      .toEqual({ observation: 'not_observed' })
+    expect(() => decodeTaskInspection(envelope({ observation: 'archive', task: row }), longer)).toThrow()
   })
 
   it.each([
@@ -41,6 +47,20 @@ describe('decodeTaskInspection', () => {
     ['a deletion with no request time', envelope({ observation: 'deletion_recorded', deletion: { cleanup: 'verified' } })],
     ['a deletion with an unknown cleanup', envelope({
       observation: 'deletion_recorded', deletion: { requested_at: '2026-12-01T00:00:00Z', cleanup: 'pending' },
+    })],
+    ['a deletion whose request time is not an instant', envelope({
+      observation: 'deletion_recorded', deletion: { requested_at: 'last week', cleanup: 'verified' },
+    })],
+    ['a deletion that also carries the task', envelope({
+      observation: 'deletion_recorded', task: row, deletion: { requested_at: '2026-12-01T00:00:00Z', cleanup: 'verified' },
+    })],
+    ['a found task that also carries a deletion', envelope({
+      observation: 'archive', task: row, deletion: { requested_at: '2026-12-01T00:00:00Z', cleanup: 'verified' },
+    })],
+    ['a found task with no deletion field', { schema: 'masc.task-inspection/v1', task_id: 'task-9', observation: 'backlog', task: row }],
+    ['an unobserved task that carries a row', envelope({ observation: 'not_observed', task: row })],
+    ['an unobserved task that carries a deletion', envelope({
+      observation: 'not_observed', deletion: { requested_at: '2026-12-01T00:00:00Z', cleanup: 'verified' },
     })],
     ['a location this build does not know', envelope({ observation: 'recovery_copy', task: row })],
     ['no location', envelope({})],

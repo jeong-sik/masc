@@ -1127,7 +1127,12 @@ export function TasksTab(props: TasksTabProps) {
                               type="button"
                               class="btn-ghost wk-btn-compact"
                               data-testid="task-find-by-id"
-                              onClick=${() => props.onNavigate(`/work/tasks/${encodeURIComponent(idQuery)}`)}
+                              onClick=${() => {
+                                // The route can already name this id while another row is
+                                // selected, and navigating to the same path changes nothing.
+                                setSelectedTaskId(idQuery)
+                                props.onNavigate(`/work/tasks/${encodeURIComponent(idQuery)}`)
+                              }}
                             >
                               「${idQuery}」를 태스크 ID 로 보관함까지 찾기
                             </button>

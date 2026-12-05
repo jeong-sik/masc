@@ -155,8 +155,8 @@ let test_inspection_says_where_the_task_is_held () =
               { assignee = "worker"; completed_at = "2026-09-10T00:00:00Z"; notes = None }
         }
       in
-      let deleted_task_id =
-        match Masc_domain.task_deletion_task_id_of_string "task-deleted" with
+      let deleted_task_id id =
+        match Masc_domain.task_deletion_task_id_of_string id with
         | Ok id -> id
         | Error detail -> fail detail
       in
@@ -168,9 +168,14 @@ let test_inspection_says_where_the_task_is_held () =
           tasks = [task "task-live" "still in the backlog"];
           task_deletion_receipts =
             [ { Masc_domain.deletion_id = "deletion-1"
-              ; deleted_task_id
+              ; deleted_task_id = deleted_task_id "task-deleted"
               ; requested_at = "2026-09-11T00:00:00Z"
               ; phase = Masc_domain.Cleanup_verified
+              }
+            ; { Masc_domain.deletion_id = "deletion-2"
+              ; deleted_task_id = deleted_task_id "task-deleted-unsettled"
+              ; requested_at = "2026-09-12T00:00:00Z"
+              ; phase = Masc_domain.Cleanup_required [ "goal link" ]
               } ]
         };
       (match Workspace_task_id.append_archive_tasks config [archived] with
@@ -201,14 +206,18 @@ let test_inspection_says_where_the_task_is_held () =
         (never |> member "observation" |> to_string);
       check bool "no task for an unobserved id" true (member "task" never = `Null);
       check bool "no deletion record for an unobserved id" true (member "deletion" never = `Null);
-      let deleted = inspect "task-deleted" in
-      check string "a deleted task" "deletion_recorded"
-        (deleted |> member "observation" |> to_string);
-      check bool "no task beside a deletion record" true (member "task" deleted = `Null);
-      check string "when the deletion was asked for" "2026-09-11T00:00:00Z"
-        (deleted |> member "deletion" |> member "requested_at" |> to_string);
-      check string "the cleanup phase" "verified"
-        (deleted |> member "deletion" |> member "cleanup" |> to_string);
+      let deleted id ~requested_at ~cleanup =
+        let body = inspect id in
+        check string ("a deleted task: " ^ id) "deletion_recorded"
+          (body |> member "observation" |> to_string);
+        check bool "no task beside a deletion record" true (member "task" body = `Null);
+        check string "when the deletion was asked for" requested_at
+          (body |> member "deletion" |> member "requested_at" |> to_string);
+        check string "the cleanup phase" cleanup
+          (body |> member "deletion" |> member "cleanup" |> to_string)
+      in
+      deleted "task-deleted" ~requested_at:"2026-09-11T00:00:00Z" ~cleanup:"verified";
+      deleted "task-deleted-unsettled" ~requested_at:"2026-09-12T00:00:00Z" ~cleanup:"required";
       let refused task_id =
         let status, _ = Detail.inspect ~config ~task_id |> Detail.inspection_response in
         check bool "a blank or absent id is a bad request" true (status = `Bad_request)

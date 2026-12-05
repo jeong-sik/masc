@@ -12,7 +12,7 @@ import { html } from 'htm/preact'
 import { authSession, canAccessMemberWorkspace } from '../../core/auth'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet } from '../../core/transport'
-import { formatRelativeTime } from '../../lib/format-time'
+import { formatRelativeTime, readInstantMs } from '../../lib/format-time'
 import { taskTopics } from './task-sources'
 import { asNonEmptyString, decodeTaskItem, isRecord, type TaskItem } from './types'
 
@@ -24,9 +24,17 @@ export type TaskInspection =
   | { readonly observation: 'deletion_recorded'; readonly requestedAt: string; readonly cleanup: 'required' | 'verified' }
   | { readonly observation: 'not_observed' }
 
-/** The server trims the id it was asked for and answers with the trimmed one. */
+/** What OCaml's `String.trim` removes: space, tab, line feed, form feed and
+ *  carriage return. The server trims the id it is asked for with it and
+ *  answers with the trimmed one. JS `trim` removes more, and for those
+ *  characters the server answers for the longer id. */
+const SERVER_BLANK_ENDS = /^[ \t\n\f\r]+|[ \t\n\f\r]+$/g
+
+/** Every answer carries both `task` and `deletion`, and the server leaves the
+ *  one that does not apply `null`. An answer that fills a field its location
+ *  has no use for says two things at once and is refused. */
 export function decodeTaskInspection(raw: unknown, taskId: string): TaskInspection {
-  const asked = taskId.trim()
+  const asked = taskId.replace(SERVER_BLANK_ENDS, '')
   if (!isRecord(raw) || raw.schema !== INSPECTION_SCHEMA) {
     throw new Error('태스크 조회 응답 형식이 잘못되었습니다.')
   }
@@ -36,7 +44,7 @@ export function decodeTaskInspection(raw: unknown, taskId: string): TaskInspecti
   const observation = raw.observation
   if (observation === 'backlog' || observation === 'archive') {
     const task = decodeTaskItem(raw.task)
-    if (task === null || task.id !== asked) {
+    if (task === null || task.id !== asked || raw.deletion !== null) {
       throw new Error('태스크 조회 응답의 태스크를 읽을 수 없습니다.')
     }
     return { observation, task }
@@ -45,12 +53,20 @@ export function decodeTaskInspection(raw: unknown, taskId: string): TaskInspecti
     const deletion = isRecord(raw.deletion) ? raw.deletion : null
     const requestedAt = asNonEmptyString(deletion?.requested_at)
     const cleanup = deletion?.cleanup
-    if (requestedAt === null || (cleanup !== 'required' && cleanup !== 'verified')) {
+    if (
+      raw.task !== null || requestedAt === null || readInstantMs(requestedAt) === null
+      || (cleanup !== 'required' && cleanup !== 'verified')
+    ) {
       throw new Error('태스크 조회 응답의 삭제 기록을 읽을 수 없습니다.')
     }
     return { observation, requestedAt, cleanup }
   }
-  if (observation === 'not_observed') return { observation }
+  if (observation === 'not_observed') {
+    if (raw.task !== null || raw.deletion !== null) {
+      throw new Error('태스크 조회 응답이 없다고 한 태스크의 내용을 함께 보냈습니다.')
+    }
+    return { observation }
+  }
   throw new Error('태스크 조회 응답이 모르는 위치를 말합니다.')
 }
 
@@ -62,8 +78,15 @@ export function taskInspectionKey(taskId: string | null): string {
  *  Task this read found. */
 export function loadTaskInspection(taskId: string, reason: FetchReason) {
   if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(undefined)
+  const key = taskInspectionKey(taskId)
+  // An answer this build cannot read, or a refusal, does not change by asking
+  // again. Only the reader's own request reads it again.
+  const previous = resourceCache.peek<TaskInspection>(key)
+  if (reason !== 'manual' && previous?.kind === 'failed' && !previous.retryable) {
+    return Promise.resolve(previous)
+  }
   return resourceCache.fetch(
-    taskInspectionKey(taskId),
+    key,
     signal => apiGet(`/api/v1/dashboard/tasks/inspection?task_id=${encodeURIComponent(taskId)}`, {
       signal, decode: raw => decodeTaskInspection(raw, taskId),
     }),

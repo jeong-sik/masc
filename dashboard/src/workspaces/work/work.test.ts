@@ -46,6 +46,7 @@ import {
   type TaskItem,
   type WorkspacePreconditionSnapshot,
 } from './index'
+import { loadTaskSources } from './task-sources'
 import { callMcpToolViaCore, filterTasksByChip, readWorkspacePrecondition } from './types'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -3072,9 +3073,11 @@ describe('workspaces/work', () => {
   })
 
   /** The list reads hold `task-1` only; every other id goes to the inspection read. */
-  function taskLinkFetch(inspection: () => Response) {
+  function taskLinkFetch(inspection: () => Response, other?: (url: string) => Response | undefined) {
     return vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
+      const answered = other?.(url)
+      if (answered) return answered
       if (url.startsWith('/api/v1/dashboard/tasks/inspection')) return inspection()
       if (url.startsWith('/api/v1/dashboard/planning')) {
         return jsonResponse({
@@ -3133,10 +3136,10 @@ describe('workspaces/work', () => {
   // The archive pass moves finished tasks only. An unfinished row in the
   // archive is one an earlier build stranded there, and the backlog controls
   // would not reach it either.
-  it.each(['done', 'todo'])('Tasks reads a linked %s task out of the archive and shows it without the backlog controls', async (status) => {
+  it.each(['done', 'todo', 'claimed', 'in_progress'])('Tasks reads a linked %s task out of the archive and shows it without the backlog controls', async (status) => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     const fetchMock = taskLinkFetch(() => taskInspectionResponse('task-old', 'archive', {
-      task: { id: 'task-old', title: 'Archived task', status, assignee: null, priority: 2, goal_id: null },
+      task: { id: 'task-old', title: 'Archived task', status, assignee: 'sangsu', priority: 2, goal_id: null },
     }))
     globalThis.fetch = fetchMock as typeof fetch
 
@@ -3157,9 +3160,11 @@ describe('workspaces/work', () => {
     expect(buttons).not.toContain('Delete Task')
     expect(buttons).not.toContain('Cancel Task')
     expect(buttons).not.toContain('Claim (담당 잡기)')
+    expect(buttons).not.toContain('Start (진행 시작)')
+    expect(buttons).not.toContain('Release (담당 해제)')
+    expect(buttons).not.toContain('Release')
     expect(buttons).toContain('원본 검사')
     expect(detail.querySelector('[aria-label="Goal 연결"]')).toBeNull()
-    expect(detail.querySelector('[data-testid="task-admin-locked"]')).toBeNull()
     expect(container.querySelectorAll('.wk-row-btn[data-selected="true"]')).toHaveLength(0)
     expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection'))
       .toEqual(['/api/v1/dashboard/tasks/inspection?task_id=task-old'])
@@ -3167,6 +3172,124 @@ describe('workspaces/work', () => {
     expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/history/page?task_id=task-old')).not.toHaveLength(0)
     expect(requestedUrls(fetchMock, '/api/v1/verification/requests').some((url) => url.includes('task_id=task-old')))
       .toBe(true)
+  })
+
+  it('Tasks tells a worker nothing about admin-only controls on an archived task, and keeps them for a backlog one', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    const claimed = { id: 'task-old', title: 'Old task', status: 'claimed', assignee: 'sangsu', priority: 2, goal_id: null }
+    globalThis.fetch = taskLinkFetch(() => taskInspectionResponse('task-old', 'archive', { task: claimed })) as typeof fetch
+    render(
+      html`<${WorkWorkspace} subroute="tasks" entityId="task-old" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    await flushUi(6)
+    let detail = container.querySelector('.md-detail')!
+    expect(detail.textContent).toContain('Old task')
+    expect(detailButtonNames()).not.toContain('Start (진행 시작)')
+    // "Admin only" would say an admin could act on it. No one can.
+    expect(detail.querySelector('[data-testid="task-admin-locked"]')).toBeNull()
+    expect(detail.querySelector('[aria-label="Goal 연결"]')).toBeNull()
+
+    render(null, container)
+    resourceCache.clearAll()
+    globalThis.fetch = taskLinkFetch(() => taskInspectionResponse('task-old', 'backlog', { task: claimed })) as typeof fetch
+    render(
+      html`<${WorkWorkspace} subroute="tasks" entityId="task-old" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    await flushUi(6)
+    detail = container.querySelector('.md-detail')!
+    expect(detailButtonNames()).toContain('Start (진행 시작)')
+    expect(detail.querySelector('[data-testid="task-admin-locked"]')).not.toBeNull()
+    expect(detail.querySelector('[data-testid="task-link-goal-admin-locked"]')).not.toBeNull()
+  })
+
+  it('Tasks reads where a linked task is again after it deletes it', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    let deleted = false
+    const fetchMock = taskLinkFetch(
+      () => (deleted
+        ? taskInspectionResponse('task-past', 'deletion_recorded', {
+          deletion: { deletion_id: 'del-1', requested_at: '2026-12-01T00:00:00Z', cleanup: 'verified' },
+        })
+        : taskInspectionResponse('task-past', 'backlog', {
+          task: { id: 'task-past', title: 'Finished last week', status: 'done', assignee: null, priority: 2, goal_id: null },
+        })),
+      (url) => {
+        if (!url.startsWith('/api/v1/dashboard/tasks/delete')) return undefined
+        deleted = true
+        return jsonResponse({ ok: true, task_id: 'task-past', task_deleted: true, status: 'deleted', errors: [] })
+      },
+    )
+    globalThis.fetch = fetchMock as typeof fetch
+
+    render(
+      html`<${WorkWorkspace} subroute="tasks" entityId="task-past" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    await flushUi(6)
+    ;[...container.querySelectorAll<HTMLButtonElement>('.md-detail button')]
+      .find((button) => button.textContent?.trim() === 'Delete Task')!.click()
+    await flushUi(12)
+
+    expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection')).toHaveLength(2)
+    expect(container.querySelector('.md-detail [data-testid="task-deletion-recorded"]')).not.toBeNull()
+    expect(container.querySelector('.md-detail')!.textContent).not.toContain('Finished last week')
+    expect(detailButtonNames()).not.toContain('Delete Task')
+  })
+
+  it('Tasks does not ask again for an answer it cannot read until the reader asks', async () => {
+    const fetchMock = taskLinkFetch(() => jsonResponse({ schema: 'masc.task-inspection/v9', task_id: 'task-old' }))
+    globalThis.fetch = fetchMock as typeof fetch
+
+    render(
+      html`<${WorkWorkspace} subroute="tasks" entityId="task-old" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    await flushUi(6)
+    expect(container.querySelector('.md-detail [data-testid="task-inspection-failed"]')).not.toBeNull()
+    expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection')).toHaveLength(1)
+
+    // What a task event does: the lists are read again.
+    resourceCache.invalidateTopic('tasks')
+    await loadTaskSources('sse')
+    await flushUi(8)
+    expect(requestedUrls(fetchMock, '/api/v1/dashboard/planning').length).toBeGreaterThan(1)
+    expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection')).toHaveLength(1)
+    expect(container.querySelector('.md-detail [data-testid="task-inspection-failed"]')).not.toBeNull()
+
+    container.querySelector<HTMLButtonElement>('[data-testid="task-inspection-failed"] button')!.click()
+    await flushUi(6)
+    expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection')).toHaveLength(2)
+  })
+
+  it('Tasks finds the id the route already names after another row was picked', async () => {
+    const onNavigate = vi.fn()
+    globalThis.fetch = taskLinkFetch(() => taskInspectionResponse('task-old', 'archive', {
+      task: { id: 'task-old', title: 'Archived task', status: 'done', assignee: null, priority: 2, goal_id: null },
+    })) as typeof fetch
+    render(
+      html`<${WorkWorkspace} subroute="tasks" entityId="task-old" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
+      container,
+    )
+    await flushUi(6)
+    ;[...container.querySelectorAll<HTMLButtonElement>('button.wk-row-btn')]
+      .find((button) => button.textContent?.includes('First task'))!.click()
+    await flushUi(4)
+    expect(container.querySelector('.md-detail')!.textContent).toContain('First task')
+
+    const search = container.querySelector<HTMLInputElement>('input.wk-filter-search')!
+    search.value = 'task-old'
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushUi(4)
+    container.querySelector<HTMLButtonElement>('[data-testid="task-find-by-id"]')!.click()
+    // Navigating to the path the route already has leaves the link id as it was.
+    await flushUi(6)
+
+    expect(onNavigate).toHaveBeenCalledWith('/work/tasks/task-old')
+    const detail = container.querySelector('.md-detail')!
+    expect(detail.textContent).toContain('Archived task')
+    expect(detail.textContent).not.toContain('First task')
   })
 
   it('Tasks shows a linked task the list left out, with the controls the backlog still takes', async () => {
@@ -3249,14 +3372,14 @@ describe('workspaces/work', () => {
     await pickTasksFilter('all')
 
     const search = container.querySelector<HTMLInputElement>('input.wk-filter-search')!
-    search.value = ' task-77 '
+    search.value = ' fix a/b '
     search.dispatchEvent(new Event('input', { bubbles: true }))
     await flushUi(4)
 
     const find = container.querySelector<HTMLButtonElement>('[data-testid="task-find-by-id"]')!
-    expect(find.textContent?.replace(/\s+/g, ' ').trim()).toBe('「task-77」를 태스크 ID 로 보관함까지 찾기')
+    expect(find.textContent?.replace(/\s+/g, ' ').trim()).toBe('「fix a/b」를 태스크 ID 로 보관함까지 찾기')
     find.click()
-    expect(onNavigate).toHaveBeenCalledWith('/work/tasks/task-77')
+    expect(onNavigate).toHaveBeenCalledWith('/work/tasks/fix%20a%2Fb')
   })
 
   it('Goals says a linked goal is not in the list, and shows no other goal in its place', async () => {

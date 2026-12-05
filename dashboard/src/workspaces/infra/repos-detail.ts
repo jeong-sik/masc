@@ -15,7 +15,7 @@ import { resourceCache, type Observed } from '../../core'
 import { formatTimestampKo } from '../../lib/format-time'
 import { RepoStateWord, StalledNotice } from './repos-list'
 import type { RepoGitState } from './repos-git-model'
-import { formatCount, groupWritesByFile, splitDir, type Fact } from './repos-model'
+import { formatCount, groupWritesByFile, type Fact } from './repos-model'
 import { PullFilterChips, PullsSection } from './repos-pulls'
 import type { PullFilter, PullsSnapshot } from './repos-pulls-model'
 import { activityKey, gitKey, loadActivity, loadGit, loadPulls, useRefetchWhenStale } from './repos-reads'
@@ -72,19 +72,20 @@ function useHeadHeight() {
   return { card, head }
 }
 
-/** Where the clone is on the server. The slash before the last directory
- *  name stays with the name, so a path cut in the middle still reads as one.
- *  The dot that parts the path from the address belongs to the path: on a line
- *  with no room for the path, the dot goes with it. */
-function ClonePath(props: { readonly path: string; readonly afterAddress: boolean }) {
-  const { dir, name } = splitDir(props.path)
-  return html`
-    <span class="rp-path" title=${`서버의 로컬 클론 경로: ${props.path}`}>
-      ${props.afterAddress && html`<span class="rp-path-sep" aria-hidden="true">·</span>`}
-      ${dir !== null && html`<span class="rp-path-dir">${dir.slice(0, -1)}</span>`}
-      <span class="rp-path-name">${dir !== null ? `/${name}` : name}</span>
-    </span>
-  `
+/** Where the clone is on the server. The head carries only a button; the
+ *  path itself opens in the drawer. */
+function ClonePathButton(props: {
+  readonly repoName: string
+  readonly path: string
+  readonly onInspect: WorkspaceViewProps['onInspect']
+}) {
+  const open = () => props.onInspect({
+    title: '로컬 클론 경로',
+    subtitle: props.repoName,
+    kind: 'repo_clone_path',
+    data: { local_path: props.path },
+  })
+  return html`<button type="button" class="rp-textbtn" onClick=${open}>로컬 클론 경로</button>`
 }
 
 export function RepoDetail(props: {
@@ -171,7 +172,9 @@ export function RepoDetail(props: {
             ${entry?.slug && html`
               <a class="rp-link" href=${`https://github.com/${entry.slug}`} target="_blank" rel="noreferrer">${entry.slug}</a>
             `}
-            ${repo.local_path !== null && html`<${ClonePath} path=${repo.local_path} afterAddress=${Boolean(entry?.slug)} />`}
+            ${repo.local_path !== null && html`
+              <${ClonePathButton} repoName=${repo.name} path=${repo.local_path} onInspect=${props.onInspect} />
+            `}
           </div>
         </div>
         ${props.canAdmin && html`

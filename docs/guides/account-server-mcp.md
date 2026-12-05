@@ -27,9 +27,10 @@ request, one JSON answer.
 | --- | --- | --- |
 | `masc_whoami` | Who the server takes the credential for, and the role. | `read_state` |
 | `masc_my_runtimes` | Your subscriptions and the Runtimes on them. | `manage_own_provider` |
-| `masc_my_keepers` | Your Keepers, each with its Runtime. | `manage_own_keeper` |
+| `masc_my_keepers` | Your Keepers, each with its Runtime and who reads it. | `manage_own_keeper` |
 | `masc_my_keeper_create` | Makes a Keeper you own. | `manage_own_keeper` |
 | `masc_my_keeper_assign` | Gives one of your Keepers one of your Runtimes. | `manage_own_keeper` |
+| `masc_my_keeper_readers` | Chooses who besides you reads one of your Keepers: only you, or everyone who can read the workspace state. The shared pool reads it in full, tool results included. | `manage_own_keeper` |
 | `masc_my_keeper_turn` | Sends a Keeper a message and returns its answer. The Keeper goes on in its conversation. | `manage_own_keeper`, `invoke_model`, `use_tool` |
 | `masc_my_keeper_conversation_new` | Starts a new conversation of a Keeper. | `manage_own_keeper` |
 | `masc_my_keeper_conversation` | Reads what you asked a Keeper and what it answered. | `manage_own_keeper`, `read_state` |

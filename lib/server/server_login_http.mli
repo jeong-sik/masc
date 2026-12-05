@@ -105,9 +105,11 @@ val cookie_transport_of_authority
     - [DELETE] under [/api/v1/setup/accounts/key/], the removal of a key
       account of the person ({!Server_key_account.remove}, RFC
       a-persons-api-key-is-their-own-provider-account 3.6)
-    - [GET] and [POST /api/v1/auth/keepers] and
-      [POST /api/v1/auth/keepers/assign], the Keepers of the person
-      ({!Auth_preview_keeper}, plan D1-5)
+    - [GET] and [POST /api/v1/auth/keepers],
+      [POST /api/v1/auth/keepers/assign] and
+      [POST /api/v1/auth/keepers/readers], the Keepers of the person
+      ({!Auth_preview_keeper}, plan D1-5; who reads them, RFC
+      keeper-events-reach-their-readers D6)
     - [POST /api/v1/auth/keepers/turn], one turn of the person's Keeper on
       the Runtime they gave it ({!Server_preview_keeper_turn}, plan D2-8)
     - [POST] and [GET /api/v1/auth/keepers/conversation], a new

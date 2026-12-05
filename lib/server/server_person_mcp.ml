@@ -44,6 +44,7 @@ type tool =
   | Keepers
   | Keeper_create
   | Keeper_assign
+  | Keeper_readers
   | Keeper_turn
   | Keeper_conversation_new
   | Keeper_conversation
@@ -55,6 +56,7 @@ let tools =
   ; Keepers
   ; Keeper_create
   ; Keeper_assign
+  ; Keeper_readers
   ; Keeper_turn
   ; Keeper_conversation_new
   ; Keeper_conversation
@@ -68,6 +70,7 @@ let name_of = function
   | Keepers -> "masc_my_keepers"
   | Keeper_create -> "masc_my_keeper_create"
   | Keeper_assign -> "masc_my_keeper_assign"
+  | Keeper_readers -> "masc_my_keeper_readers"
   | Keeper_turn -> "masc_my_keeper_turn"
   | Keeper_conversation_new -> "masc_my_keeper_conversation_new"
   | Keeper_conversation -> "masc_my_keeper_conversation"
@@ -83,6 +86,7 @@ let definition_of =
   let keepers = load Keepers in
   let keeper_create = load Keeper_create in
   let keeper_assign = load Keeper_assign in
+  let keeper_readers = load Keeper_readers in
   let keeper_turn = load Keeper_turn in
   let keeper_conversation_new = load Keeper_conversation_new in
   let keeper_conversation = load Keeper_conversation in
@@ -93,6 +97,7 @@ let definition_of =
   | Keepers -> keepers
   | Keeper_create -> keeper_create
   | Keeper_assign -> keeper_assign
+  | Keeper_readers -> keeper_readers
   | Keeper_turn -> keeper_turn
   | Keeper_conversation_new -> keeper_conversation_new
   | Keeper_conversation -> keeper_conversation
@@ -209,6 +214,9 @@ let run installation caller tool ~arguments =
   | Keeper_assign ->
     judged Auth_preview.keeper_owner caller (fun user_id ->
       with_body [ "keeper_id"; "runtime_id" ] arguments (Auth_preview_keeper.assign installation.zone user_id))
+  | Keeper_readers ->
+    judged Auth_preview.keeper_owner caller (fun user_id ->
+      with_body [ "keeper_id"; "readers" ] arguments (Auth_preview_keeper.set_readers installation.zone user_id))
   | Keeper_turn ->
     (* The turn starts the client of the person's account on a home under
        their namespace, inside the scope of the token that authenticated the

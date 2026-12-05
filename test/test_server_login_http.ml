@@ -450,6 +450,7 @@ let listed_keepers t user_id rows =
           , match runtime with
             | None -> `Null
             | Some runtime -> `String runtime )
+        ; "readers", `String (Authz_keeper_event.readers_to_string found.Authz_keeper_state.readers)
         ]
   in
   Yojson.Safe.to_string (`Assoc [ "keepers", `List (List.map row rows) ])
@@ -1413,6 +1414,7 @@ let a_person_calls_mcp () =
       ; "masc_my_keepers"
       ; "masc_my_keeper_create"
       ; "masc_my_keeper_assign"
+      ; "masc_my_keeper_readers"
       ; "masc_my_keeper_turn"
       ; "masc_my_keeper_conversation_new"
       ; "masc_my_keeper_conversation"

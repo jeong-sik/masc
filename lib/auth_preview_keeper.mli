@@ -23,6 +23,9 @@ val keepers_path : string
 (** [/api/v1/auth/keepers/assign]: [POST] is {!assign}. *)
 val assign_path : string
 
+(** [/api/v1/auth/keepers/readers]: [POST] is {!set_readers}. *)
+val readers_path : string
+
 (** [/api/v1/auth/keepers/turn]: [POST] runs one turn of the person's Keeper
     on the Runtime they gave it ([Server_preview_keeper_turn], plan D2-8). *)
 val turn_path : string
@@ -43,10 +46,11 @@ val conversation_entry_prefix : string
 val keeper_id_of : string -> (Authz_types.Keeper_id.t, string) result
 
 (** A 200 JSON
-    [{"keepers": [{"keeper_id":...,"engine_name":...,"runtime_id":...}]}]:
+    [{"keepers": [{"keeper_id":...,"engine_name":...,"runtime_id":...,"readers":...}]}]:
     the Keepers the person owns, each with its {!Authz_types.Engine_name},
-    the [name] its events carry on the observer stream, and the Runtime of
-    its latest assignment or [null]. *)
+    the [name] its events carry on the observer stream, the Runtime of
+    its latest assignment or [null], and who reads it
+    ({!Authz_keeper_event.readers_to_string}). *)
 val list : Authz_state.t -> Authz_types.User_id.t -> Login_routes.answer
 
 (** The body is [{"keeper_id": <name>}], a name of the Keeper grammar
@@ -65,3 +69,13 @@ val make : Authz_zone.t -> Authz_types.User_id.t -> body:string -> Login_routes.
     Runtime is not the person's, and the 503 of {!make} for a zone that
     cannot be trusted. *)
 val assign : Authz_zone.t -> Authz_types.User_id.t -> body:string -> Login_routes.answer
+
+(** The body is [{"keeper_id": <name>, "readers": "owner_only"}] or
+    ["shared_pool"] in place of ["owner_only"] (RFC
+    keeper-events-reach-their-readers D6). In the shared pool every credential
+    that holds [CanReadState] reads the Keeper's private records in full,
+    tool results included, while the owner is active. A 200 JSON
+    [{"keeper_id":...,"readers":...,"record":"set"}], or ["existing"] when
+    the Keeper already has those readers; a 404 when the Keeper is not the
+    person's, and the 503 of {!make} for a zone that cannot be trusted. *)
+val set_readers : Authz_zone.t -> Authz_types.User_id.t -> body:string -> Login_routes.answer

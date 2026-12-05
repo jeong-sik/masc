@@ -620,15 +620,6 @@
 .hst-bar-fill[data-tone="warn"] { background: var(--warn); }
 .hst-bar-fill[data-tone="bad"] { background: var(--err); }
 
-.hst-fs-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-1) var(--sp-3);
-  font-size: var(--fs-11);
-  color: var(--fg-3);
-  overflow-wrap: anywhere;
-}
-
 .hst-empty {
   font-size: var(--fs-12);
   color: var(--fg-3);

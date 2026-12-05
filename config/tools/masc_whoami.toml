@@ -2,7 +2,9 @@ name = "masc_whoami"
 title = "Who Am I"
 description = """
 Read who this server takes the presented credential for: the person or \
-the service, the role, and whether a personal access token or a browser \
-session presented them. The answer is JSON."""
+the service, the provider a person signs in with (identity_provider: \
+google, github or local_operator; a service has none), the role, and \
+whether a personal access token or a browser session presented them. The \
+answer is JSON."""
 additional_properties = false
 defer_loading = true

@@ -22,7 +22,7 @@ header, and each later request sends that header back. A client of revision
 | `initialize` | The negotiated revision and the server, and the new session in the `Mcp-Session-Id` response header. |
 | `server/discover` | The supported revisions, for a client of revision 2026-07-28. |
 | `ping` | An empty result. |
-| `tools/list` | The tools of the server. For a person, an Admin or a Member, the nine tools below are on the list too. |
+| `tools/list` | The tools of the server. For a person, an Admin or a Member, the tools below are on the list too. |
 | `tools/call` | The result of the tool. |
 | a notification | 202 with no body. |
 
@@ -38,7 +38,7 @@ to 128 characters of `A-Za-z0-9._:-` is a 400, `Invalid MCP session ID`.
 
 | Tool | What it does | Effect the PAT needs |
 | --- | --- | --- |
-| `masc_whoami` | Who the server takes the credential for, and the role. | `read_state` |
+| `masc_whoami` | Who the server takes the credential for, which provider a person signs in with, and the role. | `read_state` |
 | `masc_my_runtimes` | Your subscriptions and the Runtimes on them. | `manage_own_provider` |
 | `masc_my_keepers` | Your Keepers, each with its Runtime and who reads it. | `manage_own_keeper` |
 | `masc_my_keeper_create` | Makes a Keeper you own. | `manage_own_keeper` |
@@ -135,7 +135,9 @@ When `$sid` is empty, the first request was refused or the server is still
 starting (see below): run it again without `-o /dev/null` and read the status
 line. The second answer is a
 `text/event-stream` with one event. Its `data:` line is a JSON-RPC result
-whose text holds your principal, your role and `"binding":{"kind":"pat",...}`.
+whose text holds your principal, `"identity_provider"` (`google`, `github` or
+`local_operator`; a service credential, whose `principal.kind` is `service`,
+has none), your role and `"binding":{"kind":"pat",...}`.
 
 | Status | Meaning |
 | --- | --- |
@@ -149,9 +151,9 @@ whose text holds your principal, your role and `"binding":{"kind":"pat",...}`.
 | 413 | The message is over the size limit: 20 MiB by default, 64 KiB while the server is still starting. |
 | 503 | The server cannot read its accounts, or `GET` or `DELETE /mcp` came while the server is still starting. Try again later. |
 
-While the server is still starting, `POST /mcp` answers a person with the nine
-tools only. There it issues no session and answers a message over 64 KiB with
-a 413. Send `initialize` again once the server is up.
+While the server is still starting, `POST /mcp` answers a person with the tools
+in the table above only. There it issues no session and answers a message over
+64 KiB with a 413. Send `initialize` again once the server is up.
 
 ## Conversations
 

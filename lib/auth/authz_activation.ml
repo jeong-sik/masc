@@ -324,19 +324,9 @@ let check_auto_bootstrap_ready ~base_path ~config_dir ~anonymous_mutations =
     then Error (Auto_refused "MASC_ALLOW_ANONYMOUS_MUTATIONS cannot be enabled")
     else Ok ()
   in
-  let* () =
-    match input.B.settings with
-    | B.Settings_read { enabled = true; require_token = true } -> Ok ()
-    | B.Settings_read { enabled = false; require_token = _ } ->
-      Error (Auto_refused "auth.enabled must be true")
-    | B.Settings_read { enabled = true; require_token = false } ->
-      Error (Auto_refused "auth.require_token must be true")
-    | B.Settings_unreadable detail -> Error (Auto_refused ("config.json unreadable: " ^ detail))
-  in
-  match input.B.requested with
-  | B.Not_set | B.Requested Masc_domain.Multi_account -> Ok ()
-  | B.Unknown_value value ->
-    Error (Auto_refused (Printf.sprintf "config.json has unknown account_mode %S" value))
+  match input.B.config with
+  | B.Decoded -> Ok ()
+  | B.Not_decoded detail -> Error (Auto_refused ("config.json unreadable: " ^ detail))
 ;;
 
 let resolve_auto_store_path ~base_path ~config_dir ~external_store =

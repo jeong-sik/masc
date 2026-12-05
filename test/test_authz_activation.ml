@@ -54,7 +54,7 @@ let write_file path text =
 let ask_for_multi_account dirs =
   write_file
     (Auth.auth_config_file dirs.base)
-    {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|}
+    {|{}|}
 ;;
 
 let activate ?(anonymous_mutations = false) dirs =

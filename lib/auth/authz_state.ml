@@ -907,8 +907,7 @@ let read state (record : R.t) =
       | K.Runtime
       | K.Keeper
       | K.Operator_keeper
-      | K.Purge
-      | K.Legacy_attribution ) as kind )
+      | K.Purge ) as kind )
     , Authz_mode_state.Not_bootstrapped -> Error (Before_bootstrap kind)
   | ( ( K.Runtime_grant
       | K.Delegate_policy
@@ -916,8 +915,7 @@ let read state (record : R.t) =
       | K.Trigger_evidence
       | K.Lease_terminal_evidence
       | K.Preauthorized_expiry
-      | K.Local_recovery
-      | K.Legacy_attribution ) as kind )
+      | K.Local_recovery ) as kind )
     , (Authz_mode_state.Multi_account _ | Off _) -> Error (Kind_not_read kind)
 ;;
 
@@ -1016,6 +1014,5 @@ let closed_by (record : R.t) =
   | K.Runtime
   | K.Keeper
   | K.Operator_keeper
-  | K.Purge
-  | K.Legacy_attribution -> record.R.closes
+  | K.Purge -> record.R.closes
 ;;

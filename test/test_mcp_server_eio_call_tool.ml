@@ -162,7 +162,6 @@ let test_call_request_rejects_noncanonical_shapes () =
 
 let test_invalid_call_params_do_not_reach_dispatch_handler () =
   with_call_tool_state (fun env sw state ->
-    Auth.disable_auth (Masc.Mcp_server.workspace_config state).base_path;
     let handler_calls = ref 0 in
     let handle_call_tool_eio
           ~sw:_
@@ -523,7 +522,6 @@ let test_addon_null_projection_follows_protocol () =
 
 let test_admitted_protocol_selects_structured_content () =
   with_call_tool_state (fun env sw state ->
-    Auth.disable_auth (Masc.Mcp_server.workspace_config state).base_path;
     let handle_call_tool_eio ~sw ~clock ~profile ~protocol ?mcp_session_id ~bearer state id call =
       Masc.Mcp_server_eio_call_tool.handle_call_tool_eio
         ~execute_tool_eio:

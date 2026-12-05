@@ -9,59 +9,6 @@ module Tool_spec = Tool_spec
 module Tool_dispatch = Tool_dispatch
 module Types = Masc_domain
 
-(* [Alcotest.(check bool)] prints only [false] when a substring assertion on an
-   error text fails, so the actual detail never reaches the log. Asserting
-   through [failf] prints the needle and the text that was searched. *)
-let check_contains ~name ~needle detail =
-  if not (String_util.contains_substring detail needle) then
-    Alcotest.failf "%s: %S is missing from %S" name needle detail
-
-(* Setup a temp directory for testing *)
-let setup_test_workspace () =
-  (* Use PID + timestamp for deterministic unique dir *)
-  let unique_id = Printf.sprintf "masc-auth-test-%d-%d" (Unix.getpid ()) (int_of_float (Unix.gettimeofday () *. 1000.)) in
-  let tmp = Filename.concat (Filename.get_temp_dir_name ()) unique_id in
-  Unix.mkdir tmp 0o755;
-  let masc_dir = Filename.concat tmp Common.masc_dirname in
-  Unix.mkdir masc_dir 0o755;
-  tmp
-
-let cleanup_test_workspace dir =
-  (* Simple recursive delete *)
-  let rec rm_rf path =
-    if Sys.is_directory path then begin
-      Array.iter (fun f -> rm_rf (Filename.concat path f)) (Sys.readdir path);
-      Unix.rmdir path
-    end else
-      Sys.remove path
-  in
-  try rm_rf dir with _ -> ()
-
-let permission_bits path =
-  (Unix.stat path).Unix.st_perm land 0o777
-
-let read_file path =
-  let ic = open_in_bin path in
-  Fun.protect
-    ~finally:(fun () -> close_in_noerr ic)
-    (fun () -> really_input_string ic (in_channel_length ic))
-
-let write_file path content =
-  let oc = open_out_bin path in
-  Fun.protect
-    ~finally:(fun () -> close_out_noerr oc)
-    (fun () -> output_string oc content)
-
-let with_eio_runtime f =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  Eio_guard.enable ();
-  Fun.protect
-    ~finally:(fun () ->
-      Eio_guard.disable ();
-      Fs_compat.clear_fs ())
-    f
-
 let strict_unknown_tool_denial_count ~agent_name ~tool_class =
   Masc.Otel_metric_store.metric_value_or_zero
     Masc.Otel_metric_store.metric_auth_strict_unknown_tool_denials
@@ -116,39 +63,26 @@ let test_sha256_hash () =
 
 let test_default_auth_config () =
   let cfg = Masc_domain.default_auth_config in
-  check bool "auth enabled by default" true cfg.enabled;
-  check bool "token required by default" true cfg.require_token;
-  check int "24hr expiry by default" 24 cfg.token_expiry_hours
+  check bool "no Google client by default" true (Option.is_none cfg.google);
+  check bool "no GitHub client by default" true (Option.is_none cfg.github)
 
 let test_auth_config_parse_defaults_match_default_config () =
-  match Masc_domain.auth_config_of_yojson (`Assoc [ "enabled", `Bool true ]) with
+  match Masc_domain.auth_config_of_yojson (`Assoc []) with
   | Error msg -> fail ("auth_config_of_yojson failed: " ^ msg)
   | Ok parsed ->
-    check
-      bool
-      "omitted require_token matches default_auth_config"
-      Masc_domain.default_auth_config.require_token
-      parsed.require_token;
-    check
-      int
-      "omitted token_expiry_hours matches default_auth_config"
-      Masc_domain.default_auth_config.token_expiry_hours
-      parsed.token_expiry_hours
+    check bool "an empty object is default_auth_config" true
+      (parsed = Masc_domain.default_auth_config)
 ;;
 
 let test_auth_config_rejects_present_invalid_fields () =
   let invalid_inputs =
     [ `Int 42
-    ; `Assoc [ "require_token", `Null ]
-    ; `Assoc [ "require_token", `String "true" ]
-    ; `Assoc [ "workspace_secret_hash", `Bool false ]
-    ; `Assoc [ "workspace_secret_hash", `String "abc" ]
-    ; `Assoc [ "token_expiry_hours", `String "24" ]
-    ; `Assoc [ "token_expiry_hours", `Int 0 ]
-    ; `Assoc [ "token_expiry_hours", `Int (-1) ]
-    ; `Assoc [ "token_expiry_hours", `Int 8_761 ]
+    ; `Assoc [ "google", `Null ]
+    ; `Assoc [ "google", `String "client" ]
+    ; `Assoc [ "github", `Assoc [] ]
     ; `Assoc [ "unknown", `Bool true ]
-    ; `Assoc [ "enabled", `Bool true; "enabled", `Bool false ]
+    ; `Assoc [ "enabled", `Bool true ]
+    ; `Assoc [ "google", `Assoc []; "google", `Assoc [] ]
     ]
   in
   List.iter
@@ -159,122 +93,9 @@ let test_auth_config_rejects_present_invalid_fields () =
     invalid_inputs
 ;;
 
-let test_load_auth_config_rejects_malformed_file () =
-  let dir = setup_test_workspace () in
-  Fun.protect
-    ~finally:(fun () -> cleanup_test_workspace dir)
-    (fun () ->
-      Auth.save_auth_config dir Masc_domain.default_auth_config;
-      let file = Auth.auth_config_file dir in
-      write_file file {|{"require_token":null}|};
-      match Auth.load_auth_config dir with
-      | _ -> fail "malformed auth configuration file must not load"
-      | exception (Auth.Auth_config_error { file = actual_file; reason } as error) ->
-        check string "error identifies config file" file actual_file;
-        check_contains ~name:"error identifies invalid field"
-          ~needle:"require_token" reason;
-        check string "public exception hides path and parser detail"
-          "Auth.Auth_config_error"
-          (Printexc.to_string error))
-;;
-
-let test_save_load_auth_config () =
-  let dir = setup_test_workspace () in
-  let cfg = { Masc_domain.default_auth_config with enabled = true; require_token = true } in
-  Auth.save_auth_config dir cfg;
-  let loaded = Auth.load_auth_config dir in
-  check bool "enabled persisted" true loaded.enabled;
-  check bool "require_token persisted" true loaded.require_token;
-  cleanup_test_workspace dir
-
-let test_auth_config_reloads_same_metadata_rewrite () =
-  let dir = setup_test_workspace () in
-  Fun.protect
-    ~finally:(fun () -> cleanup_test_workspace dir)
-    (fun () ->
-      Auth.save_auth_config dir Masc_domain.default_auth_config;
-      let file = Auth.auth_config_file dir in
-      let original = read_file file in
-      let original_mtime = (Unix.stat file).st_mtime in
-      ignore (Auth.load_auth_config dir);
-      let invalid_prefix = {|{"require_token":null}|} in
-      let padding_length = String.length original - String.length invalid_prefix in
-      if padding_length < 0 then fail "saved auth config must fit malformed fixture";
-      let invalid =
-        invalid_prefix ^ String.make padding_length ' '
-      in
-      write_file file invalid;
-      Unix.utimes file original_mtime original_mtime;
-      match Auth.load_auth_config dir with
-      | _ -> fail "same-metadata malformed rewrite must be rejected"
-      | exception Auth.Auth_config_error _ -> ())
-;;
-
-let test_auth_config_save_is_atomic_and_rejects_invalid_values () =
-  let dir = setup_test_workspace () in
-  Fun.protect
-    ~finally:(fun () -> cleanup_test_workspace dir)
-    (fun () ->
-      Auth.save_auth_config dir Masc_domain.default_auth_config;
-      let file = Auth.auth_config_file dir in
-      let first_inode = (Unix.stat file).st_ino in
-      let updated =
-        { Masc_domain.default_auth_config with require_token = false }
-      in
-      Auth.save_auth_config dir updated;
-      let second_inode = (Unix.stat file).st_ino in
-      check bool "atomic replacement changes inode" true (first_inode <> second_inode);
-      let invalid = { updated with token_expiry_hours = 0 } in
-      (match Auth.save_auth_config dir invalid with
-       | () -> fail "invalid expiry must not be persisted"
-       | exception Auth.Auth_config_error _ -> ());
-      check bool "last valid policy preserved" false (Auth.load_auth_config dir).require_token)
-;;
-
-let test_save_load_auth_config_in_eio_runtime () =
-  let dir = setup_test_workspace () in
-  Fun.protect
-    ~finally:(fun () -> cleanup_test_workspace dir)
-    (fun () ->
-      with_eio_runtime (fun () ->
-        let cfg = { Masc_domain.default_auth_config with enabled = true; require_token = true } in
-        Auth.save_auth_config dir cfg;
-        let loaded = Auth.load_auth_config dir in
-        check bool "enabled persisted in eio" true loaded.enabled;
-        check bool "require_token persisted in eio" true loaded.require_token))
-
 (* With no config file, the stat's ENOENT is the whole load: nothing else in it
    suspends. A fiber beside the load runs before the load returns only when
    the stat hands the scheduler back while it waits. *)
-let test_load_auth_config_yields_while_it_stats () =
-  let dir = setup_test_workspace () in
-  Fun.protect
-    ~finally:(fun () -> cleanup_test_workspace dir)
-    (fun () ->
-      with_eio_runtime (fun () ->
-        let beside_ran = ref false in
-        let beside_ran_before_return = ref false in
-        let loaded = ref None in
-        Eio.Fiber.both
-          (fun () ->
-            loaded := Some (Auth.load_auth_config dir);
-            beside_ran_before_return := !beside_ran)
-          (fun () -> beside_ran := true);
-        check bool "a missing file loads the default" true
-          (!loaded = Some Masc_domain.default_auth_config);
-        check bool "the fiber beside the load ran while it waited" true
-          !beside_ran_before_return))
-
-let test_auth_config_saved_private () =
-  let dir = setup_test_workspace () in
-  Fun.protect
-    ~finally:(fun () -> cleanup_test_workspace dir)
-    (fun () ->
-      let cfg = { Masc_domain.default_auth_config with enabled = true } in
-      Auth.save_auth_config dir cfg;
-      check int "auth config mode 0600" 0o600
-        (permission_bits (Auth.auth_config_file dir)))
-
 (* ============================================ *)
 (* Permission tests                             *)
 (* ============================================ *)
@@ -402,37 +223,6 @@ let test_authorize_tool_unknown_keeper_prefix_strict_denied () =
   | Error (Masc_domain.Auth (Masc_domain.Auth_error.Forbidden _)) -> ()
   | Error e -> fail (Printf.sprintf "wrong error: %s" (Masc_domain.masc_error_to_string e))
 
-let test_auth_config_ignores_deprecated_shared_source () =
-  let json =
-    `Assoc
-      [ "enabled", `Bool true
-      ; "require_token", `Bool true
-      ; "token_expiry_hours", `Int 24
-      ; "shared_source", `Assoc [ "url", `String "http://legacy.local"; "token", `String "old" ]
-      ]
-  in
-  let parsed =
-    match Masc_domain.auth_config_of_yojson json with
-    | Ok cfg -> cfg
-    | Error msg -> fail ("legacy shared_source config must decode cleanly: " ^ msg)
-  in
-  check bool "enabled preserved" true parsed.enabled;
-  check bool "require_token preserved" true parsed.require_token;
-  let reencoded = Masc_domain.auth_config_to_yojson parsed in
-  check bool "re-serialized config omits deprecated shared_source" true
-    (match reencoded with
-     | `Assoc fields -> Option.is_none (List.assoc_opt "shared_source" fields)
-     | _ -> false);
-  let dir = setup_test_workspace () in
-  Fun.protect
-    ~finally:(fun () -> cleanup_test_workspace dir)
-    (fun () ->
-      Auth.save_auth_config dir Masc_domain.default_auth_config;
-      write_file (Auth.auth_config_file dir) (Yojson.Safe.to_string json);
-      let loaded = Auth.load_auth_config dir in
-      check bool "load_auth_config loads legacy shared_source file" true loaded.enabled)
-;;
-
 (* ============================================ *)
 (* Test suite                                   *)
 (* ============================================ *)
@@ -450,21 +240,6 @@ let () =
     ];
     "config", [
       test_case "default config" `Quick test_default_auth_config;
-      test_case "save/load config" `Quick test_save_load_auth_config;
-      test_case "legacy shared_source key is ignored and omitted on re-encode" `Quick
-        test_auth_config_ignores_deprecated_shared_source;
-      test_case "reload rejects same-metadata rewrite" `Quick
-        test_auth_config_reloads_same_metadata_rewrite;
-      test_case "atomic save rejects invalid values" `Quick
-        test_auth_config_save_is_atomic_and_rejects_invalid_values;
-      test_case "reject malformed config file" `Quick
-        test_load_auth_config_rejects_malformed_file;
-      test_case "save/load config in Eio runtime" `Quick
-        test_save_load_auth_config_in_eio_runtime;
-      test_case "load yields while it stats" `Quick
-        test_load_auth_config_yields_while_it_stats;
-      test_case "auth config saved private" `Quick
-        test_auth_config_saved_private;
     ];
     "permissions", [
       test_case "worker permissions" `Quick test_worker_permissions;

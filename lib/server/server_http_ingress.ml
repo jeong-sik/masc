@@ -160,21 +160,6 @@ let try_internal_error_response reqd =
        Log.Http.warn "http ingress internal_error response failed: %s" (Printexc.to_string exn))
 ;;
 
-let try_auth_config_error_response reqd =
-  try Http.Response.text ~status:`Service_unavailable "Authentication configuration unavailable" reqd with
-  | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | exn ->
-    (match Http_reqd.Late_response.classify_write_failure exn with
-     | Some failure_msg ->
-       log_late_response_failure
-         ~context:"http ingress auth configuration unavailable"
-         failure_msg
-     | None ->
-       Log.Http.warn
-         "http ingress auth configuration response failed: %s"
-         (Printexc.to_string exn))
-;;
-
 (* What a failed handler gets depends on what it already sent. [answer]
    fits only a request with no response. Headers that went out cannot be
    taken back, so an open streaming response is cut where it stands: HTTP/2
@@ -208,8 +193,6 @@ let answering_failures reqd steps =
   (* Cancellation propagates through the connection switch without
      attempting a response from a cancelled handler. *)
   | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | Auth.Auth_config_error _ as exn ->
-    handler_failed reqd exn ~answer:(fun _ -> try_auth_config_error_response reqd)
   | exn ->
     handler_failed reqd exn ~answer:(fun msg ->
       Log.Http.error "http ingress request handler raised: %s" msg;

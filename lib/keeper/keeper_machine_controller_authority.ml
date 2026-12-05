@@ -2,17 +2,6 @@
     No emulator state is read or mutated here. Keep the Play seat lock ({!Play_participation.with_lock})
     through the controller effect; publish events only after releasing it. *)
 
-type auth_mode =
-  | Enforced
-  | Self_declared
-  | Unreadable of string
-
-let auth_mode ~(config : Workspace.config) =
-  match Auth.load_auth_config config.base_path with
-  | auth -> if auth.Masc_domain.enabled && auth.require_token then Enforced else Self_declared
-  | exception Auth.Auth_config_error { file; reason } -> Unreadable (file ^ ": " ^ reason)
-;;
-
 let participation_departure = function
   | Ok Play_participation.Departed -> Some Machine_controller_contract.Participant_departed
   | Ok Play_participation.Connected -> None
@@ -25,21 +14,18 @@ let participation_departure = function
    authorization log knows (Play_seat.account_presence). Anything else holds
    the machine under a name nobody can use any more, so it is released. *)
 let account_departure ~lock ~(config : Workspace.config) holder =
-  match auth_mode ~config with
-  | Self_declared | Unreadable _ -> None
-  | Enforced ->
-    (match Play_seat.account_presence holder with
-     | Play_seat.Not_multi_account | Play_seat.Account_holder_absent ->
-       Some Machine_controller_contract.No_credential
-     | Play_seat.Account_holder_present Play_seat.Browser_seat ->
-       Play_participation.read_for_seat ~lock ~base_path:config.base_path ~name:holder
-       |> participation_departure
-     | Play_seat.Account_holder_present Play_seat.No_browser_seat -> None
-     | Play_seat.Account_holder_expired -> Some Machine_controller_contract.Credential_expired
-     | Play_seat.Account_zone_uncertain detail ->
-       Log.Auth.warn "DOS controller departure cannot read the account zone for %s: %s"
-         holder detail;
-       None)
+  match Play_seat.account_presence holder with
+  | Play_seat.Not_multi_account | Play_seat.Account_holder_absent ->
+    Some Machine_controller_contract.No_credential
+  | Play_seat.Account_holder_present Play_seat.Browser_seat ->
+    Play_participation.read_for_seat ~lock ~base_path:config.base_path ~name:holder
+    |> participation_departure
+  | Play_seat.Account_holder_present Play_seat.No_browser_seat -> None
+  | Play_seat.Account_holder_expired -> Some Machine_controller_contract.Credential_expired
+  | Play_seat.Account_zone_uncertain detail ->
+    Log.Auth.warn "DOS controller departure cannot read the account zone for %s: %s"
+      holder detail;
+    None
 ;;
 
 let holder_left ~lock ~(config : Workspace.config) holder =
@@ -57,16 +43,13 @@ type call_refusal =
   | Refused of string
   | Seats_unknown of string
 
-let cannot_read_auth_config detail = "cannot read the auth config: " ^ detail
-
 (* //Admission to every controller-taking DOS call.
    A seat that explicitly left through the play-session endpoint stays
    invitation-valid but cannot move the machine until it reconnects: its
    input is a client refusal it can correct. This holds whichever route the
    call takes, so an MCP call under a seated person's or player's name reads
    the same record as the browser. Unreadable departure evidence is never
-   read as connected, and an auth config or account zone that cannot be read
-   does not say whether seats are checked at all, so it refuses like
+   read as connected, and an account zone that cannot be read refuses like
    [pass_refusal]. Callers without a play session (Keepers, Members,
    services) are always connected. *)
 type caller_participation = Unverified_caller | Verified_account_seat
@@ -85,41 +68,32 @@ let seated_name ~participation ~who =
 ;;
 
 let participation_refusal ~lock ~(config : Workspace.config) ~participation ~who =
-  match auth_mode ~config with
-  | Self_declared -> None
-  | Unreadable detail -> Some (Seats_unknown (cannot_read_auth_config detail))
-  | Enforced ->
-    (match seated_name ~participation ~who with
-     | Error detail -> Some (Seats_unknown detail)
-     | Ok false -> None
-     | Ok true ->
-       (match Play_participation.read_for_seat ~lock ~base_path:config.base_path ~name:who with
-        | Ok Play_participation.Connected -> None
-        | Ok Play_participation.Departed ->
-          Some (Refused "DOS input after disconnect; reconnect the play session first")
-        | Error detail -> Some (Seats_unknown ("cannot read play participation: " ^ detail))))
+  match seated_name ~participation ~who with
+  | Error detail -> Some (Seats_unknown detail)
+  | Ok false -> None
+  | Ok true ->
+    (match Play_participation.read_for_seat ~lock ~base_path:config.base_path ~name:who with
+     | Ok Play_participation.Connected -> None
+     | Ok Play_participation.Departed ->
+       Some (Refused "DOS input after disconnect; reconnect the play session first")
+     | Error detail -> Some (Seats_unknown ("cannot read play participation: " ^ detail)))
 ;;
 
 (* A pass to a name nobody sits under leaves the machine held by no one who
    can move it, so it is refused before anything happens. The caller supplies
-   the target parsed by the same contract as the worker. Where a name may be
-   self-declared there is no list to check it against. *)
+   the target parsed by the same contract as the worker. *)
 let pass_refusal ~lock ~config ~target =
-  match auth_mode ~config with
-  | Self_declared -> None
-  | Unreadable detail -> Some (Seats_unknown (cannot_read_auth_config detail))
-  | Enforced -> (
-    match target with
-    | Error message -> Some (Refused message)
-    | Ok None -> None
-    | Ok (Some target) ->
-      (match Play_seat.hand_to_under_lock ~lock config with
-       | Error detail -> Some (Seats_unknown ("cannot tell who sits at the DOS machine: " ^ detail))
-       | Ok names when List.mem target names -> None
-       | Ok _ ->
-         Some
-           (Refused
-              (Printf.sprintf
-                 "%s is not at the DOS machine: pass to a Keeper, a person or an invited player"
-                 target))))
+  match target with
+  | Error message -> Some (Refused message)
+  | Ok None -> None
+  | Ok (Some target) ->
+    (match Play_seat.hand_to_under_lock ~lock config with
+     | Error detail -> Some (Seats_unknown ("cannot tell who sits at the DOS machine: " ^ detail))
+     | Ok names when List.mem target names -> None
+     | Ok _ ->
+       Some
+         (Refused
+            (Printf.sprintf
+               "%s is not at the DOS machine: pass to a Keeper, a person or an invited player"
+               target)))
 ;;

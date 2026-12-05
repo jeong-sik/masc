@@ -357,7 +357,6 @@ let test_dashboard_namespace_truth_keeper_only_workspace_not_reported_empty () =
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       let module Mcp_server = Lib.Mcp_server in
       Eio.Switch.run (fun sw ->
-        Auth.disable_auth dir;
         Lib.Board.reset_global_for_test ();
         Lib.Board_dispatch.reset_for_test ();
         let state =
@@ -414,7 +413,6 @@ let test_dashboard_namespace_truth_mixed_runtime_counts () =
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       let module Mcp_server = Lib.Mcp_server in
       Eio.Switch.run (fun sw ->
-        Auth.disable_auth dir;
         Lib.Board.reset_global_for_test ();
         Lib.Board_dispatch.reset_for_test ();
         let state =

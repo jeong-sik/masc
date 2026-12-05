@@ -83,34 +83,21 @@ let account_mode_of_json = function
   | _ -> None
 
 (* A client that a multi-account installation registered at a login provider.
-   The secret is not here: the file is rewritten by [save_auth_config] and
-   copied by backups, so it names the environment variable that holds it. *)
+   The secret is not here: backups copy the file, so it names the environment
+   variable that holds it. *)
 type login_client = {
   client_id: string;
   redirect_uri: string;
   client_secret_env: string;
 } [@@deriving show]
 
-(** Auth configuration *)
+(** config.json: the login clients of the installation *)
 type auth_config = {
-  enabled: bool;
-  workspace_secret_hash: string option; [@default None]
-  require_token: bool; [@default true]
-  token_expiry_hours: int; [@default 24]
-  account_mode: account_mode option; [@default None]
   google: login_client option; [@default None]
   github: login_client option; [@default None]
 } [@@deriving show]
 
-let default_auth_config = {
-  enabled = true;
-  workspace_secret_hash = None;
-  require_token = true;
-  token_expiry_hours = 24;
-  account_mode = None;
-  google = None;
-  github = None;
-}
+let default_auth_config = { google = None; github = None }
 
 let login_client_member name = function
   | None -> []
@@ -124,31 +111,9 @@ let login_client_member name = function
     ]
 
 let auth_config_to_yojson c =
-  `Assoc ([
-    ("enabled", `Bool c.enabled);
-    ("workspace_secret_hash", Json_util.string_opt_to_json c.workspace_secret_hash);
-    ("require_token", `Bool c.require_token);
-    ("token_expiry_hours", `Int c.token_expiry_hours);
-  ]
-  @ (match c.account_mode with
-     | None -> []
-     | Some mode -> [ ("account_mode", `String (account_mode_label mode)) ])
-  @ login_client_member "google" c.google
-  @ login_client_member "github" c.github)
+  `Assoc (login_client_member "google" c.google @ login_client_member "github" c.github)
 
-(* "shared_source" is accepted as a deprecated upgrade-compatibility key from
-   pre-unification config.json files; it is ignored on decode and omitted by
-   [auth_config_to_yojson] so it disappears cleanly on the next save. *)
-let auth_config_field_names =
-  [ "enabled"
-  ; "workspace_secret_hash"
-  ; "require_token"
-  ; "token_expiry_hours"
-  ; "account_mode"
-  ; "google"
-  ; "github"
-  ; "shared_source"
-  ]
+let auth_config_field_names = [ "google"; "github" ]
 
 let login_client_field_names = [ "client_id"; "redirect_uri"; "client_secret_env" ]
 
@@ -174,70 +139,9 @@ let validate_object_fields ~context ~names = function
 let validate_auth_config_fields =
   validate_object_fields ~context:"auth_config_of_yojson" ~names:auth_config_field_names
 
-let auth_config_bool fields name ~default =
-  match List.assoc_opt name fields with
-  | None -> Ok default
-  | Some (`Bool value) -> Ok value
-  | Some value ->
-    Error
-      (Printf.sprintf
-         "auth_config_of_yojson: field %S must be a boolean, got %s"
-         name
-         (Json_util.kind_name value))
-
-let auth_config_optional_string fields name =
-  match List.assoc_opt name fields with
-  | None | Some `Null -> Ok None
-  | Some (`String value) -> Ok (Some value)
-  | Some value ->
-    Error
-      (Printf.sprintf
-         "auth_config_of_yojson: field %S must be a string or null, got %s"
-         name
-         (Json_util.kind_name value))
-
-let auth_config_int fields name ~default =
-  match List.assoc_opt name fields with
-  | None -> Ok default
-  | Some (`Int value) -> Ok value
-  | Some value ->
-    Error
-      (Printf.sprintf
-         "auth_config_of_yojson: field %S must be an integer, got %s"
-         name
-         (Json_util.kind_name value))
-
-(* One predicate for "is this a sha256 digest in lowercase hex", shared with
-   the capability heads and the official-client session store. Four copies
-   decided it before this line; a fix to any one of them reached none of the
-   others, and this one guards a workspace secret hash. *)
-let is_sha256_hex = String_util.is_lowercase_sha256_hex
-;;
-
-let validate_workspace_secret_hash = function
-  | None -> Ok None
-  | Some value when is_sha256_hex value -> Ok (Some value)
-  | Some _ ->
-    Error
-      "auth_config_of_yojson: field \"workspace_secret_hash\" must be 64 lowercase hexadecimal characters"
-;;
-
-(* The window a bearer credential may be issued for. One owner for the pair: the
-   config decoder below and every caller that names its own window instead of
-   taking the config's read the same two numbers. *)
+(* The window a Play invite credential may be issued for. *)
 let min_token_expiry_hours = 1
 let max_token_expiry_hours = 8_760
-
-let validate_token_expiry_hours value =
-  if value >= min_token_expiry_hours && value <= max_token_expiry_hours
-  then Ok value
-  else
-    Error
-      (Printf.sprintf
-         "auth_config_of_yojson: field \"token_expiry_hours\" must be between %d and %d"
-         min_token_expiry_hours
-         max_token_expiry_hours)
-;;
 
 let member_context member = Printf.sprintf "auth_config_of_yojson: field %S" member
 
@@ -286,22 +190,6 @@ let login_client_of_json ~member json =
 let auth_config_of_yojson json =
   let open Result.Syntax in
   let* fields = validate_auth_config_fields json in
-  let* enabled = auth_config_bool fields "enabled" ~default:true in
-  let* workspace_secret_hash = auth_config_optional_string fields "workspace_secret_hash" in
-  let* workspace_secret_hash = validate_workspace_secret_hash workspace_secret_hash in
-  let* require_token = auth_config_bool fields "require_token" ~default:true in
-  let* token_expiry_hours = auth_config_int fields "token_expiry_hours" ~default:24 in
-  let* token_expiry_hours = validate_token_expiry_hours token_expiry_hours in
-  let* account_mode =
-    match List.assoc_opt "account_mode" fields with
-    | None -> Ok None
-    | Some json ->
-      (match account_mode_of_json json with
-       | Some mode -> Ok (Some mode)
-       | None ->
-         Error
-           "auth_config_of_yojson: field \"account_mode\" must be the string \"Multi_account\"")
-  in
   let login_client_member member =
     match List.assoc_opt member fields with
     | None -> Ok None
@@ -309,15 +197,7 @@ let auth_config_of_yojson json =
   in
   let* google = login_client_member "google" in
   let* github = login_client_member "github" in
-  Ok
-    { enabled
-    ; workspace_secret_hash
-    ; require_token
-    ; token_expiry_hours
-    ; account_mode
-    ; google
-    ; github
-    }
+  Ok { google; github }
 
 (** Permission matrix - what each role can do *)
 type permission =

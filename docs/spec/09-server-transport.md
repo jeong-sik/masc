@@ -459,7 +459,7 @@ credential 을 확인하므로 다른 요청처럼 센다
 
 ```
 .masc/auth/
-  config.json                -- enabled·require_token(둘 다 true 여야 서버가 시작한다), account_mode, 로그인 클라이언트(github, google)
+  config.json                -- 로그인 클라이언트(github, google). 다른 키가 있으면 서버가 시작하지 않는다
   authz.jsonl                -- 권한 기록. 첫 줄은 Fresh_bootstrap 모드 사건
   local-operator.key         -- 로컬 운영자의 비밀 값. loopback 의 POST /api/v1/auth/local-login 이 받는다
   local-operator.session     -- 로컬 운영자의 세션 쿠키 값

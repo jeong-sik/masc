@@ -54,7 +54,7 @@ let ask_for_multi_account dirs =
   Out_channel.with_open_bin path (fun channel ->
     Out_channel.output_string
       channel
-      {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|});
+      {|{}|});
   Unix.chmod path 0o600
 ;;
 

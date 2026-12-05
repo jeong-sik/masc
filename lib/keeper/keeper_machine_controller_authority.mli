@@ -25,8 +25,7 @@ val participation_refusal :
   call_refusal option
 (** Admit the caller's own play session before a controller-taking effect.
     [None] admits; a departed seat is [Refused]; unreadable departure
-    evidence, an unreadable auth config and an unreadable account zone are
-    [Seats_unknown]. An [Unverified_caller] is a seat when
+    evidence and an unreadable account zone are [Seats_unknown]. An [Unverified_caller] is a seat when
     {!Play_seat.account_presence} finds a browser seat under its name;
     callers without a play session are admitted. Hold [lock] through
     the admitted effect. *)

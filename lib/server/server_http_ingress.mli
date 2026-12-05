@@ -26,7 +26,7 @@ val serve
     admitted one to the request fiber and runs the admission steps above.
 
     A handler exception is answered by {!Http_reqd.response_state}. With no
-    response yet it becomes a 500, or a 503 for [Auth.Auth_config_error].
+    response yet it becomes a 500.
     The 500 says {!Http_error_body.internal_server_error} and not the text
     of the exception, which can name a file of the server. The log has the
     text. An

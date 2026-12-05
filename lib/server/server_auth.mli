@@ -292,7 +292,9 @@ type request_credential_standing =
           may play the shared machine and nothing else. *)
   | No_credential
       (** No admitted caller: the request carried no credential, so any name
-          on it is the caller's own claim. *)
+          on it is the caller's own claim. The gate refuses a request without
+          a credential on every route that needs one, so only a route open to
+          anyone sees this. *)
 
 val request_credential_standing : unit -> request_credential_standing
 

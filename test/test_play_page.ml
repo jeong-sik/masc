@@ -413,8 +413,6 @@ let with_dos_worker ~env ~sw ~base_path f =
 
 let test_the_seat () =
   with_dir "play-seat-" (fun base_path ->
-    Auth.save_auth_config base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
     let state = Masc.Mcp_server.For_testing.create_state ~base_path in
     let programs = Filename.concat (Common.masc_dir_from_base_path ~base_path) "dos/programs" in
     Fs_compat.mkdir_p programs;
@@ -509,8 +507,6 @@ let test_expired_invites_are_not_seats () =
 
 let test_explicit_departure_and_same_link_reconnect () =
   with_dir "play-participation-http-" (fun base_path ->
-    Auth.save_auth_config base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
     let state = Masc.Mcp_server.For_testing.create_state ~base_path in
     Eio_main.run (fun env ->
       Masc_test_deps.init_eio_clock env;

@@ -60,10 +60,9 @@ let initialize_params =
     ; "clientInfo", `Assoc [ "name", `String "pi"; "version", `String "1.0" ]
     ]
 
-(* [For_testing.create_state] turns workspace auth off. With [~auth:true] it is
-   turned back on, the authorization log holds an active Player credential for
-   "pi", and every request comes from the principal the gate builds for that
-   invite; otherwise from an operator. *)
+(* With [~auth:true] the authorization log holds an active Player credential
+   for "pi", and every request comes from the principal the gate builds for
+   that invite; otherwise from an operator. *)
 let with_state ?(auth = false) f =
   with_dir "mcp-seat-" (fun base_path ->
     Eio_main.run (fun env ->
@@ -94,8 +93,6 @@ default = "local.sample"
               let state = Mcp_eio.For_testing.create_state ~base_path () in
               let with_sender k =
                 if auth then begin
-                  Auth.save_auth_config base_path
-                    { Masc_domain.default_auth_config with enabled = true; require_token = true };
                   Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
                     ignore
                       (Masc_test_rbac_fixture.issue_player_credential fx ~player_name:"pi"

@@ -1,6 +1,6 @@
 (** Authorization for MASC callers: the caller [Auth_gate] admitted and the
-    permission checks the dispatcher runs for it, with the token and
-    [config.json] helpers they share.
+    permission checks the dispatcher runs for it, with the token and path
+    helpers they share.
 
     Types ([auth_config], [agent_credential], [masc_error], [agent_role],
     [permission]) are re-exported from the [Types] module via [open Masc_domain]. *)
@@ -29,22 +29,6 @@ val save_private_text_file : string -> string -> unit
 
 val auth_dir : string -> string
 val auth_config_file : string -> string
-
-(** {1 Auth Config} *)
-
-exception Auth_config_error of {
-  file : string;
-  reason : string;
-}
-
-val load_auth_config : string -> auth_config
-(** [load_auth_config config] reads [.masc/auth/config.json] under [config].
-    An absent path yields {!default_auth_config}. Malformed, unreadable or
-    nonregular configuration raises {!Auth_config_error}; dangling links are
-    unreadable. Symlinks to regular files are accepted. Cancellation propagates. *)
-
-val save_auth_config : string -> auth_config -> unit
-(** [save_auth_config config cfg] persists the auth config. *)
 
 (** {1 Permission Checks} *)
 
@@ -95,9 +79,3 @@ val authorize_tool_for_principal :
   (unit, masc_error) result
 (** Pure role and scoped PAT check against the catalog-owned per-tool
     permission. Unregistered tools fail closed. *)
-
-(** {1 Auth Toggle} *)
-
-val disable_auth : string -> unit
-
-val is_auth_enabled : string -> bool

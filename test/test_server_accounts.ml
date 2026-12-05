@@ -206,7 +206,7 @@ type installation =
    listener, no public identity and the default HTTP mode: the listener is
    the loopback port alone, whatever the shell of the run holds. An empty
    value is read as unset. *)
-let no_login_client = {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|}
+let no_login_client = {|{}|}
 
 (* The variable of the secret that the GitHub client of a case names. The
    cases that name it set it; no case sets [unset_secret_env]. *)
@@ -216,10 +216,7 @@ let unset_secret_env = "MASC_TEST_ACCOUNTS_UNSET_SECRET"
 let with_login_client ~member ~redirect_uri ~client_secret_env =
   Yojson.Safe.to_string
     (`Assoc
-        [ "enabled", `Bool true
-        ; "require_token", `Bool true
-        ; "account_mode", `String "Multi_account"
-        ; ( member
+        [ ( member
           , `Assoc
               [ "client_id", `String "client-of-the-case"
               ; "redirect_uri", `String redirect_uri

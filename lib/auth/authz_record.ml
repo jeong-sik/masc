@@ -51,7 +51,6 @@ module Kind = struct
     | Keeper
     | Operator_keeper
     | Purge
-    | Legacy_attribution
 
   let all =
     [ Runtime_grant
@@ -77,7 +76,6 @@ module Kind = struct
     ; Keeper
     ; Operator_keeper
     ; Purge
-    ; Legacy_attribution
     ]
   ;;
 
@@ -105,7 +103,6 @@ module Kind = struct
     | Keeper -> "keeper"
     | Operator_keeper -> "operator_keeper"
     | Purge -> "purge"
-    | Legacy_attribution -> "legacy_attribution"
   ;;
 
   let of_string label = List.find_opt (fun kind -> String.equal (to_string kind) label) all
@@ -156,11 +153,10 @@ let writers : Kind.t -> writer list = function
     [ Host_operator; Authenticated_principal ]
   | Kind.Invite -> [ Host_operator; Authenticated_principal ]
   | Kind.Purge -> [ Authenticated_principal; Maintenance ]
-  | Kind.Legacy_attribution -> [ Host_operator; Authenticated_principal ]
 ;;
 
-(* A Service principal never writes a legacy attribution, operator Keeper, or
-   guest Player credential record. [writers] names kinds of author and cannot
+(* A Service principal never writes an operator Keeper or guest Player
+   credential record. [writers] names kinds of author and cannot
    tell a Human from a Service, so those exclusions are listed here. *)
 let service_author = function
   | Author.Authenticated (Principal.Human _) -> false
@@ -171,7 +167,7 @@ let service_author = function
 ;;
 
 let human_only_kinds =
-  [ Kind.Legacy_attribution; Kind.Operator_keeper; Kind.Player_credential ]
+  [ Kind.Operator_keeper; Kind.Player_credential ]
 ;;
 
 let admits kind author =

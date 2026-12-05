@@ -1017,6 +1017,121 @@ let all =
       "Nameserver (an IP address) handed to a microVM guest on the default network. \
        Blank copies the host's first resolver; a guest is refused when that resolver \
        is zone-scoped, link-local, loopback or multicast"
+  ; shipped_file_setting
+      ~range:(int_range ~min:32 ())
+      ~effective:(Reader (fun () -> display_int (Env_config_sandbox.Hardening.pids_limit ())))
+      ~env_name:Env_config_sandbox.Hardening.pids_limit_env
+      ~toml_key:Env_config_sandbox.Hardening.pids_limit_toml_key
+      ~value_kind:Integer
+      ~consumers:
+        [ "Keeper_sandbox_docker"
+        ; "Keeper_turn_sandbox_runtime_start"
+        ; "Keeper_owned_job_backend"
+        ; "Keeper_sandbox_read_backend"
+        ; "Keeper_sandbox_control"
+        ]
+      ~category:Sandbox
+      "PID limit for hardened keeper containers"
+  ; shipped_file_setting
+      ~range:(int_range ~min:1024 ())
+      ~effective:(Reader (fun () -> display_int (Env_config_sandbox.Hardening.nofile_limit ())))
+      ~env_name:Env_config_sandbox.Hardening.nofile_limit_env
+      ~toml_key:Env_config_sandbox.Hardening.nofile_limit_toml_key
+      ~value_kind:Integer
+      ~consumers:[ "Keeper_sandbox_runtime_setup"; "Keeper_owned_job_backend" ]
+      ~category:Sandbox
+      "Soft and hard nofile limit inside hardened keeper containers"
+  ; shipped_file_setting
+      ~effective:(Reader (fun () -> Env_config_sandbox.Hardening.memory ()))
+      ~env_name:Env_config_sandbox.Hardening.memory_env
+      ~toml_key:Env_config_sandbox.Hardening.memory_toml_key
+      ~value_kind:String
+      ~consumers:
+        [ "Keeper_sandbox_docker"
+        ; "Keeper_turn_sandbox_runtime_start"
+        ; "Keeper_owned_job_backend"
+        ; "Keeper_sandbox_read_backend"
+        ; "Keeper_sandbox_control"
+        ]
+      ~category:Sandbox
+      "Memory limit for hardened keeper containers"
+  ; shipped_file_setting
+      ~effective:(Reader (fun () -> Env_config_sandbox.Hardening.tmpfs_size ()))
+      ~env_name:Env_config_sandbox.Hardening.tmpfs_size_env
+      ~toml_key:Env_config_sandbox.Hardening.tmpfs_size_toml_key
+      ~value_kind:String
+      ~consumers:[ "Keeper_turn_sandbox_runtime_start"; "Keeper_sandbox_control" ]
+      ~category:Sandbox
+      "Writable /tmp tmpfs size for hardened keeper containers"
+  ; shipped_file_setting
+      ~range:(float_range ~min:30. ())
+      ~effective:
+        (Reader
+           (fun () -> display_file_float (Env_config_sandbox.Runtime.microvm_remove_timeout_sec ())))
+      ~env_name:Env_config_sandbox.Runtime.microvm_remove_timeout_sec_env
+      ~toml_key:Env_config_sandbox.Runtime.microvm_remove_timeout_sec_toml_key
+      ~value_kind:Float
+      ~consumers:[ "Server_runtime_startup_maintenance" ]
+      ~category:Sandbox
+      "Seconds to wait for a microVM guest to be removed"
+  ; shipped_file_setting
+      ~effective:
+        (Reader (fun () -> Env_config_sandbox.Runtime.microvm_work_volume_size ()))
+      ~env_name:Env_config_sandbox.Runtime.microvm_work_volume_size_env
+      ~toml_key:Env_config_sandbox.Runtime.microvm_work_volume_size_toml_key
+      ~value_kind:String
+      ~consumers:[ "Keeper_turn_sandbox_runtime_work_volume"; "Keeper_sandbox_control" ]
+      ~category:Sandbox
+      "Ceiling of the per-keeper microVM work volume"
+  ; shipped_file_setting
+      ~effective:
+        (Reader (fun () -> Env_config_sandbox.Runtime.microvm_build_volume_size ()))
+      ~env_name:Env_config_sandbox.Runtime.microvm_build_volume_size_env
+      ~toml_key:Env_config_sandbox.Runtime.microvm_build_volume_size_toml_key
+      ~value_kind:String
+      ~consumers:[ "Keeper_turn_sandbox_runtime_work_volume" ]
+      ~category:Sandbox
+      "Ceiling of the per-keeper microVM build volume"
+  ; shipped_file_setting
+      ~effective:
+        (Reader (fun () -> Env_config_sandbox.Runtime.docker_playground_container_root ()))
+      ~env_name:
+        Env_config_sandbox.Runtime.docker_playground_container_root_env
+      ~toml_key:
+        Env_config_sandbox.Runtime.docker_playground_container_root_toml_key
+      ~value_kind:String
+      ~consumers:[ "Keeper_sandbox_config.container_root_of_agent" ]
+      ~category:Sandbox
+      "Container-side root under which keeper playground bundles are mounted"
+  ; shipped_file_setting
+      ~range:(int_range ~min:0 ())
+      ~effective:(Reader (fun () -> display_int (Env_config_sandbox.Preflight.ssh_ttl_sec ())))
+      ~env_name:Env_config_sandbox.Preflight.ssh_ttl_sec_env
+      ~toml_key:Env_config_sandbox.Preflight.ssh_ttl_sec_toml_key
+      ~value_kind:Integer
+      ~consumers:[ "Keeper_sandbox_remote" ]
+      ~category:Sandbox
+      "Seconds an SSH endpoint readiness observation is reused for a refusal or a write"
+  ; shipped_file_setting
+      ~range:(int_range ~min:0 ())
+      ~effective:
+        (Reader (fun () -> display_int (Env_config_sandbox.Preflight.ssh_read_ttl_sec ())))
+      ~env_name:Env_config_sandbox.Preflight.ssh_read_ttl_sec_env
+      ~toml_key:Env_config_sandbox.Preflight.ssh_read_ttl_sec_toml_key
+      ~value_kind:Integer
+      ~consumers:[ "Keeper_sandbox_remote" ]
+      ~category:Sandbox
+      "Seconds a read-only call reuses an observation that found the SSH endpoint readable"
+  ; shipped_file_setting
+      ~range:(int_range ~min:0 ())
+      ~effective:
+        (Reader (fun () -> display_int (Env_config_sandbox.Preflight.ssh_disk_free_min_kib ())))
+      ~env_name:Env_config_sandbox.Preflight.ssh_disk_free_min_kib_env
+      ~toml_key:Env_config_sandbox.Preflight.ssh_disk_free_min_kib_toml_key
+      ~value_kind:Integer
+      ~consumers:[ "Keeper_sandbox_remote" ]
+      ~category:Sandbox
+      "Free KiB an SSH endpoint's remote root needs"
   ; web_search_address_setting Web_search_provider.Searxng
   ; web_search_address_setting Web_search_provider.Brave
   ; web_search_address_setting Web_search_provider.Tavily

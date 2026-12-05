@@ -36,12 +36,14 @@ describe('decodeTaskInspection', () => {
       expect(decodeTaskInspection(envelope({ observation: 'archive', task: row }), `${blank}task-9${blank}`).observation)
         .toBe('archive')
     }
-    // OCaml's String.trim leaves a no-break space, so the server looks up the
-    // longer id and answers with it.
-    const longer = '\u00a0task-9'
-    expect(decodeTaskInspection(envelope({ task_id: longer, observation: 'not_observed' }), longer))
-      .toEqual({ observation: 'not_observed' })
-    expect(() => decodeTaskInspection(envelope({ observation: 'archive', task: row }), longer)).toThrow()
+    // OCaml's String.trim leaves these three, which JS `trim` removes, so the
+    // server looks up the longer id and answers with it.
+    for (const kept of ['\u00a0', '\v', '\u3000']) {
+      const longer = `${kept}task-9`
+      expect(decodeTaskInspection(envelope({ task_id: longer, observation: 'not_observed' }), longer))
+        .toEqual({ observation: 'not_observed' })
+      expect(() => decodeTaskInspection(envelope({ observation: 'archive', task: row }), longer)).toThrow()
+    }
   })
 
   it.each([

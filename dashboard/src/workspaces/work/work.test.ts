@@ -3172,6 +3172,17 @@ describe('workspaces/work', () => {
     expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/history/page?task_id=task-old')).not.toHaveLength(0)
     expect(requestedUrls(fetchMock, '/api/v1/verification/requests').some((url) => url.includes('task_id=task-old')))
       .toBe(true)
+
+    // The lists read again with nothing said about the tasks: the answer the
+    // cache holds is still the answer, and no request goes out for it.
+    const listReads = requestedUrls(fetchMock, '/api/v1/dashboard/planning').length
+    await loadTaskSources('manual')
+    await flushUi(6)
+    await loadTaskSources('manual')
+    await flushUi(6)
+    expect(requestedUrls(fetchMock, '/api/v1/dashboard/planning')).toHaveLength(listReads + 2)
+    expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection')).toHaveLength(1)
+    expect(container.querySelector('.md-detail')!.textContent).toContain('Archived task')
   })
 
   it('Tasks tells a worker nothing about admin-only controls on an archived task, and keeps them for a backlog one', async () => {
@@ -3244,6 +3255,8 @@ describe('workspaces/work', () => {
     ['a 503', () => jsonResponse({ error: 'task detail unavailable' }, 503)],
     ['a 429', () => jsonResponse({ error: 'rate limited' }, 429)],
     ['a body that is not JSON', () => new Response('<html>', { status: 200, headers: { 'content-type': 'application/json' } })],
+    ['a 401', () => jsonResponse({ error: 'unauthorized' }, 401)],
+    ['an answer this build cannot read', () => jsonResponse({ schema: 'masc.task-inspection/v9', task_id: 'task-old' })],
   ])('Tasks reads a lookup that failed with %s again when the lists are read again', async (_label, failure) => {
     let storeReadable = false
     const fetchMock = taskLinkFetch(() => (storeReadable

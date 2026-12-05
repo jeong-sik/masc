@@ -83,10 +83,12 @@ let guest_presence_to_string = function
 ;;
 
 (* Why a remote_ssh Keeper is in no pool: it names no endpoint, or it names
-   one the endpoint settings do not have. *)
+   one the endpoint settings do not declare. The words follow dispatch:
+   remote_ssh_endpoint_missing is a Keeper with no name, written "unbound",
+   and remote_ssh_endpoint_unknown is a name not declared, "endpoint_unknown". *)
 type ssh_binding_gap =
   | Ssh_unbound
-  | Ssh_endpoint_missing of string
+  | Ssh_endpoint_unknown of string
 
 type ssh_reachability =
   | Ssh_probe_pending
@@ -439,7 +441,7 @@ let build_snapshot_json
             in
             microvm_guests := row :: !microvm_guests
           | Sandbox_profile.Remote_ssh ->
-            (match defaults.remote_endpoint with
+            (match Keeper_types_profile.normalize_remote_endpoint defaults.remote_endpoint with
              | Some ep ->
                let prev =
                  match Hashtbl.find_opt ssh_keepers_by_endpoint ep with
@@ -546,7 +548,7 @@ let build_snapshot_json
           (fun endpoint keepers acc ->
              if configured endpoint
              then acc
-             else List.map (fun k -> k, Ssh_endpoint_missing endpoint) keepers @ acc)
+             else List.map (fun k -> k, Ssh_endpoint_unknown endpoint) keepers @ acc)
           ssh_keepers_by_endpoint
           []
       in
@@ -559,7 +561,7 @@ let build_snapshot_json
          let binding_state, remote_endpoint =
            match gap with
            | Ssh_unbound -> "unbound", `Null
-           | Ssh_endpoint_missing endpoint -> "endpoint_missing", `String endpoint
+           | Ssh_endpoint_unknown endpoint -> "endpoint_unknown", `String endpoint
          in
          `Assoc
            [ "keeper", `String k

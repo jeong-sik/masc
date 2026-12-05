@@ -558,8 +558,8 @@ let test_sandbox_disk_is_read_at_answer () =
 ;;
 
 (* A guest's presence follows its row in the container list, which keeps
-   stopped containers: running, stopped, listed in a state the list does not
-   name as either, or absent. Only a running guest counts as running. *)
+   stopped containers: running, stopped, listed in another state or without
+   one, or absent. Only a running guest counts as running. *)
 let test_infra_sandboxes_guest_run_state () =
   Sandbox_api.clear_cache_for_testing ();
   with_temp_workspace (fun config ->
@@ -578,7 +578,7 @@ sandbox_profile = "microvm"
 microvm_backend = "apple_container"
 |}
               name))
-      [ "vm-run"; "vm-stop"; "vm-busy"; "vm-gone" ];
+      [ "vm-run"; "vm-stop"; "vm-busy"; "vm-quiet"; "vm-gone" ];
     let guest_names =
       Sandbox_api.build_snapshot_json ~probe_state:Sandbox_api.Probe_fresh ~base_path ()
       |> json_member_exn "data"
@@ -594,10 +594,12 @@ microvm_backend = "apple_container"
       Printf.sprintf
         {|[{"configuration":{"id":"%s"},"status":{"state":"running"}},
            {"configuration":{"id":"%s"},"status":{"state":"stopped"}},
-           {"configuration":{"id":"%s"},"status":{"state":"stopping"}}]|}
+           {"configuration":{"id":"%s"},"status":{"state":"stopping"}},
+           {"configuration":{"id":"%s"}}]|}
         (guest "vm-run")
         (guest "vm-stop")
         (guest "vm-busy")
+        (guest "vm-quiet")
     in
     let inventory =
       match Keeper_microvm_guest_inventory.For_testing.inventory_of_apple_json raw with
@@ -619,7 +621,12 @@ microvm_backend = "apple_container"
     in
     Alcotest.(check (list (pair string string)))
       "presence follows the listing row"
-      [ "vm-busy", "present"; "vm-gone", "absent"; "vm-run", "running"; "vm-stop", "stopped" ]
+      [ "vm-busy", "present"
+      ; "vm-gone", "absent"
+      ; "vm-quiet", "present"
+      ; "vm-run", "running"
+      ; "vm-stop", "stopped"
+      ]
       presence;
     Alcotest.(check int)
       "only the running guest counts as running"
@@ -627,15 +634,18 @@ microvm_backend = "apple_container"
       (json_int_exn "microvm_running" (json_member_exn "summary" data)))
 ;;
 
-(* A remote_ssh Keeper naming an endpoint the settings do not have joins no
-   pool. It is listed with the Keepers outside every pool instead of
-   disappearing from the answer. *)
+(* A remote_ssh Keeper names its endpoint the way dispatch reads it: trimmed,
+   and a blank name is no name. A name the endpoint settings do not declare
+   joins no pool; the Keeper is listed with the Keepers outside every pool as
+   "endpoint_unknown" instead of disappearing from the answer. When the
+   settings cannot be read, no name can be judged undeclared. *)
 let test_infra_sandboxes_missing_endpoint_keeper () =
   Sandbox_api.clear_cache_for_testing ();
   with_temp_workspace (fun config ->
     let base_path = config.Workspace.base_path in
+    let runtime_toml = Filename.concat base_path ".masc/config/runtime.toml" in
     write_file_raw
-      (Filename.concat base_path ".masc/config/runtime.toml")
+      runtime_toml
       "[exec.ssh.endpoints.studio]\nhost = \"fixture.invalid\"\nuser = \"masc\"\nidentity_file = \"key\"\nknown_hosts_file = \"pins\"\nremote_root = \"/srv/studio\"\n";
     let ssh_keeper name endpoint =
       write_file_raw
@@ -653,25 +663,53 @@ remote_endpoint = "%s"
            endpoint)
     in
     ssh_keeper "ssh-bound" "studio";
+    ssh_keeper "ssh-padded" "studio ";
     ssh_keeper "ssh-lost" "nowhere";
-    let data =
+    ssh_keeper "ssh-blank" "  ";
+    let snapshot () =
       Sandbox_api.build_snapshot_json ~probe_state:Sandbox_api.Probe_fresh ~base_path ()
       |> json_member_exn "data"
     in
-    Alcotest.(check (list string))
-      "the configured endpoint is the one pool"
-      [ "studio" ]
-      (List.map (json_string_exn "pool_name") (json_list_exn "ssh_pools" data));
-    match json_list_exn "ssh_unbound_keepers" data with
-    | [ row ] ->
-      Alcotest.(check string) "keeper" "ssh-lost" (json_string_exn "keeper" row);
-      Alcotest.(check string)
-        "binding_state"
-        "endpoint_missing"
-        (json_string_exn "binding_state" row);
-      Alcotest.(check string) "remote_endpoint" "nowhere" (json_string_exn "remote_endpoint" row)
-    | rows ->
-      Alcotest.failf "expected one Keeper outside every pool, got %d" (List.length rows))
+    let outside data =
+      json_list_exn "ssh_unbound_keepers" data
+      |> List.map (fun row ->
+        ( json_string_exn "keeper" row
+        , json_string_exn "binding_state" row
+        , match json_member "remote_endpoint" row with
+          | Some (`String endpoint) -> Some endpoint
+          | Some _ | None -> None ))
+    in
+    let data = snapshot () in
+    (match json_list_exn "ssh_pools" data with
+     | [ pool ] ->
+       Alcotest.(check string) "the configured endpoint is the one pool" "studio"
+         (json_string_exn "pool_name" pool);
+       Alcotest.(check (list string))
+         "a padded name joins the pool it names"
+         [ "ssh-bound"; "ssh-padded" ]
+         (List.map (json_string_exn "keeper") (json_list_exn "keeper_sessions" pool))
+     | pools -> Alcotest.failf "expected one pool, got %d" (List.length pools));
+    Alcotest.(check (list (triple string string (option string))))
+      "Keepers outside every pool, by name"
+      [ "ssh-blank", "unbound", None; "ssh-lost", "endpoint_unknown", Some "nowhere" ]
+      (outside data);
+    let summary = json_member_exn "summary" data in
+    Alcotest.(check int) "Keepers in pools" 2 (json_int_exn "ssh_keepers" summary);
+    Alcotest.(check int) "Keepers outside every pool" 2 (json_int_exn "ssh_unbound_keepers" summary);
+    let lost =
+      Sandbox_api.get_keeper_json ~now:(Unix.gettimeofday ()) ~base_path ~keeper:"ssh-lost" ()
+      |> ok_or_fail "GET /api/v1/infra/sandboxes/ssh-lost"
+      |> json_member_exn "data"
+      |> json_member_exn "sandbox"
+    in
+    Alcotest.(check string) "the per-Keeper read says the same" "endpoint_unknown"
+      (json_string_exn "binding_state" lost);
+    Sandbox_api.clear_cache_for_testing ();
+    write_file_raw runtime_toml "[exec.ssh.endpoints.studio\n";
+    Alcotest.(check (list (triple string string (option string))))
+      "unread settings judge no name undeclared"
+      [ "ssh-blank", "unbound", None ]
+      (outside (snapshot ())))
 ;;
 
 let test_infra_sandboxes_api () =

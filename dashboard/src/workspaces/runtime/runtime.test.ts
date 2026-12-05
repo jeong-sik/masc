@@ -1590,7 +1590,7 @@ describe('workspaces/runtime', () => {
       phase: { kind: 'attached' }, observation_seq: 1, rows_count: 0, action_schema: null,
       configuration: { id, source_path: `/cfg/lane-addons/${id}.toml`, revision: `rev-${id}` },
       binding: { sources }, visibility: { kind: 'shared' },
-      package: { outputs: { runs: { lanes: ['runs'] } }, exported_tools: [], contributions: ['derive'], refresh_policy: 'every_hint' },
+      package: { outputs: { runs: { lanes: ['runs'] } }, exported_tools: [], contributions: ['derive'], refresh_policy: 'every_hint', model_access: 'disabled' },
     })
     const fromPbp = { source_id: 'evidence', kind: 'lane_output', installation_id: 'pbp', output_id: 'runs', selection: 'latest_completed' }
     const refusal = 'host_process execution requires operator configuration'

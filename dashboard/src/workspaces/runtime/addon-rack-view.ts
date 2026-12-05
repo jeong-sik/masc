@@ -6,7 +6,7 @@
 import { html } from 'htm/preact'
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { DECLARATION_STATE_LABEL } from './addon-configuration'
-import { effectsOf, type Rack, type RackCable, type RackContribution, type RackEffect, type RackLamp, type RackModule, type RackRecordKind, type RackSourceKind, type RackTrigger, type RackWiring } from './addon-rack'
+import { effectsOf, modulesOf, type Rack, type RackCable, type RackContribution, type RackEffect, type RackLamp, type RackModule, type RackRecordKind, type RackSourceKind, type RackTrigger, type RackWiring } from './addon-rack'
 import type { LaneAddonConfiguration } from './types'
 
 type OutputCable = Extract<RackCable, { kind: 'lane_output' }>
@@ -26,9 +26,10 @@ const CABLE_RISE = 18
 
 /**
  * Where each module-to-module cable starts and ends, measured from the drawn panels. The panels are laid out
- * by CSS, so their places are read from the DOM after layout and again whenever the rack changes size.
+ * by CSS, so their places are read from the DOM after layout and again whenever the rack changes size or the
+ * panels it draws change: a panel added to a row moves its neighbours without changing the size of the rack.
  */
-function useDrawnCables(cables: readonly OutputCable[], selectedModuleId: string | null) {
+function useDrawnCables(cables: readonly OutputCable[], selectedModuleId: string | null, panels: string) {
   const rackRef = useRef<HTMLDivElement>(null)
   const [drawn, setDrawn] = useState<readonly DrawnCable[]>([])
   const wanted = cables.flatMap((cable) => cable.fromModuleId === null ? [] : [{ ...cable, fromModuleId: cable.fromModuleId }])
@@ -60,7 +61,7 @@ function useDrawnCables(cables: readonly OutputCable[], selectedModuleId: string
     const observer = new ResizeObserver(measure)
     observer.observe(rack)
     return () => observer.disconnect()
-  }, [signature, selectedModuleId])
+  }, [signature, selectedModuleId, panels])
   return { rackRef, drawn }
 }
 
@@ -80,7 +81,7 @@ const JOIN_LABEL: Readonly<Record<JoinState, string>> = {
 const REFRESH_LABEL: Readonly<Record<RackWiring['refreshPolicy'], string>> = { every_hint: '신호가 올 때마다', source_changes: '소스가 바뀐 때만' }
 const VISIBILITY_LABEL: Readonly<Record<RackWiring['visibility'], string>> = { shared: '모두', operator: '운영자만', keeper: 'Keeper 하나만' }
 
-const TRIGGER_LABEL: Readonly<Record<Exclude<RackTrigger, 'producer_output'>, string>> = {
+const TRIGGER_LABEL: Readonly<Record<RackTrigger, string>> = {
   keeper_tool: 'Keeper 도구가 끝나거나 Machine·Browser 가 바뀔 때마다',
   msx_change: 'MSX 조작이 끝날 때마다',
   dos_change: 'DOS 조작이 끝날 때마다',
@@ -88,20 +89,50 @@ const TRIGGER_LABEL: Readonly<Record<Exclude<RackTrigger, 'producer_output'>, st
   fusion_change: '그 Fusion 실행이 바뀔 때마다',
 }
 
+/** What a lane-output input does, in the words of the server's join. Each follows the name of the producer. */
+const FOLLOW_LABEL: Readonly<Record<JoinState, string>> = {
+  connected: '가 새 관측을 남기면 깨어나 다시 읽음',
+  producer_stopped: '가 꺼져 있음 · 다시 켜져 새 관측을 남기면 깨어나 다시 읽음',
+  other_run: '는 다른 묶음이라 새 관측을 남겨도 이 모듈을 깨우지 않음',
+  producer_missing: '라는 설치가 없어 깨어날 일이 없음',
+  producer_ambiguous: '로 붙은 worker 가 여럿이라 깨어나도 읽지 못함',
+}
+
+function toolsLine(effect: Extract<RackEffect, { kind: 'tools_offered' }>): string {
+  switch (effect.readers) {
+    case 'every_keeper': {
+      const clash = effect.clashing.length === 0 ? '' : ` · 다른 모듈과 겹친 이름 ${effect.clashing.join(' ')} 는 양쪽 다 빠짐`
+      return `Keeper 의 도구 찾기에 이름 ${effect.count}개를 내놓음${clash}`
+    }
+    case 'one_keeper':
+      return `읽을 수 있는 Keeper 의 도구 찾기에만 이름 ${effect.count}개를 내놓음`
+    case 'operator_only':
+      return `도구 이름 ${effect.count}개 · 운영자만 읽는 설치라 Keeper 의 도구 찾기에는 나오지 않음`
+    case 'browser_host':
+      return `도구 이름 ${effect.count}개 · Browser host 만 부르고 Keeper 의 도구 찾기에는 나오지 않음`
+  }
+}
+
 function effectLine(effect: RackEffect) {
   switch (effect.kind) {
     case 'runs_on':
-      return effect.trigger === 'producer_output'
-        ? html`<span class="mono">${effect.installationId}</span> 가 새 관측을 남기면 깨어나 다시 읽음`
-        : html`${TRIGGER_LABEL[effect.trigger]} <span class="mono">${effect.sourceId}</span> 를 다시 읽음`
+      return html`${TRIGGER_LABEL[effect.trigger]} <span class="mono">${effect.sourceId}</span> 를 다시 읽음`
+    case 'follows':
+      return html`<span class="mono">${effect.installationId}</span> ${FOLLOW_LABEL[effect.join]}`
     case 'equal_input':
-      return effect.runs ? '받은 내용이 지난번과 같아도 worker 가 돎' : '받은 내용이 지난번과 같으면 worker 를 돌리지 않음'
+      return effect.runs
+        ? '다시 읽은 내용이 지난번과 같아도 worker 가 돎'
+        : '다시 읽으라는 신호에는, 읽은 내용이 지난번과 같으면 worker 를 돌리지 않음'
     case 'records_read':
-      return effect.mayReachModel ? '운영자 권한으로 기록을 읽음 · 읽은 글이 이 모듈이 묻는 모델로 갈 수 있음' : '운영자 권한으로 기록을 읽음'
+      return `운영자 권한으로 기록을 읽음${effect.mayReachModel ? ' · 읽은 글이 모델로 갈 수 있음' : ''}${effect.mayReachSearch ? ' · 웹 검색 질의로 나갈 수 있음' : ''}`
     case 'model_asked':
       return html`모델에 답을 청함 <span class="mono">${effect.outputs.join(' ')}</span>`
+    case 'host_sampling':
+      return 'worker 가 host 의 모델에 직접 물을 수 있음'
+    case 'web_search':
+      return 'worker 가 host 에 웹 검색을 청할 수 있음'
     case 'tools_offered':
-      return `Keeper 의 도구 찾기에 이름 ${effect.count}개가 나옴`
+      return toolsLine(effect)
     case 'wakes':
       return html`새 관측을 남길 때마다 <span class="mono">${effect.moduleIds.join(' ')}</span> 를 깨움`
   }
@@ -160,10 +191,12 @@ export function AddonRackView(props: AddonRackViewProps) {
       </div>
     </section>
   `
-  const moduleCount = rack.shared.reduce((count, group) => count + group.modules.length, 0) + rack.solo.length + rack.unplaced.length
+  const modules = modulesOf(rack)
+  const moduleCount = modules.length
   const { rackRef, drawn } = useDrawnCables(
     rack.cables.flatMap((cable) => cable.kind === 'lane_output' ? [cable] : []),
     props.selectedModuleId,
+    modules.map((module) => module.id).join('|'),
   )
   return html`
     <div class="rack" data-testid="addon-rack" ref=${rackRef}>
@@ -273,6 +306,7 @@ export function AddonModuleFacts({ module, rack }: { readonly module: RackModule
       ${effects.length > 0 && html`
         <div class="rack-effects" data-testid="addon-module-effects">
           <h4>이으면 생기는 일</h4>
+          ${module.lamp !== 'on' && html`<p class="rack-effects-note">지금은 켜져 있지 않음 · 아래는 켜져 있을 때 생기는 일</p>`}
           <ul>${effects.map((effect, idx) => html`<li key=${idx} data-effect=${effect.kind}>${effectLine(effect)}</li>`)}</ul>
         </div>
       `}

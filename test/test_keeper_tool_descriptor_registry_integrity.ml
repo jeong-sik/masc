@@ -1417,8 +1417,8 @@ let test_masc_board_descriptions_disambiguate_post_id_flow () =
     None
     (schema_property_int get_schema.input_schema "comment_limit" "default");
   check_contains
-    "masc_board_post_get schema names the two ways to skip read comments"
-    ~sub:"pass after_comment_id (the newest one you read) or comment_tail (the newest N)"
+    "masc_board_post_get schema names after_comment_id for comments after a known one"
+    ~sub:"pass its id as after_comment_id"
     get_schema.description;
   check_contains
     "masc_board_post_get tail description says the tail comes without the body"

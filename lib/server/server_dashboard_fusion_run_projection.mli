@@ -18,7 +18,11 @@ type detail =
 
 type lookup =
   | Found of detail
-  | Run_not_found
+  | Run_absent  (** The registry holds no run of this id. *)
+  | Run_hidden
+      (** The registry holds the run, and the caller does not read its Keeper
+          (RFC keeper-events-reach-their-readers D6). The detail answers it as
+          an absent run without a Board reference. *)
 
 val detail_prefix : string
 
@@ -45,4 +49,5 @@ val detail_response :
 (** Shared HTTP/1 and HTTP/2 detail response. The path suffix is decoded
     exactly; a blank suffix is [Bad_request] and an unknown run is
     [Not_found], with a historical Board reference when an exact origin exists.
-    A run whose Keeper [reads_keeper] does not admit is unknown. *)
+    A run whose Keeper [reads_keeper] does not admit is answered as unknown,
+    without a Board reference. *)

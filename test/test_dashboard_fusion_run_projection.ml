@@ -349,7 +349,8 @@ let test_replay_failure_keeps_historical_evidence_readable () =
 
 (* RFC keeper-events-reach-their-readers D6: the list and the detail hold only
    the runs whose Keeper the caller reads. A retained run stays out of the
-   Board's historical evidence whoever may read it. *)
+   Board's historical evidence whoever may read it, and the detail answers a
+   hidden run like an absent run the Board never recorded. *)
 let test_runs_follow_the_keeper_reader () =
   with_board @@ fun () ->
   let registry = Fusion_run_registry.create () in
@@ -359,19 +360,25 @@ let test_runs_follow_the_keeper_reader () =
   in
   register ~run_id:"readable-run" ~keeper:"readable-keeper";
   register ~run_id:"hidden-run" ~keeper:"hidden-keeper";
-  let origin : Board.post_origin =
-    { turn_ref = None
-    ; source = Some "fusion"
-    ; fusion_run_id = Some "hidden-run"
-    ; fusion_producer = Some "fusion-reader-test"
-    }
+  (* A Board record for the hidden run, and one for a run the registry no
+     longer holds. *)
+  let record run_id =
+    let origin : Board.post_origin =
+      { turn_ref = None
+      ; source = Some "fusion"
+      ; fusion_run_id = Some run_id
+      ; fusion_producer = Some "fusion-reader-test"
+      }
+    in
+    match
+      Board_dispatch.create_post ~author:"fusion-reader-test" ~content:(run_id ^ " result")
+        ~post_kind:Board.System_post ~origin ()
+    with
+    | Ok post -> post
+    | Error error -> fail (Board.Post_publication_failure.to_string error)
   in
-  (match
-     Board_dispatch.create_post ~author:"fusion-reader-test" ~content:"hidden run result"
-       ~post_kind:Board.System_post ~origin ()
-   with
-   | Ok _ -> ()
-   | Error error -> fail (Board.Post_publication_failure.to_string error));
+  let (_ : Board.post) = record "hidden-run" in
+  let gone = record "gone-run" in
   let listed reads_keeper =
     Server_routes_http_routes_dashboard.For_testing.fusion_run_list_response
       ~reader:Masc_board_handlers.Board_access.Operator ~reads_keeper ~registry
@@ -386,20 +393,36 @@ let test_runs_follow_the_keeper_reader () =
   let one = listed (String.equal "readable-keeper") in
   check (list string) "the list holds the readable Keeper's run" [ "readable-run" ] (run_ids one);
   check int "the count is of the listed runs" 1 (count one);
-  check (list json) "a retained run the caller does not read is not historical" [] (historical one);
+  let historical_runs response =
+    List.map Yojson.Safe.Util.(fun reference -> reference |> member "run_id" |> to_string)
+      (historical response)
+  in
+  check (list string) "a retained run the caller does not read is not historical"
+    [ "gone-run" ] (historical_runs one);
   let none = listed (fun (_ : string) -> false) in
   check (list string) "a caller who reads no Keeper sees no run" [] (run_ids none);
   check int "and counts none" 0 (count none);
-  check (list json) "and still no retained run is historical" [] (historical none);
+  check (list string) "and still no retained run is historical" [ "gone-run" ]
+    (historical_runs none);
   let detail run_id =
-    fst
-      (Server_routes_http_routes_dashboard.For_testing.fusion_run_detail_response
-         ~reader:Masc_board_handlers.Board_access.Operator
-         ~reads_keeper:(String.equal "readable-keeper") ~registry
-         ~path:("/api/v1/dashboard/fusion-runs/" ^ run_id))
+    Server_routes_http_routes_dashboard.For_testing.fusion_run_detail_response
+      ~reader:Masc_board_handlers.Board_access.Operator
+      ~reads_keeper:(String.equal "readable-keeper") ~registry
+      ~path:("/api/v1/dashboard/fusion-runs/" ^ run_id)
   in
-  check bool "the readable run's detail is found" true (detail "readable-run" = `OK);
-  check bool "another Keeper's run is not found" true (detail "hidden-run" = `Not_found)
+  check bool "the readable run's detail is found" true (fst (detail "readable-run") = `OK);
+  let hidden_status, hidden_body = detail "hidden-run" in
+  check bool "another Keeper's run is not found" true (hidden_status = `Not_found);
+  check json "and its 404 names no Board record, though one exists"
+    (`Assoc
+       [ "error", `String "no retained fusion run named hidden-run"
+       ; "historical_evidence", `Null
+       ])
+    hidden_body;
+  let gone_status, gone_body = detail "gone-run" in
+  check bool "a run the registry no longer holds is not found" true (gone_status = `Not_found);
+  check string "and its 404 keeps the Board reference" (Board.Post_id.to_string gone.id)
+    Yojson.Safe.Util.(gone_body |> member "historical_evidence" |> member "post_id" |> to_string)
 ;;
 
 let () =

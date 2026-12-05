@@ -633,6 +633,20 @@ export interface PublishedArtifactItem {
   readonly goalId: string | null
 }
 
+/** External sharing as the server answered it. `version` is the precondition of the next change. */
+export interface ArtifactShareSnapshot {
+  readonly shared: boolean
+  readonly version: number
+}
+
+/** `'unknown'` when the server's answer did not carry a share state that could be read. */
+export type ArtifactShareState = ArtifactShareSnapshot | 'unknown'
+
+export interface ArtifactRevisionRef {
+  readonly revision: number
+  readonly sha256: string
+}
+
 export interface ArtifactDocumentData {
   readonly artifact: PublishedArtifactItem
   readonly content: string
@@ -642,6 +656,7 @@ export interface ArtifactDocumentData {
     readonly createdAt: string
     readonly sha256: string
   }[]
+  readonly share: ArtifactShareState
 }
 
 export function decodePublishedArtifactItem(raw: unknown): PublishedArtifactItem | null {

@@ -59,6 +59,7 @@ import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import { pushShellToast } from '../../shell/shell-state'
+import { ArtifactShareControl } from './artifact-share'
 import { DocumentTabs, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
 import { ArtifactDraftEditor, type DraftDirtyBlockMap } from './unified-doc-editor'
 import {
@@ -69,6 +70,8 @@ import {
   formatBytes,
   isRecord,
   type ArtifactDocumentData,
+  type ArtifactRevisionRef,
+  type ArtifactShareState,
   type PublishedArtifactItem,
   type WorkspaceViewProps,
 } from './types'
@@ -167,6 +170,15 @@ function toPublishedArtifactItemFromImport(artifact: PublishedArtifactSummary): 
     taskId: artifact.task_id,
     goalId: artifact.goal_id,
   }
+}
+
+/** The newest revision this page has read, or `null` when it holds no body hash for it. */
+function latestShownRevision(doc: ArtifactDocumentData): ArtifactRevisionRef | null {
+  const latest = doc.revisions.reduce<ArtifactRevisionRef>(
+    (found, item) => (item.revision > found.revision ? item : found),
+    doc.artifact,
+  )
+  return latest.sha256 ? { revision: latest.revision, sha256: latest.sha256 } : null
 }
 
 export function ArtifactsTab(props: WorkspaceViewProps) {
@@ -363,10 +375,35 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       }
     }
     if (signal?.aborted) return
-    setDoc({ artifact, content, revisions })
+    const shareVersion = asSafeInt(res.value.share_version)
+    const share: ArtifactShareState = typeof res.value.shared === 'boolean' && shareVersion !== null
+      ? { shared: res.value.shared, version: shareVersion }
+      : 'unknown'
+    setDoc({ artifact, content, revisions, share })
+  }, [])
+
+  // The artifact and revision on screen now. A change made through the share control can settle after
+  // the reader moved on, so the tab reads this, not the render the control was made in.
+  const shownRef = useRef<{ readonly id: string | null; readonly revision: string | null }>({
+    id: selectedId, revision: selectedRevision,
+  })
+  const rereadShown = useCallback((artifactId: string) => {
+    const shown = shownRef.current
+    if (shown.id !== artifactId) return // the reader is elsewhere; that document reads its own state
+    const ctrl = new AbortController()
+    docAbortRef.current?.abort()
+    docAbortRef.current = ctrl
+    void loadDocument(artifactId, shown.revision, ctrl.signal)
+  }, [loadDocument])
+
+  // The share state is the artifact's, not the revision's. The control reports each answer of the server here,
+  // so the document keeps it when the draft editor takes the control's place and gives it back later.
+  const adoptShare = useCallback((artifactId: string, share: ArtifactShareState) => {
+    setDoc((current) => (current !== null && current.artifact.id === artifactId ? { ...current, share } : current))
   }, [])
 
   useEffect(() => {
+    shownRef.current = { id: selectedId, revision: selectedRevision }
     docAbortRef.current?.abort()
     setDoc(null)
     setHtmlHydration(null)
@@ -387,14 +424,17 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const needsHtmlMediaHydration = doc !== null
     && doc.artifact.format === 'html'
     && containsWorkspaceMediaRef(doc.content)
+  // The effect below reads the body, not the document: a new `doc` that holds the same body, as when
+  // the share state changes, must not hydrate it again.
+  const htmlContent = doc !== null && doc.artifact.format === 'html' ? doc.content : null
 
   useEffect(() => {
-    if (!doc || !htmlDocKey || !needsHtmlMediaHydration) {
+    if (htmlContent === null || !htmlDocKey || !needsHtmlMediaHydration) {
       setHtmlHydration(null)
       return undefined
     }
     const controller = new AbortController()
-    void hydrateSandboxedHtmlMedia(doc.content, {
+    void hydrateSandboxedHtmlMedia(htmlContent, {
       epoch,
       signal: controller.signal,
     }).then((res) => {
@@ -412,7 +452,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     return () => {
       controller.abort()
     }
-  }, [doc, epoch, htmlDocKey, needsHtmlMediaHydration])
+  }, [htmlContent, epoch, htmlDocKey, needsHtmlMediaHydration])
 
   const resolveCheckState = useCallback((item: PublishedArtifactItem): ArtifactCheckState | null => {
     if (!checksList || !item.sha256) return null
@@ -930,6 +970,11 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const detailContent = activeEditorId && activeArtifact
     ? html`
         <div class="kn-detail-pad">
+          ${doc !== null && doc.share !== 'unknown' && doc.share.shared && html`
+            <div class="kn-notice kn-notice--warn" role="status" data-testid="artifact-editor-share-notice">
+              외부 공유 중입니다. 발행하면 새 버전이 로그인 없이 바로 공개됩니다.
+            </div>
+          `}
           <${ArtifactDraftEditor}
             key=${activeArtifact.id}
             artifactId=${activeArtifact.id}
@@ -965,6 +1010,15 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                 `}
               </div>
               <div class="kn-actions">
+                <${ArtifactShareControl}
+                  key=${doc.artifact.id}
+                  artifactId=${doc.artifact.id}
+                  latestShown=${latestShownRevision(doc)}
+                  share=${doc.share}
+                  canManage=${canManageArtifacts}
+                  onShare=${adoptShare}
+                  onReread=${rereadShown}
+                />
                 ${canManageArtifacts && activeCheckState && activeCheckState.kind === 'known' && html`
                   <button
                     type="button"

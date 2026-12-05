@@ -7,14 +7,10 @@ let dashboard_path = "/dashboard"
 let dashboard_deep_link_prefix = dashboard_path ^ "/"
 let dashboard_assets_prefix = dashboard_path ^ "/assets/"
 let console_redirect_target = dashboard_path ^ "#account"
-let legacy_assets_prefix = page_path ^ "/assets/"
-let base_sheet_path = page_path ^ "/base.css"
 
-(* Unified dashboard SPA root inside the dashboard bundle, plus legacy account
-   console assets kept readable for already-loaded tabs. *)
+(* The page and the assets of the dashboard inside the dashboard bundle. *)
 let dashboard_bundle_page = Server_dashboard_bundle_health.page
 let dashboard_bundle_assets = "assets/"
-let legacy_bundle_assets = "accounts/assets/"
 
 (* The dashboard fetches an attachment with the session cookie and draws it
    from a [blob:] URL, so images and media may come from one. *)
@@ -27,7 +23,7 @@ let policy =
 
 let no_store = "cache-control", "no-store"
 
-(* A link of the console that leaves this origin (the login page of a
+(* A link of the dashboard that leaves this origin (the login page of a
    provider) carries no Referer. The home page of the server says the same
    ([Auth_preview]). *)
 let referrer_policy = "referrer-policy", "same-origin"
@@ -108,11 +104,11 @@ let asset_unavailable reqd =
    assets prefix. A file of the build carries the policy of the page:
    a browser that opens one as a document (an .html or .svg of a later build)
    runs on this origin under the same limits as the page. *)
-let serve_prefixed_asset ~route_prefix ~bundle_prefix request reqd =
+let dashboard_asset request reqd =
   let path = Http.Request.path request in
-  let prefix_len = String.length route_prefix in
+  let prefix_len = String.length dashboard_assets_prefix in
   let filename = String.sub path prefix_len (String.length path - prefix_len) in
-  let relative = bundle_prefix ^ filename in
+  let relative = dashboard_bundle_assets ^ filename in
   if Web_dashboard.is_public_asset_relative_path filename
      && Web_dashboard.is_public_asset_relative_path relative
   then
@@ -123,36 +119,6 @@ let serve_prefixed_asset ~route_prefix ~bundle_prefix request reqd =
       request
       reqd
   else Http.Response.not_found reqd
-;;
-
-let dashboard_asset request reqd =
-  serve_prefixed_asset
-    ~route_prefix:dashboard_assets_prefix
-    ~bundle_prefix:dashboard_bundle_assets
-    request
-    reqd
-;;
-
-let legacy_console_asset request reqd =
-  serve_prefixed_asset
-    ~route_prefix:legacy_assets_prefix
-    ~bundle_prefix:legacy_bundle_assets
-    request
-    reqd
-;;
-
-let base_sheet_etag = Http.Response.etag_of_body Account_page.base_sheet
-
-(* The address of the sheet is fixed in the page of the build, and its bytes
-   change with the binary, so a browser asks again on every use. *)
-let base_sheet request reqd =
-  Http.Response.bytes_cached
-    ~etag:base_sheet_etag
-    ~cache_control:"no-cache"
-    ~request
-    ~content_type:"text/css; charset=utf-8"
-    Account_page.base_sheet
-    reqd
 ;;
 
 let favicon (_ : Httpun.Request.t) reqd =
@@ -171,6 +137,4 @@ let add_routes router =
   |> Server_route.get Server_route.Always_public "/favicon.ico" favicon
   |> Server_route.get Server_route.Always_public "/favicon.svg" favicon
   |> Server_route.get Server_route.Always_public page_path console_redirect
-  |> Server_route.get Server_route.Always_public base_sheet_path base_sheet
-  |> Server_route.prefix_get Server_route.Always_public legacy_assets_prefix legacy_console_asset
 ;;

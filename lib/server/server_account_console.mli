@@ -3,8 +3,8 @@
    here is public, and the policy of the page decides what a browser runs on
    the origin where a person signs in. *)
 
-(** The unified dashboard SPA and legacy account console redirect served by the
-    account server in multi-account mode.
+(** The unified dashboard SPA and the [/accounts/console] redirect served by
+    the account server in multi-account mode.
 
     All routes registered here are [Always_public]: the HTML frame and static
     assets carry no user or workspace data. Every operational JSON and SSE
@@ -24,10 +24,7 @@
     - [GET /accounts/console]: redirects [303 See Other] to
       [/dashboard#account] with [cache-control: no-store] and
       [referrer-policy: same-origin], keeping bookmarked console links working.
-    - [GET /accounts/console/base.css]: {!Account_page.base_sheet} with ETag
-      validation.
-    - [GET /accounts/console/assets/<path>]: legacy console build assets under
-      [accounts/assets/] with {!policy} and strict relative-path validation. *)
+      No other path under [/accounts/console/] is registered here. *)
 
 (** [/accounts/console]. Kept for backwards-compatible redirects and callers. *)
 val page_path : string

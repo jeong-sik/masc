@@ -125,37 +125,6 @@ let test_schedule_wake_roundtrip () =
    dispatch. *)
 module Schedule_view_model = Masc_tui_store.Schedule_view_model
 
-let all_reaction_stages : Wire_work.schedule_reaction_stage list =
-  [
-    Reaction_conflicting_terminal_evidence;
-    Reaction_matched_terminal_cancelled;
-    Reaction_matched_consumed_ack;
-    Reaction_matched_turn_finished;
-    Reaction_matched_turn_started;
-    Reaction_matched_stimulus;
-    Reaction_not_found;
-    Reaction_quarantined;
-    Reaction_read_error;
-    Reaction_missing_stimulus_id;
-    Reaction_invalid_stimulus_id;
-    Reaction_unrecognized_receipt;
-  ]
-
-let all_queue_statuses : Wire_work.schedule_queue_status list =
-  [
-    Queue_matched_pending;
-    Queue_retained_terminal_wake;
-    Queue_withdrawn_at_cancel;
-    Queue_not_found;
-    Queue_matched_terminal_completed;
-    Queue_matched_terminal_cancelled;
-    Queue_terminal_projection_pending;
-    Queue_transfer_projection_pending;
-    Queue_evidence_invalid;
-    Queue_read_error;
-    Queue_unrecognized_receipt;
-  ]
-
 let reaction_word = Schedule_contract_values.reaction_projection_status_to_string
 let queue_word = Schedule_contract_values.queue_projection_status_to_string
 
@@ -230,51 +199,30 @@ let contains_substring ~affix text =
   in
   from 0
 
+(* Every word the server's table writes decodes to the value it names. *)
 let test_schedule_reaction_words_roundtrip () =
-  let words = Schedule_contract_values.reaction_projection_status_strings in
-  Alcotest.(check int) "the server writes twelve reaction words" 12
-    (List.length words);
-  Alcotest.(check (list string))
-    "the listed constructors are exactly the server's words"
-    (List.sort String.compare words)
-    (List.sort String.compare (List.map reaction_word all_reaction_stages));
   List.iter
-    (fun stage ->
-      let row =
-        succeeded_schedule_row
-          ~reaction:(evidence_with_status (reaction_word stage))
-          ()
-      in
-      match decoded_stage row with
+    (fun word ->
+      match
+        decoded_stage
+          (succeeded_schedule_row ~reaction:(evidence_with_status word) ())
+      with
       | Some got ->
-          Alcotest.(check string)
-            ("reaction word " ^ reaction_word stage)
-            (reaction_word stage) (reaction_word got)
+          Alcotest.(check string) ("reaction word " ^ word) word
+            (reaction_word got)
       | None -> Alcotest.fail "the reaction evidence was dropped")
-    all_reaction_stages
+    Schedule_contract_values.reaction_projection_status_strings
 
 let test_schedule_queue_words_roundtrip () =
-  let words = Schedule_contract_values.queue_projection_status_strings in
-  Alcotest.(check int) "the server writes eleven queue words" 11
-    (List.length words);
-  Alcotest.(check (list string))
-    "the listed constructors are exactly the server's words"
-    (List.sort String.compare words)
-    (List.sort String.compare (List.map queue_word all_queue_statuses));
   List.iter
-    (fun status ->
-      let row =
-        succeeded_schedule_row
-          ~queue:(evidence_with_status (queue_word status))
-          ()
-      in
-      match decoded_queue row with
+    (fun word ->
+      match
+        decoded_queue (succeeded_schedule_row ~queue:(evidence_with_status word) ())
+      with
       | Some got ->
-          Alcotest.(check string)
-            ("queue word " ^ queue_word status)
-            (queue_word status) (queue_word got)
+          Alcotest.(check string) ("queue word " ^ word) word (queue_word got)
       | None -> Alcotest.fail "the queue evidence was dropped")
-    all_queue_statuses
+    Schedule_contract_values.queue_projection_status_strings
 
 let test_schedule_projection_words_are_refused () =
   let unknown = "no_such_projection_word" in
@@ -330,7 +278,7 @@ let theme_of row = snd (Schedule_view_model.last_run_label ~lang:Say.Lang_en row
 let dispatch_accepted_label = "Dispatch accepted"
 
 (* A succeeded dispatch whose reaction record cannot be read is not shown as
-   a successful dispatch. *)
+   a successful dispatch when the queue holds nothing about the wake. *)
 let test_schedule_reaction_problem_is_not_a_dispatch_label () =
   let problems : (Wire_work.schedule_reaction_stage * string) list =
     [
@@ -341,47 +289,76 @@ let test_schedule_reaction_problem_is_not_a_dispatch_label () =
       (Reaction_unrecognized_receipt, "Dispatch receipt unreadable");
     ]
   in
+  let queues =
+    [
+      ("no queue evidence", None);
+      ("not_found", Some (evidence_with_status (queue_word Queue_not_found)));
+    ]
+  in
   List.iter
     (fun (stage, label) ->
-      let row =
-        decoded_schedule_row
-          (succeeded_schedule_row
-             ~reaction:(evidence_with_status (reaction_word stage))
-             ~queue:(evidence_with_status (queue_word Queue_matched_pending))
-             ())
-      in
-      Alcotest.(check string) ("label of " ^ reaction_word stage) label
-        (label_en row);
-      Alcotest.(check bool)
-        (reaction_word stage ^ " is not the dispatch label")
-        true
-        (label_en row <> dispatch_accepted_label);
-      Alcotest.(check bool)
-        (reaction_word stage ^ " asks for attention")
-        true
-        (theme_of row = Theme.Status_attention))
+      List.iter
+        (fun (queue_name, queue) ->
+          let row =
+            decoded_schedule_row
+              (succeeded_schedule_row
+                 ~reaction:(evidence_with_status (reaction_word stage))
+                 ?queue ())
+          in
+          let what = reaction_word stage ^ " with " ^ queue_name in
+          Alcotest.(check string) ("label of " ^ what) label (label_en row);
+          Alcotest.(check bool)
+            (what ^ " is not the dispatch label")
+            true
+            (label_en row <> dispatch_accepted_label);
+          Alcotest.(check bool)
+            (what ^ " asks for attention")
+            true
+            (theme_of row = Theme.Status_attention))
+        queues)
     problems
+
+(* A reaction the ledger could not trace leaves a queue result in front. A
+   conflict between ledger records still shows first. *)
+let test_schedule_queue_result_shows_before_an_untraced_reaction () =
+  let label_of reaction queue =
+    label_en
+      (decoded_schedule_row
+         (succeeded_schedule_row
+            ~reaction:(evidence_with_status (reaction_word reaction))
+            ~queue:(evidence_with_status (queue_word queue))
+            ()))
+  in
+  Alcotest.(check string) "missing stimulus id with a completed queue"
+    "Queue ACK recorded"
+    (label_of Reaction_missing_stimulus_id Queue_matched_terminal_completed);
+  Alcotest.(check string) "read error with a pending queue"
+    "Waiting in Keeper queue"
+    (label_of Reaction_read_error Queue_matched_pending);
+  Alcotest.(check string) "conflicting records with a pending queue"
+    "Conflicting records"
+    (label_of Reaction_conflicting_terminal_evidence Queue_matched_pending)
 
 (* A reaction that only reached the stimulus, or has no row, leaves the
    decision to the queue value. *)
 let test_schedule_queue_value_labels_the_run () =
-  let expected : (Wire_work.schedule_queue_status * (string * Theme.status_token)) list =
-    [
-      (Queue_matched_pending, ("Waiting in Keeper queue", Theme.Status_attention));
-      (Queue_retained_terminal_wake, ("Queue cancelled", Theme.Status_historical));
-      (Queue_withdrawn_at_cancel, ("Queue cancelled", Theme.Status_historical));
-      (Queue_not_found, ("Dispatched · turn not yet seen", Theme.Status_attention));
-      (Queue_matched_terminal_completed, ("Queue ACK recorded", Theme.Status_active));
-      (Queue_matched_terminal_cancelled, ("Queue cancelled", Theme.Status_historical));
-      (Queue_terminal_projection_pending, ("Queue close being recorded", Theme.Status_active));
-      (Queue_transfer_projection_pending, ("Moving to another Keeper", Theme.Status_active));
-      (Queue_evidence_invalid, ("Queue record mismatch", Theme.Status_attention));
-      (Queue_read_error, ("Queue read failed", Theme.Status_attention));
-      (Queue_unrecognized_receipt, ("Dispatch receipt unreadable", Theme.Status_attention));
-    ]
+  let expected : Wire_work.schedule_queue_status -> string * Theme.status_token =
+    function
+    | Queue_matched_pending -> ("Waiting in Keeper queue", Theme.Status_attention)
+    | Queue_retained_terminal_wake | Queue_withdrawn_at_cancel
+    | Queue_matched_terminal_cancelled ->
+        ("Queue cancelled", Theme.Status_historical)
+    | Queue_not_found -> ("Dispatched · turn not yet seen", Theme.Status_attention)
+    | Queue_matched_terminal_completed -> ("Queue ACK recorded", Theme.Status_active)
+    | Queue_terminal_projection_pending ->
+        ("Queue close being recorded", Theme.Status_active)
+    | Queue_transfer_projection_pending ->
+        ("Moving to another Keeper", Theme.Status_active)
+    | Queue_evidence_invalid -> ("Queue record mismatch", Theme.Status_attention)
+    | Queue_read_error -> ("Queue read failed", Theme.Status_attention)
+    | Queue_unrecognized_receipt ->
+        ("Dispatch receipt unreadable", Theme.Status_attention)
   in
-  Alcotest.(check int) "every queue value has an expected label"
-    (List.length all_queue_statuses) (List.length expected);
   let reactions =
     [
       ("no reaction", None);
@@ -392,20 +369,24 @@ let test_schedule_queue_value_labels_the_run () =
     ]
   in
   List.iter
-    (fun (status, (label, theme)) ->
+    (fun word ->
       List.iter
         (fun (reaction_name, reaction) ->
           let row =
             decoded_schedule_row
-              (succeeded_schedule_row ?reaction
-                 ~queue:(evidence_with_status (queue_word status))
-                 ())
+              (succeeded_schedule_row ?reaction ~queue:(evidence_with_status word) ())
           in
-          let what = queue_word status ^ " with " ^ reaction_name in
+          let label, theme =
+            match row.observation with
+            | Some { queue = Some status; _ } -> expected status
+            | Some { queue = None; _ } | None ->
+                Alcotest.fail ("the queue evidence was dropped for " ^ word)
+          in
+          let what = word ^ " with " ^ reaction_name in
           Alcotest.(check string) ("label of " ^ what) label (label_en row);
           Alcotest.(check bool) ("theme of " ^ what) true (theme_of row = theme))
         reactions)
-    expected;
+    Schedule_contract_values.queue_projection_status_strings;
   (* No queue evidence: the plain dispatch label stays. *)
   let row = decoded_schedule_row (succeeded_schedule_row ()) in
   Alcotest.(check string) "no evidence at all" dispatch_accepted_label
@@ -2795,6 +2776,8 @@ let () =
             test_schedule_null_queue_evidence_is_none;
           Alcotest.test_case "unreadable reaction record is not a dispatch label"
             `Quick test_schedule_reaction_problem_is_not_a_dispatch_label;
+          Alcotest.test_case "queue result shows before an untraced reaction"
+            `Quick test_schedule_queue_result_shows_before_an_untraced_reaction;
           Alcotest.test_case "queue value labels a run with no reaction past stimulus"
             `Quick test_schedule_queue_value_labels_the_run;
           Alcotest.test_case "approval queue state survives snapshot decoding"

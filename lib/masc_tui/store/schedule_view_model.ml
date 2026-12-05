@@ -33,7 +33,8 @@ let dispatch_label say = function
   | Wake_never -> say ~ko:"회차 기록 없음" ~en:"No recorded runs"
 
 (* What the Keeper's event queue holds for a succeeded wake. Reached when the
-   reaction ledger recorded nothing past the stimulus, or has no row. *)
+   reaction ledger recorded nothing past the stimulus, has no row, or could
+   not trace the reaction. *)
 let queue_label say row (queue : schedule_queue_status option) =
   match queue with
   | None -> dispatch_label say row.last_disposition, Theme.Status_attention
@@ -55,6 +56,18 @@ let queue_label say row (queue : schedule_queue_status option) =
       say ~ko:"큐 조회 실패" ~en:"Queue read failed", Theme.Status_attention
   | Some Queue_unrecognized_receipt ->
       say ~ko:"전달 영수증 해석 실패" ~en:"Dispatch receipt unreadable", Theme.Status_attention
+
+(* A reaction the ledger could not trace gives way to a queue result, and
+   shows only when the queue holds nothing about the wake. *)
+let untraced_reaction_label say row (queue : schedule_queue_status option) problem =
+  match queue with
+  | Some
+      ( Queue_matched_pending | Queue_retained_terminal_wake | Queue_withdrawn_at_cancel
+      | Queue_matched_terminal_completed | Queue_matched_terminal_cancelled
+      | Queue_terminal_projection_pending | Queue_transfer_projection_pending
+      | Queue_evidence_invalid | Queue_read_error | Queue_unrecognized_receipt ) ->
+      queue_label say row queue
+  | Some Queue_not_found | None -> problem, Theme.Status_attention
 
 let last_run_label ~lang row =
   let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
@@ -87,15 +100,20 @@ let last_run_label ~lang row =
       | Reaction_matched_turn_started ->
           say ~ko:"턴 시작 관측" ~en:"Turn start observed", Theme.Status_attention
       | Reaction_quarantined ->
-          say ~ko:"반응 기록 해석 실패" ~en:"Reaction record unreadable", Theme.Status_attention
+          untraced_reaction_label say row queue
+            (say ~ko:"반응 기록 해석 실패" ~en:"Reaction record unreadable")
       | Reaction_read_error ->
-          say ~ko:"반응 기록 조회 실패" ~en:"Reaction record read failed", Theme.Status_attention
+          untraced_reaction_label say row queue
+            (say ~ko:"반응 기록 조회 실패" ~en:"Reaction record read failed")
       | Reaction_missing_stimulus_id ->
-          say ~ko:"반응 추적 불가 · ID 없음" ~en:"Reaction untraceable · no id", Theme.Status_attention
+          untraced_reaction_label say row queue
+            (say ~ko:"반응 추적 불가 · ID 없음" ~en:"Reaction untraceable · no id")
       | Reaction_invalid_stimulus_id ->
-          say ~ko:"반응 추적 불가 · ID 오류" ~en:"Reaction untraceable · bad id", Theme.Status_attention
+          untraced_reaction_label say row queue
+            (say ~ko:"반응 추적 불가 · ID 오류" ~en:"Reaction untraceable · bad id")
       | Reaction_unrecognized_receipt ->
-          say ~ko:"전달 영수증 해석 실패" ~en:"Dispatch receipt unreadable", Theme.Status_attention
+          untraced_reaction_label say row queue
+            (say ~ko:"전달 영수증 해석 실패" ~en:"Dispatch receipt unreadable")
       | Reaction_matched_stimulus | Reaction_not_found -> queue_label say row queue)
 
 let lines ~lang ~tz_offset_sec ~width ~show_history row work =

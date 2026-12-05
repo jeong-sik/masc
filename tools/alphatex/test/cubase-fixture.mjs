@@ -63,11 +63,40 @@ export function cubaseProject(width, { tempo = [[120, 0, 0, 0]], signatures = [[
     } else a.ref(conductor.signatures)
   }
   const place = (start, length, offset = 0) => a.put(uint(0, 2), float(start), float(length), float(offset))
+  // A MIDI event's shared fields: start, channel, two data bytes, five flag
+  // bytes and tagged attributes (tag, u16 type, 8 bytes).
+  const midiFields = (start, channel, data1, data2, tags) => Buffer.concat([float(start), Buffer.from([channel, data1, data2]),
+    Buffer.alloc(5), uint(tags.length, 1), ...tags.map(tag => Buffer.concat([Buffer.from(tag), uint(1, 2), Buffer.alloc(8)]))])
+  const noteFields = (start, pitch, velocity, length, channel) => Buffer.concat([
+    midiFields(start, channel, pitch, velocity, ['GLFX', 'Pler', 'TDRH', 'VffO', 'adcn']), float(length), Buffer.alloc(16), uint(64, 1)])
+  let midiClassesDeclared = false
   const w = {
     a, place, conductor, domain,
-    track: (type, name, events) => a.object(type, () => {
+    // A MIDI part's events, as the reader expects them: the first part with
+    // events declares the event classes, later parts declare none.
+    midiPart: (name, events) => a.object('MMidiPart', () => {
+      a.put(string(name))
+      domain()
+      a.put(uint(events.length))
+      if (events.length) {
+        const classes = midiClassesDeclared ? [] : ['MMidiNote', 'MMidiPolyPressure', 'MMidiAfterTouch', 'MMidiProgramChange', 'MMidiController', 'MMidiPitchBend', 'MMidiSysex']
+        midiClassesDeclared = true
+        a.put(uint(classes.length, 1))
+        for (const type of classes) a.object(type, () => {})
+      }
+      for (const event of events) event()
+    }),
+    note: (start, pitch, velocity, length, channel = 0) => a.put(uint(0x90, 1), noteFields(start, pitch, velocity, length, channel)),
+    // A note kept as an archive object, after a zero status byte.
+    noteObject: (start, pitch, velocity, length, channel = 0) => {
+      a.put(uint(0, 1))
+      return a.object('MMidiNote', () => a.put(noteFields(start, pitch, velocity, length, channel)))
+    },
+    midi: (status, start, data1, data2, channel = 0) => a.put(uint(status, 1), midiFields(start, channel, data1, data2, ['GLFX'])),
+    smf: () => { a.put(uint(0, 1)); return a.object('MSmfEvent', () => a.put(Buffer.alloc(45))) },
+    track: (type, name, events, node = 'MListNode') => a.object(type, () => {
       a.put(Buffer.alloc(26))
-      a.object('MListNode', () => {
+      a.object(node, () => {
         a.put(string(name))
         domain()
         a.put(uint(events.length))

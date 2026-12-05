@@ -3,6 +3,7 @@
 // and offset are in its own: an audio event counts samples of its clip, a part
 // counts ticks.
 import { UnreadableLayout, archiveReader } from './cubase-archive.mjs'
+import { midiPartEvents } from './cubase-midi.mjs'
 
 export const ticksPerQuarter = 480
 
@@ -118,7 +119,7 @@ function placement(body) {
 }
 
 export function readArrangement(archive, width) {
-  const next = archiveReader(archive, width)
+  const next = archiveReader(archive, width), origin = archive.pos, size = archive.end - origin
   const result = { tracks: [], tempo: null, signatures: null, trackListComplete: true, timelineComplete: true }
   // Every track, event and hit point belongs to one list. A list that names
   // one another list already holds is broken and stops there: lists whose
@@ -155,13 +156,17 @@ export function readArrangement(archive, width) {
   }
 
   // A list node names its time domain before its events. Domain 0 counts ticks
-  // under the project's tempo and signature tracks.
-  function timedEvents(body, accept) {
+  // under the project's tempo and signature tracks. Returns the event count.
+  function listHead(body) {
     if (body.u32() !== 0) unreadable('Unknown Cubase time domain')
     for (const object of [next(body), next(body)]) {
       try { conductor(object) } catch (error) { partial(error) }
     }
-    const count = body.u32(), out = []
+    return body.u32()
+  }
+
+  function timedEvents(body, accept) {
+    const count = listHead(body), out = []
     for (let i = 0; i < count; i++) {
       const object = next(body)
       if (!member(object)) { result.timelineComplete = false; break }
@@ -204,16 +209,44 @@ export function readArrangement(archive, width) {
     return { type: 'audio', ...placement(body), clip: clip(next(body)) }
   }
 
+  // A part node never holds another part, so in a file Cubase wrote no two
+  // part bodies share a byte. A body that overlaps one already read would read
+  // those bytes again, once for every node that claims them, so it is refused.
+  // A refused body's bytes up to the overlap are claimed as well: each byte is
+  // looked at once, however many nodes overlap.
+  let claimed = null
+  function claim(body) {
+    claimed ??= new Uint8Array(size)
+    const from = body.pos - origin, to = body.end - origin
+    const overlap = claimed.subarray(from, to).indexOf(1)
+    claimed.fill(1, from, overlap === -1 ? to : from + overlap)
+    if (overlap !== -1) unreadable('Overlapping Cubase parts')
+  }
+
+  // A MIDI part whose events cannot be read is still placed, without notes.
+  function midiPart(body) {
+    try {
+      return midiPartEvents(body, listHead(body), next)
+    } catch (error) {
+      partial(error)
+      return { notes: null, otherEvents: 0 }
+    }
+  }
+
   // Shared copies of a part name one part node; it is read once. The node's
   // class, kept with what was read, decides which kind of part event it fits.
   function part(type, object) {
     const body = object.body, place = placement(body)
-    const found = remembered(parts, next(body), node => ({
-      name: node.name, value: {
-        name: node.body.string(),
-        ...(node.name === 'MAudioPart' ? { events: timedEvents(node.body, audioEvent) } : {}),
-      },
-    }))
+    const found = remembered(parts, next(body), node => {
+      claim(node.body)
+      return {
+        name: node.name, value: {
+          name: node.body.string(),
+          ...(node.name === 'MAudioPart' ? { events: timedEvents(node.body, audioEvent) } : {}),
+          ...(node.name === 'MMidiPart' ? midiPart(node.body) : {}),
+        },
+      }
+    })
     if (found.name !== (type === 'midi' ? 'MMidiPart' : 'MAudioPart')) unreadable('Unknown Cubase part')
     return { type: type + '-part', ...place, ...found.value }
   }
@@ -281,7 +314,11 @@ export function readArrangement(archive, width) {
         if (node.name === 'MTrackList') stack.push(children(node.body))
         else if (node.name === 'MListNode') {
           try { entry.events = timedEvents(node.body, trackEvent) } catch (error) { partial(error) }
-        } else result.timelineComplete = false // chord events are not read
+        } else {
+          // A chord track lists its events like the others. Chord events are
+          // not read, so a chord track with any makes the timeline partial.
+          try { timedEvents(node.body, () => null) } catch (error) { partial(error) }
+        }
       } catch (error) {
         if (!(error instanceof UnreadableLayout)) throw error
         result.trackListComplete = false

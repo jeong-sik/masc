@@ -5,6 +5,7 @@ import { readFile, writeFile, rm, mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { studioCommand } from '../studio-command.mjs'
 import { loadSubstituted } from './helpers/substituted-module.mjs'
+import { cubaseProject, uint } from './cubase-fixture.mjs'
 
 async function tuiCommandsWithUnavailableLog() {
   const events = []
@@ -31,6 +32,29 @@ test('a TUI CPR attempt keeps its read or parse error, and omits cancelled reads
   assert.deepEqual(events, [
     [root, 'tui', 'cpr_open', 'error', 'read_failed'],
     [root, 'tui', 'cpr_open', 'error', 'invalid_container'],
+  ])
+})
+
+test('a TUI CPR open reports a whole project, unread events and unread tracks apart', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-cpr-outcomes-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const { readStudioCpr, events } = await tuiCommandsWithUnavailableLog()
+  const projects = {
+    whole: w => { w.a.put(uint(1)); w.track('MMarkerTrackEvent', 'Markers', [() => w.marker('MMarkerEvent', 'Verse', 1, 0, 0)]) },
+    // Chord events are not read yet.
+    chords: w => { w.a.put(uint(1)); w.track('MChordTrackEvent', 'Chords', [() => w.a.object('MChordEvent', () => w.place(0, 1920))], 'MChordTrackNode') },
+    // A track named twice ends the track list.
+    tracks: w => { w.a.put(uint(2)); w.a.ref(w.track('MMarkerTrackEvent', 'Markers', [])) },
+  }
+  for (const [name, tracks] of Object.entries(projects)) {
+    const path = join(root, name + '.cpr')
+    await writeFile(path, cubaseProject(4, {}, tracks))
+    await readStudioCpr(root, path)
+  }
+  assert.deepEqual(events.map(e => e.slice(2)), [
+    ['cpr_open', 'ok', 'inspected'],
+    ['cpr_open', 'partial', 'partial_timeline'],
+    ['cpr_open', 'partial', 'partial_tracks'],
   ])
 })
 

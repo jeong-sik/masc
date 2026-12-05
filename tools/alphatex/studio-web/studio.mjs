@@ -1281,7 +1281,7 @@ export function mountStudio(host, bridge) {
         }
         if (active()) {
           showCubase(doc, view)
-          diagnostic('cpr_open', doc.trackListComplete ? 'ok' : 'partial', doc.trackListComplete ? 'inspected' : 'partial_tracks')
+          diagnostic('cpr_open', ...parser.openedOutcome(doc))
         }
       } else {
         try {

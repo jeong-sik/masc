@@ -753,8 +753,8 @@ let assemble_hooks
                         lookup guidance only. Source claims are revalidated at
                         retrieval, not while preparing every turn. Artifact-only
                         surfaces use a retained paged projection instead.
-                        On by default; MASC_KEEPER_MEMORY_OS_RECALL=0
-                        turns it off.
+                        On by default; [memory_os] recall = false in
+                        runtime.toml turns it off.
                         The work is skipped, not just filtered, on post-tool
                         rounds: the block would be dropped at assembly anyway. *)
                      (* Off-main: ordinary recall and source revalidation use

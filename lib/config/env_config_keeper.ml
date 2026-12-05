@@ -342,12 +342,12 @@ end
 
 (** {1 Keeper Memory OS Configuration}
 
-    Memory OS readers use functions, not module-load constants, because tests and
-    long-running processes may steer these kill switches with live env updates.
-    The two switches resolve through {!Env_config_core.raw_value_opt}: process
-    env, then the boot override store, then the defaults below. The facts
-    threshold is [Toml_only]: runtime.toml sets it, and its default is in the
-    runtime.toml this build carries. *)
+    The recall and Librarian switches and the facts threshold are [Toml_only]:
+    runtime.toml sets them, and their defaults are in the runtime.toml this
+    build carries. Readers are functions, not module-load constants, because the
+    boot load stores the file's values after module initialization. A process
+    that never runs the boot load, such as a test executable, still reads them
+    from the environment. *)
 
 module KeeperMemoryOs = struct
   type librarian_config_state =

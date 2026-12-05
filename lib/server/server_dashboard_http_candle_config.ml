@@ -1634,8 +1634,8 @@ let runtime_schema_json ~now ~base_path =
            if is_cred then "secret" else Registry.value_kind_label row.value_kind
          in
          let writable = Option.is_some toml_key_opt in
-         (* The file is applied once, when the server starts, so every
-            registry row takes effect on restart. *)
+         (* The file is applied once, when the server starts, so a value a
+            registry row reads from it takes effect on restart. *)
          let r_scope = Restart_required in
          let range_json =
            match row.value_range with

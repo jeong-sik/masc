@@ -1,9 +1,9 @@
 (** Typed authority for Keeper-owned runtime settings.
 
     A setting is public only when this registry names its environment variable,
-    optional [runtime.toml] key, value contract, default, effect boundary, and
-    concrete runtime consumers.  Runtime loaders, operator JSON, documentation,
-    and census tests project this data instead of maintaining parallel lists. *)
+    optional [runtime.toml] key, value contract, default, and concrete runtime
+    consumers.  Runtime loaders, operator JSON, documentation, and census tests
+    project this data instead of maintaining parallel lists. *)
 
 type value_kind =
   | Boolean

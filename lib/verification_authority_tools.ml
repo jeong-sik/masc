@@ -713,11 +713,15 @@ let run t tool ~args =
   in
   match t.producer_scope, tool with
   | Keeper_producer producer_meta, Read_file ->
-    (* The judge runs outside a Keeper turn, so no lane resolves a projection
-       for its Read. A page is held to the ceiling of a result sent as it is
-       ([Sent_to_client]), the one {!Tool_output} names for in-process callers. *)
+    (* The judge's results reach its model through
+       [Tool_bridge.agent_core_tool_of_masc]. The review loop passes no
+       projection of its own, so the bridge applies
+       [Tool_output.default_model_projection] and stores a longer result as a
+       blob. A page is held to that projection's ceiling. *)
     let fits_ceiling text =
-      String.length text <= Tool_output.result_ceiling_bytes Tool_output.Sent_to_client
+      Tool_projection.within_ceiling
+        ~model_projection:Tool_output.default_model_projection
+        text
     in
     (match t.read_authority with
      | None -> Keeper_tool_filesystem_runtime.handle_read_file_with_outcome

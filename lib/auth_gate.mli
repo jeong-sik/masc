@@ -107,6 +107,13 @@ val is_unauthenticated : reason -> bool
 
 val reason_to_string : reason -> string
 
+(** [who] holds [permission]: the role's table grants it, and for a PAT the
+    scope also allows the permission's effect. It does not authenticate: [who]
+    is a caller {!decide} already admitted. {!decide} asks it of a request; a
+    check that has an admitted caller and no request asks it directly (RFC
+    keeper-events-reach-their-readers D6). *)
+val holds : authenticated -> Masc_domain.permission -> (allowed, reason) result
+
 (** What the server took from the request. [method_], [origin] and [csrf] are
     read for a browser session (design 5.3). *)
 type request =

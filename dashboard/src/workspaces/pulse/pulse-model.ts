@@ -541,6 +541,19 @@ export function buildPulseKpis(params: {
   return [activeKpi, tasksKpi, turnsKpi, spendKpi]
 }
 
+/** What a failing Keeper's row says ahead of the cause: how many turns in a
+ *  row have failed. A streak restored when the Keeper was registered again
+ *  has a count and no start; the row's age is then not how long the Keeper
+ *  has been failing, and the label says the start is not known. `null` when
+ *  the server sent no streak. */
+export function failingStreakLabel(keeper: Pick<PulseKeeperRow, 'turn_failure_streak'>): string | null {
+  const streak = keeper.turn_failure_streak ?? null
+  if (streak === null) return null
+  return streak.since === null
+    ? `연속 실패 ${streak.count}회 (시작 시각 모름)`
+    : `연속 실패 ${streak.count}회`
+}
+
 export function buildAttentionQueue(params: {
   readonly approvals: readonly PulseApprovalItem[]
   readonly asks: readonly PulseAskItem[]
@@ -582,6 +595,7 @@ export function buildAttentionQueue(params: {
 
   for (const k of keepers) {
     if (isKeeperFailing(k)) {
+      const streak = failingStreakLabel(k)
       const failSummary = k.directory_issue
         ?? k.runtime_blocker_summary
         ?? (k.runtime_lane_failures && k.runtime_lane_failures.length > 0
@@ -592,9 +606,10 @@ export function buildAttentionQueue(params: {
         k.operator_disposition && k.operator_disposition !== 'pass'
           ? k.operator_disposition
           : null
+      const cause = streak === null ? failSummary : `${streak} · ${failSummary}`
       const detail = actionableDisposition
-        ? `${failSummary} · 조치: ${actionableDisposition}`
-        : failSummary
+        ? `${cause} · 조치: ${actionableDisposition}`
+        : cause
       items.push({
         id: `keeper:${k.name}`,
         kind: 'keeper_failure',

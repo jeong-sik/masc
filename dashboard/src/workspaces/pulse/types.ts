@@ -38,6 +38,16 @@ export interface PulseKeeperLaneFailure {
   readonly network_kind?: string | null
 }
 
+/** The run of failed turns behind a failing row. The server's durable store
+ *  keeps `count` and not the start, so `since` is null for a streak restored
+ *  when the Keeper was registered again, after a server or Keeper restart. A
+ *  row's `failing_since` is a different reading: it also takes a heartbeat
+ *  failure's start. */
+export interface PulseTurnFailureStreak {
+  readonly count: number
+  readonly since: number | null
+}
+
 export interface PulseKeeperRow {
   readonly name: string
   readonly status: string
@@ -61,6 +71,7 @@ export interface PulseKeeperRow {
   readonly operator_disposition?: string | null
   readonly operator_disposition_reason?: string | null
   readonly failing_since?: number | null
+  readonly turn_failure_streak?: PulseTurnFailureStreak | null
   readonly runtime_lane_failures?: readonly PulseKeeperLaneFailure[]
   readonly last_failure: { readonly cause: string; readonly at_unix: number | null } | null
   readonly recent_turns: { readonly known_since: number; readonly slots: readonly PulseTurnSlot[] } | null

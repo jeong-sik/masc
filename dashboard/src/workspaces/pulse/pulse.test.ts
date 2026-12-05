@@ -20,12 +20,13 @@ import {
   buildPulseKpis,
   buildTeamHandoffPulse,
   classifySpendStatus,
+  failingStreakLabel,
   formatCompactCount,
   formatMilliCandle,
   formatRelativeAge,
   observeKeeperContextPct,
 } from './pulse-model'
-import { loadPulseBundle, readPulseBundle } from './pulse-data'
+import { decodePulseKeepers, loadPulseBundle, readPulseBundle } from './pulse-data'
 import {
   hitlLoading,
   hitlSourceStatus,
@@ -593,6 +594,81 @@ describe('Pulse Workspace — Model & Formatters', () => {
     expect(restGroup.okTurnsInWindow).toBe(1)
     expect(restGroup.restedTurnsInWindow).toBe(3)
     expect(restGroup.failedTurnsInWindow).toBe(5)
+  })
+
+  it('says how many turns in a row a failing Keeper has failed, ahead of the cause', () => {
+    const now = 1_780_000_000
+    const failing = makeKeeper({
+      name: 'failing-keeper',
+      health: 'failing',
+      failing_since: now - 180,
+      turn_failure_streak: { count: 3, since: now - 180 },
+      runtime_blocker_summary: 'Runtime attempts exhausted',
+      operator_disposition: 'retry_later',
+    })
+    const [row] = buildAttentionQueue({ approvals: [], asks: [], keepers: [failing] })
+    expect(row?.detail).toBe('연속 실패 3회 · Runtime attempts exhausted · 조치: retry_later')
+    expect(row?.sinceSec).toBe(now - 180)
+
+    const noStreak = makeKeeper({
+      name: 'failing-keeper',
+      health: 'failing',
+      failing_since: now - 180,
+      runtime_blocker_summary: 'Runtime attempts exhausted',
+    })
+    const [plain] = buildAttentionQueue({ approvals: [], asks: [], keepers: [noStreak] })
+    expect(plain?.detail).toBe('Runtime attempts exhausted')
+  })
+
+  it('says the start is not known for a streak the server restored after a restart', () => {
+    const now = 1_780_000_000
+    // The row the server sends right after a restart: the durable store kept
+    // the count and not the start, and the latched reason is the count itself,
+    // so the blocker summary names it too. The row's age is the last failure,
+    // which is not how long the Keeper has been failing.
+    const restored = makeKeeper({
+      name: 'failing-keeper',
+      health: 'failing',
+      failing_since: null,
+      turn_failure_streak: { count: 63, since: null },
+      runtime_blocker_summary: 'Keeper turn failed 63 consecutive cycle(s); no execution receipt names the cause',
+      last_failure: { cause: 'turn', at_unix: now - 420 },
+    })
+    expect(failingStreakLabel(restored)).toBe('연속 실패 63회 (시작 시각 모름)')
+    const [row] = buildAttentionQueue({ approvals: [], asks: [], keepers: [restored] })
+    expect(row?.detail).toBe(
+      '연속 실패 63회 (시작 시각 모름) · Keeper turn failed 63 consecutive cycle(s); no execution receipt names the cause',
+    )
+    expect(row?.sinceSec).toBe(now - 420)
+
+    // A heartbeat failure gives the row a start. It is not the streak's.
+    const restoredWithHeartbeatFailure = makeKeeper({
+      name: 'failing-keeper',
+      health: 'failing',
+      failing_since: now - 60,
+      turn_failure_streak: { count: 63, since: null },
+    })
+    expect(failingStreakLabel(restoredWithHeartbeatFailure)).toBe('연속 실패 63회 (시작 시각 모름)')
+
+    expect(failingStreakLabel({ turn_failure_streak: { count: 1, since: now - 60 } })).toBe('연속 실패 1회')
+    expect(failingStreakLabel({ turn_failure_streak: null })).toBeNull()
+    expect(failingStreakLabel({})).toBeNull()
+  })
+
+  it('reads the run of failed turns as a whole count above zero with a start or null, or as no streak', () => {
+    const decoded = (value: unknown) =>
+      decodePulseKeepers({ keepers: [{ name: 'k', turn_failure_streak: value }] })[0]?.turn_failure_streak
+    expect(decoded({ count: 63, since: null })).toEqual({ count: 63, since: null })
+    expect(decoded({ count: 1, since: 1_780_000_000 })).toEqual({ count: 1, since: 1_780_000_000 })
+    expect(decoded({ count: 2 })).toEqual({ count: 2, since: null })
+    for (const notAStreak of [
+      { count: 0, since: 1 }, { count: -2 }, { count: 2.5 }, { count: '3' }, { since: 1 },
+      // A start of the wrong shape is not "the server does not know the start".
+      { count: 2, since: '1780000000' }, { count: 2, since: true }, { count: 2, since: Number.NaN },
+      63, null, undefined, [], 'streak',
+    ]) {
+      expect(decoded(notAStreak)).toBeNull()
+    }
   })
 
   it('formats decimal-string milli-Candle values without float precision loss', () => {

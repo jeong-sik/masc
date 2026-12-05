@@ -71,6 +71,18 @@ val authorize_permission_for_pat_binding :
     pass unchanged; scoped PATs never receive admin permissions and require
     the matching {!Authz_types.Effect.t} in [allowed_effects]. *)
 
+(** What the role alone says about one tool: the catalog permission the tool
+    needs and whether the role holds it. *)
+type tool_access =
+  | Tool_in_role of permission
+  | Tool_outside_role of permission
+  | Tool_unregistered  (** The catalog holds no metadata for the tool. *)
+
+val tool_access : role:agent_role -> tool_name:string -> tool_access
+(** The role half of {!authorize_tool_for_principal}, without the PAT check
+    and without counting a denial. A view that asks "may this person use this
+    tool" reads it, so the answer it shows is the one a call gets. *)
+
 val authorize_tool_for_principal :
   agent_name:string ->
   role:agent_role ->

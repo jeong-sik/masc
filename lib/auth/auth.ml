@@ -103,19 +103,29 @@ let record_unknown_tool_denial ~agent_name ~tool_name =
     ()
 ;;
 
+type tool_access =
+  | Tool_in_role of permission
+  | Tool_outside_role of permission
+  | Tool_unregistered
+
+let tool_access ~role ~tool_name =
+  match Tool_catalog.registered_metadata tool_name with
+  | None -> Tool_unregistered
+  | Some metadata ->
+    if has_permission role metadata.required_permission
+    then Tool_in_role metadata.required_permission
+    else Tool_outside_role metadata.required_permission
+;;
+
 let authorize_tool_for_principal ~agent_name ~role ~pat_binding ~tool_name
   : (unit, masc_error) result
   =
-  match Tool_catalog.registered_metadata tool_name with
-  | Some metadata ->
-    if not (has_permission role metadata.required_permission)
-    then Error (Auth (Auth_error.Forbidden { agent = agent_name; action = tool_name }))
-    else
-      authorize_permission_for_pat_binding
-        ~agent_name
-        ~pat_binding
-        ~permission:metadata.required_permission
-  | None ->
+  match tool_access ~role ~tool_name with
+  | Tool_in_role permission ->
+    authorize_permission_for_pat_binding ~agent_name ~pat_binding ~permission
+  | Tool_outside_role (_ : permission) ->
+    Error (Auth (Auth_error.Forbidden { agent = agent_name; action = tool_name }))
+  | Tool_unregistered ->
     let () = record_unknown_tool_denial ~agent_name ~tool_name in
     Error
       (Auth

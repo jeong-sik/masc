@@ -351,3 +351,53 @@ export function rackOf(payload: LaneAddonsPayload, asks: readonly LaneAddonAskRo
     cables: cablesOf(modules),
   }
 }
+
+export type RackTrigger = 'keeper_tool' | 'msx_change' | 'dos_change' | 'browser_change' | 'fusion_change' | 'producer_output'
+
+/** What a module's wiring sets in motion, by the server's refresh and host-request rules. */
+export type RackEffect =
+  | { readonly kind: 'runs_on'; readonly trigger: RackTrigger; readonly sourceId: string; readonly installationId: string | null }
+  /** Whether a hint that brings the same input as last time still runs the worker. */
+  | { readonly kind: 'equal_input'; readonly runs: boolean }
+  /** Records are read with the operator's access; with a model answer asked for, what was read can reach that model. */
+  | { readonly kind: 'records_read'; readonly mayReachModel: boolean }
+  | { readonly kind: 'tools_offered'; readonly count: number }
+  | { readonly kind: 'model_asked'; readonly outputs: readonly string[] }
+  /** Modules woken by each new observation of this one. */
+  | { readonly kind: 'wakes'; readonly moduleIds: readonly string[] }
+
+/** Mirrors `Lane_addon_sources.interested`: the activity that makes each source kind capture again. */
+const TRIGGER_OF: Readonly<Record<RackSourceKind, RackTrigger>> = {
+  snapshot_file: 'keeper_tool',
+  msx_capture: 'msx_change',
+  dos_capture: 'dos_change',
+  browser_document: 'browser_change',
+  fusion_run: 'fusion_change',
+  lane_output: 'producer_output',
+}
+
+/** Mirrors `Lane_addon_sources.refresh_fingerprint`: only these captures are compared with the last committed ones. */
+const COMPARABLE_SOURCES: readonly RackSourceKind[] = ['snapshot_file', 'lane_output']
+
+export function effectsOf(module: RackModule, rack: Rack): readonly RackEffect[] {
+  if (module.wiring === null || !module.wiring.ok) return []
+  const { inputs, records, exportedTools, exactOutputs, refreshPolicy } = module.wiring.value
+  // `wake_dependents` wakes the running consumers of the same run, which is what `connected` means.
+  const woken = rack.cables.flatMap((cable) =>
+    cable.kind === 'lane_output' && cable.state === 'connected' && cable.installationId === module.installationId
+      ? [cable.toModuleId]
+      : [])
+  const skipsEqualInput = refreshPolicy === 'source_changes' && inputs.every((input) => COMPARABLE_SOURCES.includes(input.kind))
+  const effects: RackEffect[] = inputs.map((input) => ({
+    kind: 'runs_on',
+    trigger: TRIGGER_OF[input.kind],
+    sourceId: input.sourceId,
+    installationId: input.kind === 'lane_output' ? input.installationId : null,
+  }))
+  if (inputs.length > 0) effects.push({ kind: 'equal_input', runs: !skipsEqualInput })
+  if (records.length > 0) effects.push({ kind: 'records_read', mayReachModel: exactOutputs.length > 0 })
+  if (exactOutputs.length > 0) effects.push({ kind: 'model_asked', outputs: exactOutputs })
+  if (exportedTools.length > 0) effects.push({ kind: 'tools_offered', count: exportedTools.length })
+  if (woken.length > 0) effects.push({ kind: 'wakes', moduleIds: woken })
+  return effects
+}

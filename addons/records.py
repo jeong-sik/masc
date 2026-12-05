@@ -670,7 +670,7 @@ def holds_quote(record: dict, quote: str) -> bool:
 
 # -- Where reading goes next. ------------------------------------------------
 
-def last_cursor(grant: Grant, earlier: list[tuple[bool, list[Read]]]) -> str | None:
+def last_cursor(grant: Grant, earlier: list[tuple[bool, list[Read] | Callable[[], list[Read]]]]) -> str | None:
     """Where the last earlier session that moves the cursor stopped reading
     this grant. [earlier] holds each earlier session's reads, oldest first,
     with whether that session moves the cursor; the package says which of
@@ -680,9 +680,15 @@ def last_cursor(grant: Grant, earlier: list[tuple[bool, list[Read]]]) -> str | N
     it, or the grant now names another repository) is skipped, so the next
     session starts from the cursor before it, or from none. A refusal counts
     against the sessions before it only: a later session that read up to
-    the same cursor again left a cursor of its own (#52417)."""
+    the same cursor again left a cursor of its own (#52417).
+
+    A session's reads may be given as a function that makes them. They are
+    made from the last session back and not past the one that answers, so
+    a long history is not parsed again to find a cursor near its end
+    (#57291)."""
     refused: set[tuple[str, str | None]] = set()
-    for moves, session_reads in reversed(earlier):
+    for moves, reads in reversed(earlier):
+        session_reads = reads() if callable(reads) else reads
         if moves:
             pages = [r.result for r in session_reads if r.request["kind"] == "read_records"
                      and r.request["source_id"] == grant.source_id and isinstance(r.result, Page)]

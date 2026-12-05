@@ -176,6 +176,30 @@ class OperatorInspection(unittest.TestCase):
         self.assertIn('media_source_too_large', payload['result']['message'])
         self.assertIsNone(payload['source'])
 
+    def workspace_runtime_toml(self, text):
+        # The workspace config root, as the server resolves it when
+        # MASC_CONFIG_DIR does not name another one.
+        config = self.base / '.masc/config'
+        config.mkdir(parents=True, exist_ok=True)
+        (config / 'runtime.toml').write_text(text)
+        return {name: value for name, value in os.environ.items() if name != 'MASC_CONFIG_DIR'}
+
+    def test_workspace_runtime_toml_sets_the_page_image_limit(self):
+        env = self.workspace_runtime_toml('[vision]\nmax_image_bytes = 1\n')
+        path = self.copy('test/fixtures/verifier-booklet.pdf', 'original.pdf')
+        payload = self.invoke(path, env=env, expected=1)
+        self.assertEqual(payload['result']['failure_class'], 'policy_rejection')
+        self.assertIn('exceeding configured image limit 1', payload['result']['message'])
+
+    def test_workspace_runtime_toml_the_server_refuses_is_reported(self):
+        env = self.workspace_runtime_toml('[vision]\nmax_image_bytes = "large"\n')
+        path = self.copy('test/fixtures/verifier-booklet.pdf', 'original.pdf')
+        payload = self.invoke(path, env=env, expected=1)
+        self.assertEqual(payload['result']['failure_class'], 'workflow_rejection')
+        self.assertIn('Workspace runtime.toml did not load', payload['result']['message'])
+        self.assertIn('vision.max_image_bytes', payload['result']['message'])
+        self.assertEqual(payload['content'], [])
+
 
 if __name__ == '__main__':
     unittest.main(argv=[__file__])

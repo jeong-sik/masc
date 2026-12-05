@@ -1,13 +1,14 @@
 (** Server_dashboard_http — Dashboard HTTP handlers (facade).
 
-    Runtime-includes 5 sub-modules so callers reach the
+    Runtime-includes these sub-modules so callers reach the
     dashboard surface through a single namespace:
     - {!Server_dashboard_http_core}
     - {!Server_dashboard_http_runtime_info}
     - {!Server_dashboard_http_execution_surfaces}
     - {!Server_dashboard_http_namespace_truth}
+    - {!Server_dashboard_http_composite_enrich}
 
-    Plus 21 own helpers + 1 type — board / memory /
+    Plus its own helpers and types — board / memory /
     Gate / verification / planning / goals /
     keeper composite / operator
     action+confirm HTTP route entries.

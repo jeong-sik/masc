@@ -35,6 +35,8 @@
   module too and opens with the server's reason. The rack replaces the
   declaration panel and the list of attached workers; the list of retained
   records stays behind its toggle (#57277).
+- Every hub producer names the topic of its event. A Keeper's chat rows, turn previews, tool calls, approval waits, fusion status and Keeper-scoped dataset changes now reach only the sessions that may read that Keeper: its owner for a Person Keeper, an Admin browser session for an Operator Keeper. `operator_snapshot` and `operator_digest` reach only Admin browser sessions, so a TUI started with a PAT no longer receives the operator view or Operator Keeper events. Agent events take their Keeper from the turn scope, not from the agent name. A play stream passes only the changes of the Keeper holding the seat of its machine; an MSX stream, which has no seat, passes none (#57263).
+- The dashboard account observer stream (`/api/v1/auth/events`) filters hub events by topic with the same rule as hub sessions, live and on replay, instead of lists of event names. A Person Keeper's owner now also receives that Keeper's events the old lists dropped, and its approval events; an Operator Keeper's approvals still go to Admin sessions. `runtime_param_changed` and the agent event relay drop marker reach Admin sessions only. The internal `Account_observers` broadcast target is removed (#57264).
 
 ### Fixed
 
@@ -54,6 +56,12 @@
   checks the listed paths in groups of 200, as search already did. A
   12,653-file checkout took 17.6 s and answered 503 past the 15 s read
   timeout; it now takes about 1.4 s (#57218).
+- Dashboard: the Add-ons rack states a module's effects by the server's
+  rules. The modules it wakes are the running readers the server wakes,
+  machine and browser readers included; a lane-output input says what its
+  join does; records are said to reach a model or a web search when the
+  package lets the worker call one; and exported tool names are said to be
+  offered to the readers the server offers them to (#57290).
 
 ### Performance
 
@@ -74,6 +82,7 @@
 ### Internal
 
 - Move the three failure helpers that the TUI's `apply_http_reply` defined as local closures (`settle_failed`, `err_reply`, `read_err_reply`) and the `read_settlement` type out of `update_http.ml` into a new module, `Update_reply_failure`, where they take the clock and the model as arguments. `apply_http_reply` keeps the three local names and delegates to them, so its 443 branches do not change: the file is byte for byte the same from `match reply with` to its end. Behaviour does not change (#57288).
+- Hub events carry a topic (`Sse.About.t`: `Workspace`, `Keeper` of an engine name, `Operators`), and every hub session, session replay and external subscriber holds a reader function that re-judges its admitted request against the current authorization zone on every call. Every event is still `Workspace` in this change, so delivery is unchanged (#57262).
 
 ## [0.83.37] - 2026-12-05
 

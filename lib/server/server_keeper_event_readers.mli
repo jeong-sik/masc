@@ -39,6 +39,15 @@ val may_read : admission -> Sse.About.t -> bool
     all false. It reads the published zone, an atomic value, so it does not
     block, read a file or raise. *)
 
+val reads_keeper : admission -> keeper:string -> bool
+(** {!may_read} for the Keeper whose engine name is [keeper]. A stream that
+    sends a Keeper's private records asks it before every frame, because
+    who reads a Keeper can change while the stream is open: its owner takes
+    a Person Keeper out of the shared pool, runtime.toml changes
+    [operator_keepers], or the credential is revoked (RFC
+    keeper-events-reach-their-readers D6). A name that is not an engine
+    name reads nothing. *)
+
 val with_admission : admission -> (unit -> 'a) -> 'a
 (** Runs the function with [admission] bound to the current fiber and to the
     request's deferred callbacks, as [Server_request_authority.with_current]

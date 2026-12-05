@@ -4,6 +4,32 @@ open Authz_types
 
 let ( let* ) = Result.bind
 
+type readers =
+  | Owner_only
+  | Shared_pool
+
+let owner_only_label = "owner_only"
+let shared_pool_label = "shared_pool"
+
+let readers_to_string = function
+  | Owner_only -> owner_only_label
+  | Shared_pool -> shared_pool_label
+;;
+
+let readers_of_string label =
+  if String.equal label owner_only_label
+  then Some Owner_only
+  else if String.equal label shared_pool_label
+  then Some Shared_pool
+  else None
+;;
+
+let equal_readers a b =
+  match a, b with
+  | Owner_only, Owner_only | Shared_pool, Shared_pool -> true
+  | Owner_only, Shared_pool | Shared_pool, Owner_only -> false
+;;
+
 type t =
   | Made of
       { keeper_id : Keeper_id.t
@@ -15,6 +41,10 @@ type t =
   | Assigned of
       { keeper_id : Keeper_id.t
       ; runtime_id : Runtime_id.t
+      }
+  | Readers_set of
+      { keeper_id : Keeper_id.t
+      ; readers : readers
       }
   | Operator_registered of Engine_name.t
 
@@ -28,19 +58,24 @@ let equal a b =
     && Authorization_scope.equal a.turn_scope b.turn_scope
   | Assigned a, Assigned b ->
     Keeper_id.equal a.keeper_id b.keeper_id && Runtime_id.equal a.runtime_id b.runtime_id
+  | Readers_set a, Readers_set b ->
+    Keeper_id.equal a.keeper_id b.keeper_id && equal_readers a.readers b.readers
   | Operator_registered a, Operator_registered b -> Engine_name.equal a b
-  | (Made _ | Assigned _), Operator_registered _
-  | Operator_registered _, (Made _ | Assigned _)
-  | Made _, Assigned _ | Assigned _, Made _ -> false
+  | (Made _ | Assigned _ | Readers_set _), Operator_registered _
+  | Operator_registered _, (Made _ | Assigned _ | Readers_set _)
+  | Made _, (Assigned _ | Readers_set _)
+  | Assigned _, (Made _ | Readers_set _)
+  | Readers_set _, (Made _ | Assigned _) -> false
 ;;
 
 let record_kind = function
-  | Made _ | Assigned _ -> Authz_record.Kind.Keeper
+  | Made _ | Assigned _ | Readers_set _ -> Authz_record.Kind.Keeper
   | Operator_registered _ -> Authz_record.Kind.Operator_keeper
 ;;
 
 let made_label = "made"
 let assigned_label = "assigned"
+let readers_set_label = "readers_set"
 let operator_registered_label = "operator_registered"
 
 let to_body = function
@@ -64,6 +99,11 @@ let to_body = function
     let* keeper_id = Authz_body.string (Keeper_id.to_string keeper_id) in
     let* runtime_id = Authz_body.string (Runtime_id.to_string runtime_id) in
     Authz_body.object_ [ "event", event; "keeper_id", keeper_id; "runtime_id", runtime_id ]
+  | Readers_set { keeper_id; readers } ->
+    let* event = Authz_body.string readers_set_label in
+    let* keeper_id = Authz_body.string (Keeper_id.to_string keeper_id) in
+    let* readers = Authz_body.string (readers_to_string readers) in
+    Authz_body.object_ [ "event", event; "keeper_id", keeper_id; "readers", readers ]
   | Operator_registered engine_name ->
     let* event = Authz_body.string operator_registered_label in
     let* engine_name = Authz_body.string (Engine_name.to_string engine_name) in
@@ -81,13 +121,15 @@ type error =
   | Invalid_runtime_id of Authz_id.error
   | Invalid_policy_id of Authz_id.error
   | Invalid_turn_scope of Authz_scope_body.error
+  | Invalid_readers of string
 
 let error_to_string = function
   | Not_an_object -> "the body of a Keeper record is an object"
   | Unknown_event label -> Printf.sprintf "%S is not an event of a Keeper" label
   | Wrong_members ->
     "the body of a Keeper record has the members event, keeper_id, user_id, engine_name, \
-     policy_id and turn_scope (made), event, keeper_id and runtime_id (assigned), or \
+     policy_id and turn_scope (made), event, keeper_id and runtime_id (assigned), \
+     event, keeper_id and readers (readers_set), or \
      event and engine_name (operator_registered), in \
      this order, turn_scope a scope and the others strings"
   | Wrong_record_kind -> "the Keeper event does not match the record kind"
@@ -98,6 +140,8 @@ let error_to_string = function
   | Invalid_policy_id error -> "the policy id is not valid: " ^ Authz_id.error_to_string error
   | Invalid_turn_scope error ->
     "the scope of the Keeper's turns is not valid: " ^ Authz_scope_body.error_to_string error
+  | Invalid_readers label ->
+    Printf.sprintf "%S is not who reads a Keeper: owner_only or shared_pool" label
 ;;
 
 let keeper_id_of value =
@@ -131,6 +175,13 @@ let assigned_of ~keeper_id ~runtime_id =
   Ok (Assigned { keeper_id; runtime_id })
 ;;
 
+let readers_set_of ~keeper_id ~readers =
+  let* keeper_id = keeper_id_of keeper_id in
+  match readers_of_string readers with
+  | Some readers -> Ok (Readers_set { keeper_id; readers })
+  | None -> Error (Invalid_readers readers)
+;;
+
 let of_body (body : Authz_body.t) =
   match body with
   | Authz_body.Object (("event", Authz_body.String event) :: members) ->
@@ -160,6 +211,14 @@ let of_body (body : Authz_body.t) =
       | [ ("keeper_id", keeper_id); ("runtime_id", runtime_id) ] ->
         (match Authz_body.string_value keeper_id, Authz_body.string_value runtime_id with
          | Some keeper_id, Some runtime_id -> assigned_of ~keeper_id ~runtime_id
+         | (None | Some _), (None | Some _) -> Error Wrong_members)
+      | _ -> Error Wrong_members)
+    else if String.equal event readers_set_label
+    then (
+      match members with
+      | [ ("keeper_id", keeper_id); ("readers", readers) ] ->
+        (match Authz_body.string_value keeper_id, Authz_body.string_value readers with
+         | Some keeper_id, Some readers -> readers_set_of ~keeper_id ~readers
          | (None | Some _), (None | Some _) -> Error Wrong_members)
       | _ -> Error Wrong_members)
     else if String.equal event operator_registered_label

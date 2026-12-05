@@ -802,7 +802,11 @@ let runtime state (record : R.t) =
 ;;
 
 (* A Keeper takes no intent either: cut back to before its record, the Keeper
-   has no owner, or no Runtime its turns run on. *)
+   has no owner, or no Runtime its turns run on. A readers change takes none
+   too: a log restored from before an owner took their Keeper out of the
+   shared pool puts it back in, unless a record that takes an intent came
+   after the backup and the boot reads the restored log as uncertain (RFC
+   keeper-events-reach-their-readers D6). *)
 let keeper state (record : R.t) =
   match Authz_keeper_event.of_body record.R.body with
   | Error error -> Error (Keeper_unreadable error)

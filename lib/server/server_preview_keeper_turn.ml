@@ -54,7 +54,7 @@ let owned_in (person : Login.person) keeper_id =
   | Ok trusted ->
     let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
     (match Ks.find state.Authz_state.keepers ~owner:person.user_id keeper_id with
-     | Some { Ks.runtime; engine_name; owner = _; policy_id = _; turn_scope = _ } ->
+     | Some { Ks.runtime; engine_name; owner = _; policy_id = _; turn_scope = _; readers = _ } ->
        Ok (state, engine_name, runtime)
      | None -> Error E.Unknown_keeper)
 ;;

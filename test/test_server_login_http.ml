@@ -450,6 +450,7 @@ let listed_keepers t user_id rows =
           , match runtime with
             | None -> `Null
             | Some runtime -> `String runtime )
+        ; "readers", `String (Authz_keeper_event.readers_to_string found.Authz_keeper_state.readers)
         ]
   in
   Yojson.Safe.to_string (`Assoc [ "keepers", `List (List.map row rows) ])
@@ -1413,6 +1414,7 @@ let a_person_calls_mcp () =
       ; "masc_my_keepers"
       ; "masc_my_keeper_create"
       ; "masc_my_keeper_assign"
+      ; "masc_my_keeper_readers"
       ; "masc_my_keeper_turn"
       ; "masc_my_keeper_conversation_new"
       ; "masc_my_keeper_conversation"
@@ -1681,6 +1683,36 @@ let a_person_keeps_keepers_over_mcp () =
          owner
          "masc_my_keeper_assign"
          ~arguments:(`Assoc [ "runtime_id", `String "account-1.claude-sonnet-5-5"; "keeper_id", `String "keeper-1" ]));
+    let readers value = `Assoc [ "keeper_id", `String "keeper-1"; "readers", `String value ] in
+    check
+      "its owner puts the Keeper in the shared pool"
+      ("false", {|{"keeper_id":"keeper-1","readers":"shared_pool","record":"set"}|})
+      (result owner "masc_my_keeper_readers" ~arguments:(readers "shared_pool"));
+    check
+      "and takes it out"
+      ("false", {|{"keeper_id":"keeper-1","readers":"owner_only","record":"set"}|})
+      (result owner "masc_my_keeper_readers" ~arguments:(readers "owner_only"));
+    (* The route of the person's page calls the same function. *)
+    let over_the_page value =
+      let reply =
+        send
+          admin
+          router
+          ~meth:"POST"
+          ~path:Masc.Auth_preview_keeper.readers_path
+          ~headers:(("Content-Type", "application/json") :: changing ~csrf ())
+          ~body:(Yojson.Safe.to_string (readers value))
+      in
+      reply.status, reply.body
+    in
+    Alcotest.(check (pair int string))
+      "the page of the person puts it in the pool"
+      (200, {|{"keeper_id":"keeper-1","readers":"shared_pool","record":"set"}|})
+      (over_the_page "shared_pool");
+    Alcotest.(check (pair int string))
+      "and takes it out over the page"
+      (200, {|{"keeper_id":"keeper-1","readers":"owner_only","record":"set"}|})
+      (over_the_page "owner_only");
     let listed =
       listed_keepers t (user_of t admin) [ "keeper-1", Some "account-1.claude-sonnet-5-5" ]
     in
@@ -1702,6 +1734,10 @@ let a_person_keeps_keepers_over_mcp () =
       "and gives the first person's Keeper no Runtime"
       ("true", error_json "No Keeper of yours has this name.")
       (result theirs "masc_my_keeper_assign" ~arguments:give_the_first_runtime);
+    check
+      "nor puts it in the shared pool"
+      ("true", error_json "No Keeper of yours has this name.")
+      (result theirs "masc_my_keeper_readers" ~arguments:(readers "shared_pool"));
     (* A Keeper name is a person's own (issue #51073). *)
     check
       "they make a Keeper of the same name"

@@ -2215,6 +2215,77 @@ let test_keepers () =
   | None -> Alcotest.fail "find_by_engine_name missed assigned keeper"
 ;;
 
+let readers_set readers = Ke.Readers_set { keeper_id = first_keeper; readers }
+
+let keeper_readers state user_id =
+  List.map
+    (fun (keeper_id, (keeper : Ks.keeper)) ->
+      Authz_types.Keeper_id.to_string keeper_id, Ke.readers_to_string keeper.Ks.readers)
+    (Authz_keeper.owned state user_id)
+;;
+
+(* RFC keeper-events-reach-their-readers D6: a Keeper is made for its owner
+   alone, and only its owner puts it in the shared pool or takes it out. A
+   readers change names no person, so another person's change finds no Keeper
+   of theirs, an Admin's too. *)
+let test_keeper_readers () =
+  let made =
+    applied_change "a Keeper" (two_admins ()) (keeper_record ~author:(human user) (keeper_made ~by:user ())) None
+  in
+  let first = Authz_types.Keeper_id.to_string first_keeper in
+  Alcotest.(check (list (pair string string)))
+    "a Keeper is made for its owner alone"
+    [ first, "owner_only" ]
+    (keeper_readers made user);
+  (match Ke.to_body (readers_set Ke.Shared_pool) with
+   | Error _ -> Alcotest.fail "the readers body was not built"
+   | Ok body ->
+     Alcotest.(check string)
+       "the readers body on disk"
+       ({|{"event":"readers_set","keeper_id":"|} ^ first ^ {|","readers":"shared_pool"}|})
+       (Authz_body.to_string body);
+     (match Ke.of_body body with
+      | Ok event ->
+        Alcotest.(check bool) "the readers body read back" true (Ke.equal event (readers_set Ke.Shared_pool))
+      | Error error -> Alcotest.failf "the readers body was refused: %s" (Ke.error_to_string error)));
+  refused_as
+    "a label that is not one of the readers"
+    made
+    (record_by
+       ~author:(human user)
+       K.Keeper
+       (body_of_json
+          (`Assoc
+              [ "event", `String "readers_set"; "keeper_id", `String first; "readers", `String "everyone" ])))
+    (S.Keeper_unreadable (Ke.Invalid_readers "everyone"));
+  refused_as
+    "another Admin puts it in the pool"
+    made
+    (keeper_record ~author:(human bob) (readers_set Ke.Shared_pool))
+    (S.Keeper (Ks.Not_made first_keeper));
+  refused_as
+    "a service"
+    made
+    (keeper_record
+       ~author:(Authz_records.Author.Authenticated (Authz_types.Principal.Service keeper_service))
+       (readers_set Ke.Shared_pool))
+    (S.Keeper (Ks.Not_a_human (Authz_types.Principal.Service keeper_service)));
+  let shared =
+    applied_change "into the pool" made (keeper_record ~author:(human user) (readers_set Ke.Shared_pool)) None
+  in
+  Alcotest.(check (list (pair string string)))
+    "its owner put it in the pool"
+    [ first, "shared_pool" ]
+    (keeper_readers shared user);
+  let back =
+    applied_change "out of the pool" shared (keeper_record ~author:(human user) (readers_set Ke.Owner_only)) None
+  in
+  Alcotest.(check (list (pair string string)))
+    "and took it out"
+    [ first, "owner_only" ]
+    (keeper_readers back user)
+;;
+
 let test_operator_keeper_ownership () =
   let register = Ke.Operator_registered first_engine_name in
   let register_record = keeper_record ~author:Authz_records.Author.Local_operator register in
@@ -2913,6 +2984,7 @@ let () =
     ; "runtimes", [ Alcotest.test_case "made by their owner on their account" `Quick test_runtimes ]
     ; ( "keepers"
       , [ Alcotest.test_case "made by their owner, given their Runtimes" `Quick test_keepers
+        ; Alcotest.test_case "who reads them is their owner's choice" `Quick test_keeper_readers
         ; Alcotest.test_case "operator names share the ownership index" `Quick test_operator_keeper_ownership
         ] )
     ; ( "purges"

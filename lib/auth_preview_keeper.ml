@@ -5,12 +5,14 @@ module Ks = Authz_keeper_state
 
 let keepers_path = "/api/v1/auth/keepers"
 let assign_path = keepers_path ^ "/assign"
+let readers_path = keepers_path ^ "/readers"
 let turn_path = keepers_path ^ "/turn"
 let conversation_path = keepers_path ^ "/conversation"
 let conversation_entry_prefix = conversation_path ^ "/"
 let error status text = R.json status [ "error", `String text ]
 let make_shape = {|The body is {"keeper_id": "<name>"}.|}
 let assign_shape = {|The body is {"keeper_id": "<name>", "runtime_id": "<id>"}.|}
+let readers_shape = {|The body is {"keeper_id": "<name>", "readers": "owner_only" or "shared_pool"}.|}
 let unknown_keeper = "No Keeper of yours has this name."
 let unknown_runtime = "No Runtime of yours has this id."
 let not_recorded = "The Keeper could not be recorded."
@@ -114,6 +116,7 @@ let list state user_id =
                    , match keeper.Ks.runtime with
                      | None -> `Null
                      | Some runtime_id -> `String (Authz_types.Runtime_id.to_string runtime_id) )
+                 ; "readers", `String (Authz_keeper_event.readers_to_string keeper.Ks.readers)
                  ])
              (Authz_keeper.owned state user_id)) )
     ]
@@ -188,11 +191,54 @@ let assign zone user_id ~body =
            ; engine_name = _
            ; policy_id = _
            ; turn_scope = _
+           ; readers = _
            }
          when Authz_types.Runtime_id.equal current runtime_id -> Ok (assigned "existing")
        | Some (_ : Ks.keeper) | None ->
          (match Authz_keeper.assign zone ~user_id ~keeper_id ~runtime_id with
           | Ok () -> Ok (assigned "assigned")
+          | Error error_ -> Error (failed error_)))
+  in
+  Result.fold ~ok:Fun.id ~error:Fun.id answer
+;;
+
+(* The owner puts their Keeper in the shared pool or takes it out (RFC
+   keeper-events-reach-their-readers D6). The pool reads its private records
+   in full, tool results included. *)
+let set_readers zone user_id ~body =
+  let answer =
+    let* name, readers =
+      match json_of body with
+      | Some (`Assoc [ ("keeper_id", `String name); ("readers", `String label) ]) ->
+        (match Authz_keeper_event.readers_of_string label with
+         | Some readers -> Ok (name, readers)
+         | None -> Error (error R.Bad_request_400 readers_shape))
+      | Some _ | None -> Error (error R.Bad_request_400 readers_shape)
+    in
+    let* keeper_id = keeper_id_answer name in
+    let answered record =
+      keeper_json
+        keeper_id
+        [ "readers", `String (Authz_keeper_event.readers_to_string readers)
+        ; "record", `String record
+        ]
+    in
+    match keepers_of zone with
+    | Error uncertain -> Error (R.zone_uncertain uncertain)
+    | Ok keepers ->
+      (match Ks.find keepers ~owner:user_id keeper_id with
+       | Some
+           { Ks.readers = current
+           ; owner = _
+           ; engine_name = _
+           ; policy_id = _
+           ; turn_scope = _
+           ; runtime = _
+           }
+         when Authz_keeper_event.equal_readers current readers -> Ok (answered "existing")
+       | Some (_ : Ks.keeper) | None ->
+         (match Authz_keeper.set_readers zone ~user_id ~keeper_id readers with
+          | Ok () -> Ok (answered "set")
           | Error error_ -> Error (failed error_)))
   in
   Result.fold ~ok:Fun.id ~error:Fun.id answer

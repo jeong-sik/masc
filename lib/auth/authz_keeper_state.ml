@@ -24,6 +24,7 @@ type keeper =
   ; policy_id : Policy_id.t
   ; turn_scope : Authorization_scope.t
   ; runtime : Runtime_id.t option
+  ; readers : E.readers
   }
 
 type engine_owner =
@@ -100,7 +101,7 @@ let refusal_to_string = function
     Printf.sprintf "the policy %s was named by another Keeper before" (Policy_id.to_string id)
   | Not_made id ->
     Printf.sprintf
-      "the author never made a Keeper %s, and it is given no Runtime"
+      "the author never made a Keeper %s, and changes no Keeper of that id"
       (Keeper_id.to_string id)
   | Made_for_another { author; user_id } ->
     Printf.sprintf
@@ -146,7 +147,13 @@ let make t ~author ~is_active ~keeper_id ~user_id ~engine_name ~policy_id ~turn_
       { keepers =
           Keeper_map.add
             (user_id, keeper_id)
-            { owner = user_id; engine_name; policy_id; turn_scope; runtime = None }
+            { owner = user_id
+            ; engine_name
+            ; policy_id
+            ; turn_scope
+            ; runtime = None
+            ; readers = E.Owner_only
+            }
             t.keepers
       ; by_engine_name = Engine_name_map.add engine_name (Person (user_id, keeper_id)) t.by_engine_name
       }
@@ -178,6 +185,17 @@ let assign t ~author ~is_active ~runtime_owner ~keeper_id ~runtime_id =
         else Error (Not_the_owners_runtime { keeper_id; runtime_id; runtime_owner }))
 ;;
 
+(* A readers change names no person either: the Keeper it names is the
+   author's, so an Admin changes who reads only their own Keepers. *)
+let set_readers t ~author ~is_active ~keeper_id ~readers =
+  match Keeper_map.find_opt (author, keeper_id) t.keepers with
+  | None -> Error (Not_made keeper_id)
+  | Some keeper ->
+    if not (is_active author)
+    then Error (User_not_active author)
+    else Ok { t with keepers = Keeper_map.add (author, keeper_id) { keeper with readers } t.keepers }
+;;
+
 (* The author is matched before the event, so a branch says what each author
    may write. Both the local operator and an active human Admin may commit
    [Operator_registered] (D3). *)
@@ -202,10 +220,12 @@ let apply t ~(author : Author.t) ~is_active ~is_admin ~runtime_owner (event : E.
     make t ~author:id ~is_active ~keeper_id ~user_id ~engine_name ~policy_id ~turn_scope
   | Author.Authenticated (Principal.Human id), E.Assigned { keeper_id; runtime_id } ->
     assign t ~author:id ~is_active ~runtime_owner ~keeper_id ~runtime_id
-  | Author.Authenticated (Principal.Service _ as principal), (E.Made _ | E.Assigned _) ->
-    Error (Not_a_human principal)
+  | Author.Authenticated (Principal.Human id), E.Readers_set { keeper_id; readers } ->
+    set_readers t ~author:id ~is_active ~keeper_id ~readers
+  | ( Author.Authenticated (Principal.Service _ as principal)
+    , (E.Made _ | E.Assigned _ | E.Readers_set _) ) -> Error (Not_a_human principal)
   | ( ( Author.Local_operator
       | Author.System_cron
       | Author.System_maintenance )
-    , (E.Made _ | E.Assigned _) ) -> Error (Not_a_keeper_author author)
+    , (E.Made _ | E.Assigned _ | E.Readers_set _) ) -> Error (Not_a_keeper_author author)
 ;;

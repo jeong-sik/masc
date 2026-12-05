@@ -168,14 +168,14 @@ let loopback () =
 ;;
 
 (* The decision the Keeper routes make before their handler runs. *)
-let decide ?(meth = `GET) ~scope headers =
+let decide ?(meth = `GET) ?(keeper = operator_keeper) ~scope headers =
   let request = Httpun.Request.create ~headers:(Httpun.Headers.of_list headers) meth chat_path in
   Server_request_authority.with_current (loopback ()) (fun () ->
-    Server_auth_gate_wrappers.decide_keeper_subpath ~scope ~keeper:operator_keeper request)
+    Server_auth_gate_wrappers.decide_keeper_subpath ~scope ~keeper request)
 ;;
 
-let admits ?meth ~scope headers =
-  match decide ?meth ~scope headers with
+let admits ?meth ?keeper ~scope headers =
+  match decide ?meth ?keeper ~scope headers with
   | Ok ((_ : Masc.Auth_gate.authenticated), (_ : Authz_state.t)) -> true
   | Error (_ : Server_auth_gate_wrappers.keeper_access_refusal) -> false
 ;;
@@ -368,23 +368,26 @@ let test_a_pat_naming_the_operator_keeper_effect_acts_like_an_admin_session () =
     (judge reads_and_changes Ctx.Sandbox_or_stop person_keeper)
 ;;
 
-(* Grants and revokes Admin as the fixture's Admin would over the members
-   routes. *)
-let commit_admin_assignment (fx : Masc_test_rbac_fixture.t) event =
-  match Authz_admin_event.to_body event with
-  | Error (_ : Authz_body.error) -> fail "the Admin assignment has no body"
+(* Writes a record as the fixture's Admin would over the members routes. *)
+let commit_as_admin (fx : Masc_test_rbac_fixture.t) ~kind body =
+  match body with
+  | Error (_ : Authz_body.error) -> fail "the record has no body"
   | Ok body ->
     (match
        Authz_zone.commit
          fx.zone
          { Authz_zone.author =
              Authz_records.Author.Authenticated (Authz_types.Principal.Human fx.admin_user_id)
-         ; kind = Authz_record.Kind.Admin_assignment
+         ; kind
          ; body
          }
      with
      | Ok (_ : Authz_zone.committed) -> ()
      | Error error -> fail (Authz_zone.error_detail error))
+;;
+
+let commit_admin_assignment fx event =
+  commit_as_admin fx ~kind:Authz_record.Kind.Admin_assignment (Authz_admin_event.to_body event)
 ;;
 
 (* The gate reads the owner's role from the snapshot that authenticates each
@@ -407,6 +410,138 @@ let test_demoting_the_owner_ends_the_effect () =
        { user_id = fx.worker_user_id; cause = Authz_admin_event.Operational });
   check bool "after the owner is demoted it reads nothing" false (reads pat);
   check bool "and sends no turn" false (admits ~meth:`POST ~scope:Ctx.Private_mutate pat)
+;;
+
+(* RFC keeper-events-reach-their-readers D6: a Person Keeper joins the pool
+   when its owner puts it there, through the function the HTTP route and the
+   MCP tool both call, and leaves it when the owner takes it out or is
+   disabled. Reading is all the pool gets. *)
+let set_readers (fx : Masc_test_rbac_fixture.t) ~by keeper readers =
+  let answer =
+    Masc.Auth_preview_keeper.set_readers
+      fx.zone
+      by
+      ~body:(Yojson.Safe.to_string (`Assoc [ "keeper_id", `String keeper; "readers", `String readers ]))
+  in
+  Login_routes.status_code answer.Login_routes.status, answer.Login_routes.body
+;;
+
+let test_a_person_keeper_joins_the_pool_when_its_owner_puts_it_there () =
+  with_pool (Published (keeper_readers "admins")) @@ fun fx ->
+  let keeper_id = "pooled-person" in
+  let keeper = "kp-pooled-person" in
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id ~engine_name:keeper;
+  let reads headers = admits ~keeper ~scope:Ctx.Private_read headers in
+  let answered readers record =
+    Printf.sprintf {|{"keeper_id":"%s","readers":"%s","record":"%s"}|} keeper_id readers record
+  in
+  let owner = Masc_test_rbac_fixture.worker_headers fx in
+  let admin = Masc_test_rbac_fixture.admin_headers fx in
+  let service = Masc_test_rbac_fixture.service_headers fx.service_credential in
+  check bool "its owner reads it" true (reads owner);
+  check bool "alone: the Admin session does not" false (reads admin);
+  check bool "alone: a service credential does not" false (reads service);
+  check (pair int string) "its owner puts it in the pool"
+    (200, answered "shared_pool" "set")
+    (set_readers fx ~by:fx.worker_user_id keeper_id "shared_pool");
+  check (pair int string) "again, nothing is written"
+    (200, answered "shared_pool" "existing")
+    (set_readers fx ~by:fx.worker_user_id keeper_id "shared_pool");
+  check bool "pool: the Admin session reads it" true (reads admin);
+  check bool "pool: a service credential reads it" true (reads service);
+  check bool "pool: the Admin's all-effects PAT reads it" true
+    (reads (Masc_test_rbac_fixture.pat_headers fx.admin_pat));
+  check bool "pool: a Player does not" false
+    (reads (Masc_test_rbac_fixture.player_session_headers fx));
+  (* A Player and a PAT without Read_state never reach the judgment through a
+     route, since Read_auth refuses them first, so the judgment is asked
+     directly with the Admin session's caller changed. *)
+  (match decide ~keeper ~scope:Ctx.Private_read admin with
+   | Error (_ : Server_auth_gate_wrappers.keeper_access_refusal) ->
+     fail "pool: the Admin session was refused"
+   | Ok (caller, state) ->
+     let judged (who : Masc.Auth_gate.authenticated) = Ctx.can_read_keeper_private ~state who ~keeper in
+     let player =
+       { caller with
+         Masc.Auth_gate.principal = Authz_types.Principal.Human fx.player_user_id
+       ; role = Masc_domain.Player
+       }
+     in
+     let without_read_state =
+       { caller with
+         Masc.Auth_gate.pat_binding =
+           Authz_types.Pat_binding.Pat
+             { Authz_types.Pat_scope.scope =
+                 { Authz_types.Authorization_scope.all with
+                   allowed_effects =
+                     Authz_types.Effect_scope.only
+                       (Authz_types.Effect.Set.singleton Authz_types.Effect.Use_tool)
+                 }
+             ; expires_at = None
+             }
+       }
+     in
+     check bool "judged: the Admin session reads it" true (judged caller);
+     check bool "judged: a Player does not" false (judged player);
+     check bool "judged: a PAT without Read_state does not" false (judged without_read_state);
+     (* An owner held by a disable the store gave up is still active in the
+        log, but acts no more, so the Keeper leaves the pool. *)
+     let held_owner =
+       match Authz_record.Hash.of_hex (String.make 64 'a') with
+       | None -> fail "fixture digest refused"
+       | Some aborted ->
+         (match
+            Authz_state.held_of_intent
+              { Authz_external_store.previous_record_hash = Authz_record.Hash.genesis
+              ; intended_next_record_digest = aborted
+              ; change =
+                  Authz_external_store.Change.Authz
+                    { event = Authz_external_store.Change.Disable
+                    ; subject =
+                        Authz_records.Subject.Principal
+                          (Authz_types.Principal.Human fx.worker_user_id)
+                    }
+              }
+          with
+          | Some held -> Authz_state.hold_revocations state [ held ]
+          | None -> fail "a disable reduces nothing")
+     in
+     check bool "judged: a held owner's Keeper leaves the pool" false
+       (Ctx.can_read_keeper_private ~state:held_owner caller ~keeper));
+  check bool "pool: the Admin session sends it no turn" false
+    (admits ~keeper ~meth:`POST ~scope:Ctx.Private_mutate
+       (Masc_test_rbac_fixture.admin_headers ~unsafe:true fx));
+  check int "an Admin does not take another person's Keeper out" 404
+    (fst (set_readers fx ~by:fx.admin_user_id keeper_id "owner_only"));
+  check int "a label that is not one of the readers" 400
+    (fst (set_readers fx ~by:fx.worker_user_id keeper_id "everyone"));
+  check (pair int string) "its owner takes it out"
+    (200, answered "owner_only" "set")
+    (set_readers fx ~by:fx.worker_user_id keeper_id "owner_only");
+  check bool "out: the Admin session reads it no more" false (reads admin);
+  check (pair int string) "its owner puts it back"
+    (200, answered "shared_pool" "set")
+    (set_readers fx ~by:fx.worker_user_id keeper_id "shared_pool");
+  (* A Member who does not own a Keeper reads it once its owner shares it. *)
+  let admins_keeper_id = "pooled-admin" in
+  let admins_keeper = "kp-pooled-admin" in
+  Masc_test_rbac_fixture.create_person_keeper
+    fx
+    ~owner:fx.admin_user_id
+    ~keeper_id:admins_keeper_id
+    ~engine_name:admins_keeper;
+  let member_reads () = admits ~keeper:admins_keeper ~scope:Ctx.Private_read owner in
+  check bool "alone: a Member does not read the Admin's Keeper" false (member_reads ());
+  check int "the Admin puts their own Keeper in the pool" 200
+    (fst (set_readers fx ~by:fx.admin_user_id admins_keeper_id "shared_pool"));
+  check bool "pool: a Member who does not own it reads it" true (member_reads ());
+  commit_as_admin
+    fx
+    ~kind:Authz_record.Kind.Principal
+    (Authz_principal_event.to_body (Authz_principal_event.Disabled { user_id = fx.worker_user_id }));
+  check bool "a disabled owner's Keeper leaves the pool" false (reads admin);
+  check int "and a disabled owner writes no readers change" 403
+    (fst (set_readers fx ~by:fx.worker_user_id keeper_id "owner_only"))
 ;;
 
 (* The routes judge with the caller the request binds: a route that read for
@@ -636,6 +771,8 @@ let () =
             test_a_pat_naming_the_operator_keeper_effect_acts_like_an_admin_session
         ; test_case "demoting the owner ends the effect" `Quick
             test_demoting_the_owner_ends_the_effect
+        ; test_case "a Person Keeper joins the pool when its owner puts it there" `Quick
+            test_a_person_keeper_joins_the_pool_when_its_owner_puts_it_there
         ] )
     ; ( "routes"
       , [ test_case "the routes read with the request's caller" `Quick

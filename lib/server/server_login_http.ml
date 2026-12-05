@@ -499,6 +499,11 @@ let assign_keeper (t : R.t) request reqd =
     with_body reqd (fun body -> respond reqd (Auth_preview_keeper.assign t.zone user_id ~body)))
 ;;
 
+let readers_keeper (t : R.t) request reqd =
+  as_keeper_owner t request reqd (fun (_ : Authz_state.t) user_id ->
+    with_body reqd (fun body -> respond reqd (Auth_preview_keeper.set_readers t.zone user_id ~body)))
+;;
+
 (* A conversation is recorded under the namespace of the person, so the gate
    that gives it judges the request. The token is not read: starting a
    conversation calls no model. *)
@@ -664,6 +669,7 @@ let add_person_routes t ~env ~base_path router =
   |> Server_route.get access Auth_preview_keeper.keepers_path (keepers t)
   |> Server_route.post access Auth_preview_keeper.keepers_path (make_keeper t)
   |> Server_route.post access Auth_preview_keeper.assign_path (assign_keeper t)
+  |> Server_route.post access Auth_preview_keeper.readers_path (readers_keeper t)
   |> Server_route.post access Auth_preview_keeper.turn_path (keeper_turn t ~env ~base_path)
   |> Server_route.post
        access

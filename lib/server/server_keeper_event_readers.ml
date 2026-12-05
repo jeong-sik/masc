@@ -45,6 +45,12 @@ let may_read { request } = function
         reads ~state:(trusted :> Authz_zone.snapshot).Authz_zone.state caller about)
 ;;
 
+let reads_keeper admission ~keeper =
+  match Authz_types.Engine_name.of_string keeper with
+  | Ok name -> may_read admission (Sse.About.Keeper name)
+  | Error (_ : Authz_id.error) -> false
+;;
+
 let admission_key : admission Eio.Fiber.key = Eio.Fiber.create_key ()
 let with_admission admission f =
   let bind inner = Eio.Fiber.with_binding admission_key admission inner in

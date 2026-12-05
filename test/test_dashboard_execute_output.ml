@@ -814,6 +814,116 @@ let test_route_delivers_open_stream_and_releases_on_disconnect () =
             check bool "mismatched stream does not reveal output" false
               (String_util.contains_substring wrong_stream "before subscription"))))))
 
+(* RFC keeper-events-reach-their-readers D6: who reads a Keeper can change
+   while its stream is open. A stream an Admin opened on a Person Keeper in
+   the shared pool carries its output while the Keeper is shared, and ends at
+   the first event after the owner takes the Keeper out, without it. *)
+let test_route_ends_the_stream_when_its_reader_loses_the_keeper () =
+  let previous_state = Server_auth.For_testing.snapshot_server_state () in
+  let previous_startup = Masc.Server_startup_state.snapshot () in
+  let base = Filename.temp_file "masc-execute-output-readers-" "" in
+  Unix.unlink base;
+  Unix.mkdir base 0o700;
+  Unix.mkdir (Filename.concat base ".masc") 0o700;
+  let base = Unix.realpath base in
+  let env_keys = [ "MASC_HOST"; "MASC_HTTP_BASE_URL"; "MASC_BASE_PATH" ] in
+  let previous_env = List.map (fun name -> name, Sys.getenv_opt name) env_keys in
+  let restore_env (name, value) =
+    match value with Some value -> Unix.putenv name value | None -> Unix.unsetenv name
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      Server_auth.For_testing.restore_server_state previous_state;
+      Masc.Server_startup_state.For_testing.restore previous_startup;
+      List.iter restore_env previous_env;
+      Masc_test_deps.cleanup_test_workspace base)
+    (fun () ->
+      Unix.putenv "MASC_HOST" "127.0.0.1";
+      Unix.unsetenv "MASC_HTTP_BASE_URL";
+      Server_auth.publish_server_state
+        (Masc.Mcp_server.For_testing.create_state ~base_path:base);
+      Masc.Server_startup_state.reset ();
+      (match Masc.Server_startup_state.mark_state_ready () with
+       | Ok () -> ()
+       | Error error -> fail (Masc.Server_startup_state.state_ready_error_to_string error));
+      Eio_main.run (fun env ->
+        Masc_test_rbac_fixture.with_fixture ~base_path:base (fun fx ->
+        let keeper_id = "shared-output" in
+        let keeper = "kp-shared-output" in
+        Masc_test_rbac_fixture.create_person_keeper
+          fx ~owner:fx.worker_user_id ~keeper_id ~engine_name:keeper;
+        let owner_sets readers =
+          let answer =
+            Masc.Auth_preview_keeper.set_readers fx.zone fx.worker_user_id
+              ~body:(Printf.sprintf {|{"keeper_id":"%s","readers":"%s"}|} keeper_id readers)
+          in
+          check int ("the owner sets " ^ readers) 200
+            (Login_routes.status_code answer.Login_routes.status)
+        in
+        owner_sets "shared_pool";
+        let admin = Masc_test_rbac_fixture.admin_headers fx in
+        let format_headers headers =
+          String.concat "" (List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers)
+        in
+        Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5.0 (fun () ->
+          Eio.Switch.run (fun sw ->
+            let routes = Server_routes_http_routes_dashboard.add_routes
+                ~sw ~clock:(Eio.Stdenv.clock env) (Router.create ()) in
+            let authority = match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
+              | Ok authority -> authority
+              | Error `Malformed -> fail "invalid test authority" in
+            let dispatch reqd =
+              Server_request_authority.with_current authority (fun () ->
+                Router.dispatch routes (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd)) in
+            EO.inject_for_testing ~keeper_name:keeper ~task_id:"shared"
+              ~stdout:"while shared\n" ~stderr:"" ~status:status_ok ();
+            let connection = Httpun.Server_connection.create dispatch in
+            let request =
+              Printf.sprintf
+                "GET /api/v1/dashboard/execute-output/%s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%s\r\n"
+                keeper (format_headers admin)
+            in
+            let input = Bigstringaf.of_string ~off:0 ~len:(String.length request) request in
+            ignore (Httpun.Server_connection.read connection input ~off:0 ~len:(Bigstringaf.length input));
+            let received = Buffer.create 1024 in
+            let write iovecs =
+              let count = List.fold_left (fun count (iov : Bigstringaf.t Httpun.IOVec.t) ->
+                Buffer.add_string received
+                  (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+                count + iov.len) 0 iovecs in
+              Httpun.Server_connection.report_write_result connection (`Ok count)
+            in
+            let wait_writable () =
+              let ready, resolve = Eio.Promise.create () in
+              Httpun.Server_connection.yield_writer connection (fun () -> Eio.Promise.resolve resolve ());
+              Eio.Promise.await ready
+            in
+            let rec read_until text =
+              if not (String_util.contains_substring (Buffer.contents received) text) then
+                match Httpun.Server_connection.next_write_operation connection with
+                | `Write iovecs -> write iovecs; read_until text
+                | `Yield -> wait_writable (); read_until text
+                | `Close _ -> fail ("the stream ended before " ^ text)
+            in
+            (* The SSE response is close-delimited, so its end closes the
+               connection. A stream that never ends fails on the timeout. *)
+            let rec read_to_end () =
+              match Httpun.Server_connection.next_write_operation connection with
+              | `Write iovecs -> write iovecs; read_to_end ()
+              | `Yield -> wait_writable (); read_to_end ()
+              | `Close _ -> ()
+            in
+            read_until "while shared";
+            EO.inject_for_testing ~keeper_name:keeper ~task_id:"still"
+              ~stdout:"still shared\n" ~stderr:"" ~status:status_ok ();
+            read_until "still shared";
+            owner_sets "owner_only";
+            EO.inject_for_testing ~keeper_name:keeper ~task_id:"private"
+              ~stdout:"after the owner took it out\n" ~stderr:"" ~status:status_ok ();
+            read_to_end ();
+            check bool "the event after the owner took the Keeper out never reached the Admin" false
+              (String_util.contains_substring (Buffer.contents received) "after the owner took it out"))))))
+
 let test_dashboard_routes_match_keeper_path () =
   Eio_main.run (fun env ->
     Eio.Switch.run (fun sw ->
@@ -901,6 +1011,8 @@ let () =
         ; test_case "sse frame" `Quick test_sse_frame
         ; test_case "HTTP stream delivers while open and stops on disconnect" `Quick
             (with_fresh test_route_delivers_open_stream_and_releases_on_disconnect)
+        ; test_case "HTTP stream ends when its reader loses the Keeper" `Quick
+            (with_fresh test_route_ends_the_stream_when_its_reader_loses_the_keeper)
         ; test_case "routes match keeper path" `Quick test_dashboard_routes_match_keeper_path
         ] )
     ]

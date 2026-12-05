@@ -141,7 +141,7 @@ let test_unhinted_rate_limit_rests_the_floor_then_returns () =
 
 let test_provider_hint_outlives_the_fallback_cap () =
   with_lane @@ fun resolved ->
-  let cap = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec in
+  let cap = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec () in
   let retry_after = cap +. 3600.0 in
   let noted_at = note_rate_limit primary ~retry_after:(Some retry_after) in
   check (list string) "the fallback cap does not release the refused slot"

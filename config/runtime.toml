@@ -15,6 +15,12 @@
 # false stops listing the wiki and drops the paragraph from every turn.
 enabled = true
 
+[bootstrap]
+# Seconds the Keeper lifecycle listener waits before it tries again after an
+# iteration fails, so a subsystem that is down for a moment does not spin it.
+# At least 0.05. Read when the listener starts.
+listener_retry_interval_sec = 0.25
+
 [heartbeat]
 # Seconds between a Keeper's heartbeat cycles: presence, snapshot, board scan
 # and turn. A ceiling, not a fixed spacing: queued work wakes the lane within
@@ -28,12 +34,21 @@ snapshot_sec = 300
 # second per Keeper, small next to the turn's own model call; the earlier 2.0
 # left queued work waiting up to 2 seconds.
 sleep_chunk_sec = 0.5
+# Seconds a provider path rests after a hard quota that named no end, and the
+# longest rest any other refusal without a usable Retry-After gets, from 60 to
+# 3600. A usable Retry-After is kept even when it is longer.
+rate_limit_backoff_cap_sec = 900.0
 
 [turn]
 # Seconds one submit may wait for its Keeper's submission and persistence
 # lanes before it fails with Submit_lane_unavailable, from 0.001 to 600.
 # Without this bound a hung durable write held the lane forever (#25398).
 lane_admission_wait_budget_sec = 60.0
+# Seconds between writes of queued crash records to their day file, at least
+# 0.1. A smaller value writes more and smaller batches; a larger one leaves
+# more records in memory for a hard kill to lose. Stopping the server writes
+# what is queued.
+crash_persist_drain_interval_sec = 2.0
 
 [supervisor]
 # Seconds between Keeper supervisor sweeps, from 10 to 120.

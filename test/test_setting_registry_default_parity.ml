@@ -18,8 +18,8 @@
     operator reading the settings surface.
 
     A row whose default is [Shipped key] is checked without being listed. A
-    row that still restates a literal is checked only where it is named below;
-    #57307 moves the remaining literals into the shipped file. *)
+    row that still restates a literal is not checked here; #57307 moves the
+    remaining literals into the shipped file. *)
 
 open Alcotest
 module Registry = Keeper_runtime_setting_registry
@@ -41,17 +41,6 @@ let check_display env_name ~owner =
   check string (env_name ^ " default matches its owner") owner declared
 ;;
 
-(* The test process supplies no environment or boot override, so these
-   readers return the defaults the registry claims to describe. *)
-let test_backoff_cap_default_matches_its_owner () =
-  check_display
-    "MASC_KEEPER_RATE_LIMIT_BACKOFF_CAP_SEC"
-    ~owner:
-      (Printf.sprintf
-         "%.1f"
-         Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec)
-;;
-
 (* The OTel endpoint row shows "(none)" while export is off, as it is by
    default: its reader reports the collector in use, and there is none.
    test_otel_config checks that export turned on uses the shipped
@@ -63,7 +52,7 @@ let shown_only_while_another_row_is_on = [ Env_config_runtime.Otel.endpoint_env 
    file its reader falls back to. The row names its own key there instead of
    restating a number, and with nothing set its reader returns what the row
    advertises, so a reader whose own fallback leaves the file's value fails
-   here. *)
+   here. The test process supplies no environment or boot override. *)
 let test_every_shipped_default_is_what_its_reader_returns () =
   let shipped =
     List.filter_map
@@ -91,10 +80,6 @@ let () =
     "Setting registry default parity"
     [ ( "owner_parity"
       , [ test_case
-            "rate limit backoff cap matches its owner"
-            `Quick
-            test_backoff_cap_default_matches_its_owner
-        ; test_case
             "every shipped default is what its reader returns"
             `Quick
             test_every_shipped_default_is_what_its_reader_returns

@@ -1628,7 +1628,7 @@ let test_path_rest_follows_the_answer_not_the_cadence () =
   check (float 0.001) "an infinite hint is unstated" floor_sec
     (rest ~retry_class:rate_limited ~retry_after_hint:(Some infinity));
   check bool "default cap is not below the named floor" true
-    (Float.compare Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec floor_sec
+    (Float.compare (Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec ()) floor_sec
      >= 0)
 ;;
 

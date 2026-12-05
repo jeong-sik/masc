@@ -87,7 +87,7 @@ let start_drain_fiber ~sw ~clock =
     while true do
       Eio.Time.sleep
         clock
-        Env_config_keeper.KeeperPollIntervals.crash_persistence_drain_sec;
+        (Env_config_keeper.KeeperPollIntervals.crash_persistence_drain_sec ());
       flush_pending ()
     done;
     `Stop_daemon)

@@ -48,11 +48,13 @@ let file_owned_rows =
    key out. *)
 let file_owned_keys =
   [ "turn.lane_admission_wait_budget_sec"
+  ; "bootstrap.listener_retry_interval_sec"
   ; "reactive.enabled"
   ; "autonomous.wake_prompt"
   ; "heartbeat.snapshot_sec"
   ; "heartbeat.work_as_heartbeat"
   ; "heartbeat.sleep_chunk_sec"
+  ; "heartbeat.rate_limit_backoff_cap_sec"
   ; "wire_capture.enabled"
   ; "wire_capture.retention_days"
   ; "wire_capture.max_bytes"
@@ -64,6 +66,7 @@ let file_owned_keys =
   ; "turn.first_event_timeout_sec"
   ; "turn.provider_call_deadline_sec"
   ; "turn.admission_max_events"
+  ; "turn.crash_persist_drain_interval_sec"
   ; "supervisor.sweep_sec"
   ; "metrics.max_bytes"
   ; "metrics.max_rotated"

@@ -38,6 +38,7 @@ type t =
   | Machines  (** activity of the workspace MSX and DOS machines *)
   | Memory_os  (** read by scripts/memory_os_judge_eval.py *)
   | Keeper_settings  (** runtime.toml schema version metadata *)
+  | Bootstrap  (** keeper lifecycle listener settings at server start *)
   | Reactive  (** reactive keeper turn settings *)
   | Autonomous  (** autonomous keeper turn settings *)
   | Heartbeat  (** keeper heartbeat cadence and keepalive settings *)

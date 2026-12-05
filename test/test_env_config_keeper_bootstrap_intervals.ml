@@ -7,17 +7,24 @@ module Boot = Server_bootstrap_loops.For_testing
 
 let approx = float 0.001
 
-let test_default_listener_retry () =
-  check approx
-    "keeper_listener_retry_interval_sec default (was inline 0.25)"
-    0.25 KB.keeper_listener_retry_interval_sec
+(* As the server holds a runtime.toml value: the loader declares the name
+   file-owned and stores the value, so the stored value alone feeds the
+   reader. *)
+let with_file_value name value f =
+  Config_boot_overrides.reset_for_tests ();
+  Config_boot_overrides.declare_file_owned [ name ];
+  Config_boot_overrides.set_typed name (Config_boot_overrides.Float value);
+  Fun.protect ~finally:Config_boot_overrides.reset_for_tests f
+
+let test_file_value_reaches_listener_retry () =
+  with_file_value KB.keeper_listener_retry_interval_sec_env 0.5 (fun () ->
+    check approx "the file's listener retry reaches the reader" 0.5
+      (KB.keeper_listener_retry_interval_sec ()))
 
 let test_polling_floor () =
-  check bool
-    "keeper_listener_retry_interval_sec must satisfy the documented \
-     >= 0.05s floor"
-    true
-    (KB.keeper_listener_retry_interval_sec >= 0.05)
+  with_file_value KB.keeper_listener_retry_interval_sec_env 0.001 (fun () ->
+    check approx "the listener retry keeps its 0.05 s floor" 0.05
+      (KB.keeper_listener_retry_interval_sec ()))
 
 let test_autoboot_warmup_jitter_is_bounded_not_linear () =
   let names =
@@ -122,13 +129,10 @@ let test_autoboot_warmup_is_order_independent () =
 let () =
   run "env_config_keeper_bootstrap_intervals"
     [
-      ( "defaults preserve pre-extraction literals",
+      ( "listener retry",
         [
-          test_case "listener_retry = 0.25" `Quick
-            test_default_listener_retry;
-        ] );
-      ( "polling floors",
-        [
+          test_case "a file value reaches the reader" `Quick
+            test_file_value_reaches_listener_retry;
           test_case ">= 0.05s floor on listener retry interval" `Quick
             test_polling_floor;
         ] );

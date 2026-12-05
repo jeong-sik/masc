@@ -54,7 +54,7 @@ let observed_rest_sec cause =
     | Usage_read -> Provider_quota_refused
   in
   Keeper_runtime_failure_route.path_rest_sec
-    ~cap_sec:Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec
+    ~cap_sec:(Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec ())
     ~retry_class:(Keeper_runtime_failure_route.Hard_quota source)
     ~retry_after_hint:None
 

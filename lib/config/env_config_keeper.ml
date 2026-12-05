@@ -24,16 +24,27 @@ module KeeperBootstrap = struct
       Keeper startup and spontaneous (autonomous/proactive) turns. *)
   let enabled () = get_bool ~default:true "MASC_KEEPER_AUTONOMOUS_ENABLED"
 
+  let keeper_listener_retry_interval_sec_env =
+    "MASC_KEEPER_BOOTSTRAP_LISTENER_RETRY_INTERVAL_SEC"
+  ;;
+
+  let keeper_listener_retry_interval_sec_toml_key =
+    "bootstrap.listener_retry_interval_sec"
+  ;;
+
   (** Polling interval (seconds) for the keeper-lifecycle listener
       retry loop in [server_bootstrap_loops.ml]. After a listener
       iteration raises (non-cancellation) the loop sleeps for this
       interval before retrying — keeping the spinning under control
-      when an upstream subsystem is briefly down. Default 0.25s
-      preserves the inline literal at [server_bootstrap_loops.ml:240]. *)
-  let keeper_listener_retry_interval_sec =
+      when an upstream subsystem is briefly down. At least 0.05. The
+      default is in the runtime.toml this build carries, under
+      [[bootstrap]]. *)
+  let keeper_listener_retry_interval_sec () =
     Float.max
       0.05
-      (get_float ~default:0.25 "MASC_KEEPER_BOOTSTRAP_LISTENER_RETRY_INTERVAL_SEC")
+      (get_float
+         ~default:(Shipped_runtime_toml.float keeper_listener_retry_interval_sec_toml_key)
+         keeper_listener_retry_interval_sec_env)
   ;;
 end
 
@@ -170,9 +181,14 @@ module KeeperSupervisor = Env_config_keeper_supervisor
     without a rebuild. Operator-tunable cadence is a load-bearing
     config knob in production, not an implementation detail.
 
-    Precedence: process env > hardcoded default below. *)
+    The drain interval is [Toml_only] in {!Keeper_runtime_setting_registry}:
+    runtime.toml sets it, and its default is in the runtime.toml this build
+    carries. *)
 
 module KeeperPollIntervals = struct
+  let crash_persistence_drain_sec_env = "MASC_KEEPER_CRASH_PERSIST_DRAIN_INTERVAL_SEC"
+  let crash_persistence_drain_sec_toml_key = "turn.crash_persist_drain_interval_sec"
+
   (** Crash persistence drain fiber wake interval in seconds.
 
       Drain fiber batches in-memory crash events and persists them
@@ -181,10 +197,15 @@ module KeeperPollIntervals = struct
       in-memory tail on a hard kill. A switch that closes writes
       whatever is still queued, so no record is lost to an orderly
       shutdown -- a larger value only means more of them are written
-      then. Must be >= 0.1.
-      Default: 2.0 — used at {!Keeper_crash_persistence}. *)
-  let crash_persistence_drain_sec =
-    Float.max 0.1 (get_float ~default:2.0 "MASC_KEEPER_CRASH_PERSIST_DRAIN_INTERVAL_SEC")
+      then. Must be >= 0.1. The default is in the runtime.toml this build
+      carries, under [[turn]]. {!Keeper_crash_persistence} reads it on every
+      wake. *)
+  let crash_persistence_drain_sec () =
+    Float.max
+      0.1
+      (get_float
+         ~default:(Shipped_runtime_toml.float crash_persistence_drain_sec_toml_key)
+         crash_persistence_drain_sec_env)
   ;;
 end
 
@@ -632,9 +653,12 @@ module KeeperKeepalive = struct
   (* How long a path rests after a throttle that stated no usable
      [Retry-After] (absent, zero, negative, infinite, NaN): a path that keeps answering
      429 is tried once a minute (RFC-provider-path-rest §3.3). The cap's lower
-     clamp is this same value so an env override can never set the cap below
-     it. Not env-configurable. *)
+     clamp is this same value, so no configured cap goes below it. Not a
+     setting. *)
   let rate_limit_backoff_floor_sec = 60.0
+
+  let rate_limit_backoff_cap_sec_env = "MASC_KEEPER_RATE_LIMIT_BACKOFF_CAP_SEC"
+  let rate_limit_backoff_cap_sec_toml_key = "heartbeat.rate_limit_backoff_cap_sec"
 
   (** Fallback rest for a hard quota that stated no usable end, and the
       upper bound of other unhinted rests (RFC-provider-path-rest §3.3).
@@ -642,16 +666,17 @@ module KeeperKeepalive = struct
       A keeper waits only while the path it
       would send next rests; a rate-limit or quota wait serves queued stimuli
       when it ends (#34653), a capacity wait still wakes within
-      [sleep_chunk_sec]. Default: 900 (15 min).
-      Range: [[rate_limit_backoff_floor_sec], 3600.0].
+      [sleep_chunk_sec]. Range: [[rate_limit_backoff_floor_sec], 3600.0].
+      The default is in the runtime.toml this build carries, under
+      [[heartbeat]].
       @category Thresholds
       @ops_class operator *)
-  let rate_limit_backoff_cap_sec =
+  let rate_limit_backoff_cap_sec () =
     get_float_clamped
-      ~default:900.0
+      ~default:(Shipped_runtime_toml.float rate_limit_backoff_cap_sec_toml_key)
       ~min_v:rate_limit_backoff_floor_sec
       ~max_v:3600.0
-      "MASC_KEEPER_RATE_LIMIT_BACKOFF_CAP_SEC"
+      rate_limit_backoff_cap_sec_env
   ;;
 
   let parse_timeout_seconds raw =

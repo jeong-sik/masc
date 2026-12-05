@@ -3255,7 +3255,7 @@ let test_lane_media_reroute_walks_past_exhausted_candidate () =
               ~media_walk
               ~lane:[ head; lanevision; backupvision ]));
       let after_the_cap =
-        now +. Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec +. 1.0
+        now +. Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec () +. 1.0
       in
       Alcotest.(check (list string))
         "after the cap the image walk holds both candidates in lane order"
@@ -3387,7 +3387,7 @@ let test_image_turn_degrades_while_its_capable_candidate_rests () =
       , (fun (runtime : Runtime_instance.t) ->
           Runtime_quota_window.note_observed_exhausted ~source:Runtime_quota_window.Provider_quota_refused
             ~scope:(Runtime_instance.quota_scope_of_runtime runtime))
-      , Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec )
+      , Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec () )
     ]
   in
   List.iter
@@ -5079,7 +5079,7 @@ let test_a_429_without_a_wait_and_headroom_rests_only_the_floor () =
    outlasts a quota observation, so the provider set the release; a shorter
    stated wait is outlasted by the cap, so MASC bounded it. *)
 let test_the_rest_that_ends_last_names_who_set_the_release () =
-  let cap = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec in
+  let cap = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec () in
   let basis_name = function
     | Driver.Stated_by_provider -> "stated_by_provider"
     | Driver.Bounded_by_masc -> "bounded_by_masc"
@@ -5862,7 +5862,7 @@ let test_provider_resets_outlive_the_fallback_cap () =
     reset_quota_lane_rests ();
     Fun.protect ~finally:reset_quota_lane_rests (fun () ->
       let now = Unix.gettimeofday () in
-      let cap = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec in
+      let cap = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec () in
       let head = "shared_a.test_model" and next = "other.test_model" in
       Runtime_candidate_backpressure.note_rate_limit
         ~candidate:(quota_lane_candidate head) ~retry_after:(Some (cap +. 7200.));
@@ -5959,7 +5959,7 @@ let test_an_undated_quota_row_does_not_move_between_reads () =
       Alcotest.(check bool) "at the cap after it was noted" true
         (match row_release_at first with
          | Some at ->
-           Float.abs (at -. (now +. Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec))
+           Float.abs (at -. (now +. Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec ()))
            < 5.0
          | None -> false);
       Alcotest.(check bool) "a later read says the same thing" true

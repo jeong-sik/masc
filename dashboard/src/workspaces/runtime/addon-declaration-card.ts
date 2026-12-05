@@ -27,7 +27,7 @@ import {
   type DeclarationDocument,
   type DeclarationReceipt,
 } from './addon-declaration'
-import { inputRowsOf, requestEditedText, type InputCandidate, type InputChange } from './addon-inputs'
+import { fileEntryOf, inputRowsOf, requestEditedText, type InputCandidate, type InputChange } from './addon-inputs'
 import { AddonInputsSection } from './addon-inputs-section'
 import type { RunMove } from './addon-rack'
 
@@ -155,17 +155,21 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     setOpen(true)
   }
 
-  /** Whether the server wrote the text. */
-  const save = async (from: DeclarationDocument, sourceText: string): Promise<boolean> => {
+  /**
+   * Whether the server wrote the text. `afterConflict` is what to say when the file changed in between: the editor
+   * holds a text that a new read would replace, and a change the card made for the admin holds none.
+   */
+  const save = async (
+    from: DeclarationDocument, sourceText: string,
+    afterConflict = ' 파일이 그사이 바뀌었어요. 다시 읽으면 여기서 고친 글은 사라져요.',
+  ): Promise<boolean> => {
     const startEpoch = currentSessionEpoch()
     const res = await apiMutate<DeclarationReceipt>('POST', DECLARATION_PATH, {
       mode: 'save', file_name: from.fileName, source_text: sourceText, expected_source_revision: from.sourceRevision,
     }, { decode: decodeDeclarationReceipt })
     if (!isEpochCurrent(startEpoch)) return false
     if (!res.ok) {
-      const changedElsewhere = res.error.kind === 'conflict_cas'
-        ? ' 파일이 그사이 바뀌었어요. 다시 읽으면 여기서 고친 글은 사라져요.'
-        : ''
+      const changedElsewhere = res.error.kind === 'conflict_cas' ? afterConflict : ''
       setNotice({ tone: 'err', text: `선언 저장 실패: ${res.error.message}${changedElsewhere}` })
       return false
     }
@@ -222,27 +226,48 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     setNotice({ tone: 'err', text: `run_id 를 대신 바꾸지 못했어요(${next.error}). 아래 글에서 직접 고쳐 주세요.` })
   })
 
+  /** What this card holds of the file from now on; the open editor follows it while it holds no edit of its own. */
+  const follow = (document: DeclarationDocument) => {
+    if (open && !dirty) show(document)
+    else see(document)
+  }
+
   /**
    * Like the switch, an input change reads the file as it is now. The server changes the one entry in that text
-   * and the text is saved as any other; a text the server does not edit line by line is opened to be edited by hand.
+   * and the text is saved as any other; a text the server does not edit line by line is opened to be edited by
+   * hand. A change to an input the file holds is made only while the file still holds the entry the admin was
+   * shown: the request names an id, and another writer may have put another input under it. Answers whether the
+   * change was saved.
    */
-  const changeInput = (change: InputChange) => during(async () => {
-    const document = await fetchDocument()
-    if (document === null) return
-    see(document)
-    const edited = await requestEditedText(document.sourceText, change)
-    if (edited.ok) {
-      await save(document, edited.value)
-      return
-    }
-    if (edited.error.stale) return
-    if (edited.error.code === 'uneditable_form') {
-      show(document)
-      setNotice({ tone: 'err', text: `이 선언의 입력은 여기서 대신 고치지 못해요(${edited.error.message}). 아래 글에서 직접 고쳐 주세요.` })
-      return
-    }
-    setNotice({ tone: 'err', text: `입력을 고치지 못했어요: ${edited.error.message}` })
-  })
+  const changeInput = async (change: InputChange): Promise<boolean> => {
+    let saved = false
+    await during(async () => {
+      const document = await fetchDocument()
+      if (document === null) return
+      follow(document)
+      if (change.kind !== 'add_source' && fileEntryOf(document.binding, change.sourceId) !== change.shown) {
+        setNotice({ tone: 'err', text: `파일이 그사이 바뀌어서 입력 ${change.sourceId} 를 고치지 않았어요. 바뀐 입력을 확인하고 다시 눌러 주세요.` })
+        return
+      }
+      const edited = await requestEditedText(document.sourceText, change)
+      if (!edited.ok) {
+        if (edited.error.stale) return
+        if (edited.error.uneditableForm) {
+          show(document)
+          setNotice({ tone: 'err', text: `이 선언의 입력은 여기서 대신 고치지 못해요(${edited.error.message}). 아래 글에서 직접 고쳐 주세요.` })
+          return
+        }
+        setNotice({ tone: 'err', text: `입력을 고치지 못했어요: ${edited.error.message}` })
+        return
+      }
+      saved = await save(document, edited.value, ' 파일이 그사이 바뀌어서 저장하지 않았어요. 지금 파일을 다시 읽었어요.')
+      if (saved) return
+      // The save was refused: what is shown is read again, and the change is not sent a second time.
+      const now = await fetchDocument(true)
+      if (now !== null) follow(now)
+    })
+    return saved
+  }
 
   // What the file says of its inputs, once this card has read the file. The worker's own inputs come from the rack.
   const fileBinding = seen === null ? null : seen.document.binding
@@ -308,10 +333,10 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
         </ul>
       `}
       ${seen !== null && html`
-        <${AddonInputsSection} rows=${inputRows} candidates=${inputCandidates} locked=${inputsLocked} onChange=${(change: InputChange) => void changeInput(change)} />
+        <${AddonInputsSection} rows=${inputRows} candidates=${inputCandidates} locked=${inputsLocked} onChange=${changeInput} />
       `}
       ${open && read !== null && html`
-        <textarea class="rack-declaration-text mono" aria-label="선언 TOML" spellcheck=${false} rows=${rows}
+        <textarea class="rack-declaration-text mono" aria-label="선언 TOML" spellcheck=${false} rows=${rows} readOnly=${busy}
           value=${draft} onInput=${(event: Event) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}></textarea>
         ${read.messages.map((message, idx) => html`<div key=${idx} class="rack-reason">${message}</div>`)}
         <div class="rack-declaration-foot">

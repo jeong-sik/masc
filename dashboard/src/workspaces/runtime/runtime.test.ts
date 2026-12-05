@@ -2326,6 +2326,10 @@ describe('workspaces/runtime', () => {
       text: fileSources === null ? unreadable : remember(fileSources),
       /** What the edit route answers instead of an edited text. */
       editRefusal: null as { readonly status: number; readonly body: Record<string, unknown> } | null,
+      /** Runs once the edit route has its answer: another writer between the edit and the save. */
+      afterEdit: null as (() => void) | null,
+      /** The edit route waits for this before it answers. */
+      editHold: null as Promise<void> | null,
     }
     const documentOf = (text: string) => {
       const sources = known.get(text)
@@ -2354,13 +2358,19 @@ describe('workspaces/runtime', () => {
       if (url === '/api/v1/lane-addons/declaration/edit') {
         const body = JSON.parse(String(init?.body)) as { source_text: string; change: { kind: string; source_id: string; fields?: Source } }
         edits.push(body)
+        if (server.editHold !== null) await server.editHold
         if (server.editRefusal !== null) return jsonResponse(server.editRefusal.body, server.editRefusal.status)
         const before = known.get(body.source_text) ?? []
+        const holds = before.some((source) => source.source_id === body.change.source_id)
+        if (body.change.kind === 'add_source' && holds) return jsonResponse({ error: 'the id is taken', code: 'source_exists' }, 409)
+        if (body.change.kind !== 'add_source' && !holds) return jsonResponse({ error: 'no entry has the id', code: 'no_such_source' }, 404)
         const entry = { source_id: body.change.source_id, ...body.change.fields }
         const after = body.change.kind === 'add_source' ? [...before, entry]
           : body.change.kind === 'replace_source' ? before.map((source) => (source.source_id === body.change.source_id ? entry : source))
           : before.filter((source) => source.source_id !== body.change.source_id)
-        return jsonResponse({ source_text: remember(after) })
+        const answer = jsonResponse({ source_text: remember(after) })
+        server.afterEdit?.()
+        return answer
       }
       if (url.startsWith('/api/v1/lane-addons/declaration')) {
         if (init?.method !== 'POST') {
@@ -2409,7 +2419,12 @@ describe('workspaces/runtime', () => {
     const laneOutput = (sourceId: string, outputId?: string): Source => ({
       source_id: sourceId, kind: 'lane_output', installation_id: 'producer', ...(outputId === undefined ? {} : { output_id: outputId }), selection: 'latest_completed',
     })
-    return { server, card, rows, joinButton, choose, typeId, textOf, revisionOf, laneOutput, reads, edits, saves }
+    /** Another writer's file: the list is not told, so the card still shows what it read. */
+    const writeElsewhere = (sources: readonly Source[]) => { server.text = remember(sources) }
+    const removes = () => Array.from(card().querySelectorAll<HTMLButtonElement>('[data-testid="addon-input-remove"]'))
+    const idField = () => card().querySelector<HTMLInputElement>('input[aria-label="입력 id"]')!
+    const alert = () => card().querySelector('[role="alert"]')?.textContent ?? ''
+    return { server, card, rows, joinButton, choose, typeId, textOf, revisionOf, laneOutput, reads, edits, saves, writeElsewhere, removes, idField, alert }
   }
 
   it('joins a module to another module\'s output: the file is read, the server changes one entry, and the text is saved', async () => {
@@ -2421,7 +2436,8 @@ describe('workspaces/runtime', () => {
     expect(joinButton().disabled).toBe(true)
     await choose('producer / runs')
     expect(joinButton().textContent?.trim()).toBe('잇기')
-    expect(card().querySelector<HTMLInputElement>('input[aria-label="입력 id"]')!.placeholder).toBe('producer-runs')
+    // The id is filled in as a value the admin can change, not shown as a hint.
+    expect(card().querySelector<HTMLInputElement>('input[aria-label="입력 id"]')!.value).toBe('producer-runs')
     const readsBefore = reads.length
     await act(() => joinButton().click())
     const before = textOf([])
@@ -2438,16 +2454,19 @@ describe('workspaces/runtime', () => {
     // The file holds the input and no worker runs with it yet.
     await vi.waitFor(() => expect(rows()).toEqual(['producer-runs:file_only']))
     expect(card().querySelector('[data-testid="addon-inputs"] li')?.textContent).toContain('worker 에 아직 없음')
+    // The form is empty again, so a second press does not join the same output twice.
+    await vi.waitFor(() => expect(card().querySelector<HTMLInputElement>('input[aria-label="입력 id"]')!.value).toBe(''))
+    expect(joinButton().disabled).toBe(true)
   })
 
   it('moves a wire with the id it has and takes it out, while the worker still holds the old one', async () => {
     const applied = { source_id: 'scores', kind: 'lane_output', installation_id: 'producer', output_id: 'runs', selection: 'latest_completed' }
-    const { card, rows, joinButton, choose, typeId, edits, saves } = await mountInputs([applied], [applied])
+    const { card, rows, joinButton, choose, typeId, edits, saves, removes } = await mountInputs([applied], [applied])
     expect(rows()).toEqual(['scores:applied'])
     await choose('producer · 출력 전체')
     await typeId('scores')
     // An id the file holds is a wire to move, not a new one.
-    expect(joinButton().textContent?.trim()).toBe('옮기기')
+    expect(joinButton().textContent?.trim()).toBe('선 옮기기')
     await act(() => joinButton().click())
     await vi.waitFor(() => expect(saves).toHaveLength(1))
     expect(edits[0]?.change).toEqual({
@@ -2455,9 +2474,9 @@ describe('workspaces/runtime', () => {
     })
     // The same id now names two inputs: the one the file holds and the one the worker still runs with.
     await vi.waitFor(() => expect(rows()).toEqual(['scores:file_only', 'scores:worker_only']))
-    const removes = () => Array.from(card().querySelectorAll<HTMLButtonElement>('[data-testid="addon-input-remove"]'))
     // Only the file's input can be taken out: the worker's is not in the file.
     expect(removes()).toHaveLength(1)
+    expect(removes()[0]?.getAttribute('aria-label')).toBe('scores 빼기')
     await vi.waitFor(() => expect(removes()[0]?.disabled).toBe(false))
     await act(() => removes()[0]!.click())
     await vi.waitFor(() => expect(saves).toHaveLength(2))
@@ -2465,6 +2484,103 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => expect(rows()).toEqual(['scores:worker_only']))
     expect(removes()).toHaveLength(0)
     expect(card().querySelector('[data-testid="addon-inputs"] li')?.textContent).toContain('파일에서 빠짐')
+  })
+
+  it('changes the file as it is now, not the file the card read when it was drawn', async () => {
+    const { joinButton, choose, textOf, revisionOf, laneOutput, edits, saves, writeElsewhere } = await mountInputs([])
+    const screen = { source_id: 'screen', kind: 'msx_capture' }
+    writeElsewhere([screen])
+    await choose('producer / runs')
+    await act(() => joinButton().click())
+    await vi.waitFor(() => expect(saves).toHaveLength(1))
+    // Both requests go by the text another writer left, which the card had not seen.
+    expect(edits[0]?.source_text).toBe(textOf([screen]))
+    expect(saves[0]).toEqual({
+      mode: 'save', file_name: 'consumer.toml', source_text: textOf([screen, laneOutput('producer-runs', 'runs')]),
+      expected_source_revision: revisionOf(textOf([screen])),
+    })
+  })
+
+  it('does not touch an input another writer put under the id the admin was shown', async () => {
+    const scores = { source_id: 'scores', kind: 'lane_output', installation_id: 'producer', output_id: 'runs', selection: 'latest_completed' }
+    const { rows, joinButton, choose, typeId, edits, saves, writeElsewhere, removes, alert } = await mountInputs([scores])
+    // The id now names a screen capture, which this form neither takes out nor turns into a wire.
+    writeElsewhere([{ source_id: 'scores', kind: 'msx_capture' }])
+    await act(() => removes()[0]!.click())
+    await vi.waitFor(() => expect(alert()).toContain('파일이 그사이 바뀌어서 입력 scores 를 고치지 않았어요'))
+    expect(edits).toEqual([])
+    expect(saves).toEqual([])
+    // What is shown is the file as it is now.
+    await vi.waitFor(() => expect(rows()).toEqual(['scores:file_only']))
+    expect(removes()).toHaveLength(0)
+    await choose('producer / runs')
+    await typeId('scores')
+    expect(joinButton().disabled).toBe(true)
+  })
+
+  it('sends a refused save once, says so, and shows the file as another writer left it', async () => {
+    const { server, rows, joinButton, choose, edits, saves, writeElsewhere, alert } = await mountInputs([])
+    server.afterEdit = () => {
+      server.afterEdit = null
+      writeElsewhere([{ source_id: 'screen', kind: 'msx_capture' }])
+    }
+    await choose('producer / runs')
+    await act(() => joinButton().click())
+    await vi.waitFor(() => expect(alert()).toContain('파일이 그사이 바뀌어서 저장하지 않았어요'))
+    expect(edits).toHaveLength(1)
+    expect(saves).toHaveLength(1)
+    await vi.waitFor(() => expect(rows()).toEqual(['screen:file_only']))
+    // Nothing is sent again on its own.
+    expect(saves).toHaveLength(1)
+  })
+
+  it('joins a new wire under an id only the worker still holds', async () => {
+    const old = { source_id: 'scores', kind: 'lane_output', installation_id: 'producer', output_id: 'runs', selection: 'latest_completed' }
+    const { rows, joinButton, choose, typeId, edits, saves } = await mountInputs([], [old])
+    expect(rows()).toEqual(['scores:worker_only'])
+    await choose('producer · 출력 전체')
+    await typeId('scores')
+    // The file holds no such id, so there is nothing in it to move.
+    expect(joinButton().textContent?.trim()).toBe('잇기')
+    await act(() => joinButton().click())
+    await vi.waitFor(() => expect(saves).toHaveLength(1))
+    expect((edits[0]?.change as { kind: string }).kind).toBe('add_source')
+  })
+
+  it('keeps what was typed when a move is refused, so the next press is still a move', async () => {
+    const scores = { source_id: 'scores', kind: 'lane_output', installation_id: 'producer', output_id: 'runs', selection: 'latest_completed' }
+    const { server, joinButton, choose, typeId, idField, saves, alert } = await mountInputs([scores])
+    server.editRefusal = { status: 500, body: { error: 'the server could not edit the text' } }
+    await choose('producer · 출력 전체')
+    await typeId('scores')
+    await act(() => joinButton().click())
+    await vi.waitFor(() => expect(alert()).toContain('입력을 고치지 못했어요'))
+    expect(saves).toEqual([])
+    expect(idField().value).toBe('scores')
+    expect(joinButton().textContent?.trim()).toBe('선 옮기기')
+  })
+
+  it('locks the inputs and the text while a change is out, and the inputs while the text holds an edit', async () => {
+    const scores = { source_id: 'scores', kind: 'lane_output', installation_id: 'producer', output_id: 'runs', selection: 'latest_completed' }
+    const { server, card, removes, saves } = await mountInputs([scores])
+    const open = Array.from(card().querySelectorAll('button')).find((entry) => entry.textContent?.trim() === '열기')!
+    await act(() => open.click())
+    await vi.waitFor(() => expect(card().querySelector('textarea[aria-label="선언 TOML"]')).not.toBeNull())
+    const text = () => card().querySelector<HTMLTextAreaElement>('textarea[aria-label="선언 TOML"]')!
+    let release = () => {}
+    server.editHold = new Promise<void>((resolve) => { release = resolve })
+    await vi.waitFor(() => expect(removes()[0]?.disabled).toBe(false))
+    await act(() => removes()[0]!.click())
+    // The change is out: nothing else can be asked, and the text cannot be typed into and then replaced.
+    await vi.waitFor(() => expect(removes()[0]?.disabled).toBe(true))
+    expect(text().readOnly).toBe(true)
+    release()
+    await vi.waitFor(() => expect(saves).toHaveLength(1))
+    await vi.waitFor(() => expect(text().readOnly).toBe(false))
+    // An edit of the text that is not saved holds the inputs until it is saved or closed.
+    text().value = `${text().value}# edited by hand\n`
+    await act(() => { text().dispatchEvent(new Event('input', { bubbles: true })) })
+    expect(card().querySelector<HTMLSelectElement>('select[aria-label="이을 출력"]')!.disabled).toBe(true)
   })
 
   it('opens the text when the server does not edit it line by line, and saves nothing', async () => {

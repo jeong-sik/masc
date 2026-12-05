@@ -973,7 +973,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           }}
           inputs=${{
             workerBinding: selectedModule.instance?.binding ?? null,
-            candidatesOf: (runId: string) => inputCandidatesOf(selectedModule.id, runId, rack),
+            candidatesOf: (runId: string) => inputCandidatesOf(selectedModule.installationId, runId, rack),
           }}
           onSaved=${(cardGone: boolean) => {
             if (cardGone) setLateDeclarationSaves((count) => count + 1)

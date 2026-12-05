@@ -19,7 +19,8 @@ export interface AddonInputsSectionProps {
   readonly candidates: readonly InputCandidate[]
   /** Why nothing can be changed just now; null when it can. */
   readonly locked: string | null
-  readonly onChange: (change: InputChange) => void
+  /** Makes the change, and answers whether it was saved. What was typed stays for another try when it was not. */
+  readonly onChange: (change: InputChange) => Promise<boolean>
 }
 
 const STANDING_NOTE: Readonly<Record<InputStanding, string | null>> = {
@@ -45,6 +46,8 @@ function reads(input: RackInput): string {
 export function AddonInputsSection({ rows, candidates, locked, onChange }: AddonInputsSectionProps) {
   const [chosen, setChosen] = useState('')
   const [typedId, setTypedId] = useState('')
+  /** The id this form last filled in for a chosen output; one the admin typed is not replaced by another suggestion. */
+  const [filledId, setFilledId] = useState('')
   const idListId = useId()
   if (rows === null) {
     return html`
@@ -56,17 +59,35 @@ export function AddonInputsSection({ rows, candidates, locked, onChange }: Addon
   if (!rows.ok) {
     return html`<div class="rack-reason" data-testid="addon-inputs-unread">입력을 읽지 못했어요: ${rows.error}</div>`
   }
-  const inFile = rows.value.filter((row) => row.standing !== 'worker_only').map((row) => row.input)
+  const inFile = rows.value.filter((row) => row.standing !== 'worker_only')
+  const taken = inFile.map((row) => row.input.sourceId)
   const candidate = candidates.find((known) => candidateKey(known) === chosen) ?? null
-  const suggested = candidate === null ? '' : suggestedSourceId(candidate, inFile.map((input) => input.sourceId))
-  const sourceId = typedId.trim() === '' ? suggested : typedId.trim()
-  const held = inFile.find((input) => input.sourceId === sourceId) ?? null
+  const sourceId = typedId.trim()
+  const held = inFile.find((row) => row.input.sourceId === sourceId) ?? null
   // An id another kind of input holds is not a wire to move: replacing it would turn that input into this one.
-  const heldByAnotherKind = held !== null && held.kind !== 'lane_output'
+  const heldByAnotherKind = held !== null && held.input.kind !== 'lane_output'
   const ready = candidate !== null && sourceId !== '' && !heldByAnotherKind
   const blocked = locked ?? (heldByAnotherKind ? '그 id 는 다른 종류의 입력이 쓰고 있어요.' : undefined)
+  const choose = (key: string) => {
+    setChosen(key)
+    const next = candidates.find((known) => candidateKey(known) === key)
+    // The id is filled in for the chosen output while the field holds nothing the admin typed.
+    if (next !== undefined && (typedId.trim() === '' || typedId === filledId)) {
+      const suggested = suggestedSourceId(next, taken)
+      setTypedId(suggested)
+      setFilledId(suggested)
+    }
+  }
+  const change = (asked: InputChange) => {
+    void onChange(asked).then((saved) => {
+      if (!saved || asked.kind === 'remove_source') return
+      setChosen('')
+      setTypedId('')
+      setFilledId('')
+    })
+  }
   return html`
-    <div class="rack-inputs" data-testid="addon-inputs">
+    <div class="rack-inputs" role="group" aria-label="입력" data-testid="addon-inputs">
       <span class="rack-inputs-title">입력</span>
       ${rows.value.length === 0 && html`<span class="rack-inputs-none">파일에 적힌 입력이 없어요.</span>`}
       <ul>
@@ -76,32 +97,34 @@ export function AddonInputsSection({ rows, candidates, locked, onChange }: Addon
             <span>${reads(row.input)}</span>
             ${STANDING_NOTE[row.standing] !== null && html`<span class="rack-inputs-note">${STANDING_NOTE[row.standing]}</span>`}
             ${row.standing !== 'worker_only' && row.input.kind === 'lane_output' && html`
-              <button type="button" class="btn-ghost" data-testid="addon-input-remove" disabled=${locked !== null} title=${locked ?? undefined}
-                onClick=${() => onChange({ kind: 'remove_source', sourceId: row.input.sourceId })}>빼기</button>
+              <button type="button" class="btn-ghost" data-testid="addon-input-remove" aria-label=${`${row.input.sourceId} 빼기`}
+                disabled=${locked !== null} title=${locked ?? undefined}
+                onClick=${() => change({ kind: 'remove_source', sourceId: row.input.sourceId, shown: row.entry })}>빼기</button>
             `}
           </li>
         `)}
       </ul>
       ${candidates.length === 0
-        ? html`<span class="rack-inputs-none" data-testid="addon-inputs-no-candidates">이 묶음에는 출력을 이을 수 있는 다른 모듈이 없어요.</span>`
+        ? html`<span class="rack-inputs-none" data-testid="addon-inputs-no-candidates">이 묶음에는 지금 돌고 있는 다른 모듈이 없어서 이을 출력이 없어요.</span>`
         : html`
           <span class="rack-inputs-join">
             <select aria-label="이을 출력" value=${chosen} disabled=${locked !== null}
-              onChange=${(event: Event) => setChosen((event.currentTarget as HTMLSelectElement).value)}>
+              onChange=${(event: Event) => choose((event.currentTarget as HTMLSelectElement).value)}>
               <option value="">이을 출력 고르기</option>
               ${candidates.map((known) => html`<option key=${candidateKey(known)} value=${candidateKey(known)}>${candidateLabel(known)}</option>`)}
             </select>
-            <input type="text" list=${idListId} value=${typedId} placeholder=${suggested === '' ? '입력 id' : suggested} aria-label="입력 id"
+            <input type="text" list=${idListId} value=${typedId} placeholder="입력 id" aria-label="입력 id"
               disabled=${locked !== null} onInput=${(event: Event) => setTypedId((event.currentTarget as HTMLInputElement).value)} />
             <datalist id=${idListId}>
-              ${inFile.filter((input) => input.kind === 'lane_output').map((input) => html`<option key=${input.sourceId} value=${input.sourceId}></option>`)}
+              ${inFile.filter((row) => row.input.kind === 'lane_output').map((row) => html`<option key=${row.input.sourceId} value=${row.input.sourceId}></option>`)}
             </datalist>
             <button type="button" class="btn-ghost" data-testid="addon-input-join" disabled=${locked !== null || !ready} title=${blocked}
               onClick=${() => {
                 if (candidate === null) return
-                onChange({ kind: held === null ? 'add_source' : 'replace_source', sourceId, to: candidate })
-                setTypedId('')
-              }}>${held === null ? '잇기' : '옮기기'}</button>
+                change(held === null
+                  ? { kind: 'add_source', sourceId, to: candidate }
+                  : { kind: 'replace_source', sourceId, to: candidate, shown: held.entry })
+              }}>${held === null ? '잇기' : '선 옮기기'}</button>
           </span>
         `}
     </div>

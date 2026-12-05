@@ -23,6 +23,8 @@ export type InputStanding = 'applied' | 'file_only' | 'worker_only'
 export interface InputRow {
   readonly standing: InputStanding
   readonly input: RackInput
+  /** The whole entry as it was read. A change to an input the file holds names it, so it is not made to another. */
+  readonly entry: string
 }
 
 /** One value with its object keys in order, so two entries with the same fields read the same. */
@@ -31,6 +33,8 @@ function canonical(value: unknown): unknown {
   if (!isJsonRecord(value)) return value
   return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]))
 }
+
+const entryOf = (raw: unknown): string => JSON.stringify(canonical(raw))
 
 function sourcesOf(what: string, binding: unknown): Result<readonly unknown[], string> {
   if (!isJsonRecord(binding)) return err(`${what} binding is not an object`)
@@ -46,22 +50,31 @@ export function inputRowsOf(fileBinding: unknown, workerBinding: unknown): Resul
   if (!fileSources.ok) return fileSources
   const workerSources = workerBinding === null ? ok<readonly unknown[]>([]) : sourcesOf('the worker\'s', workerBinding)
   if (!workerSources.ok) return workerSources
-  const keyOf = (entry: unknown): string => JSON.stringify(canonical(entry))
-  const inFile = new Set(fileSources.value.map(keyOf))
-  const inWorker = new Set(workerSources.value.map(keyOf))
+  const inFile = new Set(fileSources.value.map(entryOf))
+  const inWorker = new Set(workerSources.value.map(entryOf))
   const rows: InputRow[] = []
-  for (const entry of fileSources.value) {
-    const input = decodeInput(entry)
+  for (const raw of fileSources.value) {
+    const input = decodeInput(raw)
     if (!input.ok) return input
-    rows.push({ standing: inWorker.has(keyOf(entry)) ? 'applied' : 'file_only', input: input.value })
+    const entry = entryOf(raw)
+    rows.push({ standing: inWorker.has(entry) ? 'applied' : 'file_only', input: input.value, entry })
   }
-  for (const entry of workerSources.value) {
-    if (inFile.has(keyOf(entry))) continue
-    const input = decodeInput(entry)
+  for (const raw of workerSources.value) {
+    const entry = entryOf(raw)
+    if (inFile.has(entry)) continue
+    const input = decodeInput(raw)
     if (!input.ok) return input
-    rows.push({ standing: 'worker_only', input: input.value })
+    rows.push({ standing: 'worker_only', input: input.value, entry })
   }
   return ok(rows)
+}
+
+/** The whole entry the file holds under this source id; null when it holds none, or the binding is not one to read. */
+export function fileEntryOf(fileBinding: unknown, sourceId: string): string | null {
+  const sources = sourcesOf('the file\'s', fileBinding)
+  if (!sources.ok) return null
+  const held = sources.value.find((raw) => isJsonRecord(raw) && raw.source_id === sourceId)
+  return held === undefined ? null : entryOf(held)
 }
 
 /** An output a module can be joined to. `outputId` null is the producer's whole completed output. */
@@ -71,16 +84,23 @@ export interface InputCandidate {
 }
 
 /**
- * What a module of `runId` can be joined to: every other module of that run with a running worker this dashboard
- * can read, its whole output first and then each named port. The server joins outputs only inside one run.
+ * What a module of `runId` can be joined to: every other installation of that run whose worker runs, as the rack's
+ * lamp says, and whose record this dashboard can read. Its whole output comes first, then each named port. The
+ * server joins outputs only inside one run. `installationId` is the module's own, which is never offered to itself.
  */
-export function inputCandidatesOf(moduleId: string, runId: string, rack: Rack): readonly InputCandidate[] {
-  return modulesOf(rack).flatMap((module): readonly InputCandidate[] => {
-    const installationId = module.installationId
-    if (module.id === moduleId || module.runId !== runId || !module.live || installationId === null) return []
-    if (module.wiring === null || !module.wiring.ok) return []
-    return [{ installationId, outputId: null }, ...module.wiring.value.outputs.map((outputId) => ({ installationId, outputId }))]
-  })
+export function inputCandidatesOf(installationId: string | null, runId: string, rack: Rack): readonly InputCandidate[] {
+  const offered = new Map<string, InputCandidate>()
+  for (const module of modulesOf(rack)) {
+    const producer = module.installationId
+    if (producer === null || producer === installationId || module.runId !== runId) continue
+    if (!module.live || module.lamp !== 'on' || module.wiring === null || !module.wiring.ok) continue
+    for (const outputId of [null, ...module.wiring.value.outputs]) {
+      const candidate = { installationId: producer, outputId }
+      // Two records under one installation id offer the same outputs once.
+      if (!offered.has(candidateKey(candidate))) offered.set(candidateKey(candidate), candidate)
+    }
+  }
+  return [...offered.values()]
 }
 
 export const candidateKey = (candidate: InputCandidate): string => JSON.stringify([candidate.installationId, candidate.outputId])
@@ -99,9 +119,12 @@ export function suggestedSourceId(candidate: InputCandidate, taken: readonly str
 export type InputChange =
   /** A new `lane_output` input; the server refuses an id the file holds. */
   | { readonly kind: 'add_source'; readonly sourceId: string; readonly to: InputCandidate }
-  /** The input with this id reads the candidate from now on; the server refuses an id the file does not hold. */
-  | { readonly kind: 'replace_source'; readonly sourceId: string; readonly to: InputCandidate }
-  | { readonly kind: 'remove_source'; readonly sourceId: string }
+  /**
+   * The input with this id reads the candidate from now on. `shown` is the entry the admin was looking at: the
+   * request names only the id, so the change is made only while the file still holds that very entry.
+   */
+  | { readonly kind: 'replace_source'; readonly sourceId: string; readonly to: InputCandidate; readonly shown: string }
+  | { readonly kind: 'remove_source'; readonly sourceId: string; readonly shown: string }
 
 /** The fields of a `lane_output` source, as `Lane_addon_sources` reads them. */
 function laneOutputFields(to: InputCandidate): Record<string, string> {
@@ -119,15 +142,14 @@ export function changeBody(change: InputChange): Record<string, unknown> {
     : { kind: change.kind, source_id: change.sourceId, fields: laneOutputFields(change.to) }
 }
 
-/** Why the server did not answer an edited text. `uneditable_form` is a file to edit by hand. */
+/** Why the server did not answer an edited text. */
 export interface EditRefusal {
-  readonly code: 'source_exists' | 'no_such_source' | 'uneditable_form' | 'other'
+  /** The server does not edit this text line by line: the file is one to edit by hand. */
+  readonly uneditableForm: boolean
   readonly message: string
   /** The request was dropped because the session moved on; nothing is to be shown. */
   readonly stale: boolean
 }
-
-const REFUSAL_CODES = ['source_exists', 'no_such_source', 'uneditable_form'] as const
 
 /** The declaration text with the change applied. The server reads no file for this and writes none. */
 export async function requestEditedText(sourceText: string, change: InputChange): Promise<Result<string, EditRefusal>> {
@@ -135,6 +157,9 @@ export async function requestEditedText(sourceText: string, change: InputChange)
     decode: (raw) => expectRequiredStringField(expectWireRecord(raw, `POST ${DECLARATION_EDIT_PATH}`), 'source_text', `POST ${DECLARATION_EDIT_PATH}`),
   })
   if (res.ok) return ok(res.value)
-  const code = REFUSAL_CODES.find((known) => known === res.error.code) ?? 'other'
-  return err({ code, message: res.error.message, stale: res.error.kind === 'aborted' || res.error.kind === 'epoch_stale' })
+  return err({
+    uneditableForm: res.error.code === 'uneditable_form',
+    message: res.error.message,
+    stale: res.error.kind === 'aborted' || res.error.kind === 'epoch_stale',
+  })
 }

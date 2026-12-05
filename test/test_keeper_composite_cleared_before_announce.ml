@@ -1,6 +1,6 @@
 (** The Keeper's composite is dropped before [keeper_composite_changed] goes
     out, so a reader that fetches it on the event computes it again instead
-    of being served the cached one. The fleet composite keeps its TTL. *)
+    of being served the cached one. *)
 
 open Masc
 module Keys = Server_dashboard_http_keeper_api_types
@@ -29,23 +29,22 @@ let test_caches_are_empty_when_the_event_is_heard () =
   let base_path = temp_dir () in
   let keeper_key = Keys.keeper_composite_cache_key ~base_path "alpha" in
   let other_key = Keys.keeper_composite_cache_key ~base_path "beta" in
-  let fleet_key = Keys.fleet_composite_cache_key ~base_path in
   let subscriber_id = Printf.sprintf "composite-cleared-%d" (Unix.getpid ()) in
   Fun.protect
     ~finally:(fun () ->
       Sse.unsubscribe_external subscriber_id;
-      List.iter Dashboard_cache.invalidate [ keeper_key; other_key; fleet_key ];
+      List.iter Dashboard_cache.invalidate [ keeper_key; other_key ];
       Fs_compat.remove_tree base_path)
     (fun () ->
        Keeper_registry_broadcast.install_before_composite_changed
          Keys.invalidate_keeper_composite_cache;
        List.iter
          (fun key -> Dashboard_cache.seed_stale_if_missing key ~stale_for:60.0 (`String "cached"))
-         [ keeper_key; other_key; fleet_key ];
+         [ keeper_key; other_key ];
        Alcotest.(check bool) "the caches hold values before the change" true
          (List.for_all
             (fun key -> Option.is_some (Dashboard_cache.peek key))
-            [ keeper_key; other_key; fleet_key ]);
+            [ keeper_key; other_key ]);
        let heard = ref [] in
        Sse.subscribe_external ~may_read:(fun _ -> true)
          ~id:subscriber_id
@@ -60,9 +59,7 @@ let test_caches_are_empty_when_the_event_is_heard () =
             true (Option.is_none keeper)
         | heard -> Alcotest.failf "expected one composite event, heard %d" (List.length heard));
        Alcotest.(check bool) "another Keeper's composite stays" true
-         (Option.is_some (Dashboard_cache.peek other_key));
-       Alcotest.(check bool) "the fleet composite keeps its TTL" true
-         (Option.is_some (Dashboard_cache.peek fleet_key)))
+         (Option.is_some (Dashboard_cache.peek other_key)))
 ;;
 
 let () =

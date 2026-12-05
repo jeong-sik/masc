@@ -130,7 +130,7 @@ let port_argument =
 
 let host_argument =
   let doc =
-    "Host/IP to bind. Without it: MASC_HOST, then [transport] host of the workspace's runtime.toml, then the runtime.toml this masc build carries. Use `0.0.0.0` or `::` only when you also enable workspace auth with `require_token=true`."
+    "Host/IP to bind. Without it: MASC_HOST, then [transport] host of the workspace's runtime.toml, then the runtime.toml this masc build carries."
   in
   Arg.(value & opt (some string) None & info ["host"] ~docv:"HOST" ~doc)
 
@@ -1090,11 +1090,11 @@ let auth_cmd =
     let man =
       [ `S Manpage.s_description
       ; `P
-          "config.json must ask for account_mode Multi_account with enabled \
-           and require_token, MASC_ALLOW_ANONYMOUS_MUTATIONS must be off in \
-           this shell, and the workspace must hold no authorization log and \
-           no external store yet. The command takes the workspace lease, so \
-           stop the server first."
+          "config.json must decode (it holds only the login clients), \
+           MASC_ALLOW_ANONYMOUS_MUTATIONS must be off in this shell, and the \
+           workspace must hold no authorization log and no external store \
+           yet. The command takes the workspace lease, so stop the server \
+           first."
       ; `P
           "The base URL must be the http(s) address the person opens; the link \
            is built on it. It is MASC_HTTP_BASE_URL when this shell sets it, \

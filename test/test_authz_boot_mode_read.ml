@@ -261,23 +261,12 @@ let test_turned_off () =
   with_dirs (fun dirs ->
     bootstrap dirs;
     turn_off dirs;
-    (* A historical Off record refuses boot under every valid config, whether the
-       external store is intact or missing. *)
-    List.iter
-      (fun config ->
-         write_config dirs config;
-         check_decision "historical Off refuses boot" (Read.Stop (Read.Refuse (B.Accounts_turned_off, []))) dirs)
-      [ {|{}|}
-      ; {|{}|}
-      ];
+    write_config dirs {|{}|};
+    (* A historical Off record refuses boot whether the external store is
+       intact or missing. *)
+    check_decision "historical Off refuses boot" (Read.Stop (Read.Refuse (B.Accounts_turned_off, []))) dirs;
     Sys.remove dirs.store;
-    List.iter
-      (fun config ->
-         write_config dirs config;
-         check_decision "historical Off without store refuses boot" (Read.Stop (Read.Refuse (B.Accounts_turned_off, []))) dirs)
-      [ {|{}|}
-      ; {|{}|}
-      ])
+    check_decision "historical Off without store refuses boot" (Read.Stop (Read.Refuse (B.Accounts_turned_off, []))) dirs)
 ;;
 
 let test_install_record_lost () =

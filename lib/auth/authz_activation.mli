@@ -11,7 +11,7 @@
     {!prepare} checks:
     + It reads what a boot reads ({!Authz_boot_mode_read.input}) and goes on
       only on a fresh workspace that is ready for activation: [config.json]
-      does not carry a rejected [account_mode], anonymous mutations are off,
+      decodes, anonymous mutations are off,
       the log holds no mode event, and the external store has no high-water
       mark. Every other row is refused before anything is written: an
       installation that a boot reads as activated with {!Already_active},

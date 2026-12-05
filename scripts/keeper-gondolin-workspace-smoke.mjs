@@ -13,14 +13,19 @@ const options = {
   "binary": { type: "string" },
   "guest-shim": { type: "string" },
   "ssh-bootstrap": { type: "string" },
+  // Passed to the shared SSH harness, which writes it to the isolated
+  // server's runtime.toml.
+  "ssh-disk-free-min-kib": { type: "string" },
   "help": { type: "boolean" },
 };
+const optional = ["help", "ssh-disk-free-min-kib"];
 const { values } = parseArgs({ options });
-const required = Object.keys(options).filter((key) => key !== "help");
+const required = Object.keys(options).filter((key) => !optional.includes(key));
 const missing = required.filter((key) => !values[key]);
 if (values.help || missing.length) {
   console.log("Run two Keeper turns in a disposable Gondolin VM.");
   console.log(required.map((key) => `--${key} PATH`).join(" "));
+  console.log("Optional: --ssh-disk-free-min-kib KIB");
   if (!values.help) {
     console.error(`Missing options ${missing.join(", ")}`);
     process.exitCode = 2;
@@ -87,6 +92,8 @@ private_home = true
         "--guest-shim", resolve(args["guest-shim"]),
         "--ssh-endpoint-config", config,
         "--output-dir", output,
+        ...(args["ssh-disk-free-min-kib"] === undefined
+          ? [] : ["--ssh-disk-free-min-kib", args["ssh-disk-free-min-kib"]]),
       ], { stdio: "inherit", signal: stop.signal, killSignal: "SIGINT" });
       child.once("error", (error) => {
         if (error.name !== "AbortError") reject(error);

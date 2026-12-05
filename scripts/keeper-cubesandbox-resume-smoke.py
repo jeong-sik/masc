@@ -137,7 +137,7 @@ def run_keeper(args, output, sandbox_id, boot_id, challenge, transition):
     if smoke['run_ssh_workspace'](
             args.binary, args.ssh_bootstrap, args.guest_shim, config, output, transition=transition,
             startup_timeout=args.startup_timeout, lifecycle_timeout=args.lifecycle_timeout,
-            expected_guest=identity):
+            expected_guest=identity, ssh_disk_free_min_kib=args.ssh_disk_free_min_kib):
         raise RuntimeError('Keeper failed the CubeSandbox workspace smoke test')
 
 
@@ -152,10 +152,14 @@ def main():
     parser.add_argument('--guest-shim', type=Path)
     parser.add_argument('--startup-timeout', type=int, default=60)
     parser.add_argument('--lifecycle-timeout', type=int, default=90)
+    parser.add_argument('--ssh-disk-free-min-kib', type=int,
+                        help='Free KiB the guest root needs in the Keeper proof; passed to the shared SSH harness')
     args = parser.parse_args()
     keeper_options = (args.keeper_endpoint_command, args.binary, args.ssh_bootstrap, args.guest_shim)
     if any(keeper_options) and not all(keeper_options):
         parser.error('Keeper proof needs --keeper-endpoint-command, --binary, --ssh-bootstrap and --guest-shim')
+    if args.ssh_disk_free_min_kib is not None and not all(keeper_options):
+        parser.error('--ssh-disk-free-min-kib applies only to the Keeper proof')
     if min(args.startup_timeout, args.lifecycle_timeout) <= 0:
         parser.error('startup and lifecycle deadlines must be positive')
     args.output_dir.mkdir(parents=True, exist_ok=True)

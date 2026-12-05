@@ -82,7 +82,8 @@ The SSH test provisions the Keeper with the server's Keeper Up API. Use
 `--lifecycle-timeout` to give the lifecycle script more time on a busy host.
 
 For a deliberately small disposable guest, pass `--ssh-disk-free-min-kib`
-with the disk reserve needed for that run. The harness writes it as
+with the disk reserve needed for that run, to this harness or to the Gondolin,
+BoxLite or CubeSandbox script, which passes it on. The harness writes it as
 `[sandbox] ssh_preflight_disk_free_min_kib` into its isolated server's
 runtime.toml, because the server reads that value from the file only.
 

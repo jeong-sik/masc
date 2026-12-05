@@ -536,10 +536,12 @@ let handle_post_get ~reader ~result_boundary ~tool_name ~start_time args : Tool_
        (* The reply count in the header is the length of the list this read
           pages through, not the stored [reply_count], so the header and the
           page's [total] cannot disagree. The body travels on a read that
-          starts the thread: the first page, and the newest comments, which a
-          reader asks for when it does not know the thread yet. A read that
-          continues from an offset or from a comment the reader has seen names
-          the post in one line. *)
+          starts at the post: no start argument, [comment_offset=0], and
+          [comment_tail=0], which is the body alone. A read that names where
+          in the comments it starts ([comment_tail] of 1 or more,
+          [comment_offset] past 0, [after_comment_id]) names the post in one
+          line: most of those reads come from a reader that read the post
+          before. *)
        let intake = Board_dispatch.comment_intake post in
        let full_post () =
          let body =
@@ -556,7 +558,9 @@ let handle_post_get ~reader ~result_boundary ~tool_name ~start_time args : Tool_
        let post_block =
          match request.Board.Comment_page.start with
          | Board.Comment_page.From_offset 0 | Board.Comment_page.Latest -> full_post ()
-         | Board.Comment_page.From_offset _ | Board.Comment_page.After_comment _ ->
+         | Board.Comment_page.From_offset _
+         | Board.Comment_page.After_comment _
+         | Board.Comment_page.Tail ->
            Board_tool_format.format_post_compact ~replies:total ~intake post
        in
        (* Each vote is read once; the page is re-rendered while it grows. *)

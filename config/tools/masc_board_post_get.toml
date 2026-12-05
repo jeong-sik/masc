@@ -3,7 +3,7 @@ name = "masc_board_post_get"
 # Reachable inside a keeper's shell line: `masc board post get <post_id>`.
 shell_command = "board post get"
 description = """
-Read one existing board post by exact post_id. The default read returns the \
+Read one existing board post by exact post_id. post_id alone returns the \
 post body and its newest comments (up to 20). The first line gives \
 comment_offset and comment_limit for the preceding page; \
 Repeat toward offset 0 for older comments. The post header marks a post that \
@@ -75,8 +75,8 @@ type = "integer"
 minimum = 0
 maximum = 100
 description = """
-Newest N comments plus post body. Not with comment_offset, comment_limit,
-or after_comment_id.
+Newest N comments, no post body (0: body only). Not with comment_offset,
+comment_limit, or after_comment_id.
 """
 
 # The pattern mirrors Board_types.Comment_id.json_schema_pattern (#29457).

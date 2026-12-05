@@ -410,6 +410,7 @@ module Comment_page = struct
   type start =
     | From_offset of int
     | Latest
+    | Tail
     | After_comment of Comment_id.t
 
   type request =
@@ -529,10 +530,13 @@ module Comment_page = struct
        | Some _, None, None, Some _ -> conflict Comment_tail Comment_limit
        | Some count, None, None, None ->
          (* 0 asks for the post body with no comments: the [Latest] page is
-            then empty and the body still travels (task-1820 D2 rows). *)
+            then empty and the body still travels (task-1820 D2 rows). A count
+            of 1 or more names the end of the thread: [Tail]. *)
          if count < 0 || count > Limits.max_comment_page_limit
          then Error (Tail_out_of_bounds count)
-         else Ok { start = Latest; limit = count }
+         else if count = 0
+         then Ok { start = Latest; limit = count }
+         else Ok { start = Tail; limit = count }
        | None, Some _, Some _, _ -> conflict After_comment_id Comment_offset
        | None, Some comment_id, None, limit ->
          let* limit = bounded_limit limit in
@@ -666,13 +670,27 @@ module Comment_page = struct
        | None -> Comment_not_found { comment_id = wanted; total })
     (* The page ends at the thread's end and grows backwards, so a page the
        budget cuts keeps the newest comments and names where it starts. *)
-    | Latest ->
+    | Latest | Tail ->
       let count =
         longest_count
           ~most:(min request.limit total)
           (fun count -> page_of ~first:(total - count) ~count)
       in
       Page (page_of ~first:(total - count) ~count)
+  ;;
+
+  (* [Latest] and [Tail] take the same branch of [select]: they differ only in
+     whether the caller named the end of the thread. *)
+  let same_page (a : request) (b : request) =
+    Int.equal a.limit b.limit
+    && (match a.start, b.start with
+        | (Latest | Tail), (Latest | Tail) -> true
+        | From_offset x, From_offset y -> Int.equal x y
+        | After_comment x, After_comment y ->
+          String.equal (Comment_id.to_string x) (Comment_id.to_string y)
+        | (Latest | Tail), (From_offset _ | After_comment _)
+        | From_offset _, (Latest | Tail | After_comment _)
+        | After_comment _, (Latest | Tail | From_offset _) -> false)
   ;;
 
   module Position = struct

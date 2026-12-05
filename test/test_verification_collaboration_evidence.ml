@@ -579,6 +579,20 @@ let test_large_sources_survive_actual_bridge () = with_fixture (fun config ->
      own arguments, as it always was. *)
   ignore (reconstruct ~follow:(fun args cursor -> cursor_args args (without_select cursor))
       threaded_surface "masc_board_post_get" selected);
+  (* comment_tail=2 and comment_limit=2 both select the newest two comments,
+     so a cursor that carries one is continued beside the other. *)
+  let newest_two start = `Assoc ["post_id", `String threaded_id; start, `Int 2] in
+  let beside start _ cursor = cursor_args (newest_two start) cursor in
+  ignore (reconstruct ~follow:(beside "comment_limit")
+      threaded_surface "masc_board_post_get" (newest_two "comment_tail"));
+  ignore (reconstruct ~follow:(beside "comment_tail")
+      threaded_surface "masc_board_post_get" (newest_two "comment_limit"));
+  (* A different count is another page: a cursor for the newest two is not
+     continued beside a call for the newest three. *)
+  let tail_cursor =
+    member "next_cursor" (bridge threaded_surface "masc_board_post_get" (newest_two "comment_tail")) in
+  invalid_input threaded_surface "masc_board_post_get"
+    (`Assoc ["post_id", `String threaded_id; "comment_limit", `Int 3; "cursor", tail_cursor]);
   invalid_input threaded_surface "masc_board_post_get"
     (`Assoc ["post_id", `String threaded_id; "comment_offset", `Int 1; "cursor", cursor]);
   (* A cursor that lost its selection, beside a call that names no comment

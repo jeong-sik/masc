@@ -3256,10 +3256,12 @@ let test_post_get_reads_after_a_seen_comment () =
       , "after_comment_id cannot be sent with comment_offset" )
     ]
 
-(* A reader that does not know the thread asks for its newest comments
-   without first reading the count. The live ledger had 503 same-turn pairs
-   of an offset-0 read followed by a read of the end (#39075); the post body
-   comes with the newest comments so the first read is not needed. *)
+(* A reader asks for its newest comments without first reading the count. The
+   live ledger had 503 same-turn pairs of an offset-0 read followed by a read
+   of the end (#39075); post_id alone opens the post with the body and the
+   newest comments, so the first read is not needed. A comment_tail of 1 or
+   more names where in the thread the read starts, so it returns the one-line
+   post header and the comments; comment_tail=0 returns the body alone. *)
 let test_post_get_reads_the_newest_comments () =
   with_eio @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -3275,8 +3277,17 @@ let test_post_get_reads_the_newest_comments () =
   Alcotest.(check bool) "the last three are read" true
     (List.for_all (contains newest.body) [ id_at 9; id_at 10; id_at 11 ]);
   Alcotest.(check bool) "the one before them is not" false (contains newest.body (id_at 8));
-  Alcotest.(check bool) "the newest comments carry the post body" true
+  Alcotest.(check bool) "a comment_tail read names the post in one line" false
     (contains newest.body "[12 replies]");
+  Alcotest.(check bool) "the one line counts the thread" true
+    (contains newest.body "12 replies)");
+  let opened = read ~label:"post_id alone" [] in
+  check_page ~label:"post_id alone" opened ~offset:0 ~returned:12 ~total:12 ~next_offset:None;
+  Alcotest.(check bool) "post_id alone carries the post body" true
+    (contains opened.body "[12 replies]");
+  let from_start = read ~label:"offset zero" [ "comment_offset", `Int 0 ] in
+  Alcotest.(check bool) "comment_offset=0 carries the post body" true
+    (contains from_start.body "[12 replies]");
   check_page
     ~label:"a tail longer than the thread"
     (read ~label:"newest fifty" [ "comment_tail", `Int 50 ])
@@ -3347,7 +3358,31 @@ let test_post_get_newest_comments_cut_by_the_budget_keep_the_newest () =
     (contains page.body (List.nth ids (comment_count - 1)));
   Alcotest.(check bool) "the oldest comment is not" false (contains page.body (List.nth ids 0));
   Alcotest.(check bool) "the page fits the lane" true
-    (String.length page.body <= Tool_output.result_ceiling_bytes official_client_lane)
+    (String.length page.body <= Tool_output.result_ceiling_bytes official_client_lane);
+  (* A read that names no start carries the post body, which takes part of the
+     same budget. Its page still ends at the newest comment and fits. *)
+  let opened =
+    read_page
+      ~result_boundary:official_client_lane
+      ~label:"opened on the official-client lane"
+      post_id
+      [ "comment_limit", `Int comment_count ]
+  in
+  Alcotest.(check bool) "the budget cut the opening page" true
+    (opened.returned > 0 && opened.returned < comment_count);
+  check_page
+    ~label:"a cut opening page"
+    opened
+    ~offset:(comment_count - opened.returned)
+    ~returned:opened.returned
+    ~total:comment_count
+    ~next_offset:None;
+  Alcotest.(check bool) "the opening page carries the post body" true
+    (contains opened.body (Printf.sprintf "[%d replies]" comment_count));
+  Alcotest.(check bool) "the newest comment is on the opening page" true
+    (contains opened.body (List.nth ids (comment_count - 1)));
+  Alcotest.(check bool) "the opening page fits the lane" true
+    (String.length opened.body <= Tool_output.result_ceiling_bytes official_client_lane)
 
 (* A value that is present but is not a JSON integer is refused by name. It
    used to fall back to the default page, so a caller that sent null or 2.9

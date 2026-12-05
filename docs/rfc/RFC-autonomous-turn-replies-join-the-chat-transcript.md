@@ -232,8 +232,10 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 - 표시는 배달 출처로만 정한다. 게시 도구로 올린 행(2.2)은 출처가 없으므로 「자율 턴」 표시가 붙지 않는다. 그 행은 지금처럼 게시한 대상(Discord·Slack·대시보드·native)의 lane 표시를 단다. 어느 턴이 게시했는지는 이 RFC 에서 화면에 드러내지 않는다.
 - 「Memory & Internal」 보기 설정은 자율 턴 답을 가리지 않는다. 지금은 도구를 안 쓴 자율 턴이 기본 설정에서 숨는다(`chat-blocks.ts` `isInternalOnly`).
 - 따로 접히는 자율 턴 카드(`chat-autonomous-card`)와 JSON 모양으로 자율 턴을 알아내던 분기는 지운다. 행의 배달 키가 종류를 정한다.
-- 상태 행(`Status { kind = No_visible_reply }`)은 "답 없이 끝남" 표시와 붙은 `Trace` 의 도구로 그린다. 대시보드에서 고칠 곳은 행 디코더다.
+- 상태 행(`Status { kind = No_visible_reply }`)은 "답 없이 끝남" 표시와 붙은 `Trace` 의 도구로 그린다. 대시보드에서 고칠 곳은 셋이다.
   - 대화 탭의 행 디코더 `decodeHistoryRow`(`keepers-api.ts:1159`)와 그 블록 디코더 `decodeHistoryBlocks`(`keepers-api.ts:889`)는 지금 `status` 블록을 옮기지 않는다. `no_visible_reply` 를 옮기는 갈래를 더한다.
+  - 디코더가 만드는 `ChatTranscriptEntry`(`workspaces/keepers/types.ts:332`)에는 상태를 담을 칸이 없다. 칸을 더한다.
+  - 행은 `KeeperChatView`(`keeper-chat-tab.ts:530`)가 그린다. 그 칸이 있으면 "답 없이 끝남" 표시를 단다.
   - 3층 전에는 상태 행이 본문 없이 붙은 `Trace` 의 도구만 가진 행으로 보인다. 페이지는 깨지지 않는다.
 - 실패 행은 직접 대화의 실패 행과 같은 모양으로 그리고 「자율 턴」 표시를 단다.
 - TUI 는 `chat_transcript.ml` 이 `Autonomous_turn` 키를 도구 묶음에만 쓴다. 답 행이 assistant 답으로 들어가게 한다.
@@ -375,5 +377,5 @@ head `c7654e4` 리뷰의 지적과 반영한 자리다. 부록 C 의 `Not_dispat
 | 등급 | 지적 | 확인 | 반영 |
 |---|---|---|---|
 | P2 | "`finalize` 를 지났다"는 "provider 까지 갔다"가 아니다. 요청 전 거절도 receipt 를 남기고 실패 행을 쓴다 | 맞다(`keeper_agent_run.ml:1229`·`:2351`, `keeper_agent_run_receipt.ml:25-32`, `Keeper_attempt_dispatch.Rejected_before_dispatch`) | 리뷰가 낸 두 안 가운데 "receipt 가 있다"를 경계로 골랐다. D1 의 이름·문장·반복 처리, 6장, §7 2층 확인 |
-| P3 | 상태 행의 화면 규칙이 D6 과 4층에 없다 | 맞다(`keepers-api.ts:1159`, `wire_fleet.mli` 의 `chat_message`) | D6, §7 4층 확인 |
+| P3 | 상태 행의 화면 규칙이 D6 과 4층에 없다 | 맞다(`keepers-api.ts:750`, `keeper-state.ts:575`, `types/core.ts:957`, `wire_fleet.mli` 의 `chat_message`) | D6, §7 4층 확인 |
 | P3 | 타입을 쓰는 파일 목록이 틀렸다 | 맞다. `keeper_memory_os_recall` 은 다른 타입이고, 시험 `test_keeper_terminal_reason_typed.ml:1599` 가 빠졌다 | D1 목록, 5.4 |

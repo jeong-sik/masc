@@ -18,7 +18,7 @@ related: []
 - 출처:
   - AG-UI 1.0 문서 `docs.ag-ui.com/spec/1.0/*`. 2026-11-28 에 읽었다. 아래에서 `lifecycle.md` 처럼 파일 이름만 쓰면 이 문서의 page 다.
   - 1.0 strict JSON Schema `https://ag-ui.com/spec/1.0/schema.json`. 2026-11-28 에 받았다. 92 KB, sha256 `4b5c93226838a0e72d88e6c5df20633c686c49fcb75d9be2815c6cbf9e48e71a`, JSON Schema draft 2020-12.
-- 코드 좌표: main `65737a88b03e` 와 스택 #55396 의 맨 위 `e2c3ba60`. 스택에만 있는 파일은 그렇다고 적는다.
+- 코드 좌표: main `65737a88b03e` 와 스택 #55396 의 맨 위 `e2c3ba60`. 스택에만 있는 파일은 그렇다고 적는다. Dashboard 인용 가운데 #57505 가 고친 것은 `910ccd5c19b` 좌표다.
 
 ## 읽기 전에 — 말의 뜻
 
@@ -140,7 +140,7 @@ related: []
   - 재생 뒤 보충(`operation_terminal_after_replay`, `:3589`)은 operation 기록이 `Failed` 이고 그 끝을 아직 보내지 않았을 때만 `RUN_ERROR` 를 만든다. seq 는 없고 timestamp 는 기록의 `completed_at` 이다.
   - heartbeat(`operation_heartbeat_decision`, `:3539`)는 stream 이 조용할 때 기록을 읽는다. 기록이 끝 상태면 끝 frame 없이 stream 을 닫는다.
 - 묶인 턴: `Keeper_chat_operation_batch.event_for_member` 가 member operation 마다 runId 를 바꿔 각자의 journal 에 쓴다. 지금도 run 은 operation 마다다.
-- masc 클라이언트는 `RUN_STARTED` 를 「턴이 시작됐다」로 읽는다. Dashboard 는 journal 을 다시 쌓을 때(`workspaces/keepers/keepers-api.ts` 의 `reconstructJournalReply`, `:1772`) 쌓은 text 를 비운다. 대화 stream 의 `RUN_STARTED`(`:2357`)는 수락 응답으로 읽는다. TUI `fleet_store.ml` 의 `Chunk_run_started` 처리는 text·thinking·대기 도구를 비운다.
+- TUI 와 Dashboard 의 journal 재구성은 `RUN_STARTED` 를 「턴이 시작됐다」로 읽는다. Dashboard 는 journal 을 다시 쌓을 때(`workspaces/keepers/keepers-api.ts` 의 `reconstructJournalReply`, `:1772`) 쌓은 text 를 비운다. TUI `fleet_store.ml` 의 `Chunk_run_started` 처리는 text·thinking·대기 도구를 비운다. Dashboard 대화 stream 의 `RUN_STARTED`(`:2357`)는 수락 응답으로 읽는다.
 
 ## 2. 제안
 
@@ -354,7 +354,7 @@ related: []
 
 - 옛 모양 reader 는 두지 않는다(hard cut). 아래는 CUSTOM 이름, `RUN_STARTED`, `timestamp` 를 읽는 곳을 `rg` 로 모은 목록이다. 시험 파일은 뺐다.
 - 서버: `lib/ag_ui/ag_ui.ml`·`.mli`, `lib/server/server_keeper_chat_agui_projection.ml`, `lib/server/server_routes_http_keeper_stream.ml`, `lib/server/server_keeper_chat_replay.ml`, `lib/server/server_sse_response.ml`, `lib/server/server_mcp_transport_http_agui.ml`, `lib/keeper/keeper_chat_broadcast.ml`, `lib/keeper/keeper_chat_events.mli`, `lib/keeper/keeper_chat_types.ml`, `lib/keeper_chat_operations/keeper_chat_operation.mli`.
-- Dashboard(`dashboard/src/`): `api/attachments.ts`, `lib/keeper-chat-stream-contract.ts`, `schemas/sse.ts`(`:890` 수락 이름 검사, `:952` timestamp 검사), `workspaces/keepers/keeper-chat-tab.ts`, `workspaces/keepers/keepers-api.ts`.
+- Dashboard(`dashboard/src/`): `api/attachments.ts`, `lib/keeper-chat-stream-contract.ts`, `schemas/sse.ts`(`:890` 수락 모양 검사, `:952` timestamp 검사), `workspaces/keepers/keeper-chat-tab.ts`, `workspaces/keepers/keepers-api.ts`.
 - TUI: `lib/masc_tui/app/cmd_executor.ml`(SSE 위치 디코드), `lib/masc_tui/protocol/wire_fleet.ml`·`.mli`, `lib/masc_tui/protocol/wire_observer.ml`, `lib/masc_tui/screens_ops/keeper_dive.ml`, `lib/masc_tui/store/fleet_store.ml`·`.mli`.
 - 스크립트: `scripts/keeper-first-turn-smoke.py:214-229`.
   - 지금은 수락 → `RUN_STARTED` → `KEEPER_REPLY_DETAILS` → `RUN_FINISHED` 순서를 단언한다.
@@ -523,7 +523,7 @@ related: []
    - 층 2-b: 응답 머리, 턴 CUSTOM, 기록으로 만드는 끝과 그 세 길, CUSTOM 이름과 생성기의 `.`, thinking, `messageId`, 두 SSE reader 와 observer 위치의 동시 전환, smoke 스크립트.
      - PR 넷으로 나눠 쌓는다. 각 PR 이 서버와 masc 클라이언트를 같이 바꿔 main 이 늘 돈다.
        - ①: CUSTOM 이름의 `masc.` 와 생성기의 `.`.
-       - ②: frame 위치 `(seq, 순번)`, SSE `id:`, 소비자 중복 제거, `since_seq` 포함 재생. frame 내용은 그대로라 순번은 늘 0 이다.
+       - ②(#55857 로 병합): frame 위치 `(seq, 순번)`, SSE `id:`, 소비자 중복 제거, `since_seq` 포함 재생. frame 내용은 그대로라 순번은 늘 0 이다.
        - ③: 응답마다 `messageId`, `REASONING_*`, 열린 item 닫기.
        - ④a: 응답 머리, 턴 CUSTOM, 기록으로 만드는 끝(settle hook, heartbeat, 재생 뒤 보충), smoke 순서.
        - ④b: 큐 취소 직후의 live 끝. `operation_runner` 에 `on_queued_operation_cancelled` 를 더하고, Owner 가 취소 commit 뒤 부른다.

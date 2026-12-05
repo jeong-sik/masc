@@ -101,8 +101,8 @@ YouTube 는 먼저 외부 요청이 없는 카드(「YouTube 에서 재생」)�
 - `allow="autoplay; encrypted-media; picture-in-picture; fullscreen"`
 - `referrerpolicy="strict-origin-when-cross-origin"`
 
-카드 컴포넌트는 `attachment-cards.ts` 에 export 돼 있다(`MidiAttachmentCard` :168, `AudioAttachmentCard` :273, `VideoAttachmentCard` :467, `DocumentAttachmentCard` :694, `YoutubeEmbedCard` :772). `attachment-gallery.ts` 가 이를 부른다.
-TTS 클립(`{ audioUrl; mime; label; expired }`, `attachment-cards.ts:432-437`)은 `TtsAudioClipCard`(`:439`)가 그린다.
+카드 컴포넌트는 `attachment-cards.ts` 에 export 돼 있다(`MidiAttachmentCard` :168, `AudioAttachmentCard` :273, `VideoAttachmentCard` :467, `DocumentAttachmentCard` :694, `YoutubeEmbedCard` :772). `attachment-gallery.ts` 는 앞의 넷을 부른다. `YoutubeEmbedCard` 는 `markdown-embed-runtime.ts:584` 와 `board-typed-media.ts` 가 부른다.
+TTS 클립(`{ audioUrl; mime; label; expired }`, `attachment-cards.ts:432-437`)을 그리는 `TtsAudioClipCard`(`:439`)는 있지만 부르는 곳이 없다. L4 가 TTS 클립을 이 카드로 그리게 한다.
 `expired` 클립은 재생 단추 대신 「만료됨」을 보여 준다.
 
 embed runtime 은 `markdown-renderer.ts:13-20` 이 정적으로 불러온다. 그래서 카드는 runtime 에서 동적 import 로 부른다(`markdown-embed-runtime.ts:476`, `:584`).
@@ -173,6 +173,8 @@ YouTube 는 `[YouTube]` 칩과 OSC 8 링크이고, `/play` 는 기본 브라우�
 | L5 | Dashboard: 코드 강조·복사, 수식 chunk | 위와 같음 + 새 chunk 크기 |
 | L6 | TUI: `embed_shown` 새 경우, 채팅 embed, `/copy code`, YouTube `/play` | PR `type-check`. 시험은 보낸 요청·저장 상태·결정만 본다(헌법 `build_and_ci`) |
 
+`910ccd5c19b` 에는 L4·L5 의 Dashboard 몫이 상당히 들어와 있다. 카드 분리, mime 우선 slot, YouTube 카드, 코드 강조·복사, 수식이 있다(§1, §3.2). TTS 재생은 카드만 있고 부르는 곳이 없다. L4·L5 를 시작하기 전에 §1 과 견줘 남은 일만 한다.
+
 ## 6. 확인 방법
 
 - 같은 동영상을 첨부와 `![[media:…]]` 로 한 번씩 보낸 Keeper 턴을 Dashboard 에서 연다. 두 곳 모두 재생되는 화면을 PR 에 남긴다.
@@ -181,5 +183,5 @@ YouTube 는 `[YouTube]` 칩과 OSC 8 링크이고, `/play` 는 기본 브라우�
 
 ## 7. 범위 밖
 
-- 링크 미리보기. 서버 `POST /api/v1/dashboard/link-previews` 는 부르는 화면이 없다. 붙일지 지울지는 따로 이슈로 정한다.
+- 링크 미리보기. 채팅 본문은 이미 `POST /api/v1/dashboard/link-previews` 로 미리보기를 붙인다(`api/link-previews.ts:18`, `markdown-renderer.ts:791`, `keeper-chat-tab.ts:3956`). 이 RFC 는 바꾸지 않는다.
 - 받아들이는 형식 넓히기. 문서는 [workspace-documents-arrive-as-pages-and-text](RFC-workspace-documents-arrive-as-pages-and-text.md) 가 맡는다.

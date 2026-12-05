@@ -247,7 +247,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const hasAdminAddonAccess = (): boolean => canAccessAdmin(authSession.peek())
 
-  const loadAddons = (reason: 'mount' | 'sse' | 'manual' = 'mount', withSubscriptions = reason !== 'sse') => {
+  const loadAddons = (
+    reason: 'mount' | 'sse' | 'manual' = 'mount',
+    // How the Keeper subscriptions are read along; null leaves them as they were read.
+    subscriptionsReason: 'mount' | 'manual' | null = reason === 'sse' ? null : reason,
+  ) => {
     if (!hasAddonMemberAccess()) return Promise.resolve()
     const startEpoch = currentSessionEpoch()
     return Promise.all([
@@ -272,14 +276,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
       // route a save uses, and for each subscription it syncs the reader's cursor to disk under the lock the
       // Keepers' turns take: it is asked for when the tab opens, on a refresh by hand, after a save and when the
       // stream comes back, and not each time the Lanes change.
-      withSubscriptions && hasAdminAddonAccess()
+      subscriptionsReason !== null && hasAdminAddonAccess()
         ? resourceCache.fetch<SubscriptionConfig>(
             SUBSCRIPTIONS_CACHE_KEY,
             (signal) => apiMutate<SubscriptionConfig>('POST', SUBSCRIPTIONS_PATH, { operation: 'inspect' }, {
               signal,
               decode: decodeSubscriptionConfig,
             }),
-            { ttlMs: 15_000, topics: [], reason },
+            { ttlMs: 15_000, topics: [], reason: subscriptionsReason },
           )
         : Promise.resolve(),
     ]).then(() => {
@@ -384,8 +388,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const recover = () => {
       if (!mountedRef.current || !isEpochCurrent(epoch)) return
       resourceCache.invalidateTopic('lane_addon')
-      // The stream was away: the server may have restarted, so what was read of the subscriptions may be old too.
-      void loadAddons('sse', true)
+      // The stream was away: the server may have restarted, so the subscriptions are read again however lately
+      // they were read.
+      void loadAddons('sse', 'manual')
       void loadBrowserLane()
     }
     const unsubReconnect = subscribeObserverReconnect(recover)

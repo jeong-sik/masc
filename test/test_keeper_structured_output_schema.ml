@@ -221,21 +221,34 @@ let test_anti_rationalization_reviewer_config_reaches_glm () =
     (has_no_response_format reviewer)
 ;;
 
-(* A task's completion waits on the reviewer's verdict, so its requests take
-   a freed admission permit ahead of Keeper turns. The incoming runtime config
-   is [Standard]; only the reviewer's copy is [Priority]. *)
-let test_anti_rationalization_reviewer_config_is_priority () =
-  let runtime_config = glm_provider_config () in
-  let reviewer =
-    Keeper_structured_output_schema.anti_rationalization_reviewer_provider_config
-      runtime_config
+(* The reviewer's requests join the verifier lane's admission queue. Its copy
+   of the config carries that lane's class whatever class the incoming
+   runtime config has, so a verdict never inherits an interactive turn's
+   [Priority]. Three incoming classes are tried so that at least two differ
+   from the lane's. *)
+let test_anti_rationalization_reviewer_config_takes_the_verifier_lane_class () =
+  let lane_class =
+    Llm_provider.Admission_class.to_string
+      (Standalone_lane.admission_class Standalone_lane.Verifier)
   in
-  check string "the runtime config stays standard" "standard"
-    (Llm_provider.Admission_class.to_string
-       runtime_config.Llm_provider.Provider_config.admission_class);
-  check string "the reviewer config is priority" "priority"
-    (Llm_provider.Admission_class.to_string
-       reviewer.Llm_provider.Provider_config.admission_class)
+  List.iter
+    (fun incoming_class ->
+       let incoming =
+         { (glm_provider_config ()) with
+           Llm_provider.Provider_config.admission_class = incoming_class
+         }
+       in
+       let reviewer =
+         Keeper_structured_output_schema.anti_rationalization_reviewer_provider_config
+           incoming
+       in
+       check string
+         (Printf.sprintf "an incoming %s config becomes the verifier lane's class"
+            (Llm_provider.Admission_class.to_string incoming_class))
+         lane_class
+         (Llm_provider.Admission_class.to_string
+            reviewer.Llm_provider.Provider_config.admission_class))
+    Llm_provider.Admission_class.[ Priority; Standard; Background ]
 ;;
 
 let test_anti_rationalization_reviewer_config_clears_preset_response_format () =
@@ -379,9 +392,9 @@ let () =
             `Quick
             test_anti_rationalization_reviewer_config_clears_preset_response_format
         ; test_case
-            "anti-rationalization reviewer config is priority"
+            "anti-rationalization reviewer config takes the verifier lane's class"
             `Quick
-            test_anti_rationalization_reviewer_config_is_priority
+            test_anti_rationalization_reviewer_config_takes_the_verifier_lane_class
         ; test_case
             "Board attention batch schema uses contract SSOT"
             `Quick

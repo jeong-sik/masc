@@ -230,14 +230,22 @@ let run_tool_case_process tool_name =
   let cleanup_dir path =
     if Sys.file_exists path then Cases.cleanup_dir path
   in
+  (* The child is a test_ executable, so the #9921 guard
+     (Fs_compat_base_io.test_exec_home_guard) refuses its writes under HOME.
+     Cases make their base path under TMPDIR, so HOME and TMPDIR are
+     sibling folders of [tmp_root]. *)
+  let child_home = Filename.concat tmp_root "home" in
+  let child_tmp = Filename.concat tmp_root "tmp" in
+  Unix.mkdir child_home 0o700;
+  Unix.mkdir child_tmp 0o700;
   let env =
     env_array
       ~unset:isolated_child_env_unset
       [
-        ("TMPDIR", tmp_root);
-        ("TEMP", tmp_root);
-        ("TMP", tmp_root);
-        ("HOME", tmp_root);
+        ("TMPDIR", child_tmp);
+        ("TEMP", child_tmp);
+        ("TMP", child_tmp);
+        ("HOME", child_home);
         ("XDG_CONFIG_HOME", Filename.concat tmp_root "xdg-config");
         ("XDG_CACHE_HOME", Filename.concat tmp_root "xdg-cache");
       ]

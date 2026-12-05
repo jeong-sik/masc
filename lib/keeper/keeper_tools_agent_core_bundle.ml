@@ -860,6 +860,9 @@ let make_tool_bundle_for_descriptors_with_policy
                { Keeper_tool_load_receipts.source = Keeper_tool_load_receipts.Builtin
                ; schema = tool.schema }) deferred_builtin_tools
       in
+      (* Without a base path there is no compaction store to read, so the
+         epoch never moves and a load lives until its Task, trace or surface
+         changes. A workspace Keeper always runs with its base path. *)
       let compaction_epoch =
         if String.equal (String.trim config.base_path) ""
         then Keeper_tool_load_receipts.No_epoch

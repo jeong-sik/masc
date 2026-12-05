@@ -1435,9 +1435,32 @@ type schedule_turn_result =
   | Turn_completed | Turn_checkpointed | Turn_input_required | Turn_cancelled
   | Turn_skipped | Turn_failed | Turn_rested
 
-type schedule_reaction_stage =
-  | Reaction_arrived | Reaction_started | Reaction_finished
-  | Reaction_acked | Reaction_cancelled | Reaction_conflict | Reaction_unobserved
+type schedule_reaction_stage = Schedule_contract_values.reaction_projection_status =
+  | Reaction_conflicting_terminal_evidence
+  | Reaction_matched_terminal_cancelled
+  | Reaction_matched_consumed_ack
+  | Reaction_matched_turn_finished
+  | Reaction_matched_turn_started
+  | Reaction_matched_stimulus
+  | Reaction_not_found
+  | Reaction_quarantined
+  | Reaction_read_error
+  | Reaction_missing_stimulus_id
+  | Reaction_invalid_stimulus_id
+  | Reaction_unrecognized_receipt
+
+type schedule_queue_status = Schedule_contract_values.queue_projection_status =
+  | Queue_matched_pending
+  | Queue_retained_terminal_wake
+  | Queue_withdrawn_at_cancel
+  | Queue_not_found
+  | Queue_matched_terminal_completed
+  | Queue_matched_terminal_cancelled
+  | Queue_terminal_projection_pending
+  | Queue_transfer_projection_pending
+  | Queue_evidence_invalid
+  | Queue_read_error
+  | Queue_unrecognized_receipt
 
 type schedule_reaction = {
   stage : schedule_reaction_stage;
@@ -1466,7 +1489,7 @@ type schedule_observation = {
   scheduled_by : string option;
   payload_text : schedule_payload_text option;
   last_run : schedule_run option;
-  pending_in_queue : bool;
+  queue : schedule_queue_status option;
   hold_reason : string option;
 }
 
@@ -1543,21 +1566,21 @@ let schedule_status_of_string raw =
   | "expired" -> Some Sched_expired
   | _ -> None
 
+(* The spellings come from the table the server writes them with. An
+   unknown word is a refused read: showing it as a dispatch that went well
+   would hide a record the server could not read. *)
+let decode_projection_status of_string evidence =
+  let* raw = required_nonblank_string evidence "projection_status" in
+  of_string raw |> Result.map_error Schedule_contract_values.decode_error_to_string
+
 let decode_schedule_reaction json =
   let* value = optional_object_field json "keeper_reaction_evidence" in
   match value with
   | None -> Ok None
   | Some evidence ->
-      let* status = required_nonblank_string evidence "projection_status" in
-      let stage =
-        match status with
-        | "matched_stimulus" -> Reaction_arrived
-        | "matched_turn_started" -> Reaction_started
-        | "matched_turn_finished" -> Reaction_finished
-        | "matched_consumed_ack" -> Reaction_acked
-        | "matched_terminal_cancelled" -> Reaction_cancelled
-        | "conflicting_terminal_evidence" -> Reaction_conflict
-        | _ -> Reaction_unobserved
+      let* stage =
+        decode_projection_status Schedule_contract_values.reaction_projection_status_of_string
+          evidence
       in
       let* disposition = optional_nonblank_string evidence "turn_finished_disposition" in
       let outcome =
@@ -1626,10 +1649,14 @@ let decode_schedule_observation ~payload_kind json =
         let* reaction = decode_schedule_reaction json in
         decode_schedule_run ~reaction wake |> Result.map Option.some
   in
-  let pending_in_queue =
-    match json |> member "keeper_queue_evidence" with
-    | `Assoc fields -> List.assoc_opt "projection_status" fields = Some (`String "matched_pending")
-    | _ -> false
+  let* queue_evidence = optional_object_field json "keeper_queue_evidence" in
+  let* queue =
+    match queue_evidence with
+    | None -> Ok None
+    | Some evidence ->
+        decode_projection_status Schedule_contract_values.queue_projection_status_of_string
+          evidence
+        |> Result.map Option.some
   in
   let hold_reason =
     match json |> member "runner_hold" with
@@ -1640,7 +1667,7 @@ let decode_schedule_observation ~payload_kind json =
          | _ -> None)
     | _ -> None
   in
-  Ok { requested_at; created_at; edited_at; scheduled_by; payload_text; last_run; pending_in_queue; hold_reason }
+  Ok { requested_at; created_at; edited_at; scheduled_by; payload_text; last_run; queue; hold_reason }
 
 let decode_schedule_row json =
   let* schedule_instance_id =

@@ -2,9 +2,12 @@
 
 let caller_key = "_agent_name"
 
-let with_caller ~agent_name fields =
-  (caller_key, `String agent_name)
-  :: List.filter (fun (key, _) -> not (String.equal key caller_key)) fields
+let name_arguments ~agent_name = function
+  | `Assoc fields ->
+    `Assoc
+      ((caller_key, `String agent_name)
+       :: List.filter (fun (key, _) -> not (String.equal key caller_key)) fields)
+  | arguments -> arguments
 ;;
 
 (* A [tools/call]'s params with [agent_name] as the caller. A call without
@@ -17,11 +20,11 @@ let params_with_caller ~agent_name = function
     `Assoc
       (List.map
          (fun (key, value) ->
-            match key, value with
-            | "arguments", `Assoc arguments -> key, `Assoc (with_caller ~agent_name arguments)
-            | _ -> key, value)
+            if String.equal key "arguments"
+            then key, name_arguments ~agent_name value
+            else key, value)
          fields)
-  | `Assoc fields -> `Assoc (fields @ [ "arguments", `Assoc (with_caller ~agent_name []) ])
+  | `Assoc fields -> `Assoc (fields @ [ "arguments", name_arguments ~agent_name (`Assoc []) ])
   | params -> params
 ;;
 

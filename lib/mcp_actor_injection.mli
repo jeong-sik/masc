@@ -5,6 +5,12 @@
     executor. *)
 val caller_key : string
 
+(** [name_arguments ~agent_name arguments] is an argument object with
+    [agent_name] under {!caller_key}, replacing any there. Arguments that are
+    not an object are returned as they are. The Managed_agent profile puts
+    the door's name back with it on the arguments a projection rebuilt. *)
+val name_arguments : agent_name:string -> Yojson.Safe.t -> Yojson.Safe.t
+
 (** [inject_agent_name_into_body ~agent_name body] writes [agent_name], the
     name of the credential the request was admitted with, under
     {!caller_key} in the arguments of a [tools/call] body, replacing any the

@@ -560,9 +560,26 @@ let resolve_managed_agent_call ?mcp_session_id request =
   let identity =
     Client_registry_eio.get_or_create_identity ?mcp_session_id arguments
   in
-  Agent_core_tool_contract.resolve_requested_tool_call
-    ~agent_name:identity.Client_identity.agent_name
-    ~requested_name ~arguments
+  match Mcp_server_eio_caller_identity.caller_agent_name_from_arguments arguments with
+  | None ->
+    (* No door named this call: the session's identity names it. *)
+    Agent_core_tool_contract.resolve_requested_tool_call
+      ~agent_name:identity.Client_identity.agent_name
+      ~requested_name ~arguments
+  | Some caller ->
+    (* The door wrote the credential's name under the caller marker
+       (Mcp_actor_injection). A projection's declared schema does not know
+       the marker, so the projection is checked without it. The name fills
+       an [Agent_name] argument and goes back on the operation's arguments,
+       so the executor names the caller by the credential, not by the
+       identity an earlier call left in the session (RFC
+       keeper-events-reach-their-readers D7). *)
+    Agent_core_tool_contract.resolve_requested_tool_call
+      ~agent_name:caller
+      ~requested_name
+      ~arguments:(Mcp_server_eio_caller_identity.without_caller_marker arguments)
+    |> Result.map (fun (operation, translated) ->
+      operation, Mcp_actor_injection.name_arguments ~agent_name:caller translated)
 
 (** Handle tools/call JSON-RPC method *)
 let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications

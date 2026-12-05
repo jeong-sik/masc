@@ -1,5 +1,68 @@
 ## [Unreleased]
 
+## [0.83.38] - 2026-12-05
+
+### Fresh state required
+
+- A `goals.json` row whose `priority` is outside 1..5 is no longer read. The
+  Goal store is then unavailable, with a schema rejection on `priority`,
+  where the row used to be read as 1 or 5. MASC clamped the value on every
+  write, so only a store edited by hand holds such a row. Before starting
+  this build, give the row a `priority` from 1 to 5 in `goals.json` and
+  `goals.json.last-good`. The store's unavailable report names the Goal and
+  the `priority` field (#57276).
+
+### Added
+
+- Dashboard: the module picked on the Add-ons rack lists what its connections
+  set in motion: when its worker runs again, whether an unchanged input still
+  runs it, whether the records it reads can reach a model, how many tool names
+  it offers to Keepers, and which modules it wakes (#57278).
+- Dashboard: the Add-ons rack draws a cable between two modules joined by a
+  lane output, solid when the server serves the output and dashed when it
+  does not (#57279).
+
+### Changed
+
+- `try_with_file_lock` answers `Lock_contended` while another fiber of the
+  server holds the key or waits its turn at it, without attempting the
+  lease. A lock acquisition that gives up no longer sleeps once more after
+  its last failed attempt (#57209).
+- Dashboard: Runtime → Add-ons draws Lane Add-on declarations as a rack. Each
+  declaration is a module, modules that name the same run are one group, and
+  the picked module shows its declaration, run, inputs, outputs, Keeper tools
+  and the model answers it asks for. A declaration that did not attach is a
+  module too and opens with the server's reason. The rack replaces the
+  declaration panel and the list of attached workers; the list of retained
+  records stays behind its toggle (#57277).
+
+### Fixed
+
+- `masc_transition` refuses a stale `expected_version` with its own
+  `rule_id`, `task_backlog_version_conflict`, `recoverable: true`, and the
+  two versions as the fields `expected_version` and `current_version`. It
+  used to answer `task_transition_invalid_state` with `recoverable: false`
+  and the versions inside the message. The operator's Task recovery returns
+  the same conflict as `BacklogVersionConflict` in place of an
+  `InvalidState` message (#57267).
+- The Goal store refuses a priority outside 1..5 where it used to move it
+  to the nearest bound: a stored row does not decode, and an upsert is
+  rejected on creation and on update without writing. `masc_goal_upsert`
+  already refused such a priority; its field error for a value above 5 now
+  names `max_int(5)` where it named `min_int(1)` (#57276).
+
+### Performance
+
+- Eio fibers of one server take their turns at a keyed workspace lock (the
+  Task backlog, the Goal store, activity events, schedules). A fiber that
+  finds another on the key waits behind it without attempting the lease, and
+  the release wakes the waiting fibers at once, in the order they waited.
+  Each fiber used to poll the lease on its own: it noticed a release at its
+  next attempt, and the waiters had no order. A waiting fiber gives up when
+  a polling one would (the sleeps of 50 attempts, at most 23.25 s), and a
+  fiber still at work when the lifetime of its lease has passed stops
+  keeping the others waiting (#57209).
+
 ## [0.83.37] - 2026-12-05
 
 ### Added

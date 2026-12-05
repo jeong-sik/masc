@@ -950,10 +950,10 @@ let respond_activity_events ~state req reqd =
 
 let add_routes ~sw ~clock router =
   router
-  |> Server_route.get Server_route.Public_read "/api/v1/activity/events" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/activity/events" (fun state req reqd ->
          respond_activity_events ~state req reqd
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/runtime/params" (fun _state _req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/runtime/params" (fun _state _req reqd ->
          let params = Runtime_params.registry () in
          let meta_to_json = function
            | None -> `Null
@@ -995,7 +995,7 @@ let add_routes ~sw ~clock router =
          Http.Response.json_value json reqd
        )
 
-  |> Server_route.get Server_route.Public_read "/api/v1/board" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/board" (fun state req reqd ->
          Server_auth.with_board_access (fun reader board_reader_actor ->
          let config = Mcp_server.workspace_config state in
          let reaction_actor = board_reader_actor in
@@ -1005,7 +1005,7 @@ let add_routes ~sw ~clock router =
               Server_cached_read_http.respond ~request:req reqd payload
        ))
 
-  |> Server_route.get Server_route.Public_read "/api/v1/board/reactions/catalog" (fun _state _request reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/board/reactions/catalog" (fun _state _request reqd ->
             Http.Response.json_value
               (Server_board_reaction_http.catalog_json ())
               reqd)
@@ -1053,7 +1053,7 @@ let add_routes ~sw ~clock router =
               in
               respond_board_reaction_result request reqd result)))
 
-  |> Server_route.get Server_route.Public_read "/api/v1/board/hearths" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/board/hearths" (fun state req reqd ->
          let run () =
            Server_auth.with_board_access (fun reader _board_reader_actor ->
            respond_board_hearths ~reader ~config:(Mcp_server.workspace_config state) req reqd)
@@ -1062,7 +1062,7 @@ let add_routes ~sw ~clock router =
            reqd
            ~on_member:(fun _ _ -> run ()))
 
-  |> Server_route.get Server_route.Public_read "/api/v1/board/curation" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/board/curation" (fun state req reqd ->
          Server_auth.with_board_access (fun reader _board_reader_actor ->
          respond_board_json reqd (board_curation_json ~reader ())
        ))
@@ -1072,7 +1072,7 @@ let add_routes ~sw ~clock router =
        let json = `Assoc [("flairs", `List flairs)] in
        Http.Response.json_value json reqd)
 
-  |> Server_route.get Server_route.Public_read "/api/v1/board/sub-boards" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/board/sub-boards" (fun state req reqd ->
          let run () =
            Server_auth.with_board_access (fun reader _board_reader_actor ->
            respond_board_sub_boards reqd ~reader)
@@ -1122,7 +1122,7 @@ let add_routes ~sw ~clock router =
                (`Assoc [("error", `String ("invalid JSON: " ^ msg))])
                reqd)))
 
-  |> Server_route.prefix_get Server_route.Public_read board_sub_board_detail_prefix (fun state request reqd ->
+  |> Server_route.prefix_get Server_route.Ready_read_signed_in board_sub_board_detail_prefix (fun state request reqd ->
          let run () =
            Server_auth.with_board_access (fun reader _board_reader_actor ->
            let status, json =
@@ -1224,7 +1224,7 @@ let add_routes ~sw ~clock router =
                (`Assoc [("error", `String ("invalid JSON: " ^ msg))])
                reqd)))
 
-  |> Server_route.prefix_get Server_route.Public_read "/api/v1/board/" (fun state req reqd ->
+  |> Server_route.prefix_get Server_route.Ready_read_signed_in "/api/v1/board/" (fun state req reqd ->
          let run () =
            Server_auth.with_board_access (fun reader board_reader_actor ->
            let request = req in let path = Http.Request.path request in
@@ -1429,13 +1429,13 @@ let add_routes ~sw ~clock router =
          )
        )
 
-  |> Server_route.get Server_route.Public_read "/api/v1/board/karma/ledger" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/board/karma/ledger" (fun state req reqd ->
          Server_auth.with_board_access (fun reader _board_reader_actor ->
          respond_board_json reqd (board_karma_ledger_json ~reader req)
        ))
 
   (* Prompt Registry API *)
-  |> Server_route.get Server_route.Public_read "/api/v1/prompts" (fun _state _req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/prompts" (fun _state _req reqd ->
          let json = prompt_catalog_json () in
          Http.Response.json_value json reqd
        )
@@ -1443,7 +1443,7 @@ let add_routes ~sw ~clock router =
   (* Skill catalog API: projection only. Bootstrap and runtime-config apply
      publish the workspace snapshot; this read never scans the filesystem or
      recomputes a competing catalog. *)
-  |> Server_route.get Server_route.Public_read "/api/v1/skills" (fun state _req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/skills" (fun state _req reqd ->
          let config = Mcp_server.workspace_config state in
          let json =
            match Server_skill_snapshot_runtime.lookup ~base_path:config.Workspace.base_path with

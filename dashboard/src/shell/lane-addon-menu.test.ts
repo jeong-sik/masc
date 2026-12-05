@@ -19,6 +19,7 @@ const declaration = (overrides: Partial<LaneAddonDeclaration>): LaneAddonDeclara
   source_path: '/x/lane.toml',
   enabled: true,
   instance_id: 'inst',
+  desired_revision: 'rev',
   title: 'Add-on',
   ui_category: null,
   application: { kind: 'applied', instance_id: 'inst' },

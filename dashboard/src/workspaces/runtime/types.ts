@@ -638,7 +638,19 @@ export interface LaneAddonInstanceRow {
       readonly description: string | null
       readonly readings: readonly LaneAddonReadingSpec[]
     }
+    /** Wire values the rack model parses (`addon-rack.ts`); nothing reads them before that. */
+    readonly outputs?: unknown
+    readonly exported_tools?: unknown
+    readonly contributions?: unknown
+    readonly exact_outputs?: unknown
+    readonly refresh_policy?: unknown
   }
+  /** The binding the worker was attached with; parsed by the rack model. */
+  readonly binding?: unknown
+  /** Who may read this worker's rows; parsed by the rack model. */
+  readonly visibility?: unknown
+  /** The declaration the worker was started from (`id`, `source_path`, `revision`); null for a manual attach. */
+  readonly configuration?: unknown
   readonly instance_id: string
   readonly addon_id: string
   readonly title: string
@@ -679,6 +691,8 @@ export interface LaneAddonDeclaration {
   readonly source_path: string
   readonly enabled: boolean
   readonly instance_id: string | null
+  /** Revision of the worker inputs this declaration asks for (id, run, package, binding); null when the server sends none. */
+  readonly desired_revision: string | null
   readonly application: LaneAddonApplication
   readonly title: string | null
   /** The package's `ui_category`, which the Add-on menu groups by; null when the package declares none and the server omits it. */

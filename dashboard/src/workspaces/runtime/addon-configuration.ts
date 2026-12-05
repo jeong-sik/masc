@@ -6,11 +6,10 @@
  * server does not load, a package it does not carry, an unreadable file) is
  * only an issue. A declaration that loaded but did not attach carries its
  * reasons in `application`, and the same sentence can also be an issue. The
- * panel shows every declaration with its state and every reason once, so the
- * operator sees why an installation is missing without reading the API (#56653).
+ * view carries every declaration with its state and every reason once, so the
+ * rack can say why an installation is missing (#56653).
  */
 
-import { html } from 'htm/preact'
 import {
   describeWireType,
   expectOptionalRecordArrayField,
@@ -86,6 +85,7 @@ function decodeDeclaration(raw: unknown, context: string): LaneAddonDeclaration 
     source_path: expectRequiredStringField(record, 'source_path', context),
     enabled: expectBooleanField(record, 'enabled', context),
     instance_id: expectNullableStringField(record, 'instance_id', context),
+    desired_revision: expectOptionalStringField(record, 'desired_revision', context),
     application: decodeApplication(record.application, `${context}.application`),
     title: expectOptionalStringField(record, 'title', context),
     ui_category: expectOptionalStringField(record, 'ui_category', context),
@@ -173,53 +173,11 @@ export function configurationView(configuration: LaneAddonConfiguration): Config
   return { declarations, refusedFiles }
 }
 
-const STATE_LABEL: Readonly<Record<LaneAddonApplication['kind'], string>> = {
+export const DECLARATION_STATE_LABEL: Readonly<Record<LaneAddonApplication['kind'], string>> = {
   applied: '붙음',
   starting: '시작 중',
   cleaning: '정리 중',
   inactive: '꺼짐',
   failed: '실패',
   unknown: '확인 안 됨',
-}
-
-function fileName(path: string): string {
-  const slash = path.lastIndexOf('/')
-  return slash < 0 ? path : path.slice(slash + 1)
-}
-
-const reasonStyle = { fontSize: 'var(--fs-11)', color: 'var(--err-fg)', overflowWrap: 'anywhere' }
-const rowStyle = {
-  display: 'flex', flexDirection: 'column', gap: 'var(--sp-0)', padding: 'var(--sp-1) var(--sp-2)',
-  background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)',
-}
-
-export function AddonConfigurationPanel({ configuration }: { configuration: LaneAddonConfiguration | null }) {
-  if (configuration === null) return null
-  const view = configurationView(configuration)
-  const attached = view.declarations.filter((line) => line.state === 'applied').length
-  const troubled = view.declarations.filter((line) => line.reasons.length > 0).length + view.refusedFiles.length
-  return html`
-    <section class="wka-card" aria-label="Lane Add-on 선언" data-testid="addon-configuration"
-      style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-      <div class="wka-h">
-        <h3>선언 ${view.declarations.length + view.refusedFiles.length}개 · 붙음 ${attached} · 문제 ${troubled}</h3>
-      </div>
-      <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflowWrap: 'anywhere' }}>${configuration.directory}</div>
-      ${!configuration.complete && html`
-        <div role="status" style=${reasonStyle}>선언 폴더를 다 읽지 못했습니다. 아래 목록에 빠진 선언이 있습니다.</div>
-      `}
-      ${view.refusedFiles.map((line) => html`
-        <div key=${`refused-${line.sourcePath}`} style=${rowStyle} data-testid="addon-configuration-refused" title=${line.sourcePath}>
-          <span style=${{ fontSize: 'var(--fs-12)' }}>${fileName(line.sourcePath)} · 읽히지 않음</span>
-          ${line.reasons.map((reason) => html`<span key=${reason} style=${reasonStyle}>${reason}</span>`)}
-        </div>
-      `)}
-      ${view.declarations.map((line) => html`
-        <div key=${`declared-${line.id}`} style=${rowStyle} data-testid="addon-configuration-declaration" title=${line.sourcePath}>
-          <span style=${{ fontSize: 'var(--fs-12)' }}>${line.id} · ${STATE_LABEL[line.state]}${line.enabled ? '' : ' (enabled = false)'}</span>
-          ${line.reasons.map((reason, idx) => html`<span key=${idx} style=${reasonStyle}>${reason}</span>`)}
-        </div>
-      `)}
-    </section>
-  `
 }

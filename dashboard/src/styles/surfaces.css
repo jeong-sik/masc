@@ -1183,3 +1183,39 @@ body[data-resizing="row"] {
   text-overflow: clip !important;
   overflow-wrap: anywhere;
 }
+
+/* Runtime → Add-ons: the rack. A lamp colour is always paired with its written state. */
+.rack { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.rack-group { border: 1px solid var(--line-1); border-radius: var(--radius-md); background: var(--bg-1); }
+.rack-group-h {
+  display: flex; align-items: baseline; gap: var(--sp-2); padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--line-1); font-size: var(--fs-11); color: var(--fg-3);
+}
+.rack-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: var(--sp-2); padding: var(--sp-2); }
+.rack-module {
+  display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; min-height: 104px; padding: var(--sp-2);
+  text-align: left; color: inherit; background: var(--bg-2); cursor: pointer;
+  border: 1px solid var(--line-1); border-top: 3px solid var(--rack-lamp, var(--line-2)); border-radius: var(--radius-sm);
+}
+.rack-module:hover { background: var(--bg-3); }
+.rack-module[aria-pressed="true"] { background: var(--bg-4); box-shadow: var(--focus-ring); }
+.rack-module[data-lamp="on"], .rack-facts[data-lamp="on"] { --rack-lamp: var(--ok-fg); }
+.rack-module[data-lamp="busy"], .rack-facts[data-lamp="busy"] { --rack-lamp: var(--warn-fg); }
+.rack-module[data-lamp="trouble"], .rack-facts[data-lamp="trouble"] { --rack-lamp: var(--err-fg); }
+.rack-lamp { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--rack-lamp, var(--fg-3)); }
+.rack-module-top { display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-11); color: var(--fg-2); }
+.rack-module-ask { margin-left: auto; color: var(--warn-fg); }
+.rack-module-title { font-size: var(--fs-13); font-weight: 600; overflow-wrap: anywhere; }
+.rack-module-id { font-size: var(--fs-11); color: var(--fg-3); overflow-wrap: anywhere; }
+.rack-module-jacks { margin-top: auto; font-size: var(--fs-11); color: var(--fg-2); }
+.rack-refused {
+  display: flex; flex-direction: column; gap: var(--sp-0); padding: var(--sp-1) var(--sp-2);
+  background: var(--bg-2); border-radius: var(--radius-sm); font-size: var(--fs-12);
+}
+.rack-reason { font-size: var(--fs-11); color: var(--err-fg); overflow-wrap: anywhere; }
+.rack-directory { font-size: var(--fs-11); color: var(--fg-3); overflow-wrap: anywhere; }
+.rack-facts { display: flex; flex-direction: column; gap: var(--sp-2); }
+.rack-facts-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-1) var(--sp-3); margin: 0; font-size: var(--fs-12); }
+.rack-facts-list dt { color: var(--fg-3); }
+.rack-facts-list dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.rack-facts-list [data-join]:not([data-join="connected"]) { color: var(--warn-fg); }

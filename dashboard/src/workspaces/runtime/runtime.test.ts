@@ -1582,6 +1582,57 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => expect(container.textContent).toContain('액션 실행'))
   })
 
+  it('draws every declaration as a rack module grouped by run and opens a stopped one with its reason', async () => {
+    const declaration = (id: string, instanceId: string | null, application: Record<string, unknown>) =>
+      ({ id, source_path: `/cfg/lane-addons/${id}.toml`, enabled: true, instance_id: instanceId, desired_revision: `rev-${id}`, application })
+    const worker = (id: string, run: string, sources: readonly Record<string, unknown>[] = []) => ({
+      instance_id: `w-${id}`, addon_id: id, title: id, revision: 'r1', incarnation: 'i1', run_id: run, runtime_presence: 'live',
+      phase: { kind: 'attached' }, observation_seq: 1, rows_count: 0, action_schema: null,
+      configuration: { id, source_path: `/cfg/lane-addons/${id}.toml`, revision: `rev-${id}` },
+      binding: { sources }, visibility: { kind: 'shared' },
+      package: { outputs: { runs: { lanes: ['runs'] } }, exported_tools: [], contributions: ['derive'], refresh_policy: 'every_hint' },
+    })
+    const fromPbp = { source_id: 'evidence', kind: 'lane_output', installation_id: 'pbp', output_id: 'runs', selection: 'latest_completed' }
+    const refusal = 'host_process execution requires operator configuration'
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/v1/lane-addons') return jsonResponse({
+        configuration: {
+          directory: '/cfg/lane-addons', complete: true, issues: [],
+          declarations: [
+            declaration('pbp', 'w-pbp', { kind: 'applied', instance_id: 'w-pbp' }),
+            declaration('review', 'w-review', { kind: 'applied', instance_id: 'w-review' }),
+            declaration('alone', 'w-alone', { kind: 'applied', instance_id: 'w-alone' }),
+            declaration('broken', null, { kind: 'failed', messages: [refusal] }),
+          ],
+        },
+        instances: [worker('pbp', 'game'), worker('review', 'game', [fromPbp]), worker('alone', 'solo', [fromPbp])], rows: [], coverage: [],
+      })
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const moduleIds = (root: ParentNode) =>
+      Array.from(root.querySelectorAll('button[data-module-id]')).map((entry) => entry.getAttribute('data-module-id'))
+    await vi.waitFor(() => expect(moduleIds(container)).toEqual(['pbp', 'review', 'alone', 'broken']))
+    expect(moduleIds(container.querySelector('[data-run-id="game"]')!)).toEqual(['pbp', 'review'])
+    // A module that never attached has no worker record, and is still opened with the server's reason.
+    const broken = container.querySelector<HTMLButtonElement>('button[data-module-id="broken"]')!
+    expect(broken.getAttribute('data-lamp')).toBe('trouble')
+    expect(container.querySelector('[data-testid="addon-module-facts"]')?.textContent).not.toContain(refusal)
+    expect(container.querySelector('.md-split')?.getAttribute('data-pane')).toBe('master')
+    await act(() => broken.click())
+    expect(broken.getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelector('[data-testid="addon-module-facts"]')?.textContent).toContain(refusal)
+    // Picking a module opens its detail where a narrow container shows one pane at a time.
+    expect(container.querySelector('.md-split')?.getAttribute('data-pane')).toBe('detail')
+    // The same output is joined inside its run and refused from another one.
+    const joinOf = async (moduleId: string) => {
+      await act(() => container.querySelector<HTMLButtonElement>(`button[data-module-id="${moduleId}"]`)!.click())
+      return container.querySelector('[data-testid="addon-module-facts"] [data-from="pbp"]')?.getAttribute('data-join')
+    }
+    expect(await joinOf('review')).toBe('connected')
+    expect(await joinOf('alone')).toBe('other_run')
+  })
+
   it('opens the Add-on installation named by #/runtime/addons/<installation_id> instead of the first instance', async () => {
     const declaration = (id: string, instanceId: string | null, title: string, category: string) =>
       ({ id, source_path: `/cfg/lane-addons/${id}.toml`, enabled: true, instance_id: instanceId, title, ui_category: category, application: instanceId === null ? { kind: 'inactive' } : { kind: 'applied', instance_id: instanceId } })
@@ -1636,6 +1687,8 @@ describe('workspaces/runtime', () => {
             ],
           },
           instances: [
+            // An unrelated retained record listed first: the address, not the list order, picks the record.
+            { instance_id: 'worker-other', addon_id: 'other', title: 'Other', revision: 'r1', incarnation: 'i9', run_id: 'run', runtime_presence: 'retained', phase: { kind: 'retained' }, observation_seq: 1, rows_count: 0, action_schema: null },
             { instance_id: 'worker-live', addon_id: 'live-one', title: 'Live', revision: 'r1', incarnation: 'i1', run_id: 'run', runtime_presence: 'live', phase: { kind: 'attached' }, observation_seq: 1, rows_count: 0, action_schema: null },
             { instance_id: 'worker-old', addon_id: 'old-one', title: 'Old', revision: 'r1', incarnation: 'i0', run_id: 'run', runtime_presence: 'retained', phase: { kind: 'retained' }, observation_seq: 1, rows_count: 0, action_schema: null },
           ],
@@ -2865,7 +2918,7 @@ describe('workspaces/runtime', () => {
     resourceCache.clearAll()
     render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await flushUi(25)
-    expect(container.textContent).toContain('Lane-Addons 인스턴스 (0)')
+    expect(container.textContent).toContain('Add-on 랙 · 모듈 0')
 
     seenUrls.length = 0
     authSession.value = makePlayerSession()

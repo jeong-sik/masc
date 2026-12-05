@@ -2722,6 +2722,44 @@ let test_execute_tool_hyphenated_generated_alias_claim_next_rejected_without_mut
        ~agent_name:"mu-king");
   cleanup_dir base_path
 
+(* A tool this endpoint cannot run answers its routing refusal whether or not
+   the arguments are valid: the answer is not an argument refusal. The
+   argument here has the wrong JSON type for its declared schema. *)
+let check_routing_refusal_for_ill_typed_arguments ~tool_name ~arguments
+    ~refusal_fragment =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Mcp_eio.set_net (Eio.Stdenv.net env);
+  Mcp_eio.set_clock (Eio.Stdenv.clock env);
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let base_path = temp_dir () in
+  let state = Mcp_eio.For_testing.create_state ~base_path () in
+  ignore (Masc.Workspace.init (Mcp_server.workspace_config state) ~agent_name:None);
+  let result =
+    Mcp_eio.execute_tool_eio ~sw ~clock
+      ~workspace_scope:(Mcp_server.workspace_scope state)
+      ~bearer:(Masc_test_deps.gate_principal ~role:Masc_domain.Admin "mu-king") state
+      ~name:tool_name ~arguments
+  in
+  Alcotest.(check bool) (tool_name ^ " is refused") false
+    (Tool_result.is_success result);
+  Alcotest.(check bool) (tool_name ^ " answers the routing refusal") true
+    (String_util.contains_substring (Tool_result.message result) refusal_fragment);
+  cleanup_dir base_path
+
+let test_execute_tool_keeper_task_routing_refusal_before_arguments () =
+  check_routing_refusal_for_ill_typed_arguments
+    ~tool_name:"keeper_task_cancel"
+    ~arguments:(`Assoc [ ("task_id", `Int 5) ])
+    ~refusal_fragment:"keeper in-process task handler"
+
+let test_execute_tool_code_query_routing_refusal_before_arguments () =
+  check_routing_refusal_for_ill_typed_arguments
+    ~tool_name:"keeper_code_query"
+    ~arguments:(`Assoc [ ("question", `Int 5) ])
+    ~refusal_fragment:"a language server belongs to the turn's pool"
+
 let test_execute_tool_add_task_with_admin_credential_without_join () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -5032,6 +5070,10 @@ let eio_tests = [
     test_execute_tool_explicit_generated_alias_claim_next_not_rewritten_by_credential;
   "hyphenated generated alias claim_next rejected without mutation", `Quick,
     test_execute_tool_hyphenated_generated_alias_claim_next_rejected_without_mutation;
+  "keeper task tool answers the routing refusal before its arguments", `Quick,
+    test_execute_tool_keeper_task_routing_refusal_before_arguments;
+  "code query tool answers the routing refusal before its arguments", `Quick,
+    test_execute_tool_code_query_routing_refusal_before_arguments;
   "add_task admin credential works without join", `Quick,
     test_execute_tool_add_task_with_admin_credential_without_join;
   "without mcp session names the credential owner", `Quick,

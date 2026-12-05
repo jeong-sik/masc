@@ -56,6 +56,61 @@ let board_reader_for_caller ~config (caller : Mcp_server_eio_caller_identity.t) 
      | None -> Masc_board_handlers.Board_access.named credential.agent_name)
 ;;
 
+(* The answer for a tag whose tools this endpoint cannot run with any
+   arguments, or [None] for a tag it can. [execute_tool_eio] asks this before
+   the argument pre-hook, so a call answers the same refusal whether or not
+   its arguments are valid. [Mod_external] stays [None]: some of its names
+   run here and some do not, which only the name can tell, so its refusal
+   comes after the pre-hook. The match lists every tag. *)
+let refusal_before_arguments
+      (tag : Tool_dispatch.module_tag)
+      ~name
+      ~start_time
+  : Tool_result.result option
+  =
+  match tag with
+  (* Keeper-only. The language server belongs to the turn's pool, and this
+     endpoint has no turn to end it. The name is registered and this
+     endpoint cannot run it, so it says that rather than answering "Unknown
+     tool". Measured: an idle server held 12-17 MB and a working one 155 MB,
+     so one started here would sit for the life of the server. *)
+  | Mod_code_query ->
+    Some
+      (Tool_result.error
+         ~failure_class:Tool_result.Workflow_rejection
+         ~tool_name:name
+         ~start_time
+         (Printf.sprintf
+            "tool '%s' is keeper-internal; not available on this MCP endpoint \
+             (a language server belongs to the turn's pool, which this \
+             endpoint does not have)"
+            name))
+  | Mod_keeper_task ->
+    Some
+      (Tool_result.error
+         ~failure_class:Tool_result.Workflow_rejection
+         ~tool_name:name
+         ~start_time
+         (Printf.sprintf
+            "tool '%s' is keeper-internal; not available on this MCP endpoint \
+             (use the keeper in-process task handler)"
+            name))
+  | Mod_plan
+  | Mod_operator
+  | Mod_local_runtime
+  | Mod_run
+  | Mod_agent
+  | Mod_task
+  | Mod_state
+  | Mod_control
+  | Mod_agent_timeline
+  | Mod_schedule
+  | Mod_misc
+  | Mod_wiki
+  | Mod_external
+  | Mod_inline -> None
+;;
+
 let execute_tool_eio
       ~sw
       ~clock
@@ -318,6 +373,11 @@ let execute_tool_eio
      Returns [Tool_result.result option] directly — no tuple intermediary. *)
             let dispatch_by_tag (tag : Tool_dispatch.module_tag) : Tool_result.result option =
               let start_time = Tool_timing.start () in
+              (* A tag this endpoint cannot run answers before the arguments
+                 are read; the pre-hook below sees only the other tags. *)
+              match refusal_before_arguments tag ~name ~start_time with
+              | Some refusal -> Some refusal
+              | None ->
               match Tool_dispatch.run_pre_hooks ~schema:None ~name ~args:arguments with
               | Some blocked, _ -> Some blocked
               | None, coerced_args ->
@@ -407,23 +467,10 @@ let execute_tool_eio
                      { Tool_agent_timeline.config; agent_name }
                      ~name
                      ~args:coerced_args
-                 (* Keeper-only. The language server belongs to the turn's
-                    pool, and this endpoint has no turn to end it. The name is
-                    registered and this endpoint cannot run it, so it says that
-                    rather than answering "Unknown tool". Measured: an idle server
-                    held 12-17 MB and a working one 155 MB, so one started
-                    here would sit for the life of the server. *)
-                 | Mod_code_query ->
-                   Some
-                     (Tool_result.error
-                        ~failure_class:Tool_result.Workflow_rejection
-                        ~tool_name:name
-                        ~start_time
-                        (Printf.sprintf
-                           "tool '%s' is keeper-internal; not available on this MCP endpoint \
-                            (a language server belongs to the turn's pool, which this \
-                            endpoint does not have)"
-                           name))
+                 (* Answered before the pre-hook above; this arm keeps the
+                    match over every tag and gives the same answer. *)
+                 | Mod_code_query | Mod_keeper_task ->
+                   refusal_before_arguments tag ~name ~start_time
                  | Mod_schedule ->
                    Tool_schedule.dispatch
                      { Tool_schedule.config
@@ -563,16 +610,6 @@ let execute_tool_eio
                            (Printf.sprintf
                               "tool '%s' is keeper-internal; not available on this MCP endpoint"
                               name)))
-                 | Mod_keeper_task ->
-                   Some
-                     (Tool_result.error
-                        ~failure_class:Tool_result.Workflow_rejection
-                        ~tool_name:name
-                        ~start_time
-                        (Printf.sprintf
-                           "tool '%s' is keeper-internal; not available on this MCP endpoint \
-                            (use the keeper in-process task handler)"
-                           name))
                  | Mod_inline ->
                    let mcp_runtime_ctx : Mcp_tool_runtime.context =
                      { config

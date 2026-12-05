@@ -1,5 +1,142 @@
 ## [Unreleased]
 
+## [0.83.42] - 2026-12-05
+
+### Upgrade notes
+
+- Re-run `masc mcp-config` and update the MCP client configs it prints, so the operator's own clients carry `manage_operator_keeper` before MCP calls are judged per Keeper (RFC keeper-events-reach-their-readers D7). Once a PAT names `manage_operator_keeper`, do not downgrade: an older build cannot read that PAT record (#57351).
+- `MASC_KEEPER_VISION_MAX_IMAGE_BYTES`, `MASC_KEEPER_MEMORY_OS_FACTS_MAX_BYTES`, `MASC_KEEPER_STAGE_TIMING_RING_SIZE`, `MASC_KEEPER_GENERATED_MEDIA_MAX_BYTES` and `MASC_KEEPER_PEER_ARTIFACT_MAX_BYTES` are no longer read. Set `[vision] max_image_bytes`, `[memory_os] facts_max_bytes`, `[heartbeat] stage_timing_ring_size`, `[generated_media] max_bytes` and `[peer_artifact] max_bytes` in the workspace runtime.toml instead; the settings surface lists the five as file settings that apply when the server restarts. `generated_media` and `peer_artifact` are now reserved runtime.toml tables and cannot name a provider (#57357, #57307).
+- `[memory_os]` now holds a Keeper setting, so a key in it other than `facts_max_bytes` and `judge`, which `scripts/memory_os_judge_eval.py` reads, is refused when the file loads (#57357, #57307).
+- `MASC_KEEPER_MEMORY_OS_RECALL` and `MASC_KEEPER_MEMORY_OS_LIBRARIAN` are no longer read. Set `[memory_os] recall` and `[memory_os] librarian` in the workspace runtime.toml instead; the settings surface lists both as file settings that apply when the server restarts (#57396, #57307).
+- Once an owner puts a Keeper in the shared pool or takes it out, do not downgrade: an older build cannot read that authorization record (#57398).
+
+### Fresh state required
+
+- Tool-result receipts in `<base-path>/.masc/keepers/<keeper>/official-client-runtime/undelivered-tools/` carry a required `origin`, the channel of the turn whose call produced the result. A receipt written by an earlier build has the old key set: the deploy preflight refuses the install while one exists, and every request of that Keeper fails before the provider call. With the server stopped, delete `<base-path>/.masc/keepers/*/official-client-runtime/undelivered-tools/*.json`, then install (#57344).
+- The `tool_result_ready` stimulus carries the receipt's `channel`, so every store that embeds the stimulus wire moves a generation: the Keeper event queue state is `keeper.event_queue.state.v23` with the WAL `masc.keeper_event_queue.transition.v12` in `event-queue-transitions-v12.jsonl`, paused-work dispositions are `v8`, paused-work operator requests are `masc.keeper.paused-work.operator-request.v5`, and the reaction ledger is `v9`. Rows of the earlier generations are not read. With the server stopped, delete `<base-path>/.masc/keepers/*/event-queue-v19.json`, `<base-path>/.masc/keepers/*/event-queue-transitions-v11.jsonl`, `<base-path>/.masc/paused-work-dispositions-v7/` and `<base-path>/.masc/keepers/*/reaction-ledger/v8/`, then install (#57349).
+- Outstanding tool loads move to the Checkpoint Context key
+  `keeper_tool_loads_within_compaction_epoch`. Loads stored under
+  `keeper_outstanding_tool_loads` by earlier builds are not read; a Keeper that
+  had one loads the tool again. No operator action is needed (#57365).
+- Keeper canonical turn stores (`<base-path>/.masc/config/keepers/*.canonical-turns.db`) are at `user_version` 2: each row keeps who said its input (`input_speaker_json`). A store at version 1 is refused with `Schema_not_current`. With the server stopped, delete each `*.canonical-turns.db` with its `-wal`, `-shm` and `-journal` companions, then install. The rows a store holds are the turns after its last compaction (#57394).
+
+### Added
+
+- Add screenshots, files, and Markdown as published materials on Goal and Task details in the dashboard (#57013).
+- Show Open Graph cards with site names, descriptions, and thumbnails for standalone external links in Wiki, Board, and Markdown Artifacts (#57013).
+- Metrics buckets carry `input_tokens`, `output_tokens` and `cache_read_tokens`, summed from the entries their row's totals read. `GET /api/v1/runtime/metrics` gives each runtime hourly buckets and reports `bucket_minutes`; a bucket exists when a turn or a reading settled in that hour, so an hour of readings a later execution settled has tokens and no turns. The TUI's 24-hour velocity graph now draws tokens from these buckets when Efficiency has no velocity samples (#57337).
+- `GET /api/v1/runtime/resolved` lists each provider admission pool once in `provider_admission_pools`: its runtimes, its scope and its slots. A member is an Agent Core runtime that declares `max_concurrent_requests` with the operator's credential; a person's key runtime and a runtime without a declared allowance are in no pool. `snapshot` is null when no scheduler answers. The per-runtime `provider_admission` rows are unchanged, and the standing read carries no pools (#57346).
+- `manage_operator_keeper`, a PAT effect. While the PAT's owner is an Admin, the PAT reads Operator Keepers the way an Admin browser session does. With `manage_own_keeper` in the same PAT it also sends them turns and stops them. Only an Admin session can issue a PAT that names it over HTTP, and an all-effects PAT does not hold it. `masc mcp-config` adds it to the operator's PAT, which already holds `manage_own_keeper` (#57351).
+- An Admin reads what one person may do: `GET /api/v1/auth/members/<id>/access`
+  answers whether they act, every permission with the tools under it, the
+  Runtimes, Keepers and open PATs they hold, and with `?tool=<name>` whether
+  they may use that tool. Account → Members shows it under each row (#57355).
+- Dashboard: the Add-ons rack shows Keeper subscriptions. Each Keeper that
+  holds one has a jack under the modules with a cable from each module it
+  reads; a module's facts say, per output, which Keepers subscribe, where
+  each stands, and when a Keeper may not read the module or the
+  subscription names nothing the module has. An admin adds and removes a
+  subscription there; a change saves the whole configuration against the
+  revision that was read (#57363).
+- The TUI's Tasks table shows a Task whose rejection nobody has answered with a "반려됨" badge and counts its age from the rejection. The execution payload's Planning view, which the TUI reads, now keeps `unanswered_rejection` on its rows (#57369).
+- `GET /api/v1/dashboard/workspace-memory-curator` shows what the workspace memory curator is doing (reading stores, preparing a request, walking the lane, recording an answer, writing the briefing, or waiting) since when, and how its last classification pass ended; the curator's own flow does not read it (#57384).
+- A Google or GitHub sign-in that the server refuses for who is signing in (no invitation, a disabled account, a spent invitation and the other admission refusals) writes one server log line that names the refusal, for example `login: the sign-in with Google was refused: admission_refused/invitation_consumed`. The name holds no user id, external account id, invitation id or invitation token. A broken or unknown callback (400, 401, 404) is still not logged. The page text and the status codes are unchanged (#57392).
+- An owner can put their Person Keeper in the shared pool with `POST /api/v1/auth/keepers/readers` or the person MCP tool `masc_my_keeper_readers`, and take it out again. While the owner is active, every credential that can read the workspace state reads that Keeper's chats, traces, tool results and memory in full, including any secret a tool result carries. The pool only reads: sending the Keeper turns stays with the owner. Open shell output and ask follow-up streams end once their reader can no longer read the Keeper. The Keeper list names each Keeper's readers. A readers change writes no intent to the external store, so a base path restored from a backup can put back the readers of the backup (#57398).
+- The Personal Keeper config tab shows who reads the Keeper and puts it in the shared pool or takes it out. Beside the button it says that the pool reads the Keeper's chats, traces, tool results and memory in full, secrets in tool results included, and only reads. A shared Keeper shows a "공유 풀" pill in its header (#57399).
+- Dashboard: a module moves to another run from the Add-ons rack. Its
+  declaration card shows the run the file names and takes the name of
+  another; before the save it lists the modules the move joins, whether the
+  worker is replaced, the lane_output joins it loses and gains, and the
+  Keeper subscriptions that stay with the run it leaves. The move edits the
+  one `run_id` line of the file in place. A subscription left naming the old
+  run can be made to name the run the module is in (#57409).
+
+### Changed
+
+- A background `Execute` keeps the channel of the turn that started it in its request record and writes it into every receipt of the run, including one written after a restart. Results a Codex vendor turn could not receive, host results of the official-client runtimes, and schedule receipts carry their turn's channel or the schedule's stamped result destination the same way; a call with no channel records an `unrouted` origin that says why (#57344).
+- A Keeper woken by a tool result gets the channel the result's call came from as its continuation channel, as an owned job's completion does, so `keeper_surface_post` without a `channel_id` posts to the conversation that asked for the work. The waiting inventory shows that channel, and a paused-work disposition binds it (#57349).
+- A Keeper turn the scheduler runs, woken or scheduled, ends its Autonomous Trigger section with a `Reply` line: its final text stays in the operator view and is not posted to any channel. When the wake carries the channel the work came from, the line names it and, for a Discord, Slack, Telegram or iMessage origin, the `keeper_surface_post` surface that posts there without a `channel_id`. Before, a Keeper woken by a background `Execute` result answered with final text it believed reached the Discord channel that asked for the run (#57354).
+- The Members tab of the dashboard speaks plain Korean, and a Player reads as a
+  Player instead of an unknown role (#57355).
+- CLI: messages that send a person to the account workspace, and the
+  `accounts_url` of `masc login`, give `/dashboard#account` itself instead of
+  `/accounts/console`, which only redirects there (#57356).
+- The defaults of eleven Keeper size and count limits (wire capture, Keeper metrics rotation and store size, vision image bytes, dimension and output tokens, the memory facts threshold, the stage-timing ring, generated media and peer artifacts) come from the runtime.toml this build carries instead of numbers in code; a build whose file lacks one reports an error. The values are unchanged. The stage-timing ring size is read when a Keeper lane starts instead of once when the module loads, so a runtime.toml value reaches it unless a saved `keeper.stage_timing_ring_size` runtime parameter overrides it (#57357, #57307).
+- `masc inspect-file` applies the workspace runtime.toml before it reads `[vision] max_image_bytes`, so it holds a page to the same limit as the server's verifier. A runtime.toml the server would refuse now fails the inspection with the loader's reason (#57357, #57307).
+- On Agent Core lanes other than Anthropic, a deferred tool a Keeper loaded and
+  did not call stays in the tool array until the compaction epoch changes,
+  instead of leaving at the end of the turn after the one that loaded it. The
+  tool array opens every request, so the old retirement made the next turn's
+  first request miss the provider cache from its first byte. A load made while
+  the compaction store cannot be read does not outlive its turn (#57365).
+- Runtime → Quotas opens with four parts: how many runtimes can answer now (the Keeper lanes' runtimes and all runtimes, split by standing), how much each window that gates model calls has left, the last 24 hours of input tokens by hour as cache reads, new input and input that cannot be divided, and the requests each admission pool runs now. Each chart has a table view. The filter, sort and search controls, the account card grid and the 24-hour call table are gone; an account's rest line, image capability chips and the Re-auth and Open Config Key buttons are in its drawer. The paused panel counts rests only and no longer counts available runtimes (#57372).
+- The file finder for a microVM or remote_ssh Keeper (`/api/v1/workspace/files`)
+  vets each listed file by its spelling and the place the sandbox reports,
+  without asking this host where the name resolves. A sandbox Keeper's tree
+  is not on the host, and the per-file host realpath calls left a
+  12,724-file checkout answering after 74 to 88 s (#57390).
+- The defaults of eight Keeper switches (debug logging, provider wire capture, work-as-heartbeat, autonomous and reactive turns, the wiki table of contents, memory recall and the memory Librarian) come from the runtime.toml this build carries instead of literals in code; a build whose file lacks one reports an error. The values are unchanged (#57396, #57307).
+- Infra → Sandboxes leads with what needs a hand: a disk warning is the first line, with the used share as a bar, followed by a failed probe, a shim that differs from the server and SSH Keepers with no endpoint. The tiles carry one unit each: MicroVM containers over declared guests on a bar split by state, SSH pools, the Keepers bound to them, and Docker Keepers. The MicroVM tile and rows say whether a guest's container exists, as the server reports it, and no longer call such a guest running; a stopped container is listed too. The SSH session total left the tiles and stays per pool in the pool table, and the SSH counts read as unknown when the server could not read the endpoint settings. Server codes show in words with the code in a tooltip, and a code the dashboard does not know shows as written in the warning tone. A column every row agrees on, tooltip included, leaves its table and is said once above it; an empty table is one line, and the volume GC line says what the last pass counted and how long ago. The value the server does not count yet, active SSH sessions, is a quiet line instead of a warning box. Infra → Repos opens a repository's local clone path in the drawer and says a status every repository shares once above the table (#57401).
+- The refusal for a shared draft this server cannot read no longer blames its format: it says the draft file cannot be read, since a file whose name and inner id differ gets the same answer (#57414).
+- Review automation: the approval merge sweep counts an approval on the
+  current head from any account but the pull request's opener, as GitHub
+  does. It no longer drops approvals from accounts that authored or
+  committed the pull request's commits; those accounts are shared by every
+  session and say nothing about who reviewed (#57421).
+- The shared workspace memory ledger keeps the support a Keeper fact gave to a claim when the fact is molted, reading the molted facts from the Keeper's commit log; a dropped, retracted, superseded or support-lost fact still ends its support, and a Keeper whose departures cannot be read loses none (#57424).
+
+### Removed
+
+- Dashboard: the old account console bundle (`dashboard/src/accounts`, its
+  second Vite build and `assets/dashboard/accounts`) is gone; Runtime →
+  Quotas keeps the key and check readers it used. The account server no
+  longer answers `/accounts/console/assets/<path>` or
+  `/accounts/console/base.css`. `/accounts/console` still redirects to
+  `/dashboard#account`, and the account guides and CLI help now name
+  Account → Invites, Allowlist, Members and Tokens (#57356).
+
+### Fixed
+
+- The package catalog (Runtime → Add-ons → 패키지 탐색) asks the engine about
+  each installed package's pinned image when it lists, the same question
+  Attach asks. A package whose image the engine does not hold is no longer
+  shown as an installed package that fails only at Attach: it is listed
+  apart with the engine's reason, and Attach is unavailable for it in the
+  preview until the image is present. The catalog route runs one engine
+  query per container package; after the first control timeout the remaining
+  packages are reported as not asked (#57287).
+- `GET /api/v1/runtime/metrics` counts every request of an Agent Core turn for the runtime that sent it. A turn's earlier requests and every request of a failed turn were left unattributed, so a runtime's token totals and cache hit ratio read only each turn's last request. A runtime that only made failed attempts now has a row with no turns and its tokens. Each runtime row adds `reading_count` and the response adds `attributed_readings`; turn, outcome, latency and cost figures are unchanged (#57336).
+- Dashboard: a screen test of the declaration card no longer counts two
+  reads of the file that the transport may send as one request (#57363).
+- The World Memory digest orders facts within a lifecycle by most recent write instead of by fact id, a hash, so its bounded prefix is no longer an arbitrary sample when no fact is canonical (#57371).
+- Dashboard Infra → Logs installation box lists the declared installation ids, says an empty result needs the whole id, and keeps the time, level and module columns from wrapping beside a long message. (#57373)
+- A shared draft journal this build cannot decode, such as a pre-v3 draft left on disk after the v3 cut, is no longer reported as a storage outage: draft routes answer with the `draft_journal_undecodable` refusal (503) and say an operator must remove it, the save reply and the `keeper_artifact_draft` tool use the same wording, and the decode reason goes to the server log only (#57385).
+- Infra → Logs keeps log lines and Observer events in two buffers of 1,000 each, so a burst of events no longer pushes the log lines out of the timeline. Events that arrive in the same millisecond keep their arrival order with the newest on top, and a burst over 1,000 keeps its newest events. The timeline opens on log lines and shows events when chosen; the kind menu says how many entries each view holds, and the counter counts within the chosen view. When one buffer is full, ALL starts at the oldest time both kinds still hold and shows that time beside the counter; the older entries stay in LOGS and EVENTS. An empty view says which kind it lacks. Times are on the viewer's clock instead of UTC; installation rows and the entry inspector add the date (#57388).
+- A compaction anchor's intent is the newest request a person made (`Keeper_input_speaker.Person`). Before, it was the newest user message of any kind, so 46% of anchors measured on 2026-12-06 held the autonomous wake prompt instead of the request. When a compacted batch holds no person request, the intent is read from the archived atoms, newest first, instead of carrying the previous anchor's string on. Messages rebuilt from canonical turns now carry their input speaker, which they had lost (#57394).
+- After a Codex spent-usage refusal, the follow-up usage read now rests the account until the earliest time one spent limit has room again (per limit the latest reset of its spent windows), instead of only updating the operator table; lanes stop calling an account spent for the week every few minutes. HTTP 403/429 refusal reads use the same rule when several limits are spent, instead of falling back to the hard-quota rest (#57406).
+- A Keeper request refused for size is resent with a shorter range, and the compaction anchor that rides ahead of it is now budgeted by the smaller of the declared window and the refused request's size. Before, the anchor took a quarter of the declared window and quoted the dropped turn's text back in, so the shorter resend was refused again (#57416).
+- Infra → Sandboxes and the TUI's Infra screen count a MicroVM guest as running only when the container list says it runs. The list keeps stopped containers, and every listed guest used to count as running: the sandboxes answer now writes presence `running` or `stopped` from the listing state, `present` only for a guest listed in another state or without one, and `microvm_running` counts running guests. The dashboard's MicroVM tile says the count is unknown, not 0, while the list has not been read for a guest. A remote_ssh Keeper naming an endpoint the settings do not declare used to vanish from the answer; it is now listed in `ssh_unbound_keepers` with `binding_state` `endpoint_unknown` and the endpoint it names, and the dashboard shows it among the SSH Keepers outside every pool. The answer reads a Keeper's endpoint as dispatch does, trimmed and with a blank one read as none (#57444).
+- The dashboard's disk warning follows the server's judgement. The top bar pill, the first line on Infra → Sandboxes and the storage card's badge and bar color no longer use screen-side thresholds on the used share (80% and 90%); a disk the server, which judges by free space, calls fine is shown as fine at any used share, and a critical color now means the server said critical. A judgement the dashboard does not know, or a missing one, reads as 디스크 상태 미확인. On Infra → Repos and Infra → Sandboxes, a table keeps its sort, scroll and focus when a column every row agrees on folds above it or comes back; a sort on the folded column returns to the table's opening order and stays there when the column returns. A table sorted by a column whose values arrive later, such as open PRs, now sorts by the arrived values (#57447).
+
+### Documentation
+
+- RFC `a-request-part-sits-where-its-change-rate-fits` adds §3.7: on Agent Core
+  lanes other than Anthropic the tool array changes only when the window front
+  moves; loads, Skill names and deferred-tool names that change in between
+  travel as a change block at the end of the request. It records the
+  2026-12-05 measurement (§1.7) and decision D6 (#57362).
+
+### Internal
+
+- Move the 45 branches of the TUI's `apply_http_reply` that handle 23 knowledge reply constructors (the board feed and threads, sub-boards, wiki pages, artifacts, World Memory, memory diffs, the memory internals, facts and activity of one Keeper, the fleet's memory health, and memory actions) out of `update_http.ml` into a new module, `Update_http_knowledge`, with one function per constructor. The `on_knowledge` lens moves with them. `apply_http_reply` keeps one branch per constructor that calls the new function, and the rest of the file is byte for byte the same. Behaviour does not change (#57348).
+- Move the 27 helpers that the TUI's key and slash reducers use to look up what an action applies to (the Keeper, lane, post, artifact or wardrobe, and values derived from them) out of `update_actions.ml` into a new module, `Update_action_reads`. `update_actions.ml` opens the module, and the rest of the file is byte for byte the same. `Update_input` calls `flow_pager_keeper` and `active_wardrobe_target` from the new module. Behaviour does not change (#57377).
+- Move the 22 helpers that open a form for the operator (goal, task, wiki, memory act, fusion, runtime lane, board comment, Keeper lifecycle, add-on attach and ask, harness overrule, connector, runtime assignment and setup) out of the TUI's `update_actions.ml` into a new module, `Update_action_modals`. `update_actions.ml` opens the module, and the rest of the file is byte for byte the same. `Update_input` calls `open_setup_account_key_modal` from the new module. Behaviour does not change (#57379).
+- Move the remaining 46 helpers of the TUI's key and slash reducers (file peek, runtime choice, settings, artifact stepping, goal transitions, board votes and pins, personal memory retraction, Keeper interrupt and lifecycle requests, unbind, tools mode, and the toasts that refuse an action) out of `update_actions.ml` into a new module, `Update_action_steps`. `update_actions.ml` now holds its opens and the reducers, 8,293 lines where it had 10,379 before #57377, and its interface exports `execute_action` and `execute_slash` only. `Update_input` calls seven helpers from the new module. Behaviour does not change (#57380).
+- Comments in the log ring, the Keeper tool trail, the Keeper config response and the telemetry route, and one row of `docs/LOGGING.md`, no longer name dashboard files and symbols that were removed (`schemas/logs.ts`, `tool-call-shared.ts`, `normalizeKeeperConfig`, `observatory.ts`). They name the reader that exists or drop the claim. The log ring test no longer checks that three removed legacy keys stay absent (#57391).
+- The coding eval harness sets memory recall and the Librarian for context-recovery cases with `masc config set` in its config copy, before the experiment inputs are frozen, instead of exporting the two environment variables (#57396, #57307).
+- Dashboard: delete the Keeper config response types, which no dashboard code reads because nothing calls `GET /api/v1/keepers/<name>/config` (`KeeperConfig` and 26 declarations only it reached), the unused `UNKNOWN_SANDBOX_PROFILE` and `UNKNOWN_NETWORK_MODE` placeholders, and five sandbox profile helpers nothing calls. The `SandboxProfile` comments no longer name the removed option list (#57404).
+- Move the 41 branches of the TUI's `apply_http_reply` that handle 24 work reply constructors (planning goals, the planning snapshot and backlog, verifications with one verification's evidence, summary, specs and TLC results, schedules with their page and run history, asks, held tool approvals with one approval's decision, approval modes and late approval attempts, shop receipts and Keeper items, the candle ledger, work mutations, harness health and its start, the gate snapshot and gate mutations) out of `update_http.ml` into a new module, `Update_http_work`, with one function per constructor. The `on_work` lens and the two helpers only those branches call, `fail_decision_post` and `verification_evidence_matches_active`, move with them. `apply_http_reply` keeps one branch per constructor that calls the new function, and the rest of the file is byte for byte the same. Behaviour does not change (#57426).
+
 ## [0.83.41] - 2026-12-05
 
 ### Added

@@ -1,6 +1,6 @@
 import { bindArrangementPort } from './arrangement-port.mjs'
 import { arrangementPanel } from './arrangement-panel.mjs'
-import { selectionBar, selectionSpan, proposalAudition } from './proposal-audition.mjs'
+import { barsSelection, selectionBar, selectionSpan, proposalAudition } from './proposal-audition.mjs'
 import { keeperAccessPanel } from './keeper-access.mjs'
 import { pianoRoll, pitchName, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks, stepOccupancy, editOverlaps, tieTarget } from './piano-roll.mjs'
 
@@ -219,6 +219,11 @@ export function mountStudio(host, bridge) {
       return span ? span.firstBar + '–' + span.lastBar + '마디' : ''
     },
     stopAudition: stopTake,
+    // A Cubase song's audio tracks with events, any of which a request can
+    // take as its source.
+    audioTracks: async target => (await bridge.command({ op: 'arrangement', id: target.id }))
+      .tracks.filter(t => t.kind === 'Audio' && t.events.length).map(({ index, name }) => ({ index, name: name || '오디오 ' + (index + 1) })),
+    barsRange: (first, last) => song ? barsSelection(song, first, last, maxTick) : null,
     audition: async (row, proposed) => {
       if (busy || dirty() || row.expected_revision !== song.revision || row.project_id !== song.id)
         throw new Error('제안의 저장본을 열어 미리 들어주세요.')

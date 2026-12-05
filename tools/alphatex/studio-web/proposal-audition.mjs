@@ -24,6 +24,23 @@ export function selectionSpan(song, anchorTick, focusTick, horizon) {
   return { startTick: first.startTick, endTick: last.endTick, firstBar: first.bar, lastBar: last.bar }
 }
 
+// Bars [first, last], counted from 1 under the song's time signatures, as a
+// selection; null past the song's end or across a bar line between ticks.
+// For songs without Guitar Pro score bars.
+export function barsSelection(song, first, last, horizon) {
+  if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last < first) return null
+  try {
+    const segments = meterSegments(song.meters)
+    for (let tick = 0, bar = 1, startTick = 0; tick < horizon; bar++) {
+      const { end } = barSpan(tick, segments, song.ppq)
+      if (bar === first) startTick = tick
+      if (bar === last) return { startTick, endTick: end, firstBar: first, lastBar: last }
+      tick = end
+    }
+  } catch { return null }
+  return null
+}
+
 export function proposalAudition(bridge) {
   let current = null
   function stop() {
@@ -43,7 +60,8 @@ export function proposalAudition(bridge) {
     // tracks. The candidate is transient and must be audible even in solo.
     const all = [...parts, ...song.tracks], soloed = all.some(track => track.solo)
     const audibleTracks = new Set(mix ?? all.filter(track => !track.muted && (!soloed || track.solo)).map(track => track.id))
-    audibleTracks.add(proposal.part_id)
+    // An audio track of a Cubase project is a source Studio cannot play.
+    if (proposal.part_id !== undefined) audibleTracks.add(proposal.part_id)
     if (proposed) {
       const { new_part, channel, notes } = proposal
       const id = crypto.randomUUID()

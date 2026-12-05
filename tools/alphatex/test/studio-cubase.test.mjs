@@ -65,10 +65,12 @@ test('a Cubase project becomes backing MIDI of the notes it plays, layered where
   assert.deepEqual(conductor.filter(e => e[2] === 0x51).map(e => e[0]), [0])
   assert.deepEqual([name(keys), name(layer), name(kit)], ['Keys', 'Keys (2)', 'Kit'])
   // Part start minus offset plus the note's own start; only the window plays.
-  // Source tracks take channels from the top down; drums take channel 10.
+  // Source tracks take channels from the top down; drums take channel 10 on
+  // MIDI port 1, apart from the port 0 that added parts play on.
   assert.deepEqual(noteOns(keys).map(e => [e[0], e[1], e[2], e[3]]), [[1920, 0x9f, 60, 100], [2400, 0x9f, 64, 1]])
   assert.deepEqual(noteOns(layer).map(e => [e[0], e[1], e[2]]), [[2160, 0x9e, 60]])
   assert.deepEqual(noteOns(kit).map(e => [e[0], e[1], e[2]]), [[0, 0x99, 36]])
+  assert.deepEqual([keys, kit].map(events => events.find(e => e[1] === 'meta' && e[2] === 0x21)?.[3] ?? null), [null, [1]])
   // 2400.4 + 100.2 ends at 2500.6, the nearest whole tick 2501.
   assert.equal(keys.find(e => e[1] === 0x8f && e[2] === 64)[0], 2501)
 })

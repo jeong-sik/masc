@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { encodeMidiFile, importMidiSource, midiSourcePattern, tempoEvent } from '../midi-source.mjs'
 import { studioCommand } from '../studio-command.mjs'
-import { selectionBar, selectionSpan, proposalAudition } from '../studio-web/proposal-audition.mjs'
+import { barsSelection, selectionBar, selectionSpan, proposalAudition } from '../studio-web/proposal-audition.mjs'
 
 test('selects a performed GP occurrence or MIDI bars, including silence after the last MIDI note', () => {
   const song = { ppq: 480, meters: [{ tick: 2400, numerator: 3, denominator: 8 }] }
@@ -14,6 +14,14 @@ test('selects a performed GP occurrence or MIDI bars, including silence after th
   assert.equal(selectionSpan({ ppq: 1, meters: [{ tick: 0, numerator: 1, denominator: 8 }] }, 0, 2, 3), null)
   song.bars = [{ tick: 0, end: 240, index: 0 }, { tick: 240, end: 2160, index: 1 }, { tick: 2160, end: 2400, index: 0 }]
   assert.deepEqual(selectionBar(song, 2400, 2400), { startTick: 2160, endTick: 2400, bar: 1 })
+})
+
+test('bars counted by number give their ticks under the time signatures, within the song', () => {
+  // 4/4 for two bars, then 3/4.
+  const song = { ppq: 480, meters: [{ tick: 0, numerator: 4, denominator: 4 }, { tick: 3840, numerator: 3, denominator: 4 }] }
+  assert.deepEqual(barsSelection(song, 2, 3, 10000), { startTick: 1920, endTick: 5280, firstBar: 2, lastBar: 3 })
+  assert.equal(barsSelection(song, 1, 9, 5000), null)
+  for (const [first, last] of [[0, 1], [3, 2], [1.5, 2]]) assert.equal(barsSelection(song, first, last, 10000), null)
 })
 
 test('auditions a saved range with the entering guitar, exact tempo changes and a transient bass, without saving', async () => {
@@ -54,6 +62,13 @@ test('auditions a saved range with the entering guitar, exact tempo changes and 
     assert(synths[1].midi.events.some(event => event.bytes?.[0] === 0xc1 && event.bytes[1] === 34))
     assert.deepEqual(synths[1].playbackRange, { startTick: 0, endTick: 70 })
     assert.equal(synths[1].isLooping, true)
+    // A request whose source is a Cubase audio track names no MIDI track;
+    // the song and a drum proposal still play.
+    const { part_id: _source, ...fromAudio } = proposal
+    const drums = { ...fromAudio, track_index: 1, new_part: { name: 'Drums', percussion: true }, channel: 9 }
+    assert.equal(await audition.play({ song, proposal: drums, proposed: false, audibleTracks: [song.tracks[0].id] }), true)
+    assert.equal(await audition.play({ song, proposal: drums, proposed: true }), true)
+    assert(synths.at(-1).midi.notes.some(n => n.channel === 9 && n.pitch === 40))
     stop.abort()
     assert.equal(synths[1].stopped, true)
     assert.equal((await studioCommand(root, { op: 'open', id: song.id })).revision, song.revision)

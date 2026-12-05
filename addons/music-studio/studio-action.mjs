@@ -107,6 +107,18 @@ async function readWaveform(id, revision, action) {
   return { ...levels, track: { ...levels.track, name: display(levels.track.name ?? '') },
     unread: page(levels.unread, action.unread_offset ?? 0, ({ file, status }) => ({ file: display(file), status })) }
 }
+// An audio track of a Cubase project as an arrangement source: its events
+// over the range, with the timing there. The Keeper reads its sound with
+// music_read_waveform.
+async function audioSource(doc, action) {
+  if (doc.kind !== 'cubase') throw new Error('Audio tracks are sources only in Cubase projects')
+  const arrangement = await run({ op: 'arrangement', id: doc.id, revision: doc.revision })
+  const track = arrangement.tracks[action.track_index]
+  if (track?.kind !== 'Audio') throw new Error('Choose an audio track from inspect')
+  const { events } = readEvents(arrangement, { track_index: action.track_index, start_tick: action.start_tick, end_tick: action.end_tick, offset: action.offset })
+  return { id: doc.id, revision: doc.revision, track: { index: track.index, name: display(track.name), kind: track.kind },
+    ppq: doc.ppq, ...rangeTiming(doc, action), events }
+}
 function phraseDraft(doc, action) {
   const notes = action.kind === 'add_note' ? [noteFields(action)] : action.notes.map(noteFields)
   const save = { op: 'save', id: doc.id, revision: action.revision }
@@ -176,6 +188,7 @@ async function dispatch(action) {
     }
     if (doc.kind === 'audio') throw new Error('MIDI notes require a MIDI track')
     if (action.kind === 'arrangement_source' && doc.id.startsWith('native-')) throw new Error('Save as a Studio project to arrange a native MIDI source')
+    if (action.kind === 'arrangement_source' && action.track_index !== undefined) return { status: 'confirmed', result: await audioSource(doc, action) }
     if (action.kind === 'read_notes' || action.kind === 'arrangement_source') return { status: 'confirmed', result: readNotes(doc, action) }
     if (!['add_note', 'add_phrase', 'validate_phrase', 'apply_phrase'].includes(action.kind)) throw new Error('Unknown Studio action')
     const { save, partId, count } = phraseDraft(doc, action)

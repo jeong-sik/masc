@@ -576,6 +576,10 @@ let task_canonical_goal_id goal_task_index (task : Masc_domain.task) =
 
 (* The fields of [task_json], so a caller can put more fields in front of them
    without taking the object apart. *)
+(* A Task row's keys are named through [Shared_types.Task_row_key]: the view
+   filter and the TUI read the same list. *)
+let row_key = Shared_types.Task_row_key.to_string
+
 let task_fields ~goal_task_index (task : Masc_domain.task) =
   let fields =
     match Masc_domain.task_to_yojson task with
@@ -583,19 +587,24 @@ let task_fields ~goal_task_index (task : Masc_domain.task) =
     | _ -> []
   in
   let fields =
-    assoc_upsert fields "assignee" (Json_util.string_opt_to_json (task_assignee task))
+    assoc_upsert
+      fields
+      (row_key Assignee)
+      (Json_util.string_opt_to_json (task_assignee task))
   in
-  let fields = assoc_upsert fields "updated_at" (`String (task_updated_at task)) in
+  let fields =
+    assoc_upsert fields (row_key Updated_at) (`String (task_updated_at task))
+  in
   let fields =
     assoc_upsert
       fields
-      "goal_id"
+      (row_key Goal_id)
       (Json_util.string_opt_to_json (task_canonical_goal_id goal_task_index task))
   in
   let fields =
     match task_completed_at task with
-    | Some timestamp -> assoc_upsert fields "completed_at" (`String timestamp)
-    | None -> List.remove_assoc "completed_at" fields
+    | Some timestamp -> assoc_upsert fields (row_key Completed_at) (`String timestamp)
+    | None -> List.remove_assoc (row_key Completed_at) fields
   in
   fields
 ;;
@@ -633,8 +642,8 @@ let task_list_fields ~goal_task_index (task : Masc_domain.task) =
     let preview = String_util.utf8_prefix
       ~max_bytes:task_description_preview_bytes task.description in
     let revision = cached_task_description_sha256 task.description in
-    ("detail_level", `String "summary")
-    :: ("description_revision", `String revision)
+    (row_key Detail_level, `String "summary")
+    :: (row_key Description_revision, `String revision)
     :: task_fields ~goal_task_index {task with description = preview}
 ;;
 
@@ -642,15 +651,16 @@ let task_list_fields ~goal_task_index (task : Masc_domain.task) =
    with it, and a row is one of hundreds. *)
 let unanswered_rejection_json rejection =
   let fields ~delivery (rejection : Masc_domain.pending_completion_rejection) =
+    let key = Shared_types.Unanswered_rejection_key.to_string in
     `Assoc
-      [ "verification_id", `String rejection.verification_id
-      ; ( "authority"
+      [ key Verification_id, `String rejection.verification_id
+      ; ( key Authority
         , `Assoc
             [ "kind", `String (Masc_domain.completion_authority_kind rejection.authority)
             ; "actor", `String (Masc_domain.completion_authority_actor rejection.authority)
             ] )
-      ; "committed_at", `String rejection.committed_at
-      ; "delivery", `String (Shared_types.Completion_rejection_delivery.to_string delivery)
+      ; key Committed_at, `String rejection.committed_at
+      ; key Delivery, `String (Shared_types.Completion_rejection_delivery.to_string delivery)
       ]
   in
   match rejection with
@@ -678,7 +688,7 @@ let task_list_rows ~goal_task_index ~unanswered_rejections tasks =
        in
        `Assoc
          (task_list_fields ~goal_task_index task
-          @ [ "unanswered_rejection", unanswered_rejection ]))
+          @ [ row_key Unanswered_rejection, unanswered_rejection ]))
     tasks
 ;;
 

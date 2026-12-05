@@ -93,6 +93,75 @@ let test_uuid_v7_clock_clamps_wall_clock_rollback () =
 (* Suite                                                         *)
 (* ──────────────────────────────────────────────────────────── *)
 
+
+(* ──────────────────────────────────────────────────────────── *)
+(* Task_row_key                                                  *)
+(* ──────────────────────────────────────────────────────────── *)
+
+module K = Shared_types.Task_row_key
+
+let test_task_row_key_names_read_back () =
+  List.iter
+    (fun key ->
+      check bool
+        (K.to_string key ^ " reads back as its own key")
+        true
+        (K.of_string (K.to_string key) = Some key))
+    K.all
+
+let test_task_row_key_names_are_distinct () =
+  let names = List.map K.to_string K.all in
+  check int "no two keys share a name" (List.length names)
+    (List.length (List.sort_uniq String.compare names))
+
+let test_task_row_key_refuses_other_names () =
+  List.iter
+    (fun name ->
+      check bool (Printf.sprintf "%S is not a Task row key" name) true
+        (K.of_string name = None))
+    [ ""; "ID"; "task_status"; "intent"; " id" ]
+
+(* The backlog on disk and the Dashboard read these exact names. A rename
+   here changes the stored format, so the names are pinned as text. *)
+let test_task_row_key_wire_names () =
+  check (list string) "the names, in the order of the type"
+    [ "id"; "title"; "description"; "status"; "priority"; "files"
+    ; "created_at"; "created_by"; "predecessor_task_id"; "contract"
+    ; "execution_links"; "handoff_context"; "cycle_count"; "assignee"
+    ; "claimed_at"; "started_at"; "submitted_at"; "verification_id"
+    ; "completed_at"; "notes"; "cancelled_by"; "cancelled_at"; "reason"
+    ; "updated_at"; "goal_id"; "detail_level"; "description_revision"
+    ; "unanswered_rejection" ]
+    (List.map K.to_string K.all)
+
+(* ──────────────────────────────────────────────────────────── *)
+(* Completion_rejection_delivery                                 *)
+(* ──────────────────────────────────────────────────────────── *)
+
+module D = Shared_types.Completion_rejection_delivery
+
+let test_rejection_delivery_words () =
+  check (list string) "the two words a Task row carries"
+    [ "awaiting_delivery"; "delivered" ]
+    (List.map D.to_string [ D.Awaiting_delivery; D.Delivered ]);
+  List.iter
+    (fun delivery ->
+      check bool "a word reads back as its own value" true
+        (D.of_string (D.to_string delivery) = Some delivery))
+    [ D.Awaiting_delivery; D.Delivered ];
+  check bool "another word is refused" true (D.of_string "read" = None)
+
+(* ──────────────────────────────────────────────────────────── *)
+(* Unanswered_rejection_key                                      *)
+(* ──────────────────────────────────────────────────────────── *)
+
+module U = Shared_types.Unanswered_rejection_key
+
+let test_unanswered_rejection_key_wire_names () =
+  check (list string) "the keys of a row's unanswered rejection"
+    [ "verification_id"; "authority"; "committed_at"; "delivery" ]
+    (List.map U.to_string [ U.Verification_id; U.Authority; U.Committed_at; U.Delivery ])
+
 let () =
   Random.self_init ();
   run "Shared_types" [
@@ -108,5 +177,17 @@ let () =
       test_case "burst is monotonic" `Quick test_artifact_id_burst_is_monotonic;
       test_case "wall-clock rollback is clamped" `Quick
         test_uuid_v7_clock_clamps_wall_clock_rollback;
+    ];
+    "Task_row_key", [
+      test_case "names read back" `Quick test_task_row_key_names_read_back;
+      test_case "names are distinct" `Quick test_task_row_key_names_are_distinct;
+      test_case "other names are refused" `Quick test_task_row_key_refuses_other_names;
+      test_case "wire names" `Quick test_task_row_key_wire_names;
+    ];
+    "Completion_rejection_delivery", [
+      test_case "words" `Quick test_rejection_delivery_words;
+    ];
+    "Unanswered_rejection_key", [
+      test_case "wire names" `Quick test_unanswered_rejection_key_wire_names;
     ];
   ]

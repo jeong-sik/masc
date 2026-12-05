@@ -316,41 +316,46 @@ let task_status_is_done = function
 let valid_task_status_strings =
   List.map Task_status_tag.to_string Task_status_tag.all
 
+(* A stored Task's keys are named through [Shared_types.Task_row_key]: the
+   execution payload's view filter and the TUI read the same list, so a key
+   is spelled once. *)
+let row_key = Shared_types.Task_row_key.to_string
+
 (* Manual yojson conversion for task_status (sum type with records) *)
 let task_status_to_yojson status =
   let fields = match status with
   | Todo -> []
   | Claimed { assignee; claimed_at } ->
       [
-        ("assignee", `String assignee);
-        ("claimed_at", `String claimed_at);
+        (row_key Assignee, `String assignee);
+        (row_key Claimed_at, `String claimed_at);
       ]
   | InProgress { assignee; started_at } ->
       [
-        ("assignee", `String assignee);
-        ("started_at", `String started_at);
+        (row_key Assignee, `String assignee);
+        (row_key Started_at, `String started_at);
       ]
   | Done { assignee; completed_at; notes } ->
       [
-        ("assignee", `String assignee);
-        ("completed_at", `String completed_at);
-        ("notes", Json_util.string_opt_to_json notes);
+        (row_key Assignee, `String assignee);
+        (row_key Completed_at, `String completed_at);
+        (row_key Notes, Json_util.string_opt_to_json notes);
       ]
   | AwaitingVerification { assignee; started_at; submitted_at; verification_id } ->
       [
-        ("assignee", `String assignee);
-        ("started_at", `String started_at);
-        ("submitted_at", `String submitted_at);
-        ("verification_id", `String verification_id);
+        (row_key Assignee, `String assignee);
+        (row_key Started_at, `String started_at);
+        (row_key Submitted_at, `String submitted_at);
+        (row_key Verification_id, `String verification_id);
       ]
   | Cancelled { cancelled_by; cancelled_at; reason } ->
       [
-        ("cancelled_by", `String cancelled_by);
-        ("cancelled_at", `String cancelled_at);
-        ("reason", Json_util.string_opt_to_json reason);
+        (row_key Cancelled_by, `String cancelled_by);
+        (row_key Cancelled_at, `String cancelled_at);
+        (row_key Reason, Json_util.string_opt_to_json reason);
       ]
   in
-  `Assoc (("status", `String (task_status_to_string status)) :: fields)
+  `Assoc ((row_key Status, `String (task_status_to_string status)) :: fields)
 
 let task_status_of_yojson json =
   let req key = Json_util.get_string_with_default json ~key ~default:"" in
@@ -368,21 +373,21 @@ let task_status_of_yojson json =
          Error (Printf.sprintf "%s %s must be RFC 3339, got %S" status key value))
   in
   try
-    match Task_status_tag.of_string (req "status") with
+    match Task_status_tag.of_string (req (row_key Status)) with
     | Some Task_status_tag.Todo -> Ok Todo
     | Some Task_status_tag.Claimed ->
         Result.map
-          (fun claimed_at -> Claimed { assignee = req "assignee"; claimed_at })
-          (clock ~status:"claimed" "claimed_at")
+          (fun claimed_at -> Claimed { assignee = req (row_key Assignee); claimed_at })
+          (clock ~status:"claimed" (row_key Claimed_at))
     | Some Task_status_tag.In_progress ->
         Result.map
-          (fun started_at -> InProgress { assignee = req "assignee"; started_at })
-          (clock ~status:"in_progress" "started_at")
+          (fun started_at -> InProgress { assignee = req (row_key Assignee); started_at })
+          (clock ~status:"in_progress" (row_key Started_at))
     | Some Task_status_tag.Done ->
         Result.map
           (fun completed_at ->
-            Done { assignee = req "assignee"; completed_at; notes = opt "notes" })
-          (clock ~status:"done" "completed_at")
+            Done { assignee = req (row_key Assignee); completed_at; notes = opt (row_key Notes) })
+          (clock ~status:"done" (row_key Completed_at))
     | Some Task_status_tag.Awaiting_verification ->
         (* A submission has one meaning: completion. A row carrying another
            intent must not be silently reinterpreted on a direct server start
@@ -393,24 +398,24 @@ let task_status_of_yojson json =
         in
         if has_intent then Error "awaiting_verification does not accept intent"
         else
-        (match clock ~status:"awaiting_verification" "started_at",
-               clock ~status:"awaiting_verification" "submitted_at" with
+        (match clock ~status:"awaiting_verification" (row_key Started_at),
+               clock ~status:"awaiting_verification" (row_key Submitted_at) with
          | Error detail, _ | Ok _, Error detail -> Error detail
          | Ok started_at, Ok submitted_at ->
            Ok
              (AwaitingVerification
-                { assignee = req "assignee"
+                { assignee = req (row_key Assignee)
                 ; started_at
                 ; submitted_at
-                ; verification_id = req "verification_id"
+                ; verification_id = req (row_key Verification_id)
                 }))
     | Some Task_status_tag.Cancelled ->
         Result.map
           (fun cancelled_at ->
             Cancelled
-              { cancelled_by = req "cancelled_by"; cancelled_at; reason = opt "reason" })
-          (clock ~status:"cancelled" "cancelled_at")
-    | None -> Error ("Unknown task status: " ^ req "status")
+              { cancelled_by = req (row_key Cancelled_by); cancelled_at; reason = opt (row_key Reason) })
+          (clock ~status:"cancelled" (row_key Cancelled_at))
+    | None -> Error ("Unknown task status: " ^ req (row_key Status))
   with e -> Error (Printexc.to_string e)
 
 (** Task execution links - tie task state to runtime evidence producers *)
@@ -598,26 +603,26 @@ let task_last_transition_at (task : task) =
 let task_to_yojson t =
   let status_json = task_status_to_yojson t.task_status in
   let base = [
-    ("id", `String t.id);
-    ("title", `String t.title);
-    ("description", `String t.description);
-    ("priority", `Int t.priority);
-    ("files", `List (List.map (fun s -> `String s) t.files));
-    ("created_at", `String t.created_at);
+    (row_key Id, `String t.id);
+    (row_key Title, `String t.title);
+    (row_key Description, `String t.description);
+    (row_key Priority, `Int t.priority);
+    (row_key Files, `List (List.map (fun s -> `String s) t.files));
+    (row_key Created_at, `String t.created_at);
   ] in
   let with_created_by = match t.created_by with
     | None -> base
-    | Some created_by -> base @ [("created_by", `String created_by)]
+    | Some created_by -> base @ [(row_key Created_by, `String created_by)]
   in
   (* Omitted when no predecessor exists. *)
   let with_predecessor = match t.predecessor_task_id with
     | None -> with_created_by
-    | Some p -> with_created_by @ [("predecessor_task_id", `String p)]
+    | Some p -> with_created_by @ [(row_key Predecessor_task_id, `String p)]
   in
   let with_contract = match t.contract with
     | None -> with_predecessor
     | Some contract ->
-        with_predecessor @ [ ("contract", task_contract_to_yojson contract) ]
+        with_predecessor @ [ (row_key Contract, task_contract_to_yojson contract) ]
   in
   (* Omitted while unlinked, so a task carries the key only once an execution
      claimed it. *)
@@ -626,20 +631,20 @@ let task_to_yojson t =
     | { operation_id = None; session_id = None } -> with_contract
     | links ->
         with_contract
-        @ [ ("execution_links", task_execution_links_to_yojson links) ]
+        @ [ (row_key Execution_links, task_execution_links_to_yojson links) ]
   in
   let with_handoff_context = match t.handoff_context with
     | None -> with_execution_links
     | Some handoff_context ->
         with_execution_links
         @
-        [ ( "handoff_context",
+        [ ( row_key Handoff_context,
             stored_handoff_context_to_yojson handoff_context ) ]
   in
   (* A zero cycle count is the implicit initial state. *)
   let with_cycle_count =
     if t.cycle_count = 0 then with_handoff_context
-    else with_handoff_context @ [("cycle_count", `Int t.cycle_count)]
+    else with_handoff_context @ [(row_key Cycle_count, `Int t.cycle_count)]
   in
   (* Merge status fields into task *)
   match status_json with
@@ -652,13 +657,13 @@ let task_to_yojson t =
    fields so a 50-row listing stays a few KB. *)
 let task_compact_to_yojson t =
   let base = [
-    ("id", `String t.id);
-    ("title", `String t.title);
-    ("priority", `Int t.priority);
-    ("created_at", `String t.created_at);
+    (row_key Id, `String t.id);
+    (row_key Title, `String t.title);
+    (row_key Priority, `Int t.priority);
+    (row_key Created_at, `String t.created_at);
   ] in
   match task_status_to_yojson t.task_status with
-  | `Assoc status_fields -> `Assoc (base @ List.remove_assoc "notes" status_fields)
+  | `Assoc status_fields -> `Assoc (base @ List.remove_assoc (row_key Notes) status_fields)
   | _ -> `Assoc base
 
 let task_of_yojson json =
@@ -667,33 +672,33 @@ let task_of_yojson json =
   let member key = Json_util.assoc_member_opt key json in
   let m key = Option.value ~default:`Null (Json_util.assoc_member_opt key json) in
   try
-    let id = req "id" in
-    let title = req "title" in
-    let description = opt "description" |> Option.value ~default:"" in
-    let priority = Json_util.get_int json "priority" |> Option.value ~default:3 in
-    let files = Json_util.get_string_list json "files" in
-    let created_at = req "created_at" in
-    let created_by = opt "created_by" in
+    let id = req (row_key Id) in
+    let title = req (row_key Title) in
+    let description = opt (row_key Description) |> Option.value ~default:"" in
+    let priority = Json_util.get_int json (row_key Priority) |> Option.value ~default:3 in
+    let files = Json_util.get_string_list json (row_key Files) in
+    let created_at = req (row_key Created_at) in
+    let created_by = opt (row_key Created_by) in
     (* The predecessor link is optional. *)
-    let predecessor_task_id = opt "predecessor_task_id" in
+    let predecessor_task_id = opt (row_key Predecessor_task_id) in
     let contract_result =
-      match member "contract" with
+      match member (row_key Contract) with
       | None | Some `Null -> Ok None
       | Some contract_json ->
         Result.map Option.some (task_contract_of_yojson contract_json)
     in
     let execution_links_result =
-      match member "execution_links" with
+      match member (row_key Execution_links) with
       | None -> Ok no_execution_links
       | Some links_json -> task_execution_links_of_yojson links_json
     in
     (* A present value the decoder refuses stays on the task as
        [Handoff_unreadable], so the next backlog write keeps it (#38219). *)
-    let handoff_context = match m "handoff_context" with
+    let handoff_context = match m (row_key Handoff_context) with
       | `Null -> None
       | handoff_json -> Some (stored_handoff_context_of_yojson handoff_json)
     in
-    let cycle_count = Json_util.get_int json "cycle_count" |> Option.value ~default:0 in
+    let cycle_count = Json_util.get_int json (row_key Cycle_count) |> Option.value ~default:0 in
     match
       contract_result, execution_links_result,
       task_status_of_yojson json

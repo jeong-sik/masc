@@ -38,6 +38,7 @@ import {
 import { pushShellToast } from '../../shell/shell-state'
 import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, type PackagePreview } from './addon-attach'
 import { decodeLaneAddonsPayload } from './addon-configuration'
+import { AddonDeclarationCard } from './addon-declaration-card'
 import { rackOf } from './addon-rack'
 import { AddonModuleFacts, AddonRackView } from './addon-rack-view'
 import { actionSchemaOf, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
@@ -749,6 +750,15 @@ export function AddonsTab(props: WorkspaceViewProps) {
       `}
 
       ${selectedModule !== null && rack !== null && html`<${AddonModuleFacts} module=${selectedModule} rack=${rack} />`}
+
+      ${selectedModule !== null && selectedModule.sourcePath !== null && selectedModule.enabled !== null && canAdminAddons && html`
+        <${AddonDeclarationCard}
+          key=${`${epoch}:${selectedModule.id}`}
+          sourcePath=${selectedModule.sourcePath}
+          enabled=${selectedModule.enabled}
+          onSaved=${() => void loadAddons('manual')}
+        />
+      `}
 
       ${selectedInstance && html`
         <div class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', background: 'var(--bg-2)' }}>

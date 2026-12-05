@@ -1633,6 +1633,92 @@ describe('workspaces/runtime', () => {
     expect(await joinOf('alone')).toBe('other_run')
   })
 
+  it('reads, edits and saves the declaration of the picked module, and switches it off from the file as it is now', async () => {
+    const path = '/cfg/lane-addons/quiz.toml'
+    const revisionOf = (text: string) =>
+      (text.includes('elsewhere') ? 'd' : text.includes('edited') ? 'b' : text.includes('enabled = false') ? 'c' : 'a').repeat(64)
+    const documentOf = (text: string) => ({
+      file_name: 'quiz.toml', source_path: path, source_text: text, source_revision: revisionOf(text),
+      desired_revision: 'rev-quiz', validation: { valid: true, messages: [] },
+    })
+    let stored = 'id = "quiz"\nenabled = true\nrun_id = "quiz"\n'
+    const reads: string[] = []
+    const saves: Record<string, unknown>[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons/declaration')) {
+        if (init?.method === 'POST') {
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>
+          saves.push(body)
+          stored = String(body.source_text)
+          return jsonResponse({ document: documentOf(stored), write: { state: 'saved', durability: 'durable', detail: null }, application: 'pending_reconciliation' })
+        }
+        reads.push(url)
+        return jsonResponse(documentOf(stored))
+      }
+      if (url === '/api/v1/lane-addons') return jsonResponse({
+        configuration: {
+          directory: '/cfg/lane-addons', complete: true, issues: [],
+          declarations: [{ id: 'quiz', source_path: path, enabled: true, instance_id: null, desired_revision: 'rev-quiz', application: { kind: 'inactive' } }],
+        },
+        instances: [], rows: [], coverage: [],
+      })
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const card = await vi.waitFor(() => {
+      const found = container.querySelector('[data-testid="addon-declaration"]')
+      expect(found).not.toBeNull()
+      return found!
+    })
+    const button = (label: string) => Array.from(card.querySelectorAll('button')).find((entry) => entry.textContent?.trim() === label)!
+    const power = () => card.querySelector<HTMLButtonElement>('[data-testid="addon-declaration-power"]')!
+    const readPath = `/api/v1/lane-addons/declaration?source_path=${encodeURIComponent(path)}`
+    // The switch works with the editor closed: it reads the file and saves that text with the key changed.
+    await act(() => power().click())
+    await vi.waitFor(() => expect(saves).toEqual([
+      { mode: 'save', file_name: 'quiz.toml', source_text: 'id = "quiz"\nenabled = false\nrun_id = "quiz"\n', expected_source_revision: 'a'.repeat(64) },
+    ]))
+    expect(reads).toEqual([readPath])
+    expect(card.querySelector('textarea')).toBeNull()
+
+    await vi.waitFor(() => expect(button('열기').disabled).toBe(false))
+    await act(() => button('열기').click())
+    const editor = await vi.waitFor(() => {
+      const found = card.querySelector('textarea')
+      expect(found?.value).toBe(stored)
+      return found!
+    })
+    // Nothing to save, and the switch is free, until the text differs from the file.
+    expect(button('저장').disabled).toBe(true)
+    expect(power().disabled).toBe(false)
+    const edited = `${stored}# edited\n`
+    editor.value = edited
+    await act(() => { editor.dispatchEvent(new Event('input', { bubbles: true })) })
+    expect(power().disabled).toBe(true)
+    await act(() => button('저장').click())
+    await vi.waitFor(() => expect(saves[1]).toEqual(
+      { mode: 'save', file_name: 'quiz.toml', source_text: edited, expected_source_revision: 'c'.repeat(64) },
+    ))
+    // Another writer changes the file. The switch reads it again and names the revision it has now, not the one this card saved.
+    await vi.waitFor(() => expect(power().disabled).toBe(false))
+    const changedElsewhere = `${edited}# elsewhere\n`
+    stored = changedElsewhere
+    await act(() => power().click())
+    await vi.waitFor(() => expect(saves[2]).toEqual(
+      { mode: 'save', file_name: 'quiz.toml', source_text: changedElsewhere, expected_source_revision: 'd'.repeat(64) },
+    ))
+    expect(reads).toEqual([readPath, readPath, readPath])
+
+    // A session that is not an admin's is not given the card: the server refuses both routes to it.
+    render(null, container)
+    resourceCache.clearAll()
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-module-facts"]')).not.toBeNull())
+    expect(container.querySelector('[data-testid="addon-declaration"]')).toBeNull()
+  })
+
   it('opens the Add-on installation named by #/runtime/addons/<installation_id> instead of the first instance', async () => {
     const declaration = (id: string, instanceId: string | null, title: string, category: string) =>
       ({ id, source_path: `/cfg/lane-addons/${id}.toml`, enabled: true, instance_id: instanceId, title, ui_category: category, application: instanceId === null ? { kind: 'inactive' } : { kind: 'applied', instance_id: instanceId } })

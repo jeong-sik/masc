@@ -39,6 +39,13 @@ import { pushShellToast } from '../../shell/shell-state'
 import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, type PackagePreview } from './addon-attach'
 import { decodeLaneAddonsPayload } from './addon-configuration'
 import { AddonDeclarationCard } from './addon-declaration-card'
+import {
+  type DetachTarget,
+  attachedInstanceId,
+  detachConfirmText,
+  detachDeletesDeclaration,
+  detachDeclarationOutcome,
+} from './addon-detach'
 import { rackOf } from './addon-rack'
 import { AddonModuleFacts, AddonRackView } from './addon-rack-view'
 import { actionSchemaOf, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
@@ -163,10 +170,16 @@ export function AddonsTab(props: WorkspaceViewProps) {
   /** Declaration saves answered after their card was gone: the card that is drawn then reads its file again. */
   const [lateDeclarationSaves, setLateDeclarationSaves] = useState(0)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  // After a successful Attach the panel follows the new instance, not the first live module (#57322).
+  const [attachedSelectId, setAttachedSelectId] = useState<string | null>(null)
+  // A declared install asks before Detach, because Detach deletes its declaration file (#57322).
+  const [detachConfirm, setDetachConfirm] = useState<DetachTarget | null>(null)
   // A new instance address clears an earlier click choice so the address wins.
   useEffect(() => {
     setSelectedModuleId(null)
     setSelectedId(null)
+    setAttachedSelectId(null)
+    setDetachConfirm(null)
   }, [props.entityId])
   const [catalog, setCatalog] = useState<PackageCatalogPayload | null>(null)
   const [preview, setPreview] = useState<PackagePreview | null>(null)
@@ -378,6 +391,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const selectedModule = showPast
     ? null
     : modules.find((module) => module.id === selectedModuleId)
+      ?? (attachedSelectId === null ? undefined : modules.find((module) => module.instance?.instance_id === attachedSelectId))
       ?? modules.find((module) => module.installationId === props.entityId)
       ?? modules.find((module) => module.instance !== null && module.instance.instance_id === addressedInstanceId)
       ?? modules.find((module) => module.live)
@@ -433,10 +447,26 @@ export function AddonsTab(props: WorkspaceViewProps) {
       return
     }
     setBanner(null)
+    const newInstanceId = attachedInstanceId(res.value)
+    if (newInstanceId !== null) {
+      setSelectedModuleId(null)
+      setSelectedId(null)
+      setAttachedSelectId(newInstanceId)
+    }
     pushShellToast(`애드온 연결됨 (${manifestPath}).`, 'success')
     setPreview((current) => current === target ? null : current)
     void loadAddons('manual')
     void loadBrowserLane()
+  }
+
+  const requestDetach = (instanceId: string, title: string) => {
+    const target: DetachTarget = {
+      instanceId,
+      name: title,
+      sourcePath: selectedModule?.instance?.instance_id === instanceId ? selectedModule.sourcePath : null,
+    }
+    if (detachDeletesDeclaration(target)) setDetachConfirm(target)
+    else void handleDetach(instanceId)
   }
 
   const handleDetach = async (instanceId: string) => {
@@ -449,7 +479,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
       return
     }
     setBanner(null)
-    pushShellToast(`${instanceId} 연결 해제 요청 완료.`, 'success')
+    setDetachConfirm(null)
+    const declarationOutcome = detachDeclarationOutcome(res.value)
+    pushShellToast(
+      declarationOutcome === null || declarationOutcome === 'not_declared'
+        ? `${instanceId} 연결 해제 요청 완료.`
+        : `${instanceId} 연결 해제 요청 완료 (선언: ${declarationOutcome}).`,
+      'success',
+    )
     void loadAddons('manual')
   }
 
@@ -783,10 +820,20 @@ export function AddonsTab(props: WorkspaceViewProps) {
               `}
               ${selectedAttached && html`<button type="button" class="btn-ghost" onClick=${() => void handleObserve(selectedInstance.instance_id)}>관측</button>`}
               ${selectedAttached && canAdminAddons && html`
-                <button type="button" class="btn-ghost" style=${{ color: 'var(--err-fg)' }} onClick=${() => void handleDetach(selectedInstance.instance_id)}>Detach</button>
+                <button type="button" class="btn-ghost" style=${{ color: 'var(--err-fg)' }} onClick=${() => requestDetach(selectedInstance.instance_id, selectedInstance.title)}>Detach</button>
               `}
             </div>
           </div>
+          ${detachConfirm !== null && detachConfirm.instanceId === selectedInstance.instance_id && html`
+            <div role="alertdialog" aria-label="Detach 확인" data-testid="addon-detach-confirm" class="wka-card"
+              style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--err-fg)' }}>
+              <div style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>${detachConfirmText(detachConfirm)}</div>
+              <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+                <button type="button" class="btn-ghost" onClick=${() => setDetachConfirm(null)}>취소</button>
+                <button type="button" class="btn-primary" style=${{ background: 'var(--err-fg)' }} onClick=${() => void handleDetach(detachConfirm.instanceId)}>Detach 확인</button>
+              </div>
+            </div>
+          `}
           <${LaneAddonReadings} instance=${selectedInstance} rows=${rows} />
           ${selectedSchema
             ? html`<${LaneAddonActionForm}

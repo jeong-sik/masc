@@ -1991,7 +1991,18 @@ let test_only_gating_windows_explain_a_refusal () =
   check string "two spent windows of one Codex limit rest until the later reset"
     "spent until 1790900000"
     (refusal_read Usage.decode_codex_rate_limits_read
-       {|{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000}},"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000},"secondary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1790900000}},"codex_other":{"primary":{"usedPercent":12,"windowDurationMins":300,"resetsAt":1790301000},"secondary":null}}}|})
+       {|{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000}},"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000},"secondary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1790900000}},"codex_other":{"primary":{"usedPercent":12,"windowDurationMins":300,"resetsAt":1790301000},"secondary":null}}}|});
+  (* A spent limit that states no reset has an unknown bound, and it may be
+     the limit that refused the call, so the earliest of the others is not a
+     rest the call can count on. *)
+  check string "a spent limit without a reset among several names no rest"
+    "spent without reset"
+    (refusal_read Usage.decode_codex_rate_limits_read
+       {|{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000}},"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000},"secondary":null},"codex_other":{"primary":{"usedPercent":100,"windowDurationMins":10080},"secondary":null}}}|});
+  check string "one limit with a spent window without a reset names no rest"
+    "spent without reset"
+    (refusal_read Usage.decode_codex_rate_limits_read
+       {|{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000},"secondary":{"usedPercent":100,"windowDurationMins":10080}},"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000},"secondary":{"usedPercent":100,"windowDurationMins":10080}}}}|})
 ;;
 
 (* --- Repeating a read: [run_full]'s clock moves only when every fiber

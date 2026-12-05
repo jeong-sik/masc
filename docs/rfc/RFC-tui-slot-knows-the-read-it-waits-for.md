@@ -3,7 +3,7 @@ rfc: "tui-slot-knows-the-read-it-waits-for"
 title: "A TUI Slot Knows the Read It Waits For"
 status: Draft (2·3단계 보류)
 created: 2026-11-30
-updated: 2026-12-01
+updated: 2026-12-05
 author: vincent
 related: []
 ---
@@ -464,6 +464,17 @@ val shown : epoch:Epoch.t -> now:Clock.Mono.t -> 'a Observed.t -> 'a shown
 - 2단계: 예약하지 않는 읽기는 알림을 담지 못해요. `invalidate` 는 `Idle` 을 그대로 두므로, 그 읽기의 최종 실패는 알림 뒤에도 최종이에요. `Read_failed` 행은 이 읽기들을 예약한 뒤에 넣어요.
 - 2단계: 쓰기 뒤의 다시 읽기 가운데 1e-2a 까지도 stale 로 두지 않던 자리는 그대로예요. provider 계정·integration, tool approval mode, 늦은 승인 시도예요. `Read_slot` 과 같이 쓰기 뒤 읽기를 봐요.
 - 2단계: executor 는 나가 있는 GET 과 같은 GET 을 뒤에 한 번 더 보내요(1절). 칸은 그 뒤 호출을 몰라요. `reserve` 는 살아 있는 앞 읽기를 두고, 그 답이 `settle` 로 읽기를 끝낸 뒤 뒤 호출이 나가요. 그 사이 온 알림은 값을 stale 로만 두고, 뒤 호출의 답이 fresh 로 덮어요. 뒤 호출을 칸에 적을지(앞 읽기의 답이 그 칸을 뒤 읽기로 넘김), executor 의 다시 보내기도 `step` 의 예약을 지나게 할지 `Read_slot` 과 같이 정해요.
+  - 화면에서 어떻게 보이는지 #57225 의 리뷰에서 확인했어요(2026-12-04). 읽는 도중 알림이 한 번 더 오면 앞 읽기의 답이 칸을 `Stale`·`Idle` 로 둬요. 뒤 호출의 답이 올 때까지 화면은 그 칸을 「오래됐고 나간 읽기가 없다」로 읽어요.
+  - 이 TUI 에서 Channel Gate 를 승인하거나 거절하면 매번 이 경우예요. SSE 의 `Approval_queue_changed` 처리(`update_sse.ml`)와 POST 응답 처리(`update_http.ml`)가 둘 다 `Work_store.invalidate_gate` 를 부르고 `Get_gate_pending` 을 보내요.
+  - Pulse 주의 카드(#57225)는 그 한 번의 왕복 동안 "일부 갱신 지연"을 말해요.
+- 2단계: `reserve` 는 `Read_failed` 를 `Reading` 으로 바꿔요(3.2 표, `observed.ml` 의 `reserve`). 재시도가 나가 있는 동안 칸에는 앞의 실패가 없어요.
+  - 화면은 「알림 뒤 다시 읽기」와 「실패 뒤 재시도」를 가를 수 없어요. 다시 읽는 중인 값에 말을 붙이지 않는 화면은 재시도 동안 실패 표시를 잃고, 재시도가 또 실패하면 다시 그려요. #57225 의 카드가 그래요.
+  - 3.6 의 `last_failure` 도 같은 동안 비어요.
+  - `read` 가 앞의 실패를 싣게 할지 `Read_slot` 과 같이 정해요.
+- 2단계: 위 두 항목이 정해지기 전에는 Work Inbox 배너를 「다시 읽는 중에는 그리지 않기」로 바꾸지 않아요. 지금은 Task·Goal 알림마다 배너 한 줄이 생겼다 사라지면서 행이 한 줄씩 밀려요. 배너를 다시 읽는 동안 숨기는 변경을 만들어 리뷰를 받았는데, 올리지 않았어요.
+  - 다른 에이전트가 바꿔서 온 알림 하나에는 행이 안 밀려요.
+  - 실패가 이어지면 재시도마다 배너가 사라졌다 나타나요. main 은 그동안 배너를 계속 그려요.
+  - 이 TUI 에서 한 승인·거절 뒤에는 행이 밀리는 횟수가 main 과 같아요.
 
 - 3단계를 E 의 `shown` 으로 갈지, C 의 레코드로 바꿀지. 2단계가 들어간 뒤 화면 자리를 다시 세고 정해요.
 - 기한에 여유를 둘지. 지금 제안은 timeout 그대로예요. 늦은 답 때문에 GET 이 한 번 더 나가는 일이 잦으면 그때 재요.

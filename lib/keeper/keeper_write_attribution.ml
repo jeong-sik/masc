@@ -158,3 +158,132 @@ let resolve ~base_dir ~file_path =
   | Ok addressed -> Agent_observation.Addressed addressed
   | Error reason -> Agent_observation.Unaddressed { reason; attempted_path = file_path }
 ;;
+
+(* --- A Keeper whose tree its endpoint holds (#57318) ---
+
+   A microVM or remote_ssh Keeper's files are on its endpoint. The host
+   path the tool hook passes names where that tree would sit in the
+   playground, and the playground holds none of it, so the host's Git above
+   finds no checkout. The endpoint's own Git is asked instead, through the
+   read lane the workspace routes use (#57136): it finds the checkout that
+   owns the file's directory and prints that checkout's origin. *)
+
+(* A missing origin prints the empty default and exits 0, so "no origin" is
+   an answer rather than a Git failure. *)
+let endpoint_origin_args = [ "config"; "--default"; ""; "--get"; "remote.origin.url" ]
+
+(* One URL and a newline; past this the answer is not an origin. *)
+let endpoint_origin_max_bytes = 4096
+
+let rec is_prefix prefix components =
+  match prefix, components with
+  | [], _ -> true
+  | p :: prefix, c :: components -> String.equal p c && is_prefix prefix components
+  | _ :: _, [] -> false
+;;
+
+(* The file's address from the endpoint's answer: its codebase from the
+   checkout's origin, its path from the directory's physical components past
+   the checkout's. A local origin names a directory on the endpoint, which no
+   registered checkout on this host can share Git identity with. *)
+let address_of_endpoint_answer
+      ~repositories
+      ~host_root
+      ~file_name
+      (answer : Keeper_sandbox_tree_search.git_answer)
+  =
+  let raw = String.trim answer.git_output in
+  if String.equal raw "" then Error Reason.Origin_missing
+  else
+    let* slug =
+      if Agent_observation.remote_url_syntax raw then
+        match Agent_observation.canonical_url_of_remote raw with
+        | Some slug -> Ok slug
+        | None -> Error (Reason.Unparseable_remote_url raw)
+      else Error Reason.Unregistered_origin
+    in
+    let* slug =
+      choose_identity
+        (List.filter
+           (fun repo ->
+              match catalog_slug repo with
+              | Ok candidate -> String.equal candidate slug
+              | Error _ -> false)
+           repositories)
+    in
+    if not (is_prefix answer.git_checkout answer.git_directory) then Error Reason.Unregistered_path
+    else
+      let below =
+        List.filteri (fun index _ -> index >= List.length answer.git_checkout) answer.git_directory
+      in
+      let* address =
+        Result.map_error (fun invalid -> Reason.Unmintable invalid)
+          (Agent_observation.Code_address.v ~codebase:slug
+             ~path:(String.concat "/" (below @ [ file_name ])))
+      in
+      Ok
+        { Agent_observation.address
+        ; checkout = Some (List.fold_left Filename.concat host_root answer.git_checkout)
+        }
+;;
+
+(* Why the endpoint gave no answer. Only a Git that ran and failed is a
+   failed origin lookup; everything else left the checkout unobserved. *)
+let endpoint_failure_reason = function
+  | Keeper_sandbox_tree_read.Refused Keeper_sandbox_tree_search.Git_failed ->
+    Reason.Origin_lookup_failed
+  | Keeper_sandbox_tree_read.Refused
+      Keeper_sandbox_tree_search.(
+        ( Directory_missing | Not_a_directory | Enter_failed | Outside_root | Unresolved
+        | Root_moved | Git_missing | No_repository | Repository_unreadable | Check_failed
+        | File_missing ))
+  | Keeper_sandbox_tree_read.Unreadable _ -> Reason.Checkout_unavailable
+;;
+
+let resolve_on_endpoint_with ~ask ~repositories ~host_root ~file_path =
+  let* answer =
+    Result.map_error endpoint_failure_reason (ask ~host_dir:(Filename.dirname file_path))
+  in
+  address_of_endpoint_answer ~repositories ~host_root ~file_name:(Filename.basename file_path)
+    answer
+;;
+
+let resolve_on_endpoint ~config ~meta ~base_dir ~file_path =
+  let observed =
+    try
+      let* repositories =
+        Result.map_error (fun _ -> Reason.Repository_catalog_unavailable)
+          (Repo_store.load_all ~base_path:base_dir)
+      in
+      let* timeout_sec =
+        Result.map_error (fun _ -> Reason.Origin_lookup_timed_out)
+          (Repo_git.Inspection_budget.remaining_timeout (Repo_git.Inspection_budget.create ()))
+      in
+      let ask ~host_dir =
+        Keeper_sandbox_tree_search.git ~config ~meta ~host_path:host_dir
+          ~pathspec:Keeper_sandbox_tree_search.No_path ~max_bytes:endpoint_origin_max_bytes
+          ~timeout_sec endpoint_origin_args
+      in
+      resolve_on_endpoint_with ~ask ~repositories
+        ~host_root:(Keeper_sandbox.host_root_abs_of_meta ~config meta) ~file_path
+    with
+    | Eio.Cancel.Cancelled _ as ex -> raise ex
+    | ex ->
+      Log.Keeper.warn "endpoint write attribution failed: %s" (Printexc.to_string ex);
+      Error Reason.Checkout_unavailable
+  in
+  match observed with
+  | Ok addressed -> Agent_observation.Addressed addressed
+  | Error reason -> Agent_observation.Unaddressed { reason; attempted_path = file_path }
+;;
+
+let resolve_for_keeper ~config ~(meta : Keeper_meta_contract.keeper_meta) ~base_dir ~file_path =
+  match Keeper_types_profile_sandbox.tree_location_of_profile meta.sandbox_profile with
+  | Keeper_types_profile_sandbox.Shared_mount -> resolve ~base_dir ~file_path
+  | Keeper_types_profile_sandbox.Endpoint_owned -> resolve_on_endpoint ~config ~meta ~base_dir ~file_path
+;;
+
+module For_testing = struct
+  let endpoint_origin_args = endpoint_origin_args
+  let resolve_on_endpoint_with = resolve_on_endpoint_with
+end

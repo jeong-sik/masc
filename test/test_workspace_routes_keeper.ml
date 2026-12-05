@@ -1381,6 +1381,74 @@ let test_a_git_view_names_where_a_link_led () =
         Alcotest.(check bool) "which the routes refuse" false
           (W.For_testing_sandbox.sandbox_place_shown answer.git_directory)))
 
+(* --- Write attribution on the endpoint (#57318) --- *)
+
+module A = Masc.Keeper_write_attribution.For_testing
+
+let registered ?(url = "https://github.com/jeong-sik/masc.git") id : Repo_manager_types.repository =
+  { id; name = id; url; local_path = "repos/" ^ id; aliases = []; default_branch = "main"
+  ; keepers = []; status = Repo_manager_types.Active; auto_sync = false; sync_interval = 0
+  ; created_at = 0L; updated_at = 0L }
+
+let masc_slug = "github.com_jeong-sik_masc"
+
+let reason_of = function
+  | Ok (addressed : Agent_observation.addressed) ->
+    "addressed " ^ Agent_observation.Code_address.path addressed.address
+  | Error reason -> Agent_observation.Unattributed.reason_to_string reason
+
+let canned_answer ?(checkout = [ "repo" ]) ?(directory = [ "repo"; "sub" ]) output ~host_dir:_ =
+  Ok { S.git_checkout = checkout; git_directory = directory; git_output = output }
+
+let test_endpoint_attribution_from_canned_answers () =
+  let resolve ?(repositories = [ registered "masc" ]) ask =
+    A.resolve_on_endpoint_with ~ask ~repositories ~host_root:"/pg/k" ~file_path:"/pg/k/repo/sub/b.ml"
+  in
+  (match resolve (canned_answer "https://github.com/jeong-sik/masc.git\n") with
+   | Ok addressed ->
+     Alcotest.(check string) "the registered codebase" masc_slug
+       (Agent_observation.Code_address.codebase addressed.address);
+     Alcotest.(check string) "the path below the checkout" "sub/b.ml"
+       (Agent_observation.Code_address.path addressed.address);
+     Alcotest.(check (option string)) "the checkout where the playground would hold it"
+       (Some "/pg/k/repo") addressed.checkout
+   | Error reason ->
+     Alcotest.fail ("expected an address: " ^ Agent_observation.Unattributed.reason_to_string reason));
+  let check_reason what expected result = Alcotest.(check string) what expected (reason_of result) in
+  check_reason "no origin" "origin_missing" (resolve (canned_answer "\n"));
+  check_reason "an origin nobody registered" "unregistered_origin"
+    (resolve ~repositories:[] (canned_answer "https://github.com/jeong-sik/masc.git\n"));
+  check_reason "an origin on the endpoint's own disk" "unregistered_origin"
+    (resolve (canned_answer "/masc-work/k/upstream\n"));
+  check_reason "a directory outside the checkout it names" "unregistered_path"
+    (resolve (canned_answer ~directory:[ "elsewhere" ] "https://github.com/jeong-sik/masc.git\n"));
+  check_reason "a Git that ran and failed" "origin_lookup_failed"
+    (resolve (fun ~host_dir:_ -> Error (Masc.Keeper_sandbox_tree_read.Refused S.Git_failed)));
+  check_reason "no checkout holds the directory" "checkout_unavailable"
+    (resolve (fun ~host_dir:_ -> Error (Masc.Keeper_sandbox_tree_read.Refused S.No_repository)));
+  check_reason "a lane that cannot answer" "checkout_unavailable"
+    (resolve (fun ~host_dir:_ -> Error (Masc.Keeper_sandbox_tree_read.Unreadable "guest stopped")))
+
+(* The endpoint's Git, run as the lane runs it, on a checkout reached
+   directly and through a link. *)
+let test_endpoint_attribution_on_a_checkout () =
+  with_git_fixture (fun ~root ~repo ~outside:_ ->
+    let ask ~host_dir =
+      S.For_testing.git_with ~run:local_run ~root ~dir:host_dir ~pathspec:S.No_path ~max_bytes:4096
+        A.endpoint_origin_args
+    in
+    let resolve file_path =
+      A.resolve_on_endpoint_with ~ask ~repositories:[ registered "masc" ] ~host_root:root ~file_path
+    in
+    let file = Filename.concat repo "sub/b.ml" in
+    Alcotest.(check string) "a checkout without an origin" "origin_missing" (reason_of (resolve file));
+    git_in repo [ "remote"; "add"; "origin"; "https://github.com/jeong-sik/masc.git" ];
+    Alcotest.(check string) "the file below its checkout" "addressed sub/b.ml" (reason_of (resolve file));
+    Alcotest.(check string) "a file reached through a link, where the link led" "addressed sub/b.ml"
+      (reason_of (resolve (Filename.concat repo "dir_link/b.ml")));
+    Alcotest.(check string) "a directory no checkout holds" "checkout_unavailable"
+      (reason_of (resolve (Filename.concat root "plain/x.md"))))
+
 let () =
   Alcotest.run "workspace_routes_keeper"
     [ ( "classify_keeper_query"
@@ -1519,6 +1587,10 @@ let () =
         ; Alcotest.test_case "a directory link out is not shown" `Quick
             test_a_directory_link_out_is_not_shown
         ; Alcotest.test_case "a worktree gitfile is read" `Quick test_a_worktree_gitfile_is_read
+        ] )
+    ; ( "endpoint_write_attribution"
+      , [ Alcotest.test_case "canned answers" `Quick test_endpoint_attribution_from_canned_answers
+        ; Alcotest.test_case "on a checkout" `Quick test_endpoint_attribution_on_a_checkout
         ] )
     ; ( "sandbox_git_views"
       , [ Alcotest.test_case "the script's operands" `Quick test_git_question_argv

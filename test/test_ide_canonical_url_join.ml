@@ -57,7 +57,7 @@ let save base repositories =
 ;;
 
 let resolve base file_path =
-  Masc.Keeper_tool_filesystem_runtime.resolve_write_attribution ~base_dir:base ~file_path
+  Masc.Keeper_write_attribution.resolve ~base_dir:base ~file_path
 ;;
 
 let addressed = function

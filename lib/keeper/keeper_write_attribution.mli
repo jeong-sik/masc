@@ -11,3 +11,39 @@ val resolve :
     facts. The path is
     relative to the actual checkout; every measured checkout carries its root
     as projection metadata. Eio cancellation propagates. *)
+
+val resolve_for_keeper :
+  config:Workspace.config ->
+  meta:Keeper_meta_contract.keeper_meta ->
+  base_dir:string ->
+  file_path:string ->
+  Agent_observation.file_attribution
+(** Where a Keeper's file belongs, asked where the Keeper's tree is. A Docker
+    Keeper's tree is a host directory: {!resolve}. A microVM or remote_ssh
+    Keeper's tree is on its endpoint, and [file_path] is the host path its
+    playground would give the file: the endpoint's Git, through the sandbox
+    read lane, finds the checkout owning the file's directory and prints
+    its origin, which must match a registered canonical URL. A local origin
+    on the endpoint is [Unregistered_origin]. A lane that cannot answer is
+    [Checkout_unavailable], and a Git that ran and failed is
+    [Origin_lookup_failed]. Nothing starts a stopped sandbox. Eio
+    cancellation propagates. *)
+
+module For_testing : sig
+  val endpoint_origin_args : string list
+  (** The Git arguments asked in the file's directory on the endpoint. *)
+
+  val resolve_on_endpoint_with :
+    ask:
+      (host_dir:string ->
+       ( Keeper_sandbox_tree_search.git_answer,
+         Keeper_sandbox_tree_search.refusal Keeper_sandbox_tree_read.error )
+       result) ->
+    repositories:Repo_manager_types.repository list ->
+    host_root:string ->
+    file_path:string ->
+    (Agent_observation.addressed, Agent_observation.Unattributed.reason) result
+  (** The endpoint resolution with [ask] in place of the lane: [ask] answers
+      for the directory of [file_path], whose checkout lies under
+      [host_root]. *)
+end

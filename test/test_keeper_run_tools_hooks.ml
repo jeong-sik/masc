@@ -275,8 +275,11 @@ let test_partition_resolution_leaves_pathless_calls_without_a_document () =
       fail "a pathless call must not carry a file attribution")
 ;;
 
+(* A Docker Keeper's tree is the host directory the fixture builds, so the
+   host's Git answers for it. *)
 let test_partition_resolution_uses_project_root_for_masc_base_path () =
-  with_partition_fixture (fun ~config ~meta ->
+  with_partition_fixture ~sandbox_profile:Keeper_types_profile_sandbox.Docker
+    (fun ~config ~meta ->
     let address =
       addressed_or_fail
         (resolve_attribution
@@ -303,7 +306,8 @@ let test_partition_resolution_uses_project_root_for_masc_base_path () =
 let test_a_call_on_a_named_endpoint_names_no_workspace_document () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
-  with_partition_fixture (fun ~config ~meta ->
+  with_partition_fixture ~sandbox_profile:Keeper_types_profile_sandbox.Docker
+    (fun ~config ~meta ->
     let fields = [ "cwd", `String "repos/masc"; "path", `String "lib/foo.ml" ] in
     let named = ("endpoint", `String "build-box") :: fields in
     List.iter
@@ -339,8 +343,27 @@ let test_a_call_on_a_named_endpoint_names_no_workspace_document () =
                (("endpoint", `String "home-box") :: fields)))))
 ;;
 
-let test_partition_unregistered_playground_origin_stays_unaddressed () =
+(* A remote_ssh Keeper's tree is on its endpoint. The checkout the fixture
+   puts where its playground would be is a host copy the Keeper never
+   touches, so it names nothing: the endpoint is asked, and this fixture has
+   none to ask (#57318). *)
+let test_an_endpoint_keepers_file_is_not_attributed_from_the_host_copy () =
   with_partition_fixture (fun ~config ~meta ->
+    match
+      resolve_attribution ~tool_name:"Edit" ~config ~meta
+        [ "cwd", `String "repos/masc"; "path", `String "lib/foo.ml" ]
+    with
+    | Agent_observation.File (Agent_observation.Unaddressed { reason; _ }) ->
+      check string "the endpoint could not be asked" "checkout_unavailable"
+        (Agent_observation.Unattributed.reason_to_string reason)
+    | Agent_observation.File (Agent_observation.Addressed _) ->
+      fail "a remote_ssh Keeper's file was attributed from the host copy"
+    | Agent_observation.Pathless -> fail "the call names a file")
+;;
+
+let test_partition_unregistered_playground_origin_stays_unaddressed () =
+  with_partition_fixture ~sandbox_profile:Keeper_types_profile_sandbox.Docker
+    (fun ~config ~meta ->
     match
       resolve_attribution ~config ~meta [ "path", `String "repos/ghost/lib/foo.ml" ]
     with
@@ -386,7 +409,8 @@ let test_partition_docker_visible_path_maps_to_playground_repo () =
 (* A playground-local file outside any Git checkout remains unaddressed,
    rather than borrowing a repository that overlaps the server base path. *)
 let test_partition_bare_relative_outside_checkout_stays_unaddressed () =
-  with_partition_fixture (fun ~config ~meta ->
+  with_partition_fixture ~sandbox_profile:Keeper_types_profile_sandbox.Docker
+    (fun ~config ~meta ->
     match resolve_attribution ~config ~meta [ "path", `String "notes/todo.md" ] with
     | Agent_observation.File
         (Agent_observation.Unaddressed
@@ -2476,6 +2500,10 @@ let () =
             "unregistered checkout origin stays unaddressed"
             `Quick
             test_partition_unregistered_playground_origin_stays_unaddressed
+        ; test_case
+            "an endpoint Keeper's file is not attributed from the host copy"
+            `Quick
+            test_an_endpoint_keepers_file_is_not_attributed_from_the_host_copy
         ; test_case
             "Docker visible absolute path maps to playground repo"
             `Quick

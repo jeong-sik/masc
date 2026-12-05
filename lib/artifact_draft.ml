@@ -123,6 +123,7 @@ type save_unavailable =
   | Invalid_artifact_id
   | Draft_missing
   | Body_too_large
+  | Journal_undecodable of string
   | Storage_failure of string
 
 type save_result =
@@ -775,11 +776,16 @@ let block_conflict_to_json (c : block_conflict) =
 
 let storage_unavailable_message = "Shared draft storage is unavailable."
 
+let journal_undecodable_message =
+  "This document's shared draft was written in a format this server cannot \
+   read. An operator must remove it before the draft can be opened again."
+
 let save_unavailable_message = function
   | Invalid_actor -> "actor must be nonblank UTF-8"
   | Invalid_artifact_id -> "invalid artifact id"
   | Draft_missing -> "shared draft not found"
   | Body_too_large -> "draft exceeds artifact body limit"
+  | Journal_undecodable _ -> journal_undecodable_message
   | Storage_failure _ -> storage_unavailable_message
 
 let save_result_to_json = function

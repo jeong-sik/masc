@@ -91,6 +91,7 @@ let test_preregistered_draft_and_ssot_codes () =
     ; C.Draft_discussion_conflict, "draft_discussion_conflict", `Conflict
     ; C.Draft_anchor_unavailable, "draft_anchor_unavailable", `Conflict
     ; C.Draft_unavailable, "draft_unavailable", `Service_unavailable
+    ; C.Draft_journal_undecodable, "draft_journal_undecodable", `Service_unavailable
     ; C.Draft_commit_uncertain, "draft_commit_uncertain", `Service_unavailable
     ; C.Base_uncertain, "base_uncertain", `Service_unavailable
     ; C.No_table, "no_table", `Code 422

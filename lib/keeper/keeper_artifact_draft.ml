@@ -248,6 +248,15 @@ let refused_artifact_error = function
       ~message:(Published_artifact_store.public_error_message err)
       (`Assoc [ "artifact_id", `String id; "revision", `Int revision ])
 
+(* An undecodable journal keeps its own wording: retrying the call does not
+   change it, and an operator has to remove the journal. *)
+let refused_store_unavailable = function
+  | Store.Journal_undecodable _ ->
+    fail Tool_result.Runtime_failure Draft.journal_undecodable_message
+  | Store.Fs_read _ | Store.Journal_admission _ | Store.Journal_tx _
+  | Store.Attachment_read _ | Store.Store_io _ ->
+    fail Tool_result.Runtime_failure Draft.storage_unavailable_message
+
 let refused_open = function
   | Store.Open_invalid msg -> fail Tool_result.Policy_rejection msg
   | Store.Html_publication ->
@@ -276,7 +285,7 @@ let refused_open = function
   | Store.Open_parse_error _ as err ->
     fail Tool_result.Workflow_rejection (Store.open_error_message err)
   | Store.Open_artifact_error err -> refused_artifact_error err
-  | Store.Open_unavailable _ -> fail Tool_result.Runtime_failure Draft.storage_unavailable_message
+  | Store.Open_unavailable err -> refused_store_unavailable err
   | Store.Open_commit_uncertain ->
     fail_data
       ~class_:Tool_result.Runtime_failure
@@ -297,7 +306,7 @@ let refused_read = function
          [ "status", `String "generation_changed"
          ; "target", Draft.target_to_json target
          ])
-  | Store.Read_unavailable _ -> fail Tool_result.Runtime_failure Draft.storage_unavailable_message
+  | Store.Read_unavailable err -> refused_store_unavailable err
 
 let refused_discuss = function
   | Store.Discuss_invalid msg -> fail Tool_result.Policy_rejection msg
@@ -322,7 +331,7 @@ let refused_discuss = function
       ~effect_disposition:Tool_result.Proven_pre_effect
       ~message:(Store.discuss_error_message err)
       (`Assoc [ "anchor_state", Discussion.anchor_state_to_json state ])
-  | Store.Discuss_unavailable _ -> fail Tool_result.Runtime_failure Draft.storage_unavailable_message
+  | Store.Discuss_unavailable err -> refused_store_unavailable err
   | Store.Discuss_commit_uncertain ->
     fail_data
       ~class_:Tool_result.Runtime_failure
@@ -506,4 +515,4 @@ let handle ?is_keeper ~base_path ~keeper ~args () =
                ; "target", Draft.target_to_json current_target
                ])
         | Store.Publish_artifact_error err -> refused_artifact_error err
-        | Store.Publish_unavailable _ -> fail Tool_result.Runtime_failure Draft.storage_unavailable_message))
+        | Store.Publish_unavailable err -> refused_store_unavailable err))

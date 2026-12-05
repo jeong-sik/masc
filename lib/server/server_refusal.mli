@@ -65,6 +65,7 @@ module Code : sig
     | Draft_discussion_conflict
     | Draft_anchor_unavailable
     | Draft_unavailable
+    | Draft_journal_undecodable
     | Draft_commit_uncertain
     | Base_uncertain
     | No_table

@@ -55,6 +55,7 @@ module Code = struct
     | Draft_discussion_conflict
     | Draft_anchor_unavailable
     | Draft_unavailable
+    | Draft_journal_undecodable
     | Draft_commit_uncertain
     | Base_uncertain
     | No_table
@@ -397,6 +398,7 @@ module Code = struct
     | Draft_discussion_conflict -> "draft_discussion_conflict"
     | Draft_anchor_unavailable -> "draft_anchor_unavailable"
     | Draft_unavailable -> "draft_unavailable"
+    | Draft_journal_undecodable -> "draft_journal_undecodable"
     | Draft_commit_uncertain -> "draft_commit_uncertain"
     | Base_uncertain -> "base_uncertain"
     | No_table -> "no_table"
@@ -730,6 +732,7 @@ module Code = struct
     | Empty_document
     | Document_refused -> `Code 422
     | Draft_unavailable
+    | Draft_journal_undecodable
     | Draft_commit_uncertain
     | Base_uncertain
     | Image_missing

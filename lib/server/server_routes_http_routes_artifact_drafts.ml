@@ -29,6 +29,16 @@ let draft_unavailable =
   refusal Server_refusal.Code.(Draft Draft_unavailable)
     Draft.storage_unavailable_message
 
+(* A journal this build cannot decode is not a storage outage: it keeps its
+   own code so a reader can tell the two apart and an operator knows to remove
+   the journal. The decode reason is logged by the store, never sent. *)
+let store_unavailable_response : Store.store_unavailable -> response = function
+  | Store.Journal_undecodable _ ->
+    refusal Server_refusal.Code.(Draft Draft_journal_undecodable)
+      Draft.journal_undecodable_message
+  | Store.Fs_read _ | Store.Journal_admission _ | Store.Journal_tx _
+  | Store.Attachment_read _ | Store.Store_io _ -> draft_unavailable
+
 let ok json = { status = `OK; json }
 
 let max_safe_int =
@@ -171,7 +181,7 @@ let open_error_response = function
     refusal Server_refusal.Code.(Draft Invalid_markdown_body)
       (Store.open_error_message err)
   | Store.Open_artifact_error err -> artifact_error_response err
-  | Store.Open_unavailable _ -> draft_unavailable
+  | Store.Open_unavailable err -> store_unavailable_response err
   | Store.Open_commit_uncertain ->
     refusal Server_refusal.Code.(Draft Draft_commit_uncertain)
       (Store.open_error_message Store.Open_commit_uncertain)
@@ -187,7 +197,7 @@ let read_error_response = function
       ~fields:[ "target", Draft.target_to_json target ]
       Server_refusal.Code.(Draft Draft_generation_changed)
       (Store.read_error_message err)
-  | Store.Read_unavailable _ -> draft_unavailable
+  | Store.Read_unavailable err -> store_unavailable_response err
 
 let discuss_error_response = function
   | Store.Discuss_invalid msg ->
@@ -210,7 +220,7 @@ let discuss_error_response = function
       ~fields:[ "anchor_state", Discussion.anchor_state_to_json state ]
       Server_refusal.Code.(Draft Draft_anchor_unavailable)
       (Store.discuss_error_message err)
-  | Store.Discuss_unavailable _ -> draft_unavailable
+  | Store.Discuss_unavailable err -> store_unavailable_response err
   | Store.Discuss_commit_uncertain ->
     refusal Server_refusal.Code.(Draft Draft_commit_uncertain)
       (Store.discuss_error_message Store.Discuss_commit_uncertain)
@@ -535,11 +545,21 @@ let publish ~config ~actor ~artifact_id ~body =
              Server_refusal.Code.(Draft Draft_generation_changed)
              "shared draft generation changed; reopen the document"
          | Store.Publish_artifact_error err -> artifact_error_response err
-         | Store.Publish_unavailable _ -> draft_unavailable)
+         | Store.Publish_unavailable err -> store_unavailable_response err)
 
 let transfer_storage_unavailable =
   json_error ~status:`Service_unavailable ~code:"draft_unavailable"
     "Shared draft storage is unavailable."
+
+let transfer_store_unavailable : Store.store_unavailable -> response = function
+  | Store.Journal_undecodable _ ->
+    json_error ~status:`Service_unavailable
+      ~code:
+        (Server_refusal.Code.to_string
+           Server_refusal.Code.(Draft Draft_journal_undecodable))
+      Draft.journal_undecodable_message
+  | Store.Fs_read _ | Store.Journal_admission _ | Store.Journal_tx _
+  | Store.Attachment_read _ | Store.Store_io _ -> transfer_storage_unavailable
 
 let transfer_artifact_error_response error =
   let json, status =
@@ -548,7 +568,7 @@ let transfer_artifact_error_response error =
   { status; json }
 
 let transfer_open_error_response = function
-  | Store.Open_unavailable _ -> transfer_storage_unavailable
+  | Store.Open_unavailable err -> transfer_store_unavailable err
   | Store.Open_artifact_error error -> transfer_artifact_error_response error
   | ( Store.Open_invalid _ | Store.Html_publication | Store.Open_publication_moved _
     | Store.Unsupported_markdown _ | Store.Open_parse_error _

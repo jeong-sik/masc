@@ -2244,7 +2244,7 @@ let test_http_caller_marker_stays_out_of_export_arguments () = with_fixture (fun
       "name", `String "lane-addon-fixture"; "version", `String "1"]] in
   (* The body the HTTP transport forwards: it writes the caller into the
      arguments of every tools/call, also when the client sent none. *)
-  let body = Server_mcp_actor_injection.inject_agent_name_into_body ~agent_name:"fixture-operator"
+  let body = Mcp_actor_injection.inject_agent_name_into_body ~agent_name:"fixture-operator"
     (Yojson.Safe.to_string (`Assoc ["jsonrpc",`String "2.0"; "id",`Int 1;
       "method",`String "tools/call"; "params",`Assoc ["_meta",metadata;
         "name",`String "masc_msx_step"; "arguments",`Assoc []]])) in

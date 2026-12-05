@@ -135,7 +135,10 @@ val clear_resource_subscriptions_for_session : string -> unit
     a disabled guard at entry raises [Invalid_argument].
     [auth_token] is the external caller's bearer (a scoped PAT or Service
     credential), verified per-request against [zone]; it is never an internal
-    token and never grants [Admin] over stdio.
+    token and never grants [Admin] over stdio. The credential names the
+    caller as over HTTP ({!Auth_gate.actor_of_principal}), and a
+    [tools/call] runs with that name in place of any its arguments carry (RFC
+    keeper-events-reach-their-readers D7).
 
     @param zone Active multi-account authorization zone
     @param sw Eio.Switch for structured concurrency

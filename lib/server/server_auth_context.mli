@@ -37,7 +37,9 @@ val is_admin_session : Auth_gate.authenticated -> bool
 val is_local_operator_session : state:Authz_state.t -> Auth_gate.authenticated -> bool
 
 (** Canonical actor identifier for audit logs and downstream handlers:
-    the verified [User_id] or [Service_id], never a request header hint. *)
+    the verified [User_id] or [Service_id], never a request header hint. The
+    same function as {!Auth_gate.actor_of_principal}, which stdio names its
+    caller with too. *)
 val actor_of_principal : Authz_types.Principal.t -> string
 
 (** Effective role passed to downstream workspace tools/MCP dispatch:

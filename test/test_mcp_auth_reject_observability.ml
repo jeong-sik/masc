@@ -106,8 +106,7 @@ let test_only_tool_calls_carry_the_admitted_actor () =
   List.iter
     (fun body ->
       let result =
-        Server_mcp_transport_http.body_with_canonical_http_actor ~auth_token:None
-          ~principal body
+        Server_mcp_transport_http.body_with_canonical_http_actor ~principal body
       in
       check bool "unmodified body is reused" true (result == body))
     [ {|{ "jsonrpc": "2.0", "method": "ping", "id": 1 }|};
@@ -118,14 +117,29 @@ let test_only_tool_calls_carry_the_admitted_actor () =
       "invalid json" ];
   (* Positive control: a tools/call notification carries the admitted actor
      too; lack of an id must not skip injection. *)
-  let injected =
-    Server_mcp_transport_http.body_with_canonical_http_actor ~auth_token:None ~principal
-      {|{"jsonrpc":"2.0","method":"tools/call","params":{"name":"masc_status","arguments":{}}}|}
+  let caller_of body =
+    Yojson.Safe.Util.(
+      Yojson.Safe.from_string
+        (Server_mcp_transport_http.body_with_canonical_http_actor ~principal body)
+      |> member "params" |> member "arguments")
   in
   check (option string) "tool call carries the admitted actor" (Some "http-caller")
     Yojson.Safe.Util.(
-      Yojson.Safe.from_string injected |> member "params" |> member "arguments"
-      |> member "_agent_name" |> to_string_option)
+      caller_of
+        {|{"jsonrpc":"2.0","method":"tools/call","params":{"name":"masc_status","arguments":{}}}|}
+      |> member "_agent_name" |> to_string_option);
+  (* RFC keeper-events-reach-their-readers D7: a browser session, which sends
+     no bearer token, names the caller as a PAT does. A name the client put
+     in the arguments is replaced; a tool's own agent_name is a target and
+     stays. *)
+  let chosen =
+    caller_of
+      {|{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"masc_status","arguments":{"_agent_name":"someone-else","agent_name":"target-agent"}}}|}
+  in
+  check (option string) "a name the client chose is replaced" (Some "http-caller")
+    Yojson.Safe.Util.(chosen |> member "_agent_name" |> to_string_option);
+  check (option string) "the tool's target agent_name stays" (Some "target-agent")
+    Yojson.Safe.Util.(chosen |> member "agent_name" |> to_string_option)
 
 let () =
   Alcotest.run "mcp_auth_reject_observability"

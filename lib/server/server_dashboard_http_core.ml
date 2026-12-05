@@ -304,21 +304,33 @@ let scorecard_future_skew_s = 300.0
 
 (* Verdicts of the last day, counted from the task event log. The review
    registry keeps only its newest completed rows, so a count taken from it
-   stops rising on a day with more verdicts than it keeps. A log that could
-   not be read is no count, not a count of zero. *)
-let verifications_24h_of_events ~config ~now : (int * int) option =
-  match
-    Dashboard_task_loop.read
-      config
-      ~window_start:(now -. Masc_time_constants.day)
-      ~window_end:(now +. scorecard_future_skew_s)
-  with
-  | Ok { loop; unreadable_rows = _ } -> Some (loop.approved, loop.rejected)
-  | Error error ->
-    Log.Dashboard.warn
-      "scorecard verdict counts unread: %s"
-      (Dated_jsonl.read_error_to_string error);
-    None
+   stops rising on a day with more verdicts than it keeps.
+
+   The light payload does not read the log, as it does not scan the board:
+   light must not take on the full payload's work. A log that could not be
+   read, and one with rows that did not read, is no count: a count that is
+   short by an unknown number is not reported as the count. *)
+let verifications_24h_of_events ~config ~now ~light : (int * int) option =
+  if light
+  then None
+  else (
+    match
+      Dashboard_task_loop.read
+        config
+        ~window_start:(now -. Masc_time_constants.day)
+        ~window_end:(now +. scorecard_future_skew_s)
+    with
+    | Ok { loop; unreadable_rows = 0 } -> Some (loop.approved, loop.rejected)
+    | Ok { unreadable_rows; loop = _ } ->
+      Log.Dashboard.warn
+        "scorecard verdict counts withheld: %d row(s) of the task event log did not read"
+        unreadable_rows;
+      None
+    | Error error ->
+      Log.Dashboard.warn
+        "scorecard verdict counts unread: %s"
+        (Dated_jsonl.read_error_to_string error);
+      None)
 ;;
 
 let board_posts_24h_in_process ~config ~now ~light : int option =
@@ -510,7 +522,7 @@ let dashboard_shell_payload_json
             configured_names
         in
         let verif_passed_opt, verif_rejected_opt =
-          match verifications_24h_of_events ~config ~now:started_at with
+          match verifications_24h_of_events ~config ~now:started_at ~light with
           | Some (passed, rejected) -> Some passed, Some rejected
           | None -> None, None
         in

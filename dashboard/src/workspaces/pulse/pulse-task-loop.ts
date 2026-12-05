@@ -38,7 +38,7 @@ export interface TaskLoopReading {
   readonly rejectionToNextMove: TaskLoopDurations | null
   readonly rejectionToResubmission: TaskLoopDurations | null
   readonly afterRejection: TaskLoopAfterRejection
-  /** Rows of the event log that were not JSON and took no part. */
+  /** Rows of the event log that did not read and took no part. */
   readonly unreadableRows: number
 }
 
@@ -119,7 +119,8 @@ function durationsText(measured: TaskLoopDurations | null): string {
   return `중앙값 ${formatDuration(measured.p50S)} · 90% 가 ${formatDuration(measured.p90S)} 안 (${measured.samples}건)`
 }
 
-/** Whether the window holds anything to show: a verdict, or a rejection followed. */
+/** Whether the window holds no verdict. A rejection is a verdict, so a window
+ *  with nothing to follow up is one with no verdict at all. */
 export function taskLoopIsEmpty(reading: TaskLoopReading): boolean {
   return reading.approved + reading.rejected === 0
 }
@@ -144,6 +145,11 @@ export function buildTaskLoopRows(reading: TaskLoopReading): readonly TaskLoopRo
 /** What the rows leave out, said in a sentence each. */
 export function taskLoopNotes(reading: TaskLoopReading): readonly string[] {
   const notes: string[] = []
+  // The waits are measured from rejections that were moved on from. One nobody
+  // has answered yet has no wait to measure, however long it has sat.
+  if (reading.afterRejection.unanswered > 0) {
+    notes.push(`아직 답 없는 반려 ${reading.afterRejection.unanswered}건은 위 시간에 들어 있지 않습니다.`)
+  }
   if (reading.verdictsWithoutSubmission > 0) {
     notes.push(`판정 ${reading.verdictsWithoutSubmission}건은 제출 기록이 이 기간보다 앞이라 시간을 재지 못했습니다.`)
   }

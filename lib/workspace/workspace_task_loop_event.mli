@@ -42,7 +42,13 @@ type t =
       ; verdict : Masc_domain.Completion_verdict_tag.t
       }
 
-val of_json : Yojson.Safe.t -> t option
-(** The row as a loop event. [None] for a row of another type, and for a
-    transition or verdict row whose Task, time, statuses or verdict do not
-    read: such a row takes no part in the measurement. *)
+(** What one row of the event log is to the loop. *)
+type row =
+  | Event of t
+  | Unreadable_loop_row
+      (** A transition or verdict row whose Task, time, statuses or verdict
+          do not read. It takes no part in a measurement, and a reader counts
+          it so the measurement can say it is short. *)
+  | Not_a_loop_row  (** A row of another type. *)
+
+val of_json : Yojson.Safe.t -> row

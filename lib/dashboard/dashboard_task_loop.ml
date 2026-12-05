@@ -138,9 +138,15 @@ let of_events ~window_start ~window_end events =
       in
       Hashtbl.replace states task_id { submitted_at = None; rejected_at }
   in
+  (* What was recorded after the window's end is not this window's: a day
+     file holds the rest of its day, and a move made then would otherwise
+     answer a rejection the window ended with. *)
+  let by_window_end event = Float.compare (recorded_at event) window_end <= 0 in
   List.iter
     on_event
-    (List.stable_sort (fun a b -> Float.compare (recorded_at a) (recorded_at b)) events);
+    (List.stable_sort
+       (fun a b -> Float.compare (recorded_at a) (recorded_at b))
+       (List.filter by_window_end events));
   let unanswered =
     Hashtbl.fold
       (fun _ state count ->
@@ -218,8 +224,9 @@ let read config ~window_start ~window_end =
       (function
         | Dated_jsonl.Parsed row ->
           (match Workspace_task_loop_event.of_json row with
-           | Some event -> events := event :: !events
-           | None -> ())
+           | Event event -> events := event :: !events
+           | Unreadable_loop_row -> incr unreadable_rows
+           | Not_a_loop_row -> ())
         | Dated_jsonl.Malformed_json _ -> incr unreadable_rows)
   in
   (* Rows were collected newest first. The log's own order is handed on: it

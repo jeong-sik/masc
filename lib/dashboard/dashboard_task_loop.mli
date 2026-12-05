@@ -49,15 +49,18 @@ val of_events
     given, so a caller hands them over in the order they were written. A
     verdict or a rejection counts when it was recorded inside the window.
     Events before [window_start] are read only to find the submission a
-    verdict in the window answers. *)
+    verdict in the window answers. Events after [window_end] are not read
+    at all, so a rejection the window ends with is unanswered whatever its
+    Task did later. *)
 
 val to_json : t -> Yojson.Safe.t
 
 type reading =
   { loop : t
   ; unreadable_rows : int
-      (** Rows of the days read that are not JSON. They took no part in
-          [loop]; the count says the measurement is short by that many. *)
+      (** Rows of the days read that are not JSON, or are a transition or
+          verdict row that does not read. They took no part in [loop]; the
+          count says the measurement is short by that many. *)
   }
 
 val read

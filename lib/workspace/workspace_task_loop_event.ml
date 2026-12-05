@@ -34,23 +34,37 @@ let text fields key =
 
 let status fields key = Option.bind (text fields key) Masc_domain.Task_status_tag.of_string
 
+type row =
+  | Event of t
+  | Unreadable_loop_row
+  | Not_a_loop_row
+
+let transition_of fields at =
+  let* task_id = text fields Key.transition_task in
+  let* from_status = status fields Key.from_status in
+  let* to_status = status fields Key.to_status in
+  Some (Transition { task_id; at; from_status; to_status })
+;;
+
+let verdict_of fields at =
+  let* task_id = text fields Key.verdict_task in
+  let* verdict =
+    Option.bind (text fields Key.verdict) Masc_domain.Completion_verdict_tag.of_string
+  in
+  Some (Verdict { task_id; at; verdict })
+;;
+
 let of_json = function
   | `Assoc fields ->
-    let* event_type = text fields Key.event_type in
-    let* at = Option.bind (text fields Key.recorded_at) Masc_domain.parse_iso8601_opt in
-    if String.equal event_type transition_type
-    then
-      let* task_id = text fields Key.transition_task in
-      let* from_status = status fields Key.from_status in
-      let* to_status = status fields Key.to_status in
-      Some (Transition { task_id; at; from_status; to_status })
-    else if String.equal event_type verdict_type
-    then
-      let* task_id = text fields Key.verdict_task in
-      let* verdict =
-        Option.bind (text fields Key.verdict) Masc_domain.Completion_verdict_tag.of_string
-      in
-      Some (Verdict { task_id; at; verdict })
-    else None
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
+    let loop_row read =
+      match Option.bind (Option.bind (text fields Key.recorded_at) Masc_domain.parse_iso8601_opt) read with
+      | Some event -> Event event
+      | None -> Unreadable_loop_row
+    in
+    (match text fields Key.event_type with
+     | Some event_type when String.equal event_type transition_type ->
+       loop_row (transition_of fields)
+     | Some event_type when String.equal event_type verdict_type -> loop_row (verdict_of fields)
+     | Some _ | None -> Not_a_loop_row)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Not_a_loop_row
 ;;

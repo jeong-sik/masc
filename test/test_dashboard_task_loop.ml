@@ -225,23 +225,62 @@ let test_the_report_as_json () =
     (Yojson.Safe.to_string (member "after_rejection"))
 ;;
 
-(* The reader takes rows the writers wrote. Any other row, and a row whose
-   time or status does not read, is no loop event. *)
-let test_rows_that_are_not_loop_events () =
-  let no_event label json =
-    Alcotest.(check bool) label true (Option.is_none (E.of_json (Yojson.Safe.from_string json)))
+(* A move made after the window's end is not this window's. The day file a
+   window ends in holds the rest of its day, so such rows do reach the
+   measurement. *)
+let test_a_move_after_the_window_does_not_answer_its_rejection () =
+  let loop = window [ submitted "a" 580.0; rejected "a" 590.0; submitted "a" 650.0 ] in
+  Alcotest.(check int) "the rejection is the window's" 1 loop.rejected;
+  Alcotest.(check int) "the later resubmission is not" 0 loop.after_rejection.resubmitted;
+  Alcotest.(check int) "so the rejection ends the window unanswered" 1 loop.after_rejection.unanswered;
+  Alcotest.check durations "and no wait is measured for it" None (shown loop.rejection_to_next_move)
+;;
+
+(* The reader takes rows the writers wrote. A row of another type is not the
+   loop's. A transition or verdict row that does not read is the loop's and
+   is reported as unreadable, so a measurement can say it is short. *)
+let test_how_a_row_reads () =
+  let read json = E.of_json (Yojson.Safe.from_string json) in
+  let is_other label json =
+    Alcotest.(check bool) label true
+      (match read json with
+       | E.Not_a_loop_row -> true
+       | E.Event _ | E.Unreadable_loop_row -> false)
   in
-  no_event "another type of row" {|{"type":"task_claim","task":"a","ts":"2026-12-01T00:00:00Z"}|};
-  no_event
+  let is_unreadable label json =
+    Alcotest.(check bool) label true
+      (match read json with
+       | E.Unreadable_loop_row -> true
+       | E.Event _ | E.Not_a_loop_row -> false)
+  in
+  is_other "another type of row" {|{"type":"task_claim","task":"a","ts":"2026-12-01T00:00:00Z"}|};
+  is_other "a row with no type" {|{"task":"a","ts":"2026-12-01T00:00:00Z"}|};
+  is_other "a row that is not an object" {|["task_transition"]|};
+  is_unreadable
     "a transition with no time"
     {|{"type":"task_transition","task":"a","from_status":"todo","to_status":"claimed"}|};
-  no_event
+  is_unreadable
     "a transition to a status that is none"
     {|{"type":"task_transition","task":"a","from_status":"todo","to_status":"paused","ts":"2026-12-01T00:00:00Z"}|};
-  no_event
+  is_unreadable
+    "a transition that names no Task"
+    {|{"type":"task_transition","from_status":"todo","to_status":"claimed","ts":"2026-12-01T00:00:00Z"}|};
+  is_unreadable
     "a verdict that is neither word"
     {|{"type":"task_completion_verdict","task_id":"a","verdict":"deferred","ts":"2026-12-01T00:00:00Z"}|};
-  no_event "a row that is not an object" {|["task_transition"]|}
+  Alcotest.(check bool) "a transition the writers would write reads" true
+    (match
+       read
+         {|{"type":"task_transition","task":"a","from_status":"in_progress","to_status":"awaiting_verification","ts":"2026-12-01T00:00:00Z"}|}
+     with
+     | E.Event (E.Transition { task_id = "a"; to_status = Tag.Awaiting_verification; _ }) -> true
+     | E.Event _ | E.Unreadable_loop_row | E.Not_a_loop_row -> false);
+  Alcotest.(check bool) "a verdict the writers would write reads" true
+    (match
+       read {|{"type":"task_completion_verdict","task_id":"a","verdict":"rejected","ts":"2026-12-01T00:00:00Z"}|}
+     with
+     | E.Event (E.Verdict { task_id = "a"; verdict = Verdict.Rejected; _ }) -> true
+     | E.Event _ | E.Unreadable_loop_row | E.Not_a_loop_row -> false)
 ;;
 
 let () =
@@ -258,11 +297,14 @@ let () =
         ; case "what followed each rejection" test_what_followed_each_rejection
         ; case "staying in progress is not a move" test_staying_in_progress_is_not_a_move
         ; case "events outside the window" test_events_outside_the_window
+        ; case
+            "a move after the window does not answer its rejection"
+            test_a_move_after_the_window_does_not_answer_its_rejection
         ; case "events are taken in time order" test_events_are_taken_in_time_order
         ; case "the same instant keeps the order written" test_the_same_instant_keeps_the_order_written
         ; case "percentiles are by nearest rank" test_percentiles_are_by_nearest_rank
         ; case "the report as JSON" test_the_report_as_json
         ] )
-    ; "rows", [ case "rows that are not loop events" test_rows_that_are_not_loop_events ]
+    ; "rows", [ case "how a row reads" test_how_a_row_reads ]
     ]
 ;;

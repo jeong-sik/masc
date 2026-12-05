@@ -315,7 +315,8 @@ let stimulus_payload_preview (payload : Keeper_event_queue.stimulus_payload) =
        | Keeper_event_queue.Composition_succeeded -> "succeeded"
        | Keeper_event_queue.Composition_failed _ -> "failed"
        | Keeper_event_queue.Composition_cancelled _ -> "cancelled")
-  | Keeper_event_queue.Tool_result_ready receipt_id -> "tool_result_ready receipt_id=" ^ receipt_id
+  | Keeper_event_queue.Tool_result_ready ready ->
+    "tool_result_ready receipt_id=" ^ ready.tr_receipt_id
   | Keeper_event_queue.Owned_job_completed completion ->
     "owned_job_completed job_id=" ^ Keeper_owned_job_identity.Job_id.to_string completion.oj_job_id
     ^ " source=" ^ Yojson.Safe.to_string (Keeper_owned_job_identity.source_to_json completion.oj_source)

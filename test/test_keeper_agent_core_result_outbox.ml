@@ -152,7 +152,8 @@ streaming = false
         | [id] -> id | [] | _ :: _ :: _ -> fail "expected one original result" in
       let source : Keeper_event_queue.stimulus =
         {post_id="keeper-tool-result:" ^ receipt_id;urgency=Immediate;
-         arrived_at=Time_compat.now ();payload=Tool_result_ready receipt_id} in
+         arrived_at=Time_compat.now ();payload=Tool_result_ready
+           {tr_receipt_id=receipt_id; tr_channel=(Keeper_continuation_channel.unrouted "test receipt")}} in
       get (Keeper_registry_event_queue.enqueue_durable_result ~base_path keeper_name source);
       (match get (Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name) with
        | [selection] -> Some selection

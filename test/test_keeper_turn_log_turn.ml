@@ -301,7 +301,7 @@ let test_every_kind_of_queue_entry () =
       , {|{"kind":"board_attention","candidate":"candidate-1","post":"post-9","author":"alice","event":"post_created"}|}
       )
     ; queued Bootstrap, {|{"kind":"bootstrap"}|}
-    ; queued (Tool_result_ready "receipt-1"), {|{"kind":"tool_result","receipt":"receipt-1"}|}
+    ; queued (Tool_result_ready { tr_receipt_id = "receipt-1"; tr_channel = (Keeper_continuation_channel.unrouted "test receipt") }), {|{"kind":"tool_result","receipt":"receipt-1"}|}
     ; ( queued
           (Fusion_completed
              { run_id = "run-1"

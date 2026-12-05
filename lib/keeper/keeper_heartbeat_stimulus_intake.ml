@@ -652,7 +652,7 @@ let reconcile_spent_selection_with
       (selection : Keeper_event_queue_state.pending_selection)
   =
   match selection.source.Keeper_event_queue.payload with
-  | Tool_result_ready receipt_id ->
+  | Tool_result_ready { tr_receipt_id = receipt_id; tr_channel = _ } ->
     let open Result.Syntax in
     let base_path = config.Workspace_utils.base_path in
     let retire_hint () =

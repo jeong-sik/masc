@@ -213,7 +213,9 @@ let queue_payload_detail_fields : Keeper_event_queue.stimulus_payload -> (string
   | Delegate_completed dc ->
     [ "delegate_operation_id", `String dc.dc_operation_id
     ]
-  | Tool_result_ready receipt_id -> [ "tool_result_receipt_id", `String receipt_id ]
+  | Tool_result_ready ready ->
+    [ "tool_result_receipt_id", `String ready.tr_receipt_id
+    ; "channel", Keeper_continuation_channel.to_yojson ready.tr_channel ]
   | Owned_job_completed completion ->
     [ "job_id", `String (Keeper_owned_job_identity.Job_id.to_string completion.oj_job_id)
     ; "source", Keeper_owned_job_identity.source_to_json completion.oj_source

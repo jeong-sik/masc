@@ -67,7 +67,7 @@ type stimulus_payload =
   | Board_routing_pending of board_stimulus
   | Board_attention of board_attention
   | Bootstrap
-  | Tool_result_ready of string
+  | Tool_result_ready of tool_result_ready
   | Fusion_completed of fusion_completion
       (* An async [masc_fusion] deliberation finished. Wakes the
          calling keeper so the resolved answer arrives as actionable turn
@@ -193,6 +193,14 @@ and owned_job_completion =
   { oj_job_id : Keeper_owned_job_identity.Job_id.t
   ; oj_source : Keeper_owned_job_identity.source
   ; oj_channel : Keeper_continuation_channel.t
+  }
+
+(* The channel is the receipt's [origin]: where the call that produced the
+   result came from. The receipt is its only source, so a wake built from the
+   same receipt is the same stimulus. *)
+and tool_result_ready =
+  { tr_receipt_id : string
+  ; tr_channel : Keeper_continuation_channel.t
   }
 
 and composition_terminal =
@@ -390,7 +398,7 @@ let continuation_channel_of_payload = function
      rather than wherever its own state last left it. *)
   | Ask_answered answered -> Some answered.channel
   | Owned_job_completed completion -> Some completion.oj_channel
-  | Tool_result_ready _ -> None
+  | Tool_result_ready ready -> Some ready.tr_channel
   | Schedule_due wake -> wake.result_delivery
   | Board_signal _
   | Board_routing_pending _

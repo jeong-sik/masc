@@ -25,7 +25,7 @@ let payload_selection ~arrival ~arrived_at ?(urgency = Queue.Normal) payload : S
 ;;
 
 let selection ~arrival ~arrived_at ?urgency receipt =
-  payload_selection ~arrival ~arrived_at ?urgency (Queue.Tool_result_ready receipt)
+  payload_selection ~arrival ~arrived_at ?urgency (Queue.Tool_result_ready { tr_receipt_id = receipt; tr_channel = (Keeper_continuation_channel.unrouted "test receipt") })
 ;;
 
 let arrivals (round : Arrived.round) =
@@ -528,7 +528,7 @@ let test_urgency_and_payload_decide_the_mode_of_a_row () =
   check "an immediate message steers" Arrived.Steer Queue.Immediate message;
   check "an immediate connector message steers" Arrived.Steer Queue.Immediate connector;
   check "a tool result follows up at low urgency" Arrived.FollowUp Queue.Low
-    (Queue.Tool_result_ready "receipt");
+    (Queue.Tool_result_ready { tr_receipt_id = "receipt"; tr_channel = (Keeper_continuation_channel.unrouted "test receipt") });
   check "the bootstrap row follows up" Arrived.FollowUp Queue.Normal Queue.Bootstrap;
   check "an immediate Board row that waits for routing follows up" Arrived.FollowUp
     Queue.Immediate (Queue.Board_routing_pending board);

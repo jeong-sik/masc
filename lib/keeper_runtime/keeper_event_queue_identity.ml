@@ -449,7 +449,10 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
       (String.compare l.candidate_id r.candidate_id)
       (fun () -> compare_board_stimulus l.signal r.signal)
   | Bootstrap, Bootstrap -> 0
-  | Tool_result_ready l, Tool_result_ready r -> String.compare l r
+  | Tool_result_ready l, Tool_result_ready r ->
+    compare_chain
+      (String.compare l.tr_receipt_id r.tr_receipt_id)
+      (fun () -> compare_continuation_channel l.tr_channel r.tr_channel)
   | Fusion_completed l, Fusion_completed r ->
     compare_chain
       (String.compare l.run_id r.run_id)

@@ -50,7 +50,7 @@ open Result.Syntax
    passes it with the version unmoved, and because CI on this repo has started
    after the merge it was meant to gate (#27715). What catches a shape change
    today is the behavioural suite around it, which builds real receipts. *)
-let store_version = "v7"
+let store_version = "v8"
 let schema = "masc.keeper.paused-work-disposition." ^ store_version
 let store_dirname = "paused-work-dispositions-" ^ store_version
 
@@ -71,9 +71,10 @@ let continuation_binding_of_source source =
      goes back where the human is waiting. *)
   | Keeper_event_queue.Ask_answered answered -> Routed answered.channel
   | Keeper_event_queue.Owned_job_completed completion -> Routed completion.oj_channel
+  (* The conversation that asked for the run whose result this is. *)
+  | Keeper_event_queue.Tool_result_ready ready -> Routed ready.tr_channel
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
   | Keeper_event_queue.Board_attention _
-  | Keeper_event_queue.Tool_result_ready _
   | Keeper_event_queue.Bootstrap
   | Keeper_event_queue.Schedule_due _
   | Keeper_event_queue.Completion_authority_rejected _

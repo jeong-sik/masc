@@ -118,10 +118,11 @@ type stimulus_payload =
           opaque [candidate_id] is the producer-owned durable event identity;
           queue deduplication never derives it from post text or metadata. *)
   | Bootstrap
-  | Tool_result_ready of string
+  | Tool_result_ready of tool_result_ready
       (** SHA256 pointer to a completed dynamic-tool receipt in the Keeper's
-          durable outbox. This requests result delivery only, never execution.
-          The receipt body remains in the outbox until client settlement. *)
+          durable outbox, with the channel the receipt's call came from. This
+          requests result delivery only, never execution. The receipt body
+          remains in the outbox until client settlement. *)
   | Fusion_completed of fusion_completion
   | Schedule_due of scheduled_wake
       (** A scheduled automation request has reached its due time and directly
@@ -250,6 +251,14 @@ and owned_job_completion =
   { oj_job_id : Keeper_owned_job_identity.Job_id.t
   ; oj_source : Keeper_owned_job_identity.source
   ; oj_channel : Keeper_continuation_channel.t
+  }
+
+and tool_result_ready =
+  { tr_receipt_id : string
+  ; tr_channel : Keeper_continuation_channel.t
+      (** The receipt's [origin]: the channel of the turn whose call produced
+          the result, or an [unrouted] value. A routable one is the wake's
+          continuation channel, as an owned job's is. *)
   }
 
 and composition_terminal =

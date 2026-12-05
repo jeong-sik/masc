@@ -2247,6 +2247,131 @@ let test_keeper_list_row_with_turn_failure_is_not_offline () =
           Alcotest.(check (option string)) "row health reads the failure"
             (Some "failing") (json_string_field "health" row))
 
+(* The row carries the run of failed turns: how many, and when it began. A
+   streak restored from the durable store has a count and no start; without
+   the count a Keeper that has failed 63 turns reads like one that failed
+   once. *)
+let turn_failure_streak_field row =
+  match json_field "turn_failure_streak" row with
+  | Some (`Assoc fields) ->
+    `Streak (List.assoc_opt "count" fields, List.assoc_opt "since" fields)
+  | Some `Null -> `No_streak
+  | Some _ | None -> `Unexpected
+;;
+
+let test_keeper_list_row_carries_the_turn_failure_streak () =
+  with_config_dir @@ fun ~base ~config_dir:_ ~keepers_dir ->
+  let name = "failing-three-turns" in
+  write_keeper_agent ~keepers_dir ~name "Fails three turns in a row";
+  let config = Workspace.default_config base in
+  let meta = seed_runtime_meta config name in
+  Masc.Keeper_registry.For_testing.clear ();
+  ignore (Masc.Keeper_registry.For_testing.register ~base_path:config.base_path meta.name meta);
+  Fun.protect
+    ~finally:Masc.Keeper_registry.For_testing.clear
+    (fun () ->
+      let row () =
+        match Keeper_tool_surface_ops.keeper_list_row_json ~runtime_class:"keeper" config name with
+        | None -> Alcotest.fail "expected a keeper row"
+        | Some row -> row
+      in
+      Alcotest.(check bool) "no failed turn, no streak" true
+        (turn_failure_streak_field (row ()) = `No_streak);
+      for _ = 1 to 3 do
+        Masc.Keeper_registry.increment_turn_failures ~base_path:config.base_path meta.name
+      done;
+      Alcotest.(check bool) "three failed turns, with the start this process saw" true
+        (match turn_failure_streak_field (row ()) with
+         | `Streak (Some (`Int 3), Some (`Float _)) -> true
+         | `Streak _ | `No_streak | `Unexpected -> false);
+      Masc.Keeper_registry.reset_turn_failures ~base_path:config.base_path meta.name;
+      Alcotest.(check bool) "a successful turn ends the streak" true
+        (turn_failure_streak_field (row ()) = `No_streak))
+
+(* The streak is sent while the phase is Running, when health reads failing.
+   A paused Keeper keeps its count in the registry and its row carries none. *)
+let test_keeper_list_row_of_a_paused_keeper_carries_no_streak () =
+  with_config_dir @@ fun ~base ~config_dir:_ ~keepers_dir ->
+  let name = "failing-then-paused" in
+  write_keeper_agent ~keepers_dir ~name "Fails three turns and is paused";
+  let config = Workspace.default_config base in
+  let meta = seed_runtime_meta config name in
+  Masc.Keeper_registry.For_testing.clear ();
+  ignore (Masc.Keeper_registry.For_testing.register ~base_path:config.base_path meta.name meta);
+  Fun.protect
+    ~finally:Masc.Keeper_registry.For_testing.clear
+    (fun () ->
+      for _ = 1 to 3 do
+        Masc.Keeper_registry.increment_turn_failures ~base_path:config.base_path meta.name
+      done;
+      (match
+         Masc.Keeper_registry.dispatch_event
+           ~base_path:config.base_path
+           meta.name
+           Keeper_state_machine.Operator_pause
+       with
+       | Ok _ -> ()
+       | Error error ->
+         Alcotest.fail (Keeper_state_machine.transition_error_to_string error));
+      (match Masc.Keeper_registry.get_phase ~base_path:config.base_path meta.name with
+       | Some phase ->
+         Alcotest.(check string) "phase after the pause" "paused"
+           (Keeper_state_machine.phase_to_string phase)
+       | None -> Alcotest.fail "expected a registered phase");
+      Alcotest.(check int) "the pause keeps the count in the registry" 3
+        (Masc.Keeper_registry.get_turn_failures ~base_path:config.base_path meta.name);
+      match Keeper_tool_surface_ops.keeper_list_row_json ~runtime_class:"keeper" config name with
+      | None -> Alcotest.fail "expected a keeper row"
+      | Some row ->
+          Alcotest.(check bool) "a paused Keeper's row carries no streak" true
+            (turn_failure_streak_field row = `No_streak);
+          Alcotest.(check bool) "and no start" true
+            (json_field "failing_since" row = Some `Null))
+
+let test_keeper_list_row_keeps_the_count_of_a_restored_streak () =
+  with_config_dir @@ fun ~base ~config_dir:_ ~keepers_dir ->
+  let name = "failing-before-restart" in
+  write_keeper_agent ~keepers_dir ~name "Was failing when the server stopped";
+  let config = Workspace.default_config base in
+  let meta = seed_runtime_meta config name in
+  let streak_path =
+    Masc.Keeper_turn_failure_streak_store.path_for
+      ~base_path:config.base_path
+      ~keeper_name:meta.name
+  in
+  mkdir_p (Filename.dirname streak_path);
+  write_file streak_path {|{"schema":"keeper.turn_failure_streak.v1","count":63}|};
+  Masc.Keeper_registry.For_testing.clear ();
+  ignore (Masc.Keeper_registry.For_testing.register ~base_path:config.base_path meta.name meta);
+  Fun.protect
+    ~finally:Masc.Keeper_registry.For_testing.clear
+    (fun () ->
+      Alcotest.(check int) "registration restored the durable count" 63
+        (Masc.Keeper_registry.get_turn_failures ~base_path:config.base_path meta.name);
+      let row () =
+        match Keeper_tool_surface_ops.keeper_list_row_json ~runtime_class:"keeper" config name with
+        | None -> Alcotest.fail "expected a keeper row"
+        | Some row -> row
+      in
+      Alcotest.(check (option string)) "the row reads failing" (Some "failing")
+        (json_string_field "health" (row ()));
+      Alcotest.(check bool) "no start is known for the row" true
+        (json_field "failing_since" (row ()) = Some `Null);
+      Alcotest.(check bool) "the streak keeps its count and says its start is not known" true
+        (turn_failure_streak_field (row ()) = `Streak (Some (`Int 63), Some `Null));
+      (* A heartbeat failure gives the row a start. It is not the streak's. *)
+      (match Masc.Keeper_registry.get ~base_path:config.base_path meta.name with
+       | None -> Alcotest.fail "expected a registry entry"
+       | Some entry ->
+         Alcotest.(check bool) "heartbeat failure recorded" true
+           (Masc.Keeper_registry.record_heartbeat_failure_exact entry ~consecutive:1));
+      Alcotest.(check bool) "the row has a start from the heartbeat failure" true
+        (match json_field "failing_since" (row ()) with
+         | Some (`Float _) -> true
+         | Some _ | None -> false);
+      Alcotest.(check bool) "the streak's start is still not known" true
+        (turn_failure_streak_field (row ()) = `Streak (Some (`Int 63), Some `Null)))
+
 (* Health is computed from the turn observation, not the phase. An
    autonomous failure advances the streak and the phase stays Running. A chat
    turn that then succeeds clears the streak through the production success
@@ -2457,6 +2582,15 @@ let () =
           Alcotest.test_case
             "keeper list row with a turn failure is not offline"
             `Quick test_keeper_list_row_with_turn_failure_is_not_offline;
+          Alcotest.test_case
+            "keeper list row carries the turn failure streak"
+            `Quick test_keeper_list_row_carries_the_turn_failure_streak;
+          Alcotest.test_case
+            "keeper list row of a paused keeper carries no streak"
+            `Quick test_keeper_list_row_of_a_paused_keeper_carries_no_streak;
+          Alcotest.test_case
+            "keeper list row keeps the count of a restored streak"
+            `Quick test_keeper_list_row_keeps_the_count_of_a_restored_streak;
           Alcotest.test_case
             "chat success after an autonomous failure reads healthy"
             `Quick test_chat_success_after_autonomous_failure_reads_healthy;

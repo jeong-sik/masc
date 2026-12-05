@@ -144,7 +144,7 @@ image's `ENV PATH` fails that step.
 
 ## Playground
 
-`MASC_KEEPER_DOCKER_PLAYGROUND_ROOT` defaults to `/home/keeper/playground` and
+`[sandbox] docker_playground_root` in runtime.toml defaults to `/home/keeper/playground` and
 is supplied as a bind mount. The container runs as the host uid/gid
 (`--user <uid>:<gid>`), which matches no image account, so the mount point is
 created up front and left group/other writable.

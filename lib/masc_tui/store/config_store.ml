@@ -650,7 +650,7 @@ let tree_sections t =
         | "exec" :: "ssh" :: _ ->
             ("ssh:global", Wire_config.Cat_sandbox_ssh, "SSH Global", "exec.ssh", false)
         | "sandbox" :: _ ->
-            ("sandbox", Wire_config.Cat_sandbox_ssh, "microVM Sandbox", "sandbox", false)
+            ("sandbox", Wire_config.Cat_sandbox_ssh, "Sandbox", "sandbox", false)
         | "voice" :: _ ->
             ("voice", Wire_config.Cat_voice_integrations, "Voice TTS/STT", "voice", false)
         | "slack" :: _ ->

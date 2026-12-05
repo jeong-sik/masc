@@ -165,14 +165,10 @@ let decision_entries =
       "Decision audit ring buffer capacity";
   ]
 
+(* The sandbox limits the registry holds (pids, nofile, memory, tmpfs) come in
+   through [registry_entries]; these are the sandbox switches it does not. *)
 let keeper_sandbox_entries =
   [
-    entry ~default:"128" "MASC_KEEPER_SANDBOX_PIDS_LIMIT"
-      "PID limit for hardened keeper containers";
-    entry ~default:"2g" "MASC_KEEPER_SANDBOX_MEMORY"
-      "Memory limit for hardened keeper containers";
-    entry ~default:"256m" "MASC_KEEPER_SANDBOX_TMPFS_SIZE"
-      "Writable /tmp tmpfs size for hardened keeper containers";
     entry ~default:"false" "MASC_KEEPER_SANDBOX_RELAX_FS"
       "Relax Docker sandbox filesystem hardening (writable rootfs + exec /tmp)";
     entry ~default:"" "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE"

@@ -1424,7 +1424,7 @@ let classify_entity_metadata ~known_provider_ids ~provider_display_names ~table 
       when not (String.equal pool "") ->
       "ssh_pool:" ^ pool, "SSH: " ^ pool, None
     | "exec" :: "ssh" :: _ -> "ssh:global", "SSH Global", None
-    | "sandbox" :: _ -> "sandbox", "microVM Sandbox", None
+    | "sandbox" :: _ -> "sandbox", "Sandbox", None
     | "voice" :: _ -> "voice", "Voice TTS/STT", None
     | "slack" :: _ -> "slack", "Slack", None
     | "discord" :: _ -> "discord", "Discord", None

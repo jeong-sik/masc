@@ -162,6 +162,7 @@ def prove(args, output, home):
         result = smoke['run_ssh_workspace'](
             args.binary, args.ssh_bootstrap, args.guest_shim, config, output,
             startup_timeout=args.startup_timeout, lifecycle_timeout=timeout,
+            ssh_disk_free_min_kib=args.ssh_disk_free_min_kib,
             transition=lambda path, limit: transition(box, port, path, limit))
         if result:
             raise RuntimeError('Keeper failed the BoxLite workspace smoke test')
@@ -191,6 +192,8 @@ def main():
     parser.add_argument('--ssh-bootstrap', required=True, type=Path)
     parser.add_argument('--guest-shim', required=True, type=Path)
     parser.add_argument('--startup-timeout', type=int, help='Passed to the shared SSH harness')
+    parser.add_argument('--ssh-disk-free-min-kib', type=int,
+                        help='Free KiB the guest root needs; passed to the shared SSH harness')
     parser.add_argument('--lifecycle-timeout', type=int, default=180,
                         help='Seconds for the BoxLite restore and cleanup deadlines (default 180)')
     parser.add_argument('--output-dir', required=True, type=Path)

@@ -15,17 +15,32 @@ open Env_config_core
 (* --------------------------------------------------------------- *)
 
 module Hardening = struct
+  (* pids_limit, nofile_limit, memory and tmpfs_size take their defaults from
+     [sandbox] in the runtime.toml this build carries. *)
+  let pids_limit_env = "MASC_KEEPER_SANDBOX_PIDS_LIMIT"
+  let pids_limit_toml_key = "sandbox.pids_limit"
+
   let pids_limit () =
-    max 32 (get_int ~default:128 "MASC_KEEPER_SANDBOX_PIDS_LIMIT")
+    max 32 (get_int ~default:(Shipped_runtime_toml.int pids_limit_toml_key) pids_limit_env)
+
+  let nofile_limit_env = "MASC_KEEPER_SANDBOX_NOFILE_LIMIT"
+  let nofile_limit_toml_key = "sandbox.nofile_limit"
 
   let nofile_limit () =
-    max 1024 (get_int ~default:245_760 "MASC_KEEPER_SANDBOX_NOFILE_LIMIT")
+    max 1024
+      (get_int ~default:(Shipped_runtime_toml.int nofile_limit_toml_key) nofile_limit_env)
+
+  let memory_env = "MASC_KEEPER_SANDBOX_MEMORY"
+  let memory_toml_key = "sandbox.memory"
 
   let memory () =
-    get_string ~default:"2g" "MASC_KEEPER_SANDBOX_MEMORY"
+    get_string ~default:(Shipped_runtime_toml.string memory_toml_key) memory_env
+
+  let tmpfs_size_env = "MASC_KEEPER_SANDBOX_TMPFS_SIZE"
+  let tmpfs_size_toml_key = "sandbox.tmpfs_size"
 
   let tmpfs_size () =
-    get_string ~default:"256m" "MASC_KEEPER_SANDBOX_TMPFS_SIZE"
+    get_string ~default:(Shipped_runtime_toml.string tmpfs_size_toml_key) tmpfs_size_env
 
   let relax_fs () =
     get_bool ~default:false "MASC_KEEPER_SANDBOX_RELAX_FS"
@@ -97,8 +112,14 @@ module Runtime = struct
      and stop-then-delete 63.0s. The Cleanup_rm bucket is 10s and the Io
      bucket 30s -- both were picked for docker, and either turns every
      removal into a timeout. *)
+  let microvm_remove_timeout_sec_env = "MASC_KEEPER_MICROVM_REMOVE_TIMEOUT_SEC"
+  let microvm_remove_timeout_sec_toml_key = "sandbox.microvm_remove_timeout_sec"
+
   let microvm_remove_timeout_sec () =
-    max 30.0 (get_float ~default:180.0 "MASC_KEEPER_MICROVM_REMOVE_TIMEOUT_SEC")
+    max 30.0
+      (get_float
+         ~default:(Shipped_runtime_toml.float microvm_remove_timeout_sec_toml_key)
+         microvm_remove_timeout_sec_env)
   ;;
 
   type nameserver_refusal =
@@ -312,19 +333,33 @@ module Runtime = struct
       ~default_cpus:microvm_cpus
   ;;
 
+  let microvm_work_volume_size_env = "MASC_KEEPER_MICROVM_WORK_VOLUME_SIZE"
+  let microvm_work_volume_size_toml_key = "sandbox.microvm_work_volume_size"
+
   let microvm_work_volume_size () =
-    get_string ~default:"256g" "MASC_KEEPER_MICROVM_WORK_VOLUME_SIZE"
+    get_string
+      ~default:(Shipped_runtime_toml.string microvm_work_volume_size_toml_key)
+      microvm_work_volume_size_env
   ;;
 
+  let microvm_build_volume_size_env = "MASC_KEEPER_MICROVM_BUILD_VOLUME_SIZE"
+  let microvm_build_volume_size_toml_key = "sandbox.microvm_build_volume_size"
+
   let microvm_build_volume_size () =
-    get_string ~default:"128g" "MASC_KEEPER_MICROVM_BUILD_VOLUME_SIZE"
+    get_string
+      ~default:(Shipped_runtime_toml.string microvm_build_volume_size_toml_key)
+      microvm_build_volume_size_env
   ;;
+
+  let docker_playground_container_root_env = "MASC_KEEPER_DOCKER_PLAYGROUND_ROOT"
+  let docker_playground_container_root_toml_key = "sandbox.docker_playground_root"
 
   (** @category Sandbox
       @ops_class operator *)
   let docker_playground_container_root () =
-    get_string ~default:"/home/keeper/playground"
-      "MASC_KEEPER_DOCKER_PLAYGROUND_ROOT"
+    get_string
+      ~default:(Shipped_runtime_toml.string docker_playground_container_root_toml_key)
+      docker_playground_container_root_env
 end
 
 (* --------------------------------------------------------------- *)
@@ -335,16 +370,27 @@ module Preflight = struct
   let enabled () =
     get_bool ~default:true "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED"
 
+  let ssh_ttl_sec_env = "MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC"
+  let ssh_ttl_sec_toml_key = "sandbox.ssh_preflight_ttl_sec"
+
   let ssh_ttl_sec () =
-    max 0 (get_int ~default:60 "MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC")
+    max 0 (get_int ~default:(Shipped_runtime_toml.int ssh_ttl_sec_toml_key) ssh_ttl_sec_env)
+
+  let ssh_read_ttl_sec_env = "MASC_KEEPER_SSH_PREFLIGHT_READ_TTL_SEC"
+  let ssh_read_ttl_sec_toml_key = "sandbox.ssh_preflight_read_ttl_sec"
 
   let ssh_read_ttl_sec () =
-    max 0 (get_int ~default:300 "MASC_KEEPER_SSH_PREFLIGHT_READ_TTL_SEC")
+    max 0
+      (get_int ~default:(Shipped_runtime_toml.int ssh_read_ttl_sec_toml_key) ssh_read_ttl_sec_env)
+
+  let ssh_disk_free_min_kib_env = "MASC_KEEPER_SSH_PREFLIGHT_DISK_FREE_MIN_KIB"
+  let ssh_disk_free_min_kib_toml_key = "sandbox.ssh_preflight_disk_free_min_kib"
 
   let ssh_disk_free_min_kib () =
     max 0
-      (get_int ~default:1_048_576
-         "MASC_KEEPER_SSH_PREFLIGHT_DISK_FREE_MIN_KIB")
+      (get_int
+         ~default:(Shipped_runtime_toml.int ssh_disk_free_min_kib_toml_key)
+         ssh_disk_free_min_kib_env)
 end
 
 (* --------------------------------------------------------------- *)

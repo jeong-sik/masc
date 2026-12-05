@@ -3,12 +3,13 @@
 import copy
 from email.message import Message
 import importlib.util
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -17,6 +18,7 @@ from urllib.response import addinfourl
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/keeper-first-turn-smoke.py'
 FRAMES = Path(__file__).resolve().parents[1] / 'apps/fixtures/keeper_chat/agui_frames.json'
+SHIPPED_RUNTIME_TOML = Path(__file__).resolve().parents[1] / 'config/runtime.toml'
 SPEC = importlib.util.spec_from_file_location('keeper_first_turn_smoke', SCRIPT)
 smoke = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(smoke)
@@ -67,6 +69,60 @@ class OperatorTransportTest(unittest.TestCase):
         self.assertEqual(argv[-1], url)
         self.assertIn(b'header = "Cookie: test=dummy"\n', invoke.call_args.kwargs['input'])
         require_completion.assert_called_once_with(output, 'final', 'fixture', 'op-1')
+
+
+class ArgumentTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        output = str(Path(directory.name) / 'evidence')
+        self.ssh = ['--backend', 'remote_ssh', '--binary', 'masc', '--ssh-endpoint-config', 'endpoint.toml',
+                    '--ssh-bootstrap', 'bootstrap', '--guest-shim', 'shim', '--output-dir', output]
+        self.docker = ['--backend', 'docker', '--binary', 'masc', '--image', 'image', '--output-dir', output]
+
+    def accepted(self, argv):
+        with mock.patch.object(smoke, 'run') as run, mock.patch('sys.stdout', new_callable=StringIO):
+            smoke.main(argv)
+        args, _transition, _expected_guest = run.call_args.args
+        return args
+
+    def refused(self, argv):
+        with (
+            mock.patch.object(smoke, 'run') as run,
+            mock.patch('sys.stderr', new_callable=StringIO) as stderr,
+            self.assertRaises(SystemExit),
+        ):
+            smoke.main(argv)
+        run.assert_not_called()
+        return stderr.getvalue()
+
+    def test_the_ssh_disk_reserve_is_an_ssh_argument_of_zero_or_more(self):
+        # The server reads this reserve from runtime.toml only, so the
+        # argument is the one way a run sets it.
+        self.assertEqual(self.accepted(self.ssh + ['--ssh-disk-free-min-kib', '0']).ssh_disk_free_min_kib, 0)
+        self.assertIsNone(self.accepted(self.ssh).ssh_disk_free_min_kib)
+        self.assertIsNone(self.accepted(self.docker).ssh_disk_free_min_kib)
+        self.assertIn('must be 0 or more', self.refused(self.ssh + ['--ssh-disk-free-min-kib', '-1']))
+        self.assertIn('use no SSH fixture options', self.refused(self.docker + ['--ssh-disk-free-min-kib', '0']))
+
+    def test_the_shared_ssh_entry_passes_the_disk_reserve_on(self):
+        # The BoxLite and CubeSandbox harnesses reach the smoke through this entry.
+        def argv(**reserve):
+            with mock.patch.object(smoke, 'main', return_value=0) as main:
+                smoke.run_ssh_workspace('masc', 'bootstrap', 'shim', 'endpoint.toml', 'evidence',
+                                        transition=None, **reserve)
+            return main.call_args.args[0]
+        given = argv(ssh_disk_free_min_kib=4096)
+        self.assertEqual(given[given.index('--ssh-disk-free-min-kib') + 1], '4096')
+        self.assertNotIn('--ssh-disk-free-min-kib', argv())
+
+    def test_the_disk_reserve_key_is_one_the_build_ships(self):
+        # config set refuses a key the registry does not hold; every registry
+        # key has its default in the runtime.toml the build carries.
+        table, key = smoke.SSH_DISK_RESERVE_KEY.split('.')
+        with SHIPPED_RUNTIME_TOML.open('rb') as source:
+            shipped = tomllib.load(source)
+        self.assertIsInstance(shipped[table][key], int)
 
 
 class CheckpointProofTest(unittest.TestCase):

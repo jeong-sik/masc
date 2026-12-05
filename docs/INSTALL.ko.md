@@ -568,7 +568,7 @@ Docker store에 있는 이미지는 Apple Container/nerdctl store에 자동 복�
 Linux nerdctl/Kata는 해당 runtime의 영속 named volume을 생성하고 inspect로
 이름과 mountpoint를 확인합니다. guest를 다시 만들어도 같은 볼륨을 연결합니다.
 이 저장소는 호스트의 관리 디렉터리이며 Apple의 guest ext4 디스크와 다릅니다.
-`MASC_KEEPER_MICROVM_WORK_VOLUME_SIZE`는 nerdctl에서 강제되지 않고 실제 사용 가능한
+runtime.toml의 `[sandbox] microvm_work_volume_size`는 nerdctl에서 강제되지 않고 실제 사용 가능한
 공간은 호스트 filesystem을 따릅니다. 이 차이는 부팅 로그에 표시합니다.
 Apple에서 측정한 host descriptor 특성이 Linux에서도 같다고 보장하지 않습니다.
 `nerdctl_kata`에서는 `network_mode = "none"` 또는 `"inherit"`를 씁니다.

@@ -77,7 +77,7 @@ CLI 문법과 볼륨 동작이 다르므로 `container` 만 다른 이름으로 
 | 1 | Apple은 `container` CLI 1.3+와 실행 중인 container system. Linux는 `nerdctl`, 실행 중인 containerd, `io.containerd.kata.v2`를 제공하는 Kata shim | `microvm_cli_unavailable` / `microvm_image_probe_failed` |
 | 2 | Keeper의 `sandbox_image` 이름으로 선택한 런타임의 빌드가 이미지 목록(`<base-path>/.masc/config/sandbox-image-builds.toml`)에 등록되어 있고, 태그가 그 런타임의 이미지 저장소에 있음 | 목록에 없으면 `sandbox_image_unresolved`, 저장소에 없으면 `microvm_image_missing` |
 | 3 | 게스트 CPU에 맞는 정적 shim이 `<base>/.masc/microvm/shim/masc-exec-shim`에 있고 실행 가능. `masc-exec-shim.sha256`이 있으면 부팅 전에 해시를 대조함 | shim이 없으면 `microvm_shim_missing`, 해시가 다르면 `microvm_shim_hash_mismatch`, 서버와 소스 신원이 다르거나 없으면 `microvm_shim_other_source`. 마지막 경우 기존 게스트의 상태도 건드리지 않음 |
-| 4 | 디스크 여유. Apple 작업 볼륨은 `MASC_KEEPER_MICROVM_WORK_VOLUME_SIZE` (기본 256g, sparse)를 상한으로 쓰고, Kata 작업 볼륨은 호스트 파일시스템의 용량을 씀 | `microvm_work_volume_create_failed` |
+| 4 | 디스크 여유. Apple 작업 볼륨은 runtime.toml의 `[sandbox] microvm_work_volume_size` (기본 256g, sparse)를 상한으로 쓰고, Kata 작업 볼륨은 호스트 파일시스템의 용량을 씀 | `microvm_work_volume_create_failed` |
 
 shim 설정(`masc-exec-shim.conf`)은 서버가 시작할 때 이미지마다 하나씩
 `<base>/.masc/microvm/shim-config/<이미지>/`에 쓴다. 게스트는 자기 이미지의

@@ -66,12 +66,16 @@ function timeUnit(unit) {
   if (!timeUnits.has(unit)) fail('unknown note/transport time unit ' + unit)
   return unit
 }
-// An automation lane's time unit. Cubase 14 writes it in `unit`, where the
-// format keeps the unit of the values, and leaves `timeUnit` out; its tempo
-// values are still BPM.
-function automationTime(lane) {
+// An automation lane's time unit. Cubase 14 writes `unit="seconds"`, where
+// the format keeps the unit of the values, and leaves `timeUnit` out; its
+// tempo values are still BPM. A lane naming no time unit on an arrangement
+// in seconds is not guessed at.
+const cubaseTimeInUnit = lane => lane.a.timeUnit === undefined && lane.a.unit === 'seconds'
+function automationTime(lane, arrangementUnit) {
   if (lane.a.timeUnit !== undefined) return timeUnit(lane.a.timeUnit)
-  return timeUnits.has(lane.a.unit) ? lane.a.unit : 'beats'
+  if (cubaseTimeInUnit(lane)) return 'seconds'
+  if (arrangementUnit === 'seconds') fail('tempo or meter automation names no time unit on an arrangement in seconds')
+  return 'beats'
 }
 
 // Positions in seconds are placed in beats by the tempo map, whose steps
@@ -97,7 +101,7 @@ function toTick(time) {
 
 // The tempo and meter as MIDI events, and the map placing positions in
 // seconds in beats.
-function conductor(root, arrangement, warnings) {
+function conductor(root, arrangement, warnings, arrangementUnit) {
   const transport = child(root, 'Transport')
   const baseTempo = child(transport, 'Tempo'), baseMeter = child(transport, 'TimeSignature')
   const tempos = new Map(), meters = new Map()
@@ -126,8 +130,8 @@ function conductor(root, arrangement, warnings) {
   // Each tempo step at its place in both beats and seconds.
   const steps = [{ beats: 0, seconds: 0, bpm: initial }]
   for (const lane of lanes.filter(lane => lane.name === 'TempoAutomation')) {
-    const unit = automationTime(lane)
-    if (lane.a.unit && lane.a.unit !== 'bpm' && !(lane.a.timeUnit === undefined && timeUnits.has(lane.a.unit))) fail('expected tempo automation in BPM')
+    const unit = automationTime(lane, arrangementUnit)
+    if (lane.a.unit && lane.a.unit !== 'bpm' && !cubaseTimeInUnit(lane)) fail('expected tempo automation in BPM')
     const points = pointsOf(lane)
     for (const [index, point] of points.entries()) {
       if (point.name !== 'RealPoint') fail('unsupported transport automation point ' + point.name)
@@ -152,7 +156,7 @@ function conductor(root, arrangement, warnings) {
   for (const step of steps) tempo(step.beats, step.bpm)
   const beatsAt = tempoMap(steps)
   for (const lane of lanes.filter(lane => lane.name === 'TimeSignatureAutomation')) {
-    const unit = automationTime(lane)
+    const unit = automationTime(lane, arrangementUnit)
     for (const point of pointsOf(lane)) {
       if (point.name !== 'TimeSignaturePoint') fail('unsupported transport automation point ' + point.name)
       meter(toTick(unit === 'seconds' ? beatsAt(point.time) : point.time), point.a)
@@ -183,7 +187,7 @@ function inspectStructure(root, warnings) {
 // `beatsAt` places a position in seconds in beats. A timeline keeps one time
 // unit from the arrangement's top down; a clip whose content uses the other
 // one would need its offset in both.
-function arrangementNotes(lanes, tracks, warnings, beatsAt) {
+function arrangementNotes(lanes, tracks, warnings, beatsAt, transportIds) {
   // Precompute note-bearing subtrees. Audio/warped-audio clips have independent
   // units and loops and must not prevent a valid neighboring MIDI lane import.
   const relevant = new Set()
@@ -192,6 +196,12 @@ function arrangementNotes(lanes, tracks, warnings, beatsAt) {
     for (const item of node.children) if (index(item)) musical = true
     if (musical) relevant.add(node)
     if (['Audio', 'Video'].includes(node.name)) warnings.add('Audio and video remain in the original project. Only arranged MIDI notes are audible.')
+    // Tempo or meter changes inside the lanes would move every later note;
+    // only the arrangement's own tempo and meter lanes are read.
+    if (['TempoAutomation', 'TimeSignatureAutomation'].includes(node.name) ||
+        node.name === 'Points' && transportIds.has(child(node, 'Target')?.a.parameter)) {
+      fail('tempo or meter automation inside arrangement lanes requires a DAW export with them on the arrangement')
+    }
     if (node.name === 'Points') warnings.add('Expression and non-transport automation remain in the original project.')
     if (node.name === 'ClipSlot') warnings.add('Launcher slots remain in the original project.')
     return musical
@@ -274,54 +284,97 @@ function arrangementNotes(lanes, tracks, warnings, beatsAt) {
   return horizon
 }
 
+// Each track's notes as SMF tracks, as a Cubase project put in the library
+// plays them. One MIDI channel holds one note of a pitch at a time, so:
+// General MIDI percussion (channel ten) keeps its channel across tracks, and
+// a drum note ends where the next one of its pitch starts; other notes of
+// one pitch that overlap go to a further layer of their track, a track of
+// its own on a free channel.
 function midiTracks(tracks, warnings) {
-  const used = new Set(), requested = new Set(), output = [], drums = new Map()
+  const used = new Set(), requested = new Set(), drums = []
   for (const track of tracks.values()) for (const n of track.notes) requested.add(n.channel)
-  for (const { name, notes, horizon } of tracks.values()) {
+  const freeChannel = (refusal = 'track routing exceeds a single MIDI port') => {
+    const ch = Array.from({ length: 16 }, (_, n) => n).find(n => n !== 9 && !requested.has(n) && !used.has(n))
+    if (ch === undefined) fail(refusal)
+    used.add(ch)
+    return ch
+  }
+  // A layer's name says which track it belongs to and is no track's own.
+  const names = new Set([...tracks.values()].map(t => t.name))
+  const layerName = (name, layer) => {
+    let n = layer + 1
+    while (names.has(`${name} (${n})`)) n++
+    names.add(`${name} (${n})`)
+    return `${name} (${n})`
+  }
+  const layered = []
+  for (const [order, { name, notes, horizon }] of [...tracks.values()].entries()) {
     if (!notes.length) continue
-    const events = [], mapping = new Map()
-    for (const note of notes) {
-      if (!mapping.has(note.channel)) {
-        let ch = note.channel
+    const mapping = new Map(), layers = [[]], until = new Map()
+    for (const source of notes.toSorted((a, b) => a.tick - b.tick || a.pitch - b.pitch)) {
+      if (!mapping.has(source.channel)) {
+        let ch = source.channel
         if (used.has(ch) && ch !== 9) {
-          ch = Array.from({ length: 16 }, (_, n) => n).find(n => n !== 9 && !requested.has(n) && !used.has(n))
-          if (ch === undefined) fail('track routing exceeds a single MIDI port')
+          ch = freeChannel()
           warnings.add('Independent tracks sharing a MIDI channel were assigned separate playback channels.')
         }
-        used.add(ch); mapping.set(note.channel, ch)
+        used.add(ch); mapping.set(source.channel, ch)
       }
-      const ch = mapping.get(note.channel)
-      if (ch === 9) {
-        if (!drums.has(note.pitch)) drums.set(note.pitch, [])
-        drums.get(note.pitch).push({ tick: note.tick, off: note.off, track: output.length })
-      }
-      events.push({ tick: note.tick, kind: 'channel', bytes: [0x90 | ch, note.pitch, note.velocity] },
-        { tick: note.off, kind: 'channel', bytes: [0x80 | ch, note.pitch, note.release] })
+      const note = { ...source, channel: mapping.get(source.channel) }
+      if (note.channel === 9) { drums.push({ note, order }); layers[0].push(note); continue }
+      // The first layer free for this channel and pitch.
+      const key = note.channel * 128 + note.pitch, ends = until.get(key) ?? []
+      let layer = ends.findIndex(off => off <= note.tick)
+      if (layer === -1) layer = ends.length
+      ends[layer] = note.off
+      until.set(key, ends)
+      ;(layers[layer] ??= []).push(note)
     }
+    if (layers.length > 1) warnings.add('Overlapping notes of one pitch are kept on further layers of their track.')
+    layers.forEach((list, layer) => layered.push({ name: layer ? layerName(name, layer) : name, base: name, notes: list, horizon, layer }))
+  }
+  // Each further layer plays its base channels on free ones.
+  for (const track of layered.filter(t => t.layer > 0)) {
+    const moved = new Map()
+    track.notes = track.notes.map(note => {
+      if (!moved.has(note.channel)) moved.set(note.channel, freeChannel(`overlapping notes of one pitch on "${track.base}" need more MIDI channels than one port holds`))
+      return { ...note, channel: moved.get(note.channel) }
+    })
+  }
+  // At one tick the Studio transport merges SMF tracks in track order, so a
+  // drum note on a later track ends a tick before the next one on an earlier
+  // track starts. Where that leaves no tick for the earlier hit, the two are
+  // one hit: on the earlier track, as long as the longer and as loud as the
+  // louder.
+  drums.sort((a, b) => a.note.tick - b.note.tick || a.order - b.order)
+  const lastDrum = new Map()
+  for (const entry of drums) {
+    const before = lastDrum.get(entry.note.pitch)
+    const cut = before && entry.note.tick - (before.order > entry.order ? 1 : 0)
+    if (before && before.note.off > cut) {
+      if (cut <= before.note.tick) {
+        before.note.velocity = Math.max(entry.note.velocity, before.note.velocity)
+        before.note.off = Math.max(entry.note.off, before.note.off)
+        entry.note.dropped = true
+        warnings.add('Drum notes of one pitch at the same moment play once.')
+        continue
+      }
+      warnings.add('Overlapping drum notes of one pitch end where the next one starts.')
+      before.note.off = cut
+    }
+    lastDrum.set(entry.note.pitch, entry)
+  }
+  for (const track of layered) {
+    if (track.notes.length && track.notes.every(n => n.dropped)) warnings.add(`"${track.name}" only doubles drum hits of another track and is left out.`)
+  }
+  const output = layered.filter(t => t.notes.some(n => !n.dropped)).map(({ name, notes, horizon }) => {
+    const events = notes.filter(n => !n.dropped).flatMap(note => [
+      { tick: note.tick, kind: 'channel', bytes: [0x90 | note.channel, note.pitch, note.velocity] },
+      { tick: note.off, kind: 'channel', bytes: [0x80 | note.channel, note.pitch, note.release] }])
     events.sort((a, b) => a.tick - b.tick || a.bytes[0] - b.bytes[0])
-    const active = new Set()
-    for (const event of events) {
-      const key = (event.bytes[0] & 15) * 128 + event.bytes[1]
-      if (event.bytes[0] < 0x90) active.delete(key)
-      else if (active.has(key)) fail('overlapping notes on the same track, channel and key need separate MIDI channels')
-      else active.add(key)
-    }
-    output.push([{ tick: 0, kind: 'meta', type: 3, data: [...Buffer.from(name)] }, ...events, end(horizon)])
-  }
-  // General MIDI percussion keeps its reserved channel across independent
-  // drum tracks. Check key lifetimes across those tracks before publishing.
-  for (const spans of drums.values()) {
-    spans.sort((a, b) => a.tick - b.tick)
-    for (let i = 1; i < spans.length; i++) {
-      const before = spans[i - 1], after = spans[i]
-      if (after.tick < before.off) fail('simultaneous percussion voices on the same key need separate MIDI ports')
-      // At the same tick the Studio transport merges SMF1 tracks in track
-      // order. A release on a later track would stop the next drum attack.
-      if (after.tick === before.off && before.track > after.track) {
-        fail('same-key drum notes meet across tracks in an ambiguous MIDI release order; put those notes on one drum track before import')
-      }
-    }
-  }
+    // A merged drum hit may outlast its own track's notes.
+    return [{ tick: 0, kind: 'meta', type: 3, data: [...Buffer.from(name)] }, ...events, end(Math.max(horizon, events.at(-1).tick))]
+  })
   if (!output.length) fail('the arrangement has no audible MIDI notes to import')
   return output
 }
@@ -339,8 +392,10 @@ export async function importDawproject(name, original) {
   if (child(root, 'Scenes')?.children.length) warnings.add('Launcher scenes remain in the original project.')
   if (child(arrangement, 'Markers')?.children.length) warnings.add('Arrangement markers remain in the original project.')
   const tracks = inspectStructure(root, warnings)
-  const { events: transport, beatsAt } = conductor(root, arrangement, warnings)
-  const horizon = arrangementNotes(lanes, tracks, warnings, beatsAt)
+  const { events: transport, beatsAt } = conductor(root, arrangement, warnings, lanes.a.timeUnit === undefined ? 'beats' : timeUnit(lanes.a.timeUnit))
+  const transportPart = child(root, 'Transport')
+  const transportIds = new Set(['Tempo', 'TimeSignature'].map(name => child(transportPart, name)?.a.id).filter(Boolean))
+  const horizon = arrangementNotes(lanes, tracks, warnings, beatsAt, transportIds)
   const music = midiTracks(tracks, warnings)
   transport.push(end(Math.max(horizon, transport.at(-1).tick)))
   return { kind: 'dawproject', title: basename(name, extname(name)), warnings: [...warnings],

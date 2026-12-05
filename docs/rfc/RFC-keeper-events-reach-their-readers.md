@@ -413,7 +413,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 | 갈래 | 만드는 곳 | 판정 |
 |---|---|---|
 | `Caller` | HTTP 길, MCP executor, stdio. 부를 때마다 받아들인 자격(`Auth_gate.authenticated`)으로 만든다 | 지금 HTTP 규칙 그대로 |
-| `Person_keeper_turn` | 사람 Keeper 의 턴. 주인은 `Runtime_account_access.engine_keeper_admission` 의 `Active_person_keeper` 가 알려 준다(`lib/runtime/runtime_account_access.mli:373`) | 아래 「사람 Keeper 의 턴」 |
+| `Person_keeper_turn` | 사람 Keeper 의 턴. 턴을 시작할 때 `Runtime_account_access.engine_keeper_admission` 이 `Active_person_keeper` 로 답한 턴이다(`lib/runtime/runtime_account_access.mli:373`). 값에는 턴을 도는 Keeper 이름을 싣는다 | 아래 「사람 Keeper 의 턴」 |
 | `Operator_keeper_turn` | 운영자 Keeper 의 턴 | 늘 참이다. 판정하지 않는 곳이 타입에 남는다 |
 | `Unresolved_turn` | `engine_keeper_admission` 이 `Owner_disabled`, `Unregistered_keeper`, `Authz_uncertain` 으로 답한 턴 | 늘 거짓이다 |
 
@@ -427,7 +427,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 - 주인을 부른 쪽으로 보되, 세션도 PAT 도 아닌 사람으로 본다.
 - 주인의 사람 Keeper 는 주인이 지금 가진 범위가 참이다. `Private_read`, `Private_mutate`, `Sandbox_or_stop` 이다(`lib/server/server_auth_context.ml:128`). 그래서 주인의 다른 Keeper 에는 지금처럼 위임한다.
 - 풀에 든 Keeper(D6)는 주인이 `CanReadState` 를 가지면 `Private_read` 가 참이다. 주인의 역할은 권한 상태에서 읽는다. 그래서 `Auth_gate.role_of` 를 내보낸다.
-- 주인과 권한 상태는 한 snapshot 에서 읽는다. 주인을 찾은 뒤 판정하기 전에 상태가 바뀌어도 둘이 섞이지 않는다.
+- 주인은 판정할 때 같은 `state` 에서 찾는다(`Authz_keeper_state.engine_owner`). `engine_keeper_admission` 은 따로 실린 사본을 읽으므로 주인을 거기서 가져오지 않는다. 그때 그 Keeper 의 주인이 사람이 아니면 거짓이다.
 - 그 밖은 거짓이다. 주인이 Admin 이어도 Admin 세션처럼 보지 않는다.
   - Admin 의 PAT 를 Admin 세션처럼 보지 않는 것과 같은 까닭이다(§3.15). 사람 Keeper 가 운영자 Keeper 를 움직이려면 따로 켜는 길이 있어야 한다. 이 RFC 는 그 길을 만들지 않는다.
 - 운영자 Keeper 사이 위임은 지금처럼 된다.

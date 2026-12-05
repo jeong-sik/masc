@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   decodeGateQueueStrict,
   decodeKeeperAsksWire,
-  decodeToolApprovalsStrict,
   decodeToolApprovalsWire,
   isOpenKeeperAskRow,
 } from './hitl-decoders'
@@ -147,7 +146,6 @@ describe('Shared HITL wire decoders (SSOT)', () => {
       asks: [{ askId: 'a1', keeper: 'k1', promptSummary: 'ok?' }],
     })
     expect(decodeKeeperAsksWire({ open: [] }).ok).toBe(false)
-    expect(() => decodeToolApprovalsStrict({ pending: [{ keeper: 'k', tool_call_id: 'tc-1' }] })).toThrow()
 
     resetAuthStateForTests()
     resetShellStateForTests()

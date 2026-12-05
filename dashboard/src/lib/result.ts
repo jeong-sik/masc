@@ -28,11 +28,6 @@ export function mapError<A, E, F>(result: Result<A, E>, fn: (error: E) => F): Re
   return result.ok ? result : err(fn(result.error))
 }
 
-export function unwrapResult<A, E>(result: Result<A, E>): A {
-  if (result.ok) return result.value
-  throw result.error
-}
-
 export function unwrapResultError<A, E>(result: Result<A, E>): E {
   if (!result.ok) return result.error
   throw new Error('Expected Result error, got Ok')

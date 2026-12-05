@@ -100,7 +100,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
         hostStorage=${{
           masc_root: '/srv/.masc',
           mode: 'observation_only',
-          status: 'warning',
+          status: 'ok',
           storage_space_exhaustion_observations_total: 0,
           last_storage_space_exhaustion_ts: null,
           filesystem: {
@@ -117,7 +117,9 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
       />
     `)
 
-    expect(view.getByTestId('host-storage-status-badge').getAttribute('data-tone')).toBe('warn')
+    // 16% free is fine by the server's measure, though 84% used crossed the old
+    // screen-side 80% line: the badge says what the server says.
+    expect(view.getByTestId('host-storage-status-badge').getAttribute('data-tone')).toBe('ok')
     expect(view.getByTestId('host-storage-capacity').textContent).toContain('80.0 GiB 사용 가능 / 500.0 GiB 전체')
     expect(view.getByTestId('host-storage-capacity').textContent).toContain('84.0%')
     // Mount and device paths stay off the card and show on hover.
@@ -504,6 +506,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
 
   it('keeps TopBar completely silent when healthy and shows clickable warning pill when pressured', async () => {
     updateHostDiskObservation({
+      status: 'ok',
       storage_space_exhaustion_observations_total: 0,
       filesystem: { capacity_percent: 45.0, available_bytes: 55 * GIB, total_bytes: 100 * GIB },
     })
@@ -531,6 +534,13 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
   it('follows the server when it says the disk is fine, whatever the used share', async () => {
     const view = render(html`<${TopBar} />`)
     updateHostDiskObservation({
+      status: 'warning',
+      storage_space_exhaustion_observations_total: 0,
+      filesystem: { capacity_percent: 86.0, available_bytes: 14 * GIB, total_bytes: 100 * GIB },
+    })
+    await view.findByTestId('topbar-disk-pressure-pill')
+
+    updateHostDiskObservation({
       status: 'ok',
       health_status: 'healthy',
       storage_space_exhaustion_observations_total: 0,
@@ -538,6 +548,16 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     })
     expect(diskPressureSummary.value.level).toBe('ok')
     expect(diskPressureSummary.value.label).toBe('디스크 84%')
-    expect(view.queryByTestId('topbar-disk-pressure-pill')).toBeNull()
+    await waitFor(() => expect(view.queryByTestId('topbar-disk-pressure-pill')).toBeNull())
+  })
+
+  it('reads a judgement it does not know, or none, as unread whatever the used share', () => {
+    updateHostDiskObservation({ status: 'warming', filesystem: { capacity_percent: 95.0 } })
+    expect(diskPressureSummary.value.level).toBe('unavailable')
+    expect(diskPressureSummary.value.detail).toContain('warming')
+
+    updateHostDiskObservation({ filesystem: { capacity_percent: 95.0 } })
+    expect(diskPressureSummary.value.level).toBe('unavailable')
+    expect(diskPressureSummary.value.label).toBe('디스크 상태 미확인')
   })
 })

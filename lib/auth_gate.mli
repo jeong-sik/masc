@@ -114,11 +114,13 @@ val reason_to_string : reason -> string
     keeper-events-reach-their-readers D6). *)
 val holds : authenticated -> Masc_domain.permission -> (allowed, reason) result
 
-(** The role of [principal] in [state]: [Admin] while an Admin assignment is
-    in force, [Player] for a Player, and [Worker] otherwise; a service is a
-    [Worker]. The gate reads it in the snapshot that authenticated a request,
-    and a Person Keeper's turn reads its owner's role with it (RFC
-    keeper-events-reach-their-readers D7). *)
+(** The role of [principal] in [state]: [Admin] for an active principal
+    with an Admin assignment in force, [Player] for an active Player, and
+    [Worker] for everyone else, an inactive or unknown human and every
+    service included. A [Worker] holds [CanReadState], so a caller checks
+    that the person acts before it trusts the role. The gate reads it in the
+    snapshot that authenticated a request, and a Person Keeper's turn reads
+    its owner's role with it (RFC keeper-events-reach-their-readers D7). *)
 val role_of : Authz_state.t -> Authz_types.Principal.t -> Masc_domain.agent_role
 
 (** What the server took from the request. [method_], [origin] and [csrf] are

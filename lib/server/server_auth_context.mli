@@ -3,10 +3,12 @@
     {!Server_account_dashboard_bridge}, and HTTP route handlers.
 
     This module intentionally sits below {!Server_auth} and {!Server_route} so
-    every layer shares one source of truth for principal identity, Admin
-    session checks (PATs never satisfy {!is_admin_session}), Board
-    {!Masc_board_handlers.Board_access.Workspace_member} readership, and
-    [#55931] / D4 Keeper ownership rules without circular module dependencies. *)
+    every layer shares one source of truth for principal identity and Board
+    {!Masc_board_handlers.Board_access.Workspace_member} readership without
+    circular module dependencies. The Keeper rules, and the Admin-session
+    check they use (PATs never satisfy {!is_admin_session}), live in
+    {!Keeper_access}; this module asks them with the caller an HTTP gate
+    authenticated. *)
 
 type caller_context =
   { caller : Auth_gate.authenticated

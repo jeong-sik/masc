@@ -1,7 +1,8 @@
 (** Who may read or move a Keeper (RFC keeper-events-reach-their-readers D4,
-    D6, D7). HTTP routes, MCP calls and hub events ask this one judgment. It
-    reads the caller, the authorization state, and the runtime configuration
-    the server published; nothing of the HTTP layer. *)
+    D6, D7). HTTP routes and hub events ask this one judgment, through
+    [Server_auth_context.check_keeper_access]; MCP calls and Keeper turns
+    join it in layer 9. It reads the caller, the authorization state, and the
+    runtime configuration the server published; nothing of the HTTP layer. *)
 
 (** Who asks. *)
 type caller =

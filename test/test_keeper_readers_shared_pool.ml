@@ -596,6 +596,42 @@ let test_a_person_keepers_turn_asks_as_its_owner () =
      (judge Masc.Keeper_access.Unresolved_turn Ctx.Private_read "kp-turn-b");
    check bool "a turn named for an Operator Keeper is no person's" false
      (judge (turn_of operator_keeper) Ctx.Private_read "kp-turn-b");
+   (* The owner's role decides the pool: a Player holds no CanReadState, so
+      its Keeper's turn reads no pooled Keeper the Worker's turn reads. *)
+   create ~owner:fx.player_user_id "turn-player";
+   check bool "a Player's Keeper's turn does not read a pooled Keeper" false
+     (judge (turn_of "kp-turn-player") Ctx.Private_read "kp-turn-admin");
+   check bool "an Admin's Keeper's turn does not stop another person's Keeper" false
+     (judge admins_turn Ctx.Sandbox_or_stop "kp-turn-a");
+   check bool "nor acts as its operator" false (judge admins_turn Ctx.Operator_admin "kp-turn-a");
+   check bool "a turn of a Keeper no record made passes nothing" false
+     (judge (turn_of "kp-never-made") Ctx.Private_read "kp-turn-b");
+   check bool "a turn reaches no Keeper no record made" false
+     (judge a Ctx.Private_read "kp-never-made");
+   (* An owner held by a disable the store gave up is still active in the
+      log, but acts no more. *)
+   let held =
+     match Authz_record.Hash.of_hex (String.make 64 'b') with
+     | None -> fail "fixture digest refused"
+     | Some aborted ->
+       (match
+          Authz_state.held_of_intent
+            { Authz_external_store.previous_record_hash = Authz_record.Hash.genesis
+            ; intended_next_record_digest = aborted
+            ; change =
+                Authz_external_store.Change.Authz
+                  { event = Authz_external_store.Change.Disable
+                  ; subject =
+                      Authz_records.Subject.Principal
+                        (Authz_types.Principal.Human fx.worker_user_id)
+                  }
+            }
+        with
+        | Some held -> Authz_state.hold_revocations (current_state fx) [ held ]
+        | None -> fail "a disable reduces nothing")
+   in
+   check bool "a held owner's Keeper's turn passes nothing" false
+     (Masc.Keeper_access.check ~state:held ~caller:a ~scope:Ctx.Private_read ~keeper:"kp-turn-b");
    commit_as_admin
      fx
      ~kind:Authz_record.Kind.Principal

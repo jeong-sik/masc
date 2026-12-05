@@ -435,7 +435,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 #### 사람 Keeper 의 턴
 
 - 주인을 부른 쪽으로 보되, 세션도 PAT 도 아닌 사람으로 본다.
-- 주인의 사람 Keeper 는 주인이 지금 가진 범위가 참이다. `Private_read`, `Private_mutate`, `Sandbox_or_stop` 이다(`lib/server/server_auth_context.ml:128`). 그래서 주인의 다른 Keeper 에는 지금처럼 위임한다.
+- 주인의 사람 Keeper 는 주인이 지금 가진 범위가 참이다. `Private_read`, `Private_mutate`, `Sandbox_or_stop` 이다(`Keeper_access.check_person_turn`, `lib/keeper_access.ml`). 그래서 주인의 다른 Keeper 에는 지금처럼 위임한다.
 - 풀에 든 Keeper(D6)는 주인이 `CanReadState` 를 가지면 `Private_read` 가 참이다. 주인의 역할은 권한 상태에서 읽는다. 그래서 `Auth_gate.role_of` 를 내보낸다.
 - 주인은 판정할 때 같은 `state` 에서 찾는다(`Authz_keeper_state.engine_owner`). `engine_keeper_admission` 은 따로 실린 사본을 읽으므로 주인을 거기서 가져오지 않는다. 그때 그 Keeper 의 주인이 사람이 아니면 거짓이다.
 - 주인이 움직일 수 있어야 한다. 켜져 있고, store 가 포기한 해지로 붙잡혀 있지 않아야 한다. 그런 주인은 자기 세션도 PAT 도 쓰지 못하기 때문이다(D6 의 풀과 같다).
@@ -477,7 +477,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 - PAT 로 Keeper 를 바꾸는 도구는 HTTP 처럼 PAT 범위에 `Manage_own_keeper` 도 있어야 한다.
   - 바꾸는 도구는 Keeper 칸이 `Names_keeper` 나 `Resolves_keeper` 이고 범위가 `Private_read` 가 아닌 도구다. `Carries_keepers` 는 읽는 도구다.
   - 도구 목록의 `readonly` 값은 보지 않는다. 그 값은 비어 있을 수 있고, runtime 이 덮어쓴다(`lib/tool/tool_catalog.ml:631`).
-  - HTTP 의 Keeper 하위 경로도 안전하지 않은 method 에만 이 효과를 본다(`pat_allows_keeper_mutation`, `lib/server/server_auth_context.ml`).
+  - HTTP 의 Keeper 하위 경로도 안전하지 않은 method 에만 이 효과를 본다(`Keeper_access.pat_allows_keeper_mutation`, `lib/keeper_access.ml`).
   - 턴을 보내는 HTTP 길(chat/stream, AG-UI 실행)은 method 를 보지 않는다. 운영자 Keeper 에서는 판정이 이 효과를 본다(아래 PAT 효과). 사람 Keeper 에서는 지금 `Use_tool` 만 본다. MCP 의 `masc_keeper_delegate` 와 이 길을 맞출지는 층 9 전에 정한다.
 - 행은 남기고 원문 칸만 빼는 본보기는 fleet composite 의 `secret_projection` 이다(층 5). 행을 통째로 빼는 본보기는 `/api/v1/keepers/turns` 다(`lib/server/server_routes_http_keeper_control.ml:270`).
 
@@ -635,7 +635,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 ### 3.15 PAT 주인이 Admin 이면 Admin 세션으로 본다
 
 - 효과를 따로 두지 않는 길이다. 더 단순하다.
-- 지금 판정은 PAT 를 Admin 세션으로 보지 않는다(`is_admin_session`, `lib/server/server_auth_context.ml:19`). 이 길은 Admin 의 PAT 를 모두 Admin 세션으로 바꾼다.
+- 지금 판정은 PAT 를 Admin 세션으로 보지 않는다(`Keeper_access.is_admin_session`, `lib/keeper_access.ml`). 이 길은 Admin 의 PAT 를 모두 Admin 세션으로 바꾼다.
 - 그러면 Admin 이 다른 도구에 준 PAT 도 운영자 Keeper 를 읽고 턴을 보낸다. 운영자가 PAT 마다 고를 수 없다.
 
 ### 3.16 MCP 도 Admin 브라우저 세션만 운영자 Keeper 를 다룬다
@@ -713,6 +713,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 5. **MCP 로 Keeper 를 읽거나 움직이는 길도 같은 판정을 쓴다(D7).** RFC, 고치기 전에 실패하는 시험, 구현 순서로 한다.
 6. **운영자 Keeper 를 다루는 PAT 효과를 더한다(D7).** Admin 계정만 이 효과를 PAT 에 넣는다. `masc mcp-config` 가 운영자 PAT 에 넣는다. 이미 받은 PAT 는 새로 받는다.
 7. **사람 Keeper 가 자기 턴에서 다른 Keeper 를 고르면 주인의 범위로 판정한다(D7).** 주인이 못 하는 일은 그 Keeper 도 못 한다. 운영자 Keeper 의 턴은 판정하지 않는다.
+   - 그래서 층 9 가 턴에 이 값을 넘기면, 운영자 Keeper 의 턴은 주인만 읽는 사람 Keeper 도 읽고 고를 수 있다. 운영자 Keeper 에 턴을 보내는 Admin 세션은 그 턴을 거쳐, 자기 세션으로는 못 읽는 사람 Keeper 에 닿는다(D5, D6). 이 결과를 받아들일지는 층 9 전에 다시 정한다.
 
 ## 7. 하지 않는 것
 
@@ -812,7 +813,7 @@ rg -n '"(goal_)?verification_run_status"|"type", `String "broadcast"' lib --glob
 sed -n '255,265p' lib/workspace_dataset_event.ml
 
 # Keeper 의 사적인 읽기를 쓰는 곳 (ed300e50322 에서 lib/server 여덟 파일, 25곳)
-rg -c 'can_read_keeper_private|Private_read\b' lib bin --glob '*.ml' | rg -v 'server_auth_context.ml:'
+rg -c 'can_read_keeper_private|Private_read\b' lib bin --glob '*.ml' | rg -v 'server_auth_context.ml:' | rg -v 'keeper_access(_scope)?\.ml:'
 
 # MCP 도구 목록에서 문자열로 적은 행 수 (0cf7efaaa87 에서 208). MSX 14 행은 `msx_metadata` 가 따로 만든다. 행마다 Keeper 칸을 적는다(D7)
 rg -c '^\s*\(\s*"' lib/tool/tool_catalog.ml

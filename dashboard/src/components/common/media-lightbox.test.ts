@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { viewportWidth } from '../../shell/shell-state'
@@ -10,6 +10,9 @@ afterEach(() => {
   cleanup()
   viewportWidth.value = 1280
 })
+
+/** The lightbox is a tree of its own, drawn in the microtask after the render that asked for it. */
+const lightboxDrawn = (): Promise<void> => act(async () => {})
 
 describe('MediaLightbox', () => {
   it('steps zoom deterministically across bounds', () => {
@@ -38,6 +41,7 @@ describe('MediaLightbox', () => {
         onClose=${onClose}
       />
     `)
+    await lightboxDrawn()
 
     const dialog = document.querySelector('[role="dialog"][aria-modal="true"]') as HTMLElement
     expect(dialog).not.toBeNull()
@@ -84,7 +88,7 @@ describe('MediaLightbox', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
-  it('renders loading, error, and video content modes cleanly', () => {
+  it('renders loading, error, and video content modes cleanly', async () => {
     const onClose = vi.fn()
     const loadingView = render(html`
       <${MediaLightbox}
@@ -93,6 +97,7 @@ describe('MediaLightbox', () => {
         onClose=${onClose}
       />
     `)
+    await lightboxDrawn()
     expect(document.querySelector('[data-testid="lightbox-loading"]')).not.toBeNull()
     expect(document.querySelector('[data-testid="lightbox-zoom-in"]')).toBeNull()
     loadingView.unmount()
@@ -104,6 +109,7 @@ describe('MediaLightbox', () => {
         onClose=${onClose}
       />
     `)
+    await lightboxDrawn()
     expect(document.querySelector('[data-testid="lightbox-error"]')?.textContent).toBe('HTTP 404')
     errorView.unmount()
 
@@ -114,6 +120,7 @@ describe('MediaLightbox', () => {
         onClose=${onClose}
       />
     `)
+    await lightboxDrawn()
     const video = document.querySelector('[data-testid="lightbox-video"]') as HTMLVideoElement
     expect(video).not.toBeNull()
     expect(video.getAttribute('src')).toBe('blob:demo-video')

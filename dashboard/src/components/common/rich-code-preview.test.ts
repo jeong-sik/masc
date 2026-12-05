@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -248,13 +248,15 @@ describe('Pele 33-type diagram support & theme variables', () => {
     expect(errCard.querySelector('pre code')?.textContent).toContain('totally_unknown_directive')
   })
 
-  it('mounts and cleans up rich previews cleanly via enhanceRichCode', () => {
+  it('mounts and cleans up rich previews cleanly via enhanceRichCode', async () => {
     const root = document.createElement('div')
     root.innerHTML = '<pre><code class="language-chart">{"type":"bar","title":"Q1","labels":["A","B"],"series":[{"label":"Rev","values":[10,20]}]}</code></pre>'
-    const unmount = enhanceRichCode(root)
+    let unmount = () => {}
+    // The preview is drawn in the microtask after enhanceRichCode returns.
+    await act(async () => { unmount = enhanceRichCode(root) })
     expect(root.querySelector('[data-testid="chart-preview-card"]')).not.toBeNull()
     expect(root.querySelector('[data-testid="structured-chart"]')).not.toBeNull()
-    unmount()
+    await act(async () => { unmount() })
     expect(root.querySelector('[data-testid="chart-preview-card"]')).toBeNull()
   })
 })

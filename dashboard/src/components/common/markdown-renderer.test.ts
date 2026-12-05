@@ -735,8 +735,9 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       resourceCache.invalidateTopic('wiki')
       resourceCache.invalidateTopic('artifacts')
 
+      // Unmounted in a commit of its own: React merges two renders made in one act() into the last one.
+      render(null, { container })
       act(() => {
-        render(null, { container })
         render(h(MarkdownContent, {
           document: true,
           text: `![[wiki:brand-new-doc]]\n\n![[artifact:${artId}]]`,
@@ -755,8 +756,9 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       // 3. Even without explicit topic invalidation, TTL expiry (>15s) refreshes updated revision
       wikiRevision = 2
       nowMs += 16_000
+      // Unmounted in a commit of its own: React merges two renders made in one act() into the last one.
+      render(null, { container })
       act(() => {
-        render(null, { container })
         render(h(MarkdownContent, {
           document: true,
           text: '![[wiki:brand-new-doc]]',
@@ -1024,7 +1026,8 @@ describe('MarkdownContent collapsible long code blocks', () => {
     const container = document.createElement('div')
     document.body.append(container)
     try {
-      act(() => {
+      // Each code block is a tree of its own, drawn in the microtask after the render.
+      await act(async () => {
         render(h(MarkdownContent, { document: true, text: md }), { container })
       })
 

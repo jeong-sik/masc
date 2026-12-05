@@ -74,6 +74,16 @@ test('unsupported musical timing, loops and aliases fail without publishing a pa
     [xml.replace('playStart="1"', 'playStart="1" contentTimeUnit="seconds"'), /another time unit/],
     [xml.replace('<Clip time="2" duration="2.5" playStart="1"><Notes>', '<Clip time="2" duration="2.5" playStart="1"><Notes timeUnit="seconds">'), /changes time unit inside a clip/],
     [xml.replace('<TempoAutomation unit="bpm">', '<TempoAutomation unit="hertz">'), /tempo automation in BPM/],
+    [xml.replace('<TempoAutomation unit="bpm">', '<TempoAutomation unit="beats">'), /tempo automation in BPM/],
+    // Sixteen notes of one pitch at once need more layers than free channels.
+    [xml.replace(midiClip, '<Clip time="0" duration="2"><Notes>' + Array(16).fill('<Note time="0" duration="1" channel="0" key="60" vel="1"/>').join('') + '</Notes></Clip>'),
+      /one pitch on "베이스" need more MIDI channels than one port holds/],
+    // A tempo lane naming no time unit on an arrangement in seconds.
+    [xml.replace('timeUnit="beats"', 'timeUnit="seconds"').replace('<TempoAutomation unit="bpm">', '<TempoAutomation>'), /names no time unit/],
+    // Tempo changes inside the lanes would move the notes after them.
+    [xml.replace('<Tempo value="100" unit="bpm"/>', '<Tempo id="tempo" value="100" unit="bpm"/>')
+      .replace('<Lanes track="bass">', '<Lanes track="bass"><Points><Target parameter="tempo"/><RealPoint time="2" value="60"/></Points>'), /automation inside arrangement lanes/],
+    [xml.replace('<Lanes track="bass">', '<Lanes track="bass"><TempoAutomation unit="bpm"><RealPoint time="2" value="60"/></TempoAutomation>'), /automation inside arrangement lanes/],
     [xml.replace('playStart="1"', 'playStart="1" loopStart="2" loopEnd="1"'), /invalid clip loop/],
     [xml.replace('playStart="1"', 'playStart="1" reference="x"'), /linked clips/],
     [xml.replace('<RealPoint time="4" value="120"/>', '<RealPoint time="4" value="120" interpolation="linear"/><RealPoint time="6" value="150"/>'), /tempo ramps/],
@@ -155,6 +165,10 @@ test('overlapping notes of one pitch on a track go to a further layer of it, on 
   const byName = Object.fromEntries(song.tracks.map(track => [track.name, [track.channel, track.notes.map(compact)]]))
   assert.deepEqual(byName, { '베이스': [0, [[1920, 1920, 65, 95]]], '베이스 (2)': [2, [[2880, 1440, 65, 127]]], Lead: [1, [[2400, 480, 65, 95]]] })
   assert.ok(song.warnings.some(warning => warning.includes('further layers')))
+  // A layer is never named like another track.
+  const named = overlapping.replace('<Track id="lead" name="Lead">', '<Track id="lead" name="베이스 (2)">')
+  const renamed = await studioCommand(root, { op: 'import', name: 'named.dawproject', data: archive(named).toString('base64') })
+  assert.deepEqual(renamed.tracks.map(track => track.name).sort(), ['베이스', '베이스 (2)', '베이스 (3)'])
   // A note that starts as the last of its pitch ends needs no layer.
   const touching = xml.replace('key="58"', 'key="65"')
   const next = await studioCommand(root, { op: 'import', name: 'touching.dawproject', data: archive(touching.replace('time="3" duration="2"', 'time="2" duration="2"').replace('duration="3" channel="0" key="65" vel="0.75" rel="0.25"/><Note time="2"', 'duration="2" channel="0" key="65" vel="0.75" rel="0.25"/><Note time="2"')).toString('base64') })
@@ -172,9 +186,17 @@ test('independent drum tracks keep MIDI channel ten, and a drum note ends where 
   const cut = await played(drums(hit(0, 1), hit(0.5, 1)))
   assert.deepEqual(cut.notes, [[9, 36, 0, 480, 127], [9, 36, 480, 960, 127]])
   assert.ok(cut.file.warnings.some(warning => warning.includes('end where the next one starts')))
-  // Two hits of one pitch at one moment play once, at the louder velocity.
-  const once = await played(drums(hit(0, 1), hit(0, 0.5, 36, 0.5)))
-  assert.deepEqual(once.notes, [[9, 36, 0, 480, 127]])
+  // Two hits of one pitch at one moment play once: on the earlier track, as
+  // long as the longer and as loud as the louder.
+  const once = await played(drums(hit(0, 0.5, 36, 0.5), hit(0, 1)))
+  assert.deepEqual(once.notes, [[9, 36, 0, 960, 127]])
+  // One tick apart, the later track's hit first, there is no tick to end it
+  // before the next attack: the two are one hit too.
+  const tick = 1 / 960
+  const close = await played(drums(hit(tick, 1), hit(0, 1)))
+  assert.deepEqual([close.notes, midiSourcePattern(importMidiSource(close.file.bytes)).diagnostics], [[[9, 36, 0, 961, 127]], []])
+  // A track whose only hits double another's is named as left out.
+  assert.ok(close.file.warnings.some(warning => warning.includes('"베이스" only doubles drum hits')))
   // On one track too, a drum note ends rather than moving to a layer.
   assert.deepEqual((await played(drums(hit(0, 1) + hit(0.5, 1), ''))).notes, [[9, 36, 0, 480, 127], [9, 36, 480, 960, 127]])
   assert.ok(once.file.warnings.some(warning => warning.includes('play once')))

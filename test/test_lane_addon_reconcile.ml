@@ -1582,6 +1582,91 @@ let test_disabled_declaration_with_unreadable_record_keeps_the_document_owner ()
       (issues_of "dos-counter" result <> []);
     remove_seeded_files config)
 
+(* A declaration that is off asks for no worker. A lane_output source whose
+   producer has no declaration then resolves to no read visibility, which is a
+   fault of a connection nobody asked to run: the declaration reads inactive
+   and carries no issue. Turned on, the same connection is its issue, and the
+   issue names the installation that is missing. An owner record stays as it
+   is; one that names other bytes than the file was to be decided again and
+   was not, and that is still reported. *)
+let test_disabled_declaration_with_an_absent_upstream_is_inactive () =
+  with_fixture (fun _ _ config directory packages state ->
+    let manifest = package packages "ready" in
+    let path = Filename.concat directory "consumer.toml" in
+    let source ?(note = "") ~enabled () = Printf.sprintf {|%senabled = %b
+id = "consumer"
+run_id = "declared-world"
+manifest_path = %S
+[binding]
+[[binding.sources]]
+source_id = "upstream"
+kind = "lane_output"
+installation_id = "absent"
+selection = "latest_completed"
+|} note enabled manifest in
+    let absent = "upstream installation absent is unavailable" in
+    let messages result = issues_of "consumer" result |> List.map (text "message") in
+    let root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
+    let owner () = unwrap (Lane_addon_document_owner.read ~root ~source_path:path) in
+    write path (source ~enabled:true ());
+    let on = reconcile config directory in
+    check (list string) "turned on, the absent upstream is the declaration's issue" [absent] (messages on);
+    check_application config "consumer" "failed";
+    let off = source ~enabled:false () in
+    write path off;
+    let turned_off = reconcile config directory in
+    check (list string) "turned off, the connection it does not run is no issue" [] (messages turned_off);
+    check_application config "consumer" "inactive";
+    check bool "no owner record is written for a visibility that was never resolved" true (owner () = None);
+    (* A Keeper's record of these very bytes is left as it is and says nothing. *)
+    unwrap (Lane_addon_document_owner.prepare ~root ~source_path:path ~keeper:"owner"
+      ~prior_revision:None ~proposed_revision:(Store.digest off));
+    let owned = reconcile config directory in
+    check (list string) "an owner record of these bytes is no issue" [] (messages owned);
+    check_application config "consumer" "inactive";
+    check bool "and the record still admits its Keeper to these bytes" true
+      (match owner () with
+       | Some record -> Lane_addon_document_owner.permits record ~keeper:"owner" ~source_revision:(Store.digest off)
+       | None -> false);
+    (* The file changes under the record: the record now names other bytes. *)
+    write path (source ~note:"# edited outside the save path\n" ~enabled:false ());
+    let stale = reconcile config directory in
+    check (list string) "an owner record of other bytes that was not decided again is reported"
+      ["the document owner on record names other bytes and was not decided again: " ^ absent] (messages stale);
+    check_application config "consumer" "failed";
+    check bool "and the record is still there" true (owner () <> None);
+    write path (source ~enabled:true ());
+    let again = reconcile config directory in
+    check (list string) "turned on again, the connection is the issue" [absent] (messages again);
+    check_application config "consumer" "failed";
+    check (list string) "no worker was started for it at any point" [] (starts state))
+
+(* The other two reasons an owner is not settled are faults of what the server
+   holds, and a declaration that is off reports them as one that is on does:
+   here a record that names the declaration and whose read visibility cannot be
+   read. *)
+let test_disabled_declaration_still_reports_an_unsettled_record () =
+  with_fixture (fun _ _ config directory packages state ->
+    let manifest = package packages "ready" in
+    let broken_visibility = replace_field "visibility" (`String "unreadable") in
+    let path = Filename.concat directory "dos-counter.toml" in
+    write path (declaration ~enabled:false ~id:"dos-counter" ~manifest ());
+    let declared = Lane_addon_config.load_file ~packages:(Config_dir_resolver.packages_dir ~base_path:config.Workspace.base_path) ~workspace:config.Workspace.base_path ~path |> unwrap in
+    let owned_by_declaration = replace_field "configuration"
+      (`Assoc [ "id", `String declared.id; "source_path", `String declared.source_path;
+                "revision", `String declared.revision ]) in
+    ignore (seed_records config
+      (fixture_records ~transform:(fun record -> owned_by_declaration (broken_visibility record)) ()));
+    let result = reconcile config directory in
+    check bool "the unsettled record is the declaration's issue though it is off" true
+      (List.exists (fun issue ->
+         String_util.contains_substring (text "message" issue)
+           "declaration retains a binding whose read visibility cannot be read")
+         (issues_of "dos-counter" result));
+    check_application config "dos-counter" "failed";
+    check (list string) "and no worker starts" [] (starts state);
+    remove_seeded_files config)
+
 (* A configuration owner that cannot be read leaves the record unattributed,
    so it could hold any declaration's worker. It is not the same as a record
    whose configuration is null, which belongs to no declaration. *)
@@ -2291,6 +2376,10 @@ let () = run "Lane Add-on TOML reconciliation" ["declarative optional extension"
     test_detached_unreadable_record_keeps_the_document_owner;
   test_case "a disabled declaration with unreadable records keeps its document owner" `Quick
     test_disabled_declaration_with_unreadable_record_keeps_the_document_owner;
+  test_case "a disabled declaration with an absent upstream is inactive" `Quick
+    test_disabled_declaration_with_an_absent_upstream_is_inactive;
+  test_case "a disabled declaration still reports an unsettled record" `Quick
+    test_disabled_declaration_still_reports_an_unsettled_record;
   test_case "a record with an unreadable owner holds every declaration" `Quick
     test_record_with_unreadable_owner_holds_every_declaration;
   test_case "a record without a sequence is a fault of its owner" `Quick

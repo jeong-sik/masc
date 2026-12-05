@@ -15,12 +15,14 @@ let identity ~root ~source_path =
     (Lane_addon_store.digest source_path ^ ".jsonl")) in
   root, source_path, path
 let keeper = function Pending p -> Some p.keeper | Owned p -> Some p.keeper | Reassigned p -> Some p.keeper | Revoked -> None
+let admits state ~source_revision =
+  match state with
+  | Owned p -> p.revision = source_revision
+  | Revoked -> false
+  | Reassigned p -> p.revision = source_revision
+  | Pending p -> p.prior = Some source_revision || p.proposed = source_revision
 let permits state ~keeper:caller ~source_revision =
-  keeper state = Some caller && match state with
-    | Owned p -> p.revision = source_revision
-    | Revoked -> false
-    | Reassigned p -> p.revision = source_revision
-    | Pending p -> p.prior = Some source_revision || p.proposed = source_revision
+  keeper state = Some caller && admits state ~source_revision
 let repair_permits state ~keeper:caller =
   match state with
   | Owned p -> String.equal p.keeper caller

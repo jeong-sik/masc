@@ -19,6 +19,13 @@ exact bytes read by the last reconciliation) and `application`:
 | `failed` + `messages` | Reconciliation, worker operation, cleanup or cleanup publication reported failure. |
 | `unknown` + `messages` | The inventory is incomplete/ambiguous, or this caller cannot access operator application details. |
 
+A declaration that is off is not failed by a connection it declares and does
+not run, such as a `lane_output` source whose producer has no declaration.
+Turned on, the same connection is reported as `failed`. Off still reads
+`failed` when cleanup fails, when its retained records leave the document owner
+undecided, when the owner record cannot be written, and when an owner record
+that names other bytes than the file could not be decided again.
+
 The semantic `desired_revision` names worker inputs and intentionally excludes
 `enabled`. `source_revision` includes the activity setting and comments. A UI
 tracking its saved/read document must match workspace, path, installation ID,

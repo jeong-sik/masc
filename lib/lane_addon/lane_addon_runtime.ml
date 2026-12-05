@@ -4720,6 +4720,20 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ~config ~ope
             let* outcome = match e.configuration with None -> Ok Not_declared | Some owner -> remove owner in
             Ok (answer ~instance_id:e.instance_id (entry_fields e) outcome)))
 
+(* Why the privacy owner of a declaration's document was not settled.
+   [Records_unsettled] and [Owner_write_failed] are faults of what the server
+   already holds. [Connection_unresolved] is the connection the declaration
+   asks for resolving to no read visibility: an upstream with no declaration,
+   a cycle, a Fusion run with no owner. A Fusion run history that could not be
+   read lands here too: [Lane_addon_sources.fusion_owner] answers one message
+   for an unknown run and for an unreadable history. *)
+type document_owner_fault =
+  | Records_unsettled of string
+  | Connection_unresolved of string
+  | Owner_write_failed of string
+let document_owner_fault_message = function
+  | Records_unsettled message | Connection_unresolved message | Owner_write_failed message -> message
+
 let retain_configured_document_owner m (d : Lane_addon_config.declaration) visibility =
   match visibility with
   | Shared | Operator_only -> offload (fun () ->
@@ -4757,13 +4771,18 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
   let* (result,changed),removal=Eio.Mutex.use_ro m.configuration_mutex (fun () ->
     let snapshot = offload (fun () -> Lane_addon_config.load ~packages:(carried_packages m) ~workspace:m.base_path ~directory) in
     let rec desired_visibility visiting (d : Lane_addon_config.declaration) =
-      if List.mem d.id visiting then Error "Lane output connection cycle"
+      if List.mem d.id visiting
+      (* The members are named for the same reason the missing installation
+         is below: the declaration that reports the cycle may stand outside it. *)
+      then Error ("Lane output connection cycle: " ^ String.concat " -> " (List.rev (d.id :: visiting)))
       else binding_visibility m ~access:Lane_addon_sources.Operator_configuration
         ~resolve_visibility:(fun id ->
           match List.filter (fun (candidate : Lane_addon_config.declaration) -> String.equal candidate.id id)
             snapshot.declarations with
           | [producer] -> desired_visibility (d.id :: visiting) producer
-          | [] -> Error "upstream installation is unavailable"
+          (* The id is named: the declaration that reports this may read the
+             missing one through another that is off and reports nothing. *)
+          | [] -> Error (Printf.sprintf "upstream installation %s is unavailable" id)
           | _ -> Error "upstream installation identity is ambiguous") d.binding in
     m.configuration_visibility <- List.filter_map (fun (d : Lane_addon_config.declaration) ->
       match desired_visibility [] d with Ok visibility -> Some (d.id, visibility) | Error _ -> None) snapshot.declarations;
@@ -5050,27 +5069,48 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                        | Error _ -> (visibilities, true))
                    | Owned_by _ | Owner_unreadable | Unowned -> (visibilities, hold))
                  ([], false) faults in
-             if unreadable_hold then Error "declaration retains a binding whose read visibility cannot be read"
+             if unreadable_hold
+             then Error (Records_unsettled "declaration retains a binding whose read visibility cannot be read")
              else
              match List.sort_uniq Stdlib.compare (live @ past @ unreadable) with
              | [visibility] -> Ok visibility
              | [] -> desired_visibility [] d
-             | _ -> Error "declaration has ambiguous retained ownership" in
+                 |> Result.map_error (fun message -> Connection_unresolved message)
+             | _ -> Error (Records_unsettled "declaration has ambiguous retained ownership") in
            let document_owner =
              let* visibility = retained_visibility in
-             let* () = retain_configured_document_owner m d visibility in
+             let* () = retain_configured_document_owner m d visibility
+               |> Result.map_error (fun message -> Owner_write_failed message) in
              Ok visibility in
            if not d.enabled then (
              (* Disabling keeps the document and its privacy owner. Cleanup
                 must not depend on an upstream connection or an available image. *)
              (match document_owner with
-              | Ok _ -> () | Error message -> add_issue ~id:d.id d.source_path message);
+              | Ok _ -> ()
+              (* No record of this revision states a read visibility, and the
+                 connection the declaration asks for resolves to none. A
+                 declaration that is off asks for no worker, so it has not
+                 failed to apply that connection; turned on, the same fault is
+                 its issue below. The owner record is not touched. One that
+                 names other bytes than the file now holds was to be decided
+                 again here and was not, and that much is still said. *)
+              | Error (Connection_unresolved message) ->
+                  (match offload (fun () -> Lane_addon_document_owner.read
+                           ~root:(Lane_addon_store.root m.store) ~source_path:d.source_path) with
+                   | Ok None -> ()
+                   | Ok (Some owner) ->
+                       if not (Lane_addon_document_owner.admits owner ~source_revision:d.source_revision)
+                       then add_issue ~id:d.id d.source_path
+                         ("the document owner on record names other bytes and was not decided again: " ^ message)
+                   | Error detail -> add_issue ~id:d.id d.source_path detail)
+              | Error (Records_unsettled message | Owner_write_failed message) ->
+                  add_issue ~id:d.id d.source_path message);
              List.iter (retire sw) (live_for d.id);
              List.iter (retire_past sw)
                (List.filter (fun (owner, fields) -> owner.id = d.id && not (record_is_detached fields)) histories))
            else
            let admitted =
-             let* visibility = document_owner in
+             let* visibility = document_owner |> Result.map_error document_owner_fault_message in
              let* () = preserve_state_runtime
                ~configuration:(Some {id=d.id; source_path=d.source_path; revision=d.revision})
                ~package:d.package

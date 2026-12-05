@@ -6,6 +6,9 @@
     These blocking operations run at the runtime's filesystem effect boundary. *)
 type t
 val read : root:string -> source_path:string -> (t option, string) result
+val admits : t -> source_revision:string -> bool
+(** Whether the record names these exact bytes, whoever its Keeper is. A record
+    that does not was written for a document that has changed since. *)
 val permits : t -> keeper:string -> source_revision:string -> bool
 val repair_permits : t -> keeper:string -> bool
 (** A completed owner may submit a repair for unadmitted current bytes without

@@ -5094,7 +5094,7 @@
 (test
  (name test_lane_addon_catalog)
  (modules test_lane_addon_catalog)
- (libraries alcotest unix masc))
+ (libraries alcotest unix masc yojson))
 
 (test
  (name test_verification_pdf_inspection_budgets)

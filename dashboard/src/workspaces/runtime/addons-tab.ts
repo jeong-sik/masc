@@ -133,20 +133,45 @@ function decodeBrowserTabsResponse(raw: unknown): readonly BrowserTabRow[] {
 }
 
 type PackageCatalogEntry = PackageCatalogPayload['entries'][number]
-function catalogPackages(payload: PackageCatalogPayload): Extract<PackageCatalogEntry, { kind: 'package' }>[] {
-  return payload.entries.filter((entry): entry is Extract<PackageCatalogEntry, { kind: 'package' }> => entry.kind === 'package')
+type CatalogPackage = Extract<PackageCatalogEntry, { kind: 'package' }>
+function catalogPackages(payload: PackageCatalogPayload): CatalogPackage[] {
+  return payload.entries.filter((entry): entry is CatalogPackage => entry.kind === 'package')
 }
 function catalogIssues(payload: PackageCatalogPayload): Extract<PackageCatalogEntry, { kind: 'issue' }>[] {
   return payload.entries.filter((entry): entry is Extract<PackageCatalogEntry, { kind: 'issue' }> => entry.kind === 'issue')
 }
+/** Why the engine could not confirm the pinned image when the catalog was
+ * listed, or null when it did, when the package runs no image, or when the
+ * listing did not ask. The same answer keeps the package out of the installed
+ * list and keeps Attach off (#57273). */
+function catalogImageIssue(entry: CatalogPackage): string | null {
+  const image = entry.image
+  if (image === null || image === undefined || image.state !== 'unverified') return null
+  return typeof image.detail === 'string' && image.detail.trim() !== '' ? image.detail : '이미지를 확인할 수 없습니다.'
+}
+function catalogReadyPackages(payload: PackageCatalogPayload): CatalogPackage[] {
+  return catalogPackages(payload).filter((entry) => catalogImageIssue(entry) === null)
+}
+function catalogUnverifiedPackages(payload: PackageCatalogPayload): CatalogPackage[] {
+  return catalogPackages(payload).filter((entry) => catalogImageIssue(entry) !== null)
+}
 
 /** Installed packages only: the route takes no directory, so a member with a
- * read token never enumerates workspace folder names (#56655). */
+ * read token never enumerates workspace folder names (#56655). A package row
+ * carries the engine's answer about its pinned image when the listing asked. */
 interface PackageCatalogPayload {
   readonly root: string
   readonly entries: readonly (
     | { readonly kind: 'issue'; readonly path: string; readonly message: string }
-    | { readonly kind: 'package'; readonly manifest_path: string; readonly id: string; readonly title: string; readonly revision: string; readonly description: string | null }
+    | {
+        readonly kind: 'package'
+        readonly manifest_path: string
+        readonly id: string
+        readonly title: string
+        readonly revision: string
+        readonly description: string | null
+        readonly image?: { readonly state: 'available' | 'unverified'; readonly detail?: string } | null
+      }
   )[]
 }
 
@@ -478,6 +503,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const selectedAttached = selectedInstance?.runtime_presence === 'live'
   const selectedSchema = selectedAttached ? actionSchemaOf(selectedInstance?.action_schema) : null
   const rows = addonsObs.kind === 'value' ? addonsObs.data.rows ?? [] : []
+  // The engine's answer about each pinned image arrived with the catalog: a
+  // package it could not confirm is not an installed package the Admin can
+  // attach, so it is listed apart with its reason, read before Attach (#57273).
+  const readyPackages = catalog ? catalogReadyPackages(catalog) : []
+  const unverifiedPackages = catalog ? catalogUnverifiedPackages(catalog) : []
 
   const handlePreviewManifest = async (manifestPath: string) => {
     if (!hasAddonMemberAccess()) return
@@ -501,6 +531,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const handleAttach = async (target: PackagePreview) => {
     if (!hasAdminAddonAccess()) return
+    // The catalog already asked the engine about this image and got a reason:
+    // Attach would only send the request to be refused for that same reason.
+    if (target.execution.imageIssue !== null) {
+      setBanner({ kind: 'err', text: `애드온 Attach 불가: 이미지를 확인할 수 없음 · ${target.execution.imageIssue}` })
+      return
+    }
     const manifestPath = target.manifest_path
     const parsed = parseBindingText(bindingText)
     if (parsed.kind === 'invalid') {
@@ -796,11 +832,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${catalog && html`
         <div class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
           <div class="wka-h">
-            <h3>설치된 패키지 (${catalogPackages(catalog).length})</h3>
+            <h3>설치된 패키지 (${readyPackages.length})</h3>
             <button type="button" class="btn-ghost" onClick=${closeCatalog}>닫기</button>
           </div>
           <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-            ${catalogPackages(catalog).map((entry) => html`
+            ${readyPackages.map((entry) => html`
               <div key=${entry.manifest_path} style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
                 <span style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
                   <span class="mono">${entry.id} @ ${entry.revision}</span>
@@ -817,8 +853,25 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 </button>
               </div>
             `)}
-            ${catalogPackages(catalog).length === 0 ? html`<div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>설치된 패키지가 없습니다.</div>` : ''}
+            ${readyPackages.length === 0 ? html`<div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>설치된 패키지가 없습니다.</div>` : ''}
           </div>
+          ${unverifiedPackages.length > 0 && html`
+            <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)' }}>
+              <div style=${{ fontSize: 'var(--fs-11)', fontWeight: 600 }}>이미지를 확인할 수 없는 패키지 (${unverifiedPackages.length})</div>
+              ${unverifiedPackages.map((entry) => html`
+                <div key=${entry.manifest_path} role="status" data-testid="addon-catalog-image-unverified" style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
+                  <span style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', minWidth: 0 }}>
+                    <span class="mono" style=${{ overflowWrap: 'anywhere' }}>${entry.id} @ ${entry.revision} · ${entry.title}</span>
+                    <span style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>⚠ 이미지를 확인할 수 없음 · ${catalogImageIssue(entry)}</span>
+                    <span class="mono" style=${{ color: 'var(--fg-2)', overflowWrap: 'anywhere' }}>${entry.manifest_path}</span>
+                  </span>
+                  <button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', flexShrink: 0, whiteSpace: 'nowrap' }} onClick=${() => void handlePreviewManifest(entry.manifest_path)}>
+                    미리보기
+                  </button>
+                </div>
+              `)}
+            </div>
+          `}
           ${catalogIssues(catalog).length > 0 && html`
             <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)' }}>
               <div style=${{ fontSize: 'var(--fs-11)', fontWeight: 600 }}>거절된 매니페스트 (${catalogIssues(catalog).length})</div>
@@ -847,7 +900,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                         <pre class="mono" style=${{ margin: 0, maxHeight: '320px', overflow: 'auto', padding: 'var(--sp-2)', fontSize: 'var(--fs-11)', background: 'var(--bg-0)', borderRadius: 'var(--radius-sm)' }}>${JSON.stringify(preview.package.binding_schema, null, 2)}</pre>
                       </details>
                     `}
-                    <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
+                    <div style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center' }}>
                       <input
                         type="text"
                         value=${attachRunId}
@@ -855,7 +908,20 @@ export function AddonsTab(props: WorkspaceViewProps) {
                         placeholder="run_id"
                         style=${{ flex: 1, minWidth: 0, padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                       />
-                      <button type="button" class="btn-primary" onClick=${() => void handleAttach(preview)}>Attach</button>
+                      ${preview.execution.imageIssue !== null && html`
+                        <span role="alert" data-testid="addon-attach-image-unverified" style=${{ color: 'var(--err-fg)', fontSize: 'var(--fs-11)', overflowWrap: 'anywhere' }}>
+                          이미지를 확인할 수 없어 Attach 할 수 없습니다 · ${preview.execution.imageIssue}
+                        </span>
+                      `}
+                      <button
+                        type="button"
+                        class="btn-primary"
+                        disabled=${preview.execution.imageIssue !== null}
+                        title=${preview.execution.imageIssue === null ? undefined : '이미지를 확인할 수 없어 Attach 할 수 없습니다'}
+                        onClick=${() => void handleAttach(preview)}
+                      >
+                        Attach
+                      </button>
                     </div>
                   `
                 : html`

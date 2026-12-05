@@ -1,4 +1,5 @@
-(** Real manifest loader integration; no image inspection or worker startup. *)
+(** Real manifest loader integration, and the engine's image answers kept on
+    the rows and on the wire; no engine, image inspection or worker startup. *)
 open Alcotest
 module Catalog = Masc.Lane_addon_catalog
 let ok = function Ok value -> value | Error message -> fail message
@@ -37,6 +38,60 @@ let with_entries fn json = match json with
       | "entries",`List entries -> "entries",`List (List.map fn entries)
       | field -> field) fields)
   | _ -> fail "catalog did not encode an object"
+let yojson = testable (fun ppf value -> Format.pp_print_string ppf (Yojson.Safe.to_string value)) ( = )
+(* The engine's answers about pinned images are recorded by position, one per
+   package row, and travel on the wire as the reason a reader sees before
+   Attach (#57273). No engine runs here: the answers are the test's own. *)
+let images () =
+  let base = Filename.temp_file "masc-catalog-images-" "" in
+  Sys.remove base; Unix.mkdir base 0o700;
+  Fun.protect ~finally:(fun () -> rm_rf base) (fun () ->
+    let root = Filename.concat base "packages" in
+    Unix.mkdir root 0o700;
+    List.iter (fun name ->
+      let folder = Filename.concat root name in
+      Unix.mkdir folder 0o700;
+      write (Filename.concat folder "lane.toml") manifest) ["pinned"; "host"];
+    let broken = Filename.concat root "broken" in
+    Unix.mkdir broken 0o700;
+    write (Filename.concat broken "lane.toml") "id = [";
+    let catalog = Catalog.discover ~base_path:base ~root ~load_package |> ok in
+    let answers value = List.filter_map (function
+      | Catalog.Package {image; _} -> Some image
+      | Catalog.Issue _ -> None) value.Catalog.entries in
+    check bool "discovery reads manifests only and asks no engine" true (answers catalog = [None; None]);
+    let reason = "Add-on Docker image inspect failed: exit 1: Error response from daemon: No such image: sha256:387013b9…" in
+    let recorded = Catalog.record_images [Some (Catalog.Image_unverified reason); None] catalog in
+    check bool "answers stay on the package rows in order, one per package row" true
+      (answers recorded = [Some (Catalog.Image_unverified reason); None]);
+    check bool "issue rows keep their place between the answered rows" true (names recorded = names catalog);
+    check bool "record_images refuses an answer count that is not the package row count" true
+      (try ignore (Catalog.record_images [Some Catalog.Image_available] catalog); false with Invalid_argument _ -> true);
+    let package_images json = match json with
+      | `Assoc fields -> (match List.assoc_opt "entries" fields with
+          | Some (`List entries) -> List.filter_map (function
+              | `Assoc (("kind",`String "package")::_ as fields) -> Some (List.assoc_opt "image" fields)
+              | _ -> None) entries
+          | _ -> fail "entries")
+      | _ -> fail "catalog did not encode an object" in
+    let encoded = Catalog.to_json recorded in
+    check (list (option yojson)) "the wire carries a missing image's reason and nothing for a row nobody asked about"
+      [Some (`Assoc ["state",`String "unverified";"detail",`String reason]); None] (package_images encoded);
+    check (list (option yojson)) "a confirmed image is one state field"
+      [Some (`Assoc ["state",`String "available"]); Some (`Assoc ["state",`String "available"])]
+      (package_images (Catalog.to_json (Catalog.record_images [Some Catalog.Image_available; Some Catalog.Image_available] catalog)));
+    check bool "the codec preserves the answers" true (Catalog.of_json encoded |> ok = recorded);
+    let set_image value fields = ("image",value) :: List.remove_assoc "image" fields in
+    let broken_image value = Catalog.of_json (with_entries (map_package_entries (set_image value)) encoded) in
+    check bool "an unknown image state is refused" true (Result.is_error (broken_image (`Assoc ["state",`String "maybe"])));
+    check bool "an unverified image without its reason is refused" true
+      (Result.is_error (broken_image (`Assoc ["state",`String "unverified"])));
+    check bool "an image that is not an object is refused" true (Result.is_error (broken_image (`String "available")));
+    check bool "a duplicate image is refused" true
+      (Result.is_error (Catalog.of_json (with_entries (map_package_entries (fun fields ->
+        ("image",`Assoc ["state",`String "available"]) :: set_image (`Assoc ["state",`String "available"]) fields)) encoded)));
+    check bool "a catalog written before the engine was asked still decodes to the same rows" true
+      (Catalog.of_json (with_entries (map_package_entries (fun fields -> List.remove_assoc "image" fields)) encoded) |> ok = catalog))
 let real_manifests () =
   let base = Filename.temp_file "masc-manifest-catalog-" "" in
   Sys.remove base; Unix.mkdir base 0o700;
@@ -119,4 +174,6 @@ let real_manifests () =
     check bool "a packages folder outside the workspace is refused" true
       (Result.is_error (Catalog.discover ~base_path:base ~root:outside ~load_package)))
 let () = run "Package catalog manifest integration" ["manifest",[
-  test_case "real parser controls selectable metadata" `Quick real_manifests]]
+  test_case "real parser controls selectable metadata" `Quick real_manifests];
+  "images",[
+  test_case "engine answers stay on the package rows and travel as the reason on the wire" `Quick images]]

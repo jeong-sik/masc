@@ -305,28 +305,58 @@ let last_held_index
     scan (Array.length atoms - 1)
 ;;
 
+(* The text of a request a person made: a conversational User message whose
+   speaker, fixed where the message was created, is a person. A host prompt
+   (the autonomous wake, an official-client resume) is text the host wrote,
+   and an Ask answer quoted in the wake answers a request rather than making
+   one. A message whose speaker is unknown is not taken for a person. *)
+let person_request_text (msg : Agent_core.Types.message) =
+  if msg.role = User && msg.origin = Conversation
+  then
+    match Keeper_input_speaker.classify msg.metadata with
+    | Keeper_input_speaker.Present (Keeper_input_speaker.Person _) ->
+      first_nonblank_text msg.content
+    | Keeper_input_speaker.Present
+        (Keeper_input_speaker.Host_prompt
+           (Keeper_input_speaker.Autonomous_wake _ | Keeper_input_speaker.Official_client_resume))
+    | Keeper_input_speaker.Absent
+    | Keeper_input_speaker.Invalid _
+    | Keeper_input_speaker.Duplicate -> None
+  else None
+;;
+
+(* The newest person request of [atoms], which are in list order. *)
+let newest_person_request (atoms : archived_atom list) =
+  List.fold_left
+    (fun newest (atom : archived_atom) ->
+       List.fold_left
+         (fun newest msg ->
+            match person_request_text msg with
+            | Some _ as text -> text
+            | None -> newest)
+         newest
+         atom.messages)
+    None
+    atoms
+;;
+
 (* Fold the newly archived atoms onto the previous anchor: its observations
    are kept and the observations of [fresh] follow, each naming its atom. The
-   active intent is the last conversational user text of [intent_atoms], a
-   tail of [fresh], or the previous one when they hold none. *)
+   active intent is the newest person request of [intent_atoms], a tail of
+   [fresh], or [archived_intent] when they hold none. The previous anchor's
+   intent is not carried over: it is a string that does not say who wrote
+   it, and the archive, which keeps each message's speaker, answers instead. *)
 let fold_anchor
       ~(previous : compaction_anchor option)
       ~coverage
       ~(fresh : archived_atom list)
       ~(intent_atoms : archived_atom list)
+      ~(archived_intent : string option)
   =
   let active_intent =
-    List.fold_left
-      (fun intent (atom : archived_atom) ->
-         List.fold_left
-           (fun intent (msg : Agent_core.Types.message) ->
-              if msg.role = User && msg.origin = Conversation
-              then Option.value ~default:intent (first_nonblank_text msg.content)
-              else intent)
-           intent
-           atom.messages)
-      (Option.fold ~none:"" ~some:(fun a -> a.active_intent) previous)
-      intent_atoms
+    match newest_person_request intent_atoms with
+    | Some text -> text
+    | None -> Option.value archived_intent ~default:""
   in
   let observations =
     List.concat_map
@@ -1154,6 +1184,51 @@ let latest_anchor_in_tx db =
   Ok (Option.map fst latest)
 ;;
 
+let decode_archived_messages ~context raw =
+  let corrupt detail = Error (Corrupt_record { context; detail }) in
+  match Yojson.Safe.from_string raw with
+  | exception Yojson.Json_error detail -> corrupt detail
+  | `List items ->
+    List.fold_right
+      (fun item acc ->
+         let* messages = acc in
+         match Agent_core.Checkpoint.message_of_json item with
+         | Ok message -> Ok (message :: messages)
+         | Error error -> corrupt (Agent_core.Error.to_string error))
+      items
+      (Ok [])
+  | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
+    corrupt "archived atom messages must be a JSON list"
+;;
+
+(* The newest person request the archive holds, in commit order: the newest
+   epoch first and, inside it, the last atom and its last message. That is
+   the order the summary carries itself on in ([latest_anchor_in_tx]), across
+   both kinds of list. The scan stops at the first one it finds. *)
+let latest_archived_person_request db =
+  let operation = "latest_archived_person_request" in
+  with_stmt
+    db
+    operation
+    "SELECT messages_json FROM archived_atoms ORDER BY epoch_id DESC, sequence_ord DESC"
+    (fun stmt ->
+       let rec next () =
+         let rc = Sqlite3.step stmt in
+         if rc = Sqlite3.Rc.ROW
+         then (
+           let* messages =
+             decode_archived_messages ~context:operation (Sqlite3.column_text stmt 0)
+           in
+           match List.find_map person_request_text (List.rev messages) with
+           | Some _ as text -> Ok text
+           | None -> next ())
+         else if rc = Sqlite3.Rc.DONE
+         then Ok None
+         else Error (sqlite_err db operation rc)
+       in
+       next ())
+;;
+
 (* The coverage of the latest epoch committed over [frame]. Names are counted
    inside one list, so a producer carries on only its own kind: coverage
    written over the other kind would claim atoms its list holds differently
@@ -1272,12 +1347,20 @@ let compact_evicted_messages
                 (fun (index, atom) -> if index > intent_floor then Some atom else None)
                 unsummarized
             in
+            (* The archive is read only when this batch holds no person
+               request; its rows were written before this transaction. *)
+            let* archived_intent =
+              match newest_person_request intent_atoms with
+              | Some _ -> Ok None
+              | None -> latest_archived_person_request db
+            in
             let anchor =
               fold_anchor
                 ~previous
                 ~coverage
                 ~fresh:(List.map snd unsummarized)
                 ~intent_atoms
+                ~archived_intent
               |> redact_anchor effective_redact
               |> bound_anchor_to_budget ~measure_message_bytes ~max_anchor_bytes:budget
             in

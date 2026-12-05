@@ -41,22 +41,22 @@ let add_routes router =
      constant: it reads no state. *)
   |> Server_route.Serving.get Server_route.Always_public Server_health_paths.liveness liveness_handler
   |> Server_route.get Server_route.Always_public Server_health_paths.readiness readiness_handler
-  |> Server_route.get Server_route.Public_read "/.well-known/agent.json" (fun _state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/.well-known/agent.json" (fun _state req reqd ->
          let request_authority = Server_request_authority.current_exn () in
          Http.Response.json_value
            (Runtime.agent_card_json ~request_authority req)
            reqd)
-  |> Server_route.get Server_route.Public_read "/.well-known/agent-card.json" (fun _state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/.well-known/agent-card.json" (fun _state req reqd ->
          let request_authority = Server_request_authority.current_exn () in
          Http.Response.json_value
            (Runtime.agent_card_json ~request_authority req)
            reqd)
   |> Server_route.get (Server_route.Self_authenticated Route_access.Mcp_transport) "/ag-ui/events" handle_ag_ui_events
   |> Server_route.get (Server_route.Self_authenticated Route_access.Mcp_transport) "/events/presence" handle_presence_events
-  |> Server_route.get Server_route.Public_read_open_when_strict "/favicon.ico" (fun _state req reqd ->
+  |> Server_route.get Server_route.Ready_read_anyone "/favicon.ico" (fun _state req reqd ->
          serve_favicon req reqd
        )
-  |> Server_route.get Server_route.Public_read_open_when_strict "/favicon.svg" (fun _state req reqd ->
+  |> Server_route.get Server_route.Ready_read_anyone "/favicon.svg" (fun _state req reqd ->
          serve_favicon req reqd
        )
   (* Dashboard SPA: static assets — prefix match for /dashboard/assets/* *)
@@ -74,13 +74,13 @@ let add_routes router =
      workspace precondition, which is the order these routes had before they
      carried a kind. *)
   |> Server_route.get
-       (Server_route.Public_read_on_canonical_host
-          { when_strict = Route_access.Open_when_strict })
+       (Server_route.Ready_read_on_canonical_host
+          { reader = Route_access.Anyone })
        "/dashboard"
        (fun _state req reqd -> serve_dashboard_index req reqd)
   |> Server_route.prefix_get
-       (Server_route.Public_read_on_canonical_host
-          { when_strict = Route_access.Open_when_strict })
+       (Server_route.Ready_read_on_canonical_host
+          { reader = Route_access.Anyone })
        "/dashboard/"
        (fun _state req reqd ->
          let req_path = Http.Request.path req in
@@ -88,7 +88,7 @@ let add_routes router =
            serve_dashboard_index req reqd
          else
            Http.Response.not_found reqd)
-  |> Server_route.get Server_route.Public_read "/api/v1/openapi.json" (fun _state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/openapi.json" (fun _state req reqd ->
          let request_authority = Server_request_authority.current_exn () in
          let json =
            Transport.Rest.generate_openapi_document
@@ -99,7 +99,7 @@ let add_routes router =
          in
          Http.Response.json_value json reqd
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/voice/config" (fun _state _req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/voice/config" (fun _state _req reqd ->
          let status, json = voice_config_payload () in
          let status =
            match status with `OK -> `OK | `Error -> `Internal_server_error

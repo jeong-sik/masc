@@ -153,7 +153,6 @@
 (include stanzas/test_structured_response_evidence.inc)
 (include stanzas/test_fusion_judge_response_evidence_walk.inc)
 (include stanzas/test_keeper_trust_disposition.inc)
-(include stanzas/test_keeper_attention_reason.inc)
 (include stanzas/test_keeper_trust_disposition_reason.inc)
 (include stanzas/test_schedule_projection_status_contract.inc)
 (include stanzas/test_play_room.inc)

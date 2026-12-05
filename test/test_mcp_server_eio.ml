@@ -2758,7 +2758,7 @@ let test_execute_tool_code_query_routing_refusal_before_arguments () =
   check_routing_refusal_for_ill_typed_arguments
     ~tool_name:"keeper_code_query"
     ~arguments:(`Assoc [ ("question", `Int 5) ])
-    ~refusal_fragment:"not available on this MCP endpoint"
+    ~refusal_fragment:"a language server belongs to the turn's pool"
 
 let test_execute_tool_add_task_with_admin_credential_without_join () =
   Eio_main.run @@ fun env ->

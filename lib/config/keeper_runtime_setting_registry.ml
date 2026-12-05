@@ -388,13 +388,12 @@ let all =
       ~consumers:[ "Env_config_keeper.KeeperWireCapture"; "Keeper wire capture retention" ]
       ~category:Diagnostics
       "Wire-capture retention in days"
-  ; setting
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ~max:1073741824 ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperWireCapture.max_bytes ())))
-      ~env_name:"MASC_KEEPER_WIRE_CAPTURE_MAX_BYTES"
-      ~exposure:(Toml_only "wire_capture.max_bytes")
+      ~env_name:Env_config_keeper.KeeperWireCapture.max_bytes_env
+      ~toml_key:Env_config_keeper.KeeperWireCapture.max_bytes_toml_key
       ~value_kind:Integer
-      ~default:"67108864"
       ~consumers:[ "Env_config_keeper.KeeperWireCapture"; "Keeper wire capture retention" ]
       ~category:Diagnostics
       "Maximum active and retained wire-capture bytes"
@@ -576,13 +575,12 @@ let all =
       ~consumers:[ "Keeper_crash_persistence drain fiber" ]
       ~category:Turn
       "Crash persistence drain interval in seconds"
-  ; setting
+  ; shipped_file_setting
       ~range:(int_range ~min:10 ~max:1000 ())
-      ~effective:(Reader (fun () -> display_int Env_config_keeper.KeeperProactive.stage_timing_ring_size))
-      ~env_name:"MASC_KEEPER_STAGE_TIMING_RING_SIZE"
-      ~exposure:Env_only
+      ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperProactive.stage_timing_ring_size ())))
+      ~env_name:Env_config_keeper.KeeperProactive.stage_timing_ring_size_env
+      ~toml_key:Env_config_keeper.KeeperProactive.stage_timing_ring_size_toml_key
       ~value_kind:Integer
-      ~default:"100"
       ~consumers:[ "Keeper proactive stage timing" ]
       ~category:Turn
       "Stage timing telemetry ring capacity"
@@ -597,33 +595,30 @@ let all =
       ~consumers:[ "Env_config_keeper_supervisor"; "Keeper_supervisor" ]
       ~category:Supervisor
       "Supervisor sweep interval in seconds"
-  ; setting
+  ; shipped_file_setting
       ~range:(int_range ~min:0 ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperMetrics.max_file_bytes ())))
-      ~env_name:"MASC_KEEPER_METRICS_MAX_BYTES"
-      ~exposure:(Toml_only "metrics.max_bytes")
+      ~env_name:Env_config_keeper.KeeperMetrics.max_file_bytes_env
+      ~toml_key:Env_config_keeper.KeeperMetrics.max_file_bytes_toml_key
       ~value_kind:Integer
-      ~default:"10485760"
       ~consumers:[ "Env_config_keeper.KeeperMetrics"; "Keeper_types_support.append_jsonl_line" ]
       ~category:Metrics
       "Auxiliary Keeper JSONL log size before rotation (bytes; 0 disables)"
-  ; setting
+  ; shipped_file_setting
       ~range:(int_range ~min:Env_config_keeper.KeeperMetrics.max_rotated_files_min ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperMetrics.max_rotated_files ())))
-      ~env_name:"MASC_KEEPER_METRICS_MAX_ROTATED"
-      ~exposure:(Toml_only "metrics.max_rotated")
+      ~env_name:Env_config_keeper.KeeperMetrics.max_rotated_files_env
+      ~toml_key:Env_config_keeper.KeeperMetrics.max_rotated_files_toml_key
       ~value_kind:Integer
-      ~default:"1"
       ~consumers:[ "Env_config_keeper.KeeperMetrics"; "Keeper_types_support.append_jsonl_line" ]
       ~category:Metrics
       "Auxiliary Keeper JSONL log backups retained (0 discards old versions)"
-  ; setting
+  ; shipped_file_setting
       ~range:(int_range ~min:0 ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperMetrics.store_max_bytes ())))
-      ~env_name:"MASC_KEEPER_METRICS_STORE_MAX_BYTES"
-      ~exposure:(Toml_only "metrics.store_max_bytes")
+      ~env_name:Env_config_keeper.KeeperMetrics.store_max_bytes_env
+      ~toml_key:Env_config_keeper.KeeperMetrics.store_max_bytes_toml_key
       ~value_kind:Integer
-      ~default:"0"
       ~consumers:[ "Keeper_types_support.keeper_metrics_storage"; "Keeper_metrics_storage" ]
       ~category:Metrics
       "Date-sharded Keeper metric byte target (0 keeps all; oldest completed files pruned)"
@@ -637,14 +632,12 @@ let all =
       ~consumers:[ "Env_config_keeper.KeeperMemoryOs"; "Keeper memory recall" ]
       ~category:Memory
       "Enable memory recall prompt injection"
-  ; setting
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ())
-      ~reload_class:Next_turn
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperMemoryOs.facts_max_bytes ())))
       ~env_name:Env_config_keeper.KeeperMemoryOs.facts_max_bytes_env_key
-      ~exposure:Env_only
+      ~toml_key:Env_config_keeper.KeeperMemoryOs.facts_max_bytes_toml_key
       ~value_kind:Integer
-      ~default:"524288"
       ~consumers:[ "Env_config_keeper.KeeperMemoryOs"; "Keeper memory commits" ]
       ~category:Memory
       "Rendered current facts size in bytes that triggers a Keeper memory molt"
@@ -676,23 +669,21 @@ let all =
       ~consumers:[ "Env_config_keeper.KeeperMemoryOs"; "Keeper memory librarian" ]
       ~category:Memory
       "Enable post-turn memory librarian extraction"
-  ; setting
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ~max:10485760 ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperVision.max_image_bytes ())))
-      ~env_name:"MASC_KEEPER_VISION_MAX_IMAGE_BYTES"
-      ~exposure:Env_only
+      ~env_name:Env_config_keeper.KeeperVision.max_image_bytes_env
+      ~toml_key:Env_config_keeper.KeeperVision.max_image_bytes_toml_key
       ~value_kind:Integer
-      ~default:"5242880"
       ~consumers:[ "Keeper vision tool" ]
       ~category:Media
       "Maximum image bytes accepted by the vision tool"
-  ; setting
+  ; shipped_file_setting
       ~range:(int_range ~min:4096 ~max:131072 ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperVision.max_output_tokens ())))
-      ~env_name:"MASC_KEEPER_VISION_MAX_OUTPUT_TOKENS"
-      ~exposure:(Toml_only "vision.max_output_tokens")
+      ~env_name:Env_config_keeper.KeeperVision.max_output_tokens_env
+      ~toml_key:Env_config_keeper.KeeperVision.max_output_tokens_toml_key
       ~value_kind:Integer
-      ~default:"65536"
       ~consumers:[ "Keeper vision tool" ]
       ~category:Media
       "Output-token budget for the vision tool, shared by reasoning and answer"
@@ -720,33 +711,30 @@ let all =
       ~consumers:[ "Keeper vision runtime failover" ]
       ~category:Media
       "Maximum delay between vision runtime candidates"
-  ; setting
+  ; shipped_file_setting
       ~range:(int_range ~min:256 ~max:8192 ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperVision.max_dimension ())))
-      ~env_name:"MASC_KEEPER_VISION_MAX_DIMENSION"
-      ~exposure:(Toml_only "vision.max_dimension")
+      ~env_name:Env_config_keeper.KeeperVision.max_dimension_env
+      ~toml_key:Env_config_keeper.KeeperVision.max_dimension_toml_key
       ~value_kind:Integer
-      ~default:"1568"
       ~consumers:[ "Keeper_vision_downscale" ]
       ~category:Media
       "Maximum image dimension (longest edge) sent to vision models before downscaling"
-  ; setting
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ~max:52428800 ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperGeneratedMedia.max_bytes ())))
-      ~env_name:"MASC_KEEPER_GENERATED_MEDIA_MAX_BYTES"
-      ~exposure:Env_only
+      ~env_name:Env_config_keeper.KeeperGeneratedMedia.max_bytes_env
+      ~toml_key:Env_config_keeper.KeeperGeneratedMedia.max_bytes_toml_key
       ~value_kind:Integer
-      ~default:"10485760"
       ~consumers:[ "Keeper generated-media store (Attachment_store)" ]
       ~category:Media
       "Maximum bytes accepted for one generated-media artifact"
-  ; setting
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ~max:268435456 ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperPeerArtifact.max_bytes ())))
-      ~env_name:"MASC_KEEPER_PEER_ARTIFACT_MAX_BYTES"
-      ~exposure:Env_only
+      ~env_name:Env_config_keeper.KeeperPeerArtifact.max_bytes_env
+      ~toml_key:Env_config_keeper.KeeperPeerArtifact.max_bytes_toml_key
       ~value_kind:Integer
-      ~default:"67108864"
       ~consumers:[ "Keeper peer artifact export" ]
       ~category:Media
       "Maximum bytes a Keeper may hand to a peer as one exported artifact"

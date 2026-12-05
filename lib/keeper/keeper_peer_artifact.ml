@@ -180,7 +180,7 @@ let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
        fail Tool_result.Policy_rejection
          (Printf.sprintf
             "Exported artifact is larger than %d bytes; export a smaller file \
-             or raise MASC_KEEPER_PEER_ARTIFACT_MAX_BYTES"
+             or raise peer_artifact.max_bytes in runtime.toml"
             ceiling)
      | Ok bytes ->
        (try

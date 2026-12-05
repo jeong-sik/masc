@@ -25,9 +25,9 @@ val vision_default_max_tokens : unit -> int
 
 val max_image_bytes : unit -> int
 (** Maximum raw artifact bytes accepted by the tool before base64 provider-message
-    construction, from [MASC_KEEPER_VISION_MAX_IMAGE_BYTES] / runtime TOML boot
-    overrides with a 5 MiB default matching dashboard upload policy. Oversized
-    artifacts fail closed with [image_too_large]. *)
+    construction: [vision.max_image_bytes] in runtime.toml, whose default is in
+    the runtime.toml this build carries. Oversized artifacts fail closed with
+    [image_too_large]. *)
 
 val supported_image_media_types : string list
 (** MIME types admitted by [analyze_image]. The tool schema and runtime

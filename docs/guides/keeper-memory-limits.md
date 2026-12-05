@@ -1,13 +1,10 @@
 # Keeper memory compaction threshold
 
 Keeper memory growth is measured in rendered bytes.
-`MASC_KEEPER_MEMORY_OS_FACTS_MAX_BYTES` sets the threshold for requesting a
-Librarian molt. The default is
-524,288 bytes (512 KiB, `facts_max_bytes_default`). An empty value uses the
-default. Any other value that is not a positive integer is a configuration
-error when a commit reads it: a source-bound commit is refused, and a Librarian
-commit is stored first, then the caller receives an unavailable error and the
-writer stops until it is resumed.
+`[memory_os] facts_max_bytes` in runtime.toml sets the threshold for requesting
+a Librarian molt. The default, 524,288 bytes (512 KiB), is in the runtime.toml
+the build carries. A value that is not a positive integer is refused when the
+file loads, and the server does not start with it.
 
 What a commit measures depends on what it writes:
 

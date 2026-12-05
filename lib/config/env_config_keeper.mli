@@ -71,6 +71,13 @@ end
 (** {1 Keeper metrics rotation} *)
 
 module KeeperMetrics : sig
+  val max_file_bytes_env : string
+  val max_file_bytes_toml_key : string
+  val max_rotated_files_env : string
+  val max_rotated_files_toml_key : string
+  val store_max_bytes_env : string
+  val store_max_bytes_toml_key : string
+
   (** Rotation settings for auxiliary Keeper JSONL logs written through
       [Keeper_types_support.append_jsonl_line], not the date-sharded metrics store. *)
   val max_file_bytes : unit -> int
@@ -89,6 +96,8 @@ module KeeperWireCapture : sig
   val retention_days_env : string
   val retention_days_toml_key : string
   val retention_days : unit -> int
+  val max_bytes_env : string
+  val max_bytes_toml_key : string
   val max_bytes : unit -> int
 end
 
@@ -163,10 +172,12 @@ module KeeperMemoryOs : sig
 
   val librarian_env_key : string
   val facts_max_bytes_env_key : string
+  val facts_max_bytes_toml_key : string
 
   val facts_max_bytes : unit -> int
-  (** Rendered-byte threshold for requesting a Keeper memory molt. It defaults
-      to 512 KiB. A malformed explicit value raises Config_error. *)
+  (** Rendered-byte threshold for requesting a Keeper memory molt. Its default
+      is in the runtime.toml this build carries, under [[memory_os]]. A
+      malformed explicit value raises Config_error. *)
 
   val librarian_config_state : unit -> librarian_config_state
   (** Typed projection of the effective librarian toggle. Blank or absent
@@ -179,12 +190,17 @@ end
 (** {1 Keeper vision tool} *)
 
 module KeeperVision : sig
+  val max_image_bytes_env : string
+  val max_image_bytes_toml_key : string
+
   (** Raw image-byte budget for [keeper_analyze_image], clamped to [1, 10 MiB]. *)
   val max_image_bytes : unit -> int
 
+  val max_output_tokens_env : string
+  val max_output_tokens_toml_key : string
+
   (** Output-token budget for [keeper_analyze_image], shared by the reasoning phase and
-      the answer on the /v1 vision runtimes, clamped to [4096, 131072]. Default
-      65536. *)
+      the answer on the /v1 vision runtimes, clamped to [4096, 131072]. *)
   val max_output_tokens : unit -> int
 
   val candidate_backoff_base_sec_env : string
@@ -199,8 +215,10 @@ module KeeperVision : sig
   (** Max inter-candidate backoff, clamped to [base, 30] seconds. *)
   val candidate_backoff_max_sec : unit -> float
 
-  (** Maximum image dimension (longest edge) before downscaling, clamped to [256, 8192].
-      Default: 1568. *)
+  val max_dimension_env : string
+  val max_dimension_toml_key : string
+
+  (** Maximum image dimension (longest edge) before downscaling, clamped to [256, 8192]. *)
   val max_dimension : unit -> int
 end
 
@@ -248,6 +266,9 @@ end
 (** {1 Keeper generated media} *)
 
 module KeeperGeneratedMedia : sig
+  val max_bytes_env : string
+  val max_bytes_toml_key : string
+
   (** Raw generated-media byte budget for durable store and serve, clamped to
       [1, 50 MiB]. *)
   val max_bytes : unit -> int
@@ -394,11 +415,15 @@ end
 (** {1 Proactive generation} *)
 
 module KeeperProactive : sig
-  val stage_timing_ring_size : int
+  val stage_timing_ring_size_env : string
+  val stage_timing_ring_size_toml_key : string
+  val stage_timing_ring_size : unit -> int
 end
 
 (** {1 Peer artifact handoff} *)
 
 module KeeperPeerArtifact : sig
+  val max_bytes_env : string
+  val max_bytes_toml_key : string
   val max_bytes : unit -> int
 end

@@ -42,17 +42,27 @@ let run ~base_path ~path =
           let bytes = captured.content in
           source := `Assoc ["path", `String path; "bytes", `Int (String.length bytes);
             "sha256", `String Agent_core_sha256.(digest_string bytes |> to_hex)];
-          let max_image_bytes = Env_config_keeper.KeeperVision.max_image_bytes () in
-          if Verification_media_inspection.is_presentation path then
-            Verification_media_inspection.presentation_result
-              ~base_path ~name ~path ~bytes ~start_time ~max_image_bytes
-          else if Verification_media_inspection.is_mp4 path bytes then
-            Verification_media_inspection.video_result ~base_path ~name ~path ~bytes ~start_time
-          else if Verification_media_inspection.is_pdf path bytes then
-            Verification_media_inspection.pdf_result
-              ~base_path ~name ~path ~bytes ~start_time ~max_image_bytes
-          else error Tool_result.Workflow_rejection
-            "Supported whole-file inspection formats are PDF, PPTX and MP4"
+          (* The server applies this workspace's runtime.toml before it reads
+             [vision] max_image_bytes, and the environment does not reach a
+             name that file owns. Apply the same file here, so a page is held
+             to the limit the server's verifier uses. *)
+          (match Keeper_runtime_config.load_and_apply ~base_path with
+           | Error failure ->
+             error Tool_result.Workflow_rejection
+               ("Workspace runtime.toml did not load: "
+                ^ Keeper_runtime_config.load_failure_to_string failure)
+           | Ok (_ : int) ->
+             let max_image_bytes = Env_config_keeper.KeeperVision.max_image_bytes () in
+             if Verification_media_inspection.is_presentation path then
+               Verification_media_inspection.presentation_result
+                 ~base_path ~name ~path ~bytes ~start_time ~max_image_bytes
+             else if Verification_media_inspection.is_mp4 path bytes then
+               Verification_media_inspection.video_result ~base_path ~name ~path ~bytes ~start_time
+             else if Verification_media_inspection.is_pdf path bytes then
+               Verification_media_inspection.pdf_result
+                 ~base_path ~name ~path ~bytes ~start_time ~max_image_bytes
+             else error Tool_result.Workflow_rejection
+               "Supported whole-file inspection formats are PDF, PPTX and MP4")
     with
     | Sys_error detail -> error Tool_result.Runtime_failure detail
     | Unix.Unix_error (code, operation, _) ->

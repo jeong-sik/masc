@@ -67,15 +67,20 @@ let file_owned_keys =
   ; "turn.provider_call_deadline_sec"
   ; "turn.admission_max_events"
   ; "turn.crash_persist_drain_interval_sec"
+  ; "heartbeat.stage_timing_ring_size"
   ; "supervisor.sweep_sec"
   ; "metrics.max_bytes"
   ; "metrics.max_rotated"
   ; "metrics.store_max_bytes"
+  ; "memory_os.facts_max_bytes"
   ; "wiki_contents.enabled"
+  ; "vision.max_image_bytes"
   ; "vision.max_output_tokens"
   ; "vision.candidate_backoff_base_sec"
   ; "vision.candidate_backoff_max_sec"
   ; "vision.max_dimension"
+  ; "generated_media.max_bytes"
+  ; "peer_artifact.max_bytes"
   ; "transport.h2_max_concurrent_streams"
   ; "transport.h2_max_pending_response_bytes"
   ; "transport.h2_initial_window_size"
@@ -590,6 +595,21 @@ let test_a_name_that_is_not_declared_still_reads_the_environment () =
   Config_boot_overrides.reset_for_tests ()
 ;;
 
+(* A process applies runtime.toml once, when it starts; Keeper_runtime_config
+   has no hot-reload path. A row the file can set therefore takes effect after
+   a restart, and the settings surfaces read the row's reload class to say so.
+   [memory_os] facts_max_bytes kept the next-turn class it had as an
+   environment variable and promised a change the running server never made. *)
+let test_a_row_the_file_sets_applies_on_restart () =
+  let next_turn =
+    List.filter_map
+      (fun (row : R.setting) ->
+         if R.requires_restart row then None else Some row.env_name)
+      R.toml_settings
+  in
+  check (list string) "rows the file sets that say they apply next turn" [] next_turn
+;;
+
 let () =
   run
     "File_owned_settings_ignore_env"
@@ -624,6 +644,8 @@ let () =
             test_a_declared_name_answers_from_the_file_only
         ; test_case "a name that is not declared still reads the environment" `Quick
             test_a_name_that_is_not_declared_still_reads_the_environment
+        ; test_case "a row the file sets applies on restart" `Quick
+            test_a_row_the_file_sets_applies_on_restart
         ] )
     ]
 ;;

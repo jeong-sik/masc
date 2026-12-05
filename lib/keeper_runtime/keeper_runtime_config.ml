@@ -187,10 +187,17 @@ let is_direct_namespace_child key =
   | _ -> false
 ;;
 
+(* Keys another reader owns inside a table that also holds Keeper settings.
+   scripts/memory_os_judge_eval.py reads [memory_os] judge, the model its
+   value eval asks; no Keeper setting reads it. Every other key in such a
+   table must still be a Keeper setting, so a misspelt one is refused. *)
+let keys_other_readers_own = [ "memory_os.judge" ]
+
 let is_owned_key key =
-  String.equal key schema_version_key
-  || Option.is_some (Keeper_runtime_setting_registry.find_by_toml_key key)
-  || is_direct_namespace_child key
+  (not (List.exists (String.equal key) keys_other_readers_own))
+  && (String.equal key schema_version_key
+      || Option.is_some (Keeper_runtime_setting_registry.find_by_toml_key key)
+      || is_direct_namespace_child key)
 ;;
 
 let numeric_value = function

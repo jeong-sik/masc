@@ -105,17 +105,18 @@ export function AddonInputsSection({ rows, candidates, locked, onChange }: Addon
         : html`
           <span class="rack-inputs-join">
             <select aria-label="이을 출력" value=${chosen} disabled=${locked !== null}
-              onChange=${(event: Event) => setChosen((event.currentTarget as HTMLSelectElement).value)}>
+              onChange=${(event: Event) => {
+                setChosen((event.currentTarget as HTMLSelectElement).value)
+                // Another choice fills the id in again where the field was left empty. Nothing else does: a button
+                // that is off does not turn on by itself.
+                if (typedId !== null && typedId.trim() === '') setTypedId(null)
+              }}>
               <option value="">이을 출력 고르기</option>
               ${candidates.map((known) => html`<option key=${candidateKey(known)} value=${candidateKey(known)}>${candidateLabel(known)}</option>`)}
             </select>
             <input type="text" list=${idListId} value=${shownId} placeholder="입력 id" aria-label="입력 id"
               disabled=${locked !== null}
-              onInput=${(event: Event) => setTypedId((event.currentTarget as HTMLInputElement).value)}
-              onFocusOut=${() => {
-                // A field left empty goes back to the id for the chosen output; while it has the focus it stays as typed.
-                if (typedId !== null && typedId.trim() === '') setTypedId(null)
-              }} />
+              onInput=${(event: Event) => setTypedId((event.currentTarget as HTMLInputElement).value)} />
             <datalist id=${idListId}>
               ${inFile.filter((row) => row.input.kind === 'lane_output').map((row) => html`<option key=${row.input.sourceId} value=${row.input.sourceId}></option>`)}
             </datalist>

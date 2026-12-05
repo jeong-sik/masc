@@ -9,7 +9,7 @@
 
     Plus 21 own helpers + 1 type — board / memory /
     Gate / verification / planning / goals /
-    keeper composite / fleet composite / operator
+    keeper composite / operator
     action+confirm HTTP route entries.
 
     Reached via [open Server_dashboard_http] in 2
@@ -191,19 +191,12 @@ val cached_goals_tree_payload :
 val dashboard_goal_detail_http_json :
   config:Workspace.config -> goal_id:string -> Yojson.Safe.t
 
-(** {1 Keeper / fleet composite} *)
+(** {1 Keeper composite} *)
 
 val dashboard_keeper_composite_json :
   config:Workspace.config ->
   Keeper_registry.registry_entry ->
   Yojson.Safe.t
-
-val dashboard_fleet_composite_json :
-  config:Workspace.config -> reads_keeper:(string -> bool) -> unit -> Yojson.Safe.t
-(** Every registered Keeper's composite row. A row keeps [secret_projection]
-    only when [reads_keeper] admits the row's Keeper (RFC
-    keeper-events-reach-their-readers D6). The envelope is cached for every
-    reader; the rows are trimmed per call. *)
 
 (** {1 Operator action / confirm} *)
 

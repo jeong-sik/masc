@@ -114,6 +114,9 @@
 }
 .qo-account:hover { text-decoration: underline; text-underline-offset: 2px; }
 .qo-limit-window { color: var(--fg-3); }
+/* A long window name (a provider's own label) stays on one line in the
+   grid; the whole name is in the tooltip. */
+.qo-limit .qo-limit-window { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qo-limit-left { color: var(--fg-1); text-align: end; }
 .qo-limit-reset { color: var(--fg-3); }
 .qo-meter { display: block; height: 8px; border-radius: 4px; background: var(--qo-track); overflow: hidden; }

@@ -233,7 +233,7 @@ function LimitsSection(props: QuotasOverviewProps) {
           ${view.bars.map((bar, index) => html`
             <div class="qo-limit" role="listitem" key=${`${bar.scopeId}-${index}`} data-testid="qo-limit-row">
               ${account(bar.scopeId, bar.account)}
-              <span class="qo-limit-window">${bar.window}</span>
+              <span class="qo-limit-window" title=${bar.window}>${bar.window}</span>
               <span class="qo-meter" aria-hidden="true">
                 <span class="qo-meter-fill" style=${{ width: `${Math.max(0, Math.min(100, bar.remainingPct))}%` }}></span>
               </span>
@@ -306,7 +306,27 @@ function poolName(row: PoolRow): string {
   return row.runtimeIds.join(' · ')
 }
 
+function PoolRowView(props: { readonly row: PoolRow }) {
+  const { row } = props
+  return html`
+    <div class="qo-pool" role="listitem" data-testid=${`qo-pool-${row.pool}`}>
+      <span class="qo-pool-name mono" title=${poolName(row)}>${poolName(row)}</span>
+      ${row.kind === 'read'
+        ? html`
+            <span class="qo-meter" aria-hidden="true">
+              <span class="qo-meter-fill" style=${{ width: `${row.max > 0 ? Math.min(100, (row.active / row.max) * 100) : 0}%` }}></span>
+            </span>
+            <span class="mono tnum">${row.active} / ${row.max} · 대기 ${row.queue}</span>
+          `
+        : html`<span class="qo-note">읽지 못함</span><span></span>`}
+    </div>
+  `
+}
+
+/** Pools running or queueing a request show at once; pools with nothing to
+ *  do fold behind one line, so the few that work are not lost among them. */
 function PoolsSection(props: QuotasOverviewProps) {
+  const [idleOpen, setIdleOpen] = useState(false)
   const read = props.resolved
   if (read.kind !== 'ready') {
     return html`<${Section} title="지금 도는 요청" testId="qo-pools">${readNotice(read)}<//>`
@@ -324,21 +344,17 @@ function PoolsSection(props: QuotasOverviewProps) {
       ${view.rows.length === 0
         ? html`<p class="qo-note">동시 요청 수를 정한 런타임이 없어요.</p>`
         : html`
-            <div class="qo-pool-grid" role="list">
-              ${view.rows.map((row) => html`
-                <div class="qo-pool" role="listitem" key=${row.pool} data-testid=${`qo-pool-${row.pool}`}>
-                  <span class="qo-pool-name mono" title=${poolName(row)}>${poolName(row)}</span>
-                  ${row.kind === 'read'
-                    ? html`
-                        <span class="qo-meter" aria-hidden="true">
-                          <span class="qo-meter-fill" style=${{ width: `${row.max > 0 ? Math.min(100, (row.active / row.max) * 100) : 0}%` }}></span>
-                        </span>
-                        <span class="mono tnum">${row.active} / ${row.max} · 대기 ${row.queue}</span>
-                      `
-                    : html`<span class="qo-note">읽지 못함</span><span></span>`}
-                </div>
-              `)}
-            </div>
+            ${view.busy.length === 0 && html`<p class="qo-note">도는 요청도 기다리는 요청도 없어요.</p>`}
+            ${(view.busy.length > 0 || idleOpen) && html`
+              <div class="qo-pool-grid" role="list">
+                ${view.busy.map((row) => html`<${PoolRowView} key=${row.pool} row=${row} />`)}
+                ${idleOpen && view.idle.map((row) => html`<${PoolRowView} key=${row.pool} row=${row} />`)}
+              </div>
+            `}
+            ${view.idle.length > 0 && html`
+              <button type="button" class="qo-table-toggle" aria-expanded=${idleOpen} data-testid="qo-pools-idle"
+                onClick=${() => setIdleOpen(!idleOpen)}>${idleOpen ? '접기' : `쉬는 풀 ${view.idle.length}개`}</button>
+            `}
           `}
     <//>
   `

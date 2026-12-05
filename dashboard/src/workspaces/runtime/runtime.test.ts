@@ -537,6 +537,9 @@ describe('workspaces/runtime', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0]!.textContent).toContain('Claude Max')
     expect(rows[0]!.textContent).toContain('58% 남음')
+    // A window name stays on one line; the whole name is in its tooltip.
+    const windowName = rows[0]!.querySelector('.qo-limit-window')!
+    expect(windowName.getAttribute('title')).toBe(windowName.textContent)
     const notes = limits.querySelector('[data-testid="qo-limit-notes"]')!.textContent ?? ''
     expect(notes).toContain('OpenAI API')
     expect(notes).toContain('잔액')

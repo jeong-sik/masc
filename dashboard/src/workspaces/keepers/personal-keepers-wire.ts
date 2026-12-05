@@ -4,7 +4,7 @@
  * `/api/v1/auth/provider-accounts`).
  *
  * Server contracts verified against:
- * - `lib/auth_preview_keeper.ml` (`list`, `make`, `assign`)
+ * - `lib/auth_preview_keeper.ml` (`list`, `make`, `assign`, `set_readers`)
  * - `lib/server/server_preview_keeper_turn.ml` (`run`)
  * - `lib/server/server_preview_keeper_conversation.ml` (`start`, `read`, `delete`)
  * - `lib/server/server_preview_keeper_error.ml` (`parts`)
@@ -29,6 +29,7 @@ import {
 
 export const PERSONAL_KEEPERS_PATH = '/api/v1/auth/keepers'
 export const PERSONAL_KEEPERS_ASSIGN_PATH = '/api/v1/auth/keepers/assign'
+export const PERSONAL_KEEPERS_READERS_PATH = '/api/v1/auth/keepers/readers'
 export const PERSONAL_KEEPERS_TURN_PATH = '/api/v1/auth/keepers/turn'
 export const PERSONAL_KEEPERS_CONVERSATION_PATH = '/api/v1/auth/keepers/conversation'
 export const PERSONAL_PROVIDER_ACCOUNTS_PATH = '/api/v1/auth/provider-accounts'
@@ -55,11 +56,19 @@ const RESERVED_KEEPERS_ROOT_STORE_DIRNAMES: ReadonlySet<string> = new Set([
 /** Matches OCaml `String.trim` whitespace bytes. */
 const OCAML_BLANK_RE = /^[ \t\n\f\r]*$/
 
+/**
+ * Who besides the owner reads a Personal Keeper (`Authz_keeper_event.readers`).
+ * `shared_pool`: every credential that can read the workspace state reads its
+ * chats, traces, tool results and memory in full while the owner is active.
+ */
+export type PersonalKeeperReaders = 'owner_only' | 'shared_pool'
+
 export interface PersonalKeeper {
   readonly keeper_id: string
   /** The `name` this Keeper's events carry on `GET /api/v1/auth/events`. */
   readonly engine_name: string
   readonly runtime_id: string | null
+  readonly readers: PersonalKeeperReaders
 }
 
 export interface PersonalProviderAccount {
@@ -94,6 +103,12 @@ export interface AssignedPersonalKeeper {
   readonly keeper_id: string
   readonly runtime_id: string
   readonly record: 'assigned' | 'existing'
+}
+
+export interface PersonalKeeperReadersSet {
+  readonly keeper_id: string
+  readonly readers: PersonalKeeperReaders
+  readonly record: 'set' | 'existing'
 }
 
 export interface PersonalConversationSummary {
@@ -363,6 +378,14 @@ function expectSafeTimestampMsField(
 
 // ── Strict Endpoint Payload Decoders ──────────────────────────────────────
 
+function expectReadersField(rec: Record<string, unknown>, ctx: string): PersonalKeeperReaders {
+  const readers = expectNonEmptyStringField(rec, 'readers', ctx)
+  if (readers !== 'owner_only' && readers !== 'shared_pool') {
+    throw new Error(`${ctx}: "readers" 필드는 "owner_only" 또는 "shared_pool"이어야 합니다 ("${readers}" 수신).`)
+  }
+  return readers
+}
+
 export function decodePersonalKeepersList(raw: unknown): readonly PersonalKeeper[] {
   const ctx = `GET ${PERSONAL_KEEPERS_PATH}`
   const rec = expectWireRecord(raw, ctx)
@@ -377,6 +400,7 @@ export function decodePersonalKeepersList(raw: unknown): readonly PersonalKeeper
     const keeperId = expectNonEmptyStringField(row, 'keeper_id', rowCtx)
     const engineName = expectNonEmptyStringField(row, 'engine_name', rowCtx)
     const runtimeId = expectNullableNonEmptyStringField(row, 'runtime_id', rowCtx)
+    const readers = expectReadersField(row, rowCtx)
     if (seen.has(keeperId)) {
       throw new Error(`${ctx}: 중복된 keeper_id "${keeperId}"가 응답에 포함되었습니다.`)
     }
@@ -386,7 +410,7 @@ export function decodePersonalKeepersList(raw: unknown): readonly PersonalKeeper
     }
     seen.add(keeperId)
     seenEngineNames.add(engineName)
-    out.push({ keeper_id: keeperId, engine_name: engineName, runtime_id: runtimeId })
+    out.push({ keeper_id: keeperId, engine_name: engineName, runtime_id: runtimeId, readers })
   }
   return out
 }
@@ -486,6 +510,28 @@ export function decodeAssignedPersonalKeeper(
     throw new Error(`${ctx}: "record" 필드는 "assigned" 또는 "existing"이어야 합니다 ("${record}" 수신).`)
   }
   return { keeper_id: keeperId, runtime_id: runtimeId, record }
+}
+
+export function decodePersonalKeeperReadersSet(
+  raw: unknown,
+  expectedKeeperId: string,
+  expectedReaders: PersonalKeeperReaders,
+): PersonalKeeperReadersSet {
+  const ctx = `POST ${PERSONAL_KEEPERS_READERS_PATH}`
+  const rec = expectWireRecord(raw, ctx)
+  const keeperId = expectNonEmptyStringField(rec, 'keeper_id', ctx)
+  const readers = expectReadersField(rec, ctx)
+  if (keeperId !== expectedKeeperId) {
+    throw new Error(`${ctx}: 응답 keeper_id("${keeperId}")가 요청한 "${expectedKeeperId}"와 다릅니다.`)
+  }
+  if (readers !== expectedReaders) {
+    throw new Error(`${ctx}: 응답 readers("${readers}")가 요청한 "${expectedReaders}"와 다릅니다.`)
+  }
+  const record = expectNonEmptyStringField(rec, 'record', ctx)
+  if (record !== 'set' && record !== 'existing') {
+    throw new Error(`${ctx}: "record" 필드는 "set" 또는 "existing"이어야 합니다 ("${record}" 수신).`)
+  }
+  return { keeper_id: keeperId, readers, record }
 }
 
 function decodeTurnOutcome(row: Record<string, unknown>, context: string): PersonalTurnOutcome {
@@ -827,6 +873,22 @@ export function assignPersonalKeeperRuntimeApi(
   )
 }
 
+export function setPersonalKeeperReadersApi(
+  keeperId: string,
+  readers: PersonalKeeperReaders,
+  signal?: AbortSignal,
+): Promise<Result<PersonalKeeperReadersSet, ApiError>> {
+  const guard = requireSignedInMemberSession()
+  if (!guard.ok) return Promise.resolve(guard)
+  // Strict key order of `auth_preview_keeper.ml` `set_readers`: keeper_id first, readers second.
+  return apiMutate<PersonalKeeperReadersSet>(
+    'POST',
+    PERSONAL_KEEPERS_READERS_PATH,
+    { keeper_id: keeperId, readers },
+    { signal, decode: (raw) => decodePersonalKeeperReadersSet(raw, keeperId, readers) },
+  )
+}
+
 export function fetchPersonalConversationApi(
   keeperId: string,
   conversationId?: string | null,
@@ -932,7 +994,7 @@ export function formatVendorCopyOutcome(vendorCopy: VendorCopyDeletionState): st
 
 export function formatPersonalKeeperError(
   error: ApiError,
-  step: 'list' | 'create' | 'assign' | 'read' | 'turn' | 'start' | 'delete',
+  step: 'list' | 'create' | 'assign' | 'readers' | 'read' | 'turn' | 'start' | 'delete',
 ): string {
   if (error.kind === 'decode') {
     return `서버 응답 형식이 계약과 다릅니다: ${error.message}`

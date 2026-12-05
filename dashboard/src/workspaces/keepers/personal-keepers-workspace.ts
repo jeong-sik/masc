@@ -5,6 +5,7 @@
  * - `GET /api/v1/auth/keepers`
  * - `POST /api/v1/auth/keepers`
  * - `POST /api/v1/auth/keepers/assign`
+ * - `POST /api/v1/auth/keepers/readers`
  * - `GET /api/v1/auth/provider-accounts`
  * - `GET/POST/DELETE /api/v1/auth/keepers/conversation*`
  * - `POST /api/v1/auth/keepers/turn`
@@ -48,9 +49,11 @@ import {
   fetchPersonalKeepersApi,
   fetchPersonalProviderAccountsApi,
   formatPersonalKeeperError,
+  setPersonalKeeperReadersApi,
   validatePersonalKeeperName,
   type PersonalKeeper,
   type PersonalKeeperObserverSignal,
+  type PersonalKeeperReaders,
   type PersonalProviderAccountsData,
   type PersonalRuntimeOption,
 } from './personal-keepers-wire'
@@ -93,6 +96,12 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
     readonly message: string
   } | null>(null)
 
+  const [readersBusy, setReadersBusy] = useState(false)
+  const [readersErrorState, setReadersErrorState] = useState<{
+    readonly keeperId: string
+    readonly message: string
+  } | null>(null)
+
   const [observerSignal, setObserverSignal] = useState<PersonalKeeperObserverSignal | null>(null)
   const [conversationRefreshTick, setConversationRefreshTick] = useState(0)
 
@@ -103,6 +112,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   const listAbortRef = useRef<AbortController | null>(null)
   const providerAbortRef = useRef<AbortController | null>(null)
   const assignAbortRef = useRef<AbortController | null>(null)
+  const readersAbortRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
@@ -111,6 +121,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       listAbortRef.current?.abort('unmount')
       providerAbortRef.current?.abort('unmount')
       assignAbortRef.current?.abort('unmount')
+      readersAbortRef.current?.abort('unmount')
     }
   }, [])
 
@@ -343,6 +354,52 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       'success',
     )
   }
+
+  const handleSetReaders = async (keeperId: string, readers: PersonalKeeperReaders) => {
+    if (readersBusy || !isSignedInAccountMember(authSession.peek())) return
+    readersAbortRef.current?.abort('superseded')
+    const ctrl = new AbortController()
+    readersAbortRef.current = ctrl
+    const startEpoch = currentSessionEpoch()
+    setReadersBusy(true)
+    setReadersErrorState(null)
+    const res = await setPersonalKeeperReadersApi(keeperId, readers, ctrl.signal)
+    if (
+      !mountedRef.current
+      || !isEpochCurrent(startEpoch)
+      || ctrl.signal.aborted
+      || !isSignedInAccountMember(authSession.peek())
+    ) {
+      return
+    }
+    setReadersBusy(false)
+    if (!res.ok) {
+      if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
+      setReadersErrorState({ keeperId, message: formatPersonalKeeperError(res.error, 'readers') })
+      if (res.error.kind === 'server' || res.error.kind === 'network' || res.error.kind === 'decode') {
+        void loadKeepers()
+      }
+      return
+    }
+    setKeepers((prev) =>
+      prev.map((item) =>
+        item.keeper_id === res.value.keeper_id ? { ...item, readers: res.value.readers } : item,
+      ),
+    )
+    setReadersErrorState(null)
+    const shared = res.value.readers === 'shared_pool'
+    pushShellToast(
+      res.value.record === 'existing'
+        ? `${res.value.keeper_id}: ${shared ? '이미 공유 풀에 있어요.' : '이미 나만 읽어요.'}`
+        : `${res.value.keeper_id}: ${shared ? '공유 풀에 넣었어요.' : '공유 풀에서 뺐어요.'}`,
+      'success',
+    )
+  }
+
+  const readersError =
+    readersErrorState !== null && activeKeeper !== null && readersErrorState.keeperId === activeKeeper.keeper_id
+      ? readersErrorState.message
+      : null
 
   const assignedRuntime = activeKeeper?.runtime_id
     ? runtimeById.get(activeKeeper.runtime_id) ?? null
@@ -593,6 +650,9 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                               ? `Runtime: ${activeKeeper.runtime_id} (재연결 필요)`
                               : `Runtime: ${activeKeeper.runtime_id}`}
                         </span>
+                        ${activeKeeper.readers === 'shared_pool' && html`
+                          <span class="kp-pill" data-tone="warn" data-testid="ma-keeper-readers-pill">공유 풀</span>
+                        `}
                         ${assignedRuntime?.model && html`
                           <span class="kp-pill" data-tone="brass">${assignedRuntime.model}</span>
                         `}
@@ -662,6 +722,45 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                         개인 Keeper는 본인 소유의 런타임(<code>/api/v1/auth/provider-accounts</code>)을 연결해 실행합니다.
                       </p>
                       ${renderRuntimeAssignmentSection(activeKeeper, 'ma-config')}
+                    </section>
+
+                    <section
+                      class="kp-card"
+                      aria-label="개인 Keeper를 읽는 사람"
+                      data-testid="ma-readers-card"
+                      data-readers=${activeKeeper.readers}
+                    >
+                      <div class="kp-card-head">
+                        <h3>누가 읽나요</h3>
+                      </div>
+                      <p class="kp-roster-sub kp-wrap-text" data-testid="ma-readers-state">
+                        ${activeKeeper.readers === 'shared_pool'
+                          ? '공유 풀에 들어 있어요. Workspace 상태를 읽을 수 있는 모두가 이 Keeper를 읽어요.'
+                          : '나만 읽어요.'}
+                      </p>
+                      <p class="kp-roster-sub kp-wrap-text">
+                        공유 풀에 넣으면 Workspace 상태를 읽을 수 있는 모두가 이 Keeper의 대화, trace, 도구 결과, 기억을 원문 그대로 읽어요.
+                        도구 결과에 비밀값이 섞여 있으면 그것도 보여요. 공유 풀은 읽기만 해요. 턴은 계속 나만 보내요.
+                      </p>
+                      <div class="kp-lifecycle-bar">
+                        <button
+                          type="button"
+                          class=${activeKeeper.readers === 'shared_pool' ? 'btn-ghost' : 'btn-primary'}
+                          data-testid="ma-readers-btn"
+                          disabled=${readersBusy}
+                          onClick=${() => void handleSetReaders(
+                            activeKeeper.keeper_id,
+                            activeKeeper.readers === 'shared_pool' ? 'owner_only' : 'shared_pool',
+                          )}
+                        >
+                          ${readersBusy
+                            ? html`<${InlineSpinner} size="xs" /> 바꾸는 중…`
+                            : activeKeeper.readers === 'shared_pool' ? '공유 풀에서 빼기' : '공유 풀에 넣기'}
+                        </button>
+                      </div>
+                      ${readersError && html`
+                        <div class="ap-error" role="alert" data-testid="ma-readers-error">${readersError}</div>
+                      `}
                     </section>
 
                     <section

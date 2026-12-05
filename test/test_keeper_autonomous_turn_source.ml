@@ -629,9 +629,11 @@ let test_wake_prompt_resolution_order () =
     (fun () -> ignore (resolve ()))
 ;;
 
-(* The dashboard history schema (keeper-chat-history.ts) requires [id] on every
-   row and silently drops any row without one. A projected autonomous turn
-   without [id] would therefore never reach the transcript. *)
+(* Every row of the full-history body carries a non-blank [id]. The autonomous
+   rows are projected from turn records instead of the chat store, so the
+   projection has to mint one. The dashboard, the TUI and the Linux app do not
+   read this body: they read /chat/history/page, which carries chat-store rows
+   only. *)
 let test_dashboard_history_autonomous_rows_carry_id () =
   with_workspace @@ fun config ->
   let path = trace_path config "history-id" in
@@ -658,7 +660,7 @@ let test_dashboard_history_autonomous_rows_carry_id () =
                "autonomous:trace-test-0000#48" id
            | _ ->
              Alcotest.fail
-               "autonomous history row without id is dropped by the dashboard schema")
+               "autonomous history row carries no id")
         | _ -> Alcotest.fail "history row is not an object")
       rows
   | Ok _ -> Alcotest.fail "history body is not a list"

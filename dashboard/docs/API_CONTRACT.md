@@ -112,9 +112,11 @@ Consumers correlate accepted operations by exact `operation_id`; omission is
 a real domain case, not a value to backfill.
 
 Every history row — including autonomous-turn rows projected from typed turn
-records rather than the chat store — must carry a non-blank `id`. The schema
-(`keeper-chat-history.ts`) requires it and drops any row without one without
-an error surface.
+records rather than the chat store — must carry a non-blank `id`. The dashboard
+does not read this route. It reads the page route below, whose rows come from
+the chat store only; its decoder (`decodeHistoryRow` in
+`dashboard/src/workspaces/keepers/keepers-api.ts`) drops any row without a
+non-blank `id` without an error surface.
 
 The transcript tail and older direct conversation are separate reads.
 `GET /api/v1/keepers/:name/chat/history/page` returns the

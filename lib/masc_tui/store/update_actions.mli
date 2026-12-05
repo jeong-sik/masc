@@ -9,13 +9,6 @@ val execute_action :
 val execute_slash :
   now:Clock.Mono.t -> Model.t -> Slash.parsed -> Model.t * Cmd.t list
 
-val open_setup_account_key_modal :
-  Model.t -> ?integration_default:string -> ?expected_scope_id:string ->
-  unit -> Model.t * Cmd.t list
-(** The admin Setup API key form ([/api/v1/setup/credential]), its provider
-    field filled with [integration_default]. Opened from the account overlay,
-    it returns there. *)
-
 val send_personal_memory_retraction :
   now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 (** Send the open confirmation: its exact [memory_id] with the typed reason,

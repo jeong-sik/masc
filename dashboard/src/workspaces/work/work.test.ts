@@ -3238,29 +3238,38 @@ describe('workspaces/work', () => {
     expect(detailButtonNames()).not.toContain('Delete Task')
   })
 
-  it('Tasks does not ask again for an answer it cannot read until the reader asks', async () => {
-    const fetchMock = taskLinkFetch(() => jsonResponse({ schema: 'masc.task-inspection/v9', task_id: 'task-old' }))
+  // The transport marks a rate limit, a body cut short and an expired session
+  // as not retryable, and each can answer differently the next time.
+  it.each([
+    ['a 503', () => jsonResponse({ error: 'task detail unavailable' }, 503)],
+    ['a 429', () => jsonResponse({ error: 'rate limited' }, 429)],
+    ['a body that is not JSON', () => new Response('<html>', { status: 200, headers: { 'content-type': 'application/json' } })],
+  ])('Tasks reads a lookup that failed with %s again when the lists are read again', async (_label, failure) => {
+    let storeReadable = false
+    const fetchMock = taskLinkFetch(() => (storeReadable
+      ? taskInspectionResponse('task-old', 'archive', {
+        task: { id: 'task-old', title: 'Archived task', status: 'done', assignee: null, priority: 2, goal_id: null },
+      })
+      : failure()))
     globalThis.fetch = fetchMock as typeof fetch
 
     render(
       html`<${WorkWorkspace} subroute="tasks" entityId="task-old" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       container,
     )
-    await flushUi(6)
+    await flushUi(8)
     expect(container.querySelector('.md-detail [data-testid="task-inspection-failed"]')).not.toBeNull()
-    expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection')).toHaveLength(1)
+    const readsWhileFailing = requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection').length
 
-    // What a task event does: the lists are read again.
+    // What a task event does: the lists are read again. No one presses the button.
+    storeReadable = true
     resourceCache.invalidateTopic('tasks')
     await loadTaskSources('sse')
     await flushUi(8)
-    expect(requestedUrls(fetchMock, '/api/v1/dashboard/planning').length).toBeGreaterThan(1)
-    expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection')).toHaveLength(1)
-    expect(container.querySelector('.md-detail [data-testid="task-inspection-failed"]')).not.toBeNull()
 
-    container.querySelector<HTMLButtonElement>('[data-testid="task-inspection-failed"] button')!.click()
-    await flushUi(6)
-    expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection')).toHaveLength(2)
+    expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection')).toHaveLength(readsWhileFailing + 1)
+    expect(container.querySelector('.md-detail')!.textContent).toContain('Archived task')
+    expect(container.querySelector('[data-testid="task-inspection-failed"]')).toBeNull()
   })
 
   it('Tasks finds the id the route already names after another row was picked', async () => {

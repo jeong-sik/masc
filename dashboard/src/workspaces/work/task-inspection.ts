@@ -12,7 +12,7 @@ import { html } from 'htm/preact'
 import { authSession, canAccessMemberWorkspace } from '../../core/auth'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet } from '../../core/transport'
-import { formatRelativeTime, readInstantMs } from '../../lib/format-time'
+import { formatRelativeTime } from '../../lib/format-time'
 import { taskTopics } from './task-sources'
 import { asNonEmptyString, decodeTaskItem, isRecord, type TaskItem } from './types'
 
@@ -53,10 +53,8 @@ export function decodeTaskInspection(raw: unknown, taskId: string): TaskInspecti
     const deletion = isRecord(raw.deletion) ? raw.deletion : null
     const requestedAt = asNonEmptyString(deletion?.requested_at)
     const cleanup = deletion?.cleanup
-    if (
-      raw.task !== null || requestedAt === null || readInstantMs(requestedAt) === null
-      || (cleanup !== 'required' && cleanup !== 'verified')
-    ) {
+    // The store takes any request time that is not blank, so this does too.
+    if (raw.task !== null || requestedAt === null || (cleanup !== 'required' && cleanup !== 'verified')) {
       throw new Error('태스크 조회 응답의 삭제 기록을 읽을 수 없습니다.')
     }
     return { observation, requestedAt, cleanup }
@@ -75,18 +73,13 @@ export function taskInspectionKey(taskId: string | null): string {
 }
 
 /** Shares the list's topics: whatever makes the list stale can also move the
- *  Task this read found. */
+ *  Task this read found. A failed read is asked again on the next call, as the
+ *  list reads are: a rate limit, a body cut short and an expired session all
+ *  arrive marked as not retryable, and each can answer differently next time. */
 export function loadTaskInspection(taskId: string, reason: FetchReason) {
   if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(undefined)
-  const key = taskInspectionKey(taskId)
-  // An answer this build cannot read, or a refusal, does not change by asking
-  // again. Only the reader's own request reads it again.
-  const previous = resourceCache.peek<TaskInspection>(key)
-  if (reason !== 'manual' && previous?.kind === 'failed' && !previous.retryable) {
-    return Promise.resolve(previous)
-  }
   return resourceCache.fetch(
-    key,
+    taskInspectionKey(taskId),
     signal => apiGet(`/api/v1/dashboard/tasks/inspection?task_id=${encodeURIComponent(taskId)}`, {
       signal, decode: raw => decodeTaskInspection(raw, taskId),
     }),

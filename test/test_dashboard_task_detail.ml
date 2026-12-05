@@ -182,6 +182,14 @@ let test_inspection_says_where_the_task_is_held () =
        | Ok () -> ()
        | Error detail -> fail detail);
       let open Yojson.Safe.Util in
+      (* [member] answers [`Null] for an absent key as well. The dashboard
+         decoder refuses an answer that leaves [task] or [deletion] out, so the
+         field has to be there and hold null. *)
+      let present_and_null name body =
+        match body with
+        | `Assoc fields -> List.assoc_opt name fields = Some `Null
+        | _ -> false
+      in
       let inspect asked =
         let status, body =
           Detail.inspect ~config ~task_id:(Some asked) |> Detail.inspection_response in
@@ -195,7 +203,7 @@ let test_inspection_says_where_the_task_is_held () =
           (body |> member "observation" |> to_string);
         check string "the id that was looked up" id (body |> member "task_id" |> to_string);
         check string "the held task" id (body |> member "task" |> member "id" |> to_string);
-        check bool "no deletion record beside a held task" true (member "deletion" body = `Null)
+        check bool "no deletion record beside a held task" true (present_and_null "deletion" body)
       in
       held "task-live" "backlog";
       held "task-archived" "archive";
@@ -204,13 +212,13 @@ let test_inspection_says_where_the_task_is_held () =
       let never = inspect "task-never" in
       check string "a task neither store holds" "not_observed"
         (never |> member "observation" |> to_string);
-      check bool "no task for an unobserved id" true (member "task" never = `Null);
-      check bool "no deletion record for an unobserved id" true (member "deletion" never = `Null);
+      check bool "no task for an unobserved id" true (present_and_null "task" never);
+      check bool "no deletion record for an unobserved id" true (present_and_null "deletion" never);
       let deleted id ~requested_at ~cleanup =
         let body = inspect id in
         check string ("a deleted task: " ^ id) "deletion_recorded"
           (body |> member "observation" |> to_string);
-        check bool "no task beside a deletion record" true (member "task" body = `Null);
+        check bool "no task beside a deletion record" true (present_and_null "task" body);
         check string "when the deletion was asked for" requested_at
           (body |> member "deletion" |> member "requested_at" |> to_string);
         check string "the cleanup phase" cleanup

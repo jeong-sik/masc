@@ -20,14 +20,22 @@ describe('decodeTaskInspection', () => {
       .toEqual({ observation: 'deletion_recorded', requestedAt: '2026-12-01T00:00:00Z', cleanup: 'required' })
   })
 
+  it('keeps a deletion time the store took, whatever its form', () => {
+    const deletion = { requested_at: 'last week', cleanup: 'verified' }
+    expect(decodeTaskInspection(envelope({ observation: 'deletion_recorded', deletion }), 'task-9'))
+      .toEqual({ observation: 'deletion_recorded', requestedAt: 'last week', cleanup: 'verified' })
+  })
+
   it('reads a task the workspace does not hold', () => {
     expect(decodeTaskInspection(envelope({ observation: 'not_observed' }), 'task-9'))
       .toEqual({ observation: 'not_observed' })
   })
 
   it('takes the answer for the id as the server trims it', () => {
-    expect(decodeTaskInspection(envelope({ observation: 'archive', task: row }), ' \ttask-9\r\n').observation)
-      .toBe('archive')
+    for (const blank of [' ', '\t', '\n', '\f', '\r']) {
+      expect(decodeTaskInspection(envelope({ observation: 'archive', task: row }), `${blank}task-9${blank}`).observation)
+        .toBe('archive')
+    }
     // OCaml's String.trim leaves a no-break space, so the server looks up the
     // longer id and answers with it.
     const longer = '\u00a0task-9'
@@ -47,9 +55,6 @@ describe('decodeTaskInspection', () => {
     ['a deletion with no request time', envelope({ observation: 'deletion_recorded', deletion: { cleanup: 'verified' } })],
     ['a deletion with an unknown cleanup', envelope({
       observation: 'deletion_recorded', deletion: { requested_at: '2026-12-01T00:00:00Z', cleanup: 'pending' },
-    })],
-    ['a deletion whose request time is not an instant', envelope({
-      observation: 'deletion_recorded', deletion: { requested_at: 'last week', cleanup: 'verified' },
     })],
     ['a deletion that also carries the task', envelope({
       observation: 'deletion_recorded', task: row, deletion: { requested_at: '2026-12-01T00:00:00Z', cleanup: 'verified' },

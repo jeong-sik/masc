@@ -1126,7 +1126,8 @@ let test_public_journal_admission_error () =
       | Fs_compat.Owned_path_writable_by_others _
       | Fs_compat.Owned_file_operation_failed _ ->
         Alcotest.fail "expected the journal path to be rejected as a directory")
-   | Store.Fs_read _ | Store.Journal_tx _ | Store.Attachment_read _ | Store.Store_io _ ->
+   | Store.Fs_read _ | Store.Journal_tx _ | Store.Attachment_read _
+   | Store.Journal_undecodable _ | Store.Store_io _ ->
      Alcotest.fail "expected a typed journal admission failure");
   Alcotest.(check string) "store_unavailable_to_string hides the journal path"
     "shared draft path is not an owned regular file"
@@ -1164,6 +1165,70 @@ let test_public_journal_admission_error () =
   Alcotest.(check string) "save journal failure public message" public_message
     (member "message" saved.json |> text)
 
+(* A pre-v3 draft left on disk after the v3 hard cut is stored state this
+   build cannot decode. It must not be reported as a storage outage: every
+   route answers with its own code and wording, and the decode reason (which
+   names the stored schema) stays out of the reply. *)
+let mentions ~needle haystack =
+  let n = String.length needle and m = String.length haystack in
+  let rec at i = i + n <= m && (String.equal (String.sub haystack i n) needle || at (i + 1)) in
+  at 0
+
+let test_undecodable_journal_is_not_storage_unavailable () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir @@ fun base_path ->
+  let module Store = Artifact_draft_store in
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:(Some "operator") : string);
+  let artifact, publication = publish_markdown ~base_path "Draft journal fixture\n" in
+  let drafts_dir = Filename.concat (Workspace.masc_dir config) Store.dirname in
+  Fs_compat.mkdir_p drafts_dir;
+  let journal = Filename.concat drafts_dir (artifact.id ^ ".json") in
+  Fs_compat.save_file journal
+    "{\"schema\":\"masc.artifact_draft.v2\",\"state\":\"AAAA\"}\n";
+  (match Store.read ~base_path ~artifact_id:artifact.id () with
+   | Error (Store.Read_unavailable (Store.Journal_undecodable _)) -> ()
+   | Error (Store.Read_unavailable
+              (Store.Fs_read _ | Store.Journal_admission _ | Store.Journal_tx _
+              | Store.Attachment_read _ | Store.Store_io _) as err)
+   | Error (Store.Read_invalid _ | Store.Read_missing
+           | Store.Read_generation_changed _ as err) ->
+     Alcotest.fail ("expected an undecodable journal, got: " ^ Store.read_error_message err)
+   | Ok _ -> Alcotest.fail "expected an undecodable journal, got Ok");
+  let public_message = Artifact_draft.journal_undecodable_message in
+  let check_refusal label (response : Routes.response) =
+    Alcotest.(check bool) (label ^ " returns 503") true
+      (response.status = `Service_unavailable);
+    Alcotest.(check string) (label ^ " code") "draft_journal_undecodable"
+      (member "code" response.json |> text);
+    Alcotest.(check string) (label ^ " public message") public_message
+      (member "error" response.json |> text);
+    Alcotest.(check bool) (label ^ " keeps the stored schema out of the reply") false
+      (mentions ~needle:"artifact_draft.v2" (Yojson.Safe.to_string response.json))
+  in
+  let open_body =
+    Yojson.Safe.to_string
+      (`Assoc [ "artifact_id", `String artifact.id; "revision", `Int publication.revision ])
+  in
+  check_refusal "open" (Routes.open_draft ~config ~actor:"operator" ~body:open_body ());
+  check_refusal "read"
+    (Routes.read ~config ~artifact_id:artifact.id ~generation:None ~since:None);
+  let save_body =
+    Yojson.Safe.to_string
+      (`Assoc
+         [ "target",
+           `Assoc [ "artifact_id", `String artifact.id; "generation", `String (Random_id.uuid_v7 ()) ]
+         ; "expected", `Int 0
+         ; "request", `String (Random_id.uuid_v7 ())
+         ; "ops", `List []
+         ])
+  in
+  let saved = Routes.save ~config ~actor:"operator" ~artifact_id:artifact.id ~body:save_body () in
+  Alcotest.(check string) "save status" "unavailable" (member "status" saved.json |> text);
+  Alcotest.(check string) "save public message" public_message
+    (member "message" saved.json |> text)
+
 let () =
   Alcotest.run "artifact_draft_routes"
     [ "storage",
@@ -1193,5 +1258,7 @@ let () =
           test_typed_decode_and_refusal_contract
       ; Alcotest.test_case "journal admission keeps the public refusal" `Quick
           test_public_journal_admission_error
+      ; Alcotest.test_case "an undecodable journal is not a storage outage" `Quick
+          test_undecodable_journal_is_not_storage_unavailable
       ]
     ]

@@ -101,6 +101,9 @@ type save_unavailable =
   | Invalid_artifact_id
   | Draft_missing
   | Body_too_large
+  | Journal_undecodable of string
+      (** The stored journal does not decode as this build's draft schema
+          (for example a pre-v3 draft). The reason stays internal. *)
   | Storage_failure of string
 
 type save_result =
@@ -253,6 +256,10 @@ val save_of_author_json :
 
 val storage_unavailable_message : string
 (** Public wording for a storage failure reported by a draft operation. *)
+
+val journal_undecodable_message : string
+(** Public wording for a stored draft journal this build cannot decode. Retrying
+    does not change it; an operator removes the journal. *)
 
 val save_unavailable_message : save_unavailable -> string
 (** Public wording for a save refusal. Storage diagnostics stay internal. *)

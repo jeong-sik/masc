@@ -44,6 +44,7 @@ type store_unavailable =
       }
   | Journal_tx of Fs_compat.private_jsonl_transaction_error
   | Attachment_read of Attachment_store.get_error
+  | Journal_undecodable of string
   | Store_io of string
 
 let journal_admission_message = "shared draft path is not an owned regular file"
@@ -53,6 +54,7 @@ let store_unavailable_to_string = function
   | Journal_admission _ -> journal_admission_message
   | Journal_tx err -> Fs_compat.private_jsonl_transaction_error_to_string err
   | Attachment_read err -> Attachment_store.get_error_to_string err
+  | Journal_undecodable reason -> "shared draft journal is undecodable: " ^ reason
   | Store_io msg -> msg
 
 type open_error =
@@ -359,14 +361,22 @@ let load_history ~base_path artifact_id =
   if Fs_compat.Private_jsonl_cursor.is_missing snapshot.cursor then
     Ok (snapshot, None)
   else
-    let* history =
-      Draft.fold_jsonl snapshot.bytes
-      |> Result.map_error (fun m -> Store_io m)
+    (* A journal that exists but does not decode is stored state this build
+       cannot read (a pre-v3 draft, or a damaged line), not a storage outage:
+       retrying never changes it. The reason may quote stored content, so it
+       goes to the server log and stays out of public replies. *)
+    let undecodable reason =
+      Log.Misc.warn "shared draft %s journal is undecodable: %s" artifact_id
+        reason;
+      Error (Journal_undecodable reason)
     in
-    let cur = Draft.current history in
-    if String.equal cur.target.artifact_id artifact_id then
-      Ok (snapshot, Some history)
-    else Error (Store_io "draft filename identity mismatch")
+    match Draft.fold_jsonl snapshot.bytes with
+    | Error reason -> undecodable reason
+    | Ok history ->
+      let cur = Draft.current history in
+      if String.equal cur.target.artifact_id artifact_id then
+        Ok (snapshot, Some history)
+      else undecodable "draft filename identity mismatch"
 
 type append_outcome =
   | Appended
@@ -682,6 +692,13 @@ let ensure_attachments_durable ~base_path ~actor ~actor_is_keeper attachments =
 
 let save_impl ~max_bytes ?(actor_is_keeper = false) ~base_path ~actor (save : Draft.save) =
   let unavailable diagnostic = Draft.Unavailable (Draft.Storage_failure diagnostic) in
+  let load_unavailable = function
+    | Journal_undecodable reason ->
+      Draft.Unavailable (Draft.Journal_undecodable reason)
+    | (Fs_read _ | Journal_admission _ | Journal_tx _ | Attachment_read _
+      | Store_io _) as err ->
+      unavailable (store_unavailable_to_string err)
+  in
   match valid_actor actor with
   | Error _ -> Draft.Unavailable Draft.Invalid_actor
   | Ok () ->
@@ -695,7 +712,7 @@ let save_impl ~max_bytes ?(actor_is_keeper = false) ~base_path ~actor (save : Dr
         | Ok (Some _) ->
           let rec attempt () =
             match load_history ~base_path save.target.artifact_id with
-            | Error err -> unavailable (store_unavailable_to_string err)
+            | Error err -> load_unavailable err
             | Ok (_, None) -> Draft.Unavailable Draft.Draft_missing
             | Ok (snapshot, Some history) ->
               let at = Types_core.now_iso () in

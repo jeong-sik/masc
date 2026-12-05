@@ -18,6 +18,10 @@ type store_unavailable =
       }
   | Journal_tx of Fs_compat.private_jsonl_transaction_error
   | Attachment_read of Attachment_store.get_error
+  | Journal_undecodable of string
+      (** The journal exists but does not decode as this build's draft schema
+          (for example a pre-v3 draft). Retrying does not change it. The
+          reason is logged and stays out of public replies. *)
   | Store_io of string
 
 val store_unavailable_to_string : store_unavailable -> string

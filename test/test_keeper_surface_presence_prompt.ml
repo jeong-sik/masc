@@ -641,14 +641,13 @@ let test_binding_presence_failure_is_visible () =
   check bool "connector failure visible" true
     (contains ~needle:"telegram binding presence unavailable" user)
 
-let test_namespace_state_names_running_keeper_fibers () =
-  let user =
-    user_message { base_observation with running_keeper_fiber_count = 2 }
-  in
-  check bool "namespace state present" true
-    (contains ~needle:"### Namespace State" user);
-  check bool "running keeper label present" true
-    (contains ~needle:"- Running keeper fibers: 2" user)
+(* The count of running Keeper fibers changes whenever a sibling Keeper
+   starts or finishes a turn. The turn text stays the same across it, so the
+   shared prompt prefix is reused (#54350). *)
+let test_running_fiber_count_leaves_the_prompt_unchanged () =
+  check string "the prompt ignores the running fiber count"
+    (user_message base_observation)
+    (user_message { base_observation with running_keeper_fiber_count = 2 })
 
 (* An authoritative empty backlog must be distinguishable from an unavailable
    backlog. *)
@@ -659,25 +658,14 @@ let readable_empty_line =
 let unavailable_line = "- Task backlog: unavailable or recovery-only"
 
 let test_readable_empty_backlog_is_stated () =
-  (* base_observation: backlog_revision = Some 1, every count 0, no fibers. *)
+  (* base_observation: backlog_revision = Some 1, every count 0. *)
   let user = user_message base_observation in
   check bool "namespace state section present" true
     (contains ~needle:"### Namespace State" user);
   check bool "readable empty backlog stated" true
     (contains ~needle:readable_empty_line user);
   check bool "unavailable wording absent" false
-    (contains ~needle:unavailable_line user);
-  check bool "running fiber count still rendered" true
-    (contains ~needle:"- Running keeper fibers: 0" user)
-
-let test_readable_empty_backlog_stated_with_running_fibers () =
-  let user =
-    user_message { base_observation with running_keeper_fiber_count = 2 }
-  in
-  check bool "readable empty backlog stated alongside fibers" true
-    (contains ~needle:readable_empty_line user);
-  check bool "fiber count rendered" true
-    (contains ~needle:"- Running keeper fibers: 2" user)
+    (contains ~needle:unavailable_line user)
 
 let test_unavailable_backlog_keeps_non_authoritative_wording () =
   let user = user_message { base_observation with backlog_revision = None } in
@@ -875,8 +863,8 @@ let () =
             test_empty_presence_has_no_section;
           test_case "binding presence failure is visible" `Quick
             test_binding_presence_failure_is_visible;
-          test_case "namespace state names running keeper fibers" `Quick
-            test_namespace_state_names_running_keeper_fibers;
+          test_case "the running fiber count leaves the prompt unchanged" `Quick
+            test_running_fiber_count_leaves_the_prompt_unchanged;
           test_case "profile defaults feed identity prompt" `Quick
             test_profile_defaults_feed_identity_prompt;
         ] );
@@ -884,8 +872,6 @@ let () =
         [
           test_case "readable empty backlog is stated" `Quick
             test_readable_empty_backlog_is_stated;
-          test_case "readable empty backlog stated with running fibers" `Quick
-            test_readable_empty_backlog_stated_with_running_fibers;
           test_case "unavailable backlog keeps non-authoritative wording" `Quick
             test_unavailable_backlog_keeps_non_authoritative_wording;
           test_case "backlog with rows omits readable empty statement" `Quick

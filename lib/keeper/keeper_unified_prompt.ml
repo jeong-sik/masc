@@ -1912,9 +1912,6 @@ let prepare_prompt_internal
                 Prompt_names.keeper_world_namespace_state_failed
                 [ "count", string_of_int observation.failed_task_count ]
               ^ "\n");
-         (* Omit volatile fleet-wide [running_keeper_fiber_count] from
-            [Namespace_state]: it churned whenever any sibling Keeper started
-            or finished a turn, busting the shared prompt prefix. *)
          Buffer.add_char ubuf '\n';
          Buffer.contents ubuf)
     | Keeper_context_layers.Lane_updates -> Lane_addon_subscription.render lane_updates

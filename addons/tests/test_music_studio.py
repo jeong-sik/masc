@@ -68,7 +68,7 @@ class StudioLaneTest(unittest.TestCase):
         self.rpc("initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo={"name": "test", "version": "1"})
         tools = self.rpc("tools/list")["tools"]
         self.assertEqual({tool["name"] for tool in tools}, {
-            "lane_observe", "lane_operator", "lane_call", "music_projects", "music_inspect",
+            "lane_observe", "lane_operator", "lane_call", "music_projects", "music_inspect", "music_read_events",
             "music_read_notes", "music_add_phrase", "music_edit_audio", "music_get_arrangement", "music_propose_arrangement"})
         self.assertTrue(self.rpc("tools/call", name="lane_act", arguments={"action": {"kind": "create", "title": "hidden"}})["isError"])
         row = self.observe()["rows"][0]
@@ -141,7 +141,10 @@ import { cubaseProject, uint } from './test/cubase-fixture.mjs'
 const bytes = cubaseProject(4, {}, w => {
   w.a.put(uint(2))
   w.track('MInstrumentTrackEvent', 'Keys', [() => w.a.object('MMidiPartEvent', () => { w.place(1920, 1920); w.midiPart('Riff', [() => w.note(0, 60, 100, 480)]) })])
-  w.track('MAudioTrackEvent', 'Vox', [() => w.audio(0, 48000, 0, () => w.clip('Take', 'take.wav'))])
+  w.track('MAudioTrackEvent', 'Vox', [
+    () => w.audio(0, 48000, 0, () => w.clip('Take', 'take.wav'), { name: 'Lead', volume: 0.5, muted: true, fadeIn: [[0, 0], [12000, 1]] }),
+    () => w.audio(3840, 48000, 0, () => w.clip('Take 2', 'take2.wav')),
+  ])
 })
 process.stdout.write(bytes.toString('base64'))
 '''
@@ -153,6 +156,19 @@ process.stdout.write(bytes.toString('base64'))
         self.assertEqual(self.act("set_keeper_access", **target, keeper="arranger", enabled=True)["status"], "confirmed")
         inspected = self.music("music_inspect", **target)["structuredContent"]["result"]
         self.assertEqual(inspected["kind"], "cubase")
+        cubase_tracks = inspected["cubase"]["tracks"]["items"]
+        self.assertEqual([(t["index"], t["name"], t["kind"], t["event_count"]) for t in cubase_tracks],
+                         [(0, "Keys", "Instrument", 1), (1, "Vox", "Audio", 2)])
+        events = self.music("music_read_events", project_id=song["id"], revision=inspected["revision"],
+                            track_index=1)["structuredContent"]["result"]
+        first = events["events"]["items"][0]
+        self.assertEqual((first["type"], first["start_tick"], first["end_tick"], first["name"], first["clip"], first["muted"],
+                          first["volume_db"], first["fade_in_s"]), ("audio", 0, 960, "Lead", "Take", True, -6.02, 0.25))
+        later = self.music("music_read_events", project_id=song["id"], revision=inspected["revision"], track_index=1,
+                           start_tick=1920, end_tick=7680)["structuredContent"]["result"]
+        self.assertEqual([e["start_tick"] for e in later["events"]["items"]], [3840])
+        missing = self.music("music_read_events", project_id=song["id"], revision=inspected["revision"], track_index=9)
+        self.assertTrue(missing["isError"])
         keys = inspected["tracks"]["items"][0]
         self.assertEqual((keys["name"], keys["editable"], keys["note_count"]), ("Keys", False, 1))
         pinned = {**target, "revision": inspected["revision"]}

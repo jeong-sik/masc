@@ -47,7 +47,7 @@ ACTIONS = {
     **{kind: action(kind, ARRANGEMENT_ID) for kind in ("get_arrangement", "apply_arrangement", "discard_arrangement")},
     "list_arrangements": action("list_arrangements", {"project_id": TEXT, "offset": OFFSET}, optional=("offset",)),
     "list": action("list", {"offset": OFFSET}, optional=("offset",)),
-    "inspect": action("inspect", {"project_id": TEXT, "offset": OFFSET}, optional=("offset",)),
+    "inspect": action("inspect", {"project_id": TEXT, "offset": OFFSET, "track_offset": OFFSET}, optional=("offset", "track_offset")),
     "create": action("create", {"title": NAME}),
     "edit_audio": action("edit_audio", {"project_id": TEXT, "revision": TEXT,
                                       "start_frame": OFFSET, "end_frame": OFFSET,
@@ -61,6 +61,8 @@ ACTIONS = {
 }
 READ_NOTES = closed({"project_id": TEXT, "part_id": TEXT, "revision": TEXT, "offset": OFFSET},
                     ["project_id", "part_id", "revision"])
+READ_EVENTS = closed({"project_id": TEXT, "revision": TEXT, "track_index": OFFSET, "start_tick": OFFSET,
+                      "end_tick": OFFSET, "offset": OFFSET}, ["project_id", "revision", "track_index"])
 PHRASE = closed({"project_id": TEXT, "revision": TEXT, "part_id": TEXT,
                  "new_part": closed({"name": NAME, "program": MIDI_BYTE, "percussion": {"type": "boolean"}}, ["name"]),
                  "notes": {"type": "array", "items": NOTE, "minItems": 1}}, ["project_id", "revision", "notes"])
@@ -81,7 +83,12 @@ EXPORTS = {
     "music_projects": ("shared_projects", closed({"offset": OFFSET}, []),
                        "List Studio project IDs shared with you. Use music_inspect for titles, tracks and revisions."),
     "music_inspect": ("inspect", arguments_of("inspect"),
-                      "Open a shared Studio project to read its title, save revision, track IDs, PPQ and initial meter/tempo or WAV frame settings."),
+                      "Open a shared Studio project to read its title, save revision, track IDs, PPQ and initial meter/tempo or WAV frame settings. "
+                      "A Cubase project also lists its arrangement tracks under cubase.tracks, paged by track_offset."),
+    "music_read_events": ("read_events", READ_EVENTS,
+                          "Read one Cubase track's events in project ticks at the inspected revision: audio events with clip, mute, "
+                          "volume_db and fades in seconds, MIDI and audio parts, and the events inside an audio part. Take track_index "
+                          "from inspect's cubase.tracks. Give start_tick and end_tick to read a range. Follow next_offset for more."),
     "music_read_notes": ("read_notes", READ_NOTES,
                          "Read one track's notes in tick order at the inspected revision. Follow next_offset for more notes."),
     "music_add_phrase": ("add_phrase", PHRASE,

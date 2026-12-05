@@ -78,6 +78,27 @@ function readNotes(doc, action) {
 function noteFields({ tick, duration, pitch, velocity }) {
   return { tick, duration, pitch, velocity }
 }
+// A Cubase project's tracks, each with the index music_read_events takes.
+function cubaseTracks(arrangement, offset) {
+  return { complete: arrangement.complete, markers: arrangement.markers.map(m => ({ ...m, name: display(m.name) })),
+    tracks: page(arrangement.tracks, offset, track => ({ index: track.index, name: display(track.name), kind: track.kind,
+      depth: track.depth, color: track.color, event_count: track.events.length })) }
+}
+// One track's events in time order, those overlapping [start_tick, end_tick)
+// when given. An audio part's own events follow it, each naming the part.
+function readEvents(arrangement, action) {
+  const track = arrangement.tracks[action.track_index]
+  if (!track) throw new Error('Choose a track index from inspect')
+  const from = action.start_tick ?? -Infinity, to = action.end_tick ?? Infinity
+  const events = track.events.flatMap(event => {
+    const { events: inner, ...own } = event
+    return [own, ...(inner ?? []).map(e => ({ ...e, part_index: event.index }))]
+  }).filter(e => e.start_tick < to && e.end_tick > from)
+  const named = e => ({ ...e, ...(e.name === undefined ? {} : { name: display(e.name ?? '') }),
+    ...(e.clip === undefined ? {} : { clip: display(e.clip) }), ...(e.file === undefined ? {} : { file: display(e.file) }) })
+  return { track: { index: track.index, name: display(track.name), kind: track.kind }, ppq: arrangement.ppq,
+    events: page(events, action.offset ?? 0, named) }
+}
 function phraseDraft(doc, action) {
   const notes = action.kind === 'add_note' ? [noteFields(action)] : action.notes.map(noteFields)
   const save = { op: 'save', id: doc.id, revision: action.revision }
@@ -124,7 +145,15 @@ async function dispatch(action) {
       if (receipt) return { status: 'confirmed', result: { revision: receipt } }
     }
     const doc = await run({ op: 'open', id, revision: action.revision })
-    if (action.kind === 'inspect') return { status: 'confirmed', result: project(doc, action.offset ?? 0) }
+    if (action.kind === 'inspect') {
+      const result = project(doc, action.offset ?? 0)
+      if (doc.kind === 'cubase') result.cubase = cubaseTracks(await run({ op: 'arrangement', id, revision: doc.revision }), action.track_offset ?? 0)
+      return { status: 'confirmed', result }
+    }
+    if (action.kind === 'read_events') {
+      if (doc.kind !== 'cubase') throw new Error('Arrangement events are kept for Cubase projects')
+      return { status: 'confirmed', result: readEvents(await run({ op: 'arrangement', id, revision: doc.revision }), action) }
+    }
     if (action.kind === 'edit_audio') {
       if (doc.kind !== 'audio') throw new Error('Choose an audio project')
       const audioEdit = { startFrame: action.start_frame, endFrame: action.end_frame,

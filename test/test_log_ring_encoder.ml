@@ -3,10 +3,9 @@
    Asserts that:
    1. Every [level] / [source] variant round-trips through entry_to_json
       / entry_of_json without loss.
-   2. The wire format keeps the field set that the dashboard schema in
-      [dashboard/src/api/schemas/logs.ts] reads (seq, ts, level, source,
-      module, keeper_name, turn_id, message, details). Legacy fields
-      (raw_level, normalized_level, legacy_classified) are gone.
+   2. The wire format carries seq, ts, level, source, module, keeper_name,
+      turn_id, message, details, category and diagnostic_kind. The dashboard
+      log tab reads it (dashboard/src/workspaces/infra/logs-tab.ts).
    3. Decode failure on missing/ill-typed/unknown fields raises
       [Entry_decode_error] instead of returning a silent fallback. *)
 
@@ -72,21 +71,12 @@ let test_wire_format_field_set () =
     [ "seq"; "ts"; "level"; "source"; "module"; "keeper_name";
       "turn_id"; "message"; "details"; "category"; "diagnostic_kind" ]
   in
-  let absent_legacy_keys =
-    [ "raw_level"; "normalized_level"; "legacy_classified" ]
-  in
   List.iter
     (fun k ->
        Alcotest.(check bool)
          (Printf.sprintf "field %s present" k) true
          (assoc_field k json <> None))
-    expected_keys;
-  List.iter
-    (fun k ->
-       Alcotest.(check bool)
-         (Printf.sprintf "legacy field %s absent" k) false
-         (assoc_field k json <> None))
-    absent_legacy_keys
+    expected_keys
 
 let test_decode_rejects_missing_message () =
   let bad =

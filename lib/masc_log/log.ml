@@ -1216,8 +1216,8 @@ module Ring = struct
       ) files
     end
 
-  (* The file sink is a JSONL contract: [dashboard/src/api/schemas/logs.ts]
-     and every operator tool decode it as UTF-8, line by line. A message is
+  (* The file sink is a JSONL contract: its readers decode it as UTF-8,
+     line by line. A message is
      assembled from external text (a provider error body, a Yojson lexer
      message quoting the first bytes of a token) and can carry a multibyte
      character cut in half; [Yojson.Safe.to_string] copies bytes without

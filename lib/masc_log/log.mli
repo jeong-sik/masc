@@ -133,9 +133,10 @@ type source =
   | Client_tool_host
 
 val source_to_string : source -> string
-(** Canonical lowercase wire label for a {!source}.  The dashboard schema
-    in [dashboard/src/api/schemas/logs.ts] reads this back via
-    [source_of_string]. *)
+(** Canonical lowercase wire label for a {!source}.  [Ring.entry_of_json]
+    reads it back.  The dashboard log tab shows it as it arrives
+    ([parseLogEntriesFromPayload] in
+    [dashboard/src/workspaces/infra/logs-tab.ts]). *)
 
 val legacy_stderr : level:level -> ?module_name:string -> string -> unit
 (** Mirror a stderr line into the dashboard log ring.  [~level] is
@@ -149,8 +150,9 @@ val legacy_traceln : level:level -> ?module_name:string -> string -> unit
 module Ring : sig
   (** Typed entry.  Wire format keeps [level] and [source] as
       their canonical strings (see {!level_to_string} / {!source_to_string});
-      the dashboard schema in [dashboard/src/api/schemas/logs.ts] mirrors
-      that wire format. *)
+      the dashboard log tab reads that wire format
+      ([parseLogEntriesFromPayload] in
+      [dashboard/src/workspaces/infra/logs-tab.ts]). *)
   type entry = {
     seq : int;
     ts : string;

@@ -44,6 +44,11 @@ module Service_credential_id : Authz_id.S
     A Player credential holds ONLY [CanPlayMachine] and expires. *)
 module Player_credential_id : Authz_id.S
 
+(** The id of a permission set (RFC a-person-is-narrowed-inside-their-role
+    2.1). The log names the set by it, and a person's attachment names the set
+    they hold. *)
+module Permission_set_id : Authz_id.S
+
 (** The guest participant name of a Player credential: starts with a lowercase
     ASCII letter or digit, up to 64 bytes of lowercase ASCII letters, digits,
     [_], or [-]. Strict subset of {!Service_id} and accepts every Play invite

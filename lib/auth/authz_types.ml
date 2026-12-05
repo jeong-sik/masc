@@ -48,6 +48,7 @@ module Session_id = Authz_id.Make ()
 module Pat_id = Authz_id.Make ()
 module Service_credential_id = Authz_id.Make ()
 module Player_credential_id = Authz_id.Make ()
+module Permission_set_id = Authz_id.Make ()
 
 module Player_name = struct
   module Id = Authz_id.Make ()

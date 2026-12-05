@@ -206,12 +206,12 @@ let should_stream_post_tools_call request body_str accept_mode =
       | None -> false)
   | _ -> false
 
-(* Every credential, a browser session too, names the caller (RFC
-   keeper-events-reach-their-readers D7): a name in the arguments is replaced. *)
-let body_with_canonical_http_actor ~(principal : Auth.request_principal) body_str =
+let body_with_canonical_http_actor ~auth_token ~(principal : Auth.request_principal)
+    body_str =
   match body_jsonrpc_method body_str with
   | Some ("tools/call", _) ->
-      Mcp_actor_injection.inject_agent_name_into_body
+      Server_mcp_actor_injection.inject_agent_name_into_body
+        ~rewrite_existing:(Option.is_some auth_token)
         ~agent_name:principal.Auth.agent_name body_str
   | _ ->
       (* Only tool arguments carry a caller identity. HTTP admission and
@@ -432,7 +432,8 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                               let response_json =
                                 let body_with_agent =
                                   Server_timing.measure timing Mcp_identity (fun () ->
-                                    body_with_canonical_http_actor ~principal body_str)
+                                    body_with_canonical_http_actor
+                                      ~auth_token ~principal body_str)
                                 in
                                 Server_timing.measure timing Mcp_dispatch (fun () ->
                                   runtime.handle_request ~principal ?auth_token ~profile

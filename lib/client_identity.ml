@@ -175,7 +175,8 @@ let from_mcp_params params =
      the Board's caller check (Mcp_tool_runtime_board.enforce_caller_identity)
      as an empty trusted name, and the check then kept whatever author, voter,
      owner or other identity field the caller wrote. A name of spaces, tabs or
-     line breaks reads as absent here, so the next key or the system fallback
+     line breaks reads as absent here, as the HTTP injection already reads it
+     (Server_mcp_actor_injection), so the next key or the system fallback
      names the caller. *)
   let supplied key =
     match get_opt key with

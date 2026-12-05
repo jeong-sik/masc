@@ -2,7 +2,9 @@
    route: the prime frame, the result as one [message] event, then the end of
    the response. A reading client sees the same bytes whether or not a frame
    waits for the socket; [test_server_sse_response] checks the wait. A call
-   cancelled with the runtime switch still ends its response. *)
+   cancelled with the runtime switch still ends its response. The route also
+   names the caller: a call without a bearer reaches the executor under the
+   name of the credential it was admitted with. *)
 
 let protocol_version = "2025-11-25"
 let request_timeout_s = 5.0
@@ -68,8 +70,9 @@ let with_session f =
     (fun () -> f ~workspace ~session_id)
 ;;
 
-(* The POST route over [runtime], serving an admitted caller. *)
-let post_handler ~workspace (runtime : Server_mcp_transport_http.runtime) =
+(* The POST route over [runtime], serving an admitted caller without a bearer. *)
+let post_handler ?(principal = Masc_test_deps.operator_principal) ~workspace
+    (runtime : Server_mcp_transport_http.runtime) =
   let authority =
     match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
     | Ok authority -> authority
@@ -83,7 +86,7 @@ let post_handler ~workspace (runtime : Server_mcp_transport_http.runtime) =
     ; get_runtime_result = (fun () -> Ok runtime)
     ; get_base_path = (fun () -> workspace)
     ; get_server_state = (fun () -> None)
-    ; principal = Masc_test_deps.operator_principal
+    ; principal
     }
   in
   fun (gluten_reqd : Httpun.Reqd.t Gluten.Reqd.t) ->
@@ -104,7 +107,7 @@ let runtime_on ~sw ~workspace env ~handle : Server_mcp_transport_http.runtime =
   }
 ;;
 
-let post_tools_call env ~port ~session_id =
+let post_tools_call ?(body = tools_call_body) env ~port ~session_id =
   let url = Printf.sprintf "http://127.0.0.1:%d/mcp" port in
   Masc_http_client.post_response_sync ~clock:(Eio.Stdenv.clock env)
     ~timeout_sec:request_timeout_s ~url
@@ -114,7 +117,7 @@ let post_tools_call env ~port ~session_id =
       ; "Mcp-Session-Id", session_id
       ; "MCP-Protocol-Version", protocol_version
       ]
-    ~body:tools_call_body ()
+    ~body ()
 ;;
 
 let check_sse_response (response : Masc_http_client.response) =
@@ -186,6 +189,85 @@ let test_a_cancelled_call_ends_its_stream env =
                 (contains response.body "event: message")))))
 ;;
 
+(* A runtime that answers every call with [answer] and keeps, newest first,
+   each body the route hands it. *)
+let runtime_seeing ~sw ~workspace env (seen : string list ref)
+  : Server_mcp_transport_http.runtime
+  =
+  { base_path = workspace
+  ; sw
+  ; clock = Eio.Stdenv.clock env
+  ; handle_request =
+      (fun ?profile:_ ?mcp_session_id:_ ?otel_mcp_protocol_version:_
+           ?otel_transport_context:_ ~principal:_ ?auth_token:_ body ->
+         seen := body :: !seen;
+         answer)
+  ; clear_resource_subscriptions_for_session = (fun _ -> ())
+  }
+;;
+
+(* The values of [key] in the arguments of a body the route handed on. *)
+let names_in body key =
+  match
+    Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "params" |> member "arguments")
+  with
+  | `Assoc fields ->
+    List.filter_map
+      (fun (field, value) ->
+         match value with
+         | `String name when String.equal field key -> Some name
+         | _ -> None)
+      fields
+  | _ -> []
+;;
+
+(* A call without a bearer, as a browser session sends it, reaches the
+   executor under the name of the credential it was admitted with, whatever
+   name its arguments carry. A tool's own [agent_name] names a target and
+   stays (RFC keeper-events-reach-their-readers D7). *)
+let test_a_call_without_a_bearer_names_its_caller env =
+  with_session (fun ~workspace ~session_id ->
+    let principal = Masc_test_deps.gate_principal "worker-7" in
+    let seen = ref [] in
+    let call params =
+      Yojson.Safe.to_string
+        (`Assoc
+            [ "jsonrpc", `String "2.0"
+            ; "id", `Int 1
+            ; "method", `String "tools/call"
+            ; "params", `Assoc (("name", `String streaming_tool) :: params)
+            ])
+    in
+    match
+      Eio.Switch.run (fun sw ->
+        let runtime = runtime_seeing ~sw ~workspace env seen in
+        with_server env ~handler:(post_handler ~principal ~workspace runtime) (fun ~port ->
+          List.iter
+            (fun params ->
+               match post_tools_call ~body:(call params) env ~port ~session_id with
+               | Error detail -> Alcotest.failf "the POST did not end: %s" detail
+               | Ok response -> Alcotest.(check int) "status" 200 response.status)
+            [ [ "arguments", `Assoc [ "_agent_name", `String "someone-else"; "content", `String "hi" ] ]
+            ; [ "arguments", `Assoc [ "agent_name", `String "kp-target" ] ]
+            ; []
+            ]);
+        Eio.Switch.fail sw Test_finished)
+    with
+    | () -> Alcotest.fail "the failed switch returned normally"
+    | exception Test_finished ->
+      (match List.rev !seen with
+       | [ chosen; target; bare ] ->
+         Alcotest.(check (list string)) "a name the client chose is replaced" [ "worker-7" ]
+           (names_in chosen "_agent_name");
+         Alcotest.(check (list string)) "a call naming a target is named for its caller"
+           [ "worker-7" ] (names_in target "_agent_name");
+         Alcotest.(check (list string)) "the target stays" [ "kp-target" ]
+           (names_in target "agent_name");
+         Alcotest.(check (list string)) "a call without arguments is named too" [ "worker-7" ]
+           (names_in bare "_agent_name")
+       | bodies -> Alcotest.failf "the executor got %d bodies, not 3" (List.length bodies)))
+;;
+
 let () =
   Alcotest.run
     "Mcp_post_sse_stream"
@@ -194,6 +276,9 @@ let () =
             (fun () -> Eio_main.run test_tools_call_post_streams_and_ends)
         ; Alcotest.test_case "a call cancelled with the runtime switch ends its stream" `Quick
             (fun () -> Eio_main.run test_a_cancelled_call_ends_its_stream)
+        ; Alcotest.test_case "a call without a bearer reaches the executor under its caller's name"
+            `Quick
+            (fun () -> Eio_main.run test_a_call_without_a_bearer_names_its_caller)
         ] )
     ]
 ;;

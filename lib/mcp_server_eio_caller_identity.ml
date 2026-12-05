@@ -24,8 +24,8 @@ type t = {
   mode_gate_error : string option;
 }
 
-(* HTTP and stdio write the admitted credential's name under this key into
-   every [tools/call] argument object (Mcp_actor_injection). *)
+(* The HTTP transport writes the caller under this key into every
+   [tools/call] argument object (Server_mcp_actor_injection). *)
 let caller_marker_key = "_agent_name"
 
 let caller_agent_name_from_arguments arguments =

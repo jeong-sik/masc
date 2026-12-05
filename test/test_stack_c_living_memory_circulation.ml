@@ -1225,6 +1225,49 @@ let test_world_memory_red_team_security_hardening () =
 (* task-3978: a ledger written by v0.78.0 or earlier keeps rows under the
    newline-delimited fact ID. Promoting the same (scope, claim) on the current
    build continues that row instead of inserting a duplicate under the JSON ID. *)
+(* The digest shows a bounded prefix of the active facts. Within one
+   lifecycle the most recently written fact comes first; the fact id (a hash)
+   only breaks ties. The two promotions are ordered so the earlier one has the
+   smaller id, so a hash order would list it first. *)
+let test_world_digest_lists_recent_facts_first () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let pool = Domain_pool.create ~sw ~domain_count:2 (Eio.Stdenv.domain_mgr env) in
+  Domain_pool_ref.set pool;
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  with_temp_dir @@ fun root ->
+  let scope = "workspace" in
+  let first_claim = "Digest order fixture claim one" and second_claim = "Digest order fixture claim two" in
+  let earlier, later =
+    if String.compare (WM_types.fact_id_of_claim ~scope ~claim:first_claim)
+         (WM_types.fact_id_of_claim ~scope ~claim:second_claim) < 0
+    then first_claim, second_claim
+    else second_claim, first_claim
+  in
+  let promote ~now ~facet claim =
+    let promo : Masc.Librarian_lifecycle.world_promotion =
+      { source_fact_ids = []; scope; claim; category = Types.Fact; facets = [ facet ] }
+    in
+    match WM_curator.process_promotions_sync ~base_path:root ~now ~keeper_id:"keeper-alpha" [ promo ] with
+    | Ok _ -> ()
+    | Error err -> fail (WM_store.error_to_string err)
+  in
+  promote ~now:100.0 ~facet:"digest_order_a" earlier;
+  promote ~now:200.0 ~facet:"digest_order_b" later;
+  let rendered =
+    match WM_store.latest_digest ~base_path:root with
+    | Ok (Some digest) -> digest.rendered
+    | Ok None -> fail "no digest after two promotions"
+    | Error err -> fail (WM_store.error_to_string err)
+  in
+  let position claim =
+    match String_util.find_substring rendered claim with
+    | Some at -> at
+    | None -> failf "claim missing from the digest: %s" claim
+  in
+  check bool "the later promotion is listed before the earlier one" true
+    (position later < position earlier)
+
 let test_world_memory_legacy_fact_id_continuation () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -1333,6 +1376,8 @@ let () =
             test_stack_c_tool_blob_scope_classification
         ; test_case "World Memory red-team security hardening (P0-3/P0-4/P1-8/P1-9/P1-10)" `Quick
             test_world_memory_red_team_security_hardening
+        ; test_case "the digest lists the most recently written facts first" `Quick
+            test_world_digest_lists_recent_facts_first
         ; test_case "v0.78.0 legacy fact id rows are continued, not duplicated (task-3978)" `Quick
             test_world_memory_legacy_fact_id_continuation
         ] )

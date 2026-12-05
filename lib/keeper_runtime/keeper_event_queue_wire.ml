@@ -202,8 +202,9 @@ let payload_to_yojson = function
        ]
        @ board_stimulus_fields attention.signal)
   | Bootstrap -> `Assoc [ "kind", `String "bootstrap" ]
-  | Tool_result_ready receipt_id ->
-    `Assoc [ "kind", `String "tool_result_ready"; "receipt_id", `String receipt_id ]
+  | Tool_result_ready ready ->
+    `Assoc [ "kind", `String "tool_result_ready"; "receipt_id", `String ready.tr_receipt_id
+           ; "channel", Keeper_continuation_channel.to_yojson ready.tr_channel ]
   | Fusion_completed fusion ->
     let terminal =
       match fusion.terminal with
@@ -441,11 +442,13 @@ let payload_of_yojson json =
       let* signal = parse_board_stimulus () in
       Ok (Board_attention { candidate_id; signal })
   | "tool_result_ready" ->
-    let* () = exact_fields ~context ~expected:[ "kind"; "receipt_id" ] fields in
+    let* () = exact_fields ~context ~expected:[ "kind"; "receipt_id"; "channel" ] fields in
     let* receipt_id = string_field ~context "receipt_id" fields in
+    let* channel = required_field ~context "channel" fields in
+    let* tr_channel = Keeper_continuation_channel.of_yojson channel in
     if String.length receipt_id = 64 && String.for_all
         (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) receipt_id
-    then Ok (Tool_result_ready receipt_id)
+    then Ok (Tool_result_ready { tr_receipt_id = receipt_id; tr_channel })
     else Error "tool result receipt_id must be a lowercase SHA256"
   | "bootstrap" -> Ok Bootstrap
   | "fusion_completed" ->

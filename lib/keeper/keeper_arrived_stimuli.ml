@@ -71,7 +71,7 @@ type round =
   }
 
 let receipt_id_of_payload : Keeper_event_queue.stimulus_payload -> string option = function
-  | Keeper_event_queue.Tool_result_ready receipt_id -> Some receipt_id
+  | Keeper_event_queue.Tool_result_ready ready -> Some ready.tr_receipt_id
   | Keeper_event_queue.Board_signal _
   | Keeper_event_queue.Board_routing_pending _
   | Keeper_event_queue.Board_attention _

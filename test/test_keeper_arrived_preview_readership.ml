@@ -78,7 +78,8 @@ let arrive ~base_path =
     ; row public (Keeper_event_queue.Board_signal (board public "PUBLIC_BODY_ONLY"))
     ; row unrouted (Keeper_event_queue.Board_routing_pending (board unrouted "UNROUTED_BODY_ONLY"))
     ; { post_id = "background-run"; urgency = Keeper_event_queue.Normal; arrived_at
-      ; payload = Keeper_event_queue.Tool_result_ready receipt_id } ] in
+      ; payload = Keeper_event_queue.Tool_result_ready
+          { tr_receipt_id = receipt_id; tr_channel = (Keeper_continuation_channel.unrouted "test receipt") } } ] in
   Keeper_event_queue_persistence.persist ~base_path ~keeper_name
     (List.fold_left Keeper_event_queue.enqueue Keeper_event_queue.empty rows);
   List.length rows

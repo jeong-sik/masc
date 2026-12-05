@@ -81,7 +81,7 @@ let terminal_source () =
 
 let common operation fields =
   `Assoc
-    ([ "schema", `String "masc.keeper.paused-work.operator-request.v4"
+    ([ "schema", `String "masc.keeper.paused-work.operator-request.v5"
      ; "operation", `String operation
      ]
      @ fields)

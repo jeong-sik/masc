@@ -1894,7 +1894,8 @@ let test_typed_wake_policy_and_inbound_queue_modes () =
       [ make_sel ~arrival:1L ~arrived_at:101.0 ~urgency:Keeper_event_queue.Low
           (Keeper_event_queue.Workspace_message { wmsg_request_id = "r1"; wmsg_from = "k1" })
       ; make_sel ~arrival:2L ~arrived_at:102.0 ~urgency:Keeper_event_queue.Normal
-          (Keeper_event_queue.Tool_result_ready "rcpt-1")
+          (Keeper_event_queue.Tool_result_ready
+             { tr_receipt_id = "rcpt-1"; tr_channel = (Keeper_continuation_channel.unrouted "test receipt") })
       ; make_sel ~arrival:3L ~arrived_at:103.0 ~urgency:Keeper_event_queue.Immediate
           (Keeper_event_queue.Workspace_message { wmsg_request_id = "r2"; wmsg_from = "human" })
       ]

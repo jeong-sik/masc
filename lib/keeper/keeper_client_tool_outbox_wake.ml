@@ -75,10 +75,14 @@ let notify ~base_path ~keeper_name =
     let receipt_ids = Keeper_client_tool_outbox.receipt_ids snapshot in
     let* () = List.fold_left (fun acc receipt_id ->
       let* () = acc in
+      (* The channel is the receipt's own origin, so every notify of one
+         receipt builds the same payload and the queue keeps one row. *)
+      let* tr_channel =
+        Keeper_client_tool_outbox.receipt_origin snapshot ~receipt_id |> failed in
       let stimulus : Keeper_event_queue.stimulus =
         {post_id="keeper-tool-result:" ^ receipt_id;
          urgency=Immediate;arrived_at=Time_compat.now ();
-         payload=Tool_result_ready receipt_id} in
+         payload=Tool_result_ready {tr_receipt_id=receipt_id; tr_channel}} in
       (* A queue turn-start is not receipt delivery. Unlike once-delivery,
          pending/outbox dedup permits notification again after a refused or
          failed model turn, until that client ACKs its actual snapshot. *)

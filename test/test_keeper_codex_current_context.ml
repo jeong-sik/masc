@@ -1615,7 +1615,9 @@ let test_checkpoint_preserves_receipt_across_session_replacement () =
       let replacement = intake () in
       check bool "session replacement does not withdraw original input" true
         (List.exists (fun (s : Keeper_event_queue_state.pending_selection) ->
-           s.source.payload=Keeper_event_queue.Tool_result_ready original_id)
+           match s.source.payload with
+           | Keeper_event_queue.Tool_result_ready ready -> String.equal ready.tr_receipt_id original_id
+           | _ -> false)
            (Keeper_heartbeat_source_batch.selections replacement.source_batch));
       let before = List.length (read_requests capture) in
       successful (run ~tools:[tool] ~instructions:"Continue from the retained original result."
@@ -1631,7 +1633,9 @@ let test_checkpoint_preserves_receipt_across_session_replacement () =
         (List.length (Keeper_client_tool_outbox.receipt_ids (load ())));
       let original_hint = Keeper_registry_event_queue.pending_selections_result ~base_path keeper_name
         |> require |> List.find (fun (s : Keeper_event_queue_state.pending_selection) ->
-             s.source.payload=Keeper_event_queue.Tool_result_ready original_id) in
+             match s.source.payload with
+             | Keeper_event_queue.Tool_result_ready ready -> String.equal ready.tr_receipt_id original_id
+             | _ -> false) in
       (match Keeper_heartbeat_stimulus_intake.reconcile_spent_selection
          ~config ~keeper_name original_hint |> require with
        | Tool_result_hint_retired -> ()

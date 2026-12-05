@@ -1199,7 +1199,8 @@ let arrived_row ~arrival ~arrived_at receipt : Keeper_event_queue_state.pending_
       { Keeper_event_queue.post_id = Printf.sprintf "post-%Ld" arrival
       ; urgency = Keeper_event_queue.Normal
       ; arrived_at
-      ; payload = Keeper_event_queue.Tool_result_ready receipt
+      ; payload = Keeper_event_queue.Tool_result_ready
+          { tr_receipt_id = receipt; tr_channel = (Keeper_continuation_channel.unrouted "test receipt") }
       }
   ; admitted_revision = 1L
   ; arrival

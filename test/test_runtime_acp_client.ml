@@ -6843,7 +6843,7 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
   Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
     let keepers_dir = Unix.realpath tmp in
     ignore
-      (Keeper_canonical_turn_store.commit_turn
+      (Keeper_canonical_turn_store.commit_turn ~input_speaker:None
          ~keepers_dir
          ~keeper_id:"k-nudge"
          ~turn_id:(Ids.Turn_id.of_string "turn-1")

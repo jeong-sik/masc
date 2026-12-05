@@ -95,6 +95,7 @@ let finalize
     ~turn_outcome
     ~terminal_effect_receipt
     ~user_message
+    ~(input_speaker : Keeper_input_speaker.t)
     ~capture_replay_response =
   let turn_id = Ids.Turn_ref.absolute_turn turn_ref in
   let completion_contract_result = acc.receipt_completion_contract_result in
@@ -361,6 +362,7 @@ let finalize
             ~runtime_kind
             ~runtime_id:runtime_id_string
             ~user_input:user_message
+            ~input_speaker:(Some input_speaker)
             ~tool_calls_json
             ~assistant_output:canonical_assistant_output
             ~usage_json

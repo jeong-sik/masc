@@ -1330,7 +1330,7 @@ let test_prepare_run_context_hydrates_acp_canonical_turn () =
     | Error err -> fail (Keeper_canonical_turn_store.store_error_to_string err)
   in
   ignore
-    (Keeper_canonical_turn_store.commit_turn
+    (Keeper_canonical_turn_store.commit_turn ~input_speaker:None
        ~keepers_dir
        ~keeper_id:meta.name
        ~turn_id:(Ids.Turn_id.of_string "trace-http:1")
@@ -1344,7 +1344,7 @@ let test_prepare_run_context_hydrates_acp_canonical_turn () =
        ()
      |> require_c);
   ignore
-    (Keeper_canonical_turn_store.commit_turn
+    (Keeper_canonical_turn_store.commit_turn ~input_speaker:None
        ~keepers_dir
        ~keeper_id:meta.name
        ~turn_id:(Ids.Turn_id.of_string "acp:sess-failover:2")

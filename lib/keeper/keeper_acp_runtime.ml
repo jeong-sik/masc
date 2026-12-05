@@ -2146,6 +2146,7 @@ let prepare_history_update
       ~runtime_id
       ~turn_ref
       ~user_input
+      ~input_speaker
       ~tool_calls_json
       ~assistant_output
       ~usage_json
@@ -2167,6 +2168,7 @@ let prepare_history_update
          ~runtime_kind:Keeper_canonical_turn_store.Acp_cli
          ~runtime_id
          ~user_input
+         ~input_speaker
          ~tool_calls_json
          ~assistant_output
          ~usage_json
@@ -2436,6 +2438,7 @@ let run_without_lifecycle
       ~force_fresh_retry
       ~input_source
       ~keeper_turn_ref
+      ~input_speaker
       ~media_store
       ~argument_source
       ~official_task_reference
@@ -3692,6 +3695,7 @@ let run_without_lifecycle
            ~runtime_id
            ~turn_ref
            ~user_input:goal
+           ~input_speaker
            ~tool_calls_json
            ~assistant_output
            ~usage_json
@@ -4162,6 +4166,7 @@ let run
       ~input_limit
       ~input_source
       ~keeper_turn_ref
+      ~input_speaker
       ~on_history_ready
       ~media_store
       ?argument_source
@@ -4293,6 +4298,7 @@ let run
              ~force_fresh_retry:!force_fresh_retry
              ~input_source
              ~keeper_turn_ref
+             ~input_speaker
              ~media_store
              ~argument_source
              ~official_task_reference

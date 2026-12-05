@@ -3985,7 +3985,7 @@ let test_memory_os_world_mvcc_and_keeper_internals () =
      | Error e ->
        Alcotest.fail ("compact_evicted_messages: " ^ Keeper_compaction.store_error_to_string e));
     (match
-       Keeper_canonical_turn_store.commit_turn ~keepers_dir ~keeper_id:"alpha"
+       Keeper_canonical_turn_store.commit_turn ~input_speaker:None ~keepers_dir ~keeper_id:"alpha"
          ~turn_id ~runtime_kind:Acp_cli ~runtime_id:"vibe_acp.devstral-2"
          ~user_input:"Run compaction check" ~tool_calls_json:(`List [])
          ~assistant_output:"Compacted cleanly" ~usage_json:(`Assoc [])

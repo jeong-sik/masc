@@ -133,6 +133,14 @@ let locked config path body =
   | Error error -> failf "lock %s: %s" (Filename.basename path) (error_text error)
 ;;
 
+(* One attempt at a key the case expects to be free. *)
+let locked_once config path body =
+  match Workspace_utils_ops.try_with_file_lock config path body with
+  | Workspace_utils_ops.Lock_acquired () -> ()
+  | Lock_contended -> fail "one attempt at a free key was refused"
+  | Lock_unavailable detail -> fail detail
+;;
+
 let contended_attempts = function
   | Error (Masc_domain.System (Masc_domain.System_error.LockContention { attempts; _ })) ->
     Some attempts
@@ -279,7 +287,7 @@ let test_waiter_is_refused_after_its_sleeps () =
    nobody waiting: the fiber behind it is given the turn and takes the lease
    over, as any caller may. Time does not pass until the case moves it, so
    the waiter was woken by the end of the lease and not by a retry. *)
-let test_overrunning_holder_stops_keeping_the_others_waiting () =
+let overrunning_holder_stops_keeping_the_others_waiting ~first_enters () =
   with_workspace Frozen
   @@ fun clock config ->
   let path = masc_path config "overrun.json" in
@@ -288,8 +296,8 @@ let test_overrunning_holder_stops_keeping_the_others_waiting () =
   let taken_over, notify_taken_over = Eio.Promise.create () in
   let holder_was_inside = ref false in
   let inside = ref 0 in
-  let enter body =
-    locked config path (fun () ->
+  let enter acquire body =
+    acquire config path (fun () ->
       incr inside;
       body ();
       decr inside)
@@ -297,12 +305,12 @@ let test_overrunning_holder_stops_keeping_the_others_waiting () =
   check bool "a lease outlives every retry delay" true (lease_lifetime_s > longest_retry_delay_s);
   Eio.Fiber.all
     [ (fun () ->
-        enter (fun () ->
+        enter first_enters (fun () ->
           Eio.Promise.resolve notify_holder_inside ();
           Eio.Promise.await taken_over))
     ; (fun () ->
         Eio.Promise.await holder_inside;
-        enter (fun () ->
+        enter locked (fun () ->
           holder_was_inside := !inside = 2;
           Eio.Promise.resolve notify_taken_over ()))
     ; (fun () ->
@@ -388,6 +396,33 @@ let test_one_attempt_takes_its_turn () =
   check int "no fiber is left in a retry sleep" 0 (sleeping clock)
 ;;
 
+(* One attempt cancelled inside its work takes nothing with it either. *)
+let test_cancelled_one_attempt_leaves_the_key_free () =
+  with_workspace Frozen
+  @@ fun _clock config ->
+  let path = masc_path config "one-attempt-cancelled.json" in
+  let inside, notify_inside = Eio.Promise.create () in
+  let never, _ = Eio.Promise.create () in
+  let context, notify_context = Eio.Promise.create () in
+  Eio.Switch.run (fun sw ->
+    let holder =
+      Eio.Fiber.fork_promise ~sw (fun () ->
+        try
+          Eio.Cancel.sub (fun cancel_context ->
+            Eio.Promise.resolve notify_context cancel_context;
+            locked_once config path (fun () ->
+              Eio.Promise.resolve notify_inside ();
+              Eio.Promise.await never));
+          false
+        with
+        | Eio.Cancel.Cancelled _ -> true)
+    in
+    Eio.Promise.await inside;
+    Eio.Cancel.cancel (Eio.Promise.await context) Stop_waiting;
+    check bool "the holder was cancelled" true (Eio.Promise.await_exn holder));
+  locked_once config path ignore
+;;
+
 (* A lease held outside this process wakes nobody here: the fiber polls it
    on the same schedule and is refused. *)
 let test_lease_held_elsewhere_is_polled () =
@@ -431,10 +466,14 @@ let () =
         ; test_case "a waiter is refused after its sleeps" `Quick
             test_waiter_is_refused_after_its_sleeps
         ; test_case "an overrunning holder stops keeping the others waiting" `Quick
-            test_overrunning_holder_stops_keeping_the_others_waiting
+            (overrunning_holder_stops_keeping_the_others_waiting ~first_enters:locked)
+        ; test_case "an overrunning single attempt stops keeping the others waiting" `Quick
+            (overrunning_holder_stops_keeping_the_others_waiting ~first_enters:locked_once)
         ; test_case "a cancelled waiter leaves the key free" `Quick
             test_cancelled_waiter_leaves_the_key_free
         ; test_case "one attempt takes its turn" `Quick test_one_attempt_takes_its_turn
+        ; test_case "a cancelled single attempt leaves the key free" `Quick
+            test_cancelled_one_attempt_leaves_the_key_free
         ; test_case "a lease held elsewhere is polled" `Quick
             test_lease_held_elsewhere_is_polled
         ] )

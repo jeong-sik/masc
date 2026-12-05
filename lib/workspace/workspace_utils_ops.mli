@@ -159,13 +159,15 @@ val read_agent :
 
     Eio fibers of this process that are given a clock take their turns at
     one key: a fiber that finds another on the key waits behind it, attempts
-    nothing while it waits, and is woken by the release, the one that has
-    waited longest first. It waits no longer than a caller that only polls
-    would. A fiber still at work when its lease has run out stops keeping the
-    others waiting, as it stops holding the lease.
+    nothing while it waits, and is woken by the release, in the order the
+    fibers waited ({!Workspace_lease_acquisition.in_turn}). It waits no
+    longer than a caller that only polls would. A fiber still at work when
+    the lifetime of its lease has passed stops keeping the others waiting.
 
-    Raises [Invalid_argument] when the 50-attempt budget is exhausted; bumps
-    the [Workspace_hooks.distributed_lock_acquire_failed_fn] counter. *)
+    Raises [Invalid_argument] when the retries are spent; bumps the
+    [Workspace_hooks.distributed_lock_acquire_failed_fn] counter. The 50
+    attempts both report are the retry schedule's: a fiber that waited its
+    turn out slept their sleeps and made none of them. *)
 val with_distributed_lock :
   ?clock:_ Eio.Time.clock ->
   config ->

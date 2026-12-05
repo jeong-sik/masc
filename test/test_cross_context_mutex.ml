@@ -237,8 +237,16 @@ let leave held =
 
 let free_now lock = Lock.try_with_lock lock (fun () -> ()) |> Option.is_some
 
+(* Real seconds a bounded-wait case may take. A wait that never ends fails
+   its case here and does not hang the suite. *)
+let hang_guard_s = 30.0
+
+let guarded f =
+  Eio_main.run @@ fun env -> Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) hang_guard_s f
+;;
+
 let test_bounded_wait_does_not_ask_on_a_free_lock () =
-  Eio_main.run @@ fun _env ->
+  guarded @@ fun () ->
   let lock = Lock.create () in
   let asked = ref false in
   let result =
@@ -250,7 +258,7 @@ let test_bounded_wait_does_not_ask_on_a_free_lock () =
 ;;
 
 let test_bounded_wait_ends_when_told () =
-  Eio_main.run @@ fun _env ->
+  guarded @@ fun () ->
   Eio.Switch.run @@ fun sw ->
   let lock = Lock.create () in
   let owner = hold ~sw lock in
@@ -275,7 +283,7 @@ let test_bounded_wait_ends_when_told () =
 ;;
 
 let test_bounded_wait_gets_the_lock_when_the_owner_leaves_first () =
-  Eio_main.run @@ fun _env ->
+  guarded @@ fun () ->
   Eio.Switch.run @@ fun sw ->
   let lock = Lock.create () in
   let owner = hold ~sw lock in
@@ -296,7 +304,7 @@ let test_bounded_wait_gets_the_lock_when_the_owner_leaves_first () =
    waiter sees first, the callback runs exactly when the lock was given, and
    the lock is free afterwards. *)
 let test_bounded_wait_and_release_together_leave_the_lock_free () =
-  Eio_main.run @@ fun _env ->
+  guarded @@ fun () ->
   Eio.Switch.run @@ fun sw ->
   let lock = Lock.create () in
   let owner = hold ~sw lock in
@@ -362,7 +370,7 @@ let check_was_cancelled wait =
 ;;
 
 let test_bounded_wait_cancelled_leaves_the_lock_to_its_owner () =
-  Eio_main.run @@ fun _env ->
+  guarded @@ fun () ->
   Eio.Switch.run @@ fun sw ->
   let lock = Lock.create () in
   let owner = hold ~sw lock in
@@ -379,7 +387,7 @@ let test_bounded_wait_cancelled_leaves_the_lock_to_its_owner () =
    in the cancellation without having run its callback. The lock it was given
    is given back. *)
 let test_bounded_wait_cancelled_after_the_release_gives_the_lock_back () =
-  Eio_main.run @@ fun _env ->
+  guarded @@ fun () ->
   Eio.Switch.run @@ fun sw ->
   let lock = Lock.create () in
   let owner = hold ~sw lock in
@@ -396,7 +404,7 @@ exception Wait_failed
 
 (* As above, with a [stop_waiting] that raises in place of the cancellation. *)
 let test_bounded_wait_that_raises_after_the_release_gives_the_lock_back () =
-  Eio_main.run @@ fun _env ->
+  guarded @@ fun () ->
   Eio.Switch.run @@ fun sw ->
   let lock = Lock.create () in
   let owner = hold ~sw lock in
@@ -427,7 +435,7 @@ exception Callback_failed
 let no_wait () = Alcotest.fail "a free lock was waited for"
 
 let test_bounded_wait_callback_that_raises_releases_the_lock () =
-  Eio_main.run @@ fun _env ->
+  guarded @@ fun () ->
   let lock = Lock.create () in
   (match
      Lock.with_lock_until lock ~stop_waiting:no_wait (fun ~give_back:_ ->
@@ -439,7 +447,7 @@ let test_bounded_wait_callback_that_raises_releases_the_lock () =
 ;;
 
 let test_bounded_wait_cancelled_callback_releases_the_lock () =
-  Eio_main.run @@ fun _env ->
+  guarded @@ fun () ->
   Eio.Switch.run @@ fun sw ->
   let lock = Lock.create () in
   let never, _ = Eio.Promise.create () in
@@ -465,7 +473,7 @@ let test_bounded_wait_cancelled_callback_releases_the_lock () =
    the lock meanwhile, and the end of the callback leaves it with that
    holder. *)
 let test_bounded_wait_gives_the_lock_back_before_its_callback_ends () =
-  Eio_main.run @@ fun _env ->
+  guarded @@ fun () ->
   Eio.Switch.run @@ fun sw ->
   let lock = Lock.create () in
   let gave_back, resolve_gave_back = Eio.Promise.create () in

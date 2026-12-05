@@ -169,6 +169,35 @@ let test_poll_gives_up_after_its_attempts =
   check_follows_the_schedule !asked
 ;;
 
+(* One acquisition cannot tell a cap of 0.4 s from one of 0.5 s, nor draws
+   from the upper half of their range from draws over all of it. Forty
+   acquisitions can: 1,800 of their sleeps are drawn below the cap. *)
+let test_sleeps_reach_both_ends_of_their_range =
+  run_case
+  @@ fun () ->
+  let shared = { owner = Some "elsewhere" } in
+  let first_capped_sleep = 4 in
+  let nearest_the_cap = ref 0.0 in
+  let nearest_zero = ref 1.0 in
+  for _ = 1 to 40 do
+    let asked = ref [] in
+    (match Acquisition.poll ~sleep:(instant asked) (lease_of shared ~owner:"caller").attempt with
+     | Acquisition.Contended -> ()
+     | Acquisition.Acquired -> fail "a held lease was acquired");
+    List.iteri
+      (fun index delay ->
+         let share = delay /. delay_bound index in
+         nearest_zero := Float.min !nearest_zero share;
+         if index >= first_capped_sleep then nearest_the_cap := Float.max !nearest_the_cap share)
+      (List.rev !asked)
+  done;
+  check (float 1e-9) "the cap is reached at the fifth sleep" 0.5 (delay_bound first_capped_sleep);
+  if !nearest_the_cap < 0.95
+  then failf "no capped sleep came near 0.5 s: the longest was %.3f s" (!nearest_the_cap *. 0.5);
+  if !nearest_zero > 0.05
+  then failf "no sleep came near 0 s: the shortest was %.0f%% of its bound" (!nearest_zero *. 100.0)
+;;
+
 (* Eight fibers wait for a held lease. Time does not pass, so each gets the
    lease only because a release woke it, and they get it in the order they
    came, each with the one attempt that took it. *)
@@ -412,6 +441,92 @@ let test_mutex_is_given_back_when_the_lease_has_run_out =
   check bool "the mutex is free" true (mutex_is_free mutex)
 ;;
 
+(* The attempt that takes the lease cannot be cancelled once it has taken
+   it, so a cancellation that arrives meanwhile is still pending when the
+   attempt returns. The work runs all the same, since it is what releases
+   the lease, and meets the cancellation itself. *)
+let test_cancelled_during_the_winning_attempt_still_releases =
+  run_case
+  @@ fun () ->
+  let mutex = Mutex.create () in
+  let shared = { owner = None } in
+  let lease = lease_of shared ~owner:"caller" in
+  let work_ran = ref false in
+  let was_cancelled =
+    try
+      Eio.Cancel.sub (fun context ->
+        let attempt () =
+          let taken = lease.attempt () in
+          Eio.Cancel.cancel context Requested_cancel;
+          taken
+        in
+        ignore
+          (with_lease ~sleep:(frozen (ref 0)) mutex { lease with attempt } (fun () ->
+             work_ran := true;
+             Eio.Fiber.check ())
+           : bool));
+      false
+    with
+    | Eio.Cancel.Cancelled _ -> true
+  in
+  check bool "the work ran" true !work_ran;
+  check bool "the call ended in the cancellation" true was_cancelled;
+  check (option string) "the lease is free" None shared.owner;
+  check bool "the mutex is free" true (mutex_is_free mutex)
+;;
+
+(* As above, with work that never looks at the cancellation: it runs once,
+   and the call returns as it would have without the cancellation. *)
+let test_cancelled_during_the_winning_attempt_runs_the_work_once =
+  run_case
+  @@ fun () ->
+  let mutex = Mutex.create () in
+  let shared = { owner = None } in
+  let lease = lease_of shared ~owner:"caller" in
+  let work_runs = ref 0 in
+  let returned = ref None in
+  (try
+     Eio.Cancel.sub (fun context ->
+       let attempt () =
+         let taken = lease.attempt () in
+         Eio.Cancel.cancel context Requested_cancel;
+         taken
+       in
+       returned
+       := Some
+            (with_lease ~sleep:(frozen (ref 0)) mutex { lease with attempt } (fun () ->
+               incr work_runs)))
+   with
+   | Eio.Cancel.Cancelled _ -> ());
+  check int "the work ran once" 1 !work_runs;
+  check (option bool) "the call returned that it held the lease" (Some true) !returned;
+  check (option string) "the lease is free" None shared.owner;
+  check bool "the mutex is free" true (mutex_is_free mutex)
+;;
+
+(* The work returns after its caller was cancelled, as a commit that cannot
+   be cancelled does. Its value is returned: the cancellation is the caller's
+   to meet afterwards. *)
+let test_value_returned_under_a_cancelled_caller_is_kept =
+  run_case
+  @@ fun () ->
+  let mutex = Mutex.create () in
+  let shared = { owner = None } in
+  let lease = lease_of shared ~owner:"caller" in
+  let returned = ref None in
+  (try
+     Eio.Cancel.sub (fun context ->
+       returned
+       := Some
+            (with_lease ~sleep:(frozen (ref 0)) mutex lease (fun () ->
+               Eio.Cancel.cancel context Requested_cancel)))
+   with
+   | Eio.Cancel.Cancelled _ -> ());
+  check (option bool) "the call returned that it held the lease" (Some true) !returned;
+  check (option string) "the lease is free" None shared.owner;
+  check bool "the mutex is free" true (mutex_is_free mutex)
+;;
+
 exception Work_failed
 
 let test_work_that_raises_frees_the_mutex =
@@ -469,6 +584,8 @@ let () =
     [ ( "poll"
       , [ test_case "takes a free lease at once" `Quick test_poll_takes_a_free_lease
         ; test_case "gives up after its attempts" `Quick test_poll_gives_up_after_its_attempts
+        ; test_case "sleeps reach both ends of their range" `Quick
+            test_sleeps_reach_both_ends_of_their_range
         ] )
     ; ( "in turn"
       , [ test_case "a release wakes the waiters in order" `Quick
@@ -483,6 +600,12 @@ let () =
             test_cancelled_waiter_takes_nothing
         ; test_case "the mutex is given back when the lease has run out" `Quick
             test_mutex_is_given_back_when_the_lease_has_run_out
+        ; test_case "cancelled during the winning attempt still releases" `Quick
+            test_cancelled_during_the_winning_attempt_still_releases
+        ; test_case "cancelled during the winning attempt runs the work once" `Quick
+            test_cancelled_during_the_winning_attempt_runs_the_work_once
+        ; test_case "a value returned under a cancelled caller is kept" `Quick
+            test_value_returned_under_a_cancelled_caller_is_kept
         ; test_case "work that raises frees the mutex" `Quick
             test_work_that_raises_frees_the_mutex
         ; test_case "opposite orders end" `Quick test_opposite_orders_end

@@ -52,17 +52,42 @@ let rec poll_with ~sleep attempt retries =
 
 let poll ~sleep attempt = poll_with ~sleep attempt all_retries
 
+type 'a progress =
+  | Not_started
+  | Started
+  | Returned of 'a
+
 (* Among the fibers of one process the mutex stands for the lease, so it is
-   held no longer than the lease lives. A fiber still at work when its lease
-   has run out no longer keeps the others out: the lease does not, and from
-   then on neither does the mutex. *)
+   held no longer than the lifetime the lease was acquired with. A fiber
+   still at work when that has passed no longer keeps the others out: the
+   lease does not, and from then on neither does the mutex.
+
+   [Eio.Fiber.first] looks at the caller's cancellation when it starts and
+   when it ends, and raises it. A caller of a lock must meet neither: the
+   lease is taken by now and [work] is what releases it, so [work] runs
+   whether or not [first] ran it; and a value [work] has returned is the
+   caller's, as it would be without the wait beside it. *)
 let while_lease_lasts ~lease_ended ~give_back work =
-  Eio.Fiber.first
-    (fun () ->
-      lease_ended ();
-      give_back ();
-      Eio.Fiber.await_cancel ())
-    work
+  let progress = ref Not_started in
+  match
+    Eio.Fiber.first
+      (fun () ->
+        lease_ended ();
+        give_back ();
+        Eio.Fiber.await_cancel ())
+      (fun () ->
+        progress := Started;
+        let value = work () in
+        progress := Returned value;
+        value)
+  with
+  | value -> value
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    (match !progress with
+     | Not_started -> work ()
+     | Returned value -> value
+     | Started -> Printexc.raise_with_backtrace exn backtrace)
 
 (* The lease decides who may write, and nothing here replaces it. Polled
    alone, a waiter learns of a release at its next attempt and the waiters

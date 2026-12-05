@@ -1598,7 +1598,7 @@ let test_prepared_prompt_keeps_turn_inputs_and_request_authority () =
         input={original_ask; answers; answered_at=1.}};
        post_id="keeper-ask:original-common-owner";author="operator";title=Some "original answer";
        preview=Some "ORIGINAL_ASK_REPLY\nkeep the original work";hearth=None;post_kind=Masc.Board.System_post;
-       updated_at=1.;explicit_mention=false;matched_targets=[];replies_after_own_comment=None;
+       updated_at=1.;explicit_mention=false;matched_targets=[];
        latest_external_author=None;latest_external_preview=None} in
     let observation = {base_observation with pending_board_events=[answer];
       own_recent_actions=Ok [action_turn 6 [call ~source_position:0 ~tool:"keeper_task_done"

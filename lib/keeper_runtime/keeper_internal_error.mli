@@ -72,7 +72,6 @@ val runtime_exhaustion_reason_to_label : runtime_exhaustion_reason -> string
     {!runtime_exhaustion_reason_to_json}'s bare wire tags. *)
 
 val runtime_exhaustion_reason_to_json : runtime_exhaustion_reason -> Yojson.Safe.t
-val runtime_exhaustion_reason_of_json : Yojson.Safe.t -> runtime_exhaustion_reason option
 
 type accept_rejection_kind =
   | Accept_no_usable_progress

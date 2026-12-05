@@ -930,6 +930,13 @@ val keeper_failing_since : name:string -> t -> float option
     diagnostics' [failing_since]. [None] when the field is absent and while the
     keeper is paused or its health is not failing, degraded or recovering. *)
 
+val keeper_turn_failure_streak :
+  name:string -> t -> Wire_fleet.turn_failure_streak option
+(** The run of failed turns behind a failing keeper, from the roster
+    diagnostics' [turn_failure_streak], under the rule of
+    {!keeper_failing_since}. Its start is [None] for a streak restored when
+    the keeper was registered again, after a server or keeper restart. *)
+
 val keeper_diagnostic_banner : name:string -> t -> keeper_banner_row list
 (** Pure SSOT diagnostic banner lines for a keeper (active blockers, failures on
     unhealthy keepers with how long they have been failing, runnable path rest,

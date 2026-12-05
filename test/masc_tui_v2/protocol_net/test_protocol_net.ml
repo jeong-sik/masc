@@ -9495,6 +9495,57 @@ let test_unfold_json_strings_bounded () =
         (unfolded_count > 0 && unfolded_count <= 64)
   | _ -> Alcotest.fail "expected list result from unfold_json_strings"
 
+(* The run of failed turns is a whole count above zero and its start: a
+   timestamp, or null for a streak restored after a restart. Any other shape
+   is no streak -- not a streak of zero, and not one whose start is not
+   known. *)
+let test_keeper_diagnostics_turn_failure_streak () =
+  let roster_json =
+    parse_json
+      {|{
+        "keepers": [
+          { "name": "restored", "turn_failure_streak": { "count": 63, "since": null } },
+          { "name": "started", "turn_failure_streak": { "count": 1, "since": 1795253000 } },
+          { "name": "no-since-key", "turn_failure_streak": { "count": 2 } },
+          { "name": "zero", "phase": "running", "turn_failure_streak": { "count": 0, "since": 1795253000 } },
+          { "name": "negative", "phase": "running", "turn_failure_streak": { "count": -1 } },
+          { "name": "fraction", "phase": "running", "turn_failure_streak": { "count": 2.5 } },
+          { "name": "text", "phase": "running", "turn_failure_streak": { "count": "3" } },
+          { "name": "no-count", "phase": "running", "turn_failure_streak": { "since": 1795253000 } },
+          { "name": "bad-since", "phase": "running", "turn_failure_streak": { "count": 2, "since": true } },
+          { "name": "bare-number", "phase": "running", "turn_failure_streak": 63 },
+          { "name": "null", "phase": "running", "turn_failure_streak": null },
+          { "name": "absent", "phase": "running" },
+          { "name": "only-zero", "turn_failure_streak": { "count": 0 } }
+        ]
+      }|}
+  in
+  let extras =
+    expect_ok "decode_keepers_roster_extras turn failure streak"
+      (Wire_fleet.decode_keepers_roster_extras roster_json)
+  in
+  let streak_of name =
+    Option.bind (List.assoc_opt name extras.diagnostics)
+      (fun (d : Wire_fleet.keeper_diagnostics) -> d.turn_failure_streak)
+  in
+  Alcotest.(check bool) "a restored streak keeps its count and has no start" true
+    (streak_of "restored" = Some { Wire_fleet.count = 63; since_unix = None });
+  Alcotest.(check bool) "a streak with a start" true
+    (streak_of "started" = Some { Wire_fleet.count = 1; since_unix = Some 1795253000.0 });
+  Alcotest.(check bool) "a missing since is no start" true
+    (streak_of "no-since-key" = Some { Wire_fleet.count = 2; since_unix = None });
+  List.iter
+    (fun name ->
+      Alcotest.(check bool) (name ^ " is no streak") true (streak_of name = None);
+      Alcotest.(check bool) (name ^ " keeps its other diagnostics") true
+        (List.mem_assoc name extras.diagnostics))
+    [ "zero"; "negative"; "fraction"; "text"; "no-count"; "bad-since"; "bare-number"; "null";
+      "absent" ];
+  Alcotest.(check bool) "a streak alone makes a diagnostics row" true
+    (List.mem_assoc "restored" extras.diagnostics);
+  Alcotest.(check bool) "a count of zero alone makes none" false
+    (List.mem_assoc "only-zero" extras.diagnostics)
+
 let test_layer2_keeper_diagnostics_runtime_standings_and_observer () =
   (* 1. Keeper roster extras: diagnostics, path rest, walk failures, truncation, turn breakdown *)
   let now_unix = 1795254000.0 in
@@ -9511,6 +9562,7 @@ let test_layer2_keeper_diagnostics_runtime_standings_and_observer () =
                "name": "alpha",
                "phase": "running",
                "failing_since": 1795253000.0,
+               "turn_failure_streak": { "count": 4, "since": 1795253000.0 },
                "next_action": "Check provider auth",
                "last_failure": { "cause": "HTTP 401 unauthorized", "at_unix": 1795253500.0 },
                "runtime_blocker_summary": "All candidates resting",
@@ -9573,6 +9625,9 @@ let test_layer2_keeper_diagnostics_runtime_standings_and_observer () =
     (Some "quota_rest_all") diag.runtime_blocker_signature;
   Alcotest.(check (option string)) "last failure cause decoded"
     (Some "HTTP 401 unauthorized") diag.last_failure_cause;
+  Alcotest.(check bool) "turn failure streak decoded with its start" true
+    (diag.turn_failure_streak
+    = Some { Wire_fleet.count = 4; since_unix = Some 1795253000.0 });
   Alcotest.(check int) "lane_failures decoded" 1 (List.length diag.lane_failures);
   Alcotest.(check bool) "runtime_path_rest status = resting" true
     (match diag.runtime_path_rest with
@@ -10393,6 +10448,8 @@ let () =
             test_tool_result_ready_and_trace_tools_dedup;
           Alcotest.test_case "layer3_repos_pulls_observation_and_board_meta" `Quick
             test_layer3_repos_pulls_observation_and_board_meta;
+          Alcotest.test_case "keeper_diagnostics_turn_failure_streak" `Quick
+            test_keeper_diagnostics_turn_failure_streak;
           Alcotest.test_case "layer2_keeper_diagnostics_runtime_standings_and_observer"
             `Quick test_layer2_keeper_diagnostics_runtime_standings_and_observer;
           Alcotest.test_case "unfold_json_strings_bounded" `Quick

@@ -1,0 +1,3 @@
+### Changed
+
+- MCP `tools/call` answers the "keeper-internal; not available on this MCP endpoint" refusal for the keeper task tools (`keeper_tasks_list`, `keeper_tasks_audit`, `keeper_broadcast`, `keeper_task_claim`, `keeper_task_create`, `keeper_task_done`, `keeper_task_cancel`, `keeper_task_release`) and `keeper_code_query` before it checks their arguments. A call with arguments that fail validation used to get an argument refusal and now gets the same refusal as a call with valid arguments. Other tools keep the argument check first, including keeper-internal tools of the external group, whose refusal depends on the tool name.

@@ -380,14 +380,18 @@ function incomingLine(cable: RackCable) {
   }
 }
 
-/** Why a worker record still states another run than the file names, by what the last configuration pass did with the declaration. */
+/**
+ * What is known while a worker record states another run than the file names, by what the last configuration pass
+ * did with the declaration. `failed` has two causes the list does not tell apart: the pass refused the declaration,
+ * or the worker that runs failed before the pass read the file. The reasons stand at the top of the card.
+ */
 const PENDING_RUN_REASON: Readonly<Record<NonNullable<RackModule['application']>, string>> = {
   applied: '서버가 아직 반영하지 않음',
   starting: '서버가 아직 반영하지 않음',
   cleaning: '서버가 아직 반영하지 않음',
   unknown: '서버가 아직 반영하지 않음',
   inactive: '선언이 꺼져 있음',
-  failed: '서버가 이 선언을 붙이지 못함',
+  failed: '그 묶음에서 돌고 있지 않음 · 선언 상태는 실패',
 }
 
 export interface AddonModuleFactsProps {

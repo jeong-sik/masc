@@ -898,6 +898,19 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
 
 (* ---------- Panel A: Collapsible Human Attention Queue (1-line green strip when 0) ---------- *)
 
+(* The reads the queue's rows are built from, and the reads the one-line strip
+   also draws its signals from. *)
+let attention_strip_reads (m : Model.t) =
+  let epoch = m.epoch and now = m.freshness.last_mono in
+  Attention_reads.worse
+    (Work_store.attention_queue_reads ~epoch ~now m.work)
+    (Attention_reads.of_sources
+       [
+         Attention_reads.source ~epoch ~now m.work.schedules;
+         Attention_reads.source ~epoch ~now m.runtime.lane_addon_asks;
+         Attention_reads.source ~epoch ~now m.fleet.fleet_reading;
+       ])
+
 let attention_panel_height (m : Model.t) ~max_rows =
   let n = Attention.count m.attention in
   if n = 0 then 1 else Int.min max_rows (Int.max 4 (n + 2))
@@ -912,48 +925,7 @@ let render_attention_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       (* Sleek 1-line strip with Left_rail — honest about failed/degraded/loading/unreported *)
       let bg = Color.of_rgb theme.surface_1 in
       let whisper_st = Typography.whisper ~bg theme in
-      let goals_read = Work_store.goals_read model.work in
-      let any_failed =
-        Observed.is_failed model.work.asks
-        || Observed.is_failed model.work.tool_approvals
-        || Observed.is_failed model.work.gate_pending
-        || Observed.is_failed goals_read
-        || Observed.is_failed model.work.schedules
-        || Observed.is_failed model.runtime.lane_addon_asks
-        || Observed.is_failed model.fleet.fleet_reading
-      in
-      let any_loading =
-        Observed.is_loading model.work.asks
-        || Observed.is_loading model.work.tool_approvals
-        || Observed.is_loading model.work.gate_pending
-        || Observed.is_loading goals_read
-        || Observed.is_loading model.work.schedules
-        || Observed.is_loading model.runtime.lane_addon_asks
-        || Observed.is_loading model.fleet.fleet_reading
-      in
-      let any_stale =
-        Observed.is_stale model.work.asks
-        || Observed.is_stale model.work.tool_approvals
-        || Observed.is_stale model.work.gate_pending
-        || Observed.is_stale goals_read
-        || Observed.is_stale model.work.schedules
-        || Observed.is_stale model.runtime.lane_addon_asks
-        || Observed.is_stale model.fleet.fleet_reading
-      in
-      let is_settled obs =
-        match obs with
-        | Observed.Value _ | Observed.Absent -> true
-        | Observed.Loading _ | Observed.Unreported | Observed.Failed _ -> false
-      in
-      let all_observed =
-        is_settled model.work.asks
-        && is_settled model.work.tool_approvals
-        && is_settled model.work.gate_pending
-        && is_settled goals_read
-        && is_settled model.work.schedules
-        && is_settled model.runtime.lane_addon_asks
-        && is_settled model.fleet.fleet_reading
-      in
+      let reads = attention_strip_reads model in
       let now_unix = model.freshness.last_wall_unix in
       let overdue_or_failed_scheds =
         List.fold_left
@@ -998,8 +970,10 @@ let render_attention_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         | Some r -> r.operator_action_required
         | None -> false
       in
-      let tone, pill_txt =
-        if any_failed then
+      (* What the reads say on their own, when nothing below outranks it. *)
+      let reads_pill =
+        match reads with
+        | Attention_reads.Some_failed ->
           ( Theme.Status_critical
           , Say.resolve lang
               (Say.make
@@ -1007,83 +981,92 @@ let render_attention_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                         (Glyph.to_utf8 Glyph.Live_failing))
                  ~en:(Printf.sprintf "%s Attention fetch failed"
                         (Glyph.to_utf8 Glyph.Live_failing))) )
-        else
-          match model.fleet.fleet_degradation with
-          | Some deg ->
+        | Attention_reads.Some_loading ->
+          ( Theme.Status_active
+          , Say.resolve lang
+              (Say.make
+                 ~ko:(Printf.sprintf "%s 확인 대기 불러오는 중..."
+                        (Glyph.to_utf8 Glyph.Transport_reconnecting))
+                 ~en:(Printf.sprintf "%s Loading attention queue..."
+                        (Glyph.to_utf8 Glyph.Transport_reconnecting))) )
+        | Attention_reads.Some_unreported ->
+          ( Theme.Status_historical
+          , Say.resolve lang
+              (Say.make
+                 ~ko:(Printf.sprintf "%s 확인 대기 미관측"
+                        (Glyph.to_utf8 Glyph.Missing_unreported))
+                 ~en:(Printf.sprintf "%s Attention not yet loaded"
+                        (Glyph.to_utf8 Glyph.Missing_unreported))) )
+        | Attention_reads.(Some_stale | Some_rereading | Some_reread_failed) ->
+          ( Theme.Status_attention
+          , Say.resolve lang
+              (Say.make
+                 ~ko:(Printf.sprintf "%s 확인 대기 갱신 지연"
+                        (Glyph.to_utf8 Glyph.Transport_stale))
+                 ~en:(Printf.sprintf "%s Attention data stale"
+                        (Glyph.to_utf8 Glyph.Transport_stale))) )
+        | Attention_reads.Whole ->
+          ( Theme.Status_ok
+          , Say.resolve lang
+              (Say.make
+                 ~ko:(Printf.sprintf "%s 확인 대기 없음 %s 0건"
+                        (Glyph.to_utf8 Glyph.Live_healthy)
+                        (Glyph.to_utf8 Glyph.Separator_dot))
+                 ~en:(Printf.sprintf "%s All clear %s 0 pending"
+                        (Glyph.to_utf8 Glyph.Live_healthy)
+                        (Glyph.to_utf8 Glyph.Separator_dot))) )
+      in
+      let tone, pill_txt =
+        match reads, model.fleet.fleet_degradation with
+        | Attention_reads.Some_failed, (Some _ | None) -> reads_pill
+        | ( Attention_reads.(
+              ( Whole | Some_rereading | Some_stale | Some_reread_failed
+              | Some_unreported | Some_loading ))
+          , Some deg ) ->
+            ( Theme.Status_attention
+            , Say.resolve lang
+                (Say.make
+                   ~ko:(Printf.sprintf "%s 플릿 저하: %s"
+                          (Glyph.to_utf8 Glyph.Action_required) deg.reason)
+                   ~en:(Printf.sprintf "%s Fleet degraded: %s"
+                          (Glyph.to_utf8 Glyph.Action_required) deg.reason)) )
+        | ( Attention_reads.(
+              ( Whole | Some_rereading | Some_stale | Some_reread_failed
+              | Some_unreported | Some_loading ))
+          , None ) ->
+            if open_addon_asks > 0 || overdue_or_failed_scheds > 0 then
+              let parts =
+                List.filter_map Fun.id
+                  [
+                    (if open_addon_asks > 0 then
+                       Some
+                         (Say.resolve lang
+                            (Say.make
+                               ~ko:(Printf.sprintf "애드온 질문 %d건" open_addon_asks)
+                               ~en:(Printf.sprintf "%d addon asks" open_addon_asks)))
+                     else None);
+                    (if overdue_or_failed_scheds > 0 then
+                       Some
+                         (Say.resolve lang
+                            (Say.make
+                               ~ko:(Printf.sprintf "일정 경고 %d건" overdue_or_failed_scheds)
+                               ~en:(Printf.sprintf "%d schedule alerts" overdue_or_failed_scheds)))
+                     else None);
+                  ]
+              in
+              ( Theme.Status_attention
+              , Printf.sprintf "%s %s"
+                  (Glyph.to_utf8 Glyph.Action_required)
+                  (String.concat Typography.sep_dot parts) )
+            else if fleet_action_required then
               ( Theme.Status_attention
               , Say.resolve lang
                   (Say.make
-                     ~ko:(Printf.sprintf "%s 플릿 저하: %s"
-                            (Glyph.to_utf8 Glyph.Action_required) deg.reason)
-                     ~en:(Printf.sprintf "%s Fleet degraded: %s"
-                            (Glyph.to_utf8 Glyph.Action_required) deg.reason)) )
-          | None ->
-              if open_addon_asks > 0 || overdue_or_failed_scheds > 0 then
-                let parts =
-                  List.filter_map Fun.id
-                    [
-                      (if open_addon_asks > 0 then
-                         Some
-                           (Say.resolve lang
-                              (Say.make
-                                 ~ko:(Printf.sprintf "애드온 질문 %d건" open_addon_asks)
-                                 ~en:(Printf.sprintf "%d addon asks" open_addon_asks)))
-                       else None);
-                      (if overdue_or_failed_scheds > 0 then
-                         Some
-                           (Say.resolve lang
-                              (Say.make
-                                 ~ko:(Printf.sprintf "일정 경고 %d건" overdue_or_failed_scheds)
-                                 ~en:(Printf.sprintf "%d schedule alerts" overdue_or_failed_scheds)))
-                       else None);
-                    ]
-                in
-                ( Theme.Status_attention
-                , Printf.sprintf "%s %s"
-                    (Glyph.to_utf8 Glyph.Action_required)
-                    (String.concat Typography.sep_dot parts) )
-              else if fleet_action_required then
-                ( Theme.Status_attention
-                , Say.resolve lang
-                    (Say.make
-                       ~ko:(Printf.sprintf "%s 운영자 확인 필요 (플릿 신호)"
-                              (Glyph.to_utf8 Glyph.Action_required))
-                       ~en:(Printf.sprintf "%s Operator attention required"
-                              (Glyph.to_utf8 Glyph.Action_required))) )
-              else if any_loading && not all_observed then
-                ( Theme.Status_active
-                , Say.resolve lang
-                    (Say.make
-                       ~ko:(Printf.sprintf "%s 확인 대기 불러오는 중..."
-                              (Glyph.to_utf8 Glyph.Transport_reconnecting))
-                       ~en:(Printf.sprintf "%s Loading attention queue..."
-                              (Glyph.to_utf8 Glyph.Transport_reconnecting))) )
-              else if not all_observed then
-                ( Theme.Status_historical
-                , Say.resolve lang
-                    (Say.make
-                       ~ko:(Printf.sprintf "%s 확인 대기 미관측"
-                              (Glyph.to_utf8 Glyph.Missing_unreported))
-                       ~en:(Printf.sprintf "%s Attention not yet loaded"
-                              (Glyph.to_utf8 Glyph.Missing_unreported))) )
-              else if any_stale then
-                ( Theme.Status_attention
-                , Say.resolve lang
-                    (Say.make
-                       ~ko:(Printf.sprintf "%s 확인 대기 갱신 지연"
-                              (Glyph.to_utf8 Glyph.Transport_stale))
-                       ~en:(Printf.sprintf "%s Attention data stale"
-                              (Glyph.to_utf8 Glyph.Transport_stale))) )
-              else
-                ( Theme.Status_ok
-                , Say.resolve lang
-                    (Say.make
-                       ~ko:(Printf.sprintf "%s 확인 대기 없음 %s 0건"
-                              (Glyph.to_utf8 Glyph.Live_healthy)
-                              (Glyph.to_utf8 Glyph.Separator_dot))
-                       ~en:(Printf.sprintf "%s All clear %s 0 pending"
-                              (Glyph.to_utf8 Glyph.Live_healthy)
-                              (Glyph.to_utf8 Glyph.Separator_dot))) )
+                     ~ko:(Printf.sprintf "%s 운영자 확인 필요 (플릿 신호)"
+                            (Glyph.to_utf8 Glyph.Action_required))
+                     ~en:(Printf.sprintf "%s Operator attention required"
+                            (Glyph.to_utf8 Glyph.Action_required))) )
+            else reads_pill
       in
       let pill_st = Typography.status ~bg ~bold:true theme tone in
       Cell_grid.fill_rect ~clip:rect grid ~rect ~style:pill_st ();
@@ -1103,6 +1086,45 @@ let render_attention_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         Say.resolve lang
           (Say.make ~ko:"운영자 확인 필요" ~en:"Human Attention")
       in
+      (* The count is of the rows that were read: "3" alone would read as all
+         there is. The card's bottom line says which read is missing or
+         behind, and the badge turns critical when a read failed. The words
+         are not in the badge: there they would take the header's width from
+         the key hints.
+
+         A value that is being read again says nothing. A change behind the
+         queue passes through that state until its read answers, and a read
+         that does not answer fails at its deadline and is named then. A
+         value left waiting on a read of an earlier epoch counts as aged, and
+         so does one whose answer a second notice had already overtaken,
+         until the read sent for that notice answers. *)
+      let reads =
+        Work_store.attention_queue_reads ~epoch:model.epoch
+          ~now:model.freshness.last_mono model.work
+      in
+      let badge_tone =
+        match Attention_reads.weight reads with
+        | Attention_reads.Quiet | Attention_reads.Noted -> Theme.Status_attention
+        | Attention_reads.Alarming -> Theme.Status_critical
+      in
+      let reads_note =
+        match reads with
+        | Attention_reads.(Whole | Some_rereading) -> None
+        | Attention_reads.Some_stale ->
+            Some (Say.make ~ko:"일부 갱신 지연" ~en:"some data stale")
+        | Attention_reads.Some_unreported ->
+            Some (Say.make ~ko:"일부 미관측" ~en:"some not yet loaded")
+        | Attention_reads.Some_loading ->
+            Some (Say.make ~ko:"일부 불러오는 중" ~en:"some still loading")
+        | Attention_reads.Some_reread_failed ->
+            Some
+              (Say.make ~ko:"일부 갱신 실패 · 마지막으로 읽은 목록"
+                 ~en:"some refreshes failed · showing the last read")
+        | Attention_reads.Some_failed ->
+            Some
+              (Say.make ~ko:"일부 조회 실패 · 목록이 전부가 아닐 수 있음"
+                 ~en:"some reads failed · the list may be incomplete")
+      in
       let badge : Card.badge =
         {
           glyph = Some Glyph.Action_required;
@@ -1111,7 +1133,7 @@ let render_attention_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               (Say.make
                  ~ko:(Printf.sprintf "%d건" n)
                  ~en:(Printf.sprintf "%d live" n));
-          tone = Some Theme.Status_attention;
+          tone = Some badge_tone;
         }
       in
       let hotkey =
@@ -1129,6 +1151,7 @@ let render_attention_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             (Card.default_spec ~title) with
             badge = Some badge;
             hotkey = Some hotkey;
+            footer_hint = Option.map (Say.resolve lang) reads_note;
             focused = pane_focused;
             elevated = true;
           }

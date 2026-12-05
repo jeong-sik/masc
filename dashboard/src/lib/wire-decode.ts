@@ -159,3 +159,23 @@ export function expectOptionalStringArrayField(
 ): readonly string[] {
   return expectStringElements(expectOptionalArrayField<unknown>(record, field, context), field, context)
 }
+
+/** A code the server sent, read against the codes this build knows. */
+export type CodeRead<K extends string> =
+  | { readonly kind: 'known'; readonly code: K }
+  /** Sent, but no code this build knows. A screen shows `raw` as it came,
+   *  never a known state in its place. */
+  | { readonly kind: 'unknown'; readonly raw: string }
+  /** Not sent, null, or blank. */
+  | { readonly kind: 'absent' }
+
+/** Reads `raw` as one of `known`. A value that is not text is unknown too,
+ *  and keeps its JSON form as its raw text. */
+export function readCode<K extends string>(raw: unknown, known: readonly K[]): CodeRead<K> {
+  if (raw === undefined || raw === null) return { kind: 'absent' }
+  if (typeof raw !== 'string') return { kind: 'unknown', raw: JSON.stringify(raw) }
+  const text = raw.trim()
+  if (text === '') return { kind: 'absent' }
+  const code = known.find((candidate) => candidate === text)
+  return code === undefined ? { kind: 'unknown', raw: text } : { kind: 'known', code }
+}

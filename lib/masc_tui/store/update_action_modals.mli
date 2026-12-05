@@ -10,8 +10,8 @@
     here are [Cmd.Http_get].
 
     Functions that go through [Update_nav.open_inline_modal] ask [Rbac_policy]
-    before the form opens. The others build the form themselves and do not
-    ask. [Update_nav.submit_inline_modal] asks for every inline form when it
+    before the form opens. The others build the form themselves and do not ask.
+    [Update_nav_submit.submit_inline_modal] asks for every inline form when it
     is submitted. *)
 
 open Masc_tui_core

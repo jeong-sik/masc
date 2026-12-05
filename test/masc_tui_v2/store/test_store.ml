@@ -19274,10 +19274,10 @@ let test_ux_sweep_12_fixes () =
     | None -> Alcotest.fail "expected rejection form with current data"
   in
   let ready = { opened with inline_modal = Some typed } in
-  let _, reject_current = Update_nav.submit_inline_modal ~now:t0 ready in
+  let _, reject_current = Update_nav_submit.submit_inline_modal ~now:t0 ready in
   Alcotest.(check int) "a current rejection still sends the POST" 1 (List.length reject_current);
   let waiting = { ready with work = Work_store.invalidate_verifications ready.work } in
-  let _, reject_stale = Update_nav.submit_inline_modal ~now:t0 waiting in
+  let _, reject_stale = Update_nav_submit.submit_inline_modal ~now:t0 waiting in
   Alcotest.(check int) "an open rejection form rechecks shelf life" 0 (List.length reject_stale);
   (* 9f. Finding #8: Goal_dive [h] prioritizes selected task's hash over first task *)
   let hash_tk1 =
@@ -24554,7 +24554,7 @@ let test_skill_mutation_reference () =
     | None -> Alcotest.fail "skill form did not open"
     | Some form ->
         let typed = Model.modal_update_active_field (fun _ -> text) form in
-        let _, cmds = Update_nav.submit_inline_modal ~now { opened with inline_modal = Some typed } in
+        let _, cmds = Update_nav_submit.submit_inline_modal ~now { opened with inline_modal = Some typed } in
         Cmd.flatten cmds
   in
   let mutations m reference =
@@ -30965,7 +30965,7 @@ let () =
                 }
               in
               let m_bad_after, bad_cmds =
-                Update_nav.submit_inline_modal ~now:t0 m_bad_confirm
+                Update_nav_submit.submit_inline_modal ~now:t0 m_bad_confirm
               in
               Alcotest.(check int) "mismatched confirm sends no POST" 0
                 (List.length bad_cmds);
@@ -30983,7 +30983,7 @@ let () =
                 }
               in
               let _m_ok_after, ok_cmds =
-                Update_nav.submit_inline_modal ~now:t0 m_good_confirm
+                Update_nav_submit.submit_inline_modal ~now:t0 m_good_confirm
               in
               Alcotest.(check bool) "exact keeper confirmation posts shutdown" true
                 (List.exists
@@ -31048,7 +31048,7 @@ let () =
                 Option.map (Model.modal_field_raw_value ~key:"text") m.inline_modal
               in
               let submit m expected_text =
-                let next, cmds = Update_nav.submit_inline_modal ~now:t0 m in
+                let next, cmds = Update_nav_submit.submit_inline_modal ~now:t0 m in
                 match Cmd.flatten cmds with
                 | [ Cmd.Http_post
                       { req = Cmd.Post_keeper_operator_note
@@ -31143,7 +31143,7 @@ let () =
                 (Some "") (field before_save);
               Alcotest.(check bool) "the shared observation remains stale during a single save" true
                 (last_read before_save && shared ~keeper:"alpha" before_save = Some note.text);
-              let still_pending, cmds = Update_nav.submit_inline_modal ~now:t0 before_save in
+              let still_pending, cmds = Update_nav_submit.submit_inline_modal ~now:t0 before_save in
               Alcotest.(check bool) "Enter on a waiting editor preserves its owner and emits no write" true
                 (cmds = [] && match still_pending.inline_modal with
                  | Some { note_prefill_id = Some id; error = None; submitting = false; _ } -> Int.equal id pending_id
@@ -31951,7 +31951,7 @@ let () =
               (* /skill delete opens 2-step confirmation modal; requires DELETE *)
               let m_del, _ = run_slash m1 "/skill delete ocaml-coding" in
               let m_del_bad, cmds_del_bad =
-                Update_nav.submit_inline_modal ~now:t0 m_del
+                Update_nav_submit.submit_inline_modal ~now:t0 m_del
               in
               Alcotest.(check bool) "Skill_delete_confirm rejects blank" false
                 (List.exists
@@ -31973,7 +31973,7 @@ let () =
                 | None -> Alcotest.fail "expected Skill_delete_confirm modal"
               in
               let _, cmds_del_ok =
-                Update_nav.submit_inline_modal ~now:t0 m_del_typed
+                Update_nav_submit.submit_inline_modal ~now:t0 m_del_typed
               in
               Alcotest.(check bool)
                 "Skill_delete_confirm emits Delete_skill_editor on DELETE" true

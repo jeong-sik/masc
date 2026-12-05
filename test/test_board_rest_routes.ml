@@ -1574,7 +1574,7 @@ let test_sub_board_update_description_keep_clear_reject () =
 
 (* Multi-account RBAC covers sub-board reads: anonymous -> 401, Player/Service -> 403,
    Human Worker/Admin -> 200. *)
-let test_sub_board_reads_require_auth_in_strict_mode () =
+let test_sub_board_reads_require_auth () =
   with_authenticated_activity_router
     ~prefix:"sub-board-http-strict-read-"
   @@ fun ~fx ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor ~admin_get ~admin_post:_ ~worker ~worker_actor:_ ->
@@ -2262,8 +2262,8 @@ let () =
             test_sub_board_update_empty_members_clears_non_owners
         ; test_case "sub-board update keeps, clears and rejects the description" `Quick
             test_sub_board_update_description_keep_clear_reject
-        ; test_case "sub-board reads follow strict auth" `Quick
-            test_sub_board_reads_require_auth_in_strict_mode
+        ; test_case "sub-board reads need a credential" `Quick
+            test_sub_board_reads_require_auth
         ; test_case "context inference uses typed Owner receipt and authenticated actor" `Quick
             test_board_context_inference_uses_current_owner_contract_and_actor
         ; test_case

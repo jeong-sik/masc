@@ -257,12 +257,12 @@ let each_kind_of_route_judges_the_request () =
         , Route_access.Always_public
         , request (Bearer legacy)
         , refused G.Legacy_credential_forbidden )
-      ; ( "open when strict, Admin session"
-        , Route_access.Public_read Route_access.Open_when_strict
+      ; ( "ready read for anyone, Admin session"
+        , Route_access.Ready_read Route_access.Anyone
         , request (Cookie c.admin_session)
         , "admin by session-admin" )
-      ; ( "credential when strict, nothing"
-        , Route_access.Public_read Route_access.Credential_when_strict
+      ; ( "ready read for the signed in, nothing"
+        , Route_access.Ready_read Route_access.Signed_in
         , request Nothing
         , refused G.Credential_required )
       ; "read, nothing", Route_access.Read_auth, request Nothing, refused G.Credential_required

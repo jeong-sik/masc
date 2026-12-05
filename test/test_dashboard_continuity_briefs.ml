@@ -261,7 +261,7 @@ let test_unreadable_row_does_not_change_the_others () =
   check string "the unreadable row is critical" "critical" (state_of (row_of "beta"))
 
 (* RFC keeper-events-reach-their-readers D5. A Member reads the execution route
-   ([Public_read]), and only an Admin session reads an Operator Keeper's private
+   ([Ready_read_signed_in]), and only an Admin session reads an Operator Keeper's private
    fields. The operator view row this row is built from carries them for an
    Operator Keeper, so the row leaves them out whatever it is given. *)
 let test_row_carries_no_private_field () =

@@ -36,8 +36,10 @@ type apple_state =
   | Apple_state_unreported
 (** What one Apple listing row says its container is doing, from
     [status.state]. A state other than running or stopped is kept as written.
-    The state is read for display: it never filters a row or decides a
-    guest's presence. *)
+    The state never filters a row or decides a guest's presence here. The
+    listing probe ([Keeper_sandbox_microvm_listing]) reads the same state to
+    tell a live guest from one that is not, so a change to this reading
+    changes that probe as well as the screens. *)
 
 val apple_state_of_row : (string * Yojson.Safe.t) list -> apple_state
 (** The state one listing row's fields report. *)

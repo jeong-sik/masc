@@ -54,8 +54,9 @@ type apple_state = Keeper_microvm_inventory_json.apple_state =
   | Apple_stopped
   | Apple_other_state of string
   | Apple_state_unreported
-(** What the listing row says the container is doing. Read for display; it
-    never decides [presence]. *)
+(** What the listing row says the container is doing. It never decides
+    [presence]; the listing probe reads the same state to tell a live guest
+    from one that is not. *)
 
 type t = Keeper_microvm_inventory_json.t
 (** Validated complete unfiltered inventory. This read-only observation is not

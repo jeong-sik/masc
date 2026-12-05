@@ -373,9 +373,9 @@ module Comment_page : sig
       named no start, and the empty page of [comment_tail=0]; [Tail] is the
       same page when the caller asked for the newest [comment_tail] comments
       by name; [After_comment] starts right after the named comment, wherever
-      it sits on this read. [Latest] and [Tail] cut the same page. They differ
-      in what the caller said: [Latest] names no place in the thread, [Tail]
-      names the end of it. *)
+      it sits on this read. Under the same [fits], [Latest] and [Tail] cut the
+      same page. They differ in what the caller said: [Latest] names no place
+      in the thread, [Tail] names the end of it. *)
   type start =
     | From_offset of int
     | Latest
@@ -496,10 +496,12 @@ module Comment_page : sig
       page may then hold fewer items than would fit, never more. *)
 
   val same_page : request -> request -> bool
-  (** Whether {!select} cuts the same page of one thread for both requests:
-      the same start and [limit], where [Latest] and [Tail] count as the same
-      start. Two selections are compared with it, not with [=], which also
-      tells [Latest] from [Tail]. *)
+  (** Whether {!select}, given the same [fits], cuts the same page of one
+      thread for both requests: the same start and [limit], where [Latest]
+      and [Tail] count as the same start. Two selections are compared with
+      it, not with [=], which also tells [Latest] from [Tail]. A reader whose
+      [fits] depends on the start, as the board tool's does through the post
+      block, can still get different pages for the two. *)
 
   (** Where a page sits in its thread. Both reading surfaces return it, and a
       caller reads it back without parsing the page's text. *)

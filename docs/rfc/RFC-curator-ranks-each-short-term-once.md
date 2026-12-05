@@ -73,7 +73,7 @@ related: ["curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside", "#572
 - 두 비교는 같은 범위를 본다. SQLite `LIKE` 와 `contains_substring_ci` 는 둘 다 ASCII 만 대소문자를 무시한다. 단어 경계는 `LIKE` 가 보지 않고 OCaml 만 본다. 그래서 `LIKE` 에 걸린 행은 OCaml 판정의 상위 집합이다.
 - 표는 같은 `contains_query_term_ci` 로 같은 판정을 미리 해 둔 것이다. 그래서 남는 행과 점수가 같다.
 - Python 대리에서 무작위 질의 8개의 상위 31개가 모두 같았다. 독립 리뷰가 옛 OCaml 경로와 새 경로를 실제 sqlite3 로 나란히 돌린 무작위 질의 33,600개에서도 행·점수·순서의 차이가 0건이었다.
-- 같다는 말은 claim 이 유효한 UTF-8 이고 NUL 이 없을 때다. SQLite `LIKE` 는 NUL 에서 글을 끊고 code point 로 비교한다. `contains_query_term_ci` 는 바이트로 비교한다. 그래서 NUL 이나 깨진 UTF-8 이 든 claim 은 옛 경로에서 걸러지고 새 경로에서 남을 수 있다. 측정한 설치의 claim 9,205개에는 둘 다 없었다.
+- 옛 경로와 같다는 말은 claim 이 유효한 UTF-8 이고 NUL 이 없을 때다. SQLite `LIKE` 는 NUL 에서 글을 끊고 code point 로 비교한다. `contains_query_term_ci` 는 바이트로 비교한다. 그래서 NUL 이나 깨진 UTF-8 이 든 claim 은 옛 경로에서 걸러지고 새 경로에서 남을 수 있다. 측정한 설치의 claim 9,205개에는 둘 다 없었다.
 - 짧은 낱말이 약 1,000개를 넘는 질의는 옛 경로에서 SQLite 식 깊이 한도로 실패했다. 새 경로는 `LIKE` 를 쓰지 않아 답한다.
 
 ### 3.4 고른 이유와 다른 길
@@ -85,16 +85,25 @@ related: ["curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside", "#572
 | trigram 낱말이 있으면 짧은 낱말을 버리기 | `LIKE` 와 비교가 모두 사라진다 | 이웃 순위가 바뀐다. 짧은 낱말만 겹치는 이웃이 빠지고 점수 순서도 바뀐다. 품질 판단이 따로 필요하다 |
 | 첫 묶음에서 전부를 순위 매기지 않기 | 첫 호출이 빨라진다 | `frame:max_int` 전제(큐레이터 RFC §1.2)를 바꾼다. 묶음 크기를 정할 숫자가 필요해진다 |
 
-### 3.5 바꾸지 않는 것
+### 3.5 영구 색인도 같은 판정으로
+
+Keeper 검색의 영구 색인(`search_persistent`, `rank_persistent_for_facts`)도 짧은 낱말을 `LIKE` 로 거르지 않는다.
+그 Keeper 의 행을 읽어 같은 `contains_query_term_ci` 로 판정한다. 표는 두지 않는다. 질의가 하나라 낱말마다 한 번 훑는 것과 같다.
+
+- 두 색인이 어떤 claim 바이트에서도 같은 답을 낸다. 메모리 안 색인만 바꾸면 NUL·깨진 UTF-8 claim 에서 둘이 갈린다. `rank_persistent_for_facts` 는 영구 색인이 답하지 못하면 메모리 안 색인으로 넘어가므로, 갈리면 같은 사실에 다른 답이 나온다.
+- 짧은 낱말이 약 1,000개를 넘는 질의도 영구 색인에서 답한다.
+- 한 Keeper 의 행(수백 개)을 질의마다 읽는다. `LIKE` 도 같은 행을 훑었다.
+
+### 3.6 바꾸지 않는 것
 
 - 큐레이터의 묶음 크기, 좁히기, 거절 처리.
 - `compile_query` 의 3글자 경계와 `contains_query_term_ci` 의 규칙.
-- Keeper 검색의 영구 색인(`search_persistent`, `rank_persistent_for_facts`). 이 길은 `LIKE` 를 그대로 쓴다. 메모리 안 색인의 `rank`·`rank_by`·`rank_many` 는 같은 `search` 를 지나며 부를 때마다 표를 새로 만든다. 질의가 하나면 표를 만들며 훑는 양이 `LIKE` 가 훑던 양과 같아서 얻는 것도 잃는 것도 거의 없다.
+- 메모리 안 색인의 `rank`·`rank_by`·`rank_many` 는 같은 `search` 를 지나며 부를 때마다 표를 새로 만든다. 질의가 하나면 표를 만들며 훑는 양이 `LIKE` 가 훑던 양과 같아서 얻는 것도 잃는 것도 거의 없다.
 
 ## 4. 확인 방법
 
 - 시험. 짧은 낱말과 trigram 낱말이 섞인 질의, 짧은 낱말만 있는 질의, 같은 낱말이 두 번 든 질의, 「RC」·「SRC」 같은 경계 낱말을 fixture 로 둔다.
-  - 아직 `LIKE` 를 쓰는 영구 색인과 새 메모리 안 색인이 같은 facts 에 같은 claim·점수·순서를 내는지 본다.
+  - 영구 색인과 메모리 안 색인이 같은 facts 에 같은 claim·점수·순서를 내는지 본다. 짧은 낱말 1,001개 질의도 둘 다 답하는지 본다.
   - 한 `with_excluding_owners` 안에서 여러 질의가 표를 나눠 써도 각 질의가 혼자 돌 때와 같은 답을 내는지 본다.
 - 운영. 배포 뒤 다시 띄우고, 큐레이터 레인의 첫 모델 호출이 exact lane 기록에 남는지 본다. #57294 의 닫는 조건이다.
 

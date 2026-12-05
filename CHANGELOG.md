@@ -1,5 +1,24 @@
 ## [Unreleased]
 
+## [0.83.34] - 2026-12-05
+
+### Removed
+
+- The execution dashboard payload no longer carries `worker_support_briefs` and `offline_worker_briefs`, and the project snapshot no longer carries `execution.summary.worker_alerts` or counts it in the `autonomy_reliability` pillar. No dashboard or TUI screen read them; they were visible only in the Pulse raw JSON inspector, which prints the payload as it is. The execution refresh no longer reads messages in light mode or wakes at agent signal thresholds (#57239).
+- The `MASC_DASHBOARD_SIGNAL_LIVE_SEC`, `MASC_DASHBOARD_SIGNAL_QUIET_SEC` and `MASC_DASHBOARD_SIGNAL_STALE_SEC` settings are gone. Nothing has read them since the worker rows left the execution payload (#57239), so setting them had no effect. They no longer appear in the config snapshot, and a malformed value in one of them no longer raises a configuration error (#57242).
+
+### Fixed
+
+- The dashboard keeps the last Keeper costs it read when a refresh fails with a retryable error (a 5xx, a timeout, a dropped connection). Pulse's Spend and Turns cards and the Runtime Efficiency table show those figures with the note 「마지막 조회 · 갱신 실패」 and the error. Before, the figures were dropped: the Spend card fell back to unreported spend and the Efficiency table lost its cost columns. A first read that fails now shows as a failure, where the Spend card said unreported spend and an empty Efficiency table said no Keeper costs were recorded (#57236).
+- The server folds the allocation profile's waiting events into its tables every 30 seconds. Before, only reading `GET /api/v1/diagnostics/memprof` did, so an unread profile filled its event stack, stopped tracking new blocks, and reported less live memory afterwards (#57238).
+- A Keeper execution receipt for a turn that ended on an internal error or an accept rejection reads `retry_later` instead of `fail_open_next_runtime` when no retry lane is on it. Nothing was lined up on another runtime for such a turn, and a provider failure in the same position already read `retry_later`. The reason is unchanged and neither value pages an operator. Receipts already stored keep the label they were written with (#57243).
+
+### Internal
+
+- The dashboard no longer declares execution response types, placeholders and parsers that no screen reads: the worker row fields, the signal-truth and evidence-source unions with their parsers, and the `priority_queue`, `worker_briefs`, `summary` and `done_tasks` fields the server does not send (#57240).
+- A Pulse KPI test no longer fails when the clock moves to the next millisecond between its two card builds; it compares the value the card shows instead of the whole value object (#57241).
+- Move the TUI inline action overlay out of `overlays.ml` into its own module, `overlay_inline_action.ml`: a 1,203-line section holding five top-level items, bodies unchanged. `overlays.ml` goes from 4,767 to 3,565 lines and its dispatcher calls `Overlay_inline_action.render_inline_action_modal`. The new module repeats the one-line `caps` alias so that the moved lines stay as they were (#57244).
+
 ## [0.83.33] - 2026-12-04
 
 ### Added

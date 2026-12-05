@@ -57,7 +57,14 @@
     request waits in the owner's operation queue, which no round reads; the
     same block says how many are queued each time that count rises
     (docs/rfc/RFC-backlog-never-preempts-a-running-turn.md, 3.5). It is
-    produced only on those rounds of an Agent Core turn. *)
+    produced only on those rounds of an Agent Core turn.
+
+    [Meter] is one line of the Keeper's own readings: which provider request
+    of its turn this is, the previous request's input size, this turn's
+    tokens and cost, and the time since the turn began
+    ([Keeper_turn_meter]). A Keeper whose TOML sets no [keeper.meter] has
+    none. It is produced only on an Agent Core attempt
+    (docs/rfc/RFC-keeper-sees-a-meter-each-step.md). *)
 
 type t =
   | Keeper_instructions
@@ -75,6 +82,7 @@ type t =
   | Operator_note
   | Skill_compositions
   | Arrived_stimuli
+  | Meter
 
 val equal : t -> t -> bool
 val to_string : t -> string
@@ -119,6 +127,9 @@ val cache_rank : t -> int
     its turn and so changes on every turn. The canary measures both and the
     ranks follow.
 
+    [meter] changes on every request, so it sits last but for
+    [operator_note]: the operator stays the newest thing in the assembly.
+
     Equal ranks keep their assembly order, so this decides only what the
     measurement decided. A new constructor must choose a rank here; the
     exhaustive match is what makes that a decision rather than an accident. *)
@@ -160,6 +171,11 @@ val injected_on_post_tool_round : t -> bool
     listed on the first round after it arrives and never again in that turn,
     and a count of waiting chat requests is told again only when it rises.
 
+    [Meter] answers [true]: it is a new reading on each request, not state
+    told again. Whether a round that follows tool results carries it is the
+    Keeper's [keeper.meter] setting, which the assembly reads; this answer
+    only lets it ride.
+
     [Temporal_summary] is one of those first-round blocks for the same
     reason, so the clock a Keeper reads is the one rendered for its turn's
     first provider request: a round that follows tool results carries no
@@ -191,7 +207,8 @@ val resent_when_held : t -> bool
     the observation bytes and is delivered independently.
 
     [Arrived_stimuli] answers [false]: an official-client resume never carries
-    it, so the answer only completes the match.
+    it, so the answer only completes the match. [Meter] answers [false] for
+    the same reason: it is produced only on an Agent Core attempt.
 
     [Recalled_memory_status] answers [true]: each turn's line names its own
     turn, so an unchanged copy is still a new line, and the session reads the

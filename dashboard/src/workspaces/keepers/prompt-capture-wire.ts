@@ -27,6 +27,7 @@ export const PROMPT_BLOCK_IDS = [
   'operator_note',
   'skill_compositions',
   'arrived_stimuli',
+  'meter',
 ] as const
 
 export const PROMPT_CAPTURE_SCHEMA = 'masc.prompt-capture.v1' as const

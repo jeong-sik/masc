@@ -531,6 +531,31 @@ let test_the_operator_note_stays_last () =
     (Block_id.cache_rank Block_id.Operator_note)
 ;;
 
+(* The meter changes on every request, so a block behind it would be re-billed
+   on every request too. Only the operator speaking comes after it. *)
+let test_the_meter_sits_behind_every_block_but_the_operator_note () =
+  List.iter
+    (fun block ->
+      match block with
+      | Block_id.Meter | Block_id.Operator_note -> ()
+      | Block_id.Keeper_instructions | Block_id.Dynamic_context | Block_id.Active_goals
+      | Block_id.Direct_input_source | Block_id.Completion_authority
+      | Block_id.Goals_awaiting_proof | Block_id.Constitution_amendments
+      | Block_id.Temporal_summary | Block_id.Memory_os_recall
+      | Block_id.Librarian_working_context | Block_id.Recalled_memory
+      | Block_id.Recalled_memory_status | Block_id.Skill_compositions
+      | Block_id.Arrived_stimuli ->
+        Alcotest.(check bool)
+          (Printf.sprintf "%s is assembled before the meter" (Block_id.to_string block))
+          true
+          (Block_id.cache_rank block < Block_id.cache_rank Block_id.Meter))
+    Block_id.all_known;
+  Alcotest.(check bool)
+    "the meter is assembled before an operator note"
+    true
+    (Block_id.cache_rank Block_id.Meter < Block_id.cache_rank Block_id.Operator_note)
+;;
+
 let test_secrets_are_redacted_before_persistence () =
   with_workspace (fun config ->
     let synthetic_token = "ghp_" ^ String.make 36 'a' in
@@ -598,6 +623,8 @@ let () =
             test_the_direct_input_source_follows_the_goal_snapshot
         ; Alcotest.test_case "the operator note stays last" `Quick
             test_the_operator_note_stays_last
+        ; Alcotest.test_case "the meter sits behind every block but the operator note" `Quick
+            test_the_meter_sits_behind_every_block_but_the_operator_note
         ] )
     ]
 ;;

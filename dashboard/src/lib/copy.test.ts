@@ -50,7 +50,7 @@ describe('dashboard copy SSOT (lib/copy.ts)', () => {
     expect(currentUiLang()).toBe('ko')
   })
 
-  it('covers all 15 closed Prompt_block_id entries with non-empty KO and EN labels', () => {
+  it('covers all 16 closed Prompt_block_id entries with non-empty KO and EN labels', () => {
     expect(Object.keys(PROMPT_BLOCK_COPY).sort()).toEqual([...PROMPT_BLOCK_IDS].sort())
     for (const id of PROMPT_BLOCK_IDS) {
       expect(tPromptBlock(id, 'ko').length).toBeGreaterThan(0)

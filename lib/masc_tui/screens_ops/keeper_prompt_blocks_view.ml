@@ -33,6 +33,7 @@ let block_name : Prompt_block_id.t -> Say.t = function
       Say.make ~ko:"Skill 조합" ~en:"Skill compositions"
   | Prompt_block_id.Arrived_stimuli ->
       Say.make ~ko:"턴 중 도착" ~en:"Arrived during the turn"
+  | Prompt_block_id.Meter -> Say.make ~ko:"계기판" ~en:"Meter"
 
 let format_bytes n =
   Format_val.format_value Format_val.Bytes (float_of_int (Int.max 0 n))
@@ -100,7 +101,8 @@ let is_recalled_memory_block = function
   | Prompt_block_id.Librarian_working_context
   | Prompt_block_id.Operator_note
   | Prompt_block_id.Skill_compositions
-  | Prompt_block_id.Arrived_stimuli ->
+  | Prompt_block_id.Arrived_stimuli
+  | Prompt_block_id.Meter ->
       false
 
 let destination_label ~(st : Keeper_context_store.keeper_state)

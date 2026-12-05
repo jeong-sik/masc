@@ -256,7 +256,7 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 | `diff.changed` | 변경됨 | Changed |
 | `diff.unchanged` | 동일 | Unchanged |
 
-### 7.3 Prompt Block IDs (15 closed `Prompt_block_id` labels)
+### 7.3 Prompt Block IDs (16 closed `Prompt_block_id` labels)
 
 | Block ID | Korean (`ko`) | English (`en`) |
 |----------|---------------|----------------|
@@ -275,6 +275,7 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 | `operator_note` | 운영자 메모 | Operator Note |
 | `skill_compositions` | 스킬 조합 | Skill Compositions |
 | `arrived_stimuli` | 도착한 자극 | Arrived Stimuli |
+| `meter` | 계기판 | Meter |
 
 ---
 

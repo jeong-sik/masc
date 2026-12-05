@@ -190,7 +190,7 @@ export const RELOAD_SCOPE_COPY = Object.freeze({
 
 export type ReloadScopeCopyKey = keyof typeof RELOAD_SCOPE_COPY
 
-/** Closed 15 `Prompt_block_id` labels matching `prompt-capture-wire.ts` and `SPEC.md` §7.3. */
+/** Closed 16 `Prompt_block_id` labels matching `prompt-capture-wire.ts` and `SPEC.md` §7.3. */
 export const PROMPT_BLOCK_COPY = Object.freeze({
   keeper_instructions: { ko: '키퍼 지침', en: 'Keeper Instructions' },
   dynamic_context: { ko: '동적 컨텍스트', en: 'Dynamic Context' },
@@ -207,6 +207,7 @@ export const PROMPT_BLOCK_COPY = Object.freeze({
   operator_note: { ko: '운영자 메모', en: 'Operator Note' },
   skill_compositions: { ko: '스킬 조합', en: 'Skill Compositions' },
   arrived_stimuli: { ko: '도착한 자극', en: 'Arrived Stimuli' },
+  meter: { ko: '계기판', en: 'Meter' },
 } as const satisfies Record<string, BilingualCopy>)
 
 export type PromptBlockCopyKey = keyof typeof PROMPT_BLOCK_COPY

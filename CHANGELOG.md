@@ -1,5 +1,50 @@
 ## [Unreleased]
 
+## [0.83.43] - 2026-12-05
+
+### Changed
+
+- A turn the scheduler starts (a wake from a tool result, a schedule, an Ask answer, or a periodic tick) now closes its input message with a `[Reply delivery]` block: its final text stays in the operator view, and when the wake carries a channel the block names it and the `keeper_surface_post` surface that reaches it. The block used to sit in the world frame's `### Autonomous Trigger` section, where a woken Keeper read past it and answered into the operator view. The prompt sections are now `context.wake_reply_delivery_*` (#57496).
+- The light shell payload reports `verifications_passed_24h` and `verifications_rejected_24h` as `null`: only the full payload reads the task event log for them. Both are also `null` when rows of that log did not read (#57502).
+- `GET /api/v1/dashboard/task-loop` takes `days` of 1, 7 or 30; another value is a 400 (#57502).
+- MCP `tools/call` answers the "keeper-internal; not available on this MCP endpoint" refusal for the keeper task tools (`keeper_tasks_list`, `keeper_tasks_audit`, `keeper_broadcast`, `keeper_task_claim`, `keeper_task_create`, `keeper_task_done`, `keeper_task_cancel`, `keeper_task_release`) and `keeper_code_query` before it checks their arguments. A call with arguments that fail validation used to get an argument refusal and now gets the same refusal as a call with valid arguments. Other tools keep the argument check first, including keeper-internal tools of the external group, whose refusal depends on the tool name. (#57507)
+
+### Removed
+
+- `Client_identity.from_mcp_params` no longer reads an unprefixed `agent_name` argument as the caller name. The caller name comes from `_agent_name`, which both MCP doors (HTTP and stdio) write on every `tools/call`, or from the system fallback when it is absent. Tools that declare `agent_name` as their own target argument read it as before. Only a direct executor call without a non-blank `_agent_name` was affected (#57509).
+
+### Fixed
+
+- A model or runtime row and its time buckets read cost by the same rule. An hour holding a failed call that reported no cost used to read its cost as unknown while the row gave a number; the hour now sums the costs it knows, as the row does, and successful calls still need complete cost coverage (#57488).
+- Infra → Logs keeps the lines its live stream delivered while a refresh was out: with the stream live, a refresh merges its snapshot instead of replacing the log lines, and with no live stream it still replaces them. Two Observer events without an id that arrive in the same millisecond no longer share an id, so the second is no longer dropped as a duplicate (#57492).
+- The operator quiz worker no longer runs out of its 128 MiB when a long
+  history has built up: finding where the last session stopped reading
+  parses only the latest sessions' reads, not every kept read since the
+  quiz began. Listing parsed all 24,110 kept reads and peaked at 136 MiB
+  before (#57494).
+- The quiz and lesson images are versioned to 0.2.4 and 0.1.4 because the
+  worker reads `records.py` from its image, and the new flow code fails with
+  an older copy (#57494).
+- The TUI schedule screen reads the turn result, wake status and schedule status words, and the due count key, through the server's own tables instead of hand-written copies. An unknown turn result word is now a read error instead of showing no result, an upper-cased schedule status is refused instead of folded to lower case, and a word the server adds stops the build until the TUI maps it. The turn result type moved to `Shared_types.Turn_finished_disposition`; `Keeper_reaction_ledger_wire.Turn_disposition` is now an alias of it, and `Keeper_reaction_ledger.Turn_disposition` keeps the same type (#57501).
+- The submit–verdict loop no longer counts a move made after the window's end as the answer to a rejection inside it, and it counts transition and verdict rows that do not read among the unreadable rows. The Pulse card says that rejections nobody has answered are not in the waits it shows (#57502).
+- The workspace memory curator bounds each classification request by the largest input window its lane's slots declare, so after a backlog it asks once the batch fills that window instead of ranking and rendering every pending fact first (#57503).
+- The `masc_board_post_get` description no longer offers `comment_tail` as a way to skip comments already read; it returns the newest N again. It and the `masc_board_comment` description now point a caller that checks for replies at `after_comment_id` with the id the write answer carries, which returns only what came after that comment and a short page when nothing did. No argument, result shape or refusal changes (#57506).
+
+### Documentation
+
+- Add the RFC "Refuse a tool argument the declaration does not name, unless the declaration opts out". It makes a tool argument object that declares `params` closed by default, with `additional_properties = true` as the opt-out, and lists the Grep and MCP routing changes that come first, the hand-written name checks that become dead, and the before/after measurement (#57504).
+- The AG-UI 1.0 conformance, autonomous turn reply and chat media RFCs now cite the Dashboard files and functions that do the work today instead of files that were deleted. The AG-UI RFC says both clients already dedupe observer frames by sequence and frame index, and the chat media RFC describes what the Dashboard draws now (#57505).
+
+### Internal
+
+- Dashboard: delete 77 exports of `types/core.ts` that no TypeScript code references (Board, Chat block, Keeper conversation and stream contract types, and a few singles), with `DashboardMemoryResponse`, the only declaration that used `BoardPost`. Delete `lib/keeper-response-state.ts` and its test: only two of the deleted types imported it, and no product code called its functions. OCaml comments no longer say that the server's chat blocks mirror a dashboard `ChatBlock` union or that the dashboard renders them in place of its own parser: chat history rows carry them to the dashboard and the terminal UI, and the dashboard renders a reply from its text. The comment on user-input blocks contrasts them with `Keeper_chat_blocks.chat_block` (#57408).
+- Move `submit_inline_modal` (2,181 lines) and the six private helpers only it reads out of `update_nav.ml` into a new module, `Update_nav_submit`, which opens `Update_nav` and sits above it. Nothing inside `update_nav.ml` read the function. `Update_nav` now exports `discord_reply_form` and `active_attention_query`, and callers name the new module. `update_nav.ml` is 13,449 lines where it had 15,744. Behaviour does not change (#57489).
+- Move `apply_move` (2,432 lines) and the eleven private helpers only it reads out of `update_nav.ml` into a new module, `Update_nav_move`, which opens `Update_nav` and sits above it. `Update_nav` now exports sixteen layout and scroll measures the moved code shares with functions that stay, and callers name the new module. Both new modules turn warning 44 on, so an export of `Update_nav` that shadows a name they use stops the build. `update_nav.ml` is 10,425 lines where it had 15,744 before #57489. Behaviour does not change (#57490).
+- Removed the fleet composite cache key (`fleet_composite_cache_key`) and the invalidations that cleared it (`invalidate_fleet_composite_cache`, `invalidate_keeper_composite_caches`); nothing writes that key since #57487. Keeper composite invalidation is unchanged (#57497).
+- Removed two disabled workflows, `antigravity-context.yml` (its test file no longer exists) and `dashboard-artifact.yml`, along with the keeper-items browser scripts and fixture page that only `dashboard-artifact.yml` ran; the fixture's script was already gone since #54560 (#57498).
+- Removed nine `review-body-<N>.md` files that release pull requests committed to the repository root, and ignored `/review-body-*.md` at the root (#57499).
+- The Keeper `Grep` tool checks its arguments against the public schema once, before translation, as `Read`, `Edit` and `Write` do. Its calls no longer count two validation events each, and the descriptor variant that selected the second check is gone. Grep results are unchanged. (#57508)
+
 ## [0.83.42] - 2026-12-05
 
 ### Upgrade notes

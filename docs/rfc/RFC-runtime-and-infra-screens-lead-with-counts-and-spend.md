@@ -265,8 +265,10 @@ related: []
 ]
 ```
 
-- 풀 이름은 런타임 목록에서 첫 구성원이 나온 순서로 매긴다. 계정 읽기의 `account:N` 과 같은 방식이다(`server_dashboard_runtime_resolved_json.ml:616`). 한 번 읽은 값 안에서만 뜻이 있다.
-- 풀 구성원은 허용량(`max-concurrent`)을 선언한 운영자 키 실행이다. 허용량을 선언했는지는 허용량 편집기와 같은 방법으로 본다(`lib/runtime/runtime.ml:3430`).
+- 풀 이름은 런타임 목록에서 첫 구성원이 나온 순서로 매긴다. 계정 읽기의 `account:N` 과 같은 방식이다(`server_dashboard_runtime_resolved_json.ml:618`). 한 번 읽은 값 안에서만 뜻이 있다.
+- 풀 구성원은 허용량을 선언한 운영자 키 Agent Core 실행이다.
+  - 허용량은 실행 설정의 `max_concurrent_requests` 로 본다. 바인딩의 `max-concurrent` 가 이 값이 된다(`lib/runtime/runtime_adapter.ml:1468`).
+  - 런타임 행의 `enforced_for_runtime` 과 같은 판정이다.
   - 사람 키 실행(`Runtime_account_access.is_person_api`)은 뺀다. 사람 키는 부른 사람마다 주입되니(`runtime_account_access.ml:1102`) 템플릿 설정으로는 풀을 정할 수 없다.
   - 허용량을 선언하지 않은 실행은 같은 키를 써도 admission 을 거치지 않는다(`packages/agent_core/lib/llm_provider/provider_admission.ml:278`). 그 요청은 `active` 와 `queue_length` 에 없다.
 - `snapshot` 은 런타임 행처럼 null 을 받는 필드다.

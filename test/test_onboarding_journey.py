@@ -1205,8 +1205,7 @@ class Journey(StepByStep):
             home = str(Path(home).resolve())
             base = Path(home, 'accounts')
             (base / '.masc/auth').mkdir(parents=True)
-            (base / '.masc/auth/config.json').write_text(
-                '{"enabled":true,"require_token":true,"account_mode":"Multi_account"}')
+            (base / '.masc/auth/config.json').write_text('{}')
             Path(home, 'external').mkdir()
             environment = {key: value for key, value in os.environ.items()
                            if not key.startswith(('MASC_', 'AGENT_CORE_'))}
@@ -1250,8 +1249,7 @@ class Journey(StepByStep):
             home = str(Path(home).resolve())
             base = Path(home, 'accounts')
             (base / '.masc/auth').mkdir(parents=True)
-            (base / '.masc/auth/config.json').write_text(
-                '{"enabled":true,"require_token":true,"account_mode":"Multi_account"}')
+            (base / '.masc/auth/config.json').write_text('{}')
             Path(home, 'external').mkdir()
             environment = {key: value for key, value in os.environ.items()
                            if not key.startswith(('MASC_', 'AGENT_CORE_'))}
@@ -1319,8 +1317,7 @@ class Journey(StepByStep):
             home = str(Path(home).resolve())
             base = Path(home, 'accounts')
             (base / '.masc/auth').mkdir(parents=True)
-            (base / '.masc/auth/config.json').write_text(
-                '{"enabled":true,"require_token":true,"account_mode":"Multi_account"}')
+            (base / '.masc/auth/config.json').write_text('{}')
             Path(home, 'external').mkdir()
             environment = {key: value for key, value in os.environ.items()
                            if not key.startswith(('MASC_', 'AGENT_CORE_'))}
@@ -1350,10 +1347,9 @@ class Journey(StepByStep):
     @unittest.skipUnless(BINARY, 'requires the CI-built native executable')
     def test_native_bootstrap_that_a_check_refuses_makes_no_config_root(self):
         # The checks of the activation come before runtime.toml is placed.
-        asks = '{"enabled":true,"require_token":true,"account_mode":"Multi_account"}'
-        refused = (('the workspace asks for legacy Single_user mode',
+        refused = (('config.json holds a key the account settings no longer have',
                     '{"enabled":true,"require_token":true,"account_mode":"Single_user"}', 'outside'),
-                   ('the external store is inside the base path', asks, 'inside'))
+                   ('the external store is inside the base path', '{}', 'inside'))
         for why, config, store in refused:
             with self.subTest(why=why), tempfile.TemporaryDirectory() as home:
                 home = str(Path(home).resolve())

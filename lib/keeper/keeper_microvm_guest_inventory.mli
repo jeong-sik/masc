@@ -49,12 +49,25 @@ type row = Keeper_microvm_inventory_json.row =
     using this row. [Some] still requires explicit current-base/kind/component
     comparison by the owning sweep; foreign labels grant no authority. *)
 
+type apple_state = Keeper_microvm_inventory_json.apple_state =
+  | Apple_running
+  | Apple_stopped
+  | Apple_other_state of string
+  | Apple_state_unreported
+(** What the listing row says the container is doing. It never decides
+    [presence]; the listing probe reads the same state to tell a live guest
+    from one that is not. *)
+
 type t = Keeper_microvm_inventory_json.t
 (** Validated complete unfiltered inventory. This read-only observation is not
     a lifecycle scope or transferable mutation capability. *)
 
 val rows : t -> row list
 val presence : guest_name:string -> t -> (presence, error) result
+val apple_state : guest_name:string -> t -> apple_state option
+(** The state the listing reported for the guest of this exact name, or [None]
+    when no row names it. *)
+
 val read_apple : timeout_sec:float -> (t, error) result
 (** Actual canonical full Apple listing; validate every identity before label
     projection. Malformed labels never hide a guest from [presence]. *)

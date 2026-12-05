@@ -89,8 +89,11 @@ let empty_keeper_profile_defaults =
   }
 ;;
 
-let normalize_keeper_group group =
-  Option.bind group (fun name ->
-    let trimmed = String.trim name in
+let trimmed_nonblank value =
+  Option.bind value (fun text ->
+    let trimmed = String.trim text in
     if String.equal trimmed "" then None else Some trimmed)
 ;;
+
+let normalize_keeper_group = trimmed_nonblank
+let normalize_remote_endpoint = trimmed_nonblank

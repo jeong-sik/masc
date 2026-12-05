@@ -23,13 +23,18 @@ const READ = 'GET /api/v1/infra/sandboxes'
 
 const PROBE_KINDS = ['fresh', 'warming', 'stale', 'error'] as const
 const SHIM_STATUSES = ['matched', 'mismatch', 'undeclared', 'unavailable'] as const
-const GUEST_PRESENCES = ['present', 'absent', 'probe_pending', 'unavailable'] as const
+/** Where a guest stands in the backend's container list, which keeps stopped
+ *  containers. `present` is listed in a state the list does not name as
+ *  running or stopped. */
+const GUEST_PRESENCES = ['running', 'stopped', 'present', 'absent', 'probe_pending', 'unavailable'] as const
 const SOCKET_STATUSES = ['socket_present', 'socket_absent', 'non_socket', 'unreadable'] as const
 /** `Keeper_microvm_backend.to_string`, or `unresolved` when the host has no default backend. */
 const MICROVM_BACKENDS = ['apple_container', 'microsandbox', 'nerdctl_kata', 'unresolved'] as const
 const NETWORK_MODES = ['none', 'inherit', 'policy'] as const
 const REACHABILITIES = ['probe_pending', 'reachable', 'unreachable'] as const
-const BINDING_STATES = ['unbound'] as const
+/** Why a remote_ssh Keeper is in no pool: it names no endpoint, or names one
+ *  the endpoint settings do not declare (dispatch's remote_ssh_endpoint_unknown). */
+const BINDING_STATES = ['unbound', 'endpoint_unknown'] as const
 const VOLUME_GC_OUTCOMES = ['reported', 'skipped', 'failed'] as const
 /** A Keeper whose TOML would not load comes as `keeper:<name>`, one string.
  *  It reads as an unknown scope and shows as written. */

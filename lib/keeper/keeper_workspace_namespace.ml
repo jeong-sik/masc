@@ -8,9 +8,9 @@ let resolve ~(config : Workspace.config)
   | Remote_ssh ->
     let open Result.Syntax in
     let* name =
-      match profile_defaults.remote_endpoint with
-      | Some name when String.trim name <> "" -> Ok (String.trim name)
-      | Some _ | None ->
+      match Keeper_types_profile_defaults.normalize_remote_endpoint profile_defaults.remote_endpoint with
+      | Some name -> Ok name
+      | None ->
         Error (Printf.sprintf
           "remote_ssh_endpoint_missing: keeper %s has no remote_endpoint" meta.name)
     in

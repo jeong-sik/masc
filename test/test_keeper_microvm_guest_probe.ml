@@ -162,6 +162,13 @@ let test_a_listed_guest_takes_the_listed_state () =
             ( Unix.WEXITED 0
             , Printf.sprintf {|[{"id":"%s","status":{"state":"stopped"}}]|} guest
             , "" )));
+  Alcotest.(check string) "container lists it in another state, which is not live" "stopped"
+    (classify Backend.Apple_container ~inspect:not_found
+       ~listing:
+         (Some
+            ( Unix.WEXITED 0
+            , Printf.sprintf {|[{"id":"%s","status":{"state":"stopping"}}]|} guest
+            , "" )));
   Alcotest.(check string) "container lists it without a state" "unknown"
     (classify Backend.Apple_container ~inspect:not_found
        ~listing:(Some (Unix.WEXITED 0, Printf.sprintf {|[{"id":"%s"}]|} guest, "")));

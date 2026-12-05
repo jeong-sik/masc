@@ -1,4 +1,5 @@
 module Names = Set.Make (String)
+module States = Map.Make (String)
 
 type presence = Present | Absent
 
@@ -70,7 +71,27 @@ type scoping_labels =
   }
 
 type row = { name : string; scoping_labels : scoping_labels option }
-type t = { names : Names.t; entries : row list }
+
+type apple_state =
+  | Apple_running
+  | Apple_stopped
+  | Apple_other_state of string
+  | Apple_state_unreported
+
+let apple_state_of_row fields =
+  match List.assoc_opt "status" fields with
+  | Some (`Assoc status) ->
+    (match List.assoc_opt "state" status with
+     | Some (`String "running") -> Apple_running
+     | Some (`String "stopped") -> Apple_stopped
+     | Some (`String state) -> Apple_other_state state
+     | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _) | None ->
+       Apple_state_unreported)
+  | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) | None ->
+    Apple_state_unreported
+;;
+
+type t = { names : Names.t; entries : row list; states : apple_state States.t }
 
 let label_pairs = function
   | `Assoc fields ->
@@ -119,18 +140,20 @@ let of_apple_json raw =
   match Yojson.Safe.from_string raw with
   | exception Yojson.Json_error _ -> invalid Invalid_json
   | `List rows ->
-    let rec inventory names entries = function
-      | [] -> Ok { names; entries = List.rev entries }
+    let rec inventory names states entries = function
+      | [] -> Ok { names; entries = List.rev entries; states }
       | row :: rest ->
         Result.bind (row_identity row) (fun name ->
           if Names.mem name names then invalid Duplicate_guest_name
           else
-            let labels = match row with
-              | `Assoc fields -> scoping_labels fields
-              | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None in
-            inventory (Names.add name names) ({name; scoping_labels = labels} :: entries) rest)
+            let labels, state = match row with
+              | `Assoc fields -> scoping_labels fields, apple_state_of_row fields
+              | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+                None, Apple_state_unreported in
+            inventory (Names.add name names) (States.add name state states)
+              ({name; scoping_labels = labels} :: entries) rest)
     in
-    inventory Names.empty [] rows
+    inventory Names.empty States.empty [] rows
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
     invalid Expected_array
 ;;
@@ -141,6 +164,8 @@ let presence ~guest_name inventory =
   if String.trim guest_name = "" then Error Invalid_guest_name
   else Ok (if Names.mem guest_name inventory.names then Present else Absent)
 ;;
+
+let apple_state ~guest_name inventory = States.find_opt guest_name inventory.states
 
 let invalid_inventory_message = function
   | Invalid_json -> "invalid JSON"

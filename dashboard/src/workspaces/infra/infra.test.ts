@@ -307,7 +307,7 @@ describe('workspaces/infra', () => {
                 keeper: 'e-masc-the-leader',
                 backend: 'apple_container',
                 guest_name: 'masc-vm-e-masc-the-leader',
-                presence: 'present',
+                presence: 'running',
                 agent_socket: {
                   status: 'socket_present',
                   exists: true,
@@ -683,6 +683,38 @@ describe('workspaces/infra', () => {
       '/keepers/orphan-ssh/config?section=sandbox',
       '/keepers/wkbl-front/config?section=sandbox',
     ])
+  })
+
+  it('names the endpoint a Keeper asks for when the endpoint settings do not have it', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) !== '/api/v1/infra/sandboxes') return jsonResponse({})
+      return jsonResponse({
+        schema_version: 1,
+        instance_id: 'inst-endpoint-missing',
+        generated_at_unix: 1_700_000_300,
+        data: {
+          probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_300 },
+          summary: { ssh_keepers: 0 },
+          shim_parity: { status: 'matched' },
+          microvm_guests: [],
+          ssh_pools: [],
+          ssh_unbound_keepers: [{ keeper: 'ssh-lost', backend: 'remote_ssh', binding_state: 'endpoint_unknown', remote_endpoint: 'nowhere' }],
+          docker_keepers: [],
+          volume_gc_report: null,
+          host_storage: null,
+          unobserved_reasons: [{ scope: 'remote_ssh_sessions', reason: 'ssh_active_sessions_unreported' }],
+        },
+      })
+    }) as typeof fetch
+
+    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="sandbox-ssh-unbound"]')).not.toBeNull())
+
+    const unbound = container.querySelector('[data-testid="sandbox-ssh-unbound"]')?.textContent ?? ''
+    expect(unbound).toContain('ssh-lost')
+    expect(unbound).toContain('설정에 없는 엔드포인트')
+    expect(unbound).toContain('nowhere')
+    expect(container.textContent).not.toContain('endpoint_unknown')
   })
 
   it('handles absent and malformed/whitespace ssh_unbound_keepers rows safely without crashing or emitting broken routes', async () => {

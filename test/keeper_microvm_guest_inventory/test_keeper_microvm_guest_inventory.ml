@@ -108,6 +108,39 @@ let test_scope_projection_preserves_foreign_and_malformed_rows () =
       (row.scoping_labels = expected)) cases rows
 ;;
 
+let apple_state = Alcotest.testable
+    (fun formatter -> function
+      | Inventory.Apple_running -> Format.pp_print_string formatter "Apple_running"
+      | Inventory.Apple_stopped -> Format.pp_print_string formatter "Apple_stopped"
+      | Inventory.Apple_other_state state -> Format.fprintf formatter "Apple_other_state %S" state
+      | Inventory.Apple_state_unreported -> Format.pp_print_string formatter "Apple_state_unreported")
+    ( = )
+
+(* The listing state is kept beside each guest for display. It never decides
+   presence: a stopped guest, one in a state Apple names otherwise, and one
+   whose row says nothing are all present. *)
+let test_listing_state_is_kept_without_deciding_presence () =
+  let cases =
+    [ "running-guest", {|{"status":{"state":"running"}}|}, Inventory.Apple_running
+    ; "stopped-guest", {|{"status":{"state":"stopped"}}|}, Inventory.Apple_stopped
+    ; "stopping-guest", {|{"status":{"state":"stopping"}}|}, Inventory.Apple_other_state "stopping"
+    ; "silent-guest", {|{}|}, Inventory.Apple_state_unreported
+    ; "odd-guest", {|{"status":"running"}|}, Inventory.Apple_state_unreported
+    ] in
+  let row (name, extra, _) =
+    let fields = String.sub extra 1 (String.length extra - 2) in
+    Printf.sprintf {|{"configuration":{"id":"%s"}%s%s}|} name (if fields = "" then "" else ",") fields in
+  let raw = "[" ^ String.concat "," (List.map row cases) ^ "]" in
+  let inventory = match Inventory.For_testing.inventory_of_apple_json raw with
+    | Ok inventory -> inventory | Error failure -> Alcotest.fail (Inventory.error_message failure) in
+  List.iter (fun (name, _, expected) ->
+    expect_presence Inventory.Present (Inventory.presence ~guest_name:name inventory);
+    Alcotest.(check (option apple_state)) name (Some expected) (Inventory.apple_state ~guest_name:name inventory))
+    cases;
+  Alcotest.(check (option apple_state)) "a guest no row names has no state" None
+    (Inventory.apple_state ~guest_name:other inventory)
+;;
+
 let write path contents =
   Out_channel.with_open_bin path (fun channel -> output_string channel contents)
 ;;
@@ -280,4 +313,6 @@ let () =
           test_cancelled_cli_call_removes_private_capture_directory
       ; Alcotest.test_case "unsupported and invalid queries never execute" `Quick
           test_unsupported_or_empty_query_never_starts_cli
+      ; Alcotest.test_case "listing state is kept without deciding presence" `Quick
+          test_listing_state_is_kept_without_deciding_presence
       ] ]

@@ -1,10 +1,11 @@
 /**
  * Runtime L1 Tab 1: Quotas & Rate Limits
  *
- * - Usability-First Quota View (Credits & Overage / Healthy Subscriptions /
- *   Callable API & Local / Default-Collapsed Unusable) with filter, sort,
- *   search, 24h call & spend stats (/api/v1/runtime/metrics), window burn /
- *   cutoff elapsed analysis, and inspect drawer detail view.
+ * - The overview (quotas-overview.ts) leads with how many runtimes can answer
+ *   now, what each gating window has left, the last 24 hours of tokens
+ *   (/api/v1/runtime/metrics) and the requests running now. Paths, credential
+ *   sources, window burn / cutoff timing and remediation live in the account
+ *   drawer that a click on an account opens.
  * - Operator accounts (GET /api/v1/runtime/accounts) and their usage history
  *   (GET /api/v1/dashboard/provider-usage-history?days=<timeWindowProviderDays>,
  *   strictly 1|7|14, HTTP 200 { state: "unavailable", reason } per #36) are
@@ -77,7 +78,6 @@ import {
   canReadOperatorAccounts,
   loadProviderUsageHistory,
   loadRuntimeAccounts,
-  OPERATOR_ACCOUNTS_ADMIN_ONLY,
   readProviderUsageHistory,
   readRuntimeAccounts,
   RUNTIME_ACCOUNTS_TOPICS,
@@ -85,42 +85,35 @@ import {
 import {
   apiUnreportedBadgeLabel,
   apiUnreportedDescription,
-  compareQuotaScopes,
-  countQuotaFilters,
   decodeRuntimeMetrics24h,
   enrichQuotaScopes,
-  filterAndSortQuotaScopes,
   formatDurationKo,
   runtimeBlockReason,
-  summarizeCreditBalancesByCurrency,
   unusableReasonLabel,
   utilizationToPct,
   type EnrichedQuotaScope,
-  type QuotaScopeFilter,
-  type QuotaScopeSort,
   type RuntimeMetrics24hSnapshot,
-  summarizeRuntimeCalls,
 } from './quota-scope-view'
 import { keyConnectableRows, personConnectRows, PersonConnectList } from './person-connect'
+import { QuotasOverview } from './quotas-overview'
+import type { OverviewRead } from './quotas-overview-parts'
 import {
   decodeMultiAccountIntegrations,
   decodeMultiAccountProviderAccounts,
-  formatCompactNumber,
   formatCreditBalance,
   formatResetCountdown,
   formatUnixTime,
   formatUsd,
-  isWindowResetElapsed,
   loadRuntimeResolved,
   resolveRuntimeMediaCapabilities,
   quotaRestSummary,
-  windowKindLabel,
   type MultiAccountIntegration,
   type MultiAccountIntegrationsResponse,
   type MultiAccountProviderAccount,
   type MultiAccountProviderAccountsResponse,
   type ProviderUsageHistoryPoint,
   type ProviderUsageHistoryResponse,
+  type ProviderUsageScope,
   type RuntimeAccountsPayload,
   type RuntimeQuotaRest,
   type RuntimeResolvedPayload,
@@ -287,14 +280,6 @@ function scopeBadgeSpec(item: EnrichedQuotaScope): {
   }
 }
 
-const QUOTA_SORT_OPTIONS: readonly { readonly value: QuotaScopeSort; readonly label: string }[] = [
-  { value: 'default', label: '가용 · 잔액순 (기본)' },
-  { value: 'util_asc', label: '여유 많은순 (사용률 낮은순)' },
-  { value: 'util_desc', label: '사용률 높은순' },
-  { value: 'reset_soon', label: '리셋 임박순' },
-  { value: 'name', label: '이름순' },
-]
-
 function historyPointValueLabel(pt: ProviderUsageHistoryPoint): string {
   const u = pt.utilization
   switch (u.unit) {
@@ -332,47 +317,53 @@ function loadProviderAccounts(reason: 'mount' | 'sse' | 'manual') {
   )
 }
 
-type AccountRowsView =
-  | { readonly kind: 'admin_only' }
-  | { readonly kind: 'loading' }
-  | { readonly kind: 'failed'; readonly message: string }
-  | { readonly kind: 'unread'; readonly text: string }
-  | { readonly kind: 'ready' }
-
-/** The account rows join the accounts read to the runtime document by runtime
- *  id, so they show once both are read. */
-function accountRowsView(
+/** The accounts part of the overview. The account drawer joins the accounts
+ *  to the runtime document by runtime id, so they show once both are read. */
+function accountsRead(
   accounts: Observed<RuntimeAccountsPayload>,
   resolved: Observed<RuntimeResolvedPayload>,
   adminOnly: boolean,
-): AccountRowsView {
+): OverviewRead<readonly ProviderUsageScope[]> {
   if (adminOnly) return { kind: 'admin_only' }
   if (accounts.kind === 'failed') return { kind: 'failed', message: `운영자 계정 조회 오류: ${accounts.error.message}` }
   if (resolved.kind === 'failed') return { kind: 'failed', message: `런타임 할당량 조회 오류: ${resolved.error.message}` }
   if (accounts.kind === 'loading' || resolved.kind === 'loading') return { kind: 'loading' }
   if (accounts.kind !== 'value') return { kind: 'unread', text: formatObserved(accounts) }
   if (resolved.kind !== 'value') return { kind: 'unread', text: formatObserved(resolved) }
-  return { kind: 'ready' }
+  return { kind: 'ready', data: accounts.data.provider_usage_windows }
 }
 
-function accountKpiText(view: AccountRowsView, ready: () => string | number): string | number {
-  switch (view.kind) {
-    case 'ready':
-      return ready()
-    case 'admin_only':
-      return '관리자 전용'
+function resolvedRead(obs: Observed<RuntimeResolvedPayload>): OverviewRead<RuntimeResolvedPayload> {
+  switch (obs.kind) {
+    case 'value':
+      return { kind: 'ready', data: obs.data }
     case 'loading':
-      return '불러오는 중…'
+      return { kind: 'loading' }
     case 'failed':
-      return '오류'
-    case 'unread':
-      return view.text
+      // The tab's alert says why.
+      return { kind: 'unread', text: '런타임 목록을 읽지 못했어요.' }
+    case 'absent':
+    case 'unreported':
+      return { kind: 'unread', text: formatObserved(obs) }
   }
 }
 
-function accountKpiTone(view: AccountRowsView, readyTone: () => string): string {
-  if (view.kind === 'failed') return 'bad'
-  return view.kind === 'ready' ? readyTone() : ''
+function metricsRead(
+  obs: Observed<RuntimeMetrics24hSnapshot>,
+  isAdmin: boolean,
+): OverviewRead<RuntimeMetrics24hSnapshot> {
+  if (!isAdmin) return { kind: 'admin_only' }
+  switch (obs.kind) {
+    case 'value':
+      return { kind: 'ready', data: obs.data }
+    case 'loading':
+      return { kind: 'loading' }
+    case 'failed':
+      return { kind: 'failed', message: `24시간 런타임 기록 조회 오류: ${obs.error.message}` }
+    case 'absent':
+    case 'unreported':
+      return { kind: 'unread', text: formatObserved(obs) }
+  }
 }
 
 export function QuotasTab(props: WorkspaceViewProps) {
@@ -397,10 +388,6 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const hostInventoryObs = resourceCache.observe<SetupInventoryPayload>(SETUP_INVENTORY_KEY).value
   const personIntegObs = resourceCache.observe<MultiAccountIntegrationsResponse>('runtime:auth-integrations').value
 
-  const [unusableExpanded, setUnusableExpanded] = useState(false)
-  const [scopeFilter, setScopeFilter] = useState<QuotaScopeFilter>('usable')
-  const [scopeSort, setScopeSort] = useState<QuotaScopeSort>('default')
-  const [scopeQuery, setScopeQuery] = useState('')
   const [pausedPanelPref, setPausedPanelPref] = useState<boolean | null>(null)
   // null until the person toggles it: then the list opens by itself for a
   // signed-in person with no account yet, who has nothing else to do here.
@@ -593,12 +580,8 @@ export function QuotasTab(props: WorkspaceViewProps) {
     [hostInventoryObs],
   )
 
-  const metrics24hData: RuntimeMetrics24hSnapshot | null =
-    runtimeMetricsObs.kind === 'value' ? runtimeMetricsObs.data : null
   const historyData: ProviderUsageHistoryResponse | null =
     historyObs.kind === 'value' ? historyObs.data : null
-
-  const calls24h = summarizeRuntimeCalls(metrics24hData)
 
   const accountsData = accountsObs.kind === 'value' ? accountsObs.data : null
   const enrichedScopes = useMemo(
@@ -613,32 +596,6 @@ export function QuotasTab(props: WorkspaceViewProps) {
     }),
     [accountsData, resolvedData, accountEmails, historyData, nowUnix],
   )
-
-  const filterCounts = useMemo(() => countQuotaFilters(enrichedScopes), [enrichedScopes])
-
-  const creditTotals = useMemo(() => summarizeCreditBalancesByCurrency(enrichedScopes), [enrichedScopes])
-
-  const groupedScopes = useMemo(() => {
-    const sorted = [...enrichedScopes].sort((a, b) => compareQuotaScopes(a, b, scopeSort))
-    return {
-      credits: sorted.filter((i) => i.group === 'credits'),
-      healthySub: sorted.filter((i) => i.group === 'healthy_sub'),
-      apiReady: sorted.filter((i) => i.group === 'api_ready'),
-      unusable: sorted.filter((i) => i.group === 'unusable'),
-    }
-  }, [enrichedScopes, scopeSort])
-
-  const filteredSortedScopes = useMemo(
-    () => filterAndSortQuotaScopes(enrichedScopes, {
-      filter: scopeFilter,
-      sort: scopeSort,
-      query: scopeQuery,
-    }),
-    [enrichedScopes, scopeFilter, scopeSort, scopeQuery],
-  )
-
-  const hasFlatScopeControl = scopeFilter !== 'usable' || scopeQuery.trim().length > 0
-  const hasActiveScopeControl = hasFlatScopeControl || scopeSort !== 'default'
 
   const integrations: readonly SetupIntegration[] = useMemo(
     () => (hostInventoryObs.kind === 'value' && Array.isArray(hostInventoryObs.data.integrations)
@@ -736,9 +693,8 @@ export function QuotasTab(props: WorkspaceViewProps) {
       accountEmails,
       sortBy: pausedSortBy,
       causeFilter: 'all',
-      nowUnix,
     }),
-    [resolvedData, providerDisplayNames, accountEmails, pausedSortBy, nowUnix],
+    [resolvedData, providerDisplayNames, accountEmails, pausedSortBy],
   )
 
   const effectiveCauseFilter: QuotaRestCauseFilter =
@@ -754,9 +710,8 @@ export function QuotasTab(props: WorkspaceViewProps) {
           accountEmails,
           sortBy: pausedSortBy,
           causeFilter: effectiveCauseFilter,
-          nowUnix,
         })),
-    [basePausedGrouped, effectiveCauseFilter, resolvedData, providerDisplayNames, accountEmails, pausedSortBy, nowUnix],
+    [basePausedGrouped, effectiveCauseFilter, resolvedData, providerDisplayNames, accountEmails, pausedSortBy],
   )
 
   const togglePausedGroup = (provider: string) => {
@@ -1211,6 +1166,19 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const openScopeDetail = (item: EnrichedQuotaScope) => {
     const { scope, classification, windowBurns, history, impact, scopeRuntimes } = item
     const badge = scopeBadgeSpec(item)
+    const pid = item.primaryProviderId
+    // A resting account says so, in the words the paused panel uses for the
+    // cause. A rest that is over on this page's clock is one the panel calls
+    // released until the next read drops it, so it is not called paused here.
+    const restSummary = quotaRestSummary(scopeRuntimes, nowUnix)
+    const restMeta = restSummary !== null ? quotaRestCauseMeta(restSummary.rest.cause) : null
+    const partialRestSuffix =
+      restSummary !== null && restSummary.totalCount > 1 && restSummary.restingCount < restSummary.totalCount
+        ? ` (${restSummary.restingCount}/${restSummary.totalCount})`
+        : ''
+    const capabilities = scopeRuntimes.map(resolveRuntimeMediaCapabilities)
+    const scopeVision = capabilities.some((caps) => caps.visionInput)
+    const scopeImageGen = capabilities.some((caps) => caps.imageOutput)
 
     props.onInspect({
       title: `할당량 상세 · ${item.displayName}`,
@@ -1232,7 +1200,11 @@ export function QuotasTab(props: WorkspaceViewProps) {
           <section class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
             <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
               <div>
-                <div style=${{ fontWeight: 600, fontSize: 'var(--fs-14)', color: 'var(--fg-1)' }}>${item.displayName}</div>
+                <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)', flexWrap: 'wrap', fontWeight: 600, fontSize: 'var(--fs-14)', color: 'var(--fg-1)' }}>
+                  <span>${item.displayName}</span>
+                  ${scopeVision && html`<span class="mono rt-cap-chip" data-testid=${`scope-${pid}-cap-vision`}>Vision</span>`}
+                  ${scopeImageGen && html`<span class="mono rt-cap-chip rt-cap-chip--gen" data-testid=${`scope-${pid}-cap-image-gen`}>Image Gen</span>`}
+                </div>
                 <div class="mono" data-testid="quota-detail-credential-source" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${item.credentialSourceLabel}</div>
               </div>
               <span
@@ -1268,6 +1240,31 @@ export function QuotasTab(props: WorkspaceViewProps) {
                 ${item.accountLines.map((line) => html`
                   <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>${line}</div>
                 `)}
+              </div>
+            `}
+            ${restMeta !== null && html`
+              <div data-testid="quota-detail-rest" style=${{ fontSize: 'var(--fs-11)', color: causeBadgeStyle(restMeta.tone).color }}>
+                일시 중지${partialRestSuffix} · ${restMeta.shortLabel}
+              </div>
+            `}
+            ${canManageProviders && html`
+              <div data-testid="quota-detail-actions" style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  class="btn-ghost"
+                  onClick=${() => setCredForm({ scope: canManageHost ? 'host' : 'personal', providerId: pid, secret: '', mode: 'api_key' })}
+                >
+                  Re-auth
+                </button>
+                ${!adminLocked && html`
+                  <button
+                    type="button"
+                    class="btn-ghost"
+                    onClick=${() => props.onNavigate(`/settings?key=providers.${encodeURIComponent(pid)}`)}
+                  >
+                    Open Config Key
+                  </button>
+                `}
               </div>
             `}
             ${scopeRuntimes.some((rt) => runtimeBlockReason(rt, nowUnix) !== null) && html`
@@ -1442,242 +1439,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
     })
   }
 
-  const renderScopeCard = (item: EnrichedQuotaScope) => {
-    const { scope, maxPct: pct, primaryProviderId: pid, displayName: name, accountLines: accounts } = item
-
-    let scopeVision = false
-    let scopeImageGen = false
-    for (const rt of item.scopeRuntimes) {
-      const caps = resolveRuntimeMediaCapabilities(rt)
-      if (caps.visionInput) scopeVision = true
-      if (caps.imageOutput) scopeImageGen = true
-    }
-    const badge = scopeBadgeSpec(item)
-    // A card of a resting scope says so, in the words the paused panel uses
-    // for the cause. When the rest ends is in the panel: a window's reset on
-    // this card is another fact, and the two side by side read as one. A rest
-    // that is over on this page's clock is one the panel calls released until
-    // the next read drops it, so the card does not call it paused.
-    const restSummary = quotaRestSummary(item.scopeRuntimes, nowUnix)
-    const restMeta = restSummary !== null ? quotaRestCauseMeta(restSummary.rest.cause) : null
-    const partialRestSuffix =
-      restSummary !== null && restSummary.totalCount > 1 && restSummary.restingCount < restSummary.totalCount
-        ? ` (${restSummary.restingCount}/${restSummary.totalCount})`
-        : ''
-    const cutoffBurn = item.primaryCutoffBurn
-
-    const footerSummary =
-      item.creditBalances.length > 0
-        ? `잔액 ${item.creditBalances.map((b) => b.label).join(' · ')}`
-        : item.creditFlags.length > 0 && pct === null
-          ? item.creditFlags.join(' · ')
-          : pct !== null
-            ? `최대 사용률: ${pct.toFixed(1)}%${item.creditFlags.length > 0 ? ` · ${item.creditFlags.join(' · ')}` : ''}`
-            : item.usability.kind === 'usable_overage'
-              ? (item.usability.inUse ? '추가 크레딧 사용 중' : '추가 크레딧 활성')
-              : item.apiUnreportedKind !== null
-                ? apiUnreportedBadgeLabel(item.apiUnreportedKind)
-                : item.usability.kind === 'unusable'
-                  ? `상태: ${unusableReasonLabel(item.usability.reason)}`
-                  : '최대 사용률: 미보고'
-
-    return html`
-      <article
-        key=${item.key}
-        class="wka-card"
-        data-testid=${`quota-scope-card-${pid}`}
-        data-usability=${item.usability.kind}
-        style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}
-      >
-        <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-          <div style=${{ minWidth: 0 }}>
-            <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)', flexWrap: 'wrap', fontWeight: 600, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>
-              <span>${name}</span>
-              ${scopeVision && html`<span class="mono rt-cap-chip" data-testid=${`scope-${pid}-cap-vision`}>Vision</span>`}
-              ${scopeImageGen && html`<span class="mono rt-cap-chip rt-cap-chip--gen" data-testid=${`scope-${pid}-cap-image-gen`}>Image Gen</span>`}
-            </div>
-            ${scope.providers.length > 0 && html`
-              <div class="mono" data-testid="quota-card-credential-source" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${item.credentialSourceLabel}</div>
-            `}
-            ${accounts.map((line) => html`<div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>${line}</div>`)}
-            ${restMeta !== null && html`
-              <div data-testid="quota-card-rest" style=${{ fontSize: 'var(--fs-11)', color: causeBadgeStyle(restMeta.tone).color }}>
-                일시 중지${partialRestSuffix} · ${restMeta.shortLabel}
-              </div>
-            `}
-          </div>
-          <span
-            class="mono tnum"
-            data-testid=${`quota-card-badge-${pid}`}
-            style=${{
-              ...badge.style,
-              padding: 'var(--sp-0) var(--sp-2)',
-              borderRadius: 'var(--radius-pill)',
-              fontSize: 'var(--fs-11)',
-              fontWeight: 600,
-              whiteSpace: 'nowrap',
-            }}
-          >
-            ${badge.label}
-          </span>
-        </div>
-
-        ${scope.windows.length > 0
-          ? html`
-              <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-                ${scope.windows.map((w, wIdx) => {
-                  const u = w.utilization
-                  const resetElapsed = isWindowResetElapsed(w, nowUnix)
-                  let barPct: number | null = null
-                  let labelVal = '미보고'
-                  let valueColor = 'var(--fg-2)'
-                  if (u.unit === 'fraction') {
-                    const pctVal = Math.min(100, Math.max(0, u.value * 100))
-                    barPct = resetElapsed ? null : pctVal
-                    labelVal = resetElapsed ? `${pctVal.toFixed(1)}% (리셋 경과)` : `${pctVal.toFixed(1)}%`
-                  } else if (u.unit === 'percent') {
-                    const pctVal = Math.min(100, Math.max(0, u.value))
-                    barPct = resetElapsed ? null : pctVal
-                    labelVal = resetElapsed ? `${pctVal.toFixed(0)}% (리셋 경과)` : `${pctVal.toFixed(0)}%`
-                  } else if (u.unit === 'credit_balance') {
-                    labelVal = resetElapsed && u.remaining <= 0
-                      ? `${formatCreditBalance(u.remaining, u.total, u.currency)} (리셋 경과)`
-                      : formatCreditBalance(u.remaining, u.total, u.currency)
-                    barPct = !resetElapsed && u.total !== null && u.total > 0
-                      ? Math.min(100, Math.max(0, ((u.total - u.remaining) / u.total) * 100))
-                      : null
-                    valueColor = u.remaining > 0 ? 'var(--info-fg)' : resetElapsed ? 'var(--fg-2)' : 'var(--err-fg)'
-                  } else if (u.unit === 'usd') {
-                    labelVal = u.limit !== null
-                      ? `${formatUsd(u.value)} / ${formatUsd(u.limit)}`
-                      : `${formatUsd(u.value)} 사용`
-                    barPct = !resetElapsed && u.limit !== null && u.limit > 0
-                      ? Math.min(100, Math.max(0, (u.value / u.limit) * 100))
-                      : null
-                  } else if (u.unit === 'credit_unlimited') {
-                    labelVal = '무제한 크레딧'
-                    valueColor = 'var(--ok-fg)'
-                  } else if (u.unit === 'credit_overage') {
-                    labelVal = u.in_use ? '추가 크레딧 사용 중' : '추가 크레딧 활성'
-                    valueColor = 'var(--brass-1)'
-                  }
-                  const fillColor = barPct !== null && barPct >= 95
-                    ? 'var(--err)'
-                    : barPct !== null && barPct >= 75
-                      ? 'var(--warn)'
-                      : 'var(--ok)'
-                  const resetSuffix = w.resets_at !== null && !resetElapsed
-                    ? ` · 리셋 ${formatResetCountdown(w.resets_at, nowUnix)}`
-                    : ''
-                  const auxSuffix =
-                    w.role === 'counts_other_use' && (u.unit === 'fraction' || u.unit === 'percent')
-                      ? ' (보조)'
-                      : ''
-
-                  return html`
-                    <div key=${`${wIdx}-${w.limit_id ?? 'w'}`} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-0)' }}>
-                      <div style=${{ display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)', fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-                        <span class="mono">${windowKindLabel(w.window)}${w.limit_id ? ` (${w.limit_id})` : ''}${auxSuffix}</span>
-                        <span class="mono tnum" style=${{ color: valueColor, fontWeight: u.unit === 'credit_balance' || u.unit === 'credit_overage' ? 600 : 500 }}>
-                          ${labelVal}${resetSuffix}
-                        </span>
-                      </div>
-                      ${barPct !== null && html`
-                        <div style=${{ height: '6px', borderRadius: 'var(--radius-pill)', background: 'var(--bg-3)', overflow: 'hidden' }}>
-                          <div style=${{ width: `${barPct}%`, height: '100%', background: fillColor }} />
-                        </div>
-                      `}
-                    </div>
-                  `
-                })}
-              </div>
-            `
-          : html`
-              <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>
-                ${item.usability.kind === 'unusable'
-                  ? `${unusableReasonLabel(item.usability.reason)} — 자격 증명이나 계정 상태를 확인하세요`
-                  : item.apiUnreportedKind !== null
-                    ? apiUnreportedDescription(item.apiUnreportedKind)
-                    : scope.state === 'reported_no_windows'
-                      ? '할당량 창 보고 없음'
-                      : '서버 시작 이후 미보고'}
-              </div>
-            `}
-
-        ${(cutoffBurn !== null || (item.history !== null && item.history.observedDays > 0)) && html`
-          <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)', fontSize: 'var(--fs-11)' }}>
-            ${cutoffBurn !== null && cutoffBurn.elapsedSinceStartSec !== null && html`
-              <span
-                class="mono tnum"
-                title=${`창 시작 추정 시각(${cutoffBurn.windowStartSec ? formatUnixTime(cutoffBurn.windowStartSec) : '—'}) → 마지막 소진 관측(${formatUnixTime(cutoffBurn.observedAtSec)}) 기준`}
-                style=${{
-                  padding: '2px 6px',
-                  borderRadius: 'var(--radius-sm)',
-                  background: 'var(--err-soft)',
-                  border: '1px solid var(--err-border)',
-                  color: 'var(--err-fg)',
-                  fontWeight: 600,
-                }}
-              >
-                ⏱ ${cutoffBurn.label} 창 · 창 시작 후 ${formatDurationKo(cutoffBurn.elapsedSinceStartSec)} 시점에 마지막 소진 관측
-              </span>
-            `}
-            ${item.history !== null && item.history.observedDays > 0 && html`
-              <span
-                class="mono tnum"
-                style=${{
-                  padding: '2px 6px',
-                  borderRadius: 'var(--radius-sm)',
-                  background: 'var(--bg-2)',
-                  border: '1px solid var(--line-1)',
-                  color: item.history.exhaustedDays > 0 ? 'var(--warn-fg)' : 'var(--fg-3)',
-                }}
-              >
-                최근 ${item.history.days}일 소진 ${item.history.exhaustedDays}일${item.history.peakPct !== null ? ` · 최고 ${item.history.peakPct.toFixed(0)}%` : ''}
-              </span>
-            `}
-          </div>
-        `}
-
-        <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', paddingTop: 'var(--sp-1)', borderTop: '1px solid var(--line-1)', flexWrap: 'wrap' }}>
-          <span class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-            ${footerSummary}
-          </span>
-          <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              class="btn-ghost"
-              data-testid=${`quota-detail-btn-${pid}`}
-              onClick=${() => openScopeDetail(item)}
-            >
-              상세 보기
-            </button>
-            ${canManageProviders && html`
-              <button
-                type="button"
-                class="btn-ghost"
-                onClick=${() => setCredForm({ scope: canManageHost ? 'host' : 'personal', providerId: pid, secret: '', mode: 'api_key' })}
-              >
-                Re-auth
-              </button>
-            `}
-            ${canManageProviders && !adminLocked && html`
-              <button
-                type="button"
-                class="btn-ghost"
-                onClick=${() => props.onNavigate(`/settings?key=providers.${encodeURIComponent(pid)}`)}
-              >
-                Open Config Key
-              </button>
-            `}
-          </div>
-        </div>
-      </article>
-    `
-  }
-
-  const totalScopes = accountsData?.provider_usage_windows.length ?? 0
-  const rowsView = accountRowsView(accountsObs, resolvedObs, accountsAdminOnly)
+  const overviewAccounts = accountsRead(accountsObs, resolvedObs, accountsAdminOnly)
   // The accounts read keeps its last answer through a passing error; the
   // section says that answer is old and why.
   const accountsRefreshError = accountsObs.kind === 'value' ? accountsObs.refreshError : undefined
@@ -1689,11 +1451,6 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const globalSoonestRelease = pausedSummary.soonestUntil !== null
     ? formatReleaseSummary(pausedSummary.soonestUntil, pausedSummary.soonestResetStated, nowUnix)
     : null
-  const pausedKpiTone = pausedSummary.hasPaymentRefused || pausedSummary.hasCredentialRefused
-    ? 'bad'
-    : pausedSummary.availableCount < pausedSummary.totalRegistered
-      ? 'warn'
-      : 'ok'
   const enabledIntegrationsCount = integrations.filter((i) => i.enabled !== false).length
   const sortLabelMap: Readonly<Record<QuotaRestSortKey, string>> = {
     release: '해제 임박순',
@@ -1772,7 +1529,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
           <span class="ov-eyebrow">5 RUNTIME · USAGE & BALANCES</span>
           <h1>사용 가능한 런타임 사용량 · 크레딧 잔액 · 자격 증명</h1>
           <p class="ov-sub">
-            지금 호출 가능한 런타임과 크레딧 잔액 우선 표시 · 사용 불가 항목 기본 숨김 · 조회 창 ${win} (Provider History ${providerDays}d)
+            쓸 수 있는 런타임 · 남은 한도 · 24시간 토큰 · 지금 도는 요청 · 조회 창 ${win} (Provider History ${providerDays}d)
           </p>
         </div>
         <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
@@ -1806,100 +1563,18 @@ export function QuotasTab(props: WorkspaceViewProps) {
         <div class="ap-error" role="alert">할당량 요약 조회 실패: ${resolvedObs.error.message}</div>
       `}
 
-      <section class="ov-kpis" aria-label="런타임 사용량 요약">
-        <button
-          type="button"
-          class="ov-kpi"
-          data-testid="kpi-quota-usable"
-          onClick=${() => setScopeFilter('usable')}
-          style=${{
-            textAlign: 'left',
-            cursor: 'pointer',
-            borderColor: scopeFilter === 'usable' ? 'var(--ok-border)' : undefined,
-          }}
-        >
-          <div class="ov-kpi-k">사용 가능 Runtime</div>
-          <div class=${`ov-kpi-v ${accountKpiTone(rowsView, () => (filterCounts.usable > 0 ? 'ok' : 'warn'))}`}>
-            ${accountKpiText(rowsView, () => `${filterCounts.usable} / ${totalScopes}`)}
-          </div>
-          ${rowsView.kind === 'ready' && totalScopes > 0 && html`
-            <div class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', marginTop: 'var(--sp-0)' }}>
-              크레딧 ${filterCounts.credits} · 구독 ${filterCounts.healthy_sub} · API·로컬 ${filterCounts.api_ready}
-            </div>
-          `}
-        </button>
-        <button
-          type="button"
-          class="ov-kpi"
-          data-testid="kpi-quota-credits"
-          onClick=${() => setScopeFilter((cur) => (cur === 'credits' ? 'usable' : 'credits'))}
-          style=${{
-            textAlign: 'left',
-            cursor: 'pointer',
-            borderColor: scopeFilter === 'credits' ? 'var(--info-border)' : undefined,
-          }}
-        >
-          <div class="ov-kpi-k">크레딧 · 잔액 보유</div>
-          <div class=${`ov-kpi-v ${accountKpiTone(rowsView, () => (filterCounts.credits > 0 ? 'ok' : ''))}`}>
-            ${accountKpiText(rowsView, () => creditTotals[0] ?? filterCounts.credits)}
-          </div>
-          ${rowsView.kind === 'ready' && html`
-            <div class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', marginTop: 'var(--sp-0)' }}>
-              ${creditTotals.length > 1
-                ? `${filterCounts.credits}개 계정 · ${creditTotals.slice(1).join(' · ')}`
-                : `${filterCounts.credits}개 크레딧·추가사용 계정`}
-            </div>
-          `}
-        </button>
-        <button
-          type="button"
-          class="ov-kpi"
-          data-testid="kpi-quota-unusable"
-          onClick=${() => setScopeFilter((cur) => (cur === 'unusable' ? 'usable' : 'unusable'))}
-          style=${{
-            textAlign: 'left',
-            cursor: 'pointer',
-            borderColor: scopeFilter === 'unusable' ? 'var(--err-border)' : undefined,
-          }}
-        >
-          <div class="ov-kpi-k">사용 불가 (기본 숨김)</div>
-          <div class=${`ov-kpi-v ${accountKpiTone(rowsView, () => (filterCounts.unusable > 0 ? 'warn' : 'ok'))}`}>
-            ${accountKpiText(rowsView, () => filterCounts.unusable)}
-          </div>
-          ${rowsView.kind === 'ready' && html`
-            <div class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', marginTop: 'var(--sp-0)' }}>
-              ${totalScopes === 0
-                ? '등록된 런타임 없음'
-                : filterCounts.unusable > 0
-                  ? '클릭해 키 미설정·소진·휴식 보기'
-                  : '모든 런타임 사용 가능'}
-            </div>
-          `}
-        </button>
-        <div class="ov-kpi" data-testid="kpi-paused-runtimes">
-          <div class="ov-kpi-k">
-            ${pausedSummary.blockedCount > pausedSummary.restingCount
-              ? '일시 중지 런타임 · 차단'
-              : '일시 중지 런타임'}
-          </div>
-          <div class=${`ov-kpi-v ${resolvedObs.kind === 'failed' ? 'bad' : resolvedObs.kind === 'value' ? pausedKpiTone : ''}`}>
-            ${resolvedObs.kind !== 'value'
-              ? formatObserved(resolvedObs)
-              : pausedSummary.totalRegistered > 0
-                ? `${pausedSummary.blockedCount} / ${pausedSummary.totalRegistered}`
-                : String(pausedSummary.blockedCount)}
-          </div>
-          ${resolvedObs.kind === 'value' && pausedSummary.totalRegistered > 0 && html`
-            <div class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', marginTop: 'var(--sp-0)' }}>
-              전체 ${pausedSummary.totalRegistered} · 가용 ${pausedSummary.availableCount}${pausedSummary.credentialRefusedCount > 0
-                ? ` · 인증 거부 ${pausedSummary.credentialRefusedCount}`
-                : ''}${pausedSummary.rateLimitedCount > 0
-                ? ` · 속도 제한 ${pausedSummary.rateLimitedCount}`
-                : ''}
-            </div>
-          `}
-        </div>
-      </section>
+      <${QuotasOverview}
+        resolved=${resolvedRead(resolvedObs)}
+        accounts=${overviewAccounts}
+        accountsRefreshNote=${accountsRefreshError !== undefined ? `${RETAINED_VALUE_NOTE}: ${accountsRefreshError.message}` : null}
+        metrics=${metricsRead(runtimeMetricsObs, canManageHost)}
+        nowUnix=${nowUnix}
+        onInspect=${props.onInspect}
+        onOpenAccount=${(scopeId: string) => {
+          const item = enrichedScopes.find((scope) => scope.key === scopeId)
+          if (item !== undefined) openScopeDetail(item)
+        }}
+      />
 
       <!-- Inline Credential Form & CLI OAuth Receipt (shown above the fold when active) -->
       ${canManageProviders && credForm && html`
@@ -2131,270 +1806,6 @@ export function QuotasTab(props: WorkspaceViewProps) {
         </section>
       `}
 
-      <!-- Primary Above-the-Fold Section: Usable Runtimes, Usage & Balances -->
-      <section style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }} aria-label="제공자별 할당량 현황">
-        ${rowsView.kind === 'admin_only' && html`
-          <div class="wka-card dtable-absent" data-testid="quota-accounts-admin-only" role="status">
-            ${OPERATOR_ACCOUNTS_ADMIN_ONLY}
-          </div>
-        `}
-        ${rowsView.kind === 'loading' && html`
-          <div class="wka-card dtable-absent">런타임 할당량 불러오는 중…</div>
-        `}
-        ${rowsView.kind === 'failed' && html`
-          <div class="ap-error" role="alert">${rowsView.message}</div>
-        `}
-        ${accountsRefreshError !== undefined && html`
-          <div class="wka-card dtable-absent" data-testid="quota-accounts-refresh-failed" role="status">
-            ${RETAINED_VALUE_NOTE}: ${accountsRefreshError.message}
-          </div>
-        `}
-        ${rowsView.kind === 'unread' && html`
-          <div class="wka-card dtable-absent">${rowsView.text}</div>
-        `}
-
-        ${rowsView.kind === 'ready' && totalScopes === 0 && html`
-          <div class="wka-card dtable-absent">보고된 제공자 할당량 스코프가 없습니다.</div>
-        `}
-
-        ${rowsView.kind === 'ready' && totalScopes > 0 && html`
-          <div
-            class="wka-card"
-            data-testid="quota-scope-controls"
-            style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap', padding: 'var(--sp-2) var(--sp-3)' }}
-          >
-            <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)', flexWrap: 'wrap' }} role="group" aria-label="할당량 상태 필터">
-              ${([
-                { id: 'usable', label: `사용 가능 (${filterCounts.usable})` },
-                { id: 'credits', label: `크레딧 (${filterCounts.credits})` },
-                { id: 'healthy_sub', label: `구독 (${filterCounts.healthy_sub})` },
-                { id: 'api_ready', label: `API·로컬 (${filterCounts.api_ready})` },
-                { id: 'unusable', label: `사용 불가 (${filterCounts.unusable})` },
-                { id: 'all', label: `전체 (${filterCounts.all})` },
-              ] as const).map((pill) => {
-                const active = scopeFilter === pill.id
-                return html`
-                  <button
-                    key=${pill.id}
-                    type="button"
-                    class=${active ? 'btn-primary' : 'btn-ghost'}
-                    data-testid=${`quota-filter-${pill.id}`}
-                    aria-pressed=${active}
-                    style=${{ padding: '4px 10px', fontSize: 'var(--fs-11)' }}
-                    onClick=${() => setScopeFilter(pill.id)}
-                  >
-                    ${pill.label}
-                  </button>
-                `
-              })}
-            </div>
-
-            <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-              <input
-                type="search"
-                data-testid="quota-search-input"
-                aria-label="제공자 또는 계정 검색"
-                placeholder="제공자·계정·Keeper 검색…"
-                value=${scopeQuery}
-                onInput=${(e: Event) => setScopeQuery((e.target as HTMLInputElement).value)}
-                style=${{
-                  padding: '4px 8px',
-                  fontSize: 'var(--fs-11)',
-                  background: 'var(--input-bg)',
-                  border: '1px solid var(--input-border)',
-                  borderRadius: 'var(--radius-sm)',
-                  color: 'var(--fg-1)',
-                  minWidth: '170px',
-                }}
-              />
-              <select
-                data-testid="quota-sort-select"
-                aria-label="할당량 정렬"
-                value=${scopeSort}
-                onChange=${(e: Event) => setScopeSort((e.target as HTMLSelectElement).value as QuotaScopeSort)}
-                style=${{
-                  padding: '4px 8px',
-                  fontSize: 'var(--fs-11)',
-                  background: 'var(--input-bg)',
-                  border: '1px solid var(--input-border)',
-                  borderRadius: 'var(--radius-sm)',
-                  color: 'var(--fg-1)',
-                }}
-              >
-                ${QUOTA_SORT_OPTIONS.map((opt) => html`
-                  <option key=${opt.value} value=${opt.value}>${opt.label}</option>
-                `)}
-              </select>
-              ${hasActiveScopeControl && html`
-                <button
-                  type="button"
-                  class="btn-ghost"
-                  data-testid="quota-controls-reset"
-                  style=${{ padding: '4px 8px', fontSize: 'var(--fs-11)' }}
-                  onClick=${() => {
-                    setScopeFilter('usable')
-                    setScopeSort('default')
-                    setScopeQuery('')
-                  }}
-                >
-                  초기화
-                </button>
-              `}
-            </div>
-          </div>
-        `}
-
-        ${hasFlatScopeControl
-          ? html`
-              <div data-testid="quota-filtered-list">
-                <div class="mono tnum" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)', marginBottom: 'var(--sp-2)' }}>
-                  ${filteredSortedScopes.length} / ${totalScopes}개 표시
-                </div>
-                ${filteredSortedScopes.length === 0
-                  ? html`<div class="wka-card dtable-absent">조건에 맞는 제공자 할당량 스코프가 없습니다.</div>`
-                  : html`
-                      <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 'var(--sp-3)' }}>
-                        ${filteredSortedScopes.map(renderScopeCard)}
-                      </div>
-                    `}
-              </div>
-            `
-          : html`
-              ${rowsView.kind === 'ready' && totalScopes > 0 && filterCounts.usable === 0 && html`
-                <div class="wka-card dtable-absent" data-testid="quota-no-usable">
-                  현재 바로 사용할 수 있는 런타임이 없습니다 (사용 불가 ${filterCounts.unusable}개 숨김 — 아래에서 펼쳐 확인하거나 자격을 등록하세요).
-                </div>
-              `}
-
-              ${groupedScopes.credits.length > 0 && html`
-                <div data-testid="quota-section-credits">
-                  <h2 style=${{ margin: '0 0 var(--sp-2)', fontSize: 'var(--fs-13)', color: 'var(--info-fg)' }}>
-                    크레딧 잔액 · 추가 크레딧 (${groupedScopes.credits.length})${creditTotals.length > 0 ? ` · ${creditTotals.join(' · ')}` : ''}
-                  </h2>
-                  <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 'var(--sp-3)' }}>
-                    ${groupedScopes.credits.map(renderScopeCard)}
-                  </div>
-                </div>
-              `}
-
-              ${groupedScopes.healthySub.length > 0 && html`
-                <div data-testid="quota-section-healthy-sub">
-                  <h2 style=${{ margin: '0 0 var(--sp-2)', fontSize: 'var(--fs-13)', color: 'var(--ok-fg)' }}>
-                    사용 가능한 구독 할당량 ($0 Sub · ${groupedScopes.healthySub.length})
-                  </h2>
-                  <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 'var(--sp-3)' }}>
-                    ${groupedScopes.healthySub.map(renderScopeCard)}
-                  </div>
-                </div>
-              `}
-
-              ${groupedScopes.apiReady.length > 0 && html`
-                <div data-testid="quota-section-api-ready">
-                  <h2 style=${{ margin: '0 0 var(--sp-2)', fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-                    호출 가능 · 잔액 미확인 또는 로컬 (${groupedScopes.apiReady.length})
-                  </h2>
-                  <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 'var(--sp-3)' }}>
-                    ${groupedScopes.apiReady.map(renderScopeCard)}
-                  </div>
-                </div>
-              `}
-
-              ${groupedScopes.unusable.length > 0 && html`
-                <div data-testid="quota-unusable-disclosure">
-                  <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: unusableExpanded ? 'var(--sp-2)' : 0, gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-                    <h2 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-3)' }}>
-                      사용 불가 런타임 (${groupedScopes.unusable.length}개 숨김)
-                    </h2>
-                    <button
-                      type="button"
-                      class="btn-ghost"
-                      data-testid="quota-toggle-unusable"
-                      aria-expanded=${unusableExpanded}
-                      onClick=${() => setUnusableExpanded((v) => !v)}
-                    >
-                      ${unusableExpanded ? '사용 불가 접기' : `사용 불가 ${groupedScopes.unusable.length}개 펼치기`}
-                    </button>
-                  </div>
-                  ${unusableExpanded && html`
-                    <div
-                      data-testid="quota-section-unusable"
-                      style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 'var(--sp-3)' }}
-                    >
-                      ${groupedScopes.unusable.map(renderScopeCard)}
-                    </div>
-                  `}
-                </div>
-              `}
-            `}
-      </section>
-
-      ${canManageHost && html`
-        <section class="wka-card" data-testid="quota-runtime-metrics" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-          <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>최근 24시간 · 런타임별 호출, 토큰, 관측 비용</h4>
-          ${calls24h === null
-            ? html`<div class="dtable-absent">24시간 런타임 호출 통계를 읽을 수 없습니다.</div>`
-            : html`
-                ${metrics24hData?.state === 'ready' && metrics24hData.unattributedEntries > 0 && html`
-                  <p class="dtable-absent">런타임을 확인할 수 없는 기록 ${metrics24hData.unattributedEntries}건</p>
-                `}
-                <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 'var(--sp-2)' }}>
-                  <div style=${{ padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
-                    <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>24h 호출</div>
-                    <div class="mono tnum" style=${{ fontSize: 'var(--fs-14)', fontWeight: 600 }}>${calls24h.calls}회</div>
-                  </div>
-                  <div style=${{ padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
-                    <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>성공 / 오류</div>
-                    <div class="mono tnum" style=${{ fontSize: 'var(--fs-14)', fontWeight: 600, color: calls24h.errors > 0 ? 'var(--err-fg)' : 'var(--ok-fg)' }}>
-                      ${calls24h.success} / ${calls24h.errors}
-                    </div>
-                  </div>
-                  <div style=${{ padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
-                    <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>툴 호출</div>
-                    <div class="mono tnum" style=${{ fontSize: 'var(--fs-14)', fontWeight: 600 }}>${calls24h.toolCalls}회</div>
-                  </div>
-                  <div style=${{ padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
-                    <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>24h 관측 비용</div>
-                    <div class="mono tnum" style=${{ fontSize: 'var(--fs-14)', fontWeight: 600 }}>
-                      ${calls24h.costUsd !== null ? formatUsd(calls24h.costUsd) : '미보고'}
-                    </div>
-                  </div>
-                  <div style=${{ padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
-                    <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>입력 / 출력 토큰</div>
-                    <div class="mono tnum" style=${{ fontSize: 'var(--fs-12)', fontWeight: 600 }}>
-                      ${calls24h.inputTokens !== null ? formatCompactNumber(calls24h.inputTokens) : '미보고'} / ${calls24h.outputTokens !== null ? formatCompactNumber(calls24h.outputTokens) : '미보고'}
-                    </div>
-                  </div>
-                </div>
-                ${calls24h.runtimes.length > 0 && html`
-                  <div style=${{ overflowX: 'auto' }}>
-                    <table class="dtable" style=${{ width: '100%', fontSize: 'var(--fs-11)' }}>
-                      <thead>
-                        <tr>
-                          <th>런타임</th>
-                          <th>호출</th>
-                          <th>성공/오류</th>
-                          <th>p50 / p95</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        ${calls24h.runtimes.map((rt) => html`
-                          <tr key=${rt.runtime_id}>
-                            <td class="mono">${rt.runtime_id}</td>
-                            <td class="mono tnum">${rt.entry_count}</td>
-                            <td class="mono tnum">${rt.success_count} / ${rt.error_count}</td>
-                            <td class="mono tnum">
-                              ${rt.p50_latency_ms !== null ? `${Math.round(rt.p50_latency_ms)}ms` : '—'} / ${rt.p95_latency_ms !== null ? `${Math.round(rt.p95_latency_ms)}ms` : '—'}
-                            </td>
-                          </tr>
-                        `)}
-                      </tbody>
-                    </table>
-                  </div>
-                `}
-              `}
-        </section>
-      `}
-
       ${pausedSummary.restingCount > 0 && html`
         <section
           class="wka-card"
@@ -2427,12 +1838,12 @@ export function QuotasTab(props: WorkspaceViewProps) {
                   ? html`
                       <span>일시 중지 런타임 (${pausedSummary.restingCount}/${pausedSummary.totalRegistered})</span>
                       <span class="mono tnum" style=${{ fontSize: 'var(--fs-11)', fontWeight: 500, color: 'var(--fg-2)' }}>
-                        ${pausedSummary.groupCount}개 계정 · 가용 ${pausedSummary.availableCount}
+                        ${pausedSummary.groupCount}개 계정
                       </span>
                     `
                   : html`
                       <span class="mono tnum" style=${{ fontSize: 'var(--fs-12)' }}>
-                        일시 중지 ${pausedSummary.restingCount}/${pausedSummary.totalRegistered} (${pausedSummary.groupCount}개 계정) · 가용 ${pausedSummary.availableCount}${globalSoonestRelease ? ` · ${soonestReleaseWords(globalSoonestRelease)}` : ''}
+                        일시 중지 ${pausedSummary.restingCount}/${pausedSummary.totalRegistered} (${pausedSummary.groupCount}개 계정)${globalSoonestRelease ? ` · ${soonestReleaseWords(globalSoonestRelease)}` : ''}
                       </span>
                     `}
               </span>

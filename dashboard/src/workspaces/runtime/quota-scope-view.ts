@@ -22,8 +22,6 @@ import {
   type SetupAccountEmail,
 } from './types'
 
-export type QuotaScopeFilter = 'usable' | 'credits' | 'healthy_sub' | 'api_ready' | 'unusable' | 'all'
-export type QuotaScopeSort = 'default' | 'util_desc' | 'util_asc' | 'reset_soon' | 'name'
 export type QuotaGroupKey = 'credits' | 'healthy_sub' | 'api_ready' | 'unusable'
 
 export type UnusableReason =
@@ -124,26 +122,55 @@ export function credentialSourceLabel(source: ProviderCredentialSource): string 
   }
 }
 
+/** The input and cache reads of the rows that reported both: a cache hit
+ *  ratio is `cache_read_tokens / input_tokens` over these pairs only
+ *  (`cached_input` on the wire). */
+export interface PairedCacheInput {
+  readonly input_tokens: number
+  readonly cache_read_tokens: number
+  readonly sample_count: number
+}
+
+/** One bucket of a runtime's history: the turns that ended in it and the
+ *  readings that settled in it. Token sums are null when no row in the
+ *  bucket reported that count. */
+export interface RuntimeMetricBucket {
+  readonly ts_start: number
+  readonly entry_count: number
+  readonly error_count: number
+  readonly input_tokens: number | null
+  readonly output_tokens: number | null
+  readonly cache_read_tokens: number | null
+  readonly cached_input: PairedCacheInput | null
+}
+
 export interface RuntimeCallMetricRow {
   readonly runtime_id: string
+  /** Turns. A turn's requests are its readings. */
   readonly entry_count: number
+  readonly reading_count: number
   readonly success_count: number
   readonly error_count: number
   readonly total_tool_calls: number
   readonly total_input_tokens: number | null
   readonly total_output_tokens: number | null
   readonly total_cache_read_tokens: number | null
+  readonly cached_input: PairedCacheInput | null
   readonly total_cost_usd: number | null
   readonly p50_latency_ms: number | null
   readonly p95_latency_ms: number | null
+  readonly buckets: readonly RuntimeMetricBucket[]
 }
 
 export type RuntimeMetrics24hSnapshot =
   | {
       readonly state: 'ready'
       readonly windowMinutes: number
+      /** 0 when the server sent no buckets. */
+      readonly bucketMinutes: number
       readonly observedAt: number
       readonly attributedEntries: number
+      readonly attributedReadings: number
       readonly unattributedEntries: number
       readonly runtimes: readonly RuntimeCallMetricRow[]
     }
@@ -242,6 +269,40 @@ function nonNegativeInt(val: unknown): number {
   return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.trunc(val) : 0
 }
 
+function countOrNull(val: unknown): number | null {
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.trunc(val) : null
+}
+
+function decodePairedCacheInput(raw: unknown): PairedCacheInput | null {
+  if (!isJsonRecord(raw)) return null
+  const input = countOrNull(raw.input_tokens)
+  const cacheRead = countOrNull(raw.cache_read_tokens)
+  const samples = countOrNull(raw.sample_count)
+  if (input === null || cacheRead === null || samples === null) return null
+  return { input_tokens: input, cache_read_tokens: cacheRead, sample_count: samples }
+}
+
+function decodeMetricBuckets(raw: unknown): readonly RuntimeMetricBucket[] {
+  if (!Array.isArray(raw)) return []
+  const buckets: RuntimeMetricBucket[] = []
+  for (const item of raw) {
+    if (!isJsonRecord(item)) continue
+    const start = finiteNumber(item.ts_start)
+    // A bucket without its start belongs to no hour.
+    if (start === null) continue
+    buckets.push({
+      ts_start: start,
+      entry_count: nonNegativeInt(item.entry_count),
+      error_count: nonNegativeInt(item.error_count),
+      input_tokens: countOrNull(item.input_tokens),
+      output_tokens: countOrNull(item.output_tokens),
+      cache_read_tokens: countOrNull(item.cache_read_tokens),
+      cached_input: decodePairedCacheInput(item.cached_input),
+    })
+  }
+  return buckets
+}
+
 /** Decode GET /api/v1/runtime/metrics without inventing numbers on unavailable or empty payloads. */
 export function decodeRuntimeMetrics24h(raw: unknown): RuntimeMetrics24hSnapshot {
   if (!isJsonRecord(raw)) {
@@ -270,22 +331,27 @@ export function decodeRuntimeMetrics24h(raw: unknown): RuntimeMetrics24hSnapshot
     runtimes.push({
       runtime_id: runtimeId,
       entry_count: nonNegativeInt(item.entry_count),
+      reading_count: nonNegativeInt(item.reading_count),
       success_count: nonNegativeInt(item.success_count),
       error_count: nonNegativeInt(item.error_count),
       total_tool_calls: nonNegativeInt(item.total_tool_calls),
       total_input_tokens: finiteNumber(item.total_input_tokens),
       total_output_tokens: finiteNumber(item.total_output_tokens),
       total_cache_read_tokens: finiteNumber(item.total_cache_read_tokens),
+      cached_input: decodePairedCacheInput(item.cached_input),
       total_cost_usd: finiteNumber(item.total_cost_usd),
       p50_latency_ms: finiteNumber(item.p50_latency_ms),
       p95_latency_ms: finiteNumber(item.p95_latency_ms),
+      buckets: decodeMetricBuckets(item.buckets),
     })
   }
   return {
     state: 'ready',
     windowMinutes: nonNegativeInt(history.window_minutes) || 1440,
+    bucketMinutes: nonNegativeInt(history.bucket_minutes),
     observedAt: finiteNumber(history.observed_at) ?? 0,
     attributedEntries: nonNegativeInt(history.attributed_entries),
+    attributedReadings: nonNegativeInt(history.attributed_readings),
     unattributedEntries: nonNegativeInt(history.unattributed_entries),
     runtimes,
   }
@@ -626,12 +692,6 @@ export function summarizeCreditBalanceEntries(
     }))
 }
 
-export function summarizeCreditBalancesByCurrency(
-  items: readonly EnrichedQuotaScope[],
-): readonly string[] {
-  return summarizeCreditBalanceEntries(items).map((entry) => entry.formatted)
-}
-
 /** Joins each account to the runtimes the accounts read lists for it
  *  (`runtime_ids`). A listed id the runtime document does not hold (the two
  *  documents are two reads) joins nothing. */
@@ -765,13 +825,6 @@ function compareNullableAsc(a: number | null, b: number | null): number {
   return 0
 }
 
-function compareNullableDesc(a: number | null, b: number | null): number {
-  if (a !== null && b !== null) return b - a
-  if (a !== null) return -1
-  if (b !== null) return 1
-  return 0
-}
-
 export function compareDefaultQuotaScopeOrder(a: EnrichedQuotaScope, b: EnrichedQuotaScope): number {
   const rankDiff = groupRank(a.group) - groupRank(b.group)
   if (rankDiff !== 0) return rankDiff
@@ -789,63 +842,4 @@ export function compareDefaultQuotaScopeOrder(a: EnrichedQuotaScope, b: Enriched
       return compareNullableAsc(a.soonestResetSec, b.soonestResetSec)
         || a.displayName.localeCompare(b.displayName)
   }
-}
-
-export function compareQuotaScopes(
-  a: EnrichedQuotaScope,
-  b: EnrichedQuotaScope,
-  sort: QuotaScopeSort,
-): number {
-  switch (sort) {
-    case 'util_desc':
-      return compareNullableDesc(a.maxPct, b.maxPct) || a.displayName.localeCompare(b.displayName)
-    case 'util_asc':
-      return compareNullableAsc(a.maxPct, b.maxPct) || a.displayName.localeCompare(b.displayName)
-    case 'reset_soon':
-      return compareNullableAsc(a.soonestResetSec, b.soonestResetSec) || a.displayName.localeCompare(b.displayName)
-    case 'name':
-      return a.displayName.localeCompare(b.displayName) || a.scope.scope.localeCompare(b.scope.scope)
-    case 'default':
-    default:
-      return compareDefaultQuotaScopeOrder(a, b)
-  }
-}
-
-export function filterAndSortQuotaScopes(
-  items: readonly EnrichedQuotaScope[],
-  opts: {
-    readonly filter: QuotaScopeFilter
-    readonly sort: QuotaScopeSort
-    readonly query: string
-  },
-): readonly EnrichedQuotaScope[] {
-  const needle = opts.query.trim().toLowerCase()
-  const filtered = items.filter((item) => {
-    // When searching on the default 'usable' tab, include unusable scopes so
-    // operators can directly search for missing/refused/exhausted providers.
-    if (opts.filter === 'usable' && needle.length === 0 && !item.isUsable) return false
-    if (opts.filter === 'credits' && item.group !== 'credits') return false
-    if (opts.filter === 'healthy_sub' && item.group !== 'healthy_sub') return false
-    if (opts.filter === 'api_ready' && item.group !== 'api_ready') return false
-    if (opts.filter === 'unusable' && item.group !== 'unusable') return false
-    if (needle.length > 0) {
-      const haystacks = [
-        item.displayName,
-        item.scope.scope,
-        item.credentialSourceLabel,
-        ...item.scope.providers.map((p) => p.id),
-        ...item.scope.providers.map((p) => p.display_name),
-        ...item.accountLines,
-        ...item.creditHighlights,
-        ...(item.apiUnreportedKind !== null ? [apiUnreportedBadgeLabel(item.apiUnreportedKind)] : []),
-        ...item.impact.keepers,
-        ...item.impact.laneIds,
-        ...(item.usability.kind === 'unusable' ? [unusableReasonLabel(item.usability.reason)] : []),
-      ]
-      if (!haystacks.some((h) => h.toLowerCase().includes(needle))) return false
-    }
-    return true
-  })
-
-  return [...filtered].sort((a, b) => compareQuotaScopes(a, b, opts.sort))
 }

@@ -69,21 +69,16 @@ describe('runtime liveness', () => {
       .toEqual(['resting-refused'])
   })
 
-  it('the quota summary does not count refused or rate-limited runtimes as available', () => {
+  it('the quota summary counts only quota rests as resting', () => {
     const grouped = groupRestingRuntimes([
       runtime('ok'),
       runtime('refused', { credential_refused_at: NOW - 600 }),
       runtime('limited', { rate_limited: true, rate_limit_resets_at: NOW + 60 }),
       runtime('limit-passed', { rate_limited: true, rate_limit_resets_at: NOW - 1 }),
       runtime('resting', { quota_rest: { cause: 'payment_refused', reset_stated: false, until: NOW + 60 } }),
-    ], { sortBy: 'release', causeFilter: 'all', nowUnix: NOW })
+    ], { sortBy: 'release', causeFilter: 'all' })
     expect(grouped.summary.totalRegistered).toBe(5)
     expect(grouped.summary.restingCount).toBe(1)
-    expect(grouped.summary.blockedCount).toBe(3)
-    expect(grouped.summary.availableCount).toBe(2)
-    expect(grouped.summary.credentialRefusedCount).toBe(1)
-    expect(grouped.summary.hasCredentialRefused).toBe(true)
-    expect(grouped.summary.rateLimitedCount).toBe(1)
   })
 
   it('returns standing liveness badges in TUI precedence: credential_refused > quota_rest > active rate_limited', () => {

@@ -388,7 +388,7 @@ describe('workspaces/runtime', () => {
     vi.restoreAllMocks()
   })
 
-  it('partitions 3-tier Quotas with $0 Sub / $0 Exhausted / ? Unreported honesty and handles HTTP 200 unavailable + {1,7,14} clamp', async () => {
+  it('classifies $0 Sub / $0 Exhausted / ? Unreported, draws what each gating window has left, folds silent accounts, clamps history to {1,7,14} and opens Config Key from the account drawer', async () => {
     const scopes: ProviderUsageScope[] = [
       account({
         scope: 'openai:credit',
@@ -518,7 +518,7 @@ describe('workspaces/runtime', () => {
     )
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="provider-usage-unavailable"]')).not.toBeNull()
-      expect(container.querySelector('[data-testid="quota-unusable-disclosure"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="qo-limit-row"]')).not.toBeNull()
     })
 
     // Verify days=14 clamp on 30d window
@@ -530,20 +530,24 @@ describe('workspaces/runtime', () => {
     expect(unavail).not.toBeNull()
     expect(unavail!.textContent).toContain('usage history sqlite store disabled')
 
-    // Usable scopes render immediately; exhausted/unusable scopes are collapsed by default
-    expect(container.querySelector('[data-testid="quota-section-healthy-sub"]')!.textContent).toContain('$0 Sub')
-    expect(container.querySelector('[data-testid="quota-section-api-ready"]')!.textContent).toContain('Ollama Local')
-    expect(container.querySelector('[data-testid="quota-section-unusable"]')).toBeNull()
+    // A window that gates model calls is a bar of what it has left; a balance
+    // is said in words; an account that reports nothing folds into one line.
+    const limits = container.querySelector('[data-testid="qo-limits"]')!
+    const rows = Array.from(limits.querySelectorAll('[data-testid="qo-limit-row"]'))
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.textContent).toContain('Claude Max')
+    expect(rows[0]!.textContent).toContain('58% 남음')
+    const notes = limits.querySelector('[data-testid="qo-limit-notes"]')!.textContent ?? ''
+    expect(notes).toContain('OpenAI API')
+    expect(notes).toContain('잔액')
+    expect(limits.querySelector('[data-testid="qo-limits-silent"]')!.textContent).toContain('Ollama Local')
 
-    // Click expand on unusable disclosure -> reveals $0 Exhausted account
-    const toggleBtn = container.querySelector('[data-testid="quota-toggle-unusable"]') as HTMLButtonElement
-    toggleBtn.click()
-    await flushUi(10)
-    const unusableSection = container.querySelector('[data-testid="quota-section-unusable"]')!
-    expect(unusableSection.textContent).toContain('$0 Exhausted')
-
-    // Verify 1-click Open Config Key remediation navigates to /settings?key=providers.<id>
-    const openKeyBtn = Array.from(unusableSection.querySelectorAll('button')).find((b) =>
+    // Config Key remediation lives in the account's drawer, not on the screen.
+    expect(container.querySelector('[data-testid="quotas-overview"]')!.textContent).not.toContain('Open Config Key')
+    ;(limits.querySelector('[data-testid="qo-account-scope-openai"]') as HTMLButtonElement).click()
+    const drawerHost = document.createElement('div')
+    render(onInspect.mock.calls.at(-1)![0].render(), drawerHost)
+    const openKeyBtn = Array.from(drawerHost.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Open Config Key'),
     )
     expect(openKeyBtn).toBeDefined()
@@ -551,7 +555,7 @@ describe('workspaces/runtime', () => {
     expect(onNavigate).toHaveBeenCalledWith('/settings?key=providers.openai')
   })
 
-  it('QuotasTab supports intuitive labels, filter/sort/search, 24h call stats, cutoff elapsed display, and detail inspect drawer', async () => {
+  it('QuotasTab leads with usable runtimes, remaining limits and 24h tokens, and keeps paths and cutoff timing in the drawers', async () => {
     const nowSec = Math.floor(Date.now() / 1000)
     const scopes: ProviderUsageScope[] = [
       account({
@@ -712,66 +716,56 @@ describe('workspaces/runtime', () => {
     )
 
     await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="quota-scope-controls"]')).not.toBeNull()
-      const metrics = container.querySelector('[data-testid="quota-runtime-metrics"]')
-      expect(metrics?.textContent).toContain('codex_b.gpt')
-      expect(metrics?.textContent).toContain('55회')
+      expect(container.querySelector('[data-testid="qo-token-totals"]')?.textContent).toContain('턴 55')
+      expect(container.querySelector('[data-testid="qo-limit-row"]')).not.toBeNull()
     })
 
-    // Usable scopes render above the fold; exhausted Claude Sub is hidden behind unusable disclosure by default
-    expect(container.querySelector('[data-testid="quota-section-healthy-sub"]')!.textContent).toContain('사용 가능한 구독 할당량')
-    expect(container.querySelector('[data-testid="quota-section-api-ready"]')!.textContent).toContain('잔액 미확인')
-    expect(container.querySelector('[data-testid="quota-scope-card-claude_sub"]')).toBeNull()
+    // How many runtimes can answer: the Keeper lane's two, one of them resting; all three.
+    expect(container.querySelector('[data-testid="qo-standing-keeper"]')!.textContent).toContain('1 / 2')
+    expect(container.querySelector('[data-testid="qo-standing-all"]')!.textContent).toContain('2 / 3')
+    ;(container.querySelector('[data-testid="qo-seg-keeper-resting"]') as HTMLButtonElement).click()
+    const standingDrawer = document.createElement('div')
+    render(onInspect.mock.calls.at(-1)![0].render(), standingDrawer)
+    expect(standingDrawer.textContent).toContain('claude_sub.sonnet')
+    expect(standingDrawer.textContent).toContain('사용량 100% 도달')
 
-    // Expand unusable disclosure -> reveals Claude Sub with cutoff elapsed and history
-    const toggleUnusable = container.querySelector('[data-testid="quota-toggle-unusable"]') as HTMLButtonElement
-    toggleUnusable.click()
-    await flushUi(10)
-    const claudeCard = container.querySelector('[data-testid="quota-scope-card-claude_sub"]')!
-    expect(claudeCard.textContent).toContain('창 시작 후 1시간 42분 시점에 마지막 소진 관측')
-    expect(claudeCard.textContent).not.toContain('24h 호출')
-    expect(claudeCard.textContent).toContain('최근 7일 소진 1일')
+    // What each gating window has left, least first. The names carry no path or variable.
+    const rows = Array.from(container.querySelectorAll('[data-testid="qo-limit-row"]')).map((row) => row.textContent ?? '')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toContain('Claude Sub · 로그인')
+    expect(rows[0]).toContain('0% 남음')
+    expect(rows[1]).toContain('Codex Account B · API 키')
+    expect(rows[1]).toContain('80% 남음')
+    expect(container.querySelector('[data-testid="qo-limits-silent"]')!.textContent).toContain('Mistral Vibe')
+    const overview = container.querySelector('[data-testid="quotas-overview"]')!.textContent ?? ''
+    expect(overview).not.toContain('/home/op/.claude-sub')
+    expect(overview).not.toContain('CODEX_B_API_KEY')
 
-    // Filter to healthy_sub -> shows only Codex Account B in unified list
-    const healthyBtn = container.querySelector('[data-testid="quota-filter-healthy_sub"]') as HTMLButtonElement
-    healthyBtn.click()
-    await flushUi(10)
-    const filteredList = container.querySelector('[data-testid="quota-filtered-list"]')!
-    expect(filteredList.textContent).toContain('Codex Account B')
-    expect(filteredList.textContent).not.toContain('Claude Sub')
+    // The day's tokens by runtime count turns, not calls.
+    const claudeRow = container.querySelector('[data-testid="qo-runtime-claude_sub.sonnet"]')!
+    expect(claudeRow.textContent).toContain('턴 35')
+    expect(claudeRow.textContent).toContain('오류 3')
+    expect(container.querySelector('[data-testid="qo-tokens"]')!.textContent).toContain('이 서버는 시간당 기록을 보내지 않아요')
 
-    // Switch filter to 'all' and sort by util_asc -> Codex (20%) appears before Claude (100%)
-    const allBtn = container.querySelector('[data-testid="quota-filter-all"]') as HTMLButtonElement
-    allBtn.click()
-    await flushUi(10)
-    const sortSelect = container.querySelector('[data-testid="quota-sort-select"]') as HTMLSelectElement
-    sortSelect.value = 'util_asc'
-    sortSelect.dispatchEvent(new Event('change', { bubbles: true }))
-    await flushUi(10)
-    const cardIds = Array.from(container.querySelectorAll('[data-testid^="quota-scope-card-"]')).map((el) => el.getAttribute('data-testid'))
-    expect(cardIds).toEqual([
-      'quota-scope-card-codex_b',
-      'quota-scope-card-claude_sub',
-      'quota-scope-card-vibe_acp',
-    ])
-
-    // Open the account drawer with cutoff timing, history, and affected keepers.
-    const detailBtn = container.querySelector('[data-testid="quota-detail-btn-claude_sub"]') as HTMLButtonElement
-    detailBtn.click()
-    expect(onInspect).toHaveBeenCalledTimes(1)
-    const inspectArg = onInspect.mock.calls[0]![0]
+    // The account drawer holds cutoff timing, history, affected Keepers, the rest and where the credential lives.
+    ;(container.querySelector('[data-testid="qo-account-scope-claude"]') as HTMLButtonElement).click()
+    const inspectArg = onInspect.mock.calls.at(-1)![0]
     expect(inspectArg.title).toContain('Claude Sub')
     const drawerHost = document.createElement('div')
     render(inspectArg.render(), drawerHost)
     expect(drawerHost.textContent).toContain('창 시작 후 1시간 42분 시점에 마지막 소진 관측')
+    expect(drawerHost.textContent).toContain('소진 일수 1일')
     expect(drawerHost.textContent).toContain('claude_sub.sonnet')
     expect(drawerHost.textContent).toContain('wkbl-data')
     expect(drawerHost.textContent).toContain('pool-a')
+    expect(drawerHost.querySelector('[data-testid="quota-detail-rest"]')?.textContent).toContain('일시 중지')
     // The drawer names where the credential lives, never the credential.
     expect(drawerHost.querySelector('[data-testid="quota-detail-credential-source"]')?.textContent)
       .toContain('claude_code 로그인 /home/op/.claude-sub')
-    const codexCard = container.querySelector('[data-testid="quota-scope-card-codex_b"]')
-    expect(codexCard?.querySelector('[data-testid="quota-card-credential-source"]')?.textContent).toBe('환경 변수 CODEX_B_API_KEY')
+    ;(container.querySelector('[data-testid="qo-account-scope-codex"]') as HTMLButtonElement).click()
+    const codexDrawer = document.createElement('div')
+    render(onInspect.mock.calls.at(-1)![0].render(), codexDrawer)
+    expect(codexDrawer.querySelector('[data-testid="quota-detail-credential-source"]')?.textContent).toBe('환경 변수 CODEX_B_API_KEY')
   })
 
   it.each([
@@ -3135,11 +3129,9 @@ describe('workspaces/runtime', () => {
       accountEmails: emails,
       sortBy: 'release',
       causeFilter: 'all',
-      nowUnix: baseLocal,
     })
     expect(byRelease.summary.totalRegistered).toBe(8)
     expect(byRelease.summary.restingCount).toBe(6)
-    expect(byRelease.summary.availableCount).toBe(2)
     expect(byRelease.summary.groupCount).toBe(3)
     expect(byRelease.summary.hasPaymentRefused).toBe(true)
     expect(byRelease.summary.soonestUntil).toBe(baseLocal + 300)
@@ -3156,7 +3148,6 @@ describe('workspaces/runtime', () => {
       providerDisplayNames: displayNames,
       sortBy: 'count',
       causeFilter: 'all',
-      nowUnix: baseLocal,
     })
     expect(byCount.groups.map((g) => g.provider)).toEqual(['claude_a', 'gemini', 'codex'])
 
@@ -3165,7 +3156,6 @@ describe('workspaces/runtime', () => {
       providerDisplayNames: displayNames,
       sortBy: 'name',
       causeFilter: 'all',
-      nowUnix: baseLocal,
     })
     expect(byName.groups.map((g) => g.provider)).toEqual(['claude_a', 'gemini', 'codex'])
 
@@ -3174,7 +3164,6 @@ describe('workspaces/runtime', () => {
       providerDisplayNames: displayNames,
       sortBy: 'release',
       causeFilter: 'payment_refused',
-      nowUnix: baseLocal,
     })
     expect(onlyPayment.groups).toHaveLength(1)
     expect(onlyPayment.groups[0]!.provider).toBe('gemini')
@@ -3182,7 +3171,7 @@ describe('workspaces/runtime', () => {
     expect(onlyPayment.summary.restingCount).toBe(6)
   })
 
-  it('renders collapsible grouped Paused Runtimes panel on Quotas tab with expand, filter, sort, and KPI counts', async () => {
+  it('renders collapsible grouped Paused Runtimes panel on Quotas tab with expand, filter, sort, and the runtime summary', async () => {
     const nowSec = Math.floor(Date.now() / 1000)
     const mkRt = (
       id: string,
@@ -3253,12 +3242,10 @@ describe('workspaces/runtime', () => {
       return p!
     })
 
-    // KPI 4 shows resting/registered and available counts, red tone due to payment_refused
-    const kpi4 = container.querySelector('[data-testid="kpi-paused-runtimes"]')!
-    expect(kpi4.textContent).toContain('일시 중지 런타임')
-    expect(kpi4.textContent).toContain('6 / 8')
-    expect(kpi4.textContent).toContain('가용 2')
-    expect(kpi4.querySelector('.ov-kpi-v.bad')).not.toBeNull()
+    // The runtime summary says how many can answer of all registered, and names the resting ones
+    const summary = container.querySelector('[data-testid="qo-standing-all"]')!
+    expect(summary.textContent).toContain('2 / 8')
+    expect(summary.textContent).toContain('쉼 6')
 
     // Provider groups rendered in soonest-release order and collapsed by default
     const groupEls = Array.from(panel.querySelectorAll('[data-testid^="paused-group-"]')).filter(
@@ -3326,11 +3313,13 @@ describe('workspaces/runtime', () => {
     panelToggle.click()
     await flushUi(10)
     expect(panelToggle.getAttribute('aria-expanded')).toBe('false')
-    expect(panel.textContent).toContain('일시 중지 6/8 (3개 계정) · 가용 2')
+    // The overview above owns the usable count; the panel counts rests only.
+    expect(panel.textContent).toContain('일시 중지 6/8 (3개 계정)')
+    expect(panel.textContent).not.toContain('가용')
     expect(panel.querySelector('[data-testid="paused-group-gemini_acct"]')).toBeNull()
   })
 
-  it('shows honest blocked count/tone on KPI 4, default-collapses non-payment paused panel, and ticks shared 30s clock', async () => {
+  it('names each standing in the runtime summary, default-collapses non-payment paused panel, and ticks shared 30s clock', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
     try {
       const baseMs = new Date(2026, 10, 26, 12, 0, 0).getTime()
@@ -3351,7 +3340,7 @@ describe('workspaces/runtime', () => {
         ...extra,
       })
 
-      // Case 1: restingCount === 0, 1 active rate_limited expiring in 20s -> KPI 4 MUST be warn (1 / 2), then tick to ok (0 / 2) at +30s
+      // Case 1: nothing rests, 1 active rate_limited expiring in 20s -> 1 / 2 usable, then 2 / 2 at +30s
       const rateLimitedOnly: RuntimeResolution[] = [
         mkRt('rt-ok'),
         mkRt('rt-429', { rate_limited: true, rate_limit_resets_at: nowSec + 20 }),
@@ -3383,22 +3372,19 @@ describe('workspaces/runtime', () => {
         expect(container.querySelector('[data-testid="runtime-liveness-rt-429"]')).not.toBeNull()
       }, { timeout: 3000 })
 
-      const kpi4 = container.querySelector('[data-testid="kpi-paused-runtimes"]')!
-      expect(kpi4.textContent).toContain('1 / 2')
-      expect(kpi4.textContent).toContain('가용 1')
-      expect(kpi4.querySelector('.ov-kpi-v.warn')).not.toBeNull()
-      expect(kpi4.querySelector('.ov-kpi-v.ok')).toBeNull()
+      const summary = container.querySelector('[data-testid="qo-standing-all"]')!
+      expect(summary.textContent).toContain('1 / 2')
+      expect(summary.textContent).toContain('속도 제한 1')
 
-      // Advance 30s -> shared interval expires the 20s rate limit in BOTH KPI 4 and RuntimeLivenessPanel!
+      // Advance 30s -> the shared clock ends the 20s rate limit in both the summary and RuntimeLivenessPanel
       vi.advanceTimersByTime(30_000)
       await vi.waitFor(() => {
-        expect(kpi4.textContent).toContain('0 / 2')
+        expect(summary.textContent).toContain('2 / 2')
         expect(container.querySelector('[data-testid="runtime-liveness-panel"]')).toBeNull()
       })
-      expect(kpi4.textContent).toContain('가용 2')
-      expect(kpi4.querySelector('.ov-kpi-v.ok')).not.toBeNull()
+      expect(summary.querySelector('[data-testid="qo-seg-all-rate_limited"]')).toBeNull()
 
-      // Case 2: credential_refused + non-payment quota_rest -> KPI 4 MUST be bad; non-payment paused panel starts collapsed
+      // Case 2: credential_refused + non-payment quota_rest -> both named in the summary; non-payment paused panel starts collapsed
       render(null, container)
       resourceCache.clearAll()
       const mixedRuntimes: RuntimeResolution[] = [
@@ -3434,14 +3420,15 @@ describe('workspaces/runtime', () => {
         return btn!
       }, { timeout: 3000 })
 
-      const kpi4Mixed = container.querySelector('[data-testid="kpi-paused-runtimes"]')!
-      expect(kpi4Mixed.textContent).toContain('2 / 3')
-      expect(kpi4Mixed.textContent).toContain('가용 1')
-      expect(kpi4Mixed.querySelector('.ov-kpi-v.bad')).not.toBeNull()
+      const summaryMixed = container.querySelector('[data-testid="qo-standing-all"]')!
+      expect(summaryMixed.textContent).toContain('1 / 3')
+      expect(summaryMixed.textContent).toContain('쉼 1')
+      expect(summaryMixed.textContent).toContain('인증 거부 1')
 
       // Non-payment paused panel starts default-collapsed with 1-line summary bar
       expect(pausedToggle.getAttribute('aria-expanded')).toBe('false')
-      expect(pausedToggle.textContent).toContain('일시 중지 1/3 (1개 계정) · 가용 1')
+      expect(pausedToggle.textContent).toContain('일시 중지 1/3 (1개 계정)')
+      expect(pausedToggle.textContent).not.toContain('가용')
       expect(container.querySelector('[data-testid="paused-group-openai"]')).toBeNull()
       pausedToggle.click()
       await flushUi(15)
@@ -4438,7 +4425,7 @@ describe('workspaces/runtime', () => {
   })
 
 
-  it('says on the usage card of a resting account that it is paused and why, and on no other card', async () => {
+  it('says in the drawer of a resting account that it is paused and why, and in no other drawer', async () => {
     const nowSec = Math.floor(Date.now() / 1000)
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -4491,36 +4478,28 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
+    const onInspect = vi.fn()
     render(
-      html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${onInspect} />`,
       container,
     )
 
-    const cardFor = (name: string) => [...container.querySelectorAll('[data-testid^="quota-scope-card-"]')]
-      .find((card) => card.textContent?.includes(name))
-    // Over Plan (whose rest already ended) is immediately visible; the 3 still-blocked/spent plans
-    // start hidden under the unusable disclosure.
     await vi.waitFor(() => {
-      expect(cardFor('Over Plan')).toBeDefined()
-      expect(container.querySelector('[data-testid="quota-toggle-unusable"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="qo-account-scope-over"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="paused-runtimes-panel"]')).not.toBeNull()
     })
-    expect(cardFor('Quota Plan')).toBeUndefined()
-
-    const expandUnusable = container.querySelector('[data-testid="quota-toggle-unusable"]') as HTMLButtonElement
-    expandUnusable.click()
-    await flushUi(10)
-
-    const cards = [...container.querySelectorAll('[data-testid^="quota-scope-card-"]')]
-    expect(cards).toHaveLength(4)
-    const restLineOf = (name: string) => cardFor(name)
-      ?.querySelector('[data-testid="quota-card-rest"]')?.textContent?.replace(/\s+/g, ' ').trim() ?? null
+    const restLineOf = (scopeId: string) => {
+      ;(container.querySelector(`[data-testid="qo-account-${scopeId}"]`) as HTMLButtonElement).click()
+      const drawer = document.createElement('div')
+      render(onInspect.mock.calls.at(-1)![0].render(), drawer)
+      return drawer.querySelector('[data-testid="quota-detail-rest"]')?.textContent?.replace(/\s+/g, ' ').trim() ?? null
+    }
     // The words are the paused panel's words for the cause.
-    expect(restLineOf('Quota Plan')).toBe('일시 중지 · 한도 초과')
-    expect(restLineOf('Payment Plan')).toBe('일시 중지 · 결제 거절')
-    expect(restLineOf('Spent Plan')).toBeNull()
-    // The card of the rest that is over says nothing of a pause.
-    expect(cards.some((card) => card.textContent?.includes('Over Plan'))).toBe(true)
-    expect(restLineOf('Over Plan')).toBeNull()
+    expect(restLineOf('scope-quota')).toBe('일시 중지 · 한도 초과')
+    expect(restLineOf('scope-payment_plan')).toBe('일시 중지 · 결제 거절')
+    expect(restLineOf('scope-spent_plan')).toBeNull()
+    // The drawer of the rest that is over says nothing of a pause.
+    expect(restLineOf('scope-over')).toBeNull()
     // The open panel says of that rest, next to its label, that the time has passed,
     // and says it once. The rest's own row keeps its word.
     const panel = container.querySelector('[data-testid="paused-runtimes-panel"]')?.textContent ?? ''
@@ -4614,7 +4593,7 @@ describe('workspaces/runtime', () => {
 
     render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="quota-scope-card-acme"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="qo-account-scope-acme"]')).not.toBeNull()
     })
     expect(container.querySelector('[data-testid="quota-accounts-refresh-failed"]')).toBeNull()
 
@@ -4625,7 +4604,7 @@ describe('workspaces/runtime', () => {
       expect(container.querySelector('[data-testid="quota-accounts-refresh-failed"]')?.textContent)
         .toContain('accounts store restarting')
     })
-    expect(container.querySelector('[data-testid="quota-scope-card-acme"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="qo-account-scope-acme"]')).not.toBeNull()
   })
 
   it('keeps the last Keeper costs on Efficiency through a retryable refresh failure and says the refresh failed', async () => {
@@ -4755,12 +4734,13 @@ describe('workspaces/runtime', () => {
         container,
       )
       const head = () => container.querySelector('[data-testid="paused-panel-toggle"]')?.textContent ?? ''
-      const kpi = () => container.querySelector('[data-testid="kpi-paused-runtimes"]')?.textContent ?? ''
+      const summary = () => container.querySelector('[data-testid="qo-standing-all"]')?.textContent ?? ''
       // An answer's body is read outside the faked clock: wait for it in real time.
       await vi.waitFor(() => {
         expect(head()).toContain('가장 빠른 해제 10분 후')
       }, { timeout: 5000 })
-      expect(kpi()).toContain('1 / 1')
+      expect(summary()).toContain('0 / 1')
+      expect(summary()).toContain('쉼 1')
       expect(resolvedReads).toBe(1)
 
       // Five minutes on, nothing pressed: the countdown has moved and nothing was read.
@@ -4774,7 +4754,8 @@ describe('workspaces/runtime', () => {
         expect(container.querySelector('[data-testid="paused-runtimes-panel"]')).toBeNull()
       }, { timeout: 5000 })
       expect(resolvedReads).toBe(2)
-      expect(kpi()).toContain('0 / 1')
+      expect(summary()).toContain('1 / 1')
+      expect(summary()).not.toContain('쉼')
 
       // Nothing rests: the tab sets no further timer and reads no more.
       await vi.advanceTimersByTimeAsync(10 * 60_000)

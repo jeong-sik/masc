@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+## [0.83.36] - 2026-12-05
+
+### Internal
+
+- Move the TUI keymap help overlay out of `overlays.ml` into its own module, `overlay_help.ml`. The 212-line section moves byte for byte, and `overlays.ml` goes from 250 to 36 lines: it now holds only the dispatcher. The `Overlays.render` comment no longer says it dims the backdrop; `Chrome.render_frame` does that. Behaviour does not change (#57255).
+- Drop the stale `Overlay N:` ordinal from the section comment of seven TUI overlay modules, and reword the size docs of the palette and ask-answer cards so they state the width and height rules in the order the code applies them. Comments only (#57257).
+
 ## [0.83.35] - 2026-12-05
 
 ### Internal

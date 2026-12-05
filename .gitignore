@@ -163,6 +163,7 @@ specs/**/*_TTrace_*.bin
 /pr_*.json
 /pr-*.json
 /pr_body_*.txt
+/review-body-*.md
 /cr_*.txt
 /comments_*.txt
 /all_comments_*.txt

@@ -25,6 +25,7 @@ import {
   decodePatsList,
   decodeWhoami,
   formatIdentity,
+  formatIdentityProviderName,
   grantAdminMember,
   registerAllowlist,
   revokeAdminMember,
@@ -538,6 +539,56 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect(banner).not.toBeNull()
     expect(banner?.textContent).toContain('u-old')
     expect(banner?.textContent).toContain('u-new')
+  })
+
+  it('reads the provider whoami names, and the profile tab shows it', async () => {
+    const human = { kind: 'human', id: 'u-worker-1' }
+    expect(decodeWhoami({ principal: human, role: 'worker', identity_provider: 'google' }).identityProvider).toBe('google')
+    expect(decodeWhoami({ principal: human, role: 'worker', identity_provider: 'github' }).identityProvider).toBe('github')
+    expect(decodeWhoami({ principal: human, role: 'worker', identity_provider: 'local_operator' }).identityProvider)
+      .toBe('local_operator')
+    expect(decodeWhoami({ principal: human, role: 'worker', identity_provider: 'a-provider-of-a-newer-server' }).identityProvider)
+      .toBe('unrecognised')
+    expect(decodeWhoami({ principal: human, role: 'worker' }).identityProvider).toBeNull()
+    expect(decodeWhoami({ principal: human, role: 'worker', identity_provider: null }).identityProvider).toBeNull()
+    expect(() => decodeWhoami({ principal: human, role: 'worker', identity_provider: 7 })).toThrow()
+    expect(() => decodeWhoami({ principal: human, role: 'worker', identity_provider: '' })).toThrow()
+
+    expect(formatIdentityProviderName('google')).toBe('Google')
+    expect(formatIdentityProviderName('github')).toBe('GitHub')
+    expect(formatIdentityProviderName('local_operator')).toBe('Local Operator')
+    expect(formatIdentityProviderName('unrecognised')).toBe('Unknown provider')
+    expect(formatIdentityProviderName(null)).toBe('—')
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.endsWith('/api/v1/auth/whoami')) {
+        return jsonResp({ principal: human, role: 'worker', identity_provider: 'github' })
+      }
+      if (url.endsWith('/api/v1/auth/events')) {
+        return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
+      }
+      return jsonResp({})
+    })
+    authSession.value = makeSignedInSession({
+      accountId: 'u-worker-1',
+      displayName: 'Worker One',
+      role: 'worker',
+      csrfToken: 'csrf-worker',
+      authMethods: AUTH_METHODS,
+    })
+
+    await act(async () => {
+      render(h(AccountWorkspace, {
+        subroute: 'profile',
+        onNavigate: vi.fn(),
+        onInspect: vi.fn(),
+      }), container)
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="profile-sign-in"]')?.textContent).toBe('GitHub')
+    })
   })
 
   it('manages Multi-Workspace Targets in ProfileSessionsTab (rejects cross-origin, adds/switches same-origin)', async () => {

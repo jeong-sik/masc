@@ -503,6 +503,25 @@ let the_preview_whoami_names_the_principal () =
       ; "service", Bearer c.service, "200 worker service by service_credential"
       ; "nothing", Nothing, "401 " ^ G.reason_to_string G.Credential_required
       ; "legacy bearer", Bearer legacy, "401 " ^ G.reason_to_string G.Legacy_credential_forbidden
+      ];
+    (* A person signs in with a provider, and the answer names it. A service
+       signs in nowhere, and a refusal names nobody. *)
+    let provider presented =
+      let { Login_routes.status = _; body; headers = _ } =
+        Auth_preview.whoami trusted ~now_ms:start_ms (request presented)
+      in
+      match Yojson.Safe.Util.member "identity_provider" (Yojson.Safe.from_string body) with
+      | `String provider -> Some provider
+      | `Null -> None
+      | other -> Alcotest.failf "identity_provider is not a string: %s" (Yojson.Safe.to_string other)
+    in
+    List.iter
+      (fun (label, presented, expected) ->
+        Alcotest.(check (option string)) label expected (provider presented))
+      [ "Admin session", Cookie c.admin_session, Some "google"
+      ; "Member session", Cookie c.member_session, Some "google"
+      ; "service", Bearer c.service, None
+      ; "nothing", Nothing, None
       ])
 ;;
 

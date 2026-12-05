@@ -88,8 +88,12 @@ val local_link_page
 (** [GET /api/v1/auth/whoami], judged as [Read_auth] by {!Auth_gate.decide}
     on a snapshot the zone could be trusted for ({!Authz_zone.read}), as
     every judgment of this interface is. A 200 JSON
-    [{"principal": ..., "role": ..., "binding": ...}], or a JSON
-    [{"error": ...}] with a 401 or a 403 ({!Auth_gate.is_unauthenticated}). *)
+    [{"principal": ..., "identity_provider": ..., "role": ..., "binding": ...}],
+    or a JSON [{"error": ...}] with a 401 or a 403
+    ({!Auth_gate.is_unauthenticated}). [identity_provider] is the provider the
+    person signs in with, ["google"], ["github"] or ["local_operator"]
+    ({!Authz_external_identity.provider_label}). A service has none, so the
+    member is not in its answer. *)
 val whoami : Authz_zone.trusted -> now_ms:int -> Auth_gate.request -> Login_routes.answer
 
 (** [/api/v1/setup/accounts/login], the subscription connect route of the

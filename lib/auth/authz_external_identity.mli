@@ -49,6 +49,11 @@ val compare : t -> t -> int
     [local_operator]. It is not parsed back. *)
 val to_string : t -> string
 
+(** The provider alone, as the body names it: ["google"], ["github"] or
+    ["local_operator"]. It holds no [sub] and no user id, so it can be shown to
+    the person it names. *)
+val provider_label : t -> string
+
 (** The body member of a record that names an identity. The error cannot come
     from a value of {!t}. It is returned because {!Authz_body.t} can only be
     made through functions that check. *)

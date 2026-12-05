@@ -792,6 +792,9 @@ let decode_task_status_fields kind obj =
       Ok (Cancelled { cancelled_by; cancelled_at; reason })
   | other -> Error (Printf.sprintf "unknown task_status %S" other)
 
+(* "task_status" and "kind" are spelled here: they belong to an older shape
+   that carried the status as its own object. The server's Task row has
+   neither, so [Shared_types.Task_row_key] does not list them. *)
 let decode_task_status json =
   let ts_opt =
     match json with

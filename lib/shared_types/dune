@@ -6,4 +6,8 @@
  ; Warning 4 (fragile pattern match), 33 (unused open) and 37 (unused constructor) on.
  (flags
   (:standard -w +4 -w +33 -w +37))
- (libraries yojson masc_random_id))
+ (libraries yojson masc_random_id)
+ ; [@@deriving enumerate] lists a wire enum's constructors, so the list of
+ ; all of them is not written by hand beside the type.
+ (preprocess
+  (pps ppx_enumerate)))

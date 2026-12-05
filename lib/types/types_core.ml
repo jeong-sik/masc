@@ -392,6 +392,8 @@ let task_status_of_yojson json =
         (* A submission has one meaning: completion. A row carrying another
            intent must not be silently reinterpreted on a direct server start
            that did not run the shell deployment preflight. *)
+        (* "intent" is spelled here: it is a key this reader refuses, not
+           one a Task row has, so [Shared_types.Task_row_key] does not list it. *)
         let has_intent = match json with
           | `Assoc fields -> List.mem_assoc "intent" fields
           | _ -> false

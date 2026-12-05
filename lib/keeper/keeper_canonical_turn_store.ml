@@ -30,6 +30,7 @@ type canonical_turn =
   ; usage_json : Yojson.Safe.t
   ; compaction_epoch_id : int option
   ; created_at : float
+  ; input_speaker : Keeper_input_speaker.t option
   }
 
 type handoff_context =
@@ -66,10 +67,11 @@ type store_error =
       }
   | Compaction_store of Keeper_compaction.store_error
 
-(* The layout whose watermarks name the settled turn (RFC
-   compaction-anchor-names-a-turn-atom). A store written before it has its
-   tables at user_version 0 and is refused. *)
-let schema_version = 1L
+(* Version 1: watermarks name the settled turn (RFC
+   compaction-anchor-names-a-turn-atom). Version 2: each row keeps the input
+   speaker (RFC the-anchor-keeps-what-a-person-asked). A store written before
+   either has another user_version and is refused. *)
+let schema_version = 2L
 
 let store_error_to_string = function
   | Sqlite_error { operation; detail } ->
@@ -215,7 +217,8 @@ let create_schema_in_tx db ~path =
          assistant_output TEXT NOT NULL, \
          usage_json TEXT NOT NULL, \
          compaction_epoch_id INTEGER, \
-         created_at REAL NOT NULL)"
+         created_at REAL NOT NULL, \
+         input_speaker_json TEXT)"
     in
     let* () =
       exec_sql
@@ -542,6 +545,22 @@ let inspect_stats ~keepers_dir ~keeper_id =
       }
 ;;
 
+(* NULL is a turn whose input carried no readable speaker; anything else is
+   the speaker [Keeper_input_speaker.to_json] wrote. *)
+let decode_input_speaker_column stmt index =
+  match Sqlite3.column stmt index with
+  | Sqlite3.Data.NULL -> Ok None
+  | Sqlite3.Data.TEXT raw ->
+    let* json = decode_json_column ~context:"input_speaker_json" raw in
+    Keeper_input_speaker.of_json json
+    |> Result.map Option.some
+    |> Result.map_error (fun detail -> Corrupt_record { context = "input_speaker_json"; detail })
+  | Sqlite3.Data.NONE | Sqlite3.Data.INT _ | Sqlite3.Data.FLOAT _ | Sqlite3.Data.BLOB _ ->
+    Error
+      (Corrupt_record
+         { context = "input_speaker_json"; detail = "expected TEXT or NULL for input_speaker_json" })
+;;
+
 let decode_row stmt =
   let* turn_id =
     match Sqlite3.column stmt 0 with
@@ -603,6 +622,7 @@ let decode_row stmt =
            })
   in
   let created_at = Sqlite3.column_double stmt 9 in
+  let* input_speaker = decode_input_speaker_column stmt 10 in
   Ok
     { turn_id
     ; parent_turn_id
@@ -614,12 +634,14 @@ let decode_row stmt =
     ; usage_json
     ; compaction_epoch_id
     ; created_at
+    ; input_speaker
     }
 ;;
 
 let select_columns =
   "turn_id, parent_turn_id, runtime_kind, runtime_id, user_input, \
-   tool_calls_json, assistant_output, usage_json, compaction_epoch_id, created_at"
+   tool_calls_json, assistant_output, usage_json, compaction_epoch_id, created_at, \
+   input_speaker_json"
 ;;
 
 let lookup_history_reset_in_tx db =
@@ -820,6 +842,7 @@ let commit_turn
       ~runtime_kind
       ~runtime_id
       ~user_input
+      ~input_speaker
       ~tool_calls_json
       ~assistant_output
       ~usage_json
@@ -882,6 +905,7 @@ let commit_turn
               ; usage_json
               ; compaction_epoch_id
               ; created_at
+              ; input_speaker
               }
             in
             let parent_data =
@@ -900,8 +924,9 @@ let commit_turn
                 "upsert_canonical_turn"
                 "INSERT INTO canonical_turns \
                  (turn_id, parent_turn_id, runtime_kind, runtime_id, user_input, \
-                  tool_calls_json, assistant_output, usage_json, compaction_epoch_id, created_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+                  tool_calls_json, assistant_output, usage_json, compaction_epoch_id, created_at, \
+                  input_speaker_json) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
                  ON CONFLICT(turn_id) DO UPDATE SET \
                    parent_turn_id = excluded.parent_turn_id, \
                    runtime_kind = excluded.runtime_kind, \
@@ -911,7 +936,8 @@ let commit_turn
                    assistant_output = excluded.assistant_output, \
                    usage_json = excluded.usage_json, \
                    compaction_epoch_id = excluded.compaction_epoch_id, \
-                   created_at = excluded.created_at"
+                   created_at = excluded.created_at, \
+                   input_speaker_json = excluded.input_speaker_json"
                 (fun stmt ->
                    let* () =
                      bind_values
@@ -928,6 +954,11 @@ let commit_turn
                        ; Sqlite3.Data.TEXT (Yojson.Safe.to_string usage_json)
                        ; epoch_data
                        ; Sqlite3.Data.FLOAT created_at
+                       ; (match input_speaker with
+                          | None -> Sqlite3.Data.NULL
+                          | Some speaker ->
+                            Sqlite3.Data.TEXT
+                              (Yojson.Safe.to_string (Keeper_input_speaker.to_json speaker)))
                        ]
                    in
                    let rc = Sqlite3.step stmt in
@@ -994,6 +1025,14 @@ let tool_context_summary_of_json = function
 
 let messages_of_canonical_turn (turn : canonical_turn) =
   let turn_meta = [ canonical_turn_id_metadata_key, `String (Turn_id.to_string turn.turn_id) ] in
+  (* The rebuilt input says who said it, as the message the turn ran with
+     did. A turn recorded without a speaker gets no entry: its readers report
+     it as unknown rather than guess. *)
+  let speaker_meta =
+    match turn.input_speaker with
+    | Some speaker -> Keeper_input_speaker.metadata speaker
+    | None -> []
+  in
   let user_msgs =
     if String.equal (String.trim turn.user_input) ""
     then []
@@ -1001,7 +1040,7 @@ let messages_of_canonical_turn (turn : canonical_turn) =
       [ { (Agent_core.Types.make_message
              ~role:Agent_core.Types.User
              [ Agent_core.Types.Text turn.user_input ]) with
-          metadata = turn_meta
+          metadata = turn_meta @ speaker_meta
         }
       ]
   in
@@ -1217,6 +1256,7 @@ let list_turns_with_seq_in_tx db =
                       })
              in
              let created_at = Sqlite3.column_double stmt 10 in
+             let* input_speaker = decode_input_speaker_column stmt 11 in
              let row =
                { turn_id
                ; parent_turn_id
@@ -1228,6 +1268,7 @@ let list_turns_with_seq_in_tx db =
                ; usage_json
                ; compaction_epoch_id
                ; created_at
+               ; input_speaker
                }
              in
              loop ((seq, row) :: acc))

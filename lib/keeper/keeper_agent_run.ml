@@ -2113,6 +2113,7 @@ let run_turn
                              ~turn_outcome
                              ~terminal_effect_receipt
                              ~user_message
+                             ~input_speaker
                              ~capture_replay_response:
                                (fun ~response_text ->
                                  (* Phase O observability: capture the exact

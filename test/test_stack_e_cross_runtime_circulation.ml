@@ -106,7 +106,7 @@ let test_cross_runtime_continuity_compaction_and_blob_sweep () =
   (* Turn 1: Agent_core HTTP turn with tool call referencing the durable blob. *)
   let t1_id = Ids.Turn_id.of_string "trace-circ:1" in
   let t1 =
-    Canonical.commit_turn
+    Canonical.commit_turn ~input_speaker:None
       ~keepers_dir
       ~keeper_id
       ~turn_id:t1_id
@@ -133,7 +133,7 @@ let test_cross_runtime_continuity_compaction_and_blob_sweep () =
   (* Turn 2: Failover to ACP CLI runtime — parent_turn_id auto-chains to Turn 1! *)
   let t2_id = Ids.Turn_id.of_string "trace-circ:2" in
   let t2 =
-    Canonical.commit_turn
+    Canonical.commit_turn ~input_speaker:None
       ~keepers_dir
       ~keeper_id
       ~turn_id:t2_id
@@ -204,7 +204,7 @@ let test_cross_runtime_continuity_compaction_and_blob_sweep () =
        (Masc.Keeper_compaction_atom.settled_turn committed_anchor.coverage));
   (* Turn 3: Failover back to HTTP after compaction epoch 1. *)
   let t3 =
-    Canonical.commit_turn
+    Canonical.commit_turn ~input_speaker:None
       ~keepers_dir
       ~keeper_id
       ~turn_id:t3_id
@@ -232,7 +232,7 @@ let test_cross_runtime_continuity_compaction_and_blob_sweep () =
   (* Turn 4: Switch to Official CLI runtime. *)
   let t4_id = Ids.Turn_id.of_string "trace-circ:4" in
   let _t4 =
-    Canonical.commit_turn
+    Canonical.commit_turn ~input_speaker:None
       ~keepers_dir
       ~keeper_id
       ~turn_id:t4_id

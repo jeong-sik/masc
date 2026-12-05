@@ -62,6 +62,11 @@ let message ?(metadata = []) ?(origin = Agent_core.Types.Conversation) role cont
 
 let stamped turn = [ Keeper_turn_ref_metadata.canonical_key, `String turn ]
 
+(* Every input the host creates says who said it, as production stamps it. *)
+let owner = Keeper_input_speaker.Person Keeper_input_speaker.Owner
+let wake_speaker = Keeper_input_speaker.Host_prompt (Keeper_input_speaker.Autonomous_wake { answered_asks = [] })
+let said_by speaker turn = stamped turn @ Keeper_input_speaker.metadata speaker
+
 (* One Agent Core turn as the checkpoint history holds it: the user input
    carries the turn id; the replies and the tool round do not. *)
 let agent_core_turn ~turn ~prompt ?tool ~answer () =
@@ -87,8 +92,15 @@ let agent_core_turn ~turn ~prompt ?tool ~answer () =
         }
       ]
   in
-  (message ~metadata:(stamped turn) User [ Text prompt ] :: rounds)
+  (message ~metadata:(said_by owner turn) User [ Text prompt ] :: rounds)
   @ [ message Assistant [ Text answer ] ]
+;;
+
+(* An autonomous turn: the host wrote its input. *)
+let wake_turn ~turn ~prompt ~answer =
+  [ message ~metadata:(said_by wake_speaker turn) Agent_core.Types.User [ Agent_core.Types.Text prompt ]
+  ; message Agent_core.Types.Assistant [ Agent_core.Types.Text answer ]
+  ]
 ;;
 
 let turn_name turn ordinal = A.In_turn { turn = Ids.Turn_id.of_string turn; ordinal }
@@ -161,6 +173,7 @@ let commit_row ?(kind = Store.Agent_core_http) ~keepers_dir ~keeper_id ~turn ~pr
     ~runtime_kind:kind
     ~runtime_id:"runtime:1"
     ~user_input:prompt
+    ~input_speaker:(Some owner)
     ~tool_calls_json:(`List [])
     ~assistant_output:answer
     ~usage_json:(`Assoc [])
@@ -1078,6 +1091,92 @@ let test_epoch_listener_receives_the_workspace () =
     !seen
 ;;
 
+(* RFC the-anchor-keeps-what-a-person-asked D1: the intent is a person's
+   request. The autonomous wake is text the host wrote, so a batch that ends
+   on one keeps the person's request before it. *)
+let test_a_host_prompt_does_not_become_the_intent () =
+  with_pool
+  @@ fun () ->
+  with_keepers_dir
+  @@ fun keepers_dir ->
+  let history =
+    agent_core_turn ~turn:"w#1" ~prompt:"ask w#1" ~answer:"answer w#1" ()
+    @ wake_turn ~turn:"w#2" ~prompt:"autonomous wake" ~answer:"nothing to do"
+  in
+  let anchor = committed (compact ~keepers_dir ~keeper_id:"wake-intent" ~prefix:4 history) in
+  check string "the intent is the person's request" "ask w#1" anchor.active_intent
+;;
+
+(* D2: a batch with no person request reads the archive, newest first,
+   instead of carrying the previous anchor's string on. *)
+let test_the_intent_comes_from_the_archive_when_a_batch_has_none () =
+  with_pool
+  @@ fun () ->
+  with_keepers_dir
+  @@ fun keepers_dir ->
+  let keeper_id = "archive-intent" in
+  let first_turn = agent_core_turn ~turn:"v#1" ~prompt:"ask v#1" ~answer:"answer v#1" () in
+  let first = committed (compact ~keepers_dir ~keeper_id ~prefix:2 first_turn) in
+  check string "the first epoch takes the request" "ask v#1" first.active_intent;
+  let history =
+    first_turn
+    @ wake_turn ~turn:"v#2" ~prompt:"autonomous wake" ~answer:"idle"
+    @ wake_turn ~turn:"v#3" ~prompt:"autonomous wake" ~answer:"idle"
+  in
+  let next = committed (compact ~keepers_dir ~keeper_id ~prefix:6 history) in
+  check bool "the second epoch archived only wake turns" true (next.epoch_id = first.epoch_id + 1);
+  check string "the archive answers with the person's request" "ask v#1" next.active_intent
+;;
+
+(* A message whose speaker is unknown is not taken for a person. *)
+let test_an_unattributed_input_does_not_become_the_intent () =
+  with_pool
+  @@ fun () ->
+  with_keepers_dir
+  @@ fun keepers_dir ->
+  let history =
+    [ message ~metadata:(stamped "x#1") Agent_core.Types.User [ Agent_core.Types.Text "no speaker" ]
+    ; message Agent_core.Types.Assistant [ Agent_core.Types.Text "answer x#1" ]
+    ]
+  in
+  let anchor = committed (compact ~keepers_dir ~keeper_id:"unattributed" ~prefix:2 history) in
+  check string "no person request leaves the intent empty" "" anchor.active_intent
+;;
+
+(* D0: a canonical row keeps who said its input, and the message rebuilt from
+   it says so again. A row recorded without one rebuilds without one. *)
+let test_a_canonical_row_keeps_its_input_speaker () =
+  with_pool
+  @@ fun () ->
+  with_keepers_dir
+  @@ fun keepers_dir ->
+  let keeper_id = "row-speaker" in
+  let commit ~turn input_speaker =
+    Store.commit_turn ~keepers_dir ~keeper_id ~turn_id:(Ids.Turn_id.of_string turn)
+      ~runtime_kind:Store.Acp_cli ~runtime_id:"runtime:1" ~user_input:("prompt " ^ turn)
+      ~input_speaker ~tool_calls_json:(`List []) ~assistant_output:"done"
+      ~usage_json:(`Assoc []) ~created_at:1.0 ()
+    |> ok_store
+  in
+  ignore (commit ~turn:"r#1" (Some owner) : Store.canonical_turn);
+  ignore (commit ~turn:"r#2" (Some wake_speaker) : Store.canonical_turn);
+  ignore (commit ~turn:"r#3" None : Store.canonical_turn);
+  let rows = ok_store (Store.list_turns ~keepers_dir ~keeper_id) in
+  let speaker_of (row : Store.canonical_turn) =
+    let user =
+      List.find
+        (fun (m : Agent_core.Types.message) -> m.role = Agent_core.Types.User)
+        (Store.messages_of_canonical_turn row)
+    in
+    Keeper_input_speaker.classify user.metadata
+  in
+  match List.map speaker_of rows with
+  | [ Keeper_input_speaker.Present first; Keeper_input_speaker.Present second; Keeper_input_speaker.Absent ] ->
+    check bool "the owner's row rebuilds as the owner's" true (Keeper_input_speaker.equal first owner);
+    check bool "the wake row rebuilds as the host's" true (Keeper_input_speaker.equal second wake_speaker)
+  | _ -> fail "rebuilt inputs must carry the recorded speakers, and none for a row without one"
+;;
+
 let test_secrets_are_redacted_at_the_storage_boundary () =
   with_temp_dir
   @@ fun tmp ->
@@ -1287,7 +1386,7 @@ let test_stores_written_before_the_hard_cut_are_refused () =
   in
   check bool "a canonical commit refuses the old layout" true
     (store_refused
-       (Store.commit_turn
+       (Store.commit_turn ~input_speaker:None
           ~keepers_dir
           ~keeper_id:other
           ~turn_id:(Ids.Turn_id.of_string "o#1")
@@ -1380,6 +1479,7 @@ let test_only_accepted_acp_history_uses_keeper_turn_identity () =
       ~runtime_id:"acp-fixture"
       ~turn_ref:(Ids.Turn_ref.make ~trace_id:"trace-p" ~absolute_turn)
       ~user_input:("request " ^ string_of_int absolute_turn)
+      ~input_speaker:(Some owner)
       ~tool_calls_json:(`List [])
       ~assistant_output
       ~usage_json:(`Assoc [])
@@ -2009,7 +2109,7 @@ let test_canonical_turn_store_compaction_watermark_and_failover () =
   @@ fun keepers_dir ->
   let keeper_id = "keeper-e2-regression" in
   (match
-     Store.commit_turn ~keepers_dir ~keeper_id ~turn_id:(Ids.Turn_id.of_string "   ")
+     Store.commit_turn ~input_speaker:None ~keepers_dir ~keeper_id ~turn_id:(Ids.Turn_id.of_string "   ")
        ~runtime_kind:Store.Agent_core_http ~runtime_id:"glm:1" ~user_input:"hi"
        ~tool_calls_json:(`List []) ~assistant_output:"ok" ~usage_json:(`Assoc [])
        ~created_at:1.0 ()
@@ -2019,7 +2119,7 @@ let test_canonical_turn_store_compaction_watermark_and_failover () =
    | Ok _ -> fail "blank turn_id must fail closed");
   let t1_id = Ids.Turn_id.of_string "trace-e2:1" in
   (match
-     Store.commit_turn ~keepers_dir ~keeper_id ~parent_turn_id:t1_id ~turn_id:t1_id
+     Store.commit_turn ~input_speaker:None ~keepers_dir ~keeper_id ~parent_turn_id:t1_id ~turn_id:t1_id
        ~runtime_kind:Store.Agent_core_http ~runtime_id:"glm:1" ~user_input:"hi"
        ~tool_calls_json:(`List []) ~assistant_output:"ok" ~usage_json:(`Assoc [])
        ~created_at:1.0 ()
@@ -2040,7 +2140,7 @@ let test_canonical_turn_store_compaction_watermark_and_failover () =
       ~answer:"HTTP Turn 3 stays retained verbatim." 30.0
   in
   let t1_rewritten =
-    Store.commit_turn ~keepers_dir ~keeper_id ~turn_id:t1_id ~runtime_kind:Store.Agent_core_http
+    Store.commit_turn ~input_speaker:None ~keepers_dir ~keeper_id ~turn_id:t1_id ~runtime_kind:Store.Agent_core_http
       ~runtime_id:"glm:1" ~user_input:"Inspect schema registry" ~tool_calls_json:(`List [])
       ~assistant_output:"HTTP Turn 1 completed schema audit."
       ~usage_json:(`Assoc [ "input_tokens", `Int 42 ]) ~created_at:11.0 ()
@@ -2117,7 +2217,7 @@ let test_canonical_turn_hydration_edge_cases () =
        ~turn_id:(Ids.Turn_id.of_string "trace-empty#1"));
   let k_sup = "keeper-suppressed" in
   ignore
-    (Store.commit_turn ~keepers_dir ~keeper_id:k_sup ~turn_id:(Ids.Turn_id.of_string "trace-sup#1")
+    (Store.commit_turn ~input_speaker:None ~keepers_dir ~keeper_id:k_sup ~turn_id:(Ids.Turn_id.of_string "trace-sup#1")
        ~runtime_kind:Store.Acp_cli ~runtime_id:"agy:opus" ~user_input:"Post board update"
        ~tool_calls_json:(`List [ `Assoc [ "tool_name", `String "board_post" ] ])
        ~assistant_output:"Suppressed narration that must never resurrect" ~usage_json:(`Assoc [])
@@ -2254,7 +2354,7 @@ let test_canonical_turn_disk_lifecycle_prune_and_delete () =
               | _ -> -1))
   in
   check int "canonical turn DB enables PRAGMA auto_vacuum = INCREMENTAL (2)" 2 (pragma "PRAGMA auto_vacuum;");
-  check int "canonical turn DB records its layout version" 1 (pragma "PRAGMA user_version;");
+  check int "canonical turn DB records its layout version" 2 (pragma "PRAGMA user_version;");
   let next_user = message ~metadata:(stamped "lc#4") Agent_core.Types.User [ Agent_core.Types.Text "prompt 4" ] in
   let history = List.concat_map Store.messages_of_canonical_turn [ l1; l2; l3 ] @ [ next_user ] in
   ignore (committed (compact ~frame:A.Canonical_turns ~keepers_dir ~keeper_id ~prefix:4 history) : C.compaction_anchor);
@@ -2274,7 +2374,7 @@ let test_canonical_turn_disk_lifecycle_prune_and_delete () =
   let cap_keeper = "cap-keeper" in
   for i = 1 to 12 do
     ignore
-      (Store.commit_turn ~keepers_dir ~keeper_id:cap_keeper
+      (Store.commit_turn ~input_speaker:None ~keepers_dir ~keeper_id:cap_keeper
          ~turn_id:(Ids.Turn_id.of_string (Printf.sprintf "cap#%d" i)) ~runtime_kind:Store.Acp_cli
          ~runtime_id:"acp:1" ~user_input:(Printf.sprintf "cap prompt %d" i) ~tool_calls_json:(`List [])
          ~assistant_output:(Printf.sprintf "cap reply %d" i) ~usage_json:(`Assoc [])
@@ -2337,6 +2437,14 @@ let () =
         ; test_case "concurrent compactions serialize" `Quick test_concurrent_compactions_serialize
         ; test_case "epoch listener receives the workspace" `Quick
             test_epoch_listener_receives_the_workspace
+        ; test_case "a host prompt does not become the intent" `Quick
+            test_a_host_prompt_does_not_become_the_intent
+        ; test_case "the intent comes from the archive when a batch has none" `Quick
+            test_the_intent_comes_from_the_archive_when_a_batch_has_none
+        ; test_case "an unattributed input does not become the intent" `Quick
+            test_an_unattributed_input_does_not_become_the_intent
+        ; test_case "a canonical row keeps its input speaker" `Quick
+            test_a_canonical_row_keeps_its_input_speaker
         ; test_case "secrets are redacted at the storage boundary" `Quick
             test_secrets_are_redacted_at_the_storage_boundary
         ; test_case "an archived blob reference stays live" `Quick

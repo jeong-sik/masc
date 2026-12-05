@@ -54,6 +54,11 @@ type canonical_turn =
   ; usage_json : Yojson.Safe.t
   ; compaction_epoch_id : int option
   ; created_at : float
+  ; input_speaker : Keeper_input_speaker.t option
+      (** Who said [user_input], as the turn's input message carried it
+          ({!Keeper_input_speaker}). [None] when that message had no readable
+          speaker. {!messages_of_canonical_turn} stamps it back, so a rebuilt
+          input says who said it as the original did. *)
   }
 
 (** Provider-neutral handoff projection combining the latest compaction anchor
@@ -78,9 +83,9 @@ type store_error =
       ; found : int64
       }
       (** The database holds tables under a [user_version] this build does
-          not read: a store written before the settled-turn watermark. Stop
-          the server and delete the file with its [-wal]/[-shm]/[-journal]
-          companions. *)
+          not read: a store written before the input speaker column (version
+          2). Stop the server and delete the file with its
+          [-wal]/[-shm]/[-journal] companions. *)
   | Compaction_store of Keeper_compaction.store_error
       (** The Keeper's compaction store failed: a read here goes through
           {!Keeper_compaction.latest_anchor} first. *)
@@ -131,6 +136,7 @@ val commit_turn
   -> runtime_kind:runtime_kind
   -> runtime_id:string
   -> user_input:string
+  -> input_speaker:Keeper_input_speaker.t option
   -> tool_calls_json:Yojson.Safe.t
   -> assistant_output:string
   -> usage_json:Yojson.Safe.t

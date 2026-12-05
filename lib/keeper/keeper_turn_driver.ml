@@ -1852,6 +1852,16 @@ let read_provider_progress ~base_path ~keeper_name () =
     None
 ;;
 
+(* The speaker the turn's input message carries, kept with the canonical row
+   a runtime that writes its own history records. A message without a
+   readable speaker records none rather than a guessed one. *)
+let canonical_input_speaker goal_metadata =
+  match Keeper_input_speaker.classify goal_metadata with
+  | Keeper_input_speaker.Present speaker -> Some speaker
+  | Keeper_input_speaker.Absent | Keeper_input_speaker.Invalid _
+  | Keeper_input_speaker.Duplicate -> None
+;;
+
 let run_named
     ?continuation_channel
     ~runtime_id
@@ -3270,6 +3280,7 @@ let run_named
             in
             Keeper_acp_runtime.run ?continuation_channel ~on_guidance_prepared ~input_limit ~input_source ~media_store
               ~keeper_turn_ref
+              ~input_speaker:(canonical_input_speaker goal_metadata)
               ~on_history_ready:(fun update -> pending_history := Some update)
               ?on_native_tool_completion
               ~host

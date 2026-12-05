@@ -39,6 +39,9 @@ val run :
   input_source:Keeper_request_source.t ->
   keeper_turn_ref:Ids.Turn_ref.t option ->
   (* Only owned Keeper turns use this reference to publish canonical history. *)
+  input_speaker:Keeper_input_speaker.t option ->
+  (* Who said the turn's input, kept with its canonical history row; [None]
+     when the input carried no readable speaker. *)
   on_history_ready:(history_update -> unit) ->
   media_store:Agent_core.History.media_store ->
   ?argument_source:Keeper_official_client_host.argument_source ->
@@ -107,6 +110,7 @@ module For_testing : sig
     runtime_id:string ->
     turn_ref:Ids.Turn_ref.t ->
     user_input:string ->
+    input_speaker:Keeper_input_speaker.t option ->
     tool_calls_json:Yojson.Safe.t ->
     assistant_output:string ->
     usage_json:Yojson.Safe.t ->

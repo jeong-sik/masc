@@ -436,8 +436,11 @@ export type RackEffect =
   | { readonly kind: 'web_search' }
   /** `clashing` names are also exported by another running module every Keeper reads, so the server withholds them from both. */
   | { readonly kind: 'tools_offered'; readonly count: number; readonly readers: RackToolReaders; readonly clashing: readonly string[] }
-  /** Modules whose running worker each new observation of this one wakes. */
-  | { readonly kind: 'wakes'; readonly moduleIds: readonly string[] }
+  /**
+   * Modules whose running worker each new observation of this one wakes. A failed worker is woken only while its
+   * loop still runs, which a record does not say, so the failed readers are listed apart.
+   */
+  | { readonly kind: 'wakes'; readonly moduleIds: readonly string[]; readonly failedModuleIds: readonly string[] }
 
 /** Mirrors `Lane_addon_sources.interested`: the activity that makes each source kind capture again. */
 const TRIGGER_OF: Readonly<Record<Exclude<RackSourceKind, 'lane_output'>, RackTrigger>> = {
@@ -457,11 +460,10 @@ const MACHINE_EXPORTS: readonly (readonly [tool: string, capture: RackSourceKind
   ['masc_dos_screen', 'dos_capture'],
 ]
 
-/**
- * A worker the server wakes, as far as a record says: attached or observing. A record does not say whether a
- * failed worker still waits for a wake, so a failed one is not counted.
- */
+/** A worker the server wakes, as far as a record says: attached or observing. */
 const isRunning = (module: RackModule): boolean => module.live && module.lamp === 'on'
+/** A worker whose record says it failed. The server still wakes it while its loop runs; a record does not say that. */
+const hasFailed = (module: RackModule): boolean => module.live && module.lamp === 'trouble'
 
 /** Mirrors `Lane_addon_runtime.depends_on`: whether a new observation of `producer` wakes a running `consumer`. */
 function dependsOn(consumer: RackModule, reads: RackWiring, producer: RackModule, offers: RackWiring): boolean {
@@ -515,10 +517,10 @@ export function effectsOf(module: RackModule, rack: Rack): readonly RackEffect[]
   const modules = modulesOf(rack)
   const joins = new Map(rack.cables.flatMap((cable) =>
     cable.kind === 'lane_output' && cable.toModuleId === module.id ? [[cable.sourceId, cable.state] as const] : []))
-  const woken = modules
-    .filter((other) => other.id !== module.id && isRunning(other) && other.wiring !== null && other.wiring.ok
-      && dependsOn(other, other.wiring.value, module, wiring))
-    .map((other) => other.id)
+  const readers = modules.filter((other) => other.id !== module.id && other.wiring !== null && other.wiring.ok
+    && dependsOn(other, other.wiring.value, module, wiring))
+  const woken = readers.filter(isRunning).map((other) => other.id)
+  const failed = readers.filter(hasFailed).map((other) => other.id)
   const skipsEqualInput = wiring.refreshPolicy === 'source_changes' && inputs.every((input) => COMPARABLE_SOURCES.includes(input.kind))
   const effects: RackEffect[] = inputs.flatMap((input): RackEffect[] => {
     if (input.kind !== 'lane_output') return [{ kind: 'runs_on', trigger: TRIGGER_OF[input.kind], sourceId: input.sourceId }]
@@ -535,6 +537,6 @@ export function effectsOf(module: RackModule, rack: Rack): readonly RackEffect[]
   if (exportedTools.length > 0) {
     effects.push({ kind: 'tools_offered', count: exportedTools.length, readers: toolReaders(wiring), clashing: clashingTools(module, wiring, modules) })
   }
-  if (woken.length > 0) effects.push({ kind: 'wakes', moduleIds: woken })
+  if (woken.length > 0 || failed.length > 0) effects.push({ kind: 'wakes', moduleIds: woken, failedModuleIds: failed })
   return effects
 }

@@ -103,11 +103,11 @@ const FOLLOW_LABEL: Readonly<Record<JoinState, string>> = {
 function toolsLine(effect: Extract<RackEffect, { kind: 'tools_offered' }>): string {
   switch (effect.readers) {
     case 'every_keeper': {
-      const clash = effect.clashing.length === 0 ? '' : ` · 다른 모듈과 겹친 이름 ${effect.clashing.join(' ')} 는 양쪽 다 빠짐`
+      const clash = effect.clashing.length === 0 ? '' : ` · 그중 ${effect.clashing.join(' ')} 는 다른 모듈과 겹쳐 양쪽 다 빠짐`
       return `Keeper 의 도구 찾기에 이름 ${effect.count}개를 내놓음${clash}`
     }
     case 'one_keeper': {
-      const clash = effect.clashing.length === 0 ? '' : ` · 그 Keeper 가 읽는 다른 모듈과 겹친 이름 ${effect.clashing.join(' ')} 는 빠짐`
+      const clash = effect.clashing.length === 0 ? '' : ` · 그중 ${effect.clashing.join(' ')} 는 그 Keeper 가 읽는 다른 모듈과 겹쳐 빠짐`
       return `읽을 수 있는 Keeper 의 도구 찾기에만 이름 ${effect.count}개를 내놓음${clash}`
     }
     case 'operator_only':
@@ -137,8 +137,13 @@ function effectLine(effect: RackEffect) {
       return 'worker 가 host 에 웹 검색을 청할 수 있음'
     case 'tools_offered':
       return toolsLine(effect)
-    case 'wakes':
-      return html`새 관측을 남길 때마다 <span class="mono">${effect.moduleIds.join(' ')}</span> 를 깨움`
+    case 'wakes': {
+      const woken = effect.moduleIds.length === 0 ? null
+        : html`새 관측을 남길 때마다 <span class="mono">${effect.moduleIds.join(' ')}</span> 를 깨움`
+      const failed = effect.failedModuleIds.length === 0 ? null
+        : html`실패한 채 붙어 있는 <span class="mono">${effect.failedModuleIds.join(' ')}</span> 는 worker 가 아직 돌고 있을 때만 깨움`
+      return html`${woken}${woken !== null && failed !== null ? ' · ' : ''}${failed}`
+    }
   }
 }
 

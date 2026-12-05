@@ -337,13 +337,14 @@ describe('effectsOf', () => {
     const wakes = (shape: Partial<WorkerShape>, others: readonly LaneAddonInstanceRow[]) =>
       effectsFor(shape, others).flatMap((effect) => effect.kind === 'wakes' ? effect.moduleIds : [])
     const fromM = [laneOutput('m', 'screen')]
-    expect(wakes({}, [
+    expect(effectsFor({}, [
       other('near', { run: 'r1', sources: fromM }),
       other('far', { run: 'r2', sources: fromM }),
-      // A record of the same run with no worker, and a worker that failed: neither is told.
+      // A record of the same run with no worker is not told. A worker that failed is told only while its loop
+      // runs, which its record does not say: it is listed apart.
       other('stopped', { run: 'r1', sources: fromM, live: false }),
       other('failed', { run: 'r1', sources: fromM, phase: { kind: 'failed', message: 'worker exited' } }),
-    ])).toEqual(['near'])
+    ]).filter((effect) => effect.kind === 'wakes')).toEqual([{ kind: 'wakes', moduleIds: ['near'], failedModuleIds: ['failed'] }])
     const machineReaders = [
       other('dos', { sources: [{ source_id: 'd', kind: 'dos_capture' }] }),
       other('msx', { sources: [{ source_id: 'x', kind: 'msx_capture' }] }),

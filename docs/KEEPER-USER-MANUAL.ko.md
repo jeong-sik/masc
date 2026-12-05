@@ -492,6 +492,25 @@ Scout는 `keeper_artifact_transfer`에 `{"action":"host_list"}`를 보내 파일
 
 Keeper마다 독립된 교환 폴더가 생깁니다. 호스트에 연결된 드라이브나 클라우드 동기화 폴더에도 파일 관리자로 선택한 파일을 복사할 수 있습니다.
 
+#### 운영자 증거를 Keeper task 에 넘기기
+
+운영자 세션은 Keeper 샌드박스에 직접 쓸 수 없고, Keeper 는 운영자 playground
+(`<base-path>/.masc/playground/<operator>/evidence/`) 같은 호스트 경로를 읽을 수
+없습니다. 위 교환 폴더가 이 전달의 정식 경로입니다. 호스트가 증거 파일을
+`to-keeper/` 에 복사합니다:
+
+```sh
+exchange=$(masc keeper-files <keeper>)
+cp "<base-path>/.masc/playground/<operator>/evidence/screen-1.png" "$exchange/to-keeper/"
+```
+
+Keeper 는 `{"action":"host_list"}` 로 도착을 확인하고
+`{"action":"from_host","name":"screen-1.png","path":"evidence/operator/screen-1.png"}` 로
+자기 샌드박스로 받습니다. `from_host` 의 선택 인자 `sha256` 에 파일 해시를 넣으면
+바이트가 다를 때 복사가 실패합니다. 파일이 Keeper 샌드박스 루트 안에 생겼으므로
+task 제출에서 `artifact:evidence/operator/screen-1.png` 로 인용하면 검증기가 다른
+제출 artifact 와 똑같이 읽습니다.
+
 ## 샌드박스 프로필 선택
 
 `sandbox_profile`은 Keeper가 파일을 다루고 명령을 실행하는 환경을 고릅니다.

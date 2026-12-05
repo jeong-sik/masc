@@ -1289,30 +1289,21 @@ export type KeeperContextMetricsUnavailable =
  *  value this union does not name is unknown here too — never a default.
  *
  *  SSOT contract: a member added to this union must also be added to
- *  {@link SANDBOX_PROFILE_COVERAGE}, which is the single driver of
- *  {@link toSandboxProfile} and {@link SANDBOX_PROFILE_OPTIONS}. Omitting it
- *  fails to typecheck. The OCaml half cannot be checked from here; the file
+ *  {@link SANDBOX_PROFILE_COVERAGE}, the set {@link toSandboxProfile}
+ *  accepts. Omitting it fails to typecheck. The OCaml half cannot be checked from here; the file
  *  named above is the only link, and adding a variant there means editing this
  *  union by hand. */
 export type SandboxProfile = 'docker' | 'microvm' | 'remote_ssh'
 
-/** Every {@link SandboxProfile} member, once, in the order the operator sees
- *  them in a select. `satisfies Record<SandboxProfile, true>` rejects both
- *  directions of drift: a missing key is an unsatisfied constraint, an extra
- *  key is an excess property. */
+/** Every {@link SandboxProfile} member, once.
+ *  `satisfies Record<SandboxProfile, true>` rejects both directions of drift:
+ *  a missing key is an unsatisfied constraint, an extra key is an excess
+ *  property. */
 export const SANDBOX_PROFILE_COVERAGE = {
   docker: true,
   microvm: true,
   remote_ssh: true,
 } as const satisfies Record<SandboxProfile, true>
-
-/** The profile list in declaration order, derived from
- *  {@link SANDBOX_PROFILE_COVERAGE} so a new member reaches every select
- *  without a second edit. The assertion holds because the coverage record's
- *  keys are constrained to `SandboxProfile` above. */
-export const SANDBOX_PROFILE_OPTIONS: readonly SandboxProfile[] = Object.keys(
-  SANDBOX_PROFILE_COVERAGE,
-) as SandboxProfile[]
 
 /** Reads a server-supplied string as a {@link SandboxProfile}, applying the
  *  same trim and lowercase the runtime applies in
@@ -1325,63 +1316,6 @@ export function toSandboxProfile(raw: string | null | undefined): SandboxProfile
   const normalized = raw.trim().toLowerCase()
   if (!Object.prototype.hasOwnProperty.call(SANDBOX_PROFILE_COVERAGE, normalized)) return null
   return normalized as SandboxProfile
-}
-
-/** Placeholder written into `KeeperConfig.sandbox_profile` when the response
- *  has no such key. The server omits it whenever the keeper's profile fails to
- *  load: `keeper_config_json` still answers `200` and the body then carries
- *  `config_error` with no sandbox keys
- *  (`lib/dashboard/dashboard_http_keeper_snapshot.mli`). A reader telling the
- *  operator what the server sent has to compare against this first, or it
- *  attributes the client's own placeholder to the server. */
-export const UNKNOWN_SANDBOX_PROFILE = '(unknown sandbox_profile)'
-
-/** The same substitution for `network_mode`, omitted on the same branch. */
-export const UNKNOWN_NETWORK_MODE = '(unknown network_mode)'
-
-/** Whether the profile runs the keeper inside a guest this host creates and
- *  discards, rather than on an account that outlives the turn. Three panel
- *  branches ask this question: `network_mode` accepts `none` only for a guest,
- *  the hardening guide card applies only to a guest, and switching profile
- *  rewrites a stored `none` back to `inherit` when the new profile has no
- *  guest to isolate.
- *
- *  `satisfies Record<SandboxProfile, boolean>` makes a new union member fail to
- *  typecheck until this record answers for it, so the question is never
- *  answered by a fallthrough. */
-export const SANDBOX_PROFILE_IS_GUEST = {
-  docker: true,
-  microvm: true,
-  remote_ssh: false,
-} as const satisfies Record<SandboxProfile, boolean>
-
-/** [SANDBOX_PROFILE_IS_GUEST] for a server-supplied string. An unreadable
- *  profile returns `false`: it is not known to run a guest, and the branches
- *  that read this widen what the operator may save. */
-export function isGuestSandboxProfile(raw: string | null | undefined): boolean {
-  const profile = toSandboxProfile(raw)
-  return profile !== null && SANDBOX_PROFILE_IS_GUEST[profile]
-}
-
-/** The CLI that lists and follows a profile's containers. `remote_ssh` maps to
- *  `null` because it has none — `keeper_sandbox_control.ml` returns no
- *  containers for it (`Remote_ssh -> ([], None)`) and emits
- *  `managed_container_kind: null`. `null` means there is no command to print,
- *  not a command to guess.
- *
- *  `satisfies Record<SandboxProfile, string | null>` makes a new union member
- *  fail to typecheck until this record answers for it. */
-export const SANDBOX_PROFILE_CONTAINER_CLI = {
-  docker: 'docker',
-  microvm: 'container',
-  remote_ssh: null,
-} as const satisfies Record<SandboxProfile, string | null>
-
-/** [SANDBOX_PROFILE_CONTAINER_CLI] for a server-supplied string. Returns
- *  `null` for an unreadable profile as well as for one with no CLI. */
-export function sandboxContainerCli(raw: string | null | undefined): string | null {
-  const profile = toSandboxProfile(raw)
-  return profile === null ? null : SANDBOX_PROFILE_CONTAINER_CLI[profile]
 }
 
 export interface Keeper {
@@ -1527,79 +1461,6 @@ interface KeeperSupervisorDiagnostics {
   last_failure_reason?: string | null
 }
 
-// --- Keeper Config (structured read-only view) ---
-
-// The system prompt a keeper turn would send (#38354). A turn that cannot
-// build it is refused, so the server sends the typed reason instead of text.
-// A shape this client does not know fails only this field.
-// A constitution ledger line the prompt left out. Every append ends with a
-// newline, so only the file's last line can be unterminated.
-export interface KeeperConstitutionRejectedLine {
-  line: number
-  line_end: 'newline_terminated' | 'unterminated_final_line'
-  detail: string
-}
-
-// A constitution ledger line that decoded but was written under a name the
-// keeper roster does not hold (its author, remover or replacer), so the
-// prompt leaves out the article ids it touches.
-export interface KeeperConstitutionIsolatedLine {
-  line: number
-  subject: string
-  article_ids: string[]
-}
-
-export type KeeperConstitutionLedgerPreview =
-  | { state: 'read'; rejected_lines: KeeperConstitutionRejectedLine[]; isolated_lines: KeeperConstitutionIsolatedLine[] }
-  | { state: 'unreadable'; path: string; detail: string }
-
-export type KeeperSystemPromptPreview =
-  | { state: 'available'; effective: string; assembled: string; constitution_ledger: KeeperConstitutionLedgerPreview }
-  | { state: 'unavailable'; reason: 'constitution_unreadable'; path: string; detail: string }
-  | { state: 'unavailable'; reason: 'workspace_unavailable'; detail: string }
-  | { state: 'unavailable'; reason: 'prompt_unrenderable'; detail: string }
-  | { state: 'decode_failed'; detail: string }
-
-interface KeeperConfigPrompt {
-  instructions: string
-  // The server emits exactly one shared block. keeper.constitution,
-  // keeper.world and keeper.capabilities were folded into keeper by
-  // #26823; decoding them produced three empty blocks and the panel rendered
-  // nothing for the shared prompt.
-  system_prompt_blocks: {
-    system: {
-      key: string
-      source: string
-      text: string
-    }
-  }
-  system_prompt: KeeperSystemPromptPreview
-  unified_user_message_preview: string
-}
-
-interface KeeperConfigExecution {
-  models: string[]
-  active_model: string
-  active_model_label?: string | null
-  verify: boolean
-  selected_runtime_id: string
-  selected_runtime_canonical: string
-  runtime_options: string[]
-  /** Declared `[runtime.lanes.<id>]` lane ids. An assignment may name one
-   *  instead of a runtime; the server resolves lanes first. */
-  lane_options: string[]
-}
-
-
-export interface KeeperConfigSkills {
-  /** null inherits every published Skill; [] explicitly selects none. */
-  names: string[] | null
-}
-
-export type KeeperManifestRevision =
-  | { state: 'missing' }
-  | { state: 'sha256'; value: string }
-
 export type KeeperRuntimeAssignmentState =
   | { state: 'missing' }
   | { state: 'assigned'; runtime_id: string }
@@ -1611,181 +1472,3 @@ export type KeeperRuntimeAssignmentRevision =
       source_revision: string
       assignment: KeeperRuntimeAssignmentState
     }
-
-export interface KeeperConfigRevision {
-  manifest: KeeperManifestRevision
-  runtime_assignment: KeeperRuntimeAssignmentRevision
-}
-
-/** The server's answer when it could not read the revision at all —
- * dashboard_http_keeper_snapshot emits `{state:"unavailable", detail}` in
- * place of the manifest/runtime_assignment pair. Carried as its own arm so
- * the panel can show `detail` and a save cannot post it as a CAS expected
- * value. */
-export interface KeeperConfigRevisionUnavailable {
-  state: 'unavailable'
-  detail: string
-}
-
-export type KeeperConfigRevisionState =
-  | KeeperConfigRevision
-  | KeeperConfigRevisionUnavailable
-
-export interface KeeperConfigRuntimeTrust {
-  disposition?: string | null
-  disposition_reason?: string | null
-  needs_attention?: boolean | null
-  attention_reason?: string | null
-  next_human_action?: string | null
-  approval?: unknown
-  execution?: unknown
-  latest_causal_event?: unknown
-}
-
-interface KeeperConfigRuntime {
-  paused: boolean
-  registered: boolean
-  keepalive_running: boolean
-  registry_state?: string | null
-  fiber_health: string
-  runtime_blocker_class?: KeeperRuntimeBlockerClass | null
-  active_model_label?: string | null
-  runtime_blocker_summary?: string | null
-}
-
-interface KeeperConfigWorkspace {
-  mention_targets: string[]
-  board_interests: string[]
-  bound_workspace_ids: string[]
-}
-
-export interface KeeperConfigOverrideFieldSource {
-  field: string
-  source: string | null
-  live_source: string | null
-  default_source: string | null
-  default_source_kind: 'toml' | null
-  default_manifest_path: string | null
-  default_manifest_exists: boolean | null
-  default_missing: boolean | null
-  default_value: unknown
-  live_value: unknown
-}
-
-interface KeeperConfigSources {
-  live_meta_path: string
-  default_manifest_path: string | null
-  default_source_kind: 'toml' | null
-  precedence: string[]
-  has_live_override: boolean
-  override_fields: string[]
-  override_field_sources: KeeperConfigOverrideFieldSource[]
-}
-
-interface KeeperConfigMetrics {
-  total_turns: number
-  total_input_tokens: number
-  total_output_tokens: number
-  total_tokens: number
-  total_cost_usd: KeeperCostCoverage | null
-  last_model_used: string
-  last_input_tokens: number
-  last_output_tokens: number
-  last_total_tokens: number
-  last_latency_ms: number | null
-  last_total_tokens_per_sec: number | null
-  last_output_tokens_per_sec: number | null
-}
-
-export interface KeeperConfigFieldPresence {
-  schema: string
-  producer: string
-  present_paths: string[]
-}
-
-export interface KeeperManifestWarning {
-  code: string
-  detail: string
-}
-
-export interface KeeperConfigWriteReceipt {
-  revision: KeeperConfigRevision
-  applied: boolean
-  warnings: KeeperManifestWarning[]
-}
-
-export interface KeeperHookSlot {
-  active: boolean
-  source: string
-  gates?: string[]
-  effects?: string[]
-  features?: string[]
-}
-
-interface KeeperHookIntrospection {
-  scope: string | null
-  slots: Record<string, KeeperHookSlot>
-}
-
-/** What a successful config POST did to the running lane. Absent on GET. */
-export type KeeperConfigRuntimeSync = 'lane_restarted' | 'deferred_until_turn_end'
-
-export type RemoteSshProbe =
-  | { state: 'not_asked' }
-  | { state: 'answered'; protocol_major: number; shim_release: string | null; observed_at_unix: number }
-  | { state: 'failed'; at_unix: number; detail: string }
-
-export interface RemoteSshEndpoint {
-  name: string
-  host: string
-  user: string
-  port: number
-  remote_root: string
-  observation: {
-    probe: RemoteSshProbe
-    last_dispatch:
-      | null
-      | { outcome: 'payload_finished'; at_unix: number; status: string }
-      | { outcome: 'lane_failed'; at_unix: number; failure: string; detail: string }
-    operator_action: string | null
-  }
-}
-
-export type RemoteSshEndpointCatalog =
-  | { state: 'available'; endpoints: RemoteSshEndpoint[] }
-  | { state: 'unavailable'; detail: string }
-
-export interface KeeperConfig {
-  name: string
-  config_revision: KeeperConfigRevisionState
-  config_write?: KeeperConfigWriteReceipt
-  runtime_sync?: KeeperConfigRuntimeSync
-  config_transaction_warnings?: KeeperManifestWarning[]
-  activation_mode: KeeperActivationMode
-  group?: string | null
-  max_context_override: number | null
-  // The server's string, unnormalized. It is not a `SandboxProfile`: when the
-  // response omits the field, a normalizer may write `UNKNOWN_SANDBOX_PROFILE`
-  // here, and a future runtime member arrives before this bundle knows it. Anything
-  // telling the operator what the server sent has to compare against that
-  // constant first. `'docker' | 'microvm' | 'remote_ssh' | string`
-  // collapsed to `string` anyway, so the literals only looked like a contract.
-  // The contract is `toSandboxProfile`, which every reader goes through.
-  sandbox_profile?: string
-  network_mode?: 'none' | 'inherit' | string
-  remote_endpoint?: string | null
-  remote_ssh_endpoints?: RemoteSshEndpointCatalog
-  voice_always_allow?: boolean | null
-  keeper_last_error?: string | null
-  sandbox_roots: string[]
-  prompt: KeeperConfigPrompt
-  execution: KeeperConfigExecution
-  skills: KeeperConfigSkills
-  hooks?: KeeperHookIntrospection
-  runtime: KeeperConfigRuntime
-  runtime_trust?: KeeperConfigRuntimeTrust | null
-  workspace: KeeperConfigWorkspace
-  sources: KeeperConfigSources
-  metrics: KeeperConfigMetrics
-  field_presence?: KeeperConfigFieldPresence
-}

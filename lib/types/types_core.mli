@@ -97,6 +97,23 @@ type completion_verdict =
   | Verdict_rejected of { reason : string }
 [@@deriving show]
 
+(** The verdict's kind without its reason, and the one word event rows and
+    payloads carry for it. *)
+module Completion_verdict_tag : sig
+  type t =
+    | Approved
+    | Rejected
+
+  val all : t list
+  val equal : t -> t -> bool
+  val to_string : t -> string
+
+  val of_string : string -> t option
+  (** [None] for a word that names no verdict. *)
+end
+
+val completion_verdict_tag : completion_verdict -> Completion_verdict_tag.t
+
 val completion_authority_actor : completion_authority -> string
 val completion_authority_kind : completion_authority -> string
 val completion_authority_has_identity : completion_authority -> bool

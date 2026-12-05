@@ -165,6 +165,46 @@ let test_the_reader_carries_a_rejection_until_the_producer_answers () =
     ignore (submit_repair config);
     Alcotest.(check int) "a resubmission answers it" 0 (List.length (unanswered ())))
 
+(* The loop is measured from the rows the transitions and the verdicts wrote
+   to the task event log. Nothing here writes a row by hand. *)
+let test_the_event_log_measures_the_loop () =
+  with_workspace (fun config ->
+    persist_producer config;
+    ignore (workspace_ok (W.transition_task_r config ~agent_name:producer ~task_id
+      ~action:D.Claim ()));
+    ignore (workspace_ok (W.transition_task_r config ~agent_name:producer ~task_id
+      ~action:D.Start ()));
+    let first = submit_repair config in
+    commit config ~authority:system ~verification_id:first (D.Verdict_rejected { reason });
+    let second = submit_repair config in
+    commit config ~authority:system ~verification_id:second D.Verdict_approved;
+    let now = Unix.gettimeofday () in
+    let hour = 3600.0 in
+    let read ~window_start ~window_end =
+      match Dashboard_task_loop.read config ~window_start ~window_end with
+      | Ok { loop; unreadable_rows } ->
+        Alcotest.(check int) "every row of the log read" 0 unreadable_rows;
+        loop
+      | Error error -> Alcotest.fail (Dated_jsonl.read_error_to_string error)
+    in
+    let loop = read ~window_start:(now -. hour) ~window_end:(now +. hour) in
+    Alcotest.(check int) "one rejection" 1 loop.rejected;
+    Alcotest.(check int) "one approval" 1 loop.approved;
+    Alcotest.(check int) "both verdicts found their submissions" 0
+      loop.verdicts_without_submission;
+    (match loop.submit_to_verdict with
+     | Some { samples; _ } -> Alcotest.(check int) "both verdicts were timed" 2 samples
+     | None -> Alcotest.fail "the verdicts were not timed");
+    Alcotest.(check int) "the rejection was answered by a resubmission" 1
+      loop.after_rejection.resubmitted;
+    Alcotest.(check int) "no rejection is left unanswered" 0 loop.after_rejection.unanswered;
+    (* A window that ended before any of it holds none of it. *)
+    let earlier =
+      read ~window_start:(now -. (3.0 *. hour)) ~window_end:(now -. (2.0 *. hour))
+    in
+    Alcotest.(check (pair int int)) "nothing in an earlier window" (0, 0)
+      (earlier.approved, earlier.rejected))
+
 let snapshot_path config =
   Filename.concat
     (Filename.concat
@@ -1094,4 +1134,6 @@ let () =
       ; Alcotest.test_case "corrupt outbox fails closed" `Quick test_corrupt_explicit_outbox_is_not_empty
       ; Alcotest.test_case "the reader carries a rejection until the producer answers" `Quick
           test_the_reader_carries_a_rejection_until_the_producer_answers
+      ; Alcotest.test_case "the event log measures the loop" `Quick
+          test_the_event_log_measures_the_loop
       ] ]

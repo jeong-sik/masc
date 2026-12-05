@@ -265,9 +265,7 @@ let verification_verdict_fields
       ~(verdict : Masc_domain.completion_verdict)
   =
   let verdict_name =
-    match verdict with
-    | Masc_domain.Verdict_approved -> "approved"
-    | Masc_domain.Verdict_rejected _ -> "rejected"
+    Masc_domain.Completion_verdict_tag.to_string (Masc_domain.completion_verdict_tag verdict)
   in
   [ ("type", `String event_type)
   ; ("task_id", `String task_id)

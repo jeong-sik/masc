@@ -294,13 +294,13 @@ let transition_log_event
     | None -> []
   in
   `Assoc
-    ([ "type", `String "task_transition"
+    ([ Workspace_task_loop_event.Key.event_type, `String Workspace_task_loop_event.transition_type
      ; "agent", `String agent_name
      ; "actor_kind", `String (task_actor_kind_to_string actor_kind)
-     ; "task", `String task_id
-     ; "from_status", `String (task_status_to_string from_status)
-     ; "to_status", `String (task_status_to_string to_status)
-     ; "ts", `String now
+     ; Workspace_task_loop_event.Key.transition_task, `String task_id
+     ; Workspace_task_loop_event.Key.from_status, `String (task_status_to_string from_status)
+     ; Workspace_task_loop_event.Key.to_status, `String (task_status_to_string to_status)
+     ; Workspace_task_loop_event.Key.recorded_at, `String now
      ]
      (* The task's owner *before* this transition (the [from_status]
         assignee). Recorded so a foreign-completion check is a direct

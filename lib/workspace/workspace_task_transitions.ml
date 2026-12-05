@@ -1238,7 +1238,7 @@ let commit_verdict_r
       | Some runtime -> [ "evaluator_runtime", `String runtime ]
     in
     let authority_fields =
-      [ "task_id", `String task_id
+      [ Workspace_task_loop_event.Key.verdict_task, `String task_id
       ; "authority_kind", `String authority_kind
       ; "authority_actor", `String authority_actor
       ; Event_kind.Task.producer_payload_key, `String producer
@@ -1247,14 +1247,19 @@ let commit_verdict_r
       @ evaluator_runtime_field
     in
     let verdict_fields =
+      let verdict_word =
+        ( Workspace_task_loop_event.Key.verdict
+        , `String
+            (Masc_domain.Completion_verdict_tag.to_string
+               (Masc_domain.completion_verdict_tag verdict)) )
+      in
       match verdict with
       | Masc_domain.Verdict_approved ->
-        ("verdict", `String "approved")
+        verdict_word
         :: (match String.trim notes with
             | "" -> []
             | stated -> [ "notes", `String stated ])
-      | Masc_domain.Verdict_rejected { reason } ->
-        [ "verdict", `String "rejected"; "reason", `String reason ]
+      | Masc_domain.Verdict_rejected { reason } -> [ verdict_word; "reason", `String reason ]
     in
     (* What the evaluator read belongs to the verdict's record. It travels on
        the activity event and the audit row only: a subscriber to task
@@ -1303,10 +1308,13 @@ let commit_verdict_r
       log_event
         config
         (`Assoc
-          (("type", `String "task_completion_verdict")
-           :: ("from_status", `String (task_status_to_string task.task_status))
-           :: ("to_status", `String (task_status_to_string new_status))
-           :: ("ts", `String now)
+          (( Workspace_task_loop_event.Key.event_type
+           , `String Workspace_task_loop_event.verdict_type )
+           :: ( Workspace_task_loop_event.Key.from_status
+              , `String (task_status_to_string task.task_status) )
+           :: ( Workspace_task_loop_event.Key.to_status
+              , `String (task_status_to_string new_status) )
+           :: (Workspace_task_loop_event.Key.recorded_at, `String now)
            :: (completion_verdict_fields
                @ replaced_unreadable_handoff_fields))));
     (try (Atomic.get Workspace_hooks.rejection_delivery_requested_fn) config with

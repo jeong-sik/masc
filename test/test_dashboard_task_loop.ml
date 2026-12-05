@@ -1,0 +1,268 @@
+(* The submit–verdict loop measured from task events. Each case hands
+   [Dashboard_task_loop.of_events] a small history and checks the counts and
+   durations it reports. *)
+
+module E = Workspace_task_loop_event
+module L = Dashboard_task_loop
+module Tag = Masc_domain.Task_status_tag
+module Verdict = Masc_domain.Completion_verdict_tag
+
+let minute = 60.0
+let hour = 60.0 *. minute
+
+(* The window is the ten hours from [t0]; a case places events by minutes
+   after [t0]. *)
+let t0 = 1_800_000_000.0
+let at minutes = t0 +. (minutes *. minute)
+let window events = L.of_events ~window_start:t0 ~window_end:(t0 +. (10.0 *. hour)) events
+
+let moved task_id minutes ~from_status ~to_status =
+  E.Transition { task_id; at = at minutes; from_status; to_status }
+;;
+
+let submitted task_id minutes =
+  moved task_id minutes ~from_status:Tag.In_progress ~to_status:Tag.Awaiting_verification
+;;
+
+let released task_id minutes = moved task_id minutes ~from_status:Tag.In_progress ~to_status:Tag.Todo
+let cancelled task_id minutes = moved task_id minutes ~from_status:Tag.In_progress ~to_status:Tag.Cancelled
+let verdict task_id minutes verdict = E.Verdict { task_id; at = at minutes; verdict }
+let approved task_id minutes = verdict task_id minutes Verdict.Approved
+let rejected task_id minutes = verdict task_id minutes Verdict.Rejected
+
+let durations = Alcotest.(option (triple int (float 0.001) (float 0.001)))
+
+let shown = function
+  | None -> None
+  | Some { L.samples; p50_s; p90_s } -> Some (samples, p50_s, p90_s)
+;;
+
+let test_an_empty_window_measures_nothing () =
+  let loop = window [] in
+  Alcotest.(check int) "approved" 0 loop.approved;
+  Alcotest.(check int) "rejected" 0 loop.rejected;
+  Alcotest.check durations "no submission was answered" None (shown loop.submit_to_verdict);
+  Alcotest.check durations "no rejection was moved on from" None (shown loop.rejection_to_next_move)
+;;
+
+let test_a_verdict_is_timed_from_its_submission () =
+  let loop = window [ submitted "a" 0.0; approved "a" 5.0; submitted "b" 10.0; rejected "b" 40.0 ] in
+  Alcotest.(check int) "approved" 1 loop.approved;
+  Alcotest.(check int) "rejected" 1 loop.rejected;
+  Alcotest.check
+    durations
+    "two verdicts, five and thirty minutes after their submissions"
+    (Some (2, 5.0 *. minute, 30.0 *. minute))
+    (shown loop.submit_to_verdict);
+  Alcotest.(check int) "every verdict had its submission" 0 loop.verdicts_without_submission
+;;
+
+(* A verdict answers the latest submission before it, not the first. *)
+let test_a_second_verdict_is_timed_from_the_resubmission () =
+  let loop =
+    window [ submitted "a" 0.0; rejected "a" 10.0; submitted "a" 100.0; approved "a" 102.0 ]
+  in
+  Alcotest.check
+    durations
+    "ten minutes, then two"
+    (Some (2, 2.0 *. minute, 10.0 *. minute))
+    (shown loop.submit_to_verdict)
+;;
+
+(* A verdict uses up the submission it answers. A second verdict with no new
+   submission between them has nothing to be timed from. *)
+let test_a_submission_is_answered_once () =
+  let loop = window [ submitted "a" 0.0; rejected "a" 10.0; approved "a" 25.0 ] in
+  Alcotest.check
+    durations
+    "only the first verdict is timed"
+    (Some (1, 10.0 *. minute, 10.0 *. minute))
+    (shown loop.submit_to_verdict);
+  Alcotest.(check int) "the second had no submission of its own" 1 loop.verdicts_without_submission;
+  Alcotest.(check int) "an approval ends the rejection: nothing is left unanswered" 0
+    loop.after_rejection.unanswered
+;;
+
+let test_what_followed_each_rejection () =
+  let loop =
+    window
+      [ submitted "resubmits" 0.0
+      ; rejected "resubmits" 1.0
+      ; submitted "resubmits" 21.0
+      ; submitted "releases" 0.0
+      ; rejected "releases" 2.0
+      ; released "releases" 8.0
+      ; submitted "cancels" 0.0
+      ; rejected "cancels" 3.0
+      ; cancelled "cancels" 63.0
+      ; submitted "silent" 0.0
+      ; rejected "silent" 4.0
+      ]
+  in
+  let after = loop.after_rejection in
+  Alcotest.(check (list int))
+    "resubmitted, released, cancelled, completed, unanswered"
+    [ 1; 1; 1; 0; 1 ]
+    [ after.resubmitted; after.released; after.cancelled; after.completed; after.unanswered ];
+  Alcotest.check
+    durations
+    "the next move came after 6, 20 and 60 minutes"
+    (Some (3, 20.0 *. minute, 60.0 *. minute))
+    (shown loop.rejection_to_next_move);
+  Alcotest.check
+    durations
+    "only the resubmission is a rework time"
+    (Some (1, 20.0 *. minute, 20.0 *. minute))
+    (shown loop.rejection_to_resubmission)
+;;
+
+(* A rejected Task is in progress again. A transition that leaves it there is
+   not its producer moving on from the rejection. *)
+let test_staying_in_progress_is_not_a_move () =
+  let loop =
+    window
+      [ submitted "a" 0.0
+      ; rejected "a" 1.0
+      ; moved "a" 5.0 ~from_status:Tag.In_progress ~to_status:Tag.In_progress
+      ; submitted "a" 31.0
+      ]
+  in
+  Alcotest.check
+    durations
+    "timed to the resubmission, thirty minutes on"
+    (Some (1, 30.0 *. minute, 30.0 *. minute))
+    (shown loop.rejection_to_next_move)
+;;
+
+let test_events_outside_the_window () =
+  let loop =
+    window
+      [ (* Submitted before the window, judged inside it: counted and timed. *)
+        submitted "early-submission" (-30.0)
+      ; approved "early-submission" 10.0
+        (* Judged before the window: not counted, and its rejection is not
+           this window's to follow. *)
+      ; submitted "early-verdict" (-60.0)
+      ; rejected "early-verdict" (-20.0)
+      ; submitted "early-verdict" 15.0
+        (* Rejected before the window and never moved since: an older
+           window's unanswered rejection, not this one's. *)
+      ; submitted "old-silent" (-90.0)
+      ; rejected "old-silent" (-80.0)
+        (* A verdict whose submission the events do not hold. *)
+      ; rejected "no-submission" 20.0
+        (* Judged after the window's end. *)
+      ; submitted "late" 500.0
+      ; approved "late" 700.0
+      ]
+  in
+  Alcotest.(check int) "approved in the window" 1 loop.approved;
+  Alcotest.(check int) "rejected in the window" 1 loop.rejected;
+  Alcotest.check
+    durations
+    "only the verdict with a submission is timed"
+    (Some (1, 40.0 *. minute, 40.0 *. minute))
+    (shown loop.submit_to_verdict);
+  Alcotest.(check int) "one verdict had no submission to time from" 1 loop.verdicts_without_submission;
+  Alcotest.(check int) "the earlier rejection's resubmission is not counted" 0 loop.after_rejection.resubmitted;
+  Alcotest.(check int) "the rejection in the window is still unanswered" 1 loop.after_rejection.unanswered
+;;
+
+let test_events_are_taken_in_time_order () =
+  let history = [ submitted "a" 0.0; rejected "a" 10.0; submitted "a" 40.0; approved "a" 45.0 ] in
+  let forward = window history
+  and backward = window (List.rev history) in
+  Alcotest.(check string)
+    "the same report whichever way they are handed over"
+    (Yojson.Safe.to_string (L.to_json forward))
+    (Yojson.Safe.to_string (L.to_json backward))
+;;
+
+(* The log stamps rows to the second. A submission and the verdict that
+   answers it within that second are told apart by the order they were
+   written in. *)
+let test_the_same_instant_keeps_the_order_written () =
+  let loop = window [ submitted "a" 7.0; rejected "a" 7.0; submitted "a" 7.0; approved "a" 7.0 ] in
+  Alcotest.(check (pair int int)) "both verdicts counted" (1, 1) (loop.approved, loop.rejected);
+  Alcotest.(check int) "each verdict found the submission before it" 0 loop.verdicts_without_submission;
+  Alcotest.check durations "timed as no wait" (Some (2, 0.0, 0.0)) (shown loop.submit_to_verdict);
+  Alcotest.(check int) "the rejection was answered by the resubmission" 1 loop.after_rejection.resubmitted
+;;
+
+(* Ten durations of 1..10 minutes: the fifth is the median by nearest rank and
+   the ninth is the 90th percentile. *)
+let test_percentiles_are_by_nearest_rank () =
+  let history =
+    List.concat_map
+      (fun n ->
+         let task_id = Printf.sprintf "task-%d" n in
+         [ submitted task_id 0.0; approved task_id (Float.of_int n) ])
+      [ 1; 2; 3; 4; 5; 6; 7; 8; 9; 10 ]
+  in
+  Alcotest.check
+    durations
+    "p50 is the fifth sample and p90 the ninth"
+    (Some (10, 5.0 *. minute, 9.0 *. minute))
+    (shown (window history).submit_to_verdict)
+;;
+
+let test_the_report_as_json () =
+  let loop = window [ submitted "a" 0.0; rejected "a" 30.0 ] in
+  let json = L.to_json loop in
+  let member name = Yojson.Safe.Util.member name json in
+  Alcotest.(check int) "rejected" 1 (Yojson.Safe.Util.to_int (member "rejected"));
+  Alcotest.(check string)
+    "a measured duration"
+    {|{"samples":1,"p50_s":1800.0,"p90_s":1800.0}|}
+    (Yojson.Safe.to_string (member "submit_to_verdict"));
+  Alcotest.(check string)
+    "a duration nothing was measured for is null"
+    "null"
+    (Yojson.Safe.to_string (member "rejection_to_next_move"));
+  Alcotest.(check string)
+    "what followed the rejections"
+    {|{"resubmitted":0,"released":0,"cancelled":0,"completed":0,"unanswered":1}|}
+    (Yojson.Safe.to_string (member "after_rejection"))
+;;
+
+(* The reader takes rows the writers wrote. Any other row, and a row whose
+   time or status does not read, is no loop event. *)
+let test_rows_that_are_not_loop_events () =
+  let no_event label json =
+    Alcotest.(check bool) label true (Option.is_none (E.of_json (Yojson.Safe.from_string json)))
+  in
+  no_event "another type of row" {|{"type":"task_claim","task":"a","ts":"2026-12-01T00:00:00Z"}|};
+  no_event
+    "a transition with no time"
+    {|{"type":"task_transition","task":"a","from_status":"todo","to_status":"claimed"}|};
+  no_event
+    "a transition to a status that is none"
+    {|{"type":"task_transition","task":"a","from_status":"todo","to_status":"paused","ts":"2026-12-01T00:00:00Z"}|};
+  no_event
+    "a verdict that is neither word"
+    {|{"type":"task_completion_verdict","task_id":"a","verdict":"deferred","ts":"2026-12-01T00:00:00Z"}|};
+  no_event "a row that is not an object" {|["task_transition"]|}
+;;
+
+let () =
+  let case name f = Alcotest.test_case name `Quick f in
+  Alcotest.run
+    "dashboard task loop"
+    [ ( "measurement"
+      , [ case "an empty window measures nothing" test_an_empty_window_measures_nothing
+        ; case "a verdict is timed from its submission" test_a_verdict_is_timed_from_its_submission
+        ; case
+            "a second verdict is timed from the resubmission"
+            test_a_second_verdict_is_timed_from_the_resubmission
+        ; case "a submission is answered once" test_a_submission_is_answered_once
+        ; case "what followed each rejection" test_what_followed_each_rejection
+        ; case "staying in progress is not a move" test_staying_in_progress_is_not_a_move
+        ; case "events outside the window" test_events_outside_the_window
+        ; case "events are taken in time order" test_events_are_taken_in_time_order
+        ; case "the same instant keeps the order written" test_the_same_instant_keeps_the_order_written
+        ; case "percentiles are by nearest rank" test_percentiles_are_by_nearest_rank
+        ; case "the report as JSON" test_the_report_as_json
+        ] )
+    ; "rows", [ case "rows that are not loop events" test_rows_that_are_not_loop_events ]
+    ]
+;;

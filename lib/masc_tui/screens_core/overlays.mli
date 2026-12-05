@@ -1,16 +1,5 @@
-(** All 7 Universal TUI v2 Overlays:
-    1. [Ctrl+K] Universal Command & Entity Palette ([Palette_commands],
-       [Palette_keepers], [Palette_models])
-    2. [, / Ctrl+,] 7-Tab Categorized Settings ([Masc_tui_ui.Form], typed
-       controls, provenance, [reload_scope], secret masking, [dry_run]
-       syntax-highlighted TOML diff preview, [snapshot_id] save receipt)
-    3. [I / Alt+I] Muted Historical Incident & Diagnostics Drawer (Channel 3,
-       structured cards + [Masc_tui_ui.Json_tree] — zero raw JSON dumps)
-    4. [Ctrl+T] Keeper Queue, Context & Schedules Drawer (3 tabs)
-    5. Inline Action & [/btw] Side-Query Modal (above composer, zero [$EDITOR])
-    6. [?] Dynamic SSOT Help (2-column projection from [Masc_tui_keymap])
-    7. System / Auth / Media Gate Overlays (Server-Offline, Workspace-Mismatch
-       409 recovery, Auth login, Media viewer, Micro viewport guard) *)
+(** Draws the overlay the model has open: one modal or drawer over the screen.
+    {!Masc_tui_core.Nav.overlay} lists the kinds. *)
 
 val palette_modal_rect :
   rect:Masc_tui_core.Rect.t -> Masc_tui_core.Rect.t

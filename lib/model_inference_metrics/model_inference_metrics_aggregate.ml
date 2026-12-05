@@ -80,6 +80,19 @@ let group_counted (counted : counted list) : counted list StringMap.t =
     counted
 ;;
 
+(* The cost of a set of turns. A failed call can still incur a reported
+   charge. Failed calls without reported cost did not contribute to the
+   model total before; successful calls still need complete cost coverage.
+   Readings do not add cost: an attempt row writes an unreported cost as
+   0.0, and the row's decoder does not yet say which zero is a known one.
+   A row and each of its buckets read cost the same way, so the hours of a
+   row never say "unknown" where the row says a number. *)
+let turn_cost_total (entries : raw_entry list) : float option =
+  entries
+  |> List.filter (fun e -> Option.is_some e.cost_usd || not (is_error_entry e))
+  |> complete_sum ( +. ) (fun e -> e.cost_usd)
+;;
+
 let aggregate_counted (counted : counted list) : model_stats list =
   let tbl = group_counted counted in
   StringMap.fold
@@ -198,16 +211,7 @@ let aggregate_counted (counted : counted list) : model_stats list =
          ; coverage_reason_counts
          ; success_count
          ; error_count
-         ; total_cost_usd =
-             (* A failed call can still incur a reported charge. Failed calls
-                without reported cost did not contribute to the model total
-                before; successful calls still need complete cost coverage.
-                Readings do not add cost: an attempt row writes an unreported
-                cost as 0.0, and the row's decoder does not yet say which
-                zero is a known one. *)
-             entries
-             |> List.filter (fun e -> Option.is_some e.cost_usd || not (is_error_entry e))
-             |> complete_sum ( +. ) (fun e -> e.cost_usd)
+         ; total_cost_usd = turn_cost_total entries
          ; total_tool_calls
          ; avg_tool_calls_per_turn =
              (if n = 0 then 0.0 else Float.of_int total_tool_calls /. Float.of_int n)
@@ -342,7 +346,7 @@ let bucket_counted (counted : counted list) ~(bucket_sec : int) : bucket_metric 
          ; b_p50_latency_ms = percentile_opt lat_vals 50.0
          ; b_p95_latency_ms = percentile_opt lat_vals 95.0
          ; b_error_rate = error_rate
-         ; b_total_cost_usd = complete_sum ( +. ) (fun e -> e.cost_usd) bucket_entries
+         ; b_total_cost_usd = turn_cost_total bucket_entries
          ; b_cache_hit_ratio = cache_hit_ratio
          ; b_cached_input = cached_input
          ; b_input_tokens =

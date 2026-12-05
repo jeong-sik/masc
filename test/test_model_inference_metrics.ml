@@ -1565,8 +1565,8 @@ let test_cost_totals_require_complete_coverage () =
     ];
     check (option (float 0.001)) "unreported failed cost does not erase known model cost" (Some 0.03)
       (stats ()).total_cost_usd;
-    check (option (float 0.001)) "bucket is incomplete when failed cost is unreported" None
-      (bucket ()).b_total_cost_usd;
+    check (option (float 0.001)) "the bucket reads an unreported failed cost as the model does"
+      (Some 0.03) (bucket ()).b_total_cost_usd;
     let charged_failure =
       success_entry ~model:"coverage (runtime)" ~ts:(now -. 1.) ~cost_usd:0.02 () |> failed
     in

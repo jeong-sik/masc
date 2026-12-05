@@ -3,4 +3,4 @@
 (test
  (name test_keeper_readers_shared_pool)
  (modules test_keeper_readers_shared_pool)
- (libraries masc_test_deps))
+ (libraries masc_test_deps masc.fusion_core))

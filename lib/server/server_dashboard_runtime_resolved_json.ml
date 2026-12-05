@@ -574,7 +574,9 @@ let build_projection ~include_provider_admission ~now ~generated_at_iso ~(config
                Some (`Assoc ["runtime_id", `String rt.id; "admission", observation]))
           runtimes
       in
-      ["provider_admission", `List rows]
+      [ "provider_admission", `List rows
+      ; "provider_admission_pools", Server_dashboard_admission_pools.json runtimes
+      ]
     else []
   in
   `Assoc

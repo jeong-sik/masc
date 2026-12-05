@@ -159,19 +159,35 @@ const RuntimeAssignmentSchema = object({
 
 const providerAdmissionCount = pipe(number(), integer(), minValue(0))
 
+const ProviderAdmissionScopeSchema = union([
+  literal('process_endpoint_credential'),
+  literal('process_admission_account'),
+])
+
+const ProviderAdmissionSnapshotSchema = object({
+  max_slots: providerAdmissionCount,
+  active: providerAdmissionCount,
+  available: providerAdmissionCount,
+  queue_length: providerAdmissionCount,
+})
+
 const RuntimeProviderAdmissionSchema = object({
   runtime_id: string(),
   admission: object({
-    scope: union([literal('process_endpoint_credential'), literal('process_admission_account')]),
+    scope: ProviderAdmissionScopeSchema,
     declared_max: nullable(providerAdmissionCount),
     enforced_for_runtime: boolean(),
-    snapshot: nullable(object({
-      max_slots: providerAdmissionCount,
-      active: providerAdmissionCount,
-      available: providerAdmissionCount,
-      queue_length: providerAdmissionCount,
-    })),
+    snapshot: nullable(ProviderAdmissionSnapshotSchema),
   }),
+})
+
+/** One admission scheduler and the runtimes that wait for it. `pool` names it
+    within one read; `snapshot` is null when no scheduler answers. */
+const ProviderAdmissionPoolSchema = object({
+  pool: string(),
+  scope: ProviderAdmissionScopeSchema,
+  runtime_ids: array(string()),
+  snapshot: nullable(ProviderAdmissionSnapshotSchema),
 })
 
 const RuntimeResolvedResponseSchema = object({
@@ -185,6 +201,7 @@ const RuntimeResolvedResponseSchema = object({
   assignments: array(RuntimeAssignmentSchema),
   media: optional(nullable(RuntimeMediaOverridesSchema)),
   provider_admission: optional(array(RuntimeProviderAdmissionSchema)),
+  provider_admission_pools: optional(array(ProviderAdmissionPoolSchema)),
 })
 
 export type MaxContextSource = InferOutput<typeof MaxContextSourceSchema>
@@ -198,6 +215,7 @@ export type RuntimeLaneSnapshot = InferOutput<typeof RuntimeLaneSchema>
 export type ResolvedAssignmentTarget = InferOutput<typeof ResolvedAssignmentTargetSchema>
 export type RuntimeAssignment = InferOutput<typeof RuntimeAssignmentSchema>
 export type RuntimeProviderAdmission = InferOutput<typeof RuntimeProviderAdmissionSchema>
+export type ProviderAdmissionPool = InferOutput<typeof ProviderAdmissionPoolSchema>
 export type RuntimeResolvedResponse = InferOutput<typeof RuntimeResolvedResponseSchema>
 
 export class RuntimeResolvedSchemaDriftError extends SchemaDriftError {

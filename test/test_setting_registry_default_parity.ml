@@ -52,6 +52,12 @@ let test_backoff_cap_default_matches_its_owner () =
          Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec)
 ;;
 
+(* The OTel endpoint row shows "(none)" while export is off, as it is by
+   default: its reader reports the collector in use, and there is none.
+   test_otel_config checks that export turned on uses the shipped
+   collector. *)
+let shown_only_while_another_row_is_on = [ Env_config_runtime.Otel.endpoint_env ]
+
 (* The web-search cache TTL is the row that drifted. A row whose default is
    [Shipped key] now reads it from the runtime.toml this build carries, the
    file its reader falls back to. The row names its own key there instead of
@@ -75,7 +81,8 @@ let test_every_shipped_default_is_what_its_reader_returns () =
          (row.env_name ^ " names its own key in the shipped file")
          (Some key)
          (Registry.toml_key_opt row);
-       check_display row.env_name ~owner:(Registry.effective_value row))
+       if not (List.exists (String.equal row.env_name) shown_only_while_another_row_is_on)
+       then check_display row.env_name ~owner:(Registry.effective_value row))
     shipped
 ;;
 

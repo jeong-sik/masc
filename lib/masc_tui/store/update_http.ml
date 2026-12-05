@@ -23,8 +23,6 @@ let setup_login_reply_is_current ~owner (origin : Msg.setup_login_origin) runtim
       Option.exists (Wire_runtime.equal_setup_login_owner owner)
         (Runtime_store.setup_login_owner ~login_id runtime)
 
-(* A decision POST that failed leaves its attention item actionable again,
-   records an incident, and toasts the failure. *)
 let api_error_other_code = function
   | Msg.Http_error { api_error = Some err; _ } -> (
       match err.Wire_common.code with
@@ -94,20 +92,6 @@ let handle_ma_own_keeper_forbidden ~now ~source ~context ~toast err
   in
   (next, [])
 
-let fail_decision_post ~now ~attention_id ~context err (m : Model.t) =
-  let attention =
-    match attention_id with
-    | Some id -> Attention.clear_in_flight ~id m.attention
-    | None -> m.attention
-  in
-  let next, cmds =
-    record_http_incident ~now ~source:Health.Source_client_http ~context err
-      { m with attention }
-  in
-  ( Model.with_toast ~now ~level:Model.Toast_error (Msg.http_error_summary err)
-      next,
-    cmds )
-
 let confirm_pending_txs_from_history ~now ~keeper
     (page : Wire_fleet.chat_history_page) drafts =
   let open Fleet_store in
@@ -143,17 +127,6 @@ let fusion_detail_matches_active (m : Model.t) run_id =
       match Runtime_store.selected_fusion_run m.runtime with
       | Some sel -> String.equal sel.run_id run_id
       | None -> true)
-
-let verification_evidence_matches_active (m : Model.t) verification_id =
-  match Model.active_inspector m with
-  | Some (Nav.Verification_inspector vid) ->
-      String.equal vid verification_id
-  | Some
-      ( Nav.Tool_inspector _
-      | Nav.Skill_inspector _
-      | Nav.Exact_run_inspector _ | Nav.File_inspector _ )
-  | None ->
-      true
 
 let addon_preview_matches_active (m : Model.t) manifest_path =
   match Runtime_store.selected_addon_catalog_entry m.runtime with
@@ -380,7 +353,6 @@ let apply_http_reply ~now (m : Model.t) reply =
      shows "조회 실패: <reason>" instead of the "서버 미보고" placeholder.
      [~fail] is required, so a new reply cannot skip that decision. *)
   let on_fleet f (m : Model.t) = { m with fleet = f m.fleet } in
-  let on_work f (m : Model.t) = { m with work = f m.work } in
   let on_runtime f (m : Model.t) = { m with runtime = f m.runtime } in
   let on_config f (m : Model.t) = { m with config = f m.config } in
   let err_reply ~source ~ko ~en ~fail err =
@@ -2153,408 +2125,35 @@ let apply_http_reply ~now (m : Model.t) reply =
           , inc_cmds
             @ View_fetches.keeper_lifecycle_refresh_fetches ~name:keeper next ))
   | Msg.Reply_planning_goals goals ->
-      let work =
-        Work_store.apply_planning_goals ~observed_at:now goals m.work
-        |> Work_store.await_planning_tasks
-             ~read:(Cmd.read_of_get ~epoch:m.epoch ~now Cmd.Get_planning)
-      in
-      (Model.rebuild_attention { m with work }, [])
-  | Msg.Reply_planning (Ok planning) ->
-      let work = Work_store.apply_planning_tasks ~observed_at:now planning m.work in
-      ({ m with work } |> Model.sync_effective_scorecard ~now, [])
-  | Msg.Reply_planning (Error (Msg.Planning_goals_failed error)) ->
-      read_err_reply
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_work (fun work ->
-               let planning =
-                 match work.planning with
-                 | Observed.Loading _ -> Observed.unreported
-                 (* The tasks call never goes out: the planning read ends here. *)
-                 | Observed.Value _ as read -> settle_failed_read read
-                 | (Observed.Unreported | Observed.Absent | Observed.Failed _) as read ->
-                     read
-               in
-               { work with
-                 planning;
-                 planning_goals = settle_failed_read (Work_store.goals_read work) })))
-        ~source:Health.Source_client_http ~ko:"목표 조회" ~en:"Goals fetch" error
-  | Msg.Reply_planning (Error (Msg.Planning_tasks_failed error)) ->
-      read_err_reply
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_work (fun work ->
-               { work with planning = settle_failed_read work.planning })))
-        ~source:Health.Source_client_http ~ko:"연결 작업 조회"
-        ~en:"Linked tasks fetch" error
+      Update_http_work.planning_goals ~now goals m
+  | Msg.Reply_planning result ->
+      Update_http_work.planning ~now result m
   | Msg.Reply_planning_backlog counts ->
-      let work = Work_store.apply_backlog_counts counts m.work in
-      ({ m with work } |> Model.sync_effective_scorecard ~now, [])
+      Update_http_work.planning_backlog ~now counts m
   | Msg.Reply_verifications { view; generation; result } ->
-      let current =
-        view = m.work.verification_view && generation = m.work.verification_generation
-      in
-      let request = Say.make ~ko:"검증 목록 조회" ~en:"Verifications fetch" in
-      (match result with
-      | Error (Msg.Workspace_mismatch _ as err) ->
-          record_http_incident ~now ~source:Health.Source_client_http ~context:request err m
-      | Error ((Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _) as err) ->
-          if not current then (m, [])
-          else
-            let failure = Msg.read_failure ~request ~at:now err in
-            err_reply ~fail:(on_work (Work_store.fail_verifications failure))
-              ~source:Health.Source_client_http ~ko:request.ko ~en:request.en err
-      | Ok { requests; coverage } ->
-          if not current then (m, [])
-          else
-            match coverage.backlog_issue with
-            | Some (Backlog_unreadable raw) ->
-                let reason = Chat_transcript.scrub_secrets_in_text raw in
-                let failure = Observed.failure ~reason ~retryable:true ~at:now in
-                let work = Work_store.fail_verifications ~coverage failure m.work in
-                let incidents, _ =
-                  Incidents.push ~occurred_at_unix:m.freshness.last_wall_unix
-                    ~source:Health.Source_client_http
-                    ~summary:(Say.make ~ko:"검증 대기열 읽기 실패" ~en:"Verification backlog read failed")
-                    ~detail:reason ~status:Health.Resolved m.incidents
-                in
-                ({ m with work; incidents }, [])
-            | Some (Backlog_recovered _) | None ->
-                ( { m with work = Work_store.apply_verifications ~coverage ~observed_at:now requests m.work }
-                  |> Model.sync_effective_scorecard ~now
-                , [] ))
-  | Msg.Reply_schedules (Ok scheds) ->
-      ( { m with work = Work_store.apply_schedules ~observed_at:now scheds m.work }
-      , [] )
-  | Msg.Reply_schedules (Error err) ->
-      read_err_reply
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_work (fun (x : Work_store.t) ->
-               { x with schedules = settle_failed_read x.schedules })))
-        ~source:Health.Source_client_http ~ko:"일정 조회"
-        ~en:"Schedules fetch" err
+      Update_http_work.verifications ~now ~view ~generation result m
+  | Msg.Reply_schedules result ->
+      Update_http_work.schedules ~now result m
   | Msg.Reply_schedule_page (query, result) ->
-      if not (Int.equal query.generation m.work.schedule_query.generation) then (m, [])
-      else
-        (match result with
-        | Ok page ->
-            let current = Work_store.selected_schedule m.work in
-            let work =
-              { m.work with schedule_page =
-                  Observed.settle (Observed.answer ~observed_at:now page) m.work.schedule_page }
-            in
-            if not (Nav.equal_work_tab work.active_tab Nav.Work_schedules
-                    && Nav.equal_workspace m.nav.workspace Nav.Work)
-            then ({ m with work }, [])
-            else
-              let rows = Work_store.filtered_schedules work in
-              let index =
-                Option.bind current (fun (row : Wire_work.schedule_row) ->
-                    List.find_index
-                      (fun (candidate : Wire_work.schedule_row) ->
-                        String.equal row.schedule_instance_id candidate.schedule_instance_id)
-                      rows)
-                |> Option.value ~default:(min work.selected_index (max 0 (List.length rows - 1)))
-              in
-              let next = { m with work = { work with selected_index = index } } in
-              let cmds =
-                if Observed.is_stale work.schedule_page then View_fetches.fetches_for_current_view next
-                else []
-              in
-              (next, cmds)
-        | Error err ->
-            read_err_reply
-              ~fail:(fun { settle_failed_read } ->
-                on_work (fun (x : Work_store.t) ->
-                    { x with schedule_page = settle_failed_read x.schedule_page }))
-              ~source:Health.Source_client_http ~ko:"예약 원장 조회"
-              ~en:"Schedule ledger fetch" err)
+      Update_http_work.schedule_page ~now query result m
   | Msg.Reply_schedule_history (query, result) ->
-      (match m.work.schedule_history with
-      | Some (current, row, view) when Int.equal current.generation query.generation ->
-          (match result with
-          | Ok history ->
-              let view = Observed.settle (Observed.answer ~observed_at:now history) view in
-              let work = { m.work with schedule_history = Some (current, row, view) } in
-              let next = { m with work } in
-              let cmds =
-                if Observed.is_stale view && Nav.equal_workspace m.nav.workspace Nav.Work
-                   && Nav.equal_work_tab work.active_tab Nav.Work_schedules
-                then View_fetches.fetches_for_current_view next
-                else []
-              in
-              (next, cmds)
-          | Error err ->
-              read_err_reply
-                ~fail:(fun { settle_failed_read } ->
-                  on_work (fun (x : Work_store.t) ->
-                      { x with schedule_history = Some (current, row, settle_failed_read view) }))
-                ~source:Health.Source_client_http ~ko:"회차 원장 조회"
-                ~en:"Schedule run history fetch" err)
-      | Some _ | None -> (m, []))
-  | Msg.Reply_asks (Ok asks) ->
-      let work = Work_store.apply_asks ~observed_at:now asks m.work in
-      (Model.rebuild_attention { m with work }, [])
-  | Msg.Reply_asks (Error err) ->
-      read_err_reply
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_work (fun (x : Work_store.t) ->
-               { x with asks = settle_failed_read x.asks })))
-        ~source:Health.Source_client_http ~ko:"질문 목록 조회"
-        ~en:"Asks fetch" err
-  | Msg.Reply_tool_approvals (Ok approvals) ->
-      let work =
-        Work_store.apply_tool_approvals ~observed_at:now approvals m.work
-      in
-      (Model.rebuild_attention { m with work }, [])
-  | Msg.Reply_tool_approvals (Error err) ->
-      read_err_reply
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_work (fun (x : Work_store.t) ->
-               { x with tool_approvals = settle_failed_read x.tool_approvals })))
-        ~source:Health.Source_client_http ~ko:"도구 승인 대기 조회"
-        ~en:"Tool approvals fetch" err
+      Update_http_work.schedule_history ~now query result m
+  | Msg.Reply_asks result ->
+      Update_http_work.asks ~now result m
+  | Msg.Reply_tool_approvals result ->
+      Update_http_work.tool_approvals ~now result m
   | Msg.Reply_shop_receipts { target; generation; before_seq; result } ->
-      (match Work_store.receipt_book_for target m.work with
-       | Some book when generation = m.work.receipt_generation
-                        && Model.wardrobe_target ~keeper:target.keeper m = Some target ->
-           (* A receipt event that arrived while this read was out asks a newer
-              question; the read deferred it, so its answer must ask again. *)
-           let noticed = Observed.noticed book.receipts in
-           let book =
-             match result with
-             | Ok page -> Work_store.settle_receipt_page ~observed_at:now ~before_seq page book
-             | Error err ->
-               let book =
-                 match err with
-                 | Msg.Http_error { status = (401 | 403); _ } | Msg.Workspace_mismatch _ ->
-                   { book with receipts = Observed.unreported;
-                     selected_receipt = None; next_before_seq = None }
-                 | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ -> book
-               in
-               let failure = match err with
-                 | Msg.Http_error { status = 503; body; _ } when Wire_wardrobe.receipts_rebuilding body ->
-                     let reason = Say.resolve m.lang (Say.make ~ko:"영수증 이력을 복구하고 있습니다."
-                         ~en:"Purchase receipts are being rebuilt.") in
-                     Observed.failure ~reason ~retryable:true ~at:now
-                 | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ ->
-                     Msg.read_failure ~request:(Say.make ~ko:"구매 영수증" ~en:"Purchase receipts") ~at:now err
-               in
-               { book with receipts = Observed.settle (Observed.answer_failed failure) book.receipts }
-           in
-           let next = { m with work = { m.work with receipt_book = Some book } } in
-           let follow_up =
-             match result with
-             | Ok _ ->
-                 if Observed.is_stale book.receipts
-                 then View_fetches.fetches_for_current_view next else []
-             | Error (Msg.Http_error { status = (401 | 403); _ } | Msg.Workspace_mismatch _) -> []
-             | Error (Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _) ->
-                 (* Once: a failure with no notice behind it asks nothing more. *)
-                 if noticed then View_fetches.shop_receipt_fetches next else []
-           in
-           next, follow_up
-       | Some _ | None -> m, [])
+      Update_http_work.shop_receipts ~now ~target ~generation ~before_seq result m
   | Msg.Reply_memory_scene (request, result) -> Memory_scene_view.metadata ~now m request result
   | Msg.Reply_memory_scene_image (request, revision, result) -> Memory_scene_view.image m request revision result
   | Msg.Reply_keeper_items { target; generation; result } ->
-      (match m.work.wardrobe with
-       | Some (held, obs) when target = held && generation = m.work.wardrobe_generation
-                              && Model.wardrobe_target ~keeper:target.keeper m = Some target ->
-           let answer = match result with
-             | Ok value -> Observed.answer ~observed_at:now value
-             | Error err -> Observed.answer_failed (Msg.read_failure
-                 ~request:(Say.make ~ko:"장신구 조회" ~en:"Wardrobe") ~at:now err)
-           in
-           let obs = Observed.settle answer (Observed.without_value obs) in
-           let next = { m with work = { m.work with wardrobe = Some (held, obs) } } in
-           (next, if Observed.is_stale obs && Result.is_ok result then View_fetches.fetches_for_current_view next else [])
-       | Some _ | None -> (m, []))
-  | Msg.Reply_candle_ledger (Ok ledger) ->
-      ( {
-          m with
-          work = Work_store.apply_candle_ledger ~observed_at:now ledger m.work;
-        }
-      , [] )
-  | Msg.Reply_candle_ledger (Error err) ->
-      read_err_reply
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_work (fun (x : Work_store.t) ->
-               { x with candle_ledger = settle_failed_read x.candle_ledger })))
-        ~source:Health.Source_client_http ~ko:"캔들 원장 조회"
-        ~en:"Candle ledger fetch" err
-  | Msg.Reply_work_mutation
-      { label; attention_id; decision_kind; target_id; keeper; result = Ok () } ->
-      let attention_query =
-        if
-          Option.is_none m.nav.inspector
-          && Nav.equal_workspace m.nav.workspace Nav.Work
-          && Nav.equal_work_tab m.work.active_tab Nav.Work_inbox
-        then m.work.filter_query
-        else ""
-      in
-      let attention =
-        match attention_id with
-        | Some id ->
-            Attention.advance_after_resolution ~query:attention_query
-              ~resolved_id:id m.attention
-        | None -> m.attention
-      in
-      let work =
-        match decision_kind, target_id with
-        | Some kind, Some tid ->
-            Work_store.record_decision ~at_unix:m.freshness.last_wall_unix ~kind
-              ~target_id:tid ~keeper ~summary:(Say.resolve m.lang label) m.work
-        | None, _ | Some _, None -> m.work
-      in
-      let nav, ask_modal =
-        match m.ask_modal, attention_id with
-        | Some modal, Some id
-          when String.equal id ("ask:" ^ modal.ask.ask_id) ->
-            let nav =
-              match m.nav.overlay with
-              | Some Nav.Ask_answer -> { m.nav with overlay = None }
-              | Some
-                  ( Nav.Palette
-                  | Nav.Account
-                  | Nav.Settings _
-                  | Nav.Incidents
-                  | Nav.Queue_context _
-                  | Nav.Inline_action _
-                  | Nav.Help
-                  | Nav.System_gate _ )
-              | None ->
-                  m.nav
-            in
-            (nav, None)
-        | Some _, _ | None, _ -> (m.nav, m.ask_modal)
-      in
-      let work, follow_cmds =
-        match decision_kind with
-        | Some
-            ( Work_store.Decision_gate_approved
-            | Work_store.Decision_gate_rejected ) ->
-            ( Work_store.invalidate_gate work,
-              [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_gate_pending } ] )
-        | Some (Work_store.Decision_verification_approved | Work_store.Decision_verification_rejected) ->
-            let work =
-              Work_store.invalidate_verifications work |> Work_store.invalidate_planning
-            in
-            work,
-            [ Cmd.Http_get { epoch = m.epoch; req = View_fetches.verification_requests_read work };
-              Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_planning } ]
-        | Some
-            ( Work_store.Decision_ask_answered
-            | Work_store.Decision_tool_approved
-            | Work_store.Decision_tool_denied
-            | Work_store.Decision_goal_confirmed )
-        | None ->
-            work, []
-      in
-      let next =
-        { m with nav; ask_modal; attention; work }
-        |> Model.with_toast ~now ~level:Model.Toast_success label
-      in
-      (next, follow_cmds)
-  | Msg.Reply_work_mutation { label; attention_id; result = Error err; _ } ->
-      let failed, cmds =
-        fail_decision_post ~now ~attention_id ~context:label err m
-      in
-      let ask_modal =
-        match err, failed.ask_modal, attention_id with
-        | Msg.Workspace_mismatch _, _, _ -> None
-        | ( (Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _)
-          , Some modal
-          , Some id )
-          when String.equal id ("ask:" ^ modal.ask.ask_id) ->
-            Some
-              {
-                modal with
-                submitting = false;
-                error = Some (Msg.http_error_summary err);
-              }
-        | (Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _), _, _ ->
-            failed.ask_modal
-      in
-      ({ failed with ask_modal }, cmds)
-  | Msg.Reply_tool_approval
-      { keeper; approval_id; attention_id; decision; result = Ok outcome } -> (
-      let decision_kind, settled_label, noun_ko, noun_en =
-        match decision with
-        | Wire_work.Tool_approve ->
-            ( Work_store.Decision_tool_approved,
-              Say.make ~ko:"도구 호출 승인됨" ~en:"Tool call approved",
-              "승인",
-              "approval" )
-        | Wire_work.Tool_deny ->
-            ( Work_store.Decision_tool_denied,
-              Say.make ~ko:"도구 호출 거절됨" ~en:"Tool call denied",
-              "거절",
-              "denial" )
-      in
-      let resolve ~level label =
-        let work =
-          Work_store.record_decision ~at_unix:m.freshness.last_wall_unix
-            ~kind:decision_kind ~target_id:approval_id ~keeper:(Some keeper)
-            ~summary:(Say.resolve m.lang label) m.work
-        in
-        let attention_query =
-          if
-            Option.is_none m.nav.inspector
-            && Nav.equal_workspace m.nav.workspace Nav.Work
-            && Nav.equal_work_tab m.work.active_tab Nav.Work_inbox
-          then m.work.filter_query
-          else ""
-        in
-        let attention =
-          Attention.advance_after_resolution ~query:attention_query
-            ~resolved_id:attention_id m.attention
-        in
-        ({ m with attention; work } |> Model.with_toast ~now ~level label, [])
-      in
-      match outcome with
-      | Wire_work.Tool_approval_settled ->
-          resolve ~level:Model.Toast_success settled_label
-      | Wire_work.Tool_approval_remembered ->
-          resolve ~level:Model.Toast_info
-            (Say.make
-               ~ko:
-                 ("기다림이 끝난 호출이라 같은 호출을 다시 할 때 " ^ noun_ko
-                ^ "이 적용됩니다")
-               ~en:
-                 ("The call had stopped waiting; the " ^ noun_en
-                ^ " applies when the same call is retried"))
-      | Wire_work.Tool_approval_no_waiting_call ->
-          (* Nothing received the decision, so no decision is recorded and
-             the held approvals are read again instead of dropping the item
-             here. *)
-          let next =
-            {
-              m with
-              attention = Attention.clear_in_flight ~id:attention_id m.attention;
-            }
-            |> on_work (fun (x : Work_store.t) ->
-                   { x with tool_approvals = Observed.invalidate x.tool_approvals })
-            |> Model.with_toast ~now ~level:Model.Toast_warning
-                 (Say.make
-                    ~ko:("기다리는 호출이 없어 " ^ noun_ko ^ "이 적용되지 않았습니다")
-                    ~en:
-                      ("No call was waiting, so the " ^ noun_en
-                     ^ " was not applied"))
-          in
-          (next, [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_tool_approvals } ]))
-  | Msg.Reply_tool_approval { attention_id; decision; result = Error err; _ } ->
-      let context =
-        match decision with
-        | Wire_work.Tool_approve ->
-            Say.make ~ko:"도구 호출 승인" ~en:"Tool call approval"
-        | Wire_work.Tool_deny -> Say.make ~ko:"도구 호출 거절" ~en:"Tool call denial"
-      in
-      fail_decision_post ~now ~attention_id:(Some attention_id) ~context err m
+      Update_http_work.keeper_items ~now ~target ~generation result m
+  | Msg.Reply_candle_ledger result ->
+      Update_http_work.candle_ledger ~now result m
+  | Msg.Reply_work_mutation { label; attention_id; decision_kind; target_id; keeper; result } ->
+      Update_http_work.work_mutation ~now ~label ~attention_id ~decision_kind ~target_id ~keeper result m
+  | Msg.Reply_tool_approval { keeper; approval_id; attention_id; decision; result } ->
+      Update_http_work.tool_approval ~now ~keeper ~approval_id ~attention_id ~decision result m
   | Msg.Reply_board_feed result ->
       Update_http_knowledge.board_feed ~now result m
   | Msg.Reply_board_feed_meta meta ->
@@ -5498,118 +5097,17 @@ let apply_http_reply ~now (m : Model.t) reply =
         ~source:Health.Source_client_http ~ko:"퓨전 보드 증거 조회"
         ~en:"Fusion board evidence fetch" err
   | Msg.Reply_harness_health_started since_ns ->
-      ( { m with
-          work =
-            Work_store.start_harness_read
-              ~read:(Cmd.read_of_get ~epoch:m.epoch ~now:since_ns Cmd.Get_harness_health)
-              m.work }
-      , [] )
-  | Msg.Reply_harness_health (Ok hh) ->
-      ( {
-          m with
-          work = Work_store.apply_harness_health ~observed_at:now hh m.work;
-        }
-      , [] )
-  | Msg.Reply_harness_health (Error err) ->
-      let request = Say.make ~ko:"하네스 상태 조회" ~en:"Harness health fetch" in
-      let failure = Msg.read_failure ~request ~at:now err in
-      err_reply ~fail:(on_work (Work_store.fail_harness_read failure))
-        ~source:Health.Source_client_http ~ko:request.ko ~en:request.en err
-  | Msg.Reply_verification_evidence { verification_id; result = Ok bundle } ->
-      if not (verification_evidence_matches_active m verification_id) then
-        (m, [])
-      else
-        ( {
-            m with
-            work =
-              Work_store.apply_verification_evidence ~observed_at:now
-                ~verification_id bundle m.work;
-          }
-        , [] )
-  | Msg.Reply_verification_evidence { verification_id; result = Error err } -> (
-      match err with
-      | Msg.Workspace_mismatch _ ->
-          err_reply ~fail:Fun.id ~source:Health.Source_client_http
-            ~ko:"검증 증거 조회" ~en:"Verification evidence fetch" err
-      | Msg.Http_error { status = 401 | 403; _ } ->
-          if not (verification_evidence_matches_active m verification_id) then
-            (m, [])
-          else
-            let work =
-              Work_store.mark_verification_evidence_denied ~at:now
-                ~reason:(Msg.http_error_detail err) m.work
-            in
-            ({ m with work }, [])
-      | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
-          if not (verification_evidence_matches_active m verification_id) then
-            (m, [])
-          else
-            read_err_reply
-              ~fail:
-                (fun { settle_failed_read } ->
-                  (on_work (fun (x : Work_store.t) ->
-                     {
-                       x with
-                       verification_evidence =
-                         settle_failed_read x.verification_evidence;
-                     })))
-              ~source:Health.Source_client_http ~ko:"검증 증거 조회"
-              ~en:"Verification evidence fetch" err)
-  | Msg.Reply_verification_summary (Ok summary) ->
-      ( {
-          m with
-          work =
-            Work_store.apply_verification_summary ~observed_at:now summary m.work;
-        }
-      , [] )
-  | Msg.Reply_verification_summary (Error err) ->
-      read_err_reply
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_work (fun (x : Work_store.t) ->
-               {
-                 x with
-                 verification_summary = settle_failed_read x.verification_summary;
-               })))
-        ~source:Health.Source_client_http ~ko:"검증 요약 조회"
-        ~en:"Verification summary fetch" err
-  | Msg.Reply_verification_specs (Ok specs) ->
-      ( {
-          m with
-          work =
-            Work_store.apply_verification_specs ~observed_at:now specs m.work;
-        }
-      , [] )
-  | Msg.Reply_verification_specs (Error err) ->
-      read_err_reply
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_work (fun (x : Work_store.t) ->
-               {
-                 x with
-                 verification_specs = settle_failed_read x.verification_specs;
-               })))
-        ~source:Health.Source_client_http ~ko:"TLA+ 명세 조회"
-        ~en:"Verification specs fetch" err
-  | Msg.Reply_verification_tlc_results (Ok tlc) ->
-      ( {
-          m with
-          work =
-            Work_store.apply_verification_tlc_results ~observed_at:now tlc m.work;
-        }
-      , [] )
-  | Msg.Reply_verification_tlc_results (Error err) ->
-      read_err_reply
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_work (fun (x : Work_store.t) ->
-               {
-                 x with
-                 verification_tlc_results =
-                   settle_failed_read x.verification_tlc_results;
-               })))
-        ~source:Health.Source_client_http ~ko:"TLC 결과 조회"
-        ~en:"TLC results fetch" err
+      Update_http_work.harness_health_started since_ns m
+  | Msg.Reply_harness_health result ->
+      Update_http_work.harness_health ~now result m
+  | Msg.Reply_verification_evidence { verification_id; result } ->
+      Update_http_work.verification_evidence ~now ~verification_id result m
+  | Msg.Reply_verification_summary result ->
+      Update_http_work.verification_summary ~now result m
+  | Msg.Reply_verification_specs result ->
+      Update_http_work.verification_specs ~now result m
+  | Msg.Reply_verification_tlc_results result ->
+      Update_http_work.verification_tlc_results ~now result m
   | Msg.Reply_activity_events result ->
       Update_http_infra.activity_events ~now result m
   | Msg.Reply_keeper_runtime_trace { keeper; result } ->
@@ -6362,104 +5860,12 @@ let apply_http_reply ~now (m : Model.t) reply =
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ ->
           record_http_incident ~now ~source:Health.Source_client_http ~context err
             { m with runtime })
-  | Msg.Reply_gate_snapshot (Ok snap) ->
-      let work = Work_store.apply_gate_snapshot ~observed_at:now snap m.work in
-      (Model.rebuild_attention { m with work }, [])
-  | Msg.Reply_gate_snapshot (Error err) ->
-      read_err_reply
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_work (fun (x : Work_store.t) ->
-               {
-                 x with
-                 gate_snapshot = settle_failed_read x.gate_snapshot;
-                 gate_pending = settle_failed_read x.gate_pending;
-               })))
-        ~source:Health.Source_client_http ~ko:"게이트 스냅샷 조회"
-        ~en:"Gate snapshot fetch" err
-  | Msg.Reply_tool_approval_modes (Ok modes) ->
-      let work =
-        Work_store.apply_tool_approval_modes ~observed_at:now modes m.work
-      in
-      ({ m with work }, [])
-  | Msg.Reply_tool_approval_modes (Error err) -> (
-      match err with
-      | Msg.Http_error { status = 404; _ } ->
-          ( on_work
-              (fun (x : Work_store.t) ->
-                {
-                  x with
-                  tool_approval_modes = Observed.absent;
-                  tool_approval_modes_absent = true;
-                })
-              m
-          , [] )
-      | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
-      | Msg.Decode_error _ ->
-          read_err_reply
-            ~fail:
-              (fun { settle_failed_read } ->
-                (on_work (fun (x : Work_store.t) ->
-                   {
-                     x with
-                     tool_approval_modes = settle_failed_read x.tool_approval_modes;
-                   })))
-            ~source:Health.Source_client_http ~ko:"키퍼 도구 승인 모드 조회"
-            ~en:"Tool approval modes fetch" err)
-  | Msg.Reply_late_approval_attempts (Ok attempts) ->
-      let work =
-        Work_store.apply_late_approval_attempts ~observed_at:now attempts m.work
-      in
-      ({ m with work }, [])
-  | Msg.Reply_late_approval_attempts (Error err) -> (
-      match err with
-      | Msg.Http_error { status = 404; _ } ->
-          ( on_work
-              (fun (x : Work_store.t) ->
-                {
-                  x with
-                  late_approval_attempts = Observed.absent;
-                  late_approval_absent = true;
-                })
-              m
-          , [] )
-      | Msg.Http_error { status = 401 | 403; _ } ->
-          ( on_work
-              (fun (x : Work_store.t) ->
-                {
-                  x with
-                  late_approval_attempts = Observed.unreported;
-                  late_approval_auth_denied = true;
-                })
-              m
-          , [] )
-      | Msg.Http_error { status = 503; _ } ->
-          ( on_work
-              (fun (x : Work_store.t) ->
-                {
-                  x with
-                  late_approval_attempts =
-                    settle_failed
-                      ~reason:
-                        (Chat_transcript.scrub_secrets_in_text
-                           (Msg.http_error_detail err))
-                      ~retryable:false x.late_approval_attempts;
-                })
-              m
-          , [] )
-      | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
-      | Msg.Decode_error _ ->
-          read_err_reply
-            ~fail:
-              (fun { settle_failed_read } ->
-                (on_work (fun (x : Work_store.t) ->
-                   {
-                     x with
-                     late_approval_attempts =
-                       settle_failed_read x.late_approval_attempts;
-                   })))
-            ~source:Health.Source_client_http ~ko:"늦은 승인 시도 조회"
-            ~en:"Late-approval attempts fetch" err)
+  | Msg.Reply_gate_snapshot result ->
+      Update_http_work.gate_snapshot ~now result m
+  | Msg.Reply_tool_approval_modes result ->
+      Update_http_work.tool_approval_modes ~now result m
+  | Msg.Reply_late_approval_attempts result ->
+      Update_http_work.late_approval_attempts ~now result m
   | Msg.Reply_gate_tool_events (Ok ev) ->
       let runtime =
         Runtime_store.apply_gate_tool_events ~observed_at:now ev m.runtime
@@ -6693,30 +6099,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) next
       , cmds )
-  | Msg.Reply_gate_mutation
-      { label; refresh_gate; refresh_modes; refresh_late; result = Ok () } ->
-      let m = if refresh_gate then { m with work = Work_store.invalidate_gate m.work } else m in
-      let cmds =
-        (if refresh_gate then
-           [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_gate_pending } ]
-         else [])
-        @ (if refresh_modes then
-             [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_tool_approval_modes } ]
-           else [])
-        @
-        if refresh_late then
-          [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_late_approval_attempts } ]
-        else []
-      in
-      (Model.with_toast ~now ~level:Model.Toast_success label m, cmds)
-  | Msg.Reply_gate_mutation { label; result = Error err; _ } ->
-      let next, cmds =
-        record_http_incident ~now ~source:Health.Source_client_http
-          ~context:label err m
-      in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , cmds )
+  | Msg.Reply_gate_mutation { label; refresh_gate; refresh_modes; refresh_late; result } ->
+      Update_http_work.gate_mutation ~now ~label ~refresh_gate ~refresh_modes ~refresh_late result m
   | Msg.Reply_skill_editor_sources (Ok sources) ->
       let runtime =
         Runtime_store.apply_skill_editor_sources ~observed_at:now sources

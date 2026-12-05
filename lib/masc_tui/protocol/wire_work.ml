@@ -730,9 +730,10 @@ let[@inline] task_opt_nonblank key = function
 let decode_unanswered_rejection = function
   | None | Some `Null -> Ok None
   | Some (`Assoc _ as obj) -> (
-      let* committed_at = required_nonblank_string obj "committed_at" in
+      let key = Shared_types.Unanswered_rejection_key.to_string in
+      let* committed_at = required_nonblank_string obj (key Committed_at) in
       let* delivery =
-        decode_enum ~field:"delivery"
+        decode_enum ~field:(key Delivery)
           Shared_types.Completion_rejection_delivery.of_string obj
       in
       Ok (Some { committed_at; delivery }))
@@ -749,6 +750,10 @@ let[@inline] task_req_int key = function
   | None | Some `Null -> fail_task_result (missing_field key)
   | Some bad -> fail_task_result (field_type_error key "an int" bad)
 
+(* A Task row's keys are named through [Shared_types.Task_row_key], the list
+   the server writes and filters them by. *)
+let row_key = Shared_types.Task_row_key.to_string
+
 let decode_task_status_fields kind obj =
   let k =
     match kind with
@@ -760,30 +765,30 @@ let decode_task_status_fields kind obj =
   match k with
   | "todo" -> Ok Todo
   | "claimed" ->
-      let* assignee = required_string_field obj "assignee" in
-      let* claimed_at = required_nonblank_string obj "claimed_at" in
+      let* assignee = required_string_field obj (row_key Assignee) in
+      let* claimed_at = required_nonblank_string obj (row_key Claimed_at) in
       Ok (Claimed { assignee; claimed_at })
   | "in_progress" | "inprogress" ->
-      let* assignee = required_string_field obj "assignee" in
-      let* started_at = required_nonblank_string obj "started_at" in
+      let* assignee = required_string_field obj (row_key Assignee) in
+      let* started_at = required_nonblank_string obj (row_key Started_at) in
       Ok (InProgress { assignee; started_at })
   | "awaiting_verification" | "awaitingverification" ->
-      let* assignee = required_string_field obj "assignee" in
-      let* started_at = required_nonblank_string obj "started_at" in
-      let* submitted_at = required_nonblank_string obj "submitted_at" in
-      let* verification_id = required_nonblank_string obj "verification_id" in
+      let* assignee = required_string_field obj (row_key Assignee) in
+      let* started_at = required_nonblank_string obj (row_key Started_at) in
+      let* submitted_at = required_nonblank_string obj (row_key Submitted_at) in
+      let* verification_id = required_nonblank_string obj (row_key Verification_id) in
       Ok
         (AwaitingVerification
            { assignee; started_at; submitted_at; verification_id })
   | "done" ->
-      let* assignee = required_string_field obj "assignee" in
-      let* completed_at = required_nonblank_string obj "completed_at" in
-      let* notes = optional_nonblank_string obj "notes" in
+      let* assignee = required_string_field obj (row_key Assignee) in
+      let* completed_at = required_nonblank_string obj (row_key Completed_at) in
+      let* notes = optional_nonblank_string obj (row_key Notes) in
       Ok (Done { assignee; completed_at; notes })
   | "cancelled" ->
-      let* cancelled_by = required_string_field obj "cancelled_by" in
-      let* cancelled_at = required_nonblank_string obj "cancelled_at" in
-      let* reason = optional_nonblank_string obj "reason" in
+      let* cancelled_by = required_string_field obj (row_key Cancelled_by) in
+      let* cancelled_at = required_nonblank_string obj (row_key Cancelled_at) in
+      let* reason = optional_nonblank_string obj (row_key Reason) in
       Ok (Cancelled { cancelled_by; cancelled_at; reason })
   | other -> Error (Printf.sprintf "unknown task_status %S" other)
 
@@ -799,7 +804,7 @@ let decode_task_status json =
   | Some (`Assoc _ as obj) ->
       let* kind =
         if has_field obj "kind" then required_nonblank_string obj "kind"
-        else required_nonblank_string obj "status"
+        else required_nonblank_string obj (row_key Status)
       in
       decode_task_status_fields kind obj
   | Some (`List [ `String kind ]) -> decode_task_status_fields kind json
@@ -807,12 +812,12 @@ let decode_task_status json =
       decode_task_status_fields kind obj
   | Some bad -> field_type_error "task_status" "a status string or object" bad
   | None -> (
-      match required_member json "status" with
+      match required_member json (row_key Status) with
       | Ok (`String kind) -> decode_task_status_fields kind json
       | Ok (`Assoc _ as obj) ->
           let* kind = required_nonblank_string obj "kind" in
           decode_task_status_fields kind obj
-      | Ok bad -> field_type_error "status" "a task status" bad
+      | Ok bad -> field_type_error (row_key Status) "a task status" bad
       | Error _ as err -> err)
 
 let decode_task json =
@@ -843,34 +848,48 @@ let decode_task json =
       in
       List.iter
         (fun (k, v) ->
-          match k with
-          | "id" -> set_once f_id v
-          | "title" -> set_once f_title v
-          | "description" -> set_once f_description v
-          | "priority" -> set_once f_priority v
-          | "task_status" -> set_once f_task_status v
-          | "status" -> set_once f_status v
-          | "goal_id" -> set_once f_goal_id v
-          | "created_at" -> set_once f_created_at v
-          | "updated_at" -> set_once f_updated_at v
-          | "assignee" -> set_once f_assignee v
-          | "claimed_at" -> set_once f_claimed_at v
-          | "started_at" -> set_once f_started_at v
-          | "submitted_at" -> set_once f_submitted_at v
-          | "verification_id" -> set_once f_verification_id v
-          | "completed_at" -> set_once f_completed_at v
-          | "notes" -> set_once f_notes v
-          | "cancelled_by" -> set_once f_cancelled_by v
-          | "cancelled_at" -> set_once f_cancelled_at v
-          | "reason" -> set_once f_reason v
-          | "unanswered_rejection" -> set_once f_unanswered_rejection v
-          | _ -> ())
+          match Shared_types.Task_row_key.of_string k with
+          | Some Id -> set_once f_id v
+          | Some Title -> set_once f_title v
+          | Some Description -> set_once f_description v
+          | Some Priority -> set_once f_priority v
+          | Some Status -> set_once f_status v
+          | Some Goal_id -> set_once f_goal_id v
+          | Some Created_at -> set_once f_created_at v
+          | Some Updated_at -> set_once f_updated_at v
+          | Some Assignee -> set_once f_assignee v
+          | Some Claimed_at -> set_once f_claimed_at v
+          | Some Started_at -> set_once f_started_at v
+          | Some Submitted_at -> set_once f_submitted_at v
+          | Some Verification_id -> set_once f_verification_id v
+          | Some Completed_at -> set_once f_completed_at v
+          | Some Notes -> set_once f_notes v
+          | Some Cancelled_by -> set_once f_cancelled_by v
+          | Some Cancelled_at -> set_once f_cancelled_at v
+          | Some Reason -> set_once f_reason v
+          | Some Unanswered_rejection -> set_once f_unanswered_rejection v
+          (* Keys this screen does not read. A key added to the row is decided
+             here, not dropped by a default arm. *)
+          | Some
+              ( Files
+              | Created_by
+              | Predecessor_task_id
+              | Contract
+              | Execution_links
+              | Handoff_context
+              | Cycle_count
+              | Detail_level
+              | Description_revision ) ->
+              ()
+          (* The status as its own object is not a row key: an older shape
+             [decode_task_status] still reads. *)
+          | None -> if String.equal k "task_status" then set_once f_task_status v)
         fields;
       try
-        let id = task_req_nonblank "id" !f_id in
-        let title = task_req_nonblank "title" !f_title in
-        let description = task_opt_nonblank "description" !f_description in
-        let priority = task_req_int "priority" !f_priority in
+        let id = task_req_nonblank (row_key Id) !f_id in
+        let title = task_req_nonblank (row_key Title) !f_title in
+        let description = task_opt_nonblank (row_key Description) !f_description in
+        let priority = task_req_int (row_key Priority) !f_priority in
         let decode_flat_status kind =
           let k =
             match kind with
@@ -883,37 +902,37 @@ let decode_task json =
           match k with
           | "todo" -> Todo
           | "claimed" ->
-              let assignee = task_req_str "assignee" !f_assignee in
-              let claimed_at = task_req_nonblank "claimed_at" !f_claimed_at in
+              let assignee = task_req_str (row_key Assignee) !f_assignee in
+              let claimed_at = task_req_nonblank (row_key Claimed_at) !f_claimed_at in
               Claimed { assignee; claimed_at }
           | "in_progress" | "inprogress" ->
-              let assignee = task_req_str "assignee" !f_assignee in
-              let started_at = task_req_nonblank "started_at" !f_started_at in
+              let assignee = task_req_str (row_key Assignee) !f_assignee in
+              let started_at = task_req_nonblank (row_key Started_at) !f_started_at in
               InProgress { assignee; started_at }
           | "awaiting_verification" | "awaitingverification" ->
-              let assignee = task_req_str "assignee" !f_assignee in
-              let started_at = task_req_nonblank "started_at" !f_started_at in
+              let assignee = task_req_str (row_key Assignee) !f_assignee in
+              let started_at = task_req_nonblank (row_key Started_at) !f_started_at in
               let submitted_at =
-                task_req_nonblank "submitted_at" !f_submitted_at
+                task_req_nonblank (row_key Submitted_at) !f_submitted_at
               in
               let verification_id =
-                task_req_nonblank "verification_id" !f_verification_id
+                task_req_nonblank (row_key Verification_id) !f_verification_id
               in
               AwaitingVerification
                 { assignee; started_at; submitted_at; verification_id }
           | "done" ->
-              let assignee = task_req_str "assignee" !f_assignee in
+              let assignee = task_req_str (row_key Assignee) !f_assignee in
               let completed_at =
-                task_req_nonblank "completed_at" !f_completed_at
+                task_req_nonblank (row_key Completed_at) !f_completed_at
               in
-              let notes = task_opt_nonblank "notes" !f_notes in
+              let notes = task_opt_nonblank (row_key Notes) !f_notes in
               Done { assignee; completed_at; notes }
           | "cancelled" ->
-              let cancelled_by = task_req_str "cancelled_by" !f_cancelled_by in
+              let cancelled_by = task_req_str (row_key Cancelled_by) !f_cancelled_by in
               let cancelled_at =
-                task_req_nonblank "cancelled_at" !f_cancelled_at
+                task_req_nonblank (row_key Cancelled_at) !f_cancelled_at
               in
-              let reason = task_opt_nonblank "reason" !f_reason in
+              let reason = task_opt_nonblank (row_key Reason) !f_reason in
               Cancelled { cancelled_by; cancelled_at; reason }
           | other ->
               raise (Task_decode_err (Printf.sprintf "unknown task_status %S" other))
@@ -933,15 +952,15 @@ let decode_task json =
                   fail_task_result (decode_task_status_fields kind obj)
               | Some bad ->
                   fail_task_result
-                    (field_type_error "status" "a task status" bad)
-              | None -> fail_task_result (missing_field "status"))
+                    (field_type_error (row_key Status) "a task status" bad)
+              | None -> fail_task_result (missing_field (row_key Status)))
         in
-        let goal_id = task_opt_nonblank "goal_id" !f_goal_id in
+        let goal_id = task_opt_nonblank (row_key Goal_id) !f_goal_id in
         let goal_link =
           match goal_id with None -> Unlinked | Some g -> Linked g
         in
-        let created_at = task_opt_nonblank "created_at" !f_created_at in
-        let updated_at = task_opt_nonblank "updated_at" !f_updated_at in
+        let created_at = task_opt_nonblank (row_key Created_at) !f_created_at in
+        let updated_at = task_opt_nonblank (row_key Updated_at) !f_updated_at in
         let unanswered_rejection =
           fail_task_result (decode_unanswered_rejection !f_unanswered_rejection)
         in
@@ -959,15 +978,15 @@ let decode_task json =
           }
       with Task_decode_err msg -> Error msg)
   | _ ->
-      let* id = required_nonblank_string json "id" in
-      let* title = required_nonblank_string json "title" in
-      let* description = optional_nonblank_string json "description" in
-      let* priority = required_int_field json "priority" in
+      let* id = required_nonblank_string json (row_key Id) in
+      let* title = required_nonblank_string json (row_key Title) in
+      let* description = optional_nonblank_string json (row_key Description) in
+      let* priority = required_int_field json (row_key Priority) in
       let* status = decode_task_status json in
-      let* goal_id = optional_nonblank_string json "goal_id" in
+      let* goal_id = optional_nonblank_string json (row_key Goal_id) in
       let goal_link = match goal_id with None -> Unlinked | Some g -> Linked g in
-      let* created_at = optional_nonblank_string json "created_at" in
-      let* updated_at = optional_nonblank_string json "updated_at" in
+      let* created_at = optional_nonblank_string json (row_key Created_at) in
+      let* updated_at = optional_nonblank_string json (row_key Updated_at) in
       (* A row that is not an object has no such key. *)
       let* unanswered_rejection = decode_unanswered_rejection None in
       Ok

@@ -36,7 +36,7 @@ related: ["keeper-events-reach-their-readers"]
 - **[결정]** 한 사람에 묶음은 하나다. `Delegated` grant 는 runtime 주인만 준다. 운영자 Keeper 를 사람별로 가르는 축은 두지 않는다. 묶음의 channel 은 늘 전부이고 화면에 보이지 않는다(운영자, 12-06, §8).
 - **[결정]** 묶음은 역할이 Member 인 동안만 쓴다. Admin 으로 올려도 붙은 채 남고, 관리자를 거두면 다시 쓴다. 묶음을 지우는 409 는 지워지지 않은 사람(활성·비활성)을 센다(운영자, 12-06, §8).
 - **[제안]** 권한 묶음(`Permission_set`)은 권한의 부분집합 하나와 `Authorization_scope` 하나를 담는다. Admin 이 만들고 사람에게 붙인다. 묶음이 없는 사람은 지금과 똑같다.
-- **[제안]** 도구 층은 `역할의 권한 ∩ 묶음의 권한` 으로, runtime 층은 지금의 교집합에 묶음의 범위를 하나 더 넣어 판단한다. 새 판단 함수를 만들지 않는다.
+- **[제안]** 도구 층은 `역할의 권한 ∩ 묶음의 권한` 으로, runtime 층은 지금의 교집합에 묶음의 범위를 하나 더 넣어 판단한다. 새 판단 함수를 만들지 않는다. 도구 층의 집합은 인증할 때 한 번 만들고, 역할로 권한을 보는 세 자리(HTTP·MCP·여러 계정 binding)가 같이 읽는다(§1.1, §2.3).
 - **[제안]** 사람별 모델 제한은 두 가지를 붙여 만든다. 하나는 묶음 범위의 `runtimes` 이고, 다른 하나는 Admin·runtime 주인이 `Delegated` grant 를 주는 길이다.
 - **[하지 않음]** JSON 정책 언어, 명시적 Deny, 조건문, 역할보다 큰 권한을 주는 묶음은 만들지 않는다(§5).
 
@@ -51,6 +51,11 @@ related: ["keeper-events-reach-their-readers"]
   - Player: `CanPlayMachine` 하나다.
 - 도구마다 필요한 권한이 하나 있다(`Tool_catalog.registered_metadata`). catalog 에 없는 도구는 거절된다(`Auth.authorize_tool_for_principal`).
 - PAT 는 이 위에서 좁히기만 한다. 권한을 effect 로 옮겨 PAT 범위의 `allowed_effects` 에 있는지 본다(`Auth.pat_effect_of_permission`). `CanInit`·`CanReset`·`CanAdmin` 은 PAT 로는 못 쓴다.
+- 사람의 역할로 권한을 보는 자리는 셋이다(main `b2a958d76ef`). 셋 다 `Masc_domain.has_permission 역할 권한` 을 부른다.
+  - HTTP 경로(Dashboard·TUI): `Auth_gate.holds`(`lib/auth_gate.ml`). `Auth_gate.need_of` 가 경로마다 필요한 권한을 정하고 이 함수가 판정한다. 운영자 Keeper 읽기(`Server_auth_context.in_operator_keeper_pool`)도 이 함수로 `CanReadState` 를 본다.
+  - MCP 도구: `Auth.authorize_permission_for_role` 와 `Auth.authorize_tool_for_principal`(`lib/mcp_server_eio_execute.ml`, `lib/mcp_server_eio_protocol.ml`). 이 경로의 `Auth.request_principal` 은 `Auth_gate.authenticated` 에서 만든다(`Auth.request_principal_of_auth_gate`).
+  - 여러 계정 Dashboard binding: `Server_auth_context.multi_account_binding_active` 가 authz 상태에서 역할을 다시 정해 판정한다(machine stream, provider dispatch).
+- 묶음과 닿지 않는 자리도 있다. `CanAdmin` 만 보는 자리(예: `verify_delete_session_owner`)는 바뀌지 않는다. Member 는 원래 `CanAdmin` 이 없고, 묶음은 Admin 에게 쓰이지 않는다(§2.2). Player 와 서비스 credential 에는 묶음을 붙이지 않는다.
 
 ### 1.2 runtime 층
 
@@ -75,7 +80,7 @@ Authorization_scope.inter
 
 | 하고 싶은 것 | 지금 |
 |---|---|
-| 관리자로 올리기·거두기, 비활성화, 삭제 | 된다. `/api/v1/auth/members/<id>/…` 다섯, Members 화면 |
+| 관리자로 올리기·거두기, 비활성화, 삭제 | 된다. `/api/v1/auth/members/<id>/…` 다섯(`lib/server/server_login_http.mli`, 처리는 `lib/auth/login_member_routes.ml`), Members 화면 |
 | 초대할 때 역할 고르기 | 된다. Admin 이 보내는 초대는 Admin·Member·Player 중 하나다(`lib/auth/authz_invite_event.ml` `roles`). 로컬 운영자 경로는 Admin 초대만 보낸다(`lib/auth/authz_invite_state.ml` `apply`) |
 | 내 토큰의 범위 좁히기 | 된다. PAT 의 runtime·channel·effect·만료 |
 | 남의 권한을 역할 안에서 좁히기 | 안 된다 |
@@ -100,6 +105,7 @@ end
 
 - 묶음은 좁히기만 한다. 그래서 `permissions` 가 역할보다 넓어도 거절하지 않는다. 계산에서 교집합으로 잘린다.
 - 이름 예: "읽기만"(`CanReadState` 하나), "Keeper 운영"(Member 권한 전부 + runtime 둘), "Claude 계정만"(권한은 Member 그대로, `runtimes` 하나).
+  - `runtimes` 는 그 사람 자신의 runtime 도 좁힌다(§3.1). 「Claude 계정만」을 붙이면 그 사람이 가진 다른 runtime 도 쓰지 못한다.
 
 ### 2.2 붙이기
 
@@ -117,6 +123,9 @@ end
 ### 2.3 계산
 
 - 도구 층: 저장된 역할이 Member 이고 묶음이 붙어 있으면 `허용 = permissions_for_role 역할 ∩ 묶음.permissions` 이다. 그 밖에는 지금과 같다(`permissions_for_role 역할`).
+  - 이 집합은 요청을 인증할 때 한 번 만든다. `Auth_gate.authenticated` 가 그 집합을 담고, `Auth.request_principal` 은 만들 때 옮겨 받는다. 호출마다 묶음을 찾지 않는다.
+  - 만드는 함수는 하나다. authz 상태, principal, 저장된 역할을 받아 집합을 낸다. `multi_account_binding_active` 도 이 함수를 부른다.
+  - §1.1 의 세 자리는 `has_permission 역할 권한` 대신 이 집합을 읽는다. 한 자리만 바꾸면 그 길만 좁혀진다. 예를 들어 MCP 만 바꾸면 「읽기만」 묶음이 붙은 사람이 Dashboard 에서 Task 를 그대로 만든다.
 - PAT 는 지금처럼 그 위에서 effect 로 한 번 더 좁힌다.
 - runtime 층: `within_limits` 의 교집합에 `묶음.scope` 를 하나 더 넣는다. 출처는 맡긴 사람의 묶음이고, 맡긴 사람의 저장된 역할이 Member 일 때만 넣는다. 실행하는 Keeper 는 사람의 정책(`Delegate_policy`)으로 이미 좁혀진다.
 - 거절 이유는 새로 하나 둔다. 도구 층은 `Forbidden { action = "<tool> (permission set <name> lacks <permission>)" }`, runtime 층은 지금의 `Runtime_out_of_scope`·`Channel_out_of_scope`·`Effects_out_of_scope` 를 그대로 쓴다. 다만 어느 출처가 잘랐는지 함께 적는다.
@@ -184,6 +193,7 @@ L1 이 이 RFC 보다 먼저 들어간다. 지금 판단을 그대로 보여 준
 | L6 | 묶음 화면: 만들기·고치기·붙이기, 사람 행에 묶음 표시 | 없음 | L2·L3 |
 
 - L3·L4 는 각각 "묶음이 붙은 사람만 판단이 바뀐다" 를 시험으로 보인다. 묶음이 없는 사람의 판단이 그대로인지도 같은 시험에서 확인한다.
+- L3 의 시험은 §1.1 의 세 자리를 모두 지난다. MCP `tools/call` 하나, HTTP 경로 하나(예: Dashboard 에서 Task 만들기), 운영자 Keeper 읽기 하나(`operator_keepers = "everyone"` 에서 `CanReadState` 를 뺀 묶음)를 넣는다.
 - L3 는 묶음이 붙은 Member 를 Admin 으로 올리면 좁힘이 풀리고, 관리자를 거두면 좁힘이 돌아오는지도 시험한다. L2 는 비활성인 사람에게 붙은 묶음을 지우면 409 인지, 지운 사람의 붙이기가 replay 뒤에 남지 않는지 시험한다.
 - L5 는 grant 를 받은 사람이 받은 runtime 만 쓰고 다른 runtime 은 못 쓰는지, 거둔 뒤에는 못 쓰는지 시험으로 확인한다.
 

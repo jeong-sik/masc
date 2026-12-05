@@ -16,7 +16,12 @@
 
 module KeeperBootstrap : sig
   val enabled : unit -> bool
-  val keeper_listener_retry_interval_sec : float
+  val keeper_listener_retry_interval_sec_env : string
+  val keeper_listener_retry_interval_sec_toml_key : string
+
+  val keeper_listener_retry_interval_sec : unit -> float
+  (** At least 0.05 seconds. The default is in the runtime.toml this build
+      carries ({!Shipped_runtime_toml}). *)
 end
 (** {1 Keeper reactive turns} *)
 
@@ -98,7 +103,12 @@ end
 (** {1 Keeper poll intervals} *)
 
 module KeeperPollIntervals : sig
-  val crash_persistence_drain_sec : float
+  val crash_persistence_drain_sec_env : string
+  val crash_persistence_drain_sec_toml_key : string
+
+  val crash_persistence_drain_sec : unit -> float
+  (** At least 0.1 seconds. The default is in the runtime.toml this build
+      carries ({!Shipped_runtime_toml}). *)
 end
 
 (** {1 Autonomous turns} *)
@@ -270,16 +280,19 @@ module KeeperKeepalive : sig
       transient class) that stated no usable [Retry-After] (absent, zero,
       negative, infinite, NaN): the signal is real even without a duration
       (RFC-provider-path-rest §3.3). Also the lower clamp of
-      {!rate_limit_backoff_cap_sec}. Fixed at [60.0]; not env-configurable. *)
+      {!rate_limit_backoff_cap_sec}. Fixed at [60.0]; not a setting. *)
 
-  val rate_limit_backoff_cap_sec : float
+  val rate_limit_backoff_cap_sec_env : string
+  val rate_limit_backoff_cap_sec_toml_key : string
+
+  val rate_limit_backoff_cap_sec : unit -> float
   (** Fallback rest for a hard quota that stated no usable end, and the
       upper bound of other unhinted rests (RFC-provider-path-rest §3.3).
       Usable provider Retry-After hints are preserved even above this value.
-      The setting is clamped to
-      [{!rate_limit_backoff_floor_sec}, 3600.0]; env
-      [MASC_KEEPER_RATE_LIMIT_BACKOFF_CAP_SEC], default [900.0]. A keeper
-      waits for a rest only when the path it would send next is resting. *)
+      The setting is clamped to [{!rate_limit_backoff_floor_sec}, 3600.0];
+      the default is in the runtime.toml this build carries
+      ({!Shipped_runtime_toml}). A keeper waits for a rest only when the path
+      it would send next is resting. *)
   val stream_idle_failsafe_floor_sec : float
   (** Resolved runtime fallback used only when the explicit idle timeout is
       absent. Kept here so runtime execution and operator projection share one

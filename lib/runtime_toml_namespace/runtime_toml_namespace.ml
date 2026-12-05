@@ -21,6 +21,7 @@ type t =
   | Machines
   | Memory_os
   | Keeper_settings
+  | Bootstrap
   | Reactive
   | Autonomous
   | Heartbeat
@@ -62,6 +63,7 @@ let key = function
   | Machines -> "machines"
   | Memory_os -> "memory_os"
   | Keeper_settings -> "keeper_settings"
+  | Bootstrap -> "bootstrap"
   | Reactive -> "reactive"
   | Autonomous -> "autonomous"
   | Heartbeat -> "heartbeat"

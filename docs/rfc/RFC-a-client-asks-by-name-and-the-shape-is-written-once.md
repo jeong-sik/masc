@@ -16,11 +16,11 @@ Dashboard 와 TUI 는 서버에 경로 문자열로 묻고, 받은 JSON 을 각�
 
 이 RFC 는 세 가지를 정해요.
 
-- **서버가 내주는 모양은 GraphQL 스키마에 한 번 적어요.** 묻는 이름, 인자, 권한, 읽지 못한 이유가 거기 있어요.
+- **서버가 내주는 모양은 GraphQL 스키마에 한 번 적어요.** 묻는 이름, 인자, 읽지 못한 이유가 거기 있어요. 권한은 그 스키마의 resolver 가 검사해요.
 - **클라이언트는 자기가 읽는 필드를 한 번 적어요.** Dashboard 는 React 19 로 옮긴 뒤 Relay fragment 로 적고, TUI 는 `.atd` 읽기 타입으로 적어요. query 와 reader 는 거기서 생성해요.
-- **어긋남은 PR 에서 잡아요.** 스키마가 바뀌면 Dashboard 는 `relay-compiler` 와 `tsc` 가, TUI 는 `.atd` 를 스키마와 견주는 검사가 실패해요.
+- **어긋남은 컴파일과 시험이 잡아요.** 한쪽 안에서 타입이 안 맞으면 PR 의 기존 검사(`dune build @check`, `tsc`)가 실패해요. 서버와 클라이언트가 서로 맞는지는 시험이 봐요. 그 시험은 요청해서 돌리고, release candidate 검증에서 한 번 더 돌아요. PR 마다 도는 검사는 늘리지 않아요.
 
-한 번에 바꾸지 않아요. planning 읽기 한 줄기를 끝까지 옮기고, 든 비용과 얻은 것을 잰 뒤 다음 도메인을 정해요(§5).
+한 번에 바꾸지 않아요. planning 읽기 한 줄기를 끝까지 옮기고, 든 비용과 얻은 것을 잰 뒤 다음 도메인을 정해요(§5). Dashboard 의 React 19 이전은 그 줄기를 기다리지 않고, 준비되는 대로 병합해요.
 
 ## 1. 측정 (`2baa53d540a`, 2026-12-06)
 
@@ -53,7 +53,7 @@ Goal 을 읽는 길을 끝까지 따라가면 이래요.
 
 - **경로가 둘이고 view 가 다섯이에요.** `/api/v1/dashboard/goals` 는 pulse·work·tree 셋을, `/api/v1/dashboard/planning` 은 full·work 둘을 내요.
 - **서버는 문자열로 모양을 골라요.** `goals` 의 `view` 가 `"pulse"` 면 Pulse 용, `"work"` 면 Work 용, 그 밖의 값과 없음은 tree 예요(`server_routes_http_routes_dashboard.ml`). 오타 난 `view` 는 거절되지 않고 tree 가 돼요.
-- **서버 조립이 넷이에요.** `dashboard_goals.ml` 에 pulse·work·tree 가 따로 있고, `server_dashboard_http.ml` 의 `planning_json` 이 넷째예요. planning 은 저장 코덱 `Goal_store.goal_to_yojson` 의 결과에 필드를 덧붙여 내보내요. 저장 모양을 바꾸면 응답 모양이 같이 바뀌어요.
+- **서버 조립이 넷이에요.** `dashboard_goals.ml` 에 pulse·work·tree 가 따로 있고, `server_dashboard_http.ml` 의 `planning_json` 이 넷째예요. planning 은 저장 코덱 `Goal_store.goal_to_yojson` 의 결과에 필드를 덧붙여 내보내요. 저장 모양을 바꾸면 응답 모양이 같이 바뀌어요. 같은 결과가 `/api/v1/dashboard/bootstrap` 의 `planning` 조각으로도 실려요. 그 조각을 읽는 Dashboard 코드는 찾지 못했어요.
 - **Dashboard 가 일곱 군데서 손으로 읽어요.** `goals` 는 셋이에요. `goals-tab.ts` 의 `decodeGoalList`(work), `pulse-data.ts` 의 `decodeGoals`(pulse), `api/dashboard-goals.ts`(tree)예요. `planning` 은 넷이에요. `shell-state.ts`, `task-sources.ts` 의 `decodePlanningTasks`, `inbox-tab.ts` 의 `decodeAwaitingGoals`, 그리고 work 읽기가 실패했을 때 다른 키로 읽는 `decodeGoalList` 예요.
 - **TUI 가 여덟째예요.** `wire_work.ml` 의 `decode_planning_snapshot` 이 planning(work)을 읽어요. Task 목록 자리를 다섯 가지 모양으로 받아 주는데, 서버가 보내는 것은 그중 개수 요약 하나예요.
 
@@ -93,6 +93,7 @@ GraphQL 로 옮기지 않는 길도 있어요. 파일·스트림 응답, 로그�
 
 - 닫힌 합타입은 enum 이나 union 으로 내요. union 멤버는 객체예요.
 - enum 의 값 목록은 손으로 나열하지 않고 타입에서 만들어요(`[@@deriving enumerate]`, `lib` 의 114파일이 써요). `graphql` 0.14.0 은 목록에 없는 값을 에러 없이 `null` 로 내요.
+- enum 은 payload 없는 생성자만 가진 타입에 써요. 라이브러리는 값을 `==` 로 찾아서, payload 가 있는 값은 목록에 있어도 `null` 로 나와요. non-null 필드에서도 오류가 아니라 `null` 이에요(작은 프로그램으로 실행해 봤어요). Goal 의 `phase` 가 그런 타입이에요(`Paused of resumable`). 이런 타입은 union 으로 내거나 필드 둘로 나눠요.
 - 페이지를 넘기는 목록만 connection 으로 내요. 나머지는 그냥 목록이에요.
 - 깊이를 모르는 트리는 평평한 목록과 부모 참조로 내요. GraphQL query 는 깊이를 모르는 재귀를 고를 수 없어요. Goal tree 의 `children` 이 여기에 해당해요.
 - GraphQL 의 `Int` 는 32비트인데 라이브러리는 범위를 검사하지 않아요. 바이트 수나 오프셋처럼 넘을 수 있는 값은 별도 scalar 로 내고 JSON 에서는 문자열로 적어요.
@@ -105,30 +106,53 @@ GraphQL 로 옮기지 않는 길도 있어요. 파일·스트림 응답, 로그�
 **권한**
 
 - resolver 가 검사해요. 대상은 루트 필드, 다른 접근 등급의 객체로 건너가는 필드, `node(id:)` 예요. `node(id:)` 는 모든 타입으로 들어가는 문이라 타입마다 검사해요.
-- ctx 가 인증된 주체와 판정 함수를 들고 와요. 지금 ctx 에는 `workspace_config` 하나뿐이에요. 판정은 값을 돌려주는 `Auth_gate.holds`·`decide` 를 써요.
-- 필드 권한은 라우트 권한 표(`Route_access`)에 나타나지 않아요. 어디서 보이게 할지는 §6 의 5번에서 정해요.
+- ctx 가 인증된 주체를 들고 와요. 지금 ctx 에는 `workspace_config` 하나뿐이에요. 판정은 값을 돌려주는 `Auth_gate.holds`·`decide` 를 써요.
+- 필드 권한은 라우트 권한 표(`Route_access`)에 나타나지 않아요. 어디서 보이게 할지는 §6 의 3번에서 정해요.
 
 라이브러리는 지금 쓰는 `graphql` 0.14.0 이에요. subscription, interface, union 을 지원해요. 없는 것은 셋이에요. SDL 출력이 없고, query 의 필드를 스키마와 미리 견주는 단계가 없고(모르는 필드는 그 객체를 읽는 순간에야 오류가 돼요), 깊이 제한이 없어요. 마지막 릴리스가 2022-07-08 이라는 점과 함께 §6 에서 물어요.
 
-### 3.3 어긋남은 PR 의 검사가 잡아요
+### 3.3 어긋남은 컴파일과 시험이 잡아요
 
-`atd-native-gen` 과 같은 방식을 써요. 생성물을 커밋하고, `@check` 규칙이 다시 만들어 `diff` 해요.
+PR 마다 도는 검사는 늘리지 않아요(운영자 결정, 2026-12-06). 그래서 어긋남을 둘로 나눠요.
 
-- **`schema.graphql`.** 작은 실행 파일이 스키마를 SDL 로 찍어요. 라이브러리에 SDL 출력이 없어서 이 출력기는 새로 써요.
-- **TUI query 와 대조.** `.atd` 읽기 타입에서 query 문자열을 생성하고, 같은 타입을 스키마와 견줘요. 필드가 있는지, 필수·선택이 non-null·nullable 과 맞는지, enum 값 집합과 union 멤버 집합이 같은지 봐요.
-- **Dashboard.** `relay-compiler` 생성물을 커밋하고, `dashboard` 검사가 생성물이 최신인지 본 뒤 `tsc` 를 돌려요.
+**PR 의 기존 검사가 잡는 것**
 
-두 실행 파일이 `@check` 에서 돌려면 스키마 라이브러리가 서버 본체에 기대면 안 돼요. PR 의 `type-check` 는 캐시에서 되살린 switch 에 시스템 패키지를 설치하지 않아요. 근거가 「`@check` 가 링크하는 실행 파일은 OCaml 라이브러리만 쓴다」예요(`pr-type-check.yml`). 지금 스키마는 서버 본체 라이브러리 안에 있어요.
+한쪽 안에서 타입이 안 맞는 어긋남이에요.
 
-- Goal 타입은 `masc_goal` 라이브러리에 따로 있어요. 스키마 라이브러리는 이런 도메인 라이브러리에만 기대요.
-- 본체에 있는 저장소 읽기와 권한 판정은 ctx 의 함수로 받아요.
-- `masc_goal` 의 의존을 끝까지 따라가는 일은 1단계에서 해요. 시스템 패키지가 걸리면 두 검사는 서버 시험으로 내려가고, PR 에서는 잡지 못해요.
+- resolver 가 도메인 타입과 안 맞으면 `type-check` 의 `dune build @check` 가 실패해요.
+- TUI 코드가 reader 의 타입과 안 맞아도 같은 검사가 실패해요. reader 는 지금 `lib` 의 `.atd` 처럼 빌드할 때 atdgen 이 만들어요.
+- Dashboard 화면이 커밋된 Relay 타입에 없는 필드를 읽으면 `dashboard` 검사의 `pnpm typecheck` 가 실패해요.
 
-이 방식은 PR 마다 도는 검사를 늘려요. `@check` 에 실행 파일 둘, `dashboard` 검사에 한 단계예요. 헌법은 운영자 요청 없이 PR 검사를 늘리지 않으니 §6 에서 물어요.
+서버와 클라이언트가 서로 맞는지는 이 셋이 보지 않아요. 셋째는 병합을 막지도 않아요. 병합에 필요한 검사는 `changes` 와 `type-check` 둘이고, `dashboard` 검사는 거기에 없어요. 실패를 리뷰어가 읽어야 막혀요.
 
-값에 따라 달라지는 어긋남은 시험이 봐요. 서버와 TUI 를 같이 링크하는 시험(`test/server_tui_v2_api/` 가 선례)이 생성된 query 를 실행해 reader 로 읽어요. 이 시험은 PR 에서 돌지 않고 dispatch 로 돌려요.
+**시험이 잡는 것**
 
-남는 틈이 하나 있어요. `dashboard/` 만 바꾼 PR 에서는 `type-check` 가 `@check` 를 돌리지 않아서, `schema.graphql` 을 손으로 고친 PR 은 그 PR 에서 안 잡혀요. main 의 최소 빌드가 잡아요.
+서버와 클라이언트 사이의 어긋남과, 커밋한 파일이 낡았는지예요.
+
+- **`schema.graphql`.** 스키마를 SDL 로 찍은 파일을 커밋해요. Dashboard 쪽 도구는 OCaml 없이 이 파일을 읽어요. 시험이 다시 찍어 커밋된 파일과 견줘요. 라이브러리에 SDL 출력이 없어서 출력기는 새로 써요.
+- **TUI 대조.** `.atd` 읽기 타입을 스키마와 견줘요. 필드가 있는지, 필수·선택이 non-null·nullable 과 맞는지, enum 값 집합과 union 멤버 집합이 같은지 봐요.
+- **Relay 생성물.** `relay-compiler` 생성물을 커밋해요. `relay-compiler --validate` 는 생성물이 낡았으면 실패로 끝나요. 이것을 부르는 시험을 둬요.
+- **값에 따라 달라지는 것.** 서버와 TUI 를 같이 링크하는 시험(`test/server_tui_v2_api/` 가 선례)이 생성된 query 를 실행해 reader 로 읽어요.
+
+이 시험들은 PR 에서 저절로 돌지 않아요.
+
+- OCaml 시험은 `test.yml` 을 요청해야 돌아요. main 의 최소 빌드는 시험을 컴파일만 하고, Dashboard 는 보지 않아요.
+- `dashboard` 검사는 바뀐 파일을 import 하는 시험만 돌려요. vitest 전체는 `package.json` 이나 vitest 설정이 바뀐 PR 에서만 돌아요.
+- release candidate 검증은 고른 것만 돌려요. OCaml 은 `config/release-behavior.json` 의 suite 12개이고, Dashboard 는 `full-check.yml` 에 이름을 적은 시험 파일 8개예요.
+
+그래서 둘을 정해요.
+
+- **작성자가 돌려요.** 스키마를 바꾸는 PR 은 `schema.graphql` 시험, TUI 대조 시험, Relay 생성물 시험을 자기 브랜치에서 돌리고, 그 결과를 PR 본문에 적어요. `.atd` 읽기 타입이나 fragment 만 바꾸는 PR 은 그쪽 시험을 돌려요.
+- **release candidate 검증에 넣어요.** 세 시험은 들어오는 단계에서 넣어요. Relay 생성물 시험은 `full-check.yml` 의 Dashboard 시험 목록에 넣어요. OCaml 시험 둘을 behavior 목록에 둘지 `full-check.yml` 의 단계로 둘지는 그 단계에서 정해요. `full-check.yml` 은 이미 `masc.opam` 을 다시 만들어 견줘요. PR 에서 도는 것이 아니라서 PR 검사는 늘지 않아요.
+
+남는 틈은 넷이에요.
+
+- **시험을 빼먹은 서버 PR.** 서버만 고친 PR 이 필드를 빼거나 이름을 바꿔도 `@check` 는 통과해요. 대조 시험을 안 돌리면 main 의 TUI 는 그 query 전체가 오류로 끝나요(§3.4). Dashboard 는 낡은 Relay 생성물로 서버에 없는 필드를 물어요.
+- **각자 통과한 두 PR.** 병합 규칙은 PR 이 최신 main 위에서 다시 검사받기를 요구하지 않아요. 필드를 빼는 PR 과 그 필드를 고르는 PR 이 각자 통과하면 둘 다 병합돼요. 아무도 시험을 빼먹지 않아도 생겨요.
+- **막지 않는 `dashboard` 검사.** `dashboard/` 만 바꾼 PR 은 `type-check` 가 빌드 없이 끝나요. `pnpm typecheck` 실패를 놓치면, 다음에 잡는 곳은 release candidate 의 Dashboard 타입 검사예요.
+- **데이터가 올 때까지 조용한 어긋남.** 라이브러리는 모르는 필드를 그 객체를 읽을 때만 오류로 내요. 낡은 선택이 빈 목록이나 드문 union 멤버 안에 있으면, 그 데이터가 올 때까지 오류가 안 나요. query 를 스키마와 미리 견주는 단계를 서버에 채우면(§6 의 1번) 첫 요청에서 드러나요.
+
+앞의 셋은 main 에 들어간 뒤 release candidate 검증에서 잡혀요. main 에서 바로 설치한 빌드는 그 전에 겪어요.
 
 ### 3.4 TUI 는 `.atd` 읽기 타입으로 읽어요
 
@@ -140,6 +164,8 @@ OCaml 용 GraphQL 클라이언트 생성 도구는 쓸 수 없어요. `graphql_p
 - 생성기가 그 타입의 필드를 전부 고르는 query 를 만들어요. union 자리에는 `__typename` 과 멤버별 inline fragment 를 넣어요. query 를 손으로 쓰지 않아요.
 - 응답은 atdgen reader 로 읽어요.
 
+query 문자열을 언제 만들지는 정하지 않았어요. 빌드할 때 만들면 낡을 수 없지만, 생성기가 PR 의 `@check` 빌드 안에서 돌아요. 커밋해 두면 PR 에서 더 도는 것은 없지만, 낡은 query 를 대조 시험이 같이 봐야 해요. §6 의 6번과 같이 정해요.
+
 두 표기법은 세 군데에서 만나요.
 
 | | GraphQL 응답 | atdgen reader |
@@ -150,13 +176,13 @@ OCaml 용 GraphQL 클라이언트 생성 도구는 쓸 수 없어요. `graphql_p
 
 union 만 모양이 달라요. TUI 가 reader 에 넣기 전에 `__typename` 을 가진 객체를 `["T", {…}]` 로 바꿔요. `.atd` 에 adapter 를 달지 않아요. atdgen 의 type-field adapter 는 payload 없는 변이까지 `["T", {…}]` 로 바꾸고, writer 출력도 바꿔요.
 
-`null` 과 enum 은 atdgen 문서와 생성 코드에서 읽은 것이에요. 실행해서 확인하는 일은 2단계에서 해요.
+`null` 과 enum 은 atdgen 문서와 생성 코드에서 읽은 것이에요. 실행해서 확인하는 일은 4단계에서 해요.
 
 달라지는 동작이 하나 있어요. TUI 가 서버가 모르는 필드를 고르면 그 요청은 오류로 끝나요. 지금은 키가 없으면 미보고로 읽고 넘어가요.
 
 ### 3.5 지금 읽기가 가진 계약을 옮겨요
 
-줄기를 옮기기 전에 그 읽기가 지금 가진 것을 적고, 옮기는 방법을 하나씩 정해요. Goal 읽기에는 넷이 있어요.
+줄기를 옮기기 전에 그 읽기가 지금 가진 것을 적고, 옮기는 방법을 하나씩 정해요. Goal 읽기에는 다섯이 있어요.
 
 | 지금 | 옮기는 방법 |
 |---|---|
@@ -164,8 +190,9 @@ union 만 모양이 달라요. TUI 가 reader 에 넣기 전에 `__typename` 을
 | 서버가 Goal tree 응답을 세대 키로 캐시하고 옛 tree 를 먼저 줘요. 계산 한 번에 9.3초가 걸린 기록이 있어요(2026-10-28, `server_dashboard_http.ml` 주석). planning 에도 캐시가 있어요 | 캐시를 응답이 아니라 계산한 값에 둬요. 클라이언트마다 고르는 필드가 달라서 응답을 통째로 캐시할 수 없어요. 요청마다 드는 직렬화 비용은 옮길 때 재요 |
 | GET 의 `expected_base_path`·`expected_masc_root` 로 workspace 가 맞는지 확인해요(`validate_read_workspace_precondition`) | `/graphql` 요청의 URL 인자로 그대로 두고 같은 함수가 검사해요 |
 | workspace 를 지정한 tree 읽기는 응답 헤더 `x-masc-goal-tree-read: direct-v1` 을 요구해요 | 헤더는 요청 하나에 하나라 필드마다 달 수 없어요. 그 읽기의 결과 타입에 필드로 적어요 |
+| 서버가 준비되기 전에는 planning 이 503(`server_booting`)을 답해요(`Ready_read` 등급). 두 클라이언트가 이 답을 알아봐요. Dashboard 는 planning 이 「초기화 전」 봉투로 오면 빈 응답으로 바꿔 읽어요(`api/core.ts` 의 `bootstrapInitializingPayload`) | `/graphql` 은 지금 `Read_auth` 등급이라 준비 전에도 요청을 받아요. planning 과 같은 등급으로 등록해 같은 503 을 내요. 빈 응답으로 바꿔 읽는 일을 옮길지 지울지는 3단계 설계에서 정해요 |
 
-첫 줄기인 planning 에는 첫째와 둘째가 걸려요. 셋째가 걸리는지는 1단계에서 확인해요. 넷째는 tree 를 옮길 때의 일이에요.
+첫 줄기인 planning 에는 첫째, 둘째, 다섯째가 걸려요. 셋째와 넷째는 tree 를 옮길 때의 일이에요. planning 읽기는 두 클라이언트 모두 workspace 인자를 보내지 않아요.
 
 ### 3.6 Dashboard 는 React 19 로 옮긴 뒤 Relay 를 써요
 
@@ -182,20 +209,26 @@ Relay 는 React 전용이에요. react-relay 21.0.1 의 peer 는 `react ^16.9 ||
 | `onDblClick=` | 1곳 | 위와 같아요 |
 | `value=${`·`checked=${` | 316곳·17곳 | 제어 입력이에요. React 에서의 동작을 확인해요 |
 | `defaultValue` | 21곳 | 위와 같아요 |
+| 소문자나 kebab-case 로 적은 속성 | 145곳 | React 는 `htmlFor`, `tabIndex` 처럼 camelCase 이름을 써요. `for=` 49, `tabindex=` 33, `colspan=`·`rowspan=` 4, `readonly=`·`maxlength=`·`autocomplete=` 같은 것 27, SVG 의 `stroke-width=` 같은 것 32 |
+| 문자열로 준 `style` | 10곳 | React 는 `style` 을 객체로 받아요. 값이 변수나 식인 29곳은 타입을 봐요 |
+| Preact 용 패키지 | 3종 | `@tanstack/preact-table` 1파일, `lucide-preact` 5파일, `preact/compat` 10파일. React 용으로 바꿔요 |
+| Preact 의 `render` 를 직접 부르는 파일 | 6파일 | React 의 root 로 바꿔요 |
 | `@testing-library/preact` 를 쓰는 테스트 | 89파일 | React 용으로 바꿔요 |
 
-`onFocusIn=` 부터 `defaultValue` 까지 네 줄의 React 쪽 동작은 실행해 보지 않았어요. 4단계의 첫 PR 이 속성마다 확인해요.
+`class=` 와 `htm/preact` 를 뺀 나머지 줄의 React 쪽 동작은 실행해 보지 않았어요. 2단계의 첫 PR 이 줄마다 확인해요.
 
-따로 볼 것이 셋이에요.
+따로 볼 것이 다섯이에요.
 
 - **signals 구독.** `@preact/signals-react` 의 Babel transform 은 "대문자 이름 + JSX 포함"으로 컴포넌트를 찾는데 Dashboard 는 JSX 가 0개예요. 구독이 빠지면 에러 없이 화면만 안 바뀌어요. `useSignals()` 호출이나 `@useSignals` 주석 가운데 하나를 골라 codemod 로 넣어요.
 - **accounts 진입점.** 로그인 전 화면(`vite.accounts.config.ts`, 테스트 제외 39파일)도 Preact 를 써요. 본체와 나누는 코드는 `lib/type-guards` 와 `lib/sse-reader` 뿐이에요. 같은 codemod 로 옮기되 층을 따로 두고, inline 을 금지한 빌드 설정이 그대로 지켜지는지 봐요.
-- **병합.** 파일 약 775개가 한 번에 바뀌어요. codemod 를 다시 돌릴 수 있는 스크립트로 만들고, 병합 직전에 main 위에서 다시 돌려요. 그동안 다른 dashboard PR 과 부딪히니 병합 시점은 운영자가 정해요.
+- **병합.** 파일 약 390개가 한 번에 바뀌어요. Preact 계열을 import 하거나 `class=` 가 있는 파일이 392개이고, 그 가운데 149개가 테스트예요. codemod 를 다시 돌릴 수 있는 스크립트로 만들고, 병합 직전에 main 위에서 다시 돌려요. 운영자가 가능한 한 빨리 병합하기로 정했어요(2026-12-06). 다른 단계를 기다리지 않고, 확인이 끝나는 대로 병합해요.
+- **병합 전 확인.** `package.json` 이 바뀌는 PR 이라 `dashboard` 검사가 vitest 전체를 돌려요. 이 검사는 병합을 막지 않아요(§3.3). 결과를 사람이 읽고 병합해요.
+- **열린 PR.** 2026-12-06 에 열린 PR 53개 가운데 33개가 `dashboard/` 를 고쳐요(파일 합 196개). 병합 뒤 이 PR 들은 자기 가지에서 같은 codemod 를 돌려요. codemod 는 그때까지 저장소에 두고, 그 뒤에 지워요.
 
 Relay 로 옮긴 화면이 지켜야 할 것은 둘이에요.
 
 - network 함수는 지금 transport 의 인증·CSRF·세션 epoch 처리를 그대로 불러요.
-- `Observed<T>` 의 없음·미보고·stale 구분과 `viewProvenance` 표시는 계약이에요. SSE 알림이 오면 해당 query 를 다시 가져오고, 끊긴 구간(`STREAM_GAP`)은 지금처럼 표시해요. 표현 방법은 5단계 설계에서 정해요.
+- `Observed<T>` 의 없음·미보고·stale 구분과 `viewProvenance` 표시는 계약이에요. SSE 알림이 오면 해당 query 를 다시 가져오고, 끊긴 구간(`STREAM_GAP`)은 지금처럼 표시해요. 표현 방법은 3단계 설계에서 정해요.
 
 ## 4. 대안
 
@@ -211,18 +244,22 @@ Relay 로 옮긴 화면이 지켜야 할 것은 둘이에요.
 
 ## 5. 단계와 확인
 
-서버·TUI 줄기(1~3)와 Dashboard 줄기(4~5)가 따로 가요. 단계마다 native stack 하나이고, 단계마다 손으로 쓴 코드를 지워요.
+단계마다 native stack 하나이고, 단계마다 손으로 쓴 코드를 지워요. 번호는 이름이에요. 순서는 「먼저」 칸이 정해요.
 
-| 단계 | 하는 일 | 지우는 것 | 확인 |
-|---|---|---|---|
-| 1 | 새 스키마에 planning 읽기를 내요(Goal 목록, rollup, Task 개수). 스키마 라이브러리, `schema.graphql` 규칙, ctx 의 권한 판정, 읽기 실패 union, GET 재검증이 여기서 들어와요 | 옛 스키마 `lib/graphql_api.ml` | 인증 없는 요청 거절(h1·h2 계약 스크립트), planning query 시험 dispatch, Relay 가 만드는 꼴의 query(fragment·변수·`@include`)를 서버가 읽는지 보는 시험 |
-| 2 | TUI 가 planning 을 GraphQL 로 읽어요. `.atd` 읽기 타입, query 생성, 스키마 대조가 여기서 들어와요 | `decode_planning_snapshot`, `decode_goal`, 호출처가 없는 `goals_path` | `@check` 의 대조, 서버·TUI 시험 dispatch, TUI 화면 실측 |
-| 3 | 1~2 에서 더한 줄 수, 지운 줄 수, 겪은 고장을 재요 | | Dashboard 줄기를 이어 갈지, 멈출지 정해요 |
-| 4 | Dashboard 를 React 19 로 옮겨요(§3.6) | Preact 의존 | vitest 전체, 화면 실측, §3.6 표의 속성 점검 |
-| 5 | Dashboard 의 planning 읽기 넷을 Relay 로 옮겨요(§2) | 그 넷의 손 디코더, `/api/v1/dashboard/planning` 라우트 | `rg` 로 `dashboard/`·`lib/`·`scripts/`·`test/` 에 남은 호출처가 0인지 본 뒤 삭제, Work 화면의 Tasks·Inbox·Goals 탭 실측 |
-| 6 | planning 한 줄기에서 지운 줄 수, 남은 손 디코더, 겪은 고장을 재요 | | 다음 도메인을 정하거나 멈춰요 |
+| 단계 | 하는 일 | 먼저 | 지우는 것 | 확인 |
+|---|---|---|---|---|
+| 1 | 새 스키마에 planning 읽기를 내요(Goal 목록, rollup, Task 개수). `schema.graphql` 과 그 시험, ctx 의 인증 주체와 권한 판정, 읽기 실패 union, GET 재검증, 준비 전 503 이 여기서 들어와요 | §6 의 1·2·3번 | 옛 스키마 `lib/graphql_api.ml`·`.mli` 와 그 시험 둘 | 인증 없는 요청 거절(h1·h2 계약 스크립트는 지금 POST 만 봐요. GET 을 더해요), planning query 시험, `schema.graphql` 시험, enum 값이 모두 문자열로 나오는지 보는 시험, Relay 가 만드는 꼴의 query(fragment·변수·`@include`)를 서버가 읽는지 보는 시험 |
+| 2 | Dashboard 를 React 19 로 옮겨요(§3.6) | 없음 | Preact 의존 | vitest 전체, 화면 실측, §3.6 표의 줄마다 점검 |
+| 3 | Dashboard 의 planning 읽기 넷을 Relay 로 옮겨요(§2). Relay 생성물과 그 시험이 여기서 들어와요 | 1, 2 | 앞의 셋이 손으로 읽는 코드와 `decodeGoalList` 의 planning 갈래. `decodeGoalList` 는 `goals` 의 work 읽기도 써서 남아요 | Relay 생성물 시험, shell 의 planning 읽기와 Work 화면의 Tasks·Inbox·Goals 탭 실측. Goals 탭의 planning 읽기는 work 읽기가 실패했을 때만 가는 길이라, 실패를 만들어서 봐요 |
+| 4 | TUI 가 planning 을 GraphQL 로 읽어요. `.atd` 읽기 타입, query 생성, 스키마 대조 시험이 여기서 들어와요 | 1, §6 의 4·6번 | `decode_planning_snapshot`, `decode_planning_backlog_counts`, `decode_goal`, 호출처가 없는 `goals_path`, 그 시험 | 대조 시험, 서버·TUI 시험, TUI 화면 실측 |
+| 5 | planning 의 REST 길을 지워요 | 3, 4 | `/api/v1/dashboard/planning` 라우트, `planning_json`, bootstrap 의 `planning` 조각과 미리 데우기, 문서에 적힌 그 경로 | `rg` 로 `dashboard/`·`lib/`·`scripts/`·`test/`·`docs/` 에 남은 호출처가 0인지 본 뒤 삭제 |
+| 6 | planning 한 줄기에서 더한 줄 수, 지운 줄 수, 남은 손 디코더, 겪은 고장을 재요 | 5 | | 다음 도메인을 정하거나 멈춰요 |
 
-4단계는 되돌리기 어려워요. codemod 는 1단계와 같이 만들기 시작하고, 병합은 3단계 판정 뒤로 두기를 제안해요(§6 의 3번).
+1단계와 2단계는 같이 시작해요. 3단계와 4단계는 서로 기다리지 않아요.
+
+2단계는 되돌리기 어려워요. 6단계의 판정이 「멈춤」이어도 Dashboard 는 React 19 에 남아요. 「멈춤」이면 planning 만 GraphQL 이고 나머지는 REST 인 상태도 남아요. planning 을 REST 로 되돌릴지도 6단계가 정해요.
+
+1~5단계의 stack 은 PR 본문에 더한 줄 수와 지운 줄 수를 적어요. 6단계가 그 값을 모아요.
 
 `goals` 경로의 pulse·work·tree 읽기와 쓰기(POST)는 그 뒤예요. 쓰기는 같은 도메인의 읽기가 옮겨진 뒤 mutation 으로 옮겨요.
 
@@ -231,23 +268,24 @@ Relay 로 옮긴 화면이 지켜야 할 것은 둘이에요.
 ## 6. 열린 질문
 
 1. `graphql` 0.14.0 은 2022-07-08 뒤로 릴리스가 없고 §3.2 의 셋이 없어요. 그대로 쓰면서 밖에서 채울지, 저장소 안으로 들여서 고칠지 정해야 해요.
-2. §3.3 은 PR 마다 도는 검사를 늘려요. `@check` 에 실행 파일 둘, `dashboard` 검사에 한 단계예요. 넣을지 정해야 해요. 안 넣으면 어긋남은 dispatch 한 시험과 main 에서 잡혀요.
-3. React 이전(4단계)을 언제 병합할지 정해야 해요. 제안은 준비를 1단계와 같이 시작하고 병합은 3단계 판정 뒤에 하는 것이에요.
-4. `GET /graphql` 은 지금 Playground 화면을 돌려줘요. 읽기 query 를 GET 으로 받으면 Playground 는 query 가 없을 때만 나와요. 남길지 정해야 해요.
-5. 필드 권한이 사람별 권한 좁히기(#57350)와 어떻게 맞물리는지, 필드 권한을 어디서 한눈에 볼지는 1단계 설계 전에 그 RFC 를 읽고 정해요.
-6. 새 `.atd` 를 atdgen 으로 읽을지 atdml 로 읽을지 정해야 해요. ATD 문서는 atdml 을 후계로 권하고 atdgen 은 최소 유지보수만 받는다고 적어요. 같은 문서가 atdml 을 experimental 로 표시해요. 제안은 지금 `.atd` 들이 쓰는 atdgen 이에요.
-7. introspection 은 끌 수 없고 깊이·alias 제한이 없어요. 지금은 막지 않아요. 여러 사람이 쓰기 전에 정해요.
+2. `GET /graphql` 은 지금 Playground 화면을 돌려줘요. 읽기 query 를 GET 으로 받으면 Playground 는 query 가 없을 때만 나와요. 남길지 정해야 해요.
+3. 필드 권한이 사람별 권한 좁히기(#57350)와 어떻게 맞물리는지, 필드 권한을 어디서 한눈에 볼지는 1단계 설계 전에 그 RFC 를 읽고 정해요.
+4. 새 `.atd` 를 atdgen 으로 읽을지 atdml 로 읽을지 정해야 해요. ATD 문서는 atdml 을 후계로 권하고 atdgen 은 최소 유지보수만 받는다고 적어요. 같은 문서가 atdml 을 experimental 로 표시해요. 제안은 지금 `.atd` 들이 쓰는 atdgen 이에요.
+5. introspection 은 끌 수 없고 깊이·alias 제한이 없어요. 지금은 막지 않아요. 여러 사람이 쓰기 전에 정해요.
+6. TUI 가 query 를 어디에 적을지는 운영자가 보류했어요(2026-12-06). §3.4 는 `.atd` 읽기 타입에서 query 를 생성하는 안이에요. 다른 안은 TUI 도 GraphQL query 를 적고, `.atd` 를 그 query 와 스키마에서 생성하는 것이에요. 그러면 §3.3 의 TUI 대조 시험이 필요 없고, 생성기를 새로 써야 해요. 생성기의 크기는 재지 않았어요. 생성물을 빌드할 때 만들지 커밋할지도 같이 정해요(§3.4). 4단계를 시작하기 전에 정해요.
+7. OCaml 시험 둘(`schema.graphql`, TUI 대조)을 main 최소 빌드에서도 돌릴지 정해야 해요. PR 에서 도는 검사는 아니에요. 돌리면 낡은 `schema.graphql` 과 TUI 쪽 어긋남이 병합 뒤 main 에서 잡혀요. 최소 빌드에는 Node 가 없어서 Relay 생성물은 거기서 못 봐요. 최소 빌드가 그 시험을 링크할 수 있는지는 보지 않았어요. 안 돌리면 release candidate 검증이 첫 자동 검사예요. 1단계 설계에서 정해요.
 
 ## 출처
 
 2026-12-06 확인.
 
 - npm registry: `react-relay` 21.0.1, `preact` 11.3.0, `react` 19.3.1, `@preact/signals-react` 3.12.0, `@urql/preact` 5.0.0
-- relay.dev: glossary(Relay Hooks, Node), graphql-server-specification, quick-start(compiler 설정), network-layer
+- relay.dev: glossary(Relay Hooks, Node), graphql-server-specification, quick-start(compiler 설정), network-layer, compiler guide(`--validate`), production(생성물 커밋)
+- react.dev reference: common components(`style`, `className`, `htmlFor`)
 - preactjs.com guide v11: hooks(`useTransition`), upgrade-guide
 - `preactjs/signals` 의 react-transform README
 - the-guild.dev GraphQL Code Generator: client preset 의 fragment masking, 지원 클라이언트 목록
 - atd.readthedocs.io: atdgen reference(`null` 필드, `adapter.ocaml`), atdml
-- GitHub API: `andreas/ocaml-graphql-server` 릴리스, `ahrefs/atd` 4.2.0
+- GitHub API: `andreas/ocaml-graphql-server` 릴리스, `ahrefs/atd` 4.2.0, 이 저장소 ruleset 의 required check 설정
 - 설치된 소스: `graphql` 0.14.0 의 `graphql_schema.ml`, `atdgen-runtime` 4.2.0 의 `json_adapter.ml`
 - `masc.opam.locked` 의 `ppxlib` 0.38.0·`ppx_enumerate` v0.17.0, `opam install graphql_ppx --dry-run`

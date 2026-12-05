@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { importMidiSource } from '../midi-source.mjs'
 import { importCubase } from '../studio-cubase.mjs'
 import { studioCommand } from '../studio-command.mjs'
@@ -235,10 +235,10 @@ test('the TUI imports a Cubase project into the library, and again as a new revi
   await writeFile(path, cubaseProject(4, {}, w => { w.a.put(uint(1)); w.track('MAudioTrackEvent', 'Vox', []) }))
   const entry = { kind: 'studio-import', path, name: 'tui-song.cpr', library: true }
   const first = await studioRequest(entry, { projectRoot: root })
-  assert.equal(first.op, 'import')
+  assert.deepEqual([first.op, first.folder], ['import', dirname(path)])
   const made = await studioCommand(root, first)
   const second = await studioRequest(entry, { projectRoot: root })
-  assert.deepEqual([second.op, second.id, second.revision], ['reimport', made.id, made.revision])
+  assert.deepEqual([second.op, second.id, second.revision, second.folder], ['reimport', made.id, made.revision, dirname(path)])
   const again = await studioCommand(root, second)
   assert.deepEqual([again.id, (await studioCommand(root, { op: 'list' })).projects.length], [made.id, 1])
   // A project whose title no longer matches is still found by its file name.

@@ -4,7 +4,8 @@
 // painted; scrolling repaints the canvas, which stays in the viewport.
 import { barTicks, secondsAtTick, tickAtSeconds, ticksPerQuarter } from './cubase-timeline.mjs'
 import { trackColor } from './piano-roll.mjs'
-import { AudioFileError, filePeaks, indexFiles, matchClipFile, peakBetween } from './cubase-audio.mjs'
+import { AudioFileError, filePeaks, indexFiles, matchClipFile, matchesClipRate, peakBetween } from './cubase-audio.mjs'
+import { decodeSummary, encodeSummary, peaksSummary, summaryPeaks } from './cubase-wave-summary.mjs'
 import { noteName, pitchRange } from './cubase-midi.mjs'
 import { curveAt, eventGain } from './cubase-event-details.mjs'
 
@@ -232,8 +233,7 @@ const decibels = gain => (gain > 0 ? (20 * Math.log10(gain)).toFixed(1) : '−�
 export function arrangeView(host, palette) {
   host.innerHTML = `
     <div class="ms-cpr-bar"><dl data-a="facts"></dl>
-      <div class="ms-cpr-audio" data-a="audio"><button type="button" data-a="pick"
-        title="고른 폴더의 오디오 파일은 이 브라우저 안에서만 읽습니다.">프로젝트 폴더에서 파형 읽기</button>
+      <div class="ms-cpr-audio" data-a="audio"><button type="button" data-a="pick">프로젝트 폴더에서 파형 읽기</button>
         <input type="file" data-a="folder" webkitdirectory multiple hidden><output data-a="waves" aria-live="polite"></output></div>
       <div class="ms-group" role="group" aria-label="가로 확대"><button type="button" data-a="out" aria-label="축소" title="축소">−</button>
         <button type="button" data-a="fit">전체 보기</button><button type="button" data-a="in" aria-label="확대" title="확대">+</button></div></div>
@@ -245,8 +245,21 @@ export function arrangeView(host, palette) {
     <output class="ms-cpr-readout" data-a="readout" aria-live="polite"></output>`
   const el = Object.fromEntries([...host.querySelectorAll('[data-a]')].map(node => [node.dataset.a, node]))
   let doc, grid, layout, end = 0, scale = 0, frame = 0
-  // Peaks of each clip's file, by clip, once the user has picked a folder.
-  let waves = new Map(), reading = null
+  // Peaks of each clip's file, by clip: from the summaries a library project
+  // keeps and from a folder the user picks. The two readings run apart. A
+  // clip shows the one that is ready, else the one still loading; the picked
+  // file's finer peaks win a tie.
+  let fromHost = new Map(), fromPick = new Map(), reading = null, picking = null
+  const rank = { ready: 2, loading: 1 }
+  const waveOf = clip => {
+    const picked = fromPick.get(clip), host = fromHost.get(clip)
+    if (!picked || !host) return picked ?? host
+    return (rank[host.status] ?? 0) > (rank[picked.status] ?? 0) ? host : picked
+  }
+  // A library project's summaries, and the summaries of picked files waiting
+  // to be kept, one after another.
+  let kept = null, uploads = Promise.resolve(), unkept = 0
+  const fileKey = clip => clip.folder + '\0' + clip.file
 
   function context(canvas, width, height) {
     const ratio = devicePixelRatio || 1
@@ -465,7 +478,7 @@ export function arrangeView(host, palette) {
   // `at` is the event's start on the arrangement, and `spans` the canvas
   // columns the event shows, from shownSpans.
   function paintWave(ctx, color, row, event, at, spans, left) {
-    const wave = waves.get(event.clip)
+    const wave = waveOf(event.clip)
     if (!spans.length || wave?.status !== 'ready' || !doc.tempo) return
     const top = row.y + 16, bottom = row.y + row.height - 4, middle = (top + bottom) / 2, half = (bottom - top) / 2
     const origin = secondsAtTick(doc.tempo, at)
@@ -588,7 +601,7 @@ export function arrangeView(host, palette) {
       if (event.volume !== undefined && event.volume !== 1) parts.push('볼륨 ' + decibels(event.volume))
       if (event.fadeIn) parts.push('fade-in ' + seconds(event.fadeIn.length))
       if (event.fadeOut) parts.push('fade-out ' + seconds(event.fadeOut.length))
-      parts.push(waveNotes[waves.get(event.clip)?.status] ?? '')
+      parts.push(waveNotes[waveOf(event.clip)?.status] ?? '')
     }
     if (event.type === 'midi-part') {
       if (event.notes === null) parts.push('음표를 읽지 못함')
@@ -601,7 +614,7 @@ export function arrangeView(host, palette) {
     return parts.filter(Boolean).join(' · ')
   }
 
-  const waveNotes = { missing: '폴더에 파일 없음', error: '파일을 읽지 못함', rate: '클립과 샘플레이트가 다름' }
+  const waveNotes = { missing: '파일을 찾지 못함', remote: '내려받지 않은 파일', error: '파일을 읽지 못함', rate: '클립과 샘플레이트가 다름' }
 
   function audioClips() {
     const clips = new Set()
@@ -613,29 +626,82 @@ export function arrangeView(host, palette) {
   }
 
   function waveSummary() {
-    const count = { ready: 0, loading: 0, missing: 0, error: 0, rate: 0 }
-    for (const wave of waves.values()) count[wave.status]++
-    const total = waves.size
+    const count = { ready: 0, loading: 0, missing: 0, remote: 0, error: 0, rate: 0 }
+    const shown = audioClips().map(waveOf).filter(Boolean)
+    for (const wave of shown) count[wave.status]++
+    const total = shown.length
     el.waves.textContent = !total ? '' : [
       count.loading ? `파형 읽는 중 ${total - count.loading}/${total}` : `파형 ${count.ready}/${total}`,
       count.missing && `파일 없음 ${count.missing}`,
+      count.remote && `내려받지 않음 ${count.remote}`,
       count.error && `읽지 못함 ${count.error}`,
       count.rate && `샘플레이트 다름 ${count.rate}`,
+      unkept && `라이브러리에 남기지 못함 ${unkept}`,
     ].filter(Boolean).join(' · ')
   }
 
-  // Clips that name one file share one reading. Files are read one after
-  // another; each finished file shows at once.
-  async function readWaves(files) {
+  // A library project's summaries, one file after another, each shown as it
+  // arrives. The host reads the files the clips name, or answers with the
+  // summary it kept. A file that fails does not stop the others.
+  async function readKept() {
     reading?.abort()
-    const request = reading = new AbortController()
-    waves = new Map()
+    const request = reading = new AbortController(), source = kept
+    const byFile = new Map()
+    for (const clip of audioClips()) byFile.set(fileKey(clip), [...(byFile.get(fileKey(clip)) ?? []), clip])
+    fromHost = new Map(audioClips().map(clip => [clip, { status: 'loading' }]))
+    waveSummary()
+    for (const clips of byFile.values()) {
+      const [{ folder, file, secondsPerSample }] = clips
+      let wave
+      try {
+        const reply = await source.load({ folder, file })
+        if (request !== reading) return
+        wave = { status: reply.status === 'unreadable' ? 'error' : reply.status }
+        if (reply.status === 'ready') {
+          const summary = decodeSummary(reply.data)
+          wave = matchesClipRate(summary.rate, secondsPerSample) ? { status: 'ready', peaks: summaryPeaks(summary) } : { status: 'rate' }
+        }
+      } catch (error) {
+        if (request !== reading) return
+        console.error('Music Studio: a waveform summary', error)
+        wave = { status: 'error' }
+      }
+      for (const clip of clips) fromHost.set(clip, wave)
+      waveSummary()
+      repaint()
+    }
+    reading = null
+  }
+
+  // A picked folder's peaks of a library project's file stay in the library
+  // as a summary, so the next view and Keepers have them. Kept in the
+  // background: drawing never waits for it.
+  function keepPicked(clip, file, peaks) {
+    const source = kept
+    if (!source) return
+    uploads = uploads.then(() => source.keep({ folder: clip.folder, file: clip.file },
+      encodeSummary(peaksSummary(peaks), { bytes: file.size, modified: file.lastModified }))).catch(error => {
+      if (source !== kept) return
+      console.error('Music Studio: keeping a waveform summary', error)
+      unkept++
+      waveSummary()
+    })
+  }
+
+  // Clips that name one file share one reading. Files are read one after
+  // another; each finished file shows at once. Without a library project, a
+  // clip the folder lacks has no wave; with one, it keeps what the host gives.
+  async function readWaves(files) {
+    picking?.abort()
+    const request = picking = new AbortController()
+    unkept = 0
+    fromPick = new Map()
     const byFile = new Map(), index = indexFiles(files)
     for (const clip of audioClips()) {
       const file = matchClipFile(clip, index)
-      if (!file) { waves.set(clip, { status: 'missing' }); continue }
+      if (!file) { if (!kept) fromPick.set(clip, { status: 'missing' }); continue }
       byFile.set(file, [...(byFile.get(file) ?? []), clip])
-      waves.set(clip, { status: 'loading' })
+      fromPick.set(clip, { status: 'loading' })
     }
     waveSummary()
     for (const [file, clips] of byFile) {
@@ -644,16 +710,16 @@ export function arrangeView(host, palette) {
         if (request.signal.aborted) return
         if (!(error instanceof AudioFileError || error instanceof DOMException)) throw error
       }
-      if (request !== reading) return
+      if (request !== picking) return
       for (const clip of clips) {
-        // A clip counts frames at its own rate; another rate would misplace them.
-        const status = !peaks ? 'error' : Math.abs(peaks.rate * clip.secondsPerSample - 1) > 1e-6 ? 'rate' : 'ready'
-        waves.set(clip, { status, peaks })
+        const status = !peaks ? 'error' : matchesClipRate(peaks.rate, clip.secondsPerSample) ? 'ready' : 'rate'
+        fromPick.set(clip, { status, peaks })
       }
+      if (peaks && matchesClipRate(peaks.rate, clips[0].secondsPerSample)) keepPicked(clips[0], file, peaks)
       waveSummary()
       repaint()
     }
-    reading = null
+    picking = null
   }
   el.pick.onclick = () => el.folder.click()
   el.folder.onchange = () => {
@@ -702,7 +768,9 @@ export function arrangeView(host, palette) {
   }
 
   return {
-    show(next) {
+    // `stored` lists, loads and keeps a library project's summaries; a CPR
+    // shown from a file has none.
+    show(next, stored = null) {
       // Work out the new layout before replacing the one on screen.
       const nextGrid = barGrid(next.signatures), nextLayout = layoutRows(next.tracks, next.tempo)
       const last = nextLayout.last || ticksPerQuarter * 16
@@ -713,10 +781,18 @@ export function arrangeView(host, palette) {
       el.extent.style.height = layout.height + 'px'
       el.lanes.scrollTo(0, 0)
       reading?.abort()
-      reading = null
-      waves = new Map()
+      picking?.abort()
+      reading = picking = null
+      fromHost = new Map()
+      fromPick = new Map()
+      kept = stored
+      uploads = Promise.resolve()
+      unkept = 0
+      el.pick.title = kept ? '고른 폴더의 오디오는 이 브라우저에서 읽고, 파형 요약만 라이브러리에 남깁니다.'
+        : '고른 폴더의 오디오 파일은 이 브라우저 안에서만 읽습니다.'
       waveSummary()
       el.audio.hidden = !audioClips().length
+      if (kept && audioClips().length) void readKept()
       facts()
       heads()
       scale = 0
@@ -725,6 +801,7 @@ export function arrangeView(host, palette) {
     repaint,
     close() {
       reading?.abort()
+      picking?.abort()
       cancelAnimationFrame(frame)
       resized.disconnect()
       ratio?.removeEventListener('change', ratioChanged)

@@ -1,7 +1,8 @@
-// Waveforms for the audio events of a Cubase project, read from the files the
-// user picks on their own machine. Nothing is uploaded. A file is read in
-// slices, so a long recording never sits in memory whole; what remains is the
-// lowest and highest sample of every block of frames.
+// Waveforms for the audio events of a Cubase project, read from audio files:
+// in the browser from a folder the user picks, on the host from the files a
+// library project's clips name. A file is read in slices, so a long
+// recording never sits in memory whole; what remains is the lowest and
+// highest sample of every block of frames.
 
 export class AudioFileError extends Error {}
 const refuse = message => { throw new AudioFileError(message) }
@@ -121,12 +122,15 @@ export async function audioFormat(file, { signal } = {}) {
 }
 
 // Reads every sample once and keeps, for each block, its lowest and highest
-// value across channels on a -1..1 scale. Coarser levels join four blocks
-// each, so a zoomed-out view reads a few values per pixel.
+// value across channels on a -1..1 scale, the sum of its squared samples and
+// the frame within it of its largest sample.
+// Coarser levels join four blocks each, so a zoomed-out view reads a few
+// values per pixel.
 export async function filePeaks(file, { signal } = {}) {
   const f = await audioFormat(file, { signal })
   const blocks = Math.ceil(f.frames / blockFrames)
   const min = new Float32Array(blocks).fill(Infinity), max = new Float32Array(blocks).fill(-Infinity)
+  const squares = new Float32Array(blocks), peakFrames = new Uint8Array(blocks)
   // Whole blocks per slice, so a block never spans two slices.
   const framesPerSlice = Math.max(1, Math.floor(sliceBytes / f.frameBytes / blockFrames)) * blockFrames
   for (let frame = 0; frame < f.frames; frame += framesPerSlice) {
@@ -136,17 +140,29 @@ export async function filePeaks(file, { signal } = {}) {
     if (buffer.byteLength < bytes) refuse('Audio file ended early')
     const samples = decode(f, buffer), width = blockFrames * f.channels
     for (let start = 0, block = frame / blockFrames; start < samples.length; start += width, block++) {
-      let low = Infinity, high = -Infinity
+      let low = Infinity, high = -Infinity, sum = 0, largest = -1, at = start
       for (let i = start, end = Math.min(samples.length, start + width); i < end; i++) {
         const v = samples[i]
+        // A float file may hold NaN or infinities; they are left out.
+        if (v - v !== 0) continue
         if (v < low) low = v
         if (v > high) high = v
+        const size = v < 0 ? -v : v
+        if (size > largest) { largest = size; at = i }
+        sum += v * v
       }
       min[block] = low
       max[block] = high
+      squares[block] = sum
+      peakFrames[block] = Math.floor((at - start) / f.channels)
     }
   }
-  const levels = [{ frames: blockFrames, min, max }]
+  return { rate: f.rate, frames: f.frames, channels: f.channels, levels: coarser({ frames: blockFrames, min, max }), squares, peakFrames }
+}
+
+// A finest level with the coarser ones above it, up to one value.
+export function coarser(finest) {
+  const levels = [finest]
   while (levels.at(-1).min.length > 1) {
     const below = levels.at(-1), size = Math.ceil(below.min.length / levelFactor)
     const lo = new Float32Array(size), hi = new Float32Array(size)
@@ -161,8 +177,12 @@ export async function filePeaks(file, { signal } = {}) {
     }
     levels.push({ frames: below.frames * levelFactor, min: lo, max: hi })
   }
-  return { rate: f.rate, frames: f.frames, channels: f.channels, levels }
+  return levels
 }
+
+// A clip counts frames at its own rate; a file at another rate would put
+// every frame in the wrong place.
+export const matchesClipRate = (rate, secondsPerSample) => Math.abs(rate * secondsPerSample - 1) <= 1e-6
 
 const hostIsLittleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1
 

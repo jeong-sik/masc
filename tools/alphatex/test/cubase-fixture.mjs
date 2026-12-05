@@ -147,11 +147,12 @@ export function cubaseProject(width, { tempo = [[120, 0, 0, 0]], signatures = [[
       else if (color === undefined) a.put(uint(0))
       else a.put(uint(1), Buffer.from('braF'), uint(1, 2), uint(color, 8))
     }),
-    clip: (name, file) => a.object('PAudioClip', () => {
-      a.put(string(name), uint(10), float(1 / 48000), uint(1))
+    // A clip of `file` in `folder`, counting frames at `rate`.
+    clip: (name, file, { folder = '/Volumes/Song/Audio/', rate = 48000 } = {}) => a.object('PAudioClip', () => {
+      a.put(string(name), uint(10), float(1 / rate), uint(1))
       a.object('MHitPointEvent', () => a.put(Buffer.alloc(26)))
       a.object('FNPath', () => a.put(string(file), Buffer.from('WAVE'), string('wav'), string('wav'),
-        string('Wave File'), uint(2), uint(0, 2), string('/Volumes/Song/Audio/')))
+        string('Wave File'), uint(2), uint(0, 2), string(folder)))
       a.put(float(0))
     }),
     // An audio event and what Cubase keeps after its clip; `tail` writes that

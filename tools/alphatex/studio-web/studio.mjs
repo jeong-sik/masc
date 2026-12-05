@@ -1265,9 +1265,18 @@ export function mountStudio(host, bridge) {
   listen(ui.cprShow, () => operation(async () => {
     const [parser, view] = await Promise.all([import('./cubase-project.mjs'), import('./cubase-arrange.mjs')])
     const bytes = Uint8Array.from(atob(song.source.data), c => c.charCodeAt(0))
-    if (active()) showCubase(parser.inspectCubaseProject(bytes, song.source.name), view, null)
+    if (active()) showCubase(parser.inspectCubaseProject(bytes, song.source.name), view, null, song.kind === 'cubase' ? keptWaves(song.id) : null)
   }))
-  function showCubase(doc, view, file) {
+  // A library Cubase project's waveform summaries, which the host makes from
+  // the audio files its clips name.
+  const keptWaves = id => ({
+    load: async ({ folder, file }) => {
+      const { status, data } = await bridge.command({ op: 'waves', id, folder, file })
+      return { status, ...(data ? { data: Uint8Array.from(atob(data), c => c.charCodeAt(0)) } : {}) }
+    },
+    keep: ({ folder, file }, bytes) => bridge.command({ op: 'put_waves', id, folder, file, data: bridge.encode(bytes) }),
+  })
+  function showCubase(doc, view, file, kept = null) {
     void offerLibrary(file, doc.name.replace(/\.cpr$/i, ''))
     endPreview()
     stop(false)
@@ -1294,7 +1303,7 @@ export function mountStudio(host, bridge) {
     ui.cprCoverage.hidden = !ui.cprCoverage.textContent
     render()
     cubaseView ??= view.arrangeView(ui.cprArrange, palette)
-    cubaseView.show(doc)
+    cubaseView.show(doc, kept)
   }
   listen(ui.cprReturn, () => {
     inspecting = false

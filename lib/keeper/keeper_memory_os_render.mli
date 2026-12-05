@@ -54,9 +54,9 @@ type molt_receiver_unavailable_reason =
   | Receiver_uninstalled
   | Receiver_stopped
 
-(** Commit evaluation against the configured soft molt threshold (default
-    512 KiB via [Env_config.KeeperMemoryOs.facts_max_bytes] /
-    [MASC_KEEPER_MEMORY_OS_FACTS_MAX_BYTES]).
+(** Commit evaluation against the configured soft molt threshold
+    ([Env_config.KeeperMemoryOs.facts_max_bytes], [memory_os.facts_max_bytes]
+    in runtime.toml).
     - When a healthy Librarian receiver is installed and running (Idle, Asking,
       Resting, Booting), commits past [maximum_bytes] are NEVER hard-rejected;
       they return [Molt_recommended] so consolidation runs asynchronously.

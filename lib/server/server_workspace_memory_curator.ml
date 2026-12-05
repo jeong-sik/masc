@@ -432,11 +432,18 @@ type activity =
   | Recording_answer of { since : float; facts : int }
   | Writing_briefing of { since : float }
 
+(* How the last classification pass ended: with its own end, or by an
+   exception raised while the owner did [during]. The drain loop logs the
+   exception and the tick retries; this only keeps it visible. *)
+type pass_end =
+  | Ended of step_end
+  | Raised of { during : activity; detail : string }
+
 (* The last classification pass that ended, and when it ran. *)
 type pass =
   { started_at : float
   ; ended_at : float
-  ; classification : step_end
+  ; outcome : pass_end
   }
 
 (* [pending] is why the next pass runs; two wakes before one pass combine.
@@ -851,7 +858,21 @@ let run_briefing ~base_path ~owner ~woken_by =
 let run_pass ~base_path ~(owner : owner) ~woken_by =
   let started_at = Time_compat.now () in
   set_activity owner (Reading_stores { since = started_at });
-  let classified = run_classification ~base_path ~owner ~woken_by in
+  let classified =
+    match run_classification ~base_path ~owner ~woken_by with
+    | classified -> classified
+    | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+    | exception exn ->
+      let backtrace = Printexc.get_raw_backtrace () in
+      Stdlib.Mutex.protect owner.mutex (fun () ->
+        owner.last_pass <-
+          Some
+            { started_at
+            ; ended_at = Time_compat.now ()
+            ; outcome = Raised { during = owner.activity; detail = Printexc.to_string exn }
+            });
+      Printexc.raise_with_backtrace exn backtrace
+  in
   (match classified with
    | Host_failed (step, detail) ->
      Log.Server.error
@@ -866,7 +887,7 @@ let run_pass ~base_path ~(owner : owner) ~woken_by =
   Stdlib.Mutex.protect owner.mutex (fun () ->
     let ended_at = Time_compat.now () in
     owner.classification <- Some classified;
-    owner.last_pass <- Some { started_at; ended_at; classification = classified };
+    owner.last_pass <- Some { started_at; ended_at; outcome = Ended classified };
     owner.activity <- Writing_briefing { since = ended_at });
   let briefed, briefing_retry =
     match run_briefing ~base_path ~owner ~woken_by with
@@ -1069,7 +1090,16 @@ module Status = struct
             `Assoc
               [ "started_at", time pass.started_at
               ; "ended_at", time pass.ended_at
-              ; "classification", step_end_to_json pass.classification
+              ; ( "outcome"
+                , match pass.outcome with
+                  | Ended step_end ->
+                    `Assoc [ "kind", `String "ended"; "classification", step_end_to_json step_end ]
+                  | Raised { during; detail } ->
+                    `Assoc
+                      [ "kind", `String "raised"
+                      ; "during", activity_to_json during
+                      ; "detail", `String detail
+                      ] )
               ] )
       ]
   ;;

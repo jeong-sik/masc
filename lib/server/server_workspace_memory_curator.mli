@@ -75,11 +75,18 @@ type activity =
   | Recording_answer of { since : float; facts : int }
   | Writing_briefing of { since : float }
 
+(** How the last classification pass ended: with its own end, or by an
+    exception raised while the owner did [during]. The owner logs the
+    exception and the maintenance tick retries. *)
+type pass_end =
+  | Ended of step_end
+  | Raised of { during : activity; detail : string }
+
 (** The last classification pass that ended, and when it ran. *)
 type pass =
   { started_at : float
   ; ended_at : float
-  ; classification : step_end
+  ; outcome : pass_end
   }
 
 (** The owner's state as an operator reads it. Reading changes nothing. *)
@@ -94,8 +101,10 @@ module Status : sig
     }
 
   val read : base_path:string -> (t option, string) result
-  (** [Ok None] when no owner runs for the physical workspace. An [Error]
-      names why the workspace path could not be resolved. *)
+  (** [Ok None] when this server runs no owner for the physical workspace:
+      it does not run the memory lanes, its setup has not finished, or it is
+      shutting down. An [Error] names why the workspace path could not be
+      resolved. *)
 
   val to_json : t -> Yojson.Safe.t
 end

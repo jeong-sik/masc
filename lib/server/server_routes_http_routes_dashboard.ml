@@ -775,7 +775,9 @@ let add_routes ~sw ~clock router =
            Http.Response.json_value ~compress:true ~request:req json reqd)
   |> Server_route.get (Server_route.Permission Masc_domain.CanReadState) "/api/v1/dashboard/workspace-memory-curator" (fun state req reqd ->
            (* The curator owner's activity and last pass, read without waking
-              it, so an operator can tell a pass at work from one that waits. *)
+              it, so an operator can tell a pass at work from one that waits.
+              [owner: null] means this server runs no owner for the workspace
+              (no memory lanes here, setup unfinished, or shutting down). *)
            let base_path = (Mcp_server.workspace_config state).base_path in
            match Server_workspace_memory_curator.Status.read ~base_path with
            | Error detail ->

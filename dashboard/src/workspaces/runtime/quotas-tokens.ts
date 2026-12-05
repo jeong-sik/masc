@@ -5,7 +5,7 @@
  */
 
 import { html } from 'htm/preact'
-import { useMemo, useState } from 'preact/hooks'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { formatTimestampKo } from '../../lib/format-time'
 import type { RuntimeMetrics24hSnapshot } from './quota-scope-view'
@@ -34,13 +34,45 @@ function hourLabel(startSec: number): string {
   return `${String(start.getHours()).padStart(2, '0')}:00`
 }
 
-const CHART_HEIGHT = 120
+const CHART_HEIGHT = 160
+/** The width drawn before the chart's box is measured. */
+const UNMEASURED_CHART_WIDTH = 720
 const CHART_TOP = 8
 const CHART_BOTTOM = 20
 const CHART_LEFT = 44
 const BAR_GAP = 2
 const RANK_BAR_HEIGHT = 8
 const X_LABEL_EVERY_HOURS = 6
+
+const TICK_UNITS: readonly (readonly [number, string])[] = [[1_000_000_000, 'B'], [1_000_000, 'M'], [1_000, 'k']]
+
+/** An axis tick in the units of formatCompactNumber, without trailing zeros. */
+function tickLabel(value: number): string {
+  for (const [size, unit] of TICK_UNITS) {
+    if (Math.abs(value) >= size) return `${Number((value / size).toFixed(2))}${unit}`
+  }
+  return String(Number(value.toFixed(2)))
+}
+
+/** The CSS width of the chart's box. The SVG is drawn at that width, so its
+ *  text keeps its size instead of scaling with the box. */
+function useBoxWidth(box: { readonly current: HTMLDivElement | null }): number {
+  const [width, setWidth] = useState(UNMEASURED_CHART_WIDTH)
+  useEffect(() => {
+    const el = box.current
+    if (el === null) return undefined
+    const measure = () => {
+      const measured = Math.round(el.clientWidth)
+      if (measured > 0) setWidth(measured)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [box])
+  return width
+}
 
 function niceCeiling(value: number): number {
   if (value <= 0) return 1
@@ -84,7 +116,8 @@ function HourTooltip(props: { readonly hover: HoverHour; readonly bucketMinutes:
 
 function HourChart(props: { readonly hours: readonly HourTokens[]; readonly bucketMinutes: number }) {
   const [hover, setHover] = useState<HoverHour | null>(null)
-  const width = 720
+  const box = useRef<HTMLDivElement | null>(null)
+  const width = useBoxWidth(box)
   const plotWidth = width - CHART_LEFT
   const plotHeight = CHART_HEIGHT - CHART_TOP - CHART_BOTTOM
   const max = niceCeiling(props.hours.reduce((m, hour) => Math.max(m, hourInput(hour)), 0))
@@ -93,8 +126,10 @@ function HourChart(props: { readonly hours: readonly HourTokens[]; readonly buck
   const y = (value: number) => CHART_TOP + plotHeight - (value / max) * plotHeight
   const ticks = [0, max / 2, max]
   return html`
-    <div class="qo-chart" onMouseLeave=${() => setHover(null)}>
+    <div class="qo-chart" ref=${box} onMouseLeave=${() => setHover(null)}>
       <svg
+        width=${width}
+        height=${CHART_HEIGHT}
         viewBox=${`0 0 ${width} ${CHART_HEIGHT}`}
         role="img"
         aria-label="시간당 입력 토큰, 캐시 읽기·새 입력·나뉘지 않음으로 쌓음"
@@ -109,7 +144,7 @@ function HourChart(props: { readonly hours: readonly HourTokens[]; readonly buck
         ${ticks.map((tick) => html`
           <g key=${tick} class="qo-grid">
             <line x1=${CHART_LEFT} x2=${width} y1=${y(tick)} y2=${y(tick)}></line>
-            <text x=${CHART_LEFT - 6} y=${y(tick) + 3} text-anchor="end">${formatCompactNumber(tick)}</text>
+            <text x=${CHART_LEFT - 6} y=${y(tick) + 3} text-anchor="end">${tickLabel(tick)}</text>
           </g>
         `)}
         ${props.hours.map((hour, index) => {

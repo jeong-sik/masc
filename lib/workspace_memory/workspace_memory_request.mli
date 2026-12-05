@@ -24,8 +24,16 @@ val size_of_json : Yojson.Safe.t -> (size, string) result
 
 val error_to_string : error -> string
 
-(** One selected fact and the other-Keeper facts ranked as its neighbors. *)
-type row = { fact : Workspace_memory_ledger.pending_fact; neighbors : Workspace_memory_ledger.pending_fact list }
+(** One selected fact, the other-Keeper facts ranked as its neighbors, and
+    the ledger claims an earlier version of the fact supported before an
+    answer merged or revised it into this one (RFC
+    shared-ledger-keeps-support-through-molt-and-revise §3.2). The request
+    lists those claims in its claim table and names them on the fact's row. *)
+type row =
+  { fact : Workspace_memory_ledger.pending_fact
+  ; neighbors : Workspace_memory_ledger.pending_fact list
+  ; previous_claims : string list
+  }
 
 (** Request-local ids and the ledger identities they name. *)
 type ids
@@ -78,6 +86,7 @@ val prepare
   -> render:(Yojson.Safe.t -> (string, string) result)
   -> ledger:Workspace_memory_ledger.t
   -> current:Workspace_memory_ledger.pending_fact list
+  -> previous_claims:string list Workspace_memory_ledger.Fact_map.t
   -> pending:Workspace_memory_ledger.pending_fact list
   -> size:size
   -> frame:int
@@ -87,7 +96,9 @@ val prepare
     the receiving Add-on's declared worker frame, as [measure] counts the
     bytes the host would send for a batch. The prefix keeps the given order
     ({!Workspace_memory_ledger.reconcile} gives its new facts oldest first).
-    Each fact gets BM25-ranked facts from other Keepers in [current], bounded
+    Each fact names its [previous_claims] (as
+    {!Workspace_memory_ledger.reconcile} gives them; absent is none). Each
+    fact gets BM25-ranked facts from other Keepers in [current], bounded
     by [neighbor_limit] (which may be zero), from one transient index table
     built once for the whole preparation; each fact is ranked once.
     - [Fill_frame]: the size doubles from one fact until it does not fit, then

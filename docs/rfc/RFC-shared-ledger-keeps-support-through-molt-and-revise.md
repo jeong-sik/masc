@@ -70,8 +70,10 @@ Revise 는 같은 지식을 고쳐 쓴 것일 수도 있고, 숫자를 바꿔 �
 
 ### 3.2 Revise·Merge 는 큐레이터가 이어 받기를 판정한다
 
-- 옛 기억이 `Revised_into id` 나 `Merged_into id` 로 떠나면, 장부는 옛 지지를 지우지 않고 「다시 판정 대기」로 둔다. 대기 중인 지지도 claim 을 받친다.
-- 큐레이터는 새 기억을 분류할 때 옛 claim 을 첫 후보로 보여 준다. 같은 claim 이면 지지가 새 기억으로 옮겨 가고 대기가 끝난다. 다른 claim 이면 옛 지지가 끝나고, 새 기억은 새 claim 이나 다른 claim 으로 간다.
+- 옛 기억이 `Revised_into id` 나 `Merged_into id` 로 지금 기억에 흡수되고, 그 지금 기억이 장부에서 아직 분류되지 않았으면, 장부는 옛 지지를 지우지 않는다. 이것이 「다시 판정 대기」다. 대기 중인 지지도 claim 을 받친다.
+- 대기는 저장하지 않고 계산한다. 커밋 로그가 옛 기억이 어디로 흡수됐는지 말하고(`Keeper_memory_left`), 장부가 그 지금 기억을 분류했는지 말한다. 장부 파일 모양은 바뀌지 않는다.
+- 큐레이터는 새 기억을 분류할 때 옛 기억이 받치던 claim 을 그 기억의 `previous_claims` 로 보여 준다. 그 claim 은 이웃이 없어도 claim 표에 실린다.
+- 새 기억이 분류되면 다음 reconcile 에서 옛 기억이 빠진다. 같은 claim 에 붙었으면 지지가 새 기억으로 옮겨 간 것이다. 다른 claim 이면 옛 지지가 거기서 끝난다.
 - **숫자 규칙.** 숫자·버전·id·날짜·문턱·개수가 바뀐 글은 같은 claim 이 아니다. 새 기억은 새 claim 으로 가고(`Create_claim`), 옛 지지는 그때 끝난다. 두 값을 동시에 받치는 기억이 남아 있으면 충돌로 묶는다(`Create_conflict`·`Join_conflict`, `lib/workspace_memory/workspace_memory_ledger.mli:235-240`). 이 규칙은 큐레이터 프롬프트(`config/prompts/workspace_memory_curator.md`)에 적는다.
 - **글 규칙으로 건너뛰지 않는다.** 점 하나만 바뀐 Revise 도 같은 판정을 거친다. 바뀐 글자가 적다는 이유로 같은 claim 이라고 정하지 않는다. 판정 비용은 큐레이터가 이미 쓰는 작은 묶음(`Up_to`)이다.
 
@@ -79,7 +81,7 @@ Revise 는 같은 지식을 고쳐 쓴 것일 수도 있고, 숫자를 바꿔 �
 
 - 새 claim 은 Keeper 의 현재 기억에서만 생긴다.
 - briefing 이 출처가 바뀌면 stale 로 표시되는 규칙(`config/prompts/keeper.md` 의 `context.workspace_memory.briefing_stale`).
-- 장부 파일의 모양. 「다시 판정 대기」는 지지 기록의 상태 하나로 더한다. 옛 장부를 읽는 변환 코드는 만들지 않는다. 장부가 이 필드를 모르면 새로 시작한다.
+- 장부 파일의 모양. 「다시 판정 대기」는 §3.2 대로 커밋 로그와 장부에서 계산한다. Fresh state 가 필요 없다.
 
 ### 3.4 다른 길
 

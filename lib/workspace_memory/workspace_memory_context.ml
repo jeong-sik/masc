@@ -1,9 +1,14 @@
 type 'snapshot observation = Missing | Unavailable of string | Available of 'snapshot
+type absorbed = { earlier : Keeper_memory_os_types.fact; into : string }
+type departures =
+  { molted : Keeper_memory_os_types.fact list
+  ; absorbed : absorbed list
+  }
 type keeper =
   { keeper_id : string
   ; ordinary : Keeper_memory_os_current.t observation
   ; source_bound : Keeper_memory_source_current.t observation
-  ; molted : Keeper_memory_os_types.fact list observation
+  ; departures : departures observation
   }
 type t =
   { observed_at : float
@@ -24,13 +29,17 @@ let observation_json snapshot_json = function
   | Unavailable detail -> `Assoc ["status", `String "unavailable"; "detail", `String detail]
   | Available snapshot -> `Assoc ["status", `String "available"; "snapshot", snapshot_json snapshot]
 
-(* The molted facts are shown as a count: their claims are the Keeper's own
+(* Departures are shown as counts: their claims are the Keeper's own
    archive, read through [keeper_memory_search]. *)
+let departures_json departures = `Assoc
+  [ "molted", `Int (List.length departures.molted)
+  ; "absorbed", `Int (List.length departures.absorbed) ]
+
 let keeper_json keeper = `Assoc
   [ "keeper_id", `String keeper.keeper_id
   ; "ordinary", observation_json Keeper_memory_os_current.to_json keeper.ordinary
   ; "source_bound", observation_json Keeper_memory_source_current.to_json keeper.source_bound
-  ; "molted", observation_json (fun facts -> `Assoc [ "count", `Int (List.length facts) ]) keeper.molted ]
+  ; "departures", observation_json departures_json keeper.departures ]
 
 let read_snapshot path read =
   try
@@ -88,25 +97,40 @@ let discover ~keepers_dir =
   | Unix.Unix_error (error, operation, path) -> Error (failure error operation path)
   | Sys_error detail -> Error detail
 
-(* The ordinary facts the Keeper's commit log last saw leave by molt (RFC
-   shared-ledger-keeps-support-through-molt-and-revise §3.1). Molt makes room;
-   it does not judge a fact wrong, so the ledger keeps their support. The log
-   is read against the snapshot just read: a fact the snapshot holds again is
-   current, not molted. Without a readable snapshot the departures are not
-   known either. *)
-let read_molted ~keepers_dir ~keeper_id ordinary =
+(* The ordinary facts the Keeper's commit log last saw leave by molt, and
+   those an answer merged or revised into a fact the snapshot holds now (RFC
+   shared-ledger-keeps-support-through-molt-and-revise §3.1, §3.2). Molt makes
+   room and does not judge a fact wrong; a merge or a revision may restate the
+   same knowledge or change it, which the curator judges. A fact a write
+   superseded, or whose chain ends outside current Memory, is in neither. The
+   log is read against the snapshot just read: a fact the snapshot holds
+   again is current. Without a readable snapshot the departures are not known
+   either. *)
+let read_departures ~keepers_dir ~keeper_id ordinary =
   let departures current =
     match Keeper_memory_left.read ~keepers_dir ~keeper_id ~current with
     | Error detail -> Unavailable detail
     | Ok (left : Keeper_memory_left.t) ->
-      Available
-        (List.filter_map
-           (fun (dropped : Keeper_memory_left.dropped) ->
-              match dropped.why with
-              | Keeper_memory_left.Molted _ -> Some dropped.left.fact
-              | Keeper_memory_left.Dropped _ | Keeper_memory_left.Retracted _
-              | Keeper_memory_left.Support_lost _ -> None)
-           left.dropped)
+      let molted =
+        List.filter_map
+          (fun (dropped : Keeper_memory_left.dropped) ->
+             match dropped.why with
+             | Keeper_memory_left.Molted _ -> Some dropped.left.fact
+             | Keeper_memory_left.Dropped _ | Keeper_memory_left.Retracted _
+             | Keeper_memory_left.Support_lost _ -> None)
+          left.dropped
+      in
+      let absorbed =
+        List.filter_map
+          (fun (absorbed : Keeper_memory_left.absorbed) ->
+             match absorbed.how, absorbed.into_current with
+             | (Keeper_memory_left.Merged | Keeper_memory_left.Revised), true ->
+               Some { earlier = absorbed.left.fact; into = absorbed.into }
+             | (Keeper_memory_left.Merged | Keeper_memory_left.Revised), false
+             | Keeper_memory_left.Superseded, (true | false) -> None)
+          left.absorbed
+      in
+      Available { molted; absorbed }
   in
   match ordinary with
   | Unavailable detail -> Unavailable detail
@@ -124,7 +148,7 @@ let read_keeper ~keepers_dir keeper_id =
   ; source_bound = read_snapshot
       (Keeper_memory_source_current.path_for_keepers_dir ~keepers_dir ~keeper_id)
       (fun () -> Keeper_memory_source_current.read_for_keepers_dir ~keepers_dir ~keeper_id)
-  ; molted = read_molted ~keepers_dir ~keeper_id ordinary
+  ; departures = read_departures ~keepers_dir ~keeper_id ordinary
   }
 
 let collect ~base_path =

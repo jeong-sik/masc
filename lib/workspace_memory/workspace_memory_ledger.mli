@@ -183,6 +183,10 @@ type reconciliation =
             [first_seen] first; facts first seen at the same instant follow
             Keeper, store, path and hash order. *)
   ; vanished : fact_ref list  (** in [dispositions] order *)
+  ; previous_claims : string list Fact_map.t
+        (** For a new fact an answer merged or revised an earlier fact into,
+            the claims that earlier fact supported, ascending. The curator
+            shows them so it can tell a restatement from a changed fact. *)
   }
 
 type detailed_reconciliation =
@@ -199,8 +203,11 @@ val reconcile : t -> Workspace_memory_context.keeper list -> reconciliation
     adds no new facts and none of its facts vanish. An ordinary fact the
     Keeper molted does not vanish: molt makes room and does not judge the fact
     wrong, so it keeps its support but is never a new fact (RFC
-    shared-ledger-keeps-support-through-molt-and-revise §3.1). When the
-    Keeper's departures could not be read, none of its ordinary facts vanish. Under the Curator contract
+    shared-ledger-keeps-support-through-molt-and-revise §3.1). An ordinary
+    fact merged or revised into a current fact the ledger has not classified
+    does not vanish either until the curator classifies that fact (§3.2).
+    When the Keeper's departures could not be read, none of its ordinary facts
+    vanish. Under the Curator contract
     every fact assigned to a claim independently entails that claim's text, so
     a shared claim survives partial member loss as long as at least one
     supporting member remains without re-queuing survivors; a claim is retracted

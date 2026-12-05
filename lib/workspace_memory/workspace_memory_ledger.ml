@@ -86,6 +86,7 @@ type reconciliation =
   ; current_facts : pending_fact list
   ; new_facts : pending_fact list
   ; vanished : fact_ref list
+  ; previous_claims : string list Fact_map.t
   }
 
 type detailed_reconciliation =
@@ -684,31 +685,74 @@ let observe_keeper (keeper : Workspace_memory_context.keeper) =
           ; claim = fact.claim }, fact.first_seen)
           snapshot.facts) ) ]
 
-(* The ordinary facts each Keeper molted, as ledger identities, and the
-   ordinary stores whose departures this run could not read. A molted fact
-   keeps the support it gave (RFC
-   shared-ledger-keeps-support-through-molt-and-revise §3.1); a store whose
-   departures are unknown loses none, as an unreadable snapshot does. *)
-let observe_molted keepers =
+(* What each Keeper's departures keep in the ledger (RFC
+   shared-ledger-keeps-support-through-molt-and-revise §3.1, §3.2).
+
+   - A molted fact keeps the support it gave: molt makes room and does not
+     judge the fact wrong.
+   - A fact merged or revised into a current fact the ledger has not
+     classified yet keeps its disposition while that fact waits, and the
+     claims it supported become that fact's previous claims. Once the curator
+     classifies the current fact, the earlier fact goes: its support moved if
+     the curator joined a previous claim, and ended otherwise.
+   - A Keeper whose departures could not be read loses no ordinary support,
+     as an unreadable snapshot does. *)
+let observe_departures t keepers =
+  let current_by_memory_id =
+    List.fold_left
+      (fun map (keeper : Workspace_memory_context.keeper) ->
+         match keeper.ordinary with
+         | Workspace_memory_context.Available (snapshot : Keeper_memory_os_current.t) ->
+           List.fold_left
+             (fun map (fact : Keeper_memory_os_types.fact) ->
+                String_map.add (Keeper_memory_os_types.memory_id fact)
+                  (Ordinary { keeper_id = keeper.keeper_id; claim_sha256 = claim_sha256 fact.claim })
+                  map)
+             map
+             snapshot.facts
+         | Workspace_memory_context.Missing | Workspace_memory_context.Unavailable _ -> map)
+      String_map.empty
+      keepers
+  in
   List.fold_left
-    (fun (molted, unknown) (keeper : Workspace_memory_context.keeper) ->
+    (fun (kept, previous, unknown) (keeper : Workspace_memory_context.keeper) ->
        let keeper_id = keeper.keeper_id in
-       match keeper.molted with
-       | Workspace_memory_context.Unavailable _ -> molted, Ordinary_store keeper_id :: unknown
-       | Workspace_memory_context.Missing -> molted, unknown
-       | Workspace_memory_context.Available facts ->
-         ( List.fold_left
-             (fun molted (fact : Keeper_memory_os_types.fact) ->
-                Fact_map.add (Ordinary { keeper_id; claim_sha256 = claim_sha256 fact.claim }) () molted)
-             molted
-             facts
-         , unknown ))
-    (Fact_map.empty, [])
+       let ref_of (fact : Keeper_memory_os_types.fact) =
+         Ordinary { keeper_id; claim_sha256 = claim_sha256 fact.claim }
+       in
+       match keeper.departures with
+       | Workspace_memory_context.Unavailable _ -> kept, previous, Ordinary_store keeper_id :: unknown
+       | Workspace_memory_context.Missing -> kept, previous, unknown
+       | Workspace_memory_context.Available departures ->
+         let kept =
+           List.fold_left (fun kept fact -> Fact_map.add (ref_of fact) () kept) kept departures.molted
+         in
+         let kept, previous =
+           List.fold_left
+             (fun (kept, previous) (absorbed : Workspace_memory_context.absorbed) ->
+                match String_map.find_opt absorbed.into current_by_memory_id with
+                | Some into when not (Fact_map.mem into t.dispositions) ->
+                  let earlier = ref_of absorbed.earlier in
+                  let previous =
+                    match Fact_map.find_opt earlier t.dispositions with
+                    | Some (Claim_member claim_id) ->
+                      let claims = Option.value ~default:[] (Fact_map.find_opt into previous) in
+                      if List.mem claim_id claims then previous
+                      else Fact_map.add into (List.sort String.compare (claim_id :: claims)) previous
+                    | Some (Conflict_member _ | Excluded _) | None -> previous
+                  in
+                  Fact_map.add earlier () kept, previous
+                | Some _ | None -> kept, previous)
+             (kept, previous)
+             departures.absorbed
+         in
+         kept, previous, unknown)
+    (Fact_map.empty, Fact_map.empty, [])
     keepers
 
 let reconcile_detailed t keepers =
   let stores = List.concat_map observe_keeper keepers in
-  let molted, departures_unknown = observe_molted keepers in
+  let kept, previous_claims, departures_unknown = observe_departures t keepers in
   let unreadable =
     List.filter_map (fun (key, facts) -> match facts with None -> Some key | Some _ -> None) stores
     @ departures_unknown
@@ -732,7 +776,7 @@ let reconcile_detailed t keepers =
     Fact_map.fold
       (fun fact _ vanished ->
          if Fact_map.mem fact current
-            || Fact_map.mem fact molted
+            || Fact_map.mem fact kept
             || List.exists (same_store (store_key fact)) unreadable
          then vanished
          else fact :: vanished)
@@ -786,7 +830,7 @@ let reconcile_detailed t keepers =
          | order -> order)
     |> List.map fst
   in
-  { reconciliation = { ledger; current_facts; new_facts; vanished }
+  { reconciliation = { ledger; current_facts; new_facts; vanished; previous_claims }
   ; retracted_claims
   ; shrank_claims
   ; dissolved_conflicts

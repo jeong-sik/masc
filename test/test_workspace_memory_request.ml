@@ -52,7 +52,7 @@ let current = [changed; second; shared; disputed; unrelated; third]
 (* Three other Keepers hold the same claim text, so a limit of three takes
    exactly those; the unrelated fact never becomes a neighbor. *)
 let prepare ?(neighbors = 3) pending =
-  get (Request.prepare ~neighbor_limit:neighbors ~render ~ledger ~current ~pending
+  get (Request.prepare ~previous_claims:Ledger.Fact_map.empty ~neighbor_limit:neighbors ~render ~ledger ~current ~pending
          ~size:Request.Fill_frame ~frame:max_int ~measure:(fun _ -> Ok 0))
 
 let ids_of field batch = batch.Request.input |> member field |> to_list |> List.map (member "id")
@@ -121,7 +121,7 @@ let test_narrow_keeps_the_oldest_half_and_its_context () =
 
 let test_no_change_does_not_render_or_search () =
   let render_calls = ref 0 in
-  let result = Request.prepare ~neighbor_limit:2
+  let result = Request.prepare ~previous_claims:Ledger.Fact_map.empty ~neighbor_limit:2
       ~render:(fun json -> incr render_calls; render json)
       ~ledger:Ledger.empty ~current:[pending "writer" "a fact"] ~pending:[]
       ~size:Request.Fill_frame ~frame:max_int ~measure:(fun _ -> Ok 0) in
@@ -140,7 +140,7 @@ let test_many_facts_drain_oldest_first_after_size_refusals () =
     match remaining with
     | [] -> List.rev classified
     | _ :: _ ->
-      let batch = narrow_to_single (get (Request.prepare ~neighbor_limit:0 ~render ~ledger:Ledger.empty
+      let batch = narrow_to_single (get (Request.prepare ~previous_claims:Ledger.Fact_map.empty ~neighbor_limit:0 ~render ~ledger:Ledger.empty
         ~current:facts ~pending:remaining ~size:Request.Fill_frame ~frame:max_int ~measure:(fun _ -> Ok 0))) in
       (match batch.selected with
        | [fact] -> drain (fact :: classified) (List.filter (fun other -> other <> fact) remaining)
@@ -173,6 +173,48 @@ let test_model_answer_uses_request_local_ids () =
   refused "duplicate fact" (answer [row (id_of changed) "exclude" "one"; row (id_of changed) "exclude" "two"]);
   refused "missing fact" (answer [row (id_of changed) "exclude" "one"]);
   refused "unknown action" (answer [row (id_of changed) "magic" "one"; row (id_of second) "exclude" "two"])
+
+(* A fact an answer revised from an earlier fact names the claims that
+   earlier fact supported (RFC shared-ledger-keeps-support-through-molt-and-revise
+   §3.2). The request lists them in its claim table even when no neighbor
+   belongs to them, names them on the fact's row, accepts a join to one, and
+   restores them from its snapshot. *)
+let test_a_revised_fact_names_its_previous_claims () =
+  let previous_claims = Ledger.Fact_map.singleton changed.fact [ "c-unrelated" ] in
+  let batch =
+    get (Request.prepare ~previous_claims ~neighbor_limit:3 ~render ~ledger ~current
+           ~pending:[changed; second] ~size:Request.Fill_frame ~frame:max_int ~measure:(fun _ -> Ok 0)) in
+  let local_claim =
+    match List.find_opt (fun (_, claim_id) -> String.equal claim_id "c-unrelated") (Request.claim_ids batch) with
+    | Some (local, _) -> local
+    | None -> Alcotest.fail "the previous claim is not in the claim table"
+  in
+  let row_of fact =
+    match List.find_opt (fun row -> member "id" row = `String (local_id batch fact))
+            (member "new_facts" batch.input |> to_list) with
+    | Some row -> row
+    | None -> Alcotest.fail "a selected fact has no row"
+  in
+  Alcotest.check json "the revised fact names its previous claim" (`List [ `String local_claim ])
+    (member "previous_claims" (row_of changed));
+  Alcotest.check json "another fact names none" (`List []) (member "previous_claims" (row_of second));
+  let answer = `Assoc ["decisions", `List
+    [ `Assoc ["fact_id", `String (local_id batch changed); "kind", `String "join_claim"; "value", `String local_claim]
+    ; `Assoc ["fact_id", `String (local_id batch second); "kind", `String "exclude"; "value", `String "out of scope"] ]] in
+  (match Decision.decode ~batch answer with
+   | Ok assignments ->
+     Alcotest.(check bool) "a join to the previous claim maps back to its ledger id" true
+       (List.mem { Ledger.fact = changed.fact; decision = Ledger.Join_claim "c-unrelated" } assignments)
+   | Error detail -> Alcotest.fail detail);
+  let snapshot = Request.batch_to_json batch in
+  match Request.batch_of_json ~ledger ~render snapshot with
+  | Ok restored ->
+    Alcotest.check json "the snapshot keeps the previous claims" snapshot (Request.batch_to_json restored);
+    Alcotest.(check (list string)) "the restored row names the ledger claim" [ "c-unrelated" ]
+      (match List.find_opt (fun (row : Request.row) -> row.fact = changed) restored.rows with
+       | Some row -> row.previous_claims
+       | None -> Alcotest.fail "the restored batch lost the revised fact")
+  | Error error -> Alcotest.fail (Request.error_to_string error)
 
 let test_snapshot_is_bound_to_the_captured_ledger () =
   let batch = prepare [changed; second] in
@@ -237,7 +279,7 @@ let test_first_batch_fills_the_frame_with_the_oldest_facts () =
      size per selected fact, so the frame is a number of facts. *)
   let per_fact = 100 in
   let within ?(measure = fun (batch : Request.batch) -> Ok (per_fact * List.length batch.rows)) frame =
-    Request.prepare ~neighbor_limit:1 ~render ~ledger:Ledger.empty ~current:facts ~pending:facts
+    Request.prepare ~previous_claims:Ledger.Fact_map.empty ~neighbor_limit:1 ~render ~ledger:Ledger.empty ~current:facts ~pending:facts
       ~size:Request.Fill_frame ~frame ~measure in
   let batch = get (within ((5 * per_fact) + (per_fact / 2))) in
   Alcotest.(check bool) "the five oldest facts fill a five-fact frame" true (batch.selected = List.take 5 facts);
@@ -265,7 +307,7 @@ let test_next_batch_takes_at_most_the_answered_size () =
   let per_fact = 100 in
   let measure (batch : Request.batch) = Ok (per_fact * List.length batch.rows) in
   let within size frame =
-    Request.prepare ~neighbor_limit:1 ~render ~ledger:Ledger.empty ~current:facts ~pending:facts
+    Request.prepare ~previous_claims:Ledger.Fact_map.empty ~neighbor_limit:1 ~render ~ledger:Ledger.empty ~current:facts ~pending:facts
       ~size ~frame ~measure in
   let every_fact = 40 * per_fact in
   let batch = get (within (Request.Up_to 3) every_fact) in
@@ -317,7 +359,7 @@ let with_cpu_pool f =
       f ~sw ~caller:(Domain.self () :> int))))
 
 let prepare_with ~render ~measure =
-  Request.prepare ~neighbor_limit:3 ~render ~ledger ~current ~pending:[changed; second]
+  Request.prepare ~previous_claims:Ledger.Fact_map.empty ~neighbor_limit:3 ~render ~ledger ~current ~pending:[changed; second]
     ~size:Request.Fill_frame ~frame:max_int ~measure
 
 let test_preparation_owns_its_cpu_domain () =
@@ -375,6 +417,8 @@ let () =
                          test_no_change_does_not_render_or_search
                        ; Alcotest.test_case "model answer uses request-local ids" `Quick
                          test_model_answer_uses_request_local_ids
+                       ; Alcotest.test_case "a revised fact names its previous claims" `Quick
+                           test_a_revised_fact_names_its_previous_claims
                        ; Alcotest.test_case "snapshot is bound to the captured ledger" `Quick
                          test_snapshot_is_bound_to_the_captured_ledger
                        ; Alcotest.test_case "first batch fills the frame with the oldest facts" `Quick

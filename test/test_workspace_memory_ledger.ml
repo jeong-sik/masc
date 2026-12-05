@@ -26,8 +26,10 @@ let source_bound pairs : Source_current.t =
   }
 
 let keeper ?(ordinary = Context.Missing) ?(source_bound = Context.Missing)
-    ?(molted = Context.Missing) keeper_id : Context.keeper =
-  { keeper_id; ordinary; source_bound; molted }
+    ?(departures = Context.Missing) keeper_id : Context.keeper =
+  { keeper_id; ordinary; source_bound; departures }
+
+let molted facts = Context.Available { Context.molted = facts; absorbed = [] }
 
 let observed claim =
   Os_types.observed ~claim ~category:Os_types.Fact ~now:0. ~origin:{ kind = Os_types.Authored; trace_id = "trace" }
@@ -600,7 +602,7 @@ let test_a_molted_fact_keeps_its_support () =
   in
   let after = Ledger.reconcile_detailed ledger
       [ keeper "writer" ~ordinary:(Context.Available (ordinary []))
-          ~molted:(Context.Available [ observed kept.claim ]) ] in
+          ~departures:(molted [ observed kept.claim ]) ] in
   Alcotest.(check (list fact_ref)) "only the dropped fact vanishes" [gone.fact]
     after.reconciliation.vanished;
   Alcotest.(check (list string)) "the molted fact's claim stays" [kept_id]
@@ -611,9 +613,52 @@ let test_a_molted_fact_keeps_its_support () =
     (new_refs after.reconciliation);
   let unknown = Ledger.reconcile_detailed ledger
       [ keeper "writer" ~ordinary:(Context.Available (ordinary []))
-          ~molted:(Context.Unavailable "commit log unreadable") ] in
+          ~departures:(Context.Unavailable "commit log unreadable") ] in
   Alcotest.(check (list fact_ref)) "unknown departures remove no ordinary support" []
     unknown.reconciliation.vanished
+
+(* A fact revised into a fact the ledger has not classified keeps its
+   support while the new fact waits, and its claim becomes the new fact's
+   previous claim (RFC shared-ledger-keeps-support-through-molt-and-revise
+   §3.2). Once the curator classifies the new fact the earlier fact goes:
+   the claim keeps its support when the new fact joined it and is retracted
+   when the new fact went elsewhere. *)
+let test_a_revised_fact_waits_for_the_curator () =
+  let earlier = pending "writer" "The nightly job runs at 03:00" in
+  let ledger = applied Ledger.empty ~selected:[earlier]
+    [ { Ledger.fact = earlier.fact; decision = Ledger.Create_claim earlier.claim } ] in
+  let claim_id = fst (List.hd (Ledger.claims ledger)) in
+  let revised claim =
+    let current = observed claim in
+    [ keeper "writer" ~ordinary:(Context.Available (ordinary [ claim ]))
+        ~departures:(Context.Available
+          { Context.molted = []
+          ; absorbed = [ { Context.earlier = observed earlier.claim; into = Os_types.memory_id current } ] }) ]
+  in
+  let restated = pending "writer" "The nightly job runs at 03:00 KST" in
+  let waiting = Ledger.reconcile_detailed ledger (revised restated.claim) in
+  Alcotest.(check (list fact_ref)) "the earlier fact stays while the new one waits" []
+    waiting.reconciliation.vanished;
+  Alcotest.(check (list fact_ref)) "the new fact is new" [ restated.fact ] (new_refs waiting.reconciliation);
+  Alcotest.(check (list (pair fact_ref (list string)))) "the new fact names the earlier fact's claim"
+    [ restated.fact, [ claim_id ] ] (Ledger.Fact_map.bindings waiting.reconciliation.previous_claims);
+  let joined = applied waiting.reconciliation.ledger ~selected:[restated]
+    [ { Ledger.fact = restated.fact; decision = Ledger.Join_claim claim_id } ] in
+  let after_join = Ledger.reconcile_detailed joined (revised restated.claim) in
+  Alcotest.(check (list fact_ref)) "once joined, the earlier fact goes" [ earlier.fact ]
+    after_join.reconciliation.vanished;
+  Alcotest.(check (list string)) "the claim keeps its support through the new fact" [ claim_id ]
+    (List.map fst (Ledger.claims after_join.reconciliation.ledger));
+  Alcotest.(check (list string)) "nothing is retracted" [] after_join.retracted_claims;
+  let changed = pending "writer" "The nightly job runs at 04:00" in
+  let waiting = Ledger.reconcile_detailed ledger (revised changed.claim) in
+  let elsewhere = applied waiting.reconciliation.ledger ~selected:[changed]
+    [ { Ledger.fact = changed.fact; decision = Ledger.Create_claim changed.claim } ] in
+  let after_new = Ledger.reconcile_detailed elsewhere (revised changed.claim) in
+  Alcotest.(check (list string)) "a changed fact's new claim stays, the old one is retracted" [ claim_id ]
+    after_new.retracted_claims;
+  Alcotest.(check (list string)) "only the new claim remains" [ changed.claim ]
+    (List.map snd (Ledger.claims after_new.reconciliation.ledger))
 
 (* The same rule through the stores a Keeper writes: the context reads the
    departures from the Keeper's commit log against its snapshot. *)
@@ -727,8 +772,9 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
   Alcotest.(check (list string)) "the context names the molted fact" [ molted_claim ]
     (List.concat_map
        (fun (k : Context.keeper) ->
-          match k.molted with
-          | Context.Available facts -> List.map (fun (f : Os_types.fact) -> f.claim) facts
+          match k.departures with
+          | Context.Available departures ->
+            List.map (fun (f : Os_types.fact) -> f.claim) departures.molted
           | Context.Missing | Context.Unavailable _ -> [])
        keepers);
   let after = Ledger.reconcile_detailed ledger keepers in
@@ -926,7 +972,9 @@ let () =
         ; Alcotest.test_case "a molted fact keeps its support" `Quick
             test_a_molted_fact_keeps_its_support
         ; Alcotest.test_case "the context reads molted facts from the commit log" `Quick
-            test_the_context_reads_molted_facts_from_the_commit_log ] )
+            test_the_context_reads_molted_facts_from_the_commit_log
+        ; Alcotest.test_case "a revised fact waits for the curator" `Quick
+            test_a_revised_fact_waits_for_the_curator ] )
     ; ( "apply"
       , [ Alcotest.test_case "selected decisions make one durable ledger" `Quick
             test_selected_decisions_update_one_durable_ledger

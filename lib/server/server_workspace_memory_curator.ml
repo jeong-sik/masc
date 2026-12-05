@@ -602,6 +602,7 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context
            ~render
            ~ledger
            ~current:reconciliation.current_facts
+           ~previous_claims:reconciliation.previous_claims
            ~pending
            ~size:request.size
            ~frame:max_int

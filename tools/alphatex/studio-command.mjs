@@ -12,6 +12,7 @@ import { recordStudioDiagnostic } from './studio-diagnostics.mjs'
 import { applySourceEdits, blankBacking, describePerformance, importBacking, normalizeParts, performanceMidi, validatePartRoutes } from './studio-performance.mjs'
 import { cubaseAudioFiles, importCubase } from './studio-cubase.mjs'
 import { clipKey, clipWaves, pickedWaves } from './studio-cubase-waves.mjs'
+import { cubaseTrackLevels } from './studio-cubase-levels.mjs'
 
 const uuid = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/
 const directoryName = id => 'studio-' + id
@@ -356,7 +357,7 @@ async function dispatch(projectRoot, request, markSaveEffect) {
     await mkdir(projectRoot, { recursive: true, mode: 0o700 })
     return createProject(await directory(projectRoot), request)
   }
-  if (!['open', 'save', 'save-as', 'export', 'waveform', 'reimport', 'arrangement', 'waves', 'put_waves'].includes(request.op)) {
+  if (!['open', 'save', 'save-as', 'export', 'waveform', 'reimport', 'arrangement', 'waves', 'put_waves', 'levels'].includes(request.op)) {
     throw fault('invalid', 'Unknown Studio command')
   }
   const root = await directory(projectRoot)
@@ -364,7 +365,7 @@ async function dispatch(projectRoot, request, markSaveEffect) {
     if (request.op === 'waveform' || request.audioEdit !== undefined) throw fault('invalid', 'Audio edits require a WAV project')
     if (request.op === 'reimport') throw fault('invalid', 'Import a Cubase project again only into a Cubase project')
     if (request.op === 'arrangement') throw fault('invalid', 'Arrangement events are kept for Cubase projects')
-    if (request.op === 'waves' || request.op === 'put_waves') throw fault('invalid', 'Waveform summaries are kept for Cubase projects')
+    if (['waves', 'put_waves', 'levels'].includes(request.op)) throw fault('invalid', 'Waveform summaries are kept for Cubase projects')
     return nativeCommand(root, request, { readOwned, markSaveEffect, fork: (midi, parts) => createProject(root, request, {
       midi, parts, info: { kind: 'midi', sourceName: basename(midi.name) }, original: Buffer.from(midi.original, 'base64'),
     }, markSaveEffect) })
@@ -384,9 +385,9 @@ async function dispatch(projectRoot, request, markSaveEffect) {
     if (!state.cubaseSource) throw fault('invalid', 'Arrangement events are kept for Cubase projects')
     return JSON.parse(await readOwned(join(state.folder, 'sources', state.cubaseSource, 'arrangement.json')))
   }
-  if (request.op === 'waves' || request.op === 'put_waves') {
+  if (['waves', 'put_waves', 'levels'].includes(request.op)) {
     if (!state.cubaseSource) throw fault('invalid', 'Waveform summaries are kept for Cubase projects')
-    return cubaseWaves(state, request)
+    return request.op === 'levels' ? cubaseLevels(state, request) : cubaseWaves(state, request)
   }
   if (info.kind === 'audio') return audioCommand(root, state, request, markSaveEffect)
   if (request.op === 'waveform' || request.audioEdit !== undefined) throw fault('invalid', 'Audio edits require a WAV project')
@@ -424,26 +425,48 @@ async function cubaseWaves(state, request) {
   if (Object.keys(request).some(key => !fields.includes(key))) throw fault('invalid', 'Unexpected waveform fields')
   if (!one && request.op === 'put_waves') throw fault('invalid', 'Choose an audio file of the project')
   const clips = cubaseAudioFiles(state.original), cprFolder = await cprFolderRead(state.folder)
-  await mkdir(join(state.folder, 'waves'), { recursive: true, mode: 0o700 })
-  const waves = await directory(join(state.folder, 'waves'))
+  const waves = await wavesFolder(state)
   if (!one) {
     const kept = new Set(await readdir(waves))
     return { files: clips.map(({ folder, file }) => ({ folder, file, kept: kept.has(clipKey({ folder, file }) + '.bin') })) }
   }
   const clip = clips.find(c => c.folder === request.folder && c.file === request.file)
   if (!clip) throw fault('invalid', 'The Cubase project names no such audio file')
-  const path = join(waves, clipKey(clip) + '.bin')
-  let kept = null
-  try { kept = await readOwned(path) } catch (error) { if (error.code !== 'ENOENT') throw error }
   if (request.op === 'put_waves') {
-    const bytes = originalBytes(request.data)
-    await pickedWaves(clip, cprFolder, bytes, kept)
+    const bytes = originalBytes(request.data), path = join(waves, clipKey(clip) + '.bin')
+    await pickedWaves(clip, cprFolder, bytes, await keptWaves(path))
     await replaceFile(path, bytes)
     return { status: 'ready' }
   }
-  const read = await clipWaves(clip, cprFolder, kept)
-  if (read.made) await replaceFile(path, read.bytes)
+  const read = await clipSummary(waves, clip, cprFolder)
   return { status: read.status, ...(read.bytes ? { data: read.bytes.toString('base64') } : {}) }
+}
+
+// What one track plays over a range, per column, for a Keeper. Summaries
+// its files lack are made as for Studio, within the same limits.
+async function cubaseLevels(state, request) {
+  const fields = ['op', 'id', 'revision', 'track', 'start_tick', 'end_tick', 'columns']
+  if (Object.keys(request).some(key => !fields.includes(key))) throw fault('invalid', 'Unexpected level fields')
+  const cprFolder = await cprFolderRead(state.folder), waves = await wavesFolder(state)
+  return cubaseTrackLevels(state.original, request, (clip, options) => clipSummary(waves, clip, cprFolder, options))
+}
+
+async function wavesFolder(state) {
+  await mkdir(join(state.folder, 'waves'), { recursive: true, mode: 0o700 })
+  return directory(join(state.folder, 'waves'))
+}
+async function keptWaves(path) {
+  try { return await readOwned(path) } catch (error) {
+    if (error.code === 'ENOENT') return null
+    throw error
+  }
+}
+// One file's summary: the kept one, or one the host makes now and keeps.
+async function clipSummary(waves, clip, cprFolder, options) {
+  const path = join(waves, clipKey(clip) + '.bin')
+  const read = await clipWaves(clip, cprFolder, await keptWaves(path), options)
+  if (read.made) await replaceFile(path, read.bytes)
+  return read
 }
 
 async function replaceFile(path, bytes) {

@@ -69,7 +69,7 @@ class StudioLaneTest(unittest.TestCase):
         tools = self.rpc("tools/list")["tools"]
         self.assertEqual({tool["name"] for tool in tools}, {
             "lane_observe", "lane_operator", "lane_call", "music_projects", "music_inspect", "music_read_events",
-            "music_read_notes", "music_add_phrase", "music_edit_audio", "music_get_arrangement", "music_propose_arrangement"})
+            "music_read_waveform", "music_read_notes", "music_add_phrase", "music_edit_audio", "music_get_arrangement", "music_propose_arrangement"})
         self.assertTrue(self.rpc("tools/call", name="lane_act", arguments={"action": {"kind": "create", "title": "hidden"}})["isError"])
         row = self.observe()["rows"][0]
         self.assertEqual(row["fields"]["total"], 0)
@@ -132,6 +132,47 @@ class StudioLaneTest(unittest.TestCase):
                             notes=[{"tick": 0, "duration": 360, "pitch": 40, "velocity": 85}])
         self.assertTrue(denied["isError"])
         self.assertEqual(self.editor("open", id=shared["id"])["revision"], shared["revision"])
+
+    def test_keeper_reads_a_cubase_audio_track_as_levels(self):
+        # One take that is loud for 23 summary blocks of 1024 frames, just
+        # under half a second, then silent, and a second event whose file is
+        # not on the host. At 120 BPM 480 ticks last half a second.
+        audio = Path(self.scratch.name) / "audio"
+        audio.mkdir()
+        make = r'''
+import { writeFileSync } from 'node:fs'
+import { cubaseProject, uint, wave } from './test/cubase-fixture.mjs'
+const [folder] = process.argv.slice(1)
+const take = wave([...Array(23 * 1024).fill(0.5), ...Array(48000 - 23 * 1024).fill(0)].flatMap(v => [v, v]), { channels: 2, bits: 16 })
+writeFileSync(folder + '/take.wav', Buffer.from(await take.arrayBuffer()))
+const bytes = cubaseProject(4, {}, w => {
+  w.a.put(uint(1))
+  w.track('MAudioTrackEvent', 'Vox', [
+    () => w.audio(0, 48000, 0, () => w.clip('Take', 'take.wav', { folder: folder + '/' })),
+    () => w.audio(1440, 24000, 0, () => w.clip('Gone', 'gone.wav', { folder: folder + '/' })),
+  ])
+})
+process.stdout.write(bytes.toString('base64'))
+'''
+        cpr = subprocess.run([NODE, "--input-type=module", "-e", make, str(audio)], cwd=COMPANION,
+                             capture_output=True, text=True, check=True).stdout
+        song = self.editor("import", name="session.cpr", data=cpr)
+        target = {"project_id": song["id"]}
+        self.assertEqual(self.act("set_keeper_access", **target, keeper="arranger", enabled=True)["status"], "confirmed")
+        revision = self.music("music_inspect", **target)["structuredContent"]["result"]["revision"]
+        read = self.music("music_read_waveform", **target, revision=revision, track_index=0, start_tick=0,
+                          end_tick=1920, columns=4)["structuredContent"]["result"]
+        self.assertEqual([(c["tick"], c.get("peak_db"), c.get("unread")) for c in read["columns"]],
+                         [(0, -6.0, None), (480, None, None), (960, None, None), (1440, None, True)])
+        self.assertEqual((read["track"]["name"], read["unread"]["items"]), ("Vox", [{"file": "gone.wav", "status": "missing"}]))
+        later = self.music("music_read_waveform", **target, revision=revision, track_index=0, start_tick=0,
+                           end_tick=1920, columns=4, unread_offset=1)["structuredContent"]["result"]
+        self.assertEqual((later["unread"]["total"], later["unread"]["items"]), (1, []))
+        for wrong in ({"columns": 0}, {"columns": 257}, {"track_index": 5}, {"revision": "stale"}):
+            call = {**target, "revision": revision, "track_index": 0, "start_tick": 0, "end_tick": 1920, "columns": 4, **wrong}
+            self.assertTrue(self.music("music_read_waveform", **call)["isError"])
+        self.assertTrue(self.music("music_read_waveform", **target, revision=revision, track_index=0, start_tick=0,
+                                   end_tick=1920, columns=4, keeper="other")["isError"])
 
     def test_keeper_reads_an_imported_cubase_project_and_adds_a_part(self):
         # A synthetic CPR from the reader's test writer: one instrument track

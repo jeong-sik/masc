@@ -132,14 +132,17 @@ let evidence_with_status word =
   `Assoc [ ("projection_status", `String word) ]
 
 (* A schedule row whose last wake was accepted. [reaction] and [queue] are the
-   raw values of the two evidence fields; [None] leaves the field out. *)
-let succeeded_schedule_row ?reaction ?queue () =
+   raw values of the two evidence fields; [None] leaves the field out.
+   [status], [wake_status] and [wake_error] override the row's words. *)
+let succeeded_schedule_row
+    ?reaction ?queue ?(status = "scheduled") ?(wake_status = "succeeded")
+    ?wake_error () =
   let field name = function None -> [] | Some value -> [ (name, value) ] in
   `Assoc
     ([
        ("schedule_instance_id", `String "si-1");
        ("schedule_id", `String "sched-daily");
-       ("status", `String "scheduled");
+       ("status", `String status);
        ("source", `String "operator");
        ("due_at", `Float 1795260000.0);
        ("recurrence_kind", `String "cron");
@@ -148,12 +151,13 @@ let succeeded_schedule_row ?reaction ?queue () =
        ("payload_support", `String "supported");
        ( "last_wake",
          `Assoc
-           [
-             ("status", `String "succeeded");
-             ("due_at", `Float 1795173600.0);
-             ("started_at", `Float 1795173600.0);
-             ("finished_at", `Float 1795173605.0);
-           ] );
+           ([
+              ("status", `String wake_status);
+              ("due_at", `Float 1795173600.0);
+              ("started_at", `Float 1795173600.0);
+              ("finished_at", `Float 1795173605.0);
+            ]
+           @ field "error" (Option.map (fun e -> `String e) wake_error)) );
      ]
     @ field "keeper_reaction_evidence" reaction
     @ field "keeper_queue_evidence" queue)
@@ -269,6 +273,200 @@ let test_schedule_null_queue_evidence_is_none () =
   Alcotest.(check bool) "absent queue evidence"
     true
     (decoded_queue (succeeded_schedule_row ()) = None)
+
+(* The words below are read through the server's own enums. Each expected
+   value comes from an exhaustive function over the server's type, so a word
+   the server adds stops the build here, and the lists are the server's own
+   [all] / [wake_statuses] / [schedule_statuses]. *)
+module Turn_disposition = Masc.Keeper_reaction_ledger.Turn_disposition
+
+let expected_outcome : Turn_disposition.t -> Wire_work.schedule_turn_result =
+  function
+  | Turn_disposition.Completed -> Wire_work.Turn_completed
+  | Turn_disposition.Checkpointed -> Wire_work.Turn_checkpointed
+  | Turn_disposition.Input_required -> Wire_work.Turn_input_required
+  | Turn_disposition.Cancelled -> Wire_work.Turn_cancelled
+  | Turn_disposition.Skipped -> Wire_work.Turn_skipped
+  | Turn_disposition.Failed -> Wire_work.Turn_failed
+  | Turn_disposition.Rested -> Wire_work.Turn_rested
+
+let expected_dispatch ~error :
+    Schedule_contract_values.wake_status -> Wire_work.wake_disposition =
+  function
+  | Schedule_contract_values.Wake_succeeded -> Wire_work.Wake_succeeded
+  | Schedule_contract_values.Wake_running -> Wire_work.Wake_running
+  | Schedule_contract_values.Wake_failed -> Wire_work.Wake_failed error
+
+let expected_schedule_status :
+    Schedule_contract_values.schedule_status -> Wire_work.schedule_status =
+  function
+  | Schedule_contract_values.Scheduled -> Wire_work.Sched_scheduled
+  | Schedule_contract_values.Due -> Wire_work.Sched_due
+  | Schedule_contract_values.Running -> Wire_work.Sched_running
+  | Schedule_contract_values.Succeeded -> Wire_work.Sched_succeeded
+  | Schedule_contract_values.Failed -> Wire_work.Sched_failed
+  | Schedule_contract_values.Cancelled -> Wire_work.Sched_cancelled
+  | Schedule_contract_values.Expired -> Wire_work.Sched_expired
+
+(* Reaction evidence of a finished turn. [disposition] is the raw value of
+   [turn_finished_disposition]; [None] leaves the field out. *)
+let finished_turn_evidence ?disposition () =
+  `Assoc
+    (("projection_status",
+      `String
+        (reaction_word Schedule_contract_values.Reaction_matched_turn_finished))
+     :: (match disposition with
+        | None -> []
+        | Some value -> [ ("turn_finished_disposition", value) ]))
+
+let decoded_outcome row =
+  match (decoded_schedule_row row).observation with
+  | Some { last_run = Some { reaction = Some reaction; _ }; _ } ->
+      reaction.outcome
+  | Some { last_run = Some { reaction = None; _ }; _ }
+  | Some { last_run = None; _ }
+  | None ->
+      Alcotest.fail "the reaction evidence was dropped"
+
+let distinct_count values = List.length (List.sort_uniq compare values)
+
+let test_schedule_turn_dispositions_roundtrip () =
+  let decoded =
+    List.map
+      (fun disposition ->
+        let word = Turn_disposition.to_string disposition in
+        let got =
+          decoded_outcome
+            (succeeded_schedule_row
+               ~reaction:(finished_turn_evidence ~disposition:(`String word) ())
+               ())
+        in
+        Alcotest.(check bool)
+          ("disposition " ^ word) true
+          (got = Some (expected_outcome disposition));
+        got)
+      Turn_disposition.all
+  in
+  Alcotest.(check int) "no two server dispositions decode to one value"
+    (List.length Turn_disposition.all)
+    (distinct_count decoded)
+
+let test_schedule_wake_status_words_roundtrip () =
+  List.iter
+    (fun status ->
+      let word = Schedule_contract_values.wake_status_to_string status in
+      List.iter
+        (fun error ->
+          let r =
+            decoded_schedule_row
+              (succeeded_schedule_row ~wake_status:word ?wake_error:error ())
+          in
+          Alcotest.(check bool)
+            ("wake status " ^ word) true
+            (r.last_disposition = expected_dispatch ~error status))
+        [ None; Some "provider timeout" ])
+    Schedule_contract_values.wake_statuses;
+  Alcotest.(check int) "no two wake statuses decode to one value"
+    (List.length Schedule_contract_values.wake_statuses)
+    (distinct_count
+       (List.map
+          (fun status ->
+            (decoded_schedule_row
+               (succeeded_schedule_row
+                  ~wake_status:
+                    (Schedule_contract_values.wake_status_to_string status)
+                  ()))
+              .last_disposition)
+          Schedule_contract_values.wake_statuses))
+
+let test_schedule_status_words_roundtrip () =
+  let decoded =
+    List.map
+      (fun status ->
+        let word = Schedule_contract_values.schedule_status_to_string status in
+        let r = decoded_schedule_row (succeeded_schedule_row ~status:word ()) in
+        Alcotest.(check bool)
+          ("schedule status " ^ word) true
+          (r.status = expected_schedule_status status);
+        r.status)
+      Schedule_contract_values.schedule_statuses
+  in
+  Alcotest.(check int) "no two schedule statuses decode to one value"
+    (List.length Schedule_contract_values.schedule_statuses)
+    (distinct_count decoded)
+
+(* The page's [counts] object is written with the status words, so [due] is
+   read under the word of [Due] and no other. *)
+let test_schedule_due_count_uses_the_status_word () =
+  let counts =
+    List.mapi
+      (fun i status ->
+        (Schedule_contract_values.schedule_status_to_string status, i + 1))
+      Schedule_contract_values.schedule_statuses
+  in
+  let due_word =
+    Schedule_contract_values.schedule_status_to_string Schedule_contract_values.Due
+  in
+  let body =
+    `Assoc
+      [
+        ("status", `String "ok");
+        ("requests", `List [ succeeded_schedule_row () ]);
+        ( "counts",
+          `Assoc (List.map (fun (word, n) -> (word, `Int n)) counts) );
+      ]
+  in
+  match Wire_work.decode_schedule_page body with
+  | Error e -> Alcotest.fail ("schedule page decode failed: " ^ e)
+  | Ok page ->
+      Alcotest.(check (option int)) "due is the count under the Due word"
+        (List.assoc_opt due_word counts) page.due
+
+let test_schedule_words_outside_the_tables_are_refused () =
+  let unknown = "no_such_word" in
+  check_refused ~what:"an unknown turn disposition"
+    (succeeded_schedule_row
+       ~reaction:(finished_turn_evidence ~disposition:(`String unknown) ())
+       ());
+  check_refused ~what:"an unknown wake status"
+    (succeeded_schedule_row ~wake_status:unknown ());
+  check_refused ~what:"an unknown schedule status"
+    (succeeded_schedule_row ~status:unknown ());
+  (* The folding of case is gone: only the word the server writes is read. *)
+  List.iter
+    (fun status ->
+      let word = Schedule_contract_values.schedule_status_to_string status in
+      check_refused
+        ~what:("the upper-cased schedule status " ^ word)
+        (succeeded_schedule_row ~status:(String.uppercase_ascii word) ()))
+    Schedule_contract_values.schedule_statuses;
+  (* The refusal names the table's own complaint. *)
+  let expected =
+    match Schedule_contract_values.wake_status_of_string unknown with
+    | Error e -> Schedule_contract_values.decode_error_to_string e
+    | Ok _ -> Alcotest.fail "the unknown word must not be a wake status"
+  in
+  match
+    decode_schedule_row_json (succeeded_schedule_row ~wake_status:unknown ())
+  with
+  | Error got ->
+      Alcotest.(check bool)
+        "the error carries the table's decode_error text" true
+        (contains_substring ~affix:expected got)
+  | Ok _ -> Alcotest.fail "an unknown wake status must fail the read"
+
+(* A turn that has not finished has no disposition: absent and null are
+   "no outcome", not a refused read. *)
+let test_schedule_absent_turn_disposition_is_none () =
+  Alcotest.(check bool) "absent disposition" true
+    (decoded_outcome (succeeded_schedule_row ~reaction:(finished_turn_evidence ()) ())
+     = None);
+  Alcotest.(check bool) "null disposition" true
+    (decoded_outcome
+       (succeeded_schedule_row
+          ~reaction:(finished_turn_evidence ~disposition:`Null ())
+          ())
+     = None)
 
 let label_en row =
   fst (Schedule_view_model.last_run_label ~lang:Say.Lang_en row)
@@ -2772,6 +2970,18 @@ let () =
             test_schedule_reaction_words_roundtrip;
           Alcotest.test_case "queue projection words -> schedule queue status"
             `Quick test_schedule_queue_words_roundtrip;
+          Alcotest.test_case "turn disposition words -> schedule outcome" `Quick
+            test_schedule_turn_dispositions_roundtrip;
+          Alcotest.test_case "wake status words -> schedule dispatch" `Quick
+            test_schedule_wake_status_words_roundtrip;
+          Alcotest.test_case "schedule status words -> schedule status" `Quick
+            test_schedule_status_words_roundtrip;
+          Alcotest.test_case "counts key for due is the Due status word" `Quick
+            test_schedule_due_count_uses_the_status_word;
+          Alcotest.test_case "words outside the tables fail the schedule read"
+            `Quick test_schedule_words_outside_the_tables_are_refused;
+          Alcotest.test_case "absent or null turn disposition is no outcome"
+            `Quick test_schedule_absent_turn_disposition_is_none;
           Alcotest.test_case "unknown projection words fail the schedule read"
             `Quick test_schedule_projection_words_are_refused;
           Alcotest.test_case "null queue evidence -> no queue status" `Quick

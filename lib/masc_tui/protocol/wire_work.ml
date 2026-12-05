@@ -1555,23 +1555,44 @@ let schedule_history_path (query : schedule_history_query) =
   "/api/v1/dashboard/scheduled-automation?schedule_id=" ^ percent_encode query.schedule_id
 
 
-let schedule_status_of_string raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "scheduled" -> Some Sched_scheduled
-  | "due" -> Some Sched_due
-  | "running" -> Some Sched_running
-  | "succeeded" -> Some Sched_succeeded
-  | "failed" -> Some Sched_failed
-  | "cancelled" -> Some Sched_cancelled
-  | "expired" -> Some Sched_expired
-  | _ -> None
-
-(* The spellings come from the table the server writes them with. An
+(* The spellings come from the tables the server writes them with. An
    unknown word is a refused read: showing it as a dispatch that went well
    would hide a record the server could not read. *)
-let decode_projection_status of_string evidence =
-  let* raw = required_nonblank_string evidence "projection_status" in
+let decode_contract_word ~field of_string json =
+  let* raw = required_nonblank_string json field in
   of_string raw |> Result.map_error Schedule_contract_values.decode_error_to_string
+
+let decode_projection_status of_string evidence =
+  decode_contract_word ~field:"projection_status" of_string evidence
+
+(* No wildcard arm in the three mappings below: a word the server adds
+   stops the build here instead of reading as an unknown state. *)
+let schedule_status_of_server : Schedule_contract_values.schedule_status -> schedule_status =
+  function
+  | Schedule_contract_values.Scheduled -> Sched_scheduled
+  | Schedule_contract_values.Due -> Sched_due
+  | Schedule_contract_values.Running -> Sched_running
+  | Schedule_contract_values.Succeeded -> Sched_succeeded
+  | Schedule_contract_values.Failed -> Sched_failed
+  | Schedule_contract_values.Cancelled -> Sched_cancelled
+  | Schedule_contract_values.Expired -> Sched_expired
+
+let wake_disposition_of_status ~error : Schedule_contract_values.wake_status -> wake_disposition =
+  function
+  | Schedule_contract_values.Wake_succeeded -> Wake_succeeded
+  | Schedule_contract_values.Wake_running -> Wake_running
+  | Schedule_contract_values.Wake_failed -> Wake_failed error
+
+let schedule_turn_result_of_server
+    : Shared_types.Turn_finished_disposition.t -> schedule_turn_result
+  = function
+  | Shared_types.Turn_finished_disposition.Completed -> Turn_completed
+  | Shared_types.Turn_finished_disposition.Checkpointed -> Turn_checkpointed
+  | Shared_types.Turn_finished_disposition.Input_required -> Turn_input_required
+  | Shared_types.Turn_finished_disposition.Cancelled -> Turn_cancelled
+  | Shared_types.Turn_finished_disposition.Skipped -> Turn_skipped
+  | Shared_types.Turn_finished_disposition.Failed -> Turn_failed
+  | Shared_types.Turn_finished_disposition.Rested -> Turn_rested
 
 let decode_schedule_reaction json =
   let* value = optional_object_field json "keeper_reaction_evidence" in
@@ -1582,17 +1603,12 @@ let decode_schedule_reaction json =
         decode_projection_status Schedule_contract_values.reaction_projection_status_of_string
           evidence
       in
-      let* disposition = optional_nonblank_string evidence "turn_finished_disposition" in
-      let outcome =
-        match disposition with
-        | Some "completed" -> Some Turn_completed
-        | Some "checkpointed" -> Some Turn_checkpointed
-        | Some "input_required" -> Some Turn_input_required
-        | Some "cancelled" -> Some Turn_cancelled
-        | Some "skipped" -> Some Turn_skipped
-        | Some "failed" -> Some Turn_failed
-        | Some "rested" -> Some Turn_rested
-        | Some _ | None -> None
+      let* outcome =
+        decode_optional_enum ~field:"turn_finished_disposition"
+          (fun word ->
+            Option.map schedule_turn_result_of_server
+              (Shared_types.Turn_finished_disposition.of_string word))
+          evidence
       in
       let* turn_started_at = decode_optional_timestamp_unix evidence "turn_started_recorded_at" in
       let* turn_finished_at = decode_optional_timestamp_unix evidence "turn_finished_recorded_at" in
@@ -1606,14 +1622,10 @@ let decode_schedule_run ~reaction wake =
   let* dispatch_started_at = decode_optional_timestamp_unix wake "started_at" in
   let* dispatch_finished_at = decode_optional_timestamp_unix wake "finished_at" in
   let* error = optional_nonblank_string wake "error" in
-  let* status = required_nonblank_string wake "status" in
-  let* dispatch =
-    match status with
-    | "succeeded" -> Ok Wake_succeeded
-    | "running" -> Ok Wake_running
-    | "failed" -> Ok (Wake_failed error)
-    | other -> Error (Printf.sprintf "unknown schedule wake status %S" other)
+  let* status =
+    decode_contract_word ~field:"status" Schedule_contract_values.wake_status_of_string wake
   in
+  let dispatch = wake_disposition_of_status ~error status in
   Ok { planned_at; dispatch_started_at; dispatch_finished_at; dispatch; reaction }
 
 let decode_schedule_observation ~payload_kind json =
@@ -1674,7 +1686,10 @@ let decode_schedule_row json =
     required_nonblank_string json "schedule_instance_id"
   in
   let* schedule_id = required_nonblank_string json "schedule_id" in
-  let* status = decode_enum ~field:"status" schedule_status_of_string json in
+  let* status =
+    decode_contract_word ~field:"status" Schedule_contract_values.schedule_status_of_string json
+    |> Result.map schedule_status_of_server
+  in
   let* source = required_nonblank_string json "source" in
   let* due_at_unix = decode_timestamp_unix json "due_at" in
   let* next_due_at_unix = decode_optional_timestamp_unix json "next_due_at" in
@@ -1734,7 +1749,9 @@ let decode_schedule_page json =
         match source with None -> Ok None | Some source -> optional_int_field source field
       in
       let* active = count fsm "active_count" in
-      let* due = count counts "due" in
+      let* due =
+        count counts Schedule_contract_values.(schedule_status_to_string Due)
+      in
       let* delivered = count wakes "succeeded" in
       let* dispatch_failed = count wakes "failed" in
       Ok { rows; next_cursor; total; active; due; delivered; dispatch_failed }

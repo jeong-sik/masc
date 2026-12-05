@@ -21,28 +21,38 @@ export const string = s => { const b = Buffer.from(s + '\0'); return Buffer.conc
 // time and referenced after that.
 function archive(width) {
   let bytes = Buffer.alloc(0)
-  const classes = new Map()
+  const classes = new Map(), open = []
   const highBit = 1n << BigInt(width * 8 - 1)
   const put = (...parts) => { bytes = Buffer.concat([bytes, ...parts]) }
   const word = n => uint(n, width)
-  function object(type, fill) {
+  function object(type, fill, version = 0) {
     if (classes.has(type)) put(word(highBit | BigInt(classes.get(type))))
-    else { classes.set(type, bytes.length); put(Buffer.alloc(width, 255), string(type), uint(0, 2)) }
+    else { classes.set(type, bytes.length); put(Buffer.alloc(width, 255), string(type), uint(version, 2)) }
     const at = bytes.length
     put(word(0))
+    open.push(at)
     fill()
+    open.pop()
     const length = BigInt(bytes.length - at - width)
     if (width === 8) bytes.writeBigUInt64BE(length, at)
     else bytes.writeUInt32BE(Number(length), at)
     return at
   }
-  return { put, object, ref: at => put(word(at)), get bytes() { return bytes } }
+  // `open` lists the objects being written, outermost first.
+  return { put, object, ref: at => put(word(at)), none: () => put(word(0)), get open() { return [...open] }, get bytes() { return bytes } }
 }
+
+// Cubase's sixteen event colors, as ARGB.
+export const defaultEventColors = [0xffe53636, 0xffe57636, 0xffe5ba3b, 0xffd5e84c, 0xff8de536, 0xff51d83c, 0xff35dd5f, 0xff33d697,
+  0xff30cccc, 0xff40aae8, 0xff5d80ea, 0xff796aed, 0xffa056ea, 0xffcf44e5, 0xffe536b9, 0xffe53679]
 
 // One arrangement. The first track's list node writes the tempo and signature
 // tracks; later nodes point back at them, as in a saved project. `tracks`
 // writes the track count and then each track through the writer it is given.
-export function cubaseProject(width, { tempo = [[120, 0, 0, 0]], signatures = [[0, 4, 4]], rehearsal = 120 } = {}, tracks) {
+// After the track list the root holds the event colors, twice, unless
+// `colors` is null; `alternateColors` writes a different second list.
+export function cubaseProject(width, { tempo = [[120, 0, 0, 0]], signatures = [[0, 4, 4]], rehearsal = 120,
+  colors = defaultEventColors, alternateColors = colors, audioEventVersion = 6 } = {}, tracks) {
   const a = archive(width)
   const conductor = { tempo: undefined, signatures: undefined }
   function domain() {
@@ -62,7 +72,7 @@ export function cubaseProject(width, { tempo = [[120, 0, 0, 0]], signatures = [[
       })
     } else a.ref(conductor.signatures)
   }
-  const place = (start, length, offset = 0) => a.put(uint(0, 2), float(start), float(length), float(offset))
+  const place = (start, length, offset = 0, flags = 0) => a.put(uint(flags, 2), float(start), float(length), float(offset))
   // A MIDI event's shared fields: start, channel, two data bytes, five flag
   // bytes and tagged attributes (tag, u16 type, 8 bytes).
   const midiFields = (start, channel, data1, data2, tags) => Buffer.concat([float(start), Buffer.from([channel, data1, data2]),
@@ -70,6 +80,31 @@ export function cubaseProject(width, { tempo = [[120, 0, 0, 0]], signatures = [[
   const noteFields = (start, pitch, velocity, length, channel) => Buffer.concat([
     midiFields(start, channel, pitch, velocity, ['GLFX', 'Pler', 'TDRH', 'VffO', 'adcn']), float(length), Buffer.alloc(16), uint(64, 1)])
   let midiClassesDeclared = false
+  // `next` writes the event a crossfade stores inside this one, and
+  // `previous` gives the event that holds this one, which is named by a
+  // reference back to it. A fade is a list of [x, y] points in samples from
+  // its start.
+  function eventTail({ name = '', volume = 1, fadeIn = null, fadeOut = null, color, next, previous }) {
+    const attributes = [
+      ...(color === undefined ? [] : [() => a.put(Buffer.from('braF'), uint(1, 2), uint(color, 8))]),
+      ...(next ? [() => { a.put(Buffer.from('tNFC'), uint(0x92, 2)); next() }] : []),
+      ...(previous ? [() => { a.put(Buffer.from('vPFC'), uint(0x82, 2)); a.ref(previous()) }] : []),
+    ]
+    a.put(uint(attributes.length))
+    for (const write of attributes) write()
+    a.put(uint(0xffffffff))
+    for (const [type, points] of [['MFadeIn', fadeIn], ['MFadeOut', fadeOut]]) {
+      if (!points) { a.none(); continue }
+      a.object(type, () => {
+        a.object('MLinearInterpolator', () => {
+          a.put(uint(points.length), ...points.flat().map(v => float(v)), float(0), float(points.at(-1)[0]), float(0), float(1))
+        })
+        a.put(float(0.5))
+      })
+    }
+    a.put(float(0), string(name), uint(0), float(volume, 4), uint(0), uint(0, 2))
+    if (audioEventVersion === 6) a.object('VolumeCurveDataNode', () => a.put(Buffer.alloc(20)))
+  }
   const w = {
     a, place, conductor, domain,
     // A MIDI part's events, as the reader expects them: the first part with
@@ -110,19 +145,29 @@ export function cubaseProject(width, { tempo = [[120, 0, 0, 0]], signatures = [[
         string('Wave File'), uint(2), uint(0, 2), string('/Volumes/Song/Audio/')))
       a.put(float(0))
     }),
-    audio: (start, length, offset, clip, after = () => {}) => a.object('MAudioEvent', () => {
-      place(start, length, offset)
-      clip()
-      after()
-    }),
+    // An audio event and what Cubase keeps after its clip; `tail` writes that
+    // part in place of eventTail.
+    audio: (start, length, offset, clip, { muted = false, tail, ...details } = {}) =>
+      a.object('MAudioEvent', () => {
+        place(start, length, offset, muted ? 2 : 0)
+        clip()
+        if (tail) tail()
+        else eventTail(details)
+      }, audioEventVersion),
+    eventTail,
     marker: (type, name, id, start, length) => a.object(type, () => { a.put(string(name), uint(id)); place(start, length) }),
   }
+  const colorList = list => { a.put(uint(list.length)); list.forEach((argb, i) => a.put(string('Color ' + (i + 1)), uint(argb))) }
   a.object('PArrangement', () => a.object('MRoot', () => {
     a.put(Buffer.alloc(26))
     a.object('MTrackList', () => {
       a.put(string(''), Buffer.alloc(14))
       tracks(w)
     })
+    if (colors === null) return a.put(uint(0))
+    // An integer attribute before the colors, as in a saved project.
+    a.put(uint(2), Buffer.from('treV'), uint(1, 2), uint(1, 8), Buffer.from('oCvE'), uint(0x12, 2))
+    a.object('UColorSet', () => { a.put(string('Event Colors')); colorList(colors); colorList(alternateColors); a.put(uint(0, 2)) })
   }))
   const word = n => uint(n, width)
   const chunk = (tag, data) => Buffer.concat([Buffer.from(tag), word(data.length), data])

@@ -480,6 +480,35 @@ let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
             }
         | None -> `Null
       in
+      (* The run of failed turns behind a failing row: how many, and when it
+         began. The durable store keeps the count and not the start, so a
+         streak restored at registration has [since] null. [failing_since]
+         cannot say that: it also takes a heartbeat failure's start, so it
+         can carry a time while this streak's start is not known. Sent while
+         the phase is Running, when health reads failing. *)
+      let turn_failure_streak =
+        match registry_entry with
+        | Some
+            { Keeper_registry.phase = Running
+            ; turn_failure_streak = Some { count; since }
+            ; _
+            } ->
+          `Assoc
+            [ "count", `Int count
+            ; ( "since"
+              , match since with
+                | Some at -> `Float at
+                | None -> `Null )
+            ]
+        | Some { Keeper_registry.phase = Running; turn_failure_streak = None; _ }
+        | Some
+            { Keeper_registry.phase =
+                Offline | Draining | Paused | Stopped | Crashed | Restarting
+            ; turn_failure_streak = Some _ | None
+            ; _
+            }
+        | None -> `Null
+      in
       let recent_turns =
         Keeper_turn_pulse.recent_turns_json
           ~base_path:config.Workspace.base_path
@@ -553,6 +582,7 @@ let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
             ("operator_disposition", operator_disposition);
             ("operator_disposition_reason", operator_disposition_reason);
             ("failing_since", failing_since);
+            ("turn_failure_streak", turn_failure_streak);
             ("recent_turns", recent_turns);
             ("keepalive_running", `Bool keepalive_running);
             ("activation_mode", Keeper_activation_mode.to_yojson meta.activation_mode);

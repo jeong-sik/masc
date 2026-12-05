@@ -59,7 +59,10 @@ val board_reader_of
 (** D4 / #55931 access scopes for Keeper-scoped HTTP endpoints. *)
 type keeper_access_scope =
   | Private_read
-      (** Operator Keeper -> Admin session only; Person Keeper -> Owner-only
+      (** Operator Keeper -> Admin session, and every credential that holds
+          [CanReadState] ({!Auth_gate.holds}) when runtime.toml says
+          [operator_keepers = "everyone"] under [\[keeper_readers\]] (RFC
+          keeper-events-reach-their-readers D6). Person Keeper -> Owner-only
           (Admin DENIED); unregistered -> denied. *)
   | Private_mutate
       (** Operator Keeper -> Admin session only; Person Keeper -> Owner-only
@@ -89,6 +92,10 @@ val can_read_keeper_sandbox
   -> Auth_gate.authenticated
   -> keeper:string
   -> bool
+
+(** {!can_read_keeper_private} of the caller {!current} binds, as a function of
+    the Keeper's engine name. Without a bound caller it reads no Keeper. *)
+val current_private_reader : unit -> string -> bool
 
 (** Strips single-user auth headers and spoofable actor/token query parameters
     before passing an already {!Auth_gate}-authorized request to shared

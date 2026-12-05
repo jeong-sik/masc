@@ -1441,6 +1441,12 @@ let machine_configuration () = (runtime_state ()).machines
 let media_reader_declarations () = (runtime_state ()).media_readers
 let source_config () = (runtime_state ()).source_config
 
+let operator_keeper_readers () =
+  Option.map
+    (fun (config : Runtime_schema.config) -> config.operator_keeper_readers)
+    (source_config ())
+;;
+
 let get_default_runtime () = (runtime_state ()).default_runtime
 
 let get_runtimes () = (runtime_state ()).runtimes

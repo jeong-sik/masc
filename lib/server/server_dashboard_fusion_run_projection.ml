@@ -15,7 +15,8 @@ type detail =
 
 type lookup =
   | Found of detail
-  | Run_not_found
+  | Run_absent
+  | Run_hidden
 
 let detail_prefix = "/api/v1/dashboard/fusion-runs/"
 
@@ -32,9 +33,12 @@ let has_exact_fusion_origin ~run_id (post : Board.post) =
   | Some _ | None -> false
 ;;
 
-let find ~reader ~registry ~run_id =
+(* RFC keeper-events-reach-their-readers D6: a run is shown only to a caller
+   who reads its Keeper with [Private_read]. *)
+let find ~reader ~reads_keeper ~registry ~run_id =
   match Fusion_run_registry.get registry ~run_id with
-  | None -> Run_not_found
+  | None -> Run_absent
+  | Some run when not (reads_keeper run.Fusion_run_registry.keeper) -> Run_hidden
   | Some run ->
     let post =
       match Board_dispatch.find_post_by_run_id ~reader ~run_id with
@@ -103,18 +107,26 @@ let replay_to_yojson = function
         ]
 ;;
 
-let list_response ~reader ~generated_at ~registry =
+let list_response ~reader ~reads_keeper ~generated_at ~registry =
   let runs = Fusion_run_registry.list_runs registry in
+  (* [historical_evidence] reads the Board by [reader]'s rule and takes every
+     retained run: a run the registry still holds is not historical, whoever
+     may read its Keeper. *)
+  let readable =
+    List.filter (fun (run : Fusion_run_registry.run) -> reads_keeper run.keeper) runs
+  in
   `Assoc
     [ "generated_at", `String generated_at
-    ; "replay", replay_to_yojson (Fusion_run_registry.replay_status registry)
+    ; (* The replay counts are the registry's, summed over every Keeper. They
+         carry no Keeper's content, so every reader gets them. *)
+      "replay", replay_to_yojson (Fusion_run_registry.replay_status registry)
     ; "historical_evidence", `List (historical_evidence ~reader ~runs)
-    ; "count", `Int (List.length runs)
-    ; "runs", `List (List.map Fusion_run_registry.run_to_yojson runs)
+    ; "count", `Int (List.length readable)
+    ; "runs", `List (List.map Fusion_run_registry.run_to_yojson readable)
     ]
 ;;
 
-let detail_response ~reader ~generated_at ~registry ~path =
+let detail_response ~reader ~reads_keeper ~generated_at ~registry ~path =
   match Server_utils.extract_path_param ~prefix:detail_prefix path with
   | None -> `Bad_request, `Assoc [ "error", `String "run_id is required" ]
   | Some encoded_run_id ->
@@ -122,16 +134,24 @@ let detail_response ~reader ~generated_at ~registry ~path =
     if String.equal (String.trim run_id) ""
     then `Bad_request, `Assoc [ "error", `String "run_id is required" ]
     else
-      match find ~reader ~registry ~run_id with
-      | Run_not_found ->
+      let not_found historical_evidence =
         ( `Not_found
         , `Assoc
             [ "error", `String ("no retained fusion run named " ^ run_id)
-            ; "historical_evidence",
-                (match Board_dispatch.find_post_by_run_id ~reader ~run_id with
-                 | Some post when has_exact_fusion_origin ~run_id post ->
-                     historical_reference post run_id
-                 | Some _ | None -> `Null)
+            ; "historical_evidence", historical_evidence
             ] )
+      in
+      match find ~reader ~reads_keeper ~registry ~run_id with
+      | Run_absent ->
+        not_found
+          (match Board_dispatch.find_post_by_run_id ~reader ~run_id with
+           | Some post when has_exact_fusion_origin ~run_id post ->
+               historical_reference post run_id
+           | Some _ | None -> `Null)
+      | Run_hidden ->
+        (* Answered as a run the registry does not hold and the Board never
+           recorded. A Board reference here would show that the run exists,
+           and the list leaves it out of the historical evidence too. *)
+        not_found `Null
       | Found detail -> `OK, to_yojson ~generated_at detail
 ;;

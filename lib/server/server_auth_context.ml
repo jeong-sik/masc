@@ -104,9 +104,26 @@ type keeper_access_scope =
   | Sandbox_or_stop
   | Operator_admin
 
+(* RFC keeper-events-reach-their-readers D6: the shared pool is every
+   credential that holds [CanReadState]; a PAT also needs [Read_state] in its
+   scope. Operator Keepers are in the pool when the published runtime.toml
+   says [keeper_readers] operator_keepers = "everyone". With no published
+   configuration they are not. *)
+let in_operator_keeper_pool caller =
+  match Runtime.operator_keeper_readers () with
+  | Some Runtime_keeper_readers.Everyone ->
+    (match Auth_gate.holds caller Masc_domain.CanReadState with
+     | Ok (_ : Auth_gate.allowed) -> true
+     | Error (_ : Auth_gate.reason) -> false)
+  | Some Runtime_keeper_readers.Admins | None -> false
+;;
+
 let check_keeper_access ~state ~caller ~scope ~keeper =
   match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
-  | Some Authz_keeper_state.Operator -> is_admin_session caller
+  | Some Authz_keeper_state.Operator ->
+    (match scope with
+     | Private_read -> is_admin_session caller || in_operator_keeper_pool caller
+     | Private_mutate | Sandbox_or_stop | Operator_admin -> is_admin_session caller)
   | Some (Authz_keeper_state.Person (owner, (_ : Authz_types.Keeper_id.t))) ->
     (match scope with
      | Private_read | Private_mutate -> caller_owns_person_keeper caller owner
@@ -121,6 +138,12 @@ let can_read_keeper_private ~state caller ~keeper =
 
 let can_read_keeper_sandbox ~state caller ~keeper =
   check_keeper_access ~state ~caller ~scope:Sandbox_or_stop ~keeper
+;;
+
+let current_private_reader () =
+  match current () with
+  | Some { caller; state } -> fun keeper -> can_read_keeper_private ~state caller ~keeper
+  | None -> fun (_ : string) -> false
 ;;
 
 let strip_single_user_auth_headers (request : Httpun.Request.t) =

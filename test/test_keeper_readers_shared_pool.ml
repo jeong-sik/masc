@@ -1,0 +1,487 @@
+(* RFC keeper-events-reach-their-readers D6: runtime.toml [keeper_readers]
+   operator_keepers decides who besides an Admin session reads an Operator
+   Keeper's private records. The value comes from the binary when the
+   installation has no table, rides on the published runtime configuration,
+   and an editor save that names an unknown value is refused. Reading is all
+   the pool gets: sending a turn and stopping stay with Admin sessions. *)
+
+open Alcotest
+module Readers = Runtime_keeper_readers
+module Ctx = Server_auth_context
+
+(* The dashboard routes below answer only a server that finished starting. *)
+let () = Masc.Server_startup_state.mark_state_ready () |> Result.get_ok
+
+(* The route test registers a fusion run in the process-wide registry. The
+   registry can be installed once per process and never swapped back, so this
+   executable installs a fresh one before any test runs: the run lives only in
+   a registry this file owns. *)
+let () =
+  match Fusion_run_registry.install_global (Fusion_run_registry.create ()) with
+  | Ok () -> ()
+  | Error Fusion_run_registry.Already_installed ->
+    failwith "a fusion run registry was installed before this test module started"
+
+let readers = testable Readers.pp_operator_keepers Readers.equal_operator_keepers
+let operator_keeper = "operator-pool-fixture"
+let chat_path = "/api/v1/keepers/" ^ operator_keeper ^ "/chat/history"
+
+let write path text = Out_channel.with_open_bin path (fun channel -> output_string channel text)
+let read path = In_channel.with_open_bin path In_channel.input_all
+
+let rec remove_tree path =
+  match (Unix.lstat path).Unix.st_kind with
+  | Unix.S_DIR ->
+    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
+    Unix.rmdir path
+  | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
+    Unix.unlink path
+;;
+
+let keeper_readers value = Printf.sprintf "[keeper_readers]\noperator_keepers = %S\n" value
+
+(* The runtime of test_runtime_media_reader_publication: the loader accepts
+   it and no provider is started. *)
+let model_catalog =
+  {|[[models]]
+model_id = "sample"
+provider_name = "local"
+base = "openai_chat"
+max_context_tokens = 1024
+|}
+
+let runtime_config =
+  {|[providers.local]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1/v1"
+[models.sample]
+api-name = "sample"
+max-context = 1024
+[local.sample]
+[runtime]
+default = "local.sample"
+|}
+
+let with_runtime use =
+  let previous_runtime = Runtime.For_testing.snapshot () in
+  let previous_startup = Runtime_startup_state.get () in
+  let previous_policy = Runtime_typesafeai_policy.current () in
+  let previous_catalog = Llm_provider.Catalog_snapshot.current () in
+  let base = Filename.temp_dir "keeper-readers-" "" in
+  Fun.protect ~finally:(fun () ->
+    Llm_provider.Catalog_snapshot.publish previous_catalog;
+    Runtime.For_testing.restore previous_runtime;
+    Runtime_startup_state.set previous_startup;
+    Runtime_typesafeai_policy.publish previous_policy;
+    remove_tree base) @@ fun () ->
+  let state_dir = Filename.concat base ".masc" in
+  Unix.mkdir state_dir 0o700;
+  let config_dir = Filename.concat state_dir "config" in
+  Unix.mkdir config_dir 0o700;
+  let path = Filename.concat config_dir "runtime.toml" in
+  let catalog_path = Filename.concat base "model-catalog.toml" in
+  write catalog_path model_catalog;
+  let models = match Llm_provider.Model_catalog.load_file catalog_path with
+    | Ok models -> models
+    | Error detail -> failf "fixture catalog: %s" detail in
+  Llm_provider.Catalog_snapshot.publish
+    (Masc_test_deps.admit_catalogs ~models:(Some models) ~providers:None);
+  Masc_test_deps.with_process_env Runtime.agent_core_model_catalog_env_var_name None @@ fun () ->
+  Masc_test_deps.with_process_env "MASC_BASE_PATH" (Some base) @@ fun () ->
+  use path
+;;
+
+let publish path text =
+  write path text;
+  match Runtime.init_default ~config_path:path with
+  | Ok () -> ()
+  | Error detail -> failf "runtime publication: %s" detail
+;;
+
+let published () = Runtime.operator_keeper_readers ()
+
+let parse text =
+  match Otoml.Parser.from_string_result text with
+  | Ok toml -> Readers.parse toml
+  | Error message -> failf "fixture TOML: %s" message
+;;
+
+let test_the_binary_carries_admins () =
+  (match Embedded_config.read Config_dir_resolver.runtime_toml_filename with
+   | None -> fail "the binary carries no runtime.toml"
+   | Some text ->
+     check (result readers string) "the repository runtime.toml says admins"
+       (Ok Readers.Admins) (parse text));
+  check (result readers string) "a file without the table reads the binary's value"
+    (Ok Readers.Admins) (parse runtime_config)
+;;
+
+let test_values_and_refusals () =
+  check (result readers string) "everyone" (Ok Readers.Everyone) (parse (keeper_readers "everyone"));
+  check (result readers string) "admins" (Ok Readers.Admins) (parse (keeper_readers "admins"));
+  List.iter
+    (fun (label, text) -> check bool label true (Result.is_error (parse text)))
+    [ "an unknown value", keeper_readers "all"
+    ; "a value that is not a string", "[keeper_readers]\noperator_keepers = true\n"
+    ; "a table without the value", "[keeper_readers]\n"
+    ; "a key the table does not know", keeper_readers "admins" ^ "person_keepers = \"everyone\"\n"
+    ; "a value in place of the table", "keeper_readers = \"everyone\"\n"
+    ];
+  match Runtime_toml.parse_string (runtime_config ^ keeper_readers "all") with
+  | Ok (_ : Runtime_schema.config) -> fail "the runtime loader took an unknown value"
+  | Error errors ->
+    check bool "the runtime loader names the table" true
+      (List.exists
+         (fun (error : Runtime_toml.parse_error) -> String.equal error.path "keeper_readers")
+         errors)
+;;
+
+let test_a_load_publishes_and_a_save_checks () =
+  with_runtime @@ fun path ->
+  Runtime.enter_setup_required ~reason:Runtime_startup_state.Config_missing ();
+  check (option readers) "nothing published, no value" None (published ());
+  publish path runtime_config;
+  check (option readers) "a file without the table publishes the binary's value"
+    (Some Readers.Admins) (published ());
+  publish path (runtime_config ^ keeper_readers "everyone");
+  check (option readers) "a load publishes the file's value" (Some Readers.Everyone) (published ());
+  (match Runtime.save_config_text ~runtime_config_path:path (runtime_config ^ keeper_readers "admins") with
+   | Ok (_ : Runtime.config_commit_receipt) -> ()
+   | Error detail -> failf "runtime save: %s" detail);
+  check (option readers) "a save publishes without a restart" (Some Readers.Admins) (published ());
+  let saved = read path in
+  (match Runtime.save_config_text ~runtime_config_path:path (runtime_config ^ keeper_readers "all") with
+   | Ok (_ : Runtime.config_commit_receipt) -> fail "a save with an unknown value was taken"
+   | Error (_ : string) -> ());
+  check string "a refused save leaves the file" saved (read path);
+  check (option readers) "a refused save leaves the published value" (Some Readers.Admins) (published ());
+  write path (runtime_config ^ keeper_readers "all");
+  check bool "a hand-written unknown value fails the next load" true
+    (Result.is_error (Runtime.init_default ~config_path:path));
+  check (option readers) "a failed load leaves the published value" (Some Readers.Admins) (published ())
+;;
+
+let loopback () =
+  match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
+  | Ok authority -> authority
+  | Error `Malformed -> fail "loopback request authority"
+;;
+
+(* The decision the Keeper routes make before their handler runs. *)
+let decide ?(meth = `GET) ~scope headers =
+  let request = Httpun.Request.create ~headers:(Httpun.Headers.of_list headers) meth chat_path in
+  Server_request_authority.with_current (loopback ()) (fun () ->
+    Server_auth_gate_wrappers.decide_keeper_subpath ~scope ~keeper:operator_keeper request)
+;;
+
+let admits ?meth ~scope headers =
+  match decide ?meth ~scope headers with
+  | Ok ((_ : Masc.Auth_gate.authenticated), (_ : Authz_state.t)) -> true
+  | Error (_ : Server_auth_gate_wrappers.keeper_access_refusal) -> false
+;;
+
+type publication =
+  | Nothing_published
+  | Published of string  (** appended to the runtime as written *)
+
+let publish_or_clear path = function
+  | Nothing_published -> Runtime.enter_setup_required ~reason:Runtime_startup_state.Config_missing ()
+  | Published table -> publish path (runtime_config ^ table)
+;;
+
+(* The runtime configuration is published before the account fixture starts,
+   as the server loads runtime.toml before it serves a request. *)
+let with_pool publication use =
+  with_runtime @@ fun path ->
+  publish_or_clear path publication;
+  Masc_test_rbac_fixture.with_fixture_eio ~operator_keepers:[ operator_keeper ] use
+;;
+
+let reads = admits ~scope:Ctx.Private_read
+
+let test_with_nothing_published_only_the_admin_session_reads () =
+  with_pool Nothing_published (fun fx ->
+    check (option readers) "nothing is published" None (published ());
+    check bool "the Admin session reads" true (reads (Masc_test_rbac_fixture.admin_headers fx));
+    check bool "a Member session does not read" false
+      (reads (Masc_test_rbac_fixture.worker_headers fx));
+    check bool "a service credential does not read" false
+      (reads (Masc_test_rbac_fixture.service_headers fx.service_credential)))
+;;
+
+let test_a_member_reads_an_operator_keeper_only_with_everyone () =
+  with_pool (Published (keeper_readers "admins")) (fun fx ->
+    check bool "admins: the Admin session reads" true
+      (reads (Masc_test_rbac_fixture.admin_headers fx));
+    check bool "admins: a Member session does not read" false
+      (reads (Masc_test_rbac_fixture.worker_headers fx));
+    check bool "admins: a Member PAT does not read" false
+      (reads (Masc_test_rbac_fixture.pat_headers fx.worker_pat));
+    check bool "admins: an Admin PAT does not read" false
+      (reads (Masc_test_rbac_fixture.pat_headers fx.admin_pat));
+    check bool "admins: a service credential does not read" false
+      (reads (Masc_test_rbac_fixture.service_headers fx.service_credential)));
+  with_pool (Published (keeper_readers "everyone")) (fun fx ->
+    check bool "everyone: the Admin session reads" true
+      (reads (Masc_test_rbac_fixture.admin_headers fx));
+    check bool "everyone: a Member session reads" true
+      (reads (Masc_test_rbac_fixture.worker_headers fx));
+    check bool "everyone: a Member PAT with Read_state reads" true
+      (reads (Masc_test_rbac_fixture.pat_headers fx.worker_pat));
+    check bool "everyone: an Admin PAT with Read_state reads" true
+      (reads (Masc_test_rbac_fixture.pat_headers fx.admin_pat));
+    check bool "everyone: a service credential reads" true
+      (reads (Masc_test_rbac_fixture.service_headers fx.service_credential));
+    check bool "everyone: a Player session does not read" false
+      (reads (Masc_test_rbac_fixture.player_session_headers fx));
+    check bool "everyone: a Player credential does not read" false
+      (reads (Masc_test_rbac_fixture.player_credential_headers fx.player_credential));
+    let member = Masc_test_rbac_fixture.worker_headers ~unsafe:true fx in
+    let admin = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+    check bool "everyone: a Member does not send a turn" false
+      (admits ~meth:`POST ~scope:Ctx.Private_mutate member);
+    check bool "everyone: a Member does not stop the Keeper" false
+      (admits ~meth:`POST ~scope:Ctx.Sandbox_or_stop member);
+    check bool "everyone: the Admin session still sends a turn" true
+      (admits ~meth:`POST ~scope:Ctx.Private_mutate admin));
+  with_pool (Published "") (fun fx ->
+    check bool "no table: the binary's admins keeps a Member out" false
+      (reads (Masc_test_rbac_fixture.worker_headers fx)))
+;;
+
+let test_a_pat_without_read_state_stays_outside_the_pool () =
+  with_pool (Published (keeper_readers "everyone")) @@ fun fx ->
+  match decide ~scope:Ctx.Private_read (Masc_test_rbac_fixture.pat_headers fx.worker_pat) with
+  | Error (_ : Server_auth_gate_wrappers.keeper_access_refusal) ->
+    fail "the Member PAT with every effect was refused"
+  | Ok (caller, state) ->
+    let reads_with (who : Masc.Auth_gate.authenticated) =
+      Ctx.can_read_keeper_private ~state who ~keeper:operator_keeper
+    in
+    let without_read_state =
+      { caller with
+        Masc.Auth_gate.pat_binding =
+          Authz_types.Pat_binding.Pat
+            { Authz_types.Pat_scope.scope =
+                { Authz_types.Authorization_scope.all with
+                  allowed_effects =
+                    Authz_types.Effect_scope.only
+                      (Authz_types.Effect.Set.singleton Authz_types.Effect.Use_tool)
+                }
+            ; expires_at = None
+            }
+      }
+    in
+    check bool "the PAT that holds Read_state reads" true (reads_with caller);
+    check bool "the same PAT without Read_state does not" false (reads_with without_read_state)
+;;
+
+(* A Player never reaches the pool through a route: the gate's Read_auth
+   refuses it first. The judgment itself must refuse one too, so a Player
+   caller is judged directly. *)
+let test_a_player_stays_outside_the_pool () =
+  with_pool (Published (keeper_readers "everyone")) @@ fun fx ->
+  match decide ~scope:Ctx.Private_read (Masc_test_rbac_fixture.worker_headers fx) with
+  | Error (_ : Server_auth_gate_wrappers.keeper_access_refusal) ->
+    fail "the Member session was refused under everyone"
+  | Ok (member, state) ->
+    let reads_with (who : Masc.Auth_gate.authenticated) =
+      Ctx.can_read_keeper_private ~state who ~keeper:operator_keeper
+    in
+    let player =
+      { member with
+        Masc.Auth_gate.principal = Authz_types.Principal.Human fx.player_user_id
+      ; role = Masc_domain.Player
+      }
+    in
+    check bool "the Member session reads" true (reads_with member);
+    check bool "a Player caller does not" false (reads_with player)
+;;
+
+(* The routes judge with the caller the request binds: a route that read for
+   everyone would show a Member the Operator Keeper's run and projection under
+   "admins". *)
+let fusion_run_id = "operator-pool-run"
+
+let keeper_meta name =
+  match
+    Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String name; "trace_id", `String ("trace-" ^ name) ])
+  with
+  | Ok meta -> meta
+  | Error detail -> failf "meta fixture %s: %s" name detail
+;;
+
+(* One GET through [router] over an HTTP/1 connection: the status and the JSON
+   body. The request names no encoding, so the body is plain JSON. *)
+let get_json ~router ~headers path =
+  Server_request_authority.with_current (loopback ()) (fun () ->
+    let output = Buffer.create 1024 in
+    let connection =
+      Httpun.Server_connection.create (fun reqd ->
+        Masc.Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd)
+          (Masc.Http_reqd.of_httpun reqd))
+    in
+    let raw_request =
+      Printf.sprintf "GET %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Length: 0\r\n\r\n" path
+        (String.concat "" (List.map (fun (name, value) -> name ^ ": " ^ value ^ "\r\n") headers))
+    in
+    let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request in
+    ignore
+      (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input)
+       : int);
+    let rec drain () =
+      match Httpun.Server_connection.next_write_operation connection with
+      | `Write iovecs ->
+        let written =
+          List.fold_left
+            (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
+               Buffer.add_string output (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+               total + iov.len)
+            0
+            iovecs
+        in
+        Httpun.Server_connection.report_write_result connection (`Ok written);
+        drain ()
+      | `Yield | `Close _ -> ()
+    in
+    drain ();
+    let raw = Buffer.contents output in
+    let status = int_of_string (List.nth (String.split_on_char ' ' raw) 1) in
+    let rec body_start index =
+      if index + 4 > String.length raw
+      then failf "no HTTP body: %s" raw
+      else if String.equal (String.sub raw index 4) "\r\n\r\n"
+      then index + 4
+      else body_start (index + 1)
+    in
+    let start = body_start 0 in
+    status, Yojson.Safe.from_string (String.sub raw start (String.length raw - start)))
+;;
+
+(* The dashboard and Keeper routes over a workspace whose registry holds the
+   Operator Keeper, with the runtime configuration published first. *)
+let with_routes publication use =
+  with_runtime @@ fun path ->
+  publish_or_clear path publication;
+  Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
+  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
+  let base_path = Filename.temp_dir "keeper-readers-routes-" "" in
+  let previous_state = Server_auth.For_testing.snapshot_server_state () in
+  Config_dir_resolver.reset ();
+  Fun.protect
+    ~finally:(fun () ->
+      Server_auth.For_testing.restore_server_state previous_state;
+      Config_dir_resolver.reset ();
+      Masc.Board_dispatch.reset_for_test ();
+      Masc.Board.reset_global_for_test ();
+      Fs_compat.clear_fs ();
+      remove_tree base_path)
+    (fun () ->
+       Eio_main.run @@ fun env ->
+       Fs_compat.set_fs (Eio.Stdenv.fs env);
+       Eio.Switch.run @@ fun sw ->
+       Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ operator_keeper ]
+       @@ fun fx ->
+       let state = Masc.Mcp_server.For_testing.create_state ~base_path in
+       let config = Masc.Mcp_server.workspace_config state in
+       ignore (Masc.Workspace.init config ~agent_name:None : string);
+       Server_auth.For_testing.restore_server_state (Some state);
+       let workspace = config.Masc.Workspace.base_path in
+       Masc.Board.reset_global_for_test ();
+       Masc.Board_dispatch.reset_for_test ();
+       Result.get_ok
+         (Masc.Board_dispatch.init_jsonl ~base_path:workspace
+            ~recipient_lookup:Masc.Recipient_lookup.none_declared ());
+       Fun.protect
+         ~finally:(fun () ->
+           Masc.Keeper_registry.For_testing.unregister ~base_path:workspace operator_keeper)
+         (fun () ->
+            ignore
+              (Masc.Keeper_registry.For_testing.register ~base_path:workspace operator_keeper
+                 (keeper_meta operator_keeper)
+               : Masc.Keeper_registry.registry_entry);
+            let clock = Eio.Stdenv.clock env in
+            let router =
+              Masc.Http_server_eio.Router.create ()
+              |> Server_routes_http_routes_dashboard.add_routes ~sw ~clock
+              |> Server_routes_http_routes_keepers.add_routes ~sw ~clock
+            in
+            use ~router fx))
+;;
+
+let test_the_routes_read_with_the_request_caller () =
+  Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id:fusion_run_id
+    ~keeper:operator_keeper ~preset:"test" ~roster:Fusion_types.preset_roster
+    ~topology:Fusion_types.Simple ~started_at:1.0;
+  let listed_runs ~router headers =
+    let status, body = get_json ~router ~headers "/api/v1/dashboard/fusion-runs" in
+    check int "the fusion run list answers" 200 status;
+    Yojson.Safe.Util.(
+      body |> member "runs" |> to_list |> List.map (fun run -> run |> member "run_id" |> to_string))
+  in
+  let run_status ~router headers =
+    fst (get_json ~router ~headers ("/api/v1/dashboard/fusion-runs/" ^ fusion_run_id))
+  in
+  (* Whether the Operator Keeper's fleet composite row carries its secret
+     projection. *)
+  let keeps_projection ~router headers =
+    let status, body = get_json ~router ~headers "/api/v1/keepers/composite" in
+    check int "the fleet composite answers" 200 status;
+    let rows = Yojson.Safe.Util.(body |> member "snapshots" |> to_list) in
+    match
+      List.find_map
+        (function
+          | `Assoc fields when List.assoc_opt "keeper" fields = Some (`String operator_keeper) ->
+            Some (List.mem_assoc "secret_projection" fields)
+          | (_ : Yojson.Safe.t) -> None)
+        rows
+    with
+    | Some keeps -> keeps
+    | None -> fail "the fleet composite has no row for the Operator Keeper"
+  in
+  with_routes (Published (keeper_readers "admins")) (fun ~router fx ->
+    let admin = Masc_test_rbac_fixture.admin_headers fx in
+    let member = Masc_test_rbac_fixture.worker_headers fx in
+    check (list string) "admins: the Admin session lists the run" [ fusion_run_id ]
+      (listed_runs ~router admin);
+    check int "admins: the Admin session reads the run" 200 (run_status ~router admin);
+    check bool "admins: the Admin session's row keeps the projection" true
+      (keeps_projection ~router admin);
+    check (list string) "admins: a Member lists no run" [] (listed_runs ~router member);
+    check int "admins: a Member does not find the run" 404 (run_status ~router member);
+    check bool "admins: a Member's row has no projection" false (keeps_projection ~router member));
+  with_routes (Published (keeper_readers "everyone")) (fun ~router fx ->
+    let member = Masc_test_rbac_fixture.worker_headers fx in
+    check (list string) "everyone: a Member lists the run" [ fusion_run_id ]
+      (listed_runs ~router member);
+    check int "everyone: a Member reads the run" 200 (run_status ~router member);
+    check bool "everyone: a Member's row keeps the projection" true
+      (keeps_projection ~router member))
+;;
+
+let () =
+  run
+    "keeper_readers_shared_pool"
+    [ ( "setting"
+      , [ test_case "the binary carries admins" `Quick test_the_binary_carries_admins
+        ; test_case "values and refusals" `Quick test_values_and_refusals
+        ; test_case "a load publishes and a save checks" `Quick
+            test_a_load_publishes_and_a_save_checks
+        ] )
+    ; ( "pool"
+      , [ test_case "with nothing published only the Admin session reads" `Quick
+            test_with_nothing_published_only_the_admin_session_reads
+        ; test_case "a Member reads an Operator Keeper only with everyone" `Quick
+            test_a_member_reads_an_operator_keeper_only_with_everyone
+        ; test_case "a PAT without Read_state stays outside the pool" `Quick
+            test_a_pat_without_read_state_stays_outside_the_pool
+        ; test_case "a Player stays outside the pool" `Quick
+            test_a_player_stays_outside_the_pool
+        ] )
+    ; ( "routes"
+      , [ test_case "the routes read with the request's caller" `Quick
+            test_the_routes_read_with_the_request_caller
+        ] )
+    ]
+;;

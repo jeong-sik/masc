@@ -820,6 +820,10 @@ type config =
     (** MSX and DOS activity from the same TOML snapshot. *)
   ; typesafeai : typesafeai
     (** [\[typesafeai\]] -- see {!typesafeai}. Absent is {!default_typesafeai}. *)
+  ; operator_keeper_readers : Runtime_keeper_readers.operator_keepers
+    (** [\[keeper_readers\] operator_keepers] -- who reads an Operator Keeper
+        besides an Admin session. Absent is the value of the runtime.toml the
+        binary carries (see {!Runtime_keeper_readers}). *)
   ; egress_allowlists : Egress_allowlist.t list
     (** [\[egress.keepers.<name>\]] — what a keeper in the policy lane may
         reach. Beside the endpoint registry rather than in the

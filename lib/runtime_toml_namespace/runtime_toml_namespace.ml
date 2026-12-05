@@ -11,6 +11,7 @@ type t =
   | Skills
   | Fusion
   | Board
+  | Keeper_readers
   | Voice
   | Tui
   | Slack
@@ -51,6 +52,7 @@ let key = function
   | Skills -> "skills"
   | Fusion -> "fusion"
   | Board -> "board"
+  | Keeper_readers -> "keeper_readers"
   | Voice -> "voice"
   | Tui -> "tui"
   | Slack -> "slack"

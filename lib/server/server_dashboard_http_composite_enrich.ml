@@ -1,6 +1,9 @@
 open Server_dashboard_http_composite_claims
 open Server_dashboard_http_composite_recommendations
 
+let keeper_field = "keeper"
+let secret_projection_field = "secret_projection"
+let snapshots_field = "snapshots"
 
 let enrich_composite_snapshot_json
       ~(config : Workspace.config)
@@ -14,7 +17,7 @@ let enrich_composite_snapshot_json
       List.filter
         (fun (name, _) ->
            not
-             (String.equal name "keeper"
+             (String.equal name keeper_field
               || String.equal name "execution"
               || String.equal name "activation_readiness"
               || String.equal name "runtime_attention"
@@ -36,12 +39,12 @@ let enrich_composite_snapshot_json
     in
     `Assoc
       (fields
-       @ [ "keeper", `String keeper_name
+       @ [ keeper_field, `String keeper_name
          ; "activation_readiness", keeper_activation_readiness_json entry.meta
          ; "execution", execution
          ; "runtime_attention", runtime_attention
          ; "recommended_actions", recommended_actions
-         ; "secret_projection", secret_projection
+         ; secret_projection_field, secret_projection
          ])
   | other -> other
 ;;
@@ -56,7 +59,39 @@ let dashboard_keeper_composite_json
   |> enrich_composite_snapshot_json ~config entry
 ;;
 
-let dashboard_fleet_composite_json ~(config : Workspace.config) () : Yojson.Safe.t =
+(* RFC keeper-events-reach-their-readers D6: a row's [secret_projection] goes
+   only to a caller who reads that Keeper with [Private_read]. A row without a
+   Keeper name loses it too. *)
+let fleet_composite_for_reader ~reads_keeper envelope =
+  let row = function
+    | `Assoc fields ->
+      let readable =
+        match List.assoc_opt keeper_field fields with
+        | Some (`String keeper) -> reads_keeper keeper
+        | Some (_ : Yojson.Safe.t) | None -> false
+      in
+      if readable
+      then `Assoc fields
+      else
+        `Assoc
+          (List.filter
+             (fun (name, (_ : Yojson.Safe.t)) -> not (String.equal name secret_projection_field))
+             fields)
+    | other -> other
+  in
+  match envelope with
+  | `Assoc fields ->
+    `Assoc
+      (List.map
+         (fun (name, value) ->
+            match value with
+            | `List rows when String.equal name snapshots_field -> name, `List (List.map row rows)
+            | other -> name, other)
+         fields)
+  | other -> other
+;;
+
+let dashboard_fleet_composite_json ~(config : Workspace.config) ~reads_keeper () : Yojson.Safe.t =
   (* Cache the fleet-composite envelope so each dashboard read does not re-run
      the sequential [List.map] over keepers. Every [dashboard_keeper_composite_json]
      reaches [Keeper_secret_projection.dashboard_status_json], a synchronous disk
@@ -86,6 +121,9 @@ let dashboard_fleet_composite_json ~(config : Workspace.config) () : Yojson.Safe
            schema FleetCompositeSnapshotSchema declares generated_at: number(). *)
         [ "generated_at", `Float (Unix.gettimeofday ())  (* NDT-OK: compute-time wall-clock; envelope SWR-cached per-TTL; HTTP response surface, not replayable *)
         ; "count", `Int (List.length snapshots)
-        ; "snapshots", `List snapshots
+        ; snapshots_field, `List snapshots
         ]))
+  (* The envelope above is cached for every caller; each call trims its own
+     copy for its reader. *)
+  |> fleet_composite_for_reader ~reads_keeper
 ;;

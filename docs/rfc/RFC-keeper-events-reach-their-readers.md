@@ -343,6 +343,13 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - Keeper GET 길. 이 길은 `Private_read` 로만 판정한다(`lib/server/server_routes_http_routes_keepers.ml:263`). 그래서 `CanAdmin` 표(`lib/server/server_dashboard_http_keeper_get_route.ml:124`)의 raw trace, 프롬프트 캡처, 도구 호출과 결과, 기억 기록도 풀에 열린다.
   - 셸 출력(`/api/v1/dashboard/execute-output/:keeper`, `lib/server/server_routes_http_routes_dashboard.ml:146`).
 - 도구 결과에 비밀값이 섞이면 풀 전체가 본다. 설정 주석, 사람 Keeper 스위치 설명, changelog 에 이것을 적는다.
+- Keeper composite 의 `secret_projection` 도 같은 판정을 따른다. 이 칸은 비밀값 없이 env 이름과 비밀 폴더·파일 mount 경로를 싣는다(`lib/keeper/keeper_secret_projection.ml:420`). 여러 Keeper 를 한 번에 싣는 fleet composite(`/api/v1/keepers/composite`)는 부른 사람이 `Private_read` 로 읽지 못하는 Keeper 의 이 칸을 뺀다. 운영자가 정했다(2026-12-04).
+- fusion run 목록과 상세(`/api/v1/dashboard/fusion-runs`)도 같은 판정을 따른다. 운영자가 정했다(2026-12-04).
+  - 부른 사람이 `Private_read` 로 읽지 못하는 Keeper 의 run 은 목록에 없다.
+  - 그런 run 의 상세는 registry 에 없는 run 과 같은 404 로 답한다. 보드 기록은 붙이지 않는다(`lib/server/server_dashboard_fusion_run_projection.ml`).
+  - 목록도 registry 에 남은 run 의 보드 기록을 지난 기록으로 싣지 않는다. 그래서 목록과 상세가 같은 답을 한다.
+  - registry 에 없는 지난 run 의 보드 기록은 보드 규칙을 따른다.
+  - 목록의 replay 수(읽은 줄, 깨진 줄, 버린 run)는 모든 Keeper 를 합친 수다. Keeper 의 내용이 없어서 모두에게 그대로 보인다.
 
 #### 운영자 Keeper — 설치 설정
 
@@ -359,12 +366,12 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - 코드에는 기본값이 없다.
 - runtime 설정을 실을 때 같이 싣는다. `typesafeai`, `admission_allowances`, `official_client_seats` 를 싣는 자리다(`set_loaded`, `lib/runtime/runtime.ml:1104`).
   - 편집기로 저장하면 저장 함수가 검사한 설정을 `set_loaded` 로 다시 싣는다(`commit_config_text_locked_attempt`, `lib/runtime/runtime.ml:3129`). 다시 띄우지 않아도 판정이 바뀐다.
-  - 손으로 고친 파일은 다시 띄울 때 읽는다. 서버는 손으로 고친 것을 알아채지 못한다(`lib/server/server_runtime_config_broadcast.mli:17`).
+  - 손으로 쓴 값은 다시 띄울 때 실린다. 편집기, setup 같은 곳이 다음에 runtime.toml 을 저장할 때도 실린다. 서버는 손으로 고친 것을 알아채지 못한다(`lib/server/server_runtime_config_broadcast.mli:17`).
   - 판정은 실린 값을 읽는다. 파일을 읽지 않는다(D2).
 - 모르는 값은 싣지 않는다.
-  - runtime 설정 파서는 모르는 절을 그냥 둔다(`lib/runtime/runtime_toml.ml:7`). 그래서 이 절은 따로 읽는다.
-  - 저장 검사(`validate_save_text`, `lib/runtime/runtime.ml:2569`)가 이 절을 읽는다. 모르는 값이면 편집기 저장이 실패한다.
-  - 손으로 쓴 모르는 값은 다시 띄울 때 runtime 설정을 싣지 못하게 한다. 다른 절의 잘못된 값과 같다.
+  - runtime.toml 을 읽을 때마다 이 절도 읽는다. 설정 파서가 이 절을 `Runtime_keeper_readers.parse` 에 맡긴다(`lib/runtime/runtime_toml.ml`).
+  - 모르는 값이면 그 읽기가 실패한다. 다른 절의 잘못된 값과 같다. 손으로 잘못 쓴 값은 `Runtime_toml` 을 거쳐 runtime.toml 을 읽는 곳을 모두 실패시킨다. 파일을 Otoml 로 따로 읽는 곳(`lib/board_tool_adapter/board_tool_handlers.ml`, `lib/fusion/fusion_config_loader.ml`)은 이 절을 보지 않는다.
+  - 편집기 저장도 같은 읽기로 검사한다(`validate_save_text`). 모르는 값이면 저장이 실패하고 실린 값은 그대로다.
 
 #### 사람 Keeper — 주인이 넣는다
 
@@ -485,7 +492,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 | 2 | 보내는 곳이 모두 주제를 단다. 옛 보내기 함수와 옛 훅 타입을 지운다. 데이터셋 사건이 주제를 고른다 | `Sse.broadcast*` 를 부르는 41개 파일과 훅을 부르는 곳 | `test/test_server_login_http.ml` 의 Observer·Presence 세션 시험 |
 | 3 | 브리지가 주제로 거른다. 이름 목록, `event_keeper_name_of`, `Account_observers` 를 지운다 | `lib/sse.{ml,mli}`, 브리지, 사람 Keeper 미리보기 턴 | `check_sse` 표 |
 | 4 | 운영 보기는 운영자 Keeper 행에만 사적인 칸을 싣는다. 실행 화면 행은 싣지 않는다(D5) | `lib/operator/operator_view_private_fields.{ml,mli}`(새 파일), `lib/operator/operator_control_snapshot.ml`, `lib/operator/operator_control_snapshot_tool_audit.{ml,mli}`, `lib/dashboard/dashboard_execution_builders.ml` | `test/test_server_dashboard_operator_snapshot_flow.ml`(Admin 의 `/api/v1/operator` 와 SSE 로 내는 요약), `test/test_dashboard_continuity_briefs.ml`(실행 화면 행) |
-| 5 | 공유 풀 판정과 운영자 Keeper 설정. `check_keeper_access` 가 범위마다 풀을 본다. `[keeper_readers] operator_keepers` 를 runtime 설정과 같이 싣고 저장할 때 검사한다(D6) | `lib/server/server_auth_context.{ml,mli}`, `lib/auth_gate.mli`(`holds` 내보내기), `config/runtime.toml`, `lib/runtime/runtime.ml`(싣기와 저장 검사), 설정 모듈(새 파일) | `test/test_server_login_http.ml`(풀의 Member 와 `Read_state` 없는 PAT), 설정 시험(바이너리 값, 저장 검사) |
+| 5 | 공유 풀 판정과 운영자 Keeper 설정. `check_keeper_access` 가 범위마다 풀을 본다. fleet composite 가 행마다 `secret_projection` 을 같은 판정으로 거른다. fusion run 목록과 상세도 run 의 Keeper 로 거른다. `[keeper_readers] operator_keepers` 를 runtime 설정과 같이 싣고 저장할 때 검사한다(D6) | `lib/server/server_auth_context.{ml,mli}`, `lib/auth_gate.mli`(`holds` 내보내기), `config/runtime.toml`, 설정 모듈 `lib/runtime/runtime_keeper_readers.{ml,mli}`, `lib/runtime/runtime_toml.ml`(읽기와 저장 검사), `lib/runtime/runtime.ml`(실린 값), `lib/server/server_dashboard_http_composite_enrich.ml`, `lib/server/server_dashboard_fusion_run_projection.ml` | `test/test_keeper_readers_shared_pool.ml`(바이너리 값, 싣기와 저장 검사, 실린 설정이 없을 때, 풀의 Member·서비스 자격, `Read_state` 없는 PAT, fusion run·fleet composite 길이 부른 사람으로 판정하는지), `test/test_dashboard_http_core.ml`(fleet composite), `test/test_dashboard_fusion_run_projection.ml`(fusion run) |
 | 6 | 사람 Keeper 스위치. Keeper 기록의 `readers`, `Readers_set` 사건, 주인이 쓰는 HTTP·MCP·대시보드 길, 주인 상태 판정(D6) | `lib/auth/authz_keeper_event.{ml,mli}`, `lib/auth/authz_keeper_state.{ml,mli}`, `lib/auth/authz_keeper.{ml,mli}`, `lib/server/server_auth_context.ml`, `lib/auth_preview_keeper.ml`, `lib/server/server_person_mcp.ml`, 대시보드 개인 Keeper 화면 | 권한 로그 시험(주인만 쓴다), `test/test_server_login_http.ml`(넣고 빼기, 꺼진 주인) |
 
 - 층 2 의 세션 시험은 고치기 전 코드에서 먼저 돌린다. 실패한 hosted run 을 PR 본문에 적고 나서 고친다.

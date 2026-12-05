@@ -11,6 +11,7 @@
 - Once an owner puts a Keeper in the shared pool or takes it out, do not downgrade: an older build cannot read that authorization record (#57398).
 - Over stdio and browser sessions, the caller's name comes from the credential. A client that set `_agent_name`, or that a tool's `agent_name` argument named (such as `masc_broadcast`'s), now appears under its credential's name. Every PAT of one account carries the account's user id, so agents that must be told apart need their own accounts or Service credentials (`masc auth service-credential issue --service <name>`) (#57419).
 - stdio callers are named `<id>`, as over HTTP, instead of `user:<id>` or `service:<id>`. A task claimed or a post written over stdio under the old name does not match the new one. A Service credential whose service id is a Keeper's name now acts as that Keeper over stdio, as it already does over HTTP (#57419).
+- The server no longer reads `MASC_KEEPER_SANDBOX_PIDS_LIMIT`, `MASC_KEEPER_SANDBOX_NOFILE_LIMIT`, `MASC_KEEPER_SANDBOX_MEMORY`, `MASC_KEEPER_SANDBOX_TMPFS_SIZE`, `MASC_KEEPER_MICROVM_REMOVE_TIMEOUT_SEC`, `MASC_KEEPER_MICROVM_WORK_VOLUME_SIZE`, `MASC_KEEPER_MICROVM_BUILD_VOLUME_SIZE`, `MASC_KEEPER_DOCKER_PLAYGROUND_ROOT`, `MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC`, `MASC_KEEPER_SSH_PREFLIGHT_READ_TTL_SEC` and `MASC_KEEPER_SSH_PREFLIGHT_DISK_FREE_MIN_KIB`. Set `pids_limit`, `nofile_limit`, `memory`, `tmpfs_size`, `microvm_remove_timeout_sec`, `microvm_work_volume_size`, `microvm_build_volume_size`, `docker_playground_root`, `ssh_preflight_ttl_sec`, `ssh_preflight_read_ttl_sec` and `ssh_preflight_disk_free_min_kib` under `[sandbox]` in the workspace runtime.toml instead; the settings surface lists the eleven as file settings that apply when the server restarts. A value below the floor its reader applies (32 PIDs, 1024 open files, 30 seconds for the microVM removal, 0 for the three SSH values) is refused when the file loads (#57465, #57307).
 
 ### Fresh state required
 
@@ -85,6 +86,9 @@
   has it on by default; official-client lanes never carry it (#57442).
 - `POST /api/v1/lane-addons/declaration/edit` answers a Lane Add-on declaration text with one `binding.sources` entry added, replaced or removed, keeping comments and every other line, except the line of an empty `sources` key it replaces with entries. It reads and writes no file; the answer is saved through the existing declaration route. A text it cannot edit line by line is refused with 422 `uneditable_form` (#57443, #57275).
 - The Lane Add-on declaration document (read route, save receipt, `masc_lane_declaration_read` and `masc_lane_declaration_save`) now carries `run_id` and `binding` as the loader read them, `null` when the loader refuses the text (#57443).
+- Runtime → Add-ons: the declaration card of a rack module lists the inputs its file names beside the inputs its worker runs with, and joins the module to another module's output, moves that wire or takes it out. The server changes the one `binding.sources` entry in the text and the card saves it through the existing declaration save; a declaration the server does not edit line by line opens in the editor (#57448, #57275).
+- `GET /api/v1/dashboard/task-loop?days=N` answers the submit–verdict loop of the last N days, measured from the task event log: verdict counts, submission to verdict, rejection to the next move and to the resubmission, and what followed each rejection. `days` has no default (#57483).
+- Pulse has a "검증 루프" card for the page's time window: verdicts with the share of rejections, how long a submission waited for its verdict, how long a rejection waited for the next move and for the resubmission, and what followed the rejections. Its button opens Work > Tasks on the rejected filter (#57484).
 
 ### Changed
 
@@ -123,6 +127,13 @@
 - A Keeper fact that an answer merged or revised into a not yet classified fact keeps its shared ledger support while the workspace memory curator classifies the new fact; the request names the earlier fact's claims as the new fact's `previous_claims`, and the curator prompt joins one only when no number, version, identifier, date, threshold or count changed (#57439).
 - `masc_board_post_get` with a `comment_tail` of 1 or more returns the one-line post header and the comments instead of the post body, as `comment_offset` above 0 and `after_comment_id` already did. The header carries no attachment lines and no vote marker. A read that names no start (`post_id` alone, with or without `comment_limit`), `comment_offset=0` and `comment_tail=0` still return the body (#57451).
 - A World Memory promotion whose source facts the shared workspace ledger classified into one claim joins that claim's world fact instead of keying on its text: the fact shows the latest text, keeps every proposer, supersedes earlier facts whose sources name the same claim, becomes Canonical once two Keepers proposed it and Consolidated while the ledger counts several supporting Keepers (#57458).
+- Overlapping notes of one pitch in a DAWproject play as they do for a
+  library Cubase project: on channel 10 a drum note ends where the next
+  starts, and other notes go to a further layer of their track on a free
+  channel. Such projects were refused before (#57425).
+- The defaults of eleven Keeper sandbox settings (the hardened container's PID, open file, memory and /tmp limits, the microVM removal timeout and volume ceilings, the Docker playground root, and the SSH readiness reuse times and disk reserve) come from the runtime.toml this build carries instead of values in code; a build whose file lacks one reports an error. The values are unchanged (#57465, #57307).
+- The dashboard and the TUI title the `[sandbox]` settings section Sandbox instead of microVM Sandbox, since the table also holds the Docker container limits and the SSH readiness values (#57465, #57307).
+- Runtime → Quotas shows the admission pools that run or queue a request, and those no scheduler answered for, under 지금 도는 요청; pools with nothing to do fold behind 쉬는 풀 N개, and when every pool is idle the section says so. In 남은 한도, a long window name a provider labels itself stays on one line, with the whole name in its tooltip (#57467).
 
 ### Removed
 
@@ -134,6 +145,7 @@
   `/dashboard#account`, and the account guides and CLI help now name
   Account → Invites, Allowlist, Members and Tokens (#57356).
 - The Keeper settings registry no longer carries a reload class: a Keeper runtime setting's runtime.toml or environment value takes effect when the server restarts, because the file is applied once at start and nothing changes a running server's environment. Each `keeper_settings` row of `/api/v1/runtime/config/raw` and each row of `keeper_setting_schema` drops its `reload_class` and `requires_restart` fields, and a saved value is no longer reported as `pending_effect_boundary` (#57403, #57307).
+- `GET /api/v1/keepers/composite`, the all-keepers composite snapshot, is gone; no client requested it. Read one Keeper with `/api/v1/keepers/<name>/composite` (#57478).
 
 ### Fixed
 
@@ -159,6 +171,14 @@
 - The dashboard's disk warning follows the server's judgement. The top bar pill, the first line on Infra → Sandboxes and the storage card's badge and bar color no longer use screen-side thresholds on the used share (80% and 90%); a disk the server, which judges by free space, calls fine is shown as fine at any used share, and a critical color now means the server said critical. A judgement the dashboard does not know, or a missing one, reads as 디스크 상태 미확인. On Infra → Repos and Infra → Sandboxes, a table keeps its sort, scroll and focus when a column every row agrees on folds above it or comes back; a sort on the folded column returns to the table's opening order and stays there when the column returns. A table sorted by a column whose values arrive later, such as open PRs, now sorts by the arrived values (#57447).
 - The managed MCP profile refused every call with arguments to a closed projection, such as `masc_heartbeat` with `{}` or `masc_broadcast` with its `content`, because the server adds the caller's name to them. It now checks the projection without that name and runs the call under the name of its credential, not one an earlier call left in the MCP session (#57419).
 - A Lane Add-on declaration that is turned off no longer reads `failed` because a `lane_output` source it declares names an installation with no declaration. It asks for no worker, so it reads `inactive`; turned on, the same connection is still its issue. The issue of a declaration that is on now names the installation that is missing, or the members of the cycle. A declaration that is off still reports an owner record that names other bytes than its file and could not be decided again (#57438, #57428).
+- A DAWproject exported from Cubase 14 opens in Music Studio: its
+  timeline in seconds is placed in beats by the tempo steps, and its tempo
+  lane's time unit, which Cubase writes in `unit`, is read as Cubase means
+  it. It failed before with "expected tempo automation in BPM" (#57422).
+- The TUI's disk warning follows the server's judgement. The header rail, Pulse and the Infra screen no longer warn at 85% used or turn critical at 95% on their own; the server, which judges by free space, decides the level, and the used share only labels the gauge. A disk the server could not read, or a reading without a judgement, now alerts as unread (#57469).
+- The schedule page names every reaction and queue projection status the server writes, so a wake whose reaction evidence could not be read or parsed no longer shows as delivered, and a status spelling the dashboard does not know shows its raw text (#57471).
+- The TUI schedule list reads the reaction and queue projection statuses with the server's own table, so a run whose reaction record could not be read or parsed no longer shows as a successful dispatch, and a status word the TUI does not know fails the schedule read instead of showing as success (#57477).
+- The scorecard's `verifications_passed_24h` and `verifications_rejected_24h` are counted from the task event log. They were counted from the review registry, which keeps its newest 64 completed rows, so the counts would stop rising on a day with more verdicts than that. A workspace with no verdict now reports `0` for both where it reported `null` (#57483).
 
 ### Documentation
 
@@ -168,6 +188,8 @@
   travel as a change block at the end of the request. It records the
   2026-12-05 measurement (§1.7) and decision D6 (#57362).
 - The account server MCP guide describes the endpoint as it answers once the server is up: `initialize` opens a session and later requests send `Mcp-Session-Id`, a read-only token calls the tools that need only `read_state`, and a stream opened before a token is revoked stays open. Its 400, 404, 413 and 503 rows follow the code. RFC `before-the-first-invite-an-outsider-reads-only-what-was-chosen` gains section 1.10 with what a signed-in Member reads on the account server (#57389).
+- The account server MCP guide and the `masc_whoami` tool description name the `identity_provider` member of the answer: `google`, `github` or `local_operator` for a person, and none for a service (#57461).
+- The account server MCP guide no longer gives a count for the person tools, which the table below it contradicted after the Keeper pool tool was added; it points at the table instead (#57461).
 
 ### Internal
 
@@ -184,6 +206,11 @@
 - Move fifteen arms of the TUI key reducer `execute_action` that change how a surface shows its content (expand, cycle a view, sort or time window, step through revisions, tabs and context items, reset pane sizes, toggle what is listed or charted) into a new private module, `Update_action_views`. For `Cycle_memory_view`, `Toggle_memory_sort`, `Cycle_time_window` and `Cycle_view_mode` the guarded arms stay in `execute_action`, and the moved function is what runs when no guard holds. `update_actions.ml` is 6,018 lines. Behaviour does not change (#57431).
 - Move five arms of the TUI key reducer `execute_action` that take the selected content out of the TUI (copy, copy its hash, copy its public URL, open it outside, share an artifact) into a new private module, `Update_action_exports`. `update_actions.ml` is 5,072 lines. Behaviour does not change (#57432).
 - Move twenty-two arms of the TUI key reducer `execute_action` named for an act on the selection or a request to the server (answering an ask, refresh, approve, delete, link, unbind, vote, provider key and account sign-in, code questions, sandbox probe, Keeper wake, stop and interrupt) into a new private module, `Update_action_requests`. The guarded `Refresh` arm stays in `execute_action`. `execute_action` is 1,179 lines where it had 5,765 before #57430, and `update_actions.ml` is 3,707 lines. Behaviour does not change (#57433).
+- `scripts/keeper-first-turn-smoke.py` takes the SSH disk reserve as `--ssh-disk-free-min-kib` and writes it to its isolated server's runtime.toml with `masc config set`, instead of forwarding `MASC_KEEPER_SSH_PREFLIGHT_DISK_FREE_MIN_KIB`. The Gondolin, BoxLite and CubeSandbox harnesses take the same option and pass it on (#57465, #57307).
+- Move three arms of the TUI slash reducer `execute_slash` (`/lane`, `/addon`, `/browser`) out of `update_actions.ml` into a new module, `Update_slash_lanes`. Each arm now calls one function named after its `Slash.parsed` constructor; the function body is the arm's old right-hand side. `execute_slash` still asks `Rbac_policy.decide_slash_parsed` before the match, and the module is private to `masc_tui_store`. `update_actions.ml` is 3,041 lines where it had 3,707. Behaviour does not change (#57473).
+- Move six arms of the TUI slash reducer `execute_slash` (`/ctl`, `/gate`, `/exec`, `/skill`, `/prompt`, `/preset`) into a new private module, `Update_slash_keeper`. The arms of `Ctl` and `Exec` pass the fields of their inline record by label. `update_actions.ml` is 2,209 lines. Behaviour does not change (#57474).
+- Move ten arms of the TUI slash reducer `execute_slash` (`/discord-reply`, `/attach`, `/detach`, `/paste-image`, `/play`, `/page`, `/clear`, `/theme`, `/lang`, `/score`) into a new private module, `Update_slash_chat`. `execute_slash` is 147 lines where it had 2,074 before #57473, and `update_actions.ml` is 1,780 lines. Behaviour does not change (#57475).
+- Removed the fleet composite builder (`dashboard_fleet_composite_json`, `fleet_composite_for_reader`) and its two tests; only the removed `GET /api/v1/keepers/composite` route called it (#57487).
 
 ## [0.83.41] - 2026-12-05
 

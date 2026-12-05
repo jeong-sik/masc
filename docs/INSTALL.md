@@ -616,7 +616,7 @@ Container/nerdctl store automatically. On Linux, nerdctl/Kata creates a
 persistent named volume in that runtime and confirms its name and mountpoint
 with inspect. Recreating the guest attaches the same volume. This store is a
 managed directory on the host and differs from Apple's guest ext4 disk.
-`MASC_KEEPER_MICROVM_WORK_VOLUME_SIZE` is not enforced by nerdctl, and the
+`[sandbox] microvm_work_volume_size` in runtime.toml is not enforced by nerdctl, and the
 space actually available follows the host filesystem. This difference is
 shown in the boot log. Host descriptor characteristics measured on Apple are
 not guaranteed to be the same on Linux. With `nerdctl_kata`, use

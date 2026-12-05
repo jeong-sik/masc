@@ -1146,8 +1146,8 @@ let auth_cmd =
            stop the server first."
       ; `P
           "While the account server runs, an Admin who has signed in issues \
-           Member and Admin invitations from the 초대 링크 (invitations) panel \
-           of the console at /accounts/console, with no stop of the server. \
+           Member and Admin invitations from Account → Invites of the \
+           dashboard (/dashboard#/account/invites), with no stop of the server. \
            When the lease is held, the refusal of this command points there."
       ]
     in
@@ -1204,8 +1204,8 @@ let auth_cmd =
           "A person signs in with GitHub, connects their own Claude Code or \
            Codex subscription, makes Runtimes and Keepers on it, and sends a \
            Keeper a message that the subscription answers once. The preview \
-           serves the login routes, the console of a signed-in person at \
-           /accounts/console, the routes of a person's own subscriptions, \
+           serves the login routes, the dashboard of a signed-in person at \
+           /dashboard, the routes of a person's own subscriptions, \
            Runtimes and Keepers, and the MCP endpoint of a person, and no \
            Board route. It takes the workspace lease until it stops."
       ; `P

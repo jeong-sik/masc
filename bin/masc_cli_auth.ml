@@ -88,8 +88,8 @@ let invite_held ~base_path ~lock_path owner =
     Printf.sprintf
       "the lease of the workspace is held, so nothing is written. When its holder is \
        the account server of this workspace, an Admin who has signed in issues \
-       invitations from it with no stop of the server: the 초대 링크 (invitations) \
-       panel of the console at %s, or POST %s \
+       invitations from it with no stop of the server: Account → Invites of the \
+       dashboard, opened from %s, or POST %s \
        (docs/guides/account-server-invitations.md). This command writes one only \
        while the lease is free.%s %s"
       console
@@ -304,8 +304,9 @@ let invite ~base_path =
         [ start_step ~base_url ~base_path
         ; "Hand the link to the person. They open it and sign in."
         ; Printf.sprintf
-            "Once an Admin has signed in, Member and Admin invitations come from the \
-             console at %s (초대 링크), with no stop of the server."
+            "Once an Admin has signed in, Member and Admin invitations come from \
+             Account → Invites of the dashboard, opened from %s, with no stop of the \
+             server."
             (base_url ^ Account_page.console_path)
         ]
       invitation

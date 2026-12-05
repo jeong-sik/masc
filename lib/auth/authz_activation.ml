@@ -295,8 +295,8 @@ let auto_bootstrap_error_to_string = function
 ;;
 
 (* Auto-bootstrap triggers ONLY on [No_mode_event + Authz_high_water.Absent]
-   with strict auth settings and no anonymous mutations. Every other state
-   fails closed before writing any byte. *)
+   with a config.json that decodes and no anonymous mutations. Every other
+   state fails closed before writing any byte. *)
 let check_auto_bootstrap_ready ~base_path ~config_dir ~anonymous_mutations =
   let input = M.input ~base_path ~config_dir ~anonymous_mutations in
   let* () =

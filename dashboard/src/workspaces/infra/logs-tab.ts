@@ -261,6 +261,14 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
     }
   }, [])
   const streamObserved = useRef(false)
+  // True while this connection's stream delivers. A refresh then merges: the
+  // stream already brought every line, and replacing the buffer would drop
+  // the lines it sent while the refresh was out. With no live stream the
+  // refresh replaces the lines, which may be stale.
+  const streamLiveRef = useRef(false)
+  // An event without an id from the server takes this tab's next number, so
+  // two that land in the same millisecond never share an id.
+  const localEventSeqRef = useRef(0)
   const session = authSession.value
   const canReadLogs = canAccessAdmin(session)
   const liveSupported = canAccessAdmin(session)
@@ -342,7 +350,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
       if (!resetOnLoad && streamObserved.current) return
       if (res.ok) {
         setSnapshot({ kind: 'ready', observedAt: Date.now() })
-        enqueueLiveEntries(res.value, resetOnLoad)
+        enqueueLiveEntries(res.value, resetOnLoad && !streamLiveRef.current)
       } else {
         setSnapshot({ kind: 'failed', message: res.error.message })
       }
@@ -364,7 +372,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
         ? (frame.data as Record<string, unknown>)
         : { raw: frame.raw }
       const evtEntry: TimelineEntry = {
-        id: `evt:${frame.id ?? nowSec}:${frame.event}:${Math.random().toString(36).slice(2, 7)}`,
+        id: `evt:${frame.id ?? nowSec}:${frame.event}:${(localEventSeqRef.current += 1)}`,
         kind: 'EVT',
         seq: null,
         tsUnix: nowSec,
@@ -394,6 +402,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
     if (!sseInstanceId) return
     const handle = acquireViewStream('infra-logs', (signal) => {
       if (!canAccessAdmin(authSession.peek())) return
+      streamLiveRef.current = false
       setStreamStatus('connecting')
       const streamUrl = resolveWorkspaceUrl('/api/v1/dashboard/logs/stream?limit=200')
       const headers: Record<string, string> = {
@@ -429,6 +438,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
               if (!sample.reset) throw new Error('The log stream did not send its initial snapshot')
               receivedInitial = true
               streamObserved.current = true
+              streamLiveRef.current = true
               setStreamStatus('live')
             }
             if (sample.entries.length > 0 || sample.reset) {
@@ -439,6 +449,8 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
         } catch {
           // The previous sample stays available when the stream fails.
         } finally {
+          // An aborted connection gave way to the next one, which says for itself.
+          if (!signal.aborted) streamLiveRef.current = false
           if (!signal.aborted && isEpochCurrent(epoch)) setStreamStatus('error')
         }
       })()

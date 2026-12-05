@@ -123,6 +123,17 @@ export function enabledOf(sourceText: string): Result<boolean, string> {
 }
 
 /**
+ * The `enabled` a module's switch goes by. Where the file is ahead of what the server last read, it is read from
+ * the file. Where the server has read this very file the list is the server's own reading of it, and so is it
+ * where the file's `enabled` is in a form this does not read.
+ */
+export function enabledToGoBy(file: DeclarationDocument | null, listedRevision: string | null, listedEnabled: boolean): boolean {
+  if (file === null || file.sourceRevision === listedRevision) return listedEnabled
+  const says = enabledOf(file.sourceText)
+  return says.ok ? says.value : listedEnabled
+}
+
+/**
  * The declaration text with its top-level `enabled` set. The text is edited
  * in place, so comments and order stay. A text this cannot read with
  * certainty is refused, and the operator edits it by hand.

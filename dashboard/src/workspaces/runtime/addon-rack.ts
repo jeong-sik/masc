@@ -33,6 +33,12 @@ export type RackSourceKind = (typeof SOURCE_KINDS)[number]
 export type RackRecordKind = (typeof RECORD_KINDS)[number]
 export type RackContribution = (typeof CONTRIBUTIONS)[number]
 
+/** Who may read a worker's rows and tools. */
+export type RackVisibility =
+  | { readonly kind: 'shared' }
+  | { readonly kind: 'operator' }
+  | { readonly kind: 'keeper'; readonly keeper: string }
+
 export type RackInput =
   | { readonly kind: 'lane_output'; readonly sourceId: string; readonly installationId: string; readonly outputId: string | null }
   /** `installationId` is the browser installation whose document the source reads. */
@@ -52,7 +58,7 @@ export interface RackWiring {
   readonly contributions: readonly RackContribution[]
   readonly exactOutputs: readonly string[]
   readonly refreshPolicy: (typeof REFRESH_POLICIES)[number]
-  readonly visibility: (typeof VISIBILITIES)[number]
+  readonly visibility: RackVisibility
   /** The worker may ask the host's model on its own, apart from the model answers the package names. */
   readonly hostSampling: boolean
   /** The worker may ask the host to search the web. */
@@ -74,6 +80,8 @@ export interface RackModule {
   readonly declared: boolean
   readonly title: string
   readonly sourcePath: string | null
+  /** The revision of the declaration file as the server last read it; null when no declaration names the worker. */
+  readonly sourceRevision: string | null
   /** The declaration's `enabled`; null for a worker no declaration names. */
   readonly enabled: boolean | null
   readonly lamp: RackLamp
@@ -110,9 +118,10 @@ export type RackCable =
       /**
        * As `Lane_addon_runtime.resolve_lane_output` decides among running workers: only `connected` is served.
        * `producer_stopped` is a listed installation with no running worker, `producer_missing` one nothing lists,
-       * and `producer_ambiguous` several running workers under one installation id.
+       * `producer_ambiguous` several running workers under one installation id, and `visibility_refused` a producer
+       * whose rows the consumer's read visibility does not cover.
        */
-      readonly state: 'connected' | 'other_run' | 'producer_stopped' | 'producer_missing' | 'producer_ambiguous'
+      readonly state: 'connected' | 'visibility_refused' | 'other_run' | 'producer_stopped' | 'producer_missing' | 'producer_ambiguous'
     }
   | { readonly kind: 'source'; readonly toModuleId: string; readonly sourceId: string; readonly source: Exclude<RackSourceKind, 'lane_output'> }
   | { readonly kind: 'record'; readonly toModuleId: string; readonly sourceId: string; readonly record: RackRecordKind }
@@ -185,6 +194,14 @@ function decodeRecord(raw: unknown): Result<RackRecord, string> {
   return typeof sourceId === 'string' ? ok({ kind, sourceId }) : err(`a ${kind} record has no source_id`)
 }
 
+function decodeVisibility(raw: unknown): RackVisibility | null {
+  if (!isJsonRecord(raw)) return null
+  const kind = oneOf(VISIBILITIES, raw.kind)
+  if (kind === null) return null
+  if (kind !== 'keeper') return { kind }
+  return typeof raw.keeper === 'string' ? { kind, keeper: raw.keeper } : null
+}
+
 /** The connections one worker record states. An unknown kind is an error, not an empty list. */
 export function decodeWiring(instance: LaneAddonInstanceRow): Result<RackWiring, string> {
   const binding = instance.binding
@@ -209,7 +226,7 @@ export function decodeWiring(instance: LaneAddonInstanceRow): Result<RackWiring,
   if (!isJsonRecord(exact)) return err('package.exact_outputs is not an object')
   const refreshPolicy = oneOf(REFRESH_POLICIES, pkg.refresh_policy)
   if (refreshPolicy === null) return err(`refresh policy ${JSON.stringify(pkg.refresh_policy)} is not one this dashboard knows`)
-  const visibility = isJsonRecord(instance.visibility) ? oneOf(VISIBILITIES, instance.visibility.kind) : null
+  const visibility = decodeVisibility(instance.visibility)
   if (visibility === null) return err('the read visibility is not one this dashboard knows')
   const modelAccess = oneOf(MODEL_ACCESS, pkg.model_access)
   if (modelAccess === null) return err(`model access ${JSON.stringify(pkg.model_access)} is not one this dashboard knows`)
@@ -281,6 +298,7 @@ function moduleOf(
     declared: declaration !== null,
     title: declaration?.title ?? record?.title ?? id,
     sourcePath: declaration?.source_path ?? null,
+    sourceRevision: declaration?.source_revision ?? null,
     enabled: declaration?.enabled ?? null,
     lamp: lampOf(line, live, workerHidden),
     application: line?.state ?? null,
@@ -300,16 +318,28 @@ function moduleOf(
 
 type Join = Pick<Extract<RackCable, { kind: 'lane_output' }>, 'state' | 'fromModuleId'>
 
+/** Mirrors `Lane_addon_runtime.visibility_covers`: whether a consumer may capture what a producer's readers read. */
+function visibilityCovers(consumer: RackVisibility, producer: RackVisibility): boolean {
+  if (consumer.kind === 'operator' || producer.kind === 'shared') return true
+  return consumer.kind === 'keeper' && producer.kind === 'keeper' && consumer.keeper === producer.keeper
+}
+
 function joinOf(consumer: RackModule, installationId: string, modules: readonly RackModule[]): Join {
   const named = modules.filter((module) => module.installationId === installationId)
   const running = named.filter((module) => module.live)
   if (running.length > 1) return { state: 'producer_ambiguous', fromModuleId: null }
   const producer = running[0] ?? named[0]
   if (producer === undefined) return { state: 'producer_missing', fromModuleId: null }
-  // A run mismatch stays after the producer starts, so it is named before a stopped producer.
-  const state = producer.runId !== null && producer.runId !== consumer.runId ? 'other_run'
-    : producer.live ? 'connected'
-      : 'producer_stopped'
+  // A visibility or run mismatch stays after the producer starts, so both are named before a stopped producer,
+  // in the order the server checks them.
+  const reads = consumer.wiring
+  const offers = producer.wiring
+  const refused = reads !== null && reads.ok && offers !== null && offers.ok
+    && !visibilityCovers(reads.value.visibility, offers.value.visibility)
+  const state = refused ? 'visibility_refused'
+    : producer.runId !== null && producer.runId !== consumer.runId ? 'other_run'
+      : producer.live ? 'connected'
+        : 'producer_stopped'
   return { state, fromModuleId: producer.id }
 }
 
@@ -406,8 +436,11 @@ export type RackEffect =
   | { readonly kind: 'web_search' }
   /** `clashing` names are also exported by another running module every Keeper reads, so the server withholds them from both. */
   | { readonly kind: 'tools_offered'; readonly count: number; readonly readers: RackToolReaders; readonly clashing: readonly string[] }
-  /** Modules whose running worker each new observation of this one wakes. */
-  | { readonly kind: 'wakes'; readonly moduleIds: readonly string[] }
+  /**
+   * Modules whose running worker each new observation of this one wakes. A failed worker is woken only while its
+   * loop still runs, which a record does not say, so the failed readers are listed apart.
+   */
+  | { readonly kind: 'wakes'; readonly moduleIds: readonly string[]; readonly failedModuleIds: readonly string[] }
 
 /** Mirrors `Lane_addon_sources.interested`: the activity that makes each source kind capture again. */
 const TRIGGER_OF: Readonly<Record<Exclude<RackSourceKind, 'lane_output'>, RackTrigger>> = {
@@ -427,11 +460,10 @@ const MACHINE_EXPORTS: readonly (readonly [tool: string, capture: RackSourceKind
   ['masc_dos_screen', 'dos_capture'],
 ]
 
-/**
- * A worker the server wakes, as far as a record says: attached or observing. A record does not say whether a
- * failed worker still waits for a wake, so a failed one is not counted.
- */
+/** A worker the server wakes, as far as a record says: attached or observing. */
 const isRunning = (module: RackModule): boolean => module.live && module.lamp === 'on'
+/** A worker whose record says it failed. The server still wakes it while its loop runs; a record does not say that. */
+const hasFailed = (module: RackModule): boolean => module.live && module.lamp === 'trouble'
 
 /** Mirrors `Lane_addon_runtime.depends_on`: whether a new observation of `producer` wakes a running `consumer`. */
 function dependsOn(consumer: RackModule, reads: RackWiring, producer: RackModule, offers: RackWiring): boolean {
@@ -439,7 +471,7 @@ function dependsOn(consumer: RackModule, reads: RackWiring, producer: RackModule
   const laneChanged = names !== null && consumer.runId === producer.runId
     && reads.inputs.some((input) => input.kind === 'lane_output' && input.installationId === names)
   // A machine change is told to its captures and to every snapshot file, in any run.
-  const machineChanged = offers.visibility === 'shared' && MACHINE_EXPORTS.some(([tool, capture]) =>
+  const machineChanged = offers.visibility.kind === 'shared' && MACHINE_EXPORTS.some(([tool, capture]) =>
     offers.exportedTools.includes(tool) && reads.inputs.some((input) => input.kind === capture || input.kind === 'snapshot_file'))
   const browserChanged = offers.browserService && names !== null
     && reads.inputs.some((input) => input.kind === 'browser_document' && input.installationId === names)
@@ -449,7 +481,7 @@ function dependsOn(consumer: RackModule, reads: RackWiring, producer: RackModule
 /** Mirrors `can_read` and `serves_public_tools`: whose tool list the exported names are offered to. */
 function toolReaders(wiring: RackWiring): RackToolReaders {
   if (wiring.browserService) return 'browser_host'
-  switch (wiring.visibility) {
+  switch (wiring.visibility.kind) {
     case 'shared':
       return 'every_keeper'
     case 'keeper':
@@ -459,12 +491,21 @@ function toolReaders(wiring: RackWiring): RackToolReaders {
   }
 }
 
-/** Mirrors `Lane_addon_tool_export.isolate` for the one case every reader shares: two running modules all Keepers read. */
+/**
+ * Mirrors `Lane_addon_tool_export.isolate` where every reader of the module gets the same answer: a name another
+ * running module exports to all of them is withheld from both. For a module every Keeper reads that is another
+ * such module; for a module one Keeper reads it is also another module of that Keeper.
+ */
 function clashingTools(module: RackModule, wiring: RackWiring, modules: readonly RackModule[]): readonly string[] {
-  if (toolReaders(wiring) !== 'every_keeper') return []
+  const readers = toolReaders(wiring)
+  if (readers !== 'every_keeper' && readers !== 'one_keeper') return []
   const taken = new Set(modules.flatMap((other) => {
     if (other.id === module.id || !isRunning(other) || other.wiring === null || !other.wiring.ok) return []
-    return toolReaders(other.wiring.value) === 'every_keeper' ? other.wiring.value.exportedTools : []
+    const theirs = other.wiring.value
+    const sameKeeper = wiring.visibility.kind === 'keeper' && theirs.visibility.kind === 'keeper'
+      && wiring.visibility.keeper === theirs.visibility.keeper
+    const reachesSameReaders = toolReaders(theirs) === 'every_keeper' || (toolReaders(theirs) === 'one_keeper' && sameKeeper)
+    return reachesSameReaders ? theirs.exportedTools : []
   }))
   return wiring.exportedTools.filter((name) => taken.has(name))
 }
@@ -476,10 +517,10 @@ export function effectsOf(module: RackModule, rack: Rack): readonly RackEffect[]
   const modules = modulesOf(rack)
   const joins = new Map(rack.cables.flatMap((cable) =>
     cable.kind === 'lane_output' && cable.toModuleId === module.id ? [[cable.sourceId, cable.state] as const] : []))
-  const woken = modules
-    .filter((other) => other.id !== module.id && isRunning(other) && other.wiring !== null && other.wiring.ok
-      && dependsOn(other, other.wiring.value, module, wiring))
-    .map((other) => other.id)
+  const readers = modules.filter((other) => other.id !== module.id && other.wiring !== null && other.wiring.ok
+    && dependsOn(other, other.wiring.value, module, wiring))
+  const woken = readers.filter(isRunning).map((other) => other.id)
+  const failed = readers.filter(hasFailed).map((other) => other.id)
   const skipsEqualInput = wiring.refreshPolicy === 'source_changes' && inputs.every((input) => COMPARABLE_SOURCES.includes(input.kind))
   const effects: RackEffect[] = inputs.flatMap((input): RackEffect[] => {
     if (input.kind !== 'lane_output') return [{ kind: 'runs_on', trigger: TRIGGER_OF[input.kind], sourceId: input.sourceId }]
@@ -496,6 +537,6 @@ export function effectsOf(module: RackModule, rack: Rack): readonly RackEffect[]
   if (exportedTools.length > 0) {
     effects.push({ kind: 'tools_offered', count: exportedTools.length, readers: toolReaders(wiring), clashing: clashingTools(module, wiring, modules) })
   }
-  if (woken.length > 0) effects.push({ kind: 'wakes', moduleIds: woken })
+  if (woken.length > 0 || failed.length > 0) effects.push({ kind: 'wakes', moduleIds: woken, failedModuleIds: failed })
   return effects
 }

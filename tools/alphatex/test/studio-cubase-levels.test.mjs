@@ -1,0 +1,213 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { studioCommand } from '../studio-command.mjs'
+import { cubaseProject, string, uint, wave } from './cubase-fixture.mjs'
+
+// At the fixture's 120 BPM a quarter of 480 ticks lasts half a second.
+const second = 48000, half = second / 2
+
+async function folder(t, prefix) {
+  const path = await mkdtemp(join(tmpdir(), prefix))
+  t.after(() => rm(path, { recursive: true, force: true }))
+  return path
+}
+// A stereo file: each [seconds, level] holds both channels at that level.
+const audio = async (dir, name, spans) => {
+  const file = wave(spans.flatMap(([s, v]) => Array(Math.round(s * second) * 2).fill(v)), { channels: 2, bits: 16 })
+  await writeFile(join(dir, name), Buffer.from(await file.arrayBuffer()))
+}
+const once = (root, id, track, start, end, columns, extra = {}) =>
+  studioCommand(root, { op: 'levels', id, track, start_tick: start, end_tick: end, columns, ...extra })
+// A read makes at most one missing summary; the next read goes on.
+async function levels(...args) {
+  for (let reads = 0; ; reads++) {
+    const reply = await once(...args)
+    if (!reply.unread.some(u => u.status === 'pending')) return reply
+    assert.ok(reads < 10, 'summaries keep pending')
+  }
+}
+const peaks = reply => reply.columns.map(c => c.unread ? 'unread' : c.peak_db)
+
+async function project(t, tracks) {
+  const root = await folder(t, 'studio-levels-'), dir = await folder(t, 'studio-levels-audio-')
+  await audio(dir, 'loud.wav', [[1, 0.5]])
+  await audio(dir, 'quiet.wav', [[1, 0.125]])
+  await audio(dir, 'halves.wav', [[0.5, 0.5], [0.5, 0.125]])
+  const clip = (w, file) => () => w.clip(file, file, { folder: dir + '/' })
+  const data = cubaseProject(4, {}, w => { w.dir = dir + '/'; w.a.put(uint(tracks.length)); for (const make of tracks) make(w, clip) }).toString('base64')
+  const made = await studioCommand(root, { op: 'import', name: 'song.cpr', data })
+  return { root, id: made.id, dir }
+}
+
+test('only the top of overlapping events sounds, a muted event covers nothing, and volume and fades scale it', async t => {
+  const { root, id } = await project(t, [
+    (w, clip) => w.track('MAudioTrackEvent', 'Vox', [
+      () => w.audio(0, second, 0, clip(w, 'loud.wav')),
+      () => w.audio(480, half, 0, clip(w, 'quiet.wav')),
+      () => w.audio(960, half, 0, clip(w, 'quiet.wav'), { muted: true }),
+      // Later, so on top, but muted: the loud event under it still sounds.
+      () => w.audio(0, half, 0, clip(w, 'quiet.wav'), { muted: true }),
+    ]),
+    (w, clip) => w.track('MAudioTrackEvent', 'Gain', [
+      () => w.audio(0, second, 0, clip(w, 'loud.wav'), { volume: 0.5, fadeIn: [[0, 0], [half, 1]] }),
+    ]),
+  ])
+  const vox = await levels(root, id, 0, 0, 1440, 3)
+  assert.deepEqual(vox.columns, [{ tick: 0, peak_db: -6, rms_db: -6 }, { tick: 480, peak_db: -18.1, rms_db: -18.1 }, { tick: 960, peak_db: null, rms_db: null }])
+  assert.deepEqual([vox.track, vox.unread], [{ index: 0, name: 'Vox', kind: 'Audio' }, []])
+  // Half volume is -6 dB. Over a linear fade-in the peak is near its end,
+  // at -12.04 dB; a steady tone's blocks keep their first frame, the last of
+  // them 448 frames before the end, so -12.2. The RMS of a linear fade is
+  // 1/sqrt(3) of full: -12.04 - 4.77 = -16.81 dB.
+  const gain = await levels(root, id, 1, 0, 960, 2)
+  assert.deepEqual(gain.columns.map(c => [c.peak_db, c.rms_db]), [[-12.2, -16.8], [-12, -12]])
+})
+
+test('an audio part plays its events only within its window, and a muted part or event in it plays none', async t => {
+  const part = (w, clip, muted, innerMuted = false) => () => w.a.object('MAudioPartEvent', () => {
+    w.place(960, 480, 0, muted ? 2 : 0)
+    w.a.object('MAudioPart', () => {
+      w.a.put(string('Fill'), uint(0))
+      w.a.ref(w.conductor.tempo)
+      w.a.ref(w.conductor.signatures)
+      w.a.put(uint(1))
+      w.audio(0, second, 0, clip(w, 'loud.wav'), { muted: innerMuted })
+    })
+  })
+  const { root, id } = await project(t, [
+    (w, clip) => w.track('MAudioTrackEvent', 'Fill', [part(w, clip, false)]),
+    (w, clip) => w.track('MAudioTrackEvent', 'Muted', [part(w, clip, true)]),
+    (w, clip) => w.track('MAudioTrackEvent', 'Muted inside', [part(w, clip, false, true)]),
+  ])
+  assert.deepEqual(peaks(await levels(root, id, 0, 960, 1920, 2)), [-6, null])
+  assert.deepEqual(peaks(await levels(root, id, 1, 960, 1920, 2)), [null, null])
+  assert.deepEqual(peaks(await levels(root, id, 2, 960, 1920, 2)), [null, null])
+})
+
+test('an event reads its file from its offset, a column it half fills has half the energy, and the file end is silence', async t => {
+  // An offset on a summary block's edge, just past the loud half.
+  const offset = 24 * 1024
+  const { root, id } = await project(t, [
+    (w, clip) => w.track('MAudioTrackEvent', 'Vox', [
+      () => w.audio(0, half, offset, clip(w, 'halves.wav')),
+      () => w.audio(1920, second, offset, clip(w, 'halves.wav')),
+    ]),
+  ])
+  assert.deepEqual(peaks(await levels(root, id, 0, 0, 480, 1)), [-18.1])
+  // The file ends 23,424 frames after the offset, so the event sounds for
+  // 0.488 of the column's second: -18.06 + 10 log10(0.488) = -21.18 dB.
+  const whole = await levels(root, id, 0, 0, 960, 1)
+  assert.deepEqual([whole.columns[0].peak_db, whole.columns[0].rms_db], [-18.1, -21.2])
+  // The second event starts about half way into a one second file: its
+  // last half second is past the file's end.
+  assert.deepEqual(peaks(await levels(root, id, 0, 1920, 2880, 2)), [-18.1, null])
+})
+
+test('a file the host cannot read marks its columns unread and says why, and a summary it can make is kept', async t => {
+  const { root, id } = await project(t, [
+    (w, clip) => w.track('MAudioTrackEvent', 'Vox', [
+      () => w.audio(0, half, 0, clip(w, 'loud.wav')),
+      () => w.audio(480, half, 0, clip(w, 'gone.wav')),
+    ]),
+  ])
+  const read = await levels(root, id, 0, 0, 960, 2)
+  assert.deepEqual([peaks(read), read.unread], [[-6, 'unread'], [{ file: 'gone.wav', status: 'missing' }]])
+  assert.equal((await readdir(join(root, 'studio-' + id, 'waves'))).length, 1)
+})
+
+test('a click counts in the column of the frame it sounds in, and a column narrower than a summary block counts every block it touches', async t => {
+  // At 88 BPM the beat at tick 960 falls at frame 65454.55; Cubase renders
+  // a click there from frame 65454.
+  const root = await folder(t, 'studio-levels-'), dir = await folder(t, 'studio-levels-audio-')
+  const frames = Array(2 * second).fill(0)
+  frames[65454] = 0.5
+  const file = wave(frames.flatMap(v => [v, v]), { channels: 2, bits: 16 })
+  await writeFile(join(dir, 'click.wav'), Buffer.from(await file.arrayBuffer()))
+  const data = cubaseProject(4, { tempo: [[88, 0, 0, 0]] }, w => {
+    w.a.put(uint(1))
+    w.track('MAudioTrackEvent', 'Click', [() => w.audio(0, 2 * second, 0, () => w.clip('Click', 'click.wav', { folder: dir + '/' }))])
+  }).toString('base64')
+  const { id } = await studioCommand(root, { op: 'import', name: 'song.cpr', data })
+  assert.deepEqual(peaks(await levels(root, id, 0, 0, 1920, 16)), [null, null, null, null, null, null, null, null, -6, null, null, null, null, null, null, null])
+  // Columns of one tick, about 68 frames: the click shows across its block,
+  // frames 64,512 to 65,535, which are ticks 946 to 961.
+  const fine = peaks(await levels(root, id, 0, 900, 1020, 120))
+  assert.deepEqual(fine.flatMap((p, i) => p === null ? [] : [900 + i]), Array.from({ length: 16 }, (_, i) => 946 + i))
+})
+
+test('a level read names a track, a range and 1 to 256 columns of a Cubase project', async t => {
+  const { root, id } = await project(t, [(w, clip) => w.track('MAudioTrackEvent', 'Vox', [() => w.audio(0, half, 0, clip(w, 'loud.wav'))])])
+  for (const [track, start, end, columns] of [[0, 0, 480, 0], [0, 0, 480, 257], [0, 0, 480, 1.5], [0, 480, 480, 1], [0, -1, 480, 1], [1, 0, 480, 1], ['0', 0, 480, 1]]) {
+    await assert.rejects(once(root, id, track, start, end, columns), { studioCode: "invalid" })
+  }
+  await assert.rejects(once(root, id, 0, 0, 480, 1, { path: '/' }), { studioCode: 'invalid', message: /Unexpected level fields/ })
+  const phrase = await studioCommand(root, { op: 'new', title: 'Sketch' })
+  await assert.rejects(levels(root, phrase.id, 0, 0, 480, 1), { studioCode: 'invalid', message: /kept for Cubase projects/ })
+  await assert.rejects(levels(root, 'native-song', 0, 0, 480, 1), { studioCode: 'invalid', message: /kept for Cubase projects/ })
+})
+
+test('a column 1,500 frames wide, or an event shorter than a block, still shows its peak', async t => {
+  // 4 bars at 120 BPM in 256 columns are 1,500 frames each.
+  const { root, id } = await project(t, [
+    (w, clip) => w.track('MAudioTrackEvent', 'Tone', [() => w.audio(0, 8 * second, 0, clip(w, 'loud.wav'))]),
+    (w, clip) => w.track('MAudioTrackEvent', 'Short', [() => w.audio(480, 900, 0, clip(w, 'loud.wav'))]),
+  ])
+  // The tone file is one second long; past it is silence.
+  const tone = await levels(root, id, 0, 0, 7680, 256)
+  assert.ok(tone.columns.slice(0, 32).every(c => c.peak_db === -6), JSON.stringify(tone.columns.slice(0, 32)))
+  assert.deepEqual(peaks(await levels(root, id, 1, 0, 960, 1)), [-6])
+})
+
+test('an event hidden under the top one changes nothing, and its file is not read', async t => {
+  const { root, id } = await project(t, [
+    (w, clip) => w.track('MAudioTrackEvent', 'Alone', [() => w.audio(0, second, 0, clip(w, 'loud.wav'), { fadeIn: [[0, 0], [second, 1]] })]),
+    (w, clip) => w.track('MAudioTrackEvent', 'Covered', [
+      () => w.audio(240, half / 2, 0, clip(w, 'gone.wav')),
+      () => w.audio(300, half / 4, 0, clip(w, 'quiet.wav')),
+      () => w.audio(0, second, 0, clip(w, 'loud.wav'), { fadeIn: [[0, 0], [second, 1]] }),
+    ]),
+  ])
+  const alone = await levels(root, id, 0, 0, 960, 3), covered = await levels(root, id, 1, 0, 960, 3)
+  assert.deepEqual([covered.columns, covered.unread], [alone.columns, []])
+  // Only the loud take's summary was made.
+  assert.equal((await readdir(join(root, 'studio-' + id, 'waves'))).length, 1)
+})
+
+test('a read makes at most one missing summary, and says pending for the rest', async t => {
+  const { root, id } = await project(t, [
+    (w, clip) => w.track('MAudioTrackEvent', 'Vox', [() => w.audio(0, half, 0, clip(w, 'loud.wav')), () => w.audio(480, half, 0, clip(w, 'quiet.wav'))]),
+  ])
+  const first = await once(root, id, 0, 0, 960, 2)
+  assert.deepEqual([peaks(first), first.unread], [[-6, 'unread'], [{ file: 'quiet.wav', status: 'pending' }]])
+  assert.deepEqual(peaks(await once(root, id, 0, 0, 960, 2)), [-6, -18.1])
+})
+
+test('a level read takes an audio track, and an event whose volume could not be read gives no level', async t => {
+  const { root, id } = await project(t, [
+    (w, clip) => w.track('MInstrumentTrackEvent', 'Keys', [() => w.a.object('MMidiPartEvent', () => { w.place(0, 1920); w.midiPart('Riff', [() => w.note(0, 60, 100, 480)]) })]),
+    (w, clip) => w.track('MAudioTrackEvent', 'Vox', [() => w.audio(0, half, 0, clip(w, 'loud.wav'), { volume: 0.1, odd: { volumeCurve: 'MUnknownCurve' } })]),
+  ])
+  await assert.rejects(once(root, id, 0, 0, 480, 1), { studioCode: 'invalid', message: /audio track/ })
+  const read = await levels(root, id, 1, 0, 480, 1)
+  assert.deepEqual([peaks(read), read.unread], [['unread'], [{ file: 'loud.wav', status: 'details' }]])
+})
+
+test('one file named by clips at two rates is judged for each clip, in either order', async t => {
+  for (const rates of [[44100, 48000], [48000, 44100]]) {
+    const { root, id } = await project(t, [(w, clip, dir) => w.track('MAudioTrackEvent', 'Vox', rates.map((rate, i) =>
+      () => w.audio(i * 480, half, 0, () => w.clip('Take', 'loud.wav', { folder: w.dir, rate }))))])
+    const read = await levels(root, id, 0, 0, 960, 2)
+    assert.deepEqual([peaks(read), read.unread], [rates.map(r => r === 48000 ? -6 : 'unread'), [{ file: 'loud.wav', status: 'rate' }]])
+  }
+})
+
+test('a column narrower than a block takes the highest gain its span plays at', async t => {
+  // A fade-in over the first 100 frames; one tick is 50 frames, half way up.
+  const { root, id } = await project(t, [
+    (w, clip) => w.track('MAudioTrackEvent', 'Vox', [() => w.audio(0, second, 0, clip(w, 'loud.wav'), { fadeIn: [[0, 0], [100, 1]] })]),
+  ])
+  assert.deepEqual(peaks(await levels(root, id, 0, 0, 1, 1)), [-12])
+})

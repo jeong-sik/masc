@@ -9,7 +9,7 @@ command = ["python3", "server.py"]
 
 [world.tools]
 invocation = "host_context"
-export = ["music_projects", "music_inspect", "music_read_events", "music_read_notes", "music_add_phrase", "music_edit_audio", "music_get_arrangement", "music_propose_arrangement"]
+export = ["music_projects", "music_inspect", "music_read_events", "music_read_waveform", "music_read_notes", "music_add_phrase", "music_edit_audio", "music_get_arrangement", "music_propose_arrangement"]
 hooks = ["validate_input"]
 
 [world.outputs.library]

@@ -63,6 +63,9 @@ READ_NOTES = closed({"project_id": TEXT, "part_id": TEXT, "revision": TEXT, "off
                     ["project_id", "part_id", "revision"])
 READ_EVENTS = closed({"project_id": TEXT, "revision": TEXT, "track_index": OFFSET, "start_tick": OFFSET,
                       "end_tick": OFFSET, "offset": OFFSET}, ["project_id", "revision", "track_index"])
+READ_WAVEFORM = closed({"project_id": TEXT, "revision": TEXT, "track_index": OFFSET, "start_tick": OFFSET,
+                        "end_tick": OFFSET, "columns": {"type": "integer", "minimum": 1, "maximum": 256}, "unread_offset": OFFSET},
+                       ["project_id", "revision", "track_index", "start_tick", "end_tick", "columns"])
 PHRASE = closed({"project_id": TEXT, "revision": TEXT, "part_id": TEXT,
                  "new_part": closed({"name": NAME, "program": MIDI_BYTE, "percussion": {"type": "boolean"}}, ["name"]),
                  "notes": {"type": "array", "items": NOTE, "minItems": 1}}, ["project_id", "revision", "notes"])
@@ -89,6 +92,14 @@ EXPORTS = {
                           "Read one Cubase track's events in project ticks at the inspected revision: audio events with clip, mute, "
                           "volume_db and fades in seconds, MIDI and audio parts, and the events inside an audio part. Take track_index "
                           "from inspect's cubase.tracks. Give start_tick and end_tick to read a range. Follow next_offset for more."),
+    "music_read_waveform": ("read_waveform", READ_WAVEFORM,
+                            "Read what one Cubase audio track plays over [start_tick,end_tick) at the inspected revision, as columns "
+                            "evenly across the range, each with its tick and peak_db and rms_db (null where nothing sounds). Only the "
+                            "top of overlapping events sounds, at its volume and fades; muted events sound nothing. A column that "
+                            "plays a file the host cannot read is marked unread, and unread lists those files and why, paged by "
+                            "unread_offset. Status pending means the host is summarizing that file, one per read: read again. "
+                            "Levels come from blocks of 1024 frames, about 21 ms at 48 kHz: a peak is placed at its frame, and the "
+                            "RMS spreads a block evenly, so a column beside a loud block may show a little."),
     "music_read_notes": ("read_notes", READ_NOTES,
                          "Read one track's notes in tick order at the inspected revision. Follow next_offset for more notes."),
     "music_add_phrase": ("add_phrase", PHRASE,

@@ -93,8 +93,9 @@ const keptSummary = bytes => {
 // The summary of a clip's file: the kept one while the file on the host has
 // the size and time it was made from, or when the host has no copy of the
 // file on this disk (it may have come from a picked folder); else one made
-// now. `made` says whether it is new and should be kept.
-export async function clipWaves(clip, cprFolder, kept) {
+// now, or with `make` false, `pending`. `made` says whether it is new and
+// should be kept.
+export async function clipWaves(clip, cprFolder, kept, { make = true } = {}) {
   const summary = keptSummary(kept)
   const keptOr = status => !summary ? { status }
     : matchesClipRate(summary.rate, clip.seconds_per_sample) ? { status: 'ready', bytes: kept, made: false } : { status: 'rate' }
@@ -103,6 +104,7 @@ export async function clipWaves(clip, cprFolder, kept) {
   try {
     const { size, mtimeMs } = found.stat
     if (summary && summary.file.bytes === size && summary.file.modified === mtimeMs) return keptOr('missing')
+    if (!make) return { status: 'pending' }
     let peaks
     try {
       // A length too long to summarize is refused before anything is read.

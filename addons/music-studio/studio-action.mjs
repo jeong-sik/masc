@@ -99,6 +99,14 @@ function readEvents(arrangement, action) {
   return { track: { index: track.index, name: display(track.name), kind: track.kind }, ppq: arrangement.ppq,
     events: page(events, action.offset ?? 0, named) }
 }
+// What one Cubase track plays over a range, as levels per column. Reading may
+// make the summaries its files lack, from the files the project names.
+async function readWaveform(id, revision, action) {
+  const levels = await run({ op: 'levels', id, revision, track: action.track_index,
+    start_tick: action.start_tick, end_tick: action.end_tick, columns: action.columns })
+  return { ...levels, track: { ...levels.track, name: display(levels.track.name ?? '') },
+    unread: page(levels.unread, action.unread_offset ?? 0, ({ file, status }) => ({ file: display(file), status })) }
+}
 function phraseDraft(doc, action) {
   const notes = action.kind === 'add_note' ? [noteFields(action)] : action.notes.map(noteFields)
   const save = { op: 'save', id: doc.id, revision: action.revision }
@@ -153,6 +161,10 @@ async function dispatch(action) {
     if (action.kind === 'read_events') {
       if (doc.kind !== 'cubase') throw new Error('Arrangement events are kept for Cubase projects')
       return { status: 'confirmed', result: readEvents(await run({ op: 'arrangement', id, revision: doc.revision }), action) }
+    }
+    if (action.kind === 'read_waveform') {
+      if (doc.kind !== 'cubase') throw new Error('Waveforms are read from Cubase projects')
+      return { status: 'confirmed', result: await readWaveform(id, doc.revision, action) }
     }
     if (action.kind === 'edit_audio') {
       if (doc.kind !== 'audio') throw new Error('Choose an audio project')

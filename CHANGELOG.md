@@ -50,6 +50,10 @@
   rejected on creation and on update without writing. `masc_goal_upsert`
   already refused such a priority; its field error for a value above 5 now
   names `max_int(5)` where it named `min_int(1)` (#57276).
+- The file finder for a microVM or remote_ssh Keeper (`/api/v1/workspace/files`)
+  checks the listed paths in groups of 200, as search already did. A
+  12,653-file checkout took 17.6 s and answered 503 past the 15 s read
+  timeout; it now takes about 1.4 s (#57218).
 
 ### Performance
 
@@ -62,6 +66,14 @@
   a polling one would (the sleeps of 50 attempts, at most 23.25 s), and a
   fiber still at work when the lifetime of its lease has passed stops
   keeping the others waiting (#57209).
+
+### Removed
+
+- The dashboard module `api/keeper.ts`, which no screen imported, is gone with its three test files and the three exports only it called (`fetchJsonWithTimeout`, `unwrapResult`, `decodeToolApprovalsStrict`). No screen changes (#57284).
+
+### Internal
+
+- Move the three failure helpers that the TUI's `apply_http_reply` defined as local closures (`settle_failed`, `err_reply`, `read_err_reply`) and the `read_settlement` type out of `update_http.ml` into a new module, `Update_reply_failure`, where they take the clock and the model as arguments. `apply_http_reply` keeps the three local names and delegates to them, so its 443 branches do not change: the file is byte for byte the same from `match reply with` to its end. Behaviour does not change (#57288).
 
 ## [0.83.37] - 2026-12-05
 

@@ -431,28 +431,45 @@ function unknownStatusText(status: UnknownStatus): string {
   return status.raw ?? MISSING_STATUS_TEXT
 }
 
-// null means the reaction axis has nothing to say and the queue axis decides.
-function reactionAxisLabel(reaction: ScheduleReaction): ScheduleLabel | null {
+// What the reaction axis says. A result decides the label. A problem means the
+// ledger could not trace the reaction, so a queue result still shows first and
+// the problem shows only when the queue axis has nothing to say.
+type ReactionAxis =
+  | { readonly kind: 'result'; readonly label: ScheduleLabel }
+  | { readonly kind: 'problem'; readonly label: ScheduleLabel }
+  | { readonly kind: 'silent' }
+
+const SILENT_REACTION: ReactionAxis = { kind: 'silent' }
+
+function reactionResult(label: ScheduleLabel): ReactionAxis {
+  return { kind: 'result', label }
+}
+
+function reactionProblem(text: string): ReactionAxis {
+  return { kind: 'problem', label: [text, 'warn'] }
+}
+
+function reactionAxis(reaction: ScheduleReaction): ReactionAxis {
   const status = reaction.status
-  if (typeof status !== 'string') return [`알 수 없는 반응 상태 · ${unknownStatusText(status)}`, 'warn']
+  if (typeof status !== 'string') return reactionProblem(`알 수 없는 반응 상태 · ${unknownStatusText(status)}`)
   switch (status) {
     case 'matched_consumed_ack': {
       const outcome = reaction.outcome
-      if (outcome === null) return ['큐 처리 확인', 'info']
-      return [turnOutcome(outcome), outcome === 'failed' ? 'err' : outcome === 'completed' ? 'ok' : 'info']
+      if (outcome === null) return reactionResult(['큐 처리 확인', 'info'])
+      return reactionResult([turnOutcome(outcome), outcome === 'failed' ? 'err' : outcome === 'completed' ? 'ok' : 'info'])
     }
-    case 'matched_terminal_cancelled': return ['큐에서 취소', 'idle']
+    case 'matched_terminal_cancelled': return reactionResult(['큐에서 취소', 'idle'])
     case 'matched_turn_finished':
-      return [turnOutcome(reaction.outcome), reaction.outcome === 'failed' ? 'err' : 'info']
-    case 'matched_turn_started': return ['턴 시작 관측', 'info']
-    case 'conflicting_terminal_evidence': return ['종료 기록 충돌', 'warn']
-    case 'quarantined': return ['반응 기록 해석 실패', 'warn']
-    case 'read_error': return ['반응 기록 조회 실패', 'warn']
-    case 'missing_stimulus_id': return ['반응 추적 불가 · ID 없음', 'warn']
-    case 'invalid_stimulus_id': return ['반응 추적 불가 · ID 오류', 'warn']
-    case 'unrecognized_receipt': return ['전달 영수증 해석 실패', 'warn']
+      return reactionResult([turnOutcome(reaction.outcome), reaction.outcome === 'failed' ? 'err' : 'info'])
+    case 'matched_turn_started': return reactionResult(['턴 시작 관측', 'info'])
+    case 'conflicting_terminal_evidence': return reactionResult(['종료 기록 충돌', 'warn'])
+    case 'quarantined': return reactionProblem('반응 기록 해석 실패')
+    case 'read_error': return reactionProblem('반응 기록 조회 실패')
+    case 'missing_stimulus_id': return reactionProblem('반응 추적 불가 · ID 없음')
+    case 'invalid_stimulus_id': return reactionProblem('반응 추적 불가 · ID 오류')
+    case 'unrecognized_receipt': return reactionProblem('전달 영수증 해석 실패')
     case 'matched_stimulus':
-    case 'not_found': return null
+    case 'not_found': return SILENT_REACTION
     default: {
       const _exhaustive: never = status
       return _exhaustive
@@ -460,7 +477,8 @@ function reactionAxisLabel(reaction: ScheduleReaction): ScheduleLabel | null {
   }
 }
 
-// null means the queue axis has nothing to say and the receipt and run status decide.
+// null means the queue axis has nothing to say: a reaction problem, the receipt
+// and the run status decide, in that order.
 function queueAxisLabel(queueStatus: QueueStatus | UnknownStatus): ScheduleLabel | null {
   if (typeof queueStatus !== 'string') return [`알 수 없는 큐 상태 · ${unknownStatusText(queueStatus)}`, 'warn']
   switch (queueStatus) {
@@ -485,10 +503,11 @@ function queueAxisLabel(queueStatus: QueueStatus | UnknownStatus): ScheduleLabel
 export function runStatus(run: ScheduleRun | null, queueStatus?: QueueStatus | UnknownStatus | null): ScheduleLabel {
   if (run === null) return ['회차 기록 없음', 'idle']
   if (run.status === 'failed' || run.status === 'running') return dispatchOutcome(run)
-  const reactionLabel = run.reaction === null ? null : reactionAxisLabel(run.reaction)
-  if (reactionLabel !== null) return reactionLabel
+  const reaction = run.reaction === null ? SILENT_REACTION : reactionAxis(run.reaction)
+  if (reaction.kind === 'result') return reaction.label
   const queueLabel = queueStatus == null ? null : queueAxisLabel(queueStatus)
   if (queueLabel !== null) return queueLabel
+  if (reaction.kind === 'problem') return reaction.label
   if (run.receipt === 'masc.lane_act.handed_over') return ['Lane 인계', 'info']
   if (run.receipt === 'masc.keeper_receipt.delivered') return ['예약 영수증 전달', 'info']
   if (run.status === 'succeeded') return ['전달 성공 · 턴 확인 전', 'info']

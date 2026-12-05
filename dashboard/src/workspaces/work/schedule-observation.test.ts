@@ -188,7 +188,6 @@ describe('schedule run status labels', () => {
 
   it('gives each reaction problem its own label instead of the success label', () => {
     const expected: ReadonlyArray<readonly [string, ScheduleLabel]> = [
-      ['conflicting_terminal_evidence', ['종료 기록 충돌', 'warn']],
       ['quarantined', ['반응 기록 해석 실패', 'warn']],
       ['read_error', ['반응 기록 조회 실패', 'warn']],
       ['missing_stimulus_id', ['반응 추적 불가 · ID 없음', 'warn']],
@@ -197,8 +196,14 @@ describe('schedule run status labels', () => {
     ]
     for (const [status, label] of expected) {
       expect.soft(labelFor(status, null), status).toEqual(label)
-      expect.soft(labelFor(status, 'matched_pending'), status).toEqual(label)
+      expect.soft(labelFor(status, 'not_found'), status).toEqual(label)
     }
+  })
+
+  it('shows a queue result before a reaction the ledger could not trace', () => {
+    expect(labelFor('missing_stimulus_id', 'matched_terminal_completed')).toEqual(['큐 처리 확인', 'ok'])
+    expect(labelFor('read_error', 'matched_pending')).toEqual(['Keeper 큐 대기', 'warn'])
+    expect(labelFor('conflicting_terminal_evidence', 'matched_pending')).toEqual(['종료 기록 충돌', 'warn'])
   })
 
   it('keeps the existing reaction labels and falls through on matched_stimulus and not_found', () => {
@@ -233,27 +238,35 @@ describe('schedule run status labels', () => {
 
   it('shows the raw text of a spelling it does not know on each axis', () => {
     expect(labelFor('future_reaction_value', null)).toEqual(['알 수 없는 반응 상태 · future_reaction_value', 'warn'])
-    expect(labelFor('future_reaction_value', 'matched_pending'))
+    expect(labelFor('future_reaction_value', 'not_found'))
       .toEqual(['알 수 없는 반응 상태 · future_reaction_value', 'warn'])
+    expect(labelFor('future_reaction_value', 'matched_pending')).toEqual(['Keeper 큐 대기', 'warn'])
     expect(labelFor(null, 'future_queue_value')).toEqual(['알 수 없는 큐 상태 · future_queue_value', 'warn'])
   })
 
   it('says the status text is missing when the evidence object has none', () => {
-    const page = decodeSchedulesResponse({
-      status: 'ok',
-      requests: [{
-        ...lookup.request,
-        dispatch_receipt: null,
-        last_wake: { ...lookup.request.last_wake, status: 'succeeded', settlement_kind: null, error: null },
-        keeper_reaction_evidence: {},
-        keeper_queue_evidence: { projection_status: '' },
-      }],
-    })
-    if (page.state !== 'available') throw new Error(page.reason)
-    const row = page.rows[0]!
-    expect(row.lastWake?.reaction?.status).toEqual({ kind: 'unknown', raw: null })
-    expect(row.queueStatus).toEqual({ kind: 'unknown', raw: null })
-    expect(runStatus(row.lastWake, row.queueStatus)).toEqual(['알 수 없는 반응 상태 · 값 없음', 'warn'])
+    function rowWith(reaction: unknown, queue: unknown) {
+      const page = decodeSchedulesResponse({
+        status: 'ok',
+        requests: [{
+          ...lookup.request,
+          dispatch_receipt: null,
+          last_wake: { ...lookup.request.last_wake, status: 'succeeded', settlement_kind: null, error: null },
+          keeper_reaction_evidence: reaction,
+          keeper_queue_evidence: queue,
+        }],
+      })
+      if (page.state !== 'available') throw new Error(page.reason)
+      return page.rows[0]!
+    }
+    const noReactionText = rowWith({}, null)
+    expect(noReactionText.lastWake?.reaction?.status).toEqual({ kind: 'unknown', raw: null })
+    expect(runStatus(noReactionText.lastWake, noReactionText.queueStatus))
+      .toEqual(['알 수 없는 반응 상태 · 값 없음', 'warn'])
+    const emptyQueueText = rowWith(null, { projection_status: '' })
+    expect(emptyQueueText.queueStatus).toEqual({ kind: 'unknown', raw: null })
+    expect(runStatus(emptyQueueText.lastWake, emptyQueueText.queueStatus))
+      .toEqual(['알 수 없는 큐 상태 · 값 없음', 'warn'])
   })
 
   it('puts a failed dispatch before the evidence axes', () => {

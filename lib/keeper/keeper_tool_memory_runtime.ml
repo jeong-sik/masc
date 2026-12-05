@@ -514,12 +514,14 @@ let all_search_match_to_json = function
       ]
 ;;
 
-let ordinary_memory_id_of_all_match = function
+(* The memory a delivered result names: a current fact, or a fact that left
+   Memory and came back in this answer. A history message and a source file
+   are not memories. *)
+let memory_id_of_all_match = function
   | All_fact { identity = Ordinary_memory_id { memory_id; _ }; _ } -> Some memory_id
-  | All_fact { identity = File_source _; _ }
-  | All_absorbed _
-  | All_dropped _
-  | All_history _ -> None
+  | All_absorbed absorbed -> Some (Keeper_memory_os_types.memory_id absorbed.left.fact)
+  | All_dropped dropped -> Some (Keeper_memory_os_types.memory_id dropped.left.fact)
+  | All_fact { identity = File_source _; _ } | All_history _ -> None
 ;;
 
 (* Append one memory use event per id to the keeper's events sidecar.
@@ -758,8 +760,8 @@ let keeper_memory_search_with_outcome
        tier before the store order ({!Query_match.select}): a weaker current fact does
        not take a slot from an absorbed row holding the whole query. The
        explicit all scope is the only combined view. The default current scope
-       never silently widens into absorbed history. Only ordinary current facts are
-       retrievals; an absorbed row leaves no Retrieved event. *)
+       never silently widens into absorbed history. Every memory in the answer,
+       current or one that left, is a retrieval. *)
     let all_stores () =
       match search_current ~config ~keepers_dir ~meta ~query ~limit:(Some limit) with
       | Error _ as error -> error
@@ -826,13 +828,13 @@ let keeper_memory_search_with_outcome
              ~read_error_fields:(["left_guidance", `String left_guidance]
                @ left_fields ~left ~unavailable @ history_read_error_fields history
                @ source_fields)
-             ~matched_memory_ids:(List.filter_map ordinary_memory_id_of_all_match selected)
+             ~matched_memory_ids:(List.filter_map memory_id_of_all_match selected)
              ~retained_artifacts)
     in
-    (* source=absorbed and source=dropped. No Retrieved event: a fact that
-       left is not a current memory, and the events sidecar is about current
-       memories. [page] picks the facts of one source and counts
-       them. *)
+    (* source=absorbed and source=dropped. A fact that left and comes back in
+       the answer is a retrieval like a current one, so a later reader can
+       tell whether it was needed after it left. [page] picks the facts of one
+       source, names them, and counts them. *)
     let left_answer page =
       match read_current_facts ~keepers_dir ~keeper_id:meta.name with
       | Error _ as error -> error
@@ -840,11 +842,11 @@ let keeper_memory_search_with_outcome
         (match read_left ~keepers_dir ~keeper_id:meta.name ~current with
          | Error _ as error -> error
          | Ok left ->
-           let fact_jsons, total, coverage = page left in
+           let fact_jsons, memory_ids, total, coverage = page left in
            durable_answer ~fact_jsons ~fact_total:total ~coverage
              ~read_errors:(left.Keeper_memory_left.unreadable > 0)
              ~read_error_fields:(["left_guidance", `String left_guidance] @ left_fields ~left:(Some left) ~unavailable:None)
-             ~matched_memory_ids:[] ~retained_artifacts:[])
+             ~matched_memory_ids:memory_ids ~retained_artifacts:[])
     in
     let result =
       match source, Safe_ops.safe_member "cursor" args with
@@ -877,11 +879,17 @@ let keeper_memory_search_with_outcome
       | Dropped ->
         left_answer (fun (left : Keeper_memory_left.t) ->
           let rows, coverage = answering_dropped ~query ~limit left.dropped in
-          List.map Keeper_memory_left.dropped_to_json rows, List.length left.dropped, coverage)
+          ( List.map Keeper_memory_left.dropped_to_json rows
+          , List.map (fun (row : Keeper_memory_left.dropped) -> Keeper_memory_os_types.memory_id row.left.fact) rows
+          , List.length left.dropped
+          , coverage ))
       | Absorbed ->
         left_answer (fun (left : Keeper_memory_left.t) ->
           let rows, coverage = answering_absorbed ~answered_by:StringSet.empty ~query ~limit left.absorbed in
-          List.map Keeper_memory_left.absorbed_to_json rows, List.length left.absorbed, coverage)
+          ( List.map Keeper_memory_left.absorbed_to_json rows
+          , List.map (fun (row : Keeper_memory_left.absorbed) -> Keeper_memory_os_types.memory_id row.left.fact) rows
+          , List.length left.absorbed
+          , coverage ))
       | Current ->
         (match current_cursor_of_json (Safe_ops.safe_member "cursor" args) with
          | Error _ as error -> error
@@ -929,10 +937,10 @@ let keeper_memory_search_with_outcome
        | true, (true | false) -> Matched
        | false, false -> No_match
        | false, true -> No_match_partial_read);
-    (* Each ordinary fact the model was shown is a retrieval: the
-       event is what later says this memory was used. A sidecar that cannot be
-       written does not take the results away from the model; it is said in
-       the log. *)
+    (* Each memory the model was shown, current or one that left, is a
+       retrieval: the event is what later says this memory was used. A
+       sidecar that cannot be written does not take the results away from the
+       model; it is said in the log. *)
     record_memory_events
       ~keepers_dir
       ~meta

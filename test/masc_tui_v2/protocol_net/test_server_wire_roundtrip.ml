@@ -1327,6 +1327,7 @@ let change_row ?(succeeded = true) ?line_evidence ~path kind : Change.t =
     execution_id = Some ("exec-" ^ path);
     line_evidence;
     location = Change.In_repo { repo_id = "masc"; relative_path = path };
+    address = None;
     kind;
     succeeded;
   }

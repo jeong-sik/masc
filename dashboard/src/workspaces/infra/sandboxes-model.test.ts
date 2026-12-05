@@ -6,7 +6,7 @@ import {
   networkWord,
   presenceWord,
   reachabilityWord,
-  listedGuests,
+  runningGuests,
   scopeWord,
   shimNeedsAction,
   volumeGcWord,
@@ -31,7 +31,7 @@ describe('decodeSandboxFleet', () => {
     })
     const [guest] = fleet.guests
     expect(guest).toBeDefined()
-    expect(presenceWord(guest!)).toEqual({ text: '컨테이너 있음', tone: 'ok', raw: 'present' })
+    expect(presenceWord(guest!)).toEqual({ text: '컨테이너 있음', tone: 'muted', raw: 'present' })
     expect(guestSpecWord(guest!)).toEqual({
       text: 'Apple 컨테이너 · 2코어 · 2048MiB · 호스트 네트워크',
       tone: 'muted',
@@ -42,13 +42,13 @@ describe('decodeSandboxFleet', () => {
 
   it('shows a code it does not know as written, in the warning tone, never as a known state', () => {
     const fleet = fleetOf({
-      microvm_guests: [{ keeper: 'alpha', presence: 'running', backend: 'firecracker', network_mode: 'bridge' }],
+      microvm_guests: [{ keeper: 'alpha', presence: 'paused', backend: 'firecracker', network_mode: 'bridge' }],
       docker_keepers: [{ keeper: 'dock', network_mode: 'bridge' }],
       unobserved_reasons: [{ scope: 'keeper:alpha', reason: 'TOML parse error' }],
     })
     const [guest] = fleet.guests
-    expect(presenceWord(guest!)).toEqual({ text: 'running', tone: 'warn', raw: 'running' })
-    expect(listedGuests(fleet.guests)).toBe(0)
+    expect(presenceWord(guest!)).toEqual({ text: 'paused', tone: 'warn', raw: 'paused' })
+    expect(runningGuests(fleet.guests)).toBe(0)
     expect(guestSpecWord(guest!).text).toBe('firecracker · bridge')
     expect(guestSpecWord(guest!).tone).toBe('warn')
     expect(networkWord(fleet.docker[0]!.network)).toEqual({ text: 'bridge', tone: 'warn', raw: 'bridge' })
@@ -85,17 +85,22 @@ describe('microVmSegments', () => {
     const fleet = fleetOf({
       microvm_guests: [
         { keeper: 'a', presence: 'absent' },
-        { keeper: 'b', presence: 'present' },
-        { keeper: 'c', presence: 'present' },
+        { keeper: 'b', presence: 'running' },
+        { keeper: 'c', presence: 'running' },
         { keeper: 'd', presence: 'booting' },
+        { keeper: 'e', presence: 'stopped' },
+        { keeper: 'f', presence: 'present' },
       ],
     })
     expect(microVmSegments(fleet.guests).map(({ word, count }) => [word.text, count])).toEqual([
-      ['컨테이너 있음', 2],
+      ['실행 중', 2],
+      ['멈춤', 1],
+      ['컨테이너 있음', 1],
       ['컨테이너 없음', 1],
       ['booting', 1],
     ])
-    expect(listedGuests(fleet.guests)).toBe(2)
+    // A stopped guest and one listed without a state are not running.
+    expect(runningGuests(fleet.guests)).toBe(2)
   })
 })
 

@@ -96,10 +96,13 @@ export function shimNeedsAction(shim: ShimParity): boolean {
   }
 }
 
-/** `present` means the backend's container list, which keeps stopped
- *  containers too, names the guest. Whether it runs is not reported. */
+/** The container list keeps stopped containers, so a listed guest is
+ *  running, stopped, or `present`: listed in a state the list does not name
+ *  as either, which says it exists and not whether it runs. */
 const PRESENCE_WORDS: Record<GuestPresence, Wording> = {
-  present: { text: '컨테이너 있음', tone: 'ok' },
+  running: { text: '실행 중', tone: 'ok' },
+  stopped: { text: '멈춤', tone: 'idle' },
+  present: { text: '컨테이너 있음', tone: 'muted' },
   probe_pending: { text: '확인 중', tone: 'info' },
   absent: { text: '컨테이너 없음', tone: 'idle' },
   unavailable: { text: '확인 못 함', tone: 'warn' },
@@ -204,6 +207,7 @@ export function formatSshHost(pool: SshPool): string {
 
 const BINDING_WORDS: Record<BindingState, Wording> = {
   unbound: { text: '연결 안 됨', tone: 'warn' },
+  endpoint_missing: { text: '설정에 없는 엔드포인트', tone: 'bad' },
 }
 
 export function bindingWord(keeper: UnboundKeeper): Word {
@@ -260,9 +264,16 @@ export interface Segment {
   readonly count: number
 }
 
-const PRESENCE_ORDER: Record<GuestPresence, number> = { present: 0, probe_pending: 1, absent: 2, unavailable: 3 }
-const UNKNOWN_PRESENCE_ORDER = 4
-const ABSENT_PRESENCE_ORDER = 5
+const PRESENCE_ORDER: Record<GuestPresence, number> = {
+  running: 0,
+  stopped: 1,
+  present: 2,
+  probe_pending: 3,
+  absent: 4,
+  unavailable: 5,
+}
+const UNKNOWN_PRESENCE_ORDER = 6
+const ABSENT_PRESENCE_ORDER = 7
 
 function presenceOrder(read: CodeRead<GuestPresence>): number {
   switch (read.kind) {
@@ -287,9 +298,8 @@ export function microVmSegments(guests: readonly MicroVmGuest[]): readonly Segme
     .map(({ word, count }) => ({ word, count }))
 }
 
-/** Guests the container list names, running or stopped. */
-export function listedGuests(guests: readonly MicroVmGuest[]): number {
-  return guests.filter((guest) => guest.presence.kind === 'known' && guest.presence.code === 'present').length
+export function runningGuests(guests: readonly MicroVmGuest[]): number {
+  return guests.filter((guest) => guest.presence.kind === 'known' && guest.presence.code === 'running').length
 }
 
 /** The server could not read the SSH endpoint settings, so it sent no pools

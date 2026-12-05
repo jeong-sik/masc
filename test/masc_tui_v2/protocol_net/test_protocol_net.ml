@@ -10288,6 +10288,40 @@ let test_tools_dashboard_access_fields () =
     ((row "hidden").visibility
     = Wire_runtime.Field_reported Wire_runtime.Visibility_hidden)
 
+(* The disk's level is the server's judgement. A used share the server calls
+   fine is fine, and a judgement this build does not know, or none, is
+   unread and alerts. *)
+let test_host_storage_follows_the_server_judgement () =
+  let disk status =
+    `Assoc
+      ((match status with Some s -> [ ("status", `String s) ] | None -> [])
+      @ [
+          ("storage_space_exhaustion_observations_total", `Int 0);
+          ("filesystem", `Assoc [ ("capacity_percent", `Float 96.0) ]);
+        ])
+  in
+  let parsed label status =
+    match Wire_infra.parse_host_storage (disk status) with
+    | Some hs -> hs
+    | None -> Alcotest.fail ("expected host storage for " ^ label)
+  in
+  let fine = parsed "ok" (Some "ok") in
+  Alcotest.(check bool) "96% the server calls fine is not alert" false
+    (Wire_infra.host_storage_is_alert fine);
+  Alcotest.(check bool) "96% the server calls fine is not critical" false
+    (Wire_infra.host_storage_is_critical fine);
+  let critical = parsed "critical" (Some "critical") in
+  Alcotest.(check bool) "critical is critical" true
+    (Wire_infra.host_storage_is_critical critical);
+  let unread = parsed "unavailable" (Some "unavailable") in
+  Alcotest.(check bool) "an unread disk alerts" true
+    (Wire_infra.host_storage_is_alert unread);
+  Alcotest.(check bool) "an unread disk is not critical" false
+    (Wire_infra.host_storage_is_critical unread);
+  let silent = parsed "no status" None in
+  Alcotest.(check bool) "no judgement alerts" true
+    (Wire_infra.host_storage_is_alert silent)
+
 (* Whether an ENOSPC is recent is the server's call ([health_status]); the
    TUI does not time the window by its own clock. *)
 let test_host_storage_enospc_recency_and_voice_rms () =
@@ -10565,6 +10599,8 @@ let () =
             test_r2_pr7_closed_sum_decoders;
           Alcotest.test_case "Host storage ENOSPC recency & Voice RMS/Linux argv" `Quick
             test_host_storage_enospc_recency_and_voice_rms;
+          Alcotest.test_case "Host storage level follows the server's judgement" `Quick
+            test_host_storage_follows_the_server_judgement;
           Alcotest.test_case "tools dashboard: visibility and requiredPermission per row" `Quick
             test_tools_dashboard_access_fields;
           Alcotest.test_case "Connector location wire decoding (Wire_fleet & Wire_observer)" `Quick

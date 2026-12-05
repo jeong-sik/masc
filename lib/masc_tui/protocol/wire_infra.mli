@@ -237,13 +237,14 @@ val host_storage_has_recent_enospc : host_storage_summary -> bool
     does not keep the alert. *)
 
 val host_storage_is_alert : host_storage_summary -> bool
-(** [true] when disk status is warning/degraded/critical/error,
-    [capacity_percent >= 85.0], {!host_storage_has_recent_enospc} holds, or a
-    probe error was reported. *)
+(** [true] when the server's status is warning/degraded/critical/error, is a
+    value this build does not know or is missing (an unread disk),
+    {!host_storage_has_recent_enospc} holds, or a probe error was reported.
+    The used share does not decide it: the server judges by free space. *)
 
 val host_storage_is_critical : host_storage_summary -> bool
-(** [true] when {!host_storage_has_recent_enospc} holds,
-    [capacity_percent >= 95.0], or status is critical/error. *)
+(** [true] when {!host_storage_has_recent_enospc} holds or the server's status
+    is critical/error. *)
 
 type sandboxes_snapshot = {
   probe_state : probe_freshness;

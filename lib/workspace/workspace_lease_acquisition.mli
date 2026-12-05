@@ -74,5 +74,5 @@ val while_lease_lasts
     on [lease_ended], and the mutex is held until [work] ends. A value [work]
     returns is returned even if the caller was cancelled meanwhile; the
     cancellation is then the caller's to meet at its next cancellation point,
-    as after a lock taken without a wait beside it. An exception of
-    [lease_ended] cancels [work] and is raised. *)
+    as after a lock taken without a wait beside it. [lease_ended] must not
+    raise. *)

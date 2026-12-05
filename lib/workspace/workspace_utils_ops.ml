@@ -566,7 +566,8 @@ let lease_queue_name ~scope ~key = String.concat "\000" [ "workspace-lease"; sco
    next fiber then polls, as it would have without the mutex. The backend
    compares wall-clock times and this sleeps a length of time, so a wall
    clock set forward ends the backend's lease first; a fiber behind a holder
-   that is still at work then waits for this before it attempts. *)
+   that is still at work makes no attempt until this returns, and is refused
+   if its own sleeps are spent first. *)
 let lease_ended clock lease () =
   Eio.Time.sleep clock (float_of_int lease.lease_ttl_seconds)
 

@@ -77,7 +77,7 @@ function decodeTurnFailureStreak(raw: unknown): PulseTurnFailureStreak | null {
   return since === null ? null : { count, since }
 }
 
-function decodeShell(raw: unknown): PulseShellSnapshot {
+export function decodeShell(raw: unknown): PulseShellSnapshot {
   const rec = isRecord(raw) ? raw : {}
   const counts = isRecord(rec.counts) ? rec.counts : {}
   const scorecard = isRecord(rec.scorecard_24h) ? rec.scorecard_24h : {}
@@ -100,6 +100,8 @@ function decodeShell(raw: unknown): PulseShellSnapshot {
       tasks_done_24h: asNum(scorecard.tasks_done_24h),
       tasks_awaiting_verification: asNum(scorecard.tasks_awaiting_verification),
       tasks_in_progress: asNum(scorecard.tasks_in_progress),
+      unanswered_rejections: asNum(scorecard.unanswered_rejections),
+      oldest_unanswered_rejection_at: asStr(scorecard.oldest_unanswered_rejection_at),
       turns_24h: asNum(scorecard.turns_24h),
       cost_24h_usd: asNum(scorecard.cost_24h_usd),
       verifications_passed_24h: asNum(scorecard.verifications_passed_24h),

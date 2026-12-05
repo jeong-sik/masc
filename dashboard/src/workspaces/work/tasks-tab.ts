@@ -90,7 +90,7 @@ import {
 import {
   inspectedTask, loadTaskInspection, taskInspectionKey, TaskInspectionNotice, type TaskInspection,
 } from './task-inspection'
-import { orderTasksForChip, TaskStateAge } from './task-state-age'
+import { orderTasksForChip, TaskRejectionBadge, TaskStateAge } from './task-state-age'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
 
 interface TaskReadOwner {
@@ -216,11 +216,17 @@ export interface TasksTabProps extends WorkspaceViewProps {
   readonly readsOwnedByWorkspace?: boolean
 }
 
+/** The filter a route's `view` names: the schedules link and the Pulse row
+ *  for unanswered rejections open theirs. Any other value opens the default. */
+function chipOfRouteView(view: string | undefined): TaskFilterChip | null {
+  return view === 'schedules' || view === 'rejected' ? view : null
+}
+
 export function TasksTab(props: TasksTabProps) {
   const epoch = sessionEpoch.value
   const schedulePayloadRef = useRef<HTMLDivElement>(null)
   const routeViewParam = currentRoute.value.query.view
-  const [chip, setChip] = useState<TaskFilterChip>(() => (routeViewParam === 'schedules' ? 'schedules' : 'all'))
+  const [chip, setChip] = useState<TaskFilterChip>(() => chipOfRouteView(routeViewParam) ?? 'all')
   const [scheduleScope, setScheduleScope] = useState({
     epoch, activeOnly: true, keeper: '', cursors: [null] as readonly (string | null)[],
   })
@@ -262,9 +268,8 @@ export function TasksTab(props: TasksTabProps) {
     && schedules?.state === 'available'
 
   useEffect(() => {
-    if (routeViewParam === 'schedules') {
-      setChip('schedules')
-    }
+    const named = chipOfRouteView(routeViewParam)
+    if (named !== null) setChip(named)
   }, [routeViewParam])
   const [query, setQuery] = useState('')
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(props.entityId ?? null)
@@ -835,6 +840,7 @@ export function TasksTab(props: TasksTabProps) {
   const chipItems: readonly { id: TaskFilterChip; label: string; count: string }[] = [
     { id: 'all', label: '전체', count: taskCountLabel(counts.all) },
     { id: 'active', label: 'Active', count: taskCountLabel(counts.active) },
+    { id: 'rejected', label: '반려됨', count: taskCountLabel(counts.rejected) },
     { id: 'awaiting_verify', label: 'AwaitingVerify', count: taskCountLabel(counts.awaiting_verify) },
     { id: 'todo', label: 'Todo', count: taskCountLabel(counts.todo) },
     { id: 'unlinked', label: 'Unlinked', count: taskCountLabel(counts.unlinked) },
@@ -1152,6 +1158,7 @@ export function TasksTab(props: TasksTabProps) {
                     <div class="wk-row-top">
                       <span class="wk-row-title">${t.title}</span>
                       <span class=${`wk-badge wk-badge--${taskStatusTone(t.status)}`}>${t.status}</span>
+                      <${TaskRejectionBadge} task=${t} />
                       <${TaskStateAge} task=${t} />
                     </div>
                     <div class="wk-row-meta">

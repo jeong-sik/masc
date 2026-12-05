@@ -23,6 +23,7 @@ vi.mock('uplot', () => {
   return { default: MockUPlot }
 })
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { navigate } from '../../routes/router'
 import { READ_LATE_AFTER_MS } from '../../core/late-read'
 import {
   observerConnected, resetObserverStateForTests, startObserverStream, stopObserverStream, subscribeObserverFrames,
@@ -317,12 +318,12 @@ describe('workspaces/work', () => {
 
   it('Tasks filter counts reconcile Active = Claimed + InProgress and enforce goalless set_task_goal rule', () => {
     const tasks: TaskItem[] = [
-      { id: 't1', title: 'Claimed task', description: null, priority: 1, status: 'Claimed', assignee: 'k1', goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, handoff: { kind: 'absent' } },
-      { id: 't2', title: 'InProgress task', description: null, priority: 1, status: 'InProgress', assignee: 'k2', goalId: 'g1', verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, handoff: { kind: 'absent' } },
-      { id: 't3', title: 'Awaiting task', description: null, priority: 2, status: 'AwaitingVerification', assignee: 'k1', goalId: 'g1', verificationId: 'v1', createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, handoff: { kind: 'absent' } },
-      { id: 't4', title: 'Todo unlinked', description: null, priority: 2, status: 'Todo', assignee: null, goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, handoff: { kind: 'absent' } },
-      { id: 't5', title: 'Done task', description: null, priority: 3, status: 'Done', assignee: 'k1', goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, handoff: { kind: 'absent' } },
-      { id: 't6', title: 'Cancelled task', description: null, priority: 3, status: 'Cancelled', assignee: null, goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: 'k1', cancelReason: 'No longer needed', handoff: { kind: 'absent' } },
+      { id: 't1', title: 'Claimed task', description: null, priority: 1, status: 'Claimed', assignee: 'k1', goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, unansweredRejection: null, handoff: { kind: 'absent' } },
+      { id: 't2', title: 'InProgress task', description: null, priority: 1, status: 'InProgress', assignee: 'k2', goalId: 'g1', verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, unansweredRejection: null, handoff: { kind: 'absent' } },
+      { id: 't3', title: 'Awaiting task', description: null, priority: 2, status: 'AwaitingVerification', assignee: 'k1', goalId: 'g1', verificationId: 'v1', createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, unansweredRejection: null, handoff: { kind: 'absent' } },
+      { id: 't4', title: 'Todo unlinked', description: null, priority: 2, status: 'Todo', assignee: null, goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, unansweredRejection: null, handoff: { kind: 'absent' } },
+      { id: 't5', title: 'Done task', description: null, priority: 3, status: 'Done', assignee: 'k1', goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, unansweredRejection: null, handoff: { kind: 'absent' } },
+      { id: 't6', title: 'Cancelled task', description: null, priority: 3, status: 'Cancelled', assignee: null, goalId: null, verificationId: null, createdAt: null, updatedAt: null, cancelledBy: 'k1', cancelReason: 'No longer needed', unansweredRejection: null, handoff: { kind: 'absent' } },
     ]
 
     const counts = computeTaskFilterCounts(tasks)
@@ -2926,6 +2927,67 @@ describe('workspaces/work', () => {
     expect(ages()).toEqual(['2시간', '40분', '5분', null])
     expect(rows()[0]?.querySelector('[data-testid="task-row-state-age"]')?.getAttribute('title')).toBe('시작한 지 2시간')
     expect(rows()[1]?.querySelector('[data-testid="task-row-state-age"]')?.getAttribute('title')).toBe('맡은 지 40분')
+  })
+
+  it('Tasks marks a Task whose rejection nobody has answered, counts it from the rejection, and lists those under their own filter', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const minutesAgo = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString()
+    const rejectedAt = (minutes: number, delivery: 'awaiting_delivery' | 'delivered') => ({
+      verification_id: 'vrf-1',
+      authority: { kind: 'system_llm_agent', actor: 'run-1' },
+      committed_at: minutesAgo(minutes),
+      delivery,
+    })
+    // The planning rows carry no rejection; the execution rows do.
+    const planningRows = [
+      { id: 'task-plain', title: 'Under way', status: 'in_progress', priority: 1, goal_id: null, updated_at: minutesAgo(30) },
+      { id: 'task-hour', title: 'Rejected an hour ago', status: 'in_progress', priority: 1, goal_id: null, updated_at: minutesAgo(3000) },
+      { id: 'task-day', title: 'Rejected a day ago', status: 'in_progress', priority: 1, goal_id: null, updated_at: minutesAgo(5000) },
+    ]
+    const rejections: Readonly<Record<string, unknown>> = {
+      'task-plain': null,
+      'task-hour': rejectedAt(60, 'delivered'),
+      'task-day': rejectedAt(1440, 'awaiting_delivery'),
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/dashboard/planning')) return jsonResponse({ goals: [], tasks: planningRows })
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({ tasks: planningRows.map((row) => ({ ...row, unanswered_rejection: rejections[row.id] })) })
+      }
+      if (url.includes('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, schedule_store_read_error: null, request_count: 0, truncated: false, requests: [] })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    // The Pulse row for unanswered rejections opens the tab on this route.
+    navigate('/work/tasks?view=rejected')
+    try {
+      render(
+        html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+        container,
+      )
+      await flushUi(4)
+      const rows = () => [...container.querySelectorAll('[aria-label="태스크 목록"] .wk-row-btn')]
+      const titles = () => rows().map((row) => row.querySelector('.wk-row-title')?.textContent)
+      const badges = () => rows().map((row) => row.querySelector('[data-testid="task-row-rejected"]')?.textContent ?? null)
+      const ageTitles = () => rows().map((row) => row.querySelector('[data-testid="task-row-state-age"]')?.getAttribute('title') ?? null)
+      const filter = container.querySelector<HTMLSelectElement>('[data-testid="tasks-status-filter"]')
+
+      expect(filter?.value).toBe('rejected')
+      expect(filter?.selectedOptions[0]?.textContent).toContain('반려됨 (2)')
+      expect(titles()).toEqual(['Rejected a day ago', 'Rejected an hour ago'])
+      expect(badges()).toEqual(['반려됨', '반려됨'])
+      expect(ageTitles()).toEqual(['반려된 지 1일 · 아직 전달 안 됨', '반려된 지 1시간 · 재제출 없음'])
+
+      await pickTasksFilter('all')
+      expect(titles()).toEqual(['Under way', 'Rejected an hour ago', 'Rejected a day ago'])
+      expect(badges()).toEqual([null, '반려됨', '반려됨'])
+      expect(ageTitles()).toEqual(['시작한 지 30분', '반려된 지 1시간 · 재제출 없음', '반려된 지 1일 · 아직 전달 안 됨'])
+    } finally {
+      navigate('/work/tasks')
+    }
   })
 
   it('Tasks pane switch: with no schedule to select, the detail is out of reach', async () => {

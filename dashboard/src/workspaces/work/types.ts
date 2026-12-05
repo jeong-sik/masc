@@ -1,4 +1,5 @@
 import type { PortraitSlot } from '../../lib/keeper-portrait'
+import { readInstantMs } from '../../lib/format-time'
 import { parseUniqueJson } from '../../lib/json-unique'
 import { createSseParser } from '../../lib/sse-reader'
 import { isStringArray } from '../../lib/type-guards'
@@ -882,6 +883,7 @@ export type TaskStatus =
 export type TaskFilterChip =
   | 'all'
   | 'active'
+  | 'rejected'
   | 'awaiting_verify'
   | 'todo'
   | 'unlinked'
@@ -902,8 +904,40 @@ export interface TaskItem {
   readonly updatedAt: string | null
   readonly cancelledBy: string | null
   readonly cancelReason: string | null
+  /** The Task's latest verdict, when it is a rejection nobody has answered;
+   *  null otherwise. */
+  readonly unansweredRejection: UnansweredRejection | null
   /** The note the last assignee left when it released the task. */
   readonly handoff: StoredHandoff
+}
+
+/** A rejection the backlog still holds for a Task. It holds one from the
+ *  verdict until the Task is submitted again, completed, cancelled, deleted
+ *  or put back to Todo. */
+export type UnansweredRejection =
+  | {
+      readonly kind: 'read'
+      /** When the rejection was committed. */
+      readonly committedAtMs: number
+      /** `awaiting_delivery` until the rejection is written to the producer's
+       *  Keeper queue. `delivered` says the queue holds it, not that it was read. */
+      readonly delivery: 'awaiting_delivery' | 'delivered'
+    }
+  /** The row carries a rejection whose time or delivery did not read. */
+  | { readonly kind: 'unreadable' }
+
+/** The row's `unanswered_rejection`. Null when the row carries none: the
+ *  server writes null for a Task without one, and the planning rows do not
+ *  carry the field. Only the two values the row shows are read, so one that
+ *  does not read is still a rejection, and the row says it could not time it. */
+export function decodeUnansweredRejection(raw: unknown): UnansweredRejection | null {
+  if (raw === null || raw === undefined) return null
+  if (!isRecord(raw)) return { kind: 'unreadable' }
+  const committedAtMs = readInstantMs(asNonEmptyString(raw.committed_at))
+  const delivery = raw.delivery
+  if (committedAtMs === null) return { kind: 'unreadable' }
+  if (delivery !== 'awaiting_delivery' && delivery !== 'delivered') return { kind: 'unreadable' }
+  return { kind: 'read', committedAtMs, delivery }
 }
 
 export function parseTaskStatus(raw: unknown): TaskStatus | null {
@@ -957,6 +991,7 @@ export function decodeTaskItem(raw: unknown): TaskItem | null {
     updatedAt: asNonEmptyString(raw.updated_at),
     cancelledBy,
     cancelReason,
+    unansweredRejection: decodeUnansweredRejection(raw.unanswered_rejection),
     handoff: parseStoredHandoff(raw.handoff_context),
   }
 }
@@ -964,6 +999,8 @@ export function decodeTaskItem(raw: unknown): TaskItem | null {
 export interface TaskFilterCounts {
   readonly all: number
   readonly active: number
+  /** Tasks whose rejection nobody has answered. They are among `active` too. */
+  readonly rejected: number
   readonly awaiting_verify: number
   readonly todo: number
   readonly unlinked: number
@@ -973,6 +1010,7 @@ export interface TaskFilterCounts {
 
 export function computeTaskFilterCounts(tasks: readonly TaskItem[]): TaskFilterCounts {
   let active = 0
+  let rejected = 0
   let awaitingVerify = 0
   let todo = 0
   let unlinked = 0
@@ -989,11 +1027,13 @@ export function computeTaskFilterCounts(tasks: readonly TaskItem[]): TaskFilterC
     if (t.goalId === null && t.status !== 'Done' && t.status !== 'Cancelled') {
       unlinked += 1
     }
+    if (t.unansweredRejection !== null) rejected += 1
   }
 
   return {
     all: tasks.length,
     active,
+    rejected,
     awaiting_verify: awaitingVerify,
     todo,
     unlinked,
@@ -1008,6 +1048,8 @@ export function filterTasksByChip(tasks: readonly TaskItem[], chip: TaskFilterCh
       return tasks
     case 'active':
       return tasks.filter((t) => t.status === 'Claimed' || t.status === 'InProgress')
+    case 'rejected':
+      return tasks.filter((t) => t.unansweredRejection !== null)
     case 'awaiting_verify':
       return tasks.filter((t) => t.status === 'AwaitingVerification')
     case 'todo':

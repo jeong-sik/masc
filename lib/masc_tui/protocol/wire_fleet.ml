@@ -540,9 +540,12 @@ let next_action_to_string = function
   | Action_direct_message -> "direct_message"
   | Action_other s -> s
 
+type turn_failure_streak = { count : int; since_unix : float option }
+
 type keeper_diagnostics = {
   phase : string option;
   failing_since_unix : float option;
+  turn_failure_streak : turn_failure_streak option;
   next_action : next_action_kind option;
   last_failure_cause : string option;
   last_failure_at_unix : float option;
@@ -558,6 +561,7 @@ let empty_keeper_diagnostics =
   {
     phase = None;
     failing_since_unix = None;
+    turn_failure_streak = None;
     next_action = None;
     last_failure_cause = None;
     last_failure_at_unix = None;
@@ -1721,6 +1725,21 @@ let opt_ts obj field =
   | Ok ts -> ts
   | Error _ -> None
 
+(* A whole count above zero, and its start: a timestamp, or null when the
+   server does not know it. Any other shape is no streak -- not a streak of
+   zero, and not a streak whose start is not known. *)
+let extract_turn_failure_streak_opt obj =
+  match optional_object_field obj "turn_failure_streak" with
+  | Ok (Some streak) -> (
+      match
+        ( optional_int_field streak "count",
+          decode_optional_timestamp_unix streak "since" )
+      with
+      | Ok (Some count), Ok since_unix when count > 0 ->
+          Some { count; since_unix }
+      | (Ok (Some _) | Ok None | Error _), (Ok _ | Error _) -> None)
+  | Ok None | Error _ -> None
+
 let extract_runtime_path_rest_opt obj =
   match optional_object_field obj "runtime_path_rest" with
   | Ok (Some r) -> (
@@ -1815,6 +1834,7 @@ let extract_keeper_diagnostics obj =
     {
       phase = opt_str obj "phase";
       failing_since_unix = opt_ts obj "failing_since";
+      turn_failure_streak = extract_turn_failure_streak_opt obj;
       next_action = Option.map next_action_of_string (opt_str obj "next_action");
       last_failure_cause;
       last_failure_at_unix;
@@ -1831,6 +1851,7 @@ let extract_keeper_diagnostics obj =
   if
     Option.is_some d.phase
     || Option.is_some d.failing_since_unix
+    || Option.is_some d.turn_failure_streak
     || Option.is_some d.next_action
     || Option.is_some d.last_failure_cause
     || Option.is_some d.runtime_blocker_summary

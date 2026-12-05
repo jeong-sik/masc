@@ -5771,11 +5771,12 @@ let format_elapsed_age ~lang ~now_unix ts =
     let dur = Format_val.format_duration_s (Float.max 0.0 (now_unix -. ts)) in
     Say.resolve lang (Say.make ~ko:(dur ^ " 전") ~en:(dur ^ " ago"))
 
-(* The server sends [failing_since] only while a Running keeper has a turn or
-   heartbeat failure observation, which is when its health reads failing.
-   The roster health decides as the banner's "최근 실패" does, so a reading
-   left over from a keeper that is paused or healthy again names nothing. *)
-let keeper_failing_since ~name (m : t) =
+(* The diagnostics of a keeper the roster says is failing. The server sends
+   [failing_since] and [turn_failure_streak] only while a Running keeper has
+   a failure observation, which is when its health reads failing. The roster
+   health decides as the banner's "최근 실패" does, so a reading left over
+   from a keeper that is paused or healthy again names nothing. *)
+let failing_keeper_diagnostics ~name (m : t) =
   match Fleet_store.find_keeper ~name m.fleet with
   | None -> None
   | Some k -> (
@@ -5783,8 +5784,7 @@ let keeper_failing_since ~name (m : t) =
       | ( false,
           ( Wire_fleet.Keeper_failing | Wire_fleet.Keeper_degraded
           | Wire_fleet.Keeper_recovering ) ) ->
-          Option.bind (Fleet_store.diagnostics_for ~keeper:name m.fleet)
-            (fun (d : Wire_fleet.keeper_diagnostics) -> d.failing_since_unix)
+          Fleet_store.diagnostics_for ~keeper:name m.fleet
       | ( true,
           ( Wire_fleet.Keeper_failing | Wire_fleet.Keeper_degraded
           | Wire_fleet.Keeper_recovering ) )
@@ -5793,6 +5793,15 @@ let keeper_failing_since ~name (m : t) =
           | Wire_fleet.Keeper_idle | Wire_fleet.Keeper_paused
           | Wire_fleet.Keeper_offline | Wire_fleet.Keeper_booting ) ) ->
           None)
+
+let keeper_failing_since ~name (m : t) =
+  Option.bind (failing_keeper_diagnostics ~name m)
+    (fun (d : Wire_fleet.keeper_diagnostics) -> d.failing_since_unix)
+
+(* The run of failed turns, read under the rule of [keeper_failing_since]. *)
+let keeper_turn_failure_streak ~name (m : t) =
+  Option.bind (failing_keeper_diagnostics ~name m)
+    (fun (d : Wire_fleet.keeper_diagnostics) -> d.turn_failure_streak)
 
 let keeper_diagnostic_banner ~name (m : t) : keeper_banner_row list =
   let lang = m.lang in
@@ -5848,6 +5857,29 @@ let keeper_diagnostic_banner ~name (m : t) : keeper_banner_row list =
         let blocker_parts =
           List.filter_map Fun.id
             [
+              (* How long and how many times come first: the line is cut at
+                 the pane's width, and the blocker summary after them can
+                 carry a whole provider error message. *)
+              Option.map
+                (fun (streak : Wire_fleet.turn_failure_streak) ->
+                  let turns =
+                    say
+                      ~ko:(Printf.sprintf "연속 실패 %d회" streak.count)
+                      ~en:(Printf.sprintf "failed turns in a row: %d" streak.count)
+                  in
+                  match streak.since_unix with
+                  | Some _ -> turns
+                  (* A streak restored when the keeper was registered again:
+                     the times beside it are not how long it has been
+                     failing. *)
+                  | None ->
+                      turns ^ say ~ko:" (시작 시각 모름)" ~en:" (start not known)")
+                (keeper_turn_failure_streak ~name m);
+              Option.map
+                (fun ts ->
+                  say ~ko:"실패 시작 " ~en:"failing since "
+                  ^ format_elapsed_age ~lang ~now_unix ts)
+                (keeper_failing_since ~name m);
               Option.map
                 (fun s ->
                   let sig_part =
@@ -5869,11 +5901,6 @@ let keeper_diagnostic_banner ~name (m : t) : keeper_banner_row list =
                      say ~ko:"최근 실패: " ~en:"Last fault: " ^ c ^ ago)
                    d.last_failure_cause
                else None);
-              Option.map
-                (fun ts ->
-                  say ~ko:"실패 시작 " ~en:"failing since "
-                  ^ format_elapsed_age ~lang ~now_unix ts)
-                (keeper_failing_since ~name m);
               (if is_unhealthy then
                  match d.lane_failures with
                  | [] -> None

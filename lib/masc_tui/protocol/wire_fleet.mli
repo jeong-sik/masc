@@ -391,9 +391,17 @@ type next_action_kind =
 val next_action_of_string : string -> next_action_kind
 val next_action_to_string : next_action_kind -> string
 
+type turn_failure_streak = { count : int; since_unix : float option }
+(** The run of failed turns behind a failing keeper. The server's durable
+    store keeps [count] and not the start, so [since_unix] is [None] for a
+    streak restored when the keeper was registered again, after a server or
+    keeper restart. [failing_since] is a different reading: it also takes a
+    heartbeat failure's start. *)
+
 type keeper_diagnostics = {
   phase : string option;
   failing_since_unix : float option;
+  turn_failure_streak : turn_failure_streak option;
   next_action : next_action_kind option;
   last_failure_cause : string option;
   last_failure_at_unix : float option;

@@ -29379,6 +29379,83 @@ let test_keeper_failing_since () =
   Alcotest.(check (option (float 0.0))) "a keeper not in the roster names nothing"
     None (since_of "absent")
 
+(* The run of failed turns is read under the rule of [keeper_failing_since]:
+   only while the roster says the keeper is unhealthy and not paused. A streak
+   the server restored after a restart has a count and no start, and a
+   heartbeat failure can give the row a [failing_since] that is not the
+   streak's. *)
+let test_keeper_turn_failure_streak () =
+  let since = 1_795_700_000.0 in
+  let failing = sample_keeper ~health:Wire_fleet.Keeper_failing in
+  let keepers =
+    [
+      failing "started";
+      failing "restored";
+      failing "restored-heartbeat";
+      failing "no-streak";
+      { (failing "paused") with paused = true };
+      sample_keeper ~health:Wire_fleet.Keeper_degraded "degraded";
+      sample_keeper ~health:Wire_fleet.Keeper_healthy "recovered";
+    ]
+  in
+  let started : Wire_fleet.turn_failure_streak = { count = 3; since_unix = Some since } in
+  let restored : Wire_fleet.turn_failure_streak = { count = 63; since_unix = None } in
+  let with_streak streak =
+    { Wire_fleet.empty_keeper_diagnostics with turn_failure_streak = Some streak }
+  in
+  let extras : Wire_fleet.keeper_roster_extras =
+    {
+      sandbox_profiles = [];
+      candle_balances_milli = [];
+      candle_summary = None;
+      turn_pulses = [];
+      diagnostics =
+        [
+          ("started", { (with_streak started) with failing_since_unix = Some since });
+          ("restored", with_streak restored);
+          ( "restored-heartbeat",
+            { (with_streak restored) with failing_since_unix = Some (since +. 60.0) } );
+          ( "no-streak",
+            { Wire_fleet.empty_keeper_diagnostics with failing_since_unix = Some since } );
+          ("paused", with_streak started);
+          ("degraded", with_streak started);
+          ("recovered", with_streak started);
+        ];
+      roster_total = None;
+      roster_truncated = false;
+    }
+  in
+  let m0 = Model.initial ~cols:140 ~rows:40 () in
+  let m =
+    {
+      m0 with
+      fleet =
+        m0.fleet
+        |> Fleet_store.apply_roster ~observed_at:t0 (roster_of keepers)
+        |> Fleet_store.apply_roster_extras extras;
+    }
+  in
+  let streak_of name = Model.keeper_turn_failure_streak ~name m in
+  let check_streak label expected name =
+    Alcotest.(check bool) label true (streak_of name = expected)
+  in
+  check_streak "a failing keeper names its streak" (Some started) "started";
+  check_streak "a restored streak keeps its count and has no start" (Some restored)
+    "restored";
+  Alcotest.(check (option (float 0.0))) "a restored streak gives the row no start"
+    None
+    (Model.keeper_failing_since ~name:"restored" m);
+  check_streak "a heartbeat failure's start is not the streak's" (Some restored)
+    "restored-heartbeat";
+  Alcotest.(check (option (float 0.0))) "the row has the heartbeat failure's start"
+    (Some (since +. 60.0))
+    (Model.keeper_failing_since ~name:"restored-heartbeat" m);
+  check_streak "a failing keeper without the field names nothing" None "no-streak";
+  check_streak "a degraded keeper names it too" (Some started) "degraded";
+  check_streak "a paused keeper names nothing" None "paused";
+  check_streak "a reading left on a healthy keeper names nothing" None "recovered";
+  check_streak "a keeper not in the roster names nothing" None "absent"
+
 let test_wiki_body_link_follow_and_back () =
   let m0, _ =
     Update.step ~now:t0
@@ -30391,7 +30468,9 @@ let () =
             `Quick test_runtime_ids_separate_accounts_sharing_a_provider ] );
       ( "keeper_failing_since"
       , [ Alcotest.test_case "failing_since only while the keeper is unhealthy" `Quick
-            test_keeper_failing_since ] );
+            test_keeper_failing_since
+        ; Alcotest.test_case "the turn failure streak under the same rule" `Quick
+            test_keeper_turn_failure_streak ] );
       ( "keeper_runtime_account"
       , [ Alcotest.test_case "runtime label account email and its reads" `Quick
             test_keeper_runtime_account_email ] );

@@ -260,13 +260,12 @@ let of_fields fields =
    not sent ([Keeper_event_topic] logs it). *)
 let about = function
   | Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests
-  | Harness_verdicts | Goals | Runtime_config | Connectors | Skill_catalog | Clients
+  | Harness_verdicts | Goals | Runtime_config | Clients
   | Account_emails | Provider_usage | Provider_standing | Keeper_costs | Runtime_probe
   | Runtime_metrics | Lanes | World_memory | Play_seats | Machine_live _ | Play_room _
   | Lane_addons _ | Browser_observation _ -> Some Sse_about.Workspace
   | Keeper_metrics { keeper }
   | Keeper_oauth_attempts { keeper }
-  | Skill_activations { keeper }
   | Memory_health { keeper } -> Keeper_event_topic.of_keeper_name keeper
   | Dashboard_observation payload ->
     (match payload.Sse_event.Types.scope with

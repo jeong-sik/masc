@@ -152,7 +152,7 @@ TUI 는 `/mcp` Observer 세션을 연다. 자격은 `--token`, `MASC_TOKEN`, 디
   - 채팅 operation 사건은 범위 `Operation { keeper_name; operation_id }` 가 된다.
   - 행·단계·턴·도구 호출 사건은 범위 `Keeper name` 이 된다.
 - 관측은 `workspace_dataset_changed` 로 `Observers` 에 간다(`lib/workspace_dataset_event.ml:335`). payload 에 범위가 실린다. 곧 Keeper 이름과 operation id 다.
-- Keeper 하나를 싣는 데이터셋도 넷 있다. `Keeper_metrics`, `Keeper_oauth_attempts`, `Skill_activations`, `Memory_health` 다(`lib/workspace_dataset_event.ml:261`). `Keeper_metrics` 는 heartbeat 마다 나간다(`lib/keeper/keeper_types_support.ml:57`).
+- Keeper 하나를 싣는 데이터셋도 셋 있다. `Keeper_metrics`, `Keeper_oauth_attempts`, `Memory_health` 다(`lib/workspace_dataset_event.ml:261`). `Keeper_metrics` 는 heartbeat 마다 나간다(`lib/keeper/keeper_types_support.ml:57`).
 - 같은 관측 처리가 서버 캐시도 지운다(`lib/server/server_dashboard_observation_broadcast.ml:108`, `:111`). 그래서 관측 입력은 Keeper 사건을 계속 받아야 한다.
 
 ### 1.5 운영 보기는 모든 Keeper 의 답 앞부분을 싣는다
@@ -277,7 +277,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 
 - `Workspace_dataset_event` 가 `match` 로 주제를 고른다. 문자열로 가르지 않는다.
   - `Dashboard_observation` 의 범위가 `Keeper name` 이거나 `Operation { keeper_name; _ }` 이면 `Keeper k`.
-  - `Keeper_metrics`, `Keeper_oauth_attempts`, `Skill_activations`, `Memory_health` 는 `Keeper k`.
+  - `Keeper_metrics`, `Keeper_oauth_attempts`, `Memory_health` 는 `Keeper k`.
   - 나머지는 `Workspace`.
 - 관측 입력은 Keeper 사건을 지금처럼 받는다. 서버 캐시 지우기(§1.4)는 그대로 돈다.
 

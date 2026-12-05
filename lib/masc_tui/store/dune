@@ -6,7 +6,8 @@
  (private_modules
   update_action_focus
   update_action_views
-  update_action_exports)
+  update_action_exports
+  update_action_requests)
  (libraries
   masc.shared_types
   masc_tui_core

@@ -1127,6 +1127,37 @@ describe('workspaces/infra', () => {
     }
   })
 
+  it('keeps two events without an id that land in one millisecond', async () => {
+    // The id no longer leans on chance: a repeating random source changes nothing.
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    let controller!: ReadableStreamDefaultController<Uint8Array>
+    const stream = startObserverStream({ fetchImpl: async () =>
+      new Response(new ReadableStream<Uint8Array>({ start: c => { controller = c } }),
+        { headers: observerHeaders }) })
+    await vi.waitFor(() => expect(observerConnected.value).toBe(true))
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/api/v1/dashboard/logs/stream')) return pendingSseResponse()
+      if (url.includes('/api/v1/dashboard/logs')) return jsonResponse({ entries: [] })
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    try {
+      // The tab listens for events once its first read has been drawn.
+      await vi.waitFor(() => expect(container.textContent).toContain('표시할 로그가 없습니다.'))
+      controller.enqueue(new TextEncoder().encode(
+        ['twin one', 'twin two'].map((summary) => `data: {"type":"keeper_turn","summary":"${summary}"}\n\n`).join(''),
+      ))
+      container.querySelector<HTMLButtonElement>('[data-testid="logs-kind-filter"]')!.click()
+      await vi.waitFor(() => {
+        expect(container.querySelector('[data-testid="logs-kind-option-EVENTS"]')?.textContent).toContain('2개')
+      })
+    } finally {
+      controller.close()
+      await stream
+    }
+  })
+
   describe('Activity & Logs read overlap', () => {
     const oldLog = { seq: 10, ts: '2026-11-25T00:00:00Z', message: 'retired fixture row' }
     const liveLog = { seq: 11, ts: '2026-11-25T00:00:01Z', message: 'current fixture row' }
@@ -1174,6 +1205,39 @@ describe('workspaces/infra', () => {
       const rows = Array.from(container.querySelectorAll('.v2-logs-row'))
       expect(rows.filter(row => row.textContent?.includes(liveLog.message))).toHaveLength(1)
       expect(container.querySelector('[data-testid="logs-stream-status"] time')?.getAttribute('datetime')).toBeTruthy()
+    })
+
+    it('keeps the lines the stream sent while a refresh was out', async () => {
+      authSession.value = makeSignedInSession({ role: 'admin' })
+      setObserverSseInstanceId(TEST_LOG_INSTANCE)
+      let controller!: ReadableStreamDefaultController<Uint8Array>
+      const stream = new ReadableStream<Uint8Array>({ start: current => { controller = current } })
+      const snapshots: Array<(response: Response) => void> = []
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).includes('/api/v1/dashboard/logs/stream')) {
+          return new Response(stream, { headers: logsSseHeaders() })
+        }
+        return new Promise<Response>(resolve => { snapshots.push(resolve) })
+      }) as typeof fetch
+      render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      const send = (reset: boolean, entries: readonly object[]) => {
+        controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ reset, entries })}\n\n`))
+      }
+
+      send(true, [oldLog, liveLog])
+      await vi.waitFor(() => expect(container.textContent).toContain(liveLog.message))
+      container.querySelector<HTMLButtonElement>('[data-testid="logs-refresh-btn"]')!.click()
+      await vi.waitFor(() => expect(snapshots).toHaveLength(2))
+      send(false, [{ seq: 12, ts: '2026-11-25T00:00:02Z', message: 'line while refreshing' }])
+      await vi.waitFor(() => expect(container.textContent).toContain('line while refreshing'))
+
+      // The refresh answers with what the server held when it was asked.
+      snapshots[1]!(jsonResponse({ entries: [oldLog, liveLog] }))
+      await flushUi()
+
+      expect(container.textContent).toContain('line while refreshing')
+      expect(container.textContent).toContain(liveLog.message)
+      controller.close()
     })
 
     it('applies a buffered stream reset even when no rows follow it', async () => {

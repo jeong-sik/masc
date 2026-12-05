@@ -219,7 +219,8 @@ export function eventName(event) {
 const uncoloredTrack = '#929395'
 
 // A track's color as Cubase draws it, from the project's event colors. Where
-// those could not be read, the row keeps Studio's own color.
+// those or the track's own color could not be read (null), the row keeps
+// Studio's own color.
 export function cubaseTrackColor(doc, track, fallback) {
   if (!doc.eventColors) return fallback
   if (track.colorIndex === undefined) return uncoloredTrack

@@ -2,7 +2,7 @@
 // 480 to a quarter note. An object's start is in its parent's time; its length
 // and offset are in its own: an audio event counts samples of its clip, a part
 // counts ticks.
-import { UnreadableLayout, archiveReader } from './cubase-archive.mjs'
+import { UnreadableLayout, archiveReader, byteClaims } from './cubase-archive.mjs'
 import { audioEventDetails, eventColors, mutedFlag, trackColorIndex } from './cubase-event-details.mjs'
 import { midiPartEvents } from './cubase-midi.mjs'
 
@@ -223,20 +223,10 @@ export function readArrangement(archive, width) {
   // those bytes again, once for every node that claims them, so it is refused.
   // A refused body's bytes up to the overlap are claimed as well: each byte is
   // looked at once, however many nodes overlap.
-  const claim = claimer('Overlapping Cubase parts')
+  const claim = byteClaims(origin, size, 'Overlapping Cubase parts')
   // What follows an event's clip and a track's node is claimed the same way,
   // in its own map: part bodies hold events, so the two kinds of claim nest.
-  const claimDetails = claimer('Overlapping Cubase event details')
-  function claimer(refusal) {
-    let claimed = null
-    return (start, end) => {
-      claimed ??= new Uint8Array(size)
-      const from = start - origin, to = end - origin
-      const overlap = claimed.subarray(from, to).indexOf(1)
-      claimed.fill(1, from, overlap === -1 ? to : from + overlap)
-      if (overlap !== -1) unreadable(refusal)
-    }
-  }
+  const claimDetails = byteClaims(origin, size, 'Overlapping Cubase event details')
 
   // A MIDI part whose events cannot be read is still placed, without notes.
   function midiPart(body) {
@@ -327,13 +317,17 @@ export function readArrangement(archive, width) {
         nodes.add(node.at)
         const entry = { name: node.body.string(), kind: kinds.get(track.name) ?? track.name, depth, events: [] }
         result.tracks.push(entry)
+        // A track whose attributes cannot be read has a color, unknown (null).
         try {
           const color = trackColorIndex(track.body, next, width, claimDetails)
           if (color !== undefined) {
             entry.colorIndex = color
             highestColor = Math.max(highestColor, color)
           }
-        } catch (error) { partial(error) }
+        } catch (error) {
+          entry.colorIndex = null
+          partial(error)
+        }
         if (node.name === 'MTrackList') stack.push(children(node.body))
         else if (node.name === 'MListNode') {
           try { entry.events = timedEvents(node.body, trackEvent) } catch (error) { partial(error) }

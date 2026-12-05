@@ -49,7 +49,8 @@ function own(body, next, width) {
 
 function attributes(body, next, width, claim) {
   const found = new Map()
-  const claimNext = size => { claim(body.pos, body.pos + size); return body.pos }
+  // A claim stops at the end of the body; reading past it fails anyway.
+  const claimNext = size => { claim(body.pos, Math.min(body.end, body.pos + size)); return body.pos }
   claimNext(4)
   for (let count = body.u32(); count; count--) {
     claimNext(4 + 2)

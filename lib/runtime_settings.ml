@@ -278,7 +278,7 @@ let keeper_checkpoint_save_min_interval_sec =
 let keeper_stage_timing_ring_size =
   register_int
     ~key:"keeper.stage_timing_ring_size"
-    ~default:(fun () -> Env_config_keeper.KeeperProactive.stage_timing_ring_size)
+    ~default:(fun () -> Env_config_keeper.KeeperProactive.stage_timing_ring_size ())
     ~min:10 ~max:1000
     ~meta:{ description = "Stage timing ring buffer 크기 (fiber restart 시 적용)";
             value_type = "int";

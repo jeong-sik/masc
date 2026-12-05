@@ -159,10 +159,10 @@ let test_keepalive_sleep_chunk_default () =
 
 let test_timing_ring_size_default () =
   check int "default timing ring size 100" 100
-    Cfg.KeeperProactive.stage_timing_ring_size
+    (Cfg.KeeperProactive.stage_timing_ring_size ())
 
 let test_timing_ring_size_range () =
-  let v = Cfg.KeeperProactive.stage_timing_ring_size in
+  let v = Cfg.KeeperProactive.stage_timing_ring_size () in
   check bool "ring >= 10" true (v >= 10);
   check bool "ring <= 1000" true (v <= 1000)
 

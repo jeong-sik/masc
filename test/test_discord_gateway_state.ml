@@ -899,9 +899,9 @@ let test_render_names_places_without_calling_keepers () =
       (`Assoc [ "content", `String "<#200> <@&600> <@&601>" ])
     |> S.name_place_mentions
          ~channel_name:(fun id -> if String.equal id "200" then Some "general" else None)
-         ~role_name:(fun id -> if String.equal id "600" then Some "sangsu" else None)
+         ~role_name:(fun id -> if String.equal id "600" then Some "haneul" else None)
   in
-  check string "channel and role names" "#general [role: sangsu] <@&601>"
+  check string "channel and role names" "#general [role: haneul] <@&601>"
     (render_by_names ~resolved_mentions "<#200> <@&600> <@&601>")
 
 (* The stored text is read for [@name] calls. A place name that would add or
@@ -912,7 +912,7 @@ let test_place_names_cannot_change_who_is_called () =
     S.resolved_mentions_of_message (`Assoc [ "content", `String raw ])
     |> S.name_place_mentions
          ~channel_name:(fun _ -> Some "ops`x")
-         ~role_name:(fun _ -> Some "@sangsu")
+         ~role_name:(fun _ -> Some "@haneul")
   in
   let rendered = render_by_names ~resolved_mentions raw in
   check string "the names are not substituted" raw rendered;

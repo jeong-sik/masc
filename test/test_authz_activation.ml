@@ -343,7 +343,7 @@ let check_auto_refused label expected result =
 
 let auto_bootstrap_bootstraps_fresh_workspace_with_local_operator () =
   with_dirs (fun dirs ->
-    let keepers = [ engine_name_exn "sangsu"; engine_name_exn "ani"; engine_name_exn "sangsu" ] in
+    let keepers = [ engine_name_exn "haneul"; engine_name_exn "ani"; engine_name_exn "haneul" ] in
     match
       A.auto_bootstrap
         ~base_path:dirs.base
@@ -358,7 +358,7 @@ let auto_bootstrap_bootstraps_fresh_workspace_with_local_operator () =
     | Ok result ->
       Alcotest.(check (list string))
         "deduplicated operator keepers enrolled"
-        [ "ani"; "sangsu" ]
+        [ "ani"; "haneul" ]
         (List.map Authz_types.Engine_name.to_string result.A.operator_keepers);
       let key_perm = (Unix.stat result.A.key_path).Unix.st_perm land 0o777 in
       let sess_perm = (Unix.stat result.A.session_path).Unix.st_perm land 0o777 in
@@ -401,7 +401,7 @@ let auto_bootstrap_bootstraps_fresh_workspace_with_local_operator () =
             Alcotest.(check bool)
               "operator keepers registered"
               true
-              (Authz_keeper_state.engine_owner state.Authz_state.keepers "sangsu"
+              (Authz_keeper_state.engine_owner state.Authz_state.keepers "haneul"
                = Some Authz_keeper_state.Operator
                && Authz_keeper_state.engine_owner state.Authz_state.keepers "ani"
                   = Some Authz_keeper_state.Operator);

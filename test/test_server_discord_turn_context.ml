@@ -51,7 +51,7 @@ let read_json json =
     ~channel_id
     ~message_id
     ~bot_user_id:(Some bot_user_id)
-    ~keeper_name:"sangsu"
+    ~keeper_name:"haneul"
     json
 ;;
 
@@ -141,7 +141,7 @@ let test_a_different_message_is_refused () =
       ~channel_id
       ~message_id:"400000000000000002"
       ~bot_user_id:None
-      ~keeper_name:"sangsu"
+      ~keeper_name:"haneul"
       (message ())
   with
   | Error Context.Original_mismatch -> ()
@@ -202,7 +202,7 @@ let test_location_names_thread_and_server () =
 
 module Store = Masc.Keeper_chat_store
 
-let keeper_name = "sangsu"
+let keeper_name = "haneul"
 let conversation_id =
   Masc.Keeper_discord_conversation.id ~guild_id:(Some "100") ~channel_id
 

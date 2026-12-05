@@ -169,6 +169,24 @@ type completion_verdict =
   | Verdict_rejected of { reason: string }
 [@@deriving show]
 
+(* The verdict's kind without its reason, and the one word event rows and
+   payloads carry for it. *)
+module Completion_verdict_tag = struct
+  type t = Approved | Rejected
+  [@@deriving enumerate, eq]
+
+  let to_string = function
+    | Approved -> "approved"
+    | Rejected -> "rejected"
+
+  let of_string value =
+    List.find_opt (fun tag -> String.equal (to_string tag) value) all
+end
+
+let completion_verdict_tag = function
+  | Verdict_approved -> Completion_verdict_tag.Approved
+  | Verdict_rejected _ -> Completion_verdict_tag.Rejected
+
 let completion_authority_actor = function
   | Human_operator { operator_id } -> operator_id
   | System_llm_agent { agent_run_id } -> agent_run_id

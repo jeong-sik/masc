@@ -1672,6 +1672,11 @@
  (modules test_dashboard_goal_id_projection)
  (libraries masc_test_deps))
 
+(test
+ (name test_dashboard_task_loop)
+ (modules test_dashboard_task_loop)
+ (libraries masc_test_deps))
+
 ; #29299: the goal tree emitted raw goal_events.jsonl rows under
 ; timeline_events while every consumer reads the normalized shape.
 

@@ -46,29 +46,6 @@ type 'a board_read =
   | Available of 'a
   | Unavailable of board_unavailable
 
-(** The comments after the keeper's latest comment on a post, which are by
-    definition all written by someone else. They run to the end of the thread
-    in {!Board_dispatch.read_comments} order, the order [masc_board_post_get]
-    pages through. There is at least one: [oldest] always exists and [newer]
-    holds the rest, oldest first. *)
-type replies_after_own_comment =
-  { comment_offset : int
-    (** Where [oldest] sits in the thread: the [comment_offset] that makes
-        [masc_board_post_get] start its page at it. *)
-  ; oldest : Board.Comment_id.t
-  ; newer : Board.Comment_id.t list
-  }
-
-type comment_state =
-  [ `Never
-  | `No_new_external
-  | `New_external of replies_after_own_comment * string * string
-    (** The replies after the keeper's latest comment, then the author and a
-        preview of the newest one. *)
-  ]
-
-type comment_status = comment_state board_read
-
 (* [board_read_operation_to_string] renders the operation inside
    [unavailable_to_string] below, which is this module's only use of it. *)
 val unavailable_to_string : board_unavailable -> string
@@ -131,10 +108,13 @@ val match_observation
     without re-parsing [@name] tokens from text.
     A [System_post] matches no lane. *)
 
-val check_self_comment_status
+val self_commented_on_post
   :  self_ids:Keeper_identity.Keeper_id.t list
   -> post_id:string
-  -> comment_status
+  -> bool board_read
+(** Whether the keeper wrote any comment on the post, read from the comment
+    stream itself. A comment source that cannot be read is [Unavailable], never
+    [Available false]. *)
 
 type wake_reason =
   | Explicit_mention

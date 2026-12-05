@@ -59,20 +59,6 @@ let roster_reply ?(started_at = t0) ?extras result =
 let turns_reply ?(started_at = t0) result =
   Msg.Reply_keeper_turns { started_at; result = Result.map (fun rows -> rows, None) result }
 
-let admitted_host_admin =
-  Rbac.Signed_in {
-    principal = { kind = Host_agent; id = "local-operator" };
-    role = Admin;
-    binding = { kind = Host (Host_local Local_admin); id = "local-operator" };
-    auth_methods = Rbac.default_auth_methods;
-  }
-let required_host_admin =
-  Rbac.Signed_in {
-    principal = { kind = Host_agent; id = "operator" };
-    role = Admin;
-    binding = { kind = Host (Host_required_bearer { effective_admin = true }); id = "operator" };
-    auth_methods = Rbac.default_auth_methods;
-  }
 let sample_health ?(instance = "inst-2") () : Wire_common.server_health =
   {
     ok = true;
@@ -84,7 +70,6 @@ let sample_health ?(instance = "inst-2") () : Wire_common.server_health =
     binary_commit = Some "abc1234";
     uptime_display = Some "2h";
     uptime_sec = Some 7200.0;
-    identity_api = Wire_common.Account_whoami;
     scope =
       Wire_common.Full_health
         {
@@ -163,8 +148,7 @@ let has_get_health cmds =
       | Cmd.Http_get
           {
             req =
-              ( Cmd.Get_host_identity
-              | Cmd.Get_auth_whoami
+              ( Cmd.Get_auth_whoami
               | Cmd.Get_auth_provider_accounts
               | Cmd.Get_auth_integrations
               | Cmd.Get_auth_keepers
@@ -4185,7 +4169,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
   let m_sched_tab =
     {
       m_work with
-      auth_session = required_host_admin;
+      auth_session = Rbac.admin_session;
       work = Work_store.set_tab Nav.Work_schedules m_work.work;
     }
   in
@@ -7463,7 +7447,7 @@ let test_p1_work_inbox_ask_approval_sync () =
   Alcotest.(check (option string))
     "Work_inbox pane 1 'a' on triage_index=2 submits Post_ask_answer for ask-2"
     (Some "ask-2") (has_ask_post cmds_ans);
-  let local model = { model with Model.auth_session = admitted_host_admin } in
+  let local model = { model with Model.auth_session = Rbac.admin_session } in
   let ask_modal, _ =
     Update.step ~now:t0 (local m_i2) (Msg.Key_event (char_key ~shift:true "Y"))
   in
@@ -7499,23 +7483,6 @@ let test_p1_work_inbox_ask_approval_sync () =
     true
     (decision m_local_keepers "Y" = [ Wire_work.Tool_approve ]
      && decision m_local_keepers "N" = [ Wire_work.Tool_deny ]);
-  let gate : Wire_work.gate_pending =
-    { id = "gate-1"; keeper = "alpha-1"; tool_name = "shell";
-      input_preview = None; waiting_s = None; phase = "pending" }
-  in
-  let attention =
-    Attention.rebuild ~asks:[ sample_ask ~id:"ask-1" ~keeper:"alpha-1" () ]
-      ~tool_approvals:[] ~gate_pending:[ gate ] ~goals:[] Attention.empty
-  in
-  let m_mixed = { m_local_keepers with attention } in
-  List.iter
-    (fun key ->
-      let m_ask, _ = press m_mixed key in
-      Alcotest.(check (option string)) ("local Admin opens the Ask with " ^ key)
-        (Some "ask-1")
-        (Option.map (fun (modal : Model.ask_modal) -> modal.ask.ask_id)
-           m_ask.ask_modal))
-    [ "Y"; "J" ];
   let two_tools =
     Attention.rebuild ~asks:[] ~gate_pending:[] ~goals:[] Attention.empty
       ~tool_approvals:[ sample_tool_approval ~id:"ap-1" ~keeper:"alpha-1" ();
@@ -8032,7 +7999,7 @@ let test_keepers_views_request_active_schedules () =
 
 let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
   let t0 = Clock.Mono.of_ns 10_000_000_000L in
-  let m0 = Model.initial ~auth_session:required_host_admin ~cols:140 ~rows:40 () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
   (* 1. Keeper_memory dive triggers Get_keeper_memory_os_internals *)
   let m_kmem =
     {
@@ -8230,31 +8197,6 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
         in
         { m_login_modal with inline_modal = Some { st with fields } }
   in
-  let existing_account =
-    match m_login_filled.inline_modal with
-    | None -> Alcotest.fail "expected the host login form"
-    | Some modal ->
-        let fields =
-          List.map
-            (fun (field : Model.modal_form_field) ->
-              if String.equal field.key "setup_login_account_ref" then
-                { field with value = "vibe_acp:existing" }
-              else field)
-            modal.fields
-        in
-        { m_login_filled with inline_modal = Some { modal with fields } }
-  in
-  let _, existing_account_cmds =
-    Update.step ~now:t0 existing_account (Msg.Key_event (key Keymap.Input.Enter))
-  in
-  Alcotest.(check bool) "Host login can reuse an existing account reference" true
-    (List.exists
-       (function
-         | Cmd.Http_post
-             { req = Cmd.Post_setup_login_start { account_ref = Some "vibe_acp:existing"; _ }; _ } ->
-             true
-         | _ -> false)
-       (Cmd.flatten existing_account_cmds));
   let resized, _ =
     Update.step ~now:t0 m_login_filled (Msg.Resize { cols = 136; rows = 36 })
   in
@@ -10300,8 +10242,8 @@ let test_answers_land_on_their_own_target () =
          false)
 
 let test_sandbox_fleet_denial_clears_selected_rows () =
-  let m = Model.initial ~auth_session:admitted_host_admin () in
-  let health = { (sample_health ()) with identity_api = Wire_common.Host_shell } in
+  let m = Model.initial ~auth_session:Rbac.admin_session () in
+  let health = sample_health () in
   let m = { m with server_identity = { m.server_identity with health = Some health } } in
   let roster_fallback =
     Infra_store.apply_sandboxes_fallback ~observed_at:t0 ~wall_unix:0.
@@ -10341,9 +10283,6 @@ let test_sandbox_fleet_denial_clears_selected_rows () =
       Update.step ~now:t1 m
         (Msg.Http_reply { epoch = m.epoch; reply = Msg.Reply_sandboxes (Error (http status)) })
     in
-    if status = 401 then
-      Alcotest.(check bool) "host route denial rechecks the host identity" true
-        (List.mem (Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_host_identity }) (Cmd.flatten cmds));
     Alcotest.(check (option string)) "fleet denial clears the selected row" None
       (Infra_store.selected_sandbox_keeper denied.infra);
     Alcotest.(check bool) "fleet denial disables roster reconstruction" false
@@ -10361,7 +10300,7 @@ let test_sandbox_fleet_denial_clears_selected_rows () =
   in
   Alcotest.(check bool) "account credential rejection signs out and clears sandbox details" true
     (Rbac.requires_auth_gate account_denied.auth_session && not (has_detail account_denied));
-  let fleet_denied = check_fleet_denial authorized 401 in
+  let fleet_denied = check_fleet_denial authorized 403 in
   Alcotest.(check bool) "fleet denial keeps independently authorized detail" true
     (has_detail fleet_denied);
   let both_denied = check_fleet_denial named_denied 403 in
@@ -12446,10 +12385,10 @@ let test_feature_wave1_store_and_polish_nits () =
     }
   in
   let m_live =
-    let health = { (sample_health ()) with identity_api = Wire_common.Host_shell } in
+    let health = sample_health () in
     {
       m0 with
-      auth_session = required_host_admin;
+      auth_session = Rbac.admin_session;
       freshness = live_fr;
       server_identity = { m0.server_identity with health = Some health };
     }
@@ -19090,7 +19029,7 @@ let test_ux_sweep_12_fixes () =
   let m_sched_tab =
     {
       m_work with
-      auth_session = required_host_admin;
+      auth_session = Rbac.admin_session;
       work = Work_store.set_tab Nav.Work_schedules m_work.work;
       drafts = Drafts.set_active_keeper "alpha" m_work.drafts;
     }
@@ -23915,38 +23854,33 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
              true
          | _ -> false)
        (Cmd.flatten ask_cmds));
-  let local_identity : Wire_common.auth_whoami =
+  let demoted_identity : Wire_common.auth_whoami =
     {
-      principal = { kind = Host_agent; id = "operator" };
-      role = Admin;
-      binding = { kind = Host (Host_local Local_admin); id = "operator" };
+      principal = { kind = Human; id = "operator-admin" };
+      role = Worker;
+      binding = { kind = Session; id = "ses-admin" };
     }
   in
-  let host_session binding =
+  let demoted_session =
     Rbac.Signed_in
       {
-        principal = local_identity.principal;
-        role = local_identity.role;
-        binding;
+        principal = demoted_identity.principal;
+        role = demoted_identity.role;
+        binding = demoted_identity.binding;
         auth_methods = Rbac.default_auth_methods;
       }
   in
-  let required_session =
-    host_session
-      { local_identity.binding with kind = Host (Host_required_bearer { effective_admin = true }) }
-  in
   let revalidated, _ =
-    Update.step ~now:t1 { m_ask_sel with auth_session = required_session }
+    Update.step ~now:t1 m_ask_sel
       (Msg.Http_reply
-         { epoch = m_ask_sel.epoch; reply = Msg.Reply_auth_whoami (Ok local_identity) })
+         { epoch = m_ask_sel.epoch; reply = Msg.Reply_auth_whoami (Ok demoted_identity) })
   in
-  Alcotest.(check bool) "a local Admin recheck dismisses a Lane Add-on Ask" true
-    ( Rbac.is_allowed revalidated.auth_session Rbac.Keeper_operator_decision
+  Alcotest.(check bool) "a recheck that demotes the Admin dismisses a Lane Add-on Ask" true
+    ( (not (Rbac.is_allowed revalidated.auth_session Rbac.Admin_only))
     && Option.is_none revalidated.ask_modal
     && Option.is_none revalidated.nav.overlay );
   let blocked, blocked_cmds =
-    Update_nav.submit_ask_modal ~now:t1
-      { m_ask_sel with auth_session = host_session local_identity.binding }
+    Update_nav.submit_ask_modal ~now:t1 { m_ask_sel with auth_session = demoted_session }
   in
   Alcotest.(check bool) "a stale Lane Add-on Ask cannot enter submitting after recheck" true
     (blocked_cmds = []

@@ -10,11 +10,11 @@ let setup_login_access = function
 let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   function
   | Cmd.Get_health -> Rbac.Always_public
-  | Cmd.Get_host_identity | Cmd.Get_auth_whoami -> Rbac.Identity_probe
+  | Cmd.Get_auth_whoami -> Rbac.Identity_probe
   | Cmd.Get_auth_provider_accounts | Cmd.Get_auth_integrations ->
       Rbac.Manage_own_provider
   | Cmd.Get_setup_login_status { owner; _ } -> setup_login_access owner
-  | Cmd.Get_setup_inventory -> Rbac.Host_admin
+  | Cmd.Get_setup_inventory -> Rbac.Admin_only
   | Cmd.Get_auth_keepers | Cmd.Get_auth_keeper_conversation _ ->
       Rbac.Manage_own_keeper
   | Cmd.Get_artifacts _ -> Rbac.Artifact_catalog_read
@@ -187,7 +187,7 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_browser_scene _
   | Cmd.Post_browser_screenshot _ ->
       Rbac.Workspace_read
-  | Cmd.Post_schedule_create _ -> Rbac.Host_workspace_write
+  | Cmd.Post_schedule_create _ -> Rbac.Workspace_write
   (* Worker + Admin workspace mutations *)
   | Cmd.Post_memory_scene _
   | Cmd.Post_goal_transition _
@@ -372,7 +372,7 @@ let route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
   | Nav.Addon_invoke_action _
   | Nav.Addon_act_form _ ->
       Rbac.Workspace_write
-  | Nav.Schedule_form -> Rbac.Host_workspace_write
+  | Nav.Schedule_form -> Rbac.Workspace_write
   | Nav.Setup_login_start_form | Nav.Setup_login_input_form _ ->
       Rbac.Provider_login
   | Nav.Ma_provider_login_form
@@ -817,7 +817,7 @@ let create_new_access (m : Model.t) : Rbac.route_access =
           | Nav.Work -> (
               match m.work.active_tab with
               | Nav.Work_harness -> Rbac.Admin_only
-              | Nav.Work_schedules -> Rbac.Host_workspace_write
+              | Nav.Work_schedules -> Rbac.Workspace_write
               | Nav.Work_pipeline
               | Nav.Work_tasks
               | Nav.Work_inbox

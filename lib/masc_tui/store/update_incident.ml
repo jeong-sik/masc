@@ -134,17 +134,12 @@ let record_http_incident ~now ~source ~context err (m : Model.t) =
       (match err with
       | Msg.Http_error { status = 401; _ } ->
           (match m1.auth_session with
-           | Rbac.Signed_in { binding = { kind = (Session | Pat | Service_credential); _ };
-                              auth_methods; _ } ->
+           | Rbac.Signed_in { auth_methods; _ } ->
                Update_session.apply_auth_session_transition ~now
                  ~next_session:
                    (Rbac.Signed_out
                       { auth_methods; reason = Rbac.Signed_out (Some detail) })
                  m1
-           | Rbac.Signed_in { binding = { kind = Host _; _ }; _ } ->
-               (* The host may require a token on this route while its shell
-                  still admits the operator elsewhere. *)
-               Update_session.maybe_recheck_auth ~now m1
            | Rbac.Probing_health | Rbac.Probing_identity _ | Rbac.Signed_out _
            | Rbac.Auth_unavailable _ -> (m1, []))
       | Msg.Http_error { status = 403; _ } ->

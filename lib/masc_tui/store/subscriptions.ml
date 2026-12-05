@@ -3,7 +3,6 @@ open Masc_tui_protocol
 
 type stream_id =
   | Stream_observer
-  | Stream_host_observer
   | Stream_fleet
   | Stream_model_metrics
   | Stream_tool_metrics_series
@@ -15,21 +14,20 @@ let max_view_scoped_streams = 1
 let max_streams = max_persistent_streams + max_view_scoped_streams
 
 let is_persistent = function
-  | Stream_observer | Stream_host_observer | Stream_fleet -> true
+  | Stream_observer | Stream_fleet -> true
   | Stream_model_metrics | Stream_tool_metrics_series | Stream_logs _
   | Stream_machine _ -> false
 
 let route_access_of_stream_id = function
   | Stream_machine _ -> Rbac.Machine_play
-  | Stream_observer | Stream_host_observer -> Rbac.Observer_sse
+  | Stream_observer -> Rbac.Observer_sse
   | Stream_logs _ -> Rbac.Infra_operator_read
   | Stream_fleet | Stream_model_metrics | Stream_tool_metrics_series ->
-      Rbac.Host_workspace_read
+      Rbac.Workspace_read
 
 let equal_stream_id a b =
   match a, b with
   | Stream_observer, Stream_observer
-  | Stream_host_observer, Stream_host_observer
   | Stream_fleet, Stream_fleet
   | Stream_model_metrics, Stream_model_metrics
   | Stream_tool_metrics_series, Stream_tool_metrics_series ->
@@ -39,7 +37,6 @@ let equal_stream_id a b =
   | Stream_machine x, Stream_machine y ->
       Wire_machine_stream.equal_subscription x y
   | ( Stream_observer
-    | Stream_host_observer
     | Stream_fleet
     | Stream_model_metrics
     | Stream_tool_metrics_series
@@ -51,7 +48,6 @@ let equal_stream_kind a b =
   match a, b with
   | Stream_logs _, Stream_logs _ -> true
   | ( Stream_observer
-    | Stream_host_observer
     | Stream_fleet
     | Stream_model_metrics
     | Stream_tool_metrics_series
@@ -116,12 +112,7 @@ let view_scoped_stream (m : Model.t) : stream_id option =
 let plan (m : Model.t) =
   if is_blocked_by_gate m then []
   else
-    let observer =
-      match m.server_identity.health with
-      | Some { identity_api = Host_shell; _ } -> Stream_host_observer
-      | Some { identity_api = Account_whoami; _ } | None -> Stream_observer
-    in
-    let persistent = [ observer; Stream_fleet ] in
+    let persistent = [ Stream_observer; Stream_fleet ] in
     let raw =
       match view_scoped_stream m with
       | None -> persistent

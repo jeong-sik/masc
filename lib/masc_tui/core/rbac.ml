@@ -15,25 +15,16 @@ type role =
 type principal_kind =
   | Human
   | Service
-  | Host_agent
 
 type principal = {
   kind : principal_kind;
   id : string;
 }
 
-type local_operator_access = Local_admin | No_local_admin
-
-type host_binding =
-  | Host_local of local_operator_access
-  | Host_bearer of local_operator_access
-  | Host_required_bearer of { effective_admin : bool }
-
 type binding_kind =
   | Session
   | Pat
   | Service_credential
-  | Host of host_binding
 
 type credential_binding = {
   kind : binding_kind;
@@ -67,9 +58,6 @@ type route_access =
   | Identity_probe
   | Workspace_read
   | Workspace_write
-  | Host_workspace_read
-  | Host_workspace_write
-  | Host_admin
   | Member_read
   | Keeper_operator_decision
   | Admin_only
@@ -90,7 +78,6 @@ type deny_reason =
   | Human_credential_required
   | Requires_worker_or_admin
   | Session_credential_required
-  | Requires_host_runtime
 
 type access_verdict =
   | Allowed
@@ -123,7 +110,6 @@ let principal_kind_of_string raw =
 let principal_kind_to_string = function
   | Human -> "human"
   | Service -> "service"
-  | Host_agent -> "host_agent"
 
 let binding_kind_of_string raw =
   match String.lowercase_ascii (String.trim raw) with
@@ -140,8 +126,6 @@ let binding_kind_to_string = function
   | Session -> "session"
   | Pat -> "pat"
   | Service_credential -> "service_credential"
-  | Host (Host_local _) -> "host_local"
-  | Host (Host_bearer _ | Host_required_bearer _) -> "host_bearer"
 
 let admin_session =
   Signed_in
@@ -230,11 +214,6 @@ let requires_auth_gate = function
   | Signed_out _ | Auth_unavailable _ -> true
   | Probing_health | Probing_identity _ | Signed_in _ -> false
 
-let is_host_session = function
-  | Signed_in { binding = { kind = Host _; _ }; _ } -> true
-  | Signed_in { binding = { kind = (Session | Pat | Service_credential); _ }; _ }
-  | Probing_health | Probing_identity _ | Signed_out _ | Auth_unavailable _ -> false
-
 let decide_signed_in ~(principal : principal) ~role
     ~(binding : credential_binding) (req : route_access) =
   let workspace_access =
@@ -242,65 +221,37 @@ let decide_signed_in ~(principal : principal) ~role
     | Admin | Worker -> Allowed
     | Player -> Denied Requires_worker_or_admin
   in
-  let account_member_access =
+  let member_access =
     match principal.kind with
     | Human -> workspace_access
-    | Service | Host_agent -> Denied Human_credential_required
+    | Service -> Denied Human_credential_required
   in
   let admin_access =
     match role, binding.kind with
-    | Admin, (Session | Host (Host_required_bearer { effective_admin = true })) ->
-        Allowed
+    | Admin, Session -> Allowed
     | Admin, Pat -> Denied Pat_cannot_admin
-    | Admin, Host (Host_local _ | Host_bearer _) ->
-        Denied (Auth_required Token_required)
-    | Admin, (Service_credential | Host (Host_required_bearer { effective_admin = false }))
-    | (Worker | Player), (Session | Pat | Service_credential | Host _) ->
+    | Admin, Service_credential
+    | (Worker | Player), (Session | Pat | Service_credential) ->
         Denied Requires_admin
-  in
-  let by_router ~host ~account =
-    match binding.kind with
-    | Host _ -> host
-    | Session | Pat | Service_credential -> account
   in
   match req with
   | Always_public | Identity_probe -> Allowed
-  | Workspace_read | Workspace_write | Host_workspace_read | Host_workspace_write
-  | Own_keeper_sandbox_read -> workspace_access
-  | Host_admin -> admin_access
-  | Infra_operator_read -> by_router ~host:workspace_access ~account:admin_access
-  | Artifact_catalog_read | Provider_login ->
-      by_router ~host:admin_access ~account:account_member_access
-  | Member_read ->
-      by_router ~account:account_member_access
-        ~host:(match principal.kind with
-          | Host_agent -> workspace_access
-          | Human | Service -> Denied Human_credential_required)
-  | Manage_own_provider | Manage_own_keeper ->
-      by_router ~host:(Denied Human_credential_required) ~account:account_member_access
-  | Admin_only -> admin_access
-  | Keeper_operator_decision -> (
-      match binding.kind with
-      | Host (Host_local Local_admin | Host_bearer Local_admin) -> (
-          match role with Admin -> Allowed | Worker | Player -> Denied Requires_admin)
-      | Host (Host_local No_local_admin | Host_bearer No_local_admin | Host_required_bearer _)
-      | Session | Pat | Service_credential -> admin_access)
+  | Workspace_read | Workspace_write | Own_keeper_sandbox_read -> workspace_access
+  | Admin_only | Infra_operator_read | Keeper_operator_decision -> admin_access
+  | Member_read | Artifact_catalog_read | Provider_login | Manage_own_provider
+  | Manage_own_keeper -> member_access
   | Observer_sse -> (
       match (role, binding.kind) with
-      | (Admin | Worker), (Session | Host _) -> Allowed
+      | (Admin | Worker), Session -> Allowed
       | (Admin | Worker), (Pat | Service_credential) -> Denied Session_credential_required
-      | Player, (Session | Pat | Service_credential | Host _) -> Denied Requires_worker_or_admin)
-  | Machine_play -> (
-      match binding.kind with
-      | Host (Host_required_bearer _) | Session | Pat | Service_credential -> Allowed
-      | Host (Host_local _ | Host_bearer _) -> Denied (Auth_required Token_required))
+      | Player, (Session | Pat | Service_credential) -> Denied Requires_worker_or_admin)
+  | Machine_play -> Allowed
 
 let decide (session : auth_session) (req : route_access) : access_verdict =
   match req with
   | Always_public -> Allowed
-  | Identity_probe | Workspace_read | Workspace_write | Host_workspace_read
-  | Host_workspace_write | Host_admin | Member_read | Keeper_operator_decision
-  | Admin_only | Manage_own_provider | Provider_login | Infra_operator_read
+  | Identity_probe | Workspace_read | Workspace_write | Member_read
+  | Keeper_operator_decision | Admin_only | Manage_own_provider | Provider_login | Infra_operator_read
   | Artifact_catalog_read | Manage_own_keeper | Own_keeper_sandbox_read
   | Observer_sse | Machine_play -> (
       match session with
@@ -320,9 +271,6 @@ let tracked_capabilities =
   [
     Workspace_read;
     Workspace_write;
-    Host_workspace_read;
-    Host_workspace_write;
-    Host_admin;
     Member_read;
     Keeper_operator_decision;
     Admin_only;
@@ -351,7 +299,7 @@ let equal_auth_methods a b =
 let role_rank = function Admin -> 0 | Worker -> 1 | Player -> 2
 let equal_role a b = Int.equal (role_rank a) (role_rank b)
 
-let principal_kind_rank = function Human -> 0 | Service -> 1 | Host_agent -> 2
+let principal_kind_rank = function Human -> 0 | Service -> 1
 let equal_principal_kind a b =
   Int.equal (principal_kind_rank a) (principal_kind_rank b)
 
@@ -421,9 +369,6 @@ let route_access_rank = function
   | Observer_sse -> 9
   | Machine_play -> 10
   | Keeper_operator_decision -> 11
-  | Host_workspace_read -> 12
-  | Host_workspace_write -> 13
-  | Host_admin -> 14
   | Provider_login -> 15
   | Infra_operator_read -> 16
   | Artifact_catalog_read -> 17
@@ -466,8 +411,6 @@ let binding_label_short = function
   | Session -> "SES"
   | Pat -> "PAT"
   | Service_credential -> "SVC"
-  | Host (Host_local _) -> "LOCAL"
-  | Host (Host_bearer _ | Host_required_bearer _) -> "TOKEN"
 
 let session_badge ~compact = function
   | Probing_health | Probing_identity _ ->
@@ -533,9 +476,6 @@ let deny_reason_say = function
       Say.make
         ~ko:"이 스트림은 세션 쿠키 자격 증명이 필요합니다 (PAT/서비스 토큰 불가)"
         ~en:"This stream requires a session cookie credential (PAT/service token denied)"
-  | Requires_host_runtime ->
-      Say.make ~ko:"이 기능은 호스트 런타임에서 사용할 수 있습니다"
-        ~en:"This action requires a host runtime"
 
 let auth_gate_title = function
   | Signed_out _ ->
@@ -569,15 +509,13 @@ type binding_display =
   | Binding_session
   | Binding_pat
   | Binding_service_credential
-  | Binding_host
   | Binding_none
 
 let binding_display_rank = function
   | Binding_session -> 0
   | Binding_pat -> 1
   | Binding_service_credential -> 2
-  | Binding_host -> 3
-  | Binding_none -> 4
+  | Binding_none -> 3
 
 let equal_binding_display a b =
   Int.equal (binding_display_rank a) (binding_display_rank b)
@@ -586,7 +524,6 @@ let binding_display_to_string = function
   | Binding_session -> "session"
   | Binding_pat -> "pat"
   | Binding_service_credential -> "service_credential"
-  | Binding_host -> "host"
   | Binding_none -> "none"
 
 let binding_display_of_session = function
@@ -594,7 +531,6 @@ let binding_display_of_session = function
   | Signed_in { binding = { kind = Pat; _ }; _ } -> Binding_pat
   | Signed_in { binding = { kind = Service_credential; _ }; _ } ->
       Binding_service_credential
-  | Signed_in { binding = { kind = Host _; _ }; _ } -> Binding_host
   | Probing_health
   | Probing_identity _
   | Signed_out _
@@ -603,7 +539,6 @@ let binding_display_of_session = function
 
 let binding_id_of_session = function
   | Signed_in { binding = { kind = (Session | Pat | Service_credential); id }; _ } -> Some id
-  | Signed_in { binding = { kind = Host _; _ }; _ }
   | Probing_health
   | Probing_identity _
   | Signed_out _
@@ -696,5 +631,3 @@ let short_deny_reason_say = function
       Say.make ~ko:"Worker/Admin 필요" ~en:"worker/admin required"
   | Session_credential_required ->
       Say.make ~ko:"세션 쿠키 필요" ~en:"session cookie required"
-  | Requires_host_runtime ->
-      Say.make ~ko:"호스트 런타임 필요" ~en:"host runtime required"

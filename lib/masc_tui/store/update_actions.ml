@@ -1588,40 +1588,20 @@ let open_setup_account_key_modal (m : Model.t) ?(integration_default = "")
     ]
 
 let open_setup_login_modal (m : Model.t) ?(integration_default = "") () =
-  let host = Rbac.is_host_session m.auth_session in
   let integration =
     {
       Model.key = "setup_login_integration";
       label =
-        (if host then
-           Say.make
-             ~ko:"로그인 통합 ID (예: claude-code, codex, vibe_acp, kimi_acp)"
-             ~en:"Login integration ID (e.g. claude-code, codex, vibe_acp, kimi_acp)"
-         else Say.make ~ko:"로그인 통합 ID (claude | codex)"
-                ~en:"Login integration ID (claude | codex)");
+        Say.make ~ko:"로그인 통합 ID (claude | codex)"
+          ~en:"Login integration ID (claude | codex)";
       value =
-        (if not host && String.equal (String.trim integration_default) "" then
-           "claude"
+        (if String.equal (String.trim integration_default) "" then "claude"
          else integration_default);
       required = true;
       secret = false;
     }
   in
-  let fields =
-    if host then
-      [
-        integration;
-        {
-          Model.key = "setup_login_account_ref";
-          label = Say.make ~ko:"기존 계정 참조 (선택)" ~en:"Existing account reference (optional)";
-          value = "";
-          required = false;
-          secret = false;
-        };
-      ]
-    else [ integration ]
-  in
-  open_custom_inline_modal ~kind:Nav.Setup_login_start_form m fields
+  open_custom_inline_modal ~kind:Nav.Setup_login_start_form m [ integration ]
 
 let dismiss_keeper_chat_errors ~now ~keeper (m : Model.t) =
   let drafts, removed = Drafts.dismiss_notices_for_keeper ~keeper m.drafts in

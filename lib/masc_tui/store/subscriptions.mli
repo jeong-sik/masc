@@ -6,7 +6,6 @@
 
 type stream_id =
   | Stream_observer
-  | Stream_host_observer
   | Stream_fleet
   | Stream_model_metrics
   | Stream_tool_metrics_series

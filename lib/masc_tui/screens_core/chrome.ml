@@ -1964,9 +1964,6 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
               | Rbac.Identity_probe
               | Rbac.Workspace_read
               | Rbac.Workspace_write
-              | Rbac.Host_workspace_read
-              | Rbac.Host_workspace_write
-              | Rbac.Host_admin
               | Rbac.Member_read
               | Rbac.Admin_only
               | Rbac.Keeper_operator_decision

@@ -229,16 +229,6 @@ let apply_server_health ~now (m : Model.t)
     (result : (Wire_common.server_health, Msg.startup_probe_error) result) =
   match result with
   | Ok health ->
-      let m =
-        match m.server_identity.health, health.identity_api with
-        | Some { identity_api = Host_shell; _ }, Account_whoami
-        | Some { identity_api = Account_whoami; _ }, Host_shell ->
-            Update_session.reset_identity_for_protocol_change m
-        | Some { identity_api = Host_shell; _ }, Host_shell
-        | Some { identity_api = Account_whoami; _ }, Account_whoami
-        | None, (Host_shell | Account_whoami) ->
-            m
-      in
       let workspace =
         match health.scope with
         | Wire_common.Public_health -> None
@@ -278,7 +268,7 @@ let apply_server_health ~now (m : Model.t)
       let auth_session =
         Rbac.Probing_identity { auth_methods = health.auth_methods }
       in
-      let auth_probe_req = Cmd.identity_probe health.identity_api in
+      let auth_probe_req = Cmd.Get_auth_whoami in
       let next =
         {
           m with

@@ -3,7 +3,6 @@ open Masc_tui_protocol
 
 type get_request =
   | Get_health
-  | Get_host_identity
   | Get_auth_whoami
   | Get_auth_provider_accounts
   | Get_auth_integrations
@@ -785,13 +784,8 @@ type t =
   | Restart_tui
   | Quit of Exit_reason.t
 
-let identity_probe : Wire_common.identity_api -> get_request = function
-  | Host_shell -> Get_host_identity
-  | Account_whoami -> Get_auth_whoami
-
 let get_request_path = function
   | Get_health -> Wire_common.health_path
-  | Get_host_identity -> Wire_common.host_identity_path
   | Get_auth_whoami -> Wire_common.auth_whoami_path
   | Get_auth_provider_accounts -> Wire_account.auth_provider_accounts_path
   | Get_auth_integrations -> Wire_account.auth_integrations_path
@@ -1634,7 +1628,6 @@ let lsp_question_timeout_sec = 75.0
 let timeout_sec_for_get : get_request -> float = function
   (* Standard tier: lightweight state reads and single-entity lookups *)
   | Get_health
-  | Get_host_identity
   | Get_auth_whoami
   | Get_auth_provider_accounts
   | Get_auth_integrations

@@ -7298,19 +7298,7 @@ let submit_inline_modal ~now (m : Model.t) =
                 String.trim
                   (Model.modal_field_value ~key:"setup_login_integration" modal)
               in
-              let account_ref_raw =
-                String.trim
-                  (Model.modal_field_value ~key:"setup_login_account_ref" modal)
-              in
-              let account_ref =
-                if String.equal account_ref_raw "" then None
-                else Some account_ref_raw
-              in
-              if Option.is_some account_ref && not (Rbac.is_host_session m.auth_session) then
-                set_modal_error
-                  "Leave the account reference blank for own-provider login"
-              else
-                let attempt, runtime = Runtime_store.begin_setup_login m.runtime in
+              let attempt, runtime = Runtime_store.begin_setup_login m.runtime in
                 ( close_with_inflight_toast
                     ~msg:
                       (Say.make
@@ -7327,7 +7315,7 @@ let submit_inline_modal ~now (m : Model.t) =
                               owner = Wire_runtime.Setup_login_person;
                               attempt;
                               integration_id;
-                              account_ref;
+                              account_ref = None;
                               terminal_size =
                                 Wire_runtime.clamp_setup_login_terminal_size
                                   ~rows:m.viewport.rows ~columns:m.viewport.cols;

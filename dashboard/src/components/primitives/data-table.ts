@@ -74,7 +74,24 @@ export interface DataTableProps<T> {
   readonly className?: string
   /** The order the table opens in. The header shows it from the first paint,
    *  so a reader never has to guess what a list is sorted by. */
-  readonly initialSort?: { readonly id: string; readonly desc?: boolean }
+  readonly initialSort?: InitialSort
+}
+
+type InitialSort = { readonly id: string; readonly desc?: boolean }
+
+/** The order a table shows with the columns it has now. A parent may drop a
+ *  column while the table stays, as when a column every row agrees on is
+ *  said once above the table: a sort on a column that left is dropped, and a
+ *  table that opened in a column's order goes back to it rather than to an
+ *  order no header names. */
+function sortingForColumns(
+  sorting: SortingState,
+  columnIds: ReadonlySet<string>,
+  initialSort: InitialSort | undefined,
+): SortingState {
+  const kept = sorting.filter((entry) => columnIds.has(entry.id))
+  if (kept.length > 0 || initialSort === undefined || !columnIds.has(initialSort.id)) return kept
+  return [{ id: initialSort.id, desc: initialSort.desc === true }]
 }
 
 function resolveCellTooltip<T>(col: DataTableColumn<T>, row: T): string | undefined {
@@ -133,6 +150,20 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     for (const col of props.columns) map.set(col.id, col)
     return map
   }, [props.columns])
+  const columnIds = useMemo(() => new Set(columnMetaById.keys()), [columnMetaById])
+  // The table keeps its rows, scroll and focus when its columns change; only
+  // the order follows the columns it has. The sorted rows are cached on this
+  // array, so it changes only when the order does.
+  const initialSortId = props.initialSort?.id
+  const initialSortDesc = props.initialSort?.desc === true
+  const shownSorting = useMemo(
+    () => sortingForColumns(
+      sorting,
+      columnIds,
+      initialSortId === undefined ? undefined : { id: initialSortId, desc: initialSortDesc },
+    ),
+    [sorting, columnIds, initialSortId, initialSortDesc],
+  )
 
   const tanstackColumns = useMemo(() => {
     const helper = createColumnHelper<typeof TABLE_FEATURES, T>()
@@ -162,8 +193,11 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     features: TABLE_FEATURES,
     data: dataArray,
     columns: tanstackColumns,
-    state: { sorting },
-    onSortingChange: setSorting,
+    state: { sorting: shownSorting },
+    onSortingChange: (updater) => setSorting((current) => {
+      const shown = sortingForColumns(current, columnIds, props.initialSort)
+      return typeof updater === 'function' ? updater(shown) : updater
+    }),
     // A table that opens in a column's order always says its order: a press
     // on a header turns the order round or moves it to that column. It never
     // leaves the rows in an order that no header names.

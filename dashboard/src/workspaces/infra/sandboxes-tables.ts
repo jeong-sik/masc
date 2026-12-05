@@ -107,7 +107,6 @@ function SandboxTable<R extends object>(props: {
         </p>
       `}
       <${DataTable}
-        key=${visible.map((column) => column.id).join(' ')}
         data=${rows}
         columns=${visible}
         getRowId=${props.getRowId}

@@ -220,6 +220,24 @@ describe('workspaces/infra repos tab', () => {
     expect(container.querySelector('[data-testid="infra-repos-same-status"]')).toBeNull()
   })
 
+  it('keeps the status column for two clones that differ only in being stalled', async () => {
+    // Both read cloning; one has waited a week past its five-minute interval.
+    stubServer((url) => (url.pathname === '/api/v1/repositories'
+      ? jsonResponse({
+        repositories: [
+          repoRow('alpha', { status: 'cloning', updated_at: NOW_SEC - 7 * DAY_SEC }),
+          repoRow('beta', { status: 'cloning', updated_at: NOW_SEC - 10 }),
+        ],
+      })
+      : undefined))
+    mount()
+    await settled()
+    const headers = Array.from(container.querySelectorAll('.rp-repos th .dtable-sort-label'))
+      .map((label) => label.textContent?.trim())
+    expect(headers).toEqual(['저장소', '상태', '마지막 동기화', '열린 PR'])
+    expect(container.querySelector('[data-testid="infra-repos-same-status"]')).toBeNull()
+  })
+
   it('opens both tables with their order written in the header', async () => {
     stubServer()
     mount()

@@ -414,13 +414,21 @@ let readings_of_records (records : Turn_record.t list) =
 ;;
 
 (* The wake line as the range's encoder counts it, the same figure the
-   assembly subtracts from the transmitted bytes. It is the plain wake
-   prompt: the turn appends answered Asks, which do not exist before the
+   assembly subtracts from the transmitted bytes. It is the wake prompt with
+   the [Reply delivery] block that closes every scheduler-started turn's
+   input, for a wake that carries no channel. The turn also appends answered
+   Asks and names the channel its wake carries; neither is known before the
    turn. *)
 let wake_line () =
+  let text =
+    String.concat "\n\n"
+      [ Env_config_keeper.KeeperAutonomous.default_wake_prompt
+      ; Keeper_wake_reply_delivery.render ~origin_channel:None
+      ]
+  in
   let message =
     { origin = Llm_provider.Types.Conversation;  Agent_core.Types.role = Agent_core.Types.User
-    ; content = [ Agent_core.Types.Text Env_config_keeper.KeeperAutonomous.default_wake_prompt ]
+    ; content = [ Agent_core.Types.Text text ]
     ; name = None
     ; tool_call_id = None
     ; metadata = []

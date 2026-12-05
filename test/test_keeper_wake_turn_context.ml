@@ -1160,32 +1160,34 @@ let test_threaded_stimulus_decision_renders_wake_reason () =
     (contains ~needle:"bootstrap" threaded)
 
 (* #57328: a turn the scheduler runs did not start from a channel message, so
-   its final text reaches no channel. The trigger says so, and when the wake
-   carries the channel the work came from, it names that channel and, for a
-   connector keeper_surface_post reaches, the surface that posts there. *)
+   its final text reaches no channel. Its input message closes with a
+   [Reply delivery] block that says so, and when the wake carries the channel
+   the work came from, it names that channel and, for a connector
+   keeper_surface_post reaches, the surface that posts there. The block sits
+   where a connector turn's [Reply delivery] sits, at the message, not in the
+   world frame. *)
 let test_woken_turn_hears_where_its_text_goes () =
   let decision =
     WO.keeper_cycle_decision
       ~event_queue_triggers:[ WO.Bootstrap_stimulus ]
       ~meta base_observation
   in
-  let world origin_channel =
-    let { Prompt.world_state; _ } =
-      Prompt.build_prompt ~origin_channel ~turn_decision:decision
-        ~current_task:Inputs.No_current_task ~observation:base_observation ()
-    in
-    world_state
+  let prompt origin_channel =
+    Prompt.build_prompt ~origin_channel ~turn_decision:decision
+      ~current_task:Inputs.No_current_task ~observation:base_observation ()
   in
   let render name vars =
     match Prompt_registry.render_prompt_template name vars with
     | Ok text -> text
     | Error detail -> fail detail
   in
-  let unrouted = world None in
-  check bool "without a channel the text stays in the operator view" true
-    (contains
-       ~needle:(render Prompt_names.keeper_world_autonomous_trigger_reply_operator_view [])
-       unrouted);
+  let closes_with block (built : Prompt.turn_prompt_parts) =
+    String.ends_with ~suffix:("\n\n" ^ block) built.user_message
+    && not (contains ~needle:block built.world_state)
+  in
+  let operator_view = render Prompt_names.keeper_context_wake_reply_delivery_operator_view [] in
+  check bool "without a channel the message closes with: the text stays in the operator view"
+    true (closes_with operator_view (prompt None));
   let discord =
     match
       Keeper_continuation_channel.discord ~guild_id:(Some "guild-1") ~channel_id:"channel-1"
@@ -1196,25 +1198,25 @@ let test_woken_turn_hears_where_its_text_goes () =
     | Error detail -> fail detail
   in
   check bool "a Discord origin is named with the surface that posts there" true
-    (contains
-       ~needle:
-         (render Prompt_names.keeper_world_autonomous_trigger_reply_posts_to_origin
-            [ "origin", Keeper_continuation_channel.describe discord; "surface", "discord" ])
-       (world (Some discord)));
+    (closes_with
+       (render Prompt_names.keeper_context_wake_reply_delivery_posts_to_origin
+          [ "origin", Keeper_continuation_channel.describe discord; "surface", "discord" ])
+       (prompt (Some discord)));
   let keeper_route =
     match Keeper_continuation_channel.keeper ~keeper_name:"asking-keeper" with
     | Ok channel -> channel
     | Error detail -> fail detail
   in
-  let keeper_world = world (Some keeper_route) in
+  let keeper_prompt = prompt (Some keeper_route) in
   check bool "a Keeper origin is named" true
-    (contains
-       ~needle:
-         (render Prompt_names.keeper_world_autonomous_trigger_reply_names_origin
-            [ "origin", Keeper_continuation_channel.describe keeper_route ])
-       keeper_world);
+    (closes_with
+       (render Prompt_names.keeper_context_wake_reply_delivery_names_origin
+          [ "origin", Keeper_continuation_channel.describe keeper_route ])
+       keeper_prompt);
   check bool "a Keeper origin names no post surface" false
-    (contains ~needle:"keeper_surface_post with surface" keeper_world)
+    (contains ~needle:"keeper_surface_post with surface" keeper_prompt.user_message);
+  check bool "the trigger section no longer carries the delivery" false
+    (contains ~needle:"did not start from a channel message" keeper_prompt.world_state)
 
 let test_bootstrap_stimulus_keeps_reactive_channel () =
   let decision =

@@ -38,6 +38,7 @@
   keeper_tool_filesystem_runtime_created_directory_report
   keeper_tool_filesystem_runtime_publication
   keeper_unified_prompt_event_fields
+  keeper_wake_reply_delivery
   keeper_msg_async_types
   keeper_msg_async_record
   keeper_msg_async_state

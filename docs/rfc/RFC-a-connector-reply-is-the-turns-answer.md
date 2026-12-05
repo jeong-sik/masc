@@ -156,7 +156,15 @@ Keeper 는 `Execute`(`run_in_background: true`)를 부르고 "끝나면 알려�
 
 1. 결과 기록은 그 결과를 만든 턴의 `Keeper_continuation_channel.t` 를 `origin` 으로 적는다. 채널이 없으면 이유를 단 `unrouted` 로 적는다. 필드가 필수라 결과를 쓰는 곳(백그라운드 `Execute`, Codex·official-client 가 받지 못한 결과, 예약 결과)이 모두 값을 정해야 컴파일된다.
 2. `Tool_result_ready` 는 receipt id 와 그 `origin` 을 같이 든다. 깬 턴은 owned job 과 같은 길로 `continuation_channel` 을 얻는다.
-3. 깬 턴의 입력 `### Autonomous Trigger` 아래에, 이 턴의 마지막 글이 운영자 화면에만 남는다는 사실과 일이 시작된 채널을 적는다. 턴이 시작된 종류를 빠짐없이 나눠 문장을 고르고, 문장은 `config/prompts/keeper.md` 에 둔다.
+3. 깬 턴의 입력 메시지 끝에 `[Reply delivery]` 를 붙인다. 이 턴의 마지막 글이 운영자 화면에만 남는다는 사실과 일이 시작된 채널을 적는다. 커넥터 턴이 같은 이름의 안내를 메시지 옆에 두는 것과 같은 자리다. 채널이 있는지, 그 채널에 `keeper_surface_post` 가 닿는지를 빠짐없이 나눠 문장을 고르고, 문장은 `config/prompts/keeper.md` 에 둔다.
+
+12-06 실측으로 3번의 자리를 옮겼다. 첫 구현은 이 사실을 World State 의 `### Autonomous Trigger` 아래에 두었다. Discord 에서 같은 요청을 다시 하자 1·2번은 맞게 동작했다. 결과 기록의 `origin` 과 깬 턴의 채널이 그 Discord 채널이었다. 그런데 Keeper 는 도구를 부르지 않고 "끝났어 …" 라는 마지막 글만 썼다.
+
+- **[사실]** 그 문장은 약 31KB 인 World State 블록의 앞쪽 13% 지점에 있었다. 모델이 바로 이어 답하는 입력 메시지(자율 턴 안내문)에는 없었다.
+- **[사실]** 그 세션에는 커넥터 턴이 여러 번 쌓여 있었다. 그 턴마다 메시지 옆의 `[Reply delivery]` 가 "마지막 글이 답장이다"라고 적었다.
+- **[결정]** 문장을 깬 턴의 입력 메시지 끝으로 옮기고 World State 에서는 뺀다(운영자, 12-06). 판단은 그대로 Keeper 가 한다.
+
+입력 메시지는 대화 기록에 남는다. 그래서 기록 안에서도 자율 턴마다 마지막 글이 어디로 갔는지가 보인다. 다음 요청 크기 예측(`Keeper_next_request_forecast`)도 같은 문장을 센다.
 
 버린 대안:
 

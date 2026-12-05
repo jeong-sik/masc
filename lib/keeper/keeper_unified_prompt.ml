@@ -1193,37 +1193,8 @@ let format_own_board_post_text (post : Board.post) : string =
     ]
 ;;
 
-(* The surface keeper_surface_post names to answer where the work came from.
-   Discord and Slack take the channel from the continuation when channel_id is
-   omitted; Telegram and iMessage post only to the originating conversation.
-   A dashboard origin is the operator view itself, and a Gate or Keeper route
-   is not a keeper_surface_post surface. *)
-let origin_post_surface (channel : Keeper_continuation_channel.t) =
-  match channel with
-  | Keeper_continuation_channel.Discord _ | Keeper_continuation_channel.Slack _
-  | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _ ->
-    Some (Keeper_continuation_channel.kind_label channel)
-  | Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Gate _
-  | Keeper_continuation_channel.Keeper _ | Keeper_continuation_channel.Unrouted _ -> None
-
-(* A turn the scheduler runs did not start from a channel message, so no
-   connector adapter carries its final text. The line says so, and names the
-   channel the waking work came from when the wake carries one. *)
-let reply_destination_line ~origin_channel =
-  match origin_channel with
-  | None -> render_fragment Prompt_names.keeper_world_autonomous_trigger_reply_operator_view []
-  | Some channel ->
-    let origin = Keeper_continuation_channel.describe channel in
-    (match origin_post_surface channel with
-     | Some surface ->
-       render_fragment Prompt_names.keeper_world_autonomous_trigger_reply_posts_to_origin
-         [ "origin", origin; "surface", surface ]
-     | None ->
-       render_fragment Prompt_names.keeper_world_autonomous_trigger_reply_names_origin
-         [ "origin", origin ])
-
 let autonomous_trigger_lines
-    ~(decision : Keeper_world_observation.keeper_cycle_decision) ~origin_channel : string list =
+    ~(decision : Keeper_world_observation.keeper_cycle_decision) : string list =
   match decision.channel, decision.should_run with
   | Keeper_world_observation.Scheduled_autonomous, true ->
     let lines =
@@ -1238,7 +1209,6 @@ let autonomous_trigger_lines
              (render_fragment
                 Prompt_names.keeper_world_autonomous_trigger_reasons
                 [ "reasons", String.concat ", " reasons ]))
-      ; Some (reply_destination_line ~origin_channel)
       ]
     in
     List.filter_map Fun.id lines
@@ -1251,14 +1221,13 @@ let autonomous_trigger_lines
          ONLY here — before this arm the model had no trace of why it woke. *)
     render_fragment Prompt_names.keeper_world_autonomous_trigger_scheduler_reactive []
     ::
-    ((match Keeper_world_observation.verdict_reasons_to_strings decision.verdict with
-      | [] -> []
-      | reasons ->
-        [ render_fragment
-            Prompt_names.keeper_world_autonomous_trigger_reasons
-            [ "reasons", String.concat ", " reasons ]
-        ])
-     @ [ reply_destination_line ~origin_channel ])
+    (match Keeper_world_observation.verdict_reasons_to_strings decision.verdict with
+     | [] -> []
+     | reasons ->
+       [ render_fragment
+           Prompt_names.keeper_world_autonomous_trigger_reasons
+           [ "reasons", String.concat ", " reasons ]
+       ])
   | (Keeper_world_observation.Reactive, false)
   | (Keeper_world_observation.Scheduled_autonomous, false) -> []
 
@@ -1704,7 +1673,7 @@ let prepare_prompt_internal
   let connector_presence_failures = observation.connected_surface_failures in
   let autonomous_trigger =
     (match turn_decision with
-     | Some decision -> autonomous_trigger_lines ~decision ~origin_channel
+     | Some decision -> autonomous_trigger_lines ~decision
      | None -> [])
   in
   let current_task_id =
@@ -2071,10 +2040,17 @@ let prepare_prompt_internal
   let answered_asks =
     List.map (fun (row : answered_ask_turn_input) -> row.text) (answered_ask_inputs observation)
   in
+  (* The scheduler starts the turn this message opens, not a channel
+     message, so its final text reaches no channel. The block that says so
+     closes the message, the place a connector turn's [Reply delivery] takes.
+     In the world frame the fact went unread after a session of connector
+     turns whose final text was the reply, and a woken Keeper answered into
+     the operator view (#57328). *)
   let user_message =
     String.concat "\n\n"
       (Env_config_keeper.KeeperAutonomous.wake_prompt ()
-       :: (scheduled_requests @ answered_asks))
+       :: (scheduled_requests @ answered_asks
+           @ [ Keeper_wake_reply_delivery.render ~origin_channel ]))
   in
   { common_layers; frame; user_message; current_task_id
   ; own_recent_actions=observation.own_recent_actions; workspace_memory; wiki_contents }

@@ -163,6 +163,9 @@ val keeper_antigravity_workspace_private : string
 val keeper_antigravity_additional_directories_label : string
 val keeper_context_direct_input_source : string
 val keeper_context_reply_delivery : string
+val keeper_context_wake_reply_delivery_operator_view : string
+val keeper_context_wake_reply_delivery_posts_to_origin : string
+val keeper_context_wake_reply_delivery_names_origin : string
 val keeper_context_librarian_working : string
 val keeper_context_librarian_empty_artifact : string
 val keeper_context_librarian_empty : string
@@ -256,9 +259,6 @@ val keeper_world_autonomous_trigger_heading : string
 val keeper_world_autonomous_trigger_scheduler_scheduled : string
 val keeper_world_autonomous_trigger_scheduler_reactive : string
 val keeper_world_autonomous_trigger_reasons : string
-val keeper_world_autonomous_trigger_reply_operator_view : string
-val keeper_world_autonomous_trigger_reply_posts_to_origin : string
-val keeper_world_autonomous_trigger_reply_names_origin : string
 
 val keeper_world_scheduled_automation_heading : string
 val keeper_world_scheduled_automation_counts : string

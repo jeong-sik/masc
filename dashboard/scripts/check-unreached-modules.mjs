@@ -30,8 +30,6 @@ const TEST_SUPPORT_SUFFIX = '.test-fixture.ts'
 // wires a module in removes its line here.
 const PENDING = new Map([
   ['src/api/keeper-lifecycle.ts', 'https://github.com/jeong-sik/masc/issues/55575 decides it'],
-  ['src/api/schemas/keeper-composite.ts', 'https://github.com/jeong-sik/masc/issues/55575 decides it'],
-  ['src/api/schemas/keeper-chat-history.ts', 'https://github.com/jeong-sik/masc/issues/55575 decides it'],
 ])
 
 const fromDashboard = path => relative(dashboard, resolve(path)).split(sep).join('/')

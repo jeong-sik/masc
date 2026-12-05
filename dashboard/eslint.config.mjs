@@ -113,8 +113,6 @@ const LEGACY_VALIBOT_FILES = [
   'src/api/schemas/drift-error.ts',
   'src/api/schemas/gate-connectors.ts',
   'src/api/schemas/gate-status.ts',
-  'src/api/schemas/keeper-chat-history.ts',
-  'src/api/schemas/keeper-composite.ts',
   'src/api/schemas/link-previews.ts',
   'src/api/schemas/operator-action.ts',
   'src/api/schemas/runtime-defaults.ts',

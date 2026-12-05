@@ -392,6 +392,38 @@ describe('Chat Blocks & History Decoding — Empty Tool Toggle & Blocks Wire Par
       shouldRenderChatEntry({ ...emptyRow, errorDetail: 'stream cut' }, parsed, DEFAULT_CHAT_BLOCK_PREFS),
     ).toBe(true)
   })
+
+  it('drops a history row without an id, and the page read keeps the rows that have one', async () => {
+    const row = { role: 'assistant', content: 'visible', ts: 1_700_000_070 }
+    expect(decodeHistoryRow({ ...row, id: 'msg-kept' })?.id).toBe('msg-kept')
+    expect(decodeHistoryRow(row)).toBeNull()
+    expect(decodeHistoryRow({ ...row, id: '  ' })).toBeNull()
+
+    // The page read filters the dropped rows out instead of failing.
+    const mockFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          messages: [row, { ...row, id: '  ' }, { ...row, id: 'msg-kept' }],
+          has_more: false,
+          next_cursor: null,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+    // vi.restoreAllMocks does not undo vi.stubGlobal, and vi.unstubAllGlobals
+    // would also drop the fetch the setup file installs. Put back what was there.
+    const previousFetch = globalThis.fetch
+    vi.stubGlobal('fetch', mockFetch)
+    try {
+      const pageRes = await fetchKeeperChatHistoryPageApi('history-reader', undefined, 40)
+      expect(pageRes.ok).toBe(true)
+      if (pageRes.ok) {
+        expect(pageRes.value.messages.map((m) => m.id)).toEqual(['msg-kept'])
+      }
+    } finally {
+      vi.stubGlobal('fetch', previousFetch)
+    }
+  })
 })
 
 describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {

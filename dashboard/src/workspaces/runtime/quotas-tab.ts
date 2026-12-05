@@ -1255,8 +1255,8 @@ export function QuotasTab(props: WorkspaceViewProps) {
             `}
             ${item.accountLines.length > 0 && html`
               <div style=${{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                ${item.accountLines.map((line) => html`
-                  <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>${line}</div>
+                ${item.accountLines.map((line, index) => html`
+                  <div key=${index} className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>${line}</div>
                 `)}
               </div>
             `}

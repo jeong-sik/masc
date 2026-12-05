@@ -694,7 +694,7 @@ export function TopBar(): ReactElement {
       ${addonMenu.length > 0 && html`
         <nav className="ap-subtabs ap-addon-menu" aria-label="붙은 Lane Add-on" data-testid="addon-instance-menu">
           ${addonMenu.map((group) => html`
-            <div className="ap-addon-group" data-addon-category=${group.category} role="group" aria-label=${`Add-on 묶음: ${group.label}`}>
+            <div key=${group.category} className="ap-addon-group" data-addon-category=${group.category} role="group" aria-label=${`Add-on 묶음: ${group.label}`}>
               <span className="ap-addon-group-label" aria-hidden="true">${group.label}</span>
               ${group.entries.map((entry) => {
                 const path = entityPath(ROUTE.runtimeAddons, entry.installationId)

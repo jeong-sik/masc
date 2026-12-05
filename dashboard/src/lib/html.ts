@@ -10,7 +10,7 @@
 // React.memo or React.forwardRef.
 
 import htm from 'htm'
-import { Component, createElement, lazy as reactLazy } from 'react'
+import { Component, Fragment, createElement, lazy as reactLazy } from 'react'
 import type { Attributes, ComponentType, FunctionComponent, LazyExoticComponent, ReactElement, ReactNode } from 'react'
 import { useSignals } from '@preact/signals-react/runtime'
 
@@ -59,7 +59,18 @@ export function h<P extends object>(
   return createElement(elementType as ComponentType<P>, props, ...children)
 }
 
-export const html = htm.bind(h) as (strings: TemplateStringsArray, ...values: unknown[]) => ReactElement
+const parse = htm.bind(h) as (strings: TemplateStringsArray, ...values: unknown[]) => ReactElement | ReactNode[]
+
+/**
+ * A template with one root is that element. htm hands back a template with
+ * several roots as an array; here it becomes a Fragment. The roots are siblings
+ * in the order they were written, which is what a Fragment says, while an array
+ * tells React "a list" and React asks each item of a list for a key.
+ */
+export function html(strings: TemplateStringsArray, ...values: unknown[]): ReactElement {
+  const parsed = parse(strings, ...values)
+  return Array.isArray(parsed) ? createElement(Fragment, null, ...parsed) : parsed
+}
 
 /** React.lazy whose loaded component follows signals like any other. */
 export function lazy<P extends object>(

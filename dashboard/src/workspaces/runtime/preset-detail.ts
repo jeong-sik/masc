@@ -21,7 +21,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { createTwoFilesPatch } from 'diff'
 import { apiGet, resourceCache, sessionEpoch } from '../../core'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
@@ -141,7 +141,7 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PromptCatalog | nu
     <${Section} title="Runtime 배정" count=${preset.assignments.length}>
       <div style=${noteStyle}>복원하면 runtime.toml 의 배정을 이 목록으로 맞춰요. 여기 없는 Keeper 의 배정은 지워요.</div>
       <div style=${{ display: 'grid', gridTemplateColumns: 'minmax(8rem, max-content) 1fr', gap: 'var(--sp-0) var(--sp-3)', fontSize: 'var(--fs-12)' }}>
-        ${preset.assignments.map(a => html`<span key=${`k:${a.keeper}`} className="mono">${a.keeper}</span><span key=${`r:${a.keeper}`} className="mono" style=${{ overflowWrap: 'anywhere' }}>${a.runtime}</span>`)}
+        ${preset.assignments.map(a => html`<${Fragment} key=${a.keeper}><span className="mono">${a.keeper}</span><span className="mono" style=${{ overflowWrap: 'anywhere' }}>${a.runtime}</span><//>`)}
       </div>
     </${Section}>
     <${Section} title="Exact-output lane" count=${preset.lanes.length}>

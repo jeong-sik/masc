@@ -163,7 +163,7 @@ function HourChart(props: { readonly hours: readonly HourTokens[]; readonly buck
                 const top = y(base + value)
                 const h = y(base) - top
                 base += value
-                return html`<rect className=${cls} x=${x} y=${top} width=${barWidth} height=${Math.max(h - (h > BAR_GAP ? BAR_GAP / 2 : 0), 0.5)}></rect>`
+                return html`<rect key=${cls} className=${cls} x=${x} y=${top} width=${barWidth} height=${Math.max(h - (h > BAR_GAP ? BAR_GAP / 2 : 0), 0.5)}></rect>`
               })}
               ${label && html`<text className="qo-axis" x=${x + barWidth / 2} y=${CHART_HEIGHT - 6} textAnchor="middle">${hourLabel(hour.startSec)}</text>`}
               <rect

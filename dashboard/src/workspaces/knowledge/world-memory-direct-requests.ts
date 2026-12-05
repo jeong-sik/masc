@@ -394,7 +394,7 @@ function DirectRequestHistory({ sender, receiver, refreshVersion }: {
 
 function DirectionKeeper({ name }: { readonly name: string }) {
   const segments = name.split(/(?<=[._-])/u)
-  const label = segments.map((segment, index) => index === 0 ? segment : [html`<wbr />`, segment])
+  const label = segments.map((segment, index) => index === 0 ? segment : [html`<wbr key="break" />`, segment])
   return html`
     <span><${KeeperBadge} id=${name} size="sm" variant="sigil" /><b>${label}</b></span>
   `

@@ -221,7 +221,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
         ${base && html`<code className="min-w-0 break-all">${base.source_path}</code>`}
       </div>
       ${busy && html`<p role="status">${{ read: '원문 읽는 중…', preview: '변경 검증 중…', save: '설정 저장 중…' }[busy]}</p>`}
-      ${feedback && html`<div role=${feedback.kind === 'error' ? 'alert' : 'status'}>${feedback.lines.map(line => html`<p>${line}</p>`)}</div>`}
+      ${feedback && html`<div role=${feedback.kind === 'error' ? 'alert' : 'status'}>${feedback.lines.map((line, index) => html`<p key=${index}>${line}</p>`)}</div>`}
       ${base && !fresh && !incoming && html`<p role="status">최신 원문을 읽어 저장 기준을 다시 확인하세요.</p>`}
       ${base && incoming && html`
         <section aria-label="원문 변경 비교">
@@ -246,8 +246,8 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
       ${base && fresh && preview && html`
         <section aria-label="저장 미리보기">
           ${preview.runtime_validation && html`<p role="alert">${preview.runtime_validation}</p>`}
-          ${preview.validation.issues.map(issue => html`<p><code>${issue.key}</code> ${issue.detail}</p>`)}
-          ${preview.exact_output_warnings.map(warning => html`<p>${warning}</p>`)}
+          ${preview.validation.issues.map((issue, index) => html`<p key=${index}><code>${issue.key}</code> ${issue.detail}</p>`)}
+          ${preview.exact_output_warnings.map((warning, index) => html`<p key=${index}>${warning}</p>`)}
           <${UnifiedDiffView} diffText=${buildLaneUnifiedDiff(base.source_text, draft, base.source_path)} language=${languageTagOfPath(base.source_path) ?? undefined} />
         </section>
       `}

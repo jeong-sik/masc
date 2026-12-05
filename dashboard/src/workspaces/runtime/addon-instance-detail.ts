@@ -6,7 +6,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useState, type SyntheticEvent } from 'react'
+import { Fragment, useState, type SyntheticEvent } from 'react'
 import type { LaneAddonInstanceRow, LaneAddonReadingSpec } from './types'
 
 const ROWS_PER_LANE = 5
@@ -102,12 +102,14 @@ export function LaneAddonReadings({ instance, rows }: {
                             ${readings.filter((reading) => reading.lane_id === laneId).map((reading) => {
                               const value = readingValue(reading, row.fields)
                               return html`
-                                <dt key=${`t-${reading.path.join('.')}`} style=${{ color: 'var(--fg-3)' }}>${reading.label}</dt>
-                                <dd key=${`d-${reading.path.join('.')}`} style=${{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
-                                  ${value.kind === 'value'
-                                    ? `${value.text}${reading.unit ? ` ${reading.unit}` : ''}`
-                                    : `표시 불가 · ${value.reason}`}
-                                </dd>
+                                <${Fragment} key=${reading.path.join('.')}>
+                                  <dt style=${{ color: 'var(--fg-3)' }}>${reading.label}</dt>
+                                  <dd style=${{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
+                                    ${value.kind === 'value'
+                                      ? `${value.text}${reading.unit ? ` ${reading.unit}` : ''}`
+                                      : `표시 불가 · ${value.reason}`}
+                                  </dd>
+                                <//>
                               `
                             })}
                           </dl>

@@ -579,7 +579,7 @@ function renderHighlightedLabel(label: string, ranges: readonly [number, number]
   for (const [start, end] of ranges) {
     if (start > cursor) parts.push(label.slice(cursor, start))
     if (end > start) {
-      parts.push(html`<mark className="ap-cmdk-mark">${label.slice(start, end)}</mark>`)
+      parts.push(html`<mark key=${start} className="ap-cmdk-mark">${label.slice(start, end)}</mark>`)
       cursor = end
     }
   }

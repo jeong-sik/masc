@@ -243,12 +243,12 @@ export function KeeperMemoryReading({ keeper, facts, journal, captures, query, c
   return html`<${SceneReads.Provider} value=${scope}><section className="kp-card km-reading" aria-label="기억과 대화">
     <div className="kp-card-head"><h3>기억과 대화</h3>
       ${order !== 'changes' && html`<div className="km-actions" role="group" aria-label="기억을 살펴볼 턴 범위">
-        ${[10, 100].map(n => html`<button type="button" className="btn-ghost" aria-pressed=${range === n}
+        ${[10, 100].map(n => html`<button key=${n} type="button" className="btn-ghost" aria-pressed=${range === n}
           onClick=${() => setRange(n)}>최근 ${n}턴</button>`)}
       </div>`}
     </div>
     <div className="km-actions" role="group" aria-label="기억 보기">
-      ${views.map(([id, label]) => html`<button type="button" className="btn-ghost" aria-pressed=${id === order}
+      ${views.map(([id, label]) => html`<button key=${id} type="button" className="btn-ghost" aria-pressed=${id === order}
         onClick=${() => setOrder(id)}>${label}</button>`)}
     </div>
     ${order === 'changes' ? html`<p className="kp-roster-sub">${journal?.activity

@@ -59,8 +59,8 @@ function TraceHistory({ keeper, trace, turn, epoch }: Props) {
           ${page.older ? '이 구간에는 선택한 턴의 이벤트가 없습니다. 이전 기록을 확인할 수 있습니다.'
             : page.health === 'empty' ? '선택한 턴의 실행 이벤트가 없습니다.'
             : '이 구간에서 선택한 턴의 실행 이벤트를 확인할 수 없습니다.'}
-        </div>` : html`<ol>${page.events.map(row => html`
-          <li><time className="kp-roster-sub">${row.ts}</time> · ${row.event} · ${row.status}</li>`)}
+        </div>` : html`<ol>${page.events.map((row, index) => html`
+          <li key=${index}><time className="kp-roster-sub">${row.ts}</time> · ${row.event} · ${row.status}</li>`)}
         </ol>`}
     </section>`
 }

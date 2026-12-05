@@ -11,6 +11,7 @@
 
 import { html } from '../../lib/html'
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -1306,8 +1307,8 @@ export function InboxTab(props: WorkspaceViewProps) {
           ${queueSyncPill}
         </div>
       </div>
-      ${shownSources.map((source) => renderSourceAlert(inboxReads[source].label,
-        observations[source], source === 'channel_gate' ? gate?.queueError : null))}
+      ${shownSources.map((source) => html`<${Fragment} key=${source}>${renderSourceAlert(inboxReads[source].label,
+        observations[source], source === 'channel_gate' ? gate?.queueError : null)}<//>`)}
       <${VirtualList}
         items=${filteredEntries}
         estimateSize=${76}

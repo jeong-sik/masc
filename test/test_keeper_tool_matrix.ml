@@ -431,7 +431,14 @@ let selected_schemas () =
       |> List.filter (fun (schema : Masc_domain.tool_schema) ->
              List.mem schema.name requested)
 
-(* Forced only by a sandbox case in the sequential, non-Eio parent runner.
+(* The child is a test_ executable, so Keeper_sandbox_runtime_setup refuses
+   its Docker cases unless the run allows the real daemon with
+   MASC_TEST_ALLOW_REAL_DOCKER=1. The full CI lane sets it, and a minimal run
+   sets it because scripts/ci/targeted_suites.py finds that name in this file.
+   Each case removes the containers it started
+   (Test_keeper_tool_matrix_cases.run_case).
+
+   Forced only by a sandbox case in the sequential, non-Eio parent runner.
    Listing/filtering tests does not build an image. Lazy also caches failure. *)
 let sandbox_image_preparation =
   lazy (

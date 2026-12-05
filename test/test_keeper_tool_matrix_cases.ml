@@ -856,6 +856,12 @@ let run_case sw ~proc_mgr ~fs ~net ~mono_clock clock
               case.init_mode
           in
           Fun.protect ~finally:fixture.cleanup @@ fun () ->
+          (* A Docker case starts a persistent container named for the temp
+             base path; the case removes it before the fixture goes. *)
+          Masc_test_deps.with_fixture_sandbox
+            ~config:fixture.config
+            ~meta:fixture.meta
+          @@ fun () ->
           case.prepare fixture;
           let args = case.arguments fixture schema in
           match find_tool fixture schema.Masc_domain.name with

@@ -989,8 +989,10 @@ export function MemoryTab(_props: WorkspaceViewProps) {
             context: selectionContext, inspectorDates: claimDates, replacementRoute,
             replacement: { dateFor: replacementDate, onOpen: (ref: WorldMemoryRelationRevisionRef) =>
               openWorldRelation(ref, selectedClaimId ?? undefined) },
-            replyContext: activeReplyLink ? { renderRail: renderReplyRail, version: activeReplyLink.version?.revision,
-              reveal: () => replyContextRef.current?.focus() } : undefined }}
+            replyContext: activeReplyLink ? {
+              claimId: activeReplyLink.claimId, renderRail: renderReplyRail, version: activeReplyLink.version?.revision,
+              reveal: () => replyContextRef.current?.focus(),
+            } : undefined }}
           matrixPane=${() => html`
             <div class="wc-matrix-period">
               <${WorldMemoryHistoryCoverage} coverage=${diffData?.historyCoverage} />

@@ -15,6 +15,41 @@
 # false stops listing the wiki and drops the paragraph from every turn.
 enabled = true
 
+[heartbeat]
+# Seconds between a Keeper's heartbeat cycles: presence, snapshot, board scan
+# and turn. A ceiling, not a fixed spacing: queued work wakes the lane within
+# sleep_chunk_sec. A positive integer. MASC_KEEPER_HEARTBEAT_INTERVAL_SEC in
+# the environment comes first.
+interval_sec = 300
+# Seconds between keepalive snapshots, from 15 to 3600.
+snapshot_sec = 300
+# Longest a heartbeat sleep runs before it notices queued work, in seconds,
+# from 0.1 to 10. 0.5 wakes a lane within half a second for about two checks a
+# second per Keeper, small next to the turn's own model call; the earlier 2.0
+# left queued work waiting up to 2 seconds.
+sleep_chunk_sec = 0.5
+
+[turn]
+# Seconds one submit may wait for its Keeper's submission and persistence
+# lanes before it fails with Submit_lane_unavailable, from 0.001 to 600.
+# Without this bound a hung durable write held the lane forever (#25398).
+lane_admission_wait_budget_sec = 60.0
+
+[supervisor]
+# Seconds between Keeper supervisor sweeps, from 10 to 120.
+sweep_sec = 30.0
+
+[wire_capture]
+# Days a provider wire-capture day file is kept, from 1 to 30.
+retention_days = 3
+
+[vision]
+# Seconds before the next vision runtime after a failed attempt, from 0 to 5;
+# 0 tries the next one at once. The wait doubles with each attempt up to
+# candidate_backoff_max_sec, from 0 to 30 and never below the base.
+candidate_backoff_base_sec = 0.05
+candidate_backoff_max_sec = 0.25
+
 [maintenance]
 # Day-file retention for the JSONL stores under .masc, shared by the startup
 # prune and the periodic maintenance prune. Must be a positive integer.

@@ -92,7 +92,9 @@ let try_with_lock t f =
    suspension between the two, so it is the truth about the lock whatever
    [Eio.Fiber.first] reports: the waiting fiber may acquire after
    [stop_waiting] has already returned, and a cancelled caller raises even
-   though the waiting fiber acquired. *)
+   though the waiting fiber acquired. [give_back] clears it in the step in
+   which it releases, so the lock is released once, by whichever comes first:
+   [give_back] or the end of [f]. *)
 let with_lock_until t ~stop_waiting f =
   let holds = ref (try_acquire t) in
   if not !holds
@@ -109,5 +111,14 @@ let with_lock_until t ~stop_waiting f =
       let backtrace = Printexc.get_raw_backtrace () in
       if !holds then release t;
       Printexc.raise_with_backtrace exn backtrace);
-  if !holds then Some (Fun.protect ~finally:(fun () -> release t) f) else None
+  if !holds
+  then (
+    let give_back () =
+      if !holds
+      then (
+        holds := false;
+        release t)
+    in
+    Some (Fun.protect ~finally:give_back (fun () -> f ~give_back)))
+  else None
 ;;

@@ -157,10 +157,12 @@ val read_agent :
 (** Acquire a distributed lock via the backend, retrying with
     full-jitter backoff: 50 attempts, a sleep between two attempts.
 
-    An Eio fiber given a clock that finds another fiber of this process on
-    the same key waits behind it and is woken by its release. It keeps to the
-    same attempts while it waits, so it takes over a lease that has run out
-    and gives up no later than a caller that only polls.
+    Eio fibers of this process that are given a clock take their turns at
+    one key: a fiber that finds another on the key waits behind it, attempts
+    nothing while it waits, and is woken by the release, the one that has
+    waited longest first. It waits no longer than a caller that only polls
+    would. A fiber still at work when its lease has run out stops keeping the
+    others waiting, as it stops holding the lease.
 
     Raises [Invalid_argument] when the 50-attempt budget is exhausted; bumps
     the [Workspace_hooks.distributed_lock_acquire_failed_fn] counter. *)
@@ -183,7 +185,10 @@ type 'a try_file_lock = Lock_acquired of 'a | Lock_contended | Lock_unavailable 
 val try_with_file_lock : config -> string -> (unit -> 'a) -> 'a try_file_lock
 (** Attempt a backend lock once without waiting. The acquired body owns the
     ordinary workspace lease; callers that publish under it must still use
-    {!commit_under_held_lease} to fence lease expiry. *)
+    {!commit_under_held_lease} to fence lease expiry. With a clock in
+    {!Eio_context}, [Lock_contended] is also the answer while another fiber
+    of this process holds the key or waits its turn at it
+    ({!with_distributed_lock}). *)
 
 (** Why a publication under a held lease did not run.
 

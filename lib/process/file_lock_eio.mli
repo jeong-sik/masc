@@ -80,13 +80,17 @@ val lock_file_path : string -> string
 val with_mutex : string -> (unit -> 'a) -> 'a
 
 (** [with_mutex_canonical_until name ~stop_waiting f] is {!with_mutex} for an
-    Eio fiber that waits no longer than [stop_waiting] takes to return
+    Eio fiber that waits no longer than [stop_waiting] takes to return, and
+    whose [f] may give the mutex back before it ends
     ({!Cross_context_mutex.with_lock_until}). [name] is the entry's name as it
     is: it is not resolved as a path. [None] means the wait ended first and
     [f] did not run. An Eio fiber acquiring a keyed workspace lease waits
     here, under a name made of the lease's backend root and key. *)
 val with_mutex_canonical_until :
-  string -> stop_waiting:(unit -> unit) -> (unit -> 'a) -> 'a option
+  string ->
+  stop_waiting:(unit -> unit) ->
+  (give_back:(unit -> unit) -> 'a) ->
+  'a option
 
 val try_with_mutex : string -> (unit -> 'a) -> 'a option
 (** One cooperative mutex admission attempt. [None] means the body did not run;
@@ -227,7 +231,8 @@ val on_cas_retry_fn : (unit -> unit) Atomic.t
 
 (** {1 Diagnostics} *)
 
-(** Current number of tracked lock paths. *)
+(** Current number of tracked entries: lock paths, and the names keyed
+    workspace leases wait under. *)
 val lock_count : unit -> int
 
 val lock_suffix : string

@@ -541,29 +541,36 @@ let release_lease config lease =
   | Eio_guard.Non_eio -> release ()
 
 (* A cancelled attempt has not taken the lease, as
-   [Workspace_lease_acquisition.lease] requires: the backend masks
-   cancellation from the moment it holds the lease's fence until the attempt
-   has answered ([File_lock_eio.with_durable_lock_observed]). *)
-let polled_lease config lease : Workspace_lease_acquisition.lease =
-  { attempt =
-      (fun () ->
-        match
-          backend_acquire_lock config ~key:lease.lease_key
-            ~ttl_seconds:lease.lease_ttl_seconds ~owner:lease.lease_owner
-        with
-        | Ok true -> true
-        | Ok false | Error _ -> false)
-  ; release = (fun () -> release_lease config lease)
-  }
+   [Workspace_lease_acquisition] requires: once the backend holds the lease's
+   fence it checks for cancellation one last time, and then masks it until
+   the attempt has answered ([File_lock_eio.with_durable_lock_observed]). *)
+let lease_attempt config lease () =
+  match
+    backend_acquire_lock config ~key:lease.lease_key
+      ~ttl_seconds:lease.lease_ttl_seconds ~owner:lease.lease_owner
+  with
+  | Ok true -> true
+  | Ok false | Error _ -> false
 
-(* An Eio fiber given a clock queues behind the fibers of this process that
-   acquire the same lease ([Workspace_lease_acquisition.behind_holder]). They
-   meet on a mutex in the registry of [File_lock_eio], which a lock file and
-   the Memory backend already wait on. The mutex is named by the lease's own
-   identity, the backend's physical root and the key. A name with a NUL byte
-   is the name of no path, so it meets no entry [File_lock_eio] keeps for a
-   lock file. A non-Eio caller and a fiber without a clock cannot wait on
-   that mutex, and poll. *)
+(* The fibers of this process that acquire one lease take their turns on a
+   mutex in the registry of [File_lock_eio], which a lock file and the Memory
+   backend already wait on. The mutex is named by the lease's own identity,
+   the backend's physical root and the key. A name with a NUL byte is the
+   name of no path, so it meets no entry [File_lock_eio] keeps for a lock
+   file. *)
+let lease_queue_name ~scope ~key = String.concat "\000" [ "workspace-lease"; scope; key ]
+
+(* Returns when the lifetime the lease was acquired with has passed. A commit
+   under the lease renews it in the backend and not here, so a holder that
+   outlives this gives the mutex back while its lease may still be good; the
+   next fiber then polls, as it would have without the mutex. *)
+let lease_ended clock lease () =
+  Eio.Time.sleep clock (float_of_int lease.lease_ttl_seconds)
+
+(* An Eio fiber given a clock takes its turn
+   ([Workspace_lease_acquisition.in_turn]): a turn is waited for on the mutex
+   and on the retry schedule at once, which takes a fiber, and the schedule
+   is slept on the clock. Any other caller polls. *)
 let with_lease_acquisition ?clock config key run =
   match lease_scope config with
   | Error detail -> run (Lease_root_unresolved detail)
@@ -578,19 +585,19 @@ let with_lease_acquisition ?clock config key run =
           ~key ~attempts:Workspace_lease_acquisition.attempts;
         run Lease_contended
     in
-    let polled = polled_lease config lease in
+    let attempt = lease_attempt config lease in
     (match Eio_guard.execution_context (), clock with
      | Eio_guard.Eio_fiber, Some clock ->
-       Workspace_lease_acquisition.behind_holder
+       Workspace_lease_acquisition.in_turn
          ~sleep:(Eio.Time.sleep clock)
+         ~lease_ended:(lease_ended clock lease)
          ~wait_for_mutex:
-           (File_lock_eio.with_mutex_canonical_until
-              (String.concat "\000" [ "workspace-lease"; scope; key ]))
-         polled run
+           (File_lock_eio.with_mutex_canonical_until (lease_queue_name ~scope ~key))
+         attempt run
      | Eio_guard.Eio_fiber, None | Eio_guard.Non_eio, _ ->
        run
          (Workspace_lease_acquisition.poll ~sleep:(sleep_lock_retry ?clock)
-            polled))
+            attempt))
 
 let with_lease config lease f =
   Common.protect ~module_name:"workspace_utils" ~finally_label:"finalizer"
@@ -727,11 +734,33 @@ let try_with_file_lock config path f =
            | Error detail -> Lock_unavailable detail
            | Ok scope ->
              let lease = fresh_lease config key ~scope in
-             (match backend_try_acquire_lock config ~key ~ttl_seconds:lease.lease_ttl_seconds
-                      ~owner:lease.lease_owner with
-              | Ok true -> Lock_acquired (with_lease config lease f)
-              | Ok false -> Lock_contended
-              | Error error -> Lock_unavailable (Backend_types.show_error error)))))
+             let attempt_once ~while_held =
+               match backend_try_acquire_lock config ~key ~ttl_seconds:lease.lease_ttl_seconds
+                       ~owner:lease.lease_owner with
+               | Ok true -> Lock_acquired (while_held (fun () -> with_lease config lease f))
+               | Ok false -> Lock_contended
+               | Error error -> Lock_unavailable (Backend_types.show_error error)
+             in
+             (match Eio_context.get_clock_opt () with
+              | None -> attempt_once ~while_held:(fun work -> work ())
+              | Some clock ->
+                (* One attempt takes the mutex of [with_lease_acquisition]
+                   only if it is free. Taking the lease beside the fibers
+                   that wait there would take it ahead of them, and a release
+                   outside the mutex would wake none of them. *)
+                (match
+                   File_lock_eio.with_mutex_canonical_until
+                     (lease_queue_name ~scope ~key)
+                     ~stop_waiting:ignore
+                     (fun ~give_back ->
+                        attempt_once
+                          ~while_held:
+                            (Workspace_lease_acquisition.while_lease_lasts
+                               ~lease_ended:(lease_ended clock lease)
+                               ~give_back))
+                 with
+                 | Some attempted -> attempted
+                 | None -> Lock_contended)))))
 
 (* ============================================ *)
 (* Event logging                                *)

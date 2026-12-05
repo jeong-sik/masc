@@ -1,8 +1,3 @@
-type lease =
-  { attempt : unit -> bool
-  ; release : unit -> unit
-  }
-
 type outcome =
   | Acquired
   | Contended
@@ -46,61 +41,57 @@ let after_failed_attempt retries =
   ; retry_delay = Float.min retry_delay_cap (retries.retry_delay *. 2.0)
   }
 
-let rec poll_with ~sleep lease retries =
+let rec poll_with ~sleep attempt retries =
   if retries.attempts_left <= 0 then Contended
-  else if lease.attempt () then Acquired
+  else if attempt () then Acquired
   else begin
     let next = after_failed_attempt retries in
     if next.attempts_left > 0 then sleep (backoff_with_jitter retries.retry_delay);
-    poll_with ~sleep lease next
+    poll_with ~sleep attempt next
   end
 
-let poll ~sleep lease = poll_with ~sleep lease all_retries
+let poll ~sleep attempt = poll_with ~sleep attempt all_retries
+
+(* Among the fibers of one process the mutex stands for the lease, so it is
+   held no longer than the lease lives. A fiber still at work when its lease
+   has run out no longer keeps the others out: the lease does not, and from
+   then on neither does the mutex. *)
+let while_lease_lasts ~lease_ended ~give_back work =
+  Eio.Fiber.first
+    (fun () ->
+      lease_ended ();
+      give_back ();
+      Eio.Fiber.await_cancel ())
+    work
 
 (* The lease decides who may write, and nothing here replaces it. Polled
    alone, a waiter learns of a release at its next attempt and the waiters
    have no order: under a steady queue one of them can lose every attempt and
    end [Contended] while later arrivals get through. The mutex gives the
-   fibers of one process an order and a wake-up, and takes nothing from the
-   schedule: [watch] makes the attempts [poll] would make while the fiber
-   waits, so the fiber gives up no later than a poller would, whoever holds
-   the mutex — its own fiber, a holder that never returns, or the other of
-   two fibers that took two leases in opposite orders.
+   fibers of one process an order and a wake-up.
 
-   Being given the mutex cancels [watch], and so may the caller. [took_over]
-   is set in the scheduler step in which the attempt answered, so it is the
-   truth about the lease whatever the wait reports: a lease taken while
-   waiting is handed to [run], or released when the wait ends in an
-   exception. *)
-let behind_holder ~sleep ~wait_for_mutex lease run =
+   Only the fiber that holds the mutex attempts the lease. A waiting fiber
+   that attempted too could take a lease the holder had just released, ahead
+   of the fiber the release woke, and its own release would wake nobody. So
+   a waiting fiber sleeps the sleeps [poll] would sleep and makes none of its
+   attempts: it gives up when a poller would, and until then it costs the
+   lease's store nothing. *)
+let in_turn ~sleep ~lease_ended ~wait_for_mutex attempt run =
   let retries = ref all_retries in
-  let took_over = ref false in
-  let rec watch () =
-    if lease.attempt ()
-    then took_over := true
-    else begin
-      let failed = !retries in
-      retries := after_failed_attempt failed;
-      if !retries.attempts_left > 0
-      then begin
-        sleep (backoff_with_jitter failed.retry_delay);
-        watch ()
-      end
-    end
-  in
-  let outcome () =
-    if !took_over
+  let rec wait_out () =
+    let waited = !retries in
+    retries := after_failed_attempt waited;
+    if !retries.attempts_left > 0
     then begin
-      (* [run] releases the lease from here on. *)
-      took_over := false;
-      Acquired
+      sleep (backoff_with_jitter waited.retry_delay);
+      wait_out ()
     end
-    else poll_with ~sleep lease !retries
   in
-  match wait_for_mutex ~stop_waiting:watch (fun () -> run (outcome ())) with
+  let at_the_head ~give_back =
+    match poll_with ~sleep attempt !retries with
+    | Contended -> run Contended
+    | Acquired -> while_lease_lasts ~lease_ended ~give_back (fun () -> run Acquired)
+  in
+  match wait_for_mutex ~stop_waiting:wait_out at_the_head with
   | Some result -> result
-  | None -> run (outcome ())
-  | exception exn ->
-    let backtrace = Printexc.get_raw_backtrace () in
-    if !took_over then lease.release ();
-    Printexc.raise_with_backtrace exn backtrace
+  | None -> run Contended

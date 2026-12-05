@@ -110,6 +110,13 @@ module Kind : sig
       (** A person starts the purge of what they own, and the system
           maintenance ends it once it has deleted that, or failed to (design
           8.5, plan S1b-3c). The body is that of {!Authz_purge_event}. *)
+    | Permission_set
+      (** An Admin creates, revises, or deletes a permission set (RFC
+          a-person-is-narrowed-inside-their-role 2.4). The body is that of
+          {!Authz_permission_set_event}. *)
+    | Permission_set_attachment
+      (** An Admin attaches a permission set to a person or detaches it (the
+          same RFC). The body is that of {!Authz_permission_set_attachment_event}. *)
 
   val all : t list
   val to_string : t -> string
@@ -145,7 +152,10 @@ end
     the host starts (user decision 2026-11-07). A [Purge] record is written by
     an authenticated principal, who starts the purge of what they own, and by
     the system maintenance, which ends it. Which of the two writes which event
-    is a question of the state. *)
+    is a question of the state. A [Permission_set] or
+    [Permission_set_attachment] record is written by an authenticated [Human]
+    (whose Admin role {!Authz_permission_set_state} checks); a [Service]
+    principal never writes one. *)
 val admits : Kind.t -> Author.t -> bool
 
 (** Where the next record goes: its position and the hash it must carry. *)

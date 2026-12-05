@@ -11,7 +11,7 @@ let palette_modal_rect ~(rect : Rect.t) =
   let h = Int.min (Int.max 0 (rect.h - 2)) 22 in
   Rect.centered ~outer:rect ~w ~h
 
-(* ---------- Overlay 1: Ctrl+K Universal Command & Entity Palette ---------- *)
+(* ---------- Ctrl+K Universal Command & Entity Palette ---------- *)
 
 type palette_row =
   | Palette_header of string

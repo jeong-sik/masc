@@ -8,10 +8,10 @@ open Masc_tui_ui
 open Masc_tui_store
 
 val palette_modal_rect : rect:Rect.t -> Rect.t
-(** The palette card's rectangle, centred in [rect]. It is two thirds as wide
-    as [rect], held between 74 and 104 columns, and two rows shorter than
-    [rect], at most 22 rows. It is never wider than [rect] less two
-    columns. *)
+(** The palette card's rectangle, centred in [rect]. Its width is two thirds
+    of [rect]'s, raised to 74 columns and capped at 104, then capped at
+    [rect]'s width less two. Its height is [rect]'s less two rows, at most
+    22. Neither goes below zero. *)
 
 val render_palette :
   Cell_grid.t ->

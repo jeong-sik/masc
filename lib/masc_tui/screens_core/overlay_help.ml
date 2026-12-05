@@ -4,7 +4,7 @@ open Masc_tui_term
 open Masc_tui_ui
 open Masc_tui_store
 
-(* ---------- Overlay 6: ? Dynamic SSOT Help (2-Column with v-hairline & keycaps) ---------- *)
+(* ---------- ? Dynamic SSOT Help (2-Column with v-hairline & keycaps) ---------- *)
 
 type help_line =
   | Help_header of string

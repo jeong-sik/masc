@@ -6,7 +6,7 @@ open Masc_tui_store
 
 let caps = Presenter.default_capabilities
 
-(* ---------- Overlay 5: Inline Action & /btw Side-Query Modal ---------- *)
+(* ---------- Inline Action & /btw Side-Query Modal ---------- *)
 
 let inline_action_title ~lang (kind : Nav.inline_action_kind) =
   match kind with

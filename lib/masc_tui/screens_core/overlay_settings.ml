@@ -4,7 +4,7 @@ open Masc_tui_ui
 open Masc_tui_protocol
 open Masc_tui_store
 
-(* ---------- Overlay 2: , / Ctrl+, Complete 2-Pane Tree -> Property Inspector Settings ---------- *)
+(* ---------- , / Ctrl+, Complete 2-Pane Tree -> Property Inspector Settings ---------- *)
 
 let compact_settings_tab_label ~(lang : Say.lang) ~compact tab =
   if not compact then Say.resolve lang (Nav.settings_tab_label tab)

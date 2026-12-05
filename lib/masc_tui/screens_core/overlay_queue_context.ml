@@ -6,7 +6,7 @@ open Masc_tui_store
 
 let caps = Presenter.default_capabilities
 
-(* ---------- Overlay 4: Ctrl+T Keeper Queue, Context & Schedules Drawer ---------- *)
+(* ---------- Ctrl+T Keeper Queue, Context & Schedules Drawer ---------- *)
 
 (* ---------- Ctrl+T Context tab ---------- *)
 

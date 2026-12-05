@@ -6,7 +6,7 @@ open Masc_tui_store
 
 let caps = Presenter.default_capabilities
 
-(* ---------- Overlay 7: System / Auth / Media Gate Overlay ---------- *)
+(* ---------- System / Auth / Media Gate Overlay ---------- *)
 
 let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) ~gate =

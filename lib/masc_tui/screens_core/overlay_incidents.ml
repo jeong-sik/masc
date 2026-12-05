@@ -6,7 +6,7 @@ open Masc_tui_store
 
 let caps = Presenter.default_capabilities
 
-(* ---------- Overlay 3: I / Alt+I Muted Incident & Diagnostics Drawer ---------- *)
+(* ---------- I / Alt+I Muted Incident & Diagnostics Drawer ---------- *)
 
 let incident_source_label ~lang = function
   | Health.Source_keeper name ->

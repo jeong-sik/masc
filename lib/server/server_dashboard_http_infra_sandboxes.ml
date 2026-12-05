@@ -62,18 +62,31 @@ let shim_parity_to_json = function
     `Assoc [ "status", `String "unavailable"; "detail", `String detail ]
 ;;
 
+(* Where a guest stands in the backend's container list. The list keeps
+   stopped containers, so a listed guest is running, stopped, or listed in a
+   state the list does not say ([Guest_listed], written "present"). *)
 type guest_presence =
   | Guest_probe_pending
-  | Guest_present
+  | Guest_running
+  | Guest_stopped
+  | Guest_listed
   | Guest_absent
   | Guest_unavailable
 
 let guest_presence_to_string = function
   | Guest_probe_pending -> "probe_pending"
-  | Guest_present -> "present"
+  | Guest_running -> "running"
+  | Guest_stopped -> "stopped"
+  | Guest_listed -> "present"
   | Guest_absent -> "absent"
   | Guest_unavailable -> "unavailable"
 ;;
+
+(* Why a remote_ssh Keeper is in no pool: it names no endpoint, or it names
+   one the endpoint settings do not have. *)
+type ssh_binding_gap =
+  | Ssh_unbound
+  | Ssh_endpoint_missing of string
 
 type ssh_reachability =
   | Ssh_probe_pending
@@ -330,7 +343,12 @@ let build_snapshot_json
     | Some (Error _) -> Guest_unavailable
     | Some (Ok inv) ->
       (match Keeper_microvm_guest_inventory.presence ~guest_name inv with
-       | Ok Keeper_microvm_guest_inventory.Present -> Guest_present
+       | Ok Keeper_microvm_guest_inventory.Present ->
+         (match Keeper_microvm_guest_inventory.apple_state ~guest_name inv with
+          | Some Keeper_microvm_guest_inventory.Apple_running -> Guest_running
+          | Some Keeper_microvm_guest_inventory.Apple_stopped -> Guest_stopped
+          | Some Keeper_microvm_guest_inventory.(Apple_other_state _ | Apple_state_unreported)
+          | None -> Guest_listed)
        | Ok Keeper_microvm_guest_inventory.Absent -> Guest_absent
        | Error _ -> Guest_unavailable)
   in
@@ -387,8 +405,9 @@ let build_snapshot_json
             then incr microvm_socket_present;
             let presence = apple_presence_for ~guest_name in
             (match presence with
-             | Guest_present -> incr microvm_running
-             | Guest_probe_pending | Guest_absent | Guest_unavailable -> ());
+             | Guest_running -> incr microvm_running
+             | Guest_probe_pending | Guest_stopped | Guest_listed | Guest_absent
+             | Guest_unavailable -> ());
             let work_vol_json =
               match Keeper_sandbox_microvm.work_volume_name ~keeper_name with
               | Ok vname -> `Assoc [ "name", `String vname; "status", `String "declared" ]
@@ -440,11 +459,11 @@ let build_snapshot_json
                :: !docker_keepers))
     keeper_names;
   (* Build SSH pools from configured endpoints *)
-  let ssh_pools_json, ssh_total_max, ssh_total_keepers =
+  let ssh_pools_json, ssh_total_max, ssh_total_keepers, ssh_missing_endpoint =
     match Keeper_sandbox_ssh.configured_endpoints ~base_path with
     | Error detail ->
       add_unobserved "remote_ssh_endpoints" detail;
-      [], 0, 0
+      [], 0, 0, []
     | Ok endpoints ->
       let total_max = ref 0 in
       let total_keepers = ref 0 in
@@ -519,17 +538,34 @@ let build_snapshot_json
                ])
           endpoints
       in
-      pools, !total_max, !total_keepers
+      let configured endpoint =
+        List.exists (fun (ep : Exec_ssh_endpoint.t) -> String.equal ep.name endpoint) endpoints
+      in
+      let missing =
+        Hashtbl.fold
+          (fun endpoint keepers acc ->
+             if configured endpoint
+             then acc
+             else List.map (fun k -> k, Ssh_endpoint_missing endpoint) keepers @ acc)
+          ssh_keepers_by_endpoint
+          []
+      in
+      pools, !total_max, !total_keepers, missing
   in
   let ssh_unbound_list =
-    !ssh_keepers_unbound
-    |> List.sort String.compare
-    |> List.map (fun k ->
+    List.map (fun k -> k, Ssh_unbound) !ssh_keepers_unbound @ ssh_missing_endpoint
+    |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+    |> List.map (fun (k, gap) ->
+         let binding_state, remote_endpoint =
+           match gap with
+           | Ssh_unbound -> "unbound", `Null
+           | Ssh_endpoint_missing endpoint -> "endpoint_missing", `String endpoint
+         in
          `Assoc
            [ "keeper", `String k
            ; "backend", `String "remote_ssh"
-           ; "binding_state", `String "unbound"
-           ; "remote_endpoint", `Null
+           ; "binding_state", `String binding_state
+           ; "remote_endpoint", remote_endpoint
            ; "tool_metrics_24h", metrics_for_keeper k
            ])
   in

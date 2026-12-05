@@ -72,21 +72,25 @@ let test_from_mcp_params_blank_agent_name_is_absent () =
       (`Assoc [ ("_session_key", `String "abcdefghijk"); ("_agent_name", `String "  \t ") ])
   in
   check string "the system fallback names the caller" "agent-abcdefgh" identity.agent_name;
-  check bool "and says so" true (identity.agent_name_origin = `System_fallback);
-  let identity =
-    Client_identity.from_mcp_params
-      (`Assoc [ ("_agent_name", `String " "); ("agent_name", `String "  ") ])
-  in
-  check bool "both keys blank is still the fallback" true
-    (identity.agent_name_origin = `System_fallback)
+  check bool "and says so" true (identity.agent_name_origin = `System_fallback)
 
-let test_from_mcp_params_blank_marker_falls_to_agent_name () =
-  let identity =
-    Client_identity.from_mcp_params
-      (`Assoc [ ("_agent_name", `String "   "); ("agent_name", `String " named-agent ") ])
+(* An [agent_name] argument is the target of the tools that declare it. Only
+   the key the doors write names the caller, so a call that carries
+   [agent_name] and no usable [_agent_name] is named by the system. *)
+let test_from_mcp_params_agent_name_argument_does_not_name_the_caller () =
+  let check_fallback label fields =
+    let identity =
+      Client_identity.from_mcp_params
+        (`Assoc (("_session_key", `String "abcdefghijk") :: fields))
+    in
+    check string (label ^ ": the system fallback names the caller")
+      "agent-abcdefgh" identity.agent_name;
+    check bool (label ^ ": and says so") true
+      (identity.agent_name_origin = `System_fallback)
   in
-  check string "the next key names the caller, trimmed" "named-agent" identity.agent_name;
-  check bool "as a supplied name" true (identity.agent_name_origin = `Supplied)
+  check_fallback "no marker" [ ("agent_name", `String "named-agent") ];
+  check_fallback "blank marker"
+    [ ("_agent_name", `String "   "); ("agent_name", `String "named-agent") ]
 
 let test_from_mcp_params_short_session_key () =
   let params = `Assoc [("_session_key", `String "abc")] in
@@ -211,8 +215,8 @@ let () =
       test_case "from_mcp_params_blank_session_key" `Quick test_from_mcp_params_blank_session_key;
       test_case "a blank agent name is absent" `Quick
         test_from_mcp_params_blank_agent_name_is_absent;
-      test_case "a blank marker falls to agent_name" `Quick
-        test_from_mcp_params_blank_marker_falls_to_agent_name;
+      test_case "an agent_name argument does not name the caller" `Quick
+        test_from_mcp_params_agent_name_argument_does_not_name_the_caller;
       test_case "from_mcp_params_short_session_key" `Quick test_from_mcp_params_short_session_key;
       test_case "from_mcp_params_long_session_key_prefix" `Quick test_from_mcp_params_long_session_key_prefix;
       test_case "channel_roundtrip" `Quick test_channel_roundtrip;

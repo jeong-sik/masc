@@ -772,7 +772,7 @@ let operation_id_of_invocation_ref invocation_ref =
    - [Named_caller]: everyone else -- an MCP client, an HTTP route, the
      dashboard -- with the name it gave or its route resolved. It is never a
      sender Keeper, even when the name is a registered Keeper's. MCP takes
-     the request's [_agent_name] / [agent_name]; with auth off, with no
+     the request's [_agent_name]; with auth off, with no
      token required, or with the internal Keeper token and the
      [x-masc-keeper-name] header its holder chooses, nothing binds that name
      to the caller. The route then records the request as the owner's. *)

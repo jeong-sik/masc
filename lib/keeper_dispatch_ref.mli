@@ -44,7 +44,7 @@ type external_effect_authorizer =
    ([Keeper_tool_in_process_runtime.handle_masc_keeper_with_outcome]); no
    other production code makes one. A caller that reaches Keeper tools over
    MCP or an HTTP route names itself with a string: MCP adopts the request's
-   [_agent_name] / [agent_name], and with auth off, with no token required,
+   [_agent_name], and with auth off, with no token required,
    or with the internal Keeper token and the [x-masc-keeper-name] header its
    holder chooses, nothing binds that name to the caller. A string has no way
    into this type, so whatever name such a caller gives, even a registered

@@ -119,7 +119,7 @@ let channel_of_yojson = function
     the provenance, so a new mint path cannot silently default to
     [`Supplied]. *)
 type agent_name_origin =
-  [ `Supplied        (** [_agent_name]/[agent_name] was provided by the caller. *)
+  [ `Supplied        (** [_agent_name] was provided by the caller. *)
   | `System_fallback (** No name given; this module minted a fallback. *)
   ]
 [@@deriving to_yojson]
@@ -170,15 +170,18 @@ let from_mcp_params params =
         if String.equal k "" then generate_session_key () else k
     | None -> generate_session_key ()
   in
-  (* This name is the identity the caller acts under.
+  (* This name is the identity the caller acts under. Only the key both MCP
+     doors write (Mcp_actor_injection.caller_key) names the caller. An
+     [agent_name] argument names the target of a tool that declares it, so it
+     is not read here.
      A name that trims to nothing names no one. Read as supplied, it reached
      the Board's caller check (Mcp_tool_runtime_board.enforce_caller_identity)
      as an empty trusted name, and the check then kept whatever author, voter,
      owner or other identity field the caller wrote. A name of spaces, tabs or
-     line breaks reads as absent here, so the next key or the system fallback
-     names the caller. *)
-  let supplied key =
-    match get_opt key with
+     line breaks reads as absent here, so the system fallback names the
+     caller. *)
+  let supplied =
+    match get_opt Mcp_actor_injection.caller_key with
     | None -> None
     | Some name ->
       (match String.trim name with
@@ -186,9 +189,9 @@ let from_mcp_params params =
        | name -> Some name)
   in
   let agent_name, agent_name_origin =
-    match supplied Mcp_actor_injection.caller_key, supplied "agent_name" with
-    | Some n, _ | None, Some n -> (n, `Supplied)
-    | None, None -> (fallback_agent_name session_key, `System_fallback)
+    match supplied with
+    | Some n -> (n, `Supplied)
+    | None -> (fallback_agent_name session_key, `System_fallback)
   in
   let channel = match get_opt "_channel" with
     | Some c -> Some (channel_of_string c)

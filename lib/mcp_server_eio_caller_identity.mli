@@ -15,7 +15,7 @@ type direct_call_authority =
 type minted_name =
   | Stable of string             (** Caller supplied [_agent_name]; stable identity. *)
   | Ephemeral of string          (** System-minted (own fallback / [`System_fallback] identity / cached ephemeral). *)
-  | Resolved_external of string  (** Tool-domain [agent_name] or cached non-ephemeral name; never token-rewritten by string shape. *)
+  | Resolved_external of string  (** [`Supplied] session identity the call's marker did not name, or cached non-ephemeral name; never token-rewritten by string shape. *)
 
 val minted_name_to_string : minted_name -> string
 

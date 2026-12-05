@@ -41,10 +41,4 @@ val step_settings_pane_lr :
 
 val missing_composer_choice : now:Clock.Mono.t -> Model.t -> Model.t
 
-val flow_pager_keeper : Model.t -> string option
-
-val active_wardrobe_target :
-  Model.t -> Masc_tui_protocol.Wire_wardrobe.target option
-(** The wardrobe the Keepers work tab shows, if any. *)
-
 val open_wardrobe_gift_windows : Model.t -> Model.t * Cmd.t list

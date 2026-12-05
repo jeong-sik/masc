@@ -837,9 +837,9 @@ let dispatch_queue_context_overlay_key ~now (m : Model.t)
       Some (Update_actions.execute_action ~now m (Keymap.Sub_tab Keymap.Prev))
   | Keymap.Input.Char "]" when is_printable_key norm ->
       Some (Update_actions.execute_action ~now m (Keymap.Sub_tab Keymap.Next))
-  | Keymap.Input.Char "(" when is_printable_key norm && Option.is_some (Update_actions.flow_pager_keeper m) ->
+  | Keymap.Input.Char "(" when is_printable_key norm && Option.is_some (Update_action_reads.flow_pager_keeper m) ->
       Some (Update_actions.execute_action ~now m (Keymap.Cycle_doc_tab Keymap.Prev))
-  | Keymap.Input.Char ")" when is_printable_key norm && Option.is_some (Update_actions.flow_pager_keeper m) ->
+  | Keymap.Input.Char ")" when is_printable_key norm && Option.is_some (Update_action_reads.flow_pager_keeper m) ->
       Some (Update_actions.execute_action ~now m (Keymap.Cycle_doc_tab Keymap.Next))
   | Keymap.Input.Char "<" when is_printable_key norm ->
       Some
@@ -2674,7 +2674,7 @@ let dispatch_keymap_on_screen (m : Model.t) norm =
   match Keymap.dispatch ~scope_chain:(Model.focus_scope_chain m) norm with
   | Some act
     when Keymap.equal_action act Keymap.Draft_wardrobe_request
-         && Option.is_none (Update_actions.active_wardrobe_target m) ->
+         && Option.is_none (Update_action_reads.active_wardrobe_target m) ->
       None
   | (Some _ | None) as dispatched -> dispatched
 
@@ -4096,9 +4096,9 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                 && Option.is_some m.infra.code.name_picker
                               in
                               match key_char_opt replayed.key with
-                              | Some "(" when is_knowledge_doc_surface || Option.is_some (Update_actions.flow_pager_keeper m) ->
+                              | Some "(" when is_knowledge_doc_surface || Option.is_some (Update_action_reads.flow_pager_keeper m) ->
                                   Some (Keymap.Cycle_doc_tab Keymap.Prev)
-                              | Some ")" when is_knowledge_doc_surface || Option.is_some (Update_actions.flow_pager_keeper m) ->
+                              | Some ")" when is_knowledge_doc_surface || Option.is_some (Update_action_reads.flow_pager_keeper m) ->
                                   Some (Keymap.Cycle_doc_tab Keymap.Next)
                               | Some "w" when is_knowledge_doc_surface ->
                                   Some Keymap.Close_doc_tab

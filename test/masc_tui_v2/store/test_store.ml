@@ -1774,7 +1774,7 @@ let test_keymap_and_slash_commands () =
     slash_cases
 
 (* /theme without an argument moves to the next preset in Theme.all_presets and
-   wraps from the last one to the first. [Update_actions.next_theme_preset] is a
+   wraps from the last one to the first. [Update_action_reads.next_theme_preset] is a
    hand-written match, so this keeps it in step with the list the pickers use. *)
 let test_theme_slash_cycles_all_presets () =
   let presets = Theme.all_presets in

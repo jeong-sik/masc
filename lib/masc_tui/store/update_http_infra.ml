@@ -1,0 +1,571 @@
+open Masc_tui_core
+open Masc_tui_protocol
+
+let runtime_trace_matches_active (m : Model.t) keeper =
+  match Model.active_inspector m with
+  | None
+    when Nav.equal_workspace m.nav.workspace Nav.Keepers
+         && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_trace -> (
+      match Model.selected_keeper_name m with
+      | Some k ->
+          let ks = Keeper_context_store.get_keeper ~keeper:k m.keeper_context in
+          if
+            Keeper_context_store.equal_trace_section ks.trace_section
+              Keeper_context_store.Trace_runtime
+          then String.equal k keeper
+          else true
+      | None -> true)
+  | Some _ | None -> true
+
+let sandbox_error_matches ~status ~code = function
+  | Msg.Http_error response ->
+      response.status = status
+      && Option.exists (fun (error : Wire_common.api_error) -> error.code = code) response.api_error
+  | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ -> false
+
+let sandbox_read_can_retain = function
+  | Msg.Http_error { status = (401 | 403); _ } | Msg.Workspace_mismatch _ ->
+      false
+  | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ -> true
+
+let finish_fleet_sandboxes infra (m : Model.t) =
+  let next = { m with infra } in
+  let cmds =
+    if Option.is_none (Model.active_inspector next)
+       && Nav.equal_workspace next.nav.workspace Nav.Infra
+    then View_fetches.sandbox_detail_fetch next
+    else []
+  in
+  (next, cmds)
+
+let on_infra f (m : Model.t) = { m with infra = f m.infra }
+
+let sandboxes ~now
+    (result : (Wire_infra.sandboxes_snapshot option, Msg.http_error) result)
+    (m : Model.t) =
+  match result with
+  | Ok None ->
+      let sandboxes = Observed.settle Observed.answer_not_ready m.infra.sandboxes in
+      { m with infra = { m.infra with sandboxes } }, []
+  | Ok (Some sb) ->
+      finish_fleet_sandboxes (Infra_store.apply_sandboxes ~observed_at:now sb m.infra) m
+  | Error err -> (
+      match err with
+      | Msg.Http_error { status = 404; _ } ->
+          finish_fleet_sandboxes (Model.sandboxes_from_roster ~now m) m
+      | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
+      | Msg.Decode_error _ ->
+          Update_reply_failure.read_err_reply ~now
+            ~fail:
+              (fun { settle_failed_read } ->
+                (on_infra (fun (x : Infra_store.t) ->
+                   let retain = sandbox_read_can_retain err in
+                   let last = if retain then x.sandboxes else Observed.unreported in
+                   { x with
+                     sandboxes = settle_failed_read last;
+                     sandboxes_fallback_404 = retain && x.sandboxes_fallback_404 })))
+            ~source:(Health.Source_sandbox "fleet") ~ko:"샌드박스 조회"
+            ~en:"Sandboxes fetch" err m)
+
+let keeper_sandbox ~now
+    ~(keeper : string)
+    (result : (Wire_infra.keeper_sandbox_response, Msg.http_error) result)
+    (m : Model.t) =
+  let read = Infra_store.keeper_sandbox_read_for ~keeper m.infra in
+  let settled, cmds =
+    match result with
+    | Ok ks ->
+        let infra =
+          Infra_store.set_keeper_sandbox ~keeper
+            (Observed.settle
+               (Observed.answer ~observed_at:now ks)
+               (Infra_store.keeper_sandbox_for ~keeper m.infra))
+            m.infra
+        in
+        ({ m with infra }, [])
+    | Error err when sandbox_error_matches ~status:503 ~code:Wire_common.Sandbox_probe_pending err ->
+        let pending = Observed.settle Observed.answer_not_ready read.observation in
+        { m with infra = Infra_store.set_keeper_sandbox ~keeper ~retain_detail:true pending m.infra }, []
+    | Error err ->
+        if sandbox_error_matches ~status:404 ~code:Wire_common.Sandbox_telemetry_missing err then
+          let infra = Infra_store.set_keeper_sandbox ~keeper Observed.absent m.infra in
+          ({ m with infra }, [])
+        else
+          Update_reply_failure.read_err_reply ~now
+            ~fail:
+              (fun { settle_failed_read } ->
+                (on_infra (fun x ->
+                   Infra_store.set_keeper_sandbox ~keeper
+                     ~retain_detail:(sandbox_read_can_retain err)
+                     (settle_failed_read Observed.unreported) x)))
+            ~source:(Health.Source_sandbox keeper) ~ko:"키퍼 샌드박스 조회"
+            ~en:"Keeper sandbox fetch" err m
+  in
+  let followup =
+    if read.invalidated_during_read && Epoch.equal m.epoch settled.epoch then
+      View_fetches.sandbox_detail_fetch ~keeper settled
+    else []
+  in
+  (settled, cmds @ followup)
+
+let repositories ~now
+    (result : (Wire_infra.repository list, Msg.http_error) result)
+    (m : Model.t) =
+  match result with
+  | Ok repos ->
+      let infra =
+        Infra_store.apply_repositories ~observed_at:now repos m.infra
+      in
+      let next = { m with infra } in
+      let extra_cmds =
+        if
+          Nav.equal_workspace next.nav.workspace Nav.Infra
+          && Nav.equal_infra_tab next.infra.active_tab Nav.Infra_repos_changes
+        then View_fetches.fetches_for_current_view next
+        else []
+      in
+      (next, extra_cmds)
+  | Error err ->
+      Update_reply_failure.read_err_reply ~now
+        ~fail:
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
+               { x with repositories = settle_failed_read x.repositories })))
+        ~source:Health.Source_client_http ~ko:"저장소 목록 조회"
+        ~en:"Repositories fetch" err m
+
+let repository_pulls ~now
+    (result : (Wire_infra.repository_pulls_snapshot, Msg.http_error) result)
+    (m : Model.t) =
+  match result with
+  | Ok snap ->
+      ( {
+          m with
+          infra = Infra_store.apply_repository_pulls ~observed_at:now snap m.infra;
+        }
+      , [] )
+  | Error err ->
+      Update_reply_failure.read_err_reply ~now
+        ~fail:
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
+               { x with repository_pulls = settle_failed_read x.repository_pulls })))
+        ~source:Health.Source_client_http ~ko:"저장소 PR 조회"
+        ~en:"Repository PRs fetch" err m
+
+let repository_detail ~now
+    ~(repo_id : string)
+    (result : (Wire_infra.repository_observation, Msg.http_error) result)
+    (m : Model.t) =
+  match result with
+  | Ok obs ->
+      ( {
+          m with
+          infra =
+            Infra_store.apply_repository_detail ~repo_id ~observed_at:now obs
+              m.infra;
+        }
+      , [] )
+  | Error err ->
+      Update_reply_failure.read_err_reply ~now
+        ~fail:
+          (fun { settle_failed_read } ->
+            (on_infra (Infra_store.fail_repository_detail ~repo_id (settle_failed_read))))
+        ~source:Health.Source_client_http ~ko:"저장소 Git 상태 조회"
+        ~en:"Repository git status fetch" err m
+
+let repository_activity ~now
+    ~(repo_id : string)
+    (result : (Wire_infra.repository_activity, Msg.http_error) result)
+    (m : Model.t) =
+  match result with
+  | Ok activity ->
+      ( {
+          m with
+          infra =
+            Infra_store.apply_repo_activity ~repo_id ~observed_at:now activity
+              m.infra;
+        }
+      , [] )
+  | Error err ->
+      Update_reply_failure.read_err_reply ~now
+        ~fail:
+          (fun { settle_failed_read } ->
+            (on_infra (Infra_store.fail_repo_activity ~repo_id (settle_failed_read))))
+        ~source:Health.Source_client_http ~ko:"파일 변경 조회"
+        ~en:"File changes fetch" err m
+
+let system_logs ~now
+    (result : (Wire_infra.system_log_entry list, Msg.http_error) result)
+    (m : Model.t) =
+  match result with
+  | Ok entries ->
+      ({ m with infra = Infra_store.apply_log_snapshot entries m.infra }, [])
+  | Error err ->
+      Update_reply_failure.err_reply ~now
+        (* The log list has no observation state; the incident carries the failure. *)
+        ~fail:Fun.id
+        ~source:Health.Source_client_http ~ko:"시스템 로그 조회"
+        ~en:"System logs fetch" err m
+
+let activity_events ~now
+    (result : (Wire_infra.activity_event_item list * int, Msg.http_error) result)
+    (m : Model.t) =
+  match result with
+  | Ok (items, _next_seq) ->
+      ( {
+          m with
+          infra = Infra_store.apply_activity_events_backfill items m.infra;
+        }
+      , [] )
+  | Error err ->
+      Update_reply_failure.err_reply ~now ~fail:Fun.id ~source:Health.Source_client_http
+        ~ko:"활동 이벤트 백필 조회" ~en:"Activity events backfill" err m
+
+let keeper_runtime_trace ~now
+    ~(keeper : string)
+    (result : (Wire_infra.runtime_trace_snapshot, Msg.http_error) result)
+    (m : Model.t) =
+  match result with
+  | Ok snap ->
+      if not (runtime_trace_matches_active m keeper) then (m, [])
+      else
+        ( {
+            m with
+            infra =
+              Infra_store.apply_runtime_trace ~observed_at:now ~keeper snap
+                m.infra;
+          }
+        , [] )
+  | Error err -> (
+      match err with
+      | Msg.Workspace_mismatch _ ->
+          Update_reply_failure.err_reply ~now ~fail:Fun.id ~source:Health.Source_client_http
+            ~ko:"런타임 트레이스 조회" ~en:"Runtime trace fetch" err m
+      | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
+          if not (runtime_trace_matches_active m keeper) then (m, [])
+          else
+            Update_reply_failure.read_err_reply ~now
+              ~fail:
+                (fun { settle_failed_read } ->
+                  (on_infra (fun (x : Infra_store.t) ->
+                     { x with runtime_trace = settle_failed_read x.runtime_trace })))
+              ~source:Health.Source_client_http ~ko:"런타임 트레이스 조회"
+              ~en:"Runtime trace fetch" err m)
+
+let workspace_children ~now
+    ~(scope : Wire_infra.workspace_scope)
+    ~(dir : string)
+    (result : (Wire_infra.workspace_tree_node list, Msg.http_error) result)
+    (m : Model.t) =
+  match result with
+  | Ok nodes ->
+      let infra =
+        Infra_store.apply_workspace_children ~scope ~dir nodes m.infra
+      in
+      ({ m with infra }, [])
+  | Error err ->
+      Update_reply_failure.err_reply ~now ~fail:Fun.id ~source:Health.Source_client_http
+        ~ko:"워크스페이스 트리 조회" ~en:"Workspace tree fetch" err m
+
+let workspace_files ~now
+    ~(scope : Wire_infra.workspace_scope)
+    (result : (Wire_infra.workspace_files_catalog, Msg.http_error) result)
+    (m : Model.t) =
+  match result with
+  | Ok catalog ->
+      ( {
+          m with
+          infra =
+            Infra_store.apply_workspace_files ~observed_at:now ~scope catalog
+              m.infra;
+        }
+      , [] )
+  | Error err ->
+      Update_reply_failure.read_err_reply ~now
+        ~fail:
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
+               {
+                 x with
+                 code =
+                   {
+                     x.code with
+                     files_catalog = settle_failed_read x.code.files_catalog;
+                   };
+               })))
+        ~source:Health.Source_client_http ~ko:"워크스페이스 파일 목록 조회"
+        ~en:"Workspace files fetch" err m
+
+let workspace_search ~now
+    ~(scope : Wire_infra.workspace_scope)
+    (result : (Wire_infra.workspace_search_result, Msg.http_error) result)
+    (m : Model.t) =
+  match result with
+  | Ok res ->
+      let infra =
+        Infra_store.apply_workspace_search ~observed_at:now ~scope res m.infra
+      in
+      let focus_results =
+        Option.is_none (Model.active_inspector m)
+        && Nav.equal_workspace m.nav.workspace Nav.Infra
+        && Nav.equal_infra_tab m.infra.active_tab Nav.Infra_code
+        && Wire_infra.equal_workspace_scope scope m.infra.code.scope
+      in
+      let nav =
+        if focus_results then { m.nav with pane_index = 1 } else m.nav
+      in
+      ({ m with infra; nav }, [])
+  | Error err ->
+      Update_reply_failure.read_err_reply ~now
+        ~fail:
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
+               {
+                 x with
+                 code =
+                   {
+                     x.code with
+                     search_result = settle_failed_read x.code.search_result;
+                   };
+               })))
+        ~source:Health.Source_client_http ~ko:"코드 검색" ~en:"Code search" err m
+
+let workspace_file ~now
+    ~(scope : Wire_infra.workspace_scope)
+    ~(path : string)
+    (result : (Wire_infra.workspace_file_content, Msg.http_error) result)
+    (m : Model.t) =
+  match result with
+  | Ok content ->
+      let infra =
+        if Option.equal String.equal (Some path) m.infra.code.active_file_path then
+          Infra_store.apply_workspace_file ~observed_at:now ~scope ~path content
+            m.infra
+        else m.infra
+      in
+      (* The File inspector reads Keeper workspaces only; the slot drops a
+         reply for any file other than the one it holds. *)
+      let infra =
+        match scope with
+        | Wire_infra.Ws_keeper keeper ->
+            Infra_store.apply_file_peek ~observed_at:now ~keeper ~path content infra
+        | Wire_infra.Ws_project | Wire_infra.Ws_repo _ -> infra
+      in
+      ({ m with infra }, [])
+  | Error err ->
+      Update_reply_failure.read_err_reply ~now
+        ~fail:
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
+               let x =
+                 match scope with
+                 | Wire_infra.Ws_keeper keeper ->
+                     Infra_store.fail_file_peek ~keeper ~path ~failure:(settle_failed_read) x
+                 | Wire_infra.Ws_project | Wire_infra.Ws_repo _ -> x
+               in
+               if Wire_infra.equal_workspace_scope scope x.code.scope
+                  && Option.equal String.equal (Some path) x.code.active_file_path
+               then
+                 { x with
+                   code =
+                     { x.code with open_file = settle_failed_read x.code.open_file }
+                 }
+               else x)))
+        ~source:Health.Source_client_http ~ko:"파일 내용 조회" ~en:"File read"
+        err m
+
+let git_branches ~now
+    ~(scope : Wire_infra.workspace_scope)
+    (result : (Wire_infra.git_branch_entry list, Msg.http_error) result)
+    (m : Model.t) =
+  match result with
+  | Ok branches ->
+      ( {
+          m with
+          infra =
+            Infra_store.apply_git_branches ~observed_at:now ~scope branches
+              m.infra;
+        }
+      , [] )
+  | Error err ->
+      Update_reply_failure.read_err_reply ~now
+        ~fail:
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
+               {
+                 x with
+                 code =
+                   {
+                     x.code with
+                     git_branches = settle_failed_read x.code.git_branches;
+                   };
+               })))
+        ~source:Health.Source_client_http ~ko:"Git 브랜치 조회"
+        ~en:"Git branches fetch" err m
+
+let git_worktrees ~now
+    ~(scope : Wire_infra.workspace_scope)
+    (result : (Wire_infra.git_worktree_entry list, Msg.http_error) result)
+    (m : Model.t) =
+  match result with
+  | Ok wts ->
+      ( {
+          m with
+          infra =
+            Infra_store.apply_git_worktrees ~observed_at:now ~scope wts m.infra;
+        }
+      , [] )
+  | Error err ->
+      Update_reply_failure.read_err_reply ~now
+        ~fail:
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
+               {
+                 x with
+                 code =
+                   {
+                     x.code with
+                     git_worktrees = settle_failed_read x.code.git_worktrees;
+                   };
+               })))
+        ~source:Health.Source_client_http ~ko:"Git 워크트리 조회"
+        ~en:"Git worktrees fetch" err m
+
+let git_status ~now
+    ~(scope : Wire_infra.workspace_scope)
+    (result : (Wire_infra.git_status_snapshot, Msg.http_error) result)
+    (m : Model.t) =
+  match result with
+  | Ok snap ->
+      let infra = Infra_store.apply_git_status ~observed_at:now ~scope snap m.infra in
+      let next = { m with infra } in
+      (* The first status in Review picks a change; its diff is the next read. *)
+      if
+        Option.equal String.equal m.infra.code.active_file_path
+          infra.code.active_file_path
+      then (next, [])
+      else (next, View_fetches.fetches_for_current_view next)
+  | Error err ->
+      Update_reply_failure.read_err_reply ~now
+        ~fail:
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
+               {
+                 x with
+                 code =
+                   {
+                     x.code with
+                     git_status = settle_failed_read x.code.git_status;
+                   };
+               })))
+        ~source:Health.Source_client_http ~ko:"Git 상태 조회"
+        ~en:"Git status fetch" err m
+
+let git_blame ~now
+    ~(scope : Wire_infra.workspace_scope)
+    ~(path : string)
+    (result : (Wire_infra.git_blame_entry list, Msg.http_error) result)
+    (m : Model.t) =
+  match result with
+  | Ok entries ->
+      ( {
+          m with
+          infra =
+            Infra_store.apply_git_blame ~observed_at:now ~scope ~path entries
+              m.infra;
+        }
+      , [] )
+  | Error err ->
+      Update_reply_failure.read_err_reply ~now
+        ~fail:
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
+               {
+                 x with
+                 code =
+                   { x.code with git_blame = settle_failed_read x.code.git_blame };
+               })))
+        ~source:Health.Source_client_http ~ko:"Git blame 조회"
+        ~en:"Git blame fetch" err m
+
+let lsp_question ~now
+    ~(attempt : Wire_infra.lsp_attempt)
+    (result : (Wire_infra.lsp_answer, Msg.http_error) result)
+    (m : Model.t) =
+  match result with
+  | Ok answer ->
+      ( {
+          m with
+          infra =
+            Infra_store.apply_lsp_answer ~observed_at:now ~attempt answer m.infra;
+        }
+      , [] )
+  | Error _
+    when not (Infra_store.lsp_attempt_is_current attempt m.infra) ->
+      (m, [])
+  | Error err ->
+      Update_reply_failure.read_err_reply ~now
+        ~fail:
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
+               {
+                 x with
+                 code = { x.code with lsp_answer = settle_failed_read x.code.lsp_answer };
+               })))
+        ~source:Health.Source_client_http ~ko:"언어 서버 질문"
+        ~en:"Language server question" err m
+
+let git_log ~now
+    ~(scope : Wire_infra.workspace_scope)
+    ~(path : string)
+    (result : (Wire_infra.git_log_commit list, Msg.http_error) result)
+    (m : Model.t) =
+  match result with
+  | Ok commits ->
+      ( {
+          m with
+          infra =
+            Infra_store.apply_git_log ~observed_at:now ~scope ~path commits
+              m.infra;
+        }
+      , [] )
+  | Error err ->
+      Update_reply_failure.read_err_reply ~now
+        ~fail:
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
+               {
+                 x with
+                 code = { x.code with git_log = settle_failed_read x.code.git_log };
+               })))
+        ~source:Health.Source_client_http ~ko:"Git 로그 조회"
+        ~en:"Git log fetch" err m
+
+let git_diff ~now
+    ~(scope : Wire_infra.workspace_scope)
+    ~(path : string)
+    (result : (Wire_infra.git_diff_snapshot, Msg.http_error) result)
+    (m : Model.t) =
+  match result with
+  | Ok diff ->
+      ( {
+          m with
+          infra =
+            Infra_store.apply_git_diff ~observed_at:now ~scope ~path diff m.infra;
+        }
+      , [] )
+  | Error err ->
+      Update_reply_failure.read_err_reply ~now
+        ~fail:
+          (fun { settle_failed_read } ->
+            (on_infra (fun (x : Infra_store.t) ->
+               if not (Infra_store.git_diff_target_matches ~scope ~path x) then x
+               else
+                 {
+                   x with
+                   code =
+                     { x.code with git_diff = settle_failed_read x.code.git_diff };
+                 })))
+        ~source:Health.Source_client_http ~ko:"Git diff 조회"
+        ~en:"Git diff fetch" err m

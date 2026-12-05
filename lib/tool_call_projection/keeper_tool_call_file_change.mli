@@ -85,6 +85,11 @@ type t = {
           Historical rows carry [None]; malformed evidence makes the row
           {!Unreadable} rather than inventing coordinates. *)
   location : location;
+  address : Agent_observation.Code_address.t option;
+      (** The repository address the write was attributed to when the call
+          committed: the codebase of the checkout's origin and the path below
+          that checkout, as the producer measured them (#57318). [None] for a
+          row attributed nowhere or written before attribution. *)
   kind : kind;
   succeeded : bool;
       (** Whether the call itself reported success, as
@@ -137,6 +142,8 @@ type unreadable_row = {
   ur_location : location option;
       (** The resolved action-radius target when that independent field was
           readable. [None] means this row could belong to any file. *)
+  ur_address : Agent_observation.Code_address.t option;
+      (** The row's recorded attribution, read independently of its input. *)
   ur_reason : unreadable_reason;
   ur_at : float;  (** Unix time the call was logged. *)
 }
@@ -187,14 +194,31 @@ val classify_all : Yojson.Safe.t list -> tally
     outcomes. The counts are returned rather than logged so a caller can put
     them in its own answer. *)
 
-val for_repo_file : repo_id:string -> relative_path:string -> t list -> t list
-(** Exact repository-address filter for a file-centric projection. Bundle and
-    absolute writes never match: neither has a repository address, and path
-    text alone is not permission to assign one. Order is preserved. *)
+val in_repository : repo_id:string -> codebase:string option -> t list -> t list
+(** The changes that belong to the registered repository [repo_id], whose
+    catalog URL has the canonical form [codebase], each with its location as
+    the path in that repository. A recorded {!field-address} decides where it
+    is present; a row without one belongs by its [repos/<repo_id>/] path
+    alone. Bundle, absolute and endpoint paths never match on their text.
+    Order is preserved. *)
+
+val unreadable_in_repository :
+  repo_id:string -> codebase:string option -> unreadable_row list -> unreadable_row list
+(** The incomplete rows that belong to [repo_id] by the same rule, read from
+    their independent address and target. *)
+
+val for_repo_file :
+  repo_id:string -> codebase:string option -> relative_path:string -> t list -> t list
+(** The changes of one file of [repo_id], placed by the rule of
+    {!in_repository}. Order is preserved. *)
 
 val unreadable_for_repo_file :
-  repo_id:string -> relative_path:string -> unreadable_row list -> unreadable_row list
-(** Exact address filter for incomplete rows whose independent action-radius
-    target survived. Rows with no readable target never match. *)
+  repo_id:string ->
+  codebase:string option ->
+  relative_path:string ->
+  unreadable_row list ->
+  unreadable_row list
+(** The incomplete rows of that file. Rows with neither an address nor a
+    readable target never match. *)
 
 val to_json : t -> Yojson.Safe.t

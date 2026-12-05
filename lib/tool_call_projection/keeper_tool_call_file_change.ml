@@ -32,6 +32,7 @@ type t = {
   execution_id : string option;
   line_evidence : Keeper_file_change_evidence.t option;
   location : location;
+  address : Agent_observation.Code_address.t option;
   kind : kind;
   succeeded : bool;
 }
@@ -200,6 +201,20 @@ let location_of_row row =
         | Some endpoint -> On_endpoint { endpoint; path = target_path }
         | None -> location_of_target ~target_path)
       (named_endpoint_of_row row))
+
+(* The address the write was attributed to when it committed (#57318). The
+   attribution is the producer's measurement of the file's checkout and
+   origin, so it is read as recorded and never rebuilt from the path. A row
+   from before attribution carries none. *)
+let address_of_row row =
+  match Tool_observation.of_row row with
+  | Ok None -> Ok None
+  | Ok (Some observation) ->
+    Ok
+      (Option.map
+         (fun (addressed : Agent_observation.addressed) -> addressed.address)
+         (Tool_observation.addressed observation))
+  | Error detail -> Error (Malformed ("tool observation: " ^ detail))
 
 let writing_input_of_row row =
   match Json_field.assoc row "input" with
@@ -378,7 +393,8 @@ let classify row =
                            kind
                            line_evidence)
                         (fun () ->
-                          Result.bind (location_of_row row) (fun location ->
+                          Result.bind (location_of_row row) @@ fun location ->
+                          Result.bind (address_of_row row) (fun address ->
                             let at =
                               Option.value ~default:0.
                                 (Json_field.to_option (Json_field.float row "ts"))
@@ -392,6 +408,7 @@ let classify row =
                                  ; execution_id
                                  ; line_evidence
                                  ; location
+                                 ; address
                                  ; kind
                                  ; succeeded
                                  })))))
@@ -412,6 +429,7 @@ type tally = {
 
 and unreadable_row = {
   ur_location : location option;
+  ur_address : Agent_observation.Code_address.t option;
   ur_reason : unreadable_reason;
   ur_at : float;
 }
@@ -451,9 +469,15 @@ let fold_row tally row =
       | Ok location -> Some location
       | Error _ -> None
     in
+    let ur_address =
+      match address_of_row row with
+      | Ok address -> address
+      | Error _ -> None
+    in
     let ur_at = row_ts_or_zero row in
     { tally with
-      unreadable_rows = { ur_location; ur_reason = reason; ur_at } :: tally.unreadable_rows
+      unreadable_rows =
+        { ur_location; ur_address; ur_reason = reason; ur_at } :: tally.unreadable_rows
     ; over_budget =
         (match reason with
          | Input_exceeded_log_budget -> tally.over_budget + 1
@@ -533,24 +557,48 @@ let seal_tally tally =
 
 let classify_all rows = seal_tally (List.fold_left fold_row empty_tally rows)
 
-let for_repo_file ~repo_id ~relative_path changes =
-  List.filter
+(* The path of a change in the registered repository [repo_id], whose
+   catalog URL has the canonical form [codebase]. A recorded attribution
+   decides: the checkout and origin were measured when the call committed.
+   A row without one is placed by its [repos/<id>/] path alone, as the
+   playground laid clones out before Keepers cloned for themselves. *)
+let repository_path ~repo_id ~codebase ~location ~address =
+  match address, location with
+  | Some address, (Some _ | None) ->
+    if Option.equal String.equal codebase (Some (Agent_observation.Code_address.codebase address))
+    then Some (Agent_observation.Code_address.path address)
+    else None
+  | None, Some (In_repo { repo_id = id; relative_path }) when String.equal id repo_id ->
+    Some relative_path
+  | None, (Some (In_repo _ | In_bundle _ | At_absolute_path _ | On_endpoint _) | None) -> None
+
+let change_path ~repo_id ~codebase change =
+  repository_path ~repo_id ~codebase ~location:(Some change.location) ~address:change.address
+
+let unreadable_path ~repo_id ~codebase row =
+  repository_path ~repo_id ~codebase ~location:row.ur_location ~address:row.ur_address
+
+let in_repository ~repo_id ~codebase changes =
+  List.filter_map
     (fun change ->
-      match change.location with
-      | In_repo address ->
-        String.equal address.repo_id repo_id
-        && String.equal address.relative_path relative_path
-      | In_bundle _ | At_absolute_path _ | On_endpoint _ -> false)
+      Option.map
+        (fun relative_path -> { change with location = In_repo { repo_id; relative_path } })
+        (change_path ~repo_id ~codebase change))
     changes
 
-let unreadable_for_repo_file ~repo_id ~relative_path rows =
+let unreadable_in_repository ~repo_id ~codebase rows =
+  List.filter (fun row -> Option.is_some (unreadable_path ~repo_id ~codebase row)) rows
+
+let for_repo_file ~repo_id ~codebase ~relative_path changes =
+  List.filter
+    (fun change ->
+      Option.equal String.equal (Some relative_path) (change_path ~repo_id ~codebase change))
+    changes
+
+let unreadable_for_repo_file ~repo_id ~codebase ~relative_path rows =
   List.filter
     (fun row ->
-      match row.ur_location with
-      | Some (In_repo address) ->
-        String.equal address.repo_id repo_id
-        && String.equal address.relative_path relative_path
-      | Some (In_bundle _ | At_absolute_path _ | On_endpoint _) | None -> false)
+      Option.equal String.equal (Some relative_path) (unreadable_path ~repo_id ~codebase row))
     rows
 
 let location_to_json = function

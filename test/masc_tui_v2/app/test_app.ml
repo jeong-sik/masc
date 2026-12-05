@@ -397,7 +397,8 @@ let test_scheduler_work_task_selection () =
   let module Selection = App.Work_task_presentation in
   let now = Clock.Mono.of_ns 1L in
   let task id = { id; title = id; description = None; priority = 1; status = Todo;
-    goal_link = Unlinked; created_at = None; updated_at = None } in
+    goal_link = Unlinked; created_at = None; updated_at = None;
+    unanswered_rejection = None } in
   let rows = [task "first"; task "second"] in
   let m = Model.initial ~auth_session:Rbac.admin_session () in
   let work = Work_store.apply_planning ~observed_at:(Clock.Mono.of_ns 0L)
@@ -4033,6 +4034,7 @@ let test_exit_line_fd_and_local_tz_offset () =
       goal_link = Masc_tui_protocol.Wire_work.Linked "g-1";
       created_at = None;
       updated_at = None;
+      unanswered_rejection = None;
     }
   in
   (match

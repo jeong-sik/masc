@@ -771,7 +771,7 @@ let render_linked_tasks_card ?precomputed_linked ?precomputed_verifs grid
               List.iter
                 (fun (tk : Wire_work.task) ->
                   if !y < body_bot - verif_reserve then begin
-                    let tg, ttok, _ = Ops_common.task_status_badge tk.status in
+                    let tg, ttok, _ = Ops_common.task_badge tk in
                     let who =
                       match Ops_common.task_assignee_opt tk.status with
                       | Some a -> "@" ^ a
@@ -817,7 +817,7 @@ let render_linked_tasks_card ?precomputed_linked ?precomputed_verifs grid
             List.iter
               (fun (tk : Wire_work.task) ->
                 if !y < body_bot - verif_reserve then begin
-                  let tg, ttok, tlbl = Ops_common.task_status_badge tk.status in
+                  let tg, ttok, tlbl = Ops_common.task_badge tk in
                   let v_opt =
                     List.find_opt
                       (fun (v : Wire_work.verification_request) ->
@@ -1164,7 +1164,7 @@ let render_goal_zoomed ~sel_goal ~(model : Model.t) ~cache ~(rect : Rect.t)
                         Card.draw_left_rail ~bg:rbg ~color:theme.border_inactive
                           grid ~x:t_body.x ~y:py ~h:1 ~theme
                     end;
-                    let tg, ttok, tlbl = Ops_common.task_status_badge tk.status in
+                    let tg, ttok, tlbl = Ops_common.task_badge tk in
                     let who =
                       match Ops_common.task_assignee_opt tk.status with
                       | Some a -> " @" ^ a
@@ -2128,7 +2128,7 @@ let render_task_zoomed ~sel_task ~(model : Model.t) ~cache ~(rect : Rect.t)
     let badge =
       match sel_task with
       | Some (tk : Wire_work.task) ->
-          let g, tok, lbl = Ops_common.task_status_badge tk.status in
+          let g, tok, lbl = Ops_common.task_badge tk in
           Some
             {
               Card.glyph = Some g;
@@ -2720,7 +2720,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
           in
           let row_at idx =
             let tk = Array.unsafe_get tasks_arr idx in
-            let g, tok, lbl = Ops_common.task_status_badge tk.status in
+            let g, tok, lbl = Ops_common.task_badge tk in
             let who =
               match Ops_common.task_assignee_opt tk.status with
               | Some a -> a
@@ -2774,7 +2774,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
         let d_title, d_badge =
           match sel_task with
           | Some tk ->
-              let g, tok, lbl = Ops_common.task_status_badge tk.status in
+              let g, tok, lbl = Ops_common.task_badge tk in
               ( Ops_common.say model ~ko:"작업 상세" ~en:"Task Detail"
               , Some { Card.glyph = Some g; text = Say.resolve model.lang lbl; tone = Some tok } )
           | None ->

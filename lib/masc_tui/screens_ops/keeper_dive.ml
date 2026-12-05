@@ -2763,7 +2763,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
     else
       List.iter
         (fun (tk : Wire_work.task) ->
-          let g, tok, _ = Ops_common.task_status_badge tk.status in
+          let g, tok, _ = Ops_common.task_badge tk in
           let gl =
             match tk.goal_link with
             | Wire_work.Linked gid -> "[" ^ gid ^ "]"

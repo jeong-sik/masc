@@ -215,6 +215,20 @@ type task_goal_link =
   | Unlinked
   | Linked of string
 
+type rejection_delivery = Shared_types.Completion_rejection_delivery.t =
+  | Awaiting_delivery
+  | Delivered
+(** The server's own words for the delivery: one definition writes them on
+    the row and reads them here. *)
+
+type unanswered_rejection = {
+  committed_at : string;
+  delivery : rejection_delivery;
+}
+(** A rejection nobody has answered. The server's backlog holds one from the
+    verdict until the Task is submitted again, completed, cancelled, deleted
+    or put back to Todo, and writes it on the Task's row. *)
+
 type task = {
   id : string;
   title : string;
@@ -224,6 +238,10 @@ type task = {
   goal_link : task_goal_link;
   created_at : string option;
   updated_at : string option;
+  unanswered_rejection : unanswered_rejection option;
+      (** [None] for a Task whose latest verdict is not such a rejection. A
+          row whose field is neither null nor an object with a commit time
+          and a known delivery does not decode. *)
 }
 
 type planning_snapshot = {

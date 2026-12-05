@@ -93,7 +93,9 @@ let task ?(status = Wire_work.Todo) ?(goal_link = Wire_work.Unlinked) () =
   ; status
   ; goal_link
   ; created_at = None
-  ; updated_at = None }
+  ; updated_at = None
+  ; unanswered_rejection = None
+  }
 
 let stepper_run ?(lang = Say.Lang_en) ~w ~h phase =
   let model =
@@ -474,10 +476,48 @@ let json_cases =
   ; Alcotest.test_case "a task projects every status variant" `Quick
       task_json_projects_every_status ]
 
+(* Which badge a Task's row carries. A rejected Task is InProgress again;
+   while the rejection is unanswered its badge is not the one for work under
+   way. The cases compare the tone the badge is drawn in, not its words. *)
+let task_badge_cases =
+  let tone tk =
+    let _glyph, tone, _label = Ops_common.task_badge tk in
+    tone
+  in
+  let in_progress =
+    task
+      ~status:
+        (Wire_work.InProgress
+           { assignee = "sample-keeper"; started_at = "2026-12-01T00:00:00Z" })
+      ()
+  in
+  let rejected delivery =
+    { in_progress with
+      Wire_work.unanswered_rejection =
+        Some { Wire_work.committed_at = "2026-12-01T06:00:00Z"; delivery }
+    }
+  in
+  let a_task_in_progress_is_active () =
+    Alcotest.(check bool) "in progress, no rejection" true
+      (tone in_progress = Theme.Status_active)
+  in
+  let a_rejected_task_is_not_work_under_way () =
+    List.iter
+      (fun delivery ->
+        Alcotest.(check bool) "an unanswered rejection" true
+          (tone (rejected delivery) = Theme.Status_critical))
+      [ Wire_work.Delivered; Wire_work.Awaiting_delivery ]
+  in
+  [ Alcotest.test_case "a Task in progress is badged as active" `Quick
+      a_task_in_progress_is_active
+  ; Alcotest.test_case "a rejected Task is not badged as work under way" `Quick
+      a_rejected_task_is_not_work_under_way ]
+
 let () =
   Alcotest.run "work_views_pure"
     [ ("goal pipeline stepper", goal_pipeline_cases)
     ; ("rejection diff rows", rejection_cases)
     ; ("dive json split", dive_split_cases)
     ; ("verification references", evidence_cases)
-    ; ("json projections", json_cases) ]
+    ; ("json projections", json_cases)
+    ; ("task badge", task_badge_cases) ]

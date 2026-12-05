@@ -186,8 +186,10 @@ val keeper_turn_summary :
 val goal_phase_badge :
   Wire_work.goal_phase -> Glyph.t * Theme.status_token * Say.t
 
-val task_status_badge :
-  Wire_work.task_status -> Glyph.t * Theme.status_token * Say.t
+val task_badge : Wire_work.task -> Glyph.t * Theme.status_token * Say.t
+(** The badge a Task's row shows: its status, or "rejected" while its latest
+    verdict is a rejection nobody has answered. A rejected Task is InProgress
+    again, and the status badge alone would read as work under way. *)
 
 val task_assignee_opt : Wire_work.task_status -> string option
 val task_started_at_opt : Wire_work.task_status -> string option

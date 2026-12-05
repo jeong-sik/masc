@@ -205,6 +205,7 @@ let make_rich_model ~lang ~cols ~rows =
       goal_link = Wire_work.Linked "goal-1";
       created_at = None;
       updated_at = None;
+      unanswered_rejection = None;
     }
   in
   let done_task_2 : Wire_work.task =

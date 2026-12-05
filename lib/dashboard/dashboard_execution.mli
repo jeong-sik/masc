@@ -33,8 +33,9 @@ val task_json :
     That field is [`Null] unless the
     Task's latest verdict is a rejection nobody has answered; then
     it carries the verification id, the authority, when the rejection was
-    committed and ["delivery"]: ["awaiting_delivery"] until the rejection is
-    written to the producer's Keeper queue, ["delivered"] after. The backlog
+    committed and ["delivery"], a {!Shared_types.Completion_rejection_delivery}
+    word: awaiting delivery until the rejection is written to the producer's
+    Keeper queue, delivered after. The backlog
     drops the rejection when the Task is submitted again, completed,
     cancelled, deleted or put back to Todo, so the field is a read of the
     backlog and adds no state. *)

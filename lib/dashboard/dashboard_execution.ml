@@ -650,13 +650,14 @@ let unanswered_rejection_json rejection =
             ; "actor", `String (Masc_domain.completion_authority_actor rejection.authority)
             ] )
       ; "committed_at", `String rejection.committed_at
-      ; "delivery", `String delivery
+      ; "delivery", `String (Shared_types.Completion_rejection_delivery.to_string delivery)
       ]
   in
   match rejection with
   | Workspace.Rejection_awaiting_delivery rejection ->
-    fields ~delivery:"awaiting_delivery" rejection
-  | Workspace.Rejection_delivered rejection -> fields ~delivery:"delivered" rejection
+    fields ~delivery:Shared_types.Completion_rejection_delivery.Awaiting_delivery rejection
+  | Workspace.Rejection_delivered rejection ->
+    fields ~delivery:Shared_types.Completion_rejection_delivery.Delivered rejection
 ;;
 
 let task_list_rows ~goal_task_index ~unanswered_rejections tasks =

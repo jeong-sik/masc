@@ -653,6 +653,15 @@ type task_goal_link =
   | Unlinked
   | Linked of string
 
+type rejection_delivery = Shared_types.Completion_rejection_delivery.t =
+  | Awaiting_delivery
+  | Delivered
+
+type unanswered_rejection = {
+  committed_at : string;
+  delivery : rejection_delivery;
+}
+
 type task = {
   id : string;
   title : string;
@@ -662,6 +671,7 @@ type task = {
   goal_link : task_goal_link;
   created_at : string option;
   updated_at : string option;
+  unanswered_rejection : unanswered_rejection option;
 }
 
 type planning_snapshot = {
@@ -713,6 +723,20 @@ let[@inline] task_opt_nonblank key = function
       let trimmed = trim_fast s in
       if String.equal trimmed "" then None else Some trimmed
   | Some bad -> fail_task_result (field_type_error key "a string or null" bad)
+
+(* The row's ["unanswered_rejection"]: null or absent for a Task with none.
+   Only when the rejection was committed and whether it reached the producer's
+   queue are read; the screens show nothing else of it. *)
+let decode_unanswered_rejection = function
+  | None | Some `Null -> Ok None
+  | Some (`Assoc _ as obj) -> (
+      let* committed_at = required_nonblank_string obj "committed_at" in
+      let* delivery =
+        decode_enum ~field:"delivery"
+          Shared_types.Completion_rejection_delivery.of_string obj
+      in
+      Ok (Some { committed_at; delivery }))
+  | Some bad -> field_type_error "unanswered_rejection" "an object or null" bad
 
 let[@inline] task_req_int key = function
   | Some (`Int n) -> n
@@ -813,6 +837,7 @@ let decode_task json =
       let f_cancelled_by = ref None in
       let f_cancelled_at = ref None in
       let f_reason = ref None in
+      let f_unanswered_rejection = ref None in
       let[@inline] set_once r v =
         if Option.is_none !r then r := Some v
       in
@@ -838,6 +863,7 @@ let decode_task json =
           | "cancelled_by" -> set_once f_cancelled_by v
           | "cancelled_at" -> set_once f_cancelled_at v
           | "reason" -> set_once f_reason v
+          | "unanswered_rejection" -> set_once f_unanswered_rejection v
           | _ -> ())
         fields;
       try
@@ -916,6 +942,9 @@ let decode_task json =
         in
         let created_at = task_opt_nonblank "created_at" !f_created_at in
         let updated_at = task_opt_nonblank "updated_at" !f_updated_at in
+        let unanswered_rejection =
+          fail_task_result (decode_unanswered_rejection !f_unanswered_rejection)
+        in
         Ok
           {
             id;
@@ -926,6 +955,7 @@ let decode_task json =
             goal_link;
             created_at;
             updated_at;
+            unanswered_rejection;
           }
       with Task_decode_err msg -> Error msg)
   | _ ->
@@ -938,6 +968,8 @@ let decode_task json =
       let goal_link = match goal_id with None -> Unlinked | Some g -> Linked g in
       let* created_at = optional_nonblank_string json "created_at" in
       let* updated_at = optional_nonblank_string json "updated_at" in
+      (* A row that is not an object has no such key. *)
+      let* unanswered_rejection = decode_unanswered_rejection None in
       Ok
         {
           id;
@@ -948,6 +980,7 @@ let decode_task json =
           goal_link;
           created_at;
           updated_at;
+          unanswered_rejection;
         }
 
 let check_goal_link_assignable (t : task) =

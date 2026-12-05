@@ -16,8 +16,8 @@ let linked_field = function
 
 let task_field view = function
   | "task_status" | "description" | "created_at" | "verification_id" | "cancelled_by"
-  | "reason" -> true
-  | "handoff_context" | "unanswered_rejection" -> view = Tasks
+  | "reason" | "unanswered_rejection" -> true
+  | "handoff_context" -> view = Tasks
   | "claimed_at" | "started_at" | "submitted_at" | "completed_at" | "notes"
   | "cancelled_at" -> view = Planning
   | key -> linked_field key

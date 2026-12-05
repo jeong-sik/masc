@@ -20,6 +20,7 @@ import {
   isEpochCurrent,
   observerSseInstanceId,
   resolveWorkspaceUrl,
+  resourceCache,
   sessionEpoch,
   subscribeObserverFrames,
   viewStreamPaused,
@@ -27,7 +28,10 @@ import {
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { isRecord } from '../../lib/type-guards'
-import { installationLogsPath } from './logs-installation'
+import { decodeLaneAddonsPayload } from '../runtime/addon-configuration'
+import { LANE_ADDONS_CACHE_KEY, LANE_ADDONS_CACHE_OPTIONS, LANE_ADDONS_PATH } from '../runtime/types'
+import type { LaneAddonsPayload } from '../runtime/types'
+import { installationIdsOf, installationLogsPath } from './logs-installation'
 import { formatTimestampKo } from '../../lib/format-time'
 import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isSseResponse, readSse } from '../../lib/sse-reader'
@@ -130,6 +134,17 @@ function InstallationRows({ epoch }: { epoch: number }) {
   const [state, setState] = useState<InstallationRowsState>({ kind: 'idle' })
   const abortRef = useRef<AbortController | null>(null)
   useEffect(() => () => abortRef.current?.abort(), [])
+  const addonsObs = resourceCache.observe<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
+  const installationIds = addonsObs.kind === 'value' ? installationIdsOf(addonsObs.data.configuration) : []
+  // The id list is read when the box is first used, so opening the Logs tab
+  // sends no request beyond its own; the Add-ons tab fills the same entry.
+  const loadInstallationIds = () => {
+    void resourceCache.fetch<LaneAddonsPayload>(
+      LANE_ADDONS_CACHE_KEY,
+      (signal) => apiGet<LaneAddonsPayload>(LANE_ADDONS_PATH, { signal, decode: decodeLaneAddonsPayload }),
+      { ...LANE_ADDONS_CACHE_OPTIONS, reason: 'mount' },
+    )
+  }
 
   const read = (raw: string) => {
     abortRef.current?.abort()
@@ -166,11 +181,16 @@ function InstallationRows({ epoch }: { epoch: number }) {
         <input
           type="search"
           aria-label="installation 로그 찾기"
-          placeholder="installation (예: browser-ego) — 오늘·어제 로그 파일에서 찾기"
+          placeholder="installation id (예: browser-ego) — 오늘·어제 로그 파일에서 찾기"
+          list="logs-installation-ids"
+          onFocus=${loadInstallationIds}
           value=${draft}
           onInput=${(e: Event) => setDraft((e.target as HTMLInputElement).value)}
           style=${{ flex: '1 1 220px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', fontSize: 'var(--fs-12)', padding: 'var(--sp-1) var(--sp-2)' }}
         />
+        <datalist id="logs-installation-ids">
+          ${installationIds.map((id) => html`<option key=${id} value=${id} />`)}
+        </datalist>
         <button type="submit" class="btn-ghost">읽기</button>
         ${state.kind !== 'idle' && html`
           <button type="button" class="btn-ghost" onClick=${() => { setDraft(''); read('') }}>닫기</button>
@@ -183,15 +203,15 @@ function InstallationRows({ epoch }: { epoch: number }) {
           ${state.installation} · ${state.entries.length}줄 · 오늘·어제 system_log 파일
         </div>
         ${state.entries.length === 0
-          ? html`<div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>이 installation 의 줄이 없습니다.</div>`
+          ? html`<div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>이 installation 의 줄이 없습니다. 칸은 installation id 전체가 같은 줄만 찾아요. 목록에서 골라 주세요.</div>`
           : html`
             <ol class="v2-logs-installation-rows" style=${{ margin: 0, paddingLeft: 0, listStyle: 'none', display: 'grid', gap: 'var(--sp-1)' }}>
               ${state.entries.map((entry) => html`
                 <li key=${entry.id} class="mono" style=${{ fontSize: 'var(--fs-12)', display: 'flex', gap: 'var(--sp-2)', alignItems: 'baseline' }}>
-                  <span class="tnum" title=${formatTimestampKo(entry.tsUnix)}>${entry.tsDisplay}</span>
-                  <span>${entry.level}</span>
-                  <span>${entry.module}</span>
-                  <span style=${{ overflowWrap: 'anywhere' }}>${entry.message}</span>
+                  <span class="tnum" style=${{ flex: 'none', whiteSpace: 'nowrap' }} title=${formatTimestampKo(entry.tsUnix)}>${entry.tsDisplay}</span>
+                  <span style=${{ flex: 'none', whiteSpace: 'nowrap' }}>${entry.level}</span>
+                  <span style=${{ flex: 'none', whiteSpace: 'nowrap' }}>${entry.module}</span>
+                  <span style=${{ flex: '1 1 auto', minWidth: 0, overflowWrap: 'anywhere' }}>${entry.message}</span>
                 </li>
               `)}
             </ol>

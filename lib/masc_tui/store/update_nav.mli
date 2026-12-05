@@ -1,7 +1,8 @@
 (** Navigation, dive stack, filter queries, palette filtering, opening an inline
     form, voice PTT, [/btw] side-query, and Channel 1 fast-path approval helpers
     shared by {!Update_actions}, the modules split out of it, and
-    {!Update_input}. {!Update_nav_submit} submits the inline form. *)
+    {!Update_input}. {!Update_nav_submit} submits the inline form and
+    {!Update_nav_move} answers the direction keys. *)
 
 open Masc_tui_core
 open Masc_tui_keymap
@@ -313,7 +314,6 @@ val toggle_zoom_view : Model.t -> Model.t * bool * Cmd.t list
 val incidents_detail_max_scroll : Model.t -> int
 val pin_memory_diff_range : Model.t -> Model.t * Cmd.t list
 val hidden_verif_toast_msg : Model.t -> Say.t
-val apply_move : Model.t -> Keymap.move_dir -> Model.t * Cmd.t list
 
 (** {1 Wave 3 Shared SSOT Projections & Scroll Line Builders} *)
 
@@ -391,3 +391,75 @@ val discord_reply_form :
 val active_attention_query : Model.t -> string
 (** The Work filter query while the Work inbox is in front with no overlay and
     no inspector; the empty string otherwise. *)
+
+(** {1 Layout and scroll measures read by {!Update_nav_move}} *)
+
+val sidebar_inner_height : Model.t -> int
+(** Rows inside the sidebar: the height of its rect, or the inner body height
+    when there is no sidebar rect, less two; at least 1. *)
+
+val follow_selected_repository : Model.t -> Model.t * Cmd.t list
+(** On the Repos changes tab of Infra with no inspector open, when the Repos
+    cursor is on a repository the changes slot does not answer for: points the
+    slot at that repository and asks for its activity, and for its detail
+    unless a fresh one is held. In any other case it returns the model as it
+    is. *)
+
+val estimated_viewport_rows : Model.t -> int
+(** An estimate of the rows the surface in front shows, from the viewport rows
+    and the open overlay, workspace and tab; at least 4. *)
+
+val sync_runtime_companies_if_needed : Model.t -> Runtime_store.t
+(** The runtime store with Keeper companies synced from the observed Keepers;
+    the store as it is when none is observed. *)
+
+val ui_bp : Model.t -> Masc_tui_ui.Layout.breakpoint
+(** The layout breakpoint of the viewport. *)
+
+val ui_body_rect : Model.t -> Rect.t
+(** The inner body as a rect at the origin. *)
+
+val ui_card_inner : Rect.t -> Rect.t
+(** A rect without a one-cell border; empty when the rect is under two cells
+    wide or high. *)
+
+val ui_pad_content :
+  bp:Masc_tui_ui.Layout.breakpoint -> ?pad_y:int -> Rect.t -> Rect.t
+(** A card's content rect: the horizontal padding for [bp] and the rect's
+    width, and [pad_y] of vertical padding (default 0). *)
+
+val markdown_max_scroll :
+  theme:Theme.t -> width:int -> height:int ->
+  ?embeds:Masc_tui_ui.Markdown.embed list -> string -> int
+(** How far [text], rendered as Markdown at [width], scrolls in [height] rows;
+    0 when either is not positive. *)
+
+val ops_pad_content : bp:Masc_tui_ui.Layout.breakpoint -> Rect.t -> Rect.t
+(** {!ui_pad_content} with no vertical padding. *)
+
+val split_dive_with_json_store :
+  bp:Masc_tui_ui.Layout.breakpoint -> model:Model.t -> show_raw_json:bool ->
+  Rect.t -> Rect.t * Rect.t
+(** The left and right rects of a dive that can show raw JSON beside its
+    content: both when [show_raw_json] and the rect is at least 88 wide, only
+    the right one when it is narrower, only the left one without raw JSON. *)
+
+val queue_intro_rows : Model.t -> keeper:string -> int
+(** Rows of the queue intro for [keeper]: the Keeper's work overview plus two
+    when it has rows, and the attention count plus three when it is positive.
+    *)
+
+val work_detail_max_scroll : Model.t -> int
+(** How far the detail of the Work workspace scrolls, by its active tab. *)
+
+val tool_series_buckets_max_scroll :
+  bp:Masc_tui_ui.Layout.breakpoint -> model:Model.t -> rect:Rect.t ->
+  buckets_n:int -> int
+(** How far a table of [buckets_n] tool-series buckets scrolls in [rect]. *)
+
+val infra_detail_max_scroll : Model.t -> int
+(** How far the detail of the Infra workspace scrolls. *)
+
+val runtime_pane_max_scroll : pane_index:int -> Model.t -> int
+(** How far pane [pane_index] of the Runtime workspace scrolls: pane 0 by the
+    active tab, any other pane as the detail. *)

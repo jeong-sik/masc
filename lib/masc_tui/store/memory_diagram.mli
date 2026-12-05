@@ -198,7 +198,7 @@ val diagram_body_rect :
   Rect.t * bool
 (** Compute [(body_rect, has_note_row)] inside [content_rect], reserving 1 row
     for the diagram header and an optional 1 row for any note banner. Shared as
-    a single SSOT by [Memory_explorer], [Update_nav], and [App]. *)
+    a single SSOT by [Memory_explorer], [Update_nav_move], and [App]. *)
 
 val active_diagram_body_rect : Model.t -> Rect.t option
 (** Exact terminal-grid [Rect.t] of the currently open diagram's inner body

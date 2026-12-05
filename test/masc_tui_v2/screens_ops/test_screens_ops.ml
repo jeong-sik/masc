@@ -4071,7 +4071,7 @@ let test_wave2_keeper_context_tool_calls_and_schedules () =
   in
   Alcotest.(check int) "the split preview has the list and the text pane" 3
     (Model.focusable_pane_count m_split);
-  let m_split_end, _ = Update_nav.apply_move m_split Keymap.End in
+  let m_split_end, _ = Update_nav_move.apply_move m_split Keymap.End in
   let cw, raw_ch =
     Chat_transcript.keeper_content_rect_size ~embedded:true ~model:m_split_end
   in

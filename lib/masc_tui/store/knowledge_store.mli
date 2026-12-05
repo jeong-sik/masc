@@ -558,8 +558,9 @@ val project_memory_reading_lines :
   now_unix:float ->
   memory_reading_entry ->
   reading_line list
-(** Single-SSOT wrapped full-reading line layout shared by {!Update_nav}
-    scroll bounds and [Memory_explorer.render_full_reading]. *)
+(** Single-SSOT wrapped full-reading line layout shared by
+    {!Update_nav_move} scroll bounds and
+    [Memory_explorer.render_full_reading]. *)
 val move_memory_activity :
   keeper:string -> ?viewport_rows:int -> delta:int -> t -> t
 val move_memory_facts :

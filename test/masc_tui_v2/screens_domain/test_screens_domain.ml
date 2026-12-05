@@ -4636,7 +4636,7 @@ let test_layer3_repos_prs_git_drift_and_board_multiline_visibility () =
   Alcotest.(check bool) "the available PR row identifies the first of two pulls" true
     (contains_sub ~needle:"#54666" ~haystack:(grid_all_text grid));
   let diff_end model =
-    let last, _ = Update_nav.apply_move model Masc_tui_keymap.Keymap.End in
+    let last, _ = Update_nav_move.apply_move model Masc_tui_keymap.Keymap.End in
     last.infra.diff_scroll_offset
   in
   Alcotest.(check int) "an undisplayed pull leaves the final diff line reachable"

@@ -1,5 +1,5 @@
-(** The retry schedule of a polled lease, and how fibers of one process wait
-    for it behind one another.
+(** The retry schedule of a polled lease, and how fibers of one process take
+    their turns at it.
 
     The lease here is a variable and a sleep is a function of the test, so
     each case fixes its own interleaving and none waits for real time. *)
@@ -16,12 +16,30 @@ let run_case f () =
   Eio_main.run @@ fun env -> Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) hang_guard_s f
 ;;
 
+(* The schedule this suite holds the module to, written out: a change to the
+   module's constants fails here. *)
+let attempts_of_one_acquisition = 50
+let sleeps_of_one_acquisition = 49
+
+let delay_bound index = Float.min 0.5 (0.05 *. (2.0 ** float_of_int index))
+
 (* A lease with at most one owner. *)
 type shared_lease = { mutable owner : string option }
 
-let lease_of shared ~owner : Acquisition.lease =
+type lease =
+  { attempt : unit -> bool
+  ; release : unit -> unit
+  ; attempted : int ref
+  }
+
+(* [release_steps] is how many times a release lets other fibers run after it
+   has freed the lease and before it returns, as a release that writes to a
+   store does. *)
+let lease_of ?(release_steps = 0) shared ~owner =
+  let attempted = ref 0 in
   { attempt =
       (fun () ->
+        incr attempted;
         match shared.owner with
         | None ->
           shared.owner <- Some owner;
@@ -29,21 +47,15 @@ let lease_of shared ~owner : Acquisition.lease =
         | Some _ -> false)
   ; release =
       (fun () ->
-        match shared.owner with
-        | Some current when String.equal current owner -> shared.owner <- None
-        | Some _ | None -> ())
+        (match shared.owner with
+         | Some current when String.equal current owner -> shared.owner <- None
+         | Some _ | None -> ());
+        Eio.Cancel.protect (fun () ->
+          for _ = 1 to release_steps do
+            Eio.Fiber.yield ()
+          done))
+  ; attempted
   }
-;;
-
-let counting (lease : Acquisition.lease) =
-  let made = ref 0 in
-  ( made
-  , { lease with
-      Acquisition.attempt =
-        (fun () ->
-          incr made;
-          lease.attempt ())
-    } )
 ;;
 
 (* Time does not pass: a sleep ends only by being cancelled. A fiber that
@@ -53,20 +65,24 @@ let frozen sleeping (_ : float) =
   Fun.protect ~finally:(fun () -> decr sleeping) Eio.Fiber.await_cancel
 ;;
 
-(* Every sleep is over after one yield, so a fiber spends its whole retry
-   schedule at once. *)
-let instant sleeps (_ : float) =
-  incr sleeps;
+(* Every sleep is over after one yield, so a fiber spends its retry schedule
+   in as many scheduler turns. The delays asked for are kept, newest first. *)
+let instant asked delay =
+  asked := delay :: !asked;
   Eio.Fiber.yield ()
 ;;
 
+(* A lease that outlives its case. *)
+let never_ends () = Eio.Fiber.await_cancel ()
+
 (* What a caller does with an acquisition: [body] under the lease, then the
    release. [false] means the lease was refused. *)
-let with_lease ~sleep mutex (lease : Acquisition.lease) body =
-  Acquisition.behind_holder
+let with_lease ?(lease_ended = never_ends) ~sleep mutex lease body =
+  Acquisition.in_turn
     ~sleep
+    ~lease_ended
     ~wait_for_mutex:(Mutex.with_lock_until mutex)
-    lease
+    lease.attempt
     (function
       | Acquisition.Acquired ->
         Fun.protect ~finally:lease.release body;
@@ -81,13 +97,13 @@ type holder =
 
 (* Forks a fiber that holds the mutex and the lease until told to leave, and
    returns once it is inside. *)
-let hold ~sw mutex lease =
+let hold ?lease_ended ~sw mutex lease =
   let inside, notify_inside = Eio.Promise.create () in
   let told_to_leave, leave = Eio.Promise.create () in
   let left, notify_left = Eio.Promise.create () in
   Eio.Fiber.fork ~sw (fun () ->
     let entered =
-      with_lease ~sleep:(frozen (ref 0)) mutex lease (fun () ->
+      with_lease ?lease_ended ~sleep:(frozen (ref 0)) mutex lease (fun () ->
         Eio.Promise.resolve notify_inside ();
         Eio.Promise.await told_to_leave)
     in
@@ -104,17 +120,38 @@ let let_go holder =
 
 let mutex_is_free mutex = Option.is_some (Mutex.try_with_lock mutex ignore)
 
+(* The delays one acquisition asked for, oldest first, against the schedule:
+   each below its bound, and together neither the bounds themselves nor a
+   small fraction of them. *)
+let check_follows_the_schedule asked =
+  let delays = List.rev asked in
+  check int "one sleep between two attempts" sleeps_of_one_acquisition (List.length delays);
+  List.iteri
+    (fun index delay ->
+       let bound = delay_bound index in
+       if delay < 0.0 || delay > bound
+       then failf "sleep %d asked for %.3f s, above its bound of %.3f s" index delay bound)
+    delays;
+  let bounds = List.init sleeps_of_one_acquisition delay_bound in
+  let sum = List.fold_left ( +. ) 0.0 in
+  check (float 1e-9) "the bounds add up to 23.25 s" 23.25 (sum bounds);
+  (* Uniform draws below these bounds add up to 11.6 s on average, with a
+     standard deviation under 1 s. *)
+  if sum delays < 5.0 then failf "the sleeps add up to %.2f s: the delay does not grow" (sum delays);
+  if sum delays >= sum bounds then fail "every sleep is its bound: there is no jitter"
+;;
+
 let test_poll_takes_a_free_lease =
   run_case
   @@ fun () ->
   let shared = { owner = None } in
-  let sleeps = ref 0 in
-  let made, lease = counting (lease_of shared ~owner:"caller") in
-  (match Acquisition.poll ~sleep:(instant sleeps) lease with
+  let asked = ref [] in
+  let lease = lease_of shared ~owner:"caller" in
+  (match Acquisition.poll ~sleep:(instant asked) lease.attempt with
    | Acquisition.Acquired -> ()
    | Acquisition.Contended -> fail "a free lease was refused");
-  check int "one attempt" 1 !made;
-  check int "no sleep" 0 !sleeps;
+  check int "one attempt" 1 !(lease.attempted);
+  check int "no sleep" 0 (List.length !asked);
   check (option string) "the lease is the caller's" (Some "caller") shared.owner
 ;;
 
@@ -122,103 +159,129 @@ let test_poll_gives_up_after_its_attempts =
   run_case
   @@ fun () ->
   let shared = { owner = Some "elsewhere" } in
-  let sleeps = ref 0 in
-  let made, lease = counting (lease_of shared ~owner:"caller") in
-  (match Acquisition.poll ~sleep:(instant sleeps) lease with
+  let asked = ref [] in
+  let lease = lease_of shared ~owner:"caller" in
+  (match Acquisition.poll ~sleep:(instant asked) lease.attempt with
    | Acquisition.Contended -> ()
    | Acquisition.Acquired -> fail "a held lease was acquired");
-  check int "every attempt was made" Acquisition.attempts !made;
-  check int "one sleep between two attempts" (Acquisition.attempts - 1) !sleeps
+  check int "the module's attempts" attempts_of_one_acquisition Acquisition.attempts;
+  check int "every attempt was made" attempts_of_one_acquisition !(lease.attempted);
+  check_follows_the_schedule !asked
 ;;
 
-(* Eight fibers wait for a held lease on their first retry. Time does not
-   pass, so each gets the lease only because a release woke it, and they get
-   it in the order they came. *)
+(* Eight fibers wait for a held lease. Time does not pass, so each gets the
+   lease only because a release woke it, and they get it in the order they
+   came, each with the one attempt that took it. *)
 let test_release_wakes_the_waiters_in_order =
   run_case
   @@ fun () ->
   let mutex = Mutex.create () in
   let shared = { owner = None } in
   let sleeping = ref 0 in
-  let waiters = List.init 8 (fun index -> index + 1) in
+  let ids = List.init 8 (fun index -> index + 1) in
+  let leases = List.map (fun id -> id, lease_of shared ~owner:(string_of_int id)) ids in
   let entered = ref [] in
   let refused = ref 0 in
   Eio.Switch.run (fun sw ->
     let holder = hold ~sw mutex (lease_of shared ~owner:"holder") in
     List.iter
-      (fun id ->
+      (fun (id, lease) ->
          Eio.Fiber.fork ~sw (fun () ->
-           let lease = lease_of shared ~owner:(string_of_int id) in
            let got =
              with_lease ~sleep:(frozen sleeping) mutex lease (fun () ->
                entered := id :: !entered;
                Eio.Fiber.yield ())
            in
            if not got then incr refused))
-      waiters;
-    check int "every waiter sleeps on its first retry" (List.length waiters) !sleeping;
+      leases;
+    check int "every waiter sleeps on its first retry" (List.length ids) !sleeping;
+    List.iter
+      (fun (_, lease) -> check int "a waiting fiber made no attempt" 0 !(lease.attempted))
+      leases;
     let_go holder);
   check int "no waiter was refused" 0 !refused;
-  check (list int) "the waiters entered in the order they came" waiters (List.rev !entered);
+  check (list int) "the waiters entered in the order they came" ids (List.rev !entered);
+  List.iter
+    (fun (_, lease) -> check int "one attempt took the lease" 1 !(lease.attempted))
+    leases;
   check int "no waiter is left in a retry sleep" 0 !sleeping;
   check (option string) "the lease is free" None shared.owner;
   check bool "the mutex is free" true (mutex_is_free mutex)
 ;;
 
-(* The holder's lease runs out while the holder is still inside. The next
-   fiber takes it over at its first attempt, without the mutex and without a
-   sleep. *)
-let test_waiter_takes_over_a_lease_that_ran_out =
+(* The waiters' sleeps keep ending while each release is under way: the lease
+   is free before the release has returned. A waiter that attempted then
+   would take it ahead of the fiber the release wakes. None does. *)
+let test_waiters_leave_a_freed_lease_to_the_next_in_line =
   run_case
   @@ fun () ->
   let mutex = Mutex.create () in
   let shared = { owner = None } in
-  let sleeping = ref 0 in
-  let ran_beside_the_holder = ref false in
+  let release_steps = 3 in
+  let ids = List.init 4 (fun index -> index + 1) in
+  let leases =
+    List.map (fun id -> id, lease_of ~release_steps shared ~owner:(string_of_int id)) ids
+  in
+  let entered = ref [] in
+  let refused = ref 0 in
   Eio.Switch.run (fun sw ->
-    let holder = hold ~sw mutex (lease_of shared ~owner:"holder") in
-    shared.owner <- None;
-    let got =
-      with_lease ~sleep:(frozen sleeping) mutex (lease_of shared ~owner:"waiter") (fun () ->
-        ran_beside_the_holder := not (mutex_is_free mutex))
-    in
-    check bool "the waiter got the lease" true got;
+    let holder = hold ~sw mutex (lease_of ~release_steps shared ~owner:"holder") in
+    List.iter
+      (fun (id, lease) ->
+         Eio.Fiber.fork ~sw (fun () ->
+           let got =
+             with_lease ~sleep:(instant (ref [])) mutex lease (fun () ->
+               entered := id :: !entered)
+           in
+           if not got then incr refused))
+      leases;
     let_go holder);
-  check bool "the waiter ran while the holder was still inside" true !ran_beside_the_holder;
+  check int "no waiter was refused" 0 !refused;
+  check (list int) "the waiters entered in the order they came" ids (List.rev !entered);
+  List.iter
+    (fun (_, lease) -> check int "one attempt took the lease" 1 !(lease.attempted))
+    leases;
   check (option string) "the lease is free" None shared.owner;
   check bool "the mutex is free" true (mutex_is_free mutex)
 ;;
 
-(* A holder that does not leave. The waiter behind it makes the attempts a
-   polling fiber makes, with a sleep between two of them, and is refused. *)
-let test_waiter_is_refused_after_its_attempts =
+(* A holder that does not leave. The waiter behind it sleeps the sleeps a
+   polling fiber sleeps, makes no attempt, and is refused. *)
+let test_waiter_is_refused_after_its_sleeps =
   run_case
   @@ fun () ->
   let mutex = Mutex.create () in
   let shared = { owner = None } in
-  let sleeps = ref 0 in
-  let made, lease = counting (lease_of shared ~owner:"waiter") in
+  let asked = ref [] in
+  let lease = lease_of shared ~owner:"waiter" in
   Eio.Switch.run (fun sw ->
     let holder = hold ~sw mutex (lease_of shared ~owner:"holder") in
-    let got = with_lease ~sleep:(instant sleeps) mutex lease ignore in
+    let got = with_lease ~sleep:(instant asked) mutex lease ignore in
     check bool "the waiter was refused" false got;
     check (option string) "the lease is still the holder's" (Some "holder") shared.owner;
     let_go holder);
-  check int "every attempt was made" Acquisition.attempts !made;
-  check int "one sleep between two attempts" (Acquisition.attempts - 1) !sleeps
+  check int "a waiting fiber made no attempt" 0 !(lease.attempted);
+  check_follows_the_schedule !asked
 ;;
 
-(* The holder leaves after the waiter has made some attempts, and by then the
-   lease belongs to another process. Given the mutex, the waiter makes only
-   the attempts it has left. *)
-let test_attempts_made_while_waiting_are_not_made_again =
+(* The holder leaves after the waiter has slept some of its sleeps, and by
+   then the lease belongs to another process. Given the mutex, the waiter
+   polls with what it has left: its sleeps and attempts are those of one
+   acquisition, not of two. *)
+let test_sleeps_slept_while_waiting_are_not_slept_again =
   run_case
   @@ fun () ->
   let mutex = Mutex.create () in
   let shared = { owner = None } in
-  let sleeps = ref 0 in
-  let made, lease = counting (lease_of shared ~owner:"waiter") in
-  let attempts_before_the_holder_leaves = 10 in
+  let asked = ref [] in
+  let lease = lease_of shared ~owner:"waiter" in
+  let slept_before_the_first_attempt = ref None in
+  let attempt () =
+    if Option.is_none !slept_before_the_first_attempt
+    then slept_before_the_first_attempt := Some (List.length !asked);
+    lease.attempt ()
+  in
+  let sleeps_before_the_holder_leaves = 10 in
   let inside, notify_inside = Eio.Promise.create () in
   let got = ref true in
   Eio.Fiber.both
@@ -226,7 +289,7 @@ let test_attempts_made_while_waiting_are_not_made_again =
        let entered =
          with_lease ~sleep:(frozen (ref 0)) mutex (lease_of shared ~owner:"holder") (fun () ->
            Eio.Promise.resolve notify_inside ();
-           while !made < attempts_before_the_holder_leaves do
+           while List.length !asked < sleeps_before_the_holder_leaves do
              Eio.Fiber.yield ()
            done;
            shared.owner <- Some "elsewhere")
@@ -234,9 +297,18 @@ let test_attempts_made_while_waiting_are_not_made_again =
        if not entered then fail "the holder was refused a free lease")
     (fun () ->
        Eio.Promise.await inside;
-       got := with_lease ~sleep:(instant sleeps) mutex lease ignore);
+       got := with_lease ~sleep:(instant asked) mutex { lease with attempt } ignore);
   check bool "the waiter was refused" false !got;
-  check int "attempts in all" Acquisition.attempts !made;
+  let waited =
+    match !slept_before_the_first_attempt with
+    | Some slept -> slept
+    | None -> fail "the waiter made no attempt after it was given the mutex"
+  in
+  check bool "the waiter slept before it was given the mutex" true
+    (waited >= sleeps_before_the_holder_leaves);
+  check int "attempts are what the sleeps left" (attempts_of_one_acquisition - waited)
+    !(lease.attempted);
+  check_follows_the_schedule !asked;
   check bool "the mutex is free" true (mutex_is_free mutex)
 ;;
 
@@ -274,15 +346,15 @@ let test_cancelled_waiter_takes_nothing =
   let mutex = Mutex.create () in
   let shared = { owner = None } in
   let sleeping = ref 0 in
+  let lease = lease_of shared ~owner:"waiter" in
   Eio.Switch.run (fun sw ->
     let holder = hold ~sw mutex (lease_of shared ~owner:"holder") in
-    let wait =
-      acquire_cancellably ~sw ~sleep:(frozen sleeping) mutex (lease_of shared ~owner:"waiter")
-    in
+    let wait = acquire_cancellably ~sw ~sleep:(frozen sleeping) mutex lease in
     check int "the waiter sleeps on its first retry" 1 !sleeping;
     Eio.Cancel.cancel wait.context Requested_cancel;
     check bool "the waiter was cancelled" true (Eio.Promise.await wait.was_cancelled);
     check bool "its body did not run" false !(wait.body_ran);
+    check int "it made no attempt" 0 !(lease.attempted);
     check int "it left its retry sleep" 0 !sleeping;
     check (option string) "the lease is still the holder's" (Some "holder") shared.owner;
     let_go holder);
@@ -290,40 +362,81 @@ let test_cancelled_waiter_takes_nothing =
   check bool "the mutex is free" true (mutex_is_free mutex)
 ;;
 
-(* The waiter takes over a lease that ran out, and its caller is cancelled
-   before the waiter has left its wait. The lease it took is given back. *)
-let test_waiter_cancelled_after_a_takeover_gives_the_lease_back =
+(* The holder is still at work when its lease runs out. It gives the mutex
+   back, and the fiber behind it takes the lease over. What the holder does
+   when it ends at last touches neither the lease nor the mutex, which by
+   then are another fiber's. *)
+let test_mutex_is_given_back_when_the_lease_has_run_out =
   run_case
   @@ fun () ->
   let mutex = Mutex.create () in
   let shared = { owner = None } in
+  let sleeping = ref 0 in
+  let lifetime_passed, end_lifetime = Eio.Promise.create () in
+  let beside_the_holder = ref false in
+  let late_entered = ref false in
   Eio.Switch.run (fun sw ->
-    let holder = hold ~sw mutex (lease_of shared ~owner:"holder") in
-    shared.owner <- None;
-    let wait =
-      acquire_cancellably ~sw ~sleep:(frozen (ref 0)) mutex (lease_of shared ~owner:"waiter")
+    let overrunning =
+      hold
+        ~lease_ended:(fun () -> Eio.Promise.await lifetime_passed)
+        ~sw
+        mutex
+        (lease_of shared ~owner:"overrunning")
     in
-    check (option string) "the waiter took the lease over" (Some "waiter") shared.owner;
-    check bool "its body has not started" false !(wait.body_ran);
-    Eio.Cancel.cancel wait.context Requested_cancel;
-    check bool "the waiter was cancelled" true (Eio.Promise.await wait.was_cancelled);
-    check bool "its body did not run" false !(wait.body_ran);
-    check (option string) "the lease was given back" None shared.owner;
-    let_go holder);
+    let waiter =
+      Eio.Fiber.fork_promise ~sw (fun () ->
+        with_lease ~sleep:(frozen sleeping) mutex (lease_of shared ~owner:"waiter") (fun () ->
+          beside_the_holder := true))
+    in
+    check int "the waiter sleeps behind the holder" 1 !sleeping;
+    (* The lease runs out: its store no longer counts it, and the lifetime
+       the holder acquired it with has passed. *)
+    shared.owner <- None;
+    Eio.Promise.resolve end_lifetime ();
+    check bool "the waiter got the lease" true (Eio.Promise.await_exn waiter);
+    check bool "it ran while the holder was still inside" true !beside_the_holder;
+    let next = hold ~sw mutex (lease_of shared ~owner:"next") in
+    let_go overrunning;
+    check (option string) "the lease is still the next holder's" (Some "next") shared.owner;
+    check bool "the mutex is still the next holder's" false (mutex_is_free mutex);
+    let late =
+      Eio.Fiber.fork_promise ~sw (fun () ->
+        with_lease ~sleep:(frozen sleeping) mutex (lease_of shared ~owner:"late") (fun () ->
+          late_entered := true))
+    in
+    check int "a late fiber waits behind the next holder" 1 !sleeping;
+    check bool "it has not entered" false !late_entered;
+    let_go next;
+    check bool "the late fiber got the lease" true (Eio.Promise.await_exn late));
+  check (option string) "the lease is free" None shared.owner;
+  check bool "the mutex is free" true (mutex_is_free mutex)
+;;
+
+exception Work_failed
+
+let test_work_that_raises_frees_the_mutex =
+  run_case
+  @@ fun () ->
+  let mutex = Mutex.create () in
+  let shared = { owner = None } in
+  let lease = lease_of shared ~owner:"caller" in
+  (match with_lease ~sleep:(frozen (ref 0)) mutex lease (fun () -> raise Work_failed) with
+   | exception Work_failed -> ()
+   | true | false -> fail "the work that raised returned");
+  check (option string) "the lease is free" None shared.owner;
   check bool "the mutex is free" true (mutex_is_free mutex)
 ;;
 
 (* Two fibers take two leases in opposite orders. Neither second acquisition
-   can be given its lease while the other waits, so each spends its
-   attempts: the pair ends, and a fiber that could not get its second lease
-   is told so. *)
+   can be given its lease while the other waits, so each spends its sleeps:
+   the pair ends, and a fiber that could not get its second lease is told
+   so. *)
 let test_opposite_orders_end =
   run_case
   @@ fun () ->
   let first = Mutex.create (), { owner = None } in
   let second = Mutex.create (), { owner = None } in
-  let sleeps = ref 0 in
-  let sleep = instant sleeps in
+  let sleep = instant (ref []) in
   let both_hold, notify_both_hold = Eio.Promise.create () in
   let holding = ref 0 in
   let nested = ref [] in
@@ -357,19 +470,21 @@ let () =
       , [ test_case "takes a free lease at once" `Quick test_poll_takes_a_free_lease
         ; test_case "gives up after its attempts" `Quick test_poll_gives_up_after_its_attempts
         ] )
-    ; ( "behind a holder"
+    ; ( "in turn"
       , [ test_case "a release wakes the waiters in order" `Quick
             test_release_wakes_the_waiters_in_order
-        ; test_case "a waiter takes over a lease that ran out" `Quick
-            test_waiter_takes_over_a_lease_that_ran_out
-        ; test_case "a waiter is refused after its attempts" `Quick
-            test_waiter_is_refused_after_its_attempts
-        ; test_case "attempts made while waiting are not made again" `Quick
-            test_attempts_made_while_waiting_are_not_made_again
+        ; test_case "waiters leave a freed lease to the next in line" `Quick
+            test_waiters_leave_a_freed_lease_to_the_next_in_line
+        ; test_case "a waiter is refused after its sleeps" `Quick
+            test_waiter_is_refused_after_its_sleeps
+        ; test_case "sleeps slept while waiting are not slept again" `Quick
+            test_sleeps_slept_while_waiting_are_not_slept_again
         ; test_case "a cancelled waiter takes nothing" `Quick
             test_cancelled_waiter_takes_nothing
-        ; test_case "a waiter cancelled after a takeover gives the lease back" `Quick
-            test_waiter_cancelled_after_a_takeover_gives_the_lease_back
+        ; test_case "the mutex is given back when the lease has run out" `Quick
+            test_mutex_is_given_back_when_the_lease_has_run_out
+        ; test_case "work that raises frees the mutex" `Quick
+            test_work_that_raises_frees_the_mutex
         ; test_case "opposite orders end" `Quick test_opposite_orders_end
         ] )
     ]

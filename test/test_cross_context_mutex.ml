@@ -242,7 +242,7 @@ let test_bounded_wait_does_not_ask_on_a_free_lock () =
   let lock = Lock.create () in
   let asked = ref false in
   let result =
-    Lock.with_lock_until lock ~stop_waiting:(fun () -> asked := true) (fun () -> 5)
+    Lock.with_lock_until lock ~stop_waiting:(fun () -> asked := true) (fun ~give_back:_ -> 5)
   in
   Alcotest.(check (option int)) "callback ran" (Some 5) result;
   Alcotest.(check bool) "stop_waiting was not called" false !asked;
@@ -261,7 +261,7 @@ let test_bounded_wait_ends_when_told () =
       Lock.with_lock_until
         lock
         ~stop_waiting:(fun () -> Eio.Promise.await stop)
-        (fun () -> entered := true))
+        (fun ~give_back:_ -> entered := true))
   in
   Eio.Promise.resolve resolve_stop ();
   Alcotest.(check (option unit))
@@ -285,7 +285,7 @@ let test_bounded_wait_gets_the_lock_when_the_owner_leaves_first () =
       Lock.with_lock_until
         lock
         ~stop_waiting:(fun () -> Eio.Promise.await never)
-        (fun () -> 3))
+        (fun ~give_back:_ -> 3))
   in
   leave owner;
   Alcotest.(check (option int)) "callback ran" (Some 3) (Eio.Promise.await_exn waiter);
@@ -307,7 +307,7 @@ let test_bounded_wait_and_release_together_leave_the_lock_free () =
       Lock.with_lock_until
         lock
         ~stop_waiting:(fun () -> Eio.Promise.await stop)
-        (fun () -> entered := true))
+        (fun ~give_back:_ -> entered := true))
   in
   Eio.Promise.resolve owner.release ();
   Eio.Promise.resolve resolve_stop ();
@@ -342,7 +342,7 @@ let wait_cancellably ~sw lock =
             (Lock.with_lock_until
                lock
                ~stop_waiting:(fun () -> Eio.Promise.await never)
-               (fun () -> entered := true)
+               (fun ~give_back:_ -> entered := true)
              : unit option);
           Returned)
       with
@@ -409,7 +409,7 @@ let test_bounded_wait_that_raises_after_the_release_gives_the_lock_back () =
         ~stop_waiting:(fun () ->
           Eio.Promise.await stop;
           raise Wait_failed)
-        (fun () -> entered := true))
+        (fun ~give_back:_ -> entered := true))
   in
   Eio.Promise.resolve owner.release ();
   Eio.Promise.resolve resolve_stop ();
@@ -420,6 +420,73 @@ let test_bounded_wait_that_raises_after_the_release_gives_the_lock_back () =
   Eio.Promise.await owner.left;
   Alcotest.(check bool) "callback did not run" false !entered;
   Alcotest.(check bool) "lock is free" true (free_now lock)
+;;
+
+exception Callback_failed
+
+let no_wait () = Alcotest.fail "a free lock was waited for"
+
+let test_bounded_wait_callback_that_raises_releases_the_lock () =
+  Eio_main.run @@ fun _env ->
+  let lock = Lock.create () in
+  (match
+     Lock.with_lock_until lock ~stop_waiting:no_wait (fun ~give_back:_ ->
+       raise Callback_failed)
+   with
+   | exception Callback_failed -> ()
+   | Some () | None -> Alcotest.fail "the callback that raised returned");
+  Alcotest.(check bool) "lock is free" true (free_now lock)
+;;
+
+let test_bounded_wait_cancelled_callback_releases_the_lock () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let lock = Lock.create () in
+  let never, _ = Eio.Promise.create () in
+  let context, resolve_context = Eio.Promise.create () in
+  let holder =
+    Eio.Fiber.fork_promise ~sw (fun () ->
+      Eio.Cancel.sub (fun cancel_context ->
+        Lock.with_lock_until lock ~stop_waiting:no_wait (fun ~give_back:_ ->
+          Eio.Promise.resolve resolve_context cancel_context;
+          Eio.Promise.await never)))
+  in
+  let context = Eio.Promise.await context in
+  Alcotest.(check bool) "the callback holds the lock" false (free_now lock);
+  Eio.Cancel.cancel context Requested_cancel;
+  (match Eio.Promise.await holder with
+   | Error (Eio.Cancel.Cancelled _) -> ()
+   | Error exn -> Alcotest.failf "the callback raised %s" (Printexc.to_string exn)
+   | Ok (Some ()) | Ok None -> Alcotest.fail "the cancelled callback returned");
+  Alcotest.(check bool) "lock is free" true (free_now lock)
+;;
+
+(* The callback gives the lock back and goes on working. Another holder takes
+   the lock meanwhile, and the end of the callback leaves it with that
+   holder. *)
+let test_bounded_wait_gives_the_lock_back_before_its_callback_ends () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let lock = Lock.create () in
+  let gave_back, resolve_gave_back = Eio.Promise.create () in
+  let finish, resolve_finish = Eio.Promise.create () in
+  let early =
+    Eio.Fiber.fork_promise ~sw (fun () ->
+      Lock.with_lock_until lock ~stop_waiting:no_wait (fun ~give_back ->
+        give_back ();
+        give_back ();
+        Eio.Promise.resolve resolve_gave_back ();
+        Eio.Promise.await finish;
+        7))
+  in
+  Eio.Promise.await gave_back;
+  Alcotest.(check bool) "lock is free once given back" true (free_now lock);
+  let next = hold ~sw lock in
+  Eio.Promise.resolve resolve_finish ();
+  Alcotest.(check (option int)) "callback returned" (Some 7) (Eio.Promise.await_exn early);
+  Alcotest.(check bool) "the next holder still holds the lock" false (free_now lock);
+  leave next;
+  Alcotest.(check bool) "lock is free after the next holder leaves" true (free_now lock)
 ;;
 
 let () =
@@ -451,6 +518,12 @@ let () =
             test_bounded_wait_cancelled_leaves_the_lock_to_its_owner
         ; Alcotest.test_case "cancelled after the release gives the lock back" `Quick
             test_bounded_wait_cancelled_after_the_release_gives_the_lock_back
+        ; Alcotest.test_case "callback that raises releases the lock" `Quick
+            test_bounded_wait_callback_that_raises_releases_the_lock
+        ; Alcotest.test_case "cancelled callback releases the lock" `Quick
+            test_bounded_wait_cancelled_callback_releases_the_lock
+        ; Alcotest.test_case "lock given back before the callback ends" `Quick
+            test_bounded_wait_gives_the_lock_back_before_its_callback_ends
         ; Alcotest.test_case "raising after the release gives the lock back" `Quick
             test_bounded_wait_that_raises_after_the_release_gives_the_lock_back
         ] )

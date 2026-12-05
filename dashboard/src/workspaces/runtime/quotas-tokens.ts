@@ -1,0 +1,286 @@
+/**
+ * The tokens part of the Quotas overview: input by hour, stacked as cache
+ * reads, new input and input that cannot be divided; the day's totals; and
+ * the runtimes ranked by input. A table opens beside each chart.
+ */
+
+import { html } from 'htm/preact'
+import { useMemo, useState } from 'preact/hooks'
+import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
+import { formatTimestampKo } from '../../lib/format-time'
+import type { RuntimeMetrics24hSnapshot } from './quota-scope-view'
+import { readNotice, Section, TableToggle, type OverviewRead } from './quotas-overview-parts'
+import {
+  hourInput,
+  hourlyTokens,
+  rankRuntimesByInput,
+  tokenTotals,
+  type HourTokens,
+  type InputParts,
+  type RuntimeTokenRow,
+} from './quotas-tokens-model'
+import { formatCompactNumber, formatUsd } from './types'
+
+function count(value: number | null): string {
+  return value === null ? '보고 없음' : formatCompactNumber(value)
+}
+
+function pct(value: number | null): string {
+  return value === null ? '보고 없음' : `${Math.round(value)}%`
+}
+
+function hourLabel(startSec: number): string {
+  const start = new Date(startSec * 1000)
+  return `${String(start.getHours()).padStart(2, '0')}:00`
+}
+
+const CHART_HEIGHT = 120
+const CHART_TOP = 8
+const CHART_BOTTOM = 20
+const CHART_LEFT = 44
+const BAR_GAP = 2
+const RANK_BAR_HEIGHT = 8
+const X_LABEL_EVERY_HOURS = 6
+
+function niceCeiling(value: number): number {
+  if (value <= 0) return 1
+  const magnitude = 10 ** Math.floor(Math.log10(value))
+  for (const step of [1, 2, 2.5, 5, 10]) {
+    if (step * magnitude >= value) return step * magnitude
+  }
+  return 10 * magnitude
+}
+
+interface HoverHour {
+  readonly hour: HourTokens
+  /** The hovered bar's middle, in percent of the chart's width. */
+  readonly xPct: number
+}
+
+/** Beyond these, the tooltip opens away from the chart's edge. */
+const TIP_EDGE_PCT = 20
+
+function HourTooltip(props: { readonly hover: HoverHour; readonly bucketMinutes: number }) {
+  const { hour, xPct } = props.hover
+  const input = hourInput(hour)
+  const perMinute = hour.minutes > 0 ? input / hour.minutes : null
+  const end = hour.startSec + props.bucketMinutes * 60
+  const side = xPct < TIP_EDGE_PCT ? 'qo-tip-start' : xPct > 100 - TIP_EDGE_PCT ? 'qo-tip-end' : ''
+  return html`
+    <div class=${`qo-tip ${side}`} role="status" style=${{ left: `${xPct}%` }}>
+      <strong>${hourLabel(hour.startSec)}–${hourLabel(end)}${hour.minutes < props.bucketMinutes ? ` (${Math.round(hour.minutes)}분)` : ''}</strong>
+      <dl>
+        <dt>입력</dt><dd class="mono tnum">${formatCompactNumber(input)}</dd>
+        <dt><i class="qo-swatch qo-part-cache" aria-hidden="true"></i>캐시 읽기</dt><dd class="mono tnum">${formatCompactNumber(hour.cacheRead)}</dd>
+        <dt><i class="qo-swatch qo-part-fresh" aria-hidden="true"></i>새 입력</dt><dd class="mono tnum">${formatCompactNumber(hour.fresh)}</dd>
+        <dt><i class="qo-swatch qo-part-unsplit" aria-hidden="true"></i>나뉘지 않음</dt><dd class="mono tnum">${formatCompactNumber(hour.unsplit)}</dd>
+        <dt>출력</dt><dd class="mono tnum">${formatCompactNumber(hour.output)}</dd>
+        <dt>턴</dt><dd class="mono tnum">${hour.turns}</dd>
+        <dt>분당 입력</dt><dd class="mono tnum">${perMinute === null ? '—' : formatCompactNumber(perMinute)}</dd>
+      </dl>
+    </div>
+  `
+}
+
+function HourChart(props: { readonly hours: readonly HourTokens[]; readonly bucketMinutes: number }) {
+  const [hover, setHover] = useState<HoverHour | null>(null)
+  const width = 720
+  const plotWidth = width - CHART_LEFT
+  const plotHeight = CHART_HEIGHT - CHART_TOP - CHART_BOTTOM
+  const max = niceCeiling(props.hours.reduce((m, hour) => Math.max(m, hourInput(hour)), 0))
+  const slot = plotWidth / Math.max(props.hours.length, 1)
+  const barWidth = Math.max(slot - BAR_GAP, 1)
+  const y = (value: number) => CHART_TOP + plotHeight - (value / max) * plotHeight
+  const ticks = [0, max / 2, max]
+  return html`
+    <div class="qo-chart" onMouseLeave=${() => setHover(null)}>
+      <svg
+        viewBox=${`0 0 ${width} ${CHART_HEIGHT}`}
+        role="img"
+        aria-label="시간당 입력 토큰, 캐시 읽기·새 입력·나뉘지 않음으로 쌓음"
+        data-testid="qo-tokens-chart"
+      >
+        <defs>
+          <pattern id="qo-hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width="4" height="4" class="qo-part-unsplit-bg"></rect>
+            <line x1="0" y1="0" x2="0" y2="4" class="qo-hatch-line"></line>
+          </pattern>
+        </defs>
+        ${ticks.map((tick) => html`
+          <g key=${tick} class="qo-grid">
+            <line x1=${CHART_LEFT} x2=${width} y1=${y(tick)} y2=${y(tick)}></line>
+            <text x=${CHART_LEFT - 6} y=${y(tick) + 3} text-anchor="end">${formatCompactNumber(tick)}</text>
+          </g>
+        `)}
+        ${props.hours.map((hour, index) => {
+          const x = CHART_LEFT + index * slot + BAR_GAP / 2
+          const parts: readonly (readonly [string, number])[] = [
+            ['qo-part-cache', hour.cacheRead],
+            ['qo-part-fresh', hour.fresh],
+            ['qo-part-unsplit-fill', hour.unsplit],
+          ]
+          let base = 0
+          const label = new Date(hour.startSec * 1000).getHours() % X_LABEL_EVERY_HOURS === 0
+          return html`
+            <g key=${hour.startSec}>
+              ${parts.map(([cls, value]) => {
+                if (value <= 0) return null
+                const top = y(base + value)
+                const h = y(base) - top
+                base += value
+                return html`<rect class=${cls} x=${x} y=${top} width=${barWidth} height=${Math.max(h - (h > BAR_GAP ? BAR_GAP / 2 : 0), 0.5)}></rect>`
+              })}
+              ${label && html`<text class="qo-axis" x=${x + barWidth / 2} y=${CHART_HEIGHT - 6} text-anchor="middle">${hourLabel(hour.startSec)}</text>`}
+              <rect
+                class="qo-hit"
+                x=${CHART_LEFT + index * slot}
+                y=${CHART_TOP}
+                width=${slot}
+                height=${plotHeight}
+                onMouseEnter=${() => setHover({ hour, xPct: ((CHART_LEFT + index * slot + slot / 2) / width) * 100 })}
+              ></rect>
+            </g>
+          `
+        })}
+      </svg>
+      ${hover !== null && html`<${HourTooltip} hover=${hover} bucketMinutes=${props.bucketMinutes} />`}
+    </div>
+  `
+}
+
+function hourColumns(bucketMinutes: number): readonly DataTableColumn<HourTokens>[] {
+  return [
+    {
+      id: 'hour',
+      header: '시간',
+      accessor: (hour) => `${formatTimestampKo(hour.startSec)}${hour.minutes < bucketMinutes ? ` (${Math.round(hour.minutes)}분)` : ''}`,
+      sortable: true,
+      sortValue: (hour) => hour.startSec,
+    },
+    { id: 'input', header: '입력', accessor: (hour) => formatCompactNumber(hourInput(hour)), numeric: true, sortable: true, sortValue: hourInput },
+    { id: 'cache', header: '캐시 읽기', accessor: (hour) => formatCompactNumber(hour.cacheRead), numeric: true },
+    { id: 'fresh', header: '새 입력', accessor: (hour) => formatCompactNumber(hour.fresh), numeric: true },
+    { id: 'unsplit', header: '나뉘지 않음', accessor: (hour) => formatCompactNumber(hour.unsplit), numeric: true },
+    { id: 'output', header: '출력', accessor: (hour) => formatCompactNumber(hour.output), numeric: true },
+    { id: 'turns', header: '턴', accessor: (hour) => hour.turns, numeric: true },
+  ]
+}
+
+function PartsBar(props: { readonly parts: InputParts; readonly max: number }) {
+  const total = props.parts.cacheRead + props.parts.fresh + props.parts.unsplit
+  const width = props.max > 0 ? (total / props.max) * 100 : 0
+  return html`
+    <span class="qo-rank-track" aria-hidden="true">
+      <span class="qo-rank-bar" style=${{ width: `${width}%`, height: `${RANK_BAR_HEIGHT}px` }}>
+        ${total > 0 && html`
+          <span class="qo-part-cache" style=${{ flexGrow: props.parts.cacheRead }}></span>
+          <span class="qo-part-fresh" style=${{ flexGrow: props.parts.fresh }}></span>
+          <span class="qo-part-unsplit-fill" style=${{ flexGrow: props.parts.unsplit }}></span>
+        `}
+      </span>
+    </span>
+  `
+}
+
+function RuntimeRankRow(props: { readonly row: RuntimeTokenRow; readonly max: number }) {
+  const { row } = props
+  return html`
+    <div class="qo-rank" role="listitem" data-testid=${`qo-runtime-${row.runtimeId}`}>
+      <span class="qo-rank-name mono" title=${row.runtimeId}>${row.runtimeId}</span>
+      <${PartsBar} parts=${row.parts} max=${props.max} />
+      <span class="qo-rank-text mono tnum">
+        ${count(row.input)} · 턴 ${row.turns}${row.cacheHitPct !== null ? ` · 캐시 ${pct(row.cacheHitPct)}` : ''}${row.errors > 0 ? ` · 오류 ${row.errors}` : ''}
+      </span>
+    </div>
+  `
+}
+
+function runtimeColumns(): readonly DataTableColumn<RuntimeTokenRow>[] {
+  return [
+    { id: 'runtime', header: '런타임', accessor: (row) => row.runtimeId, sortable: true },
+    { id: 'input', header: '입력', accessor: (row) => count(row.input), numeric: true, sortable: true, sortValue: (row) => row.input ?? -1 },
+    { id: 'cache', header: '캐시 히트', accessor: (row) => pct(row.cacheHitPct), numeric: true, sortable: true, sortValue: (row) => row.cacheHitPct ?? -1 },
+    { id: 'output', header: '출력', accessor: (row) => count(row.output), numeric: true, sortable: true, sortValue: (row) => row.output ?? -1 },
+    { id: 'turns', header: '턴', accessor: (row) => row.turns, numeric: true, sortable: true },
+    { id: 'readings', header: '요청', accessor: (row) => row.readings, numeric: true, sortable: true },
+    { id: 'errors', header: '오류', accessor: (row) => row.errors, numeric: true, sortable: true },
+  ]
+}
+
+function TokensBody(props: { readonly metrics: Extract<RuntimeMetrics24hSnapshot, { state: 'ready' }> }) {
+  const [table, setTable] = useState(false)
+  const [restOpen, setRestOpen] = useState(false)
+  const hours = useMemo(() => hourlyTokens(props.metrics), [props.metrics])
+  const ranks = useMemo(() => rankRuntimesByInput(props.metrics.runtimes), [props.metrics])
+  const undivided = hours.kind === 'hours' ? hours.hours.reduce((n, hour) => n + hour.undividedRuntimes, 0) : 0
+  return html`
+    <div class="qo-legend" aria-label="막대 범례">
+      <span><i class="qo-swatch qo-part-cache" aria-hidden="true"></i>캐시 읽기</span>
+      <span><i class="qo-swatch qo-part-fresh" aria-hidden="true"></i>새 입력</span>
+      <span><i class="qo-swatch qo-part-unsplit" aria-hidden="true"></i>나뉘지 않음 (캐시를 보고하지 않음)</span>
+      <${TableToggle} open=${table} onToggle=${() => setTable(!table)} testId="qo-tokens-table-toggle" />
+    </div>
+    ${hours.kind === 'hours'
+      ? html`<${HourChart} hours=${hours.hours} bucketMinutes=${hours.bucketMinutes} />`
+      : html`<p class="qo-note">이 서버는 시간당 기록을 보내지 않아요.</p>`}
+    ${hours.kind === 'hours' && table && html`
+      <${DataTable}
+        caption="시간당 토큰"
+        data=${hours.hours}
+        getRowId=${(hour: HourTokens) => String(hour.startSec)}
+        columns=${hourColumns(hours.bucketMinutes)}
+        initialSort=${{ id: 'hour', desc: true }}
+      />
+    `}
+    ${undivided > 0 && html`<p class="qo-note">캐시 읽기가 입력보다 많다고 보고해 나누지 못한 기록 ${undivided}건은 나뉘지 않음에 넣었어요.</p>`}
+    ${hours.kind === 'hours' && hours.outside > 0 && html`<p class="qo-note">창 밖 시간의 기록 ${hours.outside}건은 그리지 않았어요.</p>`}
+    ${props.metrics.unattributedEntries > 0 && html`<p class="qo-note">런타임을 확인할 수 없는 기록 ${props.metrics.unattributedEntries}건은 런타임별 목록에 없어요.</p>`}
+    ${ranks.top.length > 0 && html`
+      <div class="qo-ranks" role="list" aria-label="런타임별 입력">
+        ${ranks.top.map((row) => html`<${RuntimeRankRow} key=${row.runtimeId} row=${row} max=${ranks.maxInput} />`)}
+        ${restOpen && ranks.rest.map((row) => html`<${RuntimeRankRow} key=${row.runtimeId} row=${row} max=${ranks.maxInput} />`)}
+      </div>
+      ${ranks.rest.length > 0 && html`
+        <button type="button" class="qo-table-toggle" aria-expanded=${restOpen} data-testid="qo-runtime-rest"
+          onClick=${() => setRestOpen(!restOpen)}>${restOpen ? '접기' : `나머지 ${ranks.rest.length}개`}</button>
+      `}
+    `}
+    ${table && ranks.top.length > 0 && html`
+      <${DataTable}
+        caption="런타임별 토큰"
+        data=${[...ranks.top, ...ranks.rest]}
+        getRowId=${(row: RuntimeTokenRow) => row.runtimeId}
+        columns=${runtimeColumns()}
+        initialSort=${{ id: 'input', desc: true }}
+      />
+    `}
+  `
+}
+
+export function TokensSection(props: { readonly metrics: OverviewRead<RuntimeMetrics24hSnapshot> }) {
+  const read = props.metrics
+  // The limits part already says who may read the operator's records.
+  if (read.kind === 'admin_only') return null
+  if (read.kind !== 'ready') {
+    return html`<${Section} title="토큰 · 24시간" testId="qo-tokens">${readNotice(read)}<//>`
+  }
+  const metrics = read.data
+  if (metrics.state !== 'ready') {
+    return html`<${Section} title="토큰 · 24시간" testId="qo-tokens"><p class="qo-note">${metrics.reason}</p><//>`
+  }
+  const totals = tokenTotals(metrics.runtimes)
+  const cost = metrics.runtimes.reduce<number | null>(
+    (sum, row) => (row.total_cost_usd === null ? sum : (sum ?? 0) + row.total_cost_usd),
+    null,
+  )
+  return html`
+    <${Section} title="토큰 · 24시간" testId="qo-tokens"
+      aside=${html`
+        <span class="qo-totals mono tnum" data-testid="qo-token-totals">
+          입력 ${count(totals.input)} · 캐시 히트 ${pct(totals.cacheHitPct)} · 출력 ${count(totals.output)} · 턴 ${totals.turns}${cost !== null ? ` · 비용 ${formatUsd(cost)}` : ''}
+        </span>
+      `}>
+      <${TokensBody} metrics=${metrics} />
+    <//>
+  `
+}

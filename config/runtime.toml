@@ -1666,6 +1666,16 @@ trigger_policy = "mention_or_thread"
 [board]
 moderators = ["e-masc-the-leader"]
 
+# 운영자 Keeper 의 기록을 Admin 세션 말고 누가 읽는지 정한다. 채팅, 추론, 도구 인자와
+# 결과, raw trace 가 든다.
+# "admins": Admin 세션만 읽는다.
+# "everyone": CanReadState 를 가진 자격이 모두 원문까지 읽는다. Member, 서비스 자격,
+#   Read_state 범위가 있는 PAT 가 든다. 도구 결과에 섞인 비밀값도 보인다.
+#   턴 보내기와 멈추기는 그대로 Admin 세션만 한다.
+# 이 절이 없는 설치는 바이너리에 든 이 값을 읽는다. 둘 말고 다른 값이면 runtime 설정을 싣지 못한다.
+[keeper_readers]
+operator_keepers = "admins"
+
 # ── Fusion 패널+심판 심의 ────────────────────────────────────────────
 # masc_fusion 도구의 out-of-band 심의 루프 설정. 이 seed 는 기본으로 켠다.
 # [fusion] 섹션이 없거나 enabled=false면 masc_fusion 호출은 게이트에서

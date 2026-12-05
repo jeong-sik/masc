@@ -796,6 +796,12 @@ val source_config : unit -> Runtime_schema.config option
     that exact snapshot after reload or restore. Declaration order is preserved
     and does not select a reader, confer priority, or probe an executable. *)
 
+(** [\[keeper_readers\] operator_keepers] of {!source_config}: who reads an
+    Operator Keeper's private records besides an Admin session (RFC
+    keeper-events-reach-their-readers D6). [None] while no configuration is
+    published; a reader treats that as no one besides an Admin session. *)
+val operator_keeper_readers : unit -> Runtime_keeper_readers.operator_keepers option
+
 val lsp_servers : unit -> Lsp_process_manager.language -> string * string list
 (** [\[lsp.servers\]] applied over the client's own table: the command that
     starts a language's server, the operator's where one was written for that

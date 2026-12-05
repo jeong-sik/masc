@@ -164,6 +164,19 @@ describe('remaining limits', () => {
     expect(view.notes).toEqual([])
   })
 
+  it('names a window by its length, and adds its limit id only beside a window of the same length', () => {
+    const view = limitView([
+      scope('a', { windows: [
+        window({ limit_id: '5h' }),
+        window({ window: { kind: 'seven_day' }, limit_id: '7d', utilization: { unit: 'percent', value: 10 } }),
+        window({ window: { kind: 'seven_day' }, limit_id: '7d_opus', utilization: { unit: 'percent', value: 20 } }),
+        window({ window: { kind: 'provider_label', label: 'balance' }, limit_id: 'balance', utilization: { unit: 'credit_balance', currency: 'USD', total: null, remaining: 3 } }),
+      ] }),
+    ], NOW)
+    expect(view.bars.map((b) => b.window)).toEqual(['5시간', '7일 (7d_opus)', '7일 (7d)'])
+    expect(view.notes.map((n) => n.window)).toEqual(['balance'])
+  })
+
   it('says in words every window it does not draw as a bar', () => {
     const view = limitView([
       scope('a', { windows: [

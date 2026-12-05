@@ -135,9 +135,12 @@ export function windowLengthLabel(kind: ProviderUsageWindowKind): string {
   }
 }
 
-function windowLabel(window: ProviderUsageWindow): string {
+/** A window by its length. Its limit id joins the length only to tell it
+ *  apart from another window of the same account and the same length. */
+function windowLabel(window: ProviderUsageWindow, accountWindows: readonly ProviderUsageWindow[]): string {
   const length = windowLengthLabel(window.window)
-  return window.limit_id === null ? length : `${length} (${window.limit_id})`
+  const sameLength = accountWindows.filter((other) => windowLengthLabel(other.window) === length).length
+  return window.limit_id === null || sameLength < 2 ? length : `${length} (${window.limit_id})`
 }
 
 /** The kind of credential, without where it lives: the place is in the
@@ -280,12 +283,12 @@ export function limitView(scopes: readonly ProviderUsageScope[], nowUnix: number
         bars.push({
           scopeId: scope.scope_id,
           account,
-          window: windowLabel(window),
+          window: windowLabel(window, scope.windows),
           remainingPct: bar.remainingPct,
           resetsAt: window.resets_at,
         })
       } else {
-        notes.push({ scopeId: scope.scope_id, account, window: windowLabel(window), text: noteText(window, nowUnix) })
+        notes.push({ scopeId: scope.scope_id, account, window: windowLabel(window, scope.windows), text: noteText(window, nowUnix) })
       }
     }
   }

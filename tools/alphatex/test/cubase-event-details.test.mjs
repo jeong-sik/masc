@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { inspectCubaseProject } from '../studio-web/cubase-project.mjs'
-import { curveAt, eventGain } from '../studio-web/cubase-event-details.mjs'
+import { curveAt, eventGain, stacked } from '../studio-web/cubase-event-details.mjs'
 import { arrangeView, cubaseTrackColor, eventName } from '../studio-web/cubase-arrange.mjs'
 import { Reader, UnreadableLayout, archiveReader, byteClaims } from '../studio-web/cubase-archive.mjs'
 import { cubaseProject, defaultEventColors, float, string, uint } from './cubase-fixture.mjs'
@@ -22,7 +22,7 @@ for (const width of [4, 8]) {
     const [lead, plain] = result.tracks[0].events
     assert.deepEqual({ ...lead, clip: undefined }, {
       type: 'audio', start: 0, length: second, offset: 0, muted: true, clip: undefined, name: 'Lead', volume: 0.5,
-      fadeIn: { length: 4800, points: fadeIn }, fadeOut: { length: 2400, points: fadeOut }, colorIndex: 2,
+      fadeIn: { length: 4800, points: fadeIn }, fadeOut: { length: 2400, points: fadeOut }, colorIndex: 2, layer: -1,
     })
     assert.deepEqual([plain.muted, plain.name, plain.volume, plain.fadeIn, plain.fadeOut, 'colorIndex' in plain], [false, '', 1, null, null, false])
     assert.equal(result.eventColors.length, 16)
@@ -410,6 +410,26 @@ test('draws no part of a fade under a later event, nor a fade under two pixels',
   assert.ok(Math.abs(fadeIn[0][0] - laterEnd) <= 1.5, JSON.stringify([fadeIn[0], laterEnd]))
   const tiny = song(4, {}, audioTrack(w => [() => w.audio(0, 4 * second, 0, () => w.clip('A', 'a.wav'), { fadeIn: [[0, 0], [1, 1]] })]))
   assert.equal(paintCalls(tiny).path.length, 0)
+})
+
+test('an event keeps its layer, and the one on the higher layer is drawn over the other', () => {
+  // The first event lies on a higher layer, as after Cubase's Move to Front,
+  // so it is drawn last though the second comes later in the list.
+  const fronted = song(4, {}, audioTrack(w => [
+    () => w.audio(0, 2 * second, 0, () => w.clip('A', 'a.wav'), { layer: 0 }),
+    () => w.audio(480, second, 0, () => w.clip('B', 'b.wav')),
+  ]))
+  assert.deepEqual(fronted.tracks[0].events.map(e => e.layer), [0, -1])
+  const { boxes } = paintCalls(fronted)
+  assert.ok(boxes[0][0] > boxes[1][0], JSON.stringify(boxes))
+  // On one layer the later event lies over the earlier.
+  const listed = song(4, {}, audioTrack(w => [
+    () => w.audio(0, 2 * second, 0, () => w.clip('A', 'a.wav')),
+    () => w.audio(480, second, 0, () => w.clip('B', 'b.wav')),
+  ]))
+  const order = paintCalls(listed).boxes
+  assert.ok(order[0][0] < order[1][0], JSON.stringify(order))
+  assert.deepEqual(stacked([{ layer: 2 }, { layer: -1 }, {}, { layer: 2 }]).map(e => e.layer), [-1, undefined, 2, 2])
 })
 
 test('refuses a claim on any byte already taken, not only its first', () => {

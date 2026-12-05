@@ -7,7 +7,7 @@ import { trackColor } from './piano-roll.mjs'
 import { AudioFileError, filePeaks, indexFiles, matchClipFile, matchesClipRate, peakBetween } from './cubase-audio.mjs'
 import { decodeSummary, encodeSummary, peaksSummary, summaryPeaks } from './cubase-wave-summary.mjs'
 import { noteName, pitchRange } from './cubase-midi.mjs'
-import { curveAt, eventGain } from './cubase-event-details.mjs'
+import { curveAt, eventGain, stacked } from './cubase-event-details.mjs'
 
 const RULER = 28
 const ROW = 46
@@ -355,8 +355,10 @@ export function arrangeView(host, palette) {
     // audio part holds, which lie on the part. A shared audio part's events
     // are the same objects in every copy, so a box is kept by its row entry
     // and the event's place in the part.
+    // Events are drawn bottom first, so the one that sounds lies on top.
+    const drawn = stacked(row.events, item => item.event)
     const boxes = [], boxOf = new Map()
-    for (const item of row.events) {
+    for (const item of drawn) {
       const { event, start, end: stop } = item
       if (event.type === 'marker' || event.type === 'range') continue
       const x = start * scale - left, w = stop === null ? 2 : Math.max(2, (stop - start) * scale)
@@ -365,7 +367,8 @@ export function arrangeView(host, palette) {
       boxOf.set(item, box)
       boxes.push(box)
       if (event.type !== 'audio-part') continue
-      for (const inner of event.events) {
+      box.events = stacked(event.events)
+      for (const inner of box.events) {
         const at = start - event.offset + inner.start, end = eventSpan({ ...inner, start: at }, doc.tempo).end
         const own = { at, a: Math.max(box.a, Math.floor(at * scale - left)), b: end === null ? box.a : Math.min(box.b, Math.ceil(end * scale - left)) }
         box.inner.push(own)
@@ -373,7 +376,7 @@ export function arrangeView(host, palette) {
       }
     }
     shownSpans(boxes, width).forEach((spans, i) => { boxes[i].spans = spans })
-    for (const item of row.events) {
+    for (const item of drawn) {
       const { event, start, end: stop, next } = item
       const x = start * scale - left
       if (event.type === 'marker' || event.type === 'range') {
@@ -409,7 +412,7 @@ export function arrangeView(host, palette) {
       // An audio part holds audio events placed in its own time, from its
       // offset; Cubase shows their waves inside the part.
       if (event.type === 'audio-part') {
-        event.events.forEach((inner, i) => {
+        box.events.forEach((inner, i) => {
           const muted = event.muted || inner.muted
           paintWave(ctx, muted ? colors.secondary : colorOf(inner), row, inner, box.inner[i].at, box.inner[i].spans, left)
           paintFades(ctx, colors.ink, row, inner, box.inner[i].at, box.inner[i].spans, left)

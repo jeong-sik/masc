@@ -42,13 +42,14 @@ async function project(t, tracks) {
   return { root, id: made.id, dir }
 }
 
-test('only the top of overlapping events sounds, a muted event covers nothing, and volume and fades scale it', async t => {
+test('only the top of overlapping events sounds, a muted one on top silences what lies under it, and volume and fades scale it', async t => {
   const { root, id } = await project(t, [
     (w, clip) => w.track('MAudioTrackEvent', 'Vox', [
       () => w.audio(0, second, 0, clip(w, 'loud.wav')),
       () => w.audio(480, half, 0, clip(w, 'quiet.wav')),
       () => w.audio(960, half, 0, clip(w, 'quiet.wav'), { muted: true }),
-      // Later, so on top, but muted: the loud event under it still sounds.
+      // Later, so on top, and muted: the loud event under it is silenced, as
+      // in a Cubase mixdown.
       () => w.audio(0, half, 0, clip(w, 'quiet.wav'), { muted: true }),
     ]),
     (w, clip) => w.track('MAudioTrackEvent', 'Gain', [
@@ -56,7 +57,7 @@ test('only the top of overlapping events sounds, a muted event covers nothing, a
     ]),
   ])
   const vox = await levels(root, id, 0, 0, 1440, 3)
-  assert.deepEqual(vox.columns, [{ tick: 0, peak_db: -6, rms_db: -6 }, { tick: 480, peak_db: -18.1, rms_db: -18.1 }, { tick: 960, peak_db: null, rms_db: null }])
+  assert.deepEqual(vox.columns, [{ tick: 0, peak_db: null, rms_db: null }, { tick: 480, peak_db: -18.1, rms_db: -18.1 }, { tick: 960, peak_db: null, rms_db: null }])
   assert.deepEqual([vox.track, vox.unread], [{ index: 0, name: 'Vox', kind: 'Audio' }, []])
   // Half volume is -6 dB. Over a linear fade-in the peak is near its end,
   // at -12.04 dB; a steady tone's blocks keep their first frame, the last of
@@ -64,6 +65,29 @@ test('only the top of overlapping events sounds, a muted event covers nothing, a
   // 1/sqrt(3) of full: -12.04 - 4.77 = -16.81 dB.
   const gain = await levels(root, id, 1, 0, 960, 2)
   assert.deepEqual(gain.columns.map(c => [c.peak_db, c.rms_db]), [[-12.2, -16.8], [-12, -12]])
+})
+
+test('the layer Cubase keeps for an event decides which overlapping one sounds, before its place in the list', async t => {
+  // Moved to the back, the later event holds a lower layer than the first;
+  // moved to the front, a higher one.
+  const take = (layer) => (w, clip) => w.track('MAudioTrackEvent', 'Vox', [
+    () => w.audio(0, second, 0, clip(w, 'loud.wav'), { layer: -1 }),
+    () => w.audio(0, second, 0, clip(w, 'quiet.wav'), { layer }),
+  ])
+  // Inside an audio part its events are stacked the same way.
+  const part = (w, clip) => w.track('MAudioTrackEvent', 'Part', [() => w.a.object('MAudioPartEvent', () => {
+    w.place(0, 960)
+    w.a.object('MAudioPart', () => {
+      w.a.put(string('Takes'), uint(0))
+      w.a.ref(w.conductor.tempo)
+      w.a.ref(w.conductor.signatures)
+      w.a.put(uint(2))
+      w.audio(0, second, 0, clip(w, 'quiet.wav'), { layer: 3 })
+      w.audio(0, second, 0, clip(w, 'loud.wav'), { layer: 1 })
+    })
+  })])
+  const { root, id } = await project(t, [take(-2), take(0), take(-1), part])
+  assert.deepEqual(await Promise.all([0, 1, 2, 3].map(async track => peaks(await levels(root, id, track, 0, 960, 1))[0])), [-6, -18.1, -18.1, -18.1])
 })
 
 test('an audio part plays its events only within its window, and a muted part or event in it plays none', async t => {

@@ -87,7 +87,7 @@ export function cubaseProject(width, { tempo = [[120, 0, 0, 0]], signatures = [[
   // its start. `odd` writes what Cubase would not: `fadeIn` and `fadeOut`
   // class names, the `curve` class, a fade `range` of [low, length, bottom,
   // top], or the `volumeCurve` class.
-  function eventTail({ name = '', volume = 1, fadeIn = null, fadeOut = null, color, next, previous, odd = {} }) {
+  function eventTail({ name = '', volume = 1, fadeIn = null, fadeOut = null, color, next, previous, layer = -1, odd = {} }) {
     const attributes = [
       ...(color === undefined ? [] : [() => a.put(Buffer.from('braF'), uint(1, 2), uint(color, 8))]),
       ...(next ? [() => { a.put(Buffer.from('tNFC'), uint(0x92, 2)); next() }] : []),
@@ -95,7 +95,7 @@ export function cubaseProject(width, { tempo = [[120, 0, 0, 0]], signatures = [[
     ]
     a.put(uint(attributes.length))
     for (const write of attributes) write()
-    a.put(uint(0xffffffff))
+    a.put(uint(layer >>> 0))
     for (const [type, points] of [[odd.fadeIn ?? 'MFadeIn', fadeIn], [odd.fadeOut ?? 'MFadeOut', fadeOut]]) {
       if (!points) { a.none(); continue }
       a.object(type, () => {

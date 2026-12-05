@@ -1,7 +1,7 @@
 // What one Cubase track plays over a range of ticks, as a level per column,
 // read from the waveform summaries of its audio files. A Keeper reads it as
 // numbers: where the beats fall, where it is silent, where it grows louder.
-import { eventGain } from './studio-web/cubase-event-details.mjs'
+import { eventGain, stackLayer } from './studio-web/cubase-event-details.mjs'
 import { inspectCubaseProject } from './studio-web/cubase-project.mjs'
 import { secondsAtTick, tickAtSeconds } from './studio-web/cubase-timeline.mjs'
 import { decodeSummary, summaryFrames } from './studio-web/cubase-wave-summary.mjs'
@@ -15,25 +15,30 @@ const decibels = value => value > 0 ? Math.round(200 * Math.log10(value)) / 10 :
 const clipKey = clip => clip.folder + '\0' + clip.file + '\0' + clip.secondsPerSample
 
 // The audio a track plays: its audio events and, within each audio part's
-// window, the events inside it, in the order they lie on top of each other
-// (later on top, as Studio draws them). A muted event or part plays nothing
-// and covers nothing.
+// window, the events inside it, in the order they lie on top of each other:
+// by layer, then by place in the list, a later one higher. Only the top one
+// sounds. A muted event, or one in a muted part, sounds nothing and still
+// covers what lies under it, as Cubase plays it: with a muted event moved
+// over another, a mixdown is silent there.
 export function playedAudio(track, tempo) {
   const played = []
-  const add = (event, at, window) => {
+  const add = (event, at, window, order, silent) => {
     const end = tickAtSeconds(tempo, secondsAtTick(tempo, at) + event.length * event.clip.secondsPerSample)
     const from = Math.max(at, window.from), to = Math.min(end, window.to)
-    if (to > from) played.push({ event, at, from, to })
+    if (to > from) played.push({ event, at, from, to, order, silent })
   }
-  for (const event of track.events) {
-    if (event.muted) continue
-    if (event.type === 'audio') add(event, event.start, { from: -Infinity, to: Infinity })
+  track.events.forEach((event, index) => {
+    const outer = [stackLayer(event), index]
+    if (event.type === 'audio') add(event, event.start, { from: -Infinity, to: Infinity }, [...outer, 0, 0], event.muted)
     if (event.type === 'audio-part') {
       const window = { from: event.start, to: event.start + event.length }
-      for (const inner of event.events) if (!inner.muted) add(inner, event.start - event.offset + inner.start, window)
+      event.events.forEach((inner, i) => add(inner, event.start - event.offset + inner.start, window,
+        [...outer, stackLayer(inner), i], event.muted || inner.muted))
     }
-  }
-  return played
+  })
+  // Bottom first, as soundingSpans takes a later one as higher.
+  const below = (a, b) => a.order.findIndex((v, i) => v !== b.order[i])
+  return played.sort((a, b) => { const i = below(a, b); return i === -1 ? 0 : a.order[i] - b.order[i] })
 }
 
 // The spans of [start, end) where one event sounds, the top one of those
@@ -130,7 +135,8 @@ export function trackLevels(spans, tempo, { start, end, columns }, summaryOf) {
     while (s < spans.length && spans[s].to <= a) s++
     let peak = 0, energy = 0, unread = false
     for (let i = s; i < spans.length && spans[i].from < b; i++) {
-      const { played: { event, at }, from, to } = spans[i]
+      const { played: { event, at, silent }, from, to } = spans[i]
+      if (silent) continue
       const summary = summaryOf(event.clip)
       if (!summary || event.volume === undefined) { unread = true; continue }
       const origin = seconds(at), period = event.clip.secondsPerSample
@@ -161,7 +167,8 @@ export async function cubaseTrackLevels(original, request, summaryFor) {
   const spans = soundingSpans(playedAudio(track, doc.tempo), start, end)
   const summaries = new Map(), unread = new Map()
   let made = false
-  for (const { played: { event } } of spans) {
+  for (const { played: { event, silent } } of spans) {
+    if (silent) continue
     const key = clipKey(event.clip)
     if (event.volume === undefined) unread.set(key + '\0details', { file: event.clip.file, status: 'details' })
     if (summaries.has(key)) continue

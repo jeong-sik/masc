@@ -3,7 +3,7 @@ rfc: "a-person-is-narrowed-inside-their-role"
 title: "사람의 권한은 역할 안에서 좁힌다"
 status: Draft
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-06
 author: claude
 related: ["keeper-events-reach-their-readers"]
 ---
@@ -32,6 +32,7 @@ related: ["keeper-events-reach-their-readers"]
 - **[사실]** runtime 층은 이미 "모든 출처는 좁히기만 한다" 는 규칙으로 계산한다(`lib/auth/authz_decision.ml` `within_limits`). AWS 의 권한 경계(permission boundary)와 같은 모양이다.
 - **[사실]** 남에게 runtime 을 쓰게 하는 `Runtime_grant.Delegated` 는 판단 함수만 읽는다. 만드는 코드는 없다. 만들어지는 grant 는 주인 자신의 `Self` 뿐이다(`lib/auth/authz_keeper_turn.ml:89`).
 - **[결정]** 권한 묶음은 역할 위로 더 주지 않고 역할 안에서 좁히기만 한다(운영자, 12-05).
+- **[결정]** 한 사람에 묶음은 하나다. `Delegated` grant 는 runtime 주인만 준다. 운영자 Keeper 를 사람별로 가르는 축은 두지 않는다. 묶음의 channel 은 늘 전부이고 화면에 보이지 않는다(운영자, 12-06, §8).
 - **[제안]** 권한 묶음(`Permission_set`)은 권한의 부분집합 하나와 `Authorization_scope` 하나를 담는다. Admin 이 만들고 사람에게 붙인다. 묶음이 없는 사람은 지금과 똑같다.
 - **[제안]** 도구 층은 `역할의 권한 ∩ 묶음의 권한` 으로, runtime 층은 지금의 교집합에 묶음의 범위를 하나 더 넣어 판단한다. 새 판단 함수를 만들지 않는다.
 - **[제안]** 사람별 모델 제한은 두 가지를 붙여 만든다. 하나는 묶음 범위의 `runtimes` 이고, 다른 하나는 Admin·runtime 주인이 `Delegated` grant 를 주는 길이다.
@@ -90,7 +91,7 @@ module Permission_set : sig
     { id : Permission_set_id.t
     ; name : Permission_set_name.t      (* 화면에 보이는 이름. 설치 안에서 하나 *)
     ; permissions : Permission.Set.t    (* 권한 10개의 부분집합 *)
-    ; scope : Authorization_scope.t     (* runtimes × channels × allowed_effects *)
+    ; scope : Authorization_scope.t     (* runtimes × channels × allowed_effects; channels 는 늘 All *)
     }
 end
 ```
@@ -100,7 +101,7 @@ end
 
 ### 2.2 붙이기
 
-- 한 사람에게 묶음은 많아야 하나다. AWS 의 권한 경계도 사용자마다 하나다. 여럿을 붙이면 교집합인지 합집합인지 사람이 헷갈린다.
+- 한 사람에게 묶음은 많아야 하나다(운영자 결정, 12-06). AWS 의 권한 경계도 사용자마다 하나다. 여럿을 붙이면 교집합인지 합집합인지 사람이 헷갈린다.
 - 같은 묶음을 여러 사람에게 붙인다. 이것이 "그룹" 의 쓰임을 대신한다.
 - Admin 에게는 붙이지 않는다. Admin 을 좁히고 싶으면 관리자를 거두고 Member 로 붙인다. 마지막 Admin 이 스스로 갇히는 길을 만들지 않으려는 것이다.
 - Player 는 권한이 `CanPlayMachine` 하나라 좁힐 것이 없다. 붙이기를 거절한다.
@@ -133,7 +134,7 @@ end
 
 - **묶음의 `scope.runtimes`**: 이 사람이 쓸 수 있는 runtime 을 좁힌다. 자기 runtime 도 포함해서 좁힌다.
 - **`Delegated` grant**: 이 사람이 남의 runtime 을 쓰게 한다. 판단은 이미 읽는다. 만드는 쪽만 없다.
-  - 주는 사람: runtime 주인, 또는 Admin.
+  - 주는 사람: runtime 주인만(운영자 결정, 12-06). Admin 도 자기 runtime 만 남에게 준다. 남의 runtime 을 주면 주인이 모르는 사이에 주인의 구독 사용량이 남에게 쓰이기 때문이다.
   - 담는 것: grantee, `allowed_effects`, 만료(없으면 거둘 때까지).
   - 거두기: 지금의 `Revocation` 기록(`Subject.Grant`)으로 거둔다.
   - API: `POST /api/v1/auth/runtimes/<id>/grants`, `DELETE …/grants/<grant_id>`.
@@ -141,13 +142,13 @@ end
 ### 3.2 Keeper
 
 - 자기 Keeper 는 지금처럼 주인이 쓴다. 묶음이 그 Keeper 턴의 runtime·effect 를 좁힌다(§2.3).
-- 운영자 Keeper 를 누가 읽는지는 지금 설치 전체에 한 값(#57302)이다. 사람별로 가르려면 범위에 축이 하나 더 필요하다(`keepers`). 이 RFC 는 그 축을 더하지 않는다. 묶음의 `CanReadState` 를 빼면 운영자 Keeper 를 포함한 상태 읽기가 막히는 것으로 충분한지 먼저 본다(열린 질문 Q3).
+- 운영자 Keeper 를 누가 읽는지는 지금 설치 전체에 한 값(#57302)이다. 사람별로 가르려면 범위에 축이 하나 더 필요하다(`keepers`). 이 RFC 는 그 축을 더하지 않는다(운영자 결정, 12-06). 묶음에서 `CanReadState` 를 빼면 운영자 Keeper 를 포함한 상태 읽기가 막힌다. 특정 Keeper 만 골라 열어야 하는 쓰임이 생기면 그때 축을 더한다.
 
 ## 4. 보기
 
 L1 이 이 RFC 보다 먼저 들어간다. 지금 판단을 그대로 보여 준다.
 
-- `GET /api/v1/auth/members/<id>/access` (Admin): 역할, 실제 권한 목록, 권한마다 쓸 수 있는 도구 수, 가진 runtime grant(주인·effect·만료), 가진 Keeper, PAT 개수.
+- `GET /api/v1/auth/members/<id>/access` (Admin, #57355): 역할, 행동할 수 있는지(`acts`), 권한 10개마다 역할이 가졌는지와 그 권한이 필요한 도구 이름, 가진 runtime 과 Self grant 의 effect, 가진 Keeper, 열린 PAT 수.
 - `GET /api/v1/auth/members/<id>/access?tool=<name>`: 그 도구를 쓸 수 있는지와 이유. 답은 실제 판단 함수(`Auth.authorize_tool_for_principal`)가 낸다. 화면이 따로 계산하지 않는다.
 - 묶음이 들어오면(L3) 같은 답에 붙은 묶음과, 묶음이 자른 권한을 더한다.
 
@@ -180,12 +181,14 @@ L1 이 이 RFC 보다 먼저 들어간다. 지금 판단을 그대로 보여 준
 - 새 상태를 더하는 조건: "없으면 durable truth 가 손상될 때만." 묶음과 붙이기는 권한을 정하는 사실이다. 메모리에만 두면 재시작한 뒤 좁혔던 사람이 다시 넓어진다. 그래서 authz 로그에 둔다.
 - "가시성은 authority 가 아니라 projection." L1 의 보기 API 는 판단 함수의 답을 옮길 뿐, 따로 저장하지 않는다.
 
-## 8. 열린 질문
+## 8. 정한 것 (운영자, 12-06)
 
-- **Q1.** 한 사람에 묶음 하나로 충분한가. 여럿이 필요하면 교집합으로 계산한다(좁히기만 하는 규칙을 지킨다).
-- **Q2.** `Delegated` grant 를 Admin 도 줄 수 있게 할까, 주인만 줄 수 있게 할까. Admin 이 남의 runtime 을 남에게 주면 주인이 모르는 사이에 자기 계정 사용량이 남에게 쓰인다.
-- **Q3.** 운영자 Keeper 를 사람별로 가르는 `keepers` 축이 필요한가. 아니면 `CanReadState` 를 빼는 것으로 충분한가.
-- **Q4.** 묶음의 `channels` 를 화면에 보일까. 10가지 channel(직접·위임·예약·보드 트리거·재시도·재개·fusion·vision·verifier·자율)은 운영자에게도 낯설다. 처음에는 `All` 로 두고 화면에서 숨기는 안이 있다.
+열린 질문 넷을 운영자가 정했다.
+
+- **Q1. 한 사람에 묶음 몇 개?** 하나. 여럿이면 교집합이라 붙일수록 줄어들어, 붙일수록 늘어나는 AWS 그룹과 반대로 읽힌다.
+- **Q2. 남의 runtime grant 는 누가 주나?** runtime 주인만. Admin 도 자기 runtime 만 준다.
+- **Q3. 운영자 Keeper 를 사람별로 가르나?** 지금은 가르지 않는다. `CanReadState` 를 빼는 것으로 읽기를 막는다.
+- **Q4. channel 을 화면에 보이나?** 보이지 않는다. 묶음의 `channels` 는 늘 `All` 이다. Admin API 도 channel 을 받지 않는다.
 
 ## 9. 재지 못한 것
 

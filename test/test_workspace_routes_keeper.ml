@@ -917,6 +917,27 @@ let test_sandbox_vetted_keeps_what_the_host_keeps () =
     (W.For_testing_sandbox_git.sandbox_vetted ~base:"/pg/k" ~checkout:[]
        (regular ~physical:[ "a.ml" ] "a.ml"))
 
+(* A sandbox file is vetted by its spelling and the place the sandbox
+   reports, never by what this host has at that path: a sandbox Keeper's tree
+   is not here, and asking the host cost a system-thread realpath per path
+   component. A host link at the same name, which the host's own resolver
+   refuses as an escape, changes nothing. *)
+let test_sandbox_vetted_does_not_ask_the_host () =
+  with_temp_dir "sandbox-vet-base" (fun base ->
+    with_temp_dir "sandbox-vet-outside" (fun outside ->
+      let link = Filename.concat base "repo" in
+      Unix.symlink outside link;
+      Fun.protect
+        ~finally:(fun () -> try Unix.unlink link with Unix.Unix_error _ -> ())
+        (fun () ->
+          (match W.For_testing.resolve_workspace_file base "repo/lib/a.ml" with
+           | Error _ -> ()
+           | Ok _ -> Alcotest.fail "precondition: the host's resolver refuses the host link");
+          Alcotest.(check (option string)) "the sandbox's file is kept"
+            (Some "repo/lib/a.ml")
+            (W.For_testing_sandbox_git.sandbox_vetted ~base ~checkout:[ "repo" ]
+               (regular ~physical:[ "repo"; "lib"; "a.ml" ] "lib/a.ml")))))
+
 let test_parse_batches () =
   (match S.parse_batches ~root:"/r" "b\0002\000a.ml\000x\0003\0004\000/r/a.ml\000/elsewhere\000" with
    | Ok [ a; x ] ->
@@ -1572,6 +1593,8 @@ let () =
     ; ( "sandbox_git"
       , [ Alcotest.test_case "vetting keeps what the host keeps" `Quick
             test_sandbox_vetted_keeps_what_the_host_keeps
+        ; Alcotest.test_case "vetting does not ask the host" `Quick
+            test_sandbox_vetted_does_not_ask_the_host
         ; Alcotest.test_case "batches" `Quick test_parse_batches
         ; Alcotest.test_case "the bound decides before the exit" `Quick
             test_the_bound_decides_before_the_exit

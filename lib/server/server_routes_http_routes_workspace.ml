@@ -391,7 +391,9 @@ let workspace_file_read_max_bytes = Env_config_runtime.Workspace_file.max_read_b
    [resolve_workspace_file] carries both paths: the lexical path under
    [base] for Git pathspecs, and the realpath-resolved target for file
    I/O. *)
-let resolve_workspace_file base requested =
+(* Guards 1 and 2 on the spelling alone: the lexical path under [base], or
+   the rejection. Nothing here asks the filesystem. *)
+let lexical_workspace_path base requested =
   let requested = String.map (fun c -> if c = '\\' then '/' else c) requested in
   let parts = String.split_on_char '/' requested in
   let is_traversal p = String.equal p ".." || String.equal p "." in
@@ -401,25 +403,28 @@ let resolve_workspace_file base requested =
     | Some c -> Error (Confidential_component c)
     | None ->
       let full = List.fold_left (fun acc p -> Filename.concat acc p) base parts in
-      if not (path_within ~base full) then
-        Error Path_traversal
-      else
-        let resolved_base = resolve_existing_prefix base in
-        let resolved_full = resolve_existing_prefix full in
-        if not (path_within ~base:resolved_base resolved_full) then
-          Error Symlink_escape
-        else
-          match
-            components_under ~base:resolved_base resolved_full
-            |> List.find_opt component_is_confidential
-          with
-          | Some c -> Error (Confidential_component c)
-          | None ->
-            Ok
-              {
-                lexical_path = full;
-                resolved_path = resolved_full;
-              }
+      if not (path_within ~base full) then Error Path_traversal else Ok full
+
+let resolve_workspace_file base requested =
+  match lexical_workspace_path base requested with
+  | Error _ as rejected -> rejected
+  | Ok full ->
+    let resolved_base = resolve_existing_prefix base in
+    let resolved_full = resolve_existing_prefix full in
+    if not (path_within ~base:resolved_base resolved_full) then
+      Error Symlink_escape
+    else
+      match
+        components_under ~base:resolved_base resolved_full
+        |> List.find_opt component_is_confidential
+      with
+      | Some c -> Error (Confidential_component c)
+      | None ->
+        Ok
+          {
+            lexical_path = full;
+            resolved_path = resolved_full;
+          }
 
 let run_blocking_file_io f = Eio_guard.run_in_systhread ~label:"workspace-file-read" f
 
@@ -1455,12 +1460,18 @@ let sandbox_failure_of_error = function
    route takes, or [None] where the host would refuse it: a spelling the file
    reader reads as another file, a confidential component in the name or in
    the place it resolves to, a place outside the tree, or a file past
-   [max_bytes]. *)
+   [max_bytes].
+
+   The name is checked by its spelling alone. The file is not on this host,
+   so where the host would resolve that name answers nothing, and asking
+   costs a realpath on a system thread for the file and each missing parent:
+   about 70,000 of them for a checkout of 12,724 files. Where the file
+   actually is comes from the sandbox, as [file.physical]. *)
 let sandbox_vetted ?max_bytes ~base ~checkout (file : Keeper_sandbox_tree_search.regular_file) =
   let rel = String.concat "/" (checkout @ String.split_on_char '/' file.path) in
-  match resolve_workspace_file base rel with
+  match lexical_workspace_path base rel with
   | Error _ -> None
-  | Ok resolved when not (String.equal resolved.lexical_path (Filename.concat base rel)) -> None
+  | Ok lexical when not (String.equal lexical (Filename.concat base rel)) -> None
   | Ok _ ->
     (match file.physical, max_bytes with
      | Some physical, Some limit when sandbox_place_shown physical && file.size <= limit -> Some rel

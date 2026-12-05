@@ -396,9 +396,6 @@ Rows are ordered: linked to an in-progress Goal first, then lower `priority` num
 ### world.namespace_state.failed (vars: count)
 - Claimed tasks whose holder is not an active member: {{count}} (keeper_tasks_audit lists them)
 
-### world.namespace_state.running_fibers (vars: count)
-- Running keeper fibers: {{count}}
-
 ### world.own_board_posts.heading (vars: count)
 ### Your Recent Board Posts ({{count}})
 

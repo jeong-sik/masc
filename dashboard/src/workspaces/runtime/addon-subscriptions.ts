@@ -108,6 +108,36 @@ export function decodeSubscriptionConfig(raw: unknown): SubscriptionConfig {
   }
 }
 
+/**
+ * The configuration with one more subscription, as the list a save sends; null when it is there already (the
+ * server refuses a duplicate).
+ */
+export function withSubscription(config: SubscriptionConfig, added: LaneSubscription): readonly LaneSubscription[] | null {
+  const held = config.entries.map((entry) => entry.subscription)
+  return held.some((subscription) => keyOf(subscription) === keyOf(added)) ? null : [...held, added]
+}
+
+export function withoutSubscription(config: SubscriptionConfig, removed: LaneSubscription): readonly LaneSubscription[] {
+  return config.entries.map((entry) => entry.subscription).filter((subscription) => keyOf(subscription) !== keyOf(removed))
+}
+
+/**
+ * The body of a save. A save replaces the whole configuration and names the revision it was read at, so a
+ * configuration that changed in between is not written over; a configuration without a file has no revision to name.
+ */
+export function saveRequest(config: SubscriptionConfig, subscriptions: readonly LaneSubscription[]): Record<string, unknown> {
+  return {
+    operation: 'save',
+    ...(config.sourceRevision === null ? {} : { expected_source_revision: config.sourceRevision }),
+    subscriptions: subscriptions.map((subscription) => ({
+      keeper_name: subscription.keeperName,
+      run_id: subscription.runId,
+      installation_id: subscription.installationId,
+      output_id: subscription.outputId,
+    })),
+  }
+}
+
 /** A subscription as the rack draws it: from one output of a module to a Keeper. */
 export interface SubscriptionPatch extends SubscriptionEntry {
   /** The module of the installation and run the subscription names; null when the rack has none. */

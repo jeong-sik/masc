@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { rackOf } from './addon-rack'
-import { decodeSubscriptionConfig, subscribedKeepers, subscriptionPatches, subscriptionState } from './addon-subscriptions'
+import {
+  decodeSubscriptionConfig, saveRequest, subscribedKeepers, subscriptionPatches, subscriptionState, withSubscription, withoutSubscription,
+} from './addon-subscriptions'
 import type { LaneAddonDeclaration, LaneAddonInstanceRow } from './types'
 
 const subscription = (keeper: string, run: string, installation: string, output = 'changes') =>
@@ -87,5 +89,36 @@ describe('subscriptionPatches', () => {
       ['sensei', 'study', null, 'unknown'],
     ])
     expect(subscribedKeepers(patches)).toEqual(['sensei', 'deshi'])
+  })
+})
+
+describe('saving subscriptions', () => {
+  const config = decodeSubscriptionConfig({
+    source_path: '/cfg/lane-subscriptions.toml', source_revision: 'c'.repeat(64),
+    subscriptions: [subscription('sensei', 'study', 'documents'), subscription('deshi', 'study', 'documents')], reader_states: [],
+  })
+  const held = config.entries.map((entry) => entry.subscription)
+
+  it('sends the whole configuration with the revision it was read at', () => {
+    const added = { keeperName: 'kohai', runId: 'study', installationId: 'documents', outputId: 'summary' }
+    const next = withSubscription(config, added)
+    expect(next).toEqual([...held, added])
+    expect(saveRequest(config, next ?? [])).toEqual({
+      operation: 'save', expected_source_revision: 'c'.repeat(64),
+      subscriptions: [subscription('sensei', 'study', 'documents'), subscription('deshi', 'study', 'documents'), subscription('kohai', 'study', 'documents', 'summary')],
+    })
+    // A configuration without a file has no revision to name.
+    expect(saveRequest({ sourceRevision: null, entries: [] }, [added])).toEqual({
+      operation: 'save', subscriptions: [subscription('kohai', 'study', 'documents', 'summary')],
+    })
+  })
+
+  it('does not add a subscription that is there, and removes exactly the one named', () => {
+    expect(withSubscription(config, { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'changes' })).toBeNull()
+    // Another output, run, installation or Keeper is another subscription.
+    expect(withSubscription(config, { keeperName: 'sensei', runId: 'other', installationId: 'documents', outputId: 'changes' })).toHaveLength(3)
+    expect(withoutSubscription(config, { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'changes' }))
+      .toEqual([{ keeperName: 'deshi', runId: 'study', installationId: 'documents', outputId: 'changes' }])
+    expect(withoutSubscription(config, { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'summary' })).toEqual(held)
   })
 })

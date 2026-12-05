@@ -4,10 +4,10 @@
  */
 
 import { html } from 'htm/preact'
-import { useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { DECLARATION_STATE_LABEL } from './addon-configuration'
 import { effectsOf, modulesOf, type Rack, type RackCable, type RackContribution, type RackEffect, type RackLamp, type RackModule, type RackRecordKind, type RackSourceKind, type RackTrigger, type RackWiring } from './addon-rack'
-import { subscribedKeepers, subscriptionState, type SubscriptionPatch, type SubscriptionState } from './addon-subscriptions'
+import { subscribedKeepers, subscriptionState, type LaneSubscription, type SubscriptionPatch, type SubscriptionState } from './addon-subscriptions'
 import type { LaneAddonConfiguration } from './types'
 
 type OutputCable = Extract<RackCable, { kind: 'lane_output' }>
@@ -220,6 +220,51 @@ export interface AddonRackViewProps {
   readonly onSelect: (moduleId: string) => void
   /** Keeper subscriptions beside the modules they read; null when they were not read. */
   readonly subscriptions: readonly SubscriptionPatch[] | null
+  /** null when this session may not change subscriptions, or they were not read. */
+  readonly subscriptionEditing: SubscriptionEditing | null
+}
+
+/** Changing the subscription configuration. Each change saves the whole configuration; `busy` while one is out. */
+export interface SubscriptionEditing {
+  readonly busy: boolean
+  readonly subscribe: (subscription: LaneSubscription) => void
+  readonly unsubscribe: (subscription: LaneSubscription) => void
+}
+
+function UnsubscribeButton(props: { readonly subscription: LaneSubscription; readonly editing: SubscriptionEditing }) {
+  const { subscription, editing } = props
+  return html`
+    <button type="button" class="btn-ghost rack-unsubscribe" disabled=${editing.busy}
+      aria-label=${`Keeper ${subscription.keeperName} 의 ${subscription.outputId} 구독 삭제`}
+      onClick=${() => editing.unsubscribe(subscription)}>삭제</button>
+  `
+}
+
+/** The Keeper is named by hand: the server does not check the name, and the names already subscribed are offered. */
+function SubscribeForm(props: {
+  readonly output: string
+  readonly knownKeepers: readonly string[]
+  readonly busy: boolean
+  readonly onSubscribe: (keeperName: string) => void
+}) {
+  const [name, setName] = useState('')
+  const listId = useId()
+  const keeperName = name.trim()
+  return html`
+    <form class="rack-subscribe" data-subscribe-output=${props.output}
+      onSubmit=${(event: Event) => {
+        event.preventDefault()
+        if (keeperName === '') return
+        props.onSubscribe(keeperName)
+        setName('')
+      }}>
+      <input type="text" list=${listId} value=${name} placeholder="Keeper 이름" disabled=${props.busy}
+        aria-label=${`${props.output} 를 구독할 Keeper`}
+        onInput=${(event: Event) => setName((event.currentTarget as HTMLInputElement).value)} />
+      <datalist id=${listId}>${props.knownKeepers.map((keeper) => html`<option key=${keeper} value=${keeper}></option>`)}</datalist>
+      <button type="submit" class="btn-ghost" disabled=${props.busy || keeperName === ''}>구독 추가</button>
+    </form>
+  `
 }
 
 export function AddonRackView(props: AddonRackViewProps) {
@@ -292,6 +337,7 @@ export function AddonRackView(props: AddonRackViewProps) {
                 <span class="mono"> ${subscription.runId}</span> · 랙에 그런 모듈이 없음
               </span>
               ${reading !== null && reading.kind === 'unavailable' && html`<span class="rack-reason">${reading.reason}</span>`}
+              ${props.subscriptionEditing !== null && html`<${UnsubscribeButton} subscription=${subscription} editing=${props.subscriptionEditing} />`}
             </div>
           `)}
         </section>
@@ -324,9 +370,10 @@ export interface AddonModuleFactsProps {
   readonly rack: Rack
   /** Keeper subscriptions beside the modules they read; null when they were not read. */
   readonly subscriptions: readonly SubscriptionPatch[] | null
+  readonly subscriptionEditing: SubscriptionEditing | null
 }
 
-export function AddonModuleFacts({ module, rack, subscriptions }: AddonModuleFactsProps) {
+export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEditing }: AddonModuleFactsProps) {
   const wiring = readableWiring(module)
   const peers = rack.shared.find((group) => group.runId === module.runId)?.modules.filter((peer) => peer.id !== module.id) ?? []
   const incoming = rack.cables.filter((cable) => cable.toModuleId === module.id)
@@ -345,6 +392,10 @@ export function AddonModuleFacts({ module, rack, subscriptions }: AddonModuleFac
   // A subscription to an output this module does not have reads nothing; it is listed apart.
   const hasOutput = (patch: SubscriptionPatch) => wiring !== null && wiring.outputs.includes(patch.subscription.outputId)
   const subscribingKeepers = subscribedKeepers(subscribers.filter(hasOutput))
+  // A subscription names an installation and a run; a module that has both can be subscribed to.
+  const subscribable = subscriptionEditing !== null && module.installationId !== null && module.runId !== null
+    ? { editing: subscriptionEditing, installationId: module.installationId, runId: module.runId }
+    : null
   return html`
     <section class="wka-card rack-facts" aria-label=${`${module.title} 모듈`} data-testid="addon-module-facts" data-lamp=${module.lamp}>
       <div class="wka-h">
@@ -391,8 +442,16 @@ export function AddonModuleFacts({ module, rack, subscriptions }: AddonModuleFac
                   <div key=${patch.subscription.keeperName} class="rack-subscriber"
                     data-subscriber=${patch.subscription.keeperName} data-subscription=${subscriptionState(patch)}>
                     Keeper <span class="mono">${patch.subscription.keeperName}</span> 구독 · ${readingText(patch)}
+                    ${subscriptionEditing !== null && html`<${UnsubscribeButton} subscription=${patch.subscription} editing=${subscriptionEditing} />`}
                   </div>
                 `)}
+                ${subscribable !== null && html`
+                  <${SubscribeForm} output=${output} busy=${subscribable.editing.busy}
+                    knownKeepers=${subscribedKeepers(subscriptions ?? [])}
+                    onSubscribe=${(keeperName: string) => subscribable.editing.subscribe({
+                      keeperName, runId: subscribable.runId, installationId: subscribable.installationId, outputId: output,
+                    })} />
+                `}
               </div>
             `)}
           </dd>
@@ -404,12 +463,14 @@ export function AddonModuleFacts({ module, rack, subscriptions }: AddonModuleFac
                   data-subscriber=${patch.subscription.keeperName} data-subscription="no_output">
                   Keeper <span class="mono">${patch.subscription.keeperName}</span> 가 <span class="mono">${patch.subscription.outputId}</span> 를 구독함
                   · 이 모듈에 그런 출력이 없음
+                  ${subscriptionEditing !== null && html`<${UnsubscribeButton} subscription=${patch.subscription} editing=${subscriptionEditing} />`}
                 </div>
               `)}
               ${strays.map(({ subscription }) => html`
                 <div key=${`${subscription.keeperName}:${subscription.runId}:${subscription.outputId}`} class="rack-reason">
                   Keeper <span class="mono">${subscription.keeperName}</span> 가 묶음 <span class="mono">${subscription.runId}</span> 의
                   <span class="mono"> ${subscription.outputId}</span> 를 구독함 · 이 모듈은 그 묶음에 없음
+                  ${subscriptionEditing !== null && html`<${UnsubscribeButton} subscription=${subscription} editing=${subscriptionEditing} />`}
                 </div>
               `)}
             </dd>

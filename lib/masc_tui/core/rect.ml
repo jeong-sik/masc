@@ -33,6 +33,13 @@ let inset ?(top = 0) ?(right = 0) ?(bottom = 0) ?(left = 0) r =
 
 let inset_uniform ~dx ~dy r = inset ~top:dy ~right:dx ~bottom:dy ~left:dx r
 
+let centered ~outer ~w ~h =
+  let cw = Int.max 0 (Int.min outer.w w) in
+  let ch = Int.max 0 (Int.min outer.h h) in
+  let x = outer.x + ((outer.w - cw) / 2) in
+  let y = outer.y + ((outer.h - ch) / 2) in
+  make ~x ~y ~w:cw ~h:ch
+
 let split_h r ~left_w =
   let lw = Int.max 0 (Int.min r.w left_w) in
   let left = { x = r.x; y = r.y; w = lw; h = r.h } in

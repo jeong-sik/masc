@@ -26,6 +26,13 @@ val inset : ?top:int -> ?right:int -> ?bottom:int -> ?left:int -> t -> t
 (** Shrinks [t] inward by the requested margins (negative margins clamp to [0]). *)
 
 val inset_uniform : dx:int -> dy:int -> t -> t
+
+val centered : outer:t -> w:int -> h:int -> t
+(** The rectangle of size [w] by [h] centred in [outer]. [w] and [h] are
+    clamped to [0] and to the size of [outer]. An odd leftover cell goes to
+    the right and to the bottom. [outer] is taken to have a size that is not
+    negative, as {!make} returns. *)
+
 val split_h : t -> left_w:int -> t * t
 (** Horizontal split: left rectangle of clamped width [left_w], right remainder. *)
 

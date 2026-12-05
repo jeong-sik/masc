@@ -185,6 +185,29 @@ let tasks_24h_rollup ~now (tasks : Masc_domain.task list) =
   , !cancelled )
 ;;
 
+(* When the oldest rejection still unanswered was committed, in the text the
+   backlog holds. The times are compared as times; one that does not read
+   takes no part in the choice. *)
+let oldest_unanswered_rejection_at rejections =
+  List.fold_left
+    (fun oldest rejection ->
+       let at = (Workspace.rejection_of_unanswered rejection).committed_at in
+       match parse_rfc3339_unix at, oldest with
+       | None, _ -> oldest
+       | Some time, Some (earliest, _) when Float.compare earliest time <= 0 -> oldest
+       | Some time, (Some _ | None) -> Some (time, at))
+    None
+    rejections
+  |> Option.map snd
+;;
+
+let unanswered_rejection_scorecard_fields rejections =
+  [ "unanswered_rejections", `Int (List.length rejections)
+  ; ( "oldest_unanswered_rejection_at"
+    , Json_util.string_opt_to_json (oldest_unanswered_rejection_at rejections) )
+  ]
+;;
+
 let tasks_24h_rollup_json ~now (tasks : Masc_domain.task list) : Yojson.Safe.t =
   let ( done_24h
       , done_total
@@ -406,7 +429,10 @@ let dashboard_shell_payload_json
         in
         dashboard_general_agent_count agents, agents_ms)
     in
-    let tasks, tasks_ms = measure_ms "tasks" (fun () -> dashboard_tasks_safe config) in
+    let (tasks, unanswered_rejections), tasks_ms =
+      measure_ms "tasks" (fun () ->
+        Workspace.get_tasks_with_unanswered_rejections_safe config)
+    in
     let persisted_keepers, persisted_keepers_ms =
       measure_ms "persisted_keepers" (fun () -> keeper_count config)
     in
@@ -514,6 +540,7 @@ let dashboard_shell_payload_json
           (match turns_24h_opt with
            | Some turns_24h -> [ "turns_24h", `Int turns_24h ]
            | None -> [])
+          @ unanswered_rejection_scorecard_fields unanswered_rejections
           @ [ "verifications_passed_24h", Json_util.int_opt_to_json verif_passed_opt
             ; "verifications_rejected_24h", Json_util.int_opt_to_json verif_rejected_opt
             ; "board_posts_24h", Json_util.int_opt_to_json board_posts_opt

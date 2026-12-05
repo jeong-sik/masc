@@ -87,6 +87,28 @@ val get_tasks_raw : config -> Masc_domain.task list
 (** Like {!get_tasks_raw} but returns [[]] when not initialized. *)
 val get_tasks_safe : config -> Masc_domain.task list
 
+(** A rejection nobody has answered. The backlog keeps a rejection from the
+    verdict until its Task is submitted again, completed, cancelled, deleted
+    or put back to Todo (released by its holder, by an operator, or by the
+    authority when the producer has no queue): first as one still to be
+    delivered, then as one written to the producer's Keeper queue. A
+    delivered rejection says the queue holds it, not that the producer read
+    it. *)
+type unanswered_rejection =
+  | Rejection_awaiting_delivery of Masc_domain.pending_completion_rejection
+  | Rejection_delivered of Masc_domain.pending_completion_rejection
+
+(** The rejection either way: its Task, verification, authority and when it
+    was committed. *)
+val rejection_of_unanswered :
+  unanswered_rejection -> Masc_domain.pending_completion_rejection
+
+(** The tasks of {!get_tasks_safe} and, from the same backlog read, every
+    rejection that is still unanswered. One read, so a Task and its rejection
+    are of the same backlog version. Both are empty when not initialized. *)
+val get_tasks_with_unanswered_rejections_safe :
+  config -> Masc_domain.task list * unanswered_rejection list
+
 (** Return all agents including inactive (for orchestrator).
     Requires initialization. *)
 val get_agents_raw : config -> Masc_domain.agent list

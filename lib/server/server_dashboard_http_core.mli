@@ -120,6 +120,14 @@ val dashboard_shell_payload_json :
   ?light:bool ->
   Workspace.config -> Yojson.Safe.t
 
+(** The two fields the shell payload's scorecard carries about rejections
+    nobody has answered. ["unanswered_rejections"] counts those the backlog
+    holds, delivered or not. ["oldest_unanswered_rejection_at"] is when the
+    oldest was committed, in the backlog's own text, and [`Null] when there is
+    none or no time reads. The times are compared as times. *)
+val unanswered_rejection_scorecard_fields :
+  Workspace.unanswered_rejection list -> (string * Yojson.Safe.t) list
+
 val tasks_24h_rollup_json :
   now:float -> Masc_domain.task list -> Yojson.Safe.t
 (** O(N) rollup of already-loaded tasks: [tasks_done_24h], [tasks_done_total],

@@ -2405,6 +2405,43 @@ let test_dashboard_24h_rollup_and_groups () =
   Alcotest.(check int) "tasks_done_total" 2 (json_int_exn "tasks_done_total" rollup);
   Alcotest.(check int) "tasks_in_progress" 1 (json_int_exn "tasks_in_progress" rollup);
   Alcotest.(check int) "tasks_todo" 1 (json_int_exn "tasks_todo" rollup);
+  let rejection committed_at : Masc_domain.pending_completion_rejection =
+    { task_id = "t3"
+    ; verification_id = "v3"
+    ; producer = "a"
+    ; reason = "the destination does not hold the change"
+    ; authority = Masc_domain.Human_operator { operator_id = "operator" }
+    ; committed_at
+    }
+  in
+  let rejection_fields rejections =
+    Yojson.Safe.to_string
+      (`Assoc (Server_dashboard_http_core.unanswered_rejection_scorecard_fields rejections))
+  in
+  Alcotest.(check string)
+    "no unanswered rejection counts zero and names no time"
+    {|{"unanswered_rejections":0,"oldest_unanswered_rejection_at":null}|}
+    (rejection_fields []);
+  Alcotest.(check string)
+    "delivered and waiting ones are counted together and the oldest is named"
+    (Printf.sprintf {|{"unanswered_rejections":3,"oldest_unanswered_rejection_at":"%s"}|} old_iso)
+    (rejection_fields
+       [ Workspace.Rejection_delivered (rejection recent_iso)
+       ; Workspace.Rejection_awaiting_delivery (rejection old_iso)
+       ; Workspace.Rejection_delivered (rejection recent_iso)
+       ]);
+  (* 09:00 at +09:00 is 00:00 UTC: earlier than 00:30 UTC, later as text. *)
+  let earlier_with_offset = "2026-12-01T09:00:00+09:00" in
+  Alcotest.(check string)
+    "times are compared as times, and one that does not read is counted only"
+    (Printf.sprintf
+       {|{"unanswered_rejections":3,"oldest_unanswered_rejection_at":"%s"}|}
+       earlier_with_offset)
+    (rejection_fields
+       [ Workspace.Rejection_delivered (rejection "2026-12-01T00:30:00Z")
+       ; Workspace.Rejection_delivered (rejection "not a time")
+       ; Workspace.Rejection_awaiting_delivery (rejection earlier_with_offset)
+       ]);
   let groups =
     Server_dashboard_http_core.keeper_groups_json
       [ "infra-ssh", Some "infra"
@@ -2872,6 +2909,14 @@ let test_track_a_scorecard_and_capabilities () =
       ; "board_posts_24h"
       ; "cost_24h_usd"
       ];
+    Alcotest.(check bool)
+      "a fresh workspace has no unanswered rejection"
+      true
+      (match sc with
+       | `Assoc fs ->
+         List.assoc_opt "unanswered_rejections" fs = Some (`Int 0)
+         && List.assoc_opt "oldest_unanswered_rejection_at" fs = Some `Null
+       | _ -> false);
     (* Non-light mode observes recent unvoted board posts via Board.count_posts_in_window,
        emits scorecard_24h_ms diagnostics, and reads cached 24h cost without scanning
        cold decision logs synchronously on the shell path. *)

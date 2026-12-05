@@ -79,10 +79,6 @@ let workspace_status_json (config : Workspace.config) : Yojson.Safe.t =
     ]
 ;;
 
-let tasks_safe config =
-  if Workspace.is_initialized config then Workspace.get_tasks_safe config else []
-;;
-
 let messages_safe config =
   if Workspace.is_initialized config
   then Workspace.get_messages_raw config ~since_seq:0 ~limit:20
@@ -630,17 +626,59 @@ let cached_task_description_sha256 description =
     digest
 ;;
 
-let task_list_json ~goal_task_index (task : Masc_domain.task) =
+let task_list_fields ~goal_task_index (task : Masc_domain.task) =
   if String.length task.description <= task_description_preview_bytes then
-    task_json ~goal_task_index task
+    task_fields ~goal_task_index task
   else
     let preview = String_util.utf8_prefix
       ~max_bytes:task_description_preview_bytes task.description in
     let revision = cached_task_description_sha256 task.description in
+    ("detail_level", `String "summary")
+    :: ("description_revision", `String revision)
+    :: task_fields ~goal_task_index {task with description = preview}
+;;
+
+(* The reason is left out: the rejection already replaced the Task's handoff
+   with it, and a row is one of hundreds. *)
+let unanswered_rejection_json rejection =
+  let fields ~delivery (rejection : Masc_domain.pending_completion_rejection) =
     `Assoc
-      (("detail_level", `String "summary")
-       :: ("description_revision", `String revision)
-       :: task_fields ~goal_task_index {task with description = preview})
+      [ "verification_id", `String rejection.verification_id
+      ; ( "authority"
+        , `Assoc
+            [ "kind", `String (Masc_domain.completion_authority_kind rejection.authority)
+            ; "actor", `String (Masc_domain.completion_authority_actor rejection.authority)
+            ] )
+      ; "committed_at", `String rejection.committed_at
+      ; "delivery", `String delivery
+      ]
+  in
+  match rejection with
+  | Workspace.Rejection_awaiting_delivery rejection ->
+    fields ~delivery:"awaiting_delivery" rejection
+  | Workspace.Rejection_delivered rejection -> fields ~delivery:"delivered" rejection
+;;
+
+let task_list_rows ~goal_task_index ~unanswered_rejections tasks =
+  let rejection_of_task = Hashtbl.create (List.length unanswered_rejections) in
+  List.iter
+    (fun rejection ->
+       Hashtbl.replace
+         rejection_of_task
+         (Workspace.rejection_of_unanswered rejection).task_id
+         rejection)
+    unanswered_rejections;
+  List.map
+    (fun (task : Masc_domain.task) ->
+       let unanswered_rejection =
+         match Hashtbl.find_opt rejection_of_task task.id with
+         | Some rejection -> unanswered_rejection_json rejection
+         | None -> `Null
+       in
+       `Assoc
+         (task_list_fields ~goal_task_index task
+          @ [ "unanswered_rejection", unanswered_rejection ]))
+    tasks
 ;;
 
 let agent_json ~model_map (agent : Masc_domain.agent) =
@@ -770,7 +808,9 @@ let observe_current ?actor ?(light = true) ~config ~sw ~clock ~proc_mgr () =
          Eio's cooperative scheduler needs explicit yields in CPU-bound paths
          so other fibers (SSE, health checks) can progress. *)
     Eio.Fiber.yield ();
-    let tasks = tasks_safe config in
+    let tasks, unanswered_rejections =
+      Workspace.get_tasks_with_unanswered_rejections_safe config
+    in
     (* Build the task→goals index once; task_json projects the
        canonical goal_id per task from it (registry is SSOT for the linkage). *)
     let goal_task_index = Workspace_goal_index.build_task_goal_index_for_config config in
@@ -900,7 +940,8 @@ let observe_current ?actor ?(light = true) ~config ~sw ~clock ~proc_mgr () =
          number. The raw list is surfaced instead; frontend paginates. *)
     let all_visible = active_tasks @ recent_done in
     let task_fields =
-      [ "tasks", `List (List.map (task_list_json ~goal_task_index) all_visible)
+      [ ( "tasks"
+        , `List (task_list_rows ~goal_task_index ~unanswered_rejections all_visible) )
       ; ( "task_counts"
         , `Assoc
             [ "active", `Int (List.length active_tasks)

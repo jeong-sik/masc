@@ -679,6 +679,20 @@ module Comment_page = struct
       Page (page_of ~first:(total - count) ~count)
   ;;
 
+  (* [Latest] and [Tail] take the same branch of [select]: they differ only in
+     whether the caller named the end of the thread. *)
+  let same_page (a : request) (b : request) =
+    Int.equal a.limit b.limit
+    && (match a.start, b.start with
+        | (Latest | Tail), (Latest | Tail) -> true
+        | From_offset x, From_offset y -> Int.equal x y
+        | After_comment x, After_comment y ->
+          String.equal (Comment_id.to_string x) (Comment_id.to_string y)
+        | (Latest | Tail), (From_offset _ | After_comment _)
+        | From_offset _, (Latest | Tail | After_comment _)
+        | After_comment _, (Latest | Tail | From_offset _) -> false)
+  ;;
+
   module Position = struct
     type t =
       { offset : int

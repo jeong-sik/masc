@@ -495,6 +495,12 @@ module Comment_page : sig
       reply printed under its parent is shorter than one that names it. Such a
       page may then hold fewer items than would fit, never more. *)
 
+  val same_page : request -> request -> bool
+  (** Whether {!select} cuts the same page of one thread for both requests:
+      the same start and [limit], where [Latest] and [Tail] count as the same
+      start. Two selections are compared with it, not with [=], which also
+      tells [Latest] from [Tail]. *)
+
   (** Where a page sits in its thread. Both reading surfaces return it, and a
       caller reads it back without parsing the page's text. *)
   module Position : sig

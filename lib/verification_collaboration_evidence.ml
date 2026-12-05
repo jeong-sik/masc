@@ -251,10 +251,11 @@ let submitted_comment_id : Yojson.Safe.t -> string option = function
 let read_board ~submitted_evidence ~args = protect (fun () ->
   let* post_id = required_id args "post_id" in
   (* The page a cursor continues was selected by the comment arguments the
-     cursor carries. A caller may drop those arguments or repeat the same
-     selection. A different selection beside the cursor names another page: it
-     is refused here, not reported as a changed source. A cursor that carries
-     none is continued by the call's own arguments. *)
+     cursor carries. A caller may drop those arguments or repeat a selection
+     of the same page ([Comment_page.same_page]). A different selection beside
+     the cursor names another page: it is refused here, not reported as a
+     changed source. A cursor that carries none is continued by the call's own
+     arguments. *)
   let* request, select =
     let request arguments = Board.Comment_page.request_of_args arguments
       |> Result.map_error (fun error ->
@@ -275,7 +276,7 @@ let read_board ~submitted_evidence ~args = protect (fun () ->
         | `Assoc [] -> Ok (selected, select)
         | repeated ->
           let* repeated = request repeated in
-          if repeated = selected then Ok (selected, select)
+          if Board.Comment_page.same_page repeated selected then Ok (selected, select)
           else Error (Invalid_request
             "the cursor continues the comment page it names: drop the comment arguments or repeat the ones it carries"))) in
   let* source = submitted_source ~submitted_evidence ("board:" ^ post_id) in

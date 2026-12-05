@@ -721,8 +721,8 @@ let auth_lines_since since_seq =
     (Log.Ring.recent ~limit:50 ~module_filter:"Auth" ~since_seq ())
 ;;
 
-(* Every refusal that is a 403 reads the same to the person, so the log is
-   where an Admin reads which refusal it was. One line names the provider and
+(* Every refusal that is a 403 reads the same to the person, so the server log
+   is where the operator reads which refusal it was. One line names the provider and
    the refusal, and no line holds a value of the person or of the invitation. *)
 let a_refused_login_is_logged_by_name () =
   with_installation (fun t ->

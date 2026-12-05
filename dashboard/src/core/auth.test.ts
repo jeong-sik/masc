@@ -25,6 +25,7 @@ import {
   registerWorkspaceTargets,
   resetAuthStateForTests,
   resolveWorkspaceUrl,
+  sameOriginBasePath,
   scheduleForbiddenRoleRecheck,
   selectWorkspace,
   sessionEpoch,
@@ -497,6 +498,53 @@ describe('core/auth', () => {
     const epoch2 = currentSessionEpoch()
     const epoch3 = bumpSessionEpoch()
     expect(epoch3).toBe(epoch2 + 1)
+  })
+
+  it.each([
+    ['/ws/one/', '/ws/one'],
+    ['/ws/a//b/', '/ws/a//b'],
+    ['/', ''],
+    ['/.//', ''],
+    ['ws/one', '/ws/one'],
+    [`${window.location.origin}/ws/two`, '/ws/two'],
+    [window.location.origin, ''],
+  ])('keeps the path prefix of a baseUrl on this origin: %j', (baseUrl, prefix) => {
+    expect(sameOriginBasePath(baseUrl)).toBe(prefix)
+    registerWorkspaceTargets([{ id: 'ws-x', label: 'Workspace X', baseUrl }])
+    expect(resolveWorkspaceUrl('/api/v1/dashboard/shell')).toBe(`${prefix}/api/v1/dashboard/shell`)
+  })
+
+  it.each([
+    'https://evil.example.invalid/ws',
+    '//evil.example/ws',
+    '/\\evil.example/ws',
+    '/\t/evil.example/ws',
+    '/\n/evil.example/ws',
+    '/\\/evil.example/ws',
+    '/.//evil.example/ws',
+    '/ws/..//evil.example',
+    `${window.location.origin}//evil.example/ws`,
+    'javascript:void(0)',
+    'http://',
+  ])('refuses a baseUrl that leads to another origin, however it starts: %j', (baseUrl) => {
+    expect(sameOriginBasePath(baseUrl)).toBeNull()
+    registerWorkspaceTargets([{ id: 'ws-x', label: 'Workspace X', baseUrl }])
+    expect(resolveWorkspaceUrl('/api/v1/dashboard/shell')).toBe('/api/v1/dashboard/shell')
+  })
+
+  it('puts the request path in front of nothing when the baseUrl is refused, even if the path has no leading slash', () => {
+    registerWorkspaceTargets([{ id: 'ws-x', label: 'Workspace X', baseUrl: '//evil.example/ws' }])
+    expect(resolveWorkspaceUrl('api/v1/dashboard/shell')).toBe('/api/v1/dashboard/shell')
+  })
+
+  it('judges a baseUrl against a stand-in origin when there is no page', () => {
+    vi.stubGlobal('window', undefined)
+    try {
+      expect(sameOriginBasePath('/ws/one/')).toBe('/ws/one')
+      expect(sameOriginBasePath('https://evil.example/ws')).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('detects cross-tab account switch via storage event and wipes transient CSRF secrets on pagehide', async () => {

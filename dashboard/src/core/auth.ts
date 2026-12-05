@@ -192,11 +192,33 @@ export function selectWorkspace(workspaceId: string): boolean {
   return true
 }
 
+// Stands in for the page's origin where there is no page (a server-side import, a test without a DOM).
+const NO_PAGE_ORIGIN = 'http://same-origin.invalid'
+
+/**
+ * The path prefix a workspace `baseUrl` stands for, or `null` when it leads off this page's origin.
+ * The URL parser decides, not the first characters: `/\host` and `/` followed by a tab or
+ * newline and `/host` start like a path and resolve to another host.
+ * A prefix that begins with `//` is refused as well. `/.//host` and `<this origin>//host` stay on this
+ * origin, but their path, put in front of a request path, is a URL of its own that names `host`.
+ */
+export function sameOriginBasePath(baseUrl: string): string | null {
+  const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : NO_PAGE_ORIGIN
+  try {
+    const parsed = new URL(baseUrl, origin)
+    if (parsed.origin !== origin) return null
+    const prefix = parsed.pathname.replace(/\/+$/, '')
+    return prefix.startsWith('//') ? null : prefix
+  } catch {
+    return null
+  }
+}
+
 /**
  * Resolves a dashboard API/SSE path against the active `WorkspaceTarget.baseUrl`
  * when configured as a same-origin path prefix (e.g. `"/ws/alpha"`).
- * Cross-origin `baseUrl` values are refused fail-closed so same-origin session
- * cookies and CSRF headers are never leaked across origins.
+ * A `baseUrl` that leads to another origin is refused fail-closed so same-origin
+ * session cookies and CSRF headers are never leaked across origins.
  */
 export function resolveWorkspaceUrl(path: string): string {
   const activeId = activeWorkspaceId.peek()
@@ -205,23 +227,8 @@ export function resolveWorkspaceUrl(path: string): string {
   if (!rawBase) return path
 
   const normalizedPath = path.startsWith('/') ? path : `/${path}`
-  if (rawBase.startsWith('/') && !rawBase.startsWith('//')) {
-    const cleanPrefix = rawBase.replace(/\/+$/, '')
-    return `${cleanPrefix}${normalizedPath}`
-  }
-  if (typeof window !== 'undefined' && window.location?.origin) {
-    try {
-      const parsed = new URL(rawBase, window.location.origin)
-      if (parsed.origin !== window.location.origin) {
-        return normalizedPath
-      }
-      const cleanPrefix = parsed.pathname.replace(/\/+$/, '')
-      return `${cleanPrefix}${normalizedPath}`
-    } catch {
-      return normalizedPath
-    }
-  }
-  return normalizedPath
+  const prefix = sameOriginBasePath(rawBase)
+  return prefix === null ? normalizedPath : `${prefix}${normalizedPath}`
 }
 
 function isSupportedAccountMode(raw: unknown): boolean {

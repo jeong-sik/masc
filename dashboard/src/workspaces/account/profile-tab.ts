@@ -14,6 +14,7 @@ import {
   isEpochCurrent,
   reconcileSessionWhoami,
   registerWorkspaceTargets,
+  sameOriginBasePath,
   selectWorkspace,
   sessionEpoch,
   workspaceTargets,
@@ -24,6 +25,8 @@ import { pushShellToast } from '../../shell/shell-state'
 import { AppearancePanel } from '../settings/appearance-panel'
 import { MicrophonePrefsPanel } from '../settings/microphone-prefs-panel'
 import { fetchWhoami, postLogout, type WhoamiInfo } from './wire'
+
+const INVALID_BASE_URL = '올바른 경로 접두사(/workspace-b) 또는 동일 Origin URL을 입력하세요.'
 
 type SignedInSession = Extract<AuthSession, { readonly kind: 'signed_in' }>
 
@@ -96,7 +99,7 @@ export function ProfileSessionsTab({
     }
     let normalizedBaseUrl: string | undefined
     if (baseUrl) {
-      if (/^\/(?!\/)/.test(baseUrl)) {
+      if (/^\/(?!\/)/.test(baseUrl) && sameOriginBasePath(baseUrl) !== null) {
         normalizedBaseUrl = baseUrl.replace(/\/+$/, '') || '/'
       } else {
         try {
@@ -109,9 +112,13 @@ export function ProfileSessionsTab({
             setWsError('교차 출처(Cross-Origin) URL은 보안 정책상 차단됩니다. 동일 Origin URL 또는 상대 경로 접두사(/prefix)를 사용하세요.')
             return
           }
+          if (sameOriginBasePath(baseUrl) === null) {
+            setWsError(INVALID_BASE_URL)
+            return
+          }
           normalizedBaseUrl = `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`
         } catch {
-          setWsError('올바른 경로 접두사(/workspace-b) 또는 동일 Origin URL을 입력하세요.')
+          setWsError(INVALID_BASE_URL)
           return
         }
       }

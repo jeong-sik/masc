@@ -147,22 +147,39 @@ function SandboxTiles(props: { readonly fleet: SandboxFleet }) {
   `
 }
 
+/** What the server could not observe. A reason this build knows names a value
+ *  the server does not count yet: the server sends it on every read while SSH
+ *  is in use, and the value's own cell reads 미보고, so it is a quiet line.
+ *  Any other reason is the server's error text for a read that failed, and
+ *  only those warn. */
 function UnobservedList(props: { readonly items: readonly Unobserved[] }) {
-  if (props.items.length === 0) return null
+  const failed = props.items.filter((item) => item.reason.kind !== 'known')
+  const uncounted = props.items.filter((item) => item.reason.kind === 'known')
   return html`
-    <section class="ap-error sev-warn" data-testid="sandbox-unobserved-reasons">
-      <strong>미관측 사유 (<span class="tnum">${props.items.length}</span>건):</strong>
-      <ul class="sbx-unobserved-list">
-        ${props.items.map((item, index) => {
-          const scope = scopeWord(item)
-          return html`
-            <li key=${`${scope.text}-${index}`}>
-              <${WordText} word=${scope} />: <${WordText} word=${reasonWord(item)} />
-            </li>
-          `
-        })}
-      </ul>
-    </section>
+    ${failed.length > 0 && html`
+      <section class="ap-error sev-warn" data-testid="sandbox-unobserved-reasons">
+        <strong>미관측 사유 (<span class="tnum">${failed.length}</span>건):</strong>
+        <ul class="sbx-unobserved-list">
+          ${failed.map((item, index) => {
+            const scope = scopeWord(item)
+            return html`
+              <li key=${`${scope.text}-${index}`}>
+                <${WordText} word=${scope} />: <${WordText} word=${reasonWord(item)} />
+              </li>
+            `
+          })}
+        </ul>
+      </section>
+    `}
+    ${uncounted.map((item, index) => {
+      const scope = scopeWord(item)
+      return html`
+        <p class="sbx-empty-line" key=${`${scope.text}-${index}`} data-testid="sandbox-unobserved-uncounted">
+          <strong title=${scope.raw ?? undefined}>${scope.text}</strong>
+          <${WordText} word=${reasonWord(item)} />
+        </p>
+      `
+    })}
   `
 }
 

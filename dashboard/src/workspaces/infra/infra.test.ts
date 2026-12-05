@@ -377,7 +377,7 @@ describe('workspaces/infra', () => {
     expect(text).not.toContain('[object Object]')
     // MicroVM OCaml wire fields rendered cleanly
     expect(text).toContain('e-masc-the-leader')
-    expect(text).toContain('소켓 경로 존재')
+    expect(text).toContain('소켓 파일 있음')
     expect(text).not.toContain('소켓 정상')
     expect(text).toContain('불일치')
     expect(text).toContain('Apple 컨테이너 · 2코어 · 2048MiB · 네트워크 없음')
@@ -396,7 +396,9 @@ describe('workspaces/infra', () => {
     for (const code of ['apple_container', 'socket_present', 'mismatch', 'remote_ssh_sessions', 'ssh_active_sessions_unreported']) {
       expect(text).not.toContain(code)
     }
-    expect(text).toContain('SSH 활성 세션: 서버가 아직 세지 않습니다')
+    const uncounted = container.querySelector('[data-testid="sandbox-unobserved-uncounted"]')?.textContent ?? ''
+    expect(uncounted).toContain('SSH 활성 세션')
+    expect(uncounted).toContain('서버가 아직 세지 않습니다')
     // One unit per tile: running over declared, then pools and their Keepers apart.
     expect(container.querySelector('[data-testid="sandbox-kpi-microvm"] .ov-kpi-v')?.textContent).toBe('1 / 1')
     expect(container.querySelector('[data-testid="sandbox-kpi-ssh-pools"] .ov-kpi-v')?.textContent).toBe('2')
@@ -491,6 +493,43 @@ describe('workspaces/infra', () => {
       expect(line.querySelector('table, th')).toBeNull()
     }
     expect(container.querySelector('[data-testid="sandbox-docker"]')?.textContent).toContain('Docker 샌드박스를 쓰는 Keeper 없음')
+  })
+
+  it('says a value the server does not count yet in a quiet line, not in the warning box', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) !== '/api/v1/infra/sandboxes') return jsonResponse({})
+      return jsonResponse({
+        schema_version: 1,
+        instance_id: 'inst-uncounted',
+        generated_at_unix: 1_700_000_300,
+        data: {
+          probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_300 },
+          summary: { ssh_keepers: 1 },
+          shim_parity: { status: 'matched' },
+          microvm_guests: [],
+          ssh_pools: [{
+            pool_name: 'studio', host: 'studio.local', port: 22, unix_user: 'masc', remote_root: '/srv',
+            max_sessions: 4, active_sessions: null,
+            reachability: { status: 'reachable', rtt_ms: 18 },
+            keeper_sessions: [{ keeper: 'sangsu' }],
+          }],
+          ssh_unbound_keepers: [],
+          docker_keepers: [],
+          volume_gc_report: null,
+          host_storage: null,
+          unobserved_reasons: [{ scope: 'remote_ssh_sessions', reason: 'ssh_active_sessions_unreported' }],
+        },
+      })
+    }) as typeof fetch
+
+    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="sandbox-unobserved-uncounted"]')).not.toBeNull())
+
+    expect(container.querySelector('[data-testid="sandbox-unobserved-reasons"]')).toBeNull()
+    const line = container.querySelector('[data-testid="sandbox-unobserved-uncounted"]')!
+    expect(line.textContent).toContain('SSH 활성 세션')
+    expect(line.textContent).toContain('서버가 아직 세지 않습니다')
+    expect(container.textContent).toContain('미보고 / 4')
   })
 
   it('renders ssh_unbound_keepers and wires sandbox/keeper settings deep links', async () => {

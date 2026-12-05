@@ -108,7 +108,7 @@ export function presenceWord(guest: MicroVmGuest): Word {
 /** A socket file that exists does not prove the agent answers, so it is not
  *  drawn as healthy. */
 const SOCKET_WORDS: Record<SocketStatus, Wording> = {
-  socket_present: { text: '소켓 경로 존재', tone: 'muted' },
+  socket_present: { text: '소켓 파일 있음', tone: 'muted' },
   socket_absent: { text: '소켓 없음', tone: 'muted' },
   non_socket: { text: '소켓이 아닌 파일', tone: 'bad' },
   unreadable: { text: '소켓 확인 못 함', tone: 'warn' },

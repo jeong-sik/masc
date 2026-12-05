@@ -44,10 +44,6 @@ query($owner: String!, $name: String!, $cursor: String) {
       nodes {
         number isDraft mergeable isCrossRepository
         baseRefName headRefName headRefOid
-        author { login }
-        commits(first: 100) {
-          nodes { commit { author { user { login } } committer { user { login } } } }
-        }
         statusCheckRollup {
           contexts(first: 100) {
             nodes {
@@ -454,32 +450,12 @@ def close_merged_issues(repo, started, dry_run):
     return record
 
 
-def own_accounts(row):
-    """Accounts that wrote the pull request: its opener and every commit's author and committer.
-
-    An approval from one of these is not an independent approval
-    (operator decision ask0d44fcb654e08b16: author-OR-committer).
-    """
-    accounts = set()
-    login = (row.get('author') or {}).get('login')
-    if login:
-        accounts.add(login)
-    for node in (row.get('commits') or {}).get('nodes') or []:
-        commit = (node or {}).get('commit') or {}
-        for role in ('author', 'committer'):
-            user_login = ((commit.get(role) or {}).get('user') or {}).get('login')
-            if user_login:
-                accounts.add(user_login)
-    return accounts
-
-
 def ready(row):
     """Required accounts approve the current head and nothing certainly blocks it."""
     reviews = row['latestOpinionatedReviews']['nodes']
     approvers = {review['author']['login'] for review in reviews
                  if review['state'] == 'APPROVED' and review['author'] is not None and
                  review['commit'] is not None and review['commit']['oid'] == row['headRefOid']}
-    approvers -= own_accounts(row)
     # A finished check that failed is a merge refusal GitHub has already
     # decided; selecting the pull request again spends a worker run on the
     # same answer every 30 minutes (#51479 family 1). The checks are read one

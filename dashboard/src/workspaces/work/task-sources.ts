@@ -27,7 +27,7 @@ export interface ExecutionTasks {
 
 export const planningKey = 'work:tasks:planning'
 export const executionKey = 'work:tasks:execution'
-const taskTopics = [
+export const taskTopics = [
   'task', 'tasks', 'task_updated', 'planning', 'backlog',
   'verification', 'verification_requests', 'goal_projection_changed',
 ]

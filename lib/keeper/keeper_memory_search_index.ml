@@ -51,9 +51,10 @@ let with_database db f =
 
 (* Every term >= 3 UTF-8 code points becomes one FTS5 trigram string (a double
    quote inside it doubled), joined by OR. Shorter terms (< 3 code points)
-   cannot match FTS5 trigrams: the transient index compares each with every
-   claim once per index ([short_term_rows]), and the persistent index falls
-   back to escaped SQL LIKE substring scans on the same SQLite worker domain. *)
+   cannot match FTS5 trigrams, and both indexes judge them in OCaml with
+   [String_util.contains_query_term_ci]: the transient index once per term and
+   index ([short_term_rows]), the persistent index over the Keeper's rows on
+   each query. *)
 let utf8_char_count s =
   let count = ref 0 in
   String.iter
@@ -66,21 +67,6 @@ type compiled_query =
   { trigram_expr : string option
   ; short_terms : string list
   }
-
-let escape_like term =
-  let buffer = Buffer.create (String.length term + 4) in
-  Buffer.add_char buffer '%';
-  String.iter
-    (fun c ->
-       match c with
-       | '\\' | '%' | '_' ->
-         Buffer.add_char buffer '\\';
-         Buffer.add_char buffer c
-       | _ -> Buffer.add_char buffer c)
-    term;
-  Buffer.add_char buffer '%';
-  Buffer.contents buffer
-;;
 
 let compile_query query =
   match String_util.query_tokens query with
@@ -172,7 +158,7 @@ let column_opt_double statement col =
     Error (Index_unavailable "memory index returned non-numeric BM25 score")
 ;;
 
-(* The rows a mixed query (trigram terms and short LIKE terms) takes from
+(* The rows a mixed query (trigram terms and short terms) takes from
    MATCH, as the CTE [f] with columns [rowid] and [score], to be LEFT JOINed on
    [rowid]. As a plain [LEFT JOIN (SELECT ... MATCH ...)] SQLite 3.53/3.54
    plans [SCAN m] then [SCAN <table> ... =M LEFT-JOIN]: it pushes [rowid = ?]
@@ -696,7 +682,12 @@ let query_persistent_db db ~query ~limit =
     let (_ : compiled_query) = compiled in
     Ok []
   | Some compiled ->
-    let like_count = List.length compiled.short_terms in
+    (* A short term (< 3 code points) cannot match FTS5 trigrams. Each row is
+       judged in OCaml with [String_util.contains_query_term_ci], the
+       judgement the transient index uses (RFC
+       curator-ranks-each-short-term-once), so the two indexes answer alike
+       for any claim bytes and no query depends on a SQL LIKE expression
+       whose depth grows with its terms. *)
     let* sql =
       match compiled.trigram_expr, compiled.short_terms with
       | None, [] -> Error (Index_unavailable "empty search query")
@@ -706,27 +697,14 @@ let query_persistent_db db ~query ~limit =
            FROM keeper_memory_fts WHERE keeper_memory_fts MATCH ?1 \
            ORDER BY bm25(keeper_memory_fts), ordinal LIMIT ?2"
       | None, _ :: _ ->
-        let like_terms =
-          List.init like_count (fun i -> Printf.sprintf "claim LIKE ?%d ESCAPE '\\'" (i + 1))
-        in
-        Ok
-          (Printf.sprintf
-             "SELECT ordinal, memory_id, category, claim, NULL \
-              FROM keeper_memory_fts WHERE (%s) ORDER BY ordinal"
-             (String.concat " OR " like_terms))
+        Ok "SELECT ordinal, memory_id, category, claim, NULL FROM keeper_memory_fts ORDER BY ordinal"
       | Some _, _ :: _ ->
-        let like_terms =
-          List.init like_count (fun i -> Printf.sprintf "(m.claim LIKE ?%d ESCAPE '\\')" (i + 1))
-        in
-        let match_param = like_count + 1 in
         Ok
           (Printf.sprintf
              "%sSELECT m.ordinal, m.memory_id, m.category, m.claim, f.score \
               FROM keeper_memory_fts AS m \
-              LEFT JOIN f ON m.rowid = f.rowid \
-              WHERE (f.rowid IS NOT NULL OR %s)"
-             (matched_once ~table:"keeper_memory_fts" ~match_param)
-             (String.concat " OR " like_terms))
+              LEFT JOIN f ON m.rowid = f.rowid"
+             (matched_once ~table:"keeper_memory_fts" ~match_param:1))
     in
     with_statement db sql (fun stmt ->
       let* () =
@@ -734,19 +712,8 @@ let query_persistent_db db ~query ~limit =
         | Some expr, [] ->
           let* () = check db "bind match" (Sqlite3.bind stmt 1 (Sqlite3.Data.TEXT expr)) in
           check db "bind limit" (Sqlite3.bind stmt 2 (Sqlite3.Data.INT (Int64.of_int limit)))
-        | trigram_opt, short_terms ->
-          let rec bind_short idx = function
-            | [] -> Ok idx
-            | term :: rest ->
-              let* () =
-                check db "bind short" (Sqlite3.bind stmt idx (Sqlite3.Data.TEXT (escape_like term)))
-              in
-              bind_short (idx + 1) rest
-          in
-          let* idx = bind_short 1 short_terms in
-          (match trigram_opt with
-           | None -> Ok ()
-           | Some expr -> check db "bind match" (Sqlite3.bind stmt idx (Sqlite3.Data.TEXT expr)))
+        | None, (_ : string list) -> Ok ()
+        | Some expr, _ :: _ -> check db "bind match" (Sqlite3.bind stmt 1 (Sqlite3.Data.TEXT expr))
       in
       let rec collect acc =
         let rc = Sqlite3.step stmt in

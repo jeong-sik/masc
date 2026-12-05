@@ -15,8 +15,8 @@
     A term shorter than three UTF-8 characters cannot match FTS5 trigrams. The
     transient index compares it with every claim once per index and keeps the
     rows it hits for later queries (RFC curator-ranks-each-short-term-once);
-    the persistent index filters candidates with SQL [LIKE]. Both judge a row
-    with {!String_util.contains_query_term_ci}: short ASCII word
+    the persistent index compares it with the Keeper's rows on each query.
+    Both judge a row with {!String_util.contains_query_term_ci}: short ASCII word
     terms (1–2 alphanumeric characters) enforce ASCII word boundaries (so [RC]
     matches [RC는] and [RC-12] while excluding [source]/[SRC], and [no] excludes
     [astronomy]), while short non-ASCII or punctuated terms keep case-insensitive

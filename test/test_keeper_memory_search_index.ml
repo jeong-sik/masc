@@ -275,13 +275,12 @@ let rec remove_tree path =
     Sys.rmdir path)
   else Sys.remove path
 
-(* The persistent per-Keeper index still filters short terms with SQL LIKE,
-   the path the transient index took before RFC
-   curator-ranks-each-short-term-once. Both index only the claim, so for the
-   same facts they give the same claims in the same order with the same
-   scores, while the transient one reads its short-term rows from the memo. A
-   query with more short terms than SQLite's expression depth allows answers
-   on the transient path, which runs no LIKE. *)
+(* Both indexes judge short terms with the same contains_query_term_ci (RFC
+   curator-ranks-each-short-term-once): the persistent per-Keeper index over
+   its rows on each query, the transient one from its per-index memo. Both
+   index only the claim, so for the same facts they give the same claims in
+   the same order with the same scores. A query with more short terms than a
+   SQLite expression could hold answers on both, since neither runs LIKE. *)
 let test_transient_ranks_like_the_persistent_like_path () =
   let dir = Filename.temp_dir "keeper-memory-search-index-" "" in
   Fun.protect ~finally:(fun () -> remove_tree dir) @@ fun () ->
@@ -326,7 +325,10 @@ let test_transient_ranks_like_the_persistent_like_path () =
   Alcotest.(check (list int)) "1001 short terms rank without a LIKE expression" [ 0; 2; 5 ]
     (match Index.rank ~query:many_short claims with
      | Ok hits -> List.map fst hits
-     | Error error -> fail error)
+     | Error error -> fail error);
+  Alcotest.(check (list (pair string (float 0.0))))
+    "the persistent index answers 1001 short terms like the transient one"
+    (transient many_short) (persistent many_short)
 
 let () =
   Alcotest.run "Keeper memory search index"
@@ -340,7 +342,7 @@ let () =
       test_short_queries_and_pooled_close;
       Alcotest.test_case "short-term rows are shared by later queries" `Quick
       test_short_term_rows_are_shared_by_later_queries;
-      Alcotest.test_case "transient memo ranks like the persistent LIKE path" `Quick
+      Alcotest.test_case "the transient and persistent indexes judge short terms alike" `Quick
       test_transient_ranks_like_the_persistent_like_path];
      "domain pool", [Alcotest.test_case "pooled and inline rankings agree" `Quick
       test_pool_and_inline_rank_the_same;

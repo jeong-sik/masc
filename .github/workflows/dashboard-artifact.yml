@@ -41,37 +41,40 @@ jobs:
 
       - name: Verify Keeper activation UI and API contracts
         working-directory: dashboard
-        run: >-
-          pnpm exec vitest run --config vitest.config.ts
-          --no-file-parallelism --maxWorkers=1
-          src/components/keeper-config-panel.test.ts
-          src/api/dashboard-keeper-config.test.ts
-          src/api/dashboard.test.ts
-          src/api/gate-keepers.test.ts
-          src/api/schemas/gate-keepers.test.ts
-          src/store-normalizers.test.ts
-          src/components/fleet-health-panel.test.ts
-          src/components/tool-monitor/tool-monitor-operations.test.ts
-          src/components/tool-monitor/tool-monitor-reactivity.test.ts
-          design-system/tokens/source.test.ts
-          src/components/keeper-badge.test.ts
-          src/core/auth.test.ts
-          src/core/transport.test.ts
-          src/core/resource-cache.test.ts
-          src/core/view-stream-slot.test.ts
-          src/components/primitives/primitives.test.ts
-          src/routes/router.test.ts
-          src/shell/shell.test.ts
-          src/workspaces/account/account.test.ts
-          src/workspaces/pulse/pulse.test.ts
-          src/workspaces/keepers/keepers.test.ts
-          src/workspaces/runtime/runtime.test.ts
-          src/workspaces/infra/infra.test.ts
-          src/workspaces/settings/settings.test.ts
-          src/workspaces/work/work.test.ts
-          src/workspaces/knowledge/knowledge.test.ts
-          src/workspaces/layer8-crud-chat-oauth.test.ts
-          src/app.test.ts
+        run: |
+          test_files=(
+            src/api/dashboard.test.ts
+            src/store-normalizers.test.ts
+            design-system/tokens/source.test.ts
+            src/components/keeper-badge.test.ts
+            src/core/auth.test.ts
+            src/core/transport.test.ts
+            src/core/resource-cache.test.ts
+            src/core/view-stream-slot.test.ts
+            src/components/primitives/primitives.test.ts
+            src/routes/router.test.ts
+            src/shell/shell.test.ts
+            src/workspaces/account/account.test.ts
+            src/workspaces/pulse/pulse.test.ts
+            src/workspaces/keepers/keepers.test.ts
+            src/workspaces/runtime/runtime.test.ts
+            src/workspaces/infra/infra.test.ts
+            src/workspaces/settings/settings.test.ts
+            src/workspaces/work/work.test.ts
+            src/workspaces/knowledge/knowledge.test.ts
+            src/workspaces/layer8-crud-chat-oauth.test.ts
+            src/app.test.ts
+          )
+          # vitest runs whatever matches and skips a path that matches no file,
+          # so a deleted test would stay listed here without running.
+          for test_file in "${test_files[@]}"; do
+            if [[ ! -f "$test_file" ]]; then
+              printf 'Listed dashboard test file not found: %s\n' "$test_file" >&2
+              exit 1
+            fi
+          done
+          pnpm exec vitest run --config vitest.config.ts \
+            --no-file-parallelism --maxWorkers=1 "${test_files[@]}"
 
       - name: Verify production bundle contract
         working-directory: dashboard

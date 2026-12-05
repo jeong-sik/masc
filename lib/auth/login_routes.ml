@@ -376,6 +376,19 @@ let login_failure refusal =
       Internal_error)
 ;;
 
+(* The page of a refusal tells the person one sentence per status
+   ([failure_sentence]), so every 403 reads the same to them. The server log is
+   where the operator reads which refusal it was. *)
+let login_refused ~(provider : provider) refusal =
+  let name =
+    match provider with
+    | Google -> "Google"
+    | Github -> "GitHub"
+  in
+  Log.Auth.warn "login: the sign-in with %s was refused: %s" name (Authz_login.refusal_label refusal);
+  login_failure refusal
+;;
+
 let user_of = function
   | Authz_login.Signed_in user_id -> user_id
   | Authz_login.Admitted { user_id; role = _; previously_deleted = _ } -> user_id
@@ -409,7 +422,7 @@ let complete t login sealed ~state returned =
      | Error (Google_login_flow.Exchange_failed error) ->
        Log.Auth.warn "login: the exchange with Google failed: %s" (Oidc_google_exchange.error_to_string error);
        Error (google_failure error)
-     | Error (Google_login_flow.Login_refused refusal) -> Error (login_failure refusal))
+     | Error (Google_login_flow.Login_refused refusal) -> Error (login_refused ~provider:Google refusal))
   | Github_login client ->
     let answer =
       match returned with
@@ -435,7 +448,7 @@ let complete t login sealed ~state returned =
      | Error (Github_login_flow.Exchange_failed error) ->
        Log.Auth.warn "login: the exchange with GitHub failed: %s" (Github_oauth.error_to_string error);
        Error (github_failure error)
-     | Error (Github_login_flow.Login_refused refusal) -> Error (login_failure refusal))
+     | Error (Github_login_flow.Login_refused refusal) -> Error (login_refused ~provider:Github refusal))
 ;;
 
 let issue_failure = function

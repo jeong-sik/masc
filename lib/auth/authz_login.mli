@@ -73,6 +73,16 @@ type refusal =
 
 val refusal_to_string : refusal -> string
 
+(** The name of the refusal for the server log: its constructor in snake case,
+    and for an admission that was refused, [admission_refused/] and the
+    constructor of the refusal it holds, as in
+    [admission_refused/invitation_consumed]. The constructor [Identity_differs]
+    of a registration is [registration_identity_differs], so that the name says
+    whose it is. A sentence of {!refusal_to_string} holds the id of a
+    principal, an invitation or an identity; a name holds none, so a log line
+    that carries it can be kept and passed on. *)
+val refusal_label : refusal -> string
+
 (** Whether the refusal is a conflict with another writer, which the route
     answers with 409 (design 5.1-3): the invitation or the registration was
     spent, or the identity was bound, by someone else, or an invitation came

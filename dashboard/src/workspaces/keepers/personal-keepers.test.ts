@@ -25,6 +25,7 @@ import {
   decodeMadePersonalKeeper,
   decodePersonalConversation,
   decodePersonalKeeperObserverFrame,
+  decodePersonalKeeperReadersSet,
   decodePersonalKeepersList,
   decodePersonalProviderAccounts,
   decodePersonalTurnAnswer,
@@ -35,6 +36,7 @@ import {
   fetchPersonalProviderAccountsApi,
   PERSONAL_KEEPER_MESSAGE_MAX_BYTES,
   sendPersonalKeeperTurnApi,
+  setPersonalKeeperReadersApi,
   startPersonalConversationApi,
   validatePersonalKeeperName,
   validatePersonalTurnMessage,
@@ -114,27 +116,32 @@ describe('Multi-Account Personal Keepers wire decoders and validators', () => {
     expect(() => decodePersonalKeepersList({ keepers: 'oops' })).toThrow()
     expect(() => decodePersonalKeepersList({ keepers: [null] })).toThrow()
     expect(() => decodePersonalKeepersList({ keepers: [{ keeper_id: 'alpha', engine_name: 'kp-alpha' }] })).toThrow()
-    expect(() => decodePersonalKeepersList({ keepers: [{ keeper_id: '', engine_name: 'kp-', runtime_id: null }] })).toThrow()
-    expect(() => decodePersonalKeepersList({ keepers: [{ keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: 42 }] })).toThrow()
+    expect(() => decodePersonalKeepersList({ keepers: [{ keeper_id: '', engine_name: 'kp-', runtime_id: null, readers: 'owner_only' }] })).toThrow()
+    expect(() => decodePersonalKeepersList({ keepers: [{ keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: 42, readers: 'owner_only' }] })).toThrow()
     expect(() => decodePersonalKeepersList({
       keepers: [
-        { keeper_id: 'dup', engine_name: 'kp-dup-1', runtime_id: null },
-        { keeper_id: 'dup', engine_name: 'kp-dup-2', runtime_id: 'rt-1' },
+        { keeper_id: 'dup', engine_name: 'kp-dup-1', runtime_id: null, readers: 'owner_only' },
+        { keeper_id: 'dup', engine_name: 'kp-dup-2', runtime_id: 'rt-1', readers: 'owner_only' },
       ],
     })).toThrow()
     expect(() => decodePersonalKeepersList({ keepers: [{ keeper_id: 'alpha', runtime_id: null }] })).toThrow()
     expect(() => decodePersonalKeepersList({
       keepers: [
-        { keeper_id: 'alpha', engine_name: 'kp-same', runtime_id: null },
-        { keeper_id: 'beta', engine_name: 'kp-same', runtime_id: null },
+        { keeper_id: 'alpha', engine_name: 'kp-same', runtime_id: null, readers: 'owner_only' },
+        { keeper_id: 'beta', engine_name: 'kp-same', runtime_id: null, readers: 'owner_only' },
       ],
     })).toThrow()
     expect(decodePersonalKeepersList({
-      keepers: [{ keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: null }, { keeper_id: 'beta', engine_name: 'kp-beta', runtime_id: 'rt-1' }],
+      keepers: [{ keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: null, readers: 'owner_only' }, { keeper_id: 'beta', engine_name: 'kp-beta', runtime_id: 'rt-1', readers: 'owner_only' }],
     })).toEqual([
-      { keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: null },
-      { keeper_id: 'beta', engine_name: 'kp-beta', runtime_id: 'rt-1' },
+      { keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: null, readers: 'owner_only' },
+      { keeper_id: 'beta', engine_name: 'kp-beta', runtime_id: 'rt-1', readers: 'owner_only' },
     ])
+
+    expect(() => decodePersonalKeepersList({ keepers: [{ keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: null }] })).toThrow()
+    expect(() => decodePersonalKeepersList({
+      keepers: [{ keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: null, readers: 'everyone' }],
+    })).toThrow()
 
     // 2. GET /api/v1/auth/provider-accounts
     expect(() => decodePersonalProviderAccounts({})).toThrow()
@@ -164,6 +171,15 @@ describe('Multi-Account Personal Keepers wire decoders and validators', () => {
       keeper_id: 'alpha',
       runtime_id: 'rt-1',
       record: 'assigned',
+    })
+
+    expect(() => decodePersonalKeeperReadersSet({ keeper_id: 'other', readers: 'shared_pool', record: 'set' }, 'alpha', 'shared_pool')).toThrow()
+    expect(() => decodePersonalKeeperReadersSet({ keeper_id: 'alpha', readers: 'owner_only', record: 'set' }, 'alpha', 'shared_pool')).toThrow()
+    expect(() => decodePersonalKeeperReadersSet({ keeper_id: 'alpha', readers: 'shared_pool', record: 'assigned' }, 'alpha', 'shared_pool')).toThrow()
+    expect(decodePersonalKeeperReadersSet({ keeper_id: 'alpha', readers: 'shared_pool', record: 'existing' }, 'alpha', 'shared_pool')).toEqual({
+      keeper_id: 'alpha',
+      readers: 'shared_pool',
+      record: 'existing',
     })
 
     // 4. GET /api/v1/auth/keepers/conversation
@@ -322,6 +338,7 @@ describe('Multi-Account Personal Keepers wire decoders and validators', () => {
       expect((await fetchPersonalProviderAccountsApi()).ok).toBe(false)
       expect((await createPersonalKeeperApi('alpha')).ok).toBe(false)
       expect((await assignPersonalKeeperRuntimeApi('alpha', 'rt-1')).ok).toBe(false)
+      expect((await setPersonalKeeperReadersApi('alpha', 'shared_pool')).ok).toBe(false)
       expect((await fetchPersonalConversationApi('alpha')).ok).toBe(false)
       expect((await startPersonalConversationApi('alpha')).ok).toBe(false)
       expect((await sendPersonalKeeperTurnApi('alpha', 'hello')).ok).toBe(false)
@@ -355,6 +372,31 @@ describe('Multi-Account Personal Keepers wire decoders and validators', () => {
         auth: null,
       },
     ])
+
+    // POST /readers: keeper_id first, readers second, as `auth_preview_keeper.ml` reads it.
+    captured.length = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers)
+      captured.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        body: typeof init?.body === 'string' ? init.body : null,
+        csrf: headers.get('x-masc-csrf-token'),
+        auth: headers.get('authorization'),
+      })
+      return jsonResponse({ keeper_id: 'alpha', readers: 'shared_pool', record: 'set' })
+    }))
+    const readersRes = await setPersonalKeeperReadersApi('alpha', 'shared_pool')
+    expect(readersRes.ok).toBe(true)
+    expect(captured).toEqual([
+      {
+        url: '/api/v1/auth/keepers/readers',
+        method: 'POST',
+        body: '{"keeper_id":"alpha","readers":"shared_pool"}',
+        csrf: 'csrf-worker-tok',
+        auth: null,
+      },
+    ])
   })
 })
 
@@ -377,8 +419,13 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
   it('supports full MA Worker personal keeper lifecycle: list, create, assign, read/switch/start/turn/delete conversations with zero SU /api/v1/keepers/* 404 calls', async () => {
     authSession.value = makeMaSession('worker')
     const seenRequests: { method: string; url: string; body: string | null }[] = []
-    let keepersState: { keeper_id: string; engine_name: string; runtime_id: string | null }[] = [
-      { keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: 'rt-claude-sonnet' },
+    let keepersState: {
+      keeper_id: string
+      engine_name: string
+      runtime_id: string | null
+      readers: 'owner_only' | 'shared_pool'
+    }[] = [
+      { keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: 'rt-claude-sonnet', readers: 'owner_only' },
     ]
     let conversationsState: {
       conversation_id: string
@@ -428,7 +475,10 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       }
       if (method === 'POST' && url === '/api/v1/auth/keepers') {
         const parsed = JSON.parse(body ?? '{}') as { keeper_id: string }
-        keepersState = [...keepersState, { keeper_id: parsed.keeper_id, engine_name: `kp-${parsed.keeper_id}`, runtime_id: null }]
+        keepersState = [
+          ...keepersState,
+          { keeper_id: parsed.keeper_id, engine_name: `kp-${parsed.keeper_id}`, runtime_id: null, readers: 'owner_only' },
+        ]
         return jsonResponse({ keeper_id: parsed.keeper_id, record: 'made' })
       }
       if (method === 'POST' && url === '/api/v1/auth/keepers/assign') {
@@ -582,6 +632,54 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     )).toBe(false)
   })
 
+  it('puts a Personal Keeper in the shared pool from the config tab and takes it out again', async () => {
+    authSession.value = makeMaSession('worker')
+    const posted: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      if (method === 'GET' && url === '/api/v1/auth/keepers') {
+        return jsonResponse({
+          keepers: [{ keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: 'rt-claude-sonnet', readers: 'owner_only' }],
+        })
+      }
+      if (method === 'GET' && url === '/api/v1/auth/provider-accounts') {
+        return jsonResponse(SAMPLE_PROVIDER_ACCOUNTS)
+      }
+      if (method === 'POST' && url === '/api/v1/auth/keepers/readers') {
+        const body = String(init?.body)
+        posted.push(body)
+        const { keeper_id, readers } = JSON.parse(body) as { keeper_id: string; readers: string }
+        return jsonResponse({ keeper_id, readers, record: 'set' })
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`)
+    }))
+
+    const view = render(
+      html`<${KeepersWorkspace} subroute="detail" entityId="alpha" entityTab="config" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+    await waitFor(() => {
+      expect(view.getByTestId('ma-readers-card').getAttribute('data-readers')).toBe('owner_only')
+    })
+    expect(view.queryByTestId('ma-keeper-readers-pill')).toBeNull()
+
+    fireEvent.click(view.getByTestId('ma-readers-btn'))
+    await waitFor(() => {
+      expect(view.getByTestId('ma-readers-card').getAttribute('data-readers')).toBe('shared_pool')
+    })
+    expect(view.getByTestId('ma-keeper-readers-pill')).toBeTruthy()
+
+    fireEvent.click(view.getByTestId('ma-readers-btn'))
+    await waitFor(() => {
+      expect(view.getByTestId('ma-readers-card').getAttribute('data-readers')).toBe('owner_only')
+    })
+    expect(view.queryByTestId('ma-keeper-readers-pill')).toBeNull()
+    expect(posted).toEqual([
+      '{"keeper_id":"alpha","readers":"shared_pool"}',
+      '{"keeper_id":"alpha","readers":"owner_only"}',
+    ])
+  })
+
   it('retries the personal list from a named detail and opens the creation dialog there if the keeper is absent', async () => {
     authSession.value = makeMaSession('worker')
     let unavailable = true
@@ -616,7 +714,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       const url = String(input)
       seenUrls.push(url)
       if (url === '/api/v1/auth/keepers') {
-        return jsonResponse({ keepers: [{ keeper_id: 'admin-keeper', engine_name: 'kp-admin-keeper', runtime_id: 'rt-claude-sonnet' }] })
+        return jsonResponse({ keepers: [{ keeper_id: 'admin-keeper', engine_name: 'kp-admin-keeper', runtime_id: 'rt-claude-sonnet', readers: 'owner_only' }] })
       }
       if (url === '/api/v1/auth/provider-accounts') {
         return jsonResponse(SAMPLE_PROVIDER_ACCOUNTS)
@@ -682,7 +780,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       }
       if (method === 'GET' && url === '/api/v1/auth/keepers') {
         keeperListCalls += 1
-        return jsonResponse({ keepers: [{ keeper_id: 'alice-keeper', engine_name: 'kp-alice-keeper', runtime_id: 'rt-claude-sonnet' }] })
+        return jsonResponse({ keepers: [{ keeper_id: 'alice-keeper', engine_name: 'kp-alice-keeper', runtime_id: 'rt-claude-sonnet', readers: 'owner_only' }] })
       }
       if (method === 'GET' && url === '/api/v1/auth/provider-accounts') {
         return jsonResponse(SAMPLE_PROVIDER_ACCOUNTS)
@@ -809,8 +907,8 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
         keeperListCalls += 1
         return jsonResponse({
           keepers: [
-            { keeper_id: 'test1', engine_name: 'kp-test1', runtime_id: null },
-            { keeper_id: 'test2', engine_name: 'kp-test2', runtime_id: null },
+            { keeper_id: 'test1', engine_name: 'kp-test1', runtime_id: null, readers: 'owner_only' },
+            { keeper_id: 'test2', engine_name: 'kp-test2', runtime_id: null, readers: 'owner_only' },
           ],
         })
       }
@@ -900,7 +998,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       const url = String(input)
       if (url === '/api/v1/auth/events') return new Response(sseStream, { status: 200, headers: observerHeaders })
       if (url === '/api/v1/auth/keepers') {
-        return jsonResponse({ keepers: [{ keeper_id: 'test1', engine_name: 'kp-test1', runtime_id: null }] })
+        return jsonResponse({ keepers: [{ keeper_id: 'test1', engine_name: 'kp-test1', runtime_id: null, readers: 'owner_only' }] })
       }
       if (url === '/api/v1/auth/provider-accounts') return jsonResponse({ provider_accounts: [], runtimes: [] })
       if (url.startsWith('/api/v1/auth/keepers/conversation?')) {
@@ -950,7 +1048,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url === '/api/v1/auth/keepers') {
-        return jsonResponse({ keepers: [{ keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: 'rt-claude-sonnet' }] })
+        return jsonResponse({ keepers: [{ keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: 'rt-claude-sonnet', readers: 'owner_only' }] })
       }
       if (url === '/api/v1/auth/provider-accounts') return jsonResponse(SAMPLE_PROVIDER_ACCOUNTS)
       if (url === '/api/v1/auth/keepers/conversation?keeper_id=alpha') {
@@ -1024,8 +1122,8 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       if (method === 'GET' && url === '/api/v1/auth/keepers') {
         return jsonResponse({
           keepers: currentAccount === 'acct-bob'
-            ? [{ keeper_id: 'bob-keeper', engine_name: 'kp-bob-keeper', runtime_id: null }]
-            : [{ keeper_id: 'alice-ephemeral', engine_name: 'kp-alice-ephemeral', runtime_id: 'rt-claude-sonnet' }],
+            ? [{ keeper_id: 'bob-keeper', engine_name: 'kp-bob-keeper', runtime_id: null, readers: 'owner_only' }]
+            : [{ keeper_id: 'alice-ephemeral', engine_name: 'kp-alice-ephemeral', runtime_id: 'rt-claude-sonnet', readers: 'owner_only' }],
         })
       }
       if (method === 'GET' && url === '/api/v1/auth/provider-accounts') {
@@ -1107,7 +1205,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       const method = (init?.method ?? 'GET').toUpperCase()
 
       if (method === 'GET' && url === '/api/v1/auth/keepers') {
-        return jsonResponse({ keepers: [{ keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: 'rt-claude-sonnet' }] })
+        return jsonResponse({ keepers: [{ keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: 'rt-claude-sonnet', readers: 'owner_only' }] })
       }
       if (method === 'GET' && url === '/api/v1/auth/provider-accounts') {
         return jsonResponse(SAMPLE_PROVIDER_ACCOUNTS)
@@ -1222,8 +1320,8 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       if (url === '/api/v1/auth/keepers') {
         return jsonResponse({
           keepers: [
-            { keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: 'rt-claude-sonnet' },
-            { keeper_id: 'beta', engine_name: 'kp-beta', runtime_id: 'rt-claude-sonnet' },
+            { keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: 'rt-claude-sonnet', readers: 'owner_only' },
+            { keeper_id: 'beta', engine_name: 'kp-beta', runtime_id: 'rt-claude-sonnet', readers: 'owner_only' },
           ],
         })
       }
@@ -1323,7 +1421,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
       if (method === 'GET' && url === '/api/v1/auth/keepers') {
-        return jsonResponse({ keepers: [{ keeper_id: 'stale-rt-keeper', engine_name: 'kp-stale-rt-keeper', runtime_id: 'rt-removed-99' }] })
+        return jsonResponse({ keepers: [{ keeper_id: 'stale-rt-keeper', engine_name: 'kp-stale-rt-keeper', runtime_id: 'rt-removed-99', readers: 'owner_only' }] })
       }
       if (method === 'GET' && url === '/api/v1/auth/provider-accounts') {
         return jsonResponse(SAMPLE_PROVIDER_ACCOUNTS)

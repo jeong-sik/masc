@@ -1060,7 +1060,13 @@ let all =
       ~env_name:Env_config_sandbox.Hardening.tmpfs_size_env
       ~toml_key:Env_config_sandbox.Hardening.tmpfs_size_toml_key
       ~value_kind:String
-      ~consumers:[ "Keeper_turn_sandbox_runtime_start"; "Keeper_sandbox_control" ]
+      ~consumers:
+        [ "Keeper_sandbox_docker"
+        ; "Keeper_turn_sandbox_runtime_start"
+        ; "Keeper_owned_job_backend"
+        ; "Keeper_sandbox_read_backend"
+        ; "Keeper_sandbox_control"
+        ]
       ~category:Sandbox
       "Writable /tmp tmpfs size for hardened keeper containers"
   ; shipped_file_setting

@@ -65,16 +65,23 @@ let test_snapshot_default_matches_its_owner () =
     ~owner:(string_of_int (Env_config_keeper.KeeperRuntime.snapshot_sec ()))
 ;;
 
-(* The one that actually drifted. It is a thunk rather than a value, so it
-   reads the environment at call time; unset in this process, it returns the
-   default the registry row is describing. *)
-let test_web_search_cache_ttl_matches_its_owner () =
-  check_display
-    "MASC_WEB_SEARCH_CACHE_TTL_SEC"
-    ~owner:
-      (Printf.sprintf
-         "%.1f"
-         (Env_config_runtime.Tools.web_search_cache_ttl_sec ()))
+(* The cache TTL is the row that drifted. Its default and the timeout's now
+   come from the runtime.toml this build carries, the file their readers fall
+   back to. Each row names its key there instead of restating a number, and
+   with nothing set the reader returns what the row advertises, so a reader
+   whose own fallback leaves the file's value fails here. *)
+let test_web_search_limits_come_from_the_shipped_file () =
+  let module Tools = Env_config_runtime.Tools in
+  List.iter
+    (fun (env_name, toml_key) ->
+       let row = find env_name in
+       (match row.Registry.default with
+        | Registry.Shipped key -> check string (env_name ^ " names its shipped key") toml_key key
+        | Registry.Shown text -> failf "%s restates its default as %s" env_name text);
+       check_display env_name ~owner:(Registry.effective_value row))
+    [ Tools.web_search_timeout_env, Tools.web_search_timeout_toml_key
+    ; Tools.web_search_cache_ttl_env, Tools.web_search_cache_ttl_toml_key
+    ]
 ;;
 
 let () =
@@ -90,9 +97,9 @@ let () =
             `Quick
             test_snapshot_default_matches_its_owner
         ; test_case
-            "web search cache ttl matches its owner"
+            "web search limits come from the shipped file"
             `Quick
-            test_web_search_cache_ttl_matches_its_owner
+            test_web_search_limits_come_from_the_shipped_file
         ] )
     ]
 ;;

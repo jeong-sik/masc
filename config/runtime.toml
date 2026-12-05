@@ -119,6 +119,13 @@ zai_url = "https://api.z.ai"
 # `masc web-search-setup --searxng-url <address>` writes the key.
 # searxng_url = "http://127.0.0.1:8888"
 
+# Seconds one web-search request may take, from 1 to 60.
+timeout_sec = 15
+# Seconds a web-search or web-fetch result stays cached. Fifteen minutes
+# matches the Hermes and OpenClaw web-tool cache window; the earlier 30 seconds
+# expired before a Keeper research loop could repeat a query inside one turn.
+cache_ttl_sec = 900.0
+
 [skills]
 # The Skill resource read bound is not configured here: it is the Skill file
 # cap (1 MiB, Skill_source_config.skill_file_max_bytes). keeper_skill returns

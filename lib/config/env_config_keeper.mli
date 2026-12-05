@@ -17,7 +17,14 @@
 (** {1 Keeper bootstrap} *)
 
 module KeeperBootstrap : sig
+  val enabled_env : string
+  val enabled_toml_key : string
+
   val enabled : unit -> bool
+  (** [MASC_KEEPER_AUTONOMOUS_ENABLED], then [[autonomous] enabled]. The
+      default is in the runtime.toml this build carries
+      ({!Shipped_runtime_toml}). *)
+
   val keeper_listener_retry_interval_sec_env : string
   val keeper_listener_retry_interval_sec_toml_key : string
 
@@ -28,17 +35,23 @@ end
 (** {1 Keeper reactive turns} *)
 
 module KeeperReactive : sig
+  val enabled_env : string
+  val enabled_toml_key : string
+
   val enabled : unit -> bool
-  (** [MASC_KEEPER_REACTIVE_ENABLED], default [true]. *)
+  (** [[reactive] enabled]. The default is in the runtime.toml this build
+      carries ({!Shipped_runtime_toml}). *)
 end
 
 module KeeperWikiContents : sig
   val enabled_env_key : string
   (** [MASC_KEEPER_WIKI_CONTENTS_ENABLED]. *)
 
+  val enabled_toml_key : string
+
   val enabled : unit -> bool
-  (** Whether a Keeper turn carries the wiki table of contents; default
-      [true]. *)
+  (** Whether a Keeper turn carries the wiki table of contents. The default
+      is in the runtime.toml this build carries ({!Shipped_runtime_toml}). *)
 end
 
 (** {1 Keeper turn} *)
@@ -92,7 +105,13 @@ end
 (** {1 Keeper wire capture} *)
 
 module KeeperWireCapture : sig
+  val enabled_env : string
+  val enabled_toml_key : string
+
   val enabled : unit -> bool
+  (** The default is in the runtime.toml this build carries
+      ({!Shipped_runtime_toml}). *)
+
   val retention_days_env : string
   val retention_days_toml_key : string
   val retention_days : unit -> int
@@ -152,7 +171,13 @@ end
 (** {1 Keeper runtime} *)
 
 module KeeperRuntime : sig
+  val debug_env : string
+  val debug_toml_key : string
+
   val debug : unit -> bool
+  (** The default is in the runtime.toml this build carries
+      ({!Shipped_runtime_toml}). *)
+
   val snapshot_sec_env : string
   val snapshot_sec_toml_key : string
   val snapshot_sec : unit -> int
@@ -170,7 +195,10 @@ module KeeperMemoryOs : sig
       reference these constants rather than re-spelling the literals, so a
       knob rename breaks compilation instead of silently drifting. *)
 
+  val recall_env_key : string
+  val recall_toml_key : string
   val librarian_env_key : string
+  val librarian_toml_key : string
   val facts_max_bytes_env_key : string
   val facts_max_bytes_toml_key : string
 
@@ -181,10 +209,13 @@ module KeeperMemoryOs : sig
 
   val librarian_config_state : unit -> librarian_config_state
   (** Typed projection of the effective librarian toggle. Blank or absent
-      input uses {!librarian_enabled_default}; malformed non-blank input is
-      [Invalid] rather than being collapsed into [Disabled]. *)
+      input uses the default in the runtime.toml this build carries, under
+      [[memory_os]]; malformed non-blank input is [Invalid] rather than being
+      collapsed into [Disabled]. *)
 
   val recall_enabled : unit -> bool
+  (** Its default is in the runtime.toml this build carries, under
+      [[memory_os]]. Malformed input reads as [false]. *)
 end
 
 (** {1 Keeper vision tool} *)
@@ -285,7 +316,12 @@ end
 (** {1 Work-as-Heartbeat (Phase 1)} *)
 
 module WorkAsHeartbeat : sig
+  val enabled_env : string
+  val enabled_toml_key : string
+
   val enabled : unit -> bool
+  (** The default is in the runtime.toml this build carries
+      ({!Shipped_runtime_toml}). *)
 end
 
 (** {1 Keeper keepalive loop} *)

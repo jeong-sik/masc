@@ -20,9 +20,12 @@ open Env_config_core
 (** {1 Keeper Bootstrap Configuration} *)
 
 module KeeperBootstrap = struct
+  let enabled_env = "MASC_KEEPER_AUTONOMOUS_ENABLED"
+  let enabled_toml_key = "autonomous.enabled"
+
   (** [MASC_KEEPER_AUTONOMOUS_ENABLED]: the global switch for automatic
       Keeper startup and spontaneous (autonomous/proactive) turns. *)
-  let enabled () = get_bool ~default:true "MASC_KEEPER_AUTONOMOUS_ENABLED"
+  let enabled () = get_bool ~default:(Shipped_runtime_toml.bool enabled_toml_key) enabled_env
 
   let keeper_listener_retry_interval_sec_env =
     "MASC_KEEPER_BOOTSTRAP_LISTENER_RETRY_INTERVAL_SEC"
@@ -51,17 +54,20 @@ end
 (** {1 Keeper Reactive Configuration} *)
 
 module KeeperReactive = struct
+  let enabled_env = "MASC_KEEPER_REACTIVE_ENABLED"
+  let enabled_toml_key = "reactive.enabled"
+
   (** Global kill-switch for reactive keeper turns. The autonomous
       counterpart is {!KeeperBootstrap.enabled}. *)
-  let enabled () = get_bool ~default:true "MASC_KEEPER_REACTIVE_ENABLED"
+  let enabled () = get_bool ~default:(Shipped_runtime_toml.bool enabled_toml_key) enabled_env
 end
 
 module KeeperWikiContents = struct
-  (** Whether each Keeper turn carries the wiki table of contents. On by
-      default; off, the turn neither lists the wiki nor carries the
-      paragraph. *)
+  (** Whether each Keeper turn carries the wiki table of contents; off, the
+      turn neither lists the wiki nor carries the paragraph. *)
   let enabled_env_key = "MASC_KEEPER_WIKI_CONTENTS_ENABLED"
-  let enabled () = get_bool ~default:true enabled_env_key
+  let enabled_toml_key = "wiki_contents.enabled"
+  let enabled () = get_bool ~default:(Shipped_runtime_toml.bool enabled_toml_key) enabled_env_key
 end
 
 (** {1 Keeper Turn Configuration} *)
@@ -149,9 +155,12 @@ module KeeperWireCapture = struct
     max min_value (min max_value value)
   ;;
 
-  (** Master switch for diagnostic MASC->AGENT_CORE wire capture. Default off.
+  let enabled_env = "MASC_KEEPER_WIRE_CAPTURE"
+  let enabled_toml_key = "wire_capture.enabled"
+
+  (** Master switch for diagnostic MASC->AGENT_CORE wire capture.
       @category Policies @ops_class operator *)
-  let enabled () = get_bool ~default:false "MASC_KEEPER_WIRE_CAPTURE"
+  let enabled () = get_bool ~default:(Shipped_runtime_toml.bool enabled_toml_key) enabled_env
 
   let retention_days_env = "MASC_KEEPER_WIRE_CAPTURE_RETENTION_DAYS"
   let retention_days_toml_key = "wire_capture.retention_days"
@@ -313,8 +322,11 @@ end
 (** {1 Keeper Runtime Configuration} *)
 
 module KeeperRuntime = struct
-  (** Enable keeper debug logging. Default: false. *)
-  let debug () = get_bool ~default:false "MASC_KEEPER_DEBUG"
+  let debug_env = "MASC_KEEPER_DEBUG"
+  let debug_toml_key = "debug.enabled"
+
+  (** Enable keeper debug logging. *)
+  let debug () = get_bool ~default:(Shipped_runtime_toml.bool debug_toml_key) debug_env
 
   let snapshot_sec_env = "MASC_KEEPER_SNAPSHOT_SEC"
   let snapshot_sec_toml_key = "heartbeat.snapshot_sec"
@@ -343,14 +355,13 @@ module KeeperMemoryOs = struct
     | Disabled
     | Invalid
 
-  let recall_enabled_default = true
-  let librarian_enabled_default = true
-
   (* Env-key SSOT: config-introspection and tests reference these constants
      instead of re-spelling the literals, so a knob rename breaks compilation
      instead of silently drifting into a phantom registry entry. *)
   let recall_env_key = "MASC_KEEPER_MEMORY_OS_RECALL"
+  let recall_toml_key = "memory_os.recall"
   let librarian_env_key = "MASC_KEEPER_MEMORY_OS_LIBRARIAN"
+  let librarian_toml_key = "memory_os.librarian"
   let facts_max_bytes_env_key = "MASC_KEEPER_MEMORY_OS_FACTS_MAX_BYTES"
   let facts_max_bytes_toml_key = "memory_os.facts_max_bytes"
 
@@ -390,17 +401,21 @@ module KeeperMemoryOs = struct
       ~default
   ;;
 
+  (* The default is in the runtime.toml this build carries, under
+     [memory_os]. *)
+  let librarian_default_state () =
+    if Shipped_runtime_toml.bool librarian_toml_key then Enabled else Disabled
+  ;;
+
   let librarian_config_state () =
     match Env_config_core.resolve_value librarian_env_key with
-    | Env_config_core.Unset ->
-      if librarian_enabled_default then Enabled else Disabled
+    | Env_config_core.Unset -> librarian_default_state ()
     | Env_config_core.From_toml (Config_boot_overrides.Bool true) -> Enabled
     | Env_config_core.From_toml (Config_boot_overrides.Bool false) -> Disabled
     | Env_config_core.From_toml (Config_boot_overrides.String raw)
     | Env_config_core.From_env raw ->
       let trimmed = String.trim raw in
-      if String.equal trimmed "" then
-        if librarian_enabled_default then Enabled else Disabled
+      if String.equal trimmed "" then librarian_default_state ()
       else
         (match Env_config_memory.parse_bool_token trimmed with
          | Some true -> Enabled
@@ -410,16 +425,17 @@ module KeeperMemoryOs = struct
       Invalid
   ;;
 
-  (** Memory OS recall prompt injection kill switch. Default: true; invalid
-      values fail closed to false so malformed operator input cannot leave the
-      kill switch accidentally enabled.
+  (** Memory OS recall prompt injection kill switch. Its default is in the
+      runtime.toml this build carries; invalid values fail closed to false so
+      malformed operator input cannot leave the kill switch accidentally
+      enabled.
       @category Policies
       @ops_class operator *)
   let recall_enabled () =
     get_bool_logged
       ~invalid:Env_config_memory.Fail_closed
       recall_env_key
-      ~default:recall_enabled_default
+      ~default:(Shipped_runtime_toml.bool recall_toml_key)
   ;;
 end
 
@@ -640,7 +656,9 @@ module WorkAsHeartbeat = struct
   (** Master switch. When true, successful Workspace.heartbeat after a
       unified turn counts as presence proof, allowing the next cycle to skip
       the full ensure_keeper_workspace_presence call. *)
-  let enabled () = get_bool ~default:true "MASC_KEEPER_WORK_AS_HEARTBEAT"
+  let enabled_env = "MASC_KEEPER_WORK_AS_HEARTBEAT"
+  let enabled_toml_key = "heartbeat.work_as_heartbeat"
+  let enabled () = get_bool ~default:(Shipped_runtime_toml.bool enabled_toml_key) enabled_env
 end
 
 (** {1 Keeper Keepalive Loop Constants} *)

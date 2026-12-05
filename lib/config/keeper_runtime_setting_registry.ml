@@ -256,17 +256,16 @@ let all =
       ~consumers:[ "Keeper_msg_async submit lane" ]
       ~category:Turn
       "Seconds a submit waits for its lane before reporting it unavailable"
-  ; setting
+  ; shipped_file_setting
       ~range:(float_range ~min:0.05 ())
       ~effective:
         (Reader
            (fun () ->
-              display_float
-                Env_config_keeper.KeeperBootstrap.keeper_listener_retry_interval_sec))
-      ~env_name:"MASC_KEEPER_BOOTSTRAP_LISTENER_RETRY_INTERVAL_SEC"
-      ~exposure:Env_only
+              display_file_float
+                (Env_config_keeper.KeeperBootstrap.keeper_listener_retry_interval_sec ())))
+      ~env_name:Env_config_keeper.KeeperBootstrap.keeper_listener_retry_interval_sec_env
+      ~toml_key:Env_config_keeper.KeeperBootstrap.keeper_listener_retry_interval_sec_toml_key
       ~value_kind:Float
-      ~default:"0.25"
       ~consumers:[ "Server_bootstrap_loops lifecycle-listener retry" ]
       ~category:Bootstrap
       "Keeper lifecycle-listener retry interval in seconds"
@@ -343,17 +342,19 @@ let all =
       ~consumers:[ "Env_config_keeper.KeeperKeepalive"; "Keeper_heartbeat_loop" ]
       ~category:Heartbeat
       "Interruptible heartbeat sleep chunk in seconds"
-  ; setting
+  ; shipped_file_setting
       ~range:
         (float_range
            ~min:Env_config_keeper.KeeperKeepalive.rate_limit_backoff_floor_sec
            ~max:3600.0
            ())
-      ~effective:(Reader (fun () -> display_float Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec))
-      ~env_name:"MASC_KEEPER_RATE_LIMIT_BACKOFF_CAP_SEC"
-      ~exposure:Env_only
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float (Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec ())))
+      ~env_name:Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec_env
+      ~toml_key:Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec_toml_key
       ~value_kind:Float
-      ~default:"900.0"
       ~consumers:
         [ "Env_config_keeper.KeeperKeepalive"
         ; "Keeper_runtime_failure_route"
@@ -563,13 +564,15 @@ let all =
       ~consumers:[ "Keeper_runtime_resolved"; "Runtime_agent_context sync body reader" ]
       ~category:Turn
       "Non-streaming provider response-body deadline"
-  ; setting
+  ; shipped_file_setting
       ~range:(float_range ~min:0.1 ())
-      ~effective:(Reader (fun () -> display_float Env_config_keeper.KeeperPollIntervals.crash_persistence_drain_sec))
-      ~env_name:"MASC_KEEPER_CRASH_PERSIST_DRAIN_INTERVAL_SEC"
-      ~exposure:Env_only
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float (Env_config_keeper.KeeperPollIntervals.crash_persistence_drain_sec ())))
+      ~env_name:Env_config_keeper.KeeperPollIntervals.crash_persistence_drain_sec_env
+      ~toml_key:Env_config_keeper.KeeperPollIntervals.crash_persistence_drain_sec_toml_key
       ~value_kind:Float
-      ~default:"2.0"
       ~consumers:[ "Keeper_crash_persistence drain fiber" ]
       ~category:Turn
       "Crash persistence drain interval in seconds"

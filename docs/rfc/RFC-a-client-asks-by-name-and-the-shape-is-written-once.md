@@ -75,6 +75,8 @@ GraphQL 로 옮기지 않는 길도 있어요. 파일·스트림 응답, 로그�
 - Dashboard 용 TypeScript 는 `atdts` 로 만들어 `dashboard/` 아래에 커밋해요. dune 규칙이 `@check` 에서 다시 만들어 `diff` 해요.
 - `schema.graphql` 도 같아요. 스키마를 출력하는 작은 실행 파일을 dune 규칙이 돌려 커밋된 파일과 `diff` 해요.
 
+`atdts` 는 지금 `dune-project` 와 `masc.opam.locked` 에 없어요. `atd`·`atdgen` 과 같은 4.2.0 을 1단계에서 빌드 의존성으로 더해요.
+
 `atdts` 4.2.0 은 `keeper_chat_wire.atd`(507줄)에서 TypeScript 2,061줄을 만들었고, 모르는 값은 reader 가 에러로 거절해요(2026-12-06 로컬 실행).
 
 남는 틈이 하나 있어요. `dashboard/` 만 바꾼 PR 에서는 `type-check` 가 `@check` 를 돌리지 않아서, 생성물을 손으로 고친 PR 은 그 PR 에서 안 잡혀요. main 의 최소 빌드가 잡아요.

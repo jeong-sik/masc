@@ -2326,6 +2326,8 @@ describe('workspaces/runtime', () => {
       text: fileSources === null ? unreadable : remember(fileSources),
       /** What the edit route answers instead of an edited text. */
       editRefusal: null as { readonly status: number; readonly body: Record<string, unknown> } | null,
+      /** The run the loader reads from the file. */
+      runId: 'world',
       /** Runs once the edit route has its answer: another writer between the edit and the save. */
       afterEdit: null as (() => void) | null,
       /** The edit route waits for this before it answers. */
@@ -2336,7 +2338,7 @@ describe('workspaces/runtime', () => {
       return {
         file_name: 'consumer.toml', source_path: path('consumer'), source_text: text, source_revision: revisionOf(text),
         desired_revision: sources === undefined ? null : 'rev-consumer', validation: { valid: sources !== undefined, messages: [] },
-        run_id: sources === undefined ? null : 'world', binding: sources === undefined ? null : { sources },
+        run_id: sources === undefined ? null : server.runId, binding: sources === undefined ? null : { sources },
       }
     }
     const workerOf = (id: string, sources: readonly Source[], outputs: Record<string, unknown>) => ({
@@ -2518,6 +2520,17 @@ describe('workspaces/runtime', () => {
     expect(joinButton().disabled).toBe(true)
   })
 
+  it('does not join an output of the run the file has left', async () => {
+    const { server, joinButton, choose, edits, saves, alert } = await mountInputs([])
+    await choose('producer / runs')
+    // Another writer moved the module to a run of its own; the output on offer is of the run it left.
+    server.runId = 'elsewhere'
+    await act(() => joinButton().click())
+    await vi.waitFor(() => expect(alert()).toContain('파일이 그사이 바뀌어서'))
+    expect(edits).toEqual([])
+    expect(saves).toEqual([])
+  })
+
   it('sends a refused save once, says so, and shows the file as another writer left it', async () => {
     const { server, rows, joinButton, choose, edits, saves, writeElsewhere, alert } = await mountInputs([])
     server.afterEdit = () => {
@@ -2547,6 +2560,43 @@ describe('workspaces/runtime', () => {
     expect((edits[0]?.change as { kind: string }).kind).toBe('add_source')
   })
 
+  it('keeps an id the admin typed when an output is chosen after it, and moves that wire', async () => {
+    const scores = { source_id: 'scores', kind: 'lane_output', installation_id: 'producer', output_id: 'runs', selection: 'latest_completed' }
+    const { joinButton, choose, typeId, idField, edits, saves } = await mountInputs([scores])
+    await typeId('scores')
+    await choose('producer · 출력 전체')
+    // Choosing an output fills in an id only where none was typed.
+    expect(idField().value).toBe('scores')
+    expect(joinButton().textContent?.trim()).toBe('선 옮기기')
+    await act(() => joinButton().click())
+    await vi.waitFor(() => expect(saves).toHaveLength(1))
+    expect((edits[0]?.change as { kind: string }).kind).toBe('replace_source')
+  })
+
+  it('fills in an id for the chosen output, follows another choice, and steps past an id the file takes', async () => {
+    const { server, joinButton, choose, typeId, idField, edits, saves, writeElsewhere, laneOutput, alert } = await mountInputs([])
+    await choose('producer / runs')
+    expect(idField().value).toBe('producer-runs')
+    await choose('producer · 출력 전체')
+    expect(idField().value).toBe('producer')
+    // An id the admin typed stays through another choice, and an emptied field is filled in again.
+    await typeId('mine')
+    await choose('producer / runs')
+    expect(idField().value).toBe('mine')
+    await typeId('')
+    expect(idField().value).toBe('producer-runs')
+    // Another writer joins under the very id the form had filled in.
+    writeElsewhere([laneOutput('producer-runs')])
+    await act(() => joinButton().click())
+    await vi.waitFor(() => expect(alert()).toContain('the id is taken'))
+    expect(saves).toEqual([])
+    // The form steps to an id the file does not have, so the next press is still a new wire.
+    await vi.waitFor(() => expect(idField().value).toBe('producer-runs-2'))
+    expect(joinButton().textContent?.trim()).toBe('잇기')
+    expect(server.text).toContain('producer-runs')
+    expect(edits).toHaveLength(1)
+  })
+
   it('keeps what was typed when a move is refused, so the next press is still a move', async () => {
     const scores = { source_id: 'scores', kind: 'lane_output', installation_id: 'producer', output_id: 'runs', selection: 'latest_completed' }
     const { server, joinButton, choose, typeId, idField, saves, alert } = await mountInputs([scores])
@@ -2562,7 +2612,8 @@ describe('workspaces/runtime', () => {
 
   it('locks the inputs and the text while a change is out, and the inputs while the text holds an edit', async () => {
     const scores = { source_id: 'scores', kind: 'lane_output', installation_id: 'producer', output_id: 'runs', selection: 'latest_completed' }
-    const { server, card, removes, saves } = await mountInputs([scores])
+    const whole = { source_id: 'whole', kind: 'lane_output', installation_id: 'producer', selection: 'latest_completed' }
+    const { server, card, removes, saves } = await mountInputs([scores, whole])
     const open = Array.from(card().querySelectorAll('button')).find((entry) => entry.textContent?.trim() === '열기')!
     await act(() => open.click())
     await vi.waitFor(() => expect(card().querySelector('textarea[aria-label="선언 TOML"]')).not.toBeNull())
@@ -2581,6 +2632,9 @@ describe('workspaces/runtime', () => {
     text().value = `${text().value}# edited by hand\n`
     await act(() => { text().dispatchEvent(new Event('input', { bubbles: true })) })
     expect(card().querySelector<HTMLSelectElement>('select[aria-label="이을 출력"]')!.disabled).toBe(true)
+    // The wire that is left cannot be taken out either.
+    expect(removes()).toHaveLength(1)
+    expect(removes()[0]?.disabled).toBe(true)
   })
 
   it('opens the text when the server does not edit it line by line, and saves nothing', async () => {

@@ -45,9 +45,11 @@ function reads(input: RackInput): string {
 
 export function AddonInputsSection({ rows, candidates, locked, onChange }: AddonInputsSectionProps) {
   const [chosen, setChosen] = useState('')
-  const [typedId, setTypedId] = useState('')
-  /** The id this form last filled in for a chosen output; one the admin typed is not replaced by another suggestion. */
-  const [filledId, setFilledId] = useState('')
+  /**
+   * The id the admin typed; null while they have typed none. The field then shows an id for the chosen output that
+   * no input of the file has, worked out each time it is drawn, so it steps on when the file takes that id.
+   */
+  const [typedId, setTypedId] = useState<string | null>(null)
   const idListId = useId()
   if (rows === null) {
     return html`
@@ -62,28 +64,18 @@ export function AddonInputsSection({ rows, candidates, locked, onChange }: Addon
   const inFile = rows.value.filter((row) => row.standing !== 'worker_only')
   const taken = inFile.map((row) => row.input.sourceId)
   const candidate = candidates.find((known) => candidateKey(known) === chosen) ?? null
-  const sourceId = typedId.trim()
+  const shownId = typedId ?? (candidate === null ? '' : suggestedSourceId(candidate, taken))
+  const sourceId = shownId.trim()
   const held = inFile.find((row) => row.input.sourceId === sourceId) ?? null
   // An id another kind of input holds is not a wire to move: replacing it would turn that input into this one.
   const heldByAnotherKind = held !== null && held.input.kind !== 'lane_output'
   const ready = candidate !== null && sourceId !== '' && !heldByAnotherKind
   const blocked = locked ?? (heldByAnotherKind ? '그 id 는 다른 종류의 입력이 쓰고 있어요.' : undefined)
-  const choose = (key: string) => {
-    setChosen(key)
-    const next = candidates.find((known) => candidateKey(known) === key)
-    // The id is filled in for the chosen output while the field holds nothing the admin typed.
-    if (next !== undefined && (typedId.trim() === '' || typedId === filledId)) {
-      const suggested = suggestedSourceId(next, taken)
-      setTypedId(suggested)
-      setFilledId(suggested)
-    }
-  }
   const change = (asked: InputChange) => {
     void onChange(asked).then((saved) => {
       if (!saved || asked.kind === 'remove_source') return
       setChosen('')
-      setTypedId('')
-      setFilledId('')
+      setTypedId(null)
     })
   }
   return html`
@@ -109,12 +101,17 @@ export function AddonInputsSection({ rows, candidates, locked, onChange }: Addon
         : html`
           <span class="rack-inputs-join">
             <select aria-label="이을 출력" value=${chosen} disabled=${locked !== null}
-              onChange=${(event: Event) => choose((event.currentTarget as HTMLSelectElement).value)}>
+              onChange=${(event: Event) => setChosen((event.currentTarget as HTMLSelectElement).value)}>
               <option value="">이을 출력 고르기</option>
               ${candidates.map((known) => html`<option key=${candidateKey(known)} value=${candidateKey(known)}>${candidateLabel(known)}</option>`)}
             </select>
-            <input type="text" list=${idListId} value=${typedId} placeholder="입력 id" aria-label="입력 id"
-              disabled=${locked !== null} onInput=${(event: Event) => setTypedId((event.currentTarget as HTMLInputElement).value)} />
+            <input type="text" list=${idListId} value=${shownId} placeholder="입력 id" aria-label="입력 id"
+              disabled=${locked !== null}
+              onInput=${(event: Event) => {
+                // An emptied field is one the admin has typed nothing into: it is filled in for the chosen output again.
+                const typed = (event.currentTarget as HTMLInputElement).value
+                setTypedId(typed === '' ? null : typed)
+              }} />
             <datalist id=${idListId}>
               ${inFile.filter((row) => row.input.kind === 'lane_output').map((row) => html`<option key=${row.input.sourceId} value=${row.input.sourceId}></option>`)}
             </datalist>

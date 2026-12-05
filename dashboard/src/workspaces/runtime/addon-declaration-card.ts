@@ -226,6 +226,13 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     setNotice({ tone: 'err', text: `run_id 를 대신 바꾸지 못했어요(${next.error}). 아래 글에서 직접 고쳐 주세요.` })
   })
 
+  // What the file says of its inputs, once this card has read the file. The worker's own inputs come from the rack.
+  const fileBinding = seen === null ? null : seen.document.binding
+  const inputRows = seen === null ? null : fileBinding === null ? null : inputRowsOf(fileBinding, props.inputs.workerBinding)
+  const fileRunId = seen === null ? null : seen.document.runId
+  const inputCandidates = fileRunId === null ? [] : props.inputs.candidatesOf(fileRunId)
+  const inputsLocked = busy ? '요청을 처리하는 중이에요.' : dirty ? '고친 글을 먼저 저장하거나 닫아 주세요.' : null
+
   /** What this card holds of the file from now on; the open editor follows it while it holds no edit of its own. */
   const follow = (document: DeclarationDocument) => {
     if (open && !dirty) show(document)
@@ -241,12 +248,21 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
    */
   const changeInput = async (change: InputChange): Promise<boolean> => {
     let saved = false
+    // The run the outputs on offer were read for.
+    const shownRun = fileRunId
     await during(async () => {
       const document = await fetchDocument()
       if (document === null) return
       follow(document)
-      if (change.kind !== 'add_source' && fileEntryOf(document.binding, change.sourceId) !== change.shown) {
-        setNotice({ tone: 'err', text: `파일이 그사이 바뀌어서 입력 ${change.sourceId} 를 고치지 않았어요. 바뀐 입력을 확인하고 다시 눌러 주세요.` })
+      if (document.binding === null) {
+        setNotice({ tone: 'err', text: '서버가 지금 파일을 읽지 못해서 입력을 고치지 않았어요. 「열기」로 글을 고쳐 주세요.' })
+        return
+      }
+      const entryMoved = change.kind !== 'add_source' && fileEntryOf(document.binding, change.sourceId) !== change.shown
+      // An output is offered for the run the file named. In another run the wire would join nothing.
+      const runMoved = change.kind !== 'remove_source' && document.runId !== shownRun
+      if (entryMoved || runMoved) {
+        setNotice({ tone: 'err', text: `파일이 그사이 바뀌어서 입력 ${change.sourceId} 를 고치지 않았어요. 바뀐 내용을 확인하고 다시 눌러 주세요.` })
         return
       }
       const edited = await requestEditedText(document.sourceText, change)
@@ -260,21 +276,15 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
         setNotice({ tone: 'err', text: `입력을 고치지 못했어요: ${edited.error.message}` })
         return
       }
-      saved = await save(document, edited.value, ' 파일이 그사이 바뀌어서 저장하지 않았어요. 지금 파일을 다시 읽었어요.')
+      saved = await save(document, edited.value, ' 파일이 그사이 바뀌어서 저장하지 않았어요.')
       if (saved) return
       // The save was refused: what is shown is read again, and the change is not sent a second time.
       const now = await fetchDocument(true)
       if (now !== null) follow(now)
+      else setNotice({ tone: 'err', text: '저장하지 않았고, 파일을 다시 읽지도 못했어요. 새로고침한 뒤 다시 해 주세요.' })
     })
     return saved
   }
-
-  // What the file says of its inputs, once this card has read the file. The worker's own inputs come from the rack.
-  const fileBinding = seen === null ? null : seen.document.binding
-  const inputRows = seen === null ? null : fileBinding === null ? null : inputRowsOf(fileBinding, props.inputs.workerBinding)
-  const fileRunId = seen === null ? null : seen.document.runId
-  const inputCandidates = fileRunId === null ? [] : props.inputs.candidatesOf(fileRunId)
-  const inputsLocked = busy ? '요청을 처리하는 중이에요.' : dirty ? '고친 글을 먼저 저장하거나 닫아 주세요.' : null
 
   const rows = Math.min(MAX_ROWS, Math.max(MIN_ROWS, draft.split('\n').length + 1))
   return html`

@@ -1679,6 +1679,8 @@ describe('workspaces/runtime', () => {
       return found!
     })
     expect(inspects).toEqual([{ operation: 'inspect' }])
+    // Where each Keeper stands is not read again each time the Lanes change, so the group says when it was read.
+    expect(keepers.querySelector('[data-testid="addon-subscriptions-read-at"]')?.textContent).toMatch(/\d{1,2}:\d{2}:\d{2}/)
     // One jack per Keeper, however many outputs it reads.
     expect(Array.from(keepers.querySelectorAll('[data-keeper-jack]')).map((jack) => jack.getAttribute('data-keeper-jack'))).toEqual(['sensei', 'deshi', 'kohai', 'senpai'])
     // The subscription to a run this installation is not in reads nothing: it is listed with what the server says of it.
@@ -1824,10 +1826,13 @@ describe('workspaces/runtime', () => {
     await subscribe('changes', 'late')
     await vi.waitFor(() => expect(saves).toHaveLength(sent + 3))
     await act(() => { bumpSessionEpoch() })
+    // The new session's controls are its own: the save of the session before, still unanswered, does not hold them.
+    await vi.waitFor(() => expect(container.querySelector('form[data-subscribe-output="changes"]')).not.toBeNull())
+    await vi.waitFor(() => expect(addButton().closest('form')!.querySelector('input')!.disabled).toBe(false))
     server.hold = null
     answer()
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-module-facts"]')).not.toBeNull())
-    await vi.waitFor(() => expect(addButton().closest('form')!.querySelector('input')!.disabled).toBe(false))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(addButton().closest('form')!.querySelector('input')!.disabled).toBe(false)
   })
 
   it('does not ask for the subscription configuration in a session that is not an admin\'s', async () => {

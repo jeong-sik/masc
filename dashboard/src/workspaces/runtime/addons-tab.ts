@@ -247,7 +247,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const hasAdminAddonAccess = (): boolean => canAccessAdmin(authSession.peek())
 
-  const loadAddons = (reason: 'mount' | 'sse' | 'manual' = 'mount') => {
+  const loadAddons = (reason: 'mount' | 'sse' | 'manual' = 'mount', withSubscriptions = reason !== 'sse') => {
     if (!hasAddonMemberAccess()) return Promise.resolve()
     const startEpoch = currentSessionEpoch()
     return Promise.all([
@@ -270,9 +270,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ),
       // The whole subscription configuration is the operator's to read. The server answers an inspect on the POST
       // route a save uses, and for each subscription it syncs the reader's cursor to disk under the lock the
-      // Keepers' turns take: it is asked for when the tab opens, on a refresh by hand and after a save, and not
-      // each time the Lanes change.
-      reason !== 'sse' && hasAdminAddonAccess()
+      // Keepers' turns take: it is asked for when the tab opens, on a refresh by hand, after a save and when the
+      // stream comes back, and not each time the Lanes change.
+      withSubscriptions && hasAdminAddonAccess()
         ? resourceCache.fetch<SubscriptionConfig>(
             SUBSCRIPTIONS_CACHE_KEY,
             (signal) => apiMutate<SubscriptionConfig>('POST', SUBSCRIPTIONS_PATH, { operation: 'inspect' }, {
@@ -384,7 +384,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const recover = () => {
       if (!mountedRef.current || !isEpochCurrent(epoch)) return
       resourceCache.invalidateTopic('lane_addon')
-      void loadAddons('sse')
+      // The stream was away: the server may have restarted, so what was read of the subscriptions may be old too.
+      void loadAddons('sse', true)
       void loadBrowserLane()
     }
     const unsubReconnect = subscribeObserverReconnect(recover)
@@ -420,11 +421,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
     if (!hasAdminAddonAccess()) return
     const startEpoch = currentSessionEpoch()
     setSubscriptionsSaving(true)
-    const res = await apiMutate<SubscriptionConfig>('POST', SUBSCRIPTIONS_PATH, saveRequest(config, next), { decode: decodeSubscriptionConfig })
-    if (!mountedRef.current) return
-    // The answer belongs to the session that asked. Another session reads its own configuration; the controls are
-    // released for it either way.
-    if (isEpochCurrent(startEpoch)) {
+    try {
+      const res = await apiMutate<SubscriptionConfig>('POST', SUBSCRIPTIONS_PATH, saveRequest(config, next), { decode: decodeSubscriptionConfig })
+      // The answer belongs to the session that asked; another session reads its own configuration.
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       if (res.ok) {
         setBanner(null)
         pushShellToast(done, 'success')
@@ -434,8 +434,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
       // The controls stay held until the configuration is read again: a change made from the revision the page
       // still shows would be refused.
       await loadAddons('manual')
+    } finally {
+      // Also when the session changed meanwhile: the transport ends the request of the session before at that moment,
+      // so its controls are let go before the new session can start a save of its own.
+      if (mountedRef.current) setSubscriptionsSaving(false)
     }
-    if (mountedRef.current) setSubscriptionsSaving(false)
   }
   const subscriptionEditing: SubscriptionEditing | null = canAdminAddons && subscriptionsObs.kind === 'value'
     ? {
@@ -730,6 +733,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           ? rack === null
             ? html`<div class="dtable-absent">${addonsObs.kind === 'loading' ? '불러오는 중…' : '선언된 Add-on 이 없습니다.'}</div>`
             : html`<${AddonRackView} rack=${rack} configuration=${configuration} subscriptions=${subscriptions}
+                subscriptionsReadAt=${subscriptionsObs.kind === 'value' ? subscriptionsObs.updatedAt : null}
                 subscriptionEditing=${subscriptionEditing}
                 selectedModuleId=${selectedModule?.id ?? null} onSelect=${setSelectedModuleId} />`
           : past.length === 0

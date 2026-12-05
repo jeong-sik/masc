@@ -5,6 +5,7 @@
 
 import { html } from 'htm/preact'
 import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { formatTimeHms } from '../../lib/format-time'
 import { DECLARATION_STATE_LABEL } from './addon-configuration'
 import { effectsOf, modulesOf, type Rack, type RackCable, type RackContribution, type RackEffect, type RackLamp, type RackModule, type RackRecordKind, type RackSourceKind, type RackTrigger, type RackWiring } from './addon-rack'
 import {
@@ -224,6 +225,11 @@ export interface AddonRackViewProps {
   readonly onSelect: (moduleId: string) => void
   /** Keeper subscriptions beside the modules they read; null when they were not read. */
   readonly subscriptions: readonly SubscriptionPatch[] | null
+  /**
+   * When the subscriptions were read, in milliseconds. They are not read again each time the Lanes change, so
+   * where a Keeper stands is as of this time.
+   */
+  readonly subscriptionsReadAt: number | null
   /** null when this session may not change subscriptions, or they were not read. */
   readonly subscriptionEditing: SubscriptionEditing | null
 }
@@ -323,6 +329,9 @@ export function AddonRackView(props: AddonRackViewProps) {
           <header class="rack-group-h">
             <span>Keeper</span>
             <span>구독한 출력의 새 관측 참조를 다음 턴에 봄</span>
+            ${props.subscriptionsReadAt !== null && html`
+              <span data-testid="addon-subscriptions-read-at">읽는 자리는 ${formatTimeHms(Math.floor(props.subscriptionsReadAt / 1000))} 에 읽은 것</span>
+            `}
           </header>
           <div class="rack-keeper-row">
             ${keepers.map((keeper) => html`
@@ -441,7 +450,8 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
             <div key=${`${patch.subscription.keeperName}:${patch.subscription.runId}:${patch.subscription.outputId}`}
               data-subscriber=${patch.subscription.keeperName} data-subscription="run_unknown">
               Keeper <span class="mono">${patch.subscription.keeperName}</span> 가 묶음 <span class="mono">${patch.subscription.runId}</span> 의
-              <span class="mono"> ${patch.subscription.outputId}</span> 를 구독함 · 이 모듈은 붙은 기록이 없어 묶음과 출력을 확인할 수 없음
+              <span class="mono"> ${patch.subscription.outputId}</span> 를 구독함 ·
+              ${module.wiring === null ? ' 이 모듈은 붙은 기록이 없어 묶음과 출력을 확인할 수 없음' : ' 이 모듈의 연결을 읽지 못해 출력을 확인할 수 없음'}
               ${subscriptionEditing !== null && html`<${UnsubscribeButton} subscription=${patch.subscription} editing=${subscriptionEditing} />`}
             </div>
           `)}</dd>

@@ -121,13 +121,13 @@ val with_keeper_body_mutation_auth
 
 (** Route-wrapper implementations supplied to {!Server_route.Wrappers}. *)
 
-val with_public_read
+val with_ready_read_signed_in
   :  (Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit)
   -> Httpun.Request.t
   -> Http_reqd.t
   -> unit
 
-val with_public_read_open_when_strict
+val with_ready_read_anyone
   :  (Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit)
   -> Httpun.Request.t
   -> Http_reqd.t

@@ -88,7 +88,7 @@ let decode_share_request ~config ~body =
 type host_detail = Shown | Withheld
 
 (* A shared artifact reads without a token and a private one only with the admin
-   token. The route is registered [Public_read]; this checks the token when the
+   token. The route is registered [Ready_read_signed_in]; this checks the token when the
    request carries one. *)
 let capability_read handler state request reqd =
   match Runtime_account_access.current_multi_account_zone () with
@@ -304,11 +304,11 @@ let add_routes router =
         in
         respond_operation request reqd (list ~host_detail ~base_path)))
   (* A capability-addressed link: the 128-bit random artifact-<32hex> id is the
-     capability, so the read stays open under strict auth and [capability_read]
+     capability, so any caller reads it and [capability_read]
      takes an optional credential. A private artifact still answers 401 for
      anonymous callers, while authenticated Human members may read private
      artifacts with non-Admin host details withheld. *)
-  |> Server_route.prefix_get Server_route.Public_read_open_when_strict "/api/v1/published-artifacts/" (capability_read (fun state ~host_detail actor request reqd ->
+  |> Server_route.prefix_get Server_route.Ready_read_anyone "/api/v1/published-artifacts/" (capability_read (fun state ~host_detail actor request reqd ->
     let base_path = (Mcp_server.workspace_config state).base_path in
     match read ~host_detail ~base_path ~actor ~request with
     | Response response -> respond_operation request reqd response

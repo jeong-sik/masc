@@ -252,9 +252,9 @@ let with_multi_actor ~route_access ~quota ~check_read_precondition handler reque
         Ctx.respond reqd (Ctx.gate_error_answer Auth_gate.Credential_required))
 ;;
 
-let with_public_read handler request reqd =
+let with_ready_read_signed_in handler request reqd =
   with_multi
-    ~route_access:(Route_access.Public_read Route_access.Credential_when_strict)
+    ~route_access:(Route_access.Ready_read Route_access.Signed_in)
     ~require_ready:true
     ~quota:(Server_auth.read_request_quota request.Httpun.Request.meth)
     ~check_read_precondition:true
@@ -263,9 +263,9 @@ let with_public_read handler request reqd =
     reqd
 ;;
 
-let with_public_read_open_when_strict handler request reqd =
+let with_ready_read_anyone handler request reqd =
   with_multi
-    ~route_access:(Route_access.Public_read Route_access.Open_when_strict)
+    ~route_access:(Route_access.Ready_read Route_access.Anyone)
     ~require_ready:true
     ~quota:(Server_auth.read_request_quota request.Httpun.Request.meth)
     ~check_read_precondition:true

@@ -177,11 +177,11 @@ let add_routes ~sw router =
        Sample.path (fun state _actor req reqd -> token_sample ~sw state req reqd)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)
        Sample.receipt_path (fun state _actor req reqd -> sample_receipt state req reqd)
-  |> Server_route.get Server_route.Public_read "/api/v1/providers" (fun _state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/providers" (fun _state req reqd ->
          let json = Server_dashboard_http_runtime_info.runtime_inventory_json () in
          Http.Response.json_value ~compress:true ~request:req json reqd
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/models/metrics" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/models/metrics" (fun state req reqd ->
          match Server_model_metrics_stream.request req with
          | Error detail -> Http.Response.json_value ~status:`Bad_request
              (`Assoc ["error", `String detail]) reqd
@@ -221,7 +221,7 @@ let add_routes ~sw router =
            Log.Server.warn "runtime history read failed: %s" (Printexc.to_string exn);
            Http.Response.json_value ~status:`Service_unavailable ~request:req
              (`Assoc [ "error", `String "runtime history unavailable" ]) reqd)
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/keeper-costs" (fun state req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/keeper-costs" (fun state req reqd ->
          match
            Dashboard_http_keeper_feeds.keeper_costs_window_of_query
              (query_param req "window")

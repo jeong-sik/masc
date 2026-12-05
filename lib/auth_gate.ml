@@ -131,9 +131,9 @@ let tool_need tool_name =
 
 (* A read is [CanReadState]: every role that may read holds it. *)
 let need_of : Route_access.t -> (need, reason) result = function
-  | Route_access.Always_public | Route_access.Public_read Route_access.Open_when_strict ->
+  | Route_access.Always_public | Route_access.Ready_read Route_access.Anyone ->
     Ok Nothing_needed
-  | Route_access.Public_read Route_access.Credential_when_strict | Route_access.Read_auth ->
+  | Route_access.Ready_read Route_access.Signed_in | Route_access.Read_auth ->
     Ok (Holds Masc_domain.CanReadState)
   | Route_access.Permission permission
   | Route_access.Token_permission permission

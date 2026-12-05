@@ -48,17 +48,17 @@ type self_authenticated_reason =
           the path after the prefix ([/api/v1/keepers/]). The kinds of its
           sub-routes are not in the route table. *)
 
-(** What a [Public_read] route asks for when strict auth is on. *)
-type strict_reading =
-  | Credential_when_strict  (** A read credential, as [Read_auth] asks for. *)
-  | Open_when_strict  (** Nothing: the route stays open, as on the default configuration. *)
+(** Who may call a [Ready_read] route. *)
+type reader =
+  | Signed_in  (** A caller with a read credential, as [Read_auth] asks for. *)
+  | Anyone  (** Any caller, with or without a credential. *)
 
 type t =
-  | Always_public  (** Open on every configuration, strict auth included. *)
-  | Public_read of strict_reading
-      (** Open on the default configuration, with the server state, its
-          readiness and the workspace precondition; under strict auth it asks
-          for what [strict_reading] says. *)
+  | Always_public  (** Open to anyone, before the server is ready too. *)
+  | Ready_read of reader
+      (** A read that needs the server state: it answers 503 until the server
+          is ready and checks the workspace precondition, then lets in the
+          callers [reader] names. *)
   | Read_auth
   | Permission of Masc_domain.permission
   | Token_permission of Masc_domain.permission

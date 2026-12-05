@@ -11,8 +11,7 @@
     capability: no per-clip ACL table, no agent identity in the URL (the
     legacy [<ts>_<agent>.mp3] name was enumerable).
 
-    The route is a public read that stays open under strict auth
-    ([Public_read_open_when_strict]): the unguessable token is the capability,
+    Any caller reads the route ([Ready_read_anyone]): the unguessable token is the capability,
     and the browser <audio> element cannot send a bearer token in its request
     headers. Artifact digests are content identifiers, not authorization
     capabilities.
@@ -129,7 +128,7 @@ let audio_temp_suffix request =
     admin/owner-gated with [CanAdmin]. [CanBroadcast] is intentionally too
     broad here: worker tokens have it for normal chat/broadcast writes, but
     they must not spend the operator's STT quota. This is the auth asymmetry
-    with the GET audio route — that route is [with_public_read] because the
+    with the GET audio route — that route is [with_ready_read_signed_in] because the
     token is an unguessable capability; transcribe has no capability, only the
     dashboard bearer.
 
@@ -245,7 +244,7 @@ let handle_voice_catalogue request reqd body =
 
 let add_routes router =
   router
-  |> Server_route.prefix_get Server_route.Public_read_open_when_strict Voice_bridge_core.voice_audio_path_prefix
+  |> Server_route.prefix_get Server_route.Ready_read_anyone Voice_bridge_core.voice_audio_path_prefix
        (fun _state request reqd ->
            let path = Http.Request.path request in
            match

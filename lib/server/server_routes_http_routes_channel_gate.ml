@@ -4,7 +4,7 @@
     (Discord bots, Telegram bots, etc.) to interact with keepers.
 
     Mutation endpoints use Bearer token auth via [with_tool_auth]. Public
-    monitoring surfaces stay on [with_public_read], but their JSON responses
+    monitoring surfaces stay on [with_ready_read_signed_in], but their JSON responses
     only emit CORS headers for same-origin or explicitly allowlisted local
     dev origins.
 
@@ -1107,15 +1107,15 @@ let add_routes ~sw ~clock router =
          handle_gate_message ~clock state request reqd
        )
 
-  |> Server_route.get Server_route.Public_read "/api/v1/gate/health" (fun state request reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/gate/health" (fun state request reqd ->
          handle_gate_health state request reqd
        )
 
-  |> Server_route.get Server_route.Public_read "/api/v1/gate/status" (fun state request reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/gate/status" (fun state request reqd ->
           handle_gate_status state request reqd
         )
 
-  |> Server_route.get Server_route.Public_read "/api/v1/gate/connectors" (fun state request reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/gate/connectors" (fun state request reqd ->
          handle_gate_connectors state request reqd
        )
 
@@ -1123,7 +1123,7 @@ let add_routes ~sw ~clock router =
          handle_gate_connector_names state request reqd
        )
 
-  |> Server_route.get Server_route.Public_read "/api/v1/gate/connector/status" (fun state request reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/gate/connector/status" (fun state request reqd ->
          handle_gate_connector_status state request reqd
        )
 

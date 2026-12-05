@@ -39,7 +39,7 @@
     tier or tool named by the request.
 
     When {!decide} judges an optional-credential route ([Always_public] or
-    [Public_read Open_when_strict]), it admits an anonymous request and
+    [Ready_read Anyone]), it admits an anonymous request and
     authenticates any credential supplied. For a handler-owned decision it
     returns [Judged_by_route]. *)
 

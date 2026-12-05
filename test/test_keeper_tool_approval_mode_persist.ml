@@ -353,7 +353,7 @@ let json_body_of response =
 let test_get_surfaces_restore_error () =
   with_temp_dir @@ fun base_path ->
   let state = Mcp_server.For_testing.create_state ~base_path in
-  (* GET routes answer through [with_public_read], which 503s until the
+  (* GET routes answer through [with_ready_read_signed_in], which 503s until the
      server marks its startup state ready; the POST suite does not need it. *)
   Fun.protect
     ~finally:Server_startup_state.reset

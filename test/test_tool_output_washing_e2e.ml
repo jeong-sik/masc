@@ -277,8 +277,8 @@ let test_full_flow_externalize_reference_serve () =
 
       (* A sha256 is the same content address used by the HTTP route; the model
          tool deliberately adds no run-local claim or Gate because it is
-         already scoped to the Keeper's explicit Workspace base path. HTTP
-         strict mode independently retains its read-auth boundary. *)
+         already scoped to the Keeper's explicit Workspace base path. The HTTP
+         route keeps its own read-auth boundary. *)
       let second_marker =
         project_completed_exn
           ~base_path:dir

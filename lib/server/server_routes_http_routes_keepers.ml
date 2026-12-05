@@ -190,7 +190,7 @@ let add_routes ~sw ~clock router =
        | None ->
        match Keeper_portrait.route path with
        | Some name ->
-         Server_auth_gate_wrappers.with_public_read
+         Server_auth_gate_wrappers.with_ready_read_signed_in
            (fun state req reqd -> Keeper_portrait.handle_get state req reqd name)
            request reqd
        | None ->
@@ -289,7 +289,7 @@ let add_routes ~sw ~clock router =
                    Keeper_api.handle_keeper_get_subroutes state req request reqd)
                  request reqd
              | None ->
-               Server_auth_gate_wrappers.with_public_read
+               Server_auth_gate_wrappers.with_ready_read_signed_in
                  (fun state req reqd ->
                    Keeper_api.handle_keeper_get_subroutes state req request reqd)
                  request reqd)))
@@ -330,16 +330,16 @@ let add_routes ~sw ~clock router =
   (* Lists the tool calls keepers are holding, so a wait whose owning stream
      watcher is gone can still be answered instead of only timing out
      (masc#30034). *)
-  |> Server_route.get Server_route.Public_read "/api/v1/keepers/tool-approvals" (fun state request reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/keepers/tool-approvals" (fun state request reqd ->
          Server_routes_http_keeper_control.handle_keeper_tool_approvals_list state request reqd)
 
   (* Which keepers are mid-turn right now. *)
-  |> Server_route.get Server_route.Public_read "/api/v1/keepers/turns" (fun state request reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/keepers/turns" (fun state request reqd ->
          Server_routes_http_keeper_control.handle_keeper_turns_list state request reqd)
 
   (* The per-keeper approval stance the gate consults per call. D4: Person
      Keeper Owner-only (Admin DENIED); Operator Keeper Admin-only. *)
-  |> Server_route.get Server_route.Public_read "/api/v1/keepers/tool-approval-mode" (fun state request reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/keepers/tool-approval-mode" (fun state request reqd ->
          Server_routes_http_keeper_control.handle_keeper_tool_approval_mode_get state request reqd)
   |> Server_route.post (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/tool-approval-mode"
        (Server_auth_gate_wrappers.with_keeper_body_mutation_auth

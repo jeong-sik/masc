@@ -1896,8 +1896,14 @@ let test_runtime_history_keeps_account_attribution () =
       success_entry ~model:"same-api-model" ~ts:(now -. 2.) ~input_tokens:9000 ();
       observed "account-one.model" (success_entry ~model:"same-api-model" ~ts:(now -. 90000.) ())
     ];
-    write_costs base [cost_entry ~model:"cost-model-name" ~ts:(now -. 10.)
-      ~identity_seed:"first-account" ~input_tokens:999 ()];
+    (* Each account's turn has its own ledger row: a decision without one adds
+       no usage (test_runtime_history_counts_every_reading). *)
+    write_costs base [
+      cost_entry ~model:"cost-model-name" ~ts:(now -. 10.)
+        ~identity_seed:"first-account" ~input_tokens:999 ();
+      cost_entry ~model:"cost-model-name" ~ts:(now -. 5.)
+        ~identity_seed:"second-account" ~input_tokens:999 ();
+    ];
     let open Yojson.Safe.Util in
     let json = M.compute_runtime_metrics_json ~base_path:base ~window_minutes:1440 in
     let runtimes = json |> member "runtimes" |> to_list in

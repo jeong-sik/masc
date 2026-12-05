@@ -17,7 +17,7 @@ related: []
 
 - 지금은 `config/tools/<tool>.toml` 에 `additional_properties = false` 를 적은 도구만 모르는 인자를 거절한다. 230개 중 157개가 적었고 73개는 적지 않았다.
 - 적지 않은 73개에서는 모르는 인자가 handler 까지 간다. handler 는 그 인자를 읽지 않는다. 호출은 성공으로 끝난다.
-- Keeper 는 73개 중 65개를 열린 schema 로 부른다. 나머지 8개는 닫힌 `[keeper_projection]` 으로 부른다.
+- 맨 위가 열린 73개 중 65개는 Keeper 경로에서도 schema 가 열려 있다. 나머지 8개는 닫힌 `[keeper_projection]` 을 쓴다. 이 수는 선언 파일 전체를 센 것이다. Keeper 가 부를 수 없는 운영자 전용 도구와 내부 이름(`tool_*_file`)도 들어 있다.
 - 31일 동안 Keeper 가 이 65개에 schema 밖 인자를 실어 보낸 호출은 549건이다. 514건이 성공으로 끝났다. 거절은 0건이다.
 - 이 RFC 는 기본값을 뒤집는다. 선언이 이름을 적지 않은 인자는 거절한다. 열어 두려면 그 선언에 `additional_properties = true` 를 적는다.
 - 지금 열어 둘 도구는 없다. `Grep` 과 `keeper_task_claim` 도 닫는다. 둘을 닫기 전에 고칠 곳은 5절에 있다.
@@ -47,7 +47,7 @@ related: []
 - 맨 위가 없는 73개 중 7개는 인자가 하나도 없다. 이 7개는 지금도 인자를 받으면 거절한다 (`lib/tool_input_contract/tool_input_contract.ml:979-993`).
 - 맨 위가 없는 73개 중 8개는 `[keeper_projection]` 이 닫혀 있다. Keeper 는 닫힌 schema 로, MCP 는 열린 schema 로 검사받는다.
 - projection 이 없는 Board 도구는 Keeper 가 보는 schema 가 맨 위와 다르다. 맨 위 schema 에서 `identity_fields` 를 뺀 것이다 (`lib/keeper/keeper_tool_descriptor.ml:1058`, `:1366-1375`). 맨 위가 열려 있으면 이 schema 도 열려 있다. 이런 도구는 8개다.
-- 그래서 Keeper 경로에서 열린 도구는 73개가 아니라 65개다. 그중 5개는 인자가 하나도 없다.
+- 그래서 Keeper 경로에서 열린 schema 는 73개가 아니라 65개다. 그중 5개는 인자가 하나도 없다.
 
 ### 2.2 검사
 
@@ -95,7 +95,7 @@ schema 밖 키는 그 경로가 검사에 쓰는 schema 로 가렸다. 선언의
 - projection 이 닫힌 Board 도구에서는 4개 도구 46건이 거절됐다. `masc_board_comment` 31, `masc_board_list` 12, `masc_board_post` 2, `masc_board_search` 1 이다. 이 중 `author` 를 보낸 호출이 17건이다.
 - 2.4절의 Board 도구 여섯 개는 1,164번 불렸다. identity field 를 보낸 호출은 0건이다.
 - `params` 를 적고 flag 는 없는 안쪽 object 15곳에서는 모르는 키가 0건이다 (`open_census.py`).
-- 닫힌 schema 에서 schema 밖 키를 싣고 성공한 호출이 31일에 807건 있다. 기간 안에 선언에서 빠진 키다. GitHub API 의 파일 내력으로 확인했다. `masc_schedule_create` 는 11-23 #54500 에서 `source` 를 빼고 11-27 에 Lane 필드를 따로 나눴다. `masc_dashboard` 는 11-14 #51990 에서 닫혔다. `keeper_artifact_draft` 는 11-28 #55387, 12-01 #56108 에서 인자가 바뀌었다. 검사를 건너뛰는 길은 아니다. 3절의 거절 건수는 출력 문구로 가려서 이 영향을 받지 않는다.
+- 닫힌 schema 에서 schema 밖 키를 싣고 성공한 호출이 31일에 807건 있다. 기간 안에 선언에서 빠진 키다. GitHub API 의 파일 내력으로 확인했다. `masc_schedule_create` 는 11-23 #54500 에서 `source` 를 빼고 11-27 에 Lane 필드를 따로 나눴다. `masc_dashboard` 는 11-14 #51990 에서 닫혔다. `keeper_artifact_draft` 는 11-28 #55387, 12-01 #56108 에서 인자가 바뀌었다. `masc_goal_upsert` 는 11-18 #52903 에서 `target_value`·`metric` 대신 타입 있는 measure 를 받게 됐다. 성공한 4건은 그 전인 11-16~17 이다. 검사를 건너뛰는 길은 아니다. 3절의 거절 건수는 출력 문구로 가려서 이 영향을 받지 않는다.
 
 | 도구 | schema 밖 키를 실은 호출 / 전체 | 결과 | 키 (건수) |
 |---|---|---|---|

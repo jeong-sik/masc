@@ -306,11 +306,8 @@ let recover_owned_task_to_todo_r
       else
         Error
           (Masc_domain.Task
-             (Masc_domain.Task_error.InvalidState
-                (Printf.sprintf
-                   "Task recovery version mismatch (expected %d, got %d)"
-                   expected_version
-                   backlog.version)))
+             (Masc_domain.Task_error.BacklogVersionConflict
+                { expected = expected_version; actual = backlog.version }))
     in
     let* task =
       match List.find_opt (fun (task : task) -> String.equal task.id task_id) backlog.tasks with

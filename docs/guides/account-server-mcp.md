@@ -61,10 +61,10 @@ same name, and each of you lists, assigns and runs only your own.
 
 The list does not decide what a call may do: each call is judged by the
 credential on its own. A read-only PAT lists the `masc_my_*` tools and is
-refused at the call, with `the scope of the PAT does not allow
-manage_own_keeper`. The server's own tools are on the list too. A token with
-`read_state` calls those that read, such as `masc_board_list`,
-`masc_wiki_read` and `masc_status`.
+refused at the call, for example `masc_my_keepers` with `the scope of the PAT
+does not allow manage_own_keeper`. The server's own tools are on the list too.
+A token with `read_state` calls the tools that need only `read_state`, such as
+`masc_board_list`, `masc_wiki_read` and `masc_status`.
 
 ## Connect a client
 
@@ -140,7 +140,7 @@ whose text holds your principal, your role and `"binding":{"kind":"pat",...}`.
 | 200 | A JSON-RPC answer. A tool that refused is still a 200, with `isError`. |
 | 202 | A notification was taken. |
 | 204 | `DELETE /mcp` ended the session. |
-| 400 | The body is not one JSON-RPC message, the `Accept` header does not take both `application/json` and `text/event-stream`, the MCP routing headers disagree with the body, or the `Mcp-Session-Id` header is missing or is not a valid id. |
+| 400 | The body is not one JSON-RPC message, the `Accept` header does not take both `application/json` and `text/event-stream`, the MCP routing headers disagree with the body, or a method that needs a session came without `Mcp-Session-Id` (`POST`, `DELETE`) or with one that is not a valid id (`POST`). |
 | 401 | No credential, or one the server does not take: a revoked or expired PAT, an old bearer such as `admin.token`. |
 | 403 | A browser session without the same origin or the CSRF token. |
 | 404 | A method that needs a session came with an `Mcp-Session-Id` the server does not have. Send `initialize` again. |

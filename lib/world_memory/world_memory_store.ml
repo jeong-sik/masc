@@ -1439,10 +1439,11 @@ let shared_change_of_snapshot (snapshot : consistent_snapshot) =
   in
   let public_replacement ~seq ~(predecessor : world_fact) ~(successor : world_fact) =
     match Hashtbl.find_opt edges seq with
-    | Some { kind = Supersedes; from_fact_id; to_fact_id; _ }
-      when String.equal from_fact_id successor.fact_id
-           && String.equal to_fact_id predecessor.fact_id
-           && not (String.equal from_fact_id to_fact_id)
+    | Some edge
+      when edge.kind = Supersedes
+           && String.equal edge.from_fact_id successor.fact_id
+           && String.equal edge.to_fact_id predecessor.fact_id
+           && not (String.equal edge.from_fact_id edge.to_fact_id)
            && predecessor.lifecycle = Superseded
            && predecessor.updated_seq < seq
            && successor.created_seq < seq

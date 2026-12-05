@@ -1016,6 +1016,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(record.querySelector('time')?.dateTime).toBe('2026-12-02T03:04:05.000Z')
     expect(document.activeElement).toBe(record)
     expect(within(record).getByText('Original public assumption')).toBeDefined()
+    expect(within(record).getByText('대체한 기억 · 조회 시점 문장')).toBeDefined()
 
     fireEvent.click(within(record).getByRole('button', { name: '현재 기억을 지도에서 보기' }))
     const route = await view.findByRole('region', { name: '선택한 대체 관계' })

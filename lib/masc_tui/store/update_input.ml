@@ -1601,30 +1601,30 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
               None)
   | Nav.Media_viewer, Keymap.Input.Up
     when (not norm.mods.ctrl) && not norm.mods.alt ->
-      Some (Update_nav.apply_move m Keymap.Up)
+      Some (Update_nav_move.apply_move m Keymap.Up)
   | Nav.Media_viewer, Keymap.Input.Down
     when (not norm.mods.ctrl) && not norm.mods.alt ->
-      Some (Update_nav.apply_move m Keymap.Down)
+      Some (Update_nav_move.apply_move m Keymap.Down)
   | Nav.Media_viewer, Keymap.Input.Page_up
     when (not norm.mods.ctrl) && not norm.mods.alt ->
-      Some (Update_nav.apply_move m Keymap.Page_up)
+      Some (Update_nav_move.apply_move m Keymap.Page_up)
   | Nav.Media_viewer, Keymap.Input.Page_down
     when (not norm.mods.ctrl) && not norm.mods.alt ->
-      Some (Update_nav.apply_move m Keymap.Page_down)
+      Some (Update_nav_move.apply_move m Keymap.Page_down)
   | Nav.Media_viewer, Keymap.Input.Home
     when (not norm.mods.ctrl) && not norm.mods.alt ->
-      Some (Update_nav.apply_move m Keymap.Home)
+      Some (Update_nav_move.apply_move m Keymap.Home)
   | Nav.Media_viewer, Keymap.Input.End
     when (not norm.mods.ctrl) && not norm.mods.alt ->
-      Some (Update_nav.apply_move m Keymap.End)
+      Some (Update_nav_move.apply_move m Keymap.End)
   | Nav.Media_viewer, Keymap.Input.Char "k" when is_printable_key norm ->
-      Some (Update_nav.apply_move m Keymap.Up)
+      Some (Update_nav_move.apply_move m Keymap.Up)
   | Nav.Media_viewer, Keymap.Input.Char "j" when is_printable_key norm ->
-      Some (Update_nav.apply_move m Keymap.Down)
+      Some (Update_nav_move.apply_move m Keymap.Down)
   | Nav.Media_viewer, Keymap.Input.Char "g" when is_printable_key norm ->
-      Some (Update_nav.apply_move m Keymap.Home)
+      Some (Update_nav_move.apply_move m Keymap.Home)
   | Nav.Media_viewer, Keymap.Input.Char "G" when is_printable_key norm ->
-      Some (Update_nav.apply_move m Keymap.End)
+      Some (Update_nav_move.apply_move m Keymap.End)
   | Nav.Media_viewer, Keymap.Input.Char "?" when is_printable_key norm ->
       Some (Update_actions.execute_action ~now m Keymap.Open_help)
   | Nav.Media_viewer, Keymap.Input.Char "r" when is_printable_key norm -> (
@@ -2525,16 +2525,16 @@ let dispatch_keeper_config_key ~now (m : Model.t)
             , [] )
     in
     match norm.key with
-    | Keymap.Input.Up -> Some (Update_nav.apply_move m Keymap.Up)
-    | Keymap.Input.Down -> Some (Update_nav.apply_move m Keymap.Down)
-    | Keymap.Input.Page_up -> Some (Update_nav.apply_move m Keymap.Page_up)
-    | Keymap.Input.Page_down -> Some (Update_nav.apply_move m Keymap.Page_down)
-    | Keymap.Input.Home -> Some (Update_nav.apply_move m Keymap.Home)
-    | Keymap.Input.End -> Some (Update_nav.apply_move m Keymap.End)
+    | Keymap.Input.Up -> Some (Update_nav_move.apply_move m Keymap.Up)
+    | Keymap.Input.Down -> Some (Update_nav_move.apply_move m Keymap.Down)
+    | Keymap.Input.Page_up -> Some (Update_nav_move.apply_move m Keymap.Page_up)
+    | Keymap.Input.Page_down -> Some (Update_nav_move.apply_move m Keymap.Page_down)
+    | Keymap.Input.Home -> Some (Update_nav_move.apply_move m Keymap.Home)
+    | Keymap.Input.End -> Some (Update_nav_move.apply_move m Keymap.End)
     | Keymap.Input.Char "k" when is_printable_key norm ->
-        Some (Update_nav.apply_move m Keymap.Up)
+        Some (Update_nav_move.apply_move m Keymap.Up)
     | Keymap.Input.Char "j" when is_printable_key norm ->
-        Some (Update_nav.apply_move m Keymap.Down)
+        Some (Update_nav_move.apply_move m Keymap.Down)
     | Keymap.Input.Char "J" when is_printable_key norm ->
         let max_scroll = keeper_config_dry_run_max_scroll m in
         if max_scroll > 0 then
@@ -2559,9 +2559,9 @@ let dispatch_keeper_config_key ~now (m : Model.t)
             , [] )
         else None
     | Keymap.Input.Char "g" when is_printable_key norm ->
-        Some (Update_nav.apply_move m Keymap.Home)
+        Some (Update_nav_move.apply_move m Keymap.Home)
     | Keymap.Input.Char "G" when is_printable_key norm ->
-        Some (Update_nav.apply_move m Keymap.End)
+        Some (Update_nav_move.apply_move m Keymap.End)
     | Keymap.Input.Left -> step_lr (-1)
     | Keymap.Input.Right -> step_lr 1
     | Keymap.Input.Char "h" when is_printable_key norm -> step_lr (-1)
@@ -2905,13 +2905,13 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
           | Keymap.Input.Enter | Keymap.Input.Tab ->
               ({ m with nav = { m.nav with filter_focused = false } }, [])
           | Keymap.Input.Up when (not norm.mods.ctrl) && not norm.mods.alt ->
-              Update_nav.apply_move m Keymap.Up
+              Update_nav_move.apply_move m Keymap.Up
           | Keymap.Input.Down when (not norm.mods.ctrl) && not norm.mods.alt ->
-              Update_nav.apply_move m Keymap.Down
+              Update_nav_move.apply_move m Keymap.Down
           | Keymap.Input.Page_up when (not norm.mods.ctrl) && not norm.mods.alt ->
-              Update_nav.apply_move m Keymap.Page_up
+              Update_nav_move.apply_move m Keymap.Page_up
           | Keymap.Input.Page_down when (not norm.mods.ctrl) && not norm.mods.alt ->
-              Update_nav.apply_move m Keymap.Page_down
+              Update_nav_move.apply_move m Keymap.Page_down
           | Keymap.Input.Backspace ->
               let q =
                 Update_nav.drop_last_utf8 (Update_nav.current_filter_query m)
@@ -3506,22 +3506,22 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                     when (not editable)
                          && Nav.equal_inline_action_kind modal.kind Nav.Btw_query
                          && is_printable_key norm ->
-                      Update_nav.apply_move m Keymap.Down
+                      Update_nav_move.apply_move m Keymap.Down
                   | Keymap.Input.Char "k"
                     when (not editable)
                          && Nav.equal_inline_action_kind modal.kind Nav.Btw_query
                          && is_printable_key norm ->
-                      Update_nav.apply_move m Keymap.Up
+                      Update_nav_move.apply_move m Keymap.Up
                   | Keymap.Input.Char "g"
                     when (not editable)
                          && Nav.equal_inline_action_kind modal.kind Nav.Btw_query
                          && is_printable_key norm ->
-                      Update_nav.apply_move m Keymap.Home
+                      Update_nav_move.apply_move m Keymap.Home
                   | Keymap.Input.Char "G"
                     when (not editable)
                          && Nav.equal_inline_action_kind modal.kind Nav.Btw_query
                          && is_printable_key norm ->
-                      Update_nav.apply_move m Keymap.End
+                      Update_nav_move.apply_move m Keymap.End
                   | Keymap.Input.Char _
                   | Keymap.Input.Enter
                   | Keymap.Input.Tab
@@ -4326,7 +4326,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         if Model.sidebar_has_focus m then
                           match sidebar_action_gate act with
                           | `Allow -> Update_actions.execute_action ~now m act
-                          | `Move_right -> Update_nav.apply_move m Keymap.Right
+                          | `Move_right -> Update_nav_move.apply_move m Keymap.Right
                           | `Ignore -> (m, [])
                         else Update_actions.execute_action ~now m act
                     | None ->
@@ -4452,10 +4452,10 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                               , [] )
                           | Keymap.Input.Page_up
                             when (not norm.mods.ctrl) && not norm.mods.alt ->
-                              Update_nav.apply_move m Keymap.Page_up
+                              Update_nav_move.apply_move m Keymap.Page_up
                           | Keymap.Input.Page_down
                             when (not norm.mods.ctrl) && not norm.mods.alt ->
-                              Update_nav.apply_move m Keymap.Page_down
+                              Update_nav_move.apply_move m Keymap.Page_down
                           | Keymap.Input.Char _
                           | Keymap.Input.Enter
                           | Keymap.Input.Tab

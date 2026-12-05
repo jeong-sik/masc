@@ -1,6 +1,6 @@
 (** Pure classification and rendered-row scroll bounds for File Peek.
 
-    Shared between [Masc_tui_store.Update_nav.dive_max_scroll] and
+    Shared between [Masc_tui_store.Update_nav_move.dive_max_scroll] and
     [Masc_tui_screens_domain.Screen_file_peek.render] so keyboard scrolling and
     rendering always agree on rendered row count and 1:1 target-line fidelity. *)
 

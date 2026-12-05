@@ -6,7 +6,7 @@ description: "MASC TUI의 채팅·입력·Ask/승인·원본 요청/Task/검증 
 # 대화를 먼저 읽는 채팅
 
 정본은 v2.6 OCaml 5.5 + Eio TUI 모듈인 `lib/masc_tui/screens_ops/keeper_dive.ml`,
-`lib/masc_tui/store/{fleet_store,drafts,update_input,update_nav,subscriptions}.ml`,
+`lib/masc_tui/store/{fleet_store,drafts,update_input,update_nav,update_nav_move,subscriptions}.ml`,
 `lib/masc_tui/keymap/keymap.ml`, `lib/masc_tui/screens_core/chrome.ml`이다.
 코드와 다르면 이 문서도 함께 고친다.
 

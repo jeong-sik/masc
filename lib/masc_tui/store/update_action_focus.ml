@@ -1059,7 +1059,7 @@ let move ~now (m : Model.t) (dir : Keymap.move_dir) =
       | Keymap.Page_down
       | Keymap.Home
       | Keymap.End ) ) ->
-      Update_nav.apply_move m dir
+      Update_nav_move.apply_move m dir
 
 let open_personal_memory (m : Model.t) =
   match Model.personal_memory_focused m with

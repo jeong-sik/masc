@@ -7923,7 +7923,7 @@ let test_p2_schedules_attention_scroll_and_filter_guard () =
   Alcotest.(check int) "Attention Up past top edge pulls triage_scroll_offset=3"
     3 att_up_past.triage_scroll_offset;
 
-  (* 3. Update_nav.apply_move allows live Up/Down while filter_focused = true,
+  (* 3. Update_nav_move.apply_move allows live Up/Down while filter_focused = true,
      and blocks Left/Right so cursor/tab cycling never hijacks filter typing *)
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
   let m_filt =
@@ -7933,10 +7933,10 @@ let test_p2_schedules_attention_scroll_and_filter_guard () =
       work = w0;
     }
   in
-  let m_after_dn, _ = Update_nav.apply_move m_filt Keymap.Down in
+  let m_after_dn, _ = Update_nav_move.apply_move m_filt Keymap.Down in
   Alcotest.(check int) "apply_move Down moves live when filter_focused=true" 1
     m_after_dn.work.selected_index;
-  let m_after_r, _ = Update_nav.apply_move m_filt Keymap.Right in
+  let m_after_r, _ = Update_nav_move.apply_move m_filt Keymap.Right in
   Alcotest.(check bool) "apply_move Right does not cycle tab when filter_focused=true"
     true
     (Nav.equal_work_tab m_after_r.work.active_tab Nav.Work_tasks)

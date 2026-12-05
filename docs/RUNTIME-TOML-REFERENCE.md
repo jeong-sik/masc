@@ -436,7 +436,7 @@ operator's X subscription. Measured on grok 1.0.92 (2026-11-30):
   `keeper_generate_image` means the `full` posture, the client reads the
   saved file into the turn's images. It reads only a regular file that
   resolves inside that session's `images/` folder, is within
-  `MASC_KEEPER_VISION_MAX_IMAGE_BYTES` and reads as an image, once per tool
+  `[vision] max_image_bytes` and reads as an image, once per tool
   call. A refused file is named with the reason in a warning log line, and
   the run returns no picture for it. The model catalog has no Grok Build
   row, so a binding that should draw declares `supports-image-output = true`

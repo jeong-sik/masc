@@ -78,6 +78,7 @@ import {
   type SubBoardItem,
   type WorkspaceViewProps,
 } from './types'
+import { isImeComposing } from '../../lib/keyboard'
 
 interface BoardBundle {
   readonly posts: readonly BoardPostItem[]
@@ -1271,7 +1272,7 @@ export function BoardTab(props: WorkspaceViewProps) {
               value=${newBody}
               onInput=${(e: SyntheticEvent) => setNewBody((e.target as HTMLTextAreaElement).value)}
               onKeyDown=${(e: ReactKeyboardEvent) => {
-                if (e.isComposing || e.keyCode === 229) return
+                if (isImeComposing(e)) return
                 if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !busy) {
                   e.preventDefault()
                   void handleCreatePost(e)
@@ -1607,7 +1608,7 @@ export function BoardTab(props: WorkspaceViewProps) {
                   value=${replyText}
                   onInput=${(e: SyntheticEvent) => setReplyText((e.target as HTMLTextAreaElement).value)}
                   onKeyDown=${(e: ReactKeyboardEvent) => {
-                    if (e.isComposing || e.keyCode === 229) return
+                    if (isImeComposing(e)) return
                     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !busy && replyText.trim()) {
                       e.preventDefault()
                       void handleReply(e)

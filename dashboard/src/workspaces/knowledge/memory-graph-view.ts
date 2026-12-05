@@ -63,6 +63,7 @@ import {
   type WorldMemoryTopology,
   type WorldRelationSnapshot,
 } from './memory-graph-model'
+import { isImeComposing } from '../../lib/keyboard'
 
 export type MemoryGraphTab = 'chronology' | 'browse' | 'matrix' | 'categories' | 'merge' | 'mermaid' | 'tree'
 
@@ -2167,7 +2168,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   setMatchCursor(null)
                 }}
                 onKeyDown=${(e: ReactKeyboardEvent) => {
-                  if (e.isComposing || e.keyCode === 229) return
+                  if (isImeComposing(e)) return
                   if (e.key === 'Enter' && searchMatches.length > 0) {
                     e.preventDefault()
                     stepSearchMatch(e.shiftKey ? -1 : 1)

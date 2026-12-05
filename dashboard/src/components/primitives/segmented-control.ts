@@ -64,7 +64,7 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
     btnRefs.current[idx]?.focus?.()
   }
 
-  const onKeyDown = (event: KeyboardEvent, index: number) => {
+  const onKeyDown = (event: ReactKeyboardEvent, index: number) => {
     if (event.defaultPrevented || isImeComposing(event)) return
     if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
       event.preventDefault()

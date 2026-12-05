@@ -104,7 +104,7 @@ export function OverflowTabs<T extends string = string>(props: OverflowTabsProps
     }
   }
 
-  const onTabKeyDown = (event: KeyboardEvent, index: number) => {
+  const onTabKeyDown = (event: ReactKeyboardEvent, index: number) => {
     if (event.defaultPrevented || isImeComposing(event)) return
     if (event.key === 'ArrowRight') {
       event.preventDefault()

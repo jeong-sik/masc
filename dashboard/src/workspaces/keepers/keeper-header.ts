@@ -58,6 +58,7 @@ import { turnDoing } from './turn-doing'
 import type { KeeperRosterItem, KeeperToolApprovalModesData } from './types'
 import { readSetupInventory, runtimeWithAccount } from '../runtime/setup-inventory-read'
 import { isWaitingUnavailable } from './turn-context'
+import { isImeComposing } from '../../lib/keyboard'
 
 export interface KeeperHeaderProps {
   readonly keeper: KeeperRosterItem
@@ -690,7 +691,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 value=${deleteConfirmName}
                 onInput=${(e: SyntheticEvent) => setDeleteConfirmName((e.currentTarget as HTMLInputElement).value)}
                 onKeyDown=${(e: ReactKeyboardEvent) => {
-                  if (e.isComposing || e.keyCode === 229) return
+                  if (isImeComposing(e)) return
                   if (e.key === 'Enter' && deleteConfirmName.trim() === keeper.name && busyAction === null) {
                     e.preventDefault()
                     void handleConfirmDelete()

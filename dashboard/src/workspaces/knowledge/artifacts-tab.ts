@@ -639,7 +639,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   )
 
   const handleImportFileChange = useCallback(
-    async (event: Event) => {
+    async (event: SyntheticEvent) => {
       const input = event.target as HTMLInputElement
       const file = input.files?.[0]
       input.value = ''

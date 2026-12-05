@@ -47,6 +47,7 @@ import {
 } from './keepers-api'
 import type { KeeperOwnership, KeeperRetainedProjection, KeeperToolCallEntry, KeeperToolSource } from './types'
 import { ROUTE, keeperPath } from '../../routes/paths'
+import { isImeComposing } from '../../lib/keyboard'
 
 export interface KeeperWorkSandboxTabProps {
   readonly keeperName: string
@@ -379,7 +380,7 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
             if (!adminLocked) setEditedNote((e.currentTarget as HTMLTextAreaElement).value)
           }}
           onKeyDown=${(e: ReactKeyboardEvent) => {
-            if (adminLocked || e.isComposing || e.keyCode === 229) return
+            if (adminLocked || isImeComposing(e)) return
             if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !noteSaving) {
               e.preventDefault()
               void handleSaveNote()

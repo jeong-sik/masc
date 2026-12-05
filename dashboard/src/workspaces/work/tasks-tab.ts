@@ -107,6 +107,7 @@ import {
 import { orderTasksForChip, TaskRejectionBadge, TaskStateAge } from './task-state-age'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import { ROUTE, entityPath } from '../../routes/paths'
+import { isImeComposing } from '../../lib/keyboard'
 
 interface TaskReadOwner {
   readonly epoch: number
@@ -1087,7 +1088,7 @@ export function TasksTab(props: TasksTabProps) {
                 onKeyUp=${taskDescMedia.syncSelection}
                 onClick=${taskDescMedia.syncSelection}
                 onKeyDown=${(e: ReactKeyboardEvent) => {
-                  if (e.isComposing || e.keyCode === 229) return
+                  if (isImeComposing(e)) return
                   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && busyAction === null && !taskDescMedia.uploading) {
                     e.preventDefault()
                     void handleCreateTask(e)

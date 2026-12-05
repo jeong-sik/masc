@@ -108,6 +108,7 @@ import {
   type readKeeperRosterSources,
 } from './keepers-api'
 import { KeeperTurnElapsed, OpenWorkSince, useNowMs } from './turn-elapsed'
+import { isImeComposing } from '../../lib/keyboard'
 import {
   dedupeHistoryToolRows,
   extractDelegateCardInfo,
@@ -2945,7 +2946,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
 
   const handleComposerKeyDown = (e: ReactKeyboardEvent) => {
     // Guard Korean/CJK IME composition & brief follow-up enqueue handshake
-    if (e.isComposing || e.keyCode === 229) return
+    if (isImeComposing(e)) return
     if (e.key !== 'Enter') return
     if (e.shiftKey) return
     e.preventDefault()
@@ -2957,7 +2958,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
     }
   }
 
-  const handleVoiceFile = async (e: Event) => {
+  const handleVoiceFile = async (e: SyntheticEvent) => {
     const input = e.currentTarget as HTMLInputElement
     // The draft can outlive this Chat view, but this voice input belongs to the view.
     const ownsVoiceDraft = () => {
@@ -4189,7 +4190,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                 value=${btwInput}
                 onInput=${(e: SyntheticEvent) => setBtwInput((e.currentTarget as HTMLInputElement).value)}
                 onKeyDown=${(e: ReactKeyboardEvent) => {
-                  if (e.isComposing || e.keyCode === 229) return
+                  if (isImeComposing(e)) return
                   if (e.key === 'Escape') {
                     e.preventDefault()
                     e.stopPropagation()

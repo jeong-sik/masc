@@ -33,6 +33,7 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
   type KeyboardEvent as ReactKeyboardEvent,
+  type SyntheticEvent,
 } from 'react'
 import { tCommon } from '../../lib/copy'
 import { isEditableTarget, isUnmodifiedKeyDown } from '../../lib/keyboard'
@@ -82,9 +83,13 @@ const OPENER_SELECTOR = '[role="listitem"], [data-opens-detail]'
 /** In the detail pane: a control that says it goes back to the list. */
 const CLOSER_SELECTOR = '[data-opens-master]'
 
-/** Whether an event passed through a matching element inside the pane that hears it. */
-function eventIn(event: Event, selector: string): boolean {
-  for (const node of event.composedPath()) {
+/**
+ * Whether an event passed through a matching element inside the pane that hears it.
+ * The path is the DOM's: React's event carries the DOM event and has no path of its own.
+ */
+function eventIn(event: Event | SyntheticEvent, selector: string): boolean {
+  const path = 'nativeEvent' in event ? event.nativeEvent.composedPath() : event.composedPath()
+  for (const node of path) {
     if (node === event.currentTarget) return false
     if (node instanceof Element && node.matches(selector)) return true
   }
@@ -209,7 +214,7 @@ export function MasterDetail(props: MasterDetailProps) {
     }
     const active = document.activeElement
     listOpener.current = active instanceof HTMLElement && active !== masterRef.current
-      && event.composedPath().includes(active) ? active : null
+      && event.nativeEvent.composedPath().includes(active) ? active : null
     take('detail')
     // Native keyboard activation produces a trusted click without a click count.
     // On a narrow pane the existing visibility change also moves focus.

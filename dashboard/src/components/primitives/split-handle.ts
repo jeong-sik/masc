@@ -21,6 +21,7 @@ import {
 } from 'react'
 import { tCommon } from '../../lib/copy'
 import { persistentSignal } from '../../lib/persisted-ui-signal'
+import { isImeComposing } from '../../lib/keyboard'
 
 export type SplitOrientation = 'vertical' | 'horizontal'
 
@@ -215,7 +216,7 @@ export function SplitHandle(props: SplitHandleProps) {
 
   const handleKeyDown = useCallback(
     (event: ReactKeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+      if (event.defaultPrevented || isImeComposing(event)) return
       const step = event.shiftKey ? KEYBOARD_SHIFT_STEP_PX : KEYBOARD_STEP_PX
       const dir = reverse ? -1 : 1
 

@@ -72,7 +72,7 @@ export function AllowlistTab(): ReactElement {
     }
   }, [reload, epoch])
 
-  const handleRegister = async (event: Event) => {
+  const handleRegister = async (event: SyntheticEvent) => {
     event.preventDefault()
     if (submitting) return
     const trimmed = rawIdentifier.trim()

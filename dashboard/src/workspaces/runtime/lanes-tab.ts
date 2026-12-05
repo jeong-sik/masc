@@ -98,6 +98,7 @@ import {
 import { laneRunCompletionGap, persistenceStateLabel } from './lane-run-view'
 import { causeBadgeStyle } from './quota-rest-groups'
 import { runtimeStandingBadge } from './runtime-liveness'
+import { isImeComposing } from '../../lib/keyboard'
 
 type LanesMode = 'failover' | 'exact' | 'fusion'
 
@@ -1823,7 +1824,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                               setLaneEditor((cur) => (cur ? { ...cur, newCandidate } : null))
                             }}
                             onKeyDown=${(e: ReactKeyboardEvent) => {
-                              if (e.isComposing || e.keyCode === 229) return
+                              if (isImeComposing(e)) return
                               if (e.key === 'Enter') {
                                 e.preventDefault()
                                 const next = laneEditor.newCandidate.trim()

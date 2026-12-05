@@ -33,6 +33,7 @@ import { formatObserved, type Observed } from '../../core/resource-cache'
 import { tCommon } from '../../lib/copy'
 import { EmptyState } from '../common/feedback-state'
 import { useVirtualList } from './virtual-list'
+import { isImeComposing } from '../../lib/keyboard'
 
 export { formatObserved, type Observed }
 
@@ -342,7 +343,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
                           props.onRowClick!(row.original)
                         } : undefined}
                         onKeyDown=${props.onRowClick ? (event: ReactKeyboardEvent) => {
-                          if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+                          if (event.defaultPrevented || isImeComposing(event)) return
                           if (event.key !== 'Enter' && event.key !== ' ') return
                           if (isInteractiveDescendant(event.target, event.currentTarget)) return
                           event.preventDefault()

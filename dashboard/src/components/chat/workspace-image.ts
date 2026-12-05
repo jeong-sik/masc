@@ -31,6 +31,7 @@ import {
   type MediaLightboxContent,
 } from '../common/media-lightbox'
 import { formatAttachmentBytes, formatAttachmentOrigin } from '../attachments/validation'
+import { isImeComposing } from '../../lib/keyboard'
 
 const DEFAULT_THUMBNAIL_MAX_PX = 640
 
@@ -257,7 +258,7 @@ export function WorkspaceChatImage({
             setZoomed(true)
           }}
           onKeyDown=${(e: ReactKeyboardEvent) => {
-            if (e.isComposing || e.keyCode === 229) return
+            if (isImeComposing(e)) return
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault()
               setDownloadError(null)

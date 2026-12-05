@@ -490,7 +490,7 @@ export function useWorkspaceMediaComposer({
     setUploadError(null)
   }, [])
 
-  const handlePaste = useCallback((event: ClipboardEvent) => {
+  const handlePaste = useCallback((event: ReactClipboardEvent) => {
     if (disabledRef.current) return
     const files = extractInlineUploadFiles(event.clipboardData, { imagesOnly: !acceptDocumentsRef.current })
     if (files.length === 0) return
@@ -498,14 +498,14 @@ export function useWorkspaceMediaComposer({
     void handleUploadFiles(files)
   }, [handleUploadFiles])
 
-  const handleDragEnter = useCallback((event: DragEvent) => {
+  const handleDragEnter = useCallback((event: ReactDragEvent) => {
     if (disabledRef.current || !dataTransferHasFiles(event.dataTransfer)) return
     event.preventDefault()
     dragDepthRef.current += 1
     setDragActive(true)
   }, [])
 
-  const handleDragOver = useCallback((event: DragEvent) => {
+  const handleDragOver = useCallback((event: ReactDragEvent) => {
     if (disabledRef.current || !dataTransferHasFiles(event.dataTransfer)) return
     event.preventDefault()
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
@@ -519,7 +519,7 @@ export function useWorkspaceMediaComposer({
     }
   }, [])
 
-  const handleDrop = useCallback((event: DragEvent) => {
+  const handleDrop = useCallback((event: ReactDragEvent) => {
     dragDepthRef.current = 0
     setDragActive(false)
     if (disabledRef.current) return
@@ -529,7 +529,7 @@ export function useWorkspaceMediaComposer({
     void handleUploadFiles(files)
   }, [handleUploadFiles])
 
-  const handleFileInputChange = useCallback((event: Event) => {
+  const handleFileInputChange = useCallback((event: SyntheticEvent) => {
     const input = event.target as HTMLInputElement
     const picked = input.files ? Array.from(input.files) : []
     input.value = ''

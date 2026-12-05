@@ -80,7 +80,7 @@ export function InvitesTab(): ReactElement {
     }
   }, [reload, epoch])
 
-  const handleIssue = async (event: Event) => {
+  const handleIssue = async (event: SyntheticEvent) => {
     event.preventDefault()
     if (issuing) return
     const startEpoch = currentSessionEpoch()

@@ -15,7 +15,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type SyntheticEvent,
 } from 'react'
 import { isEditableTarget } from '../lib/keyboard'
 import {
@@ -68,7 +67,8 @@ export function FastApprovalStrip(): ReactElement | null {
   const displayed = visibleInboxAsk.value
   const headAsk = asks.find(ask => displayed?.epoch !== inboxEpoch || displayed.askId !== ask.askId) ?? null
   const inboxPath = !headApproval && headAsk ? entityPath(ROUTE.workInbox, headAsk.askId) : ROUTE.workInbox
-  const openInbox = useCallback((event: SyntheticEvent) => {
+  // Called for a click React hands over and for a key the window listener below hears.
+  const openInbox = useCallback((event: Pick<Event, 'preventDefault'>) => {
     if (sessionEpoch.peek() !== inboxEpoch) return
     event.preventDefault()
     navigate(inboxPath)

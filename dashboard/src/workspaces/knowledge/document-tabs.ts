@@ -111,7 +111,7 @@ export function DocumentTabs({
     btn?.focus()
   }, [])
 
-  const handleKeyDown = useCallback((event: KeyboardEvent, tab: DocumentTabItem, visibleIndex: number) => {
+  const handleKeyDown = useCallback((event: ReactKeyboardEvent, tab: DocumentTabItem, visibleIndex: number) => {
     const fullIndex = tabs.findIndex((t) => t.id === tab.id)
     if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight') && onReorder && fullIndex !== -1) {
       const delta = event.key === 'ArrowLeft' ? -1 : 1

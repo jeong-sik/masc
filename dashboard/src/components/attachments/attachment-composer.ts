@@ -315,7 +315,7 @@ export function AttachmentComposer({
     enqueueFiles(files)
   }
 
-  const isFileDrag = (e: DragEvent): boolean => {
+  const isFileDrag = (e: ReactDragEvent): boolean => {
     const types = Array.from(e.dataTransfer?.types ?? [])
     return types.length === 0 || types.includes('Files')
   }

@@ -44,6 +44,7 @@ import {
   type PersonalRuntimeOption,
 } from './personal-keepers-wire'
 import { ROUTE } from '../../routes/paths'
+import { isImeComposing } from '../../lib/keyboard'
 
 export interface PersonalKeeperChatPanelProps {
   readonly keeper: PersonalKeeper
@@ -729,7 +730,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
               if (actionError) setActionError(null)
             }}
             onKeyDown=${(e: ReactKeyboardEvent) => {
-              if (e.isComposing || e.keyCode === 229) return
+              if (isImeComposing(e)) return
               if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !busy && !isViewingHistorical) {
                 e.preventDefault()
                 void handleSendTurn()

@@ -90,7 +90,7 @@ function SignInGate({
     }
   }, [])
 
-  const handleLocalLogin = async (event: Event) => {
+  const handleLocalLogin = async (event: SyntheticEvent) => {
     event.preventDefault()
     if (submittingRef.current) return
     submittingRef.current = true

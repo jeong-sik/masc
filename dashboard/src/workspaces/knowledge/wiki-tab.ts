@@ -91,6 +91,7 @@ import {
 } from './types'
 import { WikiBodyWithToc } from './wiki-toc'
 import { ROUTE, entityPath } from '../../routes/paths'
+import { isImeComposing } from '../../lib/keyboard'
 
 function isWikiSource(value: string): value is WikiSource {
   return (WIKI_SOURCES as readonly string[]).includes(value)
@@ -1581,7 +1582,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                   onKeyUp=${mediaComposer.syncSelection}
                   onClick=${mediaComposer.syncSelection}
                   onKeyDown=${(e: ReactKeyboardEvent) => {
-                    if (e.isComposing || e.keyCode === 229) return
+                    if (isImeComposing(e)) return
                     if (slashMenuOpen) {
                       const matches = filterSlashCommands(slashQuery)
                       if (e.key === 'Escape') {

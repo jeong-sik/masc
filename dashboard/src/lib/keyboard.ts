@@ -1,10 +1,18 @@
 /** Shared keyboard ownership rules for composition, submission and dismissal. */
 
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
+
+/** A key event as a DOM listener hears it, or as React hands it to an `on*` handler. */
+export type KeyEvent = KeyboardEvent | ReactKeyboardEvent
+
+/** The two marks a DOM key event carries while text is being composed. */
+type CompositionMarks = Partial<Pick<KeyboardEvent, 'isComposing' | 'keyCode'>>
+
 /** Safari can report composition keydowns with only the legacy code set. */
-export function isImeComposing(
-  event: Partial<Pick<KeyboardEvent, 'isComposing' | 'keyCode'>>,
-): boolean {
-  return event.isComposing || event.keyCode === 229
+export function isImeComposing(event: CompositionMarks | ReactKeyboardEvent): boolean {
+  // React's event does not say whether text is being composed. The DOM event it carries does.
+  const heard: CompositionMarks = 'nativeEvent' in event ? event.nativeEvent : event
+  return heard.isComposing || heard.keyCode === 229
 }
 
 /** True when this keydown is a committed Enter that should trigger submit.
@@ -19,7 +27,7 @@ export function isImeComposing(
  *
  *  Shift/modifier semantics stay at the call site (textareas treat
  *  Shift+Enter as newline; single-line inputs do not care). */
-export function isSubmitEnter(event: KeyboardEvent): boolean {
+export function isSubmitEnter(event: KeyEvent): boolean {
   if (event.key !== 'Enter') return false
   if (isImeComposing(event)) return false
   return true
@@ -27,7 +35,7 @@ export function isSubmitEnter(event: KeyboardEvent): boolean {
 
 /** True when Escape is available to dismiss the current overlay or menu.
  * Input-owned and IME composition keydowns remain with their owner. */
-export function isDismissEscape(event: KeyboardEvent): boolean {
+export function isDismissEscape(event: KeyEvent): boolean {
   return event.key === 'Escape' && !event.defaultPrevented && !isImeComposing(event)
 }
 
@@ -38,7 +46,7 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
 }
 
-export function isUnmodifiedKeyDown(event: KeyboardEvent): boolean {
+export function isUnmodifiedKeyDown(event: KeyEvent): boolean {
   return !event.defaultPrevented && !isImeComposing(event)
     && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
 }
@@ -46,7 +54,7 @@ export function isUnmodifiedKeyDown(event: KeyboardEvent): boolean {
 type NavigationAxis = 'vertical' | 'horizontal'
 
 export function keyboardNavigationIndex(
-  event: KeyboardEvent,
+  event: KeyEvent,
   axis: NavigationAxis,
   index: number,
   count: number,
@@ -60,7 +68,7 @@ export function keyboardNavigationIndex(
 }
 
 /** Move focus among a navigation group's native controls without activating them. */
-export function focusNavigationControl(event: KeyboardEvent, selector: string, axis: NavigationAxis): void {
+export function focusNavigationControl(event: KeyEvent, selector: string, axis: NavigationAxis): void {
   if (!(event.currentTarget instanceof HTMLElement) || !(event.target instanceof HTMLElement)) return
   if (!event.target.matches(selector)) return
   const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(selector))

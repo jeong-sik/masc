@@ -169,7 +169,7 @@ export function PopoverMenu(props: PopoverMenuProps): ReactElement {
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
-      event.stopImmediatePropagation()
+      event.nativeEvent.stopImmediatePropagation()
       closeAndRestoreFocus()
       return
     }

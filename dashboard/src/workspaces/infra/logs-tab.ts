@@ -65,6 +65,7 @@ import {
   type TimelineLevel,
   type WorkspaceViewProps,
 } from './types'
+import { isImeComposing } from '../../lib/keyboard'
 
 type LevelFilter = 'ALL' | TimelineLevel
 type SnapshotState =
@@ -719,7 +720,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
                     openInspector(item)
                   }}
                   onKeyDown=${(e: ReactKeyboardEvent) => {
-                    if (e.isComposing || e.keyCode === 229) return
+                    if (isImeComposing(e)) return
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault()
                       openInspector(item)

@@ -977,7 +977,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
     }
   }, [])
 
-  const handleSubmit = async (event: Event) => {
+  const handleSubmit = async (event: SyntheticEvent) => {
     event.preventDefault()
     if (busy || !isSignedInAccountMember(authSession.peek())) return
     const check = validatePersonalKeeperName(keeperName)

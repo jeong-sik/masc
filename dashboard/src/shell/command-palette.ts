@@ -78,6 +78,7 @@ export interface PaletteCommand extends CommandSearchItem {
 }
 
 import { ROUTE } from '../routes/paths'
+import { isImeComposing } from '../lib/keyboard'
 
 export function buildPaletteCommands(session: AuthSession): readonly PaletteCommand[] {
   const cmds: PaletteCommand[] = []
@@ -647,7 +648,7 @@ export function CommandPalette(): ReactElement | null {
   }
 
   const onKeyDown = (event: ReactKeyboardEvent) => {
-    if (event.isComposing || event.keyCode === 229) return
+    if (isImeComposing(event)) return
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()

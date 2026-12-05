@@ -75,6 +75,7 @@ import {
   type WorkspaceViewProps,
 } from './types'
 import { ROUTE, entityPath } from '../../routes/paths'
+import { isImeComposing } from '../../lib/keyboard'
 
 interface GoalListRead {
   readonly goals: readonly GoalItem[]
@@ -963,7 +964,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
               value=${procedure}
               onInput=${(e: SyntheticEvent) => setProcedure((e.target as HTMLTextAreaElement).value)}
               onKeyDown=${(e: ReactKeyboardEvent) => {
-                if (e.isComposing || e.keyCode === 229) return
+                if (isImeComposing(e)) return
                 if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !creating) {
                   e.preventDefault()
                   void handleCreateGoal(e)

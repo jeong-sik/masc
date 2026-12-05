@@ -3,7 +3,7 @@ rfc: "workspace-chat-media-renders-where-it-is-written"
 title: "Chat Media Renders Where It Is Written"
 status: Draft
 created: 2026-11-28
-updated: 2026-11-28
+updated: 2026-12-05
 author: vincent
 related: ["workspace-media-and-rich-embed", "workspace-documents-arrive-as-pages-and-text", "workspace-documents-are-written-together"]
 ---
@@ -12,28 +12,29 @@ related: ["workspace-media-and-rich-embed", "workspace-documents-arrive-as-pages
 
 ## 0. 요약
 
-Keeper 가 답에 `![[media:att_…]]` 로 동영상을 넣으면 Dashboard 는 「이미지를 불러올 수 없습니다」를 띄운다.
-같은 동영상을 첨부로 보내면 `<video>` 로 재생된다. 미디어가 그려지는지는 지금 「어디에 실렸나」에 달려 있다.
+Keeper 가 답에 `![[media:att_…]]` 로 동영상을 넣으면 TUI 는 링크만 보여 준다.
+같은 동영상을 첨부로 보내면 포스터와 `/play` 가 붙는다. TUI 에서 미디어가 그려지는지는 지금 「어디에 실렸나」에 달려 있다.
+Dashboard 는 두 자리 모두 카드로 그린다(§1).
 
 이 RFC 는 채팅에서 미디어가 실린 자리(첨부·Markdown 본문)와 상관없이 종류대로 그려지게 한다.
 종류는 이미지·동영상·오디오·MIDI·YouTube·코드·수식이다.
 새 저장소나 업로드 경로는 만들지 않는다. `Attachment_store`(`/api/v1/attachments`)와
 [workspace-media-and-rich-embed](RFC-workspace-media-and-rich-embed.md) §5.1 의 embed 문법 위에 얹는다.
 
-## 1. 지금 (`899cb2033e5fa`)
+## 1. 지금 (TUI 열은 `899cb2033e5fa`, Dashboard 열은 `910ccd5c19b`)
 
 | 종류 | TUI | Dashboard |
 |---|---|---|
 | 첨부 이미지 | 그림: Kitty·iTerm2·반블록 (`lib/masc_tui/app/document_graphics.mli:1-9`) | 썸네일·확대 (`dashboard/src/components/attachments/attachment-gallery.ts`) |
 | 본문 Markdown 이미지 | 링크만. embed 목록을 주는 곳이 Wiki 상세뿐이다 (`lib/masc_tui/ui/markdown.mli:39-45`, `screen_knowledge.ml:1323`) | 그림 (`markdown-embed-runtime.ts`) |
-| 첨부 동영상 | 포스터 + `[VIDEO]`, `/play` 가 외부 앱으로 연다 (`lib/masc_tui/store/chat_transcript.ml:902`) | `<video>` (`attachment-gallery.ts:325-353`, 인증 blob) |
-| 본문 Markdown 동영상 | 링크만 | 「이미지를 불러올 수 없습니다」. slot 캐시가 래스터가 아니면 `unsupported_mime` 으로 거절한다 (`dashboard/src/lib/workspace-media-cache.ts:252-256`, `markdown-embed-runtime.ts:293`) |
-| YouTube | OSC 8 링크 | 새 탭 링크. 채팅 sanitizer 허용 목록에 `iframe` 이 없다 (`markdown-renderer.ts:140-147`, 쓰는 곳 :278) |
+| 첨부 동영상 | 포스터 + `[VIDEO]`, `/play` 가 외부 앱으로 연다 (`lib/masc_tui/store/chat_transcript.ml:902`) | `<video>` (`dashboard/src/components/attachments/attachment-cards.ts:582`, 인증 blob) |
+| 본문 Markdown 동영상 | 링크만 | 동영상 카드. slot 캐시는 래스터가 아니면 `unsupported_mime` 으로 거절하고(`dashboard/src/lib/workspace-media-cache.ts:252-256`), runtime 이 meta 의 mime 으로 카드를 고른다(`dashboard/src/components/common/markdown-embed-runtime.ts:461-501`) |
+| YouTube | OSC 8 링크 | 누르면 재생하는 카드(`attachment-cards.ts:772`). 채팅 sanitizer 허용 목록에 `iframe` 이 없고(`markdown-renderer.ts:386-392`), 요소는 runtime 이 만든다(`markdown-embed-runtime.ts:575-584`) |
 | 오디오 첨부 | `[AUDIO]`, `/play` | `<audio>` |
-| TTS 음성 클립 | 없음 | `keeper-state.ts:794` 가 상태에 붙이기만 하고 그리는 컴포넌트가 없다 |
+| TTS 음성 클립 | 없음 | 카드(`TtsAudioClipCard`, `attachment-cards.ts:439`)가 있지만 부르는 곳이 없다 |
 | MIDI 첨부 | `[MIDI]`, `/play` (fluidsynth) | 악보 재생기 |
-| 코드 블록 | 11개 언어 강조, 펜스 태그로만 고름 (`lib/masc_tui/ui/code_lexer.mli:33-53`). 복사 없음 | 강조 없음(11-24 #54560 이 Shiki 를 뺐다). 복사 없음 |
-| 수식 | `$tex$` 원문 | 없음 |
+| 코드 블록 | 11개 언어 강조, 펜스 태그로만 고름 (`lib/masc_tui/ui/code_lexer.mli:33-53`). 복사 없음 | 강조·줄 번호·복사 단추가 있다(`dashboard/src/components/common/rich-code-preview.ts:577`, 쓰는 곳 `markdown-renderer.ts:815`) |
+| 수식 | `$tex$` 원문 | MathML (`markdown-embed-runtime.ts:617-640`, `math-renderer.ts`) |
 | Keeper 가 만든 동영상 | 저장 범주가 없다. `media_category` 에 `Video` 가 없다 (`lib/keeper/keeper_chat_media_store.mli:20-25`) | 같음 |
 
 ## 2. 결과
@@ -100,12 +101,11 @@ YouTube 는 먼저 외부 요청이 없는 카드(「YouTube 에서 재생」)�
 - `allow="autoplay; encrypted-media; picture-in-picture; fullscreen"`
 - `referrerpolicy="strict-origin-when-cross-origin"`
 
-카드 컴포넌트는 지금 `attachment-gallery.ts` 안에 export 없이 있다(:75, :181, :315, :522).
-L4 가 이를 `attachment-cards.ts` 로 꺼낸다. 카드는 `AttachmentRef` 가 아니라 `{ url; mime }` 을 받는 재생 부품을 감싼다.
-TTS 클립(`{ token; audioUrl; mime; expired }`, `types/core.ts:834-842`)도 같은 오디오 부품을 쓴다.
+카드 컴포넌트는 `attachment-cards.ts` 에 export 돼 있다(`MidiAttachmentCard` :168, `AudioAttachmentCard` :273, `VideoAttachmentCard` :467, `DocumentAttachmentCard` :694, `YoutubeEmbedCard` :772). `attachment-gallery.ts` 는 앞의 넷을 부른다. `YoutubeEmbedCard` 는 `markdown-embed-runtime.ts:584` 와 `board-typed-media.ts` 가 부른다.
+TTS 클립(`{ audioUrl; mime; label; expired }`, `attachment-cards.ts:432-437`)을 그리는 `TtsAudioClipCard`(`:439`)는 있지만 부르는 곳이 없다. L4 가 TTS 클립을 이 카드로 그리게 한다.
 `expired` 클립은 재생 단추 대신 「만료됨」을 보여 준다.
 
-embed runtime 은 `markdown-renderer.ts:18` 이 정적으로 불러온다. 그래서 새 카드는 runtime 에서 동적 import 로 부른다.
+embed runtime 은 `markdown-renderer.ts:13-20` 이 정적으로 불러온다. 그래서 카드는 runtime 에서 동적 import 로 부른다(`markdown-embed-runtime.ts:476`, `:584`).
 Board 첨부 재생 컨트롤 작업(task-4152)도 같은 `attachment-cards.ts` 를 쓰도록 맞춘다.
 
 Dashboard 문서에 CSP 를 붙이게 되면 `frame-src` 에는 `https://www.youtube-nocookie.com` 하나만 넣는다.
@@ -173,6 +173,8 @@ YouTube 는 `[YouTube]` 칩과 OSC 8 링크이고, `/play` 는 기본 브라우�
 | L5 | Dashboard: 코드 강조·복사, 수식 chunk | 위와 같음 + 새 chunk 크기 |
 | L6 | TUI: `embed_shown` 새 경우, 채팅 embed, `/copy code`, YouTube `/play` | PR `type-check`. 시험은 보낸 요청·저장 상태·결정만 본다(헌법 `build_and_ci`) |
 
+`910ccd5c19b` 에는 L4·L5 의 Dashboard 몫이 상당히 들어와 있다. 카드 분리, mime 우선 slot, YouTube 카드, 코드 강조·복사, 수식이 있다(§1, §3.2). TTS 재생은 카드만 있고 부르는 곳이 없다. L4·L5 를 시작하기 전에 §1 과 견줘 남은 일만 한다.
+
 ## 6. 확인 방법
 
 - 같은 동영상을 첨부와 `![[media:…]]` 로 한 번씩 보낸 Keeper 턴을 Dashboard 에서 연다. 두 곳 모두 재생되는 화면을 PR 에 남긴다.
@@ -181,5 +183,5 @@ YouTube 는 `[YouTube]` 칩과 OSC 8 링크이고, `/play` 는 기본 브라우�
 
 ## 7. 범위 밖
 
-- 링크 미리보기. 서버 `POST /api/v1/dashboard/link-previews` 는 부르는 화면이 없다. 붙일지 지울지는 따로 이슈로 정한다.
+- 링크 미리보기. 채팅 본문은 이미 `POST /api/v1/dashboard/link-previews` 로 미리보기를 붙인다(`api/link-previews.ts:18`, `markdown-renderer.ts:791`, `keeper-chat-tab.ts:3956`). 이 RFC 는 바꾸지 않는다.
 - 받아들이는 형식 넓히기. 문서는 [workspace-documents-arrive-as-pages-and-text](RFC-workspace-documents-arrive-as-pages-and-text.md) 가 맡는다.

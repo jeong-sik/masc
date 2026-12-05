@@ -3,6 +3,7 @@
 // and offset are in its own: an audio event counts samples of its clip, a part
 // counts ticks.
 import { UnreadableLayout, archiveReader } from './cubase-archive.mjs'
+import { audioEventDetails, eventColors, mutedFlag } from './cubase-event-details.mjs'
 import { midiPartEvents } from './cubase-midi.mjs'
 
 export const ticksPerQuarter = 480
@@ -110,17 +111,17 @@ function signatureTrack(body) {
 }
 
 // Timed objects begin with a two-byte flag word, then their start, length and
-// offset.
+// offset. Of the flags only the muted bit is read.
 function placement(body) {
-  body.take(2)
+  const flags = Number(body.number(2))
   const start = f64(body), length = f64(body), offset = f64(body)
   if (![start, length, offset].every(Number.isFinite) || length < 0) unreadable('Invalid Cubase event placement')
-  return { start, length, offset }
+  return { start, length, offset, muted: (flags & mutedFlag) !== 0 }
 }
 
 export function readArrangement(archive, width) {
   const next = archiveReader(archive, width), origin = archive.pos, size = archive.end - origin
-  const result = { tracks: [], tempo: null, signatures: null, trackListComplete: true, timelineComplete: true }
+  const result = { tracks: [], tempo: null, signatures: null, eventColors: null, trackListComplete: true, timelineComplete: true }
   // Every track, event and hit point belongs to one list. A list that names
   // one another list already holds is broken and stops there: lists whose
   // bytes overlap would otherwise walk the same members once per list.
@@ -203,10 +204,12 @@ export function readArrangement(archive, width) {
     return { name, file, folder, secondsPerSample }
   }
 
+  // An event whose details after the clip cannot be read is still placed.
   function audioEvent(object) {
     if (object.name !== 'MAudioEvent') return null
-    const body = object.body
-    return { type: 'audio', ...placement(body), clip: clip(next(body)) }
+    const event = { type: 'audio', ...placement(object.body), clip: clip(next(object.body)) }
+    try { Object.assign(event, audioEventDetails(object, next, width)) } catch (error) { partial(error) }
+    return event
   }
 
   // A part node never holds another part, so in a file Cubase wrote no two
@@ -253,7 +256,8 @@ export function readArrangement(archive, width) {
 
   function marker(object) {
     const body = object.body, name = body.string(), id = body.u32()
-    return { type: object.name === 'MRangeMarkerEvent' ? 'range' : 'marker', id, name, ...placement(body) }
+    const { start, length, offset } = placement(body)
+    return { type: object.name === 'MRangeMarkerEvent' ? 'range' : 'marker', id, name, start, length, offset }
   }
 
   function trackEvent(object) {
@@ -324,6 +328,10 @@ export function readArrangement(archive, width) {
         result.trackListComplete = false
       }
     }
+    try { result.eventColors = eventColors(root.body, next, width) } catch (error) { partial(error) }
+    // An event whose color cannot be looked up is drawn without it.
+    if (!result.eventColors && result.tracks.some(t => t.events.some(e => e.colorIndex !== undefined
+        || e.events?.some(inner => inner.colorIndex !== undefined)))) result.timelineComplete = false
   } catch (error) {
     if (!(error instanceof UnreadableLayout)) throw error
     result.trackListComplete = false

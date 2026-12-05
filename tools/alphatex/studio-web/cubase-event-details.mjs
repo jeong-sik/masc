@@ -1,0 +1,157 @@
+// What Cubase keeps on an audio event after its clip, and the colors a project
+// gives its events.
+//
+// Both begin with a list of tagged attributes: a u32 count, then for each a
+// four-byte tag, a u16 type and a value. The low four bits of the type say how
+// the value is kept: 1 a 64-bit integer, 4 a 64-bit float, 2 or 8 an archive
+// object or a reference back to one, which is not followed here.
+// Tags are four-character codes written byte-reversed: 'braF' is Farb.
+import { Reader, UnreadableLayout } from './cubase-archive.mjs'
+
+const unreadable = message => { throw new UnreadableLayout(message) }
+const f64 = body => body.view.getFloat64(body.take(8))
+
+const colorTag = 'braF'
+const eventColorsTag = 'oCvE'
+// Bit 1 of the flag word in front of an event's place marks it muted.
+export const mutedFlag = 0x2
+
+// Reads the next object slot: width zero bytes stand for no object.
+function empty(body, width) {
+  if (!body.bytes.subarray(body.pos, body.pos + width).every(b => b === 0)) return false
+  body.take(width)
+  return true
+}
+
+// Whether the next token writes a new object, rather than pointing back at
+// one already written.
+function writesObject(body, width) {
+  const highBit = 1n << BigInt(width * 8 - 1), inline = (highBit << 1n) - 1n
+  const token = new Reader(body.bytes, body.pos, body.end).number(width)
+  return token === inline || token === inline - 1n || (token & highBit) !== 0n
+}
+
+// Cubase writes every fade and fade curve as its own object. One named by a
+// reference would be read again for every event that names it, so it is
+// refused.
+function own(body, next, width) {
+  if (!writesObject(body, width)) unreadable('Shared Cubase fade')
+  return next(body)
+}
+
+function attributes(body, next, width) {
+  const found = new Map()
+  for (let count = body.u32(); count; count--) {
+    const tag = String.fromCharCode(...body.bytes.subarray(body.pos, body.pos + 4))
+    body.take(4)
+    const type = Number(body.number(2))
+    let value = null
+    const kind = type & 0xf
+    if (kind === 1) value = body.view.getBigInt64(body.take(8))
+    else if (kind === 4) value = f64(body)
+    else if (kind !== 2 && kind !== 8) unreadable('Unknown Cubase attribute')
+    else if (!empty(body, width)) {
+      if (writesObject(body, width)) value = next(body)
+      else body.take(width)
+    }
+    found.set(tag, value)
+  }
+  return found
+}
+
+// A fade is a linear curve through points from (0, 0) up to (length, 1) for a
+// fade-in, or down to 0 for a fade-out, in samples from where the fade starts.
+// A fade with no curve has no length. The f64 after the curve is 0.5 in every
+// project read so far; what it changes is not known.
+function fade(object, next, width, type) {
+  if (object.name !== type) unreadable('Unknown Cubase fade')
+  const body = object.body
+  let shape = null
+  if (!empty(body, width)) {
+    const curve = own(body, next, width)
+    if (curve.name !== 'MLinearInterpolator') unreadable('Unknown Cubase fade curve')
+    const c = curve.body, points = []
+    for (let n = c.u32(); n; n--) points.push([f64(c), f64(c)])
+    const [low, length, bottom, top] = [f64(c), f64(c), f64(c), f64(c)]
+    if (c.pos !== c.end || points.length < 2 || low !== 0 || bottom !== 0 || top !== 1
+        || !(length > 0) || !Number.isFinite(length) || points[0][0] !== 0
+        || points.some(([x, y], i) => !(x >= (i ? points[i - 1][0] : 0)) || !(y >= 0 && y <= 1))) {
+      unreadable('Invalid Cubase fade curve')
+    }
+    shape = { length, points }
+  }
+  f64(body)
+  if (body.pos !== body.end) unreadable('Invalid Cubase fade')
+  return shape
+}
+
+// After the clip: attributes, a u32, the fade-in and fade-out slots, an f64
+// snap point, the event's name, a u32, the f32 volume as a linear gain, six
+// more bytes, and from class version 6 on a volume curve node.
+export function audioEventDetails(object, next, width) {
+  const body = object.body
+  const found = attributes(body, next, width)
+  body.take(4)
+  const fadeIn = empty(body, width) ? null : fade(own(body, next, width), next, width, 'MFadeIn')
+  const fadeOut = empty(body, width) ? null : fade(own(body, next, width), next, width, 'MFadeOut')
+  f64(body)
+  const name = body.string()
+  body.take(4)
+  const volume = body.view.getFloat32(body.take(4))
+  body.take(4 + 2)
+  if (object.version === 6) {
+    if (next(body).name !== 'VolumeCurveDataNode') unreadable('Unknown Cubase volume curve')
+  } else if (object.version !== 5) unreadable('Unknown Cubase audio event version')
+  if (body.pos !== body.end || !(volume >= 0) || !Number.isFinite(volume)) unreadable('Invalid Cubase audio event')
+  const color = found.get(colorTag)
+  if (color !== undefined && (typeof color !== 'bigint' || color < 0n || color > 0xffffn)) unreadable('Invalid Cubase event color')
+  return { name, volume, fadeIn, fadeOut, ...(color === undefined ? {} : { colorIndex: Number(color) }) }
+}
+
+// The project's event colors: an attribute of the arrangement's root, after
+// its track list. It holds a name, two lists of named ARGB colors and a u16.
+// Most projects hold the same list twice. Where the two differ it is not known
+// which one Cubase draws with, and the colors are given as unknown (null).
+export function eventColors(body, next, width) {
+  const set = attributes(body, next, width).get(eventColorsTag)
+  if (!set?.body) unreadable('Missing Cubase event colors')
+  const list = set.body
+  list.string()
+  const colors = () => {
+    const out = []
+    for (let n = list.u32(); n; n--) {
+      list.string()
+      out.push('#' + (list.u32() & 0xffffff).toString(16).padStart(6, '0'))
+    }
+    return out
+  }
+  const first = colors(), second = colors()
+  list.take(2)
+  if (list.pos !== list.end) unreadable('Invalid Cubase event colors')
+  return first.join() === second.join() ? first : null
+}
+
+// How loud an event plays a sample `at` samples after its start, from its
+// volume and fades, as a linear gain.
+export function eventGain(event, at) {
+  let gain = event.volume ?? 1
+  if (event.fadeIn && at < event.fadeIn.length) gain *= curveAt(event.fadeIn.points, at)
+  const fadeOutStart = event.fadeOut ? event.length - event.fadeOut.length : Infinity
+  if (at > fadeOutStart) gain *= curveAt(event.fadeOut.points, at - fadeOutStart)
+  return gain
+}
+
+// The curve's height at x, between the points around it. Points are in order
+// of x; the first point at or past x is found by halving.
+export function curveAt(points, x) {
+  if (x <= points[0][0]) return points[0][1]
+  if (x > points.at(-1)[0]) return points.at(-1)[1]
+  let low = 1, high = points.length - 1
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if (points[middle][0] < x) low = middle + 1
+    else high = middle
+  }
+  const [x0, y0] = points[low - 1], [x1, y1] = points[low]
+  return x1 === x0 ? y1 : y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+}

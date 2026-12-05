@@ -6,6 +6,7 @@ import { barTicks, secondsAtTick, tickAtSeconds, ticksPerQuarter } from './cubas
 import { trackColor } from './piano-roll.mjs'
 import { AudioFileError, filePeaks, indexFiles, matchClipFile, peakBetween } from './cubase-audio.mjs'
 import { noteName, pitchRange } from './cubase-midi.mjs'
+import { eventGain } from './cubase-event-details.mjs'
 
 const RULER = 28
 const ROW = 46
@@ -206,9 +207,12 @@ function label(ctx, text, x, y, room) {
   ctx.restore()
 }
 
+// Cubase labels an audio event with its own name, which starts as its clip's.
 function eventName(event) {
-  return event.type === 'audio' ? event.clip.name : event.name || ''
+  return event.type === 'audio' ? event.name || event.clip.name : event.name || ''
 }
+
+const decibels = gain => (gain > 0 ? (20 * Math.log10(gain)).toFixed(1) : '−∞') + ' dB'
 
 export function arrangeView(host, palette) {
   host.innerHTML = `
@@ -315,7 +319,10 @@ export function arrangeView(host, palette) {
       held(ctx, (doc.signatures ?? []).map(s => ({ tick: s.tick, text: s.numerator + '/' + s.denominator })), row.y + row.height / 2, left, width)
       return
     }
-    const color = colors.tracks[row.index % colors.tracks.length]
+    const rowColor = colors.tracks[row.index % colors.tracks.length]
+    // An event drawn in its own color keeps it; a muted one is drawn grey.
+    const colorOf = event => event.muted ? colors.secondary
+      : (event.colorIndex !== undefined && doc.eventColors?.[event.colorIndex]) || rowColor
     // The boxes in the order they are drawn: each event, then the events an
     // audio part holds, which lie on the part. A shared audio part's events
     // are the same objects in every copy, so a box is kept by its row entry
@@ -357,20 +364,28 @@ export function arrangeView(host, palette) {
       }
       const w = stop === null ? 2 : Math.max(2, (stop - start) * scale)
       if (x > width || x + w < 0) continue
-      ctx.globalAlpha = 0.28
+      const color = colorOf(event)
+      ctx.globalAlpha = event.muted ? 0.12 : 0.28
       ctx.fillStyle = color
       ctx.fillRect(x, row.y + 2, w, row.height - 4)
-      ctx.globalAlpha = 0.95
+      ctx.globalAlpha = event.muted ? 0.45 : 0.95
       ctx.fillRect(x, row.y + 2, w, 13)
       ctx.globalAlpha = 1
       ctx.strokeStyle = color
       ctx.strokeRect(Math.round(x) + 0.5, row.y + 2.5, Math.max(1, Math.round(w) - 1), row.height - 5)
       const box = boxOf.get(item)
-      if (event.type === 'audio') paintWave(ctx, color, row, event, start, box.spans, left)
+      if (event.type === 'audio') {
+        paintWave(ctx, color, row, event, start, box.spans, left)
+        paintFades(ctx, colors.ink, row, event, start, left)
+      }
       // An audio part holds audio events placed in its own time, from its
       // offset; Cubase shows their waves inside the part.
       if (event.type === 'audio-part') {
-        event.events.forEach((inner, i) => paintWave(ctx, color, row, inner, box.inner[i].at, box.inner[i].spans, left))
+        event.events.forEach((inner, i) => {
+          const muted = event.muted || inner.muted
+          paintWave(ctx, muted ? colors.secondary : colorOf(inner), row, inner, box.inner[i].at, box.inner[i].spans, left)
+          paintFades(ctx, colors.ink, row, inner, box.inner[i].at, left)
+        })
       }
       if (event.type === 'midi-part') paintNotes(ctx, color, row, event, start - event.offset, box.spans, left)
       ctx.fillStyle = colors.page
@@ -399,9 +414,28 @@ export function arrangeView(host, palette) {
     }
   }
 
+  // A fade's curve across the wave's height, from where the fade starts.
+  // Fades narrower than two pixels are not drawn.
+  function paintFades(ctx, color, row, event, at, left) {
+    if (!doc.tempo) return
+    const top = row.y + 16, bottom = row.y + row.height - 4
+    const origin = secondsAtTick(doc.tempo, at), period = event.clip.secondsPerSample
+    const px = sample => tickAtSeconds(doc.tempo, origin + sample * period) * scale - left
+    ctx.strokeStyle = color
+    ctx.globalAlpha = 0.7
+    for (const [fade, from] of [[event.fadeIn, 0], [event.fadeOut, event.length - (event.fadeOut?.length ?? 0)]]) {
+      if (!fade || px(from + fade.length) - px(from) < 2) continue
+      ctx.beginPath()
+      fade.points.forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo'](px(from + x), bottom - y * (bottom - top)))
+      ctx.stroke()
+    }
+    ctx.globalAlpha = 1
+  }
+
   // Each pixel column covers a span of ticks, which the tempo map turns into
   // frames of the clip; frames before the event's offset or past its length
-  // belong to the clip but do not play, and are not drawn.
+  // belong to the clip but do not play, and are not drawn. Each column is
+  // drawn at the gain its middle plays at, from the event's volume and fades.
   // `at` is the event's start on the arrangement, and `spans` the canvas
   // columns the event shows, from shownSpans.
   function paintWave(ctx, color, row, event, at, spans, left) {
@@ -417,7 +451,8 @@ export function arrangeView(host, palette) {
         const b = frameAt(px + 1)
         const peak = peakBetween(wave.peaks, Math.max(a, event.offset), Math.min(b, event.offset + event.length))
         if (peak) {
-          const high = middle - clamp(peak.high) * half, low = middle - clamp(peak.low) * half
+          const gain = eventGain(event, (a + b) / 2 - event.offset)
+          const high = middle - clamp(peak.high * gain) * half, low = middle - clamp(peak.low * gain) * half
           ctx.fillRect(px, high, 1, Math.max(1, low - high))
         }
         a = b
@@ -520,8 +555,13 @@ export function arrangeView(host, palette) {
     const name = eventName(event), owner = track.name || track.kind
     const parts = [owner, name === owner ? '' : name, where(start) + (stop !== null && stop > start ? ' – ' + where(stop) : '')]
     if (doc.tempo) parts.push(clockText(secondsAtTick(doc.tempo, start)))
+    if (event.muted) parts.push('음소거')
     if (event.type === 'audio') {
-      parts.push(event.clip.file, (event.length * event.clip.secondsPerSample).toFixed(3) + ' s')
+      const seconds = samples => (samples * event.clip.secondsPerSample).toFixed(3) + ' s'
+      parts.push(event.clip.file, seconds(event.length))
+      if (event.volume !== undefined && event.volume !== 1) parts.push('볼륨 ' + decibels(event.volume))
+      if (event.fadeIn) parts.push('fade-in ' + seconds(event.fadeIn.length))
+      if (event.fadeOut) parts.push('fade-out ' + seconds(event.fadeOut.length))
       parts.push(waveNotes[waves.get(event.clip)?.status] ?? '')
     }
     if (event.type === 'midi-part') {

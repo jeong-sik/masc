@@ -143,31 +143,39 @@ let slice_read_window ~(window : read_line_window) ~first_line ~max_bytes ~scan_
 ;;
 
 (* [fits] judges the page that would be returned, so a field the caller adds
-   around the slice (for example [next_offset]) counts toward the ceiling. A
-   bigger budget returns a page at least as long, so the budgets that fit form
-   a prefix of [1 .. max_bytes] up to the width of [next_offset]; the binary
-   search always returns a page that fits. When even one byte does not fit, the
-   requested page is returned and the reader's own ceiling handling applies to
-   it, as it did before this search. *)
+   around the slice (for example [next_offset]) counts toward the ceiling.
+
+   Only whole-line pages are candidates, so a fitted page never carries
+   [last_line_partial]: the rest of a cut line would be unreachable through
+   [next_offset], and a cut can split a multi-byte character. The candidates
+   are the first [k] lines of the page at [max_bytes], for [k] from 1 to one
+   less than its line count. Each extra line adds at least one content byte
+   (the newline, two bytes once serialized) and the digit counts of
+   [returned_lines], [bytes] and [next_offset] never shrink, while
+   [truncated] and [next_offset] are fixed for every [k] below the line count.
+   So the serialized size grows with [k], and the binary search finds the
+   largest [k] that fits. When no whole-line page fits, the page at
+   [max_bytes] is returned and the reader's own ceiling handling applies to it,
+   as it did before this search. *)
 let slice_read_window_fitting ~fits ~window ~first_line ~max_bytes ~scan_complete content =
-  let slice_at budget =
-    slice_read_window ~window ~first_line ~max_bytes:budget ~scan_complete content
+  let slice_of window =
+    slice_read_window ~window ~first_line ~max_bytes ~scan_complete content
   in
-  match slice_at max_bytes with
+  match slice_of window with
   | Error _ as error -> error
-  | Ok requested when fits requested -> Ok requested
+  | Ok requested when requested.last_line_partial || fits requested -> Ok requested
   | Ok requested ->
     let rec search low high best =
       if low > high
       then Ok best
       else (
         let midpoint = low + ((high - low) / 2) in
-        match slice_at midpoint with
+        match slice_of { window with max_lines = Some midpoint } with
         | Error _ as error -> error
         | Ok page ->
           if fits page
           then search (midpoint + 1) high page
           else search low (midpoint - 1) best)
     in
-    search 1 (max_bytes - 1) requested
+    search 1 (requested.returned_lines - 1) requested
 ;;

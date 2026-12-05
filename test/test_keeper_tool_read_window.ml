@@ -754,6 +754,7 @@ let pages_in_order ~ceiling file =
       match read_page ~ceiling file ~start_line with
       | Error `Offset_beyond_scan -> Alcotest.fail "a page start lies beyond the scan"
       | Ok slice ->
+        Alcotest.(check bool) "a fitted page ends on a line break" false slice.last_line_partial;
         let acc = slice :: acc in
         (match slice.next_offset with
          | None -> List.rev acc
@@ -870,6 +871,80 @@ let test_escaped_content_still_fits () =
       (String.length (serialized page ~start_line:1) <= ceiling_16k)
 ;;
 
+let line_of_length length = String.make length 'a' ^ "\n"
+
+let test_a_first_line_over_the_ceiling_is_returned_unchanged () =
+  let two_byte_character = "\xc3\xa9" in
+  let multibyte_line = String.concat "" (List.init 9_000 (fun _ -> two_byte_character)) ^ "\n" in
+  let long_line = line_of_length 25_000 in
+  List.iter
+    (fun (name, file) ->
+       match read_page ~ceiling:ceiling_16k file ~start_line:1 with
+       | Error `Offset_beyond_scan -> Alcotest.fail "line 1 lies inside the file"
+       | Ok page ->
+         Alcotest.(check bool) (name ^ ": the page is the one a ceiling-free read returns")
+           true (page = unfitted_page file))
+    [ "a first line over the ceiling", multibyte_line ^ sixty_byte_lines 1_500
+    ; "a first line over the byte budget", long_line ^ "tail\n"
+    ]
+;;
+
+(* The longest first line whose page, holding that line alone, fits. One byte
+   more and no whole line fits; one byte fewer and the line is not at the edge. *)
+let test_a_first_line_at_the_ceiling_is_returned_whole () =
+  let file_of length = line_of_length length ^ sixty_byte_lines 600 in
+  let one_line_fits length =
+    match
+      Window.slice_read_window ~window:(window_at ~limit:1 1) ~first_line:1
+        ~max_bytes:read_budget ~scan_complete:true (file_of length)
+    with
+    | Ok slice -> String.length (serialized slice ~start_line:1) <= ceiling_16k
+    | Error `Offset_beyond_scan -> Alcotest.fail "line 1 lies inside the file"
+  in
+  let rec longest length =
+    if length = 0 then Alcotest.fail "no first line fits the ceiling"
+    else if one_line_fits length then length
+    else longest (length - 1)
+  in
+  let edge = longest ceiling_16k in
+  (match read_page ~ceiling:ceiling_16k (file_of edge) ~start_line:1 with
+   | Error `Offset_beyond_scan -> Alcotest.fail "line 1 lies inside the file"
+   | Ok page ->
+     Alcotest.(check string) "the page is the first line, whole" (line_of_length edge)
+       page.window_content;
+     Alcotest.(check bool) "the line is not cut" false page.last_line_partial;
+     Alcotest.(check (option int)) "the next page starts on the next line" (Some 2)
+       page.next_offset);
+  let one_more = file_of (edge + 1) in
+  match read_page ~ceiling:ceiling_16k one_more ~start_line:1 with
+  | Error `Offset_beyond_scan -> Alcotest.fail "line 1 lies inside the file"
+  | Ok page ->
+    Alcotest.(check bool) "no whole line fits, so the page is the unfitted one" true
+      (page = unfitted_page one_more)
+;;
+
+(* The handler serializes the page it returns and asks the check about that
+   text, so the raw result of a Read is within the ceiling it was given. *)
+let test_read_result_fits_the_ceiling_it_is_given () =
+  setup
+  @@ fun ~config ~meta ~playground ->
+  write_file (Filename.concat playground "repos/masc/sample.ml") (numbered_lines 2_500);
+  let args = `Assoc [ "path", `String "repos/masc/sample.ml" ] in
+  let read_with fits_ceiling =
+    (Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+       ~fits_ceiling ~turn_sandbox_factory:None ~config ~meta ~args)
+      .raw_output
+  in
+  let unbounded = read_with (fun _ -> true) in
+  Alcotest.(check bool) "without a ceiling the page is over it" true
+    (String.length unbounded > ceiling_16k);
+  let raw = read_with (fun text -> String.length text <= ceiling_16k) in
+  if not (parse_ok raw) then Alcotest.failf "expected Read ok, got: %s" raw;
+  Alcotest.(check bool) "the result fits the ceiling" true (String.length raw <= ceiling_16k);
+  Alcotest.(check bool) "truncated" true (parse_bool "truncated" raw);
+  Alcotest.(check bool) "next_offset is set" true (Option.is_some (parse_int "next_offset" raw))
+;;
+
 let () =
   Alcotest.run
     "keeper_tool_read_window"
@@ -946,6 +1021,18 @@ let () =
             "escaped content still fits"
             `Quick
             test_escaped_content_still_fits
+        ; Alcotest.test_case
+            "a first line over the ceiling is returned unchanged"
+            `Quick
+            test_a_first_line_over_the_ceiling_is_returned_unchanged
+        ; Alcotest.test_case
+            "a first line at the ceiling is returned whole"
+            `Quick
+            test_a_first_line_at_the_ceiling_is_returned_whole
+        ; Alcotest.test_case
+            "a Read result fits the ceiling it is given"
+            `Quick
+            test_read_result_fits_the_ceiling_it_is_given
         ] )
     ]
 ;;

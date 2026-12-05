@@ -43,10 +43,13 @@ val slice_read_window_fitting :
   window:read_line_window -> first_line:int -> max_bytes:int ->
   scan_complete:bool -> string ->
   (read_window_slice, [ `Offset_beyond_scan ]) result
-(** {!slice_read_window} with the largest byte budget, at most [max_bytes],
-    whose slice satisfies [fits]. [fits] sees the slice that would be returned,
-    including [next_offset], so the caller can render the whole result and
-    compare its size with a ceiling. A slice that fits at [max_bytes] is
-    returned unchanged. When no budget fits, the slice at [max_bytes] is
-    returned. [scan_complete] keeps its meaning for the supplied bytes: a
-    smaller budget leaves the cut-off bytes for [next_offset] to name. *)
+(** {!slice_read_window} cut to the most whole lines of the page at
+    [max_bytes] whose slice satisfies [fits]. [fits] sees the slice that would
+    be returned, including [next_offset], so the caller can render the whole
+    result and compare its size with a ceiling. A slice that fits at
+    [max_bytes] is returned unchanged. A slice this function shortens ends on a
+    line break, so its [last_line_partial] is false. When no whole-line slice
+    fits, or the
+    first line alone exceeds [max_bytes], the slice at [max_bytes] is returned
+    as {!slice_read_window} gives it. [scan_complete] keeps its meaning for the
+    supplied bytes: lines left out are named by [next_offset]. *)

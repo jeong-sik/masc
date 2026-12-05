@@ -59,7 +59,7 @@ const OCAML_BLANK_RE = /^[ \t\n\f\r]*$/
 /**
  * Who besides the owner reads a Personal Keeper (`Authz_keeper_event.readers`).
  * `shared_pool`: every credential that can read the workspace state reads its
- * chats, traces and tool results in full while the owner is active.
+ * chats, traces, tool results and memory in full while the owner is active.
  */
 export type PersonalKeeperReaders = 'owner_only' | 'shared_pool'
 

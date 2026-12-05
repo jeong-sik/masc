@@ -680,6 +680,56 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     ])
   })
 
+  it('shows a refused readers change on the card and rereads the list after a server error', async () => {
+    authSession.value = makeMaSession('worker')
+    let listReads = 0
+    const answers = [
+      jsonResponse({ error: 'No Keeper of yours has this name.' }, 404),
+      jsonResponse({ error: 'The Keeper could not be recorded.' }, 503),
+    ]
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      if (method === 'GET' && url === '/api/v1/auth/keepers') {
+        listReads += 1
+        return jsonResponse({
+          keepers: [{ keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: 'rt-claude-sonnet', readers: 'owner_only' }],
+        })
+      }
+      if (method === 'GET' && url === '/api/v1/auth/provider-accounts') {
+        return jsonResponse(SAMPLE_PROVIDER_ACCOUNTS)
+      }
+      if (method === 'POST' && url === '/api/v1/auth/keepers/readers') {
+        const answer = answers.shift()
+        if (!answer) throw new Error('an unexpected third readers change')
+        return answer
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`)
+    }))
+
+    const view = render(
+      html`<${KeepersWorkspace} subroute="detail" entityId="alpha" entityTab="config" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+    await waitFor(() => {
+      expect(view.getByTestId('ma-readers-card').getAttribute('data-readers')).toBe('owner_only')
+    })
+    const readsBefore = listReads
+
+    fireEvent.click(view.getByTestId('ma-readers-btn'))
+    await waitFor(() => {
+      expect(view.getByTestId('ma-readers-error')).toBeTruthy()
+    })
+    expect(view.getByTestId('ma-readers-card').getAttribute('data-readers')).toBe('owner_only')
+    expect(listReads).toBe(readsBefore)
+
+    fireEvent.click(view.getByTestId('ma-readers-btn'))
+    await waitFor(() => {
+      expect(listReads).toBe(readsBefore + 1)
+    })
+    expect(view.getByTestId('ma-readers-error')).toBeTruthy()
+    expect(view.getByTestId('ma-readers-card').getAttribute('data-readers')).toBe('owner_only')
+  })
+
   it('retries the personal list from a named detail and opens the creation dialog there if the keeper is absent', async () => {
     authSession.value = makeMaSession('worker')
     let unavailable = true

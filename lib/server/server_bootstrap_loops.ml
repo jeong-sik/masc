@@ -1769,7 +1769,7 @@ let start_keeper_loops_owned
     in
     run_keeper_lifecycle_listener
       ~clock ~subscription:keeper_lifecycle_sub
-      ~retry_interval_s:Env_config_keeper.KeeperBootstrap.keeper_listener_retry_interval_sec
+      ~retry_interval_s:(Env_config_keeper.KeeperBootstrap.keeper_listener_retry_interval_sec ())
       ~refresh:(refresh_dashboard_for_keeper_lifecycle ~config)
       ~invalidate_all:invalidate_keeper_execution_surfaces
       ~broadcast:(fun () -> Server_dashboard_http.broadcast_namespace_truth_snapshot state));

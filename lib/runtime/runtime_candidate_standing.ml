@@ -43,7 +43,7 @@ let in_demotion_order demotion candidates =
    to the fallback cap. The three exact walks each passed this same rest. *)
 let exact_rate_rest_sec ~retry_after =
   Keeper_runtime_failure_route.path_rest_sec
-    ~cap_sec:Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec
+    ~cap_sec:(Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec ())
     ~retry_class:Keeper_runtime_failure_route.Rate_limited
     ~retry_after_hint:retry_after
 

@@ -274,7 +274,7 @@ let reading_account_request walk_owner ~keeper_name =
    place at the moment its rest ends, whether or not it answered since. *)
 let rate_limit_rest_sec ~retry_after =
   Keeper_runtime_failure_route.path_rest_sec
-    ~cap_sec:Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec
+    ~cap_sec:(Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec ())
     ~retry_class:Keeper_runtime_failure_route.Rate_limited
     ~retry_after_hint:retry_after
 
@@ -590,7 +590,7 @@ let assignment_next_dated_release ~now assignment_id =
    provider-stated quota, and that attempt has already rested its path. *)
 let next_dispatch_after_failure ?keeper_name ~now ~route ~assignment_id deferred =
   let module Route = Keeper_runtime_failure_route in
-  let cap_sec = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec in
+  let cap_sec = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec () in
   let route_release retry_class retry_after =
     now +. Route.path_rest_sec ~cap_sec ~retry_class ~retry_after_hint:retry_after
   in

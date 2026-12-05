@@ -73,13 +73,14 @@ const SOURCE_LABEL: Readonly<Record<Exclude<RackSourceKind, 'lane_output'>, stri
 const RECORD_LABEL: Readonly<Record<RackRecordKind, string>> = { board: 'Board', repository: '저장소', wiki: 'Wiki', github_pulls: 'GitHub PR' }
 const JOIN_LABEL: Readonly<Record<JoinState, string>> = {
   connected: '이어짐',
+  visibility_refused: '보내는 모듈의 읽기 범위가 더 좁아 받지 못함',
   other_run: '다른 묶음이라 받지 못함',
   producer_stopped: '보내는 모듈이 꺼져 있음',
   producer_missing: '보내는 모듈이 없음',
   producer_ambiguous: '같은 이름으로 도는 worker 가 여럿이라 받지 못함',
 }
 const REFRESH_LABEL: Readonly<Record<RackWiring['refreshPolicy'], string>> = { every_hint: '신호가 올 때마다', source_changes: '소스가 바뀐 때만' }
-const VISIBILITY_LABEL: Readonly<Record<RackWiring['visibility'], string>> = { shared: '모두', operator: '운영자만', keeper: 'Keeper 하나만' }
+const VISIBILITY_LABEL: Readonly<Record<RackWiring['visibility']['kind'], string>> = { shared: '모두', operator: '운영자만', keeper: 'Keeper 하나만' }
 
 const TRIGGER_LABEL: Readonly<Record<RackTrigger, string>> = {
   keeper_tool: 'Keeper 도구가 끝나거나 Machine·Browser 가 바뀔 때마다',
@@ -92,6 +93,7 @@ const TRIGGER_LABEL: Readonly<Record<RackTrigger, string>> = {
 /** What a lane-output input does, in the words of the server's join. Each follows the name of the producer. */
 const FOLLOW_LABEL: Readonly<Record<JoinState, string>> = {
   connected: '가 새 관측을 남기면 깨어나 다시 읽음',
+  visibility_refused: '의 읽기 범위가 이 모듈보다 좁아, 깨어나도 받지 못함',
   producer_stopped: '가 꺼져 있음 · 다시 켜져 새 관측을 남기면 깨어나 다시 읽음',
   other_run: '는 다른 묶음이라 새 관측을 남겨도 이 모듈을 깨우지 않음',
   producer_missing: '라는 설치가 없어 깨어날 일이 없음',
@@ -104,8 +106,10 @@ function toolsLine(effect: Extract<RackEffect, { kind: 'tools_offered' }>): stri
       const clash = effect.clashing.length === 0 ? '' : ` · 다른 모듈과 겹친 이름 ${effect.clashing.join(' ')} 는 양쪽 다 빠짐`
       return `Keeper 의 도구 찾기에 이름 ${effect.count}개를 내놓음${clash}`
     }
-    case 'one_keeper':
-      return `읽을 수 있는 Keeper 의 도구 찾기에만 이름 ${effect.count}개를 내놓음`
+    case 'one_keeper': {
+      const clash = effect.clashing.length === 0 ? '' : ` · 그 Keeper 가 읽는 다른 모듈과 겹친 이름 ${effect.clashing.join(' ')} 는 빠짐`
+      return `읽을 수 있는 Keeper 의 도구 찾기에만 이름 ${effect.count}개를 내놓음${clash}`
+    }
     case 'operator_only':
       return `도구 이름 ${effect.count}개 · 운영자만 읽는 설치라 Keeper 의 도구 찾기에는 나오지 않음`
     case 'browser_host':
@@ -299,7 +303,7 @@ export function AddonModuleFacts({ module, rack }: { readonly module: RackModule
           <dt>모델에 묻는 것</dt>
           <dd>${wiring.exactOutputs.length === 0 ? '없음' : html`<span class="mono">${wiring.exactOutputs.join(' ')}</span>`}</dd>
           <dt>다시 읽는 때</dt><dd>${REFRESH_LABEL[wiring.refreshPolicy]}</dd>
-          <dt>읽을 수 있는 사람</dt><dd>${VISIBILITY_LABEL[wiring.visibility]}</dd>
+          <dt>읽을 수 있는 사람</dt><dd>${VISIBILITY_LABEL[wiring.visibility.kind]}${wiring.visibility.kind === 'keeper' ? html` <span class="mono">${wiring.visibility.keeper}</span>` : ''}</dd>
         `}
         ${module.pastRecords > 0 && html`<dt>지난 기록</dt><dd>${module.pastRecords}건</dd>`}
       </dl>

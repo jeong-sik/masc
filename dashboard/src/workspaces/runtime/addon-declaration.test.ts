@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decodeDeclarationReceipt, enabledOf, withEnabled } from './addon-declaration'
+import { decodeDeclarationReceipt, enabledOf, pendingWrites, withEnabled, type DeclarationWrites } from './addon-declaration'
 
 const document = (sourceText: string) => ({
   file_name: 'quiz.toml', source_path: '/cfg/lane-addons/quiz.toml', source_text: sourceText,
@@ -50,6 +50,20 @@ describe('enabledOf', () => {
     expect(enabledOf('id = "q"\nenabled = false # off\r\n')).toEqual({ ok: true, value: false })
     expect(enabledOf('id = "q"\n\n[exact_outputs.grade]\nenabled = false\n')).toEqual({ ok: true, value: true })
     expect(enabledOf('id = "q"\nenabled = "no"\n').ok).toBe(false)
+  })
+})
+
+describe('pendingWrites', () => {
+  it('keeps a write until the list shows another revision than it showed at the write', () => {
+    const writes: DeclarationWrites = new Map([
+      ['a', { enabled: false, listedRevision: 'r0' }],
+      ['b', { enabled: true, listedRevision: 'r5' }],
+    ])
+    // Nothing moved: the same map, so a caller can tell there is nothing to store.
+    expect(pendingWrites(writes, new Map([['a', 'r0'], ['b', 'r5']]))).toBe(writes)
+    expect([...pendingWrites(writes, new Map([['a', 'r1'], ['b', 'r5']])).keys()]).toEqual(['b'])
+    // A module the list no longer has is over too.
+    expect([...pendingWrites(writes, new Map([['a', 'r0']])).keys()]).toEqual(['a'])
   })
 })
 

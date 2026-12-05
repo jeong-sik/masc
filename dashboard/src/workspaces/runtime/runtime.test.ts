@@ -1634,22 +1634,36 @@ describe('workspaces/runtime', () => {
   })
 
   /**
-   * The Add-ons tab over one stopped declaration, with a fake server that keeps its file. Like the real one it
-   * refuses a save that names another revision than the file has, and answers `unchanged` to the text it already holds.
-   * `listedEnabled` is what the list says the server applied: a save does not change it.
+   * The Add-ons tab over two stopped declarations, with a fake server that keeps the file of `quiz`. Like the real one
+   * it refuses a save that names another revision than the file has, and answers `unchanged` to the text it already
+   * holds. `applied` is the text the server last read: the list speaks of that, and a save does not change it.
    */
   const mountDeclarationCard = async (initialText: string) => {
-    const path = '/cfg/lane-addons/quiz.toml'
+    const quizPath = '/cfg/lane-addons/quiz.toml'
+    const otherPath = '/cfg/lane-addons/other.toml'
+    const otherText = 'id = "other"\n'
     const revisionOf = (text: string) => {
       let sum = 0
       for (const char of text) sum = (sum * 31 + char.charCodeAt(0)) >>> 0
       return sum.toString(16).padStart(8, '0').repeat(8)
     }
-    const documentOf = (text: string) => ({
-      file_name: 'quiz.toml', source_path: path, source_text: text, source_revision: revisionOf(text),
-      desired_revision: 'rev-quiz', validation: { valid: true, messages: [] },
+    const documentOf = (path: string, text: string) => ({
+      file_name: path.slice(path.lastIndexOf('/') + 1), source_path: path, source_text: text, source_revision: revisionOf(text),
+      desired_revision: 'rev', validation: { valid: true, messages: [] },
     })
-    const server = { text: initialText, listedEnabled: true }
+    const server = {
+      text: initialText,
+      applied: initialText,
+      /** A save waits for this before it is answered. */
+      hold: null as Promise<void> | null,
+      /** The list answers 500 while this is set. */
+      listFails: false,
+      apply() { this.applied = this.text },
+    }
+    const listed = (id: string, path: string, text: string) => ({
+      id, source_path: path, enabled: !text.includes('enabled = false'), source_revision: revisionOf(text),
+      instance_id: null, desired_revision: `rev-${id}`, application: { kind: 'inactive' },
+    })
     const reads: string[] = []
     const saves: Record<string, unknown>[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1657,34 +1671,34 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/lane-addons/declaration')) {
         if (init?.method !== 'POST') {
           reads.push(url)
-          return jsonResponse(documentOf(server.text))
+          return jsonResponse(url.includes('other.toml') ? documentOf(otherPath, otherText) : documentOf(quizPath, server.text))
         }
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
         saves.push(body)
+        if (server.hold !== null) await server.hold
         if (body.expected_source_revision !== revisionOf(server.text)) {
-          return jsonResponse({ error: 'declaration source changed; read the current document before saving', code: 'revision_conflict', current: documentOf(server.text) }, 409)
+          return jsonResponse({ error: 'declaration source changed; read the current document before saving', code: 'revision_conflict', current: documentOf(quizPath, server.text) }, 409)
         }
         const state = body.source_text === server.text ? 'unchanged' : 'saved'
         server.text = String(body.source_text)
-        return jsonResponse({ document: documentOf(server.text), write: { state, durability: 'durable', detail: null }, application: 'pending_reconciliation' })
+        return jsonResponse({ document: documentOf(quizPath, server.text), write: { state, durability: 'durable', detail: null }, application: 'pending_reconciliation' })
       }
+      if (url === '/api/v1/lane-addons' && server.listFails) return jsonResponse({ error: 'unavailable' }, 500)
       if (url === '/api/v1/lane-addons') return jsonResponse({
         configuration: {
           directory: '/cfg/lane-addons', complete: true, issues: [],
-          declarations: [{ id: 'quiz', source_path: path, enabled: server.listedEnabled, instance_id: null, desired_revision: 'rev-quiz', application: { kind: 'inactive' } }],
+          declarations: [listed('quiz', quizPath, server.applied), listed('other', otherPath, otherText)],
         },
         instances: [], rows: [], coverage: [],
       })
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
-    const card = await vi.waitFor(() => {
-      const found = container.querySelector('[data-testid="addon-declaration"]')
-      expect(found).not.toBeNull()
-      return found!
-    })
-    const button = (label: string) => Array.from(card.querySelectorAll('button')).find((entry) => entry.textContent?.trim() === label)!
-    const power = () => card.querySelector<HTMLButtonElement>('[data-testid="addon-declaration-power"]')!
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-declaration"]')).not.toBeNull())
+    // The card is drawn anew for each module, so it is looked up each time.
+    const card = () => container.querySelector('[data-testid="addon-declaration"]')!
+    const button = (label: string) => Array.from(card().querySelectorAll('button')).find((entry) => entry.textContent?.trim() === label)!
+    const power = () => card().querySelector<HTMLButtonElement>('[data-testid="addon-declaration-power"]')!
     /** Presses the switch once it is free, and waits for the save it sends. */
     const pressPower = async () => {
       const sent = saves.length
@@ -1692,12 +1706,16 @@ describe('workspaces/runtime', () => {
       await act(() => power().click())
       await vi.waitFor(() => expect(saves).toHaveLength(sent + 1))
     }
-    const awaitsServer = () => card.querySelector('[data-testid="addon-declaration-awaits-server"]') !== null
+    const awaitsServer = () => card().querySelector('[data-testid="addon-declaration-awaits-server"]') !== null
     // The rack's own refresh comes first in the page; its label changes while it reads, its data-label does not.
     const refreshList = async () => {
       await act(() => container.querySelector<HTMLButtonElement>('.refresh-btn[data-label="새로고침"]')!.click())
     }
-    return { card, button, power, pressPower, awaitsServer, refreshList, server, reads, saves, revisionOf }
+    const pick = async (moduleId: string) => {
+      await act(() => container.querySelector<HTMLButtonElement>(`button[data-module-id="${moduleId}"]`)!.click())
+      await vi.waitFor(() => expect(container.querySelector(`button[data-module-id="${moduleId}"]`)?.getAttribute('aria-pressed')).toBe('true'))
+    }
+    return { card, button, power, pressPower, awaitsServer, refreshList, pick, server, reads, saves, revisionOf }
   }
   const declarationOn = 'id = "quiz"\nenabled = true\nrun_id = "quiz"\n'
   const declarationOff = 'id = "quiz"\nenabled = false\nrun_id = "quiz"\n'
@@ -1709,7 +1727,7 @@ describe('workspaces/runtime', () => {
     await pressPower()
     expect(saves[0]).toEqual({ mode: 'save', file_name: 'quiz.toml', source_text: declarationOff, expected_source_revision: revisionOf(declarationOn) })
     expect(reads).toEqual([`/api/v1/lane-addons/declaration?source_path=${encodeURIComponent('/cfg/lane-addons/quiz.toml')}`])
-    expect(card.querySelector('textarea')).toBeNull()
+    expect(card().querySelector('textarea')).toBeNull()
     // The list still says enabled. The switch offers the way back and says the server has yet to apply the file.
     await vi.waitFor(() => expect(power().textContent?.trim()).toBe('켜기'))
     expect(awaitsServer()).toBe(true)
@@ -1718,16 +1736,16 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => expect(power().textContent?.trim()).toBe('끄기'))
     expect(awaitsServer()).toBe(false)
 
-    // Off again, and the server applies it: the list speaks for the file from then on.
+    // Off again, and the server reads the file: the list speaks for it from then on.
     await pressPower()
     await vi.waitFor(() => expect(awaitsServer()).toBe(true))
-    server.listedEnabled = false
+    server.apply()
     await refreshList()
     await vi.waitFor(() => expect(awaitsServer()).toBe(false))
     expect(power().textContent?.trim()).toBe('켜기')
-    // Someone else turns it on and the server applies that too: what this card wrote earlier no longer counts.
+    // Someone else turns it on and the server reads that too: what this card wrote earlier no longer counts.
     server.text = declarationOn
-    server.listedEnabled = true
+    server.apply()
     await refreshList()
     await vi.waitFor(() => expect(power().textContent?.trim()).toBe('끄기'))
     expect(awaitsServer()).toBe(false)
@@ -1736,11 +1754,67 @@ describe('workspaces/runtime', () => {
     expect(saves.at(-1)).toEqual({ mode: 'save', file_name: 'quiz.toml', source_text: declarationOff, expected_source_revision: revisionOf(declarationOn) })
   })
 
+  it('keeps what a card wrote while another module is picked, and drops it when the server reads a later file', async () => {
+    const { power, pressPower, awaitsServer, refreshList, pick, server } = await mountDeclarationCard(declarationOn)
+    await pressPower()
+    await vi.waitFor(() => expect(awaitsServer()).toBe(true))
+    // The other module's card knows nothing of it; coming back, this module's card still does.
+    await pick('other')
+    expect(power().textContent?.trim()).toBe('끄기')
+    expect(awaitsServer()).toBe(false)
+    await pick('quiz')
+    expect(power().textContent?.trim()).toBe('켜기')
+    expect(awaitsServer()).toBe(true)
+    // A list read that fails says nothing about the file: the write is still there when the list is back.
+    server.listFails = true
+    await refreshList()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-declaration"]')).toBeNull())
+    server.listFails = false
+    await refreshList()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-declaration"]')).not.toBeNull())
+    expect(power().textContent?.trim()).toBe('켜기')
+    expect(awaitsServer()).toBe(true)
+    // Another writer turns it on again before the list ever showed it off, and the server reads that file:
+    // the list keeps saying enabled, and it is right.
+    server.text = `${declarationOn}# elsewhere\n`
+    server.apply()
+    await refreshList()
+    await vi.waitFor(() => expect(awaitsServer()).toBe(false))
+    expect(power().textContent?.trim()).toBe('끄기')
+  })
+
+  it('records a save that is answered after another module was picked', async () => {
+    const { power, awaitsServer, pick, server, saves } = await mountDeclarationCard(declarationOn)
+    let answer = () => {}
+    server.hold = new Promise<void>((resolve) => { answer = resolve })
+    await act(() => power().click())
+    await vi.waitFor(() => expect(saves).toHaveLength(1))
+    await pick('other')
+    server.hold = null
+    answer()
+    await pick('quiz')
+    await vi.waitFor(() => expect(power().textContent?.trim()).toBe('켜기'))
+    expect(awaitsServer()).toBe(true)
+  })
+
+  it('forgets what a card wrote when the session changes', async () => {
+    const { power, pressPower, awaitsServer } = await mountDeclarationCard(declarationOn)
+    await pressPower()
+    await vi.waitFor(() => expect(awaitsServer()).toBe(true))
+    await act(() => { bumpSessionEpoch() })
+    // The new session reads the list anew, and what the last one wrote is not its to remember.
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="addon-declaration"]')).not.toBeNull()
+      expect(awaitsServer()).toBe(false)
+    })
+    expect(power().textContent?.trim()).toBe('끄기')
+  })
+
   it('saves an edited declaration against the revision it was read at and keeps the draft when the server refuses', async () => {
     const { card, button, power, server, saves, revisionOf } = await mountDeclarationCard(declarationOn)
     await act(() => button('열기').click())
     const editor = await vi.waitFor(() => {
-      const found = card.querySelector('textarea')
+      const found = card().querySelector('textarea')
       expect(found?.value).toBe(declarationOn)
       return found!
     })
@@ -1765,20 +1839,20 @@ describe('workspaces/runtime', () => {
     await act(() => { editor.dispatchEvent(new Event('input', { bubbles: true })) })
     server.text = `${edited}# elsewhere\n`
     await act(() => button('저장').click())
-    await vi.waitFor(() => expect(card.querySelector('[role="alert"]')?.textContent).toContain('declaration source changed'))
-    expect(card.querySelector('textarea')!.value).toBe(mine)
+    await vi.waitFor(() => expect(card().querySelector('[role="alert"]')?.textContent).toContain('declaration source changed'))
+    expect(card().querySelector('textarea')!.value).toBe(mine)
     expect(server.text).toBe(`${edited}# elsewhere\n`)
     // Reading again is the reader's own step, and it replaces the draft.
     await act(() => button('다시 읽기').click())
-    await vi.waitFor(() => expect(card.querySelector('textarea')!.value).toBe(`${edited}# elsewhere\n`))
+    await vi.waitFor(() => expect(card().querySelector('textarea')!.value).toBe(`${edited}# elsewhere\n`))
   })
 
   it('opens the editor instead of switching a declaration whose enabled it cannot read with certainty', async () => {
     const quoted = 'id = "quiz"\n"enabled" = true\n'
     const { card, power, saves } = await mountDeclarationCard(quoted)
     await act(() => power().click())
-    await vi.waitFor(() => expect(card.querySelector('textarea')?.value).toBe(quoted))
-    expect(card.querySelector('[role="alert"]')?.textContent).toContain('enabled')
+    await vi.waitFor(() => expect(card().querySelector('textarea')?.value).toBe(quoted))
+    expect(card().querySelector('[role="alert"]')?.textContent).toContain('enabled')
     expect(saves).toEqual([])
   })
 

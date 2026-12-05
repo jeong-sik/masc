@@ -694,6 +694,8 @@ export interface LaneAddonDeclaration {
   readonly source_path: string
   readonly enabled: boolean
   readonly instance_id: string | null
+  /** Revision of the file's text as the server last read it; null when the server sends none. */
+  readonly source_revision: string | null
   /** Revision of the worker inputs this declaration asks for (id, run, package, binding); null when the server sends none. */
   readonly desired_revision: string | null
   readonly application: LaneAddonApplication

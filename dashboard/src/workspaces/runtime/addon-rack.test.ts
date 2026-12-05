@@ -9,7 +9,7 @@ function declaration(id: string, over: Partial<LaneAddonDeclaration> = {}): Lane
     ? { kind: 'applied', instance_id: over.instance_id }
     : { kind: 'inactive' }
   return {
-    id, source_path: `${dir}/${id}.toml`, enabled: true, instance_id: null, desired_revision: `rev-${id}`,
+    id, source_path: `${dir}/${id}.toml`, enabled: true, instance_id: null, source_revision: `src-${id}`, desired_revision: `rev-${id}`,
     application, title: null, ui_category: null, ...over,
   }
 }
@@ -155,6 +155,30 @@ describe('rackOf', () => {
     ])).toEqual([['producer_ambiguous', null]])
   })
 
+  it('does not call an output joined when the consumer may not read what the producer shows', () => {
+    const shared = { kind: 'shared' }
+    const operator = { kind: 'operator' }
+    const keeper = (name: string) => ({ kind: 'keeper', keeper: name })
+    const stateWith = (consumer: Record<string, unknown>, producer: Record<string, unknown>, producerRun = 'r1') => rackOf(payload(
+      [declaration('producer', { instance_id: 'i-p' }), declaration('consumer', { instance_id: 'i-c' })],
+      [
+        worker({ instanceId: 'i-p', declarationId: 'producer', run: producerRun, visibility: producer }),
+        worker({ instanceId: 'i-c', declarationId: 'consumer', run: 'r1', visibility: consumer, sources: [laneOutput('producer', 'screen')] }),
+      ],
+    ), []).cables.flatMap((cable) => cable.kind === 'lane_output' ? [cable.state] : [])
+    // An operator-only consumer reads everything, and everyone reads a shared producer.
+    expect(stateWith(operator, keeper('a'))).toEqual(['connected'])
+    expect(stateWith(keeper('a'), shared)).toEqual(['connected'])
+    expect(stateWith(keeper('a'), keeper('a'))).toEqual(['connected'])
+    expect(stateWith(keeper('a'), keeper('b'))).toEqual(['visibility_refused'])
+    expect(stateWith(shared, operator)).toEqual(['visibility_refused'])
+    expect(stateWith(shared, keeper('a'))).toEqual(['visibility_refused'])
+    expect(stateWith(keeper('a'), operator)).toEqual(['visibility_refused'])
+    // The server checks the read visibility before the run.
+    expect(stateWith(shared, operator, 'r2')).toEqual(['visibility_refused'])
+    expect(stateWith(shared, shared, 'r2')).toEqual(['other_run'])
+  })
+
   it('lists file sources and records as cables into the module that reads them', () => {
     const rack = rackOf(payload(
       [declaration('quiz', { instance_id: 'i-q' })],
@@ -234,7 +258,7 @@ describe('decodeWiring', () => {
     })
     expect(wiring).toEqual({ ok: true, value: {
       inputs: [], records: [], outputs: ['quiz'], exportedTools: [], contributions: ['derive', 'act'],
-      exactOutputs: ['author', 'grade'], refreshPolicy: 'source_changes', visibility: 'keeper',
+      exactOutputs: ['author', 'grade'], refreshPolicy: 'source_changes', visibility: { kind: 'keeper', keeper: 'sensei' },
       hostSampling: true, webSearch: true, browserService: false,
     } })
   })
@@ -252,6 +276,8 @@ describe('decodeWiring', () => {
     expect(readable({ modelAccess: 'telepathy' })).toBe(false)
     expect(readable({ service: 'carrier-pigeon' })).toBe(false)
     expect(readable({ sources: [{ source_id: 'page', kind: 'browser_document', lane: 'ego' }] })).toBe(false)
+    // A Keeper-only worker names its Keeper.
+    expect(readable({ visibility: { kind: 'keeper' } })).toBe(false)
   })
 })
 
@@ -340,10 +366,19 @@ describe('effectsOf', () => {
     expect(tools({ exportedTools: ['t1'], visibility: { kind: 'operator' } })).toEqual([[1, 'operator_only', []]])
     expect(tools({ exportedTools: ['t1'], service: 'browser' })).toEqual([[1, 'browser_host', []]])
     // Only a running module that every Keeper reads takes a name away from every reader.
-    expect(tools({ exportedTools: ['t1', 't2', 't3'] }, [
+    expect(tools({ exportedTools: ['t1', 't2', 't3', 't4'] }, [
       other('twin', { exportedTools: ['t1'] }),
       other('private', { exportedTools: ['t2'], visibility: { kind: 'operator' } }),
       other('off', { exportedTools: ['t3'], live: false }),
-    ])).toEqual([[3, 'every_keeper', ['t1']]])
+      // One Keeper loses the name; the others still get it, so it is not said of the shared module.
+      other('of-one-keeper', { exportedTools: ['t4'], visibility: { kind: 'keeper', keeper: 'sensei' } }),
+    ])).toEqual([[4, 'every_keeper', ['t1']]])
+    // The one Keeper who reads a Keeper-only module also reads every shared module and that Keeper's other modules.
+    const sensei = { kind: 'keeper', keeper: 'sensei' }
+    expect(tools({ exportedTools: ['t1', 't2', 't3'], visibility: sensei }, [
+      other('shared-twin', { exportedTools: ['t1'] }),
+      other('own-twin', { exportedTools: ['t2'], visibility: sensei }),
+      other('of-another-keeper', { exportedTools: ['t3'], visibility: { kind: 'keeper', keeper: 'deshi' } }),
+    ])).toEqual([[3, 'one_keeper', ['t1', 't2']]])
   })
 })

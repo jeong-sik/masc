@@ -130,32 +130,55 @@ let fold_file_lines path ~init ~f =
       Fun.protect ~finally:(fun () -> close_in_noerr channel) (fun () -> go init 1))
 ;;
 
+type installation_rows =
+  { entries : Log.Ring.entry list
+  ; unreadable_rows : int
+  }
+
+let installation_conflicts t =
+  List.filter_map Fun.id
+    [ (if String.equal t.module_filter "" then None else Some "module")
+    ; Option.map (fun _ -> "category") t.categories
+    ; Option.map (fun _ -> "exclude_category") t.exclude_categories
+    ; Option.map (fun _ -> "since_seq") t.since_seq
+    ; Option.map (fun _ -> "before_seq") t.before_seq
+    ]
+;;
+
 let read_installation_rows ~logs_dir ~now ~installation ~limit ~min_level =
   let ( let* ) = Result.bind in
   (* The sink writes [details] with the same compact encoder, so a row of
      this installation always carries [needle]; the decoded field decides. *)
   let needle = "\"installation_id\":" ^ Yojson.Safe.to_string (`String installation) in
   let kept = Queue.create () in
+  let unreadable = ref 0 in
   let read_day path =
     fold_file_lines path ~init:() ~f:(fun () ~line_no line ->
       if not (String_util.contains_substring line needle)
       then Ok ()
       else (
-        match Log.Ring.entry_of_json (Yojson.Safe.from_string line) with
-        | exception (Yojson.Json_error message | Log.Ring.Entry_decode_error message) ->
-          Error (Printf.sprintf "%s line %d: %s" path line_no message)
-        | entry ->
-          if Option.equal String.equal (row_installation entry) (Some installation)
-             && Log.level_to_int entry.level >= min_level
-          then (
-            Queue.add entry kept;
-            if Queue.length kept > limit then ignore (Queue.pop kept));
-          Ok ()))
+        match Yojson.Safe.from_string line with
+        | exception Yojson.Json_error _ ->
+          (* A torn row: the sink keeps what a crash or a partial write cut,
+             and the boot loader skips such rows. Counted in the answer. *)
+          incr unreadable;
+          Ok ()
+        | json ->
+          (match Log.Ring.entry_of_json json with
+           | exception Log.Ring.Entry_decode_error message ->
+             Error (Printf.sprintf "%s line %d: %s" path line_no message)
+           | entry ->
+             if Option.equal String.equal (row_installation entry) (Some installation)
+                && Log.level_to_int entry.level >= min_level
+             then (
+               Queue.add entry kept;
+               if Queue.length kept > limit then ignore (Queue.pop kept));
+             Ok ())))
   in
   let day offset = Log.Ring.log_file_path logs_dir (Log.format_utc_date_of (now -. offset)) in
   let* () = read_day (day 86_400.) in
   let* () = read_day (day 0.) in
-  Ok (List.rev (List.of_seq (Queue.to_seq kept)))
+  Ok { entries = List.rev (List.of_seq (Queue.to_seq kept)); unreadable_rows = !unreadable }
 ;;
 
 let to_json ?installation ~config t ~ring_bounds entries =

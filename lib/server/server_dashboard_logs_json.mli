@@ -1,7 +1,14 @@
 (** Dashboard [/logs] endpoint JSON builder. *)
 
+type installation_answer =
+  { installation : string
+  ; unreadable_rows : int
+  }
+(** One installation's rows read from the daily files, with the count of
+    torn rows skipped on the way. *)
+
 val build
-  :  ?installation:string
+  :  ?installation:installation_answer
   -> config:Workspace.config
   -> limit:int
   -> level_filter:string
@@ -16,4 +23,5 @@ val build
   -> Log.Ring.entry list
   -> Yojson.Safe.t
 (** With [installation] the entries came from the daily JSONL files rather
-    than the ring: [source] says so and [query.installation] echoes it. *)
+    than the ring: [source] says so, and [query] gains [installation] and
+    [unreadable_rows]. Without it the answer keeps its ring shape. *)

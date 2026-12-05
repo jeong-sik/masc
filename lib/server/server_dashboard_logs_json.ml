@@ -26,6 +26,17 @@ let selectors_json = function
          selectors)
 ;;
 
+type installation_answer =
+  { installation : string
+  ; unreadable_rows : int
+  }
+
+let installation_query_fields = function
+  | None -> []
+  | Some { installation; unreadable_rows } ->
+    [ "installation", `String installation; "unreadable_rows", `Int unreadable_rows ]
+;;
+
 let build
       ?installation
       ~(config : Workspace.config)
@@ -77,7 +88,7 @@ let build
              ] )
        ; ( "query"
          , `Assoc
-             [ "limit", `Int limit
+             ([ "limit", `Int limit
              ; "level", `String level_filter
              ; "applied_level", `String (Log.level_to_string applied_level)
              ; "min_level", `Int min_level
@@ -86,8 +97,8 @@ let build
              ; "before_seq", Json_util.int_opt_to_json before_seq
              ; "category", selectors_json categories
              ; "exclude_category", selectors_json exclude_categories
-             ; "installation", Json_util.string_opt_to_json installation
-             ] )
+             ]
+             @ installation_query_fields installation) )
        ; "returned", `Int (List.length entries)
        ; "latest_seq", Json_util.int_opt_to_json (entry_seq_json newest)
        ; "oldest_seq", Json_util.int_opt_to_json (entry_seq_json oldest)

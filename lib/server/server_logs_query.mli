@@ -37,24 +37,36 @@ val installation_param : Httpun.Request.t -> string option
     absent or blank. Only [GET /api/v1/dashboard/logs] reads it. The stream
     keeps following the ring. *)
 
+val installation_conflicts : t -> string list
+(** The parameters an [installation] read does not apply, when given:
+    [module], [category], [exclude_category], [since_seq], [before_seq]. *)
+
+type installation_rows =
+  { entries : Log.Ring.entry list  (** Newest first. *)
+  ; unreadable_rows : int
+    (** Rows that name the installation but are not JSON: a write the sink
+        kept after a crash or a partial write cut it. *)
+  }
+
 val read_installation_rows :
   logs_dir:string ->
   now:float ->
   installation:string ->
   limit:int ->
   min_level:int ->
-  (Log.Ring.entry list, string) result
+  (installation_rows, string) result
 (** The newest [limit] rows of yesterday's and today's daily files in
     [logs_dir] whose [details.installation_id] is [installation] and whose
-    level is at least [min_level], newest first. The files keep rows the ring
-    has evicted or did not restore, so the answer reaches past restarts. A
-    missing file is a day without rows. Blocking Stdlib IO: run it in a
-    systhread. [Error] names the file, and the line when a row that names the
-    installation does not decode. *)
+    level is at least [min_level]. The files keep rows the ring has evicted or
+    did not restore, so the answer reaches past restarts. A missing file is a
+    day without rows. A torn row is skipped and counted. Blocking Stdlib IO:
+    run it in a systhread. [Error] names the file, and the line when a JSON row
+    that names the installation is not a log entry. *)
 
 val to_json :
-  ?installation:string ->
+  ?installation:Server_dashboard_logs_json.installation_answer ->
   config:Workspace.config -> t -> ring_bounds:Log.Ring.bounds -> Log.Ring.entry list -> Yojson.Safe.t
 (** The [/logs] answer for [entries], with the ring bounds read after them.
     With [installation] the entries came from {!read_installation_rows}: the
-    answer echoes it and names the daily files as its source. *)
+    answer echoes it with the count of torn rows and names the daily files as
+    its source. *)

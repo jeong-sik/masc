@@ -127,7 +127,7 @@ let verify_running_login ~clock ~base_path ~port listener =
      | Ok (status, (_ : string)) ->
        Error
          (Printf.sprintf
-            "local-operator session verification failed (HTTP %d); sign in through the accounts console at %s%s"
+            "local-operator session verification failed (HTTP %d); sign in through the dashboard at %s%s"
             status
             origin
             Account_page.console_path)
@@ -157,7 +157,7 @@ let login_offline ~base_path =
               | Authz_local_operator.Session_malformed ) as err) ->
            Error
              (Authz_local_operator.session_read_error_to_string err
-              ^ "; start the server with `masc start` or sign in through the accounts console"))))
+              ^ "; start the server with `masc start` or sign in through the dashboard"))))
 ;;
 
 let login_urls ~port =
@@ -344,7 +344,7 @@ let issue_pat_offline ~base_path ~expires_at_ms =
       | None ->
         Error
           (Printf.sprintf
-             "this workspace has no host-local operator principal; issue a scoped PAT from the accounts console (%s) or use `masc auth service-credential issue`"
+             "this workspace has no host-local operator principal; issue a scoped PAT in Account → Tokens of the dashboard (%s) or use `masc auth service-credential issue`"
              Account_page.console_path)
       | Some user_id ->
         Result.map_error

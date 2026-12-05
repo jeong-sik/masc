@@ -44,7 +44,7 @@ let named_event frame =
 let hearing ~read f =
   let id = Printf.sprintf "keeper-async-announce-%d" (Unix.getpid ()) in
   let heard = ref [] in
-  Masc.Sse.subscribe_external ~id
+  Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id
     ~callback:(fun (ev : Masc.Sse.external_event) ->
       match named_event ev.Masc.Sse.ext_frame with
       | Some (event, name)

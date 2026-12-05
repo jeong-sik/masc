@@ -981,7 +981,7 @@ let test_record_runtime_mcp_keeper_tool_trace_logs_and_broadcasts () =
         | Some entry -> entry
         | None -> fail "expected registered keeper entry"
       in
-      Masc.Sse.subscribe_external
+      Masc.Sse.subscribe_external ~may_read:(fun _ -> true)
         ~id:subscriber_id
         ~callback:(fun (ev : Masc.Sse.external_event) ->
           received_sse := Some ev.Masc.Sse.ext_frame)
@@ -1115,7 +1115,7 @@ let test_record_runtime_mcp_keeper_tool_trace_logs_and_broadcasts () =
       let reference = Tool_blob_store.put_durable
           (Tool_blob_store.create ~base_path) ~bytes:"retained native observation"
           ~mime:"application/vnd.masc.browser-scene+json" in
-      Masc.Sse.subscribe_external ~id:subscriber_id
+      Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber_id
         ~callback:(fun _ -> failwith "post-commit subscriber unavailable") ();
       let observed = Tool_result.make_ok ~tool_name:"BrowserRead" ~start_time:(Tool_timing.start ())
           ~data:(`Assoc ["url",`String "https://example.org/page"]) ()

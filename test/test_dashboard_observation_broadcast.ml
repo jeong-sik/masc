@@ -39,7 +39,7 @@ let observation (event : Sse.external_event) =
 
 let subscribe ~sw callback =
   let id = "dashboard-commit-test:" ^ Random_id.uuid_v7 () in
-  Sse.subscribe_external ~id ~callback ();
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id ~callback ();
   Eio.Switch.on_release sw (fun () -> Sse.unsubscribe_external id)
 ;;
 

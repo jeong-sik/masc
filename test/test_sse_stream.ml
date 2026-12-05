@@ -40,7 +40,7 @@ let register_exn ~credential:auth ?kind ?(on_disconnect = ignore) ?observer_inst
   let (_ : Session.McpSessionStore.mcp_session) =
     Session.McpSessionStore.get_or_create ~id:session_id ()
   in
-  match Sse.register ?kind ~on_disconnect ?observer_instance_id ~credential:auth session_id ~last_event_id with
+  match Sse.register ~may_read:(fun _ -> true) ?kind ~on_disconnect ?observer_instance_id ~credential:auth session_id ~last_event_id with
   | Ok result -> result
   | Error e ->
       Alcotest.fail
@@ -137,15 +137,15 @@ let test_send_to_popable ~credential:auth () =
       Alcotest.(check bool) "other did not" true (got2 = None);
       Alcotest.(check int) "target replays targeted event" 1
         (List.length
-           ((Sse.replay_after_for_session ~session_id:"s-st-1"
+           ((Sse.replay_after_for_session ~may_read:(fun _ -> true) ~session_id:"s-st-1"
               ~kind:Agent_stream before_id).Sse.deliveries));
       Alcotest.(check int) "other session cannot replay targeted event" 0
         (List.length
-           ((Sse.replay_after_for_session ~session_id:"s-st-2"
+           ((Sse.replay_after_for_session ~may_read:(fun _ -> true) ~session_id:"s-st-2"
               ~kind:Agent_stream before_id).Sse.deliveries));
       Alcotest.(check int) "observer cannot replay targeted event" 0
         (List.length
-           ((Sse.replay_after_for_session ~session_id:"s-st-1"
+           ((Sse.replay_after_for_session ~may_read:(fun _ -> true) ~session_id:"s-st-1"
               ~kind:Observer before_id).Sse.deliveries)))
 
 (* The replay filter reads the delivery's parsed payload rather than parsing
@@ -165,13 +165,13 @@ let test_agent_stream_replay_filters_non_jsonrpc ~credential:auth () =
       Sse.broadcast (jsonrpc_notification "notifications/replay_test");
       Sse.broadcast (`Assoc [ ("type", `String "activity"); ("detail", `String "not jsonrpc") ]);
       let replayed =
-        (Sse.replay_after_for_session ~session_id:"s-replay-filter"
+        (Sse.replay_after_for_session ~may_read:(fun _ -> true) ~session_id:"s-replay-filter"
           ~kind:Agent_stream before_id).Sse.deliveries
       in
       Alcotest.(check int) "only the jsonrpc broadcast replays" 1 (List.length replayed);
       Alcotest.(check int) "an observer replays both" 2
         (List.length
-           ((Sse.replay_after_for_session ~session_id:"s-replay-filter"
+           ((Sse.replay_after_for_session ~may_read:(fun _ -> true) ~session_id:"s-replay-filter"
               ~kind:Observer before_id).Sse.deliveries)))
 
 let test_pop_blocks_then_receives ~credential:auth () =
@@ -349,13 +349,13 @@ let test_non_jsonrpc_broadcast_does_not_reach_agent_stream_sessions ~credential:
     (got_workspace = None);
   Alcotest.(check int) "observer replay keeps dashboard event" 1
     (List.length
-       ((Sse.replay_after_for_session ~session_id:"s-nonjson-obs"
+       ((Sse.replay_after_for_session ~may_read:(fun _ -> true) ~session_id:"s-nonjson-obs"
           ~kind:Observer before_id).Sse.deliveries));
   Alcotest.(check int)
     "agent_stream replay skips non-JSON-RPC"
     0
     (List.length
-       ((Sse.replay_after_for_session ~session_id:"s-nonjson-workspace"
+       ((Sse.replay_after_for_session ~may_read:(fun _ -> true) ~session_id:"s-nonjson-workspace"
           ~kind:Agent_stream before_id).Sse.deliveries));
   Sse.unregister "s-nonjson-obs";
   Sse.unregister "s-nonjson-workspace"
@@ -487,7 +487,7 @@ let test_observer_instance_scope ~credential:auth () =
       Alcotest.(check (list bool)) "only the exact instance receives the live event"
         [true; false; false; false] (List.map received sessions);
       let replay ?observer_instance_id () =
-        (Sse.replay_after_for_session ?observer_instance_id
+        (Sse.replay_after_for_session ~may_read:(fun _ -> true) ?observer_instance_id
            ~session_id:"scope-replay" ~kind:Observer before).deliveries in
       Alcotest.(check int) "matching instance can replay" 1
         (List.length (replay ~observer_instance_id:"old" ()));
@@ -496,7 +496,7 @@ let test_observer_instance_scope ~credential:auth () =
       Alcotest.(check int) "unbound instance cannot replay" 0
         (List.length (replay ()));
       Alcotest.(check int) "agent streams cannot replay Observer events" 0
-        (List.length (Sse.replay_after_for_session
+        (List.length (Sse.replay_after_for_session ~may_read:(fun _ -> true)
           ~observer_instance_id:"old" ~session_id:"scope-agent" ~kind:Agent_stream before).deliveries);
       Sse.broadcast_to Sse.Observers (`Assoc ["type", `String "workspace-change"]);
       Alcotest.(check (list bool)) "workspace-wide events reach every observer"
@@ -525,7 +525,7 @@ let test_keeper_composite_reaches_observer_and_presence ~workspace:base ~credent
       Sse.set_event_buffer_for_test [];
       ignore (register_exn ~credential:auth ~kind:Observer "composite-observer" ~last_event_id:before);
       ignore (register_exn ~credential:auth ~kind:Presence "composite-presence" ~last_event_id:before);
-      Sse.subscribe_external ~id:"composite-external"
+      Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"composite-external"
         ~callback:(fun event -> external_events := event :: !external_events) ();
       let check_composite session ~presence =
         let frame = match Sse.try_pop session with
@@ -549,7 +549,7 @@ let test_keeper_composite_reaches_observer_and_presence ~workspace:base ~credent
       Alcotest.(check int) "external receives the durable event once" 1
         (List.length !external_events);
       let replay kind =
-        (Sse.replay_after_for_session
+        (Sse.replay_after_for_session ~may_read:(fun _ -> true)
           ~session_id:"composite-replay" ~kind before).deliveries in
       Alcotest.(check int) "observer replays the durable event" 1 (List.length (replay Observer));
       Alcotest.(check int) "presence events are not replayed" 0 (List.length (replay Presence));

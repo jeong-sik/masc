@@ -72,7 +72,7 @@ let test_each_changed_keeper_is_announced () =
       ignore (Workspace.init (Workspace.default_config base_path) ~agent_name:None);
       let heard = Eio.Stream.create max_int in
       let id = "keeper-event-queue-announce" in
-      Sse.subscribe_external ~id
+      Sse.subscribe_external ~may_read:(fun _ -> true) ~id
         ~callback:(fun (event : Sse.external_event) ->
           match
             ( Json_util.assoc_string_opt "type" event.ext_payload

@@ -478,7 +478,7 @@ let test_committed_autonomous_turn_invalidates_live_chat () =
   in
   Eio.Switch.run @@ fun sw ->
   Eio.Switch.on_release sw (fun () -> Sse.unsubscribe_external subscriber_id);
-  Sse.subscribe_external ~id:subscriber_id
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber_id
     ~callback:(fun (ev : Sse.external_event) ->
       let frame = ev.Sse.ext_frame in
       if keeper_chat_appended_for keeper_name frame
@@ -511,7 +511,7 @@ let test_direct_turn_does_not_duplicate_chat_invalidation () =
   in
   Eio.Switch.run @@ fun sw ->
   Eio.Switch.on_release sw (fun () -> Sse.unsubscribe_external subscriber_id);
-  Sse.subscribe_external ~id:subscriber_id
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber_id
     ~callback:(fun (ev : Sse.external_event) ->
       let frame = ev.Sse.ext_frame in
       if keeper_chat_appended_for keeper_name frame then incr invalidations)

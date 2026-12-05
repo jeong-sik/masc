@@ -231,7 +231,7 @@ let test_fresh_roster_reads_lifecycle_transition () =
     ~after_list_with_args:(fun config read ->
       let events = ref [] in
       let subscriber = "fresh-roster-lifecycle-test" in
-      Sse.subscribe_external
+      Sse.subscribe_external ~may_read:(fun _ -> true)
         ~id:subscriber ~callback:(fun event ->
           events := event.Sse.ext_payload :: !events) ();
       Fun.protect ~finally:(fun () -> Sse.unsubscribe_external subscriber) (fun () ->

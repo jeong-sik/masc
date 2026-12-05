@@ -451,13 +451,13 @@ let test_schedule_publication_wakes_its_workspace () =
         let register path session_id =
           let auth = Masc_test_deps.sse_credential "schedule-invalidation-test" in
           ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
-          match Masc.Sse.register ~kind:Observer ~on_disconnect:ignore ~credential:auth session_id ~last_event_id:0 with
+          match Masc.Sse.register ~may_read:(fun _ -> true) ~kind:Observer ~on_disconnect:ignore ~credential:auth session_id ~last_event_id:0 with
           | Ok (_, stream) -> stream
           | Error error -> fail (Masc.Sse.registration_error_to_string error)
         in
         let current_stream = register base_path current_session in
         let external_calls = ref 0 in
-        Masc.Sse.subscribe_external ~id:external_id
+        Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:external_id
           ~callback:(fun _ -> incr external_calls) ();
         Eio.Switch.run (fun sw ->
         Server_schedule_invalidation.start ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
@@ -486,7 +486,7 @@ let test_schedule_publication_wakes_its_workspace () =
         check bool "current observer receives its change" true
           (current_delivery.payload = Masc.Schedule_invalidation_event.json);
         check int "schedule writes do not invoke external callbacks" 0 !external_calls;
-        let replay = Masc.Sse.replay_after_for_session
+        let replay = Masc.Sse.replay_after_for_session ~may_read:(fun _ -> true)
           ~session_id:current_session ~kind:Observer before_id in
         check int "only the current workspace change is replayed" 1 (List.length replay.deliveries);
         (match replay.deliveries with

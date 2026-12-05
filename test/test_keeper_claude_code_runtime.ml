@@ -4320,7 +4320,7 @@ let test_child_journal_received_after_closed_root () =
 let hearing_journal_appends ~event f =
   let id = Printf.sprintf "runtime-journal-announce-%d" (Unix.getpid ()) in
   let heard = ref [] in
-  Sse.subscribe_external ~id
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id
     ~callback:(fun (ev : Sse.external_event) ->
       match Sse.data_payload_of_frame ev.Sse.ext_frame with
       | Error Sse.Missing_data_payload -> ()

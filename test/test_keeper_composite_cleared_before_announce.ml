@@ -47,7 +47,7 @@ let test_caches_are_empty_when_the_event_is_heard () =
             (fun key -> Option.is_some (Dashboard_cache.peek key))
             [ keeper_key; other_key; fleet_key ]);
        let heard = ref [] in
-       Sse.subscribe_external
+       Sse.subscribe_external ~may_read:(fun _ -> true)
          ~id:subscriber_id
          ~callback:(fun (ev : Sse.external_event) ->
            if is_composite_changed ev.Sse.ext_frame

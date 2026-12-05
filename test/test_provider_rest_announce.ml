@@ -98,7 +98,7 @@ let test_moved_rests_announce_their_keepers () =
       let standing_name =
         Workspace_dataset_event.dataset_to_wire Workspace_dataset_event.Provider_standing
       in
-      Sse.subscribe_external ~id
+      Sse.subscribe_external ~may_read:(fun _ -> true) ~id
         ~callback:(fun (event : Sse.external_event) ->
           match
             Json_util.assoc_string_opt "type" event.ext_payload,

@@ -175,7 +175,7 @@ let test_actual_cold_read_and_source_deadline () = with_runtime (fun ~env ~sw ~c
     Yojson.Safe.Util.(cold |> member "digest_observation_state" |> to_string);
   let frames = Eio.Stream.create 8 in
   let id = "actual-operator-digest-observation" in
-  Sse.subscribe_external ~id
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id
     ~observer_instance_id:(Server_observer_scope.instance_id scope)
     ~callback:(fun event ->
       if Yojson.Safe.Util.member "type" event.Sse.ext_payload = `String "operator_digest" then
@@ -343,7 +343,7 @@ let test_actual_partial_retry_after_quiet_repair () =
       (sequence cold) (sequence repeated);
     let frames = Eio.Stream.create 16 in
     let id = "actual-partial-retry-" ^ event_type in
-    Sse.subscribe_external ~id
+    Sse.subscribe_external ~may_read:(fun _ -> true) ~id
       ~observer_instance_id:(Server_observer_scope.instance_id scope)
       ~callback:(fun event ->
         if Yojson.Safe.Util.member "type" event.Sse.ext_payload = `String event_type then
@@ -410,7 +410,7 @@ let test_actual_no_result_error_keeps_default_http_quiet () =
     Eio.Switch.on_release sw unsubscribe;
     let frames = Eio.Stream.create 16 in
     let id = "actual-no-result-retry-" ^ event_type in
-    Sse.subscribe_external ~id
+    Sse.subscribe_external ~may_read:(fun _ -> true) ~id
       ~observer_instance_id:(Server_observer_scope.instance_id scope)
       ~callback:(fun event ->
         if Yojson.Safe.Util.member "type" event.Sse.ext_payload = `String event_type then
@@ -523,7 +523,7 @@ let test_execution_partial_read_retries_after_quiet_repair () =
     Eio.Switch.on_release sw unsubscribe;
     let frames = Eio.Stream.create 16 and namespace_frames = Eio.Stream.create 8 in
     let id = "actual-execution-partial-retry" in
-    Sse.subscribe_external ~id
+    Sse.subscribe_external ~may_read:(fun _ -> true) ~id
       ~observer_instance_id:(Server_observer_scope.instance_id scope)
       ~callback:(fun event ->
         match Yojson.Safe.Util.member "type" event.Sse.ext_payload with

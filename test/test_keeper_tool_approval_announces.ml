@@ -27,7 +27,7 @@ let event_of_frame frame =
 let hearing ~event ~read f =
   let id = Printf.sprintf "tool-approval-announces-%d-%s" (Unix.getpid ()) event in
   let heard = ref [] in
-  Sse.subscribe_external ~id
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id
     ~callback:(fun (ev : Sse.external_event) ->
       match event_of_frame ev.Sse.ext_frame with
       | Some (name, who) when String.equal name event && String.equal who keeper ->

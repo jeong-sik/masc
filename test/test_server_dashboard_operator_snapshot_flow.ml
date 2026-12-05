@@ -70,7 +70,7 @@ let newer payload previous =
 
 let frames ~sw ~scope id =
   let frames = Eio.Stream.create 32 in
-  Sse.subscribe_external ~id
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id
     ~observer_instance_id:(Server_observer_scope.instance_id scope)
     ~callback:(fun event ->
       if Yojson.Safe.Util.member "type" event.Sse.ext_payload = `String "operator_snapshot" then

@@ -29,7 +29,7 @@ let test_source_notification_wakes_until_withdrawn () =
     Masc.Sse.unsubscribe_external id;
     Fs_compat.remove_tree base_path) (fun () ->
     let seen = ref 0 in
-    Masc.Sse.subscribe_external ~id
+    Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id
       ~callback:(fun notification -> if Stream.is_invalidation notification then incr seen) ();
     Masc.Workspace_dataset_event.announce_dashboard_observation
       ~scope:`Workspace `Tool_metrics;

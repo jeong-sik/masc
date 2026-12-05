@@ -38,7 +38,7 @@ let test_subscribe_and_unsubscribe () =
   setup ();
   Eio_main.run (fun _env ->
     let count_before = Masc.Sse.external_subscriber_count () in
-    Masc.Sse.subscribe_external ~id:"test-sub-1"
+    Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"test-sub-1"
       ~callback:(fun (ev : Masc.Sse.external_event) ->
         received_events := ev.Masc.Sse.ext_frame :: !received_events) ();
     let count_after = Masc.Sse.external_subscriber_count () in
@@ -50,10 +50,10 @@ let test_subscribe_and_unsubscribe () =
 let test_subscribe_replaces_same_id () =
   setup ();
   Eio_main.run (fun _env ->
-    Masc.Sse.subscribe_external ~id:"dup-id"
+    Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"dup-id"
       ~callback:(fun _ -> ()) ();
     let c1 = Masc.Sse.external_subscriber_count () in
-    Masc.Sse.subscribe_external ~id:"dup-id"
+    Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"dup-id"
       ~callback:(fun _ -> ()) ();
     let c2 = Masc.Sse.external_subscriber_count () in
     Alcotest.(check int) "replace keeps count" c1 c2;
@@ -62,7 +62,7 @@ let test_subscribe_replaces_same_id () =
 let test_broadcast_notifies_external () =
   setup ();
   Eio_main.run (fun _env ->
-    Masc.Sse.subscribe_external ~id:"test-broadcast"
+    Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"test-broadcast"
       ~callback:(fun (ev : Masc.Sse.external_event) ->
         received_events := ev.Masc.Sse.ext_frame :: !received_events) ();
     Masc.Sse.broadcast (`Assoc [("test", `String "hello")]);
@@ -83,11 +83,11 @@ let test_scoped_observer_external_delivery () =
     Fun.protect
       ~finally:(fun () -> List.iter Sse.unsubscribe_external names)
       (fun () ->
-        Sse.subscribe_external ~observer_instance_id:"old"
+        Sse.subscribe_external ~may_read:(fun _ -> true) ~observer_instance_id:"old"
           ~id:"scope-old" ~callback:(fun _ -> incr old) ();
-        Sse.subscribe_external ~observer_instance_id:"current"
+        Sse.subscribe_external ~may_read:(fun _ -> true) ~observer_instance_id:"current"
           ~id:"scope-current" ~callback:(fun _ -> incr current) ();
-        Sse.subscribe_external
+        Sse.subscribe_external ~may_read:(fun _ -> true)
           ~id:"scope-unbound" ~callback:(fun _ -> incr unbound) ();
         Sse.broadcast_to (Sse.Instance_observers "old") (`Assoc ["type", `String "change"]);
         Alcotest.(check (list int)) "only the matching instance receives it"
@@ -101,7 +101,7 @@ let test_waiting_inventory_changed_wire_contract () =
   setup ();
   Eio_main.run (fun _env ->
     let base_path = "/tmp/test-waiting-inventory-sse-a" in
-    Masc.Sse.subscribe_external
+    Masc.Sse.subscribe_external ~may_read:(fun _ -> true)
       ~id:"test-waiting-inventory-changed"
       ~callback:(fun (ev : Masc.Sse.external_event) ->
         received_events := ev.Masc.Sse.ext_frame :: !received_events)
@@ -118,7 +118,7 @@ let test_waiting_inventory_changed_wire_contract () =
     Alcotest.(check int) "received invalidation" 1 (List.length !received_events);
     Alcotest.(check int) "an observer can replay the invalidation" 1
       (List.length
-         (Masc.Sse.replay_after_for_session
+         (Masc.Sse.replay_after_for_session ~may_read:(fun _ -> true)
             ~session_id:"waiting-inventory-observer" ~kind:Observer before).deliveries);
     let frame = List.hd !received_events in
     let payload =
@@ -148,7 +148,7 @@ let test_waiting_inventory_changed_wire_contract () =
 let test_broadcast_skips_after_unsubscribe () =
   setup ();
   Eio_main.run (fun _env ->
-    Masc.Sse.subscribe_external ~id:"test-skip"
+    Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"test-skip"
       ~callback:(fun (ev : Masc.Sse.external_event) ->
         received_events := ev.Masc.Sse.ext_frame :: !received_events) ();
     Masc.Sse.broadcast (`Assoc [("msg", `String "first")]);
@@ -161,10 +161,10 @@ let test_callback_error_does_not_crash_broadcast () =
   setup ();
   Eio_main.run (fun _env ->
     (* Register a failing subscriber *)
-    Masc.Sse.subscribe_external ~id:"test-fail"
+    Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"test-fail"
       ~callback:(fun _ev -> failwith "intentional test error") ();
     (* Register a healthy subscriber *)
-    Masc.Sse.subscribe_external ~id:"test-ok"
+    Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"test-ok"
       ~callback:(fun (ev : Masc.Sse.external_event) ->
         received_events := ev.Masc.Sse.ext_frame :: !received_events) ();
     (* Broadcast should not raise despite the failing subscriber *)
@@ -182,9 +182,9 @@ let test_callback_cancellation_does_not_skip_other_subscribers () =
         Masc.Sse.unsubscribe_external "cancel-a";
         Masc.Sse.unsubscribe_external "cancel-b")
       (fun () ->
-        Masc.Sse.subscribe_external ~id:"cancel-a"
+        Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"cancel-a"
           ~callback:(fun _ -> raise (Eio.Cancel.Cancelled Exit)) ();
-        Masc.Sse.subscribe_external ~id:"cancel-b"
+        Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"cancel-b"
           ~callback:(fun _ -> incr received) ();
         let before = Masc.Sse.current_id () in
         Masc.Sse.broadcast_to Masc.Sse.Observers
@@ -201,10 +201,10 @@ let test_publisher_cancellation_still_propagates () =
         Masc.Sse.unsubscribe_external "scope-cancel-b")
       (fun () ->
         match Eio.Cancel.sub (fun context ->
-          Masc.Sse.subscribe_external ~id:"scope-cancel-a" ~callback:(fun _ ->
+          Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"scope-cancel-a" ~callback:(fun _ ->
             Eio.Cancel.cancel context reason;
             raise (Eio.Cancel.Cancelled Exit)) ();
-          Masc.Sse.subscribe_external ~id:"scope-cancel-b" ~callback:(fun _ -> ()) ();
+          Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"scope-cancel-b" ~callback:(fun _ -> ()) ();
           Masc.Sse.broadcast (`Assoc [ "type", `String "caller-cancel" ])) with
         | () -> Alcotest.fail "publisher cancellation did not propagate"
         | exception Eio.Cancel.Cancelled actual when actual == reason -> ()
@@ -220,9 +220,9 @@ let test_liveness_failure_does_not_skip_other_subscribers () =
         Masc.Sse.unsubscribe_external "liveness-a";
         Masc.Sse.unsubscribe_external "liveness-b")
       (fun () ->
-        Masc.Sse.subscribe_external ~id:"liveness-a"
+        Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"liveness-a"
           ~is_alive:(fun () -> raise !failure) ~callback:(fun _ -> ()) ();
-        Masc.Sse.subscribe_external ~id:"liveness-b"
+        Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"liveness-b"
           ~callback:(fun _ -> incr received) ();
         Masc.Sse.broadcast_to Masc.Sse.Observers
           (`Assoc [ "type", `String "liveness-exception" ]);
@@ -238,9 +238,9 @@ let test_non_eio_callback_cancellation_does_not_skip_other_subscribers () =
       Masc.Sse.unsubscribe_external "non-eio-cancel-a";
       Masc.Sse.unsubscribe_external "non-eio-cancel-b")
     (fun () ->
-      Masc.Sse.subscribe_external ~id:"non-eio-cancel-a"
+      Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"non-eio-cancel-a"
         ~callback:(fun _ -> raise (Eio.Cancel.Cancelled Exit)) ();
-      Masc.Sse.subscribe_external ~id:"non-eio-cancel-b"
+      Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"non-eio-cancel-b"
         ~callback:(fun _ -> Atomic.incr received) ();
       let outside_eio = Domain.spawn (fun () ->
         let outside = match Fs_compat.execution_context () with
@@ -256,9 +256,9 @@ let test_multiple_subscribers () =
   Eio_main.run (fun _env ->
     let counter_a = ref 0 in
     let counter_b = ref 0 in
-    Masc.Sse.subscribe_external ~id:"multi-a"
+    Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"multi-a"
       ~callback:(fun _ev -> incr counter_a) ();
-    Masc.Sse.subscribe_external ~id:"multi-b"
+    Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"multi-b"
       ~callback:(fun _ev -> incr counter_b) ();
     Masc.Sse.broadcast (`Assoc [("msg", `String "fanout")]);
     Alcotest.(check int) "sub-a got event" 1 !counter_a;
@@ -272,11 +272,11 @@ let test_reap_dead_subscribers () =
     let alive_counter = ref 0 in
     let dead_flag = ref true in
     (* Register a subscriber that becomes dead *)
-    Masc.Sse.subscribe_external ~id:"reap-dead"
+    Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"reap-dead"
       ~is_alive:(fun () -> !dead_flag)
       ~callback:(fun _ev -> ()) ();
     (* Register a subscriber that stays alive *)
-    Masc.Sse.subscribe_external ~id:"reap-alive"
+    Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"reap-alive"
       ~is_alive:(fun () -> true)
       ~callback:(fun _ev -> incr alive_counter) ();
     let before = Masc.Sse.external_subscriber_count () in
@@ -296,7 +296,7 @@ let test_reap_dead_subscribers () =
 let test_reap_returns_zero_when_all_alive () =
   setup ();
   Eio_main.run (fun _env ->
-    Masc.Sse.subscribe_external ~id:"all-alive"
+    Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"all-alive"
       ~is_alive:(fun () -> true)
       ~callback:(fun _ev -> ()) ();
     let reaped = Masc.Sse.reap_dead_external_subscribers () in
@@ -311,11 +311,11 @@ let test_reap_does_not_evict_replacement_with_same_id () =
     Fun.protect
       ~finally:(fun () -> Masc.Sse.unsubscribe_external "reap-replace-id")
       (fun () ->
-        Masc.Sse.subscribe_external ~id:"reap-replace-id"
+        Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"reap-replace-id"
           ~is_alive:(fun () ->
             if not !replaced then (
               replaced := true;
-              Masc.Sse.subscribe_external ~id:"reap-replace-id"
+              Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"reap-replace-id"
                 ~is_alive:(fun () -> true)
                 ~callback:(fun _ -> incr replacement_received) ());
             false)
@@ -340,7 +340,7 @@ let test_external_subscriber_count_linearized_under_domain_contention () =
       done)
     (fun () ->
       run_domains_together worker_count (fun index ->
-        Masc.Sse.subscribe_external ~id:(sub_id index)
+        Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:(sub_id index)
           ~callback:(fun _ -> ()) ());
       Alcotest.(check int) "count after concurrent subscribe"
         (count_before + worker_count)

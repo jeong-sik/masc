@@ -235,7 +235,7 @@ let test_turn_complete_carries_both_cache_counts () =
   let subscriber = "test-turn-complete-cache-counts" in
   let seen = ref None in
   Eio_main.run @@ fun _env ->
-  Masc.Sse.subscribe_external ~id:subscriber
+  Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber
     ~callback:(fun (ev : Masc.Sse.external_event) ->
       match ev.Masc.Sse.ext_payload with
       | `Assoc fields

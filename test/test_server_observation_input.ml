@@ -267,7 +267,7 @@ let test_nonexternal_boundary_and_release () =
   Eio_main.run (fun _env ->
     let current = ref [] and external_calls = ref 0 in
     let external_id = "observation-input-external-boundary" in
-    Sse.subscribe_external ~id:external_id
+    Sse.subscribe_external ~may_read:(fun _ -> true) ~id:external_id
       ~callback:(fun _ -> incr external_calls) ();
     Fun.protect ~finally:(fun () -> Sse.unsubscribe_external external_id) (fun () ->
       Eio.Switch.run (fun sw ->

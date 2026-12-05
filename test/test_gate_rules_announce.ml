@@ -66,7 +66,7 @@ let test_rule_writes_are_announced_after_the_gate_snapshot_is_dropped () =
          Dashboard_cache.seed_stale_if_missing gate_key ~stale_for:60.0 (`String "cached")
        in
        let heard = ref [] in
-       Sse.subscribe_external ~id:subscriber_id
+       Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber_id
          ~callback:(fun (ev : Sse.external_event) ->
            if is_rules_changed ev.Sse.ext_frame
            then heard := Dashboard_cache.peek gate_key :: !heard)
@@ -155,7 +155,7 @@ let test_a_resolution_is_announced_after_the_gate_snapshot_is_dropped () =
        in
        Dashboard_cache.seed_stale_if_missing next_key ~stale_for:60.0 (`String "cached");
        let heard = ref [] in
-       Sse.subscribe_external ~id:subscriber_id
+       Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber_id
          ~callback:(fun (ev : Sse.external_event) ->
            if event_type ev.Sse.ext_frame = Some "approval:resolved"
            then heard := Dashboard_cache.peek next_key :: !heard)

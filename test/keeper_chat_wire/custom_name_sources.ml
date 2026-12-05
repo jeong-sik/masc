@@ -283,5 +283,7 @@ let source ~base_path (name : W.custom_name) : (source, string) result =
          ; frame = "" (* the endpoint reads [payload], never [frame] (Sse.delivery) *)
          ; payload = `Assoc [ "type", `String "task_updated" ]
          ; emitted_at = timestamp
-         ; audience = Masc.Sse.Broadcast_audience Masc.Sse.Observers
+         ; audience =
+             Masc.Sse.Broadcast_audience
+               { target = Masc.Sse.Observers; about = Masc.Sse.About.Workspace }
          })

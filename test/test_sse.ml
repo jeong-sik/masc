@@ -34,7 +34,7 @@ let register_exn ?kind ?(on_disconnect = ignore) ~credential:auth session_id ~la
   let (_ : Session.McpSessionStore.mcp_session) =
     Session.McpSessionStore.get_or_create ~id:session_id ()
   in
-  match Sse.register ?kind ~on_disconnect ~credential:auth session_id ~last_event_id with
+  match Sse.register ~may_read:(fun _ -> true) ?kind ~on_disconnect ~credential:auth session_id ~last_event_id with
   | Ok result -> result
   | Error e ->
       fail
@@ -162,7 +162,7 @@ let connect ~sw ~clock ~credential:auth ?(before_close = fun () -> ()) session_i
     Conn.stop_removed_sse_conn ~session_id owned removal
   in
   match
-    Sse.register_with_client ~kind:Sse.Observer ~on_disconnect ~credential:auth session_id
+    Sse.register_with_client ~may_read:(fun _ -> true) ~kind:Sse.Observer ~on_disconnect ~credential:auth session_id
       ~last_event_id:0
   with
   | Error e -> fail (Sse.registration_error_to_string e)

@@ -9,7 +9,7 @@ let check = Alcotest.check
 (* The dataset events a subscriber hears, newest first, as their fields. *)
 let with_dataset_events ~id f =
   let heard = ref [] in
-  Sse.subscribe_external ~id
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id
     ~callback:(fun (event : Sse.external_event) ->
       match event.ext_payload with
       | `Assoc fields
@@ -71,7 +71,7 @@ let test_an_attempt_change_announces_only_its_keeper () =
     Workspace_dataset_event.install_store_observers ();
     let heard = ref [] in
     let id = "keeper-oauth-attempts-announce" in
-    Sse.subscribe_external ~id
+    Sse.subscribe_external ~may_read:(fun _ -> true) ~id
       ~callback:(fun (event : Sse.external_event) ->
         match event.ext_payload with
         | `Assoc fields

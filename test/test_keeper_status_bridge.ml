@@ -741,7 +741,7 @@ let test_receipt_append_announces_the_keeper_row () =
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     let config = Workspace.default_config base_path in
     let listen ~id heard =
-      Sse.subscribe_external ~id
+      Sse.subscribe_external ~may_read:(fun _ -> true) ~id
         ~callback:(fun (event : Sse.external_event) ->
           match
             Json_util.assoc_string_opt "type" event.ext_payload,

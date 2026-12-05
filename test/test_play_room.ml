@@ -174,7 +174,7 @@ let test_concurrent () = workspace (fun base ->
 let test_keeper_dispatch () = workspace (fun base ->
   let heard = ref [] in
   let subscription = "play-room-tool-observer" in
-  Masc.Sse.subscribe_external
+  Masc.Sse.subscribe_external ~may_read:(fun _ -> true)
     ~id:subscription
     ~callback:(fun (event : Masc.Sse.external_event) ->
       match event.ext_payload with

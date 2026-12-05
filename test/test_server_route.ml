@@ -847,7 +847,7 @@ let test_keeper_costs_follow_the_row_write () =
     Yojson.Safe.from_string response.body
     |> member "reconciliation" |> member "total_turns" |> to_int
   in
-  Sse.subscribe_external ~id
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id
     ~callback:(fun (event : Sse.external_event) ->
       match event.ext_payload with
       | `Assoc fields

@@ -41,7 +41,7 @@ let test_actual_writes_keep_independent_and_trailing_read_debt () =
         Sources.For_testing.with_readers readers (fun () ->
           Eio.Switch.run (fun sw ->
             let id = "snapshot-sources:" ^ Random_id.uuid_v7 () in
-            Sse.subscribe_external
+            Sse.subscribe_external ~may_read:(fun _ -> true)
               ~id ~callback:(fun event -> match event.Sse.ext_payload with
                 | `Assoc fields -> (match Workspace_dataset_event.of_fields fields with
                   | Ok (Dashboard_observation {topic = `Tools; scope = `Workspace}) ->
@@ -126,7 +126,7 @@ let test_host_disk_commit_republishes_shell_before_announcing () =
         Sources.For_testing.with_readers readers (fun () ->
           Eio.Switch.run (fun sw ->
             let id = "snapshot-sources-host-disk:" ^ Random_id.uuid_v7 () in
-            Sse.subscribe_external
+            Sse.subscribe_external ~may_read:(fun _ -> true)
               ~id ~callback:(fun event -> match event.Sse.ext_payload with
                 | `Assoc fields -> (match Workspace_dataset_event.of_fields fields with
                   | Ok (Dashboard_observation {topic = `Runtime_resolved; scope = `Workspace}) ->
@@ -392,7 +392,7 @@ let test_model_metrics_notify_on_24h_expiry_without_writes () =
         Sources.For_testing.with_readers readers (fun () ->
           Eio.Switch.run (fun sw ->
             let id = "snapshot-sources:" ^ Random_id.uuid_v7 () in
-            Sse.subscribe_external ~id ~callback:(fun event ->
+            Sse.subscribe_external ~may_read:(fun _ -> true) ~id ~callback:(fun event ->
               if Metrics.is_invalidation event then Eio.Stream.add notices !last_sample) ();
             Eio.Switch.on_release sw (fun () -> Sse.unsubscribe_external id);
             Sources.install ~state ~sw ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t)

@@ -5602,7 +5602,7 @@ let test_surface_post_append_failure_does_not_complete_terminal_effect () =
        in
        let chat_broadcast_count = ref 0 in
        let subscriber_id = "surface-post-append-failure" in
-       Masc.Sse.subscribe_external
+       Masc.Sse.subscribe_external ~may_read:(fun _ -> true)
          ~id:subscriber_id
          ~callback:(fun (ev : Masc.Sse.external_event) ->
             let event = ev.Masc.Sse.ext_frame in

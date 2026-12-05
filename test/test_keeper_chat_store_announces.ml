@@ -47,7 +47,7 @@ let with_heard f =
     (fun () ->
        Eio.Switch.run @@ fun sw ->
        Eio.Switch.on_release sw (fun () -> Sse.unsubscribe_external subscriber_id);
-       Sse.subscribe_external ~id:subscriber_id
+       Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber_id
          ~callback:(fun (ev : Sse.external_event) ->
            match chat_appended_fields ev.Sse.ext_frame with
            | Some fields -> heard := fields :: !heard

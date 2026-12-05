@@ -3,7 +3,7 @@ import {
   formatElapsed, formatDuration, formatDurationCompound, formatDurationMs,
   formatElapsedCompact, formatDelta, formatCompactAge,
   formatRelativeSec, formatRelativeUntilSec, formatTimeAgo,
-  formatRelativeTime, formatScheduledTime, readInstantMs,
+  formatRelativeTime, formatScheduledTime, formatTimeHms, readInstantMs,
 } from './format-time'
 
 describe('formatElapsed', () => {
@@ -184,5 +184,14 @@ describe('readInstantMs', () => {
 
   it('has no instant for a month that does not exist', () => {
     expect(readInstantMs('2026-13-40T12:00:00Z')).toBeNull()
+  })
+})
+
+describe('formatTimeHms', () => {
+  it('writes the viewer\'s clock on 24 hours', () => {
+    const afterMidnight = new Date(2026, 11, 6, 0, 4, 5)
+    const afternoon = new Date(2026, 11, 6, 15, 4, 5)
+    expect(formatTimeHms(afterMidnight.getTime() / 1000)).toBe('00:04:05')
+    expect(formatTimeHms(afternoon.getTime() / 1000)).toBe('15:04:05')
   })
 })

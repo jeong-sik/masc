@@ -268,6 +268,66 @@ let test_short_term_rows_are_shared_by_later_queries () =
   Alcotest.(check (list int)) "a short term held twice counts twice" [ 2; 1; 0 ]
     (List.map fst (List.nth together 4))
 
+let rec remove_tree path =
+  if Sys.is_directory path
+  then (
+    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
+    Sys.rmdir path)
+  else Sys.remove path
+
+(* The persistent per-Keeper index still filters short terms with SQL LIKE,
+   the path the transient index took before RFC
+   curator-ranks-each-short-term-once. Both index only the claim, so for the
+   same facts they give the same claims in the same order with the same
+   scores, while the transient one reads its short-term rows from the memo. A
+   query with more short terms than SQLite's expression depth allows answers
+   on the transient path, which runs no LIKE. *)
+let test_transient_ranks_like_the_persistent_like_path () =
+  let dir = Filename.temp_dir "keeper-memory-search-index-" "" in
+  Fun.protect ~finally:(fun () -> remove_tree dir) @@ fun () ->
+  let fact claim =
+    Masc.Keeper_memory_os_types.observed ~claim ~category:Masc.Keeper_memory_os_types.Fact ~now:1.0
+      ~origin:{ kind = Masc.Keeper_memory_os_types.Authored; trace_id = "" }
+  in
+  let claims =
+    [ "AI pipeline uses DB cache"
+    ; "Go service hit 50% load on 가"
+    ; "DB schema migration C module"
+    ; "RC는 보류한다"
+    ; "SRC policy"
+    ; "RC-12 release DB"
+    ; "CI가 끝났다"
+    ; "city notes on schema"
+    ]
+  in
+  let facts = List.map fact claims in
+  let keeper_id = "differential" in
+  let fail error = Alcotest.fail (Index.error_to_string error) in
+  let persistent query =
+    (match Index.rank_persistent_for_facts ~keepers_dir:dir ~keeper_id ~query facts with
+     | Ok (_ : (int * float) list) -> ()
+     | Error error -> fail error);
+    match Index.search_persistent ~keepers_dir:dir ~keeper_id ~query ~limit:(List.length facts) with
+    | Ok hits -> List.map (fun (hit : Index.persistent_hit) -> hit.claim, hit.score) hits
+    | Error error -> fail error
+  in
+  let transient query =
+    match Index.rank ~query claims with
+    | Ok hits -> List.map (fun (ordinal, score) -> List.nth claims ordinal, score) hits
+    | Error error -> fail error
+  in
+  List.iter
+    (fun query ->
+       Alcotest.(check (list (pair string (float 0.0))))
+         ("the LIKE path and the memo agree on " ^ query)
+         (persistent query) (transient query))
+    [ "db"; "c"; "가"; "50%"; "RC"; "CI"; "no"; "schema db"; "db c c"; "migration RC db"; "release 가 CI" ];
+  let many_short = String.concat " " (List.init 1001 (fun _ -> "db")) in
+  Alcotest.(check (list int)) "1001 short terms rank without a LIKE expression" [ 0; 2; 5 ]
+    (match Index.rank ~query:many_short claims with
+     | Ok hits -> List.map fst hits
+     | Error error -> fail error)
+
 let () =
   Alcotest.run "Keeper memory search index"
     ["multi-query", [Alcotest.test_case "one transient index answers each query" `Quick
@@ -279,7 +339,9 @@ let () =
       Alcotest.test_case "short (<3-char) and mixed queries match under owner filter and pooled close" `Quick
       test_short_queries_and_pooled_close;
       Alcotest.test_case "short-term rows are shared by later queries" `Quick
-      test_short_term_rows_are_shared_by_later_queries];
+      test_short_term_rows_are_shared_by_later_queries;
+      Alcotest.test_case "transient memo ranks like the persistent LIKE path" `Quick
+      test_transient_ranks_like_the_persistent_like_path];
      "domain pool", [Alcotest.test_case "pooled and inline rankings agree" `Quick
       test_pool_and_inline_rank_the_same;
       Alcotest.test_case "row projection runs on the SQLite worker" `Quick

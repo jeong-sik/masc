@@ -50,9 +50,10 @@ let with_database db f =
 ;;
 
 (* Every term >= 3 UTF-8 code points becomes one FTS5 trigram string (a double
-   quote inside it doubled), joined by OR; shorter terms (< 3 code points)
-   cannot match FTS5 trigrams and fall back to escaped SQL LIKE substring scans
-   on the same SQLite worker domain. *)
+   quote inside it doubled), joined by OR. Shorter terms (< 3 code points)
+   cannot match FTS5 trigrams: the transient index compares each with every
+   claim once per index ([short_term_rows]), and the persistent index falls
+   back to escaped SQL LIKE substring scans on the same SQLite worker domain. *)
 let utf8_char_count s =
   let count = ref 0 in
   String.iter

@@ -221,6 +221,12 @@ let with_fixture ?base_path ?(now_ms = fun () -> default_now_ms) ?(operator_keep
                (Authz_zone.open_error_to_string err))
       in
       let draw = fresh_draw () in
+      (* The agent rate limiter is one per process and counts requests by
+         actor. Fixtures that admitted the same user ids shared one budget
+         across a suite's cases, so a long suite met 429. Each fixture
+         stands for its own server and admits its own users. *)
+      let fixture_tag = Random_id.hex ~bytes:4 in
+      let fixture_user_id role = Printf.sprintf "user-fixture-%s-%s" role fixture_tag in
       let admin_user_id =
         admit_user
           zone
@@ -229,7 +235,7 @@ let with_fixture ?base_path ?(now_ms = fun () -> default_now_ms) ?(operator_keep
           ~invite_author:Author.Local_operator
           ~invite_id:"invite-fixture-admin"
           ~role:Authz_invite_event.Admin
-          ~user_id:"user-fixture-admin"
+          ~user_id:(fixture_user_id "admin")
           ~namespace:"ns-fixture-admin"
           ~identity:Authz_external_identity.local_operator
       in
@@ -249,7 +255,7 @@ let with_fixture ?base_path ?(now_ms = fun () -> default_now_ms) ?(operator_keep
           ~invite_author:admin_author
           ~invite_id:"invite-fixture-worker"
           ~role:Authz_invite_event.Member
-          ~user_id:"user-fixture-worker"
+          ~user_id:(fixture_user_id "worker")
           ~namespace:"ns-fixture-worker"
           ~identity:worker_identity
       in
@@ -268,7 +274,7 @@ let with_fixture ?base_path ?(now_ms = fun () -> default_now_ms) ?(operator_keep
           ~invite_author:admin_author
           ~invite_id:"invite-fixture-player"
           ~role:Authz_invite_event.Player
-          ~user_id:"user-fixture-player"
+          ~user_id:(fixture_user_id "player")
           ~namespace:"ns-fixture-player"
           ~identity:player_identity
       in

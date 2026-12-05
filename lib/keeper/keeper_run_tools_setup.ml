@@ -428,6 +428,7 @@ let prepare_agent_setup
         ; config_root
         ; runtime_config_path
         }
+      ~turn_started:(Mtime_clock.now ())
   in
   (* The agent this turn will run, made here because the tools are made here
      and one of them widens the callable set while the turn is running. It is

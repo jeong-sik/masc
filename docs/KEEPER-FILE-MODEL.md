@@ -61,6 +61,7 @@ Current `[keeper]` fields:
 - `tools.attached_allow`
 - `tools.deny`
 - `skills.names`
+- `meter`
 - `[keeper.agent_core_env]` scalar entries
 
 Any other TOML key fails closed as `unknown keeper TOML keys`.
@@ -70,6 +71,13 @@ belongs to the `microvm` profile and must be explicit on Linux.
 `remote_endpoint` is required for `remote_ssh` and names a table under
 `[exec.ssh.endpoints]` in `runtime.toml`. See
 [Choose a Keeper sandbox](KEEPER-USER-MANUAL.md#choose-a-keeper-sandbox).
+
+`meter = true` puts one line of the Keeper's own readings at the end of
+every Agent Core request: which request of the turn it is, the previous
+request's input size, this turn's tokens and cost, and the time since the
+turn began. Absent or `false` carries none, and an official client attempt
+never carries it. A value that is not a boolean fails the load. See
+[RFC-keeper-sees-a-meter-each-step](rfc/RFC-keeper-sees-a-meter-each-step.md).
 
 `mention_targets` are exact direct-address tokens. `board_interests` are
 semantic topics for targetless Board discovery; `[]` (and omission for a new

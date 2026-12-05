@@ -49,6 +49,8 @@ type keeper_profile_defaults = {
      bundle. Composition skills still gate through [skill_names]; this axis is
      for the ordinary built-ins that have no other per-keeper selection. *)
   tool_deny : string list;
+  (* [Some true] puts the meter line on every Agent Core request. *)
+  meter : bool option;
   (* Per-keeper AGENT_CORE CLI transport env vars (AGENT_CORE 0.159+).
      Parsed from [[keeper.agent_core_env]] table.  Keys MUST match
      ^AGENT_CORE_[A-Z]+_.+ — any other entries are dropped with
@@ -85,6 +87,7 @@ let empty_keeper_profile_defaults =
     skill_names = None;
     attached_tool_allow = None;
     tool_deny = [];
+    meter = None;
     agent_core_env = [];
   }
 ;;

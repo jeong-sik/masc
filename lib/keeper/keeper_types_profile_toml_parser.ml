@@ -57,6 +57,10 @@ let keeper_toml_fields =
        axis until this one. *)
   ; "tools.deny", Field_string_array
   ; "skills.names", Field_string_array
+    (* [true] puts the meter line on every Agent Core request of a turn
+       (docs/rfc/RFC-keeper-sees-a-meter-each-step.md). Absent or [false]
+       carries none. *)
+  ; "meter", Field_bool
   ]
 
 let keeper_toml_field_names = List.map fst keeper_toml_fields
@@ -383,6 +387,7 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
       skill_names;
       attached_tool_allow;
       tool_deny;
+      meter = bool_ "meter";
       agent_core_env;
     }
 

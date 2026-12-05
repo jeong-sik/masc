@@ -14,6 +14,7 @@ type t =
   | Operator_note
   | Skill_compositions
   | Arrived_stimuli
+  | Meter
 [@@deriving enumerate]
 
 let equal a b =
@@ -32,11 +33,12 @@ let equal a b =
   | Recalled_memory_status, Recalled_memory_status
   | Operator_note, Operator_note
   | Skill_compositions, Skill_compositions
-  | Arrived_stimuli, Arrived_stimuli -> true
+  | Arrived_stimuli, Arrived_stimuli
+  | Meter, Meter -> true
   | ( Keeper_instructions | Dynamic_context | Active_goals | Direct_input_source | Completion_authority
     | Goals_awaiting_proof | Constitution_amendments | Temporal_summary | Memory_os_recall
     | Librarian_working_context | Recalled_memory | Recalled_memory_status | Operator_note
-    | Skill_compositions | Arrived_stimuli )
+    | Skill_compositions | Arrived_stimuli | Meter )
   , _ -> false
 
 let to_string = function
@@ -55,6 +57,7 @@ let to_string = function
   | Operator_note -> "operator_note"
   | Skill_compositions -> "skill_compositions"
   | Arrived_stimuli -> "arrived_stimuli"
+  | Meter -> "meter"
 
 let of_string name =
   match List.find_opt (fun v -> String.equal (to_string v) name) all with
@@ -77,6 +80,7 @@ let all_known =
   ; Operator_note
   ; Skill_compositions
   ; Arrived_stimuli
+  ; Meter
   ]
 ;;
 
@@ -126,7 +130,10 @@ let cache_rank = function
      comes in front of an operator speaking, who stays the newest thing in the
      assembly and the newest instruction in a post-tool round. *)
   | Arrived_stimuli -> 13
-  | Operator_note -> 14
+  (* The meter changes on every request, so nothing may sit behind it but the
+     operator, who stays the newest thing in the assembly. *)
+  | Meter -> 14
+  | Operator_note -> 15
 ;;
 
 (* See the mli. [Keeper_instructions] never enters the extra-context
@@ -138,7 +145,7 @@ let injected_on_post_tool_round = function
   | Dynamic_context | Temporal_summary | Memory_os_recall | Librarian_working_context
   | Recalled_memory | Recalled_memory_status | Skill_compositions -> false
   | Keeper_instructions | Active_goals | Direct_input_source | Completion_authority | Goals_awaiting_proof
-  | Constitution_amendments | Operator_note | Arrived_stimuli -> true
+  | Constitution_amendments | Operator_note | Arrived_stimuli | Meter -> true
 ;;
 
 (* See the mli. [Keeper_instructions] never enters the extra-context assembly
@@ -147,6 +154,6 @@ let injected_on_post_tool_round = function
 let resent_when_held = function
   | Keeper_instructions | Dynamic_context | Active_goals | Direct_input_source | Constitution_amendments
   | Temporal_summary | Memory_os_recall | Librarian_working_context | Recalled_memory
-  | Skill_compositions | Arrived_stimuli -> false
+  | Skill_compositions | Arrived_stimuli | Meter -> false
   | Completion_authority | Goals_awaiting_proof | Recalled_memory_status | Operator_note -> true
 ;;

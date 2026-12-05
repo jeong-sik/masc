@@ -85,6 +85,7 @@ const BLOCK_NAMES: Readonly<Record<PromptBlockId, { readonly label: string; read
   operator_note: { label: '운영자 메모', what: '운영자가 이 Keeper 에게 남긴 메모' },
   skill_compositions: { label: 'Skill 조합', what: '이 턴의 도구에 실린 조합 Skill 이름' },
   arrived_stimuli: { label: '턴 중 도착', what: '턴이 시작된 뒤 큐에 들어온 항목. 도구 결과 뒤 라운드에만 실려요' },
+  meter: { label: '계기판', what: '이번 턴의 요청 순번, 직전 요청 크기, 토큰·비용, 경과 시간 한 줄' },
 }
 
 const MEMORY_BLOCK_IDS: ReadonlySet<PromptBlockId> = new Set([

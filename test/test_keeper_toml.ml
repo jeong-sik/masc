@@ -687,6 +687,32 @@ let test_profile_parses_voice_always_allow () =
      | Ok d ->
        check bool "voice_always_allow parses" true (d.voice_always_allow = Some true))
 
+(* [keeper.meter] is a boolean like the other switches. Absent and [false]
+   carry no meter; a value of another kind fails the load. *)
+let test_profile_parses_meter () =
+  List.iter
+    (fun (label, input, expected) ->
+       match TL.parse_toml input with
+       | Error error -> failf "%s: parse_toml: %s" label error
+       | Ok doc ->
+         (match KTP.profile_defaults_of_toml doc with
+          | Error e -> failf "%s: profile_defaults_of_toml: %s" label e
+          | Ok d -> check (option bool) label expected d.meter))
+    [ "meter = true", "[keeper]\nmeter = true\n", Some true
+    ; "meter = false", "[keeper]\nmeter = false\n", Some false
+    ; "absent", "[keeper]\nactivation_mode = \"autonomous\"\n", None
+    ]
+
+let test_profile_rejects_a_string_meter () =
+  match TL.parse_toml "[keeper]\nmeter = \"every_round\"\n" with
+  | Error error -> fail error
+  | Ok doc ->
+    (match KTP.profile_defaults_of_toml doc with
+     | Ok _ -> fail "accepted meter = \"every_round\""
+     | Error detail ->
+       check bool "names the field" true (String_util.contains_substring detail "keeper.meter");
+       check bool "names the kind" true (String_util.contains_substring detail "boolean"))
+
 let test_profile_parses_tools_masc_enabled () =
   List.iter
     (fun (label, input, expected) ->
@@ -2690,6 +2716,8 @@ let () =
             test_profile_parses_voice_always_allow;
           test_case "parses tools.masc_enabled" `Quick
             test_profile_parses_tools_masc_enabled;
+          test_case "parses meter" `Quick test_profile_parses_meter;
+          test_case "rejects a string meter" `Quick test_profile_rejects_a_string_meter;
           test_case "rejects invalid tools.native" `Quick
             test_profile_rejects_invalid_tools_native;
           test_case "rejects unknown [keeper.tools] sibling" `Quick

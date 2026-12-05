@@ -1,7 +1,7 @@
 ---
 rfc: "keeper-sees-a-meter-each-step"
 title: "Show the Keeper its own meter on every provider round"
-status: Draft
+status: Active
 created: 2026-12-06
 updated: 2026-12-06
 author: vincent
@@ -16,10 +16,10 @@ related: ["keeper-context-window-in-tokens"]
 2. 계기판은 설명만 한다. 「얼마를 넘으면 무엇을 하라」 같은 규칙·기준·알림을 붙이지 않는다(§4.4).
 3. 처음에는 Keeper 별로 켜고 끈다. 켜고 끈 Keeper 를 §5 로 견주고, 기준을 넘지 못하면 블록과 설정을 함께 지운다.
 4. 판정 기준(운영자, 2026-12-06): 완료 과제당 입력 토큰 중앙값이 10% 이상 줄고 검증 통과율이 떨어지지 않으면 남긴다. 그 밖이면 지운다.
-5. 실험 방식(운영자, 2026-12-06): 운영 Keeper 를 모델 등급별로 짝지어 한쪽만 켜고 7일 견준다. 최상위 등급과 하위 등급은 따로 판정한다.
+5. 실험 방식(운영자, 2026-12-06): 운영 Keeper 를 짝지어 한쪽만 켜고 7일 견준다. 실험은 최상위 등급 모델이 Agent Core 레인에서 도는 Keeper 가 생길 때까지 미룬다(운영자, 2026-12-06). 계기판은 Agent Core 시도에서만 붙는데(§3), 지금 최상위 등급 Keeper 는 모두 공식 클라이언트 레인이다. 구현은 병합하되 어느 Keeper 에도 켜지 않는다.
 6. 요청별 사용량을 내지 않는 레인(운영자, 2026-12-06): 아는 칸만 싣고 모르는 칸은 「모름」으로 적는다. 레인별로 끄는 설정은 두지 않는다.
 7. 누적 범위(운영자, 2026-12-06): 이번 Keeper 턴 하나다.
-8. 붙는 단계(운영자, 2026-12-06): 최상위 등급 레인 Keeper 는 매 provider 요청, 하위 등급 레인 Keeper 는 턴의 첫 요청에만 붙인다(§3 의 task-514, §4.3).
+8. 붙는 단계(운영자, 2026-12-06): 켠 Keeper 는 Agent Core 시도의 매 provider 요청에 붙인다. 하위 등급 레인에는 켜지 않는다(§3 의 task-514). 처음 정한 「하위 등급은 첫 요청에만」은 지웠다. 누적 범위가 이번 턴이라(7) 첫 요청의 계기판은 늘 `round 1 · this turn 0 in / 0 out · $0.00 · 0s` 였다.
 
 ## 2. 왜
 
@@ -34,6 +34,7 @@ related: ["keeper-context-window-in-tokens"]
 - 추가 컨텍스트는 요청 맨 뒤의 User 역할 메시지로 실린다(agent_core `Agent_turn.context_message`). 도구 결과 뒤 요청에 상태를 다시 붙이면 모델이 「또 누가 말했다」로 읽는다. DeepSeek·GLM 도구 루프가 그 상태에 매 단계 다시 답한 기록이 있어서(task-514, 2026-08-24), 시계(`Temporal_summary`) 같은 상태 블록은 첫 요청에만 싣는다. 매 요청 실리는 블록은 승인 상관키(`Completion_authority`)처럼 없으면 판단이 틀어지는 것들이다.
 - 요청별 토큰·비용은 `Cost_ledger` 행이다. 행의 범위(`Runtime_usage_scope`)는 요청 하나, 공식 클라이언트 턴 하나, 대화 누적으로 갈리고, 범위가 다른 행은 더하면 안 된다. 사용량을 내지 않는 런타임은 `Usage_missing` 이다.
 - 다음 요청 크기 예측은 `Keeper_next_request_forecast` 에 있다.
+- `before_turn_params` 는 Agent Core 시도에서만 요청마다 돈다. 공식 클라이언트(Claude Code·Codex·ACP·Antigravity)는 조립된 컨텍스트를 한 번 받아 자기 도구 루프를 돌리고, 사용량도 자기 범위로 낸다(`Runtime_execution.usage_report`: `Each_agent_core_response` 와 `Client_usage_stream`). 그래서 공식 클라이언트 레인에는 계기판이 붙지 않는다.
 - 명령 시간은 이미 모델이 정한다(`Execute` 의 `timeout_sec`·`run_in_background`). 이 RFC 는 그 부분을 건드리지 않는다.
 - 창 크기는 숫자로 정하지 않고, 기억 정리는 Librarian 이 한다(`RFC-keeper-context-window-in-tokens` §1). 이 RFC 는 그 설계를 바꾸지 않는다.
 
@@ -47,27 +48,24 @@ meter: round 7 · last request 41,200 input tokens (cache 88%) · this turn 212,
 
 | 칸 | 값 | 출처 |
 |---|---|---|
-| round | 이번 Keeper 턴의 provider 요청 순번 | `before_turn_params` 의 `turn` |
-| last request | 직전 요청의 입력 토큰과 캐시 몫. 첫 요청이면 칸을 뺀다 | 요청 범위 `Cost_ledger` 행 또는 `Keeper_agent_prompt_metrics` 의 실측값 |
-| this turn | 이번 턴 입력·출력 토큰 합 | 요청 범위 행의 합. 런타임이 누적 범위만 내면 그 마지막 값. 범위를 섞지 않는다 |
-| 비용 | 이번 턴 `cost_usd` 합 | `Usage_reported` 일 때만. `Usage_missing` 이 하나라도 있으면 비용 칸을 「모름」으로 쓰고 0 으로 채우지 않는다 |
+| round | 이번 Keeper 턴의 provider 요청 순번 | 이번 턴에 받은 응답 수 + 1. `before_turn_params` 의 `turn` 은 Keeper 턴이 바뀌어도 이어 세서 쓰지 않는다 |
+| last request | 직전 요청의 입력 토큰과 캐시 몫. 첫 요청이면 칸을 뺀다. 런타임이 캐시 수를 내지 않으면 「모름」 | Agent Core 응답마다 받는 요청 범위 사용량(턴 지출이 기록하는 것과 같은 값) |
+| this turn | 이번 턴 입력·출력 토큰 합 | 같은 요청 범위 값을 agent_core `Agent_turn.accumulate_usage` 로 더한다. 사용량 없는 응답 수를 함께 적는다 |
+| 비용 | 이번 턴 비용 합 | 가격 공백(`pricing_gap`)이나 사용량 없는 응답이 하나라도 있으면 「모름」으로 쓰고 0 으로 채우지 않는다 |
 | 경과 | Keeper 턴 시작부터 | 단조 시계 |
 
 창 대비 비율(%)은 싣지 않는다. 창 크기를 숫자로 정하지 않는 설계(`RFC-keeper-context-window-in-tokens` §1.1)와 부딪치고, 모르는 값을 기본값으로 채우게 된다.
 
 ### 4.2 붙는 자리
 
-- `Prompt_block_id` 에 `Meter` 를 더하고, `before_turn_params` 가 추가 시스템 컨텍스트 맨 끝에 붙인다. 블록 종류로는 도구 결과 뒤 요청에 실릴 수 있게 선언한다(`injected_on_post_tool_round Meter = true`). 실제로 도구 결과 뒤에 붙일지는 Keeper 설정이 정한다(§4.3).
+- `Prompt_block_id` 에 `Meter` 를 더하고, `before_turn_params` 가 추가 시스템 컨텍스트 맨 끝(운영자 메모 바로 앞)에 붙인다. 도구 결과 뒤 요청에도 실린다(`injected_on_post_tool_round Meter = true`).
 - 다른 블록처럼 `record_block` 으로 receipt 에 남는다.
 - 맨 끝에 붙여 앞부분의 캐시 접두사를 바꾸지 않는다. 바뀌는 것은 한 줄뿐이다.
 
 ### 4.3 켜고 끄기
 
-- Keeper TOML 의 `[keeper] meter` 로 정한다. 값은 닫힌 두 가지다.
-  - `"every_round"`: 매 provider 요청에 붙인다. 최상위 등급 레인 Keeper 에 쓴다.
-  - `"first_round"`: 턴의 첫 요청에만 붙인다. 하위 등급 레인 Keeper 에 쓴다(task-514).
-  - 키가 없으면 붙이지 않는다. 그 밖의 값은 설정 오류로 거절한다.
-- 실험 동안만 두는 설정이다. §5 판정 뒤에는 등급별로 남길 값만 기본으로 굳히고 설정을 지우거나, 블록과 설정을 함께 지운다.
+- Keeper TOML 의 `[keeper] meter = true` 로 켠다. 없거나 `false` 면 붙이지 않는다. 불 값이 아니면 다른 타입 키처럼 읽기가 실패한다.
+- 실험 동안만 두는 설정이다. §5 판정 뒤에는 기본으로 굳히고 설정을 지우거나, 블록과 설정을 함께 지운다.
 
 ### 4.4 붙이지 않는 것
 
@@ -96,7 +94,8 @@ meter: round 7 · last request 41,200 input tokens (cache 88%) · this turn 212,
 ## 7. 위험
 
 - 요청마다 수십 토큰이 늘어난다.
-- 매 요청 모드에서 모델이 계기판 줄에 매번 답할 수 있다(task-514 와 같은 꼴). 최상위 등급에만 쓰고, §5 에서 요청 수와 턴 길이가 늘었는지 본다.
+- 모델이 계기판 줄에 매 요청 답할 수 있다(task-514 와 같은 꼴). 최상위 등급에만 켜고, §5 에서 요청 수와 턴 길이가 늘었는지 본다.
+- 서명된 thinking 을 쓰는 Anthropic 레인은 요청의 컨텍스트를 다음 요청의 기록에 남긴다(agent_core `Agent_turn.context_message` 주석). 그 레인에서는 지난 계기판 줄이 기록에 쌓인다. 줄 하나는 약 150 B 다.
 - 비용을 본 약한 모델이 일을 일찍 끝낼 수 있다. §5 의 통과율로 잡는다.
 - 범위가 다른 사용량을 더하면 틀린 숫자가 나간다. §4.1 의 범위 규칙을 시험으로 고정한다.
 
@@ -108,6 +107,7 @@ meter: round 7 · last request 41,200 input tokens (cache 88%) · this turn 212,
 
 ## 9. 정한 질문
 
-- 요청별 사용량을 내지 않는 레인: §1.6.
+- 요청별 사용량을 내지 않는 레인: §1.6. 공식 클라이언트 레인에는 붙지 않는다(§3).
+- 붙는 단계: §1.8.
 - 누적 범위: §1.7.
 - 켜고 끈 쪽을 나누는 법: §1.5. 같은 과제 묶음 재생은 이 실험 결과가 애매할 때 따로 다룬다.

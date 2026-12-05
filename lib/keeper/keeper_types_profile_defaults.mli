@@ -47,6 +47,10 @@ type keeper_profile_defaults = {
           so unlike [skill_names] this is a plain list. The capability
           surface drops the descriptor entirely: the tool is neither listed
           to the model nor present in the turn's dispatch bundle. *)
+  meter : bool option;
+      (** [Some true] puts the Keeper's meter line ({!Prompt_block_id.Meter})
+          on every Agent Core request of its turns. [None] and [Some false]
+          carry none. *)
   (* Keeper runtime assignment lives in runtime.toml [[runtime.assignments]]. *)
   agent_core_env : (string * string) list;
 }

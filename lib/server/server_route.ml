@@ -4,9 +4,9 @@
 module Wrappers = struct
   type state = Mcp_server.server_state
 
-  let with_public_read = Server_auth_gate_wrappers.with_public_read
-  let with_public_read_open_when_strict =
-    Server_auth_gate_wrappers.with_public_read_open_when_strict
+  let with_ready_read_signed_in = Server_auth_gate_wrappers.with_ready_read_signed_in
+  let with_ready_read_anyone =
+    Server_auth_gate_wrappers.with_ready_read_anyone
   let with_read_auth = Server_auth_gate_wrappers.with_read_auth
   let with_permission_auth = Server_auth_gate_wrappers.with_permission_auth
   let with_token_permission_auth = Server_auth_gate_wrappers.with_token_permission_auth

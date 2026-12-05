@@ -265,7 +265,6 @@ running 수 하나는 동작이 바뀌어요.
 - `specs/keeper-state-machine/KeeperStateMachine_TTrace_1789776758.{tla,bin}`
 - `test/test_keeper_state_machine_tla_correspondence.ml`
 - `test/test_keeper_phase_drift_contract.ml` 이 TLA+ 를 가리키는 곳(`:8`, `:26`, `:40`)
-- `specs/keeper-state-machine/KeeperDwellMonotone.tla` 의 phase 집합에 있는 `"Failing"`(`:84`)
 - 1.6 의 죽은 코드
 - `keeper_invariant_check` 는 열린 질문 2 로 정해요.
 
@@ -309,7 +308,7 @@ Native Stack 하나로 만들어요. 맨 위 PR 하나로 같이 병합해요.
 | 1 | 실패 관측을 둘로 나눈다. 채팅 turn 실패를 적는다. interrupt 는 실패 횟수에서 뺀다. 건강 계산 함수를 만들고 `health`·`failing_since`·`last_failure` 를 계산값으로 바꾼다. | 아래 시험 세 개 |
 | 2 | #56587·#56588 이 병합된 뒤에 시작한다. Rocq 정의와 정리(3.5), `Keeper_state_machine` 에서 `Failing`·건강 조건·event·`failing_since`·죽은 코드를 지운다. 다섯 곳을 3.4 대로 바꾼다. 관련 시험을 고치고 TLA+ 대응 시험을 지운다. | `bash proofs/verify.sh`, 맨 위 head 의 type-check |
 | 3 | 대시보드에서 phase `failing` 과 세 조건을 지운다(`'failing'` 이 나오는 파일 22개). TUI 의 phase decode 를 고친다. | `dashboard` 검사, TUI 시험 |
-| 4 | TLA+ 파일을 지우고 `specs/INDEX.md` 와 `KeeperDwellMonotone.tla` 를 고친다. | `rg KeeperStateMachine` 결과가 비어 있다 |
+| 4 | TLA+ 파일을 지우고 `specs/INDEX.md` 를 고친다. | `rg KeeperStateMachine` 결과가 비어 있다 |
 
 - 1층은 #56587·#56588 과 겹치는 파일이 없어요. 그래서 먼저 시작해요.
 

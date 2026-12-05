@@ -5,7 +5,7 @@ Edit the generator, not this file. Re-run: scripts/gen-tla-index.sh > specs/INDE
 
 # TLA+ Spec Index
 
-Generated: 2026-12-03T05:09:58Z (HEAD: 18baf09)
+Generated: 2026-12-05T18:10:12Z (HEAD: 0164e1a205a)
 
 Source of truth: `specs/`. Run `scripts/gen-tla-index.sh > specs/INDEX.md` to refresh.
 
@@ -13,12 +13,12 @@ Source of truth: `specs/`. Run `scripts/gen-tla-index.sh > specs/INDEX.md` to re
 
 | Metric | Value |
 |--------|-------|
-| Total .tla files | 38 |
-| Manual specs | 38 |
+| Total .tla files | 37 |
+| Manual specs | 37 |
 | TTrace (auto-generated) | 0 |
 | Directories | 8 |
-| Total .cfg files | 234 |
-| Buggy .cfg (bug-model pair) | 173 |
+| Total .cfg files | 232 |
+| Buggy .cfg (bug-model pair) | 172 |
 
 `kind` column: **manual** = hand-authored spec; **ttrace** = TLC counterexample export (`*TTrace*` or trace marker in header). `cfg`/`buggy` columns count companion `.cfg` files. `invariants/properties` lists names per cfg label (`clean=...`, `buggy=...`). `source hash` is the tracked `.tla` blob fingerprint.
 
@@ -65,12 +65,11 @@ Source of truth: `specs/`. Run `scripts/gen-tla-index.sh > specs/INDEX.md` to re
 | SSEBroadcastBlock.tla | SSEBroadcastBlock | manual | 2 | 1 | clean={inv:TypeOK, inv:NoPermanentBlock} buggy={inv:TypeOK, inv:NoPermanentBlock} | baa8b016ef40 |
 | SlotScheduler.tla | SlotScheduler | manual | 2 | 1 | clean={inv:TypeOK, inv:MutualExclusion, inv:NeverStuck} buggy={inv:TypeOK, inv:NeverStuck} | 71a2d144944a |
 
-### specs/keeper-state-machine (6 specs)
+### specs/keeper-state-machine (5 specs)
 
 | File | Module | Kind | cfg | buggy | Invariants / Properties | Source Hash |
 |------|--------|------|-----|-------|-------------------------|---------------|
 | KeeperBacklogPreemption.tla | KeeperBacklogPreemption | manual | 5 | 4 | clean={inv:TypeOK, inv:RowsFromCalls, inv:TurnsFollowOutsideCauses} buggy={inv:TypeOK, inv:RowsFromCalls, inv:TurnsFollowOutsideCauses} direct-buggy={inv:TypeOK, inv:RowsFromCalls, inv:TurnsFollowOutsideCauses} receipt-buggy={inv:TypeOK, inv:RowsFromCalls, inv:TurnsFollowOutsideCauses} successor-buggy={inv:TypeOK, inv:RowsFromCalls, inv:TurnsFollowOutsideCauses} | e82fbfd1a1ff |
-| KeeperDwellMonotone.tla | KeeperDwellMonotone | manual | 2 | 1 | clean={inv:Safety} buggy={inv:DwellNonNegative} | c3ca12de1a56 |
 | KeeperEventQueue.tla | KeeperEventQueue | manual | 2 | 1 | clean={inv:TypeOK, inv:SafetyInvariant} buggy={inv:TypeOK, inv:SafetyInvariant} | cf9b1da37ed0 |
 | KeeperHeartbeat.tla | KeeperHeartbeat | manual | 2 | 1 | clean={inv:TypeOK, inv:SafetyInvariant} buggy={inv:TypeOK, inv:SafetyInvariant} | e49ab9eadd9f |
 | KeeperHitlDeferred.tla | KeeperHitlDeferred | manual | 6 | 5 | clean={inv:Safety, prop:UnrelatedLaneKeepsProgressing, prop:ResolutionEventuallyConsumed} blocking-buggy={inv:DeferredImmediately} consume-buggy={inv:ResolutionConsumedAtMostOnce} early-signal-buggy={inv:WakeAfterDurableEnqueue} restart-buggy={prop:ResolutionEventuallyConsumed} wake-buggy={inv:ResolutionWakesOriginOnly} | bfceede02283 |

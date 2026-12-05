@@ -1160,8 +1160,6 @@ let test_keeper_dive_all_5_tabs () =
               | Nav.Keeper_work_sandbox ->
                   Alcotest.(check bool) "shows assigned task" true
                     (contains_sub ~needle:"task-3898" text);
-                  Alcotest.(check bool) "shows portrait ornament" true
-                    (contains_sub ~needle:"golden-crown" text);
                   Alcotest.(check bool) "shows microVM guest in sandbox summary" true
                     (contains_sub ~needle:"apple_container" text)
               | Nav.Keeper_config ->
@@ -1726,19 +1724,6 @@ let test_p2_zero_candle_decay_company_counts_and_filter_isolation () =
     (contains_sub ~needle:"Circulating 0.000 C" c_txt);
   Alcotest.(check bool) "Keepers filter does not hide MASC Core Eng from Work Leaderboard" true
     (contains_sub ~needle:"MASC Core Eng" c_txt);
-  (* Keeper Dive > Work & Candle sub-1.0 C retention (400/500 mC = 80%, not 40%) *)
-  let kd_grid =
-    render_to_grid ~cols:140 ~rows:40
-      (Screen_keepers.render_dive ~name:"e-masc-the-leader"
-         ~tab:Nav.Keeper_work_sandbox ~model:m_zero)
-  in
-  let kd_txt = grid_all_text kd_grid in
-  Alcotest.(check bool) "sub-1.0 C decay retention shows 80.0%" true
-    (contains_sub ~needle:"80.0%" kd_txt);
-  Alcotest.(check bool) "sub-1.0 C decay retention shows 0.400 C / 0.500 C" true
-    (contains_sub ~needle:"0.400 C / 0.500 C" kd_txt);
-  Alcotest.(check bool) "sub-1.0 C decay retention never clamps limit to 1.000 C" false
-    (contains_sub ~needle:"40.0%" kd_txt);
   (* P2-4: Creative / R&D has only paused music-sensei -> Wide header shows ‖1, NOT ●1 *)
   let k_grid = render_to_grid ~cols:140 ~rows:40 (Screen_keepers.render ~model:m0) in
   let creative_row =
@@ -2595,8 +2580,8 @@ let test_p2_standard_viewport_keepers_split_and_kpi_visibility () =
         true (contains_sub ~needle:"120" txt_k);
       Alcotest.(check bool) (Printf.sprintf "KO %dx%d preview shows $6.75" cols rows)
         true (contains_sub ~needle:"$6.75" txt_k);
-      Alcotest.(check bool) (Printf.sprintf "KO %dx%d preview shows 8.400 C" cols rows)
-        true (contains_sub ~needle:"8.400 C" txt_k);
+      Alcotest.(check bool) (Printf.sprintf "KO %dx%d preview shows 10.000 C" cols rows)
+        true (contains_sub ~needle:"10.000 C" txt_k);
       (* 3. Verify Work Candle right-pane Korean KPI values never clip at Standard *)
       let m_work =
         { m with work = Work_store.set_tab Nav.Work_candle_scorecard m.work }

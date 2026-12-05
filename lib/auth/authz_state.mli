@@ -64,6 +64,8 @@ type t = private
   ; runtimes : Authz_runtime_state.t  (** Plan D1. *)
   ; keepers : Authz_keeper_state.t  (** Plan D1-5. *)
   ; purges : Authz_purge_state.t  (** Plan S1b-3c. *)
+  ; permission_sets : Authz_permission_set_state.t
+        (** RFC a-person-is-narrowed-inside-their-role, L2. *)
   ; revocation_pending : held list
         (** The reductions whose intent the external store gave up (design
             8.3). No record adds one: the writer zone does, from the store
@@ -233,6 +235,9 @@ type refusal =
   | Keeper of Authz_keeper_state.refusal
   | Purge_unreadable of Authz_purge_event.error
   | Purge of Authz_purge_state.refusal
+  | Permission_set_unreadable of Authz_permission_set_event.error
+  | Permission_set_attachment_unreadable of Authz_permission_set_attachment_event.error
+  | Permission_set of Authz_permission_set_state.refusal
 
 val refusal_to_string : refusal -> string
 

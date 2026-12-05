@@ -76,6 +76,9 @@ let state_status = function
   | S.Keeper_unreadable _
   | S.Keeper _
   | S.Purge_unreadable _
+  | S.Permission_set_unreadable _
+  | S.Permission_set_attachment_unreadable _
+  | S.Permission_set _
   | S.Purge _ -> R.Internal_error_500
 ;;
 

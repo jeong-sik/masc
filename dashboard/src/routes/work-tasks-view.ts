@@ -5,7 +5,7 @@
 // tab reads that `view` back. Both sides take the name from here, so a link
 // cannot name a filter the tab does not open.
 
-import { WORK_TASKS_PATH } from './router'
+import { ROUTE } from './paths'
 
 /** The filters a route may name. The tab's other filters are chosen in the
  *  tab only. */
@@ -15,7 +15,7 @@ export type RoutedTaskFilter = (typeof ROUTED_TASK_FILTERS)[number]
 
 /** The route that opens Work > Tasks on `filter`. */
 export function tasksRouteForFilter(filter: RoutedTaskFilter): string {
-  return `${WORK_TASKS_PATH}?view=${filter}`
+  return `${ROUTE.workTasks}?view=${filter}`
 }
 
 /** The filter a route's `view` names, or null when it names none of them. */

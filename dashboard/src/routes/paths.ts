@@ -1,0 +1,68 @@
+// Every static route path of the Dashboard, spelled once.
+//
+// The router's navigation tables, its legacy redirects and its resolver read
+// these, and so does any screen that links to a route. A path that is spelled
+// in one place cannot drift between the table that defines a route and the
+// link that opens it.
+
+export const ROUTE = {
+  pulse: '/pulse',
+  workGoals: '/work/goals',
+  workTasks: '/work/tasks',
+  workInbox: '/work/inbox',
+  workMusic: '/work/music',
+  workCandle: '/work/candle',
+  knowledgeBoard: '/knowledge/board',
+  knowledgeWiki: '/knowledge/wiki',
+  knowledgeArtifacts: '/knowledge/artifacts',
+  knowledgeMemory: '/knowledge/memory',
+  keepers: '/keepers',
+  runtimeQuotas: '/runtime/quotas',
+  runtimeEfficiency: '/runtime/efficiency',
+  runtimeLanes: '/runtime/lanes',
+  runtimeConfig: '/runtime/config',
+  runtimeTools: '/runtime/tools',
+  runtimePrompts: '/runtime/prompts',
+  runtimeAddons: '/runtime/addons',
+  infraSandboxes: '/infra/sandboxes',
+  infraRepos: '/infra/repos',
+  infraLogs: '/infra/logs',
+  settings: '/settings',
+  account: '/account',
+  accountProfile: '/account/profile',
+  accountPats: '/account/pats',
+  accountMembers: '/account/members',
+  accountInvites: '/account/invites',
+  accountAllowlist: '/account/allowlist',
+} as const
+
+export type StaticRoutePath = (typeof ROUTE)[keyof typeof ROUTE]
+
+/** The tabs of one Keeper's page, in the order the page shows them. */
+export const KEEPER_ENTITY_TABS = [
+  'chat',
+  'memory',
+  'portrait-candle',
+  'work-sandbox',
+  'files',
+  'config',
+  'prompt',
+] as const
+
+export type KeeperEntityTab = (typeof KEEPER_ENTITY_TABS)[number]
+
+/** The path of one entity under a tab that lists such entities: a Goal, a
+ *  Task, a Board post, a Wiki page, an attached Add-on. */
+export function entityPath(tabPath: string, entityId: string): string {
+  return `${tabPath}/${encodeURIComponent(entityId)}`
+}
+
+/** The path of one Keeper's tab. */
+export function keeperPath(name: string, tab: KeeperEntityTab): string {
+  return `${ROUTE.keepers}/${encodeURIComponent(name)}/${tab}`
+}
+
+/** The path of one Settings section. */
+export function settingsSectionPath(section: string): string {
+  return `${ROUTE.settings}/${encodeURIComponent(section)}`
+}

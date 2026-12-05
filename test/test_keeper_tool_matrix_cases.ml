@@ -810,6 +810,10 @@ let run_case sw ~proc_mgr ~fs ~net ~mono_clock clock
 	    ]
 	  in
 	  let base_path = Generic.temp_dir "keeper-tool-matrix-" in
+  (* The runner is a test_ executable, so the #9921 guard
+     (Fs_compat_base_io.test_exec_home_guard) refuses every write under
+     HOME. HOME is an empty folder next to the base path, not the base path. *)
+  let case_home = Generic.temp_dir "keeper-tool-matrix-home-" in
   Unix.putenv "MASC_BASE_PATH" base_path;
   let result =
     Fun.protect
@@ -819,7 +823,7 @@ let run_case sw ~proc_mgr ~fs ~net ~mono_clock clock
           saved_env;
         restore_env "HOME" saved_home)
       (fun () ->
-        Unix.putenv "HOME" base_path;
+        Unix.putenv "HOME" case_home;
         unsetenv "DEEPSEEK_API_KEY";
         Eio_context.with_turn_switch sw @@ fun () ->
         try
@@ -852,6 +856,12 @@ let run_case sw ~proc_mgr ~fs ~net ~mono_clock clock
               case.init_mode
           in
           Fun.protect ~finally:fixture.cleanup @@ fun () ->
+          (* A Docker case starts a persistent container named for the temp
+             base path; the case removes it before the fixture goes. *)
+          Masc_test_deps.with_fixture_sandbox
+            ~config:fixture.config
+            ~meta:fixture.meta
+          @@ fun () ->
           case.prepare fixture;
           let args = case.arguments fixture schema in
           match find_tool fixture schema.Masc_domain.name with

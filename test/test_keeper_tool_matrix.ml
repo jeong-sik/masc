@@ -64,14 +64,14 @@ let tool_case_timeout_sec () =
 let runner_path () =
   let exe_dir = Filename.dirname Sys.executable_name in
   let candidate =
-    Filename.concat exe_dir "keeper_tool_matrix_case_runner.exe"
+    Filename.concat exe_dir "test_keeper_tool_matrix_case_runner.exe"
   in
   if Sys.file_exists candidate then
     candidate
   else
     failwith
       (Printf.sprintf
-         "keeper_tool_matrix_case_runner.exe not found next to test executable (%s)"
+         "test_keeper_tool_matrix_case_runner.exe not found next to test executable (%s)"
          exe_dir)
 
 let find_result_line output =
@@ -230,14 +230,23 @@ let run_tool_case_process tool_name =
   let cleanup_dir path =
     if Sys.file_exists path then Cases.cleanup_dir path
   in
+  (* The child is a test_ executable, so the #9921 guard
+     (Fs_compat_base_io.test_exec_home_guard) refuses its writes under HOME.
+     Cases make their base path under TMPDIR, so HOME and TMPDIR are
+     sibling folders of [tmp_root]. Each case then sets its own HOME
+     (Test_keeper_tool_matrix_cases.run_case). *)
+  let child_home = Filename.concat tmp_root "home" in
+  let child_tmp = Filename.concat tmp_root "tmp" in
+  Unix.mkdir child_home 0o700;
+  Unix.mkdir child_tmp 0o700;
   let env =
     env_array
       ~unset:isolated_child_env_unset
       [
-        ("TMPDIR", tmp_root);
-        ("TEMP", tmp_root);
-        ("TMP", tmp_root);
-        ("HOME", tmp_root);
+        ("TMPDIR", child_tmp);
+        ("TEMP", child_tmp);
+        ("TMP", child_tmp);
+        ("HOME", child_home);
         ("XDG_CONFIG_HOME", Filename.concat tmp_root "xdg-config");
         ("XDG_CACHE_HOME", Filename.concat tmp_root "xdg-cache");
       ]
@@ -422,7 +431,14 @@ let selected_schemas () =
       |> List.filter (fun (schema : Masc_domain.tool_schema) ->
              List.mem schema.name requested)
 
-(* Forced only by a sandbox case in the sequential, non-Eio parent runner.
+(* The child is a test_ executable, so Keeper_sandbox_runtime_setup refuses
+   its Docker cases unless the run allows the real daemon with
+   MASC_TEST_ALLOW_REAL_DOCKER=1. The full CI lane sets it, and a minimal run
+   sets it because scripts/ci/targeted_suites.py finds that name in this file.
+   Each case removes the containers it started
+   (Test_keeper_tool_matrix_cases.run_case).
+
+   Forced only by a sandbox case in the sequential, non-Eio parent runner.
    Listing/filtering tests does not build an image. Lazy also caches failure. *)
 let sandbox_image_preparation =
   lazy (

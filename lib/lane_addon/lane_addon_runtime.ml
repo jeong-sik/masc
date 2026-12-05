@@ -4771,7 +4771,10 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
   let* (result,changed),removal=Eio.Mutex.use_ro m.configuration_mutex (fun () ->
     let snapshot = offload (fun () -> Lane_addon_config.load ~packages:(carried_packages m) ~workspace:m.base_path ~directory) in
     let rec desired_visibility visiting (d : Lane_addon_config.declaration) =
-      if List.mem d.id visiting then Error "Lane output connection cycle"
+      if List.mem d.id visiting
+      (* The members are named for the same reason the missing installation
+         is below: the declaration that reports the cycle may stand outside it. *)
+      then Error ("Lane output connection cycle: " ^ String.concat " -> " (List.rev (d.id :: visiting)))
       else binding_visibility m ~access:Lane_addon_sources.Operator_configuration
         ~resolve_visibility:(fun id ->
           match List.filter (fun (candidate : Lane_addon_config.declaration) -> String.equal candidate.id id)

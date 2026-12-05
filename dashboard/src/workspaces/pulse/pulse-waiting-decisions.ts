@@ -36,10 +36,11 @@ import type {
   PendingVerificationItem,
 } from '../../shell/shell-state'
 import type { PulseAttentionItem } from './types'
+import { ROUTE } from '../../routes/paths'
 
 const MS_PER_SECOND = 1000
-const INBOX_ROUTE = '/work/inbox'
-const TASKS_ROUTE = '/work/tasks'
+const INBOX_ROUTE = ROUTE.workInbox
+const TASKS_ROUTE = ROUTE.workTasks
 
 function secondsOf(ms: number | null): number | null {
   return ms === null ? null : ms / MS_PER_SECOND

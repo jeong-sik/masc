@@ -72,6 +72,7 @@ import {
   type PublishedArtifactItem,
   type WorkspaceViewProps,
 } from './types'
+import { ROUTE, entityPath } from '../../routes/paths'
 
 import { readPublishedArtifactsList, type ArtifactListBundle } from './artifact-observations'
 
@@ -1044,12 +1045,12 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                 SHA-256: ${doc.artifact.sha256 || '없음'}
               </span>
               ${doc.artifact.goalId && html`
-                <button type="button" class="btn-ghost kn-btn-compact" onClick=${() => props.onNavigate(`/work/goals/${encodeURIComponent(doc.artifact.goalId!)}`)}>
+                <button type="button" class="btn-ghost kn-btn-compact" onClick=${() => props.onNavigate(entityPath(ROUTE.workGoals, doc.artifact.goalId!))}>
                   Goal: ${doc.artifact.goalId} →
                 </button>
               `}
               ${doc.artifact.taskId && html`
-                <button type="button" class="btn-ghost kn-btn-compact" onClick=${() => props.onNavigate(`/work/tasks/${encodeURIComponent(doc.artifact.taskId!)}`)}>
+                <button type="button" class="btn-ghost kn-btn-compact" onClick=${() => props.onNavigate(entityPath(ROUTE.workTasks, doc.artifact.taskId!))}>
                   Task: ${doc.artifact.taskId} →
                 </button>
               `}

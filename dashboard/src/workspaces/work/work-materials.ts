@@ -20,6 +20,7 @@ import {
 import { asSafeInt, isRecord, type PublishedArtifactItem } from '../knowledge/types'
 import { readWorkspacePrecondition } from './types'
 import './work-materials.css'
+import { ROUTE, entityPath } from '../../routes/paths'
 
 type MaterialTarget = { readonly kind: 'goal' | 'task'; readonly id: string }
 type Publication = 'idle' | 'publishing' | 'unconfirmed'
@@ -36,7 +37,7 @@ function MaterialPreview({ artifact, onNavigate }: {
     { kind: 'loading' } | { kind: 'ready'; content: string } | { kind: 'failed' }
   >({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
-  const route = `/knowledge/artifacts/${encodeURIComponent(artifact.id)}`
+  const route = entityPath(ROUTE.knowledgeArtifacts, artifact.id)
   useEffect(() => {
     if (artifact.format !== 'markdown') return undefined
     setRead({ kind: 'loading' })

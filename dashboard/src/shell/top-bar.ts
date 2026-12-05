@@ -172,7 +172,7 @@ function AccountWorkspaceSwitcher(): VNode {
         pushShellToast('로그아웃되었습니다.', 'info')
         await bootstrapAuthSession()
         setOpen(false)
-        navigate('/account')
+        navigate(ROUTE.account)
       }
     } finally {
       setSigningOut(false)
@@ -226,7 +226,7 @@ function AccountWorkspaceSwitcher(): VNode {
                   type="button"
                   class="ap-popover-item"
                   role="menuitem"
-                  onClick=${() => { setOpen(false); navigate('/account/profile') }}
+                  onClick=${() => { setOpen(false); navigate(ROUTE.accountProfile) }}
                 >
                   Profile & Sessions
                 </button>
@@ -235,7 +235,7 @@ function AccountWorkspaceSwitcher(): VNode {
                     type="button"
                     class="ap-popover-item"
                     role="menuitem"
-                    onClick=${() => { setOpen(false); navigate('/account/pats') }}
+                    onClick=${() => { setOpen(false); navigate(ROUTE.accountPats) }}
                   >
                     Personal Access Tokens (PATs)
                   </button>
@@ -260,7 +260,7 @@ function AccountWorkspaceSwitcher(): VNode {
                   type="button"
                   class="btn-ghost ap-w-full"
                   data-testid="switcher-local-login-btn"
-                  onClick=${() => { setOpen(false); navigate('/account') }}
+                  onClick=${() => { setOpen(false); navigate(ROUTE.account) }}
                 >
                   Local Operator Sign-In →
                 </button>
@@ -316,7 +316,7 @@ function AccountWorkspaceSwitcher(): VNode {
               <button
                 type="button"
                 class="ap-popover-item ap-popover-foot-action"
-                onClick=${() => { setOpen(false); navigate('/account') }}
+                onClick=${() => { setOpen(false); navigate(ROUTE.account) }}
               >
                 ${session.kind === 'signed_out'
                   ? 'Open Sign-In Gate →'
@@ -445,6 +445,7 @@ function ProvenancePill(): VNode {
 }
 
 import { useMusicInstallation } from '../api/music'
+import { ROUTE, entityPath, keeperPath } from '../routes/paths'
 
 export function TopBar(): VNode {
   const music = useMusicInstallation(true)
@@ -468,7 +469,7 @@ export function TopBar(): VNode {
     ? KEEPER_ENTITY_TABS.map((tab) => ({
         id: tab,
         label: KEEPER_ENTITY_TAB_LABELS[tab],
-        path: `/keepers/${encodeURIComponent(route.entityId!)}/${tab}`,
+        path: keeperPath(route.entityId!, tab),
         active: route.entityTab === tab,
         access: 'member' as const,
         locked: false,
@@ -564,7 +565,7 @@ export function TopBar(): VNode {
             <div class="ap-addon-group" data-addon-category=${group.category} role="group" aria-label=${`Add-on 묶음: ${group.label}`}>
               <span class="ap-addon-group-label" aria-hidden="true">${group.label}</span>
               ${group.entries.map((entry) => {
-                const path = `/runtime/addons/${encodeURIComponent(entry.installationId)}`
+                const path = entityPath(ROUTE.runtimeAddons, entry.installationId)
                 const active = route.entityId === entry.installationId
                 return html`
                   <a
@@ -649,7 +650,7 @@ export function TopBar(): VNode {
             title=${`${diskPressure.detail} — 클릭하여 스토리지 상세 보기`}
             data-testid="topbar-disk-pressure-pill"
             data-disk-level=${diskPressure.level}
-            onClick=${() => navigate('/infra/sandboxes')}
+            onClick=${() => navigate(ROUTE.infraSandboxes)}
           >
             <span aria-hidden="true">⚠</span>
             <span class="ap-pill-label tnum">${diskPressure.label}</span>
@@ -666,7 +667,7 @@ export function TopBar(): VNode {
             aria-label=${`Inbox (${pendingLabel})`}
             title=${`Inbox (${pendingLabel})`}
             data-testid="inbox-pill"
-            onClick=${() => navigate('/work/inbox')}
+            onClick=${() => navigate(ROUTE.workInbox)}
           >
             <${ShellIcon} name="inbox" size=${13} />
             <span class="ap-pill-label">Inbox</span>

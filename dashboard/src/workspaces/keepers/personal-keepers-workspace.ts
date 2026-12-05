@@ -54,6 +54,7 @@ import {
   type PersonalProviderAccountsData,
   type PersonalRuntimeOption,
 } from './personal-keepers-wire'
+import { ROUTE, keeperPath } from '../../routes/paths'
 
 export interface PersonalKeepersWorkspaceProps extends WorkspaceViewProps {
   readonly session: SignedInAccountSession
@@ -278,7 +279,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   const handleSelectKeeper = useCallback(
     (keeperId: string) => {
       setLocalSelectedId(keeperId)
-      props.onNavigate(`/keepers/${encodeURIComponent(keeperId)}/${activeTab}?scope=personal`)
+      props.onNavigate(`${keeperPath(keeperId, activeTab)}?scope=personal`)
     },
     [props, activeTab],
   )
@@ -286,7 +287,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   const handleSelectTab = useCallback(
     (tab: KeeperEntityTab) => {
       if (!activeKeeper) return
-      props.onNavigate(`/keepers/${encodeURIComponent(activeKeeper.keeper_id)}/${tab}?scope=personal`)
+      props.onNavigate(`${keeperPath(activeKeeper.keeper_id, tab)}?scope=personal`)
     },
     [props, activeKeeper],
   )
@@ -296,7 +297,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       setCreateOpen(false)
       setLocalSelectedId(keeperId)
       void loadKeepers()
-      props.onNavigate(`/keepers/${encodeURIComponent(keeperId)}/chat?scope=personal`)
+      props.onNavigate(`${keeperPath(keeperId, 'chat')}?scope=personal`)
     },
     [props, loadKeepers],
   )
@@ -376,7 +377,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
             href="#/keepers?scope=personal"
             onClick=${(ev: MouseEvent) => {
               ev.preventDefault()
-              props.onNavigate('/keepers?scope=personal')
+              props.onNavigate(`${ROUTE.keepers}?scope=personal`)
             }}
           >목록으로 돌아가기</a>
         `}
@@ -396,7 +397,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
             현재 계정(<code class="mono">${session.accountId}</code>)이 소유한 <code>/api/v1/auth/keepers</code> 목록에 해당 Keeper가 없습니다.
           </p>
           <div class="kp-lifecycle-bar">
-            <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/keepers?scope=personal')}>
+            <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(`${ROUTE.keepers}?scope=personal`)}>
               목록으로 돌아가기
             </button>
             <button type="button" class="btn-primary" onClick=${() => setCreateOpen(true)}>
@@ -445,7 +446,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
         <button
           type="button"
           class="btn-ghost"
-          onClick=${() => props.onNavigate('/runtime/quotas')}
+          onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}
         >
           Runtime → Quotas에서 계정 연결
         </button>
@@ -652,7 +653,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                         <button
                           type="button"
                           class="btn-ghost"
-                          onClick=${() => props.onNavigate('/runtime/quotas')}
+                          onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}
                         >
                           Runtime → Quotas →
                         </button>
@@ -740,21 +741,21 @@ function operatorFleetTabDetails(tab: 'memory' | 'portrait-candle' | 'work-sandb
         title: `Memory OS · ${keeperId}`,
         description:
           '개인 Keeper의 Memory OS는 소유자 전용 개인 컨텍스트로 관리되며, Operator Fleet 메모리 관리(/api/v1/keepers/:k/memory-*)는 Operator Fleet에서 확인할 수 있습니다.',
-        secondary: { label: 'World Memory →', path: '/knowledge/memory' },
+        secondary: { label: 'World Memory →', path: ROUTE.knowledgeMemory },
       }
     case 'portrait-candle':
       return {
         title: `Portrait & Candle · ${keeperId}`,
         description:
           '초상화 장신구 상점(/api/v1/keepers/:k/items)은 Operator Fleet Keeper 대상입니다. 워크스페이스 전체 Candle 원장은 Work → Candle에서 볼 수 있습니다.',
-        secondary: { label: 'Work → Candle →', path: '/work/candle' },
+        secondary: { label: 'Work → Candle →', path: ROUTE.workCandle },
       }
     case 'work-sandbox':
       return {
         title: `Work & Sandbox · ${keeperId}`,
         description:
           'Operator Fleet 운영자 노트·도구 통계·샌드박스 세부 제어는 Operator Fleet에서 제공합니다. 워크스페이스 작업은 Work → Tasks에서 확인할 수 있습니다.',
-        secondary: { label: 'Work → Tasks →', path: '/work/tasks' },
+        secondary: { label: 'Work → Tasks →', path: ROUTE.workTasks },
       }
     case 'files':
       return {
@@ -1010,7 +1011,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
               class="btn-ghost kp-toggle-btn"
               onClick=${() => {
                 props.onClose()
-                props.onNavigate('/runtime/quotas')
+                props.onNavigate(ROUTE.runtimeQuotas)
               }}
             >
               Runtime → Quotas 이동

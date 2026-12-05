@@ -49,6 +49,7 @@ import {
 import { DockerTable, MicroVmTable, SshPoolTable, UnboundTable, WordPill, WordText } from './sandboxes-tables'
 import { formatUnixTs, type WorkspaceInspectPayload, type WorkspaceViewProps } from './types'
 import './sandboxes.css'
+import { ROUTE, keeperPath } from '../../routes/paths'
 
 const SANDBOXES_KEY = 'infra:sandboxes'
 const SANDBOXES_TTL_MS = 15_000
@@ -273,7 +274,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
   }, [])
   const { onNavigate } = props
   const openKeeperSandboxConfig = useCallback((keeper: string) => {
-    onNavigate(`/keepers/${encodeURIComponent(keeper)}/config?section=sandbox`)
+    onNavigate(`${keeperPath(keeper, 'config')}?section=sandbox`)
   }, [onNavigate])
 
   const loadSandboxes = (reason: 'mount' | 'manual' = 'mount') => {
@@ -349,7 +350,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
               type="button"
               class="btn-ghost"
               data-testid="sandbox-settings-btn"
-              onClick=${() => props.onNavigate('/settings?section=sandbox')}
+              onClick=${() => props.onNavigate(`${ROUTE.settings}?section=sandbox`)}
             >
               Sandbox & SSH 설정 →
             </button>

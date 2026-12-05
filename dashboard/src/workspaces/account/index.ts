@@ -28,6 +28,7 @@ import { InvitesTab } from './invites-tab'
 import { MembersTab } from './members-tab'
 import { PatsTab } from './pats-tab'
 import { ProfileSessionsTab } from './profile-tab'
+import { ROUTE } from '../../routes/paths'
 
 const ADMIN_TABS = new Set(['members', 'invites', 'allowlist'])
 
@@ -49,7 +50,7 @@ function ProviderSeparationNote({ onNavigate }: { readonly onNavigate: (path: st
       <span>Operator identity & workspace access — manage LLM Provider keys in</span>
       <button
         type="button"
-        onClick=${() => onNavigate('/runtime/quotas')}
+        onClick=${() => onNavigate(ROUTE.runtimeQuotas)}
         style=${{
           padding: 0,
           border: 'none',
@@ -269,7 +270,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): VNode {
                     aria-selected=${activeTab === tab.id ? 'true' : 'false'}
                     class=${`ap-acct-tab${activeTab === tab.id ? ' is-active' : ''}${locked ? ' is-locked' : ''}`}
                     data-rbac-locked=${locked ? 'true' : undefined}
-                    onClick=${() => props.onNavigate(`/account/${tab.id}`)}
+                    onClick=${() => props.onNavigate(`${ROUTE.account}/${tab.id}`)}
                   >
                     <span>${tab.label}</span>
                     ${locked && html`<span class="ap-acct-lock" aria-label="권한 제한">🔒</span>`}
@@ -287,7 +288,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): VNode {
                     현재 역할(<code class="mono">${session.role}</code>)은 <strong>${activeTab}</strong> 관리 권한이 없습니다.
                     권한 없는 API 요청은 전송하지 않습니다.
                   </p>
-                  <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/account/profile')}>
+                  <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.accountProfile)}>
                     Profile로 돌아가기
                   </button>
                 </section>
@@ -299,7 +300,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): VNode {
                     <p class="ap-muted">
                       현재 역할(<code class="mono">${session.role}</code>)은 Personal Access Token을 관리할 수 없습니다.
                     </p>
-                    <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/account/profile')}>
+                    <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.accountProfile)}>
                       Profile로 돌아가기
                     </button>
                   </section>

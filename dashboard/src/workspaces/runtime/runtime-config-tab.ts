@@ -18,6 +18,7 @@ import { currentRoute, navigate } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import { buildLaneUnifiedDiff } from './lane-toml-editor'
 import { RuntimeParamsPanel } from './runtime-params-panel'
+import { ROUTE } from '../../routes/paths'
 
 interface RuntimeSource extends RuntimeTomlCurrentSource {
   generation: number
@@ -62,7 +63,7 @@ function RuntimeConfiguration({ epoch }: { epoch: number }) {
         onChange=${(next: ConfigSection) => {
           setSection(next)
           setOpened((previous) => previous[next] ? previous : { ...previous, [next]: true })
-          if (configIsActive) navigate(next === 'params' ? '/runtime/config?section=params' : '/runtime/config')
+          if (configIsActive) navigate(next === 'params' ? `${ROUTE.runtimeConfig}?section=params` : ROUTE.runtimeConfig)
         }} />
     </div>
     ${opened.toml && html`

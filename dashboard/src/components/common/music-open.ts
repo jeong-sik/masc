@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { bindMusicCommands, musicBytesToBase64, useMusicInstallation } from '../../api/music'
 import { currentSessionEpoch } from '../../core/auth'
 import { navigate } from '../../routes/router'
+import { ROUTE } from '../../routes/paths'
 
 interface Props {
   name: string
@@ -46,7 +47,7 @@ export function MusicOpenButton({ name, bytes, epoch, fallbackExtension, label =
         data: musicBytesToBase64(source),
       })
       if (!owner.signal.aborted && currentSessionEpoch() === epoch)
-        navigate('/work/music?project=' + encodeURIComponent(result.id))
+        navigate(`${ROUTE.workMusic}?project=` + encodeURIComponent(result.id))
     } catch (e) {
       if (!owner.signal.aborted) setError(e instanceof Error ? e.message : String(e))
     } finally {

@@ -74,6 +74,7 @@ import type {
   WorkspaceViewProps,
 } from './types'
 import { LANE_ADDONS_CACHE_KEY, LANE_ADDONS_CACHE_OPTIONS, LANE_ADDONS_PATH } from './types'
+import { ROUTE } from '../../routes/paths'
 
 function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse {
   const ctx = 'GET /api/v1/lane-addons/asks'
@@ -985,7 +986,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 && selectedInstance.runtime_presence === 'live'
                 && (selectedInstance.phase?.kind === 'attached' || selectedInstance.phase?.kind === 'observing')
                 && isActiveMusicLane(selectedInstance) && html`
-                <button type="button" class="btn-primary" onClick=${() => props.onNavigate('/work/music')}>Music Studio 열기</button>
+                <button type="button" class="btn-primary" onClick=${() => props.onNavigate(ROUTE.workMusic)}>Music Studio 열기</button>
               `}
               ${selectedSource && html`
                 <button type="button" class="btn-ghost" onClick=${(event: MouseEvent) => openSpectator(selectedSource, event.currentTarget as HTMLButtonElement)}>실시간 관전</button>

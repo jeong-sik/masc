@@ -79,6 +79,7 @@ import {
   type WorkspaceViewProps,
 } from './types'
 import { WikiBodyWithToc } from './wiki-toc'
+import { ROUTE, entityPath } from '../../routes/paths'
 
 function isWikiSource(value: string): value is WikiSource {
   return (WIKI_SOURCES as readonly string[]).includes(value)
@@ -1227,7 +1228,7 @@ export function WikiTab(props: WorkspaceViewProps) {
     const rewrites = new Map<string, LinkRewrite>()
     const slugByHref = new Map<string, string>()
     const point = (raw: string, target: string) => {
-      const href = `#${resolveRoute(`/knowledge/wiki/${encodeURIComponent(target)}`).path}`
+      const href = `#${resolveRoute(entityPath(ROUTE.knowledgeWiki, target)).path}`
       rewrites.set(raw, { href, title: summaries.get(target) || undefined })
       slugByHref.set(href, target)
     }
@@ -1246,8 +1247,8 @@ export function WikiTab(props: WorkspaceViewProps) {
     const slug = anchor ? bodyPageLinks.slugByHref.get(anchor.getAttribute('href') ?? '') : undefined
     if (!slug) return
     event.preventDefault()
-    if (selectedSlug) navigate(`/knowledge/wiki/${encodeURIComponent(selectedSlug)}`, { replace: true })
-    navigate(`/knowledge/wiki/${encodeURIComponent(slug)}`)
+    if (selectedSlug) navigate(entityPath(ROUTE.knowledgeWiki, selectedSlug), { replace: true })
+    navigate(entityPath(ROUTE.knowledgeWiki, slug))
     setSelectedSlug(slug)
   }
   // A selected page with nothing read of it and no error is one being read:

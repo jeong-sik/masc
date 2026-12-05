@@ -39,6 +39,7 @@ import {
   visibleInboxAsk,
   type PendingApprovalItem,
 } from './shell-state'
+import { ROUTE, entityPath } from '../routes/paths'
 
 export function FastApprovalStrip(): VNode | null {
   const session = authSession.value
@@ -59,7 +60,7 @@ export function FastApprovalStrip(): VNode | null {
   const inboxEpoch = sessionEpoch.value
   const displayed = visibleInboxAsk.value
   const headAsk = asks.find(ask => displayed?.epoch !== inboxEpoch || displayed.askId !== ask.askId) ?? null
-  const inboxPath = !headApproval && headAsk ? `/work/inbox/${encodeURIComponent(headAsk.askId)}` : '/work/inbox'
+  const inboxPath = !headApproval && headAsk ? entityPath(ROUTE.workInbox, headAsk.askId) : ROUTE.workInbox
   const openInbox = useCallback((event: Event) => {
     if (sessionEpoch.peek() !== inboxEpoch) return
     event.preventDefault()
@@ -259,7 +260,7 @@ export function FastApprovalStrip(): VNode | null {
                 <button
                   type="button"
                   class="btn-ghost ap-fast-btn"
-                  onClick=${() => navigate('/work/inbox')}
+                  onClick=${() => navigate(ROUTE.workInbox)}
                 >
                   Inbox <kbd class="ap-kbd">J</kbd>
                 </button>
@@ -317,7 +318,7 @@ export function FastApprovalStrip(): VNode | null {
             <button
               type="button"
               class="btn-primary ap-fast-btn"
-              onClick=${() => navigate('/work/inbox')}
+              onClick=${() => navigate(ROUTE.workInbox)}
             >
               Inbox <kbd class="ap-kbd">J</kbd>
             </button>
@@ -344,7 +345,7 @@ export function FastApprovalStrip(): VNode | null {
           <button
             type="button"
             class="btn-primary ap-fast-btn"
-            onClick=${() => navigate('/work/inbox')}
+            onClick=${() => navigate(ROUTE.workInbox)}
           >
             Inbox <kbd class="ap-kbd">J</kbd>
           </button>

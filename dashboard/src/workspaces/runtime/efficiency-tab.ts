@@ -79,6 +79,7 @@ import {
 import type { LaneRunsResponse } from '../../api/dashboard-exact-lane-runs'
 import { laneRunPassReading } from './lane-run-view'
 import { aggregateModelBuckets, cacheBucketCoverageLabel, modelCostCoverage, pairedCacheCoverage } from './efficiency-model'
+import { ROUTE } from '../../routes/paths'
 
 function windowToModelsParams(win: TimeWindow): { windowMinutes: number; bucketMinutes: number; sinceHours: number; bucket: 'hour' | 'day' } {
   switch (win) {
@@ -632,7 +633,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
         <${UPlotChart}
           id="eff-panel-3-cooldown"
           title="3. 429 / Quota Cooldown Pressure"
-          subtitle=${html`<button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => props.onNavigate('/runtime/quotas')}>
+          subtitle=${html`<button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}>
             Quotas →
           </button>`}
           data=${cooldownChartData}
@@ -656,10 +657,10 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
           title="4. Tool Error Rate & Call Volume"
           subtitle=${html`
             <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-              <button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => props.onNavigate('/runtime/tools')}>
+              <button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => props.onNavigate(ROUTE.runtimeTools)}>
                 Tools →
               </button>
-              <button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => props.onNavigate('/runtime/lanes')}>
+              <button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => props.onNavigate(ROUTE.runtimeLanes)}>
                 Lanes →
               </button>
             </div>

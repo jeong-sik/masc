@@ -64,6 +64,7 @@ import {
 } from './shell/shell-state'
 
 import { DocumentPageViewerHost } from './workspaces/knowledge/document-page-viewer-state'
+import { ROUTE } from './routes/paths'
 
 const LazyFastApprovalStrip = lazy(async () => ({
   default: (await import('./shell/fast-approval-strip')).FastApprovalStrip,
@@ -157,7 +158,7 @@ class WorkspaceErrorBoundary extends Component<BoundaryProps, BoundaryState> {
               }}>
                 ${loadFailed ? '새로고침' : '다시 시도'}
               </button>
-              <button type="button" class="btn-ghost" onClick=${() => navigate('/pulse')}>
+              <button type="button" class="btn-ghost" onClick=${() => navigate(ROUTE.pulse)}>
                 Pulse로 이동
               </button>
             </div>
@@ -299,7 +300,7 @@ function ServerUnreachableGate({ reason }: { readonly reason: string }): VNode {
           >
             ${pressed ? '연결 중…' : '다시 연결'}
           </button>
-          <button type="button" class="btn-ghost" onClick=${() => navigate('/account')}>
+          <button type="button" class="btn-ghost" onClick=${() => navigate(ROUTE.account)}>
             Account / Targets
           </button>
         </div>
@@ -341,7 +342,7 @@ function WorkspaceHost(): VNode {
               권한 없는 API 요청은 전송하지 않습니다.
             </p>
             <div class="ap-placeholder-actions">
-              <button type="button" class="btn-primary" onClick=${() => navigate('/account')}>
+              <button type="button" class="btn-primary" onClick=${() => navigate(ROUTE.account)}>
                 Account 확인
               </button>
             </div>
@@ -360,10 +361,10 @@ function WorkspaceHost(): VNode {
               권한 없는 API 요청은 전송하지 않습니다.
             </p>
             <div class="ap-placeholder-actions">
-              <button type="button" class="btn-primary" onClick=${() => navigate('/pulse')}>
+              <button type="button" class="btn-primary" onClick=${() => navigate(ROUTE.pulse)}>
                 1 Pulse로 이동
               </button>
-              <button type="button" class="btn-ghost" onClick=${() => navigate('/account')}>
+              <button type="button" class="btn-ghost" onClick=${() => navigate(ROUTE.account)}>
                 Account 확인
               </button>
             </div>
@@ -402,7 +403,7 @@ function WorkspaceHost(): VNode {
             인증되지 않은 상태에서는 보호된 데이터를 요청하지 않습니다. Account 화면에서 로그인하세요.
           </p>
           <div class="ap-placeholder-actions">
-            <button type="button" class="btn-primary" onClick=${() => navigate('/account')}>
+            <button type="button" class="btn-primary" onClick=${() => navigate(ROUTE.account)}>
               Account 로그인으로 이동
             </button>
           </div>
@@ -612,7 +613,7 @@ export function App(): VNode {
           pushShellToast('설정은 관리자 전용입니다.', 'info')
           return
         }
-        navigate('/settings')
+        navigate(ROUTE.settings)
         return
       }
       if (event.key >= '1' && event.key <= '6') {

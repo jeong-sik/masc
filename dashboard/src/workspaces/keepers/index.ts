@@ -56,6 +56,7 @@ import { SplitHandle, useSplitSize } from '../../components/primitives/split-han
 import { loadSetupInventory } from '../runtime/setup-inventory-read'
 import type { KeeperOwnership, KeeperRosterItem } from './types'
 import './keepers.css'
+import { ROUTE, keeperPath } from '../../routes/paths'
 
 export type KeepersScope = 'operator' | 'personal'
 
@@ -409,7 +410,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   const handleSelectKeeper = useCallback(
     (name: string) => {
       setLocalSelectedName(name)
-      props.onNavigate(`/keepers/${encodeURIComponent(name)}/${activeTab}`)
+      props.onNavigate(keeperPath(name, activeTab))
     },
     [props, activeTab],
   )
@@ -417,7 +418,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   const handleSelectTab = useCallback(
     (tab: KeeperEntityTab) => {
       if (!activeKeeper) return
-      props.onNavigate(`/keepers/${encodeURIComponent(activeKeeper.name)}/${tab}`)
+      props.onNavigate(keeperPath(activeKeeper.name, tab))
     },
     [props, activeKeeper],
   )
@@ -437,7 +438,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     (name: string) => {
       setLocalSelectedName(name)
       refreshGroupMembership()
-      props.onNavigate(`/keepers/${encodeURIComponent(name)}/chat`)
+      props.onNavigate(keeperPath(name, 'chat'))
     },
     [props, refreshGroupMembership],
   )
@@ -445,16 +446,16 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   const handleDeletedKeeper = useCallback(() => {
     setLocalSelectedName(null)
     refreshGroupMembership()
-    props.onNavigate('/keepers')
+    props.onNavigate(ROUTE.keepers)
   }, [props, refreshGroupMembership])
 
   const handleSelectScope = useCallback((nextScope: KeepersScope) => {
     setSelectedScope(nextScope)
     setLocalSelectedName(null)
     if (nextScope === 'personal') {
-      props.onNavigate('/keepers?scope=personal')
+      props.onNavigate(`${ROUTE.keepers}?scope=personal`)
     } else {
-      props.onNavigate('/keepers')
+      props.onNavigate(ROUTE.keepers)
     }
   }, [props])
 

@@ -122,6 +122,7 @@ import {
   type SetupInventoryPayload,
   type WorkspaceViewProps,
 } from './types'
+import { ROUTE } from '../../routes/paths'
 
 const HISTORY_SERIES: readonly UPlotSeriesSpec[] = [
   { label: '평균 사용률 (%)', colorToken: '--info-fg', width: 2, fillAlpha: 0.14, unit: '%' },
@@ -1260,7 +1261,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                   <button
                     type="button"
                     class="btn-ghost"
-                    onClick=${() => props.onNavigate(`/settings?key=providers.${encodeURIComponent(pid)}`)}
+                    onClick=${() => props.onNavigate(`${ROUTE.settings}?key=providers.${encodeURIComponent(pid)}`)}
                   >
                     Open Config Key
                   </button>
@@ -2023,7 +2024,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                               type="button"
                               class="btn-ghost"
                               style=${{ padding: 'var(--sp-0) var(--sp-2)', fontSize: 'var(--fs-11)' }}
-                              onClick=${() => props.onNavigate(`/settings?key=providers.${encodeURIComponent(group.provider)}`)}
+                              onClick=${() => props.onNavigate(`${ROUTE.settings}?key=providers.${encodeURIComponent(group.provider)}`)}
                             >
                               설정 열기
                             </button>
@@ -2230,7 +2231,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                                         <button type="button" class="btn-ghost" data-testid=${`host-cli-oauth-${integ.id}`} onClick=${() => void handleStartOAuthLogin(integ.id, 'host')}>
                                           CLI OAuth
                                         </button>
-                                        <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(`/settings?key=providers.${encodeURIComponent(integ.id)}`)}>
+                                        <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(`${ROUTE.settings}?key=providers.${encodeURIComponent(integ.id)}`)}>
                                           Open Config Key
                                         </button>
                                       </div>

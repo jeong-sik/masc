@@ -33,6 +33,7 @@ import {
   type HitlSourceState,
 } from './shell-state'
 import { VerificationMeta } from './verification-meta'
+import { ROUTE } from '../routes/paths'
 
 interface ShellQueueSummary {
   readonly keepers: number | null
@@ -352,7 +353,7 @@ export function QueueContextOverlayBody(): VNode {
                 <button
                   type="button"
                   class="btn-ghost"
-                  onClick=${() => { closeActiveOverlay(); navigate('/work/inbox') }}
+                  onClick=${() => { closeActiveOverlay(); navigate(ROUTE.workInbox) }}
                 >
                   Open Inbox →
                 </button>
@@ -391,7 +392,7 @@ export function QueueContextOverlayBody(): VNode {
                 <button
                   type="button"
                   class="btn-ghost"
-                  onClick=${() => { closeActiveOverlay(); navigate('/keepers') }}
+                  onClick=${() => { closeActiveOverlay(); navigate(ROUTE.keepers) }}
                 >
                   Open Keepers →
                 </button>
@@ -428,7 +429,7 @@ export function QueueContextOverlayBody(): VNode {
                   <button
                     type="button"
                     class="btn-ghost"
-                    onClick=${() => { closeActiveOverlay(); navigate('/work/inbox') }}
+                    onClick=${() => { closeActiveOverlay(); navigate(ROUTE.workInbox) }}
                   >
                     Open Inbox →
                   </button>
@@ -464,7 +465,7 @@ export function QueueContextOverlayBody(): VNode {
                   <button
                     type="button"
                     class="btn-ghost"
-                    onClick=${() => { closeActiveOverlay(); navigate('/work/inbox') }}
+                    onClick=${() => { closeActiveOverlay(); navigate(ROUTE.workInbox) }}
                   >
                     Open Inbox →
                   </button>
@@ -497,7 +498,7 @@ export function QueueContextOverlayBody(): VNode {
                   <button
                     type="button"
                     class="btn-ghost"
-                    onClick=${() => { closeActiveOverlay(); navigate('/work/tasks') }}
+                    onClick=${() => { closeActiveOverlay(); navigate(ROUTE.workTasks) }}
                   >
                     Open Tasks →
                   </button>

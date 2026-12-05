@@ -70,6 +70,7 @@ export interface PaletteCommand extends CommandSearchItem {
 }
 
 import { useMusicInstallation } from '../api/music'
+import { ROUTE } from '../routes/paths'
 
 export function buildPaletteCommands(session: AuthSession, musicInstalled = false): readonly PaletteCommand[] {
   const cmds: PaletteCommand[] = []
@@ -104,8 +105,8 @@ export function buildPaletteCommands(session: AuthSession, musicInstalled = fals
       category: 'Account',
       keywords: ['account', 'whoami', 'login', 'workspace', 'local-operator', '계정', '프로필'],
       group: 'Account',
-      subtitle: '/account/profile',
-      run: () => navigate('/account/profile'),
+      subtitle: ROUTE.accountProfile,
+      run: () => navigate(ROUTE.accountProfile),
     },
     {
       id: 'account:pats',
@@ -113,9 +114,9 @@ export function buildPaletteCommands(session: AuthSession, musicInstalled = fals
       category: 'Account',
       keywords: ['account', 'pat', 'token', 'mcp', '토큰'],
       group: 'Account',
-      subtitle: memberLocked ? '/account/pats · Restricted' : '/account/pats',
+      subtitle: memberLocked ? `${ROUTE.accountPats} · Restricted` : ROUTE.accountPats,
       locked: memberLocked,
-      run: () => navigate('/account/pats'),
+      run: () => navigate(ROUTE.accountPats),
     },
     {
       id: 'account:members',
@@ -123,9 +124,9 @@ export function buildPaletteCommands(session: AuthSession, musicInstalled = fals
       category: 'Account',
       keywords: ['account', 'member', 'admin', 'disable', 'revoke', '구성원'],
       group: 'Account',
-      subtitle: adminLocked ? '/account/members · Admin only' : '/account/members',
+      subtitle: adminLocked ? `${ROUTE.accountMembers} · Admin only` : ROUTE.accountMembers,
       locked: adminLocked,
-      run: () => navigate('/account/members'),
+      run: () => navigate(ROUTE.accountMembers),
     },
     {
       id: 'account:invites',
@@ -133,9 +134,9 @@ export function buildPaletteCommands(session: AuthSession, musicInstalled = fals
       category: 'Account',
       keywords: ['account', 'invite', '초대'],
       group: 'Account',
-      subtitle: adminLocked ? '/account/invites · Admin only' : '/account/invites',
+      subtitle: adminLocked ? `${ROUTE.accountInvites} · Admin only` : ROUTE.accountInvites,
       locked: adminLocked,
-      run: () => navigate('/account/invites'),
+      run: () => navigate(ROUTE.accountInvites),
     },
     {
       id: 'account:allowlist',
@@ -143,9 +144,9 @@ export function buildPaletteCommands(session: AuthSession, musicInstalled = fals
       category: 'Account',
       keywords: ['account', 'allowlist', 'google', 'github', '허용'],
       group: 'Account',
-      subtitle: adminLocked ? '/account/allowlist · Admin only' : '/account/allowlist',
+      subtitle: adminLocked ? `${ROUTE.accountAllowlist} · Admin only` : ROUTE.accountAllowlist,
       locked: adminLocked,
-      run: () => navigate('/account/allowlist'),
+      run: () => navigate(ROUTE.accountAllowlist),
     },
     {
       id: 'account:reload-session',
@@ -177,7 +178,7 @@ export function buildPaletteCommands(session: AuthSession, musicInstalled = fals
           return
         }
         await bootstrapAuthSession()
-        navigate('/account')
+        navigate(ROUTE.account)
         pushShellToast('로그아웃되었습니다.', 'info')
       },
     })
@@ -191,9 +192,9 @@ export function buildPaletteCommands(session: AuthSession, musicInstalled = fals
       category: 'Provider',
       keywords: ['provider', 'quota', 'codex', 'claude', 'antigravity', 'glm', 'kimi', '429', '할당량'],
       group: 'Provider',
-      subtitle: memberLocked ? '/runtime/quotas · Restricted' : '/runtime/quotas — Manage LLM Provider keys & subscriptions',
+      subtitle: memberLocked ? `${ROUTE.runtimeQuotas} · Restricted` : `${ROUTE.runtimeQuotas} — Manage LLM Provider keys & subscriptions`,
       locked: memberLocked,
-      run: () => navigate('/runtime/quotas'),
+      run: () => navigate(ROUTE.runtimeQuotas),
     },
     {
       id: 'provider:efficiency',
@@ -201,9 +202,9 @@ export function buildPaletteCommands(session: AuthSession, musicInstalled = fals
       category: 'Provider',
       keywords: ['provider', 'cache', 'spend', 'cost', 'token', '캐시'],
       group: 'Provider',
-      subtitle: memberLocked ? '/runtime/efficiency · Restricted' : '/runtime/efficiency',
+      subtitle: memberLocked ? `${ROUTE.runtimeEfficiency} · Restricted` : ROUTE.runtimeEfficiency,
       locked: memberLocked,
-      run: () => navigate('/runtime/efficiency'),
+      run: () => navigate(ROUTE.runtimeEfficiency),
     },
     {
       id: 'provider:lanes',
@@ -211,9 +212,9 @@ export function buildPaletteCommands(session: AuthSession, musicInstalled = fals
       category: 'Provider',
       keywords: ['provider', 'lane', 'failover', 'exact', 'fusion', 'model', '레인'],
       group: 'Provider',
-      subtitle: memberLocked ? '/runtime/lanes · Restricted' : '/runtime/lanes',
+      subtitle: memberLocked ? `${ROUTE.runtimeLanes} · Restricted` : ROUTE.runtimeLanes,
       locked: memberLocked,
-      run: () => navigate('/runtime/lanes'),
+      run: () => navigate(ROUTE.runtimeLanes),
     },
   )
 
@@ -225,9 +226,9 @@ export function buildPaletteCommands(session: AuthSession, musicInstalled = fals
       category: 'Setting',
       keywords: ['setting', 'config', 'runtime', 'toml', '설정'],
       group: 'Setting',
-      subtitle: adminLocked ? '/settings · Admin only' : '/settings',
+      subtitle: adminLocked ? `${ROUTE.settings} · Admin only` : ROUTE.settings,
       locked: adminLocked,
-      run: () => navigate('/settings'),
+      run: () => navigate(ROUTE.settings),
     },
     {
       id: 'setting:candle-halflife',
@@ -235,9 +236,9 @@ export function buildPaletteCommands(session: AuthSession, musicInstalled = fals
       category: 'Setting',
       keywords: ['setting', 'candle', 'half_life', 'pricing', '캔들'],
       group: 'Setting',
-      subtitle: adminLocked ? '/settings?section=candle · Admin only' : '/settings?section=candle',
+      subtitle: adminLocked ? `${ROUTE.settings}?section=candle · Admin only` : `${ROUTE.settings}?section=candle`,
       locked: adminLocked,
-      run: () => navigate('/settings?section=candle'),
+      run: () => navigate(`${ROUTE.settings}?section=candle`),
     },
     {
       id: 'setting:sandbox-policy',
@@ -245,9 +246,9 @@ export function buildPaletteCommands(session: AuthSession, musicInstalled = fals
       category: 'Setting',
       keywords: ['setting', 'sandbox', 'microvm', 'docker', 'ssh', '보안'],
       group: 'Setting',
-      subtitle: adminLocked ? '/settings?section=sandbox · Admin only' : '/settings?section=sandbox',
+      subtitle: adminLocked ? `${ROUTE.settings}?section=sandbox · Admin only` : `${ROUTE.settings}?section=sandbox`,
       locked: adminLocked,
-      run: () => navigate('/settings?section=sandbox'),
+      run: () => navigate(`${ROUTE.settings}?section=sandbox`),
     },
     {
       id: 'setting:keeper-defaults',
@@ -255,9 +256,9 @@ export function buildPaletteCommands(session: AuthSession, musicInstalled = fals
       category: 'Setting',
       keywords: ['setting', 'keeper', 'lane', 'compaction', '키퍼'],
       group: 'Setting',
-      subtitle: adminLocked ? '/settings?section=keeper · Admin only' : '/settings?section=keeper',
+      subtitle: adminLocked ? `${ROUTE.settings}?section=keeper · Admin only` : `${ROUTE.settings}?section=keeper`,
       locked: adminLocked,
-      run: () => navigate('/settings?section=keeper'),
+      run: () => navigate(`${ROUTE.settings}?section=keeper`),
     },
   )
 
@@ -407,8 +408,8 @@ export function buildPaletteCommands(session: AuthSession, musicInstalled = fals
       category: 'Setting',
       keywords: ['appearance', 'microphone', 'theme', 'font', 'density', '화면', '마이크', '설정'],
       group: 'Setting',
-      subtitle: '/account/profile — Available to all roles',
-      run: () => navigate('/account/profile'),
+      subtitle: `${ROUTE.accountProfile} — Available to all roles`,
+      run: () => navigate(ROUTE.accountProfile),
     },
   )
 

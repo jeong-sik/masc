@@ -35,6 +35,7 @@ import type {
   PulseShellSnapshot,
   SpendClassification,
 } from './types'
+import { ROUTE, entityPath, keeperPath } from '../../routes/paths'
 
 const TURN_SLOT_SECONDS = 1800
 const HANDOFF_MENTION_RE = /@([a-zA-Z0-9_-]{2,48})/g
@@ -267,7 +268,7 @@ export function buildPulseKpis(params: {
       exactTooltip: `실행 중 ${active} · 전체 ${total}${configured !== null ? ` · 설정 ${configured}` : ''}${failing > 0 ? ` · 주의 ${failing}` : ''}${resting > 0 ? ` · 경로 휴식 ${resting}` : ''}`,
       secondary: subParts.join(' · '),
       tone: keepers.refreshError || failing > 0 || resting > 0 ? 'warn' : active > 0 ? 'ok' : 'default',
-      route: '/keepers',
+      route: ROUTE.keepers,
     }
   } else if (keepers.kind === 'loading') {
     activeKpi = {
@@ -277,7 +278,7 @@ export function buildPulseKpis(params: {
       exactTooltip: null,
       secondary: null,
       tone: 'default',
-      route: '/keepers',
+      route: ROUTE.keepers,
     }
   } else {
     activeKpi = {
@@ -287,7 +288,7 @@ export function buildPulseKpis(params: {
       exactTooltip: null,
       secondary: null,
       tone: keepers.kind === 'failed' ? 'bad' : 'default',
-      route: '/keepers',
+      route: ROUTE.keepers,
     }
   }
 
@@ -304,7 +305,7 @@ export function buildPulseKpis(params: {
         exactTooltip: null,
         secondary: null,
         tone: 'default',
-        route: '/work/tasks',
+        route: ROUTE.workTasks,
       }
     } else {
       const doneFmt = done !== null ? formatCompactCount(done) : null
@@ -322,7 +323,7 @@ export function buildPulseKpis(params: {
           : (awaitFmt !== null ? `검증 대기 ${awaitFmt.exact}건${rejected > 0 ? ` · 24h 거절 ${rejected}건` : ''}` : null),
         secondary: secParts.join(' · '),
         tone: rejected > 0 ? 'bad' : awaiting !== null && awaiting > 0 ? 'warn' : done !== null && done > 0 ? 'ok' : 'default',
-        route: '/work/tasks',
+        route: ROUTE.workTasks,
       }
     }
   } else if (shell.kind === 'loading') {
@@ -333,7 +334,7 @@ export function buildPulseKpis(params: {
       exactTooltip: null,
       secondary: null,
       tone: 'default',
-      route: '/work/tasks',
+      route: ROUTE.workTasks,
     }
   } else {
     tasksKpi = {
@@ -343,7 +344,7 @@ export function buildPulseKpis(params: {
       exactTooltip: null,
       secondary: null,
       tone: shell.kind === 'failed' ? 'bad' : 'default',
-      route: '/work/tasks',
+      route: ROUTE.workTasks,
     }
   }
 
@@ -385,7 +386,7 @@ export function buildPulseKpis(params: {
         exactTooltip: null,
         secondary: null,
         tone: 'default',
-        route: '/runtime/efficiency',
+        route: ROUTE.runtimeEfficiency,
       }
     : turnsTotal === null && shell.kind === 'failed' && keepers.kind === 'failed'
       ? {
@@ -395,7 +396,7 @@ export function buildPulseKpis(params: {
           exactTooltip: shell.error.message,
           secondary: '조회 실패',
           tone: 'bad',
-          route: '/runtime/efficiency',
+          route: ROUTE.runtimeEfficiency,
         }
     : turnsTotal === null
       ? {
@@ -405,7 +406,7 @@ export function buildPulseKpis(params: {
           exactTooltip: null,
           secondary: null,
           tone: 'default',
-          route: '/runtime/efficiency',
+          route: ROUTE.runtimeEfficiency,
         }
       : (() => {
           const turnsFmt = formatCompactCount(turnsTotal)
@@ -421,7 +422,7 @@ export function buildPulseKpis(params: {
               : costs.kind === 'failed' ? '토큰 조회 실패'
               : `토큰 미보고${tokNote}`,
             tone: 'brass',
-            route: '/runtime/efficiency',
+            route: ROUTE.runtimeEfficiency,
           }
         })()
 
@@ -439,7 +440,7 @@ export function buildPulseKpis(params: {
       exactTooltip: null,
       secondary: null,
       tone: 'default',
-      route: '/runtime/quotas',
+      route: ROUTE.runtimeQuotas,
     }
   } else if (costs.kind === 'failed' && cls.kind === 'unreported') {
     // No other source gave a figure. A costs read that failed is not spend nobody reported.
@@ -452,7 +453,7 @@ export function buildPulseKpis(params: {
         : costs.error.message,
       secondary: `조회 실패${scopeNote}`,
       tone: 'bad',
-      route: '/runtime/quotas',
+      route: ROUTE.runtimeQuotas,
     }
   } else {
     switch (cls.kind) {
@@ -471,7 +472,7 @@ export function buildPulseKpis(params: {
                 ? `? 미보고 ${cls.unreportedCount} 포함${scopeNote}`
                 : `API 과금 측정${scopeNote}`,
           tone: spentNote ? 'warn' : 'default',
-          route: '/runtime/quotas',
+          route: ROUTE.runtimeQuotas,
         }
         break
       }
@@ -486,7 +487,7 @@ export function buildPulseKpis(params: {
             ? `구독 ${cls.quota.subscription} · ${spentNote}${scopeNote}`
             : `구독 플랜 ${cls.quota.subscription}개 활성${scopeNote}`,
           tone: spentNote ? 'warn' : 'ok',
-          route: '/runtime/quotas',
+          route: ROUTE.runtimeQuotas,
         }
         break
       }
@@ -499,7 +500,7 @@ export function buildPulseKpis(params: {
           exactTooltip: `${spentNote}${scopeNote}`,
           secondary: `${spentNote}${scopeNote}`,
           tone: 'bad',
-          route: '/runtime/quotas',
+          route: ROUTE.runtimeQuotas,
         }
         break
       }
@@ -511,7 +512,7 @@ export function buildPulseKpis(params: {
           exactTooltip: `${cls.reason}${scopeNote}`,
           secondary: `? Unreported${scopeNote}`,
           tone: 'default',
-          route: '/runtime/quotas',
+          route: ROUTE.runtimeQuotas,
         }
         break
       case 'absent':
@@ -522,7 +523,7 @@ export function buildPulseKpis(params: {
           exactTooltip: `24h 비용 기록 없음${scopeNote}`,
           secondary: `24h 기록 없음${scopeNote}`,
           tone: 'default',
-          route: '/runtime/quotas',
+          route: ROUTE.runtimeQuotas,
         }
         break
     }
@@ -573,7 +574,7 @@ export function buildAttentionQueue(params: {
       detail: app.because ? `${question} · 보류 이유: ${app.because}` : question,
       sinceSec: app.asked_at,
       expiresAtSec: app.asked_at !== null && app.timeout_sec !== null ? app.asked_at + app.timeout_sec : null,
-      route: '/work/inbox',
+      route: ROUTE.workInbox,
       raw: app,
     })
   }
@@ -588,7 +589,7 @@ export function buildAttentionQueue(params: {
       detail: ask.summary,
       sinceSec: ask.created_at,
       expiresAtSec: null,
-      route: '/work/inbox',
+      route: ROUTE.workInbox,
       raw: ask,
     })
   }
@@ -619,7 +620,7 @@ export function buildAttentionQueue(params: {
         detail,
         sinceSec: k.failing_since ?? k.last_failure?.at_unix ?? null,
         expiresAtSec: null,
-        route: `/keepers/${encodeURIComponent(k.name)}/chat`,
+        route: keeperPath(k.name, 'chat'),
         raw: k,
       })
     } else if (isKeeperPathResting(k)) {
@@ -634,7 +635,7 @@ export function buildAttentionQueue(params: {
         detail,
         sinceSec: null,
         expiresAtSec: null,
-        route: `/keepers/${encodeURIComponent(k.name)}/chat`,
+        route: keeperPath(k.name, 'chat'),
         raw: k,
       })
     }
@@ -845,7 +846,7 @@ export function buildTeamHandoffPulse(
       hearth: post.hearth,
       replyCount: post.reply_count,
       createdAt: post.created_at,
-      route: `/knowledge/board/${encodeURIComponent(post.id)}`,
+      route: entityPath(ROUTE.knowledgeBoard, post.id),
     })
   }
 

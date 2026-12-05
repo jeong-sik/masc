@@ -324,11 +324,12 @@ let host_storage_has_recent_enospc (hs : host_storage_summary) =
   | None ->
       false
 
+(* The level is the server's judgement (Keeper_disk_pressure, sent as
+   [status]): it warns and turns critical on the free space it measures. The
+   used share only labels the gauge; a threshold of its own here would warn
+   where the server says the disk is fine, as the dashboard did before. *)
 let host_storage_is_critical (hs : host_storage_summary) =
   host_storage_has_recent_enospc hs
-  || (match hs.capacity_percent with
-     | Some pct -> Float.is_finite pct && pct >= 95.0
-     | None -> false)
   ||
   match hs.status with
   | Some (Storage_critical | Storage_error _) -> true
@@ -336,18 +337,19 @@ let host_storage_is_critical (hs : host_storage_summary) =
   | None ->
       false
 
+(* A judgement this build does not know (the server's "unavailable" reads
+   so), or none, is unread: it alerts, like the dashboard's 디스크 상태 미확인. *)
 let host_storage_is_alert (hs : host_storage_summary) =
   host_storage_is_critical hs
   || Option.is_some hs.probe_error
-  || (match hs.capacity_percent with
-     | Some pct -> Float.is_finite pct && pct >= 85.0
-     | None -> false)
   ||
   match hs.status with
-  | Some (Storage_warning | Storage_degraded | Storage_critical | Storage_error _)
-    ->
+  | Some
+      ( Storage_warning | Storage_degraded | Storage_critical | Storage_error _
+      | Storage_unknown _ )
+  | None ->
       true
-  | Some (Storage_ok | Storage_unknown _) | None -> false
+  | Some Storage_ok -> false
 
 type sandboxes_snapshot = {
   probe_state : probe_freshness;

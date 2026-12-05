@@ -22,7 +22,7 @@
 import { formatByteSize } from '../../workspaces/keepers/tool-result-state'
 import { html } from '../../lib/html'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { render } from 'preact'
+import { createIsland, type Island } from '../../lib/island'
 import { ChatPreviewModal } from '../primitives/chat-preview-modal'
 import { AlphaTexScoreView, resolveCssColorToRgba } from './alphatab-score'
 import { copyToClipboard } from './copyable-code'
@@ -608,7 +608,7 @@ export function HighlightedCodeBlock({
  * Returns a cleanup callback that unmounts all Preact subtrees cleanly.
  */
 export function enhanceRichCode(root: HTMLElement): () => void {
-  const mounted: Array<{ readonly host: HTMLElement; readonly pre: HTMLElement }> = []
+  const mounted: Array<{ readonly host: HTMLElement; readonly pre: HTMLElement; readonly island: Island }> = []
 
   const codes = root.querySelectorAll('pre > code')
   for (const code of codes) {
@@ -631,12 +631,11 @@ export function enhanceRichCode(root: HTMLElement): () => void {
       host.className = 'rich-code-preview'
       host.dataset.kind = kind
       pre.insertAdjacentElement('beforebegin', host)
-      mounted.push({ host, pre })
-
-      render(
+      const island = createIsland(host)
+      island.render(
         html`<${RichCodePreviewCard} kind=${kind} source=${source} lang=${lang} showSourceToggle=${true} />`,
-        host,
       )
+      mounted.push({ host, pre, island })
       continue
     }
 
@@ -648,21 +647,14 @@ export function enhanceRichCode(root: HTMLElement): () => void {
     host.className = 'rich-code-preview'
     host.dataset.kind = 'code'
     pre.insertAdjacentElement('beforebegin', host)
-    mounted.push({ host, pre })
-
-    render(
-      html`<${HighlightedCodeBlock} source=${rawText} rawLang=${lang} />`,
-      host,
-    )
+    const island = createIsland(host)
+    island.render(html`<${HighlightedCodeBlock} source=${rawText} rawLang=${lang} />`)
+    mounted.push({ host, pre, island })
   }
 
   return () => {
-    for (const { host, pre } of mounted) {
-      try {
-        render(null, host)
-      } catch {
-        // ignore unmount errors
-      }
+    for (const { host, pre, island } of mounted) {
+      island.remove()
       host.remove()
       pre.removeAttribute('data-rich-enhanced')
       pre.style.display = ''

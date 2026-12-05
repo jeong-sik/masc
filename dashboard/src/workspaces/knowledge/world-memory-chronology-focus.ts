@@ -21,7 +21,7 @@ export type ChronicleActionFocus = (event: WorldMemoryChronicleEvent) => {
 
 export function useChronicleActionFocus(
   snapshot: WorldDiffViewModel | null,
-  heading: RefObject<HTMLHeadingElement>,
+  heading: RefObject<HTMLHeadingElement | null>,
 ): ChronicleActionFocus {
   const focused = useRef<FocusedAction | null>(null)
 

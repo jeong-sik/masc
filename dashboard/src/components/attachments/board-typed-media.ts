@@ -359,7 +359,7 @@ function BoardTypedMediaCard({
           ${wave.peaks.map((peak, index) => html`<span
             key=${index}
             className=${(index + 0.5) / wave.peaks.length <= waveProgress ? 'att-wave-bar is-played' : 'att-wave-bar'}
-            style=${`height: ${Math.max(8, Math.round(peak * 100))}%`}
+            style=${{ height: `${Math.max(8, Math.round(peak * 100))}%` }}
           />`)}
         </div>
         ${playback && playback.duration > 0 && html`

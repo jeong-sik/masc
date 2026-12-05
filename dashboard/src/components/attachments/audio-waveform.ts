@@ -160,7 +160,7 @@ export function AudioWaveform({
         ${peaks.map((peak, index) => html`<span
           key=${index}
           className=${(index + 0.5) / peaks.length <= progress ? 'att-wave-bar is-played' : 'att-wave-bar'}
-          style=${`height: ${Math.max(MIN_BAR_HEIGHT_PCT, Math.round(peak * 100))}%`}
+          style=${{ height: `${Math.max(MIN_BAR_HEIGHT_PCT, Math.round(peak * 100))}%` }}
         />`)}
       </div>
       ${seekable && html`

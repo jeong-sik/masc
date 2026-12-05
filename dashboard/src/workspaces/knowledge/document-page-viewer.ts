@@ -77,7 +77,7 @@ const PAGE_CACHE_WINDOW_RADIUS = 6
 const PAGE_PREFETCH_ROOT_MARGIN = '320px 0px'
 const ACTIVE_PAGE_THRESHOLDS = [0, 0.05, 0.15, 0.25, 0.35, 0.5, 0.65, 0.75, 0.85, 0.95, 1]
 
-function useInViewOnce<T extends HTMLElement>(rootMargin = '200px'): [RefObject<T>, boolean] {
+function useInViewOnce<T extends HTMLElement>(rootMargin = '200px'): [RefObject<T | null>, boolean] {
   const ref = useRef<T>(null)
   const [inView, setInView] = useState(() => typeof IntersectionObserver === 'undefined')
 

@@ -5,7 +5,7 @@
 import './markdown-embeds.css'
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { JSX } from 'preact'
+import type { MouseEvent as ReactMouseEvent } from 'react'
 import { decorateColorLiterals } from './color-swatch'
 import { Marked, Renderer, type TokenizerObject, type Tokens } from 'marked'
 import { enhanceRichCode } from './rich-code-preview'
@@ -620,7 +620,7 @@ const renderMarkdownDocument = memoizeLru(
 )
 
 function handleDocumentClick(
-  event: JSX.TargetedMouseEvent<HTMLDivElement>,
+  event: ReactMouseEvent<HTMLDivElement>,
   onNavigate?: (path: string) => void,
 ) {
   if (event.defaultPrevented || event.button !== 0
@@ -845,7 +845,7 @@ export function MarkdownContent({
     <div
       ref=${root}
       className=${classes}
-      onClick=${(event: JSX.TargetedMouseEvent<HTMLDivElement>) => handleDocumentClick(event, onNavigate)}
+      onClick=${(event: ReactMouseEvent<HTMLDivElement>) => handleDocumentClick(event, onNavigate)}
       dangerouslySetInnerHTML=${{ __html: htmlStr }}
     ></div>
     ${lightbox && html`

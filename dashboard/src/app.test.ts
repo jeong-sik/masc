@@ -421,7 +421,7 @@ describe('workspaces/registry preloadWorkspace', () => {
     document.body.appendChild(container)
     try {
       const KnowledgeComp = getWorkspaceComponent('knowledge')
-      const { Suspense } = await import('preact/compat')
+      const { Suspense } = await import('react')
       await act(async () => {
         render(h(Suspense, { fallback: null }, h(KnowledgeComp, {
           subroute: '',
@@ -449,7 +449,7 @@ describe('workspaces/registry preloadWorkspace', () => {
     document.body.appendChild(container)
     try {
       const KeepersComp = getWorkspaceComponent('keepers')
-      const { Suspense } = await import('preact/compat')
+      const { Suspense } = await import('react')
       await act(async () => {
         render(h(Suspense, { fallback: null }, h(KeepersComp, {
           subroute: '',

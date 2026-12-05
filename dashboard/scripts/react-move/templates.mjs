@@ -88,9 +88,6 @@ export function templateEdits({ elements, holes, source, edits, report, countDom
         else edits.push({ start: attr.nameStart, end: attr.nameEnd, text: next })
       }
 
-      if (attr.name === 'onFocus' || attr.name === 'onBlur') {
-        report(attr.nameEnd, 'focus-bubbles', `<${element.tag} ${attr.name}> did not hear its children in Preact and does in React`)
-      }
       if (attr.name === 'onChange' && (element.tag === 'textarea'
         || (element.tag === 'input' && !SAME_CHANGE_INPUT_TYPES.has(staticType ?? '')))) {
         report(attr.nameEnd, 'onChange', `<${element.tag} type=${staticType ?? '?'}> fired on commit in Preact and fires on every edit in React`)
@@ -104,11 +101,9 @@ export function templateEdits({ elements, holes, source, edits, report, countDom
         continue
       }
       const expression = attr.holes.length === 1 && attr.staticText === '' ? holes[attr.holes[0] - 1] : undefined
+      // A variable or a call is left alone: if it holds a string, React throws when it renders.
       if (expression === undefined || ts.isStringLiteralLike(expression) || ts.isTemplateExpression(expression)) {
         report(attr.nameEnd, 'style-string', source.slice(attr.valueStart, attr.valueStart + DETAIL_LENGTH))
-      } else if (!ts.isObjectLiteralExpression(expression)) {
-        // A variable or a call: its value may be an object or a string. Listed so each is read once.
-        report(attr.nameEnd, 'style-expression', expression.getText().slice(0, DETAIL_LENGTH))
       }
     }
   }

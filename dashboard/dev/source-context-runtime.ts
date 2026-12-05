@@ -3,7 +3,8 @@ import { h } from '../src/lib/html'
 import type { ComponentType, ReactNode } from 'react'
 
 // Each instrumented HTM site owns its cache and source location. Creating
-// native nodes here preserves Preact refs, keys, handlers and nested templates.
+// elements through the dashboard's own `h` keeps refs, keys, handlers, nested
+// templates and signal tracking as they are outside the dev server.
 function bindSourceHtml(source: string) {
   return htm.bind((tag: string | ComponentType, props: Record<string, unknown> | null,
     ...children: ReactNode[]) => h(tag, typeof tag === 'string'

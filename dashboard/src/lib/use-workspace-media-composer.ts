@@ -77,12 +77,12 @@ export interface UseWorkspaceMediaComposerOptions {
   readonly disabled?: boolean
   readonly acceptDocuments?: boolean
   readonly onUploadedAttachment?: (att: AttachmentRef, file: File) => void | Promise<void>
-  readonly textareaRef?: RefObject<HTMLTextAreaElement>
+  readonly textareaRef?: RefObject<HTMLTextAreaElement | null>
 }
 
 export interface WorkspaceMediaComposerController {
-  readonly textareaRef: RefObject<HTMLTextAreaElement>
-  readonly fileInputRef: RefObject<HTMLInputElement>
+  readonly textareaRef: RefObject<HTMLTextAreaElement | null>
+  readonly fileInputRef: RefObject<HTMLInputElement | null>
   readonly dragActive: boolean
   readonly uploadProgress: WorkspaceMediaUploadProgress | null
   readonly uploadQueue: readonly UploadQueueItem[]

@@ -8,11 +8,11 @@
 // so opening a chat that shows a card contacts that site's image host.
 
 import { html } from '../../lib/html'
-import { render as preactRender } from 'preact'
-import type { JSX } from 'preact'
+import type { SyntheticEvent } from 'react'
+import { createIsland, type Island } from '../../lib/island'
 import { isHttpUrl, loadLinkPreview, type LinkPreview } from '../../api/link-previews'
 
-function dropBrokenImage(event: JSX.TargetedEvent<HTMLImageElement>) {
+function dropBrokenImage(event: SyntheticEvent<HTMLImageElement>) {
   event.currentTarget.closest('.masc-link-preview-media')?.remove()
 }
 
@@ -44,7 +44,7 @@ export function hydrateLinkPreviewSlots(container: HTMLElement): () => void {
   if (slots.length === 0) return () => undefined
 
   let disposed = false
-  const mounted: Array<{ slot: HTMLElement; fallback: string }> = []
+  const mounted: Array<{ slot: HTMLElement; fallback: string; island: Island }> = []
   for (const slot of slots) {
     const url = slot.getAttribute('data-masc-link-preview-url')?.trim() ?? ''
     if (!isHttpUrl(url)) continue
@@ -55,21 +55,19 @@ export function hydrateLinkPreviewSlots(container: HTMLElement): () => void {
         slot.setAttribute('data-masc-link-preview-state', 'failed')
         return
       }
-      mounted.push({ slot, fallback: slot.innerHTML })
+      const fallback = slot.innerHTML
       slot.replaceChildren()
-      preactRender(html`<${LinkPreviewCard} preview=${preview} />`, slot)
+      const island = createIsland(slot)
+      island.render(html`<${LinkPreviewCard} preview=${preview} />`)
+      mounted.push({ slot, fallback, island })
       slot.setAttribute('data-masc-link-preview-state', 'ready')
     })
   }
 
   return () => {
     disposed = true
-    for (const { slot, fallback } of mounted) {
-      try {
-        preactRender(null, slot)
-      } catch {
-        // Ignore unmount errors.
-      }
+    for (const { slot, fallback, island } of mounted) {
+      island.remove()
       slot.innerHTML = fallback
       slot.setAttribute('data-masc-link-preview-state', 'idle')
     }

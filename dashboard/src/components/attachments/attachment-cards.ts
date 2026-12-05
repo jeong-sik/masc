@@ -49,7 +49,7 @@ const VIDEO_PLAYBACK_RATES = [1, 1.25, 1.5, 2] as const
 const YOUTUBE_SANDBOX = 'allow-scripts allow-same-origin allow-presentation'
 const YOUTUBE_ALLOW = 'autoplay; encrypted-media; picture-in-picture; fullscreen'
 
-export function useInViewOnce<T extends HTMLElement>(rootMargin = '200px'): [RefObject<T>, boolean] {
+export function useInViewOnce<T extends HTMLElement>(rootMargin = '200px'): [RefObject<T | null>, boolean] {
   const ref = useRef<T>(null)
   const [inView, setInView] = useState(() => typeof IntersectionObserver === 'undefined')
 

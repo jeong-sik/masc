@@ -1,63 +1,7 @@
-import { afterAll, expect, vi } from 'vitest'
-import { options as preactOptions } from 'preact'
+import { expect, vi } from 'vitest'
 import { html } from './src/lib/html'
 import { configure } from '@testing-library/react'
 import { toHaveNoViolations } from 'jest-axe'
-
-// Preact's built-in afterPaint scheduler caches `typeof requestAnimationFrame === 'function'`
-// at import time and schedules a 35ms fallback setTimeout that calls `cancelAnimationFrame`
-// unconditionally. When a test file ends while that timer is still queued, Vitest tears down
-// happy-dom and removes globalThis.cancelAnimationFrame before the timer fires, throwing an
-// uncaught ReferenceError. Install an equivalent scheduler that guards global rAF/cAF calls
-// and cancels pending timers during file teardown.
-const pendingAfterPaintCancels = new Set<() => void>()
-if (!preactOptions.requestAnimationFrame) {
-  preactOptions.requestAnimationFrame = (callback) => {
-    let runStarted = false
-    let cancelled = false
-    let rafId: number | undefined
-    let innerTimer: ReturnType<typeof setTimeout> | undefined
-    const cancel = () => {
-      cancelled = true
-      pendingAfterPaintCancels.delete(cancel)
-      clearTimeout(fallbackTimer)
-      if (innerTimer !== undefined) {
-        clearTimeout(innerTimer)
-        innerTimer = undefined
-      }
-      if (rafId !== undefined && typeof globalThis.cancelAnimationFrame === 'function') {
-        globalThis.cancelAnimationFrame(rafId)
-      }
-      rafId = undefined
-    }
-    const run = () => {
-      if (runStarted || cancelled) return
-      runStarted = true
-      clearTimeout(fallbackTimer)
-      if (rafId !== undefined && typeof globalThis.cancelAnimationFrame === 'function') {
-        globalThis.cancelAnimationFrame(rafId)
-      }
-      rafId = undefined
-      innerTimer = setTimeout(() => {
-        innerTimer = undefined
-        pendingAfterPaintCancels.delete(cancel)
-        if (!cancelled) callback()
-      })
-    }
-    const fallbackTimer = setTimeout(run, 35)
-    pendingAfterPaintCancels.add(cancel)
-    if (typeof globalThis.requestAnimationFrame === 'function') {
-      rafId = globalThis.requestAnimationFrame(run)
-    }
-  }
-}
-
-afterAll(() => {
-  for (const cancel of Array.from(pendingAfterPaintCancels)) {
-    cancel()
-  }
-  pendingAfterPaintCancels.clear()
-})
 
 // testing-library polls findBy*/waitFor for 1000ms by default, a budget that
 // assumes the render has the machine to itself. Bisecting keeper-detail's
@@ -126,7 +70,7 @@ function installStorageShim(name: 'localStorage' | 'sessionStorage'): void {
 installStorageShim('localStorage')
 installStorageShim('sessionStorage')
 
-// Mock all lucide-preact icons to a lightweight span to avoid happy-dom timeout issues.
+// Mock all lucide-react icons to a lightweight span to avoid happy-dom timeout issues.
 // Uses a Proxy to avoid ESM frozen descriptor collisions across parallel test workers.
 vi.mock('lucide-react', async (importOriginal) => {
   const actual = await importOriginal<typeof import('lucide-react')>()

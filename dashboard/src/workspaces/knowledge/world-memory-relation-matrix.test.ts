@@ -53,7 +53,7 @@ it('counts public directed graph relations and preserves their source when openi
   `
   const { rerender } = render(matrix(null))
   const cell = screen.getByRole('button', { name: 'evidence에서 lesson까지 2건' })
-  expect(screen.getAllByRole('cell', { name: '0', exact: true })).toHaveLength(3)
+  expect(screen.getAllByRole('cell', { name: '0' })).toHaveLength(3)
   expect(screen.queryByRole('button', { name: /lesson에서 evidence까지/ })).toBeNull()
   fireEvent.click(cell)
   expect(screen.getAllByText('원래 근거를 다시 측정')).toHaveLength(2)
@@ -102,7 +102,7 @@ it('opens a populated page in a sparse period and removes categories from exclud
 
   fireEvent.click(sourcePager.getByRole('button', { name: '이전' }))
   expect(sourcePager.getByText('출처 카테고리 1–6 / 8')).toBeTruthy()
-  expect(within(screen.getByRole('table')).getAllByRole('cell', { name: '0', exact: true })).toHaveLength(36)
+  expect(within(screen.getByRole('table')).getAllByRole('cell', { name: '0' })).toHaveLength(36)
 
   rerender(matrix(new Set(categories)))
   expect(sourcePager.getByText('출처 카테고리 1–6 / 8')).toBeTruthy()

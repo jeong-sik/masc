@@ -11,8 +11,8 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { render as preactRender, type ComponentChildren } from 'preact'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createIsland, type Island } from '../../lib/island'
 import { isMobileViewport } from '../../shell/shell-state'
 import { DialogOverlay } from './dialog'
 import './rich-code-preview.css'
@@ -69,8 +69,8 @@ export interface MediaLightboxProps {
   readonly title: string
   readonly subtitle?: string
   readonly content: MediaLightboxContent
-  readonly actions?: ComponentChildren
-  readonly footer?: ComponentChildren
+  readonly actions?: ReactNode
+  readonly footer?: ReactNode
   readonly errorBanner?: string | null
   readonly onClose: () => void
 }
@@ -211,7 +211,7 @@ function LightboxBody({
                       key=${spot.id}
                       type="button"
                       className=${selected ? 'media-hotspot-pin is-active' : 'media-hotspot-pin'}
-                      style=${`left: ${clampPercent(spot.xPercent)}%; top: ${clampPercent(spot.yPercent)}%;`}
+                      style=${{ left: `${clampPercent(spot.xPercent)}%`, top: `${clampPercent(spot.yPercent)}%` }}
                       aria-label=${spot.label}
                       aria-pressed=${selected ? 'true' : 'false'}
                       data-testid=${`lightbox-hotspot-${spot.id}`}
@@ -277,24 +277,30 @@ export function MediaLightbox(props: MediaLightboxProps) {
     titleIdRef.current = `masc-media-lightbox-title-${lightboxIdSeq}`
   }
   const hostRef = useRef<HTMLDivElement | null>(null)
+  const islandRef = useRef<Island | null>(null)
   const onCloseRef = useRef(props.onClose)
   onCloseRef.current = props.onClose
   const stableOnClose = useCallback(() => {
     onCloseRef.current()
   }, [])
 
-  // Render into document.body with native Preact so fixed overlays escape
-  // content-visibility and paint/layout containment without preact/compat side effects.
+  // Render into document.body so fixed overlays escape content-visibility and
+  // paint/layout containment. A portal would escape them too, but React hands a
+  // portal's events to the component that rendered it. A tree of its own keeps
+  // clicks inside the lightbox away from whatever opened it.
   useEffect(() => {
     const host = document.createElement('div')
     host.className = 'masc-media-lightbox-portal'
     host.setAttribute('data-mobile', mobile ? 'true' : 'false')
     document.body.appendChild(host)
     hostRef.current = host
+    const island = createIsland(host)
+    islandRef.current = island
     return () => {
-      preactRender(null, host)
+      island.remove()
       host.remove()
       if (hostRef.current === host) hostRef.current = null
+      if (islandRef.current === island) islandRef.current = null
     }
   }, [])
 
@@ -305,9 +311,9 @@ export function MediaLightbox(props: MediaLightboxProps) {
   }, [mobile])
 
   useEffect(() => {
-    const host = hostRef.current
-    if (!host) return
-    preactRender(
+    const island = islandRef.current
+    if (!island) return
+    island.render(
       html`
         <${LightboxBody}
           title=${props.title}
@@ -320,7 +326,6 @@ export function MediaLightbox(props: MediaLightboxProps) {
           onClose=${stableOnClose}
         />
       `,
-      host,
     )
   }, [props.actions, props.content, props.errorBanner, props.footer, props.subtitle, props.title, stableOnClose])
 

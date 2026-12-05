@@ -698,7 +698,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
                   <div
                     key=${b.category}
                     className=${`mg-cat-bar-seg mg-cat-bar-seg--${b.tone}`}
-                    style=${`width:${pct}%`}
+                    style=${{ width: `${pct}%` }}
                     title=${`${b.category}: ${b.total}건 (관측 ${b.observed} · 유도 ${b.derived})${b.pendingMolt ? ' · 정리 대기' : ''}`}
                   />
                 `

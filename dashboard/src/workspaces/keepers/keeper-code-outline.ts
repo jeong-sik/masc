@@ -195,7 +195,7 @@ export function OutlinePanel(props: {
               <button
                 type="button"
                 className=${`kp-outline-row${symbol.line === props.picked ? ' is-picked' : ''}`}
-                style=${`--outline-depth: ${depth}`}
+                style=${{ '--outline-depth': depth }}
                 data-kind=${symbol.kind}
                 disabled=${!props.canJump}
                 title=${symbol.detail ?? symbol.kind}

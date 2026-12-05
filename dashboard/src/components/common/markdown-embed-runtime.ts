@@ -3,7 +3,7 @@
 // and lazy MathML hydration for `markdown-renderer.ts`.
 
 import { html } from '../../lib/html'
-import { render as preactRender } from 'preact'
+import { createIsland, type Island } from '../../lib/island'
 import type { AttachmentRef } from '../../api/attachments'
 import {
   authSession,
@@ -314,7 +314,7 @@ export function hydrateWorkspaceMediaSlots(
 ): () => void {
   const controllers: AbortController[] = []
   const leases = new Set<WorkspaceMediaObjectUrlLease>()
-  const mountedCardSlots = new Set<HTMLElement>()
+  const mountedCards = new Map<HTMLElement, Island>()
   const pending = new Map<Element, () => void>()
   let disposed = false
 
@@ -336,12 +336,8 @@ export function hydrateWorkspaceMediaSlots(
   }
 
   const unmountSlotCard = (slot: HTMLElement) => {
-    if (!mountedCardSlots.delete(slot)) return
-    try {
-      preactRender(null, slot)
-    } catch {
-      // Ignore teardown errors during unmount.
-    }
+    mountedCards.get(slot)?.remove()
+    mountedCards.delete(slot)
   }
 
   for (const slot of container.querySelectorAll<HTMLElement>('.masc-media-slot[data-masc-media-src]')) {
@@ -480,8 +476,10 @@ export function hydrateWorkspaceMediaSlots(
 
       slot.setAttribute('data-masc-media-state', 'ready')
       slot.setAttribute('data-masc-media-kind', mediaKind)
+      unmountSlotCard(slot)
       slot.replaceChildren()
-      mountedCardSlots.add(slot)
+      const island = createIsland(slot)
+      mountedCards.set(slot, island)
 
       let vnode
       switch (mediaKind) {
@@ -498,7 +496,7 @@ export function hydrateWorkspaceMediaSlots(
           vnode = html`<${cards.DocumentAttachmentCard} attachment=${ref} />`
           break
       }
-      preactRender(vnode, slot)
+      island.render(vnode)
     }
 
     const startFetch = () => {
@@ -560,7 +558,7 @@ export function hydrateWorkspaceMediaSlots(
     observer?.disconnect()
     pending.clear()
     for (const controller of controllers) controller.abort()
-    for (const slot of [...mountedCardSlots]) {
+    for (const slot of [...mountedCards.keys()]) {
       unmountSlotCard(slot)
     }
     for (const lease of [...leases]) {
@@ -579,7 +577,7 @@ export function hydrateYoutubeSlots(container: HTMLElement): () => void {
   if (slots.length === 0) return () => undefined
 
   let disposed = false
-  const mounted: HTMLElement[] = []
+  const mounted: Island[] = []
 
   void import('../attachments/attachment-cards').then(({ YoutubeEmbedCard }) => {
     if (disposed) return
@@ -592,23 +590,15 @@ export function hydrateYoutubeSlots(container: HTMLElement): () => void {
       const startSec = parsedStart !== null && parsedStart > 0 ? parsedStart : null
       const label = slot.getAttribute('data-masc-embed-label')?.trim() || null
       slot.replaceChildren()
-      mounted.push(slot)
-      preactRender(
-        html`<${YoutubeEmbedCard} videoId=${videoId} startSec=${startSec} label=${label} />`,
-        slot,
-      )
+      const island = createIsland(slot)
+      island.render(html`<${YoutubeEmbedCard} videoId=${videoId} startSec=${startSec} label=${label} />`)
+      mounted.push(island)
     }
   })
 
   return () => {
     disposed = true
-    for (const slot of mounted) {
-      try {
-        preactRender(null, slot)
-      } catch {
-        // Ignore unmount errors.
-      }
-    }
+    for (const island of mounted) island.remove()
   }
 }
 

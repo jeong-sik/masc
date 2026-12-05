@@ -8,7 +8,7 @@ export interface PreloadableLazy<P extends object> {
 
 /**
  * Suspense-compatible lazy component with synchronous fast-path once preloaded
- * and transient-error recovery (unlike `preact/compat`'s `lazy()`, a failed
+ * and transient-error recovery (unlike `React.lazy()`, a failed
  * background preload or chunk load clears its pending flight so retries succeed).
  */
 export function createPreloadableLazy<P extends object>(
@@ -47,7 +47,7 @@ export function createPreloadableLazy<P extends object>(
     return pending
   }
 
-  function PreloadableLazyComponent(props: P): ReactElement<P> {
+  function PreloadableLazyComponent(props: P): ReactElement {
     if (resolved !== null) return h(resolved, props)
     if (renderError !== null) {
       const err = renderError

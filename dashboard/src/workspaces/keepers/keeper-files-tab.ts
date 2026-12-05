@@ -117,7 +117,7 @@ function TreeLevel(props: {
                 <button
                   type="button"
                   className=${`kp-files-node${node.path === props.openPath ? ' is-open' : ''}`}
-                  style=${`--files-depth: ${props.depth}`}
+                  style=${{ '--files-depth': props.depth }}
                   data-path=${node.path}
                   onClick=${() => (node.hasChildren ? props.onToggle(node.path) : props.onOpen(node.path))}
                 >

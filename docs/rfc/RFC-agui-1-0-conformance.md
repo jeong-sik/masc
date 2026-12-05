@@ -332,7 +332,7 @@ related: []
 - SSE `id:` 는 `<seq>:<순번>` 이다. TUI `cmd_executor.ml` 은 두 부분을 음이 아닌 십진 정수로 엄격하게 디코드한다. Dashboard 의 대화 stream(`keepers-api.ts`)은 `id:` 를 읽지 않고 `since_seq` 로 다시 붙지 않는다. 1.0 클라이언트는 이 필드를 무시한다. observer 는 정수 `seq` 와 `frame_index` 를 함께 보내고, 위치 없는 frame 은 둘 다 생략한다.
 - 이어 받기: `since_seq` 는 그대로 정수 seq 다. 재생은 그 seq 의 이벤트부터(포함) 보내고, 소비자가 위치로 거른다. 묶음 중간에서 끊긴 클라이언트도 나머지 frame 을 받는다. 포함 규칙은 chat SSE 재생에만 해당한다. journal 조회와 Dashboard·TUI 의 journal 커서, `seq_is_after` 는 기존 배타 규칙을 유지한다.
   - 재생은 열린 item 을 알아야 하므로 journal 을 처음부터 projection 하고, 앞의 frame 은 보내지 않는다.
-- 소비자 중복 제거를 seq 하나에서 (seq, 순번)으로 바꾼다. Dashboard observer 의 `recordObserverPosition`(`keeper-chat-tab.ts:405`)과 TUI 의 같은 자리다.
+- 소비자 중복 제거는 이미 (seq, 순번)으로 거른다. Dashboard observer 의 `recordObserverPosition`(`keeper-chat-tab.ts:405`, 키는 `lib/keeper-chat-frame-position.ts:42`)과 TUI `fleet_store.ml` 의 `seen_positions`(`:97`)다.
 - 위치가 없는 frame 은 둘이다. journal 이벤트에서 나오지 않은 수락·제출 오류 frame 과 기록으로 만든 끝이다.
   - journal 에 쓰지 못한 이벤트의 frame 도 bus seq 로 위치를 가진다. journal append 는 실패를 기록만 하고 넘어가서(`Keeper_chat_event_log.append`), live frame 은 그대로 나간다. 그 위치는 재생되지 않는다.
 - `since_seq` 로 이어 받은 응답도 `RUN_STARTED` 로 시작한다. 앞 응답에서 연 item 의 content 가 이어서 올 수 있어 1.0 순서 규칙을 지키지 않는다. masc 클라이언트만 쓰고, 순서 시험 대상이 아니다. D3 길은 `since_seq` 를 받지 않는다.

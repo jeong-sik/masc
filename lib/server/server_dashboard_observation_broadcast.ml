@@ -100,7 +100,7 @@ let install ~state ~sw ~mono_clock =
           (match payload.scope with
            | `Keeper name ->
                if payload.topic = `Keeper_composite then
-                 Server_dashboard_http_keeper_api_types.invalidate_keeper_composite_caches
+                 Server_dashboard_http_keeper_api_types.invalidate_keeper_composite_cache
                    ~base_path ~name;
                if payload.topic = `Keeper_runtime_trace then
                  Server_dashboard_http_keeper_api_types.invalidate_keeper_runtime_traces

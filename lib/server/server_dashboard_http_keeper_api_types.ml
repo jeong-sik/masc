@@ -63,26 +63,12 @@ let keeper_composite_cache_key ~base_path name =
   keeper_composite_cache_prefix ~base_path ^ cache_key_string_segment name
 ;;
 
-let fleet_composite_cache_key ~base_path =
-  Printf.sprintf "dashboard:fleet-composite:%s" base_path
-;;
-
-let invalidate_fleet_composite_cache ~base_path =
-  Dashboard_cache.invalidate (fleet_composite_cache_key ~base_path)
-;;
-
 let invalidate_workspace_keeper_composites ~base_path =
-  Dashboard_cache.invalidate_prefix (keeper_composite_cache_prefix ~base_path);
-  invalidate_fleet_composite_cache ~base_path
+  Dashboard_cache.invalidate_prefix (keeper_composite_cache_prefix ~base_path)
 ;;
 
 let invalidate_keeper_composite_cache ~base_path ~name =
   Dashboard_cache.invalidate (keeper_composite_cache_key ~base_path name)
-;;
-
-let invalidate_keeper_composite_caches ~base_path ~name =
-  invalidate_keeper_composite_cache ~base_path ~name;
-  invalidate_fleet_composite_cache ~base_path
 ;;
 
 let keeper_runtime_trace_cache_prefix ~base_path ~name =

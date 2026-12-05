@@ -1080,7 +1080,7 @@ let context_shrink_of_patch ~(meta : Keeper_meta_contract.keeper_meta)
 
 let invalidate_config_surfaces ~(config : Workspace.config) ~name runtime_event =
   Dashboard_cache.invalidate (keeper_config_cache_key config name);
-  invalidate_keeper_composite_caches ~base_path:config.base_path ~name;
+  invalidate_keeper_composite_cache ~base_path:config.base_path ~name;
   match runtime_event with
   | Some event ->
       (* See #37175: only the lifecycle listener acts on a partial refresh. *)
@@ -1430,7 +1430,7 @@ let handle_keeper_secrets_post state req reqd body_str =
            (match result with
             | Error msg -> respond_error reqd msg
             | Ok () ->
-              invalidate_keeper_composite_caches ~base_path:config.Workspace.base_path ~name;
+              invalidate_keeper_composite_cache ~base_path:config.Workspace.base_path ~name;
               Http.Response.json_value ~compress:true ~request:req
                 (secret_projection_response_json config name)
                 reqd)

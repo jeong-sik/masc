@@ -71,20 +71,13 @@ val keeper_config_cache_key : Workspace.config -> string -> string
 val keeper_composite_cache_key : base_path:string -> string -> string
 (** Cache key for [/api/v1/keepers/<name>/composite]. *)
 
-val fleet_composite_cache_key : base_path:string -> string
-(** Cache key for the fleet composite envelope of one workspace. *)
-
 val invalidate_workspace_keeper_composites : base_path:string -> unit
-(** Retire the roster's fleet envelope and every Keeper selection after a
-    membership change. Individual row changes can invalidate one Keeper. *)
+(** Drop every Keeper's composite after a membership change. Individual row
+    changes can invalidate one Keeper. *)
 
 val invalidate_keeper_composite_cache : base_path:string -> name:string -> unit
 (** Drop the Keeper's composite, so the next read of
     [/api/v1/keepers/<name>/composite] computes it from the registry. *)
-
-val invalidate_keeper_composite_caches : base_path:string -> name:string -> unit
-(** {!invalidate_keeper_composite_cache} and the workspace's fleet composite,
-    for a change to the Keeper's configuration or secrets. *)
 
 val keeper_runtime_trace_cache_key :
   Workspace.config ->

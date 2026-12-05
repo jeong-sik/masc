@@ -183,8 +183,9 @@ let check_form label reason text change = check_refusal label (Edit.Uneditable_f
 let test_the_four_conditions () =
   check_form "an open value" Edit.Text_does_not_parse (head ^ "[binding]\nsources = [\n") (add "a");
   check_form "a byte order mark" Edit.Text_does_not_parse ("\xEF\xBB\xBF" ^ head ^ "[binding]\nsources = []\n") (add "a");
-  (* The loader's parser reads a basic string that runs over a line break; the
-     line editor counts the bracket on its second line as an array left open. *)
+  (* The loader's parser reads a basic string continued over a line break with
+     a backslash; the line editor counts the bracket on its second line as an
+     array left open. *)
   check_form "a value the line editor reads as open" Edit.Value_left_open
     (head ^ "note = \"first \\\n[ second\"\n\n[binding]\nsources = []\n") (add "a");
   check_form "a dotted key" Edit.Binding_set_by_a_top_level_key (head ^ "binding.sources = []\n") (add "a");

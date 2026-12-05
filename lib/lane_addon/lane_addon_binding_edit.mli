@@ -27,8 +27,9 @@ type uneditable =
   | Text_does_not_parse
   | Value_left_open
       (** The line editor reads a value as still open at the end of the text,
-          though the loader's parser reads the text: a basic string that runs
-          over a line break, with a bracket on its second line, is one. *)
+          though the loader's parser reads the text: a basic string continued
+          over a line break with a backslash, with a bracket on its second
+          line, is one. *)
   | Binding_set_by_a_top_level_key
       (** A dotted key or an inline table before the first header. *)
   | Binding_is_not_a_table

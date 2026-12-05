@@ -638,13 +638,13 @@ let handle_post_get ~reader ~result_boundary ~tool_name ~start_time args : Tool_
             ()))
 ;;
 
-(* Where a comment landed, for the writer that wants the replies after it: the
-   offset [masc_board_post_get] takes as [comment_offset] to read the comment,
-   and the thread's size at this read. The write used to answer with the
-   comment alone, so that writer counted the offset itself and asked for the
-   thread size plus one. The list is the one [handle_post_get] pages through,
-   so an offset here is an offset there. A failed read leaves both fields out
-   and is logged: the comment is already stored. *)
+(* Where a comment landed: the offset [masc_board_post_get] takes as
+   [comment_offset] to read the comment, and the thread's size at this read.
+   A writer that wants only what came after its comment passes the answer's
+   [id] as [after_comment_id] instead; the offset would hand its own comment
+   back. The list is the one [handle_post_get] pages through, so an offset
+   here is an offset there. A failed read leaves both fields out and is
+   logged: the comment is already stored. *)
 let thread_position_fields ~reader ~post_id (comment : Board.comment) =
   match Board_dispatch.get_post_and_comments ~reader ~post_id with
   | Error error ->

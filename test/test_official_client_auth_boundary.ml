@@ -218,13 +218,15 @@ let test_codex_default_posture () =
   check bool "thread/start carries no sandbox field" true
     (Yojson.Safe.Util.member "sandbox" params = `Null);
   (* The whole config override set the app-server starts with. Shell and
-     unified exec are off under read; nothing here is a filesystem rule. *)
+     unified exec are off under read, and the account's app connections are
+     off for every posture (#55228); nothing here is a filesystem rule. *)
   let argv = In_channel.with_open_bin argv_path In_channel.input_lines in
-  check (list string) "argv: app-server with posture and sub-agent overrides only"
+  check (list string) "argv: app-server with posture, sub-agent and apps overrides only"
     [ "app-server"; "--stdio"
     ; "-c"; "features.shell_tool=false"; "-c"; "features.unified_exec=false"
     ; "-c"; "project_root_markers=[]"
     ; "-c"; "agents.enabled=false"; "-c"; "features.multi_agent_v2=false"
+    ; "-c"; "features.apps=false"
     ]
     argv
 ;;

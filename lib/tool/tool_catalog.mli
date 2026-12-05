@@ -87,6 +87,11 @@ val known_names : unit -> string list
 val explicit_metadata : (string * metadata) list
 (** Explicitly configured tool metadata entries (for test verification). *)
 
+val keeper_column : string -> Keeper_access_scope.column option
+(** The Keeper slot of a catalog row (RFC keeper-events-reach-their-readers
+    D7): how the tool touches Keepers. [None] for a name the catalog has no
+    row for, a tool registered only at runtime or by a test included. *)
+
 module For_testing : sig
   val register_metadata : string -> metadata -> unit
   (** Install an arbitrary fixture entry, bypassing the production catalog

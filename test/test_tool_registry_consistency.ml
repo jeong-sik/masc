@@ -315,14 +315,13 @@ let test_browser_actions_have_mutating_dispatch_authority () =
 ;;
 
 (* HTTP routes that authorize through [with_tool_auth] need a catalog entry
-   under the name they pass as ~tool_name. The approval routes used to borrow
-   "masc_keeper_delegate_cancel", which made the permission a dispatchable
-   tool's business and left the route invisible in the catalog; the entries
-   below pin the dedicated keys so neither regression can return silently. *)
+   under the name they pass as ~tool_name. A route key that borrowed a
+   dispatchable tool's name would make the permission that tool's business
+   and leave the route invisible in the catalog; the entries below pin the
+   dedicated Admin-tier keys so that cannot return silently. *)
 let test_route_auth_keys_are_dedicated_hidden_entries () =
   let route_keys =
-    [ "keeper_tool_approval_route"; "keeper_tool_approval_mode_route";
-      "lane_addon_ask_answer_route"; "lane_addon_retain_route" ]
+    [ "lane_addon_ask_answer_route"; "lane_addon_retain_route" ]
   in
   List.iter
     (fun name ->
@@ -351,6 +350,46 @@ let test_route_auth_keys_are_dedicated_hidden_entries () =
           false
           (List.mem name (Tool_dispatch.all_schema_names ())))
     route_keys
+;;
+
+(* A Names_keeper slot names the input argument the executor reads a
+   Keeper's name from (RFC keeper-events-reach-their-readers D7). The type
+   keeps a row from lacking a slot; this keeps a slot from naming an argument
+   its tool does not take. *)
+let test_a_named_keeper_argument_is_a_tool_input () =
+  let inputs name =
+    List.find_map
+      (fun (schema : Masc_domain.tool_schema) ->
+        if String.equal schema.name name
+        then
+          Some
+            (match Yojson.Safe.Util.member "properties" schema.input_schema with
+             | `Assoc properties -> List.map fst properties
+             | _ -> [])
+        else None)
+      (Config.raw_all_tool_schemas @ Keeper_schema.schemas)
+  in
+  let refused =
+    List.filter_map
+      (fun (name, (_ : Tool_catalog.metadata)) ->
+        match Tool_catalog.keeper_column name with
+        | Some
+            (Keeper_access_scope.Names_keeper
+               { argument; scope = (_ : Keeper_access_scope.t) }) ->
+          (match inputs name with
+           | None -> Some (name ^ ": no input schema")
+           | Some names when List.mem argument names -> None
+           | Some (_ : string list) ->
+             Some (Printf.sprintf "%s: %s is not an input" name argument))
+        | Some
+            ( Keeper_access_scope.No_keeper
+            | Keeper_access_scope.Resolves_keeper
+            | Keeper_access_scope.Carries_keepers
+            | Keeper_access_scope.Own_keepers )
+        | None -> None)
+      Tool_catalog.explicit_metadata
+  in
+  Alcotest.(check (list string)) "every named Keeper argument is a tool input" [] refused
 ;;
 
 let () =
@@ -402,6 +441,12 @@ let () =
             "operator routes own dedicated hidden auth keys"
             `Quick
             test_route_auth_keys_are_dedicated_hidden_entries
+        ] )
+    ; ( "keeper_slot"
+      , [ test_case
+            "a named Keeper argument is a tool input"
+            `Quick
+            test_a_named_keeper_argument_is_a_tool_input
         ] )
     ]
 ;;

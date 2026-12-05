@@ -804,8 +804,14 @@ done
     def test_relative_output_produces_the_servers_absolute_config_path(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
+            # The corpus has context-recovery cases, so preparing runs the
+            # server's `config set`; a stand-in that accepts it keeps this case
+            # about paths.
+            server = root / "server"
+            server.write_text('#!/bin/sh\nexit 0\n')
+            server.chmod(0o755)
             script = '''source "$1/scripts/harness_coding_eval.sh" --models ollama:test --out "relative results"
-SERVER_EXE=/bin/sh; CLI_EXE=/bin/sh
+SERVER_EXE="$2/server"; CLI_EXE=/bin/sh
 docker() { printf '%s\\n' sha256:fixture; }
 prepare_live_environment
 [[ "$OUT_DIR" == "$2/relative results" && "$CONFIG_DIR" == "$TARGET_DIR/.masc/config" ]]
@@ -815,6 +821,33 @@ prepare_live_environment
             result = subprocess.run(["bash", "-c", script, "fixture", str(ROOT), str(root)],
                                     cwd=root, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
+
+    # Memory OS reads recall and the Librarian from runtime.toml only. The
+    # harness sets both in this invocation's config copy while preparing, so
+    # the frozen inputs carry them, and only when a context-recovery case runs.
+    def test_context_recovery_cases_set_the_memory_switches_in_the_config_copy(self):
+        for case_ids, expected in (("", True), ("l1-bash-classify", False)):
+            with self.subTest(case_ids=case_ids), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                server = root / "server"
+                server.write_text('#!/bin/sh\nprintf \'%s %s\\n\' "$MASC_CONFIG_DIR" "$*" >> "$MASC_CALLS"\n')
+                server.chmod(0o755)
+                script = '''source "$1/scripts/harness_coding_eval.sh" --models ollama:test --out "$2/out" ${3:+--case-ids "$3"}
+SERVER_EXE="$2/server"; CLI_EXE=/bin/sh
+docker() { printf '%s\\n' sha256:fixture; }
+export MASC_CALLS="$2/calls"
+prepare_live_environment
+printf '%s config set --base-path %s memory_os.recall=true memory_os.librarian=false\\n' \\
+  "$CONFIG_DIR" "$TARGET_DIR" > "$2/expected"
+'''
+                result = subprocess.run(["bash", "-c", script, "fixture", str(ROOT), str(root), case_ids],
+                                        cwd=root, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                calls = root / "calls"
+                if expected:
+                    self.assertEqual(calls.read_text(), (root / "expected").read_text())
+                else:
+                    self.assertFalse(calls.exists(), "config set ran with no context-recovery case")
 
     def test_admitted_keeper_assignment_preserves_every_other_config_byte(self):
         with tempfile.TemporaryDirectory() as temporary:

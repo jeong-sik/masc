@@ -237,6 +237,18 @@ freeze_executables() {
   CLI_EXE="${bin_dir}/coding_eval_report"
 }
 
+# Context-recovery cases run with memory recall on and the Librarian off
+# (#31913). Memory OS reads both from runtime.toml only, so they go into this
+# invocation's config copy before experiment_inputs freezes it.
+declare_context_recovery_memory() {
+  context_recovery_cases_selected || return 0
+  if ! MASC_CONFIG_DIR="${CONFIG_DIR}" "${SERVER_EXE}" config set --base-path "${TARGET_DIR}" \
+    memory_os.recall=true memory_os.librarian=false >/dev/null; then
+    echo "coding eval failed: could not set [memory_os] recall and librarian in ${CONFIG_DIR}/runtime.toml" >&2
+    exit 1
+  fi
+}
+
 prepare_live_environment() {
   require_cmd docker
   local run_suffix
@@ -259,6 +271,7 @@ prepare_live_environment() {
   printf '[images.base.docker]\nreference = "%s"\n' \
     "${GRADER_IMAGE_ID}" > "${CONFIG_DIR}/sandbox-image-builds.toml"
   declare_requested_runtimes
+  declare_context_recovery_memory
   if [[ -z "${PORT}" ]]; then
     PORT="$(harness_pick_free_port)"
   fi
@@ -322,10 +335,6 @@ start_live_server() {
     unset OLLAMA_CLOUD_API_KEY
     export MASC_CONFIG_DIR="${CONFIG_DIR}"
     export MASC_HARNESS_KEEPER_AUTONOMOUS_ENABLED=0
-    if context_recovery_cases_selected; then
-      export MASC_KEEPER_MEMORY_OS_RECALL=1
-      export MASC_KEEPER_MEMORY_OS_LIBRARIAN=0
-    fi
     harness_start_server "${SERVER_EXE}" "${PORT}" "${TARGET_DIR}" "${SERVER_LOG}"
   )" || return 1
 

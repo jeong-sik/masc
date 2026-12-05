@@ -269,21 +269,19 @@ let all =
       ~consumers:[ "Server_bootstrap_loops lifecycle-listener retry" ]
       ~category:Bootstrap
       "Keeper lifecycle-listener retry interval in seconds"
-  ; setting
+  ; shipped_file_setting
       ~effective:(Reader (fun () -> display_bool (Env_config_keeper.KeeperReactive.enabled ())))
-      ~env_name:"MASC_KEEPER_REACTIVE_ENABLED"
-      ~exposure:(Toml_only "reactive.enabled")
+      ~env_name:Env_config_keeper.KeeperReactive.enabled_env
+      ~toml_key:Env_config_keeper.KeeperReactive.enabled_toml_key
       ~value_kind:Boolean
-      ~default:"true"
       ~consumers:[ "Keeper_lifecycle_gate_env"; "Keeper_world_observation" ]
       ~category:Lifecycle
       "Global kill-switch for reactive keeper turns"
-  ; setting
+  ; shipped_setting
       ~effective:(Reader (fun () -> display_bool (Env_config_keeper.KeeperBootstrap.enabled ())))
-      ~env_name:"MASC_KEEPER_AUTONOMOUS_ENABLED"
-      ~exposure:(Toml_and_env "autonomous.enabled")
+      ~env_name:Env_config_keeper.KeeperBootstrap.enabled_env
+      ~toml_key:Env_config_keeper.KeeperBootstrap.enabled_toml_key
       ~value_kind:Boolean
-      ~default:"true"
       ~consumers:[ "Keeper_lifecycle_gate_env"; "Keeper_activation_readiness" ]
       ~category:Lifecycle
       "Global switch for automatic Keeper startup and spontaneous turns"
@@ -324,12 +322,11 @@ let all =
       ~consumers:[ "Env_config_keeper.KeeperRuntime"; "Keeper_heartbeat_loop" ]
       ~category:Heartbeat
       "Keepalive snapshot interval in seconds"
-  ; setting
+  ; shipped_file_setting
       ~effective:(Reader (fun () -> display_bool (Env_config_keeper.WorkAsHeartbeat.enabled ())))
-      ~env_name:"MASC_KEEPER_WORK_AS_HEARTBEAT"
-      ~exposure:(Toml_only "heartbeat.work_as_heartbeat")
+      ~env_name:Env_config_keeper.WorkAsHeartbeat.enabled_env
+      ~toml_key:Env_config_keeper.WorkAsHeartbeat.enabled_toml_key
       ~value_kind:Boolean
-      ~default:"true"
       ~consumers:[ "Env_config_keeper.WorkAsHeartbeat"; "Keeper_heartbeat_loop" ]
       ~category:Heartbeat
       "Count successful workspace work heartbeat as presence proof"
@@ -363,12 +360,11 @@ let all =
         ]
       ~category:Heartbeat
       "Fallback cap for provider rests without usable reset hints, in seconds; provider hints are preserved"
-  ; setting
+  ; shipped_file_setting
       ~effective:(Reader (fun () -> display_bool (Env_config_keeper.KeeperWireCapture.enabled ())))
-      ~env_name:"MASC_KEEPER_WIRE_CAPTURE"
-      ~exposure:(Toml_only "wire_capture.enabled")
+      ~env_name:Env_config_keeper.KeeperWireCapture.enabled_env
+      ~toml_key:Env_config_keeper.KeeperWireCapture.enabled_toml_key
       ~value_kind:Boolean
-      ~default:"false"
       ~consumers:[ "Env_config_keeper.KeeperWireCapture"; "Keeper wire capture" ]
       ~category:Diagnostics
       "Enable diagnostic provider wire capture"
@@ -397,12 +393,11 @@ let all =
       ~consumers:[ "Env_config_keeper.KeeperWireCapture"; "Keeper wire capture retention" ]
       ~category:Diagnostics
       "Maximum active and retained wire-capture bytes"
-  ; setting
+  ; shipped_file_setting
       ~effective:(Reader (fun () -> display_bool (Env_config_keeper.KeeperRuntime.debug ())))
-      ~env_name:"MASC_KEEPER_DEBUG"
-      ~exposure:(Toml_only "debug.enabled")
+      ~env_name:Env_config_keeper.KeeperRuntime.debug_env
+      ~toml_key:Env_config_keeper.KeeperRuntime.debug_toml_key
       ~value_kind:Boolean
-      ~default:"false"
       ~consumers:[ "Env_config_keeper.KeeperRuntime"; "Keeper logging" ]
       ~category:Diagnostics
       "Enable keeper debug logging"
@@ -622,13 +617,11 @@ let all =
       ~consumers:[ "Keeper_types_support.keeper_metrics_storage"; "Keeper_metrics_storage" ]
       ~category:Metrics
       "Date-sharded Keeper metric byte target (0 keeps all; oldest completed files pruned)"
-  ; setting
-      ~reload_class:Next_turn
+  ; shipped_file_setting
       ~effective:(Reader (fun () -> display_bool (Env_config_keeper.KeeperMemoryOs.recall_enabled ())))
-      ~env_name:"MASC_KEEPER_MEMORY_OS_RECALL"
-      ~exposure:Env_only
+      ~env_name:Env_config_keeper.KeeperMemoryOs.recall_env_key
+      ~toml_key:Env_config_keeper.KeeperMemoryOs.recall_toml_key
       ~value_kind:Boolean
-      ~default:"true"
       ~consumers:[ "Env_config_keeper.KeeperMemoryOs"; "Keeper memory recall" ]
       ~category:Memory
       "Enable memory recall prompt injection"
@@ -641,17 +634,15 @@ let all =
       ~consumers:[ "Env_config_keeper.KeeperMemoryOs"; "Keeper memory commits" ]
       ~category:Memory
       "Rendered current facts size in bytes that triggers a Keeper memory molt"
-  ; setting
+  ; shipped_file_setting
       ~effective:(Reader (fun () -> display_bool (Env_config_keeper.KeeperWikiContents.enabled ())))
       ~env_name:Env_config_keeper.KeeperWikiContents.enabled_env_key
-      ~exposure:(Toml_only "wiki_contents.enabled")
+      ~toml_key:Env_config_keeper.KeeperWikiContents.enabled_toml_key
       ~value_kind:Boolean
-      ~default:"true"
       ~consumers:[ "Keeper_wiki_contents" ]
       ~category:Turn
       "Whether each Keeper turn carries the wiki table of contents"
-  ; setting
-      ~reload_class:Next_turn
+  ; shipped_file_setting
       ~effective:
         (Reader
            (fun () ->
@@ -662,10 +653,9 @@ let all =
                 raise
                   (Env_config_core.Config_error
                      "MASC_KEEPER_MEMORY_OS_LIBRARIAN is malformed"))))
-      ~env_name:"MASC_KEEPER_MEMORY_OS_LIBRARIAN"
-      ~exposure:Env_only
+      ~env_name:Env_config_keeper.KeeperMemoryOs.librarian_env_key
+      ~toml_key:Env_config_keeper.KeeperMemoryOs.librarian_toml_key
       ~value_kind:Boolean
-      ~default:"true"
       ~consumers:[ "Env_config_keeper.KeeperMemoryOs"; "Keeper memory librarian" ]
       ~category:Memory
       "Enable post-turn memory librarian extraction"

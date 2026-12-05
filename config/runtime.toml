@@ -21,6 +21,17 @@ enabled = true
 # At least 0.05. Read when the listener starts.
 listener_retry_interval_sec = 0.25
 
+[autonomous]
+# Whether Keepers start on their own and take spontaneous (autonomous and
+# proactive) turns. MASC_KEEPER_AUTONOMOUS_ENABLED in the environment comes
+# first.
+enabled = true
+
+[reactive]
+# Whether Keepers take reactive turns. [autonomous] enabled is the switch for
+# spontaneous ones.
+enabled = true
+
 [heartbeat]
 # Seconds between a Keeper's heartbeat cycles: presence, snapshot, board scan
 # and turn. A ceiling, not a fixed spacing: queued work wakes the lane within
@@ -42,6 +53,9 @@ rate_limit_backoff_cap_sec = 900.0
 # board and turn), from 10 to 1000. A full ring drops its oldest sample. Read
 # when a Keeper lane starts.
 stage_timing_ring_size = 100
+# Whether a successful workspace heartbeat after a Keeper turn counts as
+# presence proof, so the next cycle can skip its full presence check.
+work_as_heartbeat = true
 
 [turn]
 # Seconds one submit may wait for its Keeper's submission and persistence
@@ -58,7 +72,14 @@ crash_persist_drain_interval_sec = 2.0
 # Seconds between Keeper supervisor sweeps, from 10 to 120.
 sweep_sec = 30.0
 
+[debug]
+# Keeper debug logging.
+enabled = false
+
 [wire_capture]
+# Whether provider wire capture writes its redacted day files. A diagnostic
+# switch, off unless a diagnosis needs it.
+enabled = false
 # Days a provider wire-capture day file is kept, from 1 to 30.
 retention_days = 3
 # Bytes the active wire-capture day file may hold, and the most kept under
@@ -85,6 +106,10 @@ store_max_bytes = 0
 # next fixed bound above it. judge, the model scripts/memory_os_judge_eval.py
 # asks, also belongs in this table.
 facts_max_bytes = 524288
+# Whether a Keeper turn's prompt carries what memory recall found.
+recall = true
+# Whether the Librarian extracts memory after each Keeper turn.
+librarian = true
 
 [vision]
 # Seconds before the next vision runtime after a failed attempt, from 0 to 5;

@@ -27,6 +27,10 @@ val path : string
     does not expire. There is no default scope: a body without one is a 400
     (design 4.4). An expiry that is not after now is a 400.
 
+    A scope that names [manage_operator_keeper] is a 403 unless the person of
+    the session is an Admin (RFC keeper-events-reach-their-readers D7). A
+    scope of [all] effects does not name it.
+
     The answer is a 200 [{"pat_id": ..., "token": ...}]. This is the only time
     the token leaves the server. The session of a person who is not active
     is refused before this with a 401. A person disabled between that check

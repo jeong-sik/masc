@@ -24,7 +24,9 @@ masc mcp-config --base-path /path/to/project --port 8935 --client env
 - PAT는 `<base-path>/.masc/auth/local-operator.pat`(권한 `0600`)에 저장되고 출력에도
   나옵니다. 출력을 저장소나 이슈에 붙여 넣지 않습니다.
 - 범위는 모든 런타임, `direct` 채널, `read_state`·`invoke_model`·`use_tool`·
-  `manage_own_keeper`입니다. Admin 권한은 없습니다.
+  `manage_own_keeper`·`manage_operator_keeper`입니다. Admin 권한은 없습니다.
+- `manage_operator_keeper` 가 있어서 운영자 계정이 Admin 인 동안 이 PAT 로 운영자 Keeper 를
+  읽고 다룹니다. 이 효과가 없는 예전 PAT 는 `masc mcp-config` 로 다시 받습니다.
 - `--expiring`(24시간)이나 `--expiry-hours N`을 주지 않으면 만료되지 않습니다.
   서버를 다시 시작해도 그대로 씁니다.
 - 실행할 때마다 새 PAT가 발급되고 저장된 파일을 바꿉니다. 이전 PAT는 대시보드의

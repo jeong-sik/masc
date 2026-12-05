@@ -24,6 +24,7 @@ let every_effect =
     ; Manage_own_runtime
     ; Manage_own_grant
     ; Manage_own_keeper
+    ; Manage_operator_keeper
     ; Manage_machine_shared
     ; Admin_disable_block
     ; Read_audit_metadata

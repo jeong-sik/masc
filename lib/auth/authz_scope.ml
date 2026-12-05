@@ -21,6 +21,7 @@ module type S = sig
   val only : Set.t -> t
   val inter : t -> t -> t
   val mem : elt -> t -> bool
+  val names : elt -> t -> bool
   val uncovered : t -> Set.t -> Set.t
   val equal : t -> t -> bool
 end
@@ -49,6 +50,11 @@ module Make (E : ELEMENT) = struct
   let mem element = function
     | Empty -> false
     | All -> true
+    | Only set -> Set.mem element set
+  ;;
+
+  let names element = function
+    | Empty | All -> false
     | Only set -> Set.mem element set
   ;;
 

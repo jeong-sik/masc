@@ -376,6 +376,7 @@ let mcp_pat_scope =
            ; Authz_types.Effect.Invoke_model
            ; Authz_types.Effect.Use_tool
            ; Authz_types.Effect.Manage_own_keeper
+           ; Authz_types.Effect.Manage_operator_keeper
            ])
   }
 ;;

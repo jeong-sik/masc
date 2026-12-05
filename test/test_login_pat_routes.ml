@@ -466,6 +466,50 @@ let a_pat_issued_after_the_judgment_waits_for_the_next_list () =
         (listed (P.list t.routes (read admin))))
 ;;
 
+(* RFC keeper-events-reach-their-readers D7: a scope that names
+   manage_operator_keeper acts on Operator Keepers like an Admin session, so
+   only an Admin's session issues one. A scope of [all] effects names no
+   effect, so a Member still issues that. *)
+let only_an_admin_names_the_operator_keeper_effect () =
+  with_installation (fun t ->
+    let scope =
+      {|{"runtimes":"all","channels":["direct"],"allowed_effects":["manage_operator_keeper","read_state"]}|}
+    in
+    let (_ : string), token =
+      issued (P.issue t.routes (request (Some t.admin)) ~body:(issue_body ~scope "null"))
+    in
+    (match acts t token with
+     | Ok acting ->
+       Alcotest.(check bool)
+         "the Admin's PAT names the effect"
+         true
+         (Effect_scope.names Effect.Manage_operator_keeper acting.Authorization_scope.allowed_effects)
+     | Error detail -> Alcotest.failf "the Admin's PAT does not act: %s" detail);
+    let refused = P.issue t.routes (request (Some t.member)) ~body:(issue_body ~scope "null") in
+    Alcotest.(check int) ("a Member is refused: " ^ refused.R.body) 403 (code refused);
+    Alcotest.(check (list (pair string string)))
+      "the refusal says why"
+      [ "error", "only an Admin can issue a PAT whose scope names manage_operator_keeper" ]
+      (List.map
+         (fun (name, value) ->
+           ( name
+           , match value with
+             | `String text -> text
+             | other -> Yojson.Safe.to_string other ))
+         (members refused));
+    let every_effect = {|{"runtimes":"all","channels":["direct"],"allowed_effects":"all"}|} in
+    let (_ : string), member_token =
+      issued (P.issue t.routes (request (Some t.member)) ~body:(issue_body ~scope:every_effect "null"))
+    in
+    match acts t member_token with
+    | Ok acting ->
+      Alcotest.(check bool)
+        "a Member's all-effects PAT does not name the effect"
+        false
+        (Effect_scope.names Effect.Manage_operator_keeper acting.Authorization_scope.allowed_effects)
+    | Error detail -> Alcotest.failf "the Member's PAT does not act: %s" detail)
+;;
+
 let () =
   Alcotest.run
     "login_pat_routes"
@@ -484,6 +528,10 @@ let () =
             "issued after the judgment"
             `Quick
             a_pat_issued_after_the_judgment_waits_for_the_next_list
+        ; Alcotest.test_case
+            "only an Admin names the operator Keeper effect"
+            `Quick
+            only_an_admin_names_the_operator_keeper_effect
         ] )
     ]
 ;;

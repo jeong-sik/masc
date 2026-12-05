@@ -358,15 +358,6 @@ let with_tool_actor_auth ~tool_name handler request reqd =
     reqd
 ;;
 
-let pat_allows_keeper_mutation (caller : Auth_gate.authenticated) =
-  match caller.Auth_gate.pat_binding with
-  | Authz_types.Pat_binding.Not_pat -> true
-  | Authz_types.Pat_binding.Pat { Authz_types.Pat_scope.scope; expires_at = _ } ->
-    Authz_types.Effect_scope.mem
-      Authz_types.Effect.Manage_own_keeper
-      scope.Authz_types.Authorization_scope.allowed_effects
-;;
-
 let decide_keeper_subpath ~scope ~keeper request =
   match Runtime_account_access.current_multi_account_zone () with
   | None -> Error Engine_starting
@@ -386,7 +377,7 @@ let decide_keeper_subpath ~scope ~keeper request =
      | Ok (Auth_gate.Authenticated caller, authz_state, (_ : Auth_gate.request)) ->
        if not (Ctx.check_keeper_access ~state:authz_state ~caller ~scope ~keeper)
        then Error (Refused (Ctx.refused Login_routes.Forbidden_403 "caller is not authorized for this Keeper"))
-       else if is_unsafe && not (pat_allows_keeper_mutation caller)
+       else if is_unsafe && not (Ctx.pat_allows_keeper_mutation caller)
        then Error (Refused (Ctx.gate_error_answer Auth_gate.Pat_scope_lacks_own_keeper))
        else Ok (caller, authz_state)
      | Ok ((Auth_gate.Anonymous | Auth_gate.Judged_by_route), _, (_ : Auth_gate.request)) ->
@@ -425,7 +416,7 @@ let with_keeper_body_mutation_auth handler request reqd =
       (fun allowed authz_state ->
          match allowed with
          | Auth_gate.Authenticated caller ->
-           if not (pat_allows_keeper_mutation caller)
+           if not (Ctx.pat_allows_keeper_mutation caller)
            then
              Ctx.respond
                reqd

@@ -3,6 +3,7 @@ type t =
   | Authority
   | Committed_at
   | Delivery
+[@@deriving enumerate]
 
 let to_string = function
   | Verification_id -> "verification_id"

@@ -143,12 +143,12 @@ module D = Shared_types.Completion_rejection_delivery
 let test_rejection_delivery_words () =
   check (list string) "the two words a Task row carries"
     [ "awaiting_delivery"; "delivered" ]
-    (List.map D.to_string [ D.Awaiting_delivery; D.Delivered ]);
+    (List.map D.to_string D.all);
   List.iter
     (fun delivery ->
       check bool "a word reads back as its own value" true
         (D.of_string (D.to_string delivery) = Some delivery))
-    [ D.Awaiting_delivery; D.Delivered ];
+    D.all;
   check bool "another word is refused" true (D.of_string "read" = None)
 
 (* ──────────────────────────────────────────────────────────── *)
@@ -160,7 +160,7 @@ module U = Shared_types.Unanswered_rejection_key
 let test_unanswered_rejection_key_wire_names () =
   check (list string) "the keys of a row's unanswered rejection"
     [ "verification_id"; "authority"; "committed_at"; "delivery" ]
-    (List.map U.to_string [ U.Verification_id; U.Authority; U.Committed_at; U.Delivery ])
+    (List.map U.to_string U.all)
 
 let () =
   Random.self_init ();

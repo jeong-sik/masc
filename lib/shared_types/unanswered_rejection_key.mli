@@ -6,5 +6,6 @@ type t =
   | Authority
   | Committed_at
   | Delivery
+[@@deriving enumerate]
 
 val to_string : t -> string

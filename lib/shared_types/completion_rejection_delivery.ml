@@ -1,12 +1,11 @@
 type t =
   | Awaiting_delivery
   | Delivered
+[@@deriving enumerate]
 
 let to_string = function
   | Awaiting_delivery -> "awaiting_delivery"
   | Delivered -> "delivered"
 
-let of_string = function
-  | "awaiting_delivery" -> Some Awaiting_delivery
-  | "delivered" -> Some Delivered
-  | _ -> None
+(* Read back through [to_string], so each word is spelled once. *)
+let of_string word = List.find_opt (fun delivery -> String.equal (to_string delivery) word) all

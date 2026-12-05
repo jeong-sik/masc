@@ -7,6 +7,7 @@ type t =
   | Delivered
       (** Written to that queue. It says the queue holds the rejection, not
           that the producer read it. *)
+[@@deriving enumerate]
 
 val to_string : t -> string
 val of_string : string -> t option

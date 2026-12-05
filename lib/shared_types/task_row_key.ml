@@ -27,6 +27,7 @@ type t =
   | Detail_level
   | Description_revision
   | Unanswered_rejection
+[@@deriving enumerate]
 
 let to_string = function
   | Id -> "id"
@@ -58,39 +59,10 @@ let to_string = function
   | Description_revision -> "description_revision"
   | Unanswered_rejection -> "unanswered_rejection"
 
-let all =
-  [ Id
-  ; Title
-  ; Description
-  ; Status
-  ; Priority
-  ; Files
-  ; Created_at
-  ; Created_by
-  ; Predecessor_task_id
-  ; Contract
-  ; Execution_links
-  ; Handoff_context
-  ; Cycle_count
-  ; Assignee
-  ; Claimed_at
-  ; Started_at
-  ; Submitted_at
-  ; Verification_id
-  ; Completed_at
-  ; Notes
-  ; Cancelled_by
-  ; Cancelled_at
-  ; Reason
-  ; Updated_at
-  ; Goal_id
-  ; Detail_level
-  ; Description_revision
-  ; Unanswered_rejection
-  ]
-
-(* The names are indexed from [all] once, so [to_string] is the only place
-   that spells a key. The table is not written after this. *)
+(* [all] is derived from the type, and the names are indexed from it once:
+   [to_string] is the only place that spells a key, and a constructor added
+   to the type is in [all] without anyone listing it. The table is not
+   written after this. *)
 let by_name =
   let table = Hashtbl.create 64 in
   List.iter (fun key -> Hashtbl.replace table (to_string key) key) all;

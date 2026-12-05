@@ -72,5 +72,9 @@ val state_of_yojson : Yojson.Safe.t -> (state, schema_rejection) result
 val validate_state_json : Yojson.Safe.t -> (unit, string) result
 (** Render the same schema rejection for the public setup validator. *)
 
-val clamp_priority : int -> int
-(** Shared normalization for decoded rows and store mutation preparation. *)
+val min_priority : int
+val max_priority : int
+
+val priority_in_range : int -> bool
+(** Whether an int is a Goal priority: {!min_priority} (listed first) to
+    {!max_priority}. A decoded row and a store write outside it are refused. *)

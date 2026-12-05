@@ -2,8 +2,12 @@
 
 open Result.Syntax
 
-let clamp_priority p =
-  max 1 (min 5 p)
+(* A Goal's priority orders the list, [min_priority] first. A value outside
+   the range is refused where it is read and where it is written: nothing
+   moves it to the nearest bound, which would show a row nobody wrote. *)
+let min_priority = 1
+let max_priority = 5
+let priority_in_range priority = priority >= min_priority && priority <= max_priority
 
 type goal = {
   id : string;
@@ -256,10 +260,11 @@ let goal_of_yojson : Yojson.Safe.t -> (goal, schema_rejection) result = function
              (2026-09-02, 79 goals). *)
           let* priority =
             match Json_util.assoc_member_opt "priority" json with
-            | Some (`Int value) -> Ok (clamp_priority value)
+            | Some (`Int value) when priority_in_range value -> Ok value
             | _ ->
                 rejected ~field:"priority"
-                  (Printf.sprintf "goal %S: priority must be an int 1-5" id)
+                  (Printf.sprintf "goal %S: priority must be an int %d-%d" id
+                     min_priority max_priority)
           in
           (* RFC a-goal-states-its-measure-as-a-typed-value §6: a row without
              a typed [measure] is refused; no reader converts it. *)

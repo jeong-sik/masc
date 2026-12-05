@@ -678,6 +678,25 @@ let due_date_refusal = function
             raw)
      | Goal_due.No_due_date | Goal_due.Due_date _ -> None)
 
+(* A priority is refused where it is written too. The decoder refuses a row
+   outside the range, so a write that stored one would make the whole store
+   unreadable. *)
+let priority_refusal = function
+  | None -> None
+  | Some priority when priority_in_range priority -> None
+  | Some priority ->
+    Some
+      (Printf.sprintf
+         "priority must be an integer from %d to %d, got %d"
+         min_priority
+         max_priority
+         priority)
+
+let upsert_input_refusal ~due_date ~priority =
+  match due_date_refusal due_date with
+  | Some _ as refusal -> refusal
+  | None -> priority_refusal priority
+
 let upsert_event_intents ~actor ~revision (goal : goal) action =
   let actor_field = "actor", `String actor in
   let snapshot = match goal_to_yojson goal with
@@ -849,7 +868,7 @@ let goal_with_fields ~now ?title ?measure ?procedure ~due_date ?priority
       measure = Option.value measure ~default:existing.measure;
       procedure = Option.value procedure ~default:existing.procedure;
       due_date = apply_due_date due_date existing.due_date;
-      priority = clamp_priority (Option.value priority ~default:existing.priority);
+      priority = Option.value priority ~default:existing.priority;
       updated_at = now;
     }
   in
@@ -874,7 +893,7 @@ let goal_with_new_criterion ~criterion_revision (goal : goal) =
 let new_goal ~now ~id ~criterion_revision ~title ~measure ~procedure ~due_date
     ~priority : goal =
   { id; criterion_revision; title; measure; procedure; due_date;
-    priority = clamp_priority (Option.value priority ~default:3);
+    priority = Option.value priority ~default:3;
     phase = Goal_phase.Executing;
     last_review_note = None; last_review_at = None;
     created_at = now; updated_at = now }
@@ -910,7 +929,7 @@ let upsert_goal_with_events config ~actor ?id ?title ?measure ?procedure
     Error (Rejected "title required for new goal")
   else
     let* resolved_id = resolve_goal_id id in
-    match due_date_refusal due_date with
+    match upsert_input_refusal ~due_date ~priority with
     | Some message -> Error (Rejected message)
     | None ->
         commit_state config (fun state ->

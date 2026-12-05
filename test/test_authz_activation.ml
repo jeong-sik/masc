@@ -722,6 +722,18 @@ let local_operator_pat_persistence_and_mcp_scope_config () =
          in
          let raw_pat = Authz_credential_token.Pat.to_string pat in
          Alcotest.(check bool) "issued PAT uses mpat_ prefix" true (String.starts_with ~prefix:"mpat_" raw_pat);
+         (* RFC keeper-events-reach-their-readers D7: the operator's MCP
+            clients reach Operator Keepers through this effect, named in
+            the scope because [All] would not count. *)
+         List.iter
+           (fun effect_ ->
+             Alcotest.(check bool)
+               ("mcp_pat_scope names " ^ Authz_types.Effect.to_string effect_)
+               true
+               (Authz_types.Effect_scope.names
+                  effect_
+                  Authz_local_operator.mcp_pat_scope.Authz_types.Authorization_scope.allowed_effects))
+           Authz_types.Effect.[ Manage_operator_keeper; Manage_own_keeper; Read_state ];
          let pat_file =
            match Authz_local_operator.write_pat ~base_path:dirs.base pat with
            | Ok path -> path

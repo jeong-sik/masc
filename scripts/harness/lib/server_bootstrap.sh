@@ -155,7 +155,8 @@ harness_wait_for_health() {
 # Issues a scoped PAT for the workspace's local operator with `masc mcp-config`
 # and prints it. Before the server starts, the command bootstraps the
 # workspace offline; while the server runs, it asks the server. The PAT carries
-# Read_state, Invoke_model, Use_tool and Manage_own_keeper. It never gets
+# Read_state, Invoke_model, Use_tool, Manage_own_keeper and
+# Manage_operator_keeper. It never gets
 # CanAdmin: an Admin route needs the operator session (`masc login`).
 harness_issue_operator_pat() {
   local server_exe="$1"

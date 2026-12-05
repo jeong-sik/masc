@@ -108,7 +108,11 @@ val read_pat : base_path:string -> (Authz_credential_token.Pat.t, pat_read_error
 
 (** Least-privilege non-admin PAT scope issued by [masc mcp-config]:
     all runtimes, [Direct] channel, and
-    [{Read_state; Invoke_model; Use_tool; Manage_own_keeper}]. *)
+    [{Read_state; Invoke_model; Use_tool; Manage_own_keeper;
+      Manage_operator_keeper}]. [Manage_operator_keeper] lets the operator's
+    own MCP clients read and run Operator Keepers while the local operator is
+    an Admin; the PAT still never holds [CanAdmin] (RFC
+    keeper-events-reach-their-readers D7). *)
 val mcp_pat_scope : Authz_types.Authorization_scope.t
 
 (** Canonical JSON request body for [POST /api/v1/auth/pats] carrying

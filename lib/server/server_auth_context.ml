@@ -118,12 +118,30 @@ let in_operator_keeper_pool caller =
   | Some Runtime_keeper_readers.Admins | None -> false
 ;;
 
+(* RFC keeper-events-reach-their-readers D7: a PAT acts on Operator Keepers
+   like an Admin session when its scope names [Manage_operator_keeper] and its
+   owner is an Admin. The role comes from the snapshot that authenticated this
+   request ([Auth_gate.role_of]), so demoting the owner takes effect on the
+   next request. A scope of [All] does not name the effect. *)
+let pat_operates_operator_keepers (caller : Auth_gate.authenticated) =
+  match caller.Auth_gate.role, caller.Auth_gate.pat_binding with
+  | Masc_domain.Admin, Authz_types.Pat_binding.Pat { Authz_types.Pat_scope.scope; expires_at = _ } ->
+    Authz_types.Effect_scope.names
+      Authz_types.Effect.Manage_operator_keeper
+      scope.Authz_types.Authorization_scope.allowed_effects
+  | Masc_domain.Admin, Authz_types.Pat_binding.Not_pat
+  | (Masc_domain.Worker | Masc_domain.Player),
+    (Authz_types.Pat_binding.Not_pat | Authz_types.Pat_binding.Pat (_ : Authz_types.Pat_scope.t)) ->
+    false
+;;
+
 let check_keeper_access ~state ~caller ~scope ~keeper =
   match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
   | Some Authz_keeper_state.Operator ->
+    let operates = is_admin_session caller || pat_operates_operator_keepers caller in
     (match scope with
-     | Private_read -> is_admin_session caller || in_operator_keeper_pool caller
-     | Private_mutate | Sandbox_or_stop | Operator_admin -> is_admin_session caller)
+     | Private_read -> operates || in_operator_keeper_pool caller
+     | Private_mutate | Sandbox_or_stop | Operator_admin -> operates)
   | Some (Authz_keeper_state.Person (owner, (_ : Authz_types.Keeper_id.t))) ->
     (match scope with
      | Private_read | Private_mutate -> caller_owns_person_keeper caller owner

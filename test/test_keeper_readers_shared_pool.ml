@@ -298,6 +298,74 @@ let test_a_player_stays_outside_the_pool () =
     check bool "a Player caller does not" false (reads_with player)
 ;;
 
+(* RFC keeper-events-reach-their-readers D7: a PAT whose scope names
+   [Manage_operator_keeper] acts on an Operator Keeper like an Admin session
+   while its owner is an Admin. A scope of [All] does not name the effect.
+   Changing a Keeper with a PAT still needs [Manage_own_keeper] (the
+   unsafe-method rule), and Person Keepers keep their own rule. *)
+let issue_pat (fx : Masc_test_rbac_fixture.t) ~owner effects =
+  match
+    Authz_pat.issue
+      fx.zone
+      ~user_id:owner
+      ~draw:(fun () -> Random_id.hex ~bytes:32)
+      ~scope:
+        { Authz_types.Authorization_scope.all with
+          allowed_effects = Authz_types.Effect_scope.only (Authz_types.Effect.Set.of_list effects)
+        }
+      ~expires_at_ms:None
+  with
+  | Ok pat -> pat
+  | Error error -> fail (Authz_pat.error_to_string error)
+;;
+
+let test_a_pat_naming_the_operator_keeper_effect_acts_like_an_admin_session () =
+  with_pool (Published (keeper_readers "admins")) @@ fun fx ->
+  let module E = Authz_types.Effect in
+  let reads_only = issue_pat fx ~owner:fx.admin_user_id E.[ Read_state; Manage_operator_keeper ] in
+  let reads_and_changes =
+    issue_pat fx ~owner:fx.admin_user_id E.[ Read_state; Manage_own_keeper; Manage_operator_keeper ]
+  in
+  let a_members =
+    issue_pat fx ~owner:fx.worker_user_id E.[ Read_state; Manage_own_keeper; Manage_operator_keeper ]
+  in
+  let headers = Masc_test_rbac_fixture.pat_headers in
+  check bool "the Admin's PAT naming the effect reads" true (reads (headers reads_only));
+  check bool "the Admin's all-effects PAT does not" false (reads (headers fx.admin_pat));
+  check bool "a Member's PAT naming the effect does not" false (reads (headers a_members));
+  check bool "without Manage_own_keeper it does not send a turn" false
+    (admits ~meth:`POST ~scope:Ctx.Private_mutate (headers reads_only));
+  check bool "with Manage_own_keeper it sends a turn" true
+    (admits ~meth:`POST ~scope:Ctx.Private_mutate (headers reads_and_changes));
+  check bool "and stops the Keeper" true
+    (admits ~meth:`POST ~scope:Ctx.Sandbox_or_stop (headers reads_and_changes));
+  let person_keeper = "kp-operator-effect-person" in
+  Masc_test_rbac_fixture.create_person_keeper
+    fx
+    ~owner:fx.worker_user_id
+    ~keeper_id:"operator-effect-person"
+    ~engine_name:person_keeper;
+  match decide ~scope:Ctx.Private_read (headers reads_and_changes) with
+  | Error (_ : Server_auth_gate_wrappers.keeper_access_refusal) ->
+    fail "the Admin's PAT naming the effect was refused"
+  | Ok (caller, state) ->
+    let judge (who : Masc.Auth_gate.authenticated) scope keeper =
+      Ctx.check_keeper_access ~state ~caller:who ~scope ~keeper
+    in
+    check bool "it holds Operator_admin on the Operator Keeper" true
+      (judge caller Ctx.Operator_admin operator_keeper);
+    check bool "it does not read another person's Keeper" false
+      (judge caller Ctx.Private_read person_keeper);
+    check bool "nor stop another person's Keeper" false
+      (judge caller Ctx.Sandbox_or_stop person_keeper);
+    (* [Auth_gate] reads the role of every request from the snapshot that
+       authenticated it, so a demoted owner's next request carries [Worker]. *)
+    let demoted = { caller with Masc.Auth_gate.role = Masc_domain.Worker } in
+    check bool "after the owner is demoted it reads nothing" false
+      (judge demoted Ctx.Private_read operator_keeper);
+    check bool "and changes nothing" false (judge demoted Ctx.Private_mutate operator_keeper)
+;;
+
 (* The routes judge with the caller the request binds: a route that read for
    everyone would show a Member the Operator Keeper's run and projection under
    "admins". *)
@@ -478,6 +546,8 @@ let () =
             test_a_pat_without_read_state_stays_outside_the_pool
         ; test_case "a Player stays outside the pool" `Quick
             test_a_player_stays_outside_the_pool
+        ; test_case "a PAT naming the operator Keeper effect acts like an Admin session" `Quick
+            test_a_pat_naming_the_operator_keeper_effect_acts_like_an_admin_session
         ] )
     ; ( "routes"
       , [ test_case "the routes read with the request's caller" `Quick

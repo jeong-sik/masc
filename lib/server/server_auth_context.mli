@@ -56,7 +56,12 @@ val board_reader_of
   -> Auth_gate.authenticated
   -> Masc_board_handlers.Board_access.reader
 
-(** D4 / #55931 access scopes for Keeper-scoped HTTP endpoints. *)
+(** D4 / #55931 access scopes for Keeper-scoped HTTP endpoints. On an
+    Operator Keeper, "Admin session" below also covers a PAT whose scope
+    names [Manage_operator_keeper] ([Effect_scope.names]; [All] does not
+    count) and whose owner is an Admin in the snapshot that authenticated
+    the request (RFC keeper-events-reach-their-readers D7). Person Keeper
+    rules do not change. *)
 type keeper_access_scope =
   | Private_read
       (** Operator Keeper -> Admin session, and every credential that holds

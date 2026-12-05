@@ -189,7 +189,12 @@ let enabled_parsing () =
   check_enabled_value "on enables" "on" true;
   check_enabled_value "empty disables" "" false;
   check_enabled_value "0 disables" "0" false;
-  check_enabled_value "unknown value disables" "nope" false
+  (* Env reads are strict: a value that is not a boolean is refused, not
+     read as off. *)
+  with_flag "nope" (fun () ->
+    match Wire.enabled () with
+    | (_ : bool) -> Alcotest.fail "an unknown value must be refused, not read as off"
+    | exception Env_config_core.Config_error _ -> ())
 
 let env_is_restored () =
   unsetenv flag;

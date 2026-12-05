@@ -133,6 +133,41 @@ class StudioLaneTest(unittest.TestCase):
         self.assertTrue(denied["isError"])
         self.assertEqual(self.editor("open", id=shared["id"])["revision"], shared["revision"])
 
+    def test_keeper_reads_an_imported_cubase_project_and_adds_a_part(self):
+        # A synthetic CPR from the reader's test writer: one instrument track
+        # with a MIDI part, and an audio track MIDI cannot hold.
+        make_cpr = r'''
+import { cubaseProject, uint } from './test/cubase-fixture.mjs'
+const bytes = cubaseProject(4, {}, w => {
+  w.a.put(uint(2))
+  w.track('MInstrumentTrackEvent', 'Keys', [() => w.a.object('MMidiPartEvent', () => { w.place(1920, 1920); w.midiPart('Riff', [() => w.note(0, 60, 100, 480)]) })])
+  w.track('MAudioTrackEvent', 'Vox', [() => w.audio(0, 48000, 0, () => w.clip('Take', 'take.wav'))])
+})
+process.stdout.write(bytes.toString('base64'))
+'''
+        cpr = subprocess.run([NODE, "--input-type=module", "-e", make_cpr], cwd=COMPANION,
+                             capture_output=True, text=True, check=True).stdout
+        song = self.editor("import", name="session.cpr", data=cpr)
+        self.assertEqual(song["kind"], "cubase")
+        target = {"project_id": song["id"]}
+        self.assertEqual(self.act("set_keeper_access", **target, keeper="arranger", enabled=True)["status"], "confirmed")
+        inspected = self.music("music_inspect", **target)["structuredContent"]["result"]
+        self.assertEqual(inspected["kind"], "cubase")
+        keys = inspected["tracks"]["items"][0]
+        self.assertEqual((keys["name"], keys["editable"], keys["note_count"]), ("Keys", False, 1))
+        pinned = {**target, "revision": inspected["revision"]}
+        read = self.music("music_read_notes", **pinned, part_id=keys["id"])["structuredContent"]["result"]
+        self.assertEqual([(n["pitch"], n["tick"]) for n in read["notes"]["items"]], [(60, 1920)])
+        self.assertNotIn(cpr, json.dumps(read))
+        phrase = {**pinned, "new_part": {"name": "Bass", "program": 33},
+                  "notes": [{"tick": 1920, "duration": 480, "pitch": 36, "velocity": 90}]}
+        saved = self.music("music_add_phrase", **phrase)
+        self.assertFalse(saved["isError"], saved)
+        reopened = self.editor("open", id=song["id"])
+        self.assertEqual([part["name"] for part in reopened["parts"]], ["Bass"])
+        exported = self.editor("export", id=song["id"], format="original")
+        self.assertEqual(exported["data"], cpr)
+
     def test_keeper_arranges_gp_score_and_editor_reopens_the_revision(self):
         # The GP reader renders the score to MIDI. Exercise real track/channel
         # projection and prove the added part is independent of the source.

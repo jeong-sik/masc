@@ -53,14 +53,16 @@ test('declared installed music bundle loads its real editors and cannot borrow m
     const bundled = spawnSync(process.execPath, [join(root, 'bundle-studio.mjs'), join(source, 'studio-web', 'studio.mjs')], { cwd: root, encoding: 'utf8' })
     assert.equal(bundled.status, 0, bundled.stderr)
     // The deployed host only needs to serve the entry module and stylesheet.
-    for (const name of ['audio-editor.mjs', 'piano-roll.mjs', 'cubase-project.mjs', 'cubase-archive.mjs', 'cubase-timeline.mjs', 'cubase-arrange.mjs', 'cubase-audio.mjs', 'cubase-midi.mjs', 'cubase-event-details.mjs']) {
-      await rename(join(root, 'studio-web', name), join(root, 'studio-web', name + '.offline'))
-    }
+    const offline = ['audio-editor.mjs', 'piano-roll.mjs', 'cubase-project.mjs', 'cubase-archive.mjs', 'cubase-timeline.mjs', 'cubase-arrange.mjs', 'cubase-audio.mjs', 'cubase-midi.mjs', 'cubase-event-details.mjs']
+    for (const name of offline) await rename(join(root, 'studio-web', name), join(root, 'studio-web', name + '.offline'))
     const entry = await readFile(join(root, 'studio-web', 'studio.mjs'))
     // A data URL has no sibling files; module initialization catches external
     // static imports. The bundle step resolves the lazy editor imports too.
     const web = await import('data:text/javascript;base64,' + entry.toString('base64'))
     assert.equal(typeof web.mountStudio, 'function')
+    // The host's own modules read Cubase projects through studio-web, which
+    // the installer ships; only the browser does without it.
+    for (const name of offline) await rename(join(root, 'studio-web', name + '.offline'), join(root, 'studio-web', name))
     const complete = run()
     assert.equal(complete.status,0,complete.stderr)
     for (const file of ['tick-units.mjs','note-quantize.mjs','note-overlap.mjs']) {

@@ -41,17 +41,33 @@ export async function musicLibrary({ projectRoot, sessionRoot }, { signal } = {}
       ? [{ root: index === 1 ? sessionRoot : projectRoot, message: result.reason.message }] : []) }
 }
 
+// The Studio command an entry opens. A Cubase project imported again becomes
+// a new revision of the Cubase project first put in under its file name, or
+// else of the same title.
+export async function studioRequest(entry, { projectRoot, signal }) {
+  if (entry.kind === 'studio') return { op: 'open', id: entry.id }
+  if (entry.kind === 'studio-new') return { op: 'new', title: entry.name }
+  const request = { op: 'import', name: basename(entry.path), data: (await readFile(entry.path, { signal })).toString('base64') }
+  if (extname(entry.path).toLowerCase() !== '.cpr') return request
+  const { projects } = await studioCommand(projectRoot, { op: 'list' })
+  const cubase = projects.filter(p => p.kind === 'cubase')
+  const target = cubase.find(p => p.sourceName === basename(entry.path))
+    ?? cubase.find(p => p.title === basename(entry.path, extname(entry.path)))
+  if (!target) return request
+  const { revision } = await studioCommand(projectRoot, { op: 'open', id: target.id })
+  return { ...request, op: 'reimport', id: target.id, revision }
+}
+
 export async function openMusicEntry(entry, options) {
   switch (entry.kind) {
     case 'studio': case 'studio-import': case 'studio-new': {
-      if (entry.kind === 'studio-import' && extname(entry.path).toLowerCase() === '.cpr') {
+      const cubase = entry.kind === 'studio-import' && extname(entry.path).toLowerCase() === '.cpr'
+      if (cubase && !entry.library) {
         const { viewCubaseProject } = await import('./cubase-tui.mjs')
         return viewCubaseProject(entry.path, options)
       }
       options.signal?.throwIfAborted()
-      const request = entry.kind === 'studio' ? { op: 'open', id: entry.id }
-        : entry.kind === 'studio-new' ? { op: 'new', title: entry.name }
-        : { op: 'import', name: basename(entry.path), data: (await readFile(entry.path, { signal: options.signal })).toString('base64') }
+      const request = await studioRequest(entry, options)
       options.signal?.throwIfAborted()
       const project = await studioCommand(options.projectRoot, request)
       options.signal?.throwIfAborted()
@@ -307,7 +323,7 @@ export async function viewMusic(options = {}) {
         const kinds = { open: extname(path).toLowerCase() === '.json' ? 'project' : 'studio-import', import: 'studio-import', midi: 'midi', session: 'session' }
         if (Object.hasOwn(kinds, command) && path) {
           const expanded = path.startsWith('~/') ? join(homedir(), path.slice(2)) : resolve(path)
-          model.activate({ kind: kinds[command], path: expanded, name: basename(expanded) })
+          model.activate({ kind: kinds[command], path: expanded, name: basename(expanded), ...(command === 'import' ? { library: true } : {}) })
         } else model.status = 'Use :import FILE, :new TITLE, :open WAV_OR_PROJECT, :midi SOURCE.mid or :session TAKE_DIRECTORY'
       } else if (text && !key.ctrl && !key.meta) prompt += text
     } else if (key.name === 'escape' && model.query) model.setQuery('')

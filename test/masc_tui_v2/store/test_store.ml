@@ -6424,7 +6424,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
       List.init count (fun i : Wire_runtime.connector_binding ->
           {
             target = Wire_runtime.Channel_target (string_of_int i);
-            keeper_name = "sangsu";
+            keeper_name = "haneul";
             stance = None;
           })
     in
@@ -10649,7 +10649,7 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
       revision = 1;
       title = "System Benchmark";
       summary = "HTML report";
-      author = "sangsu";
+      author = "haneul";
       created_at_unix = 1795000000.0;
       body = { sha256 = String.make 64 'd'; bytes = 512; mime = "text/html" };
     }

@@ -5479,8 +5479,8 @@ let test_keeper_dive_peer_label_connector_locations () =
     (Keeper_dive.peer_label Say.Lang_ko (Peer_external "\x1b[31m \r\n")
        (discord ~channel_name:"general" ()));
   Alcotest.(check string) "direct agent omits surface"
-    "sangsu"
-    (Keeper_dive.peer_label Say.Lang_ko (Peer_keeper "sangsu") (Some Surface_agent))
+    "haneul"
+    (Keeper_dive.peer_label Say.Lang_ko (Peer_keeper "haneul") (Some Surface_agent))
 
 let () =
   Alcotest.run "masc_tui_screens_ops"

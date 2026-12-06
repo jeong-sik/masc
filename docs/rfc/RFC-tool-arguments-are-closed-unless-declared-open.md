@@ -326,10 +326,13 @@ schema 밖 키는 그 경로가 검사에 쓰는 schema 로 가렸다. 선언의
 
 ## 12. 위험
 
-- handler 가 선언에 없는 키를 실제로 읽는 도구가 남아 있으면 그 호출이 거절된다. 찾은 것은 `Grep` 의 `op` 와 `limit`, Board 도구 셋의 별칭 `sort`·`judgement`·`user` 다(6절). 31일 Keeper 호출에서 별칭을 실은 것은 `masc_board_list` 의 `sort` 1건이다. 그 1건은 닫힌 Keeper projection 이 이미 거절했다. MCP client 가 별칭을 보내는지는 모른다. 73개 handler 를 줄 단위로 다 읽지는 않았다. 31일 ledger 에 나온 키 가운데 handler 가 읽는 것으로 확인된 키는 없다. `keeper_broadcast` 의 `mention` 4건은 확인하지 못했다.
+- handler 가 선언에 없는 키를 실제로 읽는 도구가 남아 있으면 그 호출이 거절된다. 찾은 것은 `Grep` 의 `op` 와 `limit`, Board 도구 셋의 별칭 `sort`·`judgement`·`user` 다(6절). 31일 Keeper 호출에서 별칭을 실은 것은 `masc_board_list` 의 `sort` 1건이다. 그 1건은 닫힌 Keeper projection 이 이미 거절했다. MCP client 가 별칭을 보내는지는 모른다. 73개 handler 를 줄 단위로 다 읽지는 않았다. 31일 ledger 에 나온 키 가운데 handler 가 읽는 것은 그 `sort` 1건뿐이다. `keeper_broadcast` 의 `mention` 4건은 확인하지 못했다.
 - `Grep` 거절이 늘어난다. 31일 평균은 하루 11건쯤이다. 11-28 뒤로는 9일에 5건이다(11절). 호출자는 `head_limit` 같은 다른 제품의 인자 이름을 쓴다. 지금은 그 이름이 무시되고 결과가 40줄로 잘린다. 닫으면 선언된 이름을 적은 거절이 온다. 한 번 더 부르는 비용이 생긴다.
 - 거절이 턴을 끝내는 vendor CLI 가 있으면 비용이 커진다. 5일 기준 거절 42건 중 39건은 같은 턴에 다음 호출이 있었다. 3건은 모른다.
-- 새로 닫히는 안쪽 object 15곳의 parser 가 선언 밖 키를 읽을 수 있다. `expected_workspace`, `contract`, `masc_batch_add_tasks` 원소는 선언과 같음을 확인했다. `handoff_context` 와 Board 의 네 원소는 3층에서 parser 를 읽고 확인한다. 31일 동안 이 15곳에 모르는 키는 0건이다.
+- 새로 닫히는 안쪽 object 15곳의 parser 가 선언 밖 키를 읽을 수 있다. `expected_workspace`, `contract`, `masc_batch_add_tasks` 원소는 선언과 같음을 확인했다. 나머지는 3층에서 parser 를 읽고 확인했다.
+  - Board 의 네 원소는 선언된 키만 읽는다. `masc_board_post` 의 `attachments` 원소는 `kind`, `url`, `sha256`, `name` 을 읽는다 (`lib/board_tool_adapter/board_tool_attachment.ml:136-170`). `sources` 원소는 `url`, `quote` 를 읽는다 (`board_tool_format.ml:633-655`). `masc_board_curation_submit` 의 `tag_suggestions`·`answer_matches` 원소도 선언된 셋과 넷만 읽는다 (`board_tool_curation.ml:9-37`).
+  - `handoff_context` 는 선언에 없는 `updated_at`·`updated_by` 도 읽는다 (`lib/types/types_core.ml:474-475`). 서버가 두 값을 덮어쓴다 (`lib/task/tool_task_args.ml:234-235`). 그래서 거절돼도 잃는 동작은 없다.
+  - 31일 동안 이 15곳에 모르는 키는 0건이다.
 - Keeper 가 아닌 MCP client 가 공개 도구에 모르는 키를 보내는지는 모른다. 닫으면 거절로 드러난다.
 - Keeper 가 Board 도구 여섯 개에 identity field 를 보내면 3층 뒤에는 거절된다 (2.4절, 4.1절). 뜻한 변화다. projection 이 닫힌 Board 도구 여덟 개와 같은 동작이 된다. 31일 동안 이 여섯 도구 1,164건 중 그런 호출은 0건이다. 거절 문구는 선언된 이름을 적으므로 Keeper 는 그 field 를 빼고 다시 부를 수 있다.
 - 바깥 MCP client 가 `agent_name` 을 선언하지 않은 열린 도구에 `agent_name` 을 실으면 3층 뒤에는 거절된다 (5.4절). 열린 72개가 해당한다. `masc_operator_*` 다섯 개가 여기 든다. 지금 그 값은 아무도 읽지 않는다. 공개되지 않은 도구의 audit 136건에서는 0건이다. 공개 도구와 `masc_operator_*` 를 부르는 client 는 측정하지 못했다.

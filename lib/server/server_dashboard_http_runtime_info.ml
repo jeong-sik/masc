@@ -698,7 +698,6 @@ let dashboard_runtime_probe_target (provider : Runtime_schema.provider) base_url
   match provider.api_format, provider.healthcheck with
   | ( Runtime_schema.Codex_app_server_runtime
   | Runtime_schema.Claude_code_runtime
-  | Runtime_schema.Antigravity_cli_runtime
   | Runtime_schema.Acp_runtime ), _ -> Probe_requires_cli_transport
   | Runtime_schema.Vertex_gemini_api, _ -> Probe_native_auth
   | ( Runtime_schema.Ollama_api | Runtime_schema.Messages_api
@@ -755,7 +754,6 @@ let dashboard_runtime_credential_required (runtime : Runtime_instance.t) =
   match runtime.execution with
   | Runtime_execution.Codex_app_server _
   | Runtime_execution.Claude_code _
-  | Runtime_execution.Antigravity_cli _
   | Runtime_execution.Acp _ -> Option.is_some runtime.provider.credentials
   | Runtime_execution.Agent_core _ ->
     match runtime.credential_admission with
@@ -804,7 +802,6 @@ let dashboard_runtime_model_count_of_body ~(api_format : Runtime_schema.api_form
     match api_format with
     | Runtime_schema.Codex_app_server_runtime
     | Runtime_schema.Claude_code_runtime
-    | Runtime_schema.Antigravity_cli_runtime
     | Runtime_schema.Acp_runtime
     | Runtime_schema.Vertex_gemini_api -> None
     | Runtime_schema.Ollama_api | Runtime_schema.Gemini_api -> dashboard_runtime_list_member_len "models" json
@@ -912,7 +909,6 @@ let dashboard_runtime_provider_probe_json
     with
      | ( Runtime_execution.Codex_app_server _
        | Runtime_execution.Claude_code _
-       | Runtime_execution.Antigravity_cli _
        | Runtime_execution.Acp _ ), _
      | Runtime_execution.Agent_core _, Probe_requires_cli_transport ->
       make
@@ -1444,13 +1440,6 @@ let effective_capabilities_json (rt : Runtime_instance.t) =
        ; "verified", `Bool false
        ]
        @ official_capability_fields ())
-  | Runtime_execution.Antigravity_cli _ ->
-    `Assoc
-      ([ "source", `String "unverified"
-       ; "execution", `String "antigravity_cli"
-       ; "verified", `Bool false
-       ]
-       @ official_capability_fields ())
   | Runtime_execution.Claude_code _ ->
     `Assoc
       ([ "source", `String "unverified"
@@ -1546,11 +1535,6 @@ let runtime_parameter_policy_json (rt : Runtime_instance.t) =
       [ "source", `String "official-client-owned"
       ; "execution", `String "codex_app_server"
       ]
-  | Runtime_execution.Antigravity_cli _ ->
-    `Assoc
-      [ "source", `String "official-client-owned"
-      ; "execution", `String "antigravity_cli"
-      ]
   | Runtime_execution.Claude_code _ ->
     `Assoc
       [ "source", `String "official-client-owned"
@@ -1599,7 +1583,6 @@ let runtime_admission_json (rt : Runtime_instance.t) =
             (Runtime_account_access.api_admission_snapshot sealed) )
       ]
   | Runtime_execution.Codex_app_server _
-  | Runtime_execution.Antigravity_cli _
   | Runtime_execution.Claude_code _
   | Runtime_execution.Acp _ -> `Null
 ;;

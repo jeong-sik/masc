@@ -1,6 +1,6 @@
 (* A start of Antigravity, by the access the suite publishes first. *)
 let antigravity_host () =
-  Masc_test_deps.host_account Runtime_account_access.Antigravity
+  Masc_test_deps.host_account (Runtime_account_access.Acp_client Runtime_acp_client.Antigravity)
 
 open Alcotest
 
@@ -1198,40 +1198,6 @@ let test_cli_shape_rewrite_keeps_the_account_generation () =
   | Ok _ -> fail "a keychain item naming another email was admitted"
 ;;
 
-(* Setup names a refusal of the selected login apart from a refusal of the
-   private account's saved copy. *)
-let test_setup_names_which_login_it_cannot_read () =
-  with_temp_root @@ fun runtime_root ->
-  let oauth_source = Filename.concat runtime_root "operator-oauth-token" in
-  let prepare () =
-    Runtime_antigravity_setup.prepare_from_credential_file ~host:(antigravity_host ()) ~runtime_root ~account_id:"setup"
-      ~oauth_source in
-  let expect label expected = match prepare () with
-    | Error actual when actual = expected -> ()
-    | Error actual -> fail (label ^ ": " ^ Runtime_antigravity_setup.error_message actual)
-    | Ok _ -> fail (label ^ ": admitted") in
-  write_file ~mode:0o600 oauth_source "{}";
-  expect "a selected login naming no account" Runtime_antigravity_setup.Unrecognized_credential;
-  write_file ~mode:0o600 oauth_source (Masc_test_deps.antigravity_id_token_email_fixture "account-a");
-  let home = match prepare () with
-    | Ok home -> home
-    | Error error -> fail (Runtime_antigravity_setup.error_message error) in
-  let saved_copy = match Runtime_antigravity_setup.credential_reference home with
-    | Ok (Runtime_schema.File path) -> path
-    | _ -> fail "setup must reference its private copy" in
-  write_file ~mode:0o600 saved_copy "{broken";
-  expect "a saved copy masc cannot read" Runtime_antigravity_setup.Unrecognized_managed_credential;
-  (* The managed keychain is read only through macOS, so its refusal is
-     mapped directly. *)
-  check bool "a saved keychain item masc cannot read" true
-    (Runtime_antigravity_setup.For_testing.credential_file_error
-       (Runtime_antigravity_home.Unrecognized_managed_keychain
-          { path = "login.keychain-db"
-          ; rejection =
-              Runtime_antigravity_oauth_credential.(Undecodable Not_base64) })
-     = Runtime_antigravity_setup.Unrecognized_managed_credential)
-;;
-
 let test_rejects_non_private_or_indirect_oauth_source () =
   with_temp_root
   @@ fun runtime_root ->
@@ -1578,198 +1544,6 @@ let test_tolerates_a_cli_created_library_directory () =
   | Runtime_antigravity_home.Unsupported -> ()
 ;;
 
-let test_explicit_setup_import_and_login_home () =
-  with_temp_root (fun runtime_root ->
-    let account = match Runtime_antigravity_setup.prepare ~host:(antigravity_host ()) ~runtime_root ~account_id:"setup-account" with
-      | Ok account -> account | Error error -> fail (Runtime_antigravity_setup.error_message error) in
-    (match Runtime_antigravity_setup.credential_reference account with
-     | Error Sign_in_required -> () | _ -> fail "login preparation must not fabricate credentials");
-    let source_home = Filename.concat runtime_root "source-home" in
-    let gemini = Filename.concat source_home ".gemini" in
-    let cli = Filename.concat gemini "antigravity-cli" in
-    List.iter (fun dir -> Unix.mkdir dir 0o700) [source_home;gemini;cli];
-    let source = Filename.concat cli "antigravity-oauth-token" in
-    write_file ~mode:0o600 source "fixture-operator-token";
-    (match Runtime_antigravity_setup.import_signed_in ~source_home account with
-     | Ok () -> () | Error error -> fail (Runtime_antigravity_setup.error_message error));
-    let path = match Runtime_antigravity_setup.credential_reference account with
-      | Ok (Runtime_schema.File path) -> path
-      | _ -> fail "setup must produce an internal file reference without user typing" in
-    check string "original auth unchanged" "fixture-operator-token" (Fs_compat.load_file source);
-    check string "private copy" "fixture-operator-token" (Fs_compat.load_file path);
-    check int "private import permissions" 0o600 (permission path);
-    Unix.chmod source 0o644;
-    (match Runtime_antigravity_setup.import_signed_in ~source_home account with
-     | Error Unsafe_credential -> () | _ -> fail "unsafe canonical source must not fall through to another account"))
-;;
-
-let test_setup_reports_a_linked_runtime_root_as_the_private_home () =
-  with_temp_root
-  @@ fun root ->
-  let runtime_root = Filename.concat root "runtime" in
-  Unix.mkdir runtime_root 0o700;
-  let linked_root = Filename.concat root "linked-runtime" in
-  Unix.symlink runtime_root linked_root;
-  let oauth_source = Filename.concat root "operator-oauth-token" in
-  write_file ~mode:0o600 oauth_source (Masc_test_deps.antigravity_oauth_fixture "operator-secret-canary");
-  let prepare runtime_root =
-    Runtime_antigravity_setup.prepare_from_credential_file ~host:(antigravity_host ()) ~runtime_root ~account_id:"catalog" ~oauth_source in
-  (match prepare linked_root with
-   | Error Runtime_antigravity_setup.Private_home_unavailable -> ()
-   | Error error -> fail (Runtime_antigravity_setup.error_message error)
-   | Ok _ -> fail "a linked runtime root was admitted");
-  match prepare runtime_root with
-  | Ok _ -> ()
-  | Error error -> fail (Runtime_antigravity_setup.error_message error)
-;;
-
-let test_keychain_selection_and_private_account_switch () =
-  with_temp_root (fun runtime_root ->
-    let module S = Runtime_antigravity_setup in
-    let account = match S.prepare ~host:(antigravity_host ()) ~runtime_root ~account_id:"switch-account" with
-      | Ok account -> account | Error error -> fail (S.error_message error) in
-    let source_home = Filename.concat runtime_root "source-switch" in
-    Unix.mkdir source_home 0o700;
-    List.iter (fun suffix -> Fs_compat.mkdir_p (Filename.concat source_home suffix))
-      ["Library/Keychains"; ".gemini/antigravity-cli"];
-    let source_keychain = Filename.concat source_home "Library/Keychains/login.keychain-db" in
-    write_file ~mode:0o600 source_keychain "source keychain fixture unchanged";
-    let source_file = Filename.concat source_home ".gemini/antigravity-cli/antigravity-oauth-token" in
-    write_file ~mode:0o600 source_file "stale-file-account";
-    let destination = Filename.concat (S.home_dir account) "Library/Keychains/login.keychain-db" in
-    if not (Sys.file_exists destination) then (
-      Fs_compat.mkdir_p (Filename.dirname destination);
-      write_file ~mode:0o600 destination "private keychain fixture");
-    let active_keychain_account = ref (Some "old-private-account") in
-    let saved login = Apple_keychain.Found (Masc_test_deps.antigravity_keychain_value login) in
-    let selected_account = ref (saved "selected-account-A") in
-    let clears = ref 0 in
-    let read_keychain ~path =
-      check string "reads only explicitly selected source keychain" source_keychain path;
-      !selected_account in
-    let clear_keychain ~path =
-      check string "only managed destination may be changed" destination path;
-      incr clears; active_keychain_account := None; Ok () in
-    let apply () = S.For_testing.import_with ~read_keychain ~clear_keychain ~source_home account in
-    check bool "keychain A imported" true (apply () = Ok ());
-    let reference () = match S.credential_reference account with
-      | Ok (Runtime_schema.File path) -> Fs_compat.load_file path | _ -> fail "private account reference" in
-    check string "keychain wins over stale fallback" "selected-account-A" (reference ());
-    active_keychain_account := Some "selected-account-A";
-    selected_account := saved "selected-account-B";
-    check bool "second account imported" true (apply () = Ok ());
-    check (option string) "old destination keychain cannot override B" None !active_keychain_account;
-    check string "selected B copied" "selected-account-B" (reference ());
-    check int "each explicit account switch clears only its private item" 2 !clears;
-    selected_account := Apple_keychain.Unavailable;
-    check bool "inaccessible keychain never falls back to stale file" true (apply () = Error S.Keychain_unavailable);
-    check int "failed source selection leaves destination untouched" 2 !clears;
-    check string "failed source selection preserves B" "selected-account-B" (reference ());
-    selected_account := saved "selected-account-C";
-    check bool "destination reset failure rejects switch" true
-      (S.For_testing.import_with ~read_keychain ~clear_keychain:(fun ~path:_ -> Error ())
-        ~source_home account = Error S.Keychain_unavailable);
-    check string "failed destination reset preserves B" "selected-account-B" (reference ());
-    selected_account := Apple_keychain.Found "go-keyring-base64:not base64";
-    check bool "a keychain value go-keyring cannot decode is refused" true
-      (apply () = Error S.Unrecognized_credential);
-    check int "an unrecognized keychain value leaves the destination untouched" 2 !clears;
-    check string "an unrecognized keychain value preserves B" "selected-account-B" (reference ());
-    selected_account := saved "   ";
-    check bool "a keychain item encoding a blank login asks for sign-in" true
-      (apply () = Error S.Sign_in_required);
-    check int "a blank keychain login leaves the destination untouched" 2 !clears;
-    check string "a blank keychain login preserves B" "selected-account-B" (reference ());
-    selected_account := Apple_keychain.Found "  selected-account-D ";
-    check bool "an unencoded keychain value is imported" true (apply () = Ok ());
-    check string "the unencoded value is copied trimmed, as go-keyring reads it"
-      "selected-account-D" (reference ());
-    check int "an unencoded import clears the private item" 3 !clears;
-    selected_account :=
-      Apple_keychain.Found (Masc_test_deps.antigravity_keychain_hex_value "selected-account-E");
-    check bool "a hex keychain value is imported" true (apply () = Ok ());
-    check string "the hex value is copied decoded" "selected-account-E" (reference ());
-    check int "a hex import clears the private item" 4 !clears;
-    List.iter (fun (label, value) ->
-      selected_account := Apple_keychain.Found value;
-      check bool (label ^ " is refused") true (apply () = Error S.Unrecognized_credential);
-      check int (label ^ " leaves the destination untouched") 4 !clears;
-      check string (label ^ " preserves E") "selected-account-E" (reference ()))
-      [ "a hex value that is not hex", "go-keyring-encoded:zz"
-      ; "a value the CLI reads as hex text", "selected-account-F\n" ];
-    selected_account := Apple_keychain.Missing;
-    check bool "true missing item permits canonical fallback" true (apply () = Ok ());
-    check string "explicit fallback captured" "stale-file-account" (reference ());
-    let fresh_login = ref (Some "fresh-interactive-login") in
-    check bool "capture reads same-home login before clearing private item" true
-      (S.For_testing.import_with ~source_home:(S.home_dir account) account
-         ~read_keychain:(fun ~path ->
-           check string "capture reads own login keychain" destination path;
-           match !fresh_login with Some token -> saved token | None -> Unavailable)
-         ~clear_keychain:(fun ~path ->
-           check string "capture clears only own login item" destination path;
-           fresh_login := None; Ok ()) = Ok ());
-    check string "captured login survives private reset" "fresh-interactive-login" (reference ());
-    check string "source keychain never changed" "source keychain fixture unchanged" (Fs_compat.load_file source_keychain);
-    check string "source file never changed" "stale-file-account" (Fs_compat.load_file source_file))
-;;
-
-let test_saved_login_observation_preserves_live_credentials () =
-  with_temp_root (fun runtime_root ->
-    let module S = Runtime_antigravity_setup in
-    let account = match S.prepare ~host:(antigravity_host ()) ~runtime_root ~account_id:"observed-login" with
-      | Ok account -> account | Error error -> fail (S.error_message error) in
-    let keychain = Filename.concat (S.home_dir account) "Library/Keychains/login.keychain-db" in
-    if not (Sys.file_exists keychain) then (
-      Fs_compat.mkdir_p (Filename.dirname keychain);
-      write_file ~mode:0o600 keychain "synthetic keychain");
-    let original = Fs_compat.load_file keychain in
-    let observed = ref Apple_keychain.Missing in
-    let check_saved () = S.For_testing.login_saved_with account ~read_keychain:(fun ~path ->
-      check string "reads only the selected login keychain" keychain path; !observed) in
-    check bool "no saved login yet" true (check_saved () = Ok false);
-    observed := Apple_keychain.Found (Masc_test_deps.antigravity_keychain_value
-      (Masc_test_deps.antigravity_oauth_fixture "fresh-login"));
-    check bool "new login is observed without capture" true (check_saved () = Ok true);
-    check bool "observation has not created a credential copy" true
-      (S.credential_reference account = Error S.Sign_in_required);
-    check string "live keychain is untouched" original (Fs_compat.load_file keychain);
-    observed := Apple_keychain.Unavailable;
-    check bool "unreadable keychain cannot complete login" true
-      (check_saved () = Error S.Keychain_unavailable))
-;;
-
-let test_official_models_response_is_not_model_output () =
-  let response turns = Printf.sprintf {|{"status":"SUCCESS","num_turns":%d,"usage":{"total_tokens":0},"command":{"name":"models","data":{"models":[{"id":"gemini-3.8-flash-high","label":"Gemini 3.8 Flash (High)"}]}}}|} turns in
-  let models = match Runtime_antigravity_setup.parse_models (response 0) with
-    | Ok models -> models | Error _ -> fail "measured official CLI envelope must parse" in
-  check (list string) "actual model slug preserved" ["gemini-3.8-flash-high"]
-    (List.map (fun (model : Runtime_antigravity_setup.model) -> model.id) models);
-  check bool "model-generated catalog is not authoritative discovery" true
-    (Result.is_error (Runtime_antigravity_setup.parse_models (response 1)));
-  let json = Runtime_antigravity_setup.models_json models in
-  check bool "discovery does not claim response/tool verification" false
-    Yojson.Safe.Util.(json |> member "account_availability_verified" |> to_bool)
-;;
-
-let test_selected_model_zero_turn_context () =
-  let model : Runtime_antigravity_setup.model = {id="gemini-3.8-flash-high";label="Gemini 3.8 Flash (High)"} in
-  let payload label size input = Yojson.Safe.to_string (`Assoc [
-    "version", `String "1.2.0";
-    "model", `Assoc ["id",`String label;"display_name",`String label];
-    "context_window", `Assoc ["context_window_size",`Int size;
-      "total_input_tokens",`Int input;"total_output_tokens",`Int 0;"current_usage",`Null]]) in
-  let parse = Runtime_antigravity_setup.parse_context ~model ~cli_version:"1.2.0" in
-  (match parse (payload model.label 1048576 0) with
-   | Ok (Observed_context 1048576) -> () | _ -> fail "official selected-model window must be observed");
-  (match parse (payload model.label 0 0) with
-   | Ok Unknown_context -> () | _ -> fail "initializing zero window must stay unknown");
-  check bool "another model cannot supply selected context" true
-    (Result.is_error (parse (payload "Gemini 3.8 Flash (Low)" 1048576 0)));
-  check bool "model inference cannot masquerade as zero-turn metadata" true
-    (Result.is_error (parse (payload model.label 1048576 1)))
-;;
-
 (* Where the keychain tool is absent no preparation claims a home, so there is
    nothing to forget and both counts are zero. *)
 let test_a_removed_root_leaves_no_preparation_claim_behind () =
@@ -1800,13 +1574,7 @@ let test_a_removed_root_leaves_no_preparation_claim_behind () =
 let () =
   run
     "runtime_antigravity_home"
-    [ ( "setup", [test_case "explicit private account import" `Quick test_explicit_setup_import_and_login_home;
-      test_case "linked runtime root is a private home failure" `Quick test_setup_reports_a_linked_runtime_root_as_the_private_home;
-      test_case "keychain precedence and repeated account switch" `Quick test_keychain_selection_and_private_account_switch;
-      test_case "saved login observation leaves live credentials untouched" `Quick test_saved_login_observation_preserves_live_credentials;
-                       test_case "official model catalog envelope" `Quick test_official_models_response_is_not_model_output;
-                       test_case "selected zero-turn context" `Quick test_selected_model_zero_turn_context] )
-    ; ( "layout"
+    [ ( "layout"
       , [ test_case
             "private HOME and OAuth seed"
             `Quick
@@ -1861,8 +1629,6 @@ let () =
             test_cli_1_5_login_file_selects_its_account_generation
         ; test_case "CLI shape rewrite keeps the account generation" `Quick
             test_cli_shape_rewrite_keeps_the_account_generation
-        ; test_case "setup names which login it cannot read" `Quick
-            test_setup_names_which_login_it_cannot_read
         ; test_case
             "runtime OAuth refresh survives preparation"
             `Quick

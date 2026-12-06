@@ -1441,8 +1441,6 @@ let test_resolved_credential_state () =
   let present_env = "MASC_TEST_CRED_STATE_PRESENT_9F2A" in
   Masc_test_deps.with_process_env present_env (Some "test-secret-value") @@ fun () ->
   Masc_test_deps.with_process_env missing_env None @@ fun () ->
-  with_temp_file ~suffix:".json" (Masc_test_deps.antigravity_oauth_fixture "quota-fixture") @@ fun oauth_file ->
-  Unix.chmod oauth_file 0o600;
   with_temp_file ~suffix:".key" "sk-file-secret" (fun key_file ->
     Unix.chmod key_file 0o600;
     Fun.protect
@@ -1497,12 +1495,6 @@ protocol = "claude-code"
 command = "/usr/bin/true"
 account-home = %S
 
-[providers.cred_oauth]
-protocol = "antigravity-cli"
-command = "/usr/bin/true"
-timeout-s = 10.0
-credentials = { type = "file", path = %S }
-
 [models.m_http]
 api-name = "gpt-5"
 max-context = 128000
@@ -1515,10 +1507,6 @@ max-context = 32768
 api-name = "sonnet"
 max-context = 200000
 
-[models.m_oauth]
-api-name = "gemini-fixture"
-max-context = 128000
-
 [cred_configured.m_http]
 [cred_missing.m_http]
 [cred_file_http.m_http]
@@ -1526,7 +1514,6 @@ max-context = 128000
 [cred_cli.m_cli]
 [cred_cli_file_ok.m_cli]
 [cred_cli_only.m_cli]
-[cred_oauth.m_oauth]
 
 [runtime]
 default = "cred_configured.m_http"
@@ -1536,7 +1523,6 @@ default = "cred_configured.m_http"
              key_file
              key_file
              (key_file ^ ".claude-home")
-             oauth_file
          in
          with_temp_file ~suffix:".toml" config (fun path ->
            match Runtime.init_default ~config_path:path with
@@ -1557,12 +1543,10 @@ default = "cred_configured.m_http"
              check string "local Ollama runtime (Not_required)" "not_required" (rt_state "ollama.m_local");
              check string "CLI runtime" "client_managed" (rt_state "cred_cli.m_cli");
              check string "CLI captured file credential" "configured" (rt_state "cred_cli_file_ok.m_cli");
-             check string "OAuth JSON is client managed" "client_managed" (rt_state "cred_oauth.m_oauth");
              check string "configured HTTP scope" "configured" (sc_state "cred_configured.m_http");
              check string "missing HTTP scope" "missing" (sc_state "cred_missing.m_http");
              check string "file HTTP scope" "configured" (sc_state "cred_file_http.m_http");
              check string "local Ollama scope" "not_required" (sc_state "ollama.m_local");
-             check string "OAuth runtime scope is client managed" "client_managed" (sc_state "cred_oauth.m_oauth");
              (* A Claude CLI row with a key file is charged to that key file
                 (#56432), so it shares the account of the HTTP row reading the
                 same file; the CLI row without one keeps its client home. *)
@@ -1860,7 +1844,7 @@ let muse_exec : Runtime_execution.acp_client =
 
 (* agy answers [/usage] for the account whose OAuth file an ACP binding of
    the Antigravity driver declares. A binding that declares none has no
-   account to read, and the Antigravity CLI lane is not read. *)
+   account to read. *)
 let test_an_antigravity_read_takes_the_acp_binding () =
   let snapshot = Runtime.For_testing.snapshot () in
   with_temp_file ~suffix:".json" (Masc_test_deps.antigravity_oauth_fixture "usage-fixture")
@@ -1884,24 +1868,16 @@ driver = "antigravity"
 command = "/usr/bin/true"
 args = ["acp"]
 
-[providers.agy_cli]
-protocol = "antigravity-cli"
-command = "/usr/bin/true"
-timeout-s = 10.0
-credentials = { type = "file", path = %S }
-
 [models.m_agy]
 api-name = "gemini-fixture"
 max-context = 128000
 
 [agy_signed_in.m_agy]
 [agy_no_account.m_agy]
-[agy_cli.m_agy]
 
 [runtime]
 default = "agy_signed_in.m_agy"
 |}
-           oauth_file
            oauth_file
        in
        with_temp_file ~suffix:".toml" config (fun path ->
@@ -1920,9 +1896,7 @@ default = "agy_signed_in.m_agy"
             | Some (Read.Codex _ | Read.Muse _ | Read.Http _) | None ->
               fail "an ACP Antigravity binding with an OAuth file is read through agy");
            check bool "a binding without an OAuth file has no account to read" true
-             (Option.is_none (how "agy_no_account.m_agy"));
-           check bool "the Antigravity CLI lane is not read" true
-             (Option.is_none (how "agy_cli.m_agy"))))
+             (Option.is_none (how "agy_no_account.m_agy"))))
 
 let test_http_empty_report_replaces_old_limit () =
   let account =

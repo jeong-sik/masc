@@ -5,7 +5,7 @@
     usage window the account has used and when the window resets.  The
     Codex app-server also answers [account/rateLimits/read] without a turn,
     four HTTP providers answer a usage endpoint without a model call, the
-    Antigravity CLI answers a print-mode [/usage] without a turn, and the
+    agy answers a print-mode [/usage] without a turn, and the
     Muse Code CLI answers [muse usage --json] without a turn
     ({!Runtime_provider_usage_read}).  This module decodes those reports at
     the wire and keeps the latest one per quota scope and window, with the

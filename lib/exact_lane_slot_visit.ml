@@ -200,20 +200,6 @@ let claude (error : Runtime_claude_code.error) : 'rejection Outcome.unanswered =
   | Turn_failed _ | Stopped_by_host _ | Process_exited _ | Unhandled_exception _ | Timeout _ ->
     Silent Lost
 
-let antigravity (error : Runtime_antigravity.error) : 'rejection Outcome.unanswered =
-  match error with
-  | Context_window_exceeded { tool_effect_attempted; response_emitted; _ } ->
-    (match tool_effect_attempted, response_emitted with
-     | false, false -> Refused (Sized Input_too_large)
-     | true, false | false, true | true, true -> Refused (Sized Window_reached))
-  | Spawn_capacity_busy _ -> Silent Not_called
-  (* Counted before the CLI started: agy would cut a message this long
-     (#41906). *)
-  | Message_over_client_limit _ -> Refused (Sized Input_too_large)
-  | Invalid_config _ | Spawn_refused _ | Child_fd_ceiling_exceeded _ -> Silent Unavailable
-  | Protocol_error _ | State_callback_failed _ | Turn_failed _ | Result_not_completed _
-  | Actions_denied _ | Process_exited _ | Unhandled_exception _ | Timeout _ -> Silent Lost
-
 let acp (error : Runtime_acp_client.error) : 'rejection Outcome.unanswered =
   match error with
   | Message_over_client_limit _ -> Refused (Sized Input_too_large)
@@ -227,7 +213,6 @@ let client (bodies : 'rejection bodies) (failure : Fusion_official_client.failur
   match failure with
   | Codex_failure error -> codex error
   | Claude_failure error | Claude_admission_failure error -> claude error
-  | Antigravity_failure error -> antigravity error
   | Acp_failure error -> acp error
   | Missing_reply -> Silent (Unusable bodies.empty_or_partial)
   | Setup_failure _ -> Silent Unavailable

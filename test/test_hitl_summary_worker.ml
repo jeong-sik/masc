@@ -2834,9 +2834,10 @@ turn-timeout-s = 0
 [claude_code."claude-opus-5-5"]
 
 [providers.agy]
-protocol = "antigravity-cli"
+protocol = "acp"
+driver = "antigravity"
 command = "/usr/bin/true"
-timeout-s = 10.0
+args = ["acp"]
 credentials = { type = "file", path = %S }
 [models.gemini]
 api-name = "gemini-fixture"

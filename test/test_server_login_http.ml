@@ -834,9 +834,10 @@ command = "claude"
 
 [providers.agy]
 display-name = "Antigravity"
-protocol = "antigravity-cli"
+protocol = "acp"
+driver = "antigravity"
 command = "agy"
-timeout-s = 180.0
+args = ["acp"]
 
 [providers.local]
 display-name = "Local server"
@@ -1353,8 +1354,8 @@ let the_preview_follows_a_login () =
     check_reply
       "a connect of what a person may not connect"
       (refused
-         "Antigravity is not connected in multi-account mode: its credential is a copy in the setup registry, \
-          which has no owner.")
+         "Antigravity ACP is not connected in multi-account mode: its credentials are stored in the shared \
+          host OS keyring/CLI store, which has no per-user isolation.")
       (keeper_post Masc.Auth_preview.connect_path {|{"integration_id":"agy"}|});
     (* A client the server knows that the workspace does not declare: an
        account of it could not be used, so its login does not start. *)

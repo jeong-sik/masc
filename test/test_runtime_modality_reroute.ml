@@ -677,12 +677,6 @@ supports-multimodal-inputs = true
       | Error error -> fail error
     in
     let runtime id execution = { native with Runtime_instance.id; execution } in
-    let antigravity =
-      runtime "antigravity.vision"
-        (Runtime_execution.Antigravity_cli
-           { cli_path = "antigravity"; model = "vision"; agent = None
-           ; effort = None; oauth_source = path; timeout_s = 30.; add_dirs = [] })
-    in
     let claude =
       runtime "claude.vision"
         (Runtime_execution.Claude_code
@@ -694,12 +688,6 @@ supports-multimodal-inputs = true
            { cli_path = "codex"; account_home = Masc_test_deps.codex_account (); model = Some "vision"; timeout_s = 30. })
     in
     let image = Agent_core.Types.image_block ~media_type:"image/png" ~source:((stored_source ~media_type:"image/png" "abc")) in
-    (match Runtime_agent.decide_modality_reroute_for_runtime_candidates
-             ~assigned:antigravity ~candidates:[ claude; native ] [ image ] with
-     | Runtime_agent.Reroute { target; _ } ->
-       check string "text-only transport reroutes to actual image carrier"
-         "claude.vision" target.Runtime_instance.id
-     | _ -> fail "advertised vision model cannot make Antigravity transport carry pixels");
     let text_caps =
       { (Option.get native.model.capabilities) with
         Runtime_schema.supports_image_input = Some false }
@@ -709,9 +697,9 @@ supports-multimodal-inputs = true
       ; model = { native.model with capabilities = Some text_caps } }
     in
     (match Runtime_agent.decide_modality_reroute_for_runtime_candidates
-             ~assigned:text ~candidates:[ antigravity; codex ] [ image ] with
+             ~assigned:text ~candidates:[ codex ] [ image ] with
      | Runtime_agent.Reroute { target; _ } ->
-       check string "unavailable image transport skipped as reroute candidate"
+       check string "an image-capable transport takes the reroute"
          "codex.vision" target.Runtime_instance.id
      | _ -> fail "the image must reach a capable transport");
     List.iter
@@ -722,7 +710,7 @@ supports-multimodal-inputs = true
         check bool "documents are absent from official client transport" false caps.supports_document_input;
         check bool "document modality is rejected before dispatch" false
           (Runtime_agent.caps_admit_required_modalities caps [ "document" ]))
-      [ antigravity; claude; codex ];
+      [ claude; codex ];
     let native_caps = Runtime_agent.input_capabilities_of_runtime native in
     check bool "native image declaration remains effective" true native_caps.supports_image_input;
     check bool "native audio declaration remains effective" true native_caps.supports_audio_input)

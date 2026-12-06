@@ -102,9 +102,10 @@ let runtime_home_expansion_remains_an_environment_effect () =
     Unix.putenv "HOME" "/tmp/masc-synthetic-source-home";
     let source = fixture ^ {|
 [providers.agy]
-protocol = "antigravity-cli"
+protocol = "acp"
+driver = "antigravity"
 command = "/usr/bin/true"
-timeout-s = 10.0
+args = ["acp"]
 credentials = { type = "file", path = "~/synthetic-login.json" }
 [models.gemini]
 api-name = "gemini-fixture"

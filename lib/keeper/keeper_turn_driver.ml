@@ -2610,7 +2610,7 @@ let run_named
             | Runtime_execution.Agent_core _, Some agent_cell ->
               Keeper_agent_tool_surface.on_the_wire ~agent_cell ~built:agent_core_tools
             | (Runtime_execution.Agent_core _, None)
-            | ((Runtime_execution.Codex_app_server _ | Antigravity_cli _
+            | ((Runtime_execution.Codex_app_server _
                 | Claude_code _ | Acp _), _) -> agent_core_tools in
           Runtime_agent.runtime_accepts_image_input ~runtime, tools, tools_on_wire, loading_plan, false
       in
@@ -2630,7 +2630,7 @@ let run_named
         let native_ready = match native_runtime, runtime.Runtime_instance.execution with
           | None, _ -> true
           | Some saved, Runtime_execution.Agent_core _ -> String.equal saved attempt_runtime_id
-          | Some _, (Runtime_execution.Codex_app_server _ | Antigravity_cli _
+          | Some _, (Runtime_execution.Codex_app_server _
                     | Claude_code _ | Acp _) -> false in
         let execution_owner_ready = match on_request_execution_ready,native_binding with
           | Some _, Some _ -> false
@@ -2655,8 +2655,7 @@ let run_named
             ~checkpoint_owner:(Runtime_execution.checkpoint_owner runtime.Runtime_instance.execution) in
       let has_tools, surface_enabled = match runtime.Runtime_instance.execution with
         | Runtime_execution.Agent_core _ -> agent_core_tools <> [], true
-        | Runtime_execution.Codex_app_server _
-        | Runtime_execution.Antigravity_cli _ -> tools <> [], true
+        | Runtime_execution.Codex_app_server _ -> tools <> [], true
         | Runtime_execution.Claude_code _
         | Runtime_execution.Acp _ -> tools <> [], runtime.model.tools_support in
       let complete_media () =
@@ -2680,8 +2679,8 @@ let run_named
       let bind_official_owner () =
         match runtime.Runtime_instance.execution,on_request_execution_ready with
         | Runtime_execution.Agent_core _, _
-        | (Codex_app_server _ | Claude_code _ | Antigravity_cli _ | Acp _), None -> Ok ()
-        | (Codex_app_server _ | Claude_code _ | Antigravity_cli _ | Acp _), Some ready ->
+        | (Codex_app_server _ | Claude_code _ | Acp _), None -> Ok ()
+        | (Codex_app_server _ | Claude_code _ | Acp _), Some ready ->
           ready ~runtime_id:attempt_runtime_id ~execution:Types_core.Official_session
           |> Result.map_error (fun detail -> Agent_core.Error.Config
             (Agent_core.Error.InvalidConfig {field="review.execution_owner";detail}))
@@ -2705,7 +2704,7 @@ let run_named
       let goal_blocks =
         match continue_from_checkpoint, runtime.Runtime_instance.execution with
         | true, Runtime_execution.Agent_core _ -> None
-        | (true, (Runtime_execution.Codex_app_server _ | Runtime_execution.Antigravity_cli _ | Runtime_execution.Claude_code _ | Runtime_execution.Acp _))
+        | (true, (Runtime_execution.Codex_app_server _ | Runtime_execution.Claude_code _ | Runtime_execution.Acp _))
         | (false, _) -> goal_blocks
       in
       (* Current-goal image identities remain eligible for an eager reading
@@ -2899,7 +2898,7 @@ let run_named
       let official_argument_source =
         match runtime.Runtime_instance.execution with
         | Runtime_execution.Agent_core _ -> None
-        | Codex_app_server _ | Claude_code _ | Antigravity_cli _ | Acp _ ->
+        | Codex_app_server _ | Claude_code _ | Acp _ ->
           Keeper_official_client_host.create_argument_source
             ~base_path ~keeper_name ~seed:argument_demotion_seed
             ~replay_prefix:replay_prefix_projection
@@ -2907,7 +2906,7 @@ let run_named
       in
       (match runtime.Runtime_instance.execution with
        | Runtime_execution.Agent_core _ -> ()
-       | Codex_app_server _ | Claude_code _ | Antigravity_cli _ | Acp _ ->
+       | Codex_app_server _ | Claude_code _ | Acp _ ->
          Log.Keeper.info ~keeper_name
            "model input references runtime=%s context_owner=official_client argument_source_available=%b"
            attempt_runtime_id
@@ -3110,140 +3109,6 @@ let run_named
         , None
         , fence_if_streamed_user_text codex_attempt.outcome.effect_disposition
         , Keeper_official_client_attempt.dispatch_evidence codex_attempt.outcome ~finalized:codex_result )
-      | Runtime_execution.Antigravity_cli config ->
-        let ( reset_model_input_observation
-            , on_model_input_window_observation
-            , record_transmitted_model_input
-            , record_refused_model_input
-            , hooks ) =
-          official_model_input_observation hooks
-        in
-        let run_antigravity ~initial_messages () =
-          let request = account_request walk_owner ~runtime_id:attempt_runtime_id in
-          match Keeper_turn_account.authorize_host request Runtime_account_access.Antigravity with
-          | Error error ->
-            Keeper_official_client_attempt.refused_before_dispatch error
-          | Ok host ->
-          reset_model_input_observation ();
-          let on_transmitted_model_input transmitted =
-            record_transmitted_model_input transmitted;
-            Option.iter
-              (fun observe ->
-                 observe ~runtime_id:attempt_runtime_id ~tools ~transmitted)
-              on_request_attribution
-          in
-          Keeper_antigravity_runtime.run ?continuation_channel ~on_guidance_prepared ~input_source ?on_native_tool_completion
-            ~host
-            ~configured_reasoning_effort:runtime.model.reasoning_effort
-            ~turn_timeout_s:runtime.model.turn_timeout_s
-            ?argument_source:official_argument_source
-            ?on_memory_capacity_refusal
-            ?on_tool_execution
-            ?composed_context:official_client_composed_context
-            ~accepts_image_input
-            ?required_native_posture
-            ~runtime_id:attempt_runtime_id
-            ~keeper_name
-            ?keeper_turn_id
-            ~carried_front_seed:official_client_carried_front_seed
-            ~librarian_front:(official_client_continuity ())
-            ~on_carried_front:record_official_client_start
-            ~turn_start:(Eio.Lazy.force official_client_turn_boundary)
-            (* Antigravity's CLI assembles the wire, so the shape masc can
-               report is the list it handed over. *)
-            ?on_model_input_window_observation:
-              on_model_input_window_observation
-            ~pre_tool_rejects
-            ~base_path
-            ~outbox_viewer ~read_retained_media
-            ~goal
-            ~goal_blocks
-            ~system_prompt
-            ~tools
-            ~loading_plan
-            ~initial_messages
-            ~model_input_projection
-            ~on_transmitted_model_input
-            ~hooks
-            ~context_injector
-            ~context
-            ~terminal_effect_state
-            ?official_client_continuation
-            ?official_task_reference
-            ?on_official_client_tool_boundary
-            ~on_official_client_result_handoff:
-              (fun ~invocation ~content ->
-                 Option.iter
-                   (fun observe ->
-                      observe ~runtime_id:attempt_runtime_id ~invocation ~content)
-                   on_official_client_result_handoff)
-            ~on_native_action:
-              (fun ~official_turn ~identity ~tool_name ->
-                 Option.iter
-                   (fun observe -> observe ~runtime_id:attempt_runtime_id ~official_turn ~identity ~tool_name)
-                   on_official_client_native_action)
-            ?on_usage_report:on_official_client_usage_report
-            ~event_bus
-            ~raw_trace
-            ~on_event:attempt_on_event
-            ~config
-            ()
-        in
-        let run_antigravity_with_history () =
-          run_antigravity ~initial_messages ()
-        in
-        let antigravity_attempt =
-          match provider_config_transform, agent_core_checkpoint with
-          | Some _, _ ->
-            Keeper_official_client_attempt.refused_before_dispatch
-              (Agent_core.Error.Config
-                 (Agent_core.Error.InvalidConfig
-                    { field = "provider_config_transform"
-                    ; detail =
-                        "provider config transforms cannot target an antigravity-cli runtime"
-                    }))
-          | None, Some _ ->
-            Log.Keeper.info ~keeper_name
-              "%s: official-client runtime %s resolves start-or-resume from \
-               its durable session store; the Agent Core checkpoint payload is not \
-               replayed"
-              keeper_name
-              attempt_runtime_id;
-            emit_runtime_manifest
-              ~status:"checkpoint_not_replayed"
-              ~decision:
-                (`Assoc
-                  [ ( "routing_action"
-                    , `String "official_client_checkpoint_not_replayed" )
-                  ; ( "routing_reason"
-                    , `String "official_client_session_store_owns_resume" )
-                  ])
-              Keeper_runtime_manifest.Runtime_routed;
-            run_antigravity_with_history ()
-          | None, None -> run_antigravity_with_history ()
-        in
-        Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
-        let antigravity_result =
-          Result.bind antigravity_attempt.result (fun run_result ->
-            apply_official_client_accept
-              ~runtime_id:attempt_runtime_id
-              ~accept
-              ~terminal_effect_state
-              run_result)
-        in
-        let antigravity_result = settle_accepted_official_client_results
-          ~pending_result_receipts:antigravity_attempt.pending_result_receipts antigravity_result in
-        let antigravity_result = observe_official_result
-          antigravity_attempt antigravity_result in
-        let antigravity_result = guidance_result antigravity_result in
-        (match antigravity_result with
-         | Error error when Keeper_context_overflow.is_size_refusal error ->
-           record_refused_model_input Turn_record.Model_error_not_retryable
-         | Ok _ | Error _ -> ());
-        ( selected_runtime_result ?official_client_settlement:antigravity_attempt.settled_session runtime ~lane_attempt_index:idx antigravity_result
-        , None
-        , fence_if_streamed_user_text antigravity_attempt.effect_disposition
-        , Keeper_official_client_attempt.dispatch_evidence antigravity_attempt ~finalized:antigravity_result )
       | Runtime_execution.Acp config ->
         let pending_history = ref None in
         let ( reset_model_input_observation

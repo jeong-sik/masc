@@ -1672,7 +1672,7 @@ let test_official_failure_observation_reaches_receipt () =
   let open Masc in
   let error = Agent_core.Error.Provider
     (Llm_provider.Error.ProviderReportedError
-       { provider = "antigravity_cli"; error_type = Some "turn_failed";
+       { provider = "acp"; error_type = Some "turn_failed";
          detail = "successful result response has no deliverable content" }) in
   let observe prompt_sent_at =
     Masc.Keeper_turn_driver.For_testing.official_client_observation
@@ -1944,11 +1944,11 @@ let test_55931_rbac_fixture_coexistence () =
     Alcotest.(check bool)
       "Operator Keeper authorized for host Antigravity"
       true
-      (Result.is_ok (Keeper_turn_account.authorize_host op_req Runtime_account_access.Antigravity));
+      (Result.is_ok (Keeper_turn_account.authorize_host op_req (Runtime_account_access.Acp_client Runtime_acp_client.Antigravity)));
     Alcotest.(check bool)
       "Person Keeper REFUSED host Antigravity"
       true
-      (Result.is_error (Keeper_turn_account.authorize_host person_req Runtime_account_access.Antigravity));
+      (Result.is_error (Keeper_turn_account.authorize_host person_req (Runtime_account_access.Acp_client Runtime_acp_client.Antigravity)));
     (* No .masc/accounts directory exists yet -> Operator Keeper MAY use Native_full;
        Person Keeper is STILL refused Native_full. *)
     Alcotest.(check bool)

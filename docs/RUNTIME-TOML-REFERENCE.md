@@ -84,7 +84,6 @@ Protocol inventory (`lib/runtime/runtime_protocol.ml`):
 | `vertex-gemini` | HTTP | Vertex AI Gemini | fixed by the protocol |
 | `claude-code` | CLI | Claude Code client | official client |
 | `codex-app-server` | CLI | Codex app server | official client |
-| `antigravity-cli` | CLI | Antigravity CLI | official client |
 | `acp` | CLI | Persistent ACP v1 JSON-RPC 2.0 over stdio (`agy acp`, `kimi acp`, `vibe-acp`, `muse acp`) | official client |
 | `messages-cli`, `openai-compatible-cli` | CLI | internal | not editable |
 
@@ -100,8 +99,7 @@ Optional:
 | `max-context` | positive int | provider-level window default (precedence in spec/14 §3) |
 | `connect-timeout-s` | positive float | bound on the phase before response headers. **No default**: absent means unbounded. Keeper turns remain bounded by the keeper's first-event budget |
 | `exact-body-timeout-s` | positive float | bound on the whole exact-output request (connect, headers, body). See §7 for when it matters |
-| `timeout-s` (+ `agent`, `effort`, `add-dirs`) | positive float (string; `low`\|`medium`\|`high`; absolute paths) | `antigravity-cli` options (`agent`, `add-dirs` and `timeout-s` are `antigravity-cli` only, and `timeout-s` is **required** there; `effort` is optional on `antigravity-cli` and `acp`). An `acp` provider that declares `timeout-s` fails to load: no ACP request has a silence deadline |
-| `driver` (+ `args`, `strip-env`, `skills-dirs`, `mode`, `contributor-mode`) | `antigravity`\|`kimi_code`\|`mistral_vibe`\|`muse_code`\|`grok_build` (string arrays; string; `on`\|`off`) | `acp` only — refused on every other protocol. `driver` is **required**; `args`, `strip-env`, `skills-dirs` (absolute paths), `mode` and `contributor-mode` are optional. `contributor-mode` is accepted for `muse_code` only and is `off` when absent. An ACP request (`initialize`, `session/new`, `session/load`, `session/prompt`, …) has no silence deadline: it ends on the agent's answer, the agent's exit, or the caller's cancel, and a failure names the request and the agent's last activity |
+| `driver` (+ `args`, `strip-env`, `skills-dirs`, `effort`, `mode`, `contributor-mode`) | `antigravity`\|`kimi_code`\|`mistral_vibe`\|`muse_code`\|`grok_build` (string arrays; `low`\|`medium`\|`high`; string; `on`\|`off`) | `acp` only — refused on every other protocol. `driver` is **required**; `args`, `strip-env`, `skills-dirs` (absolute paths), `effort`, `mode` and `contributor-mode` are optional. An `acp` provider that declares `timeout-s` fails to load: no ACP request has a silence deadline. `contributor-mode` is accepted for `muse_code` only and is `off` when absent. An ACP request (`initialize`, `session/new`, `session/load`, `session/prompt`, …) has no silence deadline: it ends on the agent's answer, the agent's exit, or the caller's cancel, and a failure names the request and the agent's last activity |
 | `account-home` | non-empty absolute path | accepted for `claude-code`/`codex-app-server`; refused elsewhere |
 | `admission-account` | string | Optional public name of an HTTP provider's upstream capacity. Capped bindings for the same name share one process-local queue across keys, endpoints and wire protocols. Use the same name when rotating a key. [Provider admission guide](guides/provider-admission-fairness.md) |
 | `admission-priority-run-limit` | positive int | bounds consecutive `Priority` grants while a `Standard` request waits, and combined `Priority`/`Standard` grants while `Background` work (`Librarian`, `Librarian_memory`, `Workspace_memory_curator`) waits. Omitted means strict `Priority` → `Standard` → `Background` ordering (FIFO within each class; `Background` runs only when `Priority` and `Standard` queues are empty). Set only to bound `Background`/`Standard` starvation on an intentionally shared account, not to protect Keepers. Refused on official-client providers and when none of the provider's bindings declares `max-concurrent`. See [provider admission fairness](guides/provider-admission-fairness.md) |
@@ -462,8 +460,7 @@ Resolution (`lib/runtime/runtime_adapter.ml` and `lib/runtime/runtime_toml.ml`):
 - `file`: must be absolute, owned by the current user, with no group/other
   permission bits, and contain a raw key — a JSON document is refused.
 - Official clients: `claude-code` and `codex-app-server` must **not** declare
-  credentials (the client owns subscription login); `antigravity-cli` requires a
-  `file` credential naming the operator-owned OAuth source; `acp` accepts no
+  credentials (the client owns subscription login); `acp` accepts no
   credentials or a `file` credential (`env` and `inline` are refused).
 
 ### `[providers.<id>.healthcheck]`, `.headers`, `.usage-read`, `.capabilities`
@@ -692,7 +689,6 @@ An uncatalogued Anthropic-dialect endpoint instead states `kind =
 | credential file relative / not owner-private / JSON | file credentials must be a raw, private, owned key |
 | credentials on `claude-code`/`codex-app-server`; `env`/`inline` credentials on `acp` | the official client owns subscription login (`acp` accepts only a `file` credential or none) |
 | missing or unknown `driver` on `acp`; ACP-exclusive keys (`driver`, `args`, `strip-env`, `skills-dirs`, `mode`) on another protocol | ACP options belong exclusively to `protocol = "acp"` |
-| missing `timeout-s`, or non-file credential, on `antigravity-cli` | the CLI's deadline and OAuth source are mandatory |
 | `account-home` outside `claude-code`/`codex-app-server` | the key belongs only to Claude Code and Codex official clients |
 | `healthcheck.path` not starting with `/` | must be absolute |
 | `healthcheck.url` that is not an absolute `https://` URL, or holds whitespace | the probe sends the provider's key, and the installer hands curl the string as written |

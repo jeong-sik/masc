@@ -277,7 +277,7 @@ let acp_error_to_core_error = function
       (Llm_provider.Error.ProviderUnavailable
          { provider = "acp"; detail = "ACP client closed" })
   (* The host would cut this message (#41906), so the binding refuses the
-     turn before sending it, as the Antigravity CLI runtime does.
+     turn before sending it.
      [Attempt_rejected] moves the walk to the next candidate, records
      [Rejected_before_dispatch], and rests no account; it is not a size
      refusal, so the same candidate gets no shorter retry. *)

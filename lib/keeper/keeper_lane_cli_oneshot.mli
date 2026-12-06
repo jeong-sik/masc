@@ -66,7 +66,7 @@ val refused_for_binding_rest : failure -> bool
 (** [true] only when the client refused for its account's standing: Claude
     [Quota_blocked], a Codex turn refused for spent usage
     ([Usage_limit_exceeded], [Session_budget_exceeded]), [Rate_limit_exceeded],
-    or [Server_overloaded], or an Antigravity / ACP refusal classified as hard
+    or [Server_overloaded], or an ACP refusal classified as hard
     quota or rate-limited. Such a refusal says nothing about the prompt, so
     the same prompt can be served once the account frees. A [Held] slot is
     that refusal without the call, so it is [true] too. Every other failure is
@@ -75,10 +75,9 @@ val refused_for_binding_rest : failure -> bool
 val refused_for_input_size : failure -> bool
 (** [true] only when the client refused for the prompt's size: the prompt
     exceeded the model's context window (Claude [Context_window_exceeded],
-    Codex [Context_window_exceeded], Antigravity [Context_window_exceeded], or
-    an ACP context-overflow RPC error), or the client refused before sending a
-    message longer than its host keeps whole (Antigravity or ACP
-    [Message_over_client_limit], #41906). *)
+    Codex [Context_window_exceeded], or an ACP context-overflow RPC error), or
+    the client refused before sending a message longer than its host keeps
+    whole (ACP [Message_over_client_limit], #41906). *)
 
 val output_schema_for_api_format
   :  Runtime_schema.api_format
@@ -113,9 +112,9 @@ type runner =
 
     [output_schema] is the caller's own domain schema, handed to whatever
     channel the transport has so the client holds its own answer to the shape
-    instead of only being asked for it in prose. Claude, Antigravity and
-    Codex have one, by three different routes: [--json-schema] on Claude and
-    Antigravity, [outputSchema] on the Codex v2 [turn/start] request. Muse
+    instead of only being asked for it in prose. Claude and Codex have one, by
+    two routes: [--json-schema] on Claude, [outputSchema] on the Codex v2
+    [turn/start] request. Muse
     Code has none ([No_output_schema_channel]), so the default runner omits
     [?output_schema] on Muse Code and relies on the prompt schema instruction
     plus strict JSON parsing. *)
@@ -208,10 +207,8 @@ val walk_gated
 val prompt_with_schema :
   requirement:Agent_core.Exact_output.output_requirement -> prompt:string -> string
 (** The exact text [run] submits to a client that returns what the model
-    writes (Claude Code, Codex, Muse Code), including its schema instructions.
-    An Antigravity slot gets {!Runtime_antigravity.structured_output_instruction}
-    in place of the Agent Core sentence, because that client takes a
-    schema-bound answer through its [finish] tool. *)
+    writes (Claude Code, Codex, the ACP hosts), including its schema
+    instructions. *)
 
 type input_capacity =
   { runtime_id : string

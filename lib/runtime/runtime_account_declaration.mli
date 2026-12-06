@@ -1,7 +1,7 @@
 (** Declaring one more sign-in of an official client runtime.toml already
     declares.
 
-    A second Codex, Claude Code or Antigravity account is one more provider
+    A second Codex or Claude Code account is one more provider
     shaped like an existing one: the same protocol, command and binding
     tables, and a different login store. This module copies that provider
     from a chosen base and appends the copy to the file's text. Lines already
@@ -14,7 +14,6 @@ type t
 type client =
   | Claude_code
   | Codex
-  | Antigravity
 [@@deriving enumerate]
 
 type base =
@@ -87,8 +86,6 @@ val declare :
 
     - Claude Code and Codex: [account-home], the directory given as
       [CLAUDE_CONFIG_DIR] or [CODEX_HOME] at sign-in.
-    - Antigravity: the OAuth file [masc runtime-antigravity-account] reports,
-      written as [credentials] of type [file].
 
     A leading [~/] is expanded against [home_dir] when it is given.
     [inherited_home] is the home a Claude Code or Codex provider without

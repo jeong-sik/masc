@@ -1329,9 +1329,9 @@ let prepare_turn ~runtime_label ~keeper_name ~turn_count ~system_prompt ~tools
       ~enable_thinking:turn_params.enable_thinking
       ~reasoning_effort:turn_params.reasoning_effort
   in
-  (* Run [project_start_system] before [model_input_projection] so all four
+  (* Run [project_start_system] before [model_input_projection] so all three
      official-client runtimes (Codex & Claude Code passing a projection here,
-     plus Antigravity CLI & ACP projecting right after [prepare_turn]) observe
+     plus ACP projecting right after [prepare_turn]) observe
      the exact same post-split [System_context] carrier state matching
      [transmitted_carrier_receipt]. *)
   let messages, start_context, composed_context, turn_observation =

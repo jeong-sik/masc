@@ -2,7 +2,7 @@
 
     Fusion panels are fanned out through {!Agent_core.Async_agent.all}, which
     can only drive [Runtime_execution.Agent_core] runtimes. A panelist naming a
-    Claude Code / Codex / Antigravity / Muse Code runtime therefore never
+    Claude Code / Codex / ACP runtime therefore never
     produced an answer:
     a panel made only of them ended in [Panels_unavailable], and a mixed panel
     completed on quorum while those panelists silently contributed nothing.
@@ -44,23 +44,12 @@ module For_testing : sig
   (** Keep Claude's login-only process bounded when its following model turn
       explicitly declares no deadline. *)
 
-  val antigravity_panel_root_owner_pid : string -> int option
-  (** Parse the decimal creator PID from a [masc-antigravity-panelist-<pid>-*]
-      directory basename, or [None] for non-panelist or unattributed names. *)
-
   val claude_quota_standing
     :  Runtime_claude_code.quota_block
     -> Runtime_candidate_standing.observation
   (** What a blocked Claude Code panel turn records about its candidate: a
       spent window is a hard quota until its stated reset, a throttle is a
       rate limit with no stated wait. *)
-
-  val antigravity_standing_of_error
-    :  now:float
-    -> Runtime_antigravity.error
-    -> Runtime_candidate_standing.observation option
-  (** Standing observation recorded on Antigravity CLI turn failures carrying
-      hard quota, rate-limit, or auth refusals. *)
 
   val acp_standing_of_error
     :  now:float
@@ -69,17 +58,6 @@ module For_testing : sig
   (** Standing observation recorded on ACP RPC failures carrying hard quota,
       rate-limit, or auth refusals. *)
 end
-
-val sweep_stale_antigravity_panel_roots : ?temp_dir:string -> unit -> unit
-(** Remove [masc-antigravity-panelist-<pid>-*] directories in [temp_dir]
-    (defaulting to {!Filename.get_temp_dir_name}) whose creator [pid] no
-    longer exists ([Unix.ESRCH]) and whose entry is a [0700] directory owned
-    by the current effective UID. Deletion also requires a private ownership
-    record proving no spawn was attempted or that the recorded foreground
-    process group no longer exists. A surviving CLI or same-group native tool
-    keeps its HOME even after the creator exits. Pending, missing, malformed
-    or unreadable ownership, live creators ([EPERM] included), and
-    unattributed names are left untouched. *)
 
 val run_panelist
   :  base_dir:string
@@ -109,7 +87,7 @@ val run_panelist
     declaration is absent. It does not move [admission_timeout_s], which bounds waiting for
     admission rather than the answer, on the clients that have one.
 
-    On the Claude, Codex and Antigravity clients the turn timeout is the
+    On the Claude and Codex clients the turn timeout is the
     longest silence allowed between stream messages, not a whole-turn limit:
     a client that keeps streaming can continue until its terminal or owner
     cancellation. On Codex the window is suspended while a tool
@@ -120,15 +98,12 @@ val run_panelist
     with it the preset value bounds the whole run, from spawn to answer.
 
     [output_schema] is a JSON Schema the client holds its own answer to. The
-    Claude, Antigravity and Codex clients each have a channel for one and no
-    two are the same shape: [--json-schema] on the Claude and Antigravity
-    CLIs, [outputSchema] on the Codex v2 [turn/start] request. On the two
-    CLIs the mechanism is validation with a re-prompt, not constrained
-    decoding, and
-    the answer returned here is then the validated value rather than the
-    narrated text: the Antigravity result event was measured on 2026-08-30
-    carrying a fenced draft in [response] while [structured_output] held the
-    object that passed.
+    Claude and Codex clients each have a channel for one and the two are not
+    the same shape: [--json-schema] on the Claude CLI, [outputSchema] on the
+    Codex v2 [turn/start] request. On the Claude CLI the mechanism is
+    validation with a re-prompt, not constrained decoding, and the answer
+    returned here is then the validated value rather than the narrated
+    text.
 
     Codex carries it too, by a third route: the v2 [turn/start] request takes
     [outputSchema], which its own generated protocol schema describes as
@@ -150,16 +125,6 @@ val run_panelist
     client's managed read policy remains separate. A directory that cannot be
     created is an [Acp_failure] and no process starts; a failed removal is
     ignored.
-
-    Antigravity seeds a per-call disposable HOME ([masc-antigravity-panelist-<pid>-*])
-    from the configured OAuth source, spawns in its private native read
-    workspace, and removes the disposable HOME when the call ends; dead-process
-    roots left behind by an abrupt exit are swept by
-    {!sweep_stale_antigravity_panel_roots} only after its foreground process
-    group is absent. A crash before the spawned group is published leaves
-    ownership unconfirmed and retains the HOME. It does not inherit the ambient
-    login or the Keeper bookkeeping directory as its working tree. Other
-    panelists spawn in [base_dir] unless documented above.
 
     Requires the initialized Eio runtime: the process manager and clock come
     from {!Eio_context}, the same way the official-client login probe obtains
@@ -187,7 +152,7 @@ type response =
   }
 
 (** The host tools a run may use when the host asks MASC before each call.
-    Only an ACP host asks; Codex, Claude Code and Antigravity CLI runs do not,
+    Only an ACP host asks; Codex and Claude Code runs do not,
     so for them the grant changes nothing. *)
 type host_tool_grant =
   | No_host_tool
@@ -226,7 +191,6 @@ type failure =
   | Codex_failure of Runtime_codex_app_server.error
   | Claude_failure of Runtime_claude_code.error
   | Claude_admission_failure of Runtime_claude_code.error
-  | Antigravity_failure of Runtime_antigravity.error
   | Acp_failure of Runtime_acp_client.error
 
 val failure_detail : runtime_id:string -> failure -> string
@@ -265,13 +229,13 @@ val run_with_images
     Codex rate refusals mark only this candidate, never sibling quota or a new
     Fleet failure recorder. Codex and Claude
     execute the admitted runtime snapshot and carry the supplied image bytes
-    through their native transports. Antigravity rejects nonempty image input
-    and, having no system-prompt channel, gets a nonempty [system_prompt]
-    framed into its input ({!Antigravity_input_frame}); a missing frame label
-    asset is a [Setup_failure].
+    through their native transports. An ACP host without a system-prompt
+    channel gets a nonempty [system_prompt] framed into its input
+    ({!Antigravity_input_frame}); a missing frame label asset is a
+    [Setup_failure].
     [on_usage] observes reported counts before terminal failure is projected;
     counts are snapshots, not additive deltas. [model] is the transport's
     response identity. [usage] carries reported token counts; absent counts are
-    not estimated. Claude/Antigravity prompt totals include cache tokens. Codex
+    not estimated. Claude prompt totals include cache tokens. Codex
     fresh-thread snapshots are retained up to a counter replacement; later reset
     counts are not added or substituted for the already reported spend. *)

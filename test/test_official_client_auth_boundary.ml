@@ -263,7 +263,7 @@ let test_antigravity_read_hook_denies_the_canary () =
   let home, cwd =
     match
       Runtime_antigravity_home.prepare_native
-        ~host:(Masc_test_deps.host_account Runtime_account_access.Antigravity)
+        ~host:(Masc_test_deps.host_account (Runtime_account_access.Acp_client Runtime_acp_client.Antigravity))
         ~runtime_root:canary.runtime_root
         ~owner_leaf:(Runtime_antigravity_home.keeper_owner_leaf ~keeper_name ~oauth_source)
         ~oauth_source ~posture ~workspace:Runtime_antigravity_home.Private_workspace

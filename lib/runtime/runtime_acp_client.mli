@@ -310,8 +310,7 @@ val check_message_bytes
   -> (unit, message_over_limit) result
 (** [Error] when the driver's {!message_limit} is
     [Keeps_messages_through { max_bytes }] and [message_bytes > max_bytes]:
-    the host would cut the message. The Antigravity CLI driver
-    ([Runtime_antigravity]) calls it with [Antigravity] too. *)
+    the host would cut the message. *)
 
 val bridge_server_name : driver -> owner:string -> string
 (** The name the bridge of [owner] gives its MCP server in the host's session:

@@ -115,17 +115,6 @@ let codex_lane =
   Runtime_execution.Codex_app_server
     { cli_path = "codex"; account_home = Masc_test_deps.codex_account (); model = None; timeout_s = 1.0 }
 
-let antigravity_lane =
-  Runtime_execution.Antigravity_cli
-    { cli_path = "agy"
-    ; model = "fixture"
-    ; agent = None
-    ; effort = None
-    ; oauth_source = "fixture"
-    ; timeout_s = 1.0
-    ; add_dirs = []
-    }
-
 (* The ceiling of the projection the Keeper tool bundle builds for an
    Official-client lane: [Store_above] at that lane's inline ceiling. *)
 let lane_ceiling lane =
@@ -302,7 +291,7 @@ let test_narrow_lanes_still_store_20000_bytes () =
           (List.mem_assoc "output" fields);
         Alcotest.(check string) (name ^ " stores the child's bytes") payload
           (blob_bytes ~base_path "output_artifact" fields)))
-    [ "Codex", codex_lane; "Antigravity", antigravity_lane ]
+    [ "Codex", codex_lane ]
 
 let test_capture_limits_preserve_only_complete_streams () =
   let root = Filename.temp_dir "capture-limit-" "" in
@@ -352,7 +341,7 @@ let () =
           test_a_stream_equal_to_the_output_carries_no_second_preview
       ; Alcotest.test_case "two streams keep their own previews" `Quick
           test_two_streams_keep_their_own_previews
-      ; Alcotest.test_case "Codex and Antigravity lanes still store 20,000 bytes" `Quick
+      ; Alcotest.test_case "the Codex lane still stores 20,000 bytes" `Quick
           test_narrow_lanes_still_store_20000_bytes
       ]
     ]

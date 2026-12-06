@@ -61,7 +61,6 @@ let runpod_provider =
   ; admission_account = None
   ; shared_dispatch = None
   ; admission_priority_run_limit = None
-  ; antigravity_cli = None
   ; acp = None
   ; account_home = None
   ; usage_read = None
@@ -1695,7 +1694,6 @@ let agent_core_provider_config_or_fail runtime =
   | Runtime_execution.Agent_core sealed -> Masc_test_deps.api_config sealed
   | Runtime_execution.Codex_app_server _
   | Runtime_execution.Claude_code _
-  | Runtime_execution.Antigravity_cli _
   | Runtime_execution.Acp _ ->
     fail "expected Agent Core runtime"
 
@@ -2664,7 +2662,6 @@ is-default = true
             | Ok (Runtime_execution.Agent_core sealed) -> Masc_test_deps.api_config sealed
             | Ok (Runtime_execution.Codex_app_server _
                  | Runtime_execution.Claude_code _
-                 | Runtime_execution.Antigravity_cli _
                  | Runtime_execution.Acp _) ->
               fail "HTTP binding selected an official client"
             | Error message -> failf "binding failed: %s" message)
@@ -3572,7 +3569,6 @@ let test_parallel_policy_rejects_unsupported_runtimes () =
     check_refusal (provider_config_for_binding cfg binding)
   ) [ Runtime_schema.Claude_code_runtime, "claude-code"
     ; Codex_app_server_runtime, "codex-app-server"
-    ; Antigravity_cli_runtime, "antigravity-cli"
     ; Ollama_api, "ollama-http"
     ; Gemini_api, "gemini-http"
     ; Vertex_gemini_api, "vertex-gemini" ]

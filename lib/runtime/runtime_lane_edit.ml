@@ -14,7 +14,6 @@ let exact_slot_list_admitting api_format =
     Some
       (match api_format with
        | Runtime_schema.Codex_app_server_runtime
-       | Runtime_schema.Antigravity_cli_runtime
        | Runtime_schema.Claude_code_runtime
        | Runtime_schema.Acp_runtime -> Cli_slots
        | Runtime_schema.Messages_api

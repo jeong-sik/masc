@@ -245,9 +245,10 @@ let test_unknown_runtime_is_named () =
 let official_client_runtime_toml ~cli_path ~oauth_source =
   Printf.sprintf
     {|[providers.antigravity]
-protocol = "antigravity-cli"
+protocol = "acp"
+driver = "antigravity"
 command = %S
-timeout-s = 30.0
+args = ["acp"]
 
 [providers.antigravity.credentials]
 type = "file"
@@ -270,24 +271,6 @@ let write_file path contents =
   let oc = open_out path in
   output_string oc contents;
   close_out oc
-;;
-
-let probe_antigravity_offline ~runtime_id ~tool =
-  Eio_main.run (fun env ->
-    Eio.Switch.run (fun sw ->
-      Probe.probe_antigravity_invocation
-        ~sw
-        ~net:(Eio.Stdenv.net env)
-        ~secure_random:(Eio.Stdenv.secure_random env)
-        ~mgr:(Eio.Stdenv.process_mgr env)
-        ~clock:(Eio.Stdenv.clock env)
-        ~fs:(Eio.Stdenv.fs env)
-        ~base_path:(Sys.getcwd ())
-        ~now:dummy_now
-        ~runtime_id
-        ~tool
-        ~prompt:"probe"
-        ()))
 ;;
 
 (* Same shape as [probe_offline]: every case below is refused before the vendor
@@ -328,7 +311,7 @@ let test_lane_guard_refuses_an_official_client_runtime () =
       (* Control: the fixture must actually produce an official-client lane,
          or this test is back to asserting nothing. *)
       (match Runtime.get_runtime_by_id "antigravity.gemini" with
-       | Some { execution = Runtime_execution.Antigravity_cli _; _ } -> ()
+       | Some { execution = Runtime_execution.Acp _; _ } -> ()
        | Some rt ->
          failf "fixture resolved the wrong lane: %s" (Runtime_execution.label rt.Runtime_instance.execution)
        | None -> fail "fixture runtime did not resolve");
@@ -506,7 +489,7 @@ let test_official_client_probe_refuses_antigravity () =
       (* Control: without this the test would pass on a fixture that never
          produced an antigravity lane at all. *)
       (match Runtime.get_runtime_by_id "antigravity.gemini" with
-       | Some { execution = Runtime_execution.Antigravity_cli _; _ } -> ()
+       | Some { execution = Runtime_execution.Acp _; _ } -> ()
        | Some rt ->
          failf
            "fixture resolved the wrong lane: %s"
@@ -519,11 +502,11 @@ let test_official_client_probe_refuses_antigravity () =
       with
       | Error (Probe.Tools_only_via_mcp_bridge label) ->
         check bool "names the lane it redirected" true (String.length label > 0);
-        check bool "points at the probe that publishes the bridge" true
+        check bool "says the tools arrive only through the bridge" true
           (String_util.contains_substring
              (Probe.invocation_error_to_string
                 (Probe.Tools_only_via_mcp_bridge label))
-             "probe_antigravity_invocation")
+             "MCP bridge")
       | Ok inv ->
         failf
           "antigravity was probed without its MCP bridge: %s"
@@ -584,49 +567,6 @@ let test_official_client_probe_refuses_an_agent_core_runtime () =
           (Probe.invocation_error_to_string e))
 ;;
 
-(* The antigravity entry point publishes an MCP bridge and copies credentials
-   into a HOME, so pointing it at a lane that declares its tools directly would
-   do that work for a question it cannot answer. Guarded before any of it. *)
-let test_antigravity_probe_refuses_a_direct_tool_lane () =
-  let base = Filename.temp_file "probe-agy-guard" ".d" in
-  Sys.remove base;
-  Unix.mkdir base 0o700;
-  let runtime_path = Filename.concat base "runtime.toml" in
-  write_file
-    runtime_path
-    "[providers.local]\n\
-     protocol = \"openai-compatible-http\"\n\
-     endpoint = \"http://127.0.0.1:1/v1\"\n\
-     \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     \n\
-     [runtime]\n\
-     default = \"local.sample\"\n";
-  let snapshot = Runtime.For_testing.snapshot () in
-  Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
-    (fun () ->
-      (match Runtime.init_default ~config_path:runtime_path with
-       | Ok () -> ()
-       | Error e -> failf "fixture config rejected: %s" e);
-      match
-        probe_antigravity_offline ~runtime_id:"local.sample" ~tool:"masc_board_list"
-      with
-      | Error (Probe.Not_antigravity_lane _) -> ()
-      | Ok inv ->
-        failf
-          "a direct-tool lane went through the bridge probe: %s"
-          (Probe.invocation_to_string inv)
-      | Error e ->
-        failf
-          "expected Not_antigravity_lane, got: %s"
-          (Probe.invocation_error_to_string e))
-;;
-
 (* A tool the surface withholds costs no spawn on this lane either. *)
 let test_official_client_probe_declines_an_operator_only_tool () =
   match
@@ -678,16 +618,12 @@ let () =
             test_detail_keeps_unknown_failure_reason
         ] )
     ; ( "probe_official_client_invocation (offline)"
-      , [ test_case "antigravity is refused with its reason" `Quick
+      , [ test_case "an ACP runtime is refused with its reason" `Quick
             test_official_client_probe_refuses_antigravity
         ; test_case "lane guard refuses an Agent Core runtime" `Quick
             test_official_client_probe_refuses_an_agent_core_runtime
         ; test_case "operator-only costs no spawn" `Quick
             test_official_client_probe_declines_an_operator_only_tool
-        ] )
-    ; ( "probe_antigravity_invocation (offline)"
-      , [ test_case "lane guard refuses a direct-tool lane" `Quick
-            test_antigravity_probe_refuses_a_direct_tool_lane
         ] )
     ]
 ;;

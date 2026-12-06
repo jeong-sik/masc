@@ -91,7 +91,6 @@ let validate_dispatch_credential
   match runtime.execution with
   | Runtime_execution.Codex_app_server _
   | Runtime_execution.Claude_code _
-  | Runtime_execution.Antigravity_cli _
   | Runtime_execution.Acp _ ->
     Ok ()
   | Runtime_execution.Agent_core _ ->
@@ -141,8 +140,6 @@ let quota_scope_of_materialized
     (match credential_admission with
      | Some admission -> Ok (Runtime_credential_selection.quota_scope admission)
      | None -> Error "HTTP materialization has no credential selection")
-  | Runtime_execution.Antigravity_cli _ ->
-    Ok (Runtime_quota_window.scope_of_credential ~provider_id:provider.id provider.credentials)
   | Runtime_execution.Acp acp ->
     (match provider.credentials with
      | Some (Runtime_schema.Env _ | Runtime_schema.File _) ->
@@ -336,13 +333,6 @@ let resolve_media_capabilities
         if has_catalog_model_row then media.image_output else No_image_output
     in
     { media with image_output }
-  | Runtime_execution.Antigravity_cli _ ->
-    (* Legacy antigravity-cli transport is strictly text-only regardless of TOML. *)
-    { vision_input = No_vision_input
-    ; document_input = []
-    ; audio_input = []
-    ; image_output = No_image_output
-    }
   | Runtime_execution.Claude_code _ ->
     let catalog =
       lookup_official_catalog_caps
@@ -496,7 +486,6 @@ let materialize_binding_with
                       | Error reason -> Runtime_candidate_backpressure.Http_binding_unavailable reason)
                  | Runtime_execution.Codex_app_server _
                  | Runtime_execution.Claude_code _
-                 | Runtime_execution.Antigravity_cli _
                  | Runtime_execution.Acp _ -> Runtime_candidate_backpressure.Official_client_binding
                in
                Runtime_candidate_backpressure.create_candidate ~binding)
@@ -574,7 +563,6 @@ let capabilities_for_runtime (rt : t) =
       (Runtime_account_access.api_declaration sealed)
   | Runtime_execution.Codex_app_server _
   | Runtime_execution.Claude_code _
-  | Runtime_execution.Antigravity_cli _
   | Runtime_execution.Acp _ -> None
 ;;
 

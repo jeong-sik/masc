@@ -226,12 +226,6 @@ display-name = "Codex"
 protocol = "codex-app-server"
 command = "/nonexistent/codex"
 
-[providers.agy]
-display-name = "Antigravity"
-protocol = "antigravity-cli"
-command = "/nonexistent/agy"
-timeout-s = 180.0
-
 [models."claude-sonnet-5"]
 api-name = "claude-sonnet-5"
 max-context = 1000000

@@ -4677,22 +4677,6 @@ let test_acp_rpc_error_classification_pool_preservation_and_scopes () =
   check_standing "ACP other standing -> None"
     (Fusion_official_client.For_testing.acp_standing_of_error ~now:100.0 other_err)
     Option.is_none;
-  check_standing "Antigravity quota standing -> Hard_quota"
-    (Fusion_official_client.For_testing.antigravity_standing_of_error ~now:100.0
-       (Runtime_antigravity.Turn_failed "RESOURCE_EXHAUSTED: QUOTA_EXCEEDED"))
-    (function Some (Runtime_candidate_standing.Hard_quota _) -> true | _ -> false);
-  check_standing "Antigravity bare RESOURCE_EXHAUSTED -> Rate_limited"
-    (Fusion_official_client.For_testing.antigravity_standing_of_error ~now:100.0
-       (Runtime_antigravity.Turn_failed "RESOURCE_EXHAUSTED: slow down"))
-    (function Some (Runtime_candidate_standing.Rate_limited _) -> true | _ -> false);
-  check_standing "Antigravity 429 standing -> Rate_limited"
-    (Fusion_official_client.For_testing.antigravity_standing_of_error ~now:100.0
-       (Runtime_antigravity.Turn_failed "HTTP 429 rate limit exceeded"))
-    (function Some (Runtime_candidate_standing.Rate_limited _) -> true | _ -> false);
-  check_standing "Antigravity 401 standing -> Credential_refused"
-    (Fusion_official_client.For_testing.antigravity_standing_of_error ~now:100.0
-       (Runtime_antigravity.Turn_failed "HTTP 401 unauthorized"))
-    (function Some (Runtime_candidate_standing.Credential_refused _) -> true | _ -> false);
   (* Per-driver ACP quota scopes via Runtime_quota_window.scope_of_acp_driver *)
   let source =
     {|

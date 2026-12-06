@@ -215,7 +215,6 @@ let exact_slot_lacks_body_deadline ~(target_source : exact_output_target_source)
      | Runtime_execution.Agent_core _, Some (_ : float) -> false
      | ( Runtime_execution.Codex_app_server _
        | Runtime_execution.Claude_code _
-       | Runtime_execution.Antigravity_cli _
        | Runtime_execution.Acp _ ), (Some _ | None) -> false)
 ;;
 
@@ -321,7 +320,6 @@ let missing_runtime_model_capabilities ~(config_path : string) (runtimes : t lis
          match r.execution, capabilities_for_runtime r with
          | ( Runtime_execution.Codex_app_server _
            | Runtime_execution.Claude_code _
-           | Runtime_execution.Antigravity_cli _
            | Runtime_execution.Acp _ ), _ -> None
          | Runtime_execution.Agent_core _, Some _ -> None
          | Runtime_execution.Agent_core sealed, None ->
@@ -676,7 +674,6 @@ let materialize_config
             | Runtime_execution.Agent_core sealed -> Some (runtime.id, sealed)
             | Runtime_execution.Codex_app_server _
             | Runtime_execution.Claude_code _
-            | Runtime_execution.Antigravity_cli _
             | Runtime_execution.Acp _ -> None)
          runtimes)
     |> Result.map_error (fun disagreements ->
@@ -785,7 +782,7 @@ let host_admission_capacities runtimes =
                (Llm_provider.Provider_config.Admission_account.to_string account)
                limit acc
          | Some _, None | None, (Some _ | None) -> acc)
-    | Agent_core _ | Codex_app_server _ | Claude_code _ | Antigravity_cli _ | Acp _ -> acc)
+    | Agent_core _ | Codex_app_server _ | Claude_code _ | Acp _ -> acc)
     Admission_accounts.empty runtimes
 
 (** The loaded runtime cache is read from arbitrary call sites, including worker
@@ -937,7 +934,6 @@ let layout_client_of_provider (provider : Runtime_schema.provider) =
   match provider.api_format with
   | Runtime_schema.Codex_app_server_runtime -> Some Runtime_account_home_layout.Codex_home
   | Runtime_schema.Claude_code_runtime -> Some Runtime_account_home_layout.Claude_home
-  | Runtime_schema.Antigravity_cli_runtime
   | Runtime_schema.Acp_runtime
   | Runtime_schema.Messages_api
   | Runtime_schema.Chat_completions_api
@@ -1239,7 +1235,6 @@ let exact_output_targets runtimes =
        | ( Ok (_ : Agent_core.Exact_output.declared_target list)
          , ( Runtime_execution.Codex_app_server _
            | Runtime_execution.Claude_code _
-           | Runtime_execution.Antigravity_cli _
            | Runtime_execution.Acp _ ) ) -> targets)
     runtimes
     (Ok [])
@@ -1333,7 +1328,7 @@ let exact_output_runtime_observations ~origin runtimes =
           candidate = runtime.candidate_backpressure; quota_scope = runtime.quota_scope
         ; window })
       | Runtime_execution.Codex_app_server _ | Runtime_execution.Claude_code _
-      | Runtime_execution.Antigravity_cli _ | Runtime_execution.Acp _ -> None) runtimes
+      | Runtime_execution.Acp _ -> None) runtimes
 ;;
 
 let publish_exact_output_registry ?runtime_observations ?required_lane_ids ?excused_lane_ids ~lanes resolver_snapshot =
@@ -1583,8 +1578,7 @@ let verifier_runtime_admission (runtime : t) =
   | (Runtime_execution.Claude_code _ | Runtime_execution.Acp _) when runtime.model.tools_support -> Ok ()
   | Runtime_execution.Claude_code _ | Runtime_execution.Acp _ ->
     Error (runtime.id ^ ": completion verifier requires model tools-support")
-  | Runtime_execution.Codex_app_server _
-  | Runtime_execution.Antigravity_cli _ ->
+  | Runtime_execution.Codex_app_server _ ->
     Error (runtime.id ^ ": completion verifier requires native-tool suppression, which this client does not support")
 ;;
 
@@ -1605,7 +1599,7 @@ let verifier_cli_slot_admission_in ~runtimes ~lane_ids ~runtime_id =
      | Runtime_execution.Agent_core _ ->
        Error (runtime_id ^ ": verifier CLI slot must name an official client")
      | Runtime_execution.Claude_code _ | Runtime_execution.Codex_app_server _
-     | Runtime_execution.Antigravity_cli _ | Runtime_execution.Acp _ ->
+     | Runtime_execution.Acp _ ->
        verifier_runtime_admission runtime)
 ;;
 
@@ -3431,7 +3425,7 @@ let set_api_concurrency_if_revision ?runtime_config_path ~runtime_id ~max_concur
         match rt.execution, rt.binding.max_concurrent with
         | Runtime_execution.Agent_core api, Some _ -> Some (rt, api)
         | ( Agent_core _ | Codex_app_server _ | Claude_code _
-          | Antigravity_cli _ | Acp _ ), _ -> None
+          | Acp _ ), _ -> None
       in
       let bindings = List.filter_map capped_api loaded.runtimes in
       match List.find_opt (fun ((rt : t), _) -> String.equal rt.id runtime_id) bindings with
@@ -3904,7 +3898,6 @@ let first_run_runtime_text ?(fallback_runtime_ids = []) ?(bind_imp = false) ~run
       | Runtime_execution.Agent_core _, None, Replacement_catalog_targets _
       | ( Runtime_execution.Codex_app_server _
         | Runtime_execution.Claude_code _
-        | Runtime_execution.Antigravity_cli _
         | Runtime_execution.Acp _ ), (Some _ | None), (Runtime_binding_targets | Replacement_catalog_targets _) -> Ok next
     in
     let* next =

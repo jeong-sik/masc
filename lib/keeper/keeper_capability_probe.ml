@@ -187,8 +187,6 @@ type invocation_error =
   | Tools_only_via_mcp_bridge of string
   | No_tool_channel of string
   | Account_not_authorized of string
-  | Not_antigravity_lane of string
-  | Antigravity_home_unavailable of string
   | Tool_schema_rejected of string
 
 let invocation_error_to_string = function
@@ -202,16 +200,12 @@ let invocation_error_to_string = function
     Printf.sprintf "%s is an Agent Core lane; use probe_invocation" label
   | Tools_only_via_mcp_bridge label ->
     Printf.sprintf
-      "%s requires an MCP bridge; use probe_antigravity_invocation for Antigravity"
+      "%s takes MASC tools only through its MCP bridge, which this probe does not stand up"
       label
   | No_tool_channel label ->
     Printf.sprintf "%s has no channel for MASC tools, so no probe can observe a call" label
   | Account_not_authorized detail ->
     Printf.sprintf "the probe may not start the client on the account of this runtime: %s" detail
-  | Not_antigravity_lane label ->
-    Printf.sprintf "%s is not the antigravity lane" label
-  | Antigravity_home_unavailable detail ->
-    Printf.sprintf "antigravity probe home unavailable: %s" detail
   | Tool_schema_rejected detail -> Printf.sprintf "tool schema rejected: %s" detail
 ;;
 
@@ -321,7 +315,6 @@ let probe_invocation ~sw ~net ~clock ~now ~runtime_id ~tool ~prompt () =
      | Some rt ->
        (match rt.Runtime_instance.execution with
         | Runtime_execution.Codex_app_server _
-        | Runtime_execution.Antigravity_cli _
         | Runtime_execution.Claude_code _
         | Runtime_execution.Acp _ ->
           Error (Not_agent_core_lane (Runtime_execution.label rt.Runtime_instance.execution))
@@ -466,7 +459,7 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
              Error
                (Not_official_client_lane
                   (Runtime_execution.label rt.Runtime_instance.execution))
-           | Runtime_execution.Antigravity_cli _ | Runtime_execution.Acp _ ->
+           | Runtime_execution.Acp _ ->
              Error
                (Tools_only_via_mcp_bridge
                   (Runtime_execution.label rt.Runtime_instance.execution))
@@ -599,183 +592,3 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
                      ~dynamic_tool_calls:turn.dynamic_tool_calls))))))
 ;;
 
-(* --- Antigravity lane --- *)
-
-(* The MCP wire shape the bridge advertises. Same three fields
-   [Keeper_antigravity_runtime.tool_spec] publishes, so the client sees the
-   probe tool in the form a real turn would show it. *)
-let mcp_tool_spec (tool : Runtime_official_client_tool.dynamic_tool) =
-  `Assoc
-    [ "name", `String tool.name
-    ; "description", `String tool.description
-    ; "inputSchema", tool.input_schema
-    ]
-;;
-
-(* An owner leaf no keeper can hold. [Runtime_antigravity_home] keys the HOME
-   by owner, so this is the discardable session: its own credential copy,
-   settings, and MCP config, none of which a keeper turn reads. The other two
-   lanes get the same isolation for free by leaving their session mode at the
-   default; this lane has to name it. *)
-let antigravity_probe_owner_leaf = "capability-probe"
-
-let probe_antigravity_invocation ~sw ~net ~secure_random ~mgr ~clock ~fs ~base_path ~now
-    ~runtime_id ~tool ~prompt () =
-  match probe_surface ~tool with
-  | (Not_a_descriptor | Operator_only | Aliased _ | Withheld_by_schema_error _) as v ->
-    Error (Not_on_surface v)
-  | Projected { model_facing_name } ->
-    (match Runtime.get_runtime_by_id runtime_id with
-     | None ->
-       Error
-         (Unresolvable_runtime
-            (Printf.sprintf "%s is not a configured runtime" runtime_id))
-     | Some rt ->
-       (match rt.Runtime_instance.execution with
-        | Runtime_execution.Agent_core _ | Runtime_execution.Claude_code _
-        | Runtime_execution.Codex_app_server _ | Runtime_execution.Acp _ ->
-          Error (Not_antigravity_lane (Runtime_execution.label rt.Runtime_instance.execution))
-        | Runtime_execution.Antigravity_cli exec ->
-          let schemas =
-            Keeper_tool_descriptor.model_visible_schemas ()
-            |> List.filter (fun (s : Masc_domain.tool_schema) ->
-              String.equal s.name model_facing_name)
-          in
-          (match schemas with
-           | [] ->
-             Error
-               (Tool_schema_rejected
-                  (Printf.sprintf
-                     "%s is projected but absent from model_visible_schemas"
-                     model_facing_name))
-           | schema :: _ ->
-             let seen = ref [] in
-             let probe_tool = recording_dynamic_tool ~schema ~seen in
-             let runtime_root = Common.masc_dir_from_base_path ~base_path in
-             (* The probe runs in the HOME's own empty folder. [base_path] would
-                make every Keeper's account files under [.masc] its workspace,
-                which agy reads without a rule. *)
-             (* The probe starts the client on a credential of the host. It is
-                a call of the operator, as the other probes of this module
-                are. *)
-             (match
-                Runtime_account_access.authorize_host_for
-                  Runtime_account_access.Operator_call
-                  Runtime_account_access.Antigravity
-              with
-              | Error refusal ->
-                Error (Account_not_authorized (Runtime_account_access.refusal_to_string refusal))
-              | Ok host ->
-             (match
-                Runtime_antigravity_home.prepare_native
-                  ~host
-                  ~runtime_root
-                  ~owner_leaf:antigravity_probe_owner_leaf
-                  ~oauth_source:exec.oauth_source
-                  ~posture:Runtime_native_tools.Native_none
-                  ~workspace:Runtime_antigravity_home.Private_workspace
-                  ~additional_workspaces:[]
-              with
-              | Error error ->
-                Error
-                  (Antigravity_home_unavailable
-                     (Runtime_antigravity_home.error_to_string error))
-              | Ok (home, native_cwd) ->
-                (match
-                   Eio_guard.run_in_systhread ~label:"antigravity-read-hook" (fun () ->
-                     Runtime_antigravity_home.prepare_read_hook
-                       home
-                       ~posture:Runtime_native_tools.Native_none
-                       ~cwd:native_cwd
-                       ~additional_workspaces:[])
-                 with
-                 | Error error ->
-                   Error
-                     (Antigravity_home_unavailable
-                        (Runtime_antigravity_home.error_to_string error))
-                 | Ok () ->
-                (* Released with the switch so a probe cannot leave a live MCP
-                   URL in a HOME the next probe reuses. *)
-                Eio.Switch.on_release sw (fun () ->
-                  ignore
-                    (Eio.Cancel.protect (fun () ->
-                       Runtime_antigravity_home.clear_mcp_config home)
-                      : (unit, Runtime_antigravity_home.error) result));
-                let bridge =
-                  Runtime_official_client_mcp_http.start
-                    ~sw
-                    ~net
-                    ~secure_random
-                    ~server_name:Runtime_antigravity_home.mcp_server_name
-                    ~tool_specs:(fun () -> [ mcp_tool_spec probe_tool ])
-                    ~tool_execution_mode:(fun ~name ~arguments ->
-                      if String.equal name probe_tool.name then Some (probe_tool.execution_mode arguments)
-                      else None)
-                    ~call_tool:(fun ~name ~call_id ~arguments ->
-                      if String.equal name probe_tool.name
-                      then (
-                        let result = probe_tool.call ~call_id arguments in
-                        Some
-                          { Runtime_official_client_mcp_http.outcome =
-                              { Runtime_official_client_mcp.success = result.success
-                              ; content = result.content
-                              ; content_blocks = result.content_blocks
-                              }
-                          ; stop = None; after_response_sent = (fun () -> ())
-                          })
-                      else None)
-                    ()
-                in
-                (match
-                   Runtime_antigravity_home.publish_mcp_config
-                     home
-                     (Runtime_official_client_mcp_http.mcp_config_json bridge)
-                 with
-                 | Error error ->
-                   Error
-                     (Antigravity_home_unavailable
-                        (Runtime_antigravity_home.error_to_string error))
-                 | Ok () ->
-                   let config : Runtime_antigravity.config =
-                     { cli_path = exec.cli_path
-                     ; cwd = native_cwd
-                     ; add_dirs = []
-                     ; model = exec.model
-                     ; agent = exec.agent
-                     ; effort = exec.effort
-                     ; execution_mode = Plan
-                     ; sandbox = true
-                     ; disable_slash_commands = true
-                     ; admission_timeout_s = exec.timeout_s
-                     ; timeout_s = Runtime_inference.turn_timeout_s_of_declared ~default:exec.timeout_s rt.model.turn_timeout_s
-
-    (* A capability probe asks what the client can do; it has no domain schema
-       to hold an answer to. *)
-    ; output_schema = None
-    ; git_author_environment = []
-                     }
-                   in
-                   let started = now () in
-                   (match
-                      Runtime_antigravity.run_turn
-                        ~home_dir:(Runtime_antigravity_home.home_dir home)
-                        ~host
-                        ~mgr
-                        ~clock
-                        ~cwd:Eio.Path.(fs / native_cwd)
-                        config
-                        ~prompt
-                    with
-                    | Error error ->
-                      Ok
-                        (Provider_rejected
-                           { detail = Runtime_antigravity.error_to_string error })
-                    | Ok (turn : Runtime_antigravity.turn_result) ->
-                      Ok
-                        (classify_official_client_turn
-                           ~model_facing_name
-                           ~seen
-                           ~elapsed_s:(now () -. started)
-                           ~text:(Some turn.text)
-                           ~dynamic_tool_calls:(List.length !seen))))))))))
-;;

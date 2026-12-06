@@ -74,8 +74,7 @@ let vision_runtime_candidates ~now =
        | Runtime_execution.Agent_core sealed -> Some (rt.id, rt, Api sealed)
        | Runtime_execution.Codex_app_server _
        | Runtime_execution.Claude_code _
-       | Runtime_execution.Acp _ -> Some (rt.id, rt, Official_client)
-       | Runtime_execution.Antigravity_cli _ -> None)
+       | Runtime_execution.Acp _ -> Some (rt.id, rt, Official_client))
   |> Runtime_candidate_standing.order_exact ~now
        ~quota_scope_of:(fun (_, (rt : Runtime_instance.t), _) ->
          Some (Runtime_instance.quota_scope_of_runtime rt))
@@ -659,7 +658,7 @@ type candidate_failure =
    admission and effect observations. An accepted-but-unobserved timeout is
    not evidence that another candidate may safely replace the turn. *)
 let official_failure_can_advance : Fusion_official_client.failure -> bool = function
-  | Missing_reply | Setup_failure _ | Antigravity_failure _ -> false
+  | Missing_reply | Setup_failure _ -> false
   | Acp_failure
       ( Runtime_acp_client.Spawn_refused _
       | Runtime_acp_client.Invalid_config _
@@ -758,7 +757,7 @@ let official_failure_effect : Fusion_official_client.failure -> Tool_result.fail
       | Runtime_acp_client.Spawn_refused _
       | Runtime_acp_client.Preparation_failed _
       | Runtime_acp_client.Message_over_client_limit _ ) -> Proven_pre_effect
-  | Missing_reply | Antigravity_failure _
+  | Missing_reply
   | Acp_failure
       ( Runtime_acp_client.Protocol_error _
       | Runtime_acp_client.Rpc_error _
@@ -1195,7 +1194,7 @@ let execution_of_vision_outcome ?handle = function
         Tool_result.Policy_rejection, "provider_error"
       | _ when official_failure_can_advance failure ->
         Tool_result.Dependency_unavailable, "provider_error"
-      | Missing_reply | Setup_failure _ | Antigravity_failure _
+      | Missing_reply | Setup_failure _
       | Acp_failure
           ( Runtime_acp_client.Invalid_config _ | Runtime_acp_client.Spawn_refused _
           | Runtime_acp_client.Preparation_failed _

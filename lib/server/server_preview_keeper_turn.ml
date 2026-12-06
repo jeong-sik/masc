@@ -512,7 +512,6 @@ let run ~env ~(person : Login.person) ~pat ~base_path ~body =
              | Runtime_execution.Codex_app_server execution ->
                let* account = authorize execution.account_home in
                call_codex ~env ~keeper_id ~runtime:prepared.Login.runtime ~execution ~account ~message
-             | Runtime_execution.Antigravity_cli _
              | Runtime_execution.Acp _
              | Runtime_execution.Agent_core _ -> Error E.Runtime_not_supported
            in

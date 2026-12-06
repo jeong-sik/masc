@@ -268,7 +268,6 @@ let provider_kind_for_http_provider ?declaration (provider : Runtime_schema.prov
     match provider.api_format, declared_provider_kind declaration with
     | ( Codex_app_server_runtime
       | Claude_code_runtime
-      | Antigravity_cli_runtime
       | Acp_runtime ), _ ->
       refuse_unread_wire_kind
         provider
@@ -285,7 +284,7 @@ let provider_kind_for_http_provider ?declaration (provider : Runtime_schema.prov
     | (Chat_completions_api | Messages_api), None -> Ok ()
   in
   match provider.api_format with
-  | Codex_app_server_runtime | Claude_code_runtime | Antigravity_cli_runtime | Acp_runtime ->
+  | Codex_app_server_runtime | Claude_code_runtime | Acp_runtime ->
     Error
       (Printf.sprintf
          "provider %S uses official CLI protocol %s and cannot be materialized as an \
@@ -415,7 +414,6 @@ let request_path_for_http_provider ~(provider : Runtime_schema.provider) ~declar
            | Runtime_schema.Gemini_api
            | Runtime_schema.Vertex_gemini_api
            | Runtime_schema.Codex_app_server_runtime
-           | Runtime_schema.Antigravity_cli_runtime
            | Runtime_schema.Claude_code_runtime
            | Runtime_schema.Acp_runtime ),
            ( Llm_provider.Provider_kind.Anthropic
@@ -890,7 +888,7 @@ let effective_max_context_of_model_spec
 let validate_parallel_tool_policy (provider : Runtime_schema.provider)
     ~(model_id : string) ~supports_parallel_tool_suppression ~disable_parallel_tool_use =
   match provider.api_format, disable_parallel_tool_use with
-  | (Runtime_schema.Codex_app_server_runtime | Antigravity_cli_runtime
+  | (Runtime_schema.Codex_app_server_runtime
     | Claude_code_runtime | Acp_runtime | Ollama_api
     | Gemini_api | Vertex_gemini_api), true ->
     Error
@@ -907,7 +905,7 @@ let validate_parallel_tool_policy (provider : Runtime_schema.provider)
             "binding %s.%s declares disable-parallel-tool-use = true, but provider %S has no catalog-declared parallel tool suppression contract"
             provider.id model_id provider.id))
   | (Messages_api | Chat_completions_api), false
-  | (Codex_app_server_runtime | Antigravity_cli_runtime | Claude_code_runtime | Acp_runtime
+  | (Codex_app_server_runtime | Claude_code_runtime | Acp_runtime
     | Ollama_api | Gemini_api
     | Vertex_gemini_api), false -> Ok ()
 ;;
@@ -1017,7 +1015,7 @@ let validate_cache_retention (provider : Runtime_schema.provider)
       ~raw:"24h"
   | Some retention,
     ( Ollama_api | Gemini_api | Vertex_gemini_api
-    | Codex_app_server_runtime | Antigravity_cli_runtime | Claude_code_runtime
+    | Codex_app_server_runtime | Claude_code_runtime
     | Acp_runtime ) ->
     Error
       (Printf.sprintf
@@ -1037,7 +1035,7 @@ let validate_responses_options (provider : Runtime_schema.provider)
        when Llm_provider.Provider_config.request_path_targets_responses_api request_path ->
        Ok ()
      | ( ( Messages_api | Chat_completions_api | Ollama_api | Gemini_api
-         | Vertex_gemini_api | Codex_app_server_runtime | Antigravity_cli_runtime
+         | Vertex_gemini_api | Codex_app_server_runtime
          | Claude_code_runtime | Acp_runtime )
        , ( Some (OpenAI_compat | Anthropic | Kimi | Gemini | Glm | Ollama) | None ) ) ->
        Error
@@ -1073,7 +1071,7 @@ let validate_explicit_context_cache_ttl_s (provider : Runtime_schema.provider)
         | Llm_provider.Capabilities.Kimi_prompt_cache_options -> Ok None)
      | None, None -> Ok None)
   | Messages_api | Chat_completions_api | Ollama_api
-  | Codex_app_server_runtime | Antigravity_cli_runtime | Claude_code_runtime
+  | Codex_app_server_runtime | Claude_code_runtime
   | Acp_runtime ->
     (match spec.explicit_context_cache_ttl_s, provider.explicit_context_cache_ttl_s with
      | None, None -> Ok None
@@ -1108,7 +1106,7 @@ let validate_agent_compaction_threshold (provider : Runtime_schema.provider)
         (* [acp_execution] refuses a provider without ACP options. *)
         | None -> Ok ())
      | Messages_api | Chat_completions_api | Ollama_api | Gemini_api | Vertex_gemini_api
-     | Codex_app_server_runtime | Antigravity_cli_runtime | Claude_code_runtime ->
+     | Codex_app_server_runtime | Claude_code_runtime ->
        Error
          (Printf.sprintf
             "model %S declares agent-compaction-threshold, but protocol %s starts no \
@@ -1133,7 +1131,7 @@ let validate_provider_routing_filter (provider : Runtime_schema.provider)
                "binding %s.%s declares provider-only/provider-ignore, but provider %S has no catalog-declared provider routing filter contract"
                provider.id model_id provider.id))
      | Messages_api | Ollama_api | Gemini_api | Vertex_gemini_api
-     | Codex_app_server_runtime | Antigravity_cli_runtime | Claude_code_runtime
+     | Codex_app_server_runtime | Claude_code_runtime
      | Acp_runtime ->
        Error
          (Printf.sprintf
@@ -1192,7 +1190,7 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
          | Some _ -> Error "vertex-gemini uses Google Application Default Credentials, not a saved API key"
          | None -> Ok (Llm_provider.Provider_config.Bearer_token, Runtime_google_adc.credential_source ()))
       | Messages_api | Chat_completions_api | Ollama_api | Gemini_api
-      | Codex_app_server_runtime | Claude_code_runtime | Antigravity_cli_runtime
+      | Codex_app_server_runtime | Claude_code_runtime
       | Acp_runtime ->
         Ok (Llm_provider.Provider_config.Provider_default, Llm_provider.Provider_config.Static_credential)
     in
@@ -1214,7 +1212,6 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
              | Runtime_schema.Ollama_api
              | Runtime_schema.Gemini_api
              | Runtime_schema.Codex_app_server_runtime
-             | Runtime_schema.Antigravity_cli_runtime
              | Runtime_schema.Claude_code_runtime
              | Runtime_schema.Acp_runtime )
            , _
@@ -1556,68 +1553,6 @@ let codex_app_server_person_execution
        })
 ;;
 
-let runtime_antigravity_effort = function
-  | Runtime_schema.Antigravity_low -> Runtime_antigravity.Low
-  | Runtime_schema.Antigravity_medium -> Runtime_antigravity.Medium
-  | Runtime_schema.Antigravity_high -> Runtime_antigravity.High
-  | Runtime_schema.Antigravity_xhigh -> Runtime_antigravity.Xhigh
-;;
-
-let antigravity_cli_execution (provider : Runtime_schema.provider)
-    (spec : Runtime_schema.model_spec) : (Runtime_execution.t, string) result =
-  match provider.transport with
-  | Http _ ->
-    Error
-      (Printf.sprintf
-         "provider %S uses protocol antigravity-cli but declares an HTTP endpoint; \
-          an official Antigravity CLI command is required"
-         provider.id)
-  | Cli command when String.trim command = "" ->
-    Error
-      (Printf.sprintf
-         "provider %S declares an empty Antigravity CLI command"
-         provider.id)
-  | Cli command ->
-    (match provider.credentials, provider.antigravity_cli with
-     | None, _ ->
-       Error
-         (Printf.sprintf
-            "provider %S uses antigravity-cli and requires a file credential \
-             naming the operator-owned OAuth source"
-            provider.id)
-     | Some (Env _ | Inline _), _ ->
-       Error
-         (Printf.sprintf
-            "provider %S uses antigravity-cli and accepts only a file credential; \
-             OAuth token material must stay outside runtime.toml"
-            provider.id)
-     | Some (File oauth_source), _ when Filename.is_relative oauth_source ->
-       Error
-         (Printf.sprintf
-            "provider %S uses antigravity-cli with a relative OAuth source %S; \
-             the file credential path must be absolute"
-            provider.id
-            oauth_source)
-     | Some (File _), None ->
-       Error
-         (Printf.sprintf
-            "provider %S uses antigravity-cli without typed Antigravity options"
-            provider.id)
-     | Some (File oauth_source), Some options ->
-       let open Result.Syntax in
-       let* cli_path = official_cli_path Antigravity ~command in
-       Ok
-         (Runtime_execution.Antigravity_cli
-            { cli_path
-            ; model = spec.api_name
-            ; agent = options.agent
-            ; effort = Option.map runtime_antigravity_effort options.effort
-            ; oauth_source
-            ; timeout_s = options.timeout_s
-            ; add_dirs = options.add_dirs
-            }))
-;;
-
 type claude_credential =
   | No_claude_credential
   | Key_file of string
@@ -1773,7 +1708,6 @@ let refuse_anthropic_thinking_control_on_official_client
   =
   match provider.Runtime_schema.api_format with
   | Runtime_schema.Codex_app_server_runtime
-  | Runtime_schema.Antigravity_cli_runtime
   | Runtime_schema.Claude_code_runtime
   | Runtime_schema.Acp_runtime ->
     (match
@@ -1804,7 +1738,7 @@ let validate_official_binding
   let* () =
     match provider.api_format with
     | Messages_api | Chat_completions_api | Ollama_api | Gemini_api | Vertex_gemini_api -> Ok ()
-    | Codex_app_server_runtime | Antigravity_cli_runtime | Claude_code_runtime | Acp_runtime ->
+    | Codex_app_server_runtime | Claude_code_runtime | Acp_runtime ->
       let* () =
         validate_parallel_tool_policy provider ~model_id:binding.model_id
           ~supports_parallel_tool_suppression:false
@@ -1851,7 +1785,7 @@ let validate_official_subscription_declaration
   | Codex_app_server_runtime -> Result.map (fun (_ : string) -> ()) (validate_codex_provider provider)
   | Claude_code_runtime ->
     Result.map (fun (_ : string * claude_credential) -> ()) (validate_claude_provider provider)
-  | Antigravity_cli_runtime | Acp_runtime | Messages_api | Chat_completions_api
+  | Acp_runtime | Messages_api | Chat_completions_api
   | Ollama_api | Gemini_api | Vertex_gemini_api -> Error "not a person subscription runtime"
 ;;
 
@@ -1876,8 +1810,6 @@ let materialize_execution ~construction (cfg : Runtime_schema.config) (binding :
        (match provider.api_format with
         | Runtime_schema.Codex_app_server_runtime ->
           official_execution_materialization (codex_app_server_execution provider spec)
-        | Runtime_schema.Antigravity_cli_runtime ->
-          official_execution_materialization (antigravity_cli_execution provider spec)
         | Runtime_schema.Claude_code_runtime ->
           official_execution_materialization (claude_code_execution provider spec)
         | Runtime_schema.Acp_runtime ->
@@ -1984,8 +1916,7 @@ let materialize_person_execution
                   ~construction
                   clean_cfg
                   binding)
-           | ( ( Runtime_schema.Antigravity_cli_runtime
-               | Runtime_schema.Acp_runtime
+           | ( ( Runtime_schema.Acp_runtime
                | Runtime_schema.Vertex_gemini_api )
              , (None | Some (_ : string)) ) ->
              Error

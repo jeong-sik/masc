@@ -7,7 +7,11 @@ type response =
 
 let config_fields bridge =
   let open Yojson.Safe.Util in
-  let config = Runtime_official_client_mcp_http.mcp_config_json bridge in
+  let config =
+    Runtime_official_client_mcp_http.mcp_config_json
+      ~server_name:(Runtime_official_client_mcp_http.server_name bridge)
+      (Runtime_official_client_mcp_http.endpoint bridge)
+  in
   let server = config |> member "mcpServers" |> member "masc" in
   let endpoint = server |> member "url" |> to_string in
   let authorization =
@@ -788,7 +792,9 @@ let test_config_omits_eager_tools_for_on_demand_loading () =
   in
   let open Yojson.Safe.Util in
   let server =
-    Runtime_official_client_mcp_http.mcp_config_json bridge
+    Runtime_official_client_mcp_http.mcp_config_json
+      ~server_name:(Runtime_official_client_mcp_http.server_name bridge)
+      (Runtime_official_client_mcp_http.endpoint bridge)
     |> member "mcpServers"
     |> member "masc"
   in

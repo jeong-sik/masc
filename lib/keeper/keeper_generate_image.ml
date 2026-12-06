@@ -418,7 +418,6 @@ let classify_official_failure (failure : Fusion_official_client.failure)
   | Fusion_official_client.Missing_reply
   | Fusion_official_client.Codex_failure _
   | Fusion_official_client.Claude_failure _
-  | Fusion_official_client.Antigravity_failure _
   | Fusion_official_client.Acp_failure _ ->
     Terminal_no_failover Tool_result.Runtime_failure
 
@@ -430,7 +429,6 @@ let unseal_agent_core ~account (runtime : Runtime_instance.t) =
       pre_dispatch_error (Runtime_account_access.refusal_to_string r))
   | Runtime_execution.Claude_code _
   | Runtime_execution.Codex_app_server _
-  | Runtime_execution.Antigravity_cli _
   | Runtime_execution.Acp _ ->
     Error
       (pre_dispatch_error
@@ -580,8 +578,7 @@ let run_single_target
        call_in_turn ~config ~contract
      | ( ( Runtime_execution.Codex_app_server _
          | Runtime_execution.Acp _
-         | Runtime_execution.Claude_code _
-         | Runtime_execution.Antigravity_cli _ )
+         | Runtime_execution.Claude_code _ )
        , ( Llm_provider.Capabilities.In_turn_codex_item
          | Llm_provider.Capabilities.In_turn_acp_chunk
          | Llm_provider.Capabilities.In_turn_openai_responses_tool
@@ -965,7 +962,7 @@ let private_postcard_target = function
     match runtime.Runtime_instance.execution with
     | Runtime_execution.Agent_core _ -> true
     | Runtime_execution.Acp _ | Runtime_execution.Claude_code _
-    | Runtime_execution.Codex_app_server _ | Runtime_execution.Antigravity_cli _ -> false
+    | Runtime_execution.Codex_app_server _ -> false
 
 let private_image_target (runtime : Runtime_instance.t) =
   Runtime_agent.image_generator_candidates_of ~runtimes:[runtime]

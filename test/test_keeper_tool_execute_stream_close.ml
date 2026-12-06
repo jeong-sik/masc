@@ -298,17 +298,6 @@ let codex_lane =
   Runtime_execution.Codex_app_server
     { cli_path = "codex"; account_home = Masc_test_deps.codex_account (); model = None; timeout_s = 1.0 }
 
-let antigravity_lane =
-  Runtime_execution.Antigravity_cli
-    { cli_path = "agy"
-    ; model = "fixture"
-    ; agent = None
-    ; effort = None
-    ; oauth_source = "fixture"
-    ; timeout_s = 1.0
-    ; add_dirs = []
-    }
-
 (* The projection the Keeper tool bundle builds for an Official-client lane:
    [Store_above] at that lane's inline ceiling. *)
 let lane_projection lane =
@@ -395,7 +384,7 @@ let test_narrow_lanes_still_store_20000_bytes () =
           (Json.member "output" result = `Null);
         check string (name ^ " stores the command's bytes") stdout
           (stored_bytes ~base_path "output_artifact" result)))
-    [ "Codex", codex_lane; "Antigravity", antigravity_lane ]
+    [ "Codex", codex_lane ]
 
 (* #55433: output under the lane's ceiling whose result is over it. A newline
    takes two bytes in JSON and the status fields ride beside the output, so the
@@ -515,7 +504,7 @@ let () =
             test_non_utf8_capture_uses_artifacts
         ; test_case "Claude Code lane stores 40,000 bytes byte-identical" `Quick
             test_claude_lane_stores_40000_bytes_byte_identical
-        ; test_case "Codex and Antigravity lanes still store 20,000 bytes" `Quick
+        ; test_case "the Codex lane still stores 20,000 bytes" `Quick
             test_narrow_lanes_still_store_20000_bytes
         ; test_case "output under the ceiling is stored when its result is over" `Quick
             test_output_under_the_ceiling_is_stored_when_its_result_is_over

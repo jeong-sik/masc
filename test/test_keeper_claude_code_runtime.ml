@@ -3545,7 +3545,7 @@ let run_direct_attempt
                   let config =
                     match runtime.Runtime_instance.execution with
                     | Runtime_execution.Claude_code config -> config
-                    | Agent_core _ | Codex_app_server _ | Antigravity_cli _ | Acp _ ->
+                    | Agent_core _ | Codex_app_server _ | Acp _ ->
                       fail "Claude runtime fixture did not resolve"
                   in
                   let config = match admission_timeout_s with

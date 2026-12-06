@@ -349,7 +349,7 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
        dispatches through the official-client CLI alone \
        (Keeper_lane_cli_oneshot), so move this id to slots or replace it with \
        an official-client runtime (protocol = \"claude-code\" / \
-       \"codex-app-server\" / \"antigravity-cli\")"
+       \"codex-app-server\" / \"acp\")"
       config_path
       (Runtime_schema.exact_lane_table_name owner)
       slot_id
@@ -361,7 +361,7 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
        whose client has no output-schema channel; exact-output lanes require \
        the selected client to accept a JSON Schema, so \
        remove this id or replace it with protocol = \"claude-code\" / \
-       \"codex-app-server\" / \"antigravity-cli\""
+       \"codex-app-server\""
       config_path
       (Runtime_schema.exact_lane_table_name owner)
       slot_id

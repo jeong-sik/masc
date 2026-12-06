@@ -2952,8 +2952,8 @@ let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_respo
               @ (match config.output_schema with
                  | None -> []
                  (* v2 TurnStartParams.outputSchema: "Optional JSON Schema used to
-                    constrain the final assistant message for this turn." Unlike the
-                    Antigravity CLI there is no second field to read -- the schema
+                    constrain the final assistant message for this turn." There is
+                    no second field to read -- the schema
                     binds the message itself, so the existing text path already
                     carries the constrained answer. *)
                  | Some schema -> [ "outputSchema", schema ])));

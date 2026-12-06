@@ -1,7 +1,3 @@
-(* A start of Antigravity, by the access the suite publishes first. *)
-let antigravity_host () =
-  Masc_test_deps.host_account Runtime_account_access.Antigravity
-
 let provider_config_for_binding config binding =
   Runtime_adapter.materialize_provider_binding
     ~construction:(Runtime_adapter.create_construction ()) config binding
@@ -554,7 +550,6 @@ let test_a_queued_readiness_run_ends_at_the_declared_timeout () =
   let provider_cfg =
     match runtime.Runtime_instance.execution with
     | Runtime_execution.Agent_core sealed -> Masc_test_deps.api_config sealed
-    | Runtime_execution.Antigravity_cli _
     | Runtime_execution.Acp _
     | Runtime_execution.Claude_code _
     | Runtime_execution.Codex_app_server _ -> fail "the fixture binding is an HTTP runtime"
@@ -737,7 +732,7 @@ wizard-default = true
         (row |> member "account_availability_verified" |> to_bool))
       [ "openrouter"; "glm-coding"; "codex"; "claude-code"; "ollama"
       ; "vllm"; "rapid-mlx"; "llama-cpp"; "unsloth" ];
-    let antigravity = integration prototypes "antigravity" in
+    let antigravity = integration prototypes "antigravity_acp" in
     check string "official Antigravity executable" "agy"
       (antigravity |> member "command" |> to_string);
     check string "native response and tool verification is available" "response_tool"
@@ -1555,92 +1550,6 @@ let test_google_adc_cache_ttl_invalidation_and_single_flight () =
     | Error _ -> fail "expected fresh token after mid-flight invalidation")
 ;;
 
-let antigravity_readiness_fixture = {|#!/usr/bin/env python3
-"""Owned CLI fixture: exercise the real authenticated MCP readiness bridge."""
-import json
-import os
-from pathlib import Path
-import shlex
-import sys
-import urllib.request
-
-prompt = sys.stdin.read()
-assert "runtime_readiness_challenge" in prompt
-home = Path(os.environ["HOME"])
-settings = json.loads((home / ".gemini/antigravity-cli/settings.json").read_text())
-assert settings["permissions"]["allow"] == ["mcp(masc/*)", "read_file(" + str(home / ".gemini/antigravity-cli/mcp/masc") + ")"]
-assert "command(*)" in settings["permissions"]["deny"]
-assert "read_file(*)" not in settings["permissions"]["deny"]
-hooks = json.loads((home / ".gemini/config/hooks.json").read_text())
-hook_cmd = hooks["masc-native-read"]["PreToolUse"][0]["hooks"][0]["command"]
-hook_argv = shlex.split(hook_cmd)
-read_roots = [hook_argv[i + 1] for i, arg in enumerate(hook_argv) if arg == "--read-root"]
-assert read_roots == [str(home / ".gemini/antigravity-cli/mcp/masc")], hook_argv
-assert os.getcwd() == str(home / "native-workspace")
-assert "read_file(" + os.getcwd() + ")" in settings["permissions"]["deny"]
-assert "read_file(" + str(home / ".gemini/config") + ")" in settings["permissions"]["deny"]
-assert "read_file(" + str(home / ".gemini/antigravity-cli/antigravity-oauth-token") + ")" in settings["permissions"]["deny"]
-config = json.loads((home / ".gemini/config/mcp_config.json").read_text())
-assert list(config["mcpServers"]) == ["masc"]
-server = config["mcpServers"]["masc"]
-headers = dict(server["headers"], **{"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
-
-def rpc(method, params, request_id=None):
-    payload = {"jsonrpc": "2.0", "method": method, "params": params}
-    if request_id is not None:
-        payload["id"] = request_id
-    request = urllib.request.Request(server["url"], data=json.dumps(payload).encode(), headers=headers)
-    with urllib.request.urlopen(request, timeout=10) as response:
-        body = response.read()
-    return json.loads(body) if body else None
-
-rpc("initialize", {"protocolVersion": "2025-11-25", "clientInfo": {"name": "owned-fixture", "version": "1"}, "capabilities": {}}, 1)
-headers["MCP-Protocol-Version"] = "2025-11-25"
-rpc("notifications/initialized", {})
-listed = rpc("tools/list", {}, 2)
-assert [tool["name"] for tool in listed["result"]["tools"]] == ["runtime_readiness_challenge"]
-assert "tools" not in server, server.get("tools")
-result = rpc("tools/call", {"name": "runtime_readiness_challenge", "arguments": {}}, 3)
-text = result["result"]["content"][0]["text"]
-model = sys.argv[sys.argv.index("--model") + 1]
-print(json.dumps({"event": "init", "conversation_id": "readiness-fixture", "init": {
-    "model": model, "cwd": os.getcwd(), "tools": ["call_mcp_tool"], "permission_mode": "request-review"}}), flush=True)
-print(json.dumps({"event": "result", "result": {"conversation_id": "readiness-fixture", "status": "SUCCESS", "response": text,
-    "duration_seconds": 0.1, "num_turns": 1, "usage": {"input_tokens": 1, "output_tokens": 1,
-    "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 2}}}), flush=True)
-|}
-
-let test_antigravity_private_tool_roundtrip () =
-  Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
-    let directory = Filename.temp_file "antigravity-readiness-test-" "" in
-    Unix.unlink directory; Unix.mkdir directory 0o700;
-    let directory = Unix.realpath directory in
-    Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree directory);
-    let source = Filename.concat directory "operator-oauth" in
-    let write path content =
-      Out_channel.with_open_bin path (fun out -> output_string out content);
-      Unix.chmod path 0o600 in
-    write source (Masc_test_deps.antigravity_oauth_fixture "fixture-operator-secret");
-    let script = Filename.concat directory "agy-fixture" in
-    write script antigravity_readiness_fixture;
-    Unix.chmod script 0o700;
-    let config = { (Runtime_antigravity.default_config ~cwd:directory ~model:"fixture-selected-model") with
-      cli_path=script; timeout_s=Some 15.; admission_timeout_s=15. } in
-    let result = Verify.For_testing.measure ~runtime_id:"antigravity.fixture" ~selected_model:"fixture-selected-model"
-      ~challenge:"private-nonce-fixture"
-      ~run:(fun tool ~prompt ->
-        match Runtime_verification_antigravity.run ~host:(antigravity_host ()) ~secure_random:env#secure_random ~net:env#net
-          ~mgr:env#process_mgr ~clock:env#clock ~cwd:Eio.Path.(env#fs / directory)
-          ~directory ~oauth_source:source ~config ~tool ~prompt with
-        | Ok result -> Ok { Verify.model=result.model; text=result.text }
-        | Error _ -> Error (Verify.Provider_rejected "fixture-rejection")) in
-    check bool "real MCP tool challenge consumed" true result.tool_roundtrip;
-    check (option string) "selected CLI model reported" (Some "fixture-selected-model") result.observed_model;
-    check string "operator auth bytes unchanged" (Masc_test_deps.antigravity_oauth_fixture "fixture-operator-secret") (Fs_compat.load_file source);
-    check (list string) "ephemeral HOME and MCP capability removed" ["agy-fixture"; "operator-oauth"]
-      (Sys.readdir directory |> Array.to_list |> List.sort String.compare)))
-;;
-
 let test_vertex_native_binding () =
   let contents = {|
 [runtime]
@@ -1718,7 +1627,6 @@ let () =
         ; test_case "Google ADC refresh boundary" `Quick test_google_adc_refresh_boundary
         ; test_case "Google ADC TTL cache, invalidation, and single-flight" `Quick
             test_google_adc_cache_ttl_invalidation_and_single_flight
-        ; test_case "Antigravity private MCP roundtrip" `Quick test_antigravity_private_tool_roundtrip
         ; test_case "Codex readiness excludes inherited tools" `Quick test_codex_readiness_excludes_inherited_tools
         ; test_case "official probes preserve selected effort on the wire" `Quick
             test_official_probes_preserve_selected_effort

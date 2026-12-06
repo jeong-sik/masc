@@ -457,8 +457,8 @@ let verify_owned_directory path =
 (* The keychain has to be created by [security]; the format is not something
    to write by hand. Spawning goes through the Eio process manager whenever a
    runtime is up: a raw [Unix.waitpid] inside a fiber is interrupted by Eio's
-   own signal handling, which took down every lifecycle case in
-   test_keeper_antigravity_runtime with EINTR. The direct path stays for
+   own signal handling, which took down every Keeper lifecycle case of the
+   CLI lane with EINTR. The direct path stays for
    callers with no Eio runtime, which is how preparation is exercised in
    test_runtime_antigravity_home, and retries EINTR for the same reason. *)
 let env_key entry =
@@ -1150,8 +1150,7 @@ let prepare_native_tools t ~posture ~workspace ~additional_workspaces =
   (* These settings are what gives a model turn of
      Antigravity its native tools, so the posture is judged before a rule is
      written (plans D3c and F3a-3). A refusal leaves the settings of an earlier
-     turn in place and starts nothing: every caller of
-     [Runtime_antigravity.run_turn] prepares the tools of its turn here first. *)
+     turn in place and starts nothing. *)
   let* () =
     Runtime_account_access.authorize_native_for Runtime_account_access.Operator_call posture
     |> Result.map_error (fun refusal -> Native_tools_refused refusal)

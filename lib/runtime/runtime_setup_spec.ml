@@ -8,7 +8,6 @@ type choice =
   | Vertex_gemini
   | Claude_code
   | Codex
-  | Antigravity
   | Mistral_vibe
   | Kimi_acp
   | Antigravity_acp
@@ -17,7 +16,7 @@ type credential = Env_reference of string | File_reference of string
 type transport =
   | Http of {endpoint:string; credential:credential option;
       kind:http_kind; request_path:string option}
-  | Client of {command:string; oauth:string option; timeout:float option; account_home:string option}
+  | Client of {command:string; oauth:string option; account_home:string option}
 type named_origin = Existing_named_provider | New_named_provider
 type named_provider = {id:string; display_name:string; model_key:string; origin:named_origin;
   reasoning_effort:Llm_provider.Reasoning_effort.t option; wizard_default:bool option}
@@ -32,16 +31,16 @@ let invalid field = Error (Invalid_spec field)
 let choice_name = function Ollama -> "ollama" | Llama_cpp -> "llama_cpp" | Vllm -> "vllm"
   | Openai_compatible -> "openai_compatible" | Messages -> "messages" | Gemini -> "gemini"
   | Vertex_gemini -> "vertex_gemini" | Claude_code -> "claude_code"
-  | Codex -> "codex" | Antigravity -> "antigravity" | Mistral_vibe -> "mistral_vibe"
+  | Codex -> "codex" | Mistral_vibe -> "mistral_vibe"
   | Kimi_acp -> "kimi_acp" | Antigravity_acp -> "antigravity_acp"
 let protocol = function Ollama -> "ollama-http" | Messages -> "messages-http"
   | Gemini -> "gemini-http" | Vertex_gemini -> "vertex-gemini"
-  | Claude_code -> "claude-code" | Codex -> "codex-app-server" | Antigravity -> "antigravity-cli"
+  | Claude_code -> "claude-code" | Codex -> "codex-app-server"
   | Mistral_vibe | Kimi_acp | Antigravity_acp -> "acp"
   | Llama_cpp | Vllm | Openai_compatible -> "openai-compatible-http"
 let http = function
   | Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini -> true
-  | Claude_code | Codex | Antigravity | Mistral_vibe | Kimi_acp | Antigravity_acp -> false
+  | Claude_code | Codex | Mistral_vibe | Kimi_acp | Antigravity_acp -> false
 let choice_of_provider (provider : Runtime_schema.provider) =
   let candidate =
     match provider.api_format with
@@ -52,7 +51,6 @@ let choice_of_provider (provider : Runtime_schema.provider) =
     | Runtime_schema.Vertex_gemini_api -> Some Vertex_gemini
     | Runtime_schema.Codex_app_server_runtime -> Some Codex
     | Runtime_schema.Claude_code_runtime -> Some Claude_code
-    | Runtime_schema.Antigravity_cli_runtime -> Some Antigravity
     | Runtime_schema.Acp_runtime ->
       (match provider.acp with
        | Some { driver = Runtime_schema.Mistral_vibe; _ } -> Some Mistral_vibe
@@ -144,10 +142,9 @@ let[@warning "+9"] transport_json transport =
               "credential", credential_json credential]
       @ (match request_path with None -> [] | Some path -> ["request_path", `String path])
       |> fun fields -> `Assoc fields
-    | Client {command; oauth; timeout; account_home} ->
+    | Client {command; oauth; account_home} ->
       ["command",`String command;
-              "oauth",(match oauth with None -> `Null | Some path -> `String path);
-              "timeout",(match timeout with None -> `Null | Some value -> `Float value)]
+              "oauth",(match oauth with None -> `Null | Some path -> `String path)]
       @ (match account_home with None -> [] | Some home -> ["account_home", `String home])
       |> fun fields -> `Assoc fields
 
@@ -173,7 +170,7 @@ let of_json ?home_dir = function
       | "ollama" -> Ok Ollama | "llama_cpp" -> Ok Llama_cpp | "vllm" -> Ok Vllm
       | "openai_compatible" -> Ok Openai_compatible | "messages" -> Ok Messages
       | "gemini" -> Ok Gemini | "vertex_gemini" -> Ok Vertex_gemini
-      | "claude_code" -> Ok Claude_code | "codex" -> Ok Codex | "antigravity" -> Ok Antigravity
+      | "claude_code" -> Ok Claude_code | "codex" -> Ok Codex
       | "mistral_vibe" -> Ok Mistral_vibe | "kimi_acp" -> Ok Kimi_acp
       | "antigravity_acp" -> Ok Antigravity_acp
       | _ -> invalid "choice" in
@@ -185,9 +182,8 @@ let of_json ?home_dir = function
       @ (match choice with
         | Claude_code | Codex -> ["account_home"]
         | Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini
-        | Antigravity | Mistral_vibe | Kimi_acp | Antigravity_acp -> [])
+        | Mistral_vibe | Kimi_acp | Antigravity_acp -> [])
       @ (match choice with
-        | Antigravity -> ["credential_file";"timeout_s"]
         | Antigravity_acp -> ["credential_file"]
         | Mistral_vibe | Kimi_acp
         | Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini
@@ -249,7 +245,7 @@ let of_json ?home_dir = function
         | (Llama_cpp | Vllm | Openai_compatible),(None | Some "openai_compat") -> Ok Openai_compat
         | (Llama_cpp | Vllm | Openai_compatible),Some "glm" -> Ok Glm
         | (Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini
-          | Claude_code | Codex | Antigravity | Mistral_vibe | Kimi_acp | Antigravity_acp), _ ->
+          | Claude_code | Codex | Mistral_vibe | Kimi_acp | Antigravity_acp), _ ->
           invalid "provider_kind" in
       let* request_path = match List.assoc_opt "request_path" fields with
         | None -> Ok None
@@ -271,7 +267,7 @@ let of_json ?home_dir = function
         else (match choice with
           | Claude_code -> Ok "claude"
           | Codex -> Ok "codex"
-          | Antigravity | Antigravity_acp -> Ok "agy"
+          | Antigravity_acp -> Ok "agy"
           | Mistral_vibe -> Ok "vibe-acp"
           | Kimi_acp -> Ok "kimi"
           (* The http-guarded choices return above, so this arm is
@@ -285,27 +281,16 @@ let of_json ?home_dir = function
       let* account_home = match account_home,choice with
         | (None, Ollama) | (None, Llama_cpp) | (None, Vllm) | (None, Openai_compatible)
         | (None, Messages) | (None, Gemini) | (None, Vertex_gemini)
-        | (None, Claude_code) | (None, Codex) | (None, Antigravity)
+        | (None, Claude_code) | (None, Codex)
         | (None, Mistral_vibe) | (None, Kimi_acp) | (None, Antigravity_acp) -> Ok None
         | Some raw_home, (Claude_code | Codex) ->
           (match Runtime_account_home.of_string_under ~home:home_dir raw_home with
            | Ok expanded -> Ok (Some expanded)
            | Error _ -> invalid "account_home")
         | Some _, (Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini
-                  | Antigravity | Mistral_vibe | Kimi_acp | Antigravity_acp) ->
+                  | Mistral_vibe | Kimi_acp | Antigravity_acp) ->
           invalid "account_home" in
-      let* oauth,timeout = match choice with
-        | Antigravity ->
-          let* path = required fields "credential_file" in
-          let path = match home_dir with
-            | Some home when String.starts_with ~prefix:"~/" path -> Filename.concat home (String.sub path 2 (String.length path - 2))
-            | Some home when path = "~" -> home | _ -> path in
-          let* () = if Filename.is_relative path then invalid "credential_file" else Ok () in
-          let* timeout = match List.assoc_opt "timeout_s" fields with
-            | Some (`Int value) when value > 0 -> Ok (float_of_int value)
-            | Some (`Float value) when Float.is_finite value && value > 0. -> Ok value
-            | _ -> invalid "timeout_s" in
-          Ok (Some (reference_path path),Some timeout)
+      let* oauth = match choice with
         | Antigravity_acp ->
           let* oauth =
             if List.mem_assoc "credential_file" fields then
@@ -317,12 +302,12 @@ let of_json ?home_dir = function
               Ok (Some (reference_path path))
             else Ok None
           in
-          Ok (oauth, None)
-        | Mistral_vibe | Kimi_acp -> Ok (None, None)
+          Ok oauth
+        | Mistral_vibe | Kimi_acp -> Ok None
         | Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini
         | Claude_code | Codex ->
-          Ok (None,None) in
-      Ok (Client {command;oauth;timeout;account_home})) in
+          Ok None in
+      Ok (Client {command;oauth;account_home})) in
     let parsed = {choice;model;context;tools;streaming;supports_image_input;transport;
       canonical_spec="";declared_provider_id=None;requested_provider_id;named_provider} in
     Ok {parsed with canonical_spec = canonical_spec_of parsed}
@@ -334,7 +319,7 @@ let of_json ?home_dir = function
 let protocol_fixes_dialect = function
   | Ollama | Gemini | Vertex_gemini -> true
   | Llama_cpp | Vllm | Openai_compatible | Messages -> false
-  | Claude_code | Codex | Antigravity | Mistral_vibe | Kimi_acp | Antigravity_acp -> true
+  | Claude_code | Codex | Mistral_vibe | Kimi_acp | Antigravity_acp -> true
 
 let quoted value = Yojson.Safe.to_string (`String value)
 let table ?(array=false) path fields =
@@ -376,7 +361,7 @@ let account_home_matches choice left right =
       Runtime_official_account.resolve_home ~client:Codex ~declaration
       |> Result.to_option)
     | Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini
-    | Antigravity | Mistral_vibe | Kimi_acp | Antigravity_acp -> Fun.id in
+    | Mistral_vibe | Kimi_acp | Antigravity_acp -> Fun.id in
   effective left = effective right
 let same_connection left right =
   protocol left.choice=protocol right.choice
@@ -384,7 +369,7 @@ let same_connection left right =
     | Http a,Http b -> a.endpoint=b.endpoint && a.kind=b.kind && a.credential=b.credential
       && effective_path ~endpoint:a.endpoint ~kind:a.kind a.request_path
          = effective_path ~endpoint:b.endpoint ~kind:b.kind b.request_path
-    | Client a,Client b -> a.command=b.command && a.oauth=b.oauth && a.timeout=b.timeout
+    | Client a,Client b -> a.command=b.command && a.oauth=b.oauth
       && account_home_matches left.choice a.account_home b.account_home
     | Http _,Client _ | Client _,Http _ -> false
 let same_selection left right =
@@ -410,15 +395,13 @@ let connection_matches spec (provider : Runtime_schema.provider) =
     | Client client, Runtime_schema.Cli command ->
       client.command=command && account_home_matches spec.choice client.account_home provider.account_home
       && credential_matches (Option.map (fun path -> File_reference path) client.oauth)
-      && (match spec.choice, client.timeout, provider.antigravity_cli, provider.acp with
-          | Mistral_vibe, None, None, Some acp -> acp.driver = Runtime_schema.Mistral_vibe
-          | Kimi_acp, None, None, Some acp -> acp.driver = Runtime_schema.Kimi_code
-          | Antigravity_acp, None, None, Some acp -> acp.driver = Runtime_schema.Antigravity
-          | (Mistral_vibe | Kimi_acp | Antigravity_acp), _, _, _ -> false
-          | Antigravity, Some timeout, Some options, None -> timeout=options.timeout_s
-          | Antigravity, _, _, _ -> false
-          | (Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini | Claude_code | Codex), None, None, None -> true
-          | (Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini | Claude_code | Codex), _, _, _ -> false)
+      && (match spec.choice, provider.acp with
+          | Mistral_vibe, Some acp -> acp.driver = Runtime_schema.Mistral_vibe
+          | Kimi_acp, Some acp -> acp.driver = Runtime_schema.Kimi_code
+          | Antigravity_acp, Some acp -> acp.driver = Runtime_schema.Antigravity
+          | (Mistral_vibe | Kimi_acp | Antigravity_acp), None -> false
+          | (Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini | Claude_code | Codex), None -> true
+          | (Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini | Claude_code | Codex), Some _ -> false)
     | Http connection, Runtime_schema.Http endpoint ->
       let kind = schema_kind connection.kind in
       connection.endpoint=endpoint && credential_matches connection.credential
@@ -540,8 +523,7 @@ let render ?include_provider ?wizard_default spec =
           ; "args", `List [ `String "acp" ]
           ]
         | Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini
-        | Claude_code | Codex | Antigravity ->
-          (match c.timeout with None -> [] | Some timeout -> ["timeout-s",`Float timeout])
+        | Claude_code | Codex -> []
       in
       ["command",`String c.command]
       @ acp_fields

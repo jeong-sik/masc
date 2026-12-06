@@ -169,7 +169,6 @@ let client_compact_window_refusal (r : t) =
                })))
   | Runtime_execution.Agent_core _
   | Runtime_execution.Codex_app_server _
-  | Runtime_execution.Antigravity_cli _
   | Runtime_execution.Acp _ -> None
 ;;
 
@@ -229,7 +228,6 @@ let validate_runtime_thinking_requests (runtimes : t list)
     | Runtime_execution.Agent_core _, None
     | ( ( Runtime_execution.Codex_app_server _
         | Runtime_execution.Claude_code _
-        | Runtime_execution.Antigravity_cli _
         | Runtime_execution.Acp _ )
       , (Some _ | None) ) -> None
   in

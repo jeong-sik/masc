@@ -2677,23 +2677,10 @@ let test_tool_result_inline_ceiling_is_lane_specific () =
     Codex_app_server
       { cli_path = "codex"; account_home = Masc_test_deps.codex_account (); model = None; timeout_s = 1.0 }
   in
-  let antigravity =
-    Antigravity_cli
-      { cli_path = "agy"
-      ; model = "fixture"
-      ; agent = None
-      ; effort = None
-      ; oauth_source = "fixture"
-      ; timeout_s = 1.0
-      ; add_dirs = []
-      }
-  in
   check int "Claude Code uses the declared ceiling" claude_code_inline_result_bytes
     (tool_result_inline_ceiling_bytes claude);
   check int "Codex keeps the existing ceiling" Common.max_tool_result_wire_bytes
-    (tool_result_inline_ceiling_bytes codex);
-  check int "Antigravity keeps the existing ceiling" Common.max_tool_result_wire_bytes
-    (tool_result_inline_ceiling_bytes antigravity)
+    (tool_result_inline_ceiling_bytes codex)
 ;;
 
 let test_dynamic_tool_abort_stops_the_provider_loop () =

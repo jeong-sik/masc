@@ -636,7 +636,6 @@ let test_provider_for_vision_uses_runtime_temperature () =
          (match runtime.Runtime_instance.execution with
           | Runtime_execution.Codex_app_server _
           | Runtime_execution.Claude_code _
-          | Runtime_execution.Antigravity_cli _
           | Runtime_execution.Acp _ ->
             failwith "selected vision runtime should be agent_core"
           | Runtime_execution.Agent_core sealed ->
@@ -2179,43 +2178,6 @@ let test_delegates_media_follows_lane_capability () =
         "a candidate that takes images itself must keep them for the RFC-0265 \
          reroute")
 
-let test_delegates_media_matches_antigravity_transport () =
-  with_temp_base (fun base_path ->
-    let oauth_source = Filename.concat base_path "vision-oauth.json" in
-    write_file oauth_source (Masc_test_deps.antigravity_oauth_fixture "vision-fixture");
-    let config =
-      Printf.sprintf
-        {|[runtime]
-default = "gravity.vision"
-[providers.gravity]
-protocol = "antigravity-cli"
-command = "antigravity"
-timeout-s = 30.0
-[providers.gravity.credentials]
-type = "file"
-path = %S
-[models.vision]
-api-name = "vision"
-max-context = 4096
-[models.vision.capabilities]
-supports-image-input = true
-supports-multimodal-inputs = true
-[gravity.vision]
-|}
-        oauth_source
-    in
-    with_temp_runtime_toml config (fun () ->
-      assert (Vi.delegates_media ~runtime_id:"gravity.vision");
-      let runtime =
-        match Runtime.get_runtime_by_id "gravity.vision" with
-        | Some runtime -> runtime
-        | None -> failwith "Antigravity runtime did not materialize"
-      in
-      assert
-        (not
-           (Runtime_agent.caps_admit_required_modalities
-              (Runtime_agent.input_capabilities_of_runtime runtime) [ "image" ]))))
-
 let test_evicted_history_has_no_image_modality () =
   with_temp_base (fun _ ->
     let keeper_name = "vision-ingest-modality" in
@@ -3279,7 +3241,6 @@ let run_all () =
   test_non_delegate_eviction_preserves_inline_image ();
   test_evicted_history_has_no_image_modality ();
   test_delegates_media_follows_lane_capability ();
-  test_delegates_media_matches_antigravity_transport ();
   test_vision_candidates_follow_quota_window ();
   test_vision_402_marks_the_account_exhausted_and_moves_on ();
   run_candidate_standing ();

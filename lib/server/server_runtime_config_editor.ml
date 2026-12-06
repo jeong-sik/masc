@@ -23,7 +23,6 @@ let runtime_editor_protocol_json (protocol : Runtime_toml.editor_protocol) =
     match protocol.credential_policy with
     | Runtime_toml.Credentials_optional -> "optional"
     | Runtime_toml.Credentials_forbidden -> "forbidden"
-    | Runtime_toml.Credentials_file_required -> "file_required"
   in
   `Assoc
     [ "protocol", `String protocol.protocol

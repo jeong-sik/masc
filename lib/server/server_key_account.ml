@@ -194,7 +194,6 @@ let key_target config ~integration_id =
          ( Login.Invalid_integration
          | Login.Not_declared
          | Login.No_login (_ : Server_runtime_setup_actions.error)
-         | Login.Copy_without_owner
          | Login.Host_keyring_without_owner (_ : Client.client) ) ->
        Error takes_no_key
      | Ok client ->

@@ -385,56 +385,6 @@ class Journey(StepByStep):
             self.assertNotIn('Welcome', result.stdout + result.stderr)
             self.assertFalse(Path(home, '.masc').exists())
 
-    def test_antigravity_account_models_are_selectable_without_model_id_entry(self):
-        catalog = dict(source='antigravity_cli_models', account_availability_verified=False,
-                       models=[dict(id='exact-model-high', label='Exact model (High)', effective_context=None)])
-        rows = SETUP.antigravity_catalog_rows(catalog)
-        self.assertEqual(rows, [dict(id='exact-model-high', label='Exact model (High)', context=None)])
-        source = dict(choice='antigravity', command='/owned/agy', rows=[], endpoint='', api_key_env='',
-                      credential_file='/private/account', credential_kind='file', account_catalog=rows)
-        observed, _ = SETUP.source_models('/owned/masc', source, 10)
-        self.assertEqual(observed[0]['id'], 'exact-model-high')
-        self.assertIsNone(observed[0]['context'])  # architecture capacity is never substituted
-
-    @unittest.skipUnless(BINARY, 'requires the CI-built native executable')
-    def test_native_antigravity_account_import_keeps_original_and_lists_exact_models(self):
-        with tempfile.TemporaryDirectory() as home:
-            base = Path(home, 'workspace')
-            (base / '.masc').mkdir(parents=True, mode=0o700)
-            original = Path(home, '.gemini/antigravity-cli/antigravity-oauth-token')
-            original.parent.mkdir(parents=True)
-            # The product reads only a login it recognises: a JSON object whose
-            # id_token_email (agy 1.5) or id_token (agy 1.2) holds a Google JWT
-            # with an email claim. A bare opaque string is refused as
-            # Unrecognized_credential, which leaves the catalog empty.
-            login = json.dumps(dict(id_token_email='eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmdvb2dsZS5jb20iLCJlbWFpbCI6ImZpeHR1cmVAZXhhbXBsZS5jb20iLCJhdWQiOiJ1bnVzZWQiLCJleHAiOjB9.signature'))
-            original.write_text(login)
-            original.chmod(0o600)
-            catalog = dict(status='SUCCESS', num_turns=0, usage=dict(total_tokens=0),
-                           command=dict(name='models', data=dict(models=[dict(id='account-only-id', label='Account only model')])))
-            client = Path(home, 'fake-agy')
-            client.write_text('#!/usr/bin/env python3\nimport json,os,sys\n'
-                              'assert sys.argv[1:] == ["--output-format","json","models"]\n'
-                              'assert os.environ["HOME"] != ' + repr(home) + '\n'
-                              'print(' + repr(json.dumps(catalog)) + ')\n')
-            client.chmod(0o700)
-            env = dict(os.environ, HOME=home, XDG_CONFIG_HOME=home + '/config')
-            result = subprocess.run([BINARY, 'runtime-antigravity-account', '--base-path', str(base),
-                                     '--cli-path', str(client)], env=env, capture_output=True, text=True, timeout=30)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            receipt = json.loads(result.stdout)
-            self.assertFalse(receipt['invocation_verified'])
-            # The account command reports a failed catalog read as an empty
-            # `catalog.models` plus `catalog_error`; indexing first turns that
-            # into a bare IndexError that names neither the cause nor the path.
-            self.assertIsNone(receipt.get('catalog_error'), receipt)
-            self.assertEqual(receipt['catalog']['models'][0]['id'], 'account-only-id')
-            selected = Path(receipt['credential_file'])
-            self.assertNotEqual(selected, original)
-            self.assertEqual(selected.read_bytes(), original.read_bytes())
-            self.assertEqual(selected.stat().st_mode & 0o777, 0o600)
-            self.assertEqual(original.read_text(), login)
-            self.assertNotIn(original.read_text(), result.stdout + result.stderr)
     def test_final_workspace_owns_port_resolution_before_server_contact(self):
         events = []
         def check(*_):
@@ -680,7 +630,7 @@ class Journey(StepByStep):
 
     def test_missing_antigravity_uses_installer_then_detects_user_binary_without_path(self):
         with tempfile.TemporaryDirectory() as home:
-            source = dict(choice='antigravity', command='agy', label='Antigravity')
+            source = dict(choice='antigravity_acp', command='agy', label='Antigravity ACP')
             target = Path(home, '.local/bin/agy')
             def install(*args):
                 target.parent.mkdir(parents=True)
@@ -691,11 +641,10 @@ class Journey(StepByStep):
             # The lookup is masc's; here it answers the way the runtime would
             # once the installer has written the file, and nothing before.
             def located(binary, choice, command):
-                self.assertEqual((binary, choice, command), ('/owned/masc', 'antigravity', 'agy'))
+                self.assertEqual((binary, choice, command), ('/owned/masc', 'antigravity_acp', 'agy'))
                 return str(target) if target.is_file() else None
             with patch.dict(os.environ, HOME=home), patch.object(SETUP, 'official_client_path', side_effect=located), \
-                    patch.object(SETUP, 'prerequisite_menu', side_effect=install) as action, \
-                    patch.object(SETUP, 'prepare_antigravity_account', side_effect=lambda row, _: row):
+                    patch.object(SETUP, 'prerequisite_menu', side_effect=install) as action:
                 result = SETUP.prepare_connection('/owned/masc', source, credentials)
             action.assert_called_once_with('/owned/masc', 'antigravity')
             self.assertEqual(result['command'], str(target))

@@ -840,39 +840,6 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                            (* A host may narrate before it calls the tool; the
                               answer to check is the last message. *)
                            Ok { model = observed_model; text = res.final_message }))))
-      | Runtime_execution.Antigravity_cli execution ->
-        (match authorize_host ~account_request Runtime_account_access.Antigravity with
-         | Error failure -> Error failure
-         | Ok host ->
-        let config = { (Runtime_antigravity.default_config ~cwd:cwd_path ~model:execution.model) with
-          cli_path = execution.cli_path;
-          effort = execution.effort;
-          admission_timeout_s = Float.min timeout_s execution.timeout_s;
-          timeout_s = Some timeout_s } in
-        (match Runtime_verification_antigravity.run ~secure_random ~net ~mgr ~clock ~cwd
-           ~directory:cwd_path ~host ~oauth_source:execution.oauth_source ~config ~tool ~prompt with
-         | Ok result -> Ok {model=result.model; text=result.text}
-         | Error Runtime_verification_antigravity.Private_home_unavailable ->
-           Error (Unavailable (Client_not_authenticated "Antigravity private authentication could not be prepared"))
-         | Error (Client_error (Runtime_antigravity.Spawn_refused _)) ->
-           Error (Unavailable (Client_not_started "The Antigravity executable could not be started"))
-         | Error (Client_error (Runtime_antigravity.Spawn_capacity_busy _ as err)) ->
-           Error (Unavailable (Client_not_started (Runtime_antigravity.error_to_string err)))
-         | Error (Client_error (Runtime_antigravity.Invalid_config _)) ->
-           Error (Unavailable (Invalid_configuration "Antigravity readiness configuration is invalid"))
-         | Error (Client_error (Runtime_antigravity.Timeout _)) -> Error Timed_out
-         | Error (Client_error
-             (( Runtime_antigravity.Protocol_error _
-              | Runtime_antigravity.State_callback_failed _
-              | Runtime_antigravity.Context_window_exceeded _
-              | Runtime_antigravity.Turn_failed _
-              | Runtime_antigravity.Result_not_completed _
-              | Runtime_antigravity.Actions_denied _
-              | Runtime_antigravity.Process_exited _
-              | Runtime_antigravity.Child_fd_ceiling_exceeded _
-              | Runtime_antigravity.Unhandled_exception _
-              | Runtime_antigravity.Message_over_client_limit _ ) as err)) ->
-           Error (Provider_rejected (Runtime_antigravity.error_to_string err))))
       | Runtime_execution.Agent_core sealed ->
         (match authorize_api ~account_request sealed with
          | Error failure -> Error failure

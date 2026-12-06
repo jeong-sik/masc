@@ -38,8 +38,8 @@ let failure_to_string = function
 
 (* A client refusal that names the account's standing: Claude reports its
    quota blocked; Codex tags a failed turn with spent usage, session budget,
-   rate limit, or server overload; Antigravity Turn_failed and ACP Rpc_error
-   surface classified quota / rate-limit refusals. *)
+   rate limit, or server overload; an ACP Rpc_error surfaces classified
+   quota / rate-limit refusals. *)
 let claude_error_is_binding_rest : Runtime_claude_code.error -> bool = function
   | Runtime_claude_code.Quota_blocked _ -> true
   | Runtime_claude_code.Invalid_config _
@@ -117,25 +117,6 @@ let signal_refusal_is_binding_rest = function
   | None -> false
 ;;
 
-let antigravity_error_is_binding_rest : Runtime_antigravity.error -> bool = function
-  | Runtime_antigravity.Turn_failed detail ->
-    Runtime_antigravity.classify_turn_failure detail
-    |> signal_refusal_is_binding_rest
-  | Runtime_antigravity.Invalid_config _
-  | Runtime_antigravity.Spawn_refused _
-  | Runtime_antigravity.Spawn_capacity_busy _
-  | Runtime_antigravity.Protocol_error _
-  | Runtime_antigravity.State_callback_failed _
-  | Runtime_antigravity.Context_window_exceeded _
-  | Runtime_antigravity.Result_not_completed _
-  | Runtime_antigravity.Actions_denied _
-  | Runtime_antigravity.Process_exited _
-  | Runtime_antigravity.Child_fd_ceiling_exceeded _
-  | Runtime_antigravity.Unhandled_exception _
-  | Runtime_antigravity.Timeout _
-  | Runtime_antigravity.Message_over_client_limit _ -> false
-;;
-
 let acp_error_is_binding_rest : Runtime_acp_client.error -> bool = function
   | Runtime_acp_client.Rpc_error { refusal; _ }
   | Runtime_acp_client.Host_turn_failed { refusal; _ } ->
@@ -160,9 +141,6 @@ let refused_for_binding_rest = function
     claude_error_is_binding_rest error
   | Execution_failed { cause = Fusion_official_client.Codex_failure error; runtime_id = _ } ->
     codex_error_is_binding_rest error
-  | Execution_failed
-      { cause = Fusion_official_client.Antigravity_failure error; runtime_id = _ } ->
-    antigravity_error_is_binding_rest error
   | Execution_failed { cause = Fusion_official_client.Acp_failure error; runtime_id = _ } ->
     acp_error_is_binding_rest error
   | Execution_failed { cause = Fusion_official_client.Missing_reply; runtime_id = _ }
@@ -210,23 +188,6 @@ let codex_error_is_input_size : Runtime_codex_app_server.error -> bool = functio
   | Runtime_codex_app_server.Timeout _ -> false
 ;;
 
-let antigravity_error_is_input_size : Runtime_antigravity.error -> bool = function
-  | Runtime_antigravity.Context_window_exceeded _
-  | Runtime_antigravity.Message_over_client_limit _ -> true
-  | Runtime_antigravity.Invalid_config _
-  | Runtime_antigravity.Spawn_refused _
-  | Runtime_antigravity.Spawn_capacity_busy _
-  | Runtime_antigravity.Protocol_error _
-  | Runtime_antigravity.State_callback_failed _
-  | Runtime_antigravity.Turn_failed _
-  | Runtime_antigravity.Result_not_completed _
-  | Runtime_antigravity.Actions_denied _
-  | Runtime_antigravity.Process_exited _
-  | Runtime_antigravity.Child_fd_ceiling_exceeded _
-  | Runtime_antigravity.Unhandled_exception _
-  | Runtime_antigravity.Timeout _ -> false
-;;
-
 let refused_for_input_size = function
   | Execution_failed { cause = Fusion_official_client.Claude_failure error; runtime_id = _ }
   | Execution_failed
@@ -234,9 +195,6 @@ let refused_for_input_size = function
     claude_error_is_input_size error
   | Execution_failed { cause = Fusion_official_client.Codex_failure error; runtime_id = _ } ->
     codex_error_is_input_size error
-  | Execution_failed
-      { cause = Fusion_official_client.Antigravity_failure error; runtime_id = _ } ->
-    antigravity_error_is_input_size error
   | Execution_failed
       { cause =
           Fusion_official_client.Acp_failure
@@ -335,18 +293,11 @@ let prompt_with_schema ~requirement ~prompt =
   prompt ^ "\n\n" ^ Exact_output.schema_instruction_text requirement
 ;;
 
-(* The sentence has to say what this client accepts. Claude Code, Codex,
-   Muse Code and Vibe return what the model writes, so they get the Agent Core sentence
-   the HTTP path uses. Antigravity takes a schema-bound answer only through
-   its [finish] tool; told to write the value, the model writes it, the CLI
-   refuses, and the prompt goes out twice. *)
+(* The sentence has to say what this client accepts. Claude Code, Codex and
+   the ACP hosts return what the model writes, so they get the Agent Core
+   sentence the HTTP path uses. *)
 let prompt_for_execution ~(execution : Runtime_execution.t) ~requirement ~prompt =
   match execution with
-  | Runtime_execution.Antigravity_cli _ ->
-    prompt
-    ^ "\n\n"
-    ^ Runtime_antigravity.structured_output_instruction
-        ~schema:(Exact_output.domain_schema requirement)
   | Runtime_execution.Claude_code _
   | Runtime_execution.Codex_app_server _
   | Runtime_execution.Acp _
@@ -386,7 +337,7 @@ let run_gated ?runner ?observe ~before_dispatch ~base_dir ~runtime_id ~system_pr
          | None -> default_runner ~base_dir
        in
        (* The instruction stays even though the transport now carries the schema
-          too: the Claude and Antigravity CLIs enforce by validating their own
+          too: the Claude CLI enforces by validating its own
           answer and re-prompting, so a model that was told the shape needs fewer
           rounds to produce it, and llama.cpp's own documentation notes that a
           schema handed to a grammar is never shown to the model at all. The two
@@ -508,7 +459,6 @@ let input_capacity = function
           | Fusion_official_client.Setup_failure _
           | Fusion_official_client.Claude_failure _
           | Fusion_official_client.Claude_admission_failure _
-          | Fusion_official_client.Antigravity_failure _
           | Fusion_official_client.Acp_failure _ )
       ; _
       }

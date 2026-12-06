@@ -371,23 +371,8 @@ let test_an_empty_walk_is_an_empty_error () =
     | Ok _ | Error _ -> fail "no declared slots means an empty exhaustion")
 ;;
 
-let test_antigravity_noncompletion_is_not_quota_or_input_refusal () =
-  List.iter (fun status ->
-    let cause = Masc.Fusion_official_client.Antigravity_failure
-        (Runtime_antigravity.Result_not_completed
-           { status; conversation_id = Some "interrupted-conversation"
-           ; response = "partial reply"; error = Some "quota context input words are not evidence"
-           ; num_turns = 1
-           ; usage = {input_tokens=1;output_tokens=1;thinking_tokens=0;cache_read_tokens=0;total_tokens=2}
-          ; denied = None }) in
-    let failed = Cli_oneshot.Execution_failed { runtime_id = "agy.fixture"; cause } in
-    check bool "does not rest an account" false (Cli_oneshot.refused_for_binding_rest failed);
-    check bool "does not authorize input shrinking" false (Cli_oneshot.refused_for_input_size failed))
-    [ Runtime_antigravity.Canceled; Interrupted; Invalid; Waiting; Running ]
-;;
-
-(* These fixtures drive the actual Claude stream adapter and Antigravity
-   result adapter through the default runner. A string-only runner cannot
+(* These fixtures drive the actual Claude stream adapter, the Codex
+   app-server client and the ACP client through the default runner. A string-only runner cannot
    prove that a typed provider rejection reaches the shared quota table. *)
 let shell_quote text =
   "'" ^ String.concat "'\"'\"'" (String.split_on_char '\'' text) ^ "'"
@@ -406,9 +391,10 @@ api-name = "claude-opus-5-5"
 max-context = 1000000
 [claude_code."claude-opus-5-5"]
 [providers.agy]
-protocol = "antigravity-cli"
+protocol = "acp"
+driver = "antigravity"
 command = %S
-timeout-s = 10.0
+args = ["acp"]
 credentials = { type = "file", path = %S }
 [models.gemini]
 api-name = "gemini-fixture"
@@ -542,6 +528,48 @@ let codex_turn_failed =
   {|{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","items":[],"status":"failed","error":{"message":"fixture provider rejection"}}}}|}
 ;;
 
+(* A stand-in for agy over ACP: it answers initialize and session/new, and
+   ends each session/prompt with one message chunk and [end_turn]. Any other
+   request gets an empty result. *)
+let acp_script ~marker =
+  Printf.sprintf {|#!/usr/bin/env python3
+import json
+import sys
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    method = msg.get("method")
+    req_id = msg.get("id")
+    if method is None or req_id is None:
+        continue
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": req_id, "result": {
+            "protocolVersion": 1, "agentCapabilities": {}}})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": req_id, "result": {
+            "sessionId": "quota-b", "configOptions": []}})
+    elif method == "session/prompt":
+        with open(%s, "a") as calls:
+            calls.write("B\n")
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "quota-b",
+            "update": {"sessionUpdate": "agent_message_chunk",
+                       "content": {"type": "text", "text": "{\"verdict\":\"pass\"}"}}}})
+        send({"jsonrpc": "2.0", "id": req_id, "result": {
+            "stopReason": "end_turn",
+            "usage": {"inputTokens": 100, "outputTokens": 7, "totalTokens": 107}}})
+    else:
+        send({"jsonrpc": "2.0", "id": req_id, "result": {}})
+|} (Yojson.Safe.to_string (`String marker))
+;;
+
 let with_quota_fixture f =
   let dir = Filename.temp_dir "cli-quota-adapter" "" |> Unix.realpath in
   let path name = Filename.concat dir name in
@@ -566,23 +594,7 @@ let with_quota_fixture f =
       write_file ~path:marker ~perm:0o600 "";
       write_file ~path:oauth_source ~perm:0o600 (Masc_test_deps.antigravity_oauth_fixture "quota-fixture");
       write_file ~path:claude_cli ~perm:0o700 (claude_script ~marker ~body:(rejection ()));
-      write_file ~path:agy_cli ~perm:0o700
-        (Printf.sprintf {|#!/usr/bin/env python3
-import json
-import os
-import sys
-
-sys.stdin.read()
-with open(%s, "a") as calls:
-    calls.write("B\n")
-print(json.dumps({"event": "init", "conversation_id": "quota-b", "init": {
-    "model": "gemini-fixture", "cwd": os.getcwd(), "tools": [],
-    "permission_mode": "always-proceed"}}), flush=True)
-print(json.dumps({"event": "result", "result": {"conversation_id": "quota-b",
-    "status": "SUCCESS", "response": "{\"verdict\":\"pass\"}", "num_turns": 1,
-    "usage": {"input_tokens": 100, "output_tokens": 7, "thinking_tokens": 3,
-              "cache_read_tokens": 50, "total_tokens": 107}}}), flush=True)
-|} (Yojson.Safe.to_string (`String marker)));
+      write_file ~path:agy_cli ~perm:0o700 (acp_script ~marker);
       write_file ~path:codex_cli ~perm:0o700 (codex_script ~marker ~terminal:codex_usage_limit);
       let catalog = quota_fixture ~claude_cli ~agy_cli ~codex_cli ~oauth_source in
       load_config catalog;
@@ -610,10 +622,9 @@ let walk_real ~dir slots =
     ~requirement ~prompt:"Judge this." ()
 ;;
 
-(* Antigravity takes a schema-bound answer only as the arguments of its
-   [finish] tool. Told to return a JSON value the model writes one, the CLI
-   refuses it, and the whole prompt goes out a second time. *)
-let test_an_antigravity_slot_is_told_to_answer_through_finish () =
+(* Claude Code, Codex and an ACP host all return what the model writes, so
+   every official slot is told the Agent Core sentence. *)
+let test_every_official_slot_keeps_the_agent_core_sentence () =
   with_quota_fixture (fun ~dir:_ ~path:_ ~marker:_ ~claude_cli:_ ~load_config:_ ~env:_ ->
     let prompt_for runtime_id =
       let seen = ref None in
@@ -629,22 +640,11 @@ let test_an_antigravity_slot_is_told_to_answer_through_finish () =
          | None -> fail "the runner never saw a prompt")
     in
     let written = Exact_output.schema_instruction_text requirement in
-    let schema = Exact_output.domain_schema requirement in
-    let through_finish = Runtime_antigravity.structured_output_instruction ~schema in
-    let antigravity = prompt_for b in
-    check bool "an Antigravity slot ends with the finish-tool sentence" true
-      (String.ends_with ~suffix:through_finish antigravity);
-    check bool "and is not told to write the value" false
-      (String.ends_with ~suffix:written antigravity);
-    check bool "the sentence ends with the schema the flag carries" true
-      (String.ends_with ~suffix:(Yojson.Safe.to_string schema) through_finish);
-    check bool "and differs from the sentence for a written value" false
-      (String.equal through_finish written);
     List.iter
       (fun runtime_id ->
          check bool (runtime_id ^ " keeps the Agent Core sentence") true
            (String.ends_with ~suffix:written (prompt_for runtime_id)))
-      [ a1; c ])
+      [ a1; b; c ])
 ;;
 
 let test_real_quota_reorders_siblings_and_next_walk () =
@@ -1040,7 +1040,7 @@ let test_input_size_refusal_classification () =
 ;;
 
 (* #41906: agy keeps the first 192,000 bytes of the step around one message
-   and drops the rest without refusing. Both Antigravity drivers refuse such a
+   and drops the rest without refusing. The ACP client refuses such a
    message before sending it. The refusal is about the message, not the
    account: the walk goes on to the next slot, the slot is not rested, and
    the size is the lane's to read. *)
@@ -1050,26 +1050,16 @@ let test_a_message_the_client_would_cut_moves_the_walk_on_without_a_rest () =
     ; max_bytes = Runtime_acp_client.antigravity_message_max_bytes
     }
   in
-  let agy_over = Masc.Fusion_official_client.Antigravity_failure
-      (Runtime_antigravity.Message_over_client_limit over)
-  in
   let acp_over = Masc.Fusion_official_client.Acp_failure
       (Runtime_acp_client.Message_over_client_limit over)
   in
-  List.iter
-    (fun (label, cause) ->
-       let failure = Cli_oneshot.Execution_failed { runtime_id = "agy.gemini"; cause } in
-       check bool (label ^ " does not rest the slot") false
-         (Cli_oneshot.refused_for_binding_rest failure);
-       check bool (label ^ " is a refusal for the prompt's size") true
-         (Cli_oneshot.refused_for_input_size failure))
-    [ "CLI", agy_over; "ACP", acp_over ];
+  let failure = Cli_oneshot.Execution_failed { runtime_id = "agy.gemini"; cause = acp_over } in
+  check bool "the refusal does not rest the slot" false
+    (Cli_oneshot.refused_for_binding_rest failure);
+  check bool "the refusal is for the prompt's size" true
+    (Cli_oneshot.refused_for_input_size failure);
   let now = Time_compat.now () in
-  check bool "the CLI refusal leaves no standing" true
-    (Option.is_none
-       (Masc.Fusion_official_client.For_testing.antigravity_standing_of_error ~now
-          (Runtime_antigravity.Message_over_client_limit over)));
-  check bool "the ACP refusal leaves no standing" true
+  check bool "the refusal leaves no standing" true
     (Option.is_none
        (Masc.Fusion_official_client.For_testing.acp_standing_of_error ~now
           (Runtime_acp_client.Message_over_client_limit over)));
@@ -1077,7 +1067,7 @@ let test_a_message_the_client_would_cut_moves_the_walk_on_without_a_rest () =
     let calls = ref 0 in
     let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ =
       incr calls;
-      Error agy_over
+      Error acp_over
     in
     match
       Cli_oneshot.walk ~validate:Result.ok ~on_failure:ignore
@@ -1095,7 +1085,7 @@ let test_a_message_the_client_would_cut_moves_the_walk_on_without_a_rest () =
         ; Cli_oneshot.Unknown_runtime { runtime_id = next_id }
         ] ->
       check string "the refusing slot" official_client_runtime runtime_id;
-      check bool "the refusal is kept" true (cause = agy_over);
+      check bool "the refusal is kept" true (cause = acp_over);
       check string "the walk reached the next slot" "nope.not-configured" next_id;
       check int "the runner ran once" 1 !calls
     | Error failures ->
@@ -1103,7 +1093,7 @@ let test_a_message_the_client_would_cut_moves_the_walk_on_without_a_rest () =
         (String.concat "; " (List.map Cli_oneshot.failure_to_string failures)))
 ;;
 
-let test_codex_session_budget_and_acp_antigravity_quota_refusal () =
+let test_codex_session_budget_and_acp_quota_refusal () =
   let mk_exec runtime_id cause =
     Cli_oneshot.Execution_failed { runtime_id; cause }
   in
@@ -1125,21 +1115,6 @@ let test_codex_session_budget_and_acp_antigravity_quota_refusal () =
                 Some Runtime_codex_app_server.Codex_error_info.Usage_limit_exceeded
             }))
   in
-  let agy_quota =
-    mk_exec "agy.gemini"
-      (Masc.Fusion_official_client.Antigravity_failure
-         (Runtime_antigravity.Turn_failed "RESOURCE_EXHAUSTED: QUOTA_EXCEEDED"))
-  in
-  let agy_rate =
-    mk_exec "agy.gemini"
-      (Masc.Fusion_official_client.Antigravity_failure
-         (Runtime_antigravity.Turn_failed "HTTP 429 rate limit exceeded"))
-  in
-  let agy_other =
-    mk_exec "agy.gemini"
-      (Masc.Fusion_official_client.Antigravity_failure
-         (Runtime_antigravity.Turn_failed "unexpected syntax error"))
-  in
   let acp runtime ?(code = -32000) ?data message =
     mk_exec runtime (Masc.Fusion_official_client.Acp_failure
       (Runtime_acp_client.rpc_error ~method_name:"session/prompt" ~code ~message ~data))
@@ -1158,12 +1133,6 @@ let test_codex_session_budget_and_acp_antigravity_quota_refusal () =
     (Cli_oneshot.refused_for_binding_rest codex_session_budget);
   check bool "Codex Usage_limit_exceeded rests binding" true
     (Cli_oneshot.refused_for_binding_rest codex_usage_limit);
-  check bool "Antigravity quota Turn_failed rests binding" true
-    (Cli_oneshot.refused_for_binding_rest agy_quota);
-  check bool "Antigravity 429 Turn_failed rests binding" true
-    (Cli_oneshot.refused_for_binding_rest agy_rate);
-  check bool "Antigravity ordinary Turn_failed does not rest binding" false
-    (Cli_oneshot.refused_for_binding_rest agy_other);
   check bool "ACP quota Rpc_error rests binding" true
     (Cli_oneshot.refused_for_binding_rest acp_quota);
   check bool "ACP 429 Rpc_error rests binding" true
@@ -1201,7 +1170,7 @@ let () =
       , [ test_case
             "Codex Session_budget_exceeded and ACP/Antigravity quota refusal"
             `Quick
-            test_codex_session_budget_and_acp_antigravity_quota_refusal
+            test_codex_session_budget_and_acp_quota_refusal
         ; test_case
             "input-size refusal classification"
             `Quick
@@ -1248,9 +1217,9 @@ let () =
             `Quick
             test_the_prompt_keeps_its_instruction_alongside_the_schema
         ; test_case
-            "an Antigravity slot is told to answer through finish"
+            "every official slot keeps the Agent Core sentence"
             `Quick
-            test_an_antigravity_slot_is_told_to_answer_through_finish
+            test_every_official_slot_keeps_the_agent_core_sentence
         ; test_case
             "a fenced answer is invalid output, not repaired"
             `Quick
@@ -1272,8 +1241,6 @@ let () =
             "an empty walk is an empty error"
             `Quick
             test_an_empty_walk_is_an_empty_error
-        ; test_case "Antigravity noncompletion is not quota or input refusal" `Quick
-            test_antigravity_noncompletion_is_not_quota_or_input_refusal
         ] )
     ]
 ;;

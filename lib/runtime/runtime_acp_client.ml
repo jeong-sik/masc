@@ -2559,21 +2559,10 @@ let prepare_antigravity_gemini_dir ~oauth_source ~mcp_server ~cwd ~native_postur
       match mcp_server with
       | None -> None
       | Some (srv : mcp_http_server) ->
-        (* Deliberately omit tools.<name>.eager so agy 1.5.1+ keeps every MASC
-           tool on its lazy list instead of truncating past ~62 KB. *)
         let mcp_json =
-          `Assoc
-            [ ( "mcpServers"
-              , `Assoc
-                  [ ( srv.name
-                    , `Assoc
-                        [ "url", `String srv.url
-                        ; ( "headers"
-                          , `Assoc
-                              (List.map (fun (k, v) -> k, `String v) srv.headers) )
-                        ] )
-                  ] )
-            ]
+          Runtime_official_client_mcp_http.mcp_config_json
+            ~server_name:srv.name
+            { Runtime_official_client_mcp_http.url = srv.url; headers = srv.headers }
         in
         let cfg_path = Filename.concat config_dir "mcp_config.json" in
         write_private_file_0600 cfg_path (Yojson.Safe.to_string mcp_json);

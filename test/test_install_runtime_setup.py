@@ -71,8 +71,6 @@ def spec(choice='vllm'):
         # declares the canonical shape. No network: verify=False and the
         # ADC credential source is a lazy closure.
         result['endpoint'] = 'https://aiplatform.googleapis.com/v1/projects/fixture-project/locations/global/publishers/google'
-    elif choice == 'antigravity':
-        result.update(credential_file='/operator/token-file', timeout_s=180)
     return result
 
 
@@ -108,7 +106,6 @@ class RuntimeSpecWindowFloor(unittest.TestCase):
     def test_other_fixture_choices_keep_the_compact_window(self):
         self.assertEqual(spec()['max_context'], 8192)
         self.assertEqual(spec('openai_compatible')['max_context'], 8192)
-        self.assertEqual(spec('antigravity')['max_context'], 8192)
 
 
 class PresentationPrerequisites(unittest.TestCase):
@@ -367,21 +364,6 @@ class ModelSelection(unittest.TestCase):
             self.assertTrue(key.exists())
             self.assertEqual(key.stat().st_mode & 0o777, 0o600)
 
-    def test_antigravity_account_switch_drops_old_models_and_context(self):
-        source = dict(choice='antigravity', endpoint='', api_key_env='',
-                      credential_file='/private/new-account', credential_kind='file',
-                      credential_replaced=True, rows=[
-                          dict(id='old.shared', model='shared-model', max_context=8192),
-                          dict(id='old.exclusive', model='old-account-only', max_context=16384)])
-        with patch.object(SETUP, 'antigravity_models', return_value=[
-                dict(id='shared-model', label='Shared model', context=None),
-                dict(id='new-model', label='New model', context=65536)]):
-            models, _ = SETUP.source_models('/fixture/masc', source, 10)
-        self.assertEqual([model['id'] for model in models], ['shared-model', 'new-model'])
-        self.assertIsNone(models[0]['context'])
-        self.assertEqual(models[1]['context'], 65536)
-        self.assertTrue(all(model['existing'] is None for model in models))
-
     def test_replaced_key_creates_new_binding_instead_of_reusing_old_env_auth(self):
         source = dict(choice='openai_compatible', endpoint='https://provider.invalid/v1',
                       api_key_env='', credential_file='/private/saved-key', credential_kind='file',
@@ -548,90 +530,6 @@ class RuntimeSetupAdapter(unittest.TestCase):
                 expected_revision=self.revision)
         self.assertEqual(self.requests[-1][1]['runtime_ids'], ['operator_account.new-model'])
         self.assertEqual(result['runtime_id'], identity)
-
-    def test_antigravity_saved_reference_retains_exact_provider_and_file(self):
-        for action, changed_file, previously_replaced, save_selected in [
-                ('saved', False, False, False), ('saved', True, False, False),
-                ('saved', True, False, True), ('current', True, False, False),
-                ('signin', True, False, False), ('saved', True, True, False),
-                ('saved', True, True, True)]:
-            with self.subTest(action=action, changed_file=changed_file, previously_replaced=previously_replaced,
-                              save_selected=save_selected):
-                original = self.base / 'saved-oauth'
-                replacement = self.base / 'new-oauth'
-                for path in [original, replacement]:
-                    path.write_text('private fixture')
-                    path.chmod(0o600)
-                returned = str(replacement if changed_file else original)
-                source = dict(choice='antigravity', command='agy', credential_file=str(original),
-                              credential_kind='file', origin='runtime_config', provider_id='operator_account',
-                              provider_timeout_s=824.5,
-                              rows=[dict(id='operator_account.existing', model='existing', max_context=16384, tools=True)])
-                if previously_replaced:
-                    source['credential_replaced'] = True
-                receipt = dict(schema='masc.antigravity_account.v1', credential_file=returned,
-                               provider_timeout_s=180, invocation_verified=False,
-                               catalog=dict(source='antigravity_cli_models', account_availability_verified=False,
-                                            models=[dict(id='existing', label='Existing'), dict(id='new-model', label='New')]))
-                account_calls = []
-                def native(argv, **kwargs):
-                    if argv[1] == 'runtime-antigravity-account':
-                        account_calls.append(argv)
-                        return subprocess.CompletedProcess(argv, 0, json.dumps(receipt), '')
-                    if argv[1] == 'runtime-model-info':
-                        return subprocess.CompletedProcess(argv, 1, '', '')
-                    return self.native(argv, **kwargs)
-                replaced = action != 'saved' or previously_replaced
-                selected_file = str(original) if action == 'saved' else returned
-                with SETUP.PendingCredentials('/fixture/masc', self.base) as credentials, \
-                     patch.object(SETUP, 'pick', side_effect=[[{'saved': 0, 'current': 1, 'signin': 2}[action]], [1]]), \
-                     patch.object(SETUP, 'ask_text', return_value='8192'), \
-                     patch.object(SETUP.subprocess, 'run', side_effect=native):
-                    prepared = SETUP.prepare_antigravity_account(source, credentials)
-                    self.assertEqual(bool(prepared.get('credential_replaced')), replaced)
-                    models, _ = SETUP.source_models('/fixture/masc', prepared, 10)
-                    existing = next(row for row in models if row['id'] == 'existing')
-                    self.assertEqual(existing['existing'] is None, replaced)
-                    _, selected = SETUP.resolve_model_spec(prepared, next(row for row in models if row['id'] == 'new-model'),
-                        10, binary='/fixture/masc', base_path=self.base)
-                    self.assertEqual(selected.get('existing_provider_id'), None if replaced else 'operator_account')
-                    self.assertEqual(self.requests[-1][1].get('existing_provider_id'), selected.get('existing_provider_id'))
-                    self.assertEqual(selected['credential_file'], selected_file)
-                    self.assertEqual(selected['timeout_s'], 824.5 if action == 'saved' else 180)
-                    self.assertEqual(selected_file in credentials.pending, replaced)
-                    if action == 'saved' and changed_file:
-                        self.assertIn(returned, credentials.pending, 'native discovery clone remains cleanup-owned')
-                    # Success retains the selected source, never its discovery clone.
-                    if save_selected:
-                        credentials.retain([selected])
-                self.assertEqual(Path(selected_file).exists(), save_selected or not replaced)
-                if returned != selected_file:
-                    self.assertFalse(Path(returned).exists(), 'cancel or save cleans the native discovery clone')
-                self.assertEqual('--credential-file' in account_calls[0], action == 'saved')
-                self.assertEqual('--sign-in' in account_calls[0], action == 'signin')
-
-    def test_antigravity_inventory_carries_timeout_for_bound_and_unbound_providers(self):
-        row = dict(id='bound.existing', provider_id='bound', display_name='Bound',
-                   protocol='antigravity-cli', command='agy', credential_kind='file',
-                   credential_file='/fixture/oauth', model='existing', provider_timeout_s=824.5)
-        def integration(name):
-            return dict(
-                id=name,
-                display_name=name,
-                protocol="antigravity-cli",
-                command="agy",
-                credential_kind="file",
-                credential_file="/fixture/oauth",
-                provider_timeout_s=824.5,
-                origin="runtime_config",
-                setup_support="new_connection",
-            )
-        inventory = dict(runtimes=[row], integrations=[integration('bound'), integration('unbound')])
-        with patch.object(SETUP, 'official_client_path', return_value=None):
-            sources = SETUP.connection_sources('/fixture/masc', inventory)
-        for provider_id in ['bound', 'unbound']:
-            source = next(row for row in sources if row['provider_id'] == provider_id)
-            self.assertEqual(source['provider_timeout_s'], 824.5)
 
     def test_prepared_implicit_native_home_retains_selected_provider(self):
         source = dict(choice='codex', command='codex', account_home=None, credential_kind='none',
@@ -904,7 +802,8 @@ class RuntimeSetupAdapter(unittest.TestCase):
                 patch.object(SETUP, 'pick', side_effect=[[0], [1]]), \
                 patch.object(SETUP, 'configure_many', side_effect=SETUP.SetupError('receipt lost')), \
                 contextlib.redirect_stderr(io.StringIO()):
-            credentials.register_account_reference(str(key))
+            info = key.lstat()
+            credentials.pending[str(key)] = (info.st_dev, info.st_ino)
             SETUP.wizard_with_credentials('/fixture/masc', self.base, 10, credentials)
         self.assertTrue(key.exists())
 
@@ -1911,13 +1810,6 @@ class InstalledModelCatalog(unittest.TestCase):
 
 @unittest.skipUnless(BINARY, 'actual binary is supplied by targeted CI')
 class CompiledRuntimeSetup(unittest.TestCase):
-    def test_native_fractional_identity_survives_json_transport(self):
-        selected = dict(spec('antigravity'), timeout_s=824.844977148233)
-        first = SETUP.render(selected, BINARY)
-        second = SETUP.render(dict(selected, timeout_s=824.8449771482331), BINARY)
-        self.assertEqual(first, second)
-        self.assertIn(b'operator/model-exact', first[1])
-
     def test_a_credential_file_spec_lands_in_the_binding_credentials_table(self):
         import tomllib
         configured = dict(spec('messages'), credential_file='/private/saved-key')
@@ -1942,66 +1834,6 @@ class CompiledRuntimeSetup(unittest.TestCase):
                 with self.assertRaisesRegex(SETUP.SetupError, 'Configuration changed'):
                     SETUP.configure_many(BINARY, base, [spec()], expected_revision=original_selection['setup_revision'])
                 self.assertEqual(before, runtime.read_bytes())
-
-    def test_saved_antigravity_native_clone_reuses_selected_sibling_and_custom_timeout(self):
-        import base64
-        with tempfile.TemporaryDirectory(prefix='saved-antigravity-boundary-') as tmp:
-            base = Path(tmp).resolve()
-            config = base / '.masc/config'
-            config.mkdir(parents=True)
-            original = base / 'saved-oauth'
-            def encode(value):
-                return base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip("=")
-            original.write_text(json.dumps(dict(auth_method='synthetic-oauth',
-                token=dict(access_token='fixture', token_type='Bearer', refresh_token='fixture', expiry='2000-01-01T00:00:00Z'),
-                id_token=encode(dict(alg='RS256')) + '.' + encode(dict(iss='https://accounts.google.com',
-                    sub='saved-antigravity-fixture', email='saved-antigravity-fixture@example.test',
-                    aud='synthetic-client')) + '.synthetic-signature')))
-            original.chmod(0o600)
-            client = base / 'agy-fixture'
-            catalog = dict(status='SUCCESS', num_turns=0, usage=dict(total_tokens=0),
-                           command=dict(name='models', data=dict(models=[dict(id='existing', label='Existing'),
-                                                                      dict(id='new-model', label='New model')])))
-            client.write_text('#!' + sys.executable + '\nimport json,sys\nassert sys.argv[-1] == "models"\nprint(' + repr(json.dumps(catalog)) + ')\n')
-            client.chmod(0o700)
-            def provider_text(name):
-                return (
-                    "[providers." + name + ']\nprotocol = "antigravity-cli"\n'
-                    "command = " + json.dumps(str(client)) + "\ntimeout-s = 824.5\n"
-                    "[providers." + name + '.credentials]\ntype = "file"\npath = ' + json.dumps(str(original)) + "\n"
-                )
-            (config / 'runtime.toml').write_text('[runtime]\ndefault = "selected.existing"\n'
-                + provider_text('selected') + provider_text('sibling')
-                + '[models.existing]\napi-name = "existing"\nmax-context = 8192\ntools-support = true\n'
-                  '[selected.existing]\nwizard-default = true\n[sibling.existing]\nwizard-default = true\n')
-            real_run = subprocess.run
-            clones = []
-            def record_native(argv, **kwargs):
-                response = real_run(argv, **kwargs)
-                if argv[1] == 'runtime-antigravity-account' and response.returncode == 0:
-                    clones.append(json.loads(response.stdout)['credential_file'])
-                return response
-            env = {key: value for key, value in os.environ.items() if not key.startswith(('MASC_', 'AGENT_CORE_'))}
-            with patch.dict(os.environ, env, clear=True), SETUP.PendingCredentials(BINARY, base) as credentials, \
-                 patch.object(SETUP.subprocess, 'run', side_effect=record_native), \
-                 patch.object(SETUP, 'pick', side_effect=[[0], [1]]), \
-                 patch.object(SETUP, 'ask_text', return_value='8192'):
-                inventory = SETUP.configured_inventory(BINARY, base)
-                source = next(row for row in SETUP.connection_sources(BINARY, inventory) if row['provider_id'] == 'selected')
-                prepared = SETUP.prepare_connection(BINARY, source, credentials)
-                self.assertEqual(len(clones), 1)
-                self.assertNotEqual(clones[0], str(original), 'exercise the real native producer clone')
-                models, _ = SETUP.source_models(BINARY, prepared, 10)
-                self.assertIsNotNone(next(row for row in models if row['id'] == 'existing')['existing'])
-                runtime_id, selected = SETUP.resolve_model_spec(prepared, next(row for row in models if row['id'] == 'new-model'),
-                    10, binary=BINARY, base_path=base)
-                self.assertTrue(runtime_id.startswith('selected.'), 'exact sibling choice survives native resolution')
-                self.assertEqual(selected['credential_file'], str(original))
-                self.assertEqual(selected['timeout_s'], 824.5)
-                self.assertEqual(selected['existing_provider_id'], 'selected')
-                credentials.retain([selected])
-            self.assertTrue(original.exists())
-            self.assertFalse(Path(clones[0]).exists())
 
     def test_multiple_models_bind_imp_and_reselection_preserves_both_connections(self):
         import tomllib
@@ -2072,10 +1904,6 @@ class CompiledRuntimeSetup(unittest.TestCase):
                 config.mkdir(parents=True)
                 (config / 'runtime.toml').write_bytes((fixture / 'runtime.toml').read_bytes())
                 selected = spec(choice)
-                if choice == 'antigravity':
-                    token = base / 'credential-file'
-                    token.write_text('fixture-only-token')
-                    selected['credential_file'] = str(token)
                 env = {k: v for k, v in os.environ.items() if not k.startswith(('MASC_', 'AGENT_CORE_'))}
                 with patch.dict(os.environ, env, clear=True):
                     result = SETUP.configure(BINARY, base, selected)

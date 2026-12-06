@@ -80,13 +80,13 @@ val client_phase : t -> Runtime_official_client_mcp.phase
 
 val endpoint : t -> endpoint
 (** The single source of the bridge's URL and header. {!mcp_config_json}
-    builds from it, and so does any client that takes its MCP servers as typed
-    values. *)
+    writes it for agy, and any client that takes its MCP servers as typed
+    values builds from it. *)
 
-(** Remote-MCP configuration for Antigravity CLI: [url] and [headers] as
-    measured against 1.1.11. The returned JSON carries {!endpoint}, so it
-    contains the ephemeral capability and must not be logged or persisted
-    after the turn.
+(** Remote-MCP configuration agy reads from its [mcp_config.json]: [url] and
+    [headers] of the server named [server_name], as measured against 1.1.11.
+    The returned JSON carries the endpoint, so it contains the ephemeral
+    capability and must not be logged or persisted after the turn.
 
     No [tools.<name>.eager] map is emitted: agy 1.5.1+ keeps
     eager MCP tools smallest-first only up to ~62 KB and silently drops the
@@ -94,7 +94,7 @@ val endpoint : t -> endpoint
     as [Execute] and [Read]. Omitting [tools] puts every advertised tool on
     agy's lazy list, where the model reads its schema from the masc home's
     opened schema folder and invokes it through [call_mcp_tool]. *)
-val mcp_config_json : t -> Yojson.Safe.t
+val mcp_config_json : server_name:string -> endpoint -> Yojson.Safe.t
 
 module For_testing : sig
   type snapshot =

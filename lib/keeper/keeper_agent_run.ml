@@ -306,8 +306,8 @@ let prompt_context_presence_for_owner
   | Some assembly ->
     (match checkpoint_owner with
      | Some Runtime_execution.Official_client ->
-       (* All four official-client runtimes (Codex, Claude Code, Antigravity CLI,
-          ACP) run [Keeper_official_client_host.project_start_system] before
+       (* All three official-client runtimes (Codex, Claude Code, ACP) run
+          [Keeper_official_client_host.project_start_system] before
           [model_input_projection], moving [Completion_authority] and
           [Goals_awaiting_proof] out of the [System_context] carrier and into
           [start_context]/[turn_observation]. Match

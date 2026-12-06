@@ -173,30 +173,6 @@ let claude_error = function
   | Runtime_claude_code.Timeout _ -> Transient
   | Runtime_claude_code.Spawn_refused refusal -> spawn_refusal refusal
 
-let antigravity_error = function
-  | Runtime_antigravity.Invalid_config _ -> Configuration_refused
-  | Runtime_antigravity.Context_window_exceeded _ -> Input_refused Context_overflow
-  | Runtime_antigravity.Result_not_completed _ -> Output_unusable
-  (* The same request meets the same permission rules, so a retry ends on
-     the same refusal. *)
-  | Runtime_antigravity.Actions_denied _ -> Output_unusable
-  (* A counted breach is deterministic — the same turn re-kills — so the
-     workspace needs operator action, not a retry. A pressure refusal may
-     pass with the pressure, so it stays transient. *)
-  | Runtime_antigravity.Child_fd_ceiling_exceeded { count = None; _ } -> Transient
-  | Runtime_antigravity.Child_fd_ceiling_exceeded { count = Some _; _ } -> Configuration_refused
-  | Runtime_antigravity.Protocol_error _
-  | Runtime_antigravity.State_callback_failed _
-  | Runtime_antigravity.Turn_failed _
-  | Runtime_antigravity.Process_exited _
-  | Runtime_antigravity.Unhandled_exception _
-  | Runtime_antigravity.Timeout _
-  | Runtime_antigravity.Spawn_capacity_busy _ -> Transient
-  | Runtime_antigravity.Spawn_refused refusal -> spawn_refusal refusal
-  (* The client's own body limit, counted before the CLI started (#41906):
-     the same request meets the same limit. *)
-  | Runtime_antigravity.Message_over_client_limit _ -> Input_refused Request_body
-
 let cli_failure = function
   (* Not called before the time its provider stated. The same request may
      pass after it with nothing changed: the class the account's own rest
@@ -213,7 +189,6 @@ let cli_failure = function
      | Fusion_official_client.Codex_failure error -> codex_error error
      | Fusion_official_client.Claude_failure error
      | Fusion_official_client.Claude_admission_failure error -> claude_error error
-     | Fusion_official_client.Antigravity_failure error -> antigravity_error error
      | Fusion_official_client.Acp_failure (Runtime_acp_client.Invalid_config _) ->
        Configuration_refused
      | Fusion_official_client.Acp_failure (Runtime_acp_client.Spawn_refused refusal) ->

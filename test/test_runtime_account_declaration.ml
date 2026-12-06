@@ -32,16 +32,6 @@ protocol = "codex-app-server"
 command = "codex"
 account-home = "/home/op/.codex-account1"
 
-[providers.antigravity_subscription]
-display-name = "Antigravity"
-protocol = "antigravity-cli"
-command = "agy"
-timeout-s = 180.0
-
-[providers.antigravity_subscription.credentials]
-type = "file"
-path = "~/.gemini/antigravity-cli/antigravity-oauth-token"
-
 [providers.ollama]
 display-name = "Local Ollama"
 protocol = "ollama-http"
@@ -81,8 +71,6 @@ price-input = 0.075
 
 [codex_acct1."gpt-5.6"]
 
-[antigravity_subscription.flash]
-
 [ollama.local-model]
 
 [fusion]
@@ -94,7 +82,6 @@ let home_dir = "/home/op"
 let inherited_home = function
   | D.Codex -> Some "/home/op/.codex"
   | D.Claude_code -> Some "/home/op/.claude"
-  | D.Antigravity -> None
 
 let parsed text =
   match D.parse text with
@@ -132,8 +119,7 @@ let toml_string text path =
 let test_bases_are_the_signed_in_clients () =
   let t = parsed fixture in
   Alcotest.(check (list string)) "supported account-copy clients in file order, HTTP left out"
-    [ "claude_code"; "claude_bare"; "codex_subscription"; "codex_acct1"
-    ; "antigravity_subscription" ]
+    [ "claude_code"; "claude_bare"; "codex_subscription"; "codex_acct1" ]
     (List.map (fun (b : D.base) -> b.id) (D.bases t));
   Alcotest.(check string) "a provider without a name shows its id" "claude_bare"
     (base_named t "claude_bare").display_name;
@@ -187,22 +173,6 @@ let test_claude_copy_keeps_the_command () =
      | Error detail -> Alcotest.failf "copy does not materialize: %s" detail)
   | bindings -> Alcotest.failf "expected one binding, got %d" (List.length bindings)
 
-let test_antigravity_copy_reads_the_new_oauth_file () =
-  let t = parsed fixture in
-  let text =
-    declared t ~base:"antigravity_subscription" ~id:"agy_second"
-      ~location:"/home/op/.masc/antigravity/second/oauth-token"
-  in
-  Alcotest.(check (option string)) "credentials point at the new file"
-    (Some "/home/op/.masc/antigravity/second/oauth-token")
-    (toml_string text [ "providers"; "agy_second"; "credentials"; "path" ]);
-  Alcotest.(check (option string)) "no account-home on Antigravity" None
-    (toml_string text [ "providers"; "agy_second"; "account-home" ]);
-  let config = config_of text in
-  Alcotest.(check (list string)) "the base's model is bound" [ "flash" ]
-    (List.map (fun (b : Runtime_schema.binding) -> b.model_id)
-       (bindings_of config "agy_second"))
-
 let test_refusals () =
   let t = parsed fixture in
   let declare ?(home_dir = home_dir) base id location =
@@ -220,12 +190,6 @@ let test_refusals () =
   (match declare "codex_subscription" "codex_3" "/home/op/.codex-account1" with
    | Error (D.Location_taken { provider = "codex_acct1"; _ }) -> ()
    | _ -> Alcotest.fail "a home another Codex provider signs in at is refused");
-  (match
-     declare "antigravity_subscription" "agy_3"
-       "/home/op/.gemini/antigravity-cli/antigravity-oauth-token"
-   with
-   | Error (D.Location_taken { provider = "antigravity_subscription"; _ }) -> ()
-   | _ -> Alcotest.fail "the base's ~/ OAuth file, written out, is refused");
   (match declare "codex_subscription" "codex_3" "/home/op/.codex-account1/" with
    | Error (D.Location_taken { provider = "codex_acct1"; _ }) -> ()
    | _ -> Alcotest.fail "the same home with a trailing slash is refused");
@@ -265,14 +229,7 @@ let test_copied_numbers_keep_their_value () =
   in
   Alcotest.(check (option (float 0.))) "price-input is copied exactly" (Some 0.075)
     (Otoml.find_opt codex (fun v -> Otoml.get_float ~strict:true v)
-       [ "codex_2"; "gpt-5.6"; "price-input" ]);
-  let agy =
-    toml_of
-      (declared t ~base:"antigravity_subscription" ~id:"agy_2" ~location:"/home/op/.a2")
-  in
-  Alcotest.(check (option (float 0.))) "timeout-s stays the float 180.0" (Some 180.0)
-    (Otoml.find_opt agy (fun v -> Otoml.get_float ~strict:true v)
-       [ "providers"; "agy_2"; "timeout-s" ])
+       [ "codex_2"; "gpt-5.6"; "price-input" ])
 
 let test_shared_model_set_account_copy () =
   let source =
@@ -553,46 +510,6 @@ max-context = 272000
     | Error (D.Invalid_location _) -> ()
     | Ok _ | Error _ -> Alcotest.fail "a link that leads to itself is refused")
 
-(* Antigravity signs in with a file, and a file has as many names as it has
-   hard links. *)
-let test_an_oauth_file_by_any_name () =
-  with_temp_dir (fun path ->
-    let write name =
-      Out_channel.with_open_bin (path name) (fun out ->
-        Out_channel.output_string out "token")
-    in
-    write "oauth-a";
-    write "oauth-copy";
-    Unix.link (path "oauth-a") (path "oauth-b");
-    Unix.symlink (path "oauth-a") (path "oauth-link");
-    let t =
-      parsed
-        (Printf.sprintf
-           {|[providers.agy]
-protocol = "antigravity-cli"
-command = "agy"
-timeout-s = 180.0
-
-[providers.agy.credentials]
-type = "file"
-path = "%s"
-
-[models.flash]
-api-name = "gemini-3.7-flash-high"
-max-context = 1000000
-
-[agy.flash]
-|}
-           (path "oauth-a"))
-    in
-    let taken_by = signed_in_by t ~base:"agy" in
-    check_signed_in "a hard link to the file" (Ok (Some "agy"))
-      (taken_by (path "oauth-b"));
-    check_signed_in "a link to the file" (Ok (Some "agy"))
-      (taken_by (path "oauth-link"));
-    check_signed_in "another file with the same bytes" (Ok None)
-      (taken_by (path "oauth-copy")))
-
 let () =
   Alcotest.run "runtime_account_declaration"
     [ ( "declare"
@@ -602,15 +519,11 @@ let () =
             test_codex_copy_signs_in_at_the_new_home
         ; Alcotest.test_case "claude copy keeps the command" `Quick
             test_claude_copy_keeps_the_command
-        ; Alcotest.test_case "antigravity copy reads the new oauth file" `Quick
-            test_antigravity_copy_reads_the_new_oauth_file
         ; Alcotest.test_case "refusals" `Quick test_refusals
         ; Alcotest.test_case "one directory by any spelling" `Quick
             test_one_directory_by_any_spelling
         ; Alcotest.test_case "a home that does not exist yet" `Quick
             test_a_home_that_does_not_exist_yet
-        ; Alcotest.test_case "an oauth file by any name" `Quick
-            test_an_oauth_file_by_any_name
         ; Alcotest.test_case "copied numbers keep their value" `Quick
             test_copied_numbers_keep_their_value
         ; Alcotest.test_case "shared model set account copy" `Quick

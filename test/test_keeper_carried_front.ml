@@ -367,17 +367,6 @@ let test_the_composer_is_read_from_the_execution_kind () =
   check composer_t "codex hands over its own list" Front.Hands_over_its_own_list
     (Front.composer_of_execution
        (Runtime_execution.Codex_app_server { cli_path = "codex"; account_home = Masc_test_deps.codex_account (); model = None; timeout_s = 1. }));
-  check composer_t "antigravity hands over its own list" Front.Hands_over_its_own_list
-    (Front.composer_of_execution
-       (Runtime_execution.Antigravity_cli
-          { cli_path = "antigravity"
-          ; model = "m"
-          ; agent = None
-          ; effort = None
-          ; oauth_source = "env"
-          ; timeout_s = 1.
-          ; add_dirs = []
-          }));
   check composer_t "not in the catalog" Front.Not_materialized (Front.composer_of_runtime None)
 ;;
 

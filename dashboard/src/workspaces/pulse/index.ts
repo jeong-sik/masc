@@ -518,32 +518,52 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
         </div>
       `
     }
+    const renderRuntimeTile = (rt: (typeof runtimeUsage.items)[number]) => html`
+      <button
+        key=${rt.key}
+        type="button"
+        class="pulse-rt-tile"
+        data-testid=${`pulse-rt-tile-${rt.providerId}`}
+        title=${`${rt.name} · ${rt.primaryBadge} · ${rt.detailText}`}
+        onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}
+      >
+        <div class="pulse-rt-head">
+          <span class="pulse-rt-name">${rt.name}</span>
+          <span class="pulse-pill" data-tone=${rt.tone}>${rt.primaryBadge}</span>
+        </div>
+        ${rt.usagePct !== null && html`
+          <progress
+            class="pulse-rt-bar"
+            data-tone=${rt.barTone}
+            max="100"
+            value=${rt.usagePct}
+          />
+        `}
+        <span class="pulse-rt-meta">${rt.detailText}</span>
+      </button>
+    `
+    const measuredItems = runtimeUsage.items.filter((rt) => rt.primaryBadge !== '잔액 미확인')
+    const unmeasuredItems = runtimeUsage.items.filter((rt) => rt.primaryBadge === '잔액 미확인')
+    if (measuredItems.length > 0 && unmeasuredItems.length > 2) {
+      return html`
+        <div class="pulse-rt-grid">
+          ${measuredItems.map(renderRuntimeTile)}
+        </div>
+        <details class="ap-disclosure pulse-rt-unmeasured" data-testid="pulse-rt-unmeasured-disclosure">
+          <summary class="ap-disclosure-trigger">
+            <span>잔액 미확인 런타임 ${unmeasuredItems.length}개 보기</span>
+          </summary>
+          <div class="ap-disclosure-body">
+            <div class="pulse-rt-grid">
+              ${unmeasuredItems.map(renderRuntimeTile)}
+            </div>
+          </div>
+        </details>
+      `
+    }
     return html`
       <div class="pulse-rt-grid">
-        ${runtimeUsage.items.map((rt) => html`
-          <button
-            key=${rt.key}
-            type="button"
-            class="pulse-rt-tile"
-            data-testid=${`pulse-rt-tile-${rt.providerId}`}
-            title=${`${rt.name} · ${rt.primaryBadge} · ${rt.detailText}`}
-            onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}
-          >
-            <div class="pulse-rt-head">
-              <span class="pulse-rt-name">${rt.name}</span>
-              <span class="pulse-pill" data-tone=${rt.tone}>${rt.primaryBadge}</span>
-            </div>
-            ${rt.usagePct !== null && html`
-              <progress
-                class="pulse-rt-bar"
-                data-tone=${rt.barTone}
-                max="100"
-                value=${rt.usagePct}
-              />
-            `}
-            <span class="pulse-rt-meta">${rt.detailText}</span>
-          </button>
-        `)}
+        ${runtimeUsage.items.map(renderRuntimeTile)}
       </div>
     `
   }

@@ -951,7 +951,7 @@ describe('PulseWorkspace DOM Integration', () => {
             {
               scope: 'provider:openrouter',
               credential_source: { kind: 'env', name: 'OPENROUTER_API_KEY' },
-              runtime_ids: ['openrouter.claude'],
+              runtime_ids: ['openrouter.claude'] as const,
               scope_id: 'scope-openrouter',
               credential_state: 'configured',
               providers: [{ id: 'openrouter', display_name: 'OpenRouter' }],
@@ -1738,5 +1738,73 @@ describe('PulseWorkspace DOM Integration', () => {
       expect(alerts.some((t) => t.includes('Candle 조회 실패'))).toBe(true)
     })
     expect(view.container.textContent).not.toContain('등록된 Keeper 없음')
+  })
+
+  it('folds unmeasured usable runtimes behind a collapsed disclosure when more than two lack balance data and keeps zero inline style', async () => {
+    authSession.value = makeSignedInSession({ accountId: 'acc-pulse-fold', role: 'admin' })
+    const now = Math.floor(Date.now() / 1000)
+    const accounts = [
+      {
+        scope: 'provider:openrouter',
+        scope_id: 'scope-openrouter',
+        credential_source: { kind: 'env' as const, name: 'OPENROUTER_API_KEY' },
+        runtime_ids: ['openrouter.claude'] as const,
+        credential_state: 'configured' as const,
+        providers: [{ id: 'openrouter', display_name: 'OpenRouter' }],
+        state: 'reported' as const,
+        windows: [{
+          limit_id: null,
+          window: { kind: 'provider_label' as const, label: 'account credit balance' },
+          utilization: { unit: 'credit_balance' as const, currency: 'USD', total: 100, remaining: 80 },
+          resets_at: null,
+          observed_at: now - 30,
+          source: 'openrouter.credits',
+          role: 'counts_other_use' as const,
+        }],
+      },
+      ...['openai', 'anthropic', 'google', 'groq'].map((id) => ({
+        scope: `provider:${id}`,
+        scope_id: `scope-${id}`,
+        credential_source: { kind: 'provider_row' as const, provider: id },
+        runtime_ids: [`${id}.default`] as const,
+        credential_state: 'configured' as const,
+        providers: [{ id, display_name: id.toUpperCase() }],
+        state: 'not_reported_since_start' as const,
+        windows: [],
+      })),
+    ]
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const json = (data: unknown) => new Response(JSON.stringify(data), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+      if (url.includes('/api/v1/runtime/resolved')) {
+        return json(resolvedFor(accountsOf(accounts)))
+      }
+      if (url.includes('/api/v1/runtime/accounts')) {
+        return json({
+          generated_at_iso: '2026-12-03T00:00:00Z',
+          source: 'runtime.toml',
+          provider_usage_windows_since: now - 3600,
+          provider_usage_windows: accounts,
+        })
+      }
+      return json({ keepers: [], points: [], tree: [], posts: [], pending: [], asks: [] })
+    }))
+
+    const view = render(html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    await waitFor(() => {
+      const disclosure = view.container.querySelector<HTMLDetailsElement>('[data-testid="pulse-rt-unmeasured-disclosure"]')
+      expect(disclosure).not.toBeNull()
+      expect(disclosure?.open).toBe(false)
+      expect(disclosure?.querySelector('summary')?.textContent).toContain('잔액 미확인 런타임 4개 보기')
+      expect(view.container.querySelector('[data-testid="pulse-rt-tile-openrouter"]')).not.toBeNull()
+    })
+
+    const inlineStyled = Array.from(view.container.querySelectorAll('[style]')).filter(
+      (el) => !el.closest('.uplot-mount'),
+    )
+    expect(inlineStyled).toHaveLength(0)
   })
 })

@@ -110,9 +110,11 @@ let permission_set_id = function
 
 let equal a b =
   match a, b with
-  | Created a, Created b | Revised a, Revised b ->
-    Permission_set_id.equal a.permission_set_id b.permission_set_id
-    && definition_equal a.definition b.definition
+  | ( Created { permission_set_id = id_a; definition = definition_a }
+    , Created { permission_set_id = id_b; definition = definition_b } )
+  | ( Revised { permission_set_id = id_a; definition = definition_a }
+    , Revised { permission_set_id = id_b; definition = definition_b } ) ->
+    Permission_set_id.equal id_a id_b && definition_equal definition_a definition_b
   | Deleted a, Deleted b -> Permission_set_id.equal a.permission_set_id b.permission_set_id
   | Created _, (Revised _ | Deleted _)
   | Revised _, (Created _ | Deleted _)

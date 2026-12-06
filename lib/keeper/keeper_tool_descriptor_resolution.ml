@@ -131,16 +131,18 @@ let resolve_call_name ~tool_name =
      | None -> No_descriptor)
 ;;
 
+let prepare_model_name_call ~tool_name descriptor ~input =
+  prepare_model_input_for_descriptor
+    ~tool_name:(Tool_transport_prefix.strip tool_name)
+    descriptor
+    ~input
+  |> Result.map (fun prepared_input -> descriptor, prepared_input)
+;;
+
 let validated_descriptor_and_input_for_tool_call ~tool_name ~input =
   match resolve_call_name ~tool_name with
   | Model_name descriptor ->
-    Some
-      (Result.map
-         (fun prepared_input -> descriptor, prepared_input)
-         (prepare_model_input_for_descriptor
-            ~tool_name:(Tool_transport_prefix.strip tool_name)
-            descriptor
-            ~input))
+    Some (prepare_model_name_call ~tool_name descriptor ~input)
   | Registered_name_not_shown_to_model _ | No_descriptor -> None
 ;;
 

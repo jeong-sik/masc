@@ -80,18 +80,22 @@ let frozen_surface_admission_error_to_execution error =
     data
 ;;
 
-(* A name that belongs to a descriptor but that the model is never offered:
-   the internal name behind a public one, or an operator-only name. The
+(* A name that belongs to a descriptor but that the model is not offered: the
+   internal name behind a public one, an operator-only name, a transport
+   alias, or a name of a descriptor whose model schema has errors. The
    Compatibility name entry refuses it, as the frozen entry refuses a name
-   outside its surface. *)
+   outside its surface. [model_names] are the names under which the model is
+   offered this descriptor; the list is empty when it is never offered. *)
 type model_name_refusal =
   | Descriptor_name_not_shown_to_model of
       { requested_tool : string
       ; descriptor_id : string
+      ; model_names : string list
       }
 
 let model_name_refusal_to_execution
-      (Descriptor_name_not_shown_to_model { requested_tool; descriptor_id })
+      (Descriptor_name_not_shown_to_model
+         { requested_tool; descriptor_id; model_names })
   =
   let data =
     `Assoc
@@ -99,10 +103,12 @@ let model_name_refusal_to_execution
       ; "error", `String "tool_name_not_shown_to_model"
       ; "tool", `String requested_tool
       ; "descriptor_id", `String descriptor_id
+      ; "model_names", `List (List.map (fun name -> `String name) model_names)
       ; ( "detail"
         , `String
-            "This name belongs to a Keeper tool, but the model is never offered \
-             it. Call the tool by the name in the tool list." )
+            "This name belongs to a Keeper tool descriptor, but the model is not \
+             offered the descriptor under this name. model_names lists the names \
+             it is offered under, and is empty when it is never offered." )
       ]
   in
   Keeper_tool_execution.failure_data
@@ -416,30 +422,33 @@ type name_entry_call =
   | No_descriptor_call
 
 let resolve_name_entry_call capability_authority ~name ~args =
-  let prepare ~tool_name descriptor =
-    Descriptor_call
-      (Keeper_tool_descriptor_resolution.prepare_model_input_for_descriptor
-         ~tool_name
-         descriptor
-         ~input:args
-       |> Result.map (fun input -> descriptor, input))
-  in
   match capability_authority with
   | Keeper_tool_runtime.Compatibility_meta ->
     (match Keeper_tool_descriptor_resolution.resolve_call_name ~tool_name:name with
      | Keeper_tool_descriptor_resolution.Model_name descriptor ->
-       prepare ~tool_name:(Tool_transport_prefix.strip name) descriptor
+       Descriptor_call
+         (Keeper_tool_descriptor_resolution.prepare_model_name_call
+            ~tool_name:name
+            descriptor
+            ~input:args)
      | Keeper_tool_descriptor_resolution.Registered_name_not_shown_to_model
          descriptor ->
        Name_not_shown_to_model
          (Descriptor_name_not_shown_to_model
             { requested_tool = name
             ; descriptor_id = descriptor.Keeper_tool_descriptor.id
+            ; model_names = Keeper_tool_descriptor.keeper_model_names descriptor
             })
      | Keeper_tool_descriptor_resolution.No_descriptor -> No_descriptor_call)
   | Keeper_tool_runtime.Frozen_surface surface ->
     (match Keeper_capability_surface.find_descriptor_by_name surface name with
-     | Some descriptor -> prepare ~tool_name:name descriptor
+     | Some descriptor ->
+       Descriptor_call
+         (Keeper_tool_descriptor_resolution.prepare_model_input_for_descriptor
+            ~tool_name:name
+            descriptor
+            ~input:args
+          |> Result.map (fun input -> descriptor, input))
      | None -> No_descriptor_call)
 ;;
 

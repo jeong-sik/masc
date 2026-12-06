@@ -6256,7 +6256,7 @@ let test_compat_name_entry_refuses_names_the_model_never_sees () =
   with_exec_fixture ~always_allow:true "compat-name-entry-not-shown"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
        List.iter
-         (fun name ->
+         (fun (name, expected_model_names) ->
             let result =
               KET.Compatibility.execute_keeper_tool_call_with_outcome
                 ~config
@@ -6278,8 +6278,11 @@ let test_compat_name_entry_refuses_names_the_model_never_sees () =
             check string (name ^ " names the tool") name
               (data |> member "tool" |> to_string);
             check bool (name ^ " names its descriptor") true
-              (String.length (data |> member "descriptor_id" |> to_string) > 0))
-         [ "tool_read_file"; "masc_status"; "masc_tasks" ])
+              (String.length (data |> member "descriptor_id" |> to_string) > 0);
+            check (list string) (name ^ " lists the names the model is offered")
+              expected_model_names
+              (data |> member "model_names" |> to_list |> List.map to_string))
+         [ "tool_read_file", [ "Read" ]; "masc_status", []; "masc_tasks", [] ])
 
 let validation_passes ~tool =
   List.fold_left
@@ -6322,7 +6325,8 @@ let test_compat_bundle_checks_a_call_once () =
     "compat-bundle-checks-once"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
        let path = playground_file ~config ~meta "checked-once.txt" in
-       write_file path "one check";
+       let file_text = "one check" in
+       write_file path file_text;
        let bundle =
          Masc.Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
            ~config
@@ -6339,7 +6343,11 @@ let test_compat_bundle_checks_a_call_once () =
        in
        let before = validation_passes ~tool:"tool_read_file" in
        (match Agent_core.Tool.execute read (`Assoc [ "file_path", `String path ]) with
-        | Ok _ | Error _ -> ());
+        | Ok output ->
+          check bool "the Read call returns the file" true
+            (String_util.contains_substring output.Agent_core.Types.content file_text)
+        | Error error ->
+          failf "the Read call failed: %s" error.Agent_core.Types.message);
        check_one_more_validation_pass ~tool:"tool_read_file" ~before)
 
 let test_frozen_surface_direct_dispatch_accepts_included_exact_descriptor () =

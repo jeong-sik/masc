@@ -159,7 +159,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 
 - `Keeper_event_queue` 머리 주석: enqueue 는 Event Layer 동작이고, dedup·urgency 는 enqueue 를 늦추지 않는다. Keeper 마다의 wakeup atomic 이 heartbeat sleep 을 끊는다.
 - `Keeper_keepalive_signal.wakeup_keeper ?stimulus` 는 입력을 먼저 durable 하게 적고 깨운다.
-- `specs/keeper-state-machine/KeeperReactionQueue.tla` 의 SafetyInvariant 가 이 계약을 모델링한다.
+- `proofs/keeper_scheduling/KeeperSchedulingLaws.v` 의 `krq_safety_invariant_unbounded` 가 이 계약을 무경계로 증명한다.
 - urgency(`Immediate | Normal | Low`)는 큐 안 순서만 정한다.
 - 예외가 하나 있다. Board 읽기가 잠깐 실패하면 `retain_unavailable_board_routing`(`keeper_keepalive_signal.ml`)이 `Board_routing_pending` 행을 깨우지 않고 넣는다. `board_routing_pending_stimulus` 의 문서 주석이 「This creates no wake or model input」이라고 적는다. 사이클이 읽을 때 경로를 다시 정한다. `Carry` 의 선례다.
 
@@ -278,7 +278,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 
 **선행 조건.**
 - 출처가 다른 채팅을 봉투째 한 턴에 넣는 일(묶음 RFC §4.2·§4.3)이 먼저다. 출처는 지금 `select` 가 묶는 기준(답할 곳·보낸 쪽·지시·화면)이다.
-- 지금 `select` 는 같은 출처의 연속 구간만 묶는다. 틱만 넣으면 출처 수만큼 경계마다 턴이 이어진다(§5.3 `-claim-one-source-buggy`). 턴 수는 줄지 않고 지연만 는다.
+- 지금 `select` 는 같은 출처의 연속 구간만 묶는다. 틱만 넣으면 출처 수만큼 경계마다 턴이 이어진다(§5.3 `bug_krq_claim_one_source_and_one_turn_per_tick`). 턴 수는 줄지 않고 지연만 는다.
 
 ### 4.4 주기와 하나로
 
@@ -322,9 +322,9 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
   - Keeper 설정의 쉬는 간격 덮어쓰기: 운영자가 선언한 값이다. `activation_mode` 처럼 저장한다.
 - 틱 경계는 시계와 설정에서 계산한다. 쉬는 간격이 지금 몇 단계인지는 프로세스 메모리에만 둔다. 재시작하면 시작값부터 다시 센다.
 
-## 5. 불변식과 TLA+
+## 5. 불변식과 Rocq 증명
 
-spec 은 `specs/keeper-state-machine/KeeperReactionQueue.tla` 와 cfg 열한 개다(§8).
+형식 모델과 증명은 `proofs/keeper_scheduling/KeeperSchedulingLaws.v`(Section 2e)에 있으며 `bash proofs/verify.sh`로 검증한다(§8).
 
 ### 5.1 모델
 
@@ -332,7 +332,7 @@ spec 은 `specs/keeper-state-machine/KeeperReactionQueue.tla` 와 cfg 열한 개
   - `Now`: 넣을 때 깨운다.
   - `At_tick`: 다음 틱 경계에서 깨운다. 그때 기다리던 `At_tick` 입력을 모두 한 번에 깨운다.
   - `Carry`: 깨우지 않는다.
-- 입력마다 출처(`source`)가 있다. 출처는 지금 `select` 가 묶음을 가르는 기준이다(묶음 RFC §2.2). 보낸 사람 종류(§3.4)와 다르다. 버그 cfg 둘만 출처를 쓴다.
+- 입력마다 출처(`source`)가 있다. 출처는 지금 `select` 가 묶음을 가르는 기준이다(묶음 RFC §2.2). 보낸 사람 종류(§3.4)와 다르다. `bug_krq_claim_one_source_and_one_turn_per_tick` 반례 정리만 출처를 쓴다.
 - 어느 까닭으로 열린 턴이든 기다리던 입력을 모두 가져간다.
 - 시간은 틱 경계로 센다. 턴 하나는 `TurnBound` 경계 안에 끝난다.
 - 쉬는 간격은 `Period` 경계를 넘지 않는다. `Period` 는 그 Keeper 의 상한(기본 2시간)이다.
@@ -354,50 +354,31 @@ spec 은 `specs/keeper-state-machine/KeeperReactionQueue.tla` 와 cfg 열한 개
 | `AtTickAgeBound` | `At_tick` 입력은 `max(1, TurnBound)` 보다 오래 기다리지 않는다. 입력 수와 출처 수에 상관없다 |
 | `CarryAgeBound` | `Carry` 입력은 간격의 상한과 턴 하나(`Period + TurnBound`)보다 오래 기다리지 않는다 |
 | `TurnHasCause` | 턴은 깨우기를 올린 입력이 있거나 주기 경계가 될 때만 열린다 |
-| `EveryInputReachesATurn` | 공정성 아래에서 기다리는 입력은 모두 턴에 실린다(활성) |
+| `CarryAgeBound`·진행 결합 | `krq_safety_invariant_unbounded`가 모든 대기 입력의 유한 나이 상한(`turn_bound`, `max(1, turn_bound)`, `period + turn_bound`)을 보존한다(별도 무한 트레이스 공정성 활성 정리는 미포함) |
 
 - 나이 상한 셋은 하나씩 낮추면 정상 모델에서도 깨진다. 상한이 실제로 닿는 값이라는 뜻이다.
 - `Carry` 의 상한이 「간격의 상한과 턴 하나」인 까닭: 주기 경계는 그 경계에서 연 턴이 끝날 때 채워진다. 그 턴이 입력을 가져간 직후 온 `Carry` 는 턴이 끝난 뒤 간격 하나를 더 기다린다.
-- 간격이 상한 아래에서 어떻게 바뀌든 이 식이 선다. TLC 는 사이클이 끝날 때마다 간격을 아무 값으로 바꿔 보며 확인했다.
+- 간격이 `1 <= interval <= period` 범위에서 어떻게 바뀌든, 임의의 `period >= 1`, `turn_bound >= 1`과 무경계 입력 수·출처 수에 대해 `krq_safety_invariant_unbounded`가 공리 없이 증명한다.
 
-### 5.3 일부러 심은 버그
+### 5.3 일부러 심은 결함과 반례 정리
 
-cfg 마다 버그 하나를 더한다. 버그 cfg 는 반드시 위반해야 한다.
+결함 동작마다 구성적 반례 정리로 안전성·나이 상한 위반을 증명한다.
 
-| cfg | 버그 | 깨지는 성질 |
+| 정리 | 결함 동작 | 깨지는 성질 |
 |---|---|---|
-| `-buggy` | 깨우기 신호를 소비하고 사이클을 열지 않는다(옛 spec 의 버그) | `RaisedRoutable` |
-| `-now-waits-for-boundary-buggy` | `Now` 입력이 깨우지 않고 경계를 기다린다 | `NowRoutable` |
-| `-claim-one-source-buggy` | 턴이 가장 오래된 입력과 출처가 같은 것만 가져간다 | `AtTickAgeBound` |
-| `-one-turn-per-tick-buggy` | 위와 같고, 남은 입력이 다음 경계까지 깨우기를 잃는다 | `RaisedRoutable` |
-| `-periodic-skips-carry-buggy` | 주기 사이클이 Carry 를 두고 턴 없이 경계를 쓴다 | `CarryAgeBound` |
-| `-turn-for-unraised-input-buggy` | 판정이 깨우기를 올리지 않은 입력에 턴을 연다 | `TurnHasCause` |
-| `-fair-periodic-skips-carry-buggy` | 주기 사이클이 매번 Carry 를 두고 Skip 한다 | `EveryInputReachesATurn` |
-| `-interval-past-cap-buggy` | 턴이 끝날 때 간격이 상한을 넘는다 | `CarryAgeBound` |
+| `bug_krq_missed_wake_and_now_waits_and_unraised_turn` | 깨우기 신호 유실 / `Now` 경계 대기 / 미상승 입력에 대한 턴 개시 | `RaisedRoutable`, `NowRoutable`, `TurnHasCause` |
+| `bug_krq_claim_one_source_and_one_turn_per_tick` | 가장 오래된 출처만 claim / 남은 입력의 깨우기까지 상실 | `AtTickAgeBound`, `RaisedRoutable` |
+| `bug_krq_periodic_skips_carry_and_interval_past_cap` | 주기 사이클이 `Carry`를 두고 경계 소비 / 턴 종료 시 간격이 `period` 초과 | `CarryAgeBound` |
 
-- `-claim-one-source-buggy` 는 §4.3 선행 조건의 근거다.
-  - 반례: `Carry` 입력(출처 1)과 `At_tick` 입력(출처 2)이 같이 기다린다.
-  - 경계 뒤의 턴이 출처 1 의 것만 가져간다.
-  - 다음 경계에서 `At_tick` 입력의 나이가 2 가 된다. 출처가 하나 늘 때마다 턴 하나씩 더 기다린다.
-- `-one-turn-per-tick-buggy` 는 「틱 하나에 턴 하나」를 같은 출처만 묶는 select 와 같이 둔 모양이다. 한 턴에 못 실은 입력을 다음 경계까지 아무도 맡지 않는다.
-- `-interval-past-cap-buggy` 는 §4.4 의 「상한에서 멈춘다」가 `Carry` 의 상한을 받친다는 근거다.
-  - 반례: 간격 1 로 연 주기 턴이 도는 동안 `Carry` 입력이 온다.
-  - 턴이 끝날 때 간격이 상한 3 을 넘어 4 가 된다. 다음 주기는 4 경계 뒤다.
-  - `Carry` 입력은 5 를 기다려 상한 4 를 넘는다.
+- `bug_krq_claim_one_source_and_one_turn_per_tick` 는 §4.3 선행 조건의 근거다.
+  - 반례: `Carry` 입력(출처 1)과 `At_tick` 입력(출처 2)이 같이 기다릴 때 경계 뒤 턴이 출처 1 만 가져가면 다음 경계에서 `At_tick` 입력의 나이가 `max(1, turn_bound)`를 넘는다.
+  - 남은 입력의 깨우기까지 버리면 한 턴에 못 실은 입력을 다음 경계까지 아무도 맡지 않는다.
+- `bug_krq_periodic_skips_carry_and_interval_past_cap` 는 §4.4 의 「상한에서 멈춘다」가 `Carry` 의 상한을 받친다는 근거다.
+  - 주기 사이클이 `Carry`를 남기고 경계를 소비하거나, 턴 종료 시 `interval > period`로 설정되면 `Carry` 대기 시간이 `period + turn_bound`를 넘는다.
 
-### 5.4 돌린 결과
+### 5.4 검증 결과
 
-TLC 1.8.0 으로 2026-11-22 에 돌렸다. 상수는 `MaxStimuli = 3`, `MaxTime = 8`, `Period = 3`, `TurnBound = 1`, `LastArrival = 7`, `Sources = {"s1", "s2"}` 다.
-
-| cfg | 결과 | 상태 수 |
-|---|---|---|
-| 기본 | 통과 | 177,801 |
-| `-long-turn`(`TurnBound = 2`) | 통과 | 345,487 |
-| `-fair`(`LastArrival = 3`, 활성) | 통과 | 55,784 |
-| 버그 cfg 여덟 | 모두 위반. 안전 일곱은 exit 12, 활성 하나는 exit 13 | |
-
-- 모델의 `Period = 3` 은 간격의 상한이 틱 3개라는 뜻이다. 운영 비율과 다르다. 기본 상한은 7,200초 ÷ 300초 = 24 틱이다. 나이 상한은 `Period`·`TurnBound` 로 적은 식이라, 비율이 달라도 같은 모양이다.
-- `-fair` 는 입력이 `LastArrival = 3` 까지만 온다. 가장 긴 기다림(`Period + TurnBound = 4`)이 마지막 경계 전에 끝나게 하려는 것이다.
+`bash proofs/verify.sh`(고정 `Coq 8.20.1` 컨테이너)가 `krq_safety_invariant_unbounded`와 위 반례 정리 3건이 모두 `Closed under the global context`(공리 0개)임을 확인한다. 임의의 자연수 `period >= 1`, `turn_bound >= 1`과 무경계 시각·입력·출처에 대해 성립한다.
 
 ### 5.5 구현이 지킬 것
 
@@ -410,8 +391,8 @@ TLC 1.8.0 으로 2026-11-22 에 돌렸다. 상수는 `MaxStimuli = 3`, `MaxTime 
 5. 주기 경계가 된 사이클은 Carry 가 기다리면 턴을 연다(`CarryAgeBound`).
    - 지금 판정은 scheduled-autonomous gate 가 꺼진 Keeper 의 주기 사이클을 `Scheduled_autonomous_disabled` 로 Skip 한다.
    - 그래도 `periodic_cadence_after_cycle` 은 주기 경계를 쓴다.
-   - 이대로 Carry 를 켜면, 그 Keeper 의 Carry 는 깨우기를 올린 입력이 올 때까지 실리지 않는다. `-periodic-skips-carry` 두 cfg 가 이 모양이다.
-6. 쉬는 간격은 상한을 넘지 않는다. 자는 Keeper 는 잠들 때 정한 간격보다 늦게 깨지 않는다(`CarryAgeBound`, `-interval-past-cap-buggy`).
+   - 이대로 Carry 를 켜면, 그 Keeper 의 Carry 는 깨우기를 올린 입력이 올 때까지 실리지 않는다(`bug_krq_periodic_skips_carry_and_interval_past_cap`의 첫째 반례).
+6. 쉬는 간격은 상한을 넘지 않는다. 자는 Keeper 는 잠들 때 정한 간격보다 늦게 깨지 않는다(`CarryAgeBound`, `bug_krq_periodic_skips_carry_and_interval_past_cap`의 둘째 반례).
    - 덮어쓰기로 상한을 낮추면, 그때 자던 잠은 옛 간격으로 끝날 수 있다. 그 잠 하나에서는 옛 상한이 `Period` 다.
 
 ### 5.6 모델 밖
@@ -453,7 +434,7 @@ TLC 1.8.0 으로 2026-11-22 에 돌렸다. 상수는 `MaxStimuli = 3`, `MaxTime 
 ## 8. 켜는 순서와 판정 기준
 
 **순서.**
-1. 깨우기 표를 `match` 로 바꾸고 `Now | At_tick | Carry` 를 넣는다. 그 값을 큐 행에 적는다(저장 형식 hard cut, 배포 안내에 Fresh state 항목을 둔다). 기본은 모두 `Now` 다(동작 변화 없음). 같은 단계에서 §5.5 의 1~5 를 코드에 넣는다. `pending_stimulus_remains` 는 깨우기를 올린 행만 세고, 주기 경계가 된 사이클은 `Carry` 가 있으면 gate 와 상관없이 턴을 연다. spec 은 `KeeperReactionQueue.tla` 를 따른다(§5).
+1. 깨우기 표를 `match` 로 바꾸고 `Now | At_tick | Carry` 를 넣는다. 그 값을 큐 행에 적는다(저장 형식 hard cut, 배포 안내에 Fresh state 항목을 둔다). 기본은 모두 `Now` 다(동작 변화 없음). 같은 단계에서 §5.5 의 1~5 를 코드에 넣는다. `pending_stimulus_remains` 는 깨우기를 올린 행만 세고, 주기 경계가 된 사이클은 `Carry` 가 있으면 gate 와 상관없이 턴을 연다. 불변식은 `proofs/keeper_scheduling/KeeperSchedulingLaws.v` 를 따른다(§5).
 2. Board 글·댓글과 작업 취소의 보낸 사람 종류를 만드는 쪽에서 등록부 일치로 읽는다(§3.4).
 3. 묶음 RFC §4.2·§4.3(봉투 묶음)을 구현한다.
 4. Librarian 컷을 설치하고 `librarian_memory` lane 을 켠다.

@@ -367,7 +367,7 @@ Agent Core 후보는 시도마다 한 번 `Keeper_carried_front.read_seed` 의 `
 
 각 시험은 옆 칸의 변형을 넣으면 실패해야 한다. 비용을 고정하는 시험(C-13, C-14, C-15)은 그 비용을 없애는 변형에서도 실패한다. 동작을 바꾸려면 이 RFC 부터 고친다.
 
-거절 사다리 자체를 다루는 TLA+ 모델은 없다. 가까운 모델은 `specs/bug-models/RetainedResultCarrier.tla` 하나다. carrier 걸음을 다룬다. L3 는 새 모델 하나를 더한다(§5.4).
+거절 사다리 자체를 다루는 형식 모델은 없다. 가까운 모델은 `proofs/keeper_scheduling/KeeperSchedulingLaws.v`의 retained-result carrier 증명(`rrc_no_lock_while_floor_fits_and_switch_before_shrink`, `rrc_step_conservation_and_run_termination`)이다. carrier 걸음을 다룬다. L3 는 새 모델 하나를 더한다(§5.4).
 
 ### 5.1 L1: 관측과 fixture
 

@@ -713,11 +713,21 @@ let by_address_text ~receipt_count ~tool_counts ~artifact_reader_available refer
    parses this one. Its length is measured with a planned marker, which is as
    long as the real one, so a form that is not shorter writes nothing. *)
 let switch_to_address carrier =
-  match Atomic.get carrier.carried, carrier.inline_context with
-  | Carried_by_address _, _ | Carried_inline, [] ->
+  let form =
+    match Atomic.get carrier.carried with
+    | Carried_inline -> Keeper_scheduling_laws.Cf_inline
+    | Carried_by_address _ -> Keeper_scheduling_laws.Cf_by_address
+  in
+  let has_entries =
+    match carrier.inline_context with
+    | [] -> false
+    | _ :: _ -> true
+  in
+  match Keeper_scheduling_laws.decide_carrier_switch form has_entries true with
+  | Keeper_scheduling_laws.Csd_unchanged ->
     Ok Keeper_memory_delivery_reprojection.Unchanged
-  | Carried_inline, (_ :: _ as inline_context) ->
-    let inline = String.concat "\n\n" inline_context in
+  | Keeper_scheduling_laws.Csd_reproject_to_address ->
+    let inline = String.concat "\n\n" carrier.inline_context in
     let* tool_names = List.fold_left (fun names entry ->
         let* names = names in
         let* name = tool_name_of entry in
@@ -728,17 +738,23 @@ let switch_to_address carrier =
     let* planned = Tool_output.make_artifact_ref ~sha256:planned_sha256
         ~bytes:(String.length inline) ~preview:carrier_preview ~mime:host_text_mime
       |> Result.map_error Tool_output.make_error_to_string in
-    if String.length (text planned) >= String.length inline
-    then Ok Keeper_memory_delivery_reprojection.Unchanged
-    else
-      let* stored = host_put carrier.carrier_store ~bytes:inline ~mime:host_text_mime in
-      let by_address =
-        Carried_by_address [text (Tool_output.with_preview stored carrier_preview)] in
-      (* The form only moves from Inline to By_address. A call that loses this
-         race finds the carrier already switched; the request it was refused
-         for carried Inline all the same, so its retry is shorter too. *)
-      match Atomic.compare_and_set carrier.carried Carried_inline by_address with
-      | true | false -> Ok Keeper_memory_delivery_reprojection.Reprojected
+    (match
+       Keeper_scheduling_laws.decide_carrier_switch
+         form
+         has_entries
+         (String.length (text planned) < String.length inline)
+     with
+     | Keeper_scheduling_laws.Csd_unchanged ->
+       Ok Keeper_memory_delivery_reprojection.Unchanged
+     | Keeper_scheduling_laws.Csd_reproject_to_address ->
+       let* stored = host_put carrier.carrier_store ~bytes:inline ~mime:host_text_mime in
+       let by_address =
+         Carried_by_address [text (Tool_output.with_preview stored carrier_preview)] in
+       (* The form only moves from Inline to By_address. A call that loses this
+          race finds the carrier already switched; the request it was refused
+          for carried Inline all the same, so its retry is shorter too. *)
+       match Atomic.compare_and_set carrier.carried Carried_inline by_address with
+       | true | false -> Ok Keeper_memory_delivery_reprojection.Reprojected)
 
 let carrier_reprojection carrier ~then_ ~refusal =
   match switch_to_address carrier with

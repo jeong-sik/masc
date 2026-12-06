@@ -337,38 +337,23 @@ hook은 typed 크기 거절에만 불린다. 거절 문장을 읽어 크기 거�
 - 이 RFC가 배포되기 전에는 #49698이 receipt 하나를 흉내 값 기준 약 36분의 1로 줄인다. 그 사이 다시 잠기면 11-07처럼 receipt를 옮긴다.
   - 배포 뒤 floor 거절로 이미 잠긴 Keeper는 `restart_fresh` 한 번이면 풀린다. 다음 run의 첫 요청이 넘치면 hook이 꼴을 바꾼다. receipt를 옮길 필요가 없다.
 
-## 10. TLA+ 모델
+## 10. Rocq 형식 모델과 추출 코드
 
-`specs/bug-models/RetainedResultCarrier.tla`
+`proofs/keeper_scheduling/KeeperSchedulingLaws.v`(Section 2b) 및 추출 모듈 `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}`
 
-- 요청 = 고정부 + history + 묶음이다. 묶음은 `Inline`이면 receipt 수 × `ReceiptBytes`, `By_address`면 `AddressBytes`다.
-- 정상(`Next`, 약한 공정성)
-  - 크기 거절이 오면, 아직 `Inline`이고 receipt가 있고 `By_address`가 엄격히 짧을 때 꼴을 바꾼다.
-  - 그렇지 않으면 history를 반으로 줄인다. history가 0이면 잠근다.
-  - run은 `Inline`으로 시작한다. 효과 뒤 크기 거절로 닫힌 run의 다음 run만, `By_address`가 엄격히 짧으면 `By_address`로 시작한다(§5.5). 고정부 크기는 run마다 `FixedSizes` 가운데 하나다.
-  - provider가 받은 요청에 턴의 도구 결과 `TurnBytes`가 더해져 창을 넘으면 효과 뒤 크기 거절이다(`RefuseAfterEffect`). hook을 부르지 않고 run이 끝난다. 세션 기록이 그 사실을 남기고, receipt가 하나 늘 수 있다.
-- 지키는 것
-  - 불변식 `NoLockWhileFloorFits`: 가장 작은 요청(history 0, 짧은 꼴)이 창을 넘을 때만 잠긴다.
-  - 불변식 `SwitchBeforeShrink`: 꼴을 바꿀 수 있는 동안에는 history를 줄이지 않는다.
-  - 성질 `RunEnds`: 모든 run이 끝난다. 받아들여지거나 floor에서 잠긴다.
-  - 성질 `ReceiptsLeaveOnlyOnAccept`: receipt는 provider가 받은 요청 뒤에만 준다. 결과를 버려서 자리를 만들지 않는다는 뜻이다. 효과 뒤 크기 거절도 run을 끝내지만 receipt를 줄이지 않는다.
-  - 성질 `SupersedingRunStartsShort`: 크기 거절로 닫힌 세션을 대신하는 run은 `By_address`가 엄격히 짧은 동안 `Inline`으로 시작하지 않는다. 이 성질은 `StartRun`의 시작 규칙 하나를 고정한다. 여러 걸음에서 나오는 결과가 아니라서, 이 성질을 시험하는 것은 buggy cfg 하나다.
-- 버그는 넷이다. 각각 `Next \/ 버그 동작`이다.
-  - `RefuseIgnoringCarrier`: 크기 거절이 history만 줄인다. 이 RFC 전의 동작이다.
-  - `ShrinkBeforeSwitch`: 꼴을 바꿀 수 있는데 history부터 줄인다. §11의 2(floor에서만 바꾸기)다.
-  - `SwitchBack`: hook이 꼴을 `Inline`으로 되돌린다.
-  - `StartInlineAfterClose`: 대신하는 run도 `Inline`으로 시작한다. §5.5 전의 동작이다.
-- 모델에 없는 것: typed가 아닌 거절(§7), Gate continuation의 resume 거절(§5.4), floor 거절 다음의 run(모델의 `locked`는 끝 상태다), 꼴 바꾸기 실패다.
-
-TLC 2026.04.09(rev 389440f, 로컬, `-workers 1`, 2026-11-28) 결과는 이렇다. cfg 다섯이 모두 `TurnBytes = 30`을 쓴다.
-
-| cfg | 결과 |
-|---|---|
-| `RetainedResultCarrier.cfg` | 상태 180개, 위반 없음(exit 0). 동작 7개를 모두 지난다. 고정부 98에서는 주소 floor도 넘쳐 잠긴다. 운영자 몫이라 불변식을 지킨다 |
-| `RetainedResultCarrier-buggy.cfg` | `NoLockWhileFloorFits` 위반(exit 12). 고정부 40, receipt 7개에서 잠긴다. 주소 floor(55)는 들어간다 |
-| `RetainedResultCarrier-shrink-first-buggy.cfg` | `SwitchBeforeShrink` 위반(exit 12) |
-| `RetainedResultCarrier-switch-back-buggy.cfg` | `RunEnds` 위반(exit 13). 두 꼴을 오가며 끝없이 거절된다 |
-| `RetainedResultCarrier-inline-after-close-buggy.cfg` | `SupersedingRunStartsShort` 위반(exit 13). receipt 2개를 실은 run이 효과 뒤 크기 거절로 닫히고, 다음 run이 `Inline`으로 시작한다 |
+- 요청 = 고정부 + history + 묶음이다. 묶음은 `Cf_inline`이면 receipt 수 × `rp_receipt_bytes`, `Cf_by_address`면 `rp_address_bytes`다.
+- 정상 전이(`rrc_step`)
+  - 크기 거절이 오면, 아직 `Cf_inline`이고 receipt가 있고 `Cf_by_address`가 엄격히 짧을 때(`decide_carrier_switch = Csd_reproject_to_address`) 꼴을 바꾼다.
+  - 그렇지 않으면 history를 반으로 줄인다(`Nat.div2`). history가 0이면 잠근다(`Rrc_locked`).
+  - run은 `Cf_inline`으로 시작한다. 효과 뒤 크기 거절로 닫힌 run의 다음 run만(`decide_initial_carrier_action true = Ica_switch_to_address`), `Cf_by_address`가 엄격히 짧으면 `Cf_by_address`로 시작한다(§5.5).
+  - provider가 받은 요청에 턴의 도구 결과 `rp_turn_bytes`가 더해져 창을 넘으면 효과 뒤 크기 거절(`Rrc_refuse_after_effect`)로 run을 닫고 `rrc_closed = true`를 기록한다.
+- 증명된 정리(`bash proofs/verify.sh`, 공리 0개, 임의의 자연수 매개변수)
+  - `decide_initial_carrier_action_laws`, `decide_carrier_switch_laws`: 추출된 초기 꼴·전환 판정 함수의 필요충분 조건.
+  - `rrc_no_lock_while_floor_fits_and_switch_before_shrink`: 가장 작은 요청(history 0, 짧은 꼴)이 창을 넘을 때만 잠기고(`NoLockWhileFloorFits`), 꼴을 바꿀 수 있는 동안에는 history를 줄이지 않으며(`SwitchBeforeShrink`), `Rrc_sending` 중 `Cf_by_address`는 항상 엄격히 짧은 경우에만 진입함을 귀납 불변식으로 증명한다.
+  - `rrc_step_conservation_and_run_termination`: receipt 감소는 `Rrc_accept`에서만 일어나고(`ReceiptsLeaveOnlyOnAccept`), 크기 거절 뒤 새 run은 짧은 동안 `Cf_by_address`로 시작하며(`SupersedingRunStartsShort`), 랭킹 함수 `rrc_sending_rank s = 2 * rrc_history s + (Cf_inline => 1 | Cf_by_address => 0)`의 엄격 감소로 모든 run이 종료함을 증명한다(`RunEnds`).
+  - `bug_rrc_ignore_carrier_and_shrink_first_violate_safety`: carrier 전환을 무시하거나 history를 먼저 줄이는 결함의 안전성 위반 반례.
+  - `bug_rrc_switch_back_and_inline_after_close_violate_properties`: `Cf_inline`으로 되돌리는 무한 왕복 결함과 닫힌 뒤 `Cf_inline` 시작 결함의 반례.
+- 모델에 없는 것: typed가 아닌 거절(§7), Gate continuation의 resume 거절(§5.4), floor 거절 다음의 run(모델의 `Rrc_locked`는 끝 상태다), 꼴 바꾸기 실패다.
 
 ## 11. 버린 방법
 

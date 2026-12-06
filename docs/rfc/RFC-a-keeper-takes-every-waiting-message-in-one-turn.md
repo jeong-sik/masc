@@ -208,7 +208,7 @@ related: ["0377", "backlog-never-preempts-a-running-turn", "arrived-stimuli-reac
      - 직전 줄과 운영자의 선택은 owner 메모리에만 둔다. 재시작하면 어느 줄도 차례를 빚지지 않는다. 이 값을 잃어도 durable 기록은 상하지 않는다.
      - 두 줄이 같이 기다리고 직전 줄이 없으면 채팅이 먼저다.
      - Maintenance 는 직전 줄을 바꾸지 않는다.
-   - §8 중 슬롯 배분은 `specs/bug-models/KeeperSlotAlternation.tla`(#55582)에서 모델링한다.
+   - §8 중 슬롯 배분 안전성과 교대 규칙은 `proofs/keeper_scheduling/KeeperSchedulingLaws.v`(`slot_selection_refines_pick_and_laws`, `ksa_alternation_and_operator_priority`, `ksa_bounded_event_and_chat_progress`)로 증명하고 추출 모듈 `Keeper_scheduling_laws`에 위임한다. `ksa_bounded_event_and_chat_progress`는 빈 슬롯에서의 존재적 1~3걸음 도달(이벤트 줄은 `ksa_operator_next = false` 조건)을 증명하며, 별도 무한 트레이스 공정성 활성 정리 및 chat-first 기아 사이클 정리는 미포함이다.
 4. **배달은 슬롯 밖에서 한다.** 실행의 종단 결과와 요청별 배달 의도를 같은 트랜잭션에 쓴다. 슬롯은 그때 놓는다. 배달은 그 기록을 읽어 따로 진행한다. 배달 결과는 셋으로 나눈다.
    - 보내지 않은 것이 확실하다(보내기 전 실패, 채널이 받기 전에 거절): 다시 보낸다. 모델은 다시 돌리지 않는다.
    - 받은 것이 확실하다: 끝난다.

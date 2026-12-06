@@ -67,6 +67,7 @@ let principal_of_auth_gate_caller (caller : Auth_gate.authenticated) =
     ~agent_name:(Server_auth_context.actor_of_principal caller.Auth_gate.principal)
     ~role:(Server_auth_context.effective_tool_role caller)
     ~pat_binding:caller.Auth_gate.pat_binding
+    ~narrowing:caller.Auth_gate.narrowing
     ~binding_id:(binding_id_of_caller caller)
 
 let mcp_profile_access = function

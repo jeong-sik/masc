@@ -123,9 +123,15 @@ let check_person_turn ~state ~turn_keeper ~scope ~keeper =
   | Some Authz_keeper_state.Operator | None -> false
   | Some (Authz_keeper_state.Person (owner, (_ : Authz_types.Keeper_id.t))) ->
     let owner_reads_state () =
-      Masc_domain.has_permission
-        (Auth_gate.role_of state (Authz_types.Principal.Human owner))
-        Masc_domain.CanReadState
+      let principal = Authz_types.Principal.Human owner in
+      match
+        Auth.check_permission
+          ~role:(Auth_gate.role_of state principal)
+          ~narrowing:(Auth.narrowing_of_principal state principal)
+          ~permission:Masc_domain.CanReadState
+      with
+      | Auth.Permission_allowed -> true
+      | Auth.Permission_outside_role | Auth.Permission_outside_set _ -> false
     in
     person_acts state owner
     &&

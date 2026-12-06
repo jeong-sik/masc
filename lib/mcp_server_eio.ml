@@ -174,23 +174,49 @@ let stdio_admission ~zone ~auth_token ~now_ms request_str =
           | Authz_credential_token.Pat_token pat ->
             (match Authz_pat.authenticate trusted ~now_ms pat with
              | Ok { Authz_pat.user_id; pat_id; pat_scope } ->
+               let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+               let principal = Authz_types.Principal.Human user_id in
+               let role =
+                 if Authz_principal_state.is_player state.Authz_state.principals user_id
+                 then Masc_domain.Player
+                 else Masc_domain.Worker
+               in
+               let narrowing = Auth.narrowing_of_principal state principal in
                let allowed_effects =
                  pat_scope.Authz_types.Pat_scope.scope
                    .Authz_types.Authorization_scope.allowed_effects
                in
-               if Authz_types.Effect_scope.mem Authz_types.Effect.Read_state allowed_effects
-               then
-                 Ok
-                   (Auth.request_principal_of_auth_gate
-                      ~agent_name:
-                        (Auth_gate.actor_of_principal (Authz_types.Principal.Human user_id))
-                      ~role:Masc_domain.Worker
-                      ~pat_binding:(Authz_types.Pat_binding.Pat pat_scope)
-                      ~binding_id:(Authz_types.Pat_id.to_string pat_id))
-               else
-                 Error
-                   ( Mcp_error_code.Auth_error
-                   , "Forbidden: PAT lacks Read_state effect for stdio" )
+               (match
+                  Auth.check_permission
+                    ~role
+                    ~narrowing
+                    ~permission:Masc_domain.CanReadState
+                with
+                | Auth.Permission_outside_set { name } ->
+                  Error
+                    ( Mcp_error_code.Auth_error
+                    , Printf.sprintf
+                        "Forbidden: stdio (permission set %s lacks %s)"
+                        name
+                        (Masc_domain.permission_to_string Masc_domain.CanReadState) )
+                | Auth.Permission_outside_role ->
+                  Error
+                    ( Mcp_error_code.Auth_error
+                    , "Forbidden: this stdio endpoint requires CanReadState" )
+                | Auth.Permission_allowed ->
+                  if Authz_types.Effect_scope.mem Authz_types.Effect.Read_state allowed_effects
+                  then
+                    Ok
+                      (Auth.request_principal_of_auth_gate
+                         ~agent_name:(Auth_gate.actor_of_principal principal)
+                         ~role
+                         ~pat_binding:(Authz_types.Pat_binding.Pat pat_scope)
+                         ~narrowing
+                         ~binding_id:(Authz_types.Pat_id.to_string pat_id))
+                  else
+                    Error
+                      ( Mcp_error_code.Auth_error
+                      , "Forbidden: PAT lacks Read_state effect for stdio" ))
              | Error (_ : Authz_pat.refusal) ->
                Error (Mcp_error_code.Auth_error, "Unauthorized: invalid or expired bearer token"))
           | Authz_credential_token.Service_credential_token svc ->

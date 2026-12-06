@@ -200,7 +200,15 @@ let multi_account_binding_active ~permission binding =
              then Masc_domain.Player
              else Masc_domain.Worker
            in
-           Masc_domain.has_permission role permission
+           let narrowing =
+             Auth.narrowing_of_principal state (Authz_types.Principal.Human user_id)
+           in
+           let permitted =
+             match Auth.check_permission ~role ~narrowing ~permission with
+             | Auth.Permission_allowed -> true
+             | Auth.Permission_outside_role | Auth.Permission_outside_set _ -> false
+           in
+           permitted
            && not_revoked
                 state
                 (Authz_records.Subject.Principal (Authz_types.Principal.Human user_id))

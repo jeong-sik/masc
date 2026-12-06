@@ -322,15 +322,61 @@ let tools_needing permission =
     (Tool_catalog.known_names ())
 ;;
 
-let permission_rows role =
+let permission_rows ~role ~narrowing =
   List.map
     (fun permission ->
+      let held =
+        match Auth.check_permission ~role ~narrowing ~permission with
+        | Auth.Permission_allowed -> true
+        | Auth.Permission_outside_role | Auth.Permission_outside_set _ -> false
+      in
       `Assoc
         [ "name", `String (Masc_domain.permission_to_string permission)
-        ; "held", `Bool (Masc_domain.has_permission role permission)
+        ; "held", `Bool held
         ; "tools", `List (List.map (fun name -> `String name) (tools_needing permission))
         ])
     Masc_domain.all_of_permission
+;;
+
+let permission_set_json state ~invite_role ~role user_id =
+  match Authz_permission_set_state.held_by state.S.permission_sets user_id with
+  | None -> `Null
+  | Some permission_set_id ->
+    let applied =
+      match invite_role with
+      | Authz_invite_event.Member -> true
+      | Authz_invite_event.Admin | Authz_invite_event.Player -> false
+    in
+    let name, narrowed =
+      match Authz_permission_set_state.find state.S.permission_sets permission_set_id with
+      | Some { Authz_permission_set_state.definition; created_at_ms = _; revised_at_ms = _ } ->
+        let cut =
+          if applied
+          then
+            List.filter
+              (fun permission ->
+                not
+                  (Authz_permission_set_event.Permissions.mem
+                     permission
+                     definition.permissions))
+              (Masc_domain.permissions_for_role role)
+          else []
+        in
+        Authz_permission_set_event.Name.to_string definition.name, cut
+      | None ->
+        let cut = if applied then Masc_domain.permissions_for_role role else [] in
+        Authz_types.Permission_set_id.to_string permission_set_id, cut
+    in
+    `Assoc
+      [ "permission_set_id", `String (Authz_types.Permission_set_id.to_string permission_set_id)
+      ; "name", `String name
+      ; "applied", `Bool applied
+      ; ( "narrowed_permissions"
+        , `List
+            (List.map
+               (fun permission -> `String (Masc_domain.permission_to_string permission))
+               narrowed) )
+      ]
 ;;
 
 let effect_names effects =
@@ -377,19 +423,27 @@ let open_pats state user_id ~now_ms =
        (Authz_pat_state.of_user state.S.pats user_id))
 ;;
 
-let tool_answer ~acts ~role tool_name =
-  let answer, permission =
-    match acts, Auth.tool_access ~role ~tool_name with
-    | false, (Auth.Tool_in_role permission | Auth.Tool_outside_role permission) ->
-      "not_acting", `String (Masc_domain.permission_to_string permission)
-    | false, Auth.Tool_unregistered -> "not_acting", `Null
+let tool_answer ~acts ~role ~narrowing tool_name =
+  let answer, permission, set_field =
+    match acts, Auth.tool_access ~role ~narrowing ~tool_name with
+    | ( false
+      , ( Auth.Tool_in_role permission
+        | Auth.Tool_outside_role permission
+        | Auth.Tool_outside_permission_set { permission; permission_set_name = _ } ) ) ->
+      "not_acting", `String (Masc_domain.permission_to_string permission), []
+    | false, Auth.Tool_unregistered -> "not_acting", `Null, []
     | true, Auth.Tool_in_role permission ->
-      "allowed", `String (Masc_domain.permission_to_string permission)
+      "allowed", `String (Masc_domain.permission_to_string permission), []
     | true, Auth.Tool_outside_role permission ->
-      "outside_role", `String (Masc_domain.permission_to_string permission)
-    | true, Auth.Tool_unregistered -> "unregistered", `Null
+      "outside_role", `String (Masc_domain.permission_to_string permission), []
+    | true, Auth.Tool_outside_permission_set { permission; permission_set_name } ->
+      ( "outside_permission_set"
+      , `String (Masc_domain.permission_to_string permission)
+      , [ "permission_set_name", `String permission_set_name ] )
+    | true, Auth.Tool_unregistered -> "unregistered", `Null, []
   in
-  `Assoc [ "name", `String tool_name; "answer", `String answer; "permission", permission ]
+  `Assoc
+    ([ "name", `String tool_name; "answer", `String answer; "permission", permission ] @ set_field)
 ;;
 
 let access (t : R.t) request ~user_id ~tool =
@@ -402,6 +456,9 @@ let access (t : R.t) request ~user_id ~tool =
       | Some (principal : P.principal) ->
         let invite_role = role_of state user_id in
         let role = tool_role invite_role in
+        let narrowing =
+          Auth.narrowing_of_principal state (Authz_types.Principal.Human user_id)
+        in
         let held = held state user_id in
         let acts =
           match principal.status, held with
@@ -411,7 +468,7 @@ let access (t : R.t) request ~user_id ~tool =
         let tool_field =
           match tool with
           | None -> []
-          | Some tool_name -> [ "tool", tool_answer ~acts ~role tool_name ]
+          | Some tool_name -> [ "tool", tool_answer ~acts ~role ~narrowing tool_name ]
         in
         R.json
           R.Ok_200
@@ -420,7 +477,8 @@ let access (t : R.t) request ~user_id ~tool =
            ; "status", `String (status_name principal.status)
            ; "held", `List (List.map (fun label -> `String label) held)
            ; "acts", `Bool acts
-           ; "permissions", `List (permission_rows role)
+           ; "permission_set", permission_set_json state ~invite_role ~role user_id
+           ; "permissions", `List (permission_rows ~role ~narrowing)
            ; "runtimes", `List (runtime_rows state user_id)
            ; "keepers", `List (keeper_rows state user_id)
            ; "open_pats", `Int (open_pats state user_id ~now_ms:(R.ms_of (t.R.now ())))

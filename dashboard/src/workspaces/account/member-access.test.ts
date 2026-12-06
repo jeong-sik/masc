@@ -65,6 +65,52 @@ describe('one person access', () => {
     expect(toolAnswerWords(access.tool!)).toContain('모르는')
   })
 
+  it('decodes permission_set and outside_permission_set tool answer', () => {
+    const narrowed = decodeMemberAccess({
+      ...MEMBER_ACCESS,
+      permission_set: {
+        permission_set_id: 'ps-1',
+        name: '읽기만',
+        applied: true,
+        narrowed_permissions: ['CanAddTask', 'CanClaimTask'],
+      },
+      tool: {
+        name: 'masc_add_task',
+        answer: 'outside_permission_set',
+        permission: 'CanAddTask',
+        permission_set_name: '읽기만',
+      },
+    })
+    expect(narrowed.permissionSet).toEqual({
+      permissionSetId: 'ps-1',
+      name: '읽기만',
+      applied: true,
+      narrowedPermissions: ['CanAddTask', 'CanClaimTask'],
+    })
+    expect(narrowed.tool).toEqual({
+      name: 'masc_add_task',
+      answer: 'outside_permission_set',
+      permission: 'CanAddTask',
+      permissionSetName: '읽기만',
+    })
+    expect(toolAnswerWords(narrowed.tool!)).toContain('읽기만')
+    expect(toolAnswerWords(narrowed.tool!)).toContain('CanAddTask')
+
+    const dormantAdmin = decodeMemberAccess({
+      ...MEMBER_ACCESS,
+      role: 'admin',
+      permission_set: {
+        permission_set_id: 'ps-1',
+        name: '읽기만',
+        applied: false,
+        narrowed_permissions: [],
+      },
+    })
+    expect(dormantAdmin.permissionSet?.applied).toBe(false)
+    expect(decodeMemberAccess({ ...MEMBER_ACCESS, permission_set: null }).permissionSet).toBeNull()
+    expect(() => decodeMemberAccess({ ...MEMBER_ACCESS, permission_set: { name: 'x' } })).toThrow()
+  })
+
   it('reads a Player as a Player', () => {
     const [player] = decodeMembersList({
       members: [{ user_id: 'u-p', identity: { provider: 'google', sub: 's' }, role: 'player', status: 'active', held: [] }],
@@ -168,5 +214,59 @@ describe('Members tab shows one person access', () => {
       fireEvent.click(row.querySelector('[data-action="toggle-access"]')!)
     })
     expect(row.querySelector('[data-testid="member-access"]')).toBeNull()
+  })
+
+  it('shows dormant permission set notice on an Admin', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const method = init?.method ?? 'GET'
+      if (url === '/api/v1/auth/members' && method === 'GET') {
+        return jsonResp({
+          members: [
+            { user_id: 'u-admin-1', identity: { provider: 'google', sub: 'sub-admin-1' }, role: 'admin', status: 'active', held: [] },
+          ],
+        })
+      }
+      if (url === '/api/v1/auth/members/u-admin-1/access') {
+        return jsonResp({
+          ...MEMBER_ACCESS,
+          user_id: 'u-admin-1',
+          role: 'admin',
+          permission_set: {
+            permission_set_id: 'ps-1',
+            name: '읽기만',
+            applied: false,
+            narrowed_permissions: [],
+          },
+        })
+      }
+      return jsonResp({}, 404)
+    })
+
+    authSession.value = makeSignedInSession({
+      accountId: 'u-admin-1',
+      displayName: 'Admin One',
+      role: 'admin',
+      csrfToken: 'csrf-admin',
+      authMethods: AUTH_METHODS,
+    })
+
+    await act(async () => {
+      render(h(AccountWorkspace, { subroute: 'members', onNavigate: vi.fn(), onInspect: vi.fn() }), container)
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-member-id="u-admin-1"]')).not.toBeNull()
+    })
+    const row = container.querySelector('[data-member-id="u-admin-1"]')!
+    await act(async () => {
+      fireEvent.click(row.querySelector('[data-action="toggle-access"]')!)
+    })
+    await waitFor(() => {
+      expect(row.querySelector('[data-testid="member-access-permission-set"]')).not.toBeNull()
+    })
+    const banner = row.querySelector('[data-testid="member-access-permission-set"]')!
+    expect(banner.getAttribute('data-applied')).toBe('no')
+    expect(banner.textContent).toContain('읽기만')
+    expect(banner.textContent).toContain('붙어 있으나 Admin 이라 쓰지 않음')
   })
 })

@@ -73,6 +73,7 @@ let query request =
 
 type sse_credential =
   { role : Masc_domain.agent_role
+  ; narrowing : Auth.permission_narrowing
   ; binding : Auth_gate.binding
   ; expires_at : float option
   }
@@ -103,8 +104,9 @@ let serve ~state ~name ~reqd ~sw ~clock ~machine ~presence (credential : sse_cre
       let stopped, stop = Eio.Promise.create () in
       let joined = ref false in
       let role = credential.role in
+      let narrowing = credential.narrowing in
       let presence_call f presence = f ~base_path:config.base_path ~agent_name:name ~role
-          ~scope:presence ~sse_client_id:client_id in
+          ?narrowing:(Some narrowing) ~scope:presence ~sse_client_id:client_id in
       let disconnect () = Option.iter (fun presence ->
         match presence_call Play_room_presence.disconnect presence with
         | Ok () -> ()
@@ -257,7 +259,11 @@ let add_routes router =
             | Some sw, Some clock ->
               let expires_at = expires_at_of_multi_account ~authz_state caller in
               serve ~state ~name ~reqd ~sw ~clock ~machine ~presence
-                { role = caller.Auth_gate.role; binding = caller.Auth_gate.binding; expires_at })
+                { role = caller.Auth_gate.role
+                ; narrowing = caller.Auth_gate.narrowing
+                ; binding = caller.Auth_gate.binding
+                ; expires_at
+                })
          | None -> Server_auth_gate_wrappers.respond_engine_starting reqd))
 
 module For_testing = struct

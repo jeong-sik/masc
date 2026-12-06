@@ -16,6 +16,7 @@ type authenticated =
   ; binding : binding
   ; pat_binding : Pat_binding.t
   ; role : Masc_domain.agent_role
+  ; narrowing : Auth.permission_narrowing
   }
 
 type allowed =
@@ -35,6 +36,10 @@ type reason =
   | Service_credential_refused of Authz_service_credential.refusal
   | Player_credential_refused of Authz_player_credential.refusal
   | Permission_denied of Masc_domain.permission
+  | Permission_set_lacks of
+      { permission : Masc_domain.permission
+      ; permission_set_name : string
+      }
   | Pat_admin_permission of Masc_domain.permission
   | Pat_scope_lacks of
       { permission : Masc_domain.permission
@@ -60,6 +65,7 @@ let is_unauthenticated = function
   | Player_credential_refused _ -> true
   | Session_refused refusal -> Authz_browser_request.is_unauthenticated refusal
   | Permission_denied _
+  | Permission_set_lacks _
   | Pat_admin_permission _
   | Pat_scope_lacks _
   | Unregistered_tool _
@@ -84,6 +90,12 @@ let reason_to_string = function
   | Player_credential_refused refusal -> Authz_player_credential.refusal_to_string refusal
   | Permission_denied permission ->
     "the principal does not hold " ^ Masc_domain.permission_to_string permission
+  | Permission_set_lacks { permission; permission_set_name } ->
+    Printf.sprintf
+      "%s (permission set %s lacks %s)"
+      (Masc_domain.permission_to_string permission)
+      permission_set_name
+      (Masc_domain.permission_to_string permission)
   | Pat_admin_permission permission ->
     "a PAT does not get " ^ Masc_domain.permission_to_string permission
   | Pat_scope_lacks { permission; effect_ } ->
@@ -168,12 +180,15 @@ let actor_of_principal = function
   | Principal.Service service_id -> Authz_types.Service_id.to_string service_id
 ;;
 
-(* The role is read in the snapshot that authenticated the credential. *)
+(* The role and permission-set narrowing are read in the snapshot that
+   authenticated the credential. *)
 let authenticated (trusted : Authz_zone.trusted) principal binding pat_binding =
+  let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
   { principal
   ; binding
   ; pat_binding
-  ; role = role_of (trusted :> Authz_zone.snapshot).Authz_zone.state principal
+  ; role = role_of state principal
+  ; narrowing = Auth.narrowing_of_principal state principal
   }
 ;;
 
@@ -237,6 +252,7 @@ let authenticate trusted ~now_ms request : (authenticated option, reason) result
                ; binding = Player_credential credential_id
                ; pat_binding = Pat_binding.Not_pat
                ; role = Masc_domain.Player
+               ; narrowing = Auth.Unnarrowed
                })
         | Error (_ : Authz_id.error) ->
           Error (Player_credential_refused Authz_player_credential.Unknown)))
@@ -263,18 +279,20 @@ let pat_effect : Masc_domain.permission -> Effect.t option = function
 ;;
 
 let holds (who : authenticated) permission =
-  if not (Masc_domain.has_permission who.role permission)
-  then Error (Permission_denied permission)
-  else (
-    match who.pat_binding with
-    | Pat_binding.Not_pat -> Ok (Authenticated who)
-    | Pat_binding.Pat { Pat_scope.scope; expires_at = _ } ->
-      (match pat_effect permission with
-       | None -> Error (Pat_admin_permission permission)
-       | Some effect_ ->
-         if Effect_scope.mem effect_ scope.Authorization_scope.allowed_effects
-         then Ok (Authenticated who)
-         else Error (Pat_scope_lacks { permission; effect_ })))
+  match Auth.check_permission ~role:who.role ~narrowing:who.narrowing ~permission with
+  | Auth.Permission_outside_role -> Error (Permission_denied permission)
+  | Auth.Permission_outside_set { name } ->
+    Error (Permission_set_lacks { permission; permission_set_name = name })
+  | Auth.Permission_allowed ->
+    (match who.pat_binding with
+     | Pat_binding.Not_pat -> Ok (Authenticated who)
+     | Pat_binding.Pat { Pat_scope.scope; expires_at = _ } ->
+       (match pat_effect permission with
+        | None -> Error (Pat_admin_permission permission)
+        | Some effect_ ->
+          if Effect_scope.mem effect_ scope.Authorization_scope.allowed_effects
+          then Ok (Authenticated who)
+          else Error (Pat_scope_lacks { permission; effect_ })))
 ;;
 
 (* Every active person manages what is their own, whatever their role: the

@@ -23,14 +23,27 @@ import {
 
 // ── wire ────────────────────────────────────────────────────────────────
 
-export type ToolAnswer = 'allowed' | 'outside_role' | 'unregistered' | 'not_acting' | 'unrecognised'
+export type ToolAnswer =
+  | 'allowed'
+  | 'outside_role'
+  | 'outside_permission_set'
+  | 'unregistered'
+  | 'not_acting'
+  | 'unrecognised'
 
 export interface PermissionRow {
   readonly name: string
-  /** Whether the person's role holds the permission. */
+  /** Whether the person's role and active permission set hold the permission. */
   readonly held: boolean
   /** The catalog tools that need it, sorted. */
   readonly tools: readonly string[]
+}
+
+export interface MemberPermissionSet {
+  readonly permissionSetId: string
+  readonly name: string
+  readonly applied: boolean
+  readonly narrowedPermissions: readonly string[]
 }
 
 export interface OwnedRuntime {
@@ -48,6 +61,7 @@ export interface ToolCheck {
   readonly name: string
   readonly answer: ToolAnswer
   readonly permission: string | null
+  readonly permissionSetName?: string
 }
 
 export interface MemberAccess {
@@ -57,6 +71,7 @@ export interface MemberAccess {
   readonly held: readonly HeldChange[]
   /** Active and holding no reduction: the only state in which the person acts at all. */
   readonly acts: boolean
+  readonly permissionSet: MemberPermissionSet | null
   readonly permissions: readonly PermissionRow[]
   readonly runtimes: readonly OwnedRuntime[]
   readonly keepers: readonly OwnedKeeper[]
@@ -79,7 +94,11 @@ function stringsOf(v: unknown, what: string): readonly string[] {
 }
 
 function decodeToolAnswer(raw: unknown): ToolAnswer {
-  return raw === 'allowed' || raw === 'outside_role' || raw === 'unregistered' || raw === 'not_acting'
+  return raw === 'allowed'
+    || raw === 'outside_role'
+    || raw === 'outside_permission_set'
+    || raw === 'unregistered'
+    || raw === 'not_acting'
     ? raw
     : 'unrecognised'
 }
@@ -92,6 +111,18 @@ export function decodeMemberAccess(raw: unknown): MemberAccess {
   if (typeof raw.acts !== 'boolean') throw new Error('Invalid access acts')
   if (typeof raw.open_pats !== 'number' || !Number.isSafeInteger(raw.open_pats) || raw.open_pats < 0) {
     throw new Error('Invalid access open_pats')
+  }
+  let permissionSet: MemberPermissionSet | null = null
+  if (raw.permission_set !== undefined && raw.permission_set !== null) {
+    if (!isRecord(raw.permission_set) || typeof raw.permission_set.applied !== 'boolean') {
+      throw new Error('Invalid permission set')
+    }
+    permissionSet = {
+      permissionSetId: stringOf(raw.permission_set.permission_set_id, 'permission set id'),
+      name: stringOf(raw.permission_set.name, 'permission set name'),
+      applied: raw.permission_set.applied,
+      narrowedPermissions: stringsOf(raw.permission_set.narrowed_permissions, 'narrowed permissions'),
+    }
   }
   const permissions = raw.permissions.map((row): PermissionRow => {
     if (!isRecord(row) || typeof row.held !== 'boolean') throw new Error('Invalid permission row')
@@ -115,10 +146,18 @@ export function decodeMemberAccess(raw: unknown): MemberAccess {
   let tool: ToolCheck | null = null
   if (raw.tool !== undefined) {
     if (!isRecord(raw.tool)) throw new Error('Invalid tool answer')
-    tool = {
+    const baseTool: ToolCheck = {
       name: stringOf(raw.tool.name, 'tool name'),
       answer: decodeToolAnswer(raw.tool.answer),
       permission: raw.tool.permission === null ? null : stringOf(raw.tool.permission, 'tool permission'),
+    }
+    if (raw.tool.permission_set_name !== undefined && raw.tool.permission_set_name !== null) {
+      tool = {
+        ...baseTool,
+        permissionSetName: stringOf(raw.tool.permission_set_name, 'tool permission set name'),
+      }
+    } else {
+      tool = baseTool
     }
   }
   return {
@@ -127,6 +166,7 @@ export function decodeMemberAccess(raw: unknown): MemberAccess {
     status: decodeMemberStatus(raw.status),
     held: decodeHeld(raw.held),
     acts: raw.acts,
+    permissionSet,
     permissions,
     runtimes,
     keepers,
@@ -176,6 +216,10 @@ export function toolAnswerWords(check: ToolCheck): string {
       return `쓸 수 있어요. 필요한 권한은 ${check.permission ?? '-'} 이에요.`
     case 'outside_role':
       return `못 써요. 이 사람의 역할에는 ${check.permission ?? '-'} 권한이 없어요.`
+    case 'outside_permission_set': {
+      const setLabel = check.permissionSetName ? `권한 묶음(${check.permissionSetName})` : '권한 묶음'
+      return `못 써요. ${setLabel}에 ${check.permission ?? '-'} 권한이 없어요.`
+    }
     case 'unregistered':
       return '도구 목록(catalog)에 없는 이름이에요. 이름을 확인해 주세요.'
     case 'not_acting':
@@ -245,6 +289,19 @@ export function MemberAccessPanel({ userId }: { readonly userId: string }): VNod
           ? '이 사람은 지금 아래 권한으로 행동할 수 있어요.'
           : '이 사람은 지금 아무것도 할 수 없어요. 비활성이거나 처리되지 않은 변경이 있어요.'}
       </p>
+      ${access.permissionSet !== null && html`
+        <p
+          data-testid="member-access-permission-set"
+          data-applied=${access.permissionSet.applied ? 'yes' : 'no'}
+        >
+          권한 묶음: <strong>${access.permissionSet.name}</strong>
+          ${access.permissionSet.applied
+            ? access.permissionSet.narrowedPermissions.length > 0
+              ? ` (${access.permissionSet.narrowedPermissions.join(', ')} 제한됨)`
+              : ' (적용 중)'
+            : ' — 붙어 있으나 Admin 이라 쓰지 않음'}
+        </p>
+      `}
       <dl class="ap-kv-grid" data-testid="member-access-permissions">
         ${access.permissions.map((row) => html`
           <div key=${row.name} data-permission=${row.name} data-held=${row.held ? 'yes' : 'no'}>

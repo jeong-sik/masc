@@ -835,6 +835,94 @@ let test_a_pat_without_manage_own_keeper_sends_no_turn_over_http () =
          (post (Server_routes_http_agui_run.path_prefix ^ operator_keeper) "{}")))
 ;;
 
+let test_a_member_without_can_read_state_leaves_the_pool () =
+  with_pool (Published (keeper_readers "everyone")) @@ fun fx ->
+  let worker_headers = Masc_test_rbac_fixture.worker_headers fx in
+  let worker_pat_headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+  let admin_headers = Masc_test_rbac_fixture.admin_headers fx in
+  let service_headers = Masc_test_rbac_fixture.service_headers fx.service_credential in
+  Masc_test_rbac_fixture.create_person_keeper
+    fx
+    ~owner:fx.worker_user_id
+    ~keeper_id:"worker-ps"
+    ~engine_name:"kp-worker-ps";
+  let worker_binding =
+    match decide ~scope:Ctx.Private_read worker_headers with
+    | Ok (caller, (_ : Authz_state.t)) -> caller.Masc.Auth_gate.binding
+    | Error (_ : Server_auth_gate_wrappers.keeper_access_refusal) ->
+      fail "unattached worker should read operator keeper under everyone"
+  in
+  let admin_binding =
+    match decide ~scope:Ctx.Private_read admin_headers with
+    | Ok (caller, (_ : Authz_state.t)) -> caller.Masc.Auth_gate.binding
+    | Error (_ : Server_auth_gate_wrappers.keeper_access_refusal) ->
+      fail "admin should read operator keeper"
+  in
+  check bool "unattached Member reads Operator Keeper under everyone" true (reads worker_headers);
+  check bool "unattached Member Person Keeper turn reads Operator Keeper" true
+    (Masc.Keeper_access.check
+       ~state:(current_state fx)
+       ~caller:(turn_of "kp-worker-ps")
+       ~scope:Ctx.Private_read
+       ~keeper:operator_keeper);
+  check bool "unattached Member binding holds CanPlayMachine" true
+    (Server_auth_context.multi_account_binding_active
+       ~permission:Masc_domain.CanPlayMachine
+       worker_binding);
+  let ps_id =
+    match Authz_types.Permission_set_id.of_string "ps-tasks-only" with
+    | Ok id -> id
+    | Error (_ : Authz_id.error) -> fail "valid ps id"
+  in
+  let ps_name =
+    match Authz_permission_set_event.Name.of_string "tasks only" with
+    | Ok name -> name
+    | Error (_ : Authz_permission_set_event.Name.error) -> fail "valid ps name"
+  in
+  commit_as_admin
+    fx
+    ~kind:Authz_record.Kind.Permission_set
+    (Authz_permission_set_event.to_body
+       (Authz_permission_set_event.Created
+          { permission_set_id = ps_id
+          ; definition =
+              { name = ps_name
+              ; permissions =
+                  Authz_permission_set_event.Permissions.of_list [ Masc_domain.CanAddTask ]
+              ; scope =
+                  { runtimes = Authz_types.Runtime_scope.all
+                  ; allowed_effects = Authz_types.Effect_scope.all
+                  }
+              }
+          }));
+  commit_as_admin
+    fx
+    ~kind:Authz_record.Kind.Permission_set_attachment
+    (Authz_permission_set_attachment_event.to_body
+       (Authz_permission_set_attachment_event.Attached
+          { user_id = fx.worker_user_id; permission_set_id = ps_id }));
+  check bool "narrowed Member without CanReadState does not read Operator Keeper" false
+    (reads worker_headers);
+  check bool "narrowed Member PAT without CanReadState does not read Operator Keeper" false
+    (reads worker_pat_headers);
+  check bool "narrowed Member Person Keeper turn does not read Operator Keeper" false
+    (Masc.Keeper_access.check
+       ~state:(current_state fx)
+       ~caller:(turn_of "kp-worker-ps")
+       ~scope:Ctx.Private_read
+       ~keeper:operator_keeper);
+  check bool "narrowed Member binding loses CanPlayMachine" false
+    (Server_auth_context.multi_account_binding_active
+       ~permission:Masc_domain.CanPlayMachine
+       worker_binding);
+  check bool "unattached Admin still reads Operator Keeper" true (reads admin_headers);
+  check bool "unattached Admin binding still holds CanPlayMachine" true
+    (Server_auth_context.multi_account_binding_active
+       ~permission:Masc_domain.CanPlayMachine
+       admin_binding);
+  check bool "service credential still reads Operator Keeper" true (reads service_headers)
+;;
+
 let () =
   run
     "keeper_readers_shared_pool"
@@ -861,6 +949,8 @@ let () =
             test_a_person_keeper_joins_the_pool_when_its_owner_puts_it_there
         ; test_case "a Person Keeper's turn asks as its owner" `Quick
             test_a_person_keepers_turn_asks_as_its_owner
+        ; test_case "a Member without CanReadState leaves the pool" `Quick
+            test_a_member_without_can_read_state_leaves_the_pool
         ] )
     ; ( "routes"
       , [ test_case "the routes read with the request's caller" `Quick

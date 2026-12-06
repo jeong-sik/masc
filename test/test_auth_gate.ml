@@ -231,7 +231,7 @@ let outcome trusted access request =
   match G.decide trusted ~now_ms:start_ms access request with
   | Ok G.Anonymous -> "anonymous"
   | Ok G.Judged_by_route -> "judged by its route"
-  | Ok (G.Authenticated { G.role; binding; principal = _; pat_binding = _ }) ->
+  | Ok (G.Authenticated { G.role; binding; principal = _; pat_binding = _; narrowing = _ }) ->
     Printf.sprintf
       "%s by %s"
       (Masc_domain.agent_role_to_string role)
@@ -525,6 +525,230 @@ let the_preview_whoami_names_the_principal () =
       ])
 ;;
 
+let permission_set_narrows_member_across_paths_and_role_transitions () =
+  Eio_main.run (fun _env ->
+    let root = Filename.temp_dir "auth-gate-ps-" "" in
+    Fun.protect
+      ~finally:(fun () -> remove_tree root)
+      (fun () ->
+        let base = Filename.concat root "base" in
+        Unix.mkdir base 0o700;
+        let store = Filename.concat (Filename.concat root "store") "external.jsonl" in
+        (match
+           B.fresh_bootstrap
+             { B.base_path = base
+             ; config_dir = Some (Filename.concat root "config")
+             ; external_store = store
+             ; workspace_id = get (Workspace_id.of_string "workspace-1")
+             ; now_ms
+             }
+         with
+         | Ok (_ : B.completed) -> ()
+         | Error error -> Alcotest.failf "bootstrap refused: %s" (B.error_to_string error));
+        let log_path = Authz_log.path_of_base_path ~base_path:base in
+        let zone =
+          match Z.open_at_start ~now_ms ~log_path ~store_path:store with
+          | Ok zone -> zone
+          | Error error -> Alcotest.failf "zone not opened: %s" (Z.open_error_to_string error)
+        in
+        let admin_token = String.make 64 'a' in
+        let member1_token = String.make 64 'b' in
+        let member2_token = String.make 64 'c' in
+        invite zone Author.Local_operator ~id:"inv-admin" ~token:admin_token E.Admin;
+        let admin = join zone ~sub:"admin-1" ~token:admin_token in
+        let admin_author = Author.Authenticated (Principal.Human admin) in
+        invite zone admin_author ~id:"inv-m1" ~token:member1_token E.Member;
+        let member1 = join zone ~sub:"member-1" ~token:member1_token in
+        invite zone admin_author ~id:"inv-m2" ~token:member2_token E.Member;
+        let member2 = join zone ~sub:"member-2" ~token:member2_token in
+        let m1_session = session zone ~user_id:member1 ~id:"sess-m1" in
+        let m2_session = session zone ~user_id:member2 ~id:"sess-m2" in
+        let m1_pat = pat zone ~user_id:member1 ~id:"pat-m1" ~scope:Authorization_scope.all in
+        let ps_id = get (Permission_set_id.of_string "ps-read-only") in
+        let ps_name = get (Authz_permission_set_event.Name.of_string "read only") in
+        commit
+          zone
+          admin_author
+          Authz_record.Kind.Permission_set
+          (get
+             (Authz_permission_set_event.to_body
+                (Authz_permission_set_event.Created
+                   { permission_set_id = ps_id
+                   ; definition =
+                       { name = ps_name
+                       ; permissions =
+                           Authz_permission_set_event.Permissions.of_list
+                             [ Masc_domain.CanReadState ]
+                       ; scope =
+                           { runtimes = Runtime_scope.all
+                           ; allowed_effects = Effect_scope.all
+                           }
+                       }
+                   })));
+        commit
+          zone
+          admin_author
+          Authz_record.Kind.Permission_set_attachment
+          (get
+             (Authz_permission_set_attachment_event.to_body
+                (Authz_permission_set_attachment_event.Attached
+                   { user_id = member1; permission_set_id = ps_id })));
+        let snapshot () =
+          match Z.read zone with
+          | Ok trusted -> trusted
+          | Error err -> Alcotest.fail (Z.uncertain_to_string err)
+        in
+        let join_action =
+          match
+            Play_room.parse_action
+              (`Assoc
+                 [ "action", `String "join"
+                 ; "client_id", `String "tab-1"
+                 ; "machine", `String "dos"
+                 ])
+          with
+          | Ok action -> action
+          | Error err -> Alcotest.fail (Play_room.error_message err)
+        in
+        let trusted = snapshot () in
+        (* 1. Unattached Member2 is unchanged across HTTP gate, MCP tool check, and Play Room. *)
+        Alcotest.(check string)
+          "unattached Member2 adds task over HTTP gate"
+          "worker by sess-m2"
+          (outcome trusted add_task (request (Cookie m2_session)));
+        (match G.decide trusted ~now_ms:start_ms Route_access.Read_auth (request (Cookie m2_session)) with
+         | Ok (G.Authenticated m2_caller) ->
+           Alcotest.(check bool)
+             "unattached Member2 runs masc_add_task over MCP"
+             true
+             (Result.is_ok
+                (Auth.authorize_tool_for_principal
+                   ~agent_name:(G.actor_of_principal m2_caller.principal)
+                   ~role:m2_caller.role
+                   ~pat_binding:m2_caller.pat_binding
+                   ~narrowing:m2_caller.narrowing
+                   ~tool_name:"masc_add_task"));
+           Alcotest.(check bool)
+             "unattached Member2 joins Play Room"
+             true
+             (Result.is_ok
+                (Play_room_presence.perform_http
+                   ~base_path:base
+                   ~agent_name:(G.actor_of_principal m2_caller.principal)
+                   ~role:m2_caller.role
+                   ~narrowing:m2_caller.narrowing
+                   join_action))
+         | Ok (G.Anonymous | G.Judged_by_route) | Error _ ->
+           Alcotest.fail "unattached Member2 must authenticate");
+        (* 2. Narrowed Member1 is allowed CanReadState, refused CanAddTask & CanPlayMachine. *)
+        Alcotest.(check string)
+          "narrowed Member1 reads state over HTTP gate"
+          "worker by sess-m1"
+          (outcome trusted Route_access.Read_auth (request (Cookie m1_session)));
+        Alcotest.(check string)
+          "narrowed Member1 refused CanAddTask over HTTP gate with Permission_set_lacks"
+          (refused
+             (G.Permission_set_lacks
+                { permission = Masc_domain.CanAddTask; permission_set_name = "read only" }))
+          (outcome trusted add_task (request (Cookie m1_session)));
+        Alcotest.(check string)
+          "narrowed Member1 refused CanAdmin by role before permission set"
+          (refused (G.Permission_denied Masc_domain.CanAdmin))
+          (outcome trusted (Route_access.Permission Masc_domain.CanAdmin) (request (Cookie m1_session)));
+        (match G.decide trusted ~now_ms:start_ms Route_access.Read_auth (request (Cookie m1_session)) with
+         | Ok (G.Authenticated m1_caller) ->
+           let agent_name = G.actor_of_principal m1_caller.principal in
+           Alcotest.(check bool)
+             "narrowed Member1 runs masc_status over MCP"
+             true
+             (Result.is_ok
+                (Auth.authorize_tool_for_principal
+                   ~agent_name
+                   ~role:m1_caller.role
+                   ~pat_binding:m1_caller.pat_binding
+                   ~narrowing:m1_caller.narrowing
+                   ~tool_name:"masc_status"));
+           (match
+              Auth.authorize_tool_for_principal
+                ~agent_name
+                ~role:m1_caller.role
+                ~pat_binding:m1_caller.pat_binding
+                ~narrowing:m1_caller.narrowing
+                ~tool_name:"masc_add_task"
+            with
+            | Error (Masc_domain.Auth (Masc_domain.Auth_error.Forbidden { action; agent = _ })) ->
+              Alcotest.(check string)
+                "MCP refusal matches RFC 2.3 format"
+                "masc_add_task (permission set read only lacks CanAddTask)"
+                action
+            | Ok () -> Alcotest.fail "expected Forbidden for narrowed Member1 masc_add_task"
+            | Error err ->
+              Alcotest.failf
+                "expected Forbidden for narrowed Member1 masc_add_task, got %s"
+                (Masc_domain.masc_error_to_string err));
+           (match
+              Play_room_presence.perform_http
+                ~base_path:base
+                ~agent_name
+                ~role:m1_caller.role
+                ~narrowing:m1_caller.narrowing
+                join_action
+            with
+            | Error (Play_room.Invalid_request msg) ->
+              Alcotest.(check string)
+                "Play Room refusal names permission set"
+                "play room presence is not permitted (permission set read only lacks CanPlayMachine)"
+                msg
+            | Ok _ | Error (Play_room.Conflict _ | Play_room.Unavailable _) ->
+              Alcotest.fail "expected Play Room refusal for narrowed Member1")
+         | Ok (G.Anonymous | G.Judged_by_route) | Error _ ->
+           Alcotest.fail "narrowed Member1 must authenticate for Read_auth");
+        (* 3. Promoting Member1 to Admin lifts narrowing (including on PAT). *)
+        commit
+          zone
+          admin_author
+          Authz_record.Kind.Admin_assignment
+          (get (Authz_admin_event.to_body (Authz_admin_event.Granted { user_id = member1 })));
+        let trusted_promoted = snapshot () in
+        Alcotest.(check string)
+          "promoted Admin adds task over HTTP gate"
+          "admin by sess-m1"
+          (outcome trusted_promoted add_task (request (Cookie m1_session)));
+        Alcotest.(check string)
+          "promoted Admin holds CanAdmin over HTTP gate"
+          "admin by sess-m1"
+          (outcome
+             trusted_promoted
+             (Route_access.Permission Masc_domain.CanAdmin)
+             (request (Cookie m1_session)));
+        Alcotest.(check string)
+          "promoted Admin PAT is not narrowed by dormant set"
+          "admin by pat-m1"
+          (outcome trusted_promoted add_task (request (Bearer m1_pat)));
+        (* 4. Revoking Admin restores the dormant permission-set narrowing. *)
+        commit
+          zone
+          admin_author
+          Authz_record.Kind.Admin_assignment
+          (get
+             (Authz_admin_event.to_body
+                (Authz_admin_event.Revoked
+                   { user_id = member1; cause = Authz_admin_event.Operational })));
+        let trusted_demoted = snapshot () in
+        Alcotest.(check string)
+          "demoted Member1 is narrowed again over HTTP gate"
+          (refused
+             (G.Permission_set_lacks
+                { permission = Masc_domain.CanAddTask; permission_set_name = "read only" }))
+          (outcome trusted_demoted add_task (request (Cookie m1_session)));
+        Alcotest.(check string)
+          "demoted Member1 PAT is narrowed again"
+          (refused
+             (G.Permission_set_lacks
+                { permission = Masc_domain.CanAddTask; permission_set_name = "read only" }))
+          (outcome trusted_demoted add_task (request (Bearer m1_pat)))))
+;;
+
 let () =
   Alcotest.run
     "auth_gate"
@@ -541,6 +765,10 @@ let () =
             "the language-server routes are the operator's"
             `Quick
             the_language_server_routes_are_the_operators
+        ; Alcotest.test_case
+            "permission set narrows member across paths and role transitions"
+            `Quick
+            permission_set_narrows_member_across_paths_and_role_transitions
         ] )
     ]
 ;;

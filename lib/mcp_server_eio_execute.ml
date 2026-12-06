@@ -267,13 +267,14 @@ let execute_tool_eio
        credential replaced or revoked, or the authorization record becoming
        unreadable. *)
     let auth_result =
-      let { Auth.role; pat_binding; _ } = caller_identity.bearer in
+      let { Auth.role; pat_binding; narrowing; _ } = caller_identity.bearer in
       match profile with
       | Mcp_server_eio_tool_profile.Operator_remote ->
         Result.bind
           (Auth.authorize_permission_for_role
              ~agent_name
              ~role
+             ~narrowing
              ~permission:Masc_domain.CanAdmin)
           (fun () ->
             Auth.authorize_permission_for_pat_binding
@@ -283,7 +284,12 @@ let execute_tool_eio
       (* A seat tool asks for CanPlayMachine through the same catalog check
          every other tool uses; the profile already refused anything else. *)
       | Full | Managed_agent | Seat ->
-        Auth.authorize_tool_for_principal ~agent_name ~role ~pat_binding ~tool_name:name
+        Auth.authorize_tool_for_principal
+          ~agent_name
+          ~role
+          ~pat_binding
+          ~narrowing
+          ~tool_name:name
     in
     (match auth_result with
      | Error err ->

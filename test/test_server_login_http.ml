@@ -585,6 +585,10 @@ let a_browser_signs_in_acts_and_signs_out () =
        Alcotest.(check int) "every permission is listed" (List.length Masc_domain.all_of_permission) (List.length rows)
      | _ -> Alcotest.failf "no permissions in %S" read.body);
     Alcotest.(check bool) "no tool asked, no tool answered" true (Option.is_none (member "tool" read));
+    Alcotest.(check bool)
+      "unattached Member has null permission_set"
+      true
+      (member "permission_set" read = Some `Null);
     let tool_answer name =
       let reply = access admin ~query:("?tool=" ^ name) in
       Alcotest.(check int) (name ^ ": " ^ reply.body) 200 reply.status;
@@ -668,6 +672,90 @@ let a_browser_signs_in_acts_and_signs_out () =
          ~headers:(("Content-Type", "application/json") :: changing ~csrf ())
          ~body:(Printf.sprintf {|{"permission_set_id":%S}|} ps_id))
         .status;
+    (* L3 view API reflects attached permission set and tool narrowing. *)
+    let held_in reply name =
+      match member "permissions" reply with
+      | Some (`List rows) ->
+        (match List.find_opt (fun row -> Yojson.Safe.Util.member "name" row = `String name) rows with
+         | Some row -> Yojson.Safe.Util.(to_bool (member "held" row))
+         | None -> Alcotest.failf "no %s in %S" name reply.body)
+      | _ -> Alcotest.failf "no permissions in %S" reply.body
+    in
+    let narrowed_access = access admin ~query:"?tool=masc_add_task" in
+    Alcotest.(check int) ("narrowed access: " ^ narrowed_access.body) 200 narrowed_access.status;
+    Alcotest.(check bool) "narrowed Member keeps CanReadState" true (held_in narrowed_access "CanReadState");
+    Alcotest.(check bool) "narrowed Member loses CanAddTask" false (held_in narrowed_access "CanAddTask");
+    (match member "permission_set" narrowed_access with
+     | Some ps_json ->
+       Alcotest.(check string) "attached set id" ps_id Yojson.Safe.Util.(to_string (member "permission_set_id" ps_json));
+       Alcotest.(check string) "attached set name" "read only v2" Yojson.Safe.Util.(to_string (member "name" ps_json));
+       Alcotest.(check bool) "applied on Member" true Yojson.Safe.Util.(to_bool (member "applied" ps_json));
+       let cut = Yojson.Safe.Util.(List.map to_string (to_list (member "narrowed_permissions" ps_json))) in
+       Alcotest.(check bool) "CanAddTask listed as narrowed" true (List.mem "CanAddTask" cut);
+       Alcotest.(check bool) "CanReadState not narrowed" false (List.mem "CanReadState" cut)
+     | None -> Alcotest.failf "missing permission_set in %S" narrowed_access.body);
+    (match member "tool" narrowed_access with
+     | Some tool_json ->
+       Alcotest.(check string)
+         "tool answer is outside_permission_set"
+         "outside_permission_set"
+         Yojson.Safe.Util.(to_string (member "answer" tool_json));
+       Alcotest.(check string)
+         "tool permission is CanAddTask"
+         "CanAddTask"
+         Yojson.Safe.Util.(to_string (member "permission" tool_json));
+       Alcotest.(check string)
+         "tool names permission_set_name"
+         "read only v2"
+         Yojson.Safe.Util.(to_string (member "permission_set_name" tool_json))
+     | None -> Alcotest.failf "missing tool in %S" narrowed_access.body);
+    Alcotest.(check string) "narrowed Member still reads masc_status" "allowed" (tool_answer "masc_status");
+    (* Promoting Member to Admin keeps set attached with applied=false; revoking restores narrowing. *)
+    Alcotest.(check int)
+      "grant-admin to narrowed Member"
+      200
+      (send
+         admin
+         t.router
+         ~meth:"POST"
+         ~path:("/api/v1/auth/members/" ^ member_id ^ "/grant-admin")
+         ~headers:(changing ~csrf ()))
+        .status;
+    let promoted_access = access admin ~query:"?tool=masc_add_task" in
+    Alcotest.(check int) ("promoted access: " ^ promoted_access.body) 200 promoted_access.status;
+    Alcotest.(check bool) "promoted Admin holds CanAddTask" true (held_in promoted_access "CanAddTask");
+    Alcotest.(check bool) "promoted Admin holds CanAdmin" true (held_in promoted_access "CanAdmin");
+    (match member "permission_set" promoted_access with
+     | Some ps_json ->
+       Alcotest.(check bool) "dormant on Admin" false Yojson.Safe.Util.(to_bool (member "applied" ps_json));
+       Alcotest.(check (list string))
+         "no narrowed permissions on Admin"
+         []
+         Yojson.Safe.Util.(List.map to_string (to_list (member "narrowed_permissions" ps_json)))
+     | None -> Alcotest.failf "missing permission_set on promoted Admin in %S" promoted_access.body);
+    Alcotest.(check string) "promoted Admin allowed masc_add_task" "allowed" (tool_answer "masc_add_task");
+    Alcotest.(check int)
+      "revoke-admin restores Member role"
+      200
+      (send
+         admin
+         t.router
+         ~meth:"POST"
+         ~path:("/api/v1/auth/members/" ^ member_id ^ "/revoke-admin")
+         ~headers:(("Content-Type", "application/json") :: changing ~csrf ())
+         ~body:{|{"cause":"operational"}|})
+        .status;
+    let demoted_access = access admin ~query:"?tool=masc_add_task" in
+    Alcotest.(check int) ("demoted access: " ^ demoted_access.body) 200 demoted_access.status;
+    Alcotest.(check bool) "demoted Member loses CanAddTask again" false (held_in demoted_access "CanAddTask");
+    (match member "permission_set" demoted_access with
+     | Some ps_json ->
+       Alcotest.(check bool) "re-applied after revoke-admin" true Yojson.Safe.Util.(to_bool (member "applied" ps_json))
+     | None -> Alcotest.failf "missing permission_set on demoted Member in %S" demoted_access.body);
+    Alcotest.(check string)
+      "demoted Member refused masc_add_task again"
+      "outside_permission_set"
+      (tool_answer "masc_add_task");
     Alcotest.(check int)
       "held permission set refuses delete with 409"
       409
@@ -5379,7 +5467,7 @@ let play_events_sse_binding_revocation_and_expiry () =
           | [] -> Alcotest.fail "no player credential in authz state"
         in
         let make_caller ~principal ~role ~pat_binding binding : Masc.Auth_gate.authenticated =
-          { Masc.Auth_gate.principal; role; pat_binding; binding }
+          { Masc.Auth_gate.principal; role; pat_binding; binding; narrowing = Masc.Auth.Unnarrowed }
         in
         let admin_pat_caller =
           make_caller
@@ -5572,6 +5660,7 @@ let local_operator_setup_resume_imp_directory_authorization () =
               ; binding = Masc.Auth_gate.Session (get_ok (Session_id.of_string "oauth-admin-sess"))
               ; pat_binding = Pat_binding.Not_pat
               ; role = Masc_domain.Admin
+              ; narrowing = Masc.Auth.Unnarrowed
               }
             in
             Alcotest.(check bool)
@@ -5656,6 +5745,7 @@ let local_operator_setup_resume_imp_directory_authorization () =
             ; binding = Masc.Auth_gate.Session local_sid
             ; pat_binding = Pat_binding.Not_pat
             ; role = Masc_domain.Admin
+            ; narrowing = Masc.Auth.Unnarrowed
             }
           in
           let local_pat_caller =
@@ -5665,6 +5755,7 @@ let local_operator_setup_resume_imp_directory_authorization () =
                 Pat_binding.Pat
                   { Pat_scope.scope = Authz_local_operator.mcp_pat_scope; expires_at = None }
             ; role = Masc_domain.Admin
+            ; narrowing = Masc.Auth.Unnarrowed
             }
           in
           Alcotest.(check bool)

@@ -2015,6 +2015,7 @@ let report_account_server_refusal = function
     Log.Server.error "[FATAL] %s" message;
     (try Printf.eprintf "[FATAL] %s\n%!" message with
      | Sys_error _ -> ())
+  [@@warning "-4"]
 ;;
 
 (* The account mode is decided here, once per boot, after the BasePath lease

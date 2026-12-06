@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+## [0.83.47] - 2026-12-06
+
+### Internal
+
+- Keeper 자극 기상 정책(55-셀 매트릭스)·유휴 백오프 단계·무한 `nat` 기반 하트비트 신호 프로토콜을 Rocq(`proofs/keeper_heartbeat/KeeperHeartbeatLaws.v`, 닫힌 정리 15개)으로 증명하고, 제로-의존성 OCaml 모듈 `lib/keeper_heartbeat_laws/`로 추출합니다 (#57531).
+- `Keeper_stimulus_wake_policy`와 `Keeper_keepalive_signal`이 Rocq 추출 `Keeper_heartbeat_laws`를 사용하도록 위임하고, 마지막 4개 `[@@fsm_guard]`를 `Keeper_fsm_guard_runtime.wrap_unit` 직접 호출로 바꾼 뒤 중복 TLA+ 명세 `specs/keeper-state-machine/KeeperHeartbeat.{tla,cfg,-buggy.cfg}`를 제거합니다 (#57532).
+- 저장소 전체에서 미사용 `[@@deriving tla]` 3곳(`Audit_log`, `Board_types`, `Sse`)과 `ppx_tla` 전처리기·테스트(`ppx_tla/`, `test/ppx_tla/`)를 완전히 제거합니다 (#57533).
+
 ## [0.83.46] - 2026-12-06
 
 ### Upgrade notes

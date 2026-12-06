@@ -131,7 +131,7 @@ end
 - PAT 는 지금처럼 그 위에서 effect 로 한 번 더 좁힌다.
 - runtime 층: `within_limits` 의 교집합에 `묶음.scope` 를 하나 더 넣는다. 출처는 맡긴 사람의 묶음이고, 맡긴 사람의 저장된 역할이 Member 일 때만 넣는다. 실행하는 Keeper 는 사람의 정책(`Delegate_policy`)으로 이미 좁혀진다.
 - 거절 이유는 새로 하나 둔다. 도구 층은 `Forbidden { action = "<tool> (permission set <name> lacks <permission>)" }`, runtime 층은 지금의 `Runtime_out_of_scope`·`Channel_out_of_scope`·`Effects_out_of_scope` 를 그대로 쓴다. 다만 어느 출처가 잘랐는지 함께 적는다.
-- 묶음을 바꾸면 그 뒤에 내리는 판단부터 바뀐다. 진행 중인 Keeper 턴이 언제 다시 판단하는지는 L3·L4 에서 코드로 확인해 이 절에 적는다.
+- 묶음을 바꾸면 그 뒤에 내리는 판단부터 바뀐다. 진행 중인 Keeper 턴은 턴 진입 시(`Runtime_account_access.admit_turn`)와 각 모델·CLI 호출 직전(`Keeper_turn_account.authorize*` → `Runtime_account_access.authorize*` → `Authz_keeper_turn.decide`)마다 `Authz_zone.read` 로 최신 스냅샷을 다시 읽어 판단하며, Person Keeper 의 도구 읽기(`Keeper_access.check_person_turn`)도 호출마다 최신 스냅샷을 읽는다. 이미 출발한 단일 모델 호출 1회만 끝까지 돌고, 다음 라운드·다음 시도부터 바뀐 묶음이 적용된다.
 
 ### 2.4 기록
 

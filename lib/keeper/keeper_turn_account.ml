@@ -14,7 +14,7 @@ let account_refusal_of_authz_deny_reason = function
   | Authz_decision.Auth_binding_inactive -> Keeper_account_refusal.Caller_not_authorized
   | Authz_decision.Pat_expired -> Keeper_account_refusal.Pat_expired
   | Authz_decision.Pat_scope_not_explicit -> Keeper_account_refusal.Pat_scope_not_explicit
-  | Authz_decision.Channel_out_of_scope -> Keeper_account_refusal.Channel_not_allowed
+  | Authz_decision.Channel_out_of_scope _ -> Keeper_account_refusal.Channel_not_allowed
   | Authz_decision.Runtime_unavailable _
   | Authz_decision.Provider_account_unavailable _
   | Authz_decision.Revocation_pending _ ->
@@ -22,7 +22,7 @@ let account_refusal_of_authz_deny_reason = function
   | Authz_decision.Invocation_not_allowed
   | Authz_decision.Initiator_grant_not_current _
   | Authz_decision.Executor_grant_not_current _
-  | Authz_decision.Runtime_out_of_scope
+  | Authz_decision.Runtime_out_of_scope _
   | Authz_decision.Effects_out_of_scope _
   | Authz_decision.Dependencies_not_cleared ->
     Keeper_account_refusal.Scope_or_grant_refused

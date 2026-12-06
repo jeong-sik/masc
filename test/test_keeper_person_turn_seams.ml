@@ -434,7 +434,10 @@ let test_a2_2_person_turn_seams () =
                     ; expires_at = None
                     })
            with
-           | Error (Access.Turn_refused (Authz_keeper_turn.Denied Authz_decision.Channel_out_of_scope)) ->
+           | Error
+               (Access.Turn_refused
+                  (Authz_keeper_turn.Denied
+                     (Authz_decision.Channel_out_of_scope [ Authz_decision.Pat_scope ]))) ->
              ()
            | Error other ->
              Alcotest.failf "unexpected channel admit error: %s" (Access.refusal_to_string other)

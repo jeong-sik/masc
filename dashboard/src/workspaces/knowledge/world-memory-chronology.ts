@@ -24,7 +24,7 @@ export type WorldMemoryChronologyView = 'list' | 'lanes' | 'slices'
 export interface WorldMemoryChronologySelection {
   readonly event: WorldMemoryChronicleEvent
   readonly snapshot: WorldDiffViewModel | null
-  readonly origin?: 'relation' | 'claim-date'
+  readonly origin?: 'relation' | 'claim-date' | 'reply-link'
 }
 
 export type WorldMemoryRelationLookupStatus = 'loading' | 'unavailable' | 'failed'
@@ -112,7 +112,8 @@ export function WorldMemoryClaimDates({ claimId, chronology, status, window, sel
   const focusedDate = useRef<HTMLButtonElement | null>(null)
   const snapshotIndex = useRef(0)
   const snapshotKey = useMemo(() => ++snapshotIndex.current, [snapshot])
-  const selectedEvent = selectedChange && (selectedChange.event.seq !== null || selectedChange.snapshot === snapshot)
+  const selectedEvent = selectedChange && selectedChange.origin !== 'reply-link'
+    && (selectedChange.event.seq !== null || selectedChange.snapshot === snapshot)
     ? selectedChange.event : null
   useLayoutEffect(() => {
     const button = focusedDate.current
@@ -181,9 +182,10 @@ export function WorldMemoryClaimDates({ claimId, chronology, status, window, sel
   `
 }
 
-export function WorldMemorySelectionCaption({ claim, event }: {
+export function WorldMemorySelectionCaption({ claim, event, linked }: {
   readonly claim?: WorldClaimRow
   readonly event?: WorldMemoryChronicleEvent
+  readonly linked?: boolean
 }) {
   const { recordTime } = chronologyFormatsByLanguage[currentUiLang()]
   const date = event ? recordDate(event.timestampSec) : null
@@ -195,7 +197,7 @@ export function WorldMemorySelectionCaption({ claim, event }: {
     <div>
       <strong title=${title} dir="auto">${title}</strong>
       <div class="mg-selection-meta">
-        <span>${event ? KIND_LABELS[event.kind] : '기억'}</span>
+        <span>${linked ? '연결된 변경' : event ? KIND_LABELS[event.kind] : '기억'}</span>
         ${event?.seq != null && html`<span class="mono">r${event.seq}</span>`}
         ${date ? html`<time dateTime=${date.toISOString()}>${dayKey(date)} ${recordTime.format(date)}</time>`
           : event && html`<span>시각 미상</span>`}
@@ -431,15 +433,16 @@ export function WorldMemoryChronology({
   const days = useMemo(() => view === 'list' ? groupDays(matches.slice(start, end)) : [], [matches, start, end, view])
   const axis = useMemo(() => chronology && view === 'list' ? buildAxis(chronology, matches) : null, [chronology, matches, view])
   const selectedRecord = selectedChange?.event
-  const pinnedRelation = selectedChange?.origin === 'relation' ? selectedChange.event : null
-  const pinnedTime = pinnedRelation?.timestampSec ?? null
+  const pinnedChange = selectedChange?.origin === 'relation' || selectedChange?.origin === 'reply-link' ? selectedChange.event : null
+  const pinnedTitle = selectedChange?.origin === 'reply-link' ? '연결된 변경 기록' : '선택한 관계 기록'
+  const pinnedTime = pinnedChange?.timestampSec ?? null
   const outsidePeriod = pinnedTime !== null && chronology !== null && (
     (chronology.rangeStartSec !== null && pinnedTime < chronology.rangeStartSec)
     || (chronology.rangeEndSec !== null && pinnedTime > chronology.rangeEndSec)
   )
   // Row-index keys only identify records within the response that contained them.
   const verifiedSelection = selectedRecord && (selectedRecord.seq !== null || selectedChange?.snapshot === diff)
-  const exactEvent = verifiedSelection
+  const exactEvent = verifiedSelection && selectedChange?.origin !== 'reply-link'
     ? matches.find((event) => sameChronicleRecord(event, selectedRecord))
     : undefined
   const filteredDate = selectedChange?.origin === 'claim-date' && !exactEvent && verifiedSelection
@@ -448,7 +451,7 @@ export function WorldMemoryChronology({
   const selectedEvent = selectedRecord || relationLookup || selectedClaimId === null ? exactEvent
     : matches.find((event) => event.currentClaimId === selectedClaimId && event.claimLabel !== null)
       ?? matches.find((event) => event.currentClaimId === selectedClaimId)
-  const showSelectedDetail = !pinnedRelation && selectedEvent && (view !== 'list' || !days.some((day) => day.events.includes(selectedEvent)))
+  const showSelectedDetail = !pinnedChange && selectedEvent && (view !== 'list' || !days.some((day) => day.events.includes(selectedEvent)))
   const detailTitle = selectedChange ? '선택한 변경' : '선택한 기억의 관련 변경'
   const filteredChronology = useMemo(() => chronology && { ...chronology, events: matches }, [chronology, matches])
   const detail = (selectedEvent: WorldMemoryChronicleEvent, outsideFilters = false) => html`
@@ -489,11 +492,11 @@ export function WorldMemoryChronology({
             ? `관계 기록 r${formats.number.format(relationLookup.seq)}을 조회하지 못했습니다.`
             : `관계 기록 r${formats.number.format(relationLookup.seq)}의 날짜를 확인할 수 없습니다.`}</p>
       `}
-      ${pinnedRelation && html`
-        <section class="wc-chosen" aria-label="선택한 관계 기록">
-          <h5>선택한 관계 기록${outsidePeriod ? ' · 조회 기간 밖' : ''}</h5>
+      ${pinnedChange && html`
+        <section class="wc-chosen" aria-label=${pinnedTitle}>
+          <h5>${pinnedTitle}${outsidePeriod ? ' · 조회 기간 밖' : ''}</h5>
           <ul class="wc-entries" role="list">
-            <${ChronicleEntry} event=${pinnedRelation} onOpenEventClaim=${onOpenEventClaim}
+            <${ChronicleEntry} event=${pinnedChange} onOpenEventClaim=${onOpenEventClaim}
               focusAction=${focusAction} showDate=${true} selected=${true} />
           </ul>
         </section>
@@ -503,7 +506,7 @@ export function WorldMemoryChronology({
       ${status === 'failed' && html`<p class="wc-empty" role="status">변경 기록을 불러오지 못했습니다.</p>`}
       ${status === 'unavailable' && html`<p class="wc-empty" role="status">변경 기록을 확인할 수 없습니다.</p>`}
       ${status === 'ready' && filteredDate && detail(filteredDate, true)}
-      ${status === 'ready' && selectedRecord && !selectedEvent && !pinnedRelation && !filteredDate && html`
+      ${status === 'ready' && selectedRecord && !selectedEvent && !pinnedChange && !filteredDate && html`
         <p class="wc-coverage" role="status">선택한 변경${selectedRecord.seq === null ? '' : ` (r${formats.number.format(selectedRecord.seq)})`}이 현재 조회 결과에 없습니다.</p>
       `}
       ${status === 'ready' && (events.length === 0

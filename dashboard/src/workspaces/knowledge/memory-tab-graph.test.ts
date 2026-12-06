@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 
-import { fireEvent, within } from '@testing-library/preact'
+import { act, fireEvent, within } from '@testing-library/preact'
 import { html } from 'htm/preact'
 import { render } from 'preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests, timeWindow } from '../../core/time-window'
+import { navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { MemoryTab } from './memory-tab'
 import * as graphModel from './memory-graph-model'
@@ -124,6 +125,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
   afterEach(() => {
     render(null, container)
+    resetRouterForTests()
     container.remove()
     globalThis.fetch = origFetch
     vi.restoreAllMocks()
@@ -252,6 +254,105 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     await reading.findByRole('heading', { name: '지난주에 기록한 문장' })
     expect(reading.getByText(notice)).toBeTruthy()
     expect(container.textContent).not.toContain('retired-endpoint-id')
+  })
+
+  it('opens the latest World link, keeps current and linked revisions distinct, and refuses unrelated history', async () => {
+    stubWorldFlowCanvas()
+    resetRouterForTests('/knowledge/memory?claim=wf-first')
+    const envelope = { schema_version: 1, instance_id: 'world', generated_at_unix: 1_796_200_000 }
+    const current = { claim_id: 'wf-linked', claim: 'Current calibration', revision: 3, stage: 'canonical' }
+    const historical = 'Historic calibration'
+    const original = 'Original calibration'
+    const differentWindowText = 'Different text in a period result'
+    let blockedLookup: Promise<void> | undefined
+    const request = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input), window.location.origin)
+      if (url.pathname.endsWith('/world')) return jsonResponse({ ...envelope, data: {
+        source: 'world_memory_db', ledger_state: 'available', claims: [current],
+      } })
+      const period = url.searchParams.get('window')
+      const seq = period ? 37 : Number(url.searchParams.get('from_rev'))
+      if (!period && (seq === 37 || seq === 36) && blockedLookup) await blockedLookup
+      const text = period === '7d' ? differentWindowText : seq === 36 ? original : historical
+      return jsonResponse({ ...envelope, data: { source: 'world_memory_db', range: { window: url.searchParams.get('window') },
+        updated: seq ? [{ seq, fact_id: current.claim_id, claim_id: current.claim_id, claim_text: text,
+          recorded_at: '2026-12-02T09:00:00Z', after: { seq, target_id: current.claim_id,
+            evidence: { kind: 'fact', current: { revision: period === '7d' || seq === 36 ? 1 : 2, claim: text, lifecycle: 'canonical' } } } }] : [],
+      } })
+    })
+    globalThis.fetch = request
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    navigate('/knowledge/memory?claim=wf-linked&claim_revision=2&claim_seq=37')
+    const view = within(container)
+    const link = () => within(view.getByRole('region', { name: '연결된 월드 메모리' }))
+    expect(await vi.waitFor(() => link().getByText('현재 지도 · 버전 3'))).toBeDefined()
+    expect(link().getByText('링크 버전 2')).toBeDefined()
+    expect(request.mock.calls.some(([url]) => String(url).includes('from_rev'))).toBe(false)
+    fireEvent.click(link().getByRole('button', { name: '연결된 변경 열기' }))
+    const record = await view.findByRole('region', { name: '연결된 변경 기록' })
+    expect(within(record).getByText(historical)).toBeDefined()
+    expect(within(record).getByText('r37')).toBeDefined()
+    const exactReads = () => request.mock.calls.filter(([url]) => String(url).includes('from_rev')).map(([url]) => url)
+    expect(exactReads()).toEqual([])
+
+    const periodPicker = within(view.getByRole('group', { name: '조회 기간' }))
+    fireEvent.click(periodPicker.getByRole('button', { name: '7일' }))
+    const mismatchedRow = await view.findByText(differentWindowText)
+    expect(mismatchedRow.closest('.wc-entry')?.getAttribute('aria-current')).toBeNull()
+    expect(within(record).getByText(historical).closest('.wc-entry')?.getAttribute('aria-current')).toBe('true')
+    expect(within(record).getByText(historical)).toBeDefined()
+    expect(within(record).queryByText(differentWindowText)).toBeNull()
+    fireEvent.click(periodPicker.getByRole('button', { name: '24시간' }))
+    await vi.waitFor(() => expect(view.queryByText(differentWindowText)).toBeNull())
+
+    resourceCache.invalidateKey(`kn:memory:diff:${timeWindow.peek()}`)
+    await vi.waitFor(() => expect(resourceCache.observe(`kn:memory:diff:${timeWindow.peek()}`).value).toMatchObject({ stale: true }))
+    fireEvent.click(link().getByRole('button', { name: '연결된 변경 열기' }))
+    await vi.waitFor(() => expect(exactReads()).toEqual(['/api/v1/memory/diff?scope=world&from_rev=37&to_rev=37']))
+    await link().findByRole('button', { name: '연결된 변경 열기' })
+    let finishLookup = () => {}
+    blockedLookup = new Promise((resolve) => { finishLookup = resolve })
+    fireEvent.click(link().getByRole('button', { name: '연결된 변경 열기' }))
+    await link().findByRole('button', { name: '변경 기록을 불러오는 중…' })
+    const pendingRequest = request.mock.calls.at(-1)
+    fireEvent.click(link().getByRole('button', { name: '현재 지도 열기' }))
+    expect(pendingRequest?.[1]?.signal?.aborted).toBe(true)
+    await view.findByRole('tab', { name: '관계도', selected: true })
+    await act(async () => { finishLookup() })
+    expect(view.getByRole('tab', { name: '관계도', selected: true })).toBeDefined()
+
+    navigate('/knowledge/memory?claim=wf-linked&claim_revision=1&claim_seq=36')
+    await view.findByText('링크 버전 1')
+    blockedLookup = new Promise((resolve) => { finishLookup = resolve })
+    fireEvent.click(link().getByRole('button', { name: '연결된 변경 열기' }))
+    await link().findByRole('button', { name: '변경 기록을 불러오는 중…' })
+    const categoryTab = view.getByRole('tab', { name: '카테고리' })
+    categoryTab.focus()
+    fireEvent.click(categoryTab)
+    await view.findByRole('tab', { name: '카테고리', selected: true })
+    finishLookup()
+    await view.findByText(original, { selector: 'strong' })
+    await act(async () => {})
+    expect(view.getByRole('tab', { name: '카테고리', selected: true })).toBe(document.activeElement)
+    fireEvent.click(view.getByRole('tab', { name: '연대기' }))
+    expect(within(await view.findByRole('region', { name: '연결된 변경 기록' })).getByText(original)).toBeDefined()
+
+    navigate('/knowledge/memory')
+    await vi.waitFor(() => expect(view.queryByRole('region', { name: '연결된 변경 기록' })).toBeNull())
+    expect(view.queryByRole('region', { name: '연결된 월드 메모리' })).toBeNull()
+
+    const worldReads = () => request.mock.calls.filter(([url]) => String(url).endsWith('/memory/world')).length
+    const previousWorldReads = worldReads()
+    resourceCache.invalidateKey('kn:memory:world')
+    navigate('/knowledge/memory?claim=wf-retired&claim_revision=1&claim_seq=12')
+    await view.findByTestId('world-memory-link-unavailable')
+    expect(worldReads()).toBe(previousWorldReads + 1)
+    expect(view.queryByRole('region', { name: '연결된 변경 기록' })).toBeNull()
+    fireEvent.click(link().getByRole('button', { name: '연결된 변경 열기' }))
+    expect(await link().findByText('공개 변경 기록에서 이 버전을 확인할 수 없습니다.')).toBeDefined()
+    expect(view.queryByRole('region', { name: '연결된 변경 기록' })).toBeNull()
+    fireEvent.click(link().getByRole('button', { name: '연결된 월드 메모리 닫기' }))
+    expect(view.queryByRole('region', { name: '연결된 월드 메모리' })).toBeNull()
   })
 
   it('shows Librarian status without offering recovery on a shared-source server', async () => {

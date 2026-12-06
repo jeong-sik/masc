@@ -1410,7 +1410,7 @@ let test_world_facts_fold_when_the_ledger_classifies () =
   promote ~now:150.0 solo;
   check string "a claim one Keeper supports starts Working" "working"
     (WM_types.lifecycle_to_string (get reviews).lifecycle);
-  let edges, _, changed = fold ~now:200.0 in
+  let edges, changed = fold ~now:200.0 in
   check bool "the fold changes the digest" true changed;
   check int "the fold supersedes both earlier text facts" 2 (List.length edges);
   let joined = get nightly in
@@ -1424,12 +1424,12 @@ let test_world_facts_fold_when_the_ledger_classifies () =
        check string "an earlier text fact is superseded" "superseded"
          (WM_types.lifecycle_to_string (get fact_id).lifecycle))
     [ gamma_text; beta_text ];
-  let edges, _, changed = fold ~now:210.0 in
+  let edges, changed = fold ~now:210.0 in
   check bool "a second fold with the same ledger changes nothing" false changed;
   check int "a second fold adds no edge" 0 (List.length edges);
   (* echo joins the reviews claim: the ledger now counts two Keepers. *)
   save (apply ledger ~selected:[ echo ] [ { Ledger.fact = echo.fact; decision = Ledger.Join_claim reviews_claim } ]);
-  let (_ : WM_types.world_edge list * WM_types.world_digest * bool) = fold ~now:300.0 in
+  let (_ : WM_types.world_edge list * bool) = fold ~now:300.0 in
   check string "a claim fact follows the ledger's corroboration without a promotion" "consolidated"
     (WM_types.lifecycle_to_string (get reviews).lifecycle)
 ;;

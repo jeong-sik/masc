@@ -2811,6 +2811,10 @@ let claim_to_fold ~shared_claim (f : world_fact) =
 ;;
 
 let fold_shared_claims ~base_path ~now ~shared_claim =
+  (* A fold has nothing to join without a store, and must not create one:
+     a present store is what workspace readers then read. *)
+  if not (exists ~base_path) then Ok ([], false)
+  else
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     let* res =
       open_db ~create_if_missing:true ~base_path (fun db ->
@@ -2844,8 +2848,8 @@ let fold_shared_claims ~base_path ~now ~shared_claim =
                | Some (_, added) -> fold_claims (List.rev_append added edges) rest)
           in
           let* edges = fold_claims [] claims in
-          let* digest, digest_changed = commit_digest_in_tx db ~now ~actor:"world_curator" in
-          Ok (edges, digest, digest_changed)))
+          let* (_ : world_digest), digest_changed = commit_digest_in_tx db ~now ~actor:"world_curator" in
+          Ok (edges, digest_changed)))
     in
     match res with
     | Some report -> Ok report

@@ -28,11 +28,11 @@ val process_promotions_sync
 
 (** Fold the World facts the shared ledger now classifies into their claims'
     facts ({!World_memory_store.fold_shared_claims}), reading the ledger once.
-    Returns the supersede edges added, the digest, and whether it changed. *)
+    Returns the supersede edges added and whether the digest changed. *)
 val fold_shared_claims_sync
   :  base_path:string
   -> now:float
-  -> (world_edge list * world_digest * bool, World_memory_store.store_error) result
+  -> (world_edge list * bool, World_memory_store.store_error) result
 
 (** Declaratively supersede or molt an existing world fact with a replacement,
     recording a typed [Supersedes] edge and updating the immutable world digest. *)

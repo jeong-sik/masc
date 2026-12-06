@@ -270,8 +270,8 @@ let start ~sw ~base_path ~now ~on_updated =
         | Fold_shared_claims ->
           Atomic.set fold_queued false;
           (match fold_shared_claims_sync ~base_path ~now:(now ()) with
-           | Ok (_, _, true) -> notify ()
-           | Ok (_, _, false) -> ()
+           | Ok (_, true) -> notify ()
+           | Ok (_, false) -> ()
            | Error err ->
              Log.Server.warn "world_memory curator shared claim fold failed: %s"
                (Store.error_to_string err))

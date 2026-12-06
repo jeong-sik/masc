@@ -71,35 +71,82 @@ let loopback_redirect_uri () =
          host)
 ;;
 
-let redirect_uri () =
-  match Env_config_core.masc_http_base_url_opt () with
-  | Some base_url -> Ok (base_url ^ callback_path)
-  | None ->
-    (* Zero-config local launch: when MASC_HTTP_BASE_URL is unset and MASC_HOST
-       is unset or a wildcard bind (0.0.0.0 / ::), fall back to the local
-       loopback callback so Server_callback providers work locally without
-       manual env exports. *)
-    let use_loopback =
-      match Env_config_core.masc_host_opt () with
-      | None -> true
-      | Some host -> Host_address.is_unspecified_host host
-    in
-    let resolved =
-      if use_loopback then loopback_redirect_uri ()
-      else
-        Result.map
-          (fun base_url -> base_url ^ callback_path)
-          (Env_config_core.masc_http_base_url_result ())
-    in
-    Result.map_error
-      (fun message -> Printf.sprintf "this server does not know its own base URL: %s" message)
-      resolved
+let origin_of_authority (authority : Server_request_authority.authority) =
+  Printf.sprintf
+    "%s://%s"
+    (Server_request_authority.scheme_to_string
+       (Server_request_authority.scheme authority))
+    (Server_request_authority.rendered authority)
 ;;
 
-let redirect_uri_for (provider : Provider.t) =
+let configured_https_base_url () =
+  match Env_config_core.masc_http_base_url_opt () with
+  | None -> None
+  | Some base_url ->
+    (match Server_request_authority.parse_serialized_origin base_url with
+     | Ok { Http_origin.scheme = Http_origin.Https; _ } -> Some base_url
+     | Ok { Http_origin.scheme = Http_origin.Http; _ } | Error `Malformed -> None)
+;;
+
+let https_redirect_uri ?request_authority () =
+  let authority_https_origin () =
+    match request_authority with
+    | Some authority ->
+      (match Server_request_authority.scheme authority with
+       | Server_request_authority.Https ->
+         Some
+           ( Server_request_authority.trust_class authority
+           , origin_of_authority authority ^ callback_path )
+       | Server_request_authority.Http -> None)
+    | None -> None
+  in
+  match authority_https_origin () with
+  | Some (Server_request_authority.Explicit_trusted_host, url) -> Ok url
+  | Some (Server_request_authority.Configured_bind, local_https_url) ->
+    (match configured_https_base_url () with
+     | Some base_url -> Ok (base_url ^ callback_path)
+     | None -> Ok local_https_url)
+  | None ->
+    (match configured_https_base_url () with
+     | Some base_url -> Ok (base_url ^ callback_path)
+     | None ->
+       Error
+         "this provider requires an https:// callback; set MASC_HTTP_BASE_URL to an https:// URL that reaches this server")
+;;
+
+let redirect_uri ?request_authority () =
+  match request_authority with
+  | Some authority -> Ok (origin_of_authority authority ^ callback_path)
+  | None ->
+    (match Env_config_core.masc_http_base_url_opt () with
+     | Some base_url -> Ok (base_url ^ callback_path)
+     | None ->
+       (* Zero-config local launch: when MASC_HTTP_BASE_URL is unset and MASC_HOST
+          is unset or a wildcard bind (0.0.0.0 / ::), fall back to the local
+          loopback callback so Server_callback providers work locally without
+          manual env exports. *)
+       let use_loopback =
+         match Env_config_core.masc_host_opt () with
+         | None -> true
+         | Some host -> Host_address.is_unspecified_host host
+       in
+       let resolved =
+         if use_loopback then loopback_redirect_uri ()
+         else
+           Result.map
+             (fun base_url -> base_url ^ callback_path)
+             (Env_config_core.masc_http_base_url_result ())
+       in
+       Result.map_error
+         (fun message -> Printf.sprintf "this server does not know its own base URL: %s" message)
+         resolved)
+;;
+
+let redirect_uri_for ?request_authority (provider : Provider.t) =
   match provider.Provider.callback with
-  | Provider.Server_callback -> redirect_uri ()
+  | Provider.Server_callback -> redirect_uri ?request_authority ()
   | Provider.Loopback_callback -> loopback_redirect_uri ()
+  | Provider.Https_callback -> https_redirect_uri ?request_authority ()
 ;;
 
 let callback_result_json = function
@@ -110,23 +157,28 @@ let callback_result_json = function
 (* The callback a login started now would name, for a screen to show. An
    operator who makes their own app has to register exactly this URL, and an
    operator who moved the server wants to see what it answers at. *)
-let callback_json () = callback_result_json (redirect_uri ())
+let callback_json ?request_authority () =
+  callback_result_json (redirect_uri ?request_authority ())
 ;;
 
 (* A row names its own callback only when it is not the server's: the
-   loopback providers. The kind is on the wire so a reader decodes it into
-   its own variant instead of inferring it from the key being there. *)
-let row_callback_fields (provider : Provider.t) =
-  match provider.Provider.callback with
-  | Provider.Server_callback -> []
-  | Provider.Loopback_callback ->
+   loopback and https-only providers. The kind is on the wire so a reader
+   decodes it into its own variant instead of inferring it from the key being
+   there. *)
+let row_callback_fields ?request_authority (provider : Provider.t) =
+  let tagged kind result =
     [ ( "callback"
       , `Assoc
-          (("kind", `String "loopback")
-           :: (match loopback_redirect_uri () with
+          (("kind", `String kind)
+           :: (match result with
                | Ok url -> [ "url", `String url ]
                | Error problem -> [ "problem", `String problem ])) )
     ]
+  in
+  match provider.Provider.callback with
+  | Provider.Server_callback -> []
+  | Provider.Loopback_callback -> tagged "loopback" (loopback_redirect_uri ())
+  | Provider.Https_callback -> tagged "https" (https_redirect_uri ?request_authority ())
 ;;
 
 let provider_of_id provider_id =
@@ -161,7 +213,7 @@ let app_state_to_json = function
     `Assoc [ "kind", `String "problem"; "problem", `String problem ]
 ;;
 
-let declarations_json ~base_path =
+let declarations_json ?request_authority ~base_path () =
   `List
     (List.map
        (function
@@ -171,7 +223,7 @@ let declarations_json ~base_path =
               ; "label", `String provider.Provider.label
               ; "app_state", app_state ~base_path ~provider |> app_state_to_json
               ]
-              @ row_callback_fields provider)
+              @ row_callback_fields ?request_authority provider)
          | Declarations.Unreadable { id; problem } ->
            `Assoc [ "id", `String id; "problem", `String problem ])
        (Declarations.all ()))
@@ -216,7 +268,7 @@ let set_client ~base_path ~provider_id ~client_id ~client_secret ~scopes =
         ])
 ;;
 
-let start ?transports ?register ~clock ~(config : Workspace.config) ~keeper ~provider_id ~now () =
+let start ?request_authority ?transports ?register ~clock ~(config : Workspace.config) ~keeper ~provider_id ~now () =
   let base_path = config.Workspace.base_path in
   let* provider = provider_of_id provider_id in
   let transports =
@@ -266,7 +318,7 @@ let start ?transports ?register ~clock ~(config : Workspace.config) ~keeper ~pro
                     keeper (List.length catalog.Keeper_identity_tools.tools)) )
            ]))
   | Provider.Oauth_exchange ->
-    let* redirect_uri = redirect_uri_for provider in
+    let* redirect_uri = redirect_uri_for ?request_authority provider in
     let* app = Store.load_app ~identity_dir:(identity_dir ~base_path) ~provider in
     let* started =
       Result.map_error Session.start_error_to_string
@@ -310,7 +362,7 @@ let refresh_tools ~clock ~(config : Workspace.config) ~keeper ~provider_id ~now 
       ])
 ;;
 
-let attached_tools_json ~base_path ~keeper =
+let attached_tools_json ?request_authority ~base_path ~keeper () =
   (* Read once for the listing. The screen this feeds carries the on/off
      switch, so what it shows must be the store's answer — an unreadable
      store is shown as a problem on each attached row, never as "on". *)
@@ -344,7 +396,7 @@ let attached_tools_json ~base_path ~keeper =
                  ; "attached", `Bool false
                  ; "app_state", app_state ~base_path ~provider |> app_state_to_json
                  ]
-                 @ row_callback_fields provider
+                 @ row_callback_fields ?request_authority provider
                  @ [ ( "also_on"
                   , `List
                       (List.map
@@ -360,7 +412,7 @@ let attached_tools_json ~base_path ~keeper =
                  ; "attached", `Bool true
                  ; "app_state", app_state ~base_path ~provider |> app_state_to_json
                  ]
-                 @ row_callback_fields provider
+                 @ row_callback_fields ?request_authority provider
                  @ switch_fields provider.Provider.id
                  @ [ ( "also_on"
                      , `List

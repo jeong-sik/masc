@@ -67,18 +67,26 @@ server rather than to a resource, and all eight sit behind the same
 What goes in the app is this:
 
 ```
-<this masc's base URL>/api/v1/keepers/oauth/callback
+<this masc's address>/api/v1/keepers/oauth/callback
 ```
 
-`MASC_HTTP_BASE_URL` decides the base URL; without it, it comes from the bind
-address. The current value is the `url` field of `/.well-known/agent.json`.
+For ordinary services, masc builds the callback on the address your request
+arrived on: opening the dashboard or TUI on `http://127.0.0.1:<port>` uses
+`http://127.0.0.1:<port>/api/v1/keepers/oauth/callback` even when
+`MASC_HTTP_BASE_URL` names a public tunnel, while opening the public `https://`
+address uses that public callback. Without a live request context,
+`MASC_HTTP_BASE_URL` decides the base URL (or the bind address when unset).
+The app-setup drawer shows the exact callback URL for that provider.
 
-**Slack requires that URL to be https.** Its documentation says a "Redirect
-URL must also use HTTPS", so `http://127.0.0.1:8935/...` cannot be entered in
-the app at all. To use Slack, point `MASC_HTTP_BASE_URL` at an https address
-that reaches this server and restart. That value does more than the callback:
-it is also the Host the server will answer to, and a request arriving through
-a tunnel it does not recognise is refused with
+**Slack and Calendly require that URL to be https (`callback = "https"`).**
+Slack's documentation says a "Redirect URL must also use HTTPS", and Calendly
+refuses plain `http://` loopback redirects in production, so neither accepts
+`http://127.0.0.1:8935/...`. Even when you start the login from loopback HTTP,
+services declared `callback = "https"` use the `https://` `MASC_HTTP_BASE_URL`
+(or an `https://` request address). Point `MASC_HTTP_BASE_URL` at an https
+address that reaches this server and restart. That value does more than the
+callback: it is also the Host the server will answer to, and a request arriving
+through a tunnel it does not recognise is refused with
 `request_authority_untrusted`.
 
 Google and Figma do not document whether they take an http local address. Try
@@ -196,7 +204,7 @@ Drop a TOML into `config/identity/` and rebuild. No OCaml. The file name and
 | `renew_before_sec` | how far before expiry to exchange again |
 | `client_group` | which app to share; defaults to `id` |
 | `[authorize_params]` | anything the service asks for beyond the specs |
-| `callback` | `"loopback"` for a service that accepts only an RFC 8252 redirect, `http://127.0.0.1:<port>/api/v1/keepers/oauth/callback`; absent means this server's base URL. Measure it before writing it: registration or the authorize step refuses the public callback, and accepts the loopback one. The browser that consents has to run on the server's machine. |
+| `callback` | `"loopback"` for a service that accepts only an RFC 8252 redirect (`http://127.0.0.1:<port>/api/v1/keepers/oauth/callback`); `"https"` for a service that refuses plain `http://` loopback redirects and requires an `https://` callback (via `MASC_HTTP_BASE_URL` or an `https://` request, e.g. Slack and Calendly); absent follows the address the request arrived on (falling back to `MASC_HTTP_BASE_URL` or the bound loopback address). Measure `"loopback"` or `"https"` before writing it. |
 
 Not in the file: the authorize, token and registration endpoints, the scopes,
 and whether a secret is needed. All of that comes from what the service

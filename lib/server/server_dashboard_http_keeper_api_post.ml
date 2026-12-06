@@ -213,8 +213,10 @@ let with_declared_provider ~suffix state req reqd body_str run =
 let handle_keeper_oauth_login_post ~clock state req reqd body_str =
   with_declared_provider ~suffix:keeper_suffix_oauth_login state req reqd body_str
     (fun ~config ~name ~args:_ ~provider_id ->
+      let request_authority = Server_request_authority.current () in
       match
         Server_keeper_oauth.start
+          ?request_authority
           ~clock
           ~config
           ~keeper:name

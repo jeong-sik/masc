@@ -16,18 +16,26 @@ val callback_path : string
     them: which login a callback belongs to is the state it echoes, and a
     state is unguessable and redeemable once. *)
 
-val callback_json : unit -> Yojson.Safe.t
+val callback_json :
+  ?request_authority:Server_request_authority.authority -> unit -> Yojson.Safe.t
 (** The callback a login started now would name for a provider without a
     callback of its own: [{url}], or [{problem}] when this server does not
-    know its own base URL. It follows [MASC_HTTP_BASE_URL], or the address the
-    server bound when that is unset, so it changes when the server moves. A
-    provider declared [callback = "loopback"] carries its own in each row. *)
+    know its own base URL. When [request_authority] is given, it follows the
+    authority the request arrived on so local loopback requests stay local even
+    when [MASC_HTTP_BASE_URL] names a public host; otherwise it follows
+    [MASC_HTTP_BASE_URL], or the address the server bound when that is unset. A
+    provider declared [callback = "loopback"] or [callback = "https"] carries
+    its own in each row. *)
 
-val declarations_json : base_path:string -> Yojson.Safe.t
+val declarations_json :
+  ?request_authority:Server_request_authority.authority ->
+  base_path:string ->
+  unit ->
+  Yojson.Safe.t
 (** Every provider declared under [config/identity/], as a screen could list
-    them. A provider declared [callback = "loopback"] also carries
-    [callback: {kind: "loopback", url | problem}]. A readable declaration
-    carries a tagged [app_state] object whose
+    them. A provider declared [callback = "loopback"] or [callback = "https"]
+    also carries [callback: {kind: "loopback" | "https", url | problem}]. A
+    readable declaration carries a tagged [app_state] object whose
     [kind] says whether an operator app is on file: ["on_file"], ["none"], or
     ["problem"]. The last also carries the store's [problem]. A declaration
     nobody can read is
@@ -62,6 +70,7 @@ val set_client :
     most needs to check. *)
 
 val start :
+  ?request_authority:Server_request_authority.authority ->
   ?transports:Keeper_identity_tools.transports ->
       (** How the provider is reached; production passes nothing and gets
           {!Keeper_identity_tools.http_transports}. *)
@@ -143,26 +152,40 @@ val refresh_tools :
     timer: a stale catalog is visible and fixable, while a timer is a
     network call nobody asked for. *)
 
-val attached_tools_json : base_path:string -> keeper:string -> Yojson.Safe.t
+val attached_tools_json :
+  ?request_authority:Server_request_authority.authority ->
+  base_path:string ->
+  keeper:string ->
+  unit ->
+  Yojson.Safe.t
 (** What every declared provider currently offers this Keeper, as a screen
     would list it: when it was found out, and the tool names. A provider this
     Keeper never attached to is listed as such rather than left out, because
     "not attached" and "attached with no tools" are different things to
     whoever is looking. Each readable row also carries [app_state], the same
     object {!declarations_json} gives, and a provider declared
-    [callback = "loopback"] carries its own
-    [callback: {kind: "loopback", url | problem}]. *)
+    [callback = "loopback"] or [callback = "https"] carries its own
+    [callback: {kind: "loopback" | "https", url | problem}]. *)
 
-val redirect_uri_for : Keeper_oauth_provider.t -> (string, string) result
-(** The redirect URI a login for this provider names: this server's callback
-    under [MASC_HTTP_BASE_URL] when set, falling back to the local loopback
-    callback ([http://127.0.0.1:<bound port>/...] or
-    [http://[::1]:<bound port>/...]) when [MASC_HTTP_BASE_URL] is unset and
-    [MASC_HOST] is unset or a wildcard bind; or for a provider declared
-    [callback = "loopback"] always the RFC 8252 loopback form:
-    [http://127.0.0.1:<bound port>/...] when the server bound 127.0.0.1 or a
-    wildcard, [http://[::1]:<bound port>/...] when it bound ::1, and an
-    [Error] for any other bind, 127.0.0.2 included. *)
+val redirect_uri_for :
+  ?request_authority:Server_request_authority.authority ->
+  Keeper_oauth_provider.t ->
+  (string, string) result
+(** The redirect URI a login for this provider names:
+    - for {!Keeper_oauth_provider.Server_callback}: the admitted
+      [request_authority] when given, otherwise [MASC_HTTP_BASE_URL] when set,
+      falling back to the local loopback callback ([http://127.0.0.1:<bound port>/...]
+      or [http://[::1]:<bound port>/...]) when [MASC_HTTP_BASE_URL] is unset
+      and [MASC_HOST] is unset or a wildcard bind;
+    - for {!Keeper_oauth_provider.Loopback_callback}: always the RFC 8252
+      loopback form ([http://127.0.0.1:<bound port>/...] when the server bound
+      127.0.0.1 or a wildcard, [http://[::1]:<bound port>/...] when it bound
+      ::1, and an [Error] for any other bind, 127.0.0.2 included);
+    - for {!Keeper_oauth_provider.Https_callback}: an [https://] callback using
+      an [Https] [Explicit_trusted_host] request authority when present, else
+      [MASC_HTTP_BASE_URL] when its parsed origin scheme is [Https], else an
+      [Https] [Configured_bind] request authority, or an [Error] when none is
+      available. *)
 
 val finish :
   clock:float Eio.Time.clock_ty Eio.Resource.t ->

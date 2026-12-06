@@ -98,6 +98,11 @@ interface KeeperOAuthProviderRow {
   readonly enabled?: boolean
   readonly switch_problem?: string
   readonly problem?: string
+  readonly callback?: {
+    readonly kind?: string
+    readonly url?: string
+    readonly problem?: string
+  }
 }
 
 const TOOL_SERIES_SPECS: readonly UPlotSeriesSpec[] = [
@@ -316,6 +321,8 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     readonly clientId: string
     readonly clientSecret: string
     readonly scopes: string
+    readonly callbackUrl: string | null
+    readonly callbackProblem: string | null
   } | null>(null)
   const [clientBusy, setClientBusy] = useState(false)
   const oauthFlowRef = useRef<KeeperOAuthFlowHandle | null>(null)
@@ -1354,9 +1361,14 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                 <strong style=${{ fontSize: 'var(--fs-12)' }}>내 OAuth 앱 등록 · ${clientDrawer.providerLabel}</strong>
                 <button type="button" class="btn-ghost" onClick=${() => setClientDrawer(null)}>닫기</button>
               </div>
-              ${oauthCallbackUrl && html`
+              ${clientDrawer.callbackUrl && html`
                 <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)', overflowWrap: 'anywhere' }}>
-                  Callback URL: ${oauthCallbackUrl}
+                  Callback URL: ${clientDrawer.callbackUrl}
+                </div>
+              `}
+              ${!clientDrawer.callbackUrl && clientDrawer.callbackProblem && html`
+                <div class="mono" data-testid="tools-oauth-callback-problem" style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--err-soft)', borderRadius: 'var(--radius-sm)', overflowWrap: 'anywhere' }}>
+                  Callback 오류: ${clientDrawer.callbackProblem}
                 </div>
               `}
               <input
@@ -1430,6 +1442,10 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                             clientId: '',
                             clientSecret: '',
                             scopes: '',
+                            callbackUrl: p.callback?.problem
+                              ? null
+                              : (p.callback?.url ?? oauthCallbackUrl),
+                            callbackProblem: p.callback?.problem ?? null,
                           })}
                         >
                           앱 설정

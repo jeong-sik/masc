@@ -150,18 +150,18 @@ let test_the_listing_says_whether_an_app_is_on_file () =
     (Some "none")
     (client_state_kind
        "slack"
-       (Oauth.declarations_json ~base_path:listing_base));
+       (Oauth.declarations_json ~base_path:listing_base ()));
   let _ = set listing_base ~client_secret:None in
   check (Alcotest.option Alcotest.string) "and it says so once there is"
     (Some "on_file")
     (client_state_kind
        "slack"
-       (Oauth.declarations_json ~base_path:listing_base));
+       (Oauth.declarations_json ~base_path:listing_base ()));
   check (Alcotest.option Alcotest.string) "without claiming it for another provider"
     (Some "none")
     (client_state_kind
        "figma"
-       (Oauth.declarations_json ~base_path:listing_base));
+       (Oauth.declarations_json ~base_path:listing_base ()));
   let unreadable_base = base_path () in
   let provider = provider_or_fail "slack" in
   let app_path = Store.app_path ~identity_dir:(identity_dir unreadable_base) ~provider in
@@ -171,7 +171,7 @@ let test_the_listing_says_whether_an_app_is_on_file () =
   Unix.mkdir app_path 0o700;
   check Alcotest.bool "an unreadable store says what failed rather than none" true
     (match
-       client_state "slack" (Oauth.declarations_json ~base_path:unreadable_base)
+       client_state "slack" (Oauth.declarations_json ~base_path:unreadable_base ())
      with
      | Some (`Assoc fields) ->
        List.assoc_opt "kind" fields = Some (`String "problem")
@@ -258,17 +258,29 @@ let test_clearing_an_app_removes_old_secret_and_scopes () =
   | Error message -> Alcotest.failf "reading cleared app failed: %s" message
 
 (* A provider declared [callback = "loopback"] names 127.0.0.1 on the port the
-   server bound, whatever the public base URL says; every other provider names
-   the base URL. A server bound where a browser cannot reach it as 127.0.0.1
-   gets an error rather than a callback that lands nowhere. *)
+   server bound, whatever the public base URL says; a provider declared
+   [callback = "https"] requires an https:// callback; every other provider
+   names the base URL (or the admitted request authority when present). A
+   server bound where a browser cannot reach it as 127.0.0.1 gets an error
+   rather than a callback that lands nowhere. *)
 let test_each_provider_names_the_callback_it_accepts () =
-  let asana = provider_or_fail "asana" and slack = provider_or_fail "slack" in
+  let asana = provider_or_fail "asana"
+  and linear = provider_or_fail "linear"
+  and slack = provider_or_fail "slack"
+  and calendly = provider_or_fail "calendly" in
   let loopback = "http://127.0.0.1:55137/api/v1/keepers/oauth/callback" in
+  let public = "https://masc.example.org/api/v1/keepers/oauth/callback" in
   with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" (fun () ->
     with_env "MASC_HTTP_PORT" "55137" (fun () ->
-      check (Alcotest.result Alcotest.string Alcotest.pass) "the public base URL for slack"
-        (Ok "https://masc.example.org/api/v1/keepers/oauth/callback")
+      check (Alcotest.result Alcotest.string Alcotest.pass) "the public base URL for linear"
+        (Ok public)
+        (Oauth.redirect_uri_for linear);
+      check (Alcotest.result Alcotest.string Alcotest.pass) "the https base URL for slack"
+        (Ok public)
         (Oauth.redirect_uri_for slack);
+      check (Alcotest.result Alcotest.string Alcotest.pass) "the https base URL for calendly"
+        (Ok public)
+        (Oauth.redirect_uri_for calendly);
       List.iter
         (fun (host, expected) ->
           with_env "MASC_HOST" host (fun () ->
@@ -286,7 +298,7 @@ let test_each_provider_names_the_callback_it_accepts () =
       (* The providers listing names the same callback per row. *)
       with_env "MASC_HOST" "127.0.0.1" (fun () ->
         let row id =
-          match Oauth.declarations_json ~base_path:(base_path ()) with
+          match Oauth.declarations_json ~base_path:(base_path ()) () with
           | `List rows ->
             List.find_map
               (function
@@ -298,8 +310,14 @@ let test_each_provider_names_the_callback_it_accepts () =
         check Alcotest.bool "asana's row names its loopback callback" true
           (Option.bind (row "asana") (List.assoc_opt "callback")
            = Some (`Assoc [ "kind", `String "loopback"; "url", `String loopback ]));
-        check Alcotest.bool "slack's row names none of its own" true
-          (Option.bind (row "slack") (List.assoc_opt "callback") = None))))
+        check Alcotest.bool "slack's row names its https callback" true
+          (Option.bind (row "slack") (List.assoc_opt "callback")
+           = Some (`Assoc [ "kind", `String "https"; "url", `String public ]));
+        check Alcotest.bool "calendly's row names its https callback" true
+          (Option.bind (row "calendly") (List.assoc_opt "callback")
+           = Some (`Assoc [ "kind", `String "https"; "url", `String public ]));
+        check Alcotest.bool "linear's row names none of its own" true
+          (Option.bind (row "linear") (List.assoc_opt "callback") = None))))
 
 let contains_sub ~sub text =
   let sub_len = String.length sub in
@@ -311,7 +329,7 @@ let contains_sub ~sub text =
   loop 0
 
 let test_server_callback_falls_back_to_loopback_zero_config () =
-  let slack = provider_or_fail "slack" in
+  let linear = provider_or_fail "linear" and slack = provider_or_fail "slack" in
   let expected = "http://127.0.0.1:55138/api/v1/keepers/oauth/callback" in
   without_env "MASC_HTTP_BASE_URL" (fun () ->
     without_env "MASC_HOST" (fun () ->
@@ -319,7 +337,9 @@ let test_server_callback_falls_back_to_loopback_zero_config () =
         check (Alcotest.result Alcotest.string Alcotest.pass)
           "unset MASC_HTTP_BASE_URL and MASC_HOST falls back to local loopback"
           (Ok expected)
-          (Oauth.redirect_uri_for slack);
+          (Oauth.redirect_uri_for linear);
+        check Alcotest.bool "https-only provider refuses missing https base URL" true
+          (Result.is_error (Oauth.redirect_uri_for slack));
         check Alcotest.bool "callback_json reports loopback url without problem" true
           (Oauth.callback_json () = `Assoc [ "url", `String expected ]))));
   without_env "MASC_HTTP_BASE_URL" (fun () ->
@@ -330,14 +350,112 @@ let test_server_callback_falls_back_to_loopback_zero_config () =
             check (Alcotest.result Alcotest.string Alcotest.pass)
               ("wildcard MASC_HOST=" ^ host ^ " falls back to 127.0.0.1")
               (Ok expected)
-              (Oauth.redirect_uri_for slack)))
+              (Oauth.redirect_uri_for linear)))
         [ "0.0.0.0"; "::" ]));
   with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" (fun () ->
     without_env "MASC_HOST" (fun () ->
       check (Alcotest.result Alcotest.string Alcotest.pass)
         "explicit MASC_HTTP_BASE_URL takes precedence over loopback fallback"
         (Ok "https://masc.example.org/api/v1/keepers/oauth/callback")
-        (Oauth.redirect_uri_for slack)))
+        (Oauth.redirect_uri_for linear)))
+
+let test_request_authority_keeps_local_callbacks_local () =
+  let linear = provider_or_fail "linear"
+  and asana = provider_or_fail "asana"
+  and slack = provider_or_fail "slack"
+  and calendly = provider_or_fail "calendly" in
+  let local_authority =
+    match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:55137 with
+    | Ok authority -> authority
+    | Error `Malformed -> Alcotest.fail "failed to construct local authority"
+  in
+  let public_authority =
+    match
+      Server_request_authority.make_trust_policy
+        ~bind_host:"127.0.0.1"
+        ~bind_port:55137
+        ~https_port:None
+        ~explicit_base_url:(Some "https://masc.example.org")
+    with
+    | Ok policy -> Server_request_authority.projection_context policy
+    | Error err ->
+      Alcotest.failf "failed to build trust policy: %s"
+        (Server_request_authority.trust_policy_error_to_string err)
+  in
+  let local_cb = "http://127.0.0.1:55137/api/v1/keepers/oauth/callback" in
+  let public_cb = "https://masc.example.org/api/v1/keepers/oauth/callback" in
+  let row_callback ~request_authority id =
+    match Oauth.declarations_json ~request_authority ~base_path:(base_path ()) () with
+    | `List rows ->
+      List.find_map
+        (function
+          | `Assoc pairs when List.assoc_opt "id" pairs = Some (`String id) ->
+            List.assoc_opt "callback" pairs
+          | _ -> None)
+        rows
+    | _ -> Alcotest.fail "the listing is not a list"
+  in
+  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" (fun () ->
+    with_env "MASC_HOST" "127.0.0.1" (fun () ->
+      with_env "MASC_HTTP_PORT" "55137" (fun () ->
+        check (Alcotest.result Alcotest.string Alcotest.pass)
+          "local request uses local callback for Server_callback even with MASC_HTTP_BASE_URL"
+          (Ok local_cb)
+          (Oauth.redirect_uri_for ~request_authority:local_authority linear);
+        check Alcotest.bool "callback_json follows local request authority" true
+          (Oauth.callback_json ~request_authority:local_authority ()
+           = `Assoc [ "url", `String local_cb ]);
+        check (Alcotest.result Alcotest.string Alcotest.pass)
+          "local request keeps loopback callback for Loopback_callback"
+          (Ok local_cb)
+          (Oauth.redirect_uri_for ~request_authority:local_authority asana);
+        check (Alcotest.result Alcotest.string Alcotest.pass)
+          "local request uses configured https base URL for slack"
+          (Ok public_cb)
+          (Oauth.redirect_uri_for ~request_authority:local_authority slack);
+        check (Alcotest.result Alcotest.string Alcotest.pass)
+          "local request uses configured https base URL for calendly"
+          (Ok public_cb)
+          (Oauth.redirect_uri_for ~request_authority:local_authority calendly);
+        check Alcotest.bool "slack row carries https callback on local request" true
+          (row_callback ~request_authority:local_authority "slack"
+           = Some (`Assoc [ "kind", `String "https"; "url", `String public_cb ]));
+        check Alcotest.bool "linear row inherits top-level local callback" true
+          (row_callback ~request_authority:local_authority "linear" = None);
+        check (Alcotest.result Alcotest.string Alcotest.pass)
+          "public request uses public callback for Server_callback"
+          (Ok public_cb)
+          (Oauth.redirect_uri_for ~request_authority:public_authority linear);
+        check Alcotest.bool "callback_json follows public request authority" true
+          (Oauth.callback_json ~request_authority:public_authority ()
+           = `Assoc [ "url", `String public_cb ]);
+        check (Alcotest.result Alcotest.string Alcotest.pass)
+          "public request uses public callback for Https_callback"
+          (Ok public_cb)
+          (Oauth.redirect_uri_for ~request_authority:public_authority slack);
+        check (Alcotest.result Alcotest.string Alcotest.pass)
+          "public request still uses loopback for Loopback_callback"
+          (Ok local_cb)
+          (Oauth.redirect_uri_for ~request_authority:public_authority asana))));
+  without_env "MASC_HTTP_BASE_URL" (fun () ->
+    with_env "MASC_HOST" "127.0.0.1" (fun () ->
+      with_env "MASC_HTTP_PORT" "55137" (fun () ->
+        check (Alcotest.result Alcotest.string Alcotest.pass)
+          "local request succeeds for Server_callback without MASC_HTTP_BASE_URL"
+          (Ok local_cb)
+          (Oauth.redirect_uri_for ~request_authority:local_authority linear);
+        check Alcotest.bool "local http request fails for Https_callback without https base URL" true
+          (Result.is_error (Oauth.redirect_uri_for ~request_authority:local_authority slack));
+        (match row_callback ~request_authority:local_authority "slack" with
+         | Some (`Assoc fields) ->
+           check Alcotest.bool "slack row reports kind=https" true
+             (List.assoc_opt "kind" fields = Some (`String "https"));
+           check Alcotest.bool "slack row omits url when https is unavailable" true
+             (List.assoc_opt "url" fields = None);
+           (match List.assoc_opt "problem" fields with
+            | Some (`String text) when String.trim text <> "" -> ()
+            | Some _ | None -> Alcotest.fail "slack row missing problem description")
+         | Some _ | None -> Alcotest.fail "slack row missing callback object"))))
 
 let test_callback_completion_page_signals_opener_under_csp () =
   let headers, body =
@@ -441,6 +559,8 @@ let () =
             test_each_provider_names_the_callback_it_accepts;
           Alcotest.test_case "zero-config local loopback fallback for server_callback providers"
             `Quick test_server_callback_falls_back_to_loopback_zero_config;
+          Alcotest.test_case "request authority keeps local callbacks local and respects https-only providers"
+            `Quick test_request_authority_keeps_local_callbacks_local;
           Alcotest.test_case "callback completion HTML emits CSP-safe opener signal and close"
             `Quick test_callback_completion_page_signals_opener_under_csp;
         ] );

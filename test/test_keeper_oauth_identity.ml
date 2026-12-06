@@ -2083,7 +2083,8 @@ let test_renewal_redeems_with_the_logins_own_client () =
 
 (* Where a provider sends the browser back to is a declared fact, measured
    per provider: absent is this server's callback, "loopback" is RFC 8252's
-   127.0.0.1 form, and anything else is a declaration error, not a default. *)
+   127.0.0.1 form, "https" requires an https:// callback, and anything else is
+   a declaration error, not a default. *)
 let test_a_declaration_names_its_callback () =
   let with_callback value =
     Str.global_replace (Str.regexp_string "renew_before_sec = 600")
@@ -2095,6 +2096,9 @@ let test_a_declaration_names_its_callback () =
   check Alcotest.bool "loopback is the RFC 8252 form" true
     ((load_or_fail (with_callback {|"loopback"|})).Keeper_oauth_provider.callback
      = Keeper_oauth_provider.Loopback_callback);
+  check Alcotest.bool "https requires an https callback" true
+    ((load_or_fail (with_callback {|"https"|})).Keeper_oauth_provider.callback
+     = Keeper_oauth_provider.Https_callback);
   expect_rejected ~why:"names a callback kind nobody defined" (with_callback {|"public"|});
   expect_rejected ~why:"gives the callback as a number" (with_callback "1")
 
@@ -2121,6 +2125,11 @@ let test_the_shipped_loopback_providers_declare_it () =
     ; "make"; "mintlify"; "mixpanel"; "monday"; "netlify"; "posthog"; "prisma"
     ; "prismic"; "ramp"; "rootly"; "rudderstack"; "shortcut"; "square"
     ; "storyblok"; "stripe"; "turso"; "upstash"; "vercel"; "webflow" ];
+  List.iter
+    (fun id ->
+      check Alcotest.bool (id ^ " names the https callback") true
+        (callback id = Keeper_oauth_provider.Https_callback))
+    [ "calendly"; "slack" ];
   check Alcotest.bool "linear keeps the server's callback" true
     (callback "linear" = Keeper_oauth_provider.Server_callback)
 

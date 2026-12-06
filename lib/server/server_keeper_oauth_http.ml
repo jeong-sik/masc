@@ -178,13 +178,16 @@ let handle_callback ~clock request reqd =
    each -- nothing about any Keeper -- so it reads like the rest of the
    operator snapshot. *)
 let handle_providers = (fun state req reqd ->
+      let request_authority = Server_request_authority.current () in
       Http.Response.json_value ~compress:true ~request:req
         (`Assoc
           [ ( "providers"
             , Server_keeper_oauth.declarations_json
+                ?request_authority
                 ~base_path:
-                  (Mcp_server.workspace_config state).Workspace.base_path )
-          ; "callback", Server_keeper_oauth.callback_json ()
+                  (Mcp_server.workspace_config state).Workspace.base_path
+                () )
+          ; "callback", Server_keeper_oauth.callback_json ?request_authority ()
           ])
         reqd)
 ;;
@@ -200,11 +203,14 @@ let handle_attached_tools = (fun state req reqd ->
           (`Assoc [ "error", `String "keeper is required" ])
           reqd
       | Some keeper ->
+        let request_authority = Server_request_authority.current () in
         Http.Response.json_value ~compress:true ~request:req
           (`Assoc
             [ "keeper", `String keeper
-            ; "providers", Server_keeper_oauth.attached_tools_json ~base_path ~keeper
-            ; "callback", Server_keeper_oauth.callback_json ()
+            ; ( "providers"
+              , Server_keeper_oauth.attached_tools_json
+                  ?request_authority ~base_path ~keeper () )
+            ; "callback", Server_keeper_oauth.callback_json ?request_authority ()
             ])
           reqd)
 ;;

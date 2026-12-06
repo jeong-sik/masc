@@ -41,6 +41,11 @@ id = "slack"
 label = "Slack"
 mcp_url = "https://mcp.slack.com/mcp"
 
+# Slack's OAuth app settings refuse plain http:// redirect URLs ("Redirect URL
+# must also use HTTPS"), so a login here names the server's https callback
+# even when started from loopback HTTP.
+callback = "https"
+
 access_token_env = "SLACK_ACCESS_TOKEN"
 expires_at_env = "SLACK_ACCESS_TOKEN_EXPIRES_AT"
 refresh_token_file = "/home/keeper/.slack/refresh_token"

@@ -64,15 +64,22 @@ Contacts 가 다 그걸 읽습니다. 클라이언트는 원래 서비스가 아
 앱을 만들 때 넣을 주소는 이겁니다.
 
 ```
-<이 masc 의 base URL>/api/v1/keepers/oauth/callback
+<접속한 masc 주소>/api/v1/keepers/oauth/callback
 ```
 
-base URL 은 `MASC_HTTP_BASE_URL` 이 정하고, 안 정하면 바인딩 주소에서 나옵니다.
-지금 값은 `/.well-known/agent.json` 의 `url` 에서 확인할 수 있습니다.
+일반 서비스는 요청이 들어온 주소를 그대로 따릅니다. `MASC_HTTP_BASE_URL` 에
+터널 공개 주소가 들어 있더라도 대시보드나 TUI 를 `http://127.0.0.1:<port>` 로
+열면 `http://127.0.0.1:<port>/api/v1/keepers/oauth/callback` 을 쓰고, 공개
+`https://` 주소로 열면 그 공개 콜백을 씁니다. 요청 맥락이 없을 때는
+`MASC_HTTP_BASE_URL` (없으면 바인딩 주소)을 씁니다. 대시보드의 `앱 설정`
+창이 해당 서비스가 실제로 쓸 콜백 주소를 그대로 보여줍니다.
 
-**Slack 은 이 주소가 https 여야 합니다.** Slack 문서가 "Redirect URL must also
-use HTTPS" 라고 못박습니다. `http://127.0.0.1:8935/...` 로는 앱 설정 자체가 안
-됩니다. 그러니 Slack 을 쓸 거면 먼저 `MASC_HTTP_BASE_URL` 을 밖에서 닿는 https
+**Slack 과 Calendly 는 이 주소가 https 여야 합니다(`callback = "https"`).**
+Slack 문서가 "Redirect URL must also use HTTPS" 라고 못박고, Calendly 도
+프로덕션 등록에서 평문 `http://` loopback 을 거절하므로 `http://127.0.0.1:8935/...`
+로는 연결할 수 없습니다. `callback = "https"` 가 선언된 서비스는 로컬 HTTP 로
+로그인을 시작해도 `https://` 인 `MASC_HTTP_BASE_URL` (또는 `https://` 요청
+주소)을 씁니다. 이 서비스들을 쓸 거면 `MASC_HTTP_BASE_URL` 을 밖에서 닿는 https
 주소로 두고 masc 를 다시 켭니다. 그 값은 콜백 주소만 바꾸는 게 아니라 서버가
 자기 것으로 인정하는 Host 도 정합니다 — 안 맞으면 터널로 들어온 요청이
 `request_authority_untrusted` 로 거절됩니다.
@@ -190,7 +197,7 @@ admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본
 | `renew_before_sec` | 만료 몇 초 전에 갱신할지 |
 | `client_group` | 앱을 나눠 쓸 이름. 안 적으면 `id` |
 | `[authorize_params]` | 그 서비스가 추가로 요구하는 항목 |
-| `callback` | RFC 8252 redirect(`http://127.0.0.1:<port>/api/v1/keepers/oauth/callback`)만 받는 서비스면 `"loopback"`. 없으면 이 서버의 base URL 을 씁니다. 적기 전에 재 보세요. 등록이나 authorize 단계가 공개 callback 은 거절하고 loopback 은 받아야 합니다. 동의하는 브라우저는 서버와 같은 기계에서 떠야 합니다. |
+| `callback` | RFC 8252 redirect(`http://127.0.0.1:<port>/api/v1/keepers/oauth/callback`)만 받는 서비스면 `"loopback"`, 평문 `http://` loopback 을 거절하고 `https://` 콜백(`MASC_HTTP_BASE_URL` 또는 `https://` 요청 주소)이 필요한 서비스면 `"https"`(예: Slack·Calendly). 없으면 요청이 들어온 주소(없으면 `MASC_HTTP_BASE_URL` 또는 바인딩 loopback)를 씁니다. 적기 전에 직접 재 보세요. |
 
 여기 적지 않는 것: authorize·token·등록 주소, 권한 목록, 비밀키가 필요한지 여부.
 전부 서비스가 스스로 내놓는 문서에서 가져오니 이 파일에서 낡을 수가 없습니다.

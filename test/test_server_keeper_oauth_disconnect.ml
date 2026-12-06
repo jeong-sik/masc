@@ -655,10 +655,10 @@ let test_a_login_names_the_callback_its_provider_accepts () =
     ; discover = Fake_provider.discover
     }
   in
-  let authorize_redirect provider_id =
+  let authorize_redirect ?request_authority provider_id =
     match
-      Server_keeper_oauth.start ~transports ~register ~clock ~config:(workspace_config ())
-        ~keeper ~provider_id ~now:0. ()
+      Server_keeper_oauth.start ?request_authority ~transports ~register ~clock
+        ~config:(workspace_config ()) ~keeper ~provider_id ~now:0. ()
     with
     | Error message -> Alcotest.failf "%s start failed: %s" provider_id message
     | Ok answer ->
@@ -670,11 +670,18 @@ let test_a_login_names_the_callback_its_provider_accepts () =
        | _ -> Alcotest.failf "%s answered no authorize_url" provider_id)
   in
   let loopback = "http://127.0.0.1:55137/api/v1/keepers/oauth/callback" in
+  let local_request_cb = "http://127.0.0.1:8935/api/v1/keepers/oauth/callback" in
   let public = "https://masc.example.org/api/v1/keepers/oauth/callback" in
+  let local_authority = loopback_request_authority () in
   check string "asana authorizes with the loopback callback" loopback (authorize_redirect "asana");
-  check string "linear authorizes with the base URL callback" public (authorize_redirect "linear");
+  check string "linear authorizes with the base URL callback without request authority" public
+    (authorize_redirect "linear");
+  check string "linear authorizes with the local request callback when started locally"
+    local_request_cb (authorize_redirect ~request_authority:local_authority "linear");
+  check string "calendly still authorizes with the https base URL when started locally"
+    public (authorize_redirect ~request_authority:local_authority "calendly");
   check (list string) "and each registered for the callback it authorizes with"
-    [ loopback; public ] (List.rev !registered_for)
+    [ loopback; public; local_request_cb; public ] (List.rev !registered_for)
 ;;
 
 (* The consent window is also given as the seconds left, so a reader on

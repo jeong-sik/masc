@@ -455,6 +455,37 @@ let translate_read_file input =
   | _ -> input
 ;;
 
+(* [cwd] joins here, syntactically, the way Read resolves it: a relative
+   [file_path] reads against [cwd] and an absolute one ignores it. The joined
+   string faces the runtime's containment and gates exactly as a directly
+   spelled path, so no new expressiveness reaches the write path; [cwd]
+   itself never leaves the translator. Edit and Write share this join, so
+   both resolve the same arguments to the same file Read opens.
+   Both parts are trimmed before the join, as Read trims each of them
+   (keeper_tool_filesystem_runtime.resolve_read_file_target). The runtime
+   trims only the whole path, so an untrimmed join would turn [cwd = "lib "]
+   into "lib /src.ml" and [file_path = " /abs"] into a relative name under
+   [cwd]: a different file than Read opens for the same arguments. A blank
+   [file_path] stays blank so the runtime still refuses it as missing.
+   [fields] is the whole input object, from which [cwd] is read; [path] is
+   the [file_path] value. A non-string [cwd] is ignored. *)
+let join_cwd_into_path fields path =
+  let cwd =
+    match List.assoc_opt "cwd" fields with
+    | Some (`String raw) ->
+      let cwd = String.trim raw in
+      if cwd = "" then None else Some cwd
+    | Some _ | None -> None
+  in
+  match path, cwd with
+  | `String raw, Some cwd ->
+    let file = String.trim raw in
+    if file <> "" && Filename.is_relative file
+    then `String (Filename.concat cwd file)
+    else `String file
+  | path, _ -> path
+;;
+
 (* Edit is patch-only: mode is pinned here, never inferred from the input. The
    closed Edit schema rejects an undeclared 'content' key before translation;
    inferring overwrite from its presence turned a mistaken key into a silent
@@ -465,41 +496,15 @@ let translate_read_file input =
    of the call ({!Keeper_tool_call_endpoint.write_route}), and dropping it
    here would turn an edit on another endpoint into an edit of the Keeper's
    own file.
-   [cwd] joins here, syntactically, the way Read resolves it: a relative
-   [file_path] reads against [cwd] and an absolute one ignores it. The joined
-   string faces the runtime's containment and gates exactly as a directly
-   spelled path, so no new expressiveness reaches the write path; [cwd]
-   itself never leaves the translator.
-   Both parts are trimmed before the join, as Read trims each of them
-   (keeper_tool_filesystem_runtime.resolve_read_file_target). The runtime
-   trims only the whole path, so an untrimmed join would turn [cwd = "lib "]
-   into "lib /src.ml" and [file_path = " /abs"] into a relative name under
-   [cwd]: a different file than Read opens for the same arguments. A blank
-   [file_path] stays blank so the runtime still refuses it as missing. *)
+   [cwd] is consumed by {!join_cwd_into_path}. *)
 let translate_edit_file input =
   match input with
   | `Assoc fields ->
     let out = ref [ "mode", `String "patch" ] in
-    let cwd =
-      match List.assoc_opt "cwd" fields with
-      | Some (`String raw) ->
-        let cwd = String.trim raw in
-        if cwd = "" then None else Some cwd
-      | Some _ | None -> None
-    in
-    let join_cwd path =
-      match path, cwd with
-      | `String raw, Some cwd ->
-        let file = String.trim raw in
-        if file <> "" && Filename.is_relative file
-        then `String (Filename.concat cwd file)
-        else `String file
-      | path, _ -> path
-    in
     List.iter
       (fun (k, v) ->
          match k with
-         | "file_path" -> out := ("path", join_cwd v) :: !out
+         | "file_path" -> out := ("path", join_cwd_into_path fields v) :: !out
          | "old_string" | "new_string" | "replace_all" | "endpoint" -> out := (k, v) :: !out
          | "cwd" -> ()
          | _ -> ())
@@ -508,6 +513,10 @@ let translate_edit_file input =
   | _ -> input
 ;;
 
+(* Write pins mode=overwrite and drops an incoming [mode]; every other key
+   passes through. [cwd] is consumed by {!join_cwd_into_path}: the write
+   runtime reads only [path], so a [cwd] left in the input would be ignored
+   and the file would land at the workspace root. *)
 let translate_write_file input =
   match input with
   | `Assoc fields ->
@@ -515,9 +524,9 @@ let translate_write_file input =
     List.iter
       (fun (k, v) ->
          match k with
-         | "file_path" -> out := ("path", v) :: !out
+         | "file_path" -> out := ("path", join_cwd_into_path fields v) :: !out
          | "content" -> out := ("content", v) :: !out
-         | "mode" -> ()
+         | "mode" | "cwd" -> ()
          | _ -> out := (k, v) :: !out)
       fields;
     `Assoc (List.rev !out)

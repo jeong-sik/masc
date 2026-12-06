@@ -9,7 +9,15 @@ name = "file_path"
 type = "string"
 role = "path"
 required = true
-description = "Absolute path or a path relative to the Keeper workspace root. Include the subdirectory when writing there. Write has no cwd argument and does not inherit the cwd of a previous tool call."
+description = "Absolute path or a path relative to the Keeper workspace root. Include the subdirectory when writing there. Relative paths resolve against cwd when cwd is provided, otherwise against your workspace root."
+
+[[params]]
+name = "cwd"
+type = "string"
+role = "path"
+description = """
+Optional directory, relative to your workspace root, to resolve file_path \
+from. This is explicit only; Write never inherits the previous Execute cwd."""
 
 [[params]]
 name = "content"

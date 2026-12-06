@@ -259,7 +259,8 @@ jobs:
           # Run the full suite sharded: ci-run-test-suite.sh removes each
           # shard's test executables before the next shard builds, so the
           # peak holds one slice of executables instead of all of them
-          # (task-3865 disk peak). Libraries and objects stay for later shards.
+          # (task-3865 disk peak). Libraries, objects and the executables a
+          # dune file names stay for later shards.
           # SUITE_SHARD_COUNT=1 keeps the single @runtest build as before.
           SUITE_SHARD_COUNT: "8"
           # Release full-suite deadlines, innermost first:

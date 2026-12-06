@@ -376,9 +376,12 @@ run_suite_under_deadline() {
 # dune file names (`%{exe:x.exe}`, `%{dep:x.exe}`, `(deps x.exe)`) can be run by
 # a later shard, so it stays.
 dune_named_executables() {
-  grep -rhoE '[A-Za-z0-9_-]+\.exe' --include=dune --include='*.inc' \
+  # The name may carry dots (`x.bc.exe`); find compares the whole basename.
+  # grep's stderr stays visible: an unreadable path exits 2 and turns removal
+  # off for the run, and the log should say which path.
+  grep -rhoE '[A-Za-z0-9_.-]+\.exe' --include=dune --include='*.inc' \
     --exclude-dir=_build --exclude-dir=node_modules --exclude-dir=.git \
-    "$repo_root" 2>/dev/null | sort -u
+    "$repo_root" | sort -u
 }
 
 remove_shard_executables() {
@@ -394,14 +397,21 @@ remove_shard_executables() {
   # awk reads the whole listing, so a closed pipe cannot hide behind pipefail.
   if ! find "$test_build" -type f -name '*.exe' -printf '%f\t%s\t%p\n' \
     | awk -F '\t' -v kept_file="$kept_executables_file" -v out="$doomed" -v tag="$shard_tag" '
-        BEGIN { while ((getline name < kept_file) > 0) kept[name] = 1; printf "" > out }
+        BEGIN {
+          printf "" > out
+          # getline answers -1 when the keep list cannot be read; an empty
+          # list would remove the executables a dune file names.
+          while ((got = (getline name < kept_file)) > 0) kept[name] = 1
+          if (got < 0) { unreadable = 1; exit 2 }
+        }
         ($1 in kept) { kept_count++; next }
         { print $3 > out; removed_count++; bytes += $2 }
         END {
+          if (unreadable) exit 2
           printf "[test-suite] %s: removing %d test executable(s) with %d MiB of file size; keeping %d that a dune file names\n",
             tag, removed_count, bytes / 1048576, kept_count
         }'; then
-    echo "[test-suite] WARN - ${shard_tag}: listing the test executables failed; the ones listed are removed, the rest stay on disk"
+    echo "[test-suite] WARN - ${shard_tag}: listing the test executables or reading the keep list failed; the ones listed are removed, the rest stay on disk"
   fi
   if ! xargs -r -d '\n' rm -f -- < "$doomed"; then
     echo "[test-suite] WARN - ${shard_tag}: removing the test executables failed; they stay on disk"
@@ -563,7 +573,7 @@ run_targets() {
   alias_target="$1"
   label="$2"
   echo "[test-suite] dune build ${label} (deadline ${deadline}s)"
-  printf '\n[test-suite] ===== %s =====\n' "$label" >> "$active_log"
+  printf '\n[test-suite] ===== %s =====\n' "$label" >> "$log"
   run_suite_under_deadline
   if [ "$rc" != 0 ] && [ "$overall_rc" = 0 ]; then
     overall_rc="$rc"
@@ -604,9 +614,9 @@ if [ "$shard_count" -gt 1 ]; then
   if [ "$alias_total" -lt "$shard_count" ]; then
     echo "[test-suite] WARN - ${alias_total} target(s) over ${shard_count} shards; empty shards are skipped"
   fi
-  # Each shard writes its own log and trace. Nothing is overwritten, and the
-  # uploaded log is rebuilt at the end in shard order, so a failure in shard 2
-  # is still readable after shard 7 ran.
+  # Each shard writes its own trace. Its dune output goes into the uploaded log
+  # right after its `===== shard K/N =====` line (run_targets), so the log reads
+  # in shard order and a failure in shard 2 is still readable after shard 7 ran.
   : > "$log"
   kept_executables_file="$tmp/test-suite-kept-executables.txt"
   # grep finding no name or failing leaves the list empty; removing against an
@@ -620,7 +630,6 @@ if [ "$shard_count" -gt 1 ]; then
     targets="$(shard_aliases "$shard_count" "$idx")"
     shard_size="$(printf '%s\n' "$targets" | grep -c . || true)"
     echo "[test-suite] shard ${idx}/${shard_count}: ${shard_size} target(s)"
-    active_log="$tmp/test-suite.shard-${idx}.log"
     shard_tag="shard ${idx}/${shard_count}"
     # Each shard starts its band state over: the previous shard's crossings were
     # observed before that shard's executables were removed.
@@ -630,19 +639,11 @@ if [ "$shard_count" -gt 1 ]; then
     if [ "$shard_size" -eq 0 ]; then
       continue
     fi
-    : > "$active_log"
     # One dune process for the whole shard: it parses the workspace once and
-    # links this slice only, so the peak is the slice and the parse cost is per
-    # shard rather than per suite.
+    # links this slice's executables only, so the executables at the peak are
+    # this slice's, and the parse cost is per shard rather than per suite.
     shard_target_words="$(printf '%s\n' "$targets" | tr '\n' ' ' | sed 's/ *$//')"
     run_targets "$shard_target_words" "shard ${idx}/${shard_count} (${shard_size} target(s))"
-    # Append this shard's log to the uploaded one in shard order, so the final
-    # file reads in the order the suites ran.
-    {
-      printf '\n[test-suite] ----- shard %s/%s (%s target(s)) -----\n' \
-        "$idx" "$shard_count" "$shard_size"
-      cat "$active_log"
-    } >> "$log"
     # Drop this slice's executables before the next slice links its own: the
     # disk evidence of the band is already streamed, and the run's log and
     # trace stay in place. Libraries, module objects and the executables a dune
@@ -663,8 +664,7 @@ if [ "$shard_count" -gt 1 ]; then
   rm -f "$tmp"/test-suite-trace.shard-*.csexp
   trace="$combined_trace"
 else
-  active_log="$log"
-  : > "$active_log"
+  : > "$log"
   run_targets "$alias_target" "$alias_target"
 fi
 rc="$overall_rc"

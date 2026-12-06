@@ -110,8 +110,8 @@
   display: inline-flex;
   align-items: center;
   gap: var(--sp-2);
-  height: var(--btn-h);
-  max-width: 340px;
+  height: 30px;
+  max-width: 260px;
   padding: 0 var(--sp-2);
   border-radius: var(--radius-sm);
   border: 1px solid var(--line-1);
@@ -264,10 +264,17 @@
   opacity: 0.72;
 }
 
-/* Attached Lane Add-on groups under the Runtime → Add-ons subtab (#56660). */
+/* Attached Lane Add-on bar rendered below the slim Top Bar so L1 subtabs keep full width (#56660). */
 .ap-addon-menu {
-  flex: 0 1 auto;
+  flex: none;
+  width: 100%;
+  height: 36px;
+  margin-block: 0;
+  padding: 0 var(--sp-3);
   gap: var(--sp-2);
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--line-1);
+  z-index: calc(var(--z-sticky) - 1);
 }
 
 .ap-addon-group {
@@ -333,7 +340,7 @@
 }
 
 .ap-win-btn {
-  height: 26px;
+  height: 28px;
   padding: 0 var(--sp-2);
   border: none;
   background: transparent;
@@ -368,7 +375,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
-  height: 28px;
+  height: 30px;
   padding: 0 var(--sp-2);
   border-radius: var(--radius-sm);
   border: 1px solid var(--line-1);
@@ -424,6 +431,18 @@
   color: var(--err-fg);
 }
 
+.ap-pill[data-quiet="true"] {
+  min-width: 30px;
+  justify-content: center;
+  background: var(--bg-2);
+  border-color: var(--line-1);
+}
+
+.ap-pill[data-quiet="true"]:hover {
+  background: var(--bg-3);
+  border-color: var(--line-2);
+}
+
 .ap-prov-glyph.is-live {
   color: var(--brass-1);
 }
@@ -441,6 +460,11 @@
   background: var(--bg-1);
   font-family: var(--font-mono);
   font-size: var(--fs-10);
+}
+
+.ap-pill[data-zero="true"] .ap-pill-count {
+  background: transparent;
+  color: var(--fg-3);
 }
 
 /* Popovers */

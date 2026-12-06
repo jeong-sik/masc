@@ -10,6 +10,7 @@
 ### Changed
 
 - A tool declaration under `config/tools` now refuses arguments it does not name unless it sets `additional_properties = true`. The default closes the top level (also a declaration with no `params`), each of `[keeper_projection]` and `[agent_core_projection]`, and every nested object or array element that declares `params`; a nested object or element without `params` stays unconstrained. A caller that sends an undeclared key, such as a `Write` call with `mode`, now gets a refusal instead of a call that succeeds with the key ignored: at the top level the refusal names the accepted fields, inside a nested object it names the fields that object declares, and a declaration with no `params` refuses any argument. The undeclared aliases `sort` (`masc_board_list`), `judgement` (`masc_board_post`) and `user` (`masc_board_reaction`) are refused the same way; send `sort_by`, `judgment` and `user_id`. A Keeper that sends a Board identity field the server fills in is refused the same way (#57546).
+- The Candle shop card hangs the shopkeeper's portrait on a wall above the receipt drawer and introduces the shopkeeper beside it; the shop facts sit under the counter (#57177).
 
 ### Fixed
 
@@ -29,6 +30,7 @@
 - Fold unmeasured Pulse runtime tiles behind a collapsed disclosure, prevent narrow digest card header wrapping, and tighten Runtime Quotas surface headers (#57557).
 - Restore hidden Keepers Config category tabs, align Keeper Chat toolbar controls and labels, layer Add-on rack SVG cables behind cards when unlit, and abbreviate raw UUIDs and host directory paths with full tooltips (#57558).
 - `Pages.summaries` 가 kinds 필터링을 하려고 모든 page 파일을 `Blobs.read` 로 통째로 읽던 것을, 파일 앞부분에서 request 만 꺼내는 `Blobs.peek_request` 로 바꿔서 커서를 찾을 때 file 읽기 page 의 본문을 열지 않아요. operator-quiz 0.2.6 / operator-lesson 0.1.6 이미지와 가이드 태그를 갱신해요 (#57560).
+- Close `translate_write_file` to declared `Write` fields (`file_path`, `cwd`, `content`, `endpoint`), omit `crossfade_from` when a Cubase crossfade slot is not listed instead of emitting `-1`, validate `scripts/install-music-studio-lane.py --write` declarations before publishing a package directory, and remove stale comments from `#57529` and `#57533` (#57563).
 
 ### Documentation
 

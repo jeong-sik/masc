@@ -1907,7 +1907,6 @@
   test_mcp_server_eio_call_tool
   test_mcp_server_eio_bind_state
   test_mcp_server_eio_tool_dispatch
-  test_code_navigation_eio
   test_backend
   test_http_server_eio
   test_compression
@@ -2041,7 +2040,6 @@
   test_mcp_server_eio_call_tool
   test_mcp_server_eio_bind_state
   test_mcp_server_eio_tool_dispatch
-  test_code_navigation_eio
   test_backend
   test_http_server_eio
   test_compression

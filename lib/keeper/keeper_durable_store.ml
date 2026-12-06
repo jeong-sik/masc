@@ -907,6 +907,29 @@ let artifact_drafts_store =
   }
 ;;
 
+let world_memory_store =
+  { store = "World Memory"
+  ; on_refusal =
+      "every World Memory read and promotion that meets the row fails: the World \
+       digest, Keeper recall, the masc://world-memory resources and the \
+       Dashboard World view; with the server stopped, delete \
+       <base-path>/.masc/world_memory.db with its -wal and -shm files \
+       (docs/guides/DURABLE-STORE-HARD-CUT.md)"
+  ; scan =
+      (fun ~base_path ->
+         let* rows =
+           World_memory_store.validate_rows ~base_path
+           |> Result.map_error World_memory_store.error_to_string
+         in
+         Ok
+           (List.fold_left
+              (fun report (label, verdict) ->
+                 count_row report (Result.map_error (fun detail -> label ^ ": " ^ detail) verdict))
+              empty_report
+              rows))
+  }
+;;
+
 module Id = struct
   type t =
     | Keeper_meta
@@ -930,6 +953,7 @@ module Id = struct
     | Keeper_tool_outbox
     | Keeper_reaction_ledger
     | Artifact_drafts
+    | World_memory
   [@@deriving enumerate]
 end
 
@@ -977,6 +1001,7 @@ let reader : Id.t -> reader = function
   | Id.Keeper_tool_outbox -> Preflight_only keeper_tool_outbox_store
   | Id.Keeper_reaction_ledger -> Preflight_only keeper_reaction_ledger_store
   | Id.Artifact_drafts -> Preflight_only artifact_drafts_store
+  | Id.World_memory -> Preflight_only world_memory_store
 ;;
 
 let name id =

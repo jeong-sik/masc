@@ -1,8 +1,8 @@
 (** Single async off-domain World Curator fiber for MASC World Memory.
 
     Consumes {!Librarian_lifecycle.world_promotion} proposals from per-Keeper
-    Librarians via an async Eio mailbox, performs declarative cross-Keeper /
-    cross-category synthesis and molting (zero wall-clock TTL, zero numeric
+    Librarians via an async Eio mailbox, joins promotions whose sources the
+    shared ledger classified into one claim (zero wall-clock TTL, zero numeric
     importance scores), synchronizes unified Wiki/Artifact/Resource index
     entries, commits immutable {!World_memory_types.world_digest} revisions,
     and triggers MCP resource update notifications. *)
@@ -11,7 +11,6 @@ open World_memory_types
 
 type batch_report =
   { upserted_facts : world_fact list
-  ; synthesized_facts : world_fact list
   ; edges_added : world_edge list
   ; digest : world_digest
   ; digest_changed : bool

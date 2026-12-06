@@ -215,21 +215,16 @@ let scrub_fact_for_caller ~caller (fact : World_memory_types.world_fact) =
   | Operator_admin -> fact
   | Anonymous_reader -> fact
   | Authenticated_reader { agent_name; _ } ->
+    (* A caller sees its own Keeper's source ids and none of a sibling's. *)
+    let own (proposal : World_memory_types.proposal) =
+      if String.equal proposal.keeper_id agent_name then proposal
+      else { proposal with source_fact_ids = [] }
+    in
     let provenance =
       match fact.provenance with
-      | World_memory_types.Proposed_by { keeper_id; source_fact_ids } ->
-        let filtered_ids =
-          if String.equal keeper_id agent_name then source_fact_ids else []
-        in
-        World_memory_types.Proposed_by { keeper_id; source_fact_ids = filtered_ids }
-      | World_memory_types.Cross_keeper_synthesized { keeper_ids; source_world_fact_ids } ->
-        (* Keep only world fact IDs [wf-... / wf_syn_...]; withhold sibling
-           Keepers' local Memory OS source_fact_ids from non-admin callers. *)
-        let filtered_ids =
-          List.filter World_memory_types.is_world_fact_id source_world_fact_ids
-        in
-        World_memory_types.Cross_keeper_synthesized
-          { keeper_ids; source_world_fact_ids = filtered_ids }
+      | World_memory_types.Proposed_by proposal -> World_memory_types.Proposed_by (own proposal)
+      | World_memory_types.Proposed_by_keepers proposals ->
+        World_memory_types.Proposed_by_keepers (List.map own proposals)
     in
     { fact with provenance }
 ;;

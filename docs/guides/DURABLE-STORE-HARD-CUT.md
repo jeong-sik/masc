@@ -294,3 +294,13 @@ new v3 drafts are preserved):
 ```sh
 rg -l -F '"masc.artifact_draft.v2"' /path/to/workspace/.masc/artifact_drafts
 ```
+
+### World Memory
+
+World Memory keeps its facts and edges in `.masc/world_memory.db`.
+`validate-stores` decodes every fact and edge row and names the first one this
+build refuses, such as a `cross_keeper_synthesized` provenance or a
+`synthesizes_from` edge written before #57566. An absent file passes. The store
+is not migrated: with the server stopped, delete `world_memory.db` with its
+`-wal` and `-shm` files. Each Keeper's own memory and the shared ledger stay,
+and World facts fill again as Librarians promote.

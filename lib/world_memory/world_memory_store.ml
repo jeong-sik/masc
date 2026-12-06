@@ -1781,6 +1781,10 @@ let upsert_fact_in_tx
   let* scope, claim, sorted_facets = validate_upsert_fields ~scope ~claim ~facets in
   let* existing = get_fact_on_db db ~fact_id in
   let prov_json = Yojson.Safe.to_string (provenance_to_json provenance) in
+  (* A provenance is written only in a shape every reader decodes. *)
+  let* (_ : provenance) =
+    provenance_of_json (provenance_to_json provenance) |> Result.map_error (fun e -> Invalid_state e)
+  in
   match existing with
   | Some prev when not (is_active_lifecycle prev.lifecycle) ->
     Error
@@ -1941,7 +1945,7 @@ let add_edge_in_tx db ~now ~actor ~from_fact_id ~to_fact_id ~kind ~reason =
   match existing with
   | Some (existing_reason, created_seq) when String.equal existing_reason reason ->
     (* Idempotent no-op: do not advance next_seq or append duplicate Edge_added
-       rows on repeated facet synthesis passes. *)
+       rows when the same edge is recorded again. *)
     Ok { from_fact_id; to_fact_id; kind; reason = existing_reason; created_seq }
   | Some _ | None ->
     let* seq = next_seq_in_tx db in
@@ -2452,29 +2456,8 @@ let sync_index_batch ~base_path ~now ~actor (inputs : index_sync_input list) =
     | None -> Error (Db_unavailable "failed to open world_memory.db"))
 ;;
 
-let keepers_of_provenance = function
-  | Proposed_by { keeper_id; _ } -> [ keeper_id ]
-  | Cross_keeper_synthesized { keeper_ids; _ } -> keeper_ids
-;;
-
 let merge_provenance ~(existing : provenance) ~keeper_id ~source_fact_ids =
-  match existing with
-  | Proposed_by { keeper_id = prev_k; source_fact_ids = prev_ids } ->
-    if String.equal prev_k keeper_id
-    then
-      Proposed_by
-        { keeper_id; source_fact_ids = List.sort_uniq String.compare (prev_ids @ source_fact_ids) }
-    else
-      Cross_keeper_synthesized
-        { keeper_ids = List.sort_uniq String.compare [ prev_k; keeper_id ]
-        ; source_world_fact_ids = List.sort_uniq String.compare (prev_ids @ source_fact_ids)
-        }
-  | Cross_keeper_synthesized { keeper_ids; source_world_fact_ids } ->
-    Cross_keeper_synthesized
-      { keeper_ids = List.sort_uniq String.compare (keeper_id :: keeper_ids)
-      ; source_world_fact_ids =
-          List.sort_uniq String.compare (source_world_fact_ids @ source_fact_ids)
-      }
+  add_proposal existing { keeper_id; source_fact_ids = List.sort_uniq String.compare source_fact_ids }
 ;;
 
 let union_facets_preserving_existing ~existing ~incoming =
@@ -2492,62 +2475,21 @@ let union_facets_preserving_existing ~existing ~incoming =
   List.sort_uniq String.compare (existing_sorted @ extras)
 ;;
 
-let facet_synthesis_fact_id ~scope ~facet =
-  let payload =
-    Yojson.Safe.to_string (`List [ `String "facet_synthesis"; `String scope; `String facet ])
-  in
-  let hash = Agent_core_sha256.(digest_string payload |> to_hex) in
-  "wf_syn_" ^ String.sub hash 0 16
-;;
-
-(* A ledger written by v0.78.0 or earlier keeps its rows under
-   [legacy_newline_fact_id_of_claim]. When the current ID has no row, the
-   promotion continues that legacy row instead of inserting the same fact a
-   second time under a new ID. The legacy key is ambiguous across the newline
-   delimiter, so a legacy row counts only when its stored (scope, claim) is
-   exactly the incoming pair; any other legacy row is a different fact and
-   the promotion writes under the current ID. *)
-let resolve_promotion_fact_on_db db ~scope ~claim =
-  let fact_id = fact_id_of_claim ~scope ~claim in
-  let* current = get_fact_on_db db ~fact_id in
-  match current with
-  | Some _ -> Ok (fact_id, current)
-  | None ->
-    let legacy_fact_id = legacy_newline_fact_id_of_claim ~scope ~claim in
-    let* legacy = get_fact_on_db db ~fact_id:legacy_fact_id in
-    (match legacy with
-     | Some prev when String.equal prev.scope scope && String.equal prev.claim claim ->
-       Ok (legacy_fact_id, legacy)
-     | Some _ | None -> Ok (fact_id, None))
-;;
-
 (* The shared claims a fact's proposers' sources name, one entry per
-   proposer. A facet-synthesis fact lists world fact ids, not memory ids, so
-   it names none. *)
+   proposer. *)
 let names_shared_claims ~shared_claim (f : world_fact) =
-  match f.provenance with
-  | Proposed_by { keeper_id; source_fact_ids } -> [ shared_claim ~keeper_id ~source_fact_ids ]
-  | Cross_keeper_synthesized { keeper_ids; source_world_fact_ids } ->
-    List.map
-      (fun keeper_id -> shared_claim ~keeper_id ~source_fact_ids:source_world_fact_ids)
-      keeper_ids
+  List.map
+    (fun (p : proposal) -> shared_claim ~keeper_id:p.keeper_id ~source_fact_ids:p.source_fact_ids)
+    (proposals_of_provenance f.provenance)
 ;;
 
-(* A fact keyed on its text (current or v0.78.0 id), not on a shared claim. *)
+(* A fact keyed on its text, not on a shared claim. *)
 let is_text_fact (f : world_fact) =
   String.equal f.fact_id (fact_id_of_claim ~scope:f.scope ~claim:f.claim)
-  || String.equal f.fact_id (legacy_newline_fact_id_of_claim ~scope:f.scope ~claim:f.claim)
 ;;
 
 let merge_fact_provenance provenance (f : world_fact) =
-  match f.provenance with
-  | Proposed_by { keeper_id; source_fact_ids } -> merge_provenance ~existing:provenance ~keeper_id ~source_fact_ids
-  | Cross_keeper_synthesized { keeper_ids; source_world_fact_ids } ->
-    List.fold_left
-      (fun provenance keeper_id ->
-         merge_provenance ~existing:provenance ~keeper_id ~source_fact_ids:source_world_fact_ids)
-      provenance
-      keeper_ids
+  List.fold_left add_proposal provenance (proposals_of_provenance f.provenance)
 ;;
 
 let lifecycle_rank = function
@@ -2683,14 +2625,6 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
       let* res =
         open_db ~create_if_missing:true ~base_path (fun db ->
           with_write_tx db (fun db ->
-            let touched_scope_facets = Hashtbl.create 16 in
-            let touch (fact : world_fact) =
-              if not (is_private_scope fact.scope)
-              then
-                List.iter
-                  (fun facet -> Hashtbl.replace touched_scope_facets (fact.scope, facet) ())
-                  fact.facets
-            in
             let rec apply_promos acc joined_edges = function
               | [] -> Ok (List.rev acc, List.rev joined_edges)
               | (promo : Librarian_lifecycle.world_promotion) :: rest ->
@@ -2709,25 +2643,27 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
                 let* promo_facets =
                   validate_facets promo.facets |> Result.map_error (fun e -> Invalid_state e)
                 in
+                (* One order for a proposal's sources, so re-promoting the same
+                   batch rewrites nothing. *)
+                let source_fact_ids = List.sort_uniq String.compare promo.source_fact_ids in
                 let redacted_claim = Keeper_secret_redaction.redact_text redaction promo.claim in
                 let* claim =
                   validate_claim redacted_claim |> Result.map_error (fun e -> Invalid_state e)
                 in
                 let shared =
                   if is_private_scope scope then None
-                  else shared_claim ~keeper_id ~source_fact_ids:promo.source_fact_ids
+                  else shared_claim ~keeper_id ~source_fact_ids
                 in
                 match shared with
                 | Some shared ->
                   let* joined =
                     join_shared_claim_in_tx db ~now ~keeper_id ~receipt:(promotion_receipt promo)
                       ~scope ~claim ~facets:promo_facets ~category:promo.category
-                      ~source_fact_ids:promo.source_fact_ids ~shared ~shared_claim
+                      ~source_fact_ids ~shared ~shared_claim
                   in
                   (match joined with
                    | None -> apply_promos acc joined_edges rest
                    | Some (fact, edges) ->
-                     touch fact;
                      apply_promos (fact :: acc) (List.rev_append edges joined_edges) rest)
                 | None ->
                 let* active = list_facts_on_db ~include_inactive:false db in
@@ -2740,16 +2676,16 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
                  | Some target ->
                    let* joined =
                      join_same_text_in_tx db ~now ~keeper_id ~receipt:(promotion_receipt promo)
-                       ~target ~facets:promo_facets ~source_fact_ids:promo.source_fact_ids
+                       ~target ~facets:promo_facets ~source_fact_ids
                    in
-                   touch joined;
                    apply_promos (joined :: acc) joined_edges rest
                  | None ->
-                let* fact_id, existing_opt = resolve_promotion_fact_on_db db ~scope ~claim in
+                let fact_id = fact_id_of_claim ~scope ~claim in
+                let* existing_opt = get_fact_on_db db ~fact_id in
                 (match existing_opt with
                  | Some prev when not (is_active_lifecycle prev.lifecycle) ->
                    (* Terminal facts (Superseded | Molted) are immutable and never
-                      resurrected or synthesized from on re-promotion. *)
+                      resurrected on re-promotion. *)
                    apply_promos acc joined_edges rest
                  | Some prev
                    when (not (String.equal prev.scope scope))
@@ -2763,14 +2699,14 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
                    let provenance, lifecycle, facets, category =
                      match existing_opt with
                      | None ->
-                       ( Proposed_by { keeper_id; source_fact_ids = promo.source_fact_ids }
+                       ( Proposed_by { keeper_id; source_fact_ids }
                        , Working
                        , promo_facets
                        , promo.category )
                      | Some prev ->
                        let merged_prov =
                          merge_provenance ~existing:prev.provenance ~keeper_id
-                           ~source_fact_ids:promo.source_fact_ids
+                           ~source_fact_ids
                        in
                        let distinct_keepers = keepers_of_provenance merged_prov in
                        let next_life =
@@ -2793,135 +2729,61 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
                        ~now ~actor:("librarian:" ^ keeper_id)
                        ~fact_id ~claim ~category ~facets ~scope ~provenance ~lifecycle
                    in
-                   let changed =
-                     match existing_opt with
-                     | None -> true
-                     | Some prev -> prev.revision <> upserted.revision
-                   in
-                   if changed then touch upserted;
                    apply_promos (upserted :: acc) joined_edges rest))
             in
             let* upserted_facts, joined_edges = apply_promos [] [] promotions in
-            (* Bounded, idempotent O(F) per-(scope, facet) cross-Keeper synthesis
-               inside the same atomic transaction (never O(N^2) pairwise pairs).
-               Facet groupings of distinct claims stay at [Working] (never
-               auto-promoted to priority-0 [Canonical] without independent
-               corroboration or explicit curator approval). *)
-            let* active_facts = list_facts_on_db ~include_inactive:false db in
-            let scope_facet_keys =
-              Hashtbl.fold (fun k () acc -> k :: acc) touched_scope_facets []
-              |> List.sort (fun (s1, f1) (s2, f2) ->
-                let c = String.compare s1 s2 in
-                if c <> 0 then c else String.compare f1 f2)
-            in
-            let consolidated_ids = Hashtbl.create 16 in
-            let rec synthesize_facets synths edges = function
-              | [] -> Ok (List.rev synths, List.rev edges)
-              | (scope, facet) :: rest ->
-                if is_private_scope scope
-                then synthesize_facets synths edges rest
-                else
-                let contributors =
-                  active_facts
-                  |> List.filter (fun (f : world_fact) ->
-                    String.equal f.scope scope
-                    && List.mem facet f.facets
-                    && (match f.provenance with
-                        | Proposed_by _ -> true
-                        | Cross_keeper_synthesized _ -> false))
-                  |> List.sort (fun (a : world_fact) b -> String.compare a.fact_id b.fact_id)
-                in
-                let distinct_keepers =
-                  contributors
-                  |> List.concat_map (fun (f : world_fact) -> keepers_of_provenance f.provenance)
-                  |> List.sort_uniq String.compare
-                in
-                if List.length distinct_keepers < 2
-                then synthesize_facets synths edges rest
-                else (
-                  let synth_id = facet_synthesis_fact_id ~scope ~facet in
-                  let* existing_synth = get_fact_on_db db ~fact_id:synth_id in
-                  match existing_synth with
-                  | Some prev
-                    when (not (is_active_lifecycle prev.lifecycle))
-                         || prev.lifecycle = Canonical ->
-                    (* Never resurrect terminal synthesis facts, and never allow
-                       automated facet re-synthesis to overwrite a curator-approved
-                       Canonical fact with unreviewed text from a single Keeper. *)
-                    synthesize_facets synths edges rest
-                  | Some _ | None ->
-                    let shown_claims =
-                      contributors
-                      |> take_prefix 4
-                      |> List.map (fun (f : world_fact) ->
-                        String_util.utf8_safe ~max_bytes:300 ~suffix:"..."
-                          (sanitize_inline_text f.claim)
-                        |> String_util.to_string)
-                    in
-                    let overflow_suffix =
-                      let extra = List.length contributors - List.length shown_claims in
-                      if extra > 0 then Printf.sprintf " (+%d more)" extra else ""
-                    in
-                    let synth_claim =
-                      Printf.sprintf "Cross-Keeper synthesis (%s; %d keepers): %s%s"
-                        facet (List.length distinct_keepers)
-                        (String.concat " ; " shown_claims) overflow_suffix
-                    in
-                    let source_world_fact_ids =
-                      List.map (fun (f : world_fact) -> f.fact_id) contributors
-                    in
-                    let combined_facets =
-                      contributors
-                      |> List.concat_map (fun (f : world_fact) -> f.facets)
-                      |> List.sort_uniq String.compare
-                      |> take_prefix max_facets_per_fact
-                    in
-                    let synth_lifecycle =
-                      match existing_synth with
-                      | Some prev -> prev.lifecycle
-                      | None -> Working
-                    in
-                    let* synth_fact =
-                      upsert_fact_in_tx db ~now ~actor:"world_curator"
-                        ~fact_id:synth_id ~claim:synth_claim
-                        ~category:Types.Validated_approach
-                        ~facets:combined_facets ~scope
-                        ~provenance:
-                          (Cross_keeper_synthesized
-                             { keeper_ids = distinct_keepers; source_world_fact_ids })
-                        ~lifecycle:synth_lifecycle
-                    in
-                    let reason =
-                      Printf.sprintf "cross-keeper facet synthesis on (%s, %s)" scope facet
-                    in
-                    let rec link_contributors acc_edges = function
-                      | [] -> Ok acc_edges
-                      | (src : world_fact) :: more ->
-                        let* edge =
-                          add_edge_in_tx db ~now ~actor:"world_curator"
-                            ~from_fact_id:synth_fact.fact_id ~to_fact_id:src.fact_id
-                            ~kind:Synthesizes_from ~reason
-                        in
-                        let* () =
-                          if src.lifecycle = Working && not (Hashtbl.mem consolidated_ids src.fact_id)
-                          then (
-                            Hashtbl.replace consolidated_ids src.fact_id ();
-                            Result.map ignore
-                              (transition_fact_lifecycle_in_tx db ~now ~actor:"world_curator"
-                                 ~fact_id:src.fact_id ~to_lifecycle:Consolidated ~reason))
-                          else Ok ()
-                        in
-                        link_contributors (edge :: acc_edges) more
-                    in
-                    let* next_edges = link_contributors edges contributors in
-                    synthesize_facets (synth_fact :: synths) next_edges rest)
-            in
-            let* synthesized_facts, synthesis_edges = synthesize_facets [] [] scope_facet_keys in
-            let edges_added = joined_edges @ synthesis_edges in
             let* digest, digest_changed = commit_digest_in_tx db ~now ~actor:"world_curator" in
-            Ok (upserted_facts, synthesized_facts, edges_added, digest, digest_changed)))
+            Ok (upserted_facts, joined_edges, digest, digest_changed)))
       in
       match res with
       | Some tuple -> Ok tuple
       | None -> Error (Db_unavailable "failed to open world_memory.db"))
+;;
+
+(* Every stored fact and edge with this build's verdict on it, for the deploy
+   preflight: a row this build does not decode fails every read that meets it.
+   An absent store has no rows. *)
+let validate_rows ~base_path =
+  let* res =
+    open_db ~create_if_missing:false ~base_path (fun db ->
+      let collect sql verdict_of =
+        with_stmt db sql (fun stmt ->
+          let rec loop acc =
+            let rc = Sqlite3.step stmt in
+            if rc = Sqlite3.Rc.ROW
+            then loop (verdict_of stmt :: acc)
+            else if rc = Sqlite3.Rc.DONE
+            then Ok (List.rev acc)
+            else Error (sqlite_err db "validate world_memory rows")
+          in
+          loop [])
+      in
+      let* facts =
+        collect
+          "SELECT fact_id, claim, category, facets_json, scope, provenance_json, lifecycle, \
+           revision, created_seq, updated_seq FROM world_facts ORDER BY fact_id ASC"
+          (fun stmt ->
+             let label = "world fact " ^ Sqlite3.column_text stmt 0 in
+             label, Result.map_error error_to_string (Result.map ignore (decode_fact_row stmt)))
+      in
+      let* edges =
+        collect
+          "SELECT from_fact_id, to_fact_id, kind FROM world_edges \
+           ORDER BY created_seq ASC, from_fact_id ASC"
+          (fun stmt ->
+             let label =
+               Printf.sprintf "world edge %s -> %s" (Sqlite3.column_text stmt 0)
+                 (Sqlite3.column_text stmt 1)
+             in
+             let kind_raw = Sqlite3.column_text stmt 2 in
+             let verdict =
+               match edge_kind_of_string kind_raw with
+               | Some (_ : edge_kind) -> Ok ()
+               | None -> Error ("unknown edge kind: " ^ kind_raw)
+             in
+             label, verdict)
+      in
+      Ok (facts @ edges))
+  in
+  Ok (Option.value ~default:[] res)
 ;;

@@ -1758,7 +1758,7 @@ let test_automatic_world_recall () =
   Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
     ~keeper_id:"person-world-source-id" ~engine_name:person;
   let promote keeper_id now =
-    let facts, _, _, _, _ =
+    let facts, _, _, _ =
       require_ok Store.error_to_string
         (Store.apply_promotion_batch ~base_path ~now ~keeper_id
            ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ -> None) [ promotion ])

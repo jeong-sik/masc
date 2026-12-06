@@ -62,11 +62,7 @@ let read_curator_phase ~base_path () =
 ;;
 
 let world_recall_record (fact : World_memory_types.world_fact) =
-  let owners =
-    match fact.provenance with
-    | World_memory_types.Proposed_by { keeper_id; _ } -> [ keeper_id ]
-    | World_memory_types.Cross_keeper_synthesized { keeper_ids; _ } -> keeper_ids
-  in
+  let owners = World_memory_types.keepers_of_provenance fact.provenance in
   let members =
     List.sort_uniq String.compare owners
     |> List.map (fun keeper_id -> `Assoc [ "keeper_id", `String keeper_id ])

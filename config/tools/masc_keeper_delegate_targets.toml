@@ -5,7 +5,6 @@ masc_keeper_delegate target. A row carries queued_count, oldest_queued_age_s \
 while work waits, and turn_age_s while the Keeper is inside a turn; a queued \
 operation starts after that turn ends. The numbers are facts at call time. \
 Which Keeper takes the work stays with you."""
-additional_properties = false
 
 
 # Held back from the request until the model asks for it by name, as

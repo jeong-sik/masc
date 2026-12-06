@@ -8,7 +8,6 @@ the call fails with keeper_config_revision_conflict and no side effects. \
 Retry the same call — it re-snapshots the current manifest and runtime \
 assignment and applies only the fields you pass, so a retry cannot revert \
 another writer's change."""
-additional_properties = false
 defer_loading = true
 
 [[params]]
@@ -155,7 +154,6 @@ Optional opaque runtime id. Writes the keeper assignment to runtime.toml."""
 [[params]]
 name = "skills"
 type = "object"
-additional_properties = false
 description = "Profile-only exact Keeper Skill name selection. Omit to keep it unchanged; skills={} selects all; names=[] selects none."
 
 [[params.params]]

@@ -5,7 +5,6 @@ Ask the operator a question with named choices.
 Records the question and returns; continue independent work while waiting. Recorded answers
 arrive in a separate wake with the original questions, context and supplied
 Task/Goal IDs and the calling execution when observed by the host. Use for missing external decisions. Tool approvals use the Gate."""
-additional_properties = false
 # 지연 판단은 호출 수가 아니라 그 도구가 필요했던 서로 다른 턴 수로 한다
 # (masc #32062): 실으면 스키마 x 요청 수, 지연하면 필요했던 턴 수 x 표면 바이트다.
 # HTTP 레인 운영 기록의 두 기간(2026-11-22..25 요청 4,704건, 2026-11-26..29
@@ -28,7 +27,6 @@ description = "Questions to ask together."
 
 [params.items]
 type = "object"
-additional_properties = false
 
 [[params.items.params]]
 name = "header"
@@ -66,7 +64,6 @@ description = "Named choices (required unless free_text is true)."
 
 [params.items.params.items]
 type = "object"
-additional_properties = false
 
 [[params.items.params.items.params]]
 name = "label"

@@ -11,7 +11,6 @@ workspace without network access or Keeper/host identity. This call may persist 
 or terminal evidence. Unconfirmed create or launch remains unconfirmed; inspecting status \
 does not authorize relaunching or retrying the original command. Complete results remain \
 readable after maintenance removes the original container and private job data."""
-additional_properties = false
 defer_loading = true
 
 [[params]]

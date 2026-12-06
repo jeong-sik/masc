@@ -6,7 +6,6 @@ read returns the caller's next immutable observation and receipt, without advanc
 acknowledge confirms reading that exact receipt; it does not verify source completeness or semantic correctness.
 No operation wakes a Keeper or injects original source bodies into a future turn.
 """
-additional_properties = false
 defer_loading = true
 
 [[params]]
@@ -39,7 +38,6 @@ type = "array"
 
 [params.items]
 type = "object"
-additional_properties = false
 
 [[params.items.params]]
 name = "keeper_name"

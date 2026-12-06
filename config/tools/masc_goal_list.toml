@@ -5,7 +5,6 @@ A row carries id, criterion_revision, title, priority, phase, created_at and \
 updated_at. A whole row adds the other Goal fields (measure, procedure, \
 due_date, review note) and the verification, criterion_review and measurement \
 joins: detailed=true lists whole rows, and goal_id reads one."""
-additional_properties = false
 
 # The enum mirrors Goal_phase.all (issue #8392: hand-rolled enums drop
 # constructors); test_enum_mirror_sync compares the published values against

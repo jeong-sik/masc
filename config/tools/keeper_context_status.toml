@@ -8,5 +8,4 @@ returned. sandbox paths are tool-ready and can be passed directly as path or \
 cwd to keeper tools without prefix. Use when checking checkpoint/session \
 continuity or resolving a path without string-interpolating your own keeper \
 name."""
-additional_properties = false
 defer_loading = true

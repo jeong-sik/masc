@@ -9,7 +9,6 @@ follow_link opens an observed same-tab HTTP(S) anchor without running click hand
 activate_tab restores the window only when minimized and reports active/window state, not OS focus; use it before hand_off. expectedUrl is compared before the SDK call, not atomically with it.
 action=workflow runs steps in order, then returns a final snapshot. expectedUrl checks only the starting page. The first failing step, or a JavaScript dialog, stops the run; the answer keeps the completed steps. Start a new workflow when a step depends on what an earlier one shows. clickAndWaitForPopup moves later steps to the popup; pages lists each page's tabId and sourceTabId names the opener. A popup trigger whose popup was not acquired stays in pendingAction.
 Page JavaScript runs only through workflow evaluate/waitForFunction; workflow fetch runs in the page under CORS. keyboard.insertText inserts literal text without key events; focus the editor before keyboard input. keyboard.type answers nativeCompletion when typing finished; unconfirmed typing stops the run, and the page may still reject the text. Typing drains the Page event buffer, so a later events step is not a full history."""
-additional_properties = false
 # 2026-09-24 측정: agent-core 레인 요청 5,047건(09-23)이 이 정의
 # 3,294 B 를 매번 실었고, 09-17~23 7일간 이 도구를 부른 서로 다른
 # Keeper 턴은 22개다. 지연의 손익은 호출 수가 아니라 필요했던 턴 수로
@@ -79,7 +78,6 @@ description = "Required: the clientId of the connection that listed this tab. A 
 [[params]]
 name = "target"
 type = "object"
-additional_properties = false
 description = "click/fill/hover/double_click, instead of selector, with expectedUrl: {ref} from the latest snapshot of this page (12 for ref=12), {role, name} or {text}. exact (default true) matches the whole name or text; false matches a part, any case. Take a new snapshot after a page change or a stale-ref refusal."
 
 [[params.params]]
@@ -118,8 +116,6 @@ name = "point"
 type = "object"
 description = "click_at/double_click_at/hover_at/scroll_at/tap_at: x and y as fractions of the screenshot viewport, in [0,1)."
 
-additional_properties = false
-
 [[params.params]]
 name = "x"
 type = "number"
@@ -138,8 +134,6 @@ exclusive_maximum = 1.0
 name = "from"
 type = "object"
 description = "swipe start: viewport fractions in [0,1)."
-
-additional_properties = false
 
 [[params.params]]
 name = "x"
@@ -160,8 +154,6 @@ name = "to"
 type = "object"
 description = "swipe end: viewport fractions in [0,1)."
 
-additional_properties = false
-
 [[params.params]]
 name = "x"
 type = "number"
@@ -180,8 +172,6 @@ exclusive_maximum = 1.0
 name = "viewport"
 type = "object"
 description = "Every coordinate action (click_at, double_click_at, hover_at, scroll_at, tap_at, swipe): copy the screenshot's documentId, width, height, scrollX and scrollY exactly; a change is refused."
-
-additional_properties = false
 
 [[params.params]]
 name = "documentId"
@@ -216,7 +206,6 @@ required = true
 name = "source"
 type = "object"
 description = "drag_to: the source selector."
-additional_properties = false
 
 [[params.params]]
 name = "selector"
@@ -227,7 +216,6 @@ required = true
 name = "destination"
 type = "object"
 description = "drag_to: the destination selector."
-additional_properties = false
 
 [[params.params]]
 name = "selector"
@@ -241,7 +229,6 @@ description = "swipe: intermediate points in [0,1), in order; omitted, the swipe
 
 [params.items]
 type = "object"
-additional_properties = false
 
 [[params.items.params]]
 name = "x"
@@ -295,7 +282,6 @@ description = "workflow: SDK Page calls in order; a step may carry only its meth
 
 [params.items]
 type = "object"
-additional_properties = false
 
 [[params.items.params]]
 name = "method"
@@ -311,7 +297,6 @@ type = "string"
 name = "popupOptions"
 type = "object"
 description = "clickAndWaitForPopup: timeout in ms for the popup."
-additional_properties = false
 
 [[params.items.params.params]]
 name = "timeout"
@@ -342,7 +327,6 @@ description = "download.cancel: a pending download's ID from BrowserRead/masc_br
 name = "urlRegex"
 type = "object"
 description = "waitForURL, instead of url: RegExp source and flags."
-additional_properties = false
 
 [[params.items.params.params]]
 name = "source"
@@ -395,7 +379,6 @@ type = "string"
 name = "options"
 type = "object"
 description = "SDK option names for this method; times in ms. keyboard.type/press take delay only."
-additional_properties = false
 
 [[params.items.params.params]]
 name = "scope"
@@ -477,7 +460,6 @@ enum = ["commit", "domcontentloaded", "load", "networkidle"]
 [[params.items.params.params]]
 name = "position"
 type = "object"
-additional_properties = false
 
 [[params.items.params.params.params]]
 name = "x"
@@ -492,7 +474,6 @@ required = true
 [[params.items.params.params]]
 name = "sourcePosition"
 type = "object"
-additional_properties = false
 
 [[params.items.params.params.params]]
 name = "x"
@@ -507,7 +488,6 @@ required = true
 [[params.items.params.params]]
 name = "targetPosition"
 type = "object"
-additional_properties = false
 
 [[params.items.params.params.params]]
 name = "x"

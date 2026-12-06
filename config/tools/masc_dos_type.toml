@@ -10,7 +10,6 @@ which does not prove a final prompt. until_ready=false injects only the first \
 character and runs the requested steps unless the program exits. The call \
 stops at 4000000 machine steps in total; keys_pressed says how many entered \
 the BIOS ring, and the remaining suffix is unsent. include_frame=true returns the screen after the last character."""
-additional_properties = false
 
 defer_loading = true
 

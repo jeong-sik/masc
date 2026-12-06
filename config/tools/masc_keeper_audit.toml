@@ -2,7 +2,6 @@ name = "masc_keeper_audit"
 description = """
 Audit keeper config, prompt, live runtime metadata, registry presence, \
 autoboot, and keepalive state."""
-additional_properties = false
 defer_loading = true
 
 [[params]]

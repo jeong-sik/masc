@@ -6,7 +6,6 @@ and content. Without since_seq, returns the latest messages, newest first.
 With since_seq, returns the next messages in ascending sequence order. Pass
 the last displayed sequence as since_seq to read the next page. Default limit: 10.
 """
-additional_properties = false
 defer_loading = true
 
 [[params]]

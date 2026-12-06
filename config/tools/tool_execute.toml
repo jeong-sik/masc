@@ -32,7 +32,6 @@ stderr_artifact in place of output. Each names the stored bytes by sha256 \
 with a preview, and keeper_artifact_read returns the rest. A stream with the \
 same sha256 as output_artifact holds the same bytes and has an empty preview. \
 Do not repeat a write just because its output was truncated."""
-additional_properties = false
 
 [[params]]
 name = "argv"

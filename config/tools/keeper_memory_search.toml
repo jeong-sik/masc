@@ -35,7 +35,6 @@ original evidence before using or writing a new current claim. Search never \
 restores memory. Both read the Memory commit log: a fact removed before the \
 log started is not there, and memory_log_unreadable_lines means an empty \
 answer is not proof."""
-additional_properties = false
 
 [[params]]
 name = "query"

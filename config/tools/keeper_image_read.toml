@@ -6,7 +6,6 @@ model. Provide exactly one sandbox path or stored attachment/artifact handle (at
 or 64-character lowercase SHA-256) returned by an image or screenshot tool. An image \
 already present in the model input needs no read call. Offered only when the active \
 runtime natively supports vision input."""
-additional_properties = false
 
 [[params]]
 name = "path"

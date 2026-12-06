@@ -18,7 +18,6 @@ fetches are blocked). Workspace images referenced via /api/v1/attachments/att_<s
 (or legacy /api/v1/media/<sha256>, or ![[media:att_<sha256>|caption]] in Markdown) \
 are pre-hydrated cleanly by the dashboard without putting raw base64 into context. Author \
 is the current Keeper. This tool does not post another chat or Board message."""
-additional_properties = false
 
 [[params]]
 name = "title"

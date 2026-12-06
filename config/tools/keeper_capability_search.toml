@@ -9,7 +9,6 @@ Do not pass a reference argument. Search does not load schemas or execute candid
 name is advertised by keeper_tool_search but absent from your callable tools, \
 load that exact name there before calling it. Unavailable candidates cannot be \
 invoked through this search."""
-additional_properties = false
 
 [[params]]
 name = "query"

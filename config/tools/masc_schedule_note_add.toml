@@ -9,7 +9,6 @@ instruction. Adding a note alone neither changes the message nor signals that
 notes need reading. Notes are keyed by the stable schedule_id, so replacing a
 definition does not orphan them. Notes are append-only, with no edit or removal,
 and survive terminal schedule states. You are recorded as the author."""
-additional_properties = false
 defer_loading = true
 
 [[params]]

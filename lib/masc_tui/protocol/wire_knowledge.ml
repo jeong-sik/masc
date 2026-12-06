@@ -2011,13 +2011,11 @@ type world_edge_kind =
   | World_edge_supersedes
   | World_edge_refines
   | World_edge_contradicts
-  | World_edge_synthesizes_from
 
 let world_edge_kind_rank = function
   | World_edge_supersedes -> 0
   | World_edge_refines -> 1
   | World_edge_contradicts -> 2
-  | World_edge_synthesizes_from -> 3
 
 let equal_world_edge_kind a b =
   Int.equal (world_edge_kind_rank a) (world_edge_kind_rank b)
@@ -2027,14 +2025,12 @@ let world_edge_kind_of_string raw =
   | "supersedes" -> Some World_edge_supersedes
   | "refines" -> Some World_edge_refines
   | "contradicts" -> Some World_edge_contradicts
-  | "synthesizes_from" -> Some World_edge_synthesizes_from
   | _ -> None
 
 let world_edge_kind_to_string = function
   | World_edge_supersedes -> "supersedes"
   | World_edge_refines -> "refines"
   | World_edge_contradicts -> "contradicts"
-  | World_edge_synthesizes_from -> "synthesizes_from"
 
 type world_memory_edge = {
   from_fact_id : string;

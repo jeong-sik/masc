@@ -221,7 +221,6 @@ type world_edge_kind =
   | World_supersedes
   | World_refines
   | World_contradicts
-  | World_synthesizes_from
 
 type world_claim_stage =
   | World_canonical

@@ -989,7 +989,6 @@ type world_edge_kind =
   | World_supersedes
   | World_refines
   | World_contradicts
-  | World_synthesizes_from
 
 type world_claim_stage =
   | World_canonical
@@ -1034,7 +1033,6 @@ let world_edge_kind_rank = function
   | World_supersedes -> 0
   | World_refines -> 1
   | World_contradicts -> 2
-  | World_synthesizes_from -> 3
 
 let equal_world_edge_kind a b =
   Int.equal (world_edge_kind_rank a) (world_edge_kind_rank b)
@@ -1044,14 +1042,12 @@ let world_edge_kind_of_string raw =
   | "supersedes" -> Some World_supersedes
   | "refines" -> Some World_refines
   | "contradicts" -> Some World_contradicts
-  | "synthesizes_from" -> Some World_synthesizes_from
   | _ -> None
 
 let world_edge_kind_label ~ko = function
   | World_supersedes -> if ko then "대체" else "supersedes"
   | World_refines -> if ko then "구체화" else "refines"
   | World_contradicts -> if ko then "충돌" else "contradicts"
-  | World_synthesizes_from -> if ko then "종합" else "synthesizes"
 
 let equal_world_claim_stage a b =
   match a, b with
@@ -1298,7 +1294,7 @@ let build_world_graph ~(claims : world_claim_node list)
       (fun acc (e : world_graph_edge) ->
         match e.kind with
         | World_contradicts -> acc + 1
-        | World_supersedes | World_refines | World_synthesizes_from -> acc)
+        | World_supersedes | World_refines -> acc)
       0 valid_edges
   in
   { claims; edges = valid_edges; conflict_count }
@@ -1965,7 +1961,6 @@ let world_graph_json ~ko ?palette (wg : world_graph) =
             let role, dashed =
               match e.kind with
               | World_contradicts -> ("conflict", true)
-              | World_synthesizes_from -> ("derives", false)
               | World_supersedes | World_refines -> ("output", false)
             in
             let lbl =
@@ -2464,8 +2459,7 @@ let world_graph_mermaid ~ko (wg : world_graph) =
               let dashed =
                 match e.kind with
                 | World_contradicts -> true
-                | World_supersedes | World_refines | World_synthesizes_from ->
-                    false
+                | World_supersedes | World_refines -> false
               in
               Some (src, dst, world_edge_kind_label ~ko e.kind, dashed)
           | (Some _ | None), (Some _ | None) -> None)

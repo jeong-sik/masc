@@ -609,7 +609,6 @@ type world_edge_kind =
   | World_edge_supersedes
   | World_edge_refines
   | World_edge_contradicts
-  | World_edge_synthesizes_from
 
 val equal_world_edge_kind : world_edge_kind -> world_edge_kind -> bool
 val world_edge_kind_of_string : string -> world_edge_kind option

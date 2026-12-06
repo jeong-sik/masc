@@ -162,7 +162,7 @@ let make t ~author ~is_active ~keeper_id ~user_id ~engine_name ~policy_id ~turn_
 (* An assignment names no person: the Keeper it names is the author's. A
    Keeper of that id that another person made is another Keeper, and the
    author has made none. *)
-let assign t ~author ~is_active ~runtime_owner ~keeper_id ~runtime_id =
+let assign t ~author ~is_active ~runtime_owner ~has_delegated_grant ~keeper_id ~runtime_id =
   match Keeper_map.find_opt (author, keeper_id) t.keepers with
   | None -> Error (Not_made keeper_id)
   | Some keeper ->
@@ -172,7 +172,9 @@ let assign t ~author ~is_active ~runtime_owner ~keeper_id ~runtime_id =
       match runtime_owner runtime_id with
       | None -> Error (Runtime_not_made runtime_id)
       | Some runtime_owner ->
-        if User_id.equal runtime_owner keeper.owner
+        if
+          User_id.equal runtime_owner keeper.owner
+          || has_delegated_grant ~grantee:keeper.owner runtime_id
         then
           Ok
             { t with
@@ -199,7 +201,15 @@ let set_readers t ~author ~is_active ~keeper_id ~readers =
 (* The author is matched before the event, so a branch says what each author
    may write. Both the local operator and an active human Admin may commit
    [Operator_registered] (D3). *)
-let apply t ~(author : Author.t) ~is_active ~is_admin ~runtime_owner (event : E.t) =
+let apply
+      t
+      ~(author : Author.t)
+      ~is_active
+      ~is_admin
+      ~runtime_owner
+      ~has_delegated_grant
+      (event : E.t)
+  =
   match author, event with
   | Author.Local_operator, E.Operator_registered engine_name ->
     if Engine_name_map.mem engine_name t.by_engine_name
@@ -219,7 +229,7 @@ let apply t ~(author : Author.t) ~is_active ~is_admin ~runtime_owner (event : E.
     , E.Made { keeper_id; user_id; engine_name; policy_id; turn_scope } ) ->
     make t ~author:id ~is_active ~keeper_id ~user_id ~engine_name ~policy_id ~turn_scope
   | Author.Authenticated (Principal.Human id), E.Assigned { keeper_id; runtime_id } ->
-    assign t ~author:id ~is_active ~runtime_owner ~keeper_id ~runtime_id
+    assign t ~author:id ~is_active ~runtime_owner ~has_delegated_grant ~keeper_id ~runtime_id
   | Author.Authenticated (Principal.Human id), E.Readers_set { keeper_id; readers } ->
     set_readers t ~author:id ~is_active ~keeper_id ~readers
   | ( Author.Authenticated (Principal.Service _ as principal)

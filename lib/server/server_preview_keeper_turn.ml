@@ -66,15 +66,22 @@ let owned person keeper_id =
 ;;
 
 (* The Runtime the person gave the Keeper, the account that Runtime spends,
-   and the engine name the Keeper's events carry. *)
-let assigned_named person keeper_id =
+   the engine name the Keeper's events carry, and the owner of the Runtime.
+   The Runtime owner's namespace is resolved only after
+   {!Runtime_account_access.admit} succeeds, so a turn on a deleted owner's
+   delegated Runtime receives [403 Turn_refused] rather than [500 Internal]. *)
+let assigned_named (person : Login.person) keeper_id =
   let* state, engine_name, runtime = owned_in person keeper_id in
   match runtime with
   | None -> Error E.Keeper_has_no_runtime
   | Some runtime_id ->
     (match Authz_runtime_state.find state.Authz_state.runtimes runtime_id with
-     | Some { Authz_runtime_state.provider_account_id; owner = _; self_grant = _; self_effects = _ }
-       -> Ok (runtime_id, provider_account_id, engine_name)
+     | Some
+         { Authz_runtime_state.provider_account_id
+         ; owner = runtime_owner
+         ; self_grant = _
+         ; self_effects = _
+         } -> Ok (runtime_id, provider_account_id, engine_name, runtime_owner)
      | None ->
        (* The log gives a Keeper only a Runtime it made, and a Runtime it made
           stays. *)
@@ -85,9 +92,33 @@ let assigned_named person keeper_id =
        Error (E.Internal "The Runtime of this Keeper is not in the log."))
 ;;
 
+let person_of_runtime_owner (person : Login.person) runtime_owner =
+  if Authz_types.User_id.equal runtime_owner person.user_id
+  then Ok person
+  else (
+    match Authz_zone.read person.zone with
+    | Error uncertain -> Error (E.Server_unavailable (R.zone_uncertain_message uncertain))
+    | Ok trusted ->
+      let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+      (match Authz_principal_state.find_membership state.Authz_state.principals runtime_owner with
+       | Some { Authz_principal_state.account_home_namespace; workspace_id = _ } ->
+         Ok
+           { Login.zone = person.zone
+           ; user_id = runtime_owner
+           ; namespace = account_home_namespace
+           }
+       | None ->
+         (* The Runtime owner was deleted after [admit] judged the turn. *)
+         Error
+           (E.Turn_refused
+              ("denied: "
+               ^ Authz_decision.deny_reason_to_string
+                   (Authz_decision.Principal_inactive Authz_decision.Owner)))))
+;;
+
 let assigned person keeper_id =
   Result.map
-    (fun (runtime_id, provider_account_id, (_ : Authz_types.Engine_name.t)) ->
+    (fun (runtime_id, provider_account_id, (_ : Authz_types.Engine_name.t), (_ : Authz_types.User_id.t)) ->
        runtime_id, provider_account_id)
     (assigned_named person keeper_id)
 ;;
@@ -456,7 +487,9 @@ let run ~env ~(person : Login.person) ~pat ~base_path ~body =
   let answer =
     let* name, message, expected = request_of body in
     let* keeper_id = keeper_id_of name in
-    let* runtime_id, provider_account_id, engine_name = assigned_named person keeper_id in
+    let* runtime_id, provider_account_id, engine_name, runtime_owner =
+      assigned_named person keeper_id
+    in
     let request =
       Runtime_account_access.Keeper_turn
         { owner = person.user_id
@@ -482,10 +515,11 @@ let run ~env ~(person : Login.person) ~pat ~base_path ~body =
         (fun in_call ->
            (* The binding is chosen by the Runtime id, so
               [prepared.runtime_id] is [runtime_id], the one of [request]. *)
+           let* runtime_owner_person = person_of_runtime_owner person runtime_owner in
            let* prepared =
              Login.person_runtime
                in_call
-               person
+               runtime_owner_person
                ~base_path
                ~binding:(Runtime_account_runtime.Runtime (Authz_types.Runtime_id.to_string runtime_id))
              |> Result.map_error login_error

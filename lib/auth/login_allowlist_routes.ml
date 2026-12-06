@@ -79,6 +79,10 @@ let state_status = function
   | S.Provider_account _
   | S.Runtime_unreadable _
   | S.Runtime _
+  | S.Runtime_grant_unreadable _
+  | S.Runtime_grant _
+  | S.Permission_revocation_unreadable _
+  | S.Permission_revocation _
   | S.Keeper_unreadable _
   | S.Keeper _
   | S.Purge_unreadable _

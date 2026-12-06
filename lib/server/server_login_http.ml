@@ -139,6 +139,7 @@ let members_path = Login_member_routes.path
 let member_entry_prefix = members_path ^ "/"
 let permission_sets_path = Login_permission_set_routes.path
 let permission_set_entry_prefix = permission_sets_path ^ "/"
+let runtime_entry_prefix = Login_runtime_grant_routes.entry_prefix
 let pats_path = Login_pat_routes.path
 let pat_prefix = pats_path ^ "/"
 
@@ -344,6 +345,42 @@ let revoke_pat t request reqd =
       with_body reqd (fun (_ : string) -> respond reqd (Login_pat_routes.revoke t browser ~pat_id))))
 ;;
 
+let list_runtime_grants t request reqd =
+  with_entry ~prefix:runtime_entry_prefix request reqd (fun rest ->
+    match String.split_on_char '/' rest with
+    | [ runtime_id; "grants" ] when not (String.equal runtime_id "") ->
+      with_browser request reqd (fun browser ->
+        respond
+          reqd
+          (Login_runtime_grant_routes.list
+             ~expected_user:(expected_user request)
+             t
+             browser
+             ~runtime_id))
+    | _ -> Http.Response.not_found reqd)
+;;
+
+let issue_runtime_grant t request reqd =
+  with_entry ~prefix:runtime_entry_prefix request reqd (fun rest ->
+    match String.split_on_char '/' rest with
+    | [ runtime_id; "grants" ] when not (String.equal runtime_id "") ->
+      with_browser request reqd (fun browser ->
+        with_body reqd (fun body ->
+          respond reqd (Login_runtime_grant_routes.issue t browser ~runtime_id ~body)))
+    | _ -> Http.Response.not_found reqd)
+;;
+
+let revoke_runtime_grant t request reqd =
+  with_entry ~prefix:runtime_entry_prefix request reqd (fun rest ->
+    match String.split_on_char '/' rest with
+    | [ runtime_id; "grants"; grant_id ]
+      when (not (String.equal runtime_id "")) && not (String.equal grant_id "") ->
+      with_browser request reqd (fun browser ->
+        with_body reqd (fun (_ : string) ->
+          respond reqd (Login_runtime_grant_routes.revoke t browser ~runtime_id ~grant_id)))
+    | _ -> Http.Response.not_found reqd)
+;;
+
 let access = Server_route.Self_authenticated Route_access.Browser_session
 let google_callback_path = "/auth/oidc/callback"
 let github_callback_path = "/auth/github/callback"
@@ -372,6 +409,9 @@ let add_routes t router =
   |> Server_route.post access permission_sets_path (create_permission_set t)
   |> Server_route.prefix_put access permission_set_entry_prefix (revise_permission_set t)
   |> Server_route.prefix_delete access permission_set_entry_prefix (delete_permission_set t)
+  |> Server_route.prefix_get access runtime_entry_prefix (list_runtime_grants t)
+  |> Server_route.prefix_post access runtime_entry_prefix (issue_runtime_grant t)
+  |> Server_route.prefix_delete access runtime_entry_prefix (revoke_runtime_grant t)
   |> Server_route.post access pats_path (issue_pat t)
   |> Server_route.get access pats_path (list_pats t)
   |> Server_route.prefix_delete access pat_prefix (revoke_pat t)

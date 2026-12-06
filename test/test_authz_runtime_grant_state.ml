@@ -205,6 +205,40 @@ let test_find_for_prefers_the_live_grant () =
     (found closed)
 ;;
 
+let test_revoke_updates_both_indexes () =
+  let t =
+    G.empty
+    |> fun t -> add_ok t (grant ~id:"grant-1" ~grantee:bob ~kind:(Runtime_grant.Delegated { expires_at = None }) ())
+    |> fun t -> add_ok t (grant ~id:"grant-2" ~grantee:alice ())
+  in
+  let revoked =
+    match G.revoke t (grant_id "grant-1") with
+    | Ok next -> next
+    | Error refusal -> Alcotest.failf "expected revoke ok, got %s" (G.revoke_refusal_to_string refusal)
+  in
+  check_found
+    "revoked in id index"
+    revoked
+    "grant-1"
+    "grant-1 of runtime-1 to human:bob revoked delegated [read_state]";
+  check_ids "runtime log order preserved" (G.of_runtime revoked (runtime_id "runtime-1")) [ "grant-1"; "grant-2" ];
+  (match G.find_for revoked ~grantee:bob ~runtime_id:(runtime_id "runtime-1") with
+   | Some found ->
+     Alcotest.(check bool)
+       "find_for sees revoked status"
+       true
+       (found.Runtime_grant.status = Grant_status.Revoked)
+   | None -> Alcotest.fail "expected revoked grant from find_for");
+  (match G.revoke revoked (grant_id "grant-1") with
+   | Error (G.Grant_not_active id) ->
+     Alcotest.(check string) "double revoke id" "grant-1" (Grant_id.to_string id)
+   | Ok _ | Error (G.Unknown_grant _) -> Alcotest.fail "expected Grant_not_active");
+  match G.revoke revoked (grant_id "grant-missing") with
+  | Error (G.Unknown_grant id) ->
+    Alcotest.(check string) "unknown id" "grant-missing" (Grant_id.to_string id)
+  | Ok _ | Error (G.Grant_not_active _) -> Alcotest.fail "expected Unknown_grant"
+;;
+
 let () =
   Alcotest.run
     "authz_runtime_grant_state"
@@ -218,6 +252,8 @@ let () =
             test_find_for_pair
         ; Alcotest.test_case "the live grant is answered first" `Quick
             test_find_for_prefers_the_live_grant
+        ; Alcotest.test_case "revoke marks both indexes and rejects repeats" `Quick
+            test_revoke_updates_both_indexes
         ] )
     ]
 ;;

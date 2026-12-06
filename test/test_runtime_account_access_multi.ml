@@ -2441,6 +2441,106 @@ supports-tool-choice = true
                "provider_auth_refused"
                (Runtime_verification.failure_code failure)
            | None -> Alcotest.fail "HTTP 403 verification unexpectedly succeeded"));
+        (* RFC #57350 L5: a delegated grant lets bob's Keeper run on alice's CLI
+           Runtime and frank_key's API-key Runtime, resolving the Runtime owner's
+           provider account namespace rather than bob's; revoking stops it at once. *)
+        let delegated_keeper = get (Keeper_id.of_string "bob-delegated-helper") in
+        (match
+           Authz_keeper.make
+             zone
+             ~user_id:bob.user_id
+             ~keeper_id:delegated_keeper
+             ~turn_scope:Authorization_scope.all
+             ~draw:(fun () -> "policy-bob-delegated")
+             ~draw_engine_name:(fun () -> "kp-bob-delegated")
+         with
+         | Ok () -> ()
+         | Error error -> Alcotest.fail (Authz_keeper.error_detail error));
+        let delegated_grant_cli =
+          match
+            Authz_runtime_grant.issue
+              zone
+              ~user_id:alice.user_id
+              ~runtime_id:alice.runtime
+              ~grantee:bob.user_id
+              ~allowed_effects:(Effect.Set.of_list Effect.[ Invoke_model; Use_tool ])
+              ~expires_at_ms:None
+              ~draw:(fun () -> "grant-delegated-cli-1")
+          with
+          | Ok id -> id
+          | Error error -> Alcotest.fail (Authz_runtime_grant.error_to_string error)
+        in
+        (match
+           Authz_keeper.assign
+             zone
+             ~user_id:bob.user_id
+             ~keeper_id:delegated_keeper
+             ~runtime_id:alice.runtime
+         with
+         | Ok () -> ()
+         | Error error -> Alcotest.fail (Authz_keeper.error_detail error));
+        let bob_on_alice =
+          Access.Keeper_turn
+            { owner = bob.user_id
+            ; keeper_id = delegated_keeper
+            ; channel = Channel.Direct
+            ; stored_scope = Authorization_scope.all
+            ; pat = Pat_binding.Not_pat
+            ; runtime_id = Runtime_id.to_string alice.runtime
+            }
+        in
+        allowed "bob turn on alice delegated CLI runtime" bob_on_alice alice_account;
+        (match
+           Authz_runtime_grant.revoke zone ~user_id:alice.user_id ~grant_id:delegated_grant_cli
+         with
+         | Ok () -> ()
+         | Error error -> Alcotest.fail (Authz_runtime_grant.error_to_string error));
+        refused
+          "bob turn on alice runtime after revoke"
+          bob_on_alice
+          alice_account
+          (denied (function
+            | Authz_decision.Initiator_grant_not_current Authz_decision.Grant_revoked -> true
+            | _ -> false));
+        let _delegated_grant_api =
+          match
+            Authz_runtime_grant.issue
+              zone
+              ~user_id:frank_key.user_id
+              ~runtime_id:frank_key.runtime
+              ~grantee:bob.user_id
+              ~allowed_effects:(Effect.Set.of_list Effect.[ Invoke_model; Use_tool ])
+              ~expires_at_ms:None
+              ~draw:(fun () -> "grant-delegated-api-1")
+          with
+          | Ok id -> id
+          | Error error -> Alcotest.fail (Authz_runtime_grant.error_to_string error)
+        in
+        (match
+           Authz_keeper.assign
+             zone
+             ~user_id:bob.user_id
+             ~keeper_id:delegated_keeper
+             ~runtime_id:frank_key.runtime
+         with
+         | Ok () -> ()
+         | Error error -> Alcotest.fail (Authz_keeper.error_detail error));
+        let bob_on_frank_api =
+          Access.Keeper_turn
+            { owner = bob.user_id
+            ; keeper_id = delegated_keeper
+            ; channel = Channel.Direct
+            ; stored_scope = Authorization_scope.all
+            ; pat = Pat_binding.Not_pat
+            ; runtime_id = Runtime_id.to_string frank_key.runtime
+            }
+        in
+        (match Access.authorize_api_for bob_on_frank_api person_sealed with
+         | Ok _ -> ()
+         | Error refusal ->
+           Alcotest.failf
+             "bob turn on frank delegated API runtime refused: %s"
+             (Access.refusal_to_string refusal));
         (* Bytes another writer added to the log: the next commit finds the
            end moved and stops the log. No decision rests on the state of the
            zone from then on, so no client starts for a person or for a turn

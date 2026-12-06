@@ -28,6 +28,7 @@ type t =
   ; player_credentials : Authz_player_credential_state.t
   ; provider_accounts : Authz_provider_account_state.t
   ; runtimes : Authz_runtime_state.t
+  ; runtime_grants : Authz_runtime_grant_state.t
   ; keepers : Authz_keeper_state.t
   ; purges : Authz_purge_state.t
   ; permission_sets : Authz_permission_set_state.t
@@ -46,6 +47,7 @@ let empty =
   ; player_credentials = Authz_player_credential_state.empty
   ; provider_accounts = Authz_provider_account_state.empty
   ; runtimes = Authz_runtime_state.empty
+  ; runtime_grants = Authz_runtime_grant_state.empty
   ; keepers = Authz_keeper_state.empty
   ; purges = Authz_purge_state.empty
   ; permission_sets = Authz_permission_set_state.empty
@@ -148,6 +150,103 @@ let closable state change =
   else []
 ;;
 
+type runtime_grant_refusal =
+  | Not_the_runtime_owner of
+      { runtime_id : Authz_types.Runtime_id.t
+      ; author : Authz_types.User_id.t
+      }
+  | Cannot_grant_to_self of Authz_types.User_id.t
+  | Grantee_not_active of Authz_types.User_id.t
+  | Grantee_is_player of Authz_types.User_id.t
+  | Empty_grant_effects
+  | Effects_exceed_runtime of { runtime_id : Authz_types.Runtime_id.t }
+  | Active_grant_exists of
+      { grant_id : Authz_types.Grant_id.t
+      ; runtime_id : Authz_types.Runtime_id.t
+      ; grantee : Authz_types.User_id.t
+      }
+  | Grant_already_named of Authz_types.Grant_id.t
+  | Grant_author_not_active of Authz_types.User_id.t
+  | Grant_not_a_human of Authz_types.Principal.t
+  | Not_a_grant_author of Authz_records.Author.t
+
+let runtime_grant_refusal_to_string = function
+  | Not_the_runtime_owner { runtime_id; author } ->
+    Printf.sprintf
+      "%s does not own Runtime %s"
+      (Authz_types.User_id.to_string author)
+      (Authz_types.Runtime_id.to_string runtime_id)
+  | Cannot_grant_to_self user_id ->
+    Printf.sprintf
+      "%s already holds the Self grant on this Runtime"
+      (Authz_types.User_id.to_string user_id)
+  | Grantee_not_active user_id ->
+    Printf.sprintf
+      "the grantee %s is not an active principal"
+      (Authz_types.User_id.to_string user_id)
+  | Grantee_is_player user_id ->
+    Printf.sprintf
+      "the Player guest %s cannot receive a delegated Runtime grant"
+      (Authz_types.User_id.to_string user_id)
+  | Empty_grant_effects -> "a delegated Runtime grant must allow at least one effect"
+  | Effects_exceed_runtime { runtime_id } ->
+    Printf.sprintf
+      "the delegated grant requests effects outside the Self grant of Runtime %s"
+      (Authz_types.Runtime_id.to_string runtime_id)
+  | Active_grant_exists { grant_id; runtime_id; grantee } ->
+    Printf.sprintf
+      "%s already holds an active grant %s on Runtime %s; revoke it before issuing another"
+      (Authz_types.User_id.to_string grantee)
+      (Authz_types.Grant_id.to_string grant_id)
+      (Authz_types.Runtime_id.to_string runtime_id)
+  | Grant_already_named id ->
+    Printf.sprintf "the grant %s was named before" (Authz_types.Grant_id.to_string id)
+  | Grant_author_not_active id ->
+    Printf.sprintf
+      "the principal %s is not active and writes no Runtime grant"
+      (Authz_types.User_id.to_string id)
+  | Grant_not_a_human principal ->
+    Printf.sprintf
+      "the principal %s is a service and writes no Runtime grant"
+      (Authz_types.Principal.to_string principal)
+  | Not_a_grant_author author -> Authz_records.Author.label author ^ " writes no Runtime grant"
+;;
+
+type permission_revocation_refusal =
+  | Not_the_grant_owner of
+      { grant_id : Authz_types.Grant_id.t
+      ; author : Authz_types.User_id.t
+      }
+  | Grant_already_revoked of Authz_types.Grant_id.t
+  | Unsupported_revocation_subject of Authz_records.Subject.t
+  | Revocation_author_not_active of Authz_types.User_id.t
+  | Revocation_not_a_human of Authz_types.Principal.t
+  | Not_a_revocation_author of Authz_records.Author.t
+
+let permission_revocation_refusal_to_string = function
+  | Not_the_grant_owner { grant_id; author } ->
+    Printf.sprintf
+      "%s does not own the Runtime of grant %s"
+      (Authz_types.User_id.to_string author)
+      (Authz_types.Grant_id.to_string grant_id)
+  | Grant_already_revoked id ->
+    Printf.sprintf "the grant %s is already revoked" (Authz_types.Grant_id.to_string id)
+  | Unsupported_revocation_subject subject ->
+    Printf.sprintf
+      "permission revocation does not read subject %s yet"
+      (Authz_records.Subject.to_string subject)
+  | Revocation_author_not_active id ->
+    Printf.sprintf
+      "the principal %s is not active and writes no permission revocation"
+      (Authz_types.User_id.to_string id)
+  | Revocation_not_a_human principal ->
+    Printf.sprintf
+      "the principal %s is a service and writes no permission revocation"
+      (Authz_types.Principal.to_string principal)
+  | Not_a_revocation_author author ->
+    Authz_records.Author.label author ^ " writes no permission revocation"
+;;
+
 type refusal =
   | Before_bootstrap of K.t
   | Mode_event_unreadable of Authz_mode_event.error
@@ -195,6 +294,10 @@ type refusal =
   | Provider_account of Authz_provider_account_state.refusal
   | Runtime_unreadable of Authz_runtime_event.error
   | Runtime of Authz_runtime_state.refusal
+  | Runtime_grant_unreadable of Authz_runtime_grant_event.error
+  | Runtime_grant of runtime_grant_refusal
+  | Permission_revocation_unreadable of Authz_revocation_event.error
+  | Permission_revocation of permission_revocation_refusal
   | Keeper_unreadable of Authz_keeper_event.error
   | Keeper of Authz_keeper_state.refusal
   | Purge_unreadable of Authz_purge_event.error
@@ -289,6 +392,13 @@ let refusal_to_string = function
   | Runtime_unreadable error ->
     "the Runtime record cannot be read: " ^ Authz_runtime_event.error_to_string error
   | Runtime refusal -> Authz_runtime_state.refusal_to_string refusal
+  | Runtime_grant_unreadable error ->
+    "the Runtime grant record cannot be read: " ^ Authz_runtime_grant_event.error_to_string error
+  | Runtime_grant refusal -> runtime_grant_refusal_to_string refusal
+  | Permission_revocation_unreadable error ->
+    "the permission revocation record cannot be read: "
+    ^ Authz_revocation_event.error_to_string error
+  | Permission_revocation refusal -> permission_revocation_refusal_to_string refusal
   | Keeper_unreadable error ->
     "the Keeper record cannot be read: " ^ Authz_keeper_event.error_to_string error
   | Keeper refusal -> Authz_keeper_state.refusal_to_string refusal
@@ -807,7 +917,7 @@ let provider_account state (record : R.t) =
 let runtime state (record : R.t) =
   match Authz_runtime_event.of_body record.R.body with
   | Error error -> Error (Runtime_unreadable error)
-  | Ok event ->
+  | Ok (Authz_runtime_event.Made { grant_id; _ } as event) ->
     (match
        Authz_runtime_state.apply
          state.runtimes
@@ -817,7 +927,173 @@ let runtime state (record : R.t) =
          event
      with
      | Error refusal -> Error (Runtime refusal)
-     | Ok runtimes -> Ok { state = { state with runtimes }; high_water = None })
+     | Ok runtimes ->
+       if Authz_runtime_grant_state.mem state.runtime_grants grant_id
+       then Error (Runtime (Authz_runtime_state.Grant_named_before grant_id))
+       else Ok { state = { state with runtimes }; high_water = None })
+;;
+
+(* Issuing a delegated grant takes no intent: a log restored from before it
+   has no grant. Only the Runtime owner may grant, and only one live delegated
+   grant may exist per (grantee, Runtime) pair (design 4.2-1, RFC
+   a-person-is-narrowed-inside-their-role 3.1). *)
+let runtime_grant state (record : R.t) =
+  match Authz_runtime_grant_event.of_body record.R.body with
+  | Error error -> Error (Runtime_grant_unreadable error)
+  | Ok
+      (Authz_runtime_grant_event.Delegated_granted
+         { grant_id; runtime_id; grantee; allowed_effects; expires_at_ms }) ->
+    (match record.R.author with
+     | Authz_records.Author.Authenticated (Authz_types.Principal.Human author) ->
+       if not (Authz_principal_state.is_active state.principals author)
+       then Error (Runtime_grant (Grant_author_not_active author))
+       else (
+         match Authz_runtime_state.find state.runtimes runtime_id with
+         | None -> Error (Runtime_grant (Not_the_runtime_owner { runtime_id; author }))
+         | Some runtime
+           when not (Authz_types.User_id.equal runtime.Authz_runtime_state.owner author) ->
+           Error (Runtime_grant (Not_the_runtime_owner { runtime_id; author }))
+         | Some runtime ->
+           if Authz_types.User_id.equal grantee author
+           then Error (Runtime_grant (Cannot_grant_to_self author))
+           else if not (Authz_principal_state.is_active state.principals grantee)
+           then Error (Runtime_grant (Grantee_not_active grantee))
+           else if Authz_principal_state.has_player_assignment state.principals grantee
+           then Error (Runtime_grant (Grantee_is_player grantee))
+           else if Authz_types.Effect.Set.is_empty allowed_effects
+           then Error (Runtime_grant Empty_grant_effects)
+           else if
+             not
+               (Authz_types.Effect.Set.subset
+                  allowed_effects
+                  runtime.Authz_runtime_state.self_effects)
+           then Error (Runtime_grant (Effects_exceed_runtime { runtime_id }))
+           else (
+             let grantee_principal = Authz_types.Principal.Human grantee in
+             match
+               Authz_runtime_grant_state.find_for
+                 state.runtime_grants
+                 ~grantee:grantee_principal
+                 ~runtime_id
+             with
+             | Some
+                 { Authz_records.Runtime_grant.id = existing_id
+                 ; status = Authz_records.Grant_status.Active
+                 ; _
+                 } ->
+               Error
+                 (Runtime_grant
+                    (Active_grant_exists { grant_id = existing_id; runtime_id; grantee }))
+             | Some
+                 { Authz_records.Runtime_grant.status =
+                     Authz_records.Grant_status.Revoked | Authz_records.Grant_status.Purged
+                 ; _
+                 }
+             | None ->
+               if Authz_runtime_state.mem_grant state.runtimes grant_id
+               then Error (Runtime_grant (Grant_already_named grant_id))
+               else (
+                 let expires_at =
+                   Option.map (fun ms -> Float.of_int ms /. 1000.) expires_at_ms
+                 in
+                 let grant : Authz_records.Runtime_grant.t =
+                   { id = grant_id
+                   ; runtime_id
+                   ; grantee = grantee_principal
+                   ; allowed_effects
+                   ; status = Authz_records.Grant_status.Active
+                   ; kind = Authz_records.Runtime_grant.Delegated { expires_at }
+                   }
+                 in
+                 match Authz_runtime_grant_state.add state.runtime_grants grant with
+                 | Error (Authz_runtime_grant_state.Already_named id) ->
+                   Error (Runtime_grant (Grant_already_named id))
+                 | Ok runtime_grants ->
+                   Ok { state = { state with runtime_grants }; high_water = None })))
+     | Authz_records.Author.Authenticated (Authz_types.Principal.Service _ as principal) ->
+       Error (Runtime_grant (Grant_not_a_human principal))
+     | ( Authz_records.Author.Local_operator
+       | Authz_records.Author.System_cron
+       | Authz_records.Author.System_maintenance ) as author ->
+       Error (Runtime_grant (Not_a_grant_author author)))
+;;
+
+(* Revoking a grant reduces authority, so it writes a [Revoke] intent on
+   [Subject.Grant grant_id]: a log restored from before the revocation
+   disagrees with the store, and an aborted intent keeps the grant blocked
+   until retried (design 8.2-8.3, RFC a-person-is-narrowed-inside-their-role 3.1). *)
+let permission_revocation state (record : R.t) =
+  match Authz_revocation_event.of_body record.R.body with
+  | Error error -> Error (Permission_revocation_unreadable error)
+  | Ok { Authz_revocation_event.subject } ->
+    (match record.R.author with
+     | Authz_records.Author.Authenticated (Authz_types.Principal.Human author) ->
+       if not (Authz_principal_state.is_active state.principals author)
+       then Error (Permission_revocation (Revocation_author_not_active author))
+       else (
+         match subject with
+         | Authz_records.Subject.Grant grant_id ->
+           (match Authz_runtime_grant_state.find state.runtime_grants grant_id with
+            | None ->
+              Error (Permission_revocation (Not_the_grant_owner { grant_id; author }))
+            | Some grant ->
+              (match
+                 Authz_runtime_state.owner
+                   state.runtimes
+                   grant.Authz_records.Runtime_grant.runtime_id
+               with
+               | Some owner when Authz_types.User_id.equal owner author ->
+                 (match Authz_runtime_grant_state.revoke state.runtime_grants grant_id with
+                  | Error (Authz_runtime_grant_state.Unknown_grant id) ->
+                    Error (Permission_revocation (Not_the_grant_owner { grant_id = id; author }))
+                  | Error (Authz_runtime_grant_state.Grant_not_active id) ->
+                    Error (Permission_revocation (Grant_already_revoked id))
+                  | Ok runtime_grants ->
+                    Ok
+                      { state = { state with runtime_grants }
+                      ; high_water =
+                          Some
+                            (C.Authz
+                               { event = C.Revoke
+                               ; subject = Authz_records.Subject.Grant grant_id
+                               })
+                      })
+               | Some (_ : Authz_types.User_id.t) | None ->
+                 Error (Permission_revocation (Not_the_grant_owner { grant_id; author }))))
+         | ( Authz_records.Subject.Credential _
+           | Authz_records.Subject.Principal _
+           | Authz_records.Subject.Runtime _
+           | Authz_records.Subject.Session _
+           | Authz_records.Subject.Pat _
+           | Authz_records.Subject.Service_credential _
+           | Authz_records.Subject.Player_credential _
+           | Authz_records.Subject.Invite _
+           | Authz_records.Subject.Registration _
+           | Authz_records.Subject.Policy _
+           | Authz_records.Subject.Keeper_conversation _ ) as other ->
+           Error (Permission_revocation (Unsupported_revocation_subject other)))
+     | Authz_records.Author.Authenticated (Authz_types.Principal.Service _ as principal) ->
+       Error (Permission_revocation (Revocation_not_a_human principal))
+     | ( Authz_records.Author.Local_operator
+       | Authz_records.Author.System_cron
+       | Authz_records.Author.System_maintenance ) as author ->
+       Error (Permission_revocation (Not_a_revocation_author author)))
+;;
+
+let has_active_delegated_grant state ~grantee runtime_id =
+  match
+    Authz_runtime_grant_state.find_for
+      state.runtime_grants
+      ~grantee:(Authz_types.Principal.Human grantee)
+      ~runtime_id
+  with
+  | Some { Authz_records.Runtime_grant.status = Authz_records.Grant_status.Active; _ } -> true
+  | Some
+      { Authz_records.Runtime_grant.status =
+          Authz_records.Grant_status.Revoked | Authz_records.Grant_status.Purged
+      ; _
+      }
+  | None -> false
 ;;
 
 (* A Keeper takes no intent either: cut back to before its record, the Keeper
@@ -839,6 +1115,7 @@ let keeper state (record : R.t) =
          ~is_active:(Authz_principal_state.is_active state.principals)
          ~is_admin:(Authz_principal_state.is_admin state.principals)
          ~runtime_owner:(Authz_runtime_state.owner state.runtimes)
+         ~has_delegated_grant:(has_active_delegated_grant state)
          event
      with
      | Error refusal -> Error (Keeper refusal)
@@ -955,6 +1232,12 @@ let read state (record : R.t) =
   | K.Provider_account, Authz_mode_state.Off _ -> Error (Accounts_off K.Provider_account)
   | K.Runtime, Authz_mode_state.Multi_account _ -> runtime state record
   | K.Runtime, Authz_mode_state.Off _ -> Error (Accounts_off K.Runtime)
+  | K.Runtime_grant, Authz_mode_state.Multi_account _ -> runtime_grant state record
+  | K.Runtime_grant, Authz_mode_state.Off _ -> Error (Accounts_off K.Runtime_grant)
+  | K.Permission_revocation, Authz_mode_state.Multi_account _ ->
+    permission_revocation state record
+  | K.Permission_revocation, Authz_mode_state.Off _ ->
+    Error (Accounts_off K.Permission_revocation)
   | (K.Keeper | K.Operator_keeper), Authz_mode_state.Multi_account _ -> keeper state record
   | ((K.Keeper | K.Operator_keeper) as kind), Authz_mode_state.Off _ -> Error (Accounts_off kind)
   | K.Purge, Authz_mode_state.Multi_account _ -> purge state record
@@ -989,9 +1272,7 @@ let read state (record : R.t) =
       | K.Permission_set
       | K.Permission_set_attachment ) as kind )
     , Authz_mode_state.Not_bootstrapped -> Error (Before_bootstrap kind)
-  | ( ( K.Runtime_grant
-      | K.Delegate_policy
-      | K.Permission_revocation
+  | ( ( K.Delegate_policy
       | K.Trigger_evidence
       | K.Lease_terminal_evidence
       | K.Preauthorized_expiry

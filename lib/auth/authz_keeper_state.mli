@@ -107,13 +107,16 @@ val refusal_to_string : refusal -> string
 
 (** What one Keeper record does to the Keepers. [is_active] says whether a
     human principal is there and active, [is_admin] whether a human principal
-    has an active Admin assignment in force, and [runtime_owner] who owns a
-    Runtime, if it was made. *)
+    has an active Admin assignment in force, [runtime_owner] who owns a
+    Runtime, if it was made, and [has_delegated_grant] whether [grantee] holds
+    an active delegated grant on that Runtime (RFC
+    a-person-is-narrowed-inside-their-role 3.1). *)
 val apply
   :  t
   -> author:Authz_records.Author.t
   -> is_active:(Authz_types.User_id.t -> bool)
   -> is_admin:(Authz_types.User_id.t -> bool)
   -> runtime_owner:(Authz_types.Runtime_id.t -> Authz_types.User_id.t option)
+  -> has_delegated_grant:(grantee:Authz_types.User_id.t -> Authz_types.Runtime_id.t -> bool)
   -> Authz_keeper_event.t
   -> (t, refusal) result

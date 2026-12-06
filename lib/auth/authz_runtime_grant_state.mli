@@ -72,3 +72,14 @@ val refusal_to_string : refusal -> string
 (** Adds the grant a record names. The grant is taken as the record says it,
     and this layer changes no field of it. *)
 val add : t -> Authz_records.Runtime_grant.t -> (t, refusal) result
+
+type revoke_refusal =
+  | Unknown_grant of Authz_types.Grant_id.t
+  | Grant_not_active of Authz_types.Grant_id.t
+      (** The grant is already [Revoked] or [Purged]. *)
+
+val revoke_refusal_to_string : revoke_refusal -> string
+
+(** Marks an [Active] grant as [Revoked] in both the id index and the
+    per-Runtime log-order list. *)
+val revoke : t -> Authz_types.Grant_id.t -> (t, revoke_refusal) result

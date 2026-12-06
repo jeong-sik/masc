@@ -4882,6 +4882,102 @@ let test_a_message_agy_would_cut_is_refused_before_prompt () =
      = Keeper_official_client_session_store.Pre_dispatch_failed)
 ;;
 
+(* A fresh session's opening message under the host's message limit
+   (Keeper_acp_start_fit). The simulated start carries a head (start context,
+   goal, outbox), messages no cut removes, and history atoms oldest first;
+   every message carried adds [framing] bytes around it, as the role labels
+   and start encoding do. A budget keeps the newest atoms that fit. *)
+module Start_fit = Keeper_acp_start_fit
+
+type simulated_start =
+  { head : int
+  ; pinned : int
+  ; framing : int
+  ; atoms : int list
+  }
+
+let compose_start start ~kept =
+  let carried = start.pinned + List.fold_left ( + ) 0 kept in
+  ( kept
+  , { Start_fit.message_bytes =
+        start.head + carried + (start.framing * (1 + List.length kept))
+    ; history_bytes = carried
+    } )
+
+(* The newest atoms up to the first that does not fit: the range a cut keeps
+   is a suffix. *)
+let newest_within start budget =
+  let rec keep kept used = function
+    | atom :: older when used + atom <= budget -> keep (atom :: kept) (used + atom) older
+    | _ :: _ | [] -> kept
+  in
+  keep [] 0 (List.rev start.atoms)
+
+let fit_start ?(within_calls = ref 0) ~max_bytes start =
+  Start_fit.fit ~max_bytes
+    ~compose_whole:(fun () -> Ok (compose_start start ~kept:start.atoms))
+    ~compose_within:(fun ~history_budget ->
+      incr within_calls;
+      if start.pinned > history_budget
+      then Error Start_fit.Budget_refused
+      else
+        Ok (compose_start start ~kept:(newest_within start (history_budget - start.pinned))))
+
+let test_a_fresh_start_drops_the_oldest_history_until_its_message_fits () =
+  let start = { head = 300; pinned = 100; framing = 20; atoms = List.init 40 (fun i -> 50 + i) } in
+  let whole_bytes = (snd (compose_start start ~kept:start.atoms)).message_bytes in
+  let within_calls = ref 0 in
+  (match fit_start ~within_calls ~max_bytes:(whole_bytes + 1) start with
+   | Ok kept -> check int "a message under the limit keeps every atom" 40 (List.length kept)
+   | Error _ -> fail "a message under the limit was refused");
+  check int "a message under the limit is composed once" 0 !within_calls;
+  let max_bytes = whole_bytes / 2 in
+  (match fit_start ~max_bytes start with
+   | Ok kept ->
+     let message_bytes = (snd (compose_start start ~kept)).message_bytes in
+     check bool "the message fits the limit" true (message_bytes <= max_bytes);
+     check bool "some history still rides" true (kept <> []);
+     let dropped = List.length start.atoms - List.length kept in
+     check (list int) "the atoms kept are the newest" kept
+       (List.filteri (fun index _ -> index >= dropped) start.atoms)
+   | Error _ -> fail "a start whose history can be dropped was refused");
+  (* Only the head and what no cut removes: over the limit at every budget. *)
+  let fixed_over = { start with head = 1_000 } in
+  (match fit_start ~max_bytes:900 fixed_over with
+   | Error (Start_fit.Over { message_bytes; max_bytes }) ->
+     check int "the refusal names the limit" 900 max_bytes;
+     check bool "and a message it composed over it" true (message_bytes > 900)
+   | Error (Start_fit.Failed ()) -> fail "a message over the limit is not a compose failure"
+   | Ok _ -> fail "a message over the limit without its history was sent")
+
+let test_a_fresh_start_fit_ends_and_keeps_compose_failures () =
+  (* A budget that drops nothing still falls each step, so the walk ends. *)
+  let stuck = ref 0 in
+  (match
+     Start_fit.fit ~max_bytes:100
+       ~compose_whole:(fun () -> Ok ((), { Start_fit.message_bytes = 150; history_bytes = 40 }))
+       ~compose_within:(fun ~history_budget:_ ->
+         incr stuck;
+         Ok ((), { Start_fit.message_bytes = 150; history_bytes = 40 }))
+   with
+   | Error (Start_fit.Over { message_bytes; _ }) -> check int "the last message" 150 message_bytes
+   | Error (Start_fit.Failed ()) | Ok () -> fail "a message that never shrinks must be refused");
+  check bool "the walk ended" true (!stuck >= 1);
+  (match
+     Start_fit.fit ~max_bytes:100
+       ~compose_whole:(fun () -> Error "whole")
+       ~compose_within:(fun ~history_budget:_ -> fail "no budget after a failed compose")
+   with
+   | Error (Start_fit.Failed detail) -> check string "the compose failure" "whole" detail
+   | Error (Start_fit.Over _) | Ok () -> fail "a compose failure must stay one");
+  match
+    Start_fit.fit ~max_bytes:100
+      ~compose_whole:(fun () -> Ok ((), { Start_fit.message_bytes = 150; history_bytes = 80 }))
+      ~compose_within:(fun ~history_budget:_ -> Error (Start_fit.Compose_failed "within"))
+  with
+  | Error (Start_fit.Failed detail) -> check string "a failure under a budget" "within" detail
+  | Error (Start_fit.Over _) | Ok () -> fail "a compose failure under a budget must stay one"
+
 let test_antigravity_acp_mcp_permission_and_call_mcp_tool () =
   let mcp_only =
     Runtime_acp_client.Allow_masc_mcp_only
@@ -8939,6 +9035,10 @@ let () =
             test_acp_v1_image_negotiation_and_validation
         ; test_case "a message agy would cut is refused before session/prompt" `Quick
             test_a_message_agy_would_cut_is_refused_before_prompt
+        ; test_case "a fresh start drops the oldest history until its message fits" `Quick
+            test_a_fresh_start_drops_the_oldest_history_until_its_message_fits
+        ; test_case "a fresh start fit ends and keeps compose failures" `Quick
+            test_a_fresh_start_fit_ends_and_keeps_compose_failures
         ] )
     ; ( "mcp_bridge"
       , [ test_case "pinned tools advertised before turn_slot is bound" `Quick

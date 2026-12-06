@@ -6285,8 +6285,8 @@ let validation_passes ~tool =
   List.fold_left
     (fun total reason ->
        total
-       +. Otel_metric_store.metric_value_or_zero
-            Otel_metric_store.metric_tool_input_validation
+       +. Masc.Otel_metric_store.metric_value_or_zero
+            Masc.Otel_metric_store.metric_tool_input_validation
             ~labels:[ "tool", tool; "result", "pass"; "reason", reason ]
             ())
     0.0

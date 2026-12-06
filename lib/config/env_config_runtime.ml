@@ -3,23 +3,30 @@ open Env_config_core
 (** {1 Session Configuration} *)
 
 module Session = struct
+  let max_age_env = "MASC_SESSION_MAX_AGE_SEC"
+  let max_age_toml_key = "session.max_age_sec"
+
   (** Maximum session age before cleanup (seconds).
 
       The MCP session store reaps entries idle longer than this, the cleanup
       loop runs every 1/10th of it, and SSE registration rejects a session
-      idle longer than it. This default is unchanged by this change; the
-      transport reaping that lost live sessions mid-run is driven by the
-      grace period below, not by this cap. *)
-  let max_age_seconds =
-    get_float ~default:3600.0 "MASC_SESSION_MAX_AGE_SEC"
+      idle longer than it. The transport reaping that lost live sessions
+      mid-run is driven by the grace period below, not by this cap. *)
+  let max_age_seconds () =
+    get_float ~default:(Shipped_runtime_toml.float max_age_toml_key) max_age_env
+
+  let sse_grace_period_env = "MASC_SESSION_SSE_GRACE_PERIOD_SEC"
+  let sse_grace_period_toml_key = "session.sse_grace_period_sec"
 
   (** Grace period after SSE disconnect before reaping transport session (seconds).
       Prevents "Unknown Mcp-Session-Id" errors on brief SSE interruptions.
       Agent runs routinely pause longer than 5 minutes (long tool calls, CI
       waits, builds), which used to reap a live session in the middle of a
       run and surface as "MCP HTTP session expired" on the next call. *)
-  let sse_grace_period_seconds =
-    get_float ~default:3600.0 "MASC_SESSION_SSE_GRACE_PERIOD_SEC"
+  let sse_grace_period_seconds () =
+    get_float
+      ~default:(Shipped_runtime_toml.float sse_grace_period_toml_key)
+      sse_grace_period_env
 end
 
 (** {1 SSE Reconnect Guard} *)
@@ -98,9 +105,14 @@ module Voice = struct
       uploaded-payload latency tunable fleet-wide for slow-network
       deployments. Floor 1.0s — anything smaller cannot accommodate
       even a localhost HTTP round trip with TLS handshake. *)
-  let http_request_timeout_sec =
+  let http_request_timeout_env = "VOICE_HTTP_REQUEST_TIMEOUT_SEC"
+  let http_request_timeout_toml_key = "voice_bridge.http_request_timeout_sec"
+
+  let http_request_timeout_sec () =
     Float.max 1.0
-      (get_float ~default:35.0 "VOICE_HTTP_REQUEST_TIMEOUT_SEC")
+      (get_float
+         ~default:(Shipped_runtime_toml.float http_request_timeout_toml_key)
+         http_request_timeout_env)
 
   (** Audio test-tone subprocess budget (seconds).
 
@@ -109,9 +121,14 @@ module Voice = struct
       includes [sox] startup overhead; lowering this risks cutting
       off short tones on cold-start machines. Floor 0.2s prevents
       operators from disabling the tone via misconfiguration. *)
-  let audio_test_tone_timeout_sec =
+  let audio_test_tone_timeout_env = "VOICE_AUDIO_TEST_TONE_TIMEOUT_SEC"
+  let audio_test_tone_timeout_toml_key = "voice_bridge.audio_test_tone_timeout_sec"
+
+  let audio_test_tone_timeout_sec () =
     Float.max 0.2
-      (get_float ~default:2.0 "VOICE_AUDIO_TEST_TONE_TIMEOUT_SEC")
+      (get_float
+         ~default:(Shipped_runtime_toml.float audio_test_tone_timeout_toml_key)
+         audio_test_tone_timeout_env)
 end
 
 (** {1 Transport Configuration} *)
@@ -247,11 +264,18 @@ module Transport = struct
       h2_env_name
       h2_description
 
+  let startup_stall_env = "MASC_STARTUP_STALL_SEC"
+  let startup_stall_toml_key = "bootstrap.startup_stall_sec"
+
   (** Seconds the startup watchdog waits without boot progress before it ends
-      the process, clamped to [30, 600]. Default: 240.
+      the process, clamped to [30, 600].
       Re-readable within the process, but operationally a boot-time input. *)
   let startup_stall_sec () =
-    let v = get_float ~default:240.0 "MASC_STARTUP_STALL_SEC" in
+    let v =
+      get_float
+        ~default:(Shipped_runtime_toml.float startup_stall_toml_key)
+        startup_stall_env
+    in
     Float.max 30.0 (Float.min 600.0 v)
 
   let dev_mutation_origins_env = "MASC_HTTP_DEV_MUTATION_ORIGINS"

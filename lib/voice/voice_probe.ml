@@ -127,7 +127,7 @@ let stt_configuration_identity endpoints =
   let json =
     `Assoc
       [ "semantics", `String "voice-stt-v1"
-      ; "process_timeout_sec", `Float Env_config_runtime.Voice.http_request_timeout_sec
+      ; "process_timeout_sec", `Float (Env_config_runtime.Voice.http_request_timeout_sec ())
       ; "endpoints", `List (List.map endpoint_json endpoints)
       ]
   in

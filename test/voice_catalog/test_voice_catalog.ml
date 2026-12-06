@@ -270,7 +270,7 @@ let test_catalogue_credentials_reach_stdin_and_never_argv () =
     let timeout = List.nth argv 3 in
     Alcotest.(check bool) "the remaining scan deadline is positive and not renewed" true
       (float_of_string timeout > 0.
-       && float_of_string timeout <= Env_config_runtime.Voice.http_request_timeout_sec);
+       && float_of_string timeout <= Env_config_runtime.Voice.http_request_timeout_sec ());
     Alcotest.(check (list string)) "curl receives only a header source and configured timeout"
       [ "-sS"; "--fail-with-body"; "--max-time"
       ; timeout

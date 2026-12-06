@@ -2584,19 +2584,11 @@
 (include stanzas/test_wiki_rank.inc)
 
 ; PR-MASC-3: SSE registration token+session validation.
-; Runs with a tiny session max age so the expired-session regression case
-; can age out a session deterministically without waiting for the default
-; one-hour window.
 
 (test
  (name test_sse_registration_auth)
  (modules test_sse_registration_auth)
- (libraries masc_test_deps)
- (action
-  (setenv
-   MASC_SESSION_MAX_AGE_SEC
-   "0.5"
-   (run %{test}))))
+ (libraries masc_test_deps))
 
 ; Special: Multi-module test suites
 

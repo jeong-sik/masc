@@ -13,7 +13,8 @@
 
     Properties pinned:
 
-    1. Defaults preserve the pre-extraction literals.
+    1. The defaults config/runtime.toml ships under [voice_bridge] keep
+       the pre-extraction literals.
     2. http_request > audio_test_tone — network IO budgets must
        always exceed local-subprocess budgets, otherwise an operator
        lowering [http_request_timeout_sec] below [audio_test_tone_
@@ -30,19 +31,19 @@ let approx = float 0.001
 let test_default_http_request () =
   check approx
     "http_request_timeout_sec default (was inline 35.0 ×2)"
-    35.0 V.http_request_timeout_sec
+    35.0 (V.http_request_timeout_sec ())
 
 let test_default_audio_test_tone () =
   check approx
     "audio_test_tone_timeout_sec default (was inline 2.0)"
-    2.0 V.audio_test_tone_timeout_sec
+    2.0 (V.audio_test_tone_timeout_sec ())
 
 let test_http_exceeds_audio_test_tone () =
   check bool
     "http_request_timeout_sec MUST exceed audio_test_tone_timeout_sec \
      (network IO budget > local-subprocess budget)"
     true
-    (V.http_request_timeout_sec > V.audio_test_tone_timeout_sec)
+    (V.http_request_timeout_sec () > V.audio_test_tone_timeout_sec ())
 
 let () =
   run "env_config_voice_bridge_timeouts"

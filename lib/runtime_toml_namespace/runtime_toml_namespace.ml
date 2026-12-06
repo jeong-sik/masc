@@ -40,6 +40,8 @@ type t =
   | Web_search
   | Otel
   | Lane_addons
+  | Session
+  | Voice_bridge
 [@@deriving enumerate]
 
 let key = function
@@ -84,6 +86,8 @@ let key = function
   | Web_search -> "web_search"
   | Otel -> "otel"
   | Lane_addons -> "lane_addons"
+  | Session -> "session"
+  | Voice_bridge -> "voice_bridge"
 ;;
 
 let path table rest = key table ^ "." ^ rest

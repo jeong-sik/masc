@@ -50,6 +50,8 @@ type category =
   | Web_search
   | Otel
   | Lane_addons
+  | Session
+  | Voice
 
 type default =
   | Shown of string
@@ -943,6 +945,64 @@ let all =
       ~consumers:[ "Rate_limit.create" ]
       ~category:Transport
       "Seconds a rate limit bucket may sit unused before a full table drops it"
+  ; shipped_file_setting
+      ~range:(float_range ~min:30.0 ~max:600.0 ())
+      ~effective:
+        (Reader
+           (fun () -> display_file_float (Env_config_runtime.Transport.startup_stall_sec ())))
+      ~env_name:Env_config_runtime.Transport.startup_stall_env
+      ~toml_key:Env_config_runtime.Transport.startup_stall_toml_key
+      ~value_kind:Float
+      ~consumers:[ "Server_runtime_bootstrap.start_startup_watchdog"; "Server_startup_state" ]
+      ~category:Transport
+      "Seconds without boot progress before the startup watchdog ends the process"
+  ; shipped_file_setting
+      ~range:(float_range ~min_exclusive:0.0 ())
+      ~effective:
+        (Reader (fun () -> display_file_float (Env_config_runtime.Session.max_age_seconds ())))
+      ~env_name:Env_config_runtime.Session.max_age_env
+      ~toml_key:Env_config_runtime.Session.max_age_toml_key
+      ~value_kind:Float
+      ~consumers:
+        [ "Session.McpSessionStore.cleanup_stale"
+        ; "Session.start_mcp_session_cleanup_loop"
+        ; "Sse.register"
+        ]
+      ~category:Session
+      "Seconds an idle MCP session lives; the cleanup pass runs every tenth of it"
+  ; shipped_file_setting
+      ~range:(float_range ~min:0.0 ())
+      ~effective:
+        (Reader
+           (fun () -> display_file_float (Env_config_runtime.Session.sse_grace_period_seconds ())))
+      ~env_name:Env_config_runtime.Session.sse_grace_period_env
+      ~toml_key:Env_config_runtime.Session.sse_grace_period_toml_key
+      ~value_kind:Float
+      ~consumers:[ "Server_mcp_transport_http_session.reap_stale_sessions" ]
+      ~category:Session
+      "Seconds a transport session is kept after its SSE stream closes"
+  ; shipped_file_setting
+      ~range:(float_range ~min:1.0 ())
+      ~effective:
+        (Reader
+           (fun () -> display_file_float (Env_config_runtime.Voice.http_request_timeout_sec ())))
+      ~env_name:Env_config_runtime.Voice.http_request_timeout_env
+      ~toml_key:Env_config_runtime.Voice.http_request_timeout_toml_key
+      ~value_kind:Float
+      ~consumers:[ "Voice_bridge_transport"; "Voice_probe" ]
+      ~category:Voice
+      "Seconds one Voice MCP HTTP request or voice scan may take"
+  ; shipped_file_setting
+      ~range:(float_range ~min:0.2 ())
+      ~effective:
+        (Reader
+           (fun () -> display_file_float (Env_config_runtime.Voice.audio_test_tone_timeout_sec ())))
+      ~env_name:Env_config_runtime.Voice.audio_test_tone_timeout_env
+      ~toml_key:Env_config_runtime.Voice.audio_test_tone_timeout_toml_key
+      ~value_kind:Float
+      ~consumers:[ "Voice_player.play_tone" ]
+      ~category:Voice
+      "Seconds the audio test tone may take, sox start-up included"
   ;(* The workspace default for a microVM guest's size. A keeper's own
        [microvm_memory] / [microvm_cpus] wins per dimension. runtime.toml is
        the only input and the process environment is not read: [masc restart]
@@ -1372,6 +1432,8 @@ let category_label = function
   | Web_search -> "web_search"
   | Otel -> "otel"
   | Lane_addons -> "lane_addons"
+  | Session -> "session"
+  | Voice -> "voice"
 ;;
 
 let json_of_int_opt = function

@@ -57,6 +57,8 @@ type t =
   | Web_search  (** web search provider settings *)
   | Otel  (** OpenTelemetry export settings *)
   | Lane_addons  (** Lane Add-on container engine control settings *)
+  | Session  (** MCP session lifetimes *)
+  | Voice_bridge  (** voice bridge timeouts *)
 [@@deriving enumerate]
 (* [all] is generated, so a table added to [t] is in it. *)
 

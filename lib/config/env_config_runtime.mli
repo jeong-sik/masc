@@ -12,8 +12,19 @@
 (** {1 Session} *)
 
 module Session : sig
-  val max_age_seconds : float
-  val sse_grace_period_seconds : float
+  val max_age_env : string
+  val max_age_toml_key : string
+
+  val max_age_seconds : unit -> float
+  (** [session.max_age_sec]: seconds an idle MCP session lives. The cleanup
+      loop runs every tenth of it. *)
+
+  val sse_grace_period_env : string
+  val sse_grace_period_toml_key : string
+
+  val sse_grace_period_seconds : unit -> float
+  (** [session.sse_grace_period_sec]: seconds a transport session is kept
+      after its SSE stream closes. *)
 end
 
 (** {1 SSE reconnect guard} *)
@@ -60,8 +71,17 @@ end
 (** {1 Voice bridge} *)
 
 module Voice : sig
-  val http_request_timeout_sec : float
-  val audio_test_tone_timeout_sec : float
+  val http_request_timeout_env : string
+  val http_request_timeout_toml_key : string
+
+  val http_request_timeout_sec : unit -> float
+  (** [voice_bridge.http_request_timeout_sec], at least 1.0. *)
+
+  val audio_test_tone_timeout_env : string
+  val audio_test_tone_timeout_toml_key : string
+
+  val audio_test_tone_timeout_sec : unit -> float
+  (** [voice_bridge.audio_test_tone_timeout_sec], at least 0.2. *)
 end
 
 (** {1 Transport} *)
@@ -100,7 +120,12 @@ module Transport : sig
       key that belongs to {!tls_cert_file}. *)
 
   val serving_domain_enabled : unit -> bool
+
+  val startup_stall_env : string
+  val startup_stall_toml_key : string
+
   val startup_stall_sec : unit -> float
+  (** [bootstrap.startup_stall_sec], clamped to [30, 600]. *)
 
   val dev_mutation_origins_env : string
   val dev_mutation_origins_toml_key : string

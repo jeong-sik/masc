@@ -20,6 +20,9 @@ enabled = true
 # iteration fails, so a subsystem that is down for a moment does not spin it.
 # At least 0.05. Read when the listener starts.
 listener_retry_interval_sec = 0.25
+# Seconds the server's startup watchdog waits without boot progress before it
+# ends the process, from 30 to 600.
+startup_stall_sec = 240.0
 
 [autonomous]
 # Whether Keepers start on their own and take spontaneous (autonomous and
@@ -250,6 +253,24 @@ rate_limit_entry_max_age_sec = 3600.0
 # No variable in the environment sets these two.
 rate_limit_max_entries = 10000
 rate_limit_full_entry_max_age_sec = 60.0
+
+# MCP HTTP sessions.
+[session]
+# Seconds an idle session lives, above 0. The cleanup pass runs every tenth of
+# it, and an SSE registration for an older session is refused.
+max_age_sec = 3600.0
+# Seconds a transport session is kept after its SSE stream closes, so a client
+# that reconnects keeps its Mcp-Session-Id. Agent runs often pause longer than
+# 5 minutes (long tool calls, CI waits, builds). At least 0.
+sse_grace_period_sec = 3600.0
+
+# Voice bridge timeouts. They are not under [voice]: a [voice] table, even one
+# that holds only these keys, replaces the standalone voice config file.
+[voice_bridge]
+# Seconds one Voice MCP HTTP request or voice scan may take, at least 1.
+http_request_timeout_sec = 35.0
+# Seconds the audio test tone may take, sox start-up included, at least 0.2.
+audio_test_tone_timeout_sec = 2.0
 
 # OpenTelemetry export. No collector ships with masc, so export starts off.
 # endpoint is the OTLP/HTTP collector's base address; the exporter appends

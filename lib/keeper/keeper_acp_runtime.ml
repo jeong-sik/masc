@@ -2683,7 +2683,17 @@ let run_without_lifecycle
     + Option.fold ~none:0 ~some:Host.measure_message_bytes outbox_message
   in
   let sent_start = ref None in
-  let project_start_messages ~prefer_handoff messages =
+  (* The capacity a start's range is cut to. [history_budget], when given, is
+     the history the opening message may carry under the bytes its host keeps
+     whole ([Keeper_acp_start_fit]); the window rule's capacity still bounds
+     the range. The window reserve stays, so the range holds at most
+     [history_budget] bytes under the measure the cut counts in. *)
+  let start_capacity_bytes = function
+    | None -> capacity_bytes
+    | Some history_budget -> Int.min capacity_bytes (reserved_bytes + history_budget)
+  in
+  let message_budget_binds history_budget = reserved_bytes + history_budget < capacity_bytes in
+  let project_start_messages ?history_budget ~prefer_handoff messages =
     let hydrated =
       hydrate_start_messages
         ~appended_nudges:before_turn_nudges
@@ -2730,7 +2740,7 @@ let run_without_lifecycle
         ?argument_projection:
           (Option.bind argument_source (fun source ->
              Host.argument_projection source ~tools:prepared.tools ~history_prefix:[]))
-        ~capacity_bytes
+        ~capacity_bytes:(start_capacity_bytes history_budget)
         ~unbounded_capacity_bytes
         ~reserved_bytes
         ?on_model_input_window_observation
@@ -3011,21 +3021,6 @@ let run_without_lifecycle
     }
   in
   let fallback_start_messages_ref = ref prepared.messages in
-  let build_fallback_start_prompt ~prefer_handoff ~use_meta_append () =
-    (* Resume fallback must run the same canonical hydration + bounded Start
-       range projection as a fresh Start, using plain [goal_text] without
-       prepending a redundant resume handoff onto the full history. A
-       rollover start prefers the handoff list, as a planned one does. *)
-    let* projected_msgs =
-      project_start_messages ~prefer_handoff raw_prepared_messages
-    in
-    fallback_start_messages_ref := projected_msgs;
-    let fallback_prepared = { prepared with Host.messages = projected_msgs } in
-    let* prompt, sys_append =
-      build_start_prompt ~use_meta_append ~goal:goal_text ~prepared:fallback_prepared
-    in
-    Ok (prompt, sys_append, projected_msgs)
-  in
   let blocks_of_prompt text =
     Acp.Text_block text
     :: List.map
@@ -3033,6 +3028,77 @@ let run_without_lifecycle
             Acp.Image_block
               { mime_type = img.media_type; base64_data = img.base64_data })
          goal_images
+  in
+  let outbox_bytes = Option.fold ~none:0 ~some:Host.measure_message_bytes outbox_message in
+  (* The opening message of a fresh session: [messages] is the range it
+     carries with the outbox after it. The history is measured as the range's
+     budget counts it, the outbox left out, so a smaller budget drops history. *)
+  let compose_start ~use_meta_append ~goal messages =
+    let* prompt, sys_append =
+      build_start_prompt ~use_meta_append ~goal
+        ~prepared:{ prepared with Host.messages = messages }
+    in
+    let history_bytes =
+      List.fold_left (fun bytes message -> bytes + Host.measure_message_bytes message) 0 messages
+      - outbox_bytes
+    in
+    Ok
+      ( (prompt, sys_append, messages)
+      , { Keeper_acp_start_fit.message_bytes = Acp.prompt_text_bytes (blocks_of_prompt prompt)
+        ; history_bytes
+        } )
+  in
+  (* A host that keeps one message whole only through [max_bytes] would cut a
+     longer opening message (#41906). The window rule chose the range without
+     that size, and a range carried from a lane with a wider window can be
+     megabytes, so every fresh session would be refused and the next turn
+     would open one again. The start drops the oldest history until the
+     message fits, and is refused, before any session opens, only when it is
+     over without the history a budget can drop. [whole] is the range the
+     window rule already projected, when the caller holds one. The messages
+     sent are what a settlement records the new session as holding. *)
+  let fitted_start ~use_meta_append ~goal ~prefer_handoff ~whole =
+    let compose_whole () =
+      match whole with
+      | Some messages -> compose_start ~use_meta_append ~goal messages
+      | None ->
+        let* messages = project_start_messages ~prefer_handoff raw_prepared_messages in
+        compose_start ~use_meta_append ~goal messages
+    in
+    let compose_within ~history_budget =
+      (let* messages =
+         project_start_messages ~history_budget ~prefer_handoff raw_prepared_messages
+       in
+       compose_start ~use_meta_append ~goal messages)
+      |> Result.map_error (fun error ->
+        if message_budget_binds history_budget && Keeper_context_overflow.is_size_refusal error
+        then Keeper_acp_start_fit.Budget_refused
+        else Keeper_acp_start_fit.Compose_failed error)
+    in
+    let fitted =
+      match profile.Acp.message_limit with
+      | Acp.Message_limit_not_measured -> Result.map fst (compose_whole ())
+      | Acp.Keeps_messages_through { max_bytes } ->
+        (match Keeper_acp_start_fit.fit ~max_bytes ~compose_whole ~compose_within with
+         | Ok start -> Ok start
+         | Error (Keeper_acp_start_fit.Failed error) -> Error error
+         | Error (Keeper_acp_start_fit.Over over) ->
+           let err = Acp.Message_over_client_limit over in
+           recovery_failure := recovery_failure_of_acp_error err;
+           Error (acp_error_to_core_error err))
+    in
+    Result.map
+      (fun ((_, _, messages) as start) ->
+         fallback_start_messages_ref := messages;
+         start)
+      fitted
+  in
+  let build_fallback_start_prompt ~prefer_handoff ~use_meta_append () =
+    (* Resume fallback must run the same canonical hydration + bounded Start
+       range projection as a fresh Start, using plain [goal_text] without
+       prepending a redundant resume handoff onto the full history. A
+       rollover start prefers the handoff list, as a planned one does. *)
+    fitted_start ~use_meta_append ~goal:goal_text ~prefer_handoff ~whole:None
   in
   let is_gate_continuation = Option.is_some official_client_continuation in
   let execute_with_entry (entry : pool_entry) ~persistent =
@@ -3101,13 +3167,15 @@ let run_without_lifecycle
       let* session, resumed, active_prompt_text, transmitted_messages =
         if not is_resume
         then (
-          let* start_prompt_text, sys_append =
-            build_start_prompt ~use_meta_append ~goal:goal_with_handoff ~prepared
+          let* start_prompt_text, sys_append, start_msgs =
+            fitted_start ~use_meta_append ~goal:goal_with_handoff
+              ~prefer_handoff:(prefer_handoff_for_start ~planned_fresh_rollover ~force_fresh_retry)
+              ~whole:(Some prepared.messages)
           in
           open_fresh_session
             ~prompt_text:start_prompt_text
             ~system_prompt_append:sys_append
-            ~msgs:prepared.messages)
+            ~msgs:start_msgs)
         else (
           let active_resume_prompt =
             Option.value resume_prompt_opt ~default:goal_with_handoff
@@ -3269,13 +3337,15 @@ let run_without_lifecycle
                    ~system_prompt_append:fallback_sys
                    ~msgs:fallback_msgs))
           | None, _ ->
-            let* start_prompt_text, sys_append =
-              build_start_prompt ~use_meta_append ~goal:goal_with_handoff ~prepared
+            let* start_prompt_text, sys_append, start_msgs =
+              fitted_start ~use_meta_append ~goal:goal_with_handoff
+                ~prefer_handoff:(prefer_handoff_for_start ~planned_fresh_rollover ~force_fresh_retry)
+                ~whole:(Some prepared.messages)
             in
             open_fresh_session
               ~prompt_text:start_prompt_text
               ~system_prompt_append:sys_append
-              ~msgs:prepared.messages)
+              ~msgs:start_msgs)
       in
       let session_info = Session.info session in
       let session_id = session_info.session_id in

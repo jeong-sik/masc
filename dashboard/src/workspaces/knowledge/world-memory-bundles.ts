@@ -1,4 +1,4 @@
-import type { GraphNodeBox, MemoryGraphLayout } from './memory-graph-model'
+import type { GraphEdge, GraphNode } from './memory-graph-model'
 
 export interface WorldMemoryBundle {
   readonly id: string
@@ -7,15 +7,26 @@ export interface WorldMemoryBundle {
 }
 
 interface BundleNode {
-  readonly node: GraphNodeBox
+  readonly node: GraphNode
   readonly neighbors: BundleNode[]
   hasIncoming: boolean
 }
 
-export function indexWorldMemoryBundles(layout: MemoryGraphLayout): {
+interface BundleTopology {
+  readonly nodes: readonly GraphNode[]
+  readonly edges: readonly GraphEdge[]
+}
+
+interface BundleIndex {
   readonly bundles: readonly WorldMemoryBundle[]
   readonly bundleByClaim: ReadonlyMap<string, string>
-} {
+}
+
+const bundleIndexes = new WeakMap<BundleTopology, BundleIndex>()
+
+export function indexWorldMemoryBundles(layout: BundleTopology): BundleIndex {
+  const cached = bundleIndexes.get(layout)
+  if (cached) return cached
   const nodes = new Map<string, BundleNode>(layout.nodes.map((node) => [
     node.id, { node, neighbors: [], hasIncoming: false },
   ]))
@@ -36,8 +47,8 @@ export function indexWorldMemoryBundles(layout: MemoryGraphLayout): {
     const members = [seed]
     visited.add(seed)
     let first = seed.node
-    let firstTitled: GraphNodeBox | undefined
-    let titledRoot: GraphNodeBox | undefined
+    let firstTitled: GraphNode | undefined
+    let titledRoot: GraphNode | undefined
     // Each discovered neighbor is appended once to the traversal queue.
     for (const member of members) {
       const { node, neighbors, hasIncoming } = member
@@ -60,5 +71,7 @@ export function indexWorldMemoryBundles(layout: MemoryGraphLayout): {
   }
 
   bundles.sort((a, b) => b.nodeCount - a.nodeCount || a.id.localeCompare(b.id))
-  return { bundles, bundleByClaim }
+  const index = { bundles, bundleByClaim }
+  bundleIndexes.set(layout, index)
+  return index
 }

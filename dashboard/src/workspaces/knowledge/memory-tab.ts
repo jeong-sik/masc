@@ -66,6 +66,7 @@ import { indexWorldMemoryParticipation } from './world-memory-participation'
 import { WorldMemoryReading } from './world-memory-reading'
 import {
   emptyWorldMemoryScope,
+  hasWorldMemoryFilter,
   projectWorldMemoryScope,
   reconcileWorldMemoryScope,
   toggleWorldMemorySelection,
@@ -380,12 +381,15 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     })
   }, [diving, world, worldEdges])
   const fullWorldGraph = worldGraphSnapshot?.layout ?? null
-  const worldBundles = useMemo(() => fullWorldGraph ? indexWorldMemoryBundles(fullWorldGraph) : null, [fullWorldGraph])
+  const readWorldBundles = useMemo(() => fullWorldGraph ? () => indexWorldMemoryBundles(fullWorldGraph) : null,
+    [fullWorldGraph])
   const worldParticipation = useMemo(() => world ? indexWorldMemoryParticipation(world.claims) : null, [world])
   useEffect(() => {
-    if (!worldBundles || !worldParticipation) return
-    setGraphScope((scope) => reconcileWorldMemoryScope(scope, worldCategories, worldBundles, worldParticipation))
-  }, [worldCategories, worldBundles, worldParticipation])
+    if (!readWorldBundles || !worldParticipation) return
+    setGraphScope((scope) => hasWorldMemoryFilter(scope) || scope.pinned.size > 0
+      ? reconcileWorldMemoryScope(scope, worldCategories, readWorldBundles(), worldParticipation)
+      : scope)
+  }, [worldCategories, readWorldBundles, worldParticipation])
   useEffect(() => {
     if (!world) return
     setMemorySelection((selection) => selection.claimId === null || world.claims.some((claim) => claim.claimId === selection.claimId)
@@ -394,10 +398,10 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   }, [world])
 
   const graphProjection = useMemo(
-    () => fullWorldGraph && worldBundles && worldParticipation
-      ? projectWorldMemoryScope(fullWorldGraph, graphScope, worldBundles, worldParticipation)
+    () => fullWorldGraph && readWorldBundles && worldParticipation && hasWorldMemoryFilter(graphScope)
+      ? projectWorldMemoryScope(fullWorldGraph, graphScope, readWorldBundles(), worldParticipation)
       : null,
-    [fullWorldGraph, graphScope, worldBundles, worldParticipation],
+    [fullWorldGraph, graphScope, readWorldBundles, worldParticipation],
   )
   const worldGraphLayout = useMemo(() => {
     if (!worldGraphSnapshot) return null
@@ -488,14 +492,15 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     sequence: sequence + 1,
     byView: { ...byView, [chronologyView]: sequence + 1 },
   })), [chronologyView])
-  const openWorldRelation = (ref: WorldMemoryRelationRevisionRef) => {
+  const openWorldRelation = (ref: WorldMemoryRelationRevisionRef, mapClaimId?: string) => {
     const edge = worldEdges.find(({ createdSeq, fromFactId }) => createdSeq === ref.seq && fromFactId === ref.factId)
     if (!edge || !world || !describeWorldMemoryRelation(edge, (id) => world.claims.find((claim) => claim.claimId === id))) return
+    const claimId = mapClaimId === edge.toFactId ? mapClaimId : ref.factId
     revealLinkedChange.current = false
     const event = chronology && findDatedWorldMemoryRelation(chronology.events, ref)
     setMemorySelection(event
-      ? { claimId: ref.factId, dated: rememberRelationRevision(event) }
-      : { claimId: ref.factId, dated: null, lookup: { status: 'loading', ref, epoch } })
+      ? { claimId, dated: rememberRelationRevision(event) }
+      : { claimId, dated: null, lookup: { status: 'loading', ref, epoch } })
     setFocusClaimReq(null)
     revealChronology()
   }
@@ -546,6 +551,21 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   }, [chronology])
   const selectedClaimId = memorySelection.claimId
   const selectedClaim = selectedClaimId === null ? undefined : world?.claims.find((claim) => claim.claimId === selectedClaimId)
+  const hasSelection = selectedClaimId !== null
+  const replacementDates = useMemo(() => {
+    if (!chronology || !hasSelection) return null
+    const dates = new Map<number, { readonly factId: string; readonly date: Date }>()
+    for (const event of chronology.events) {
+      if (event.relation?.kind === 'supersedes' && event.seq !== null && event.factId !== null && event.timestampSec !== null) {
+        dates.set(event.seq, { factId: event.factId, date: new Date(event.timestampSec * 1000) })
+      }
+    }
+    return dates
+  }, [chronology, hasSelection])
+  const replacementDate = useCallback((ref: WorldMemoryRelationRevisionRef) => {
+    const record = replacementDates?.get(ref.seq)
+    return record?.factId === ref.factId ? record.date : undefined
+  }, [replacementDates])
   const linkedClaim = activeReplyLink ? world?.claims.find((claim) => claim.claimId === activeReplyLink.claimId) : undefined
   const verifiedReplyChange = activeReplyLink && verifiedReply?.context === replyContext && verifiedReply.world === world
     ? verifiedReply.event : null
@@ -891,17 +911,21 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       </div>
       ${diving && html`
       <button type="button" class="btn-ghost" ref=${returnButton} onClick=${() => setDiveEpoch(null)}>← 기억 목록으로</button>
-      ${worldGraphLayout && worldBundles && worldParticipation && html`
+      ${world && worldGraphLayout && fullWorldGraph && readWorldBundles && worldParticipation && html`
         <${MemoryGraphView}
           primaryLayout=${worldGraphLayout}
           chronologyPane=${chronologyPane}
+          prewarmWorldBundles=${hasFreshWorld && diffObs.kind === 'value' && !diffObs.stale ? readWorldBundles : undefined}
+          overviewSubtitle=${`공개 기억 ${world.claims.length.toLocaleString('ko-KR')}건`}
           chronologyRequest=${chronologyRequest.sequence}
           onSelectView=${() => { revealLinkedChange.current = false }}
           worldSelection=${{ claimId: selectedClaimId, onChange: selectWorldClaim, onReveal: openGraphClaim,
             context: selectionContext, inspectorDates: claimDates,
+            replacement: { dateFor: replacementDate, onOpen: (ref: WorldMemoryRelationRevisionRef) =>
+              openWorldRelation(ref, selectedClaimId ?? undefined) },
             replyContext: activeReplyLink ? { renderRail: renderReplyRail, version: activeReplyLink.version?.revision,
               reveal: () => replyContextRef.current?.focus() } : undefined }}
-          matrixPane=${fullWorldGraph && html`
+          matrixPane=${() => html`
             <div class="wc-matrix-period">
               <${WorldMemoryHistoryCoverage} coverage=${diffData?.historyCoverage} />
               <${WorldMemoryPeriodPicker} window=${activeWin} onWindowChange=${setTimeWindow} />
@@ -917,12 +941,12 @@ export function MemoryTab(_props: WorkspaceViewProps) {
             <${WorldMemoryCategoryExplorer} key=${epoch} claims=${world.claims} categories=${worldCategories}
               position=${browsePosition.categories} selectedClaimId=${selectedClaimId} onOpenClaim=${openGraphClaim} />
           `}
-          scopeControls=${html`
+          scopeControls=${() => html`
             <${WorldMemoryScopePanel}
               scope=${graphScope}
               onChange=${setGraphScope}
               categories=${worldCategories}
-              bundles=${worldBundles.bundles}
+              bundles=${readWorldBundles().bundles}
               keepers=${worldParticipation.keepers}
               projection=${graphProjection}
               keeperComparison=${world && (worldParticipation.keepers.length > 1 || directRequestAccess === 'available') ? {

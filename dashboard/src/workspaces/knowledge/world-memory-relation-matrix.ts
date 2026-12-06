@@ -2,10 +2,12 @@ import './world-memory-relation-matrix.css'
 import { html } from 'htm/preact'
 import { useMemo, useState } from 'preact/hooks'
 import type { TimeWindow } from '../../core/time-window'
-import type { GraphEdgePath, GraphNodeBox, MemoryGraphLayout } from './memory-graph-model'
+import type { GraphEdge, GraphNode, WorldMemoryTopology } from './memory-graph-model'
+
+type MatrixTopology = Pick<WorldMemoryTopology, 'nodes' | 'edges'>
 
 interface RelationMatrixProps {
-  readonly layout: MemoryGraphLayout
+  readonly layout: MatrixTopology
   /** When set, both claims must have a recorded change in the selected period. */
   readonly changedClaimIds: ReadonlySet<string> | null
   readonly window: TimeWindow
@@ -25,9 +27,9 @@ export interface WorldMemoryMatrixPosition {
 }
 
 interface MatrixRelation {
-  readonly edge: GraphEdgePath
-  readonly source: GraphNodeBox
-  readonly result: GraphNodeBox
+  readonly edge: GraphEdge
+  readonly source: GraphNode
+  readonly result: GraphNode
 }
 
 interface RelationCell {
@@ -43,7 +45,7 @@ const NUMBER = new Intl.NumberFormat('ko-KR')
 const categoryName = (category: string) => category.replaceAll('_', ' ')
 const cellKey = (source: string, result: string) => JSON.stringify([source, result])
 
-function projectMatrix(layout: MemoryGraphLayout, changedClaimIds: ReadonlySet<string> | null) {
+function projectMatrix(layout: MatrixTopology, changedClaimIds: ReadonlySet<string> | null) {
   const nodes = new Map(layout.nodes.map((node) => [node.id, node]))
   const categories = new Set<string>()
   const cells = new Map<string, RelationCell>()

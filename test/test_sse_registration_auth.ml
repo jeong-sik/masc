@@ -54,10 +54,13 @@ let test_unknown_session_rejected () =
 let test_expired_session_rejected () =
   let workspace, auth = setup () in
   Fun.protect ~finally:(fun () -> cleanup workspace) (fun () ->
+    (* [session.max_age_sec] is half a second here, the way the loader leaves
+       a runtime.toml value, so the session expires after a short sleep. *)
+    Masc_test_deps.with_file_owned_values
+      [ Env_config_runtime.Session.max_age_env, "0.5" ]
+    @@ fun () ->
     let session_id = "expired-session" in
-    (* Create the session bound to the token owner.  The test dune stanza
-       sets [MASC_SESSION_MAX_AGE_SEC] to a small value so the session
-       expires after a short sleep. *)
+    (* Create the session bound to the token owner. *)
     let (_ : Session.McpSessionStore.mcp_session) =
       Session.McpSessionStore.get_or_create ~id:session_id
         ~agent_name:"sse-reg-test-agent" ()

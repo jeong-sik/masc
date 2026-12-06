@@ -91,7 +91,7 @@ let test_config_of_json () =
 
 
 let test_env_session_max_age () =
-  let max_age = Env_config.Session.max_age_seconds in
+  let max_age = Env_config.Session.max_age_seconds () in
   check bool "positive max_age" true (max_age > 0.0)
 
 let test_env_get_string () =

@@ -137,6 +137,8 @@ let invites_path = Login_invite_routes.path
 let invite_entry_prefix = invites_path ^ "/"
 let members_path = Login_member_routes.path
 let member_entry_prefix = members_path ^ "/"
+let permission_sets_path = Login_permission_set_routes.path
+let permission_set_entry_prefix = permission_sets_path ^ "/"
 let pats_path = Login_pat_routes.path
 let pat_prefix = pats_path ^ "/"
 
@@ -193,6 +195,7 @@ type member_post_action =
   | Enable
   | Grant_admin
   | Revoke_admin
+  | Attach_permission_set
 
 let parse_member_post_path rest =
   match String.split_on_char '/' rest with
@@ -200,6 +203,8 @@ let parse_member_post_path rest =
   | [ user_id; "enable" ] when not (String.equal user_id "") -> Some (user_id, Enable)
   | [ user_id; "grant-admin" ] when not (String.equal user_id "") -> Some (user_id, Grant_admin)
   | [ user_id; "revoke-admin" ] when not (String.equal user_id "") -> Some (user_id, Revoke_admin)
+  | [ user_id; "permission-set" ] when not (String.equal user_id "") ->
+    Some (user_id, Attach_permission_set)
   | _ -> None
 ;;
 
@@ -231,7 +236,11 @@ let member_post_action t request reqd =
     | Some (user_id, Revoke_admin) ->
       with_browser request reqd (fun browser ->
         with_body reqd (fun body ->
-          respond reqd (Login_member_routes.revoke_admin t browser ~user_id ~body))))
+          respond reqd (Login_member_routes.revoke_admin t browser ~user_id ~body)))
+    | Some (user_id, Attach_permission_set) ->
+      with_browser request reqd (fun browser ->
+        with_body reqd (fun body ->
+          respond reqd (Login_permission_set_routes.attach_member t browser ~user_id ~body))))
 ;;
 
 (* [GET /api/v1/auth/members/<id>/access]. The id is one path segment; the
@@ -249,13 +258,50 @@ let member_access t request reqd =
 ;;
 
 let delete_member t request reqd =
-  with_entry ~prefix:member_entry_prefix request reqd (fun user_id ->
-    if String.equal user_id "" || String.contains user_id '/'
+  with_entry ~prefix:member_entry_prefix request reqd (fun rest ->
+    match String.split_on_char '/' rest with
+    | [ user_id ] when not (String.equal user_id "") ->
+      with_browser request reqd (fun browser ->
+        with_body reqd (fun (_ : string) ->
+          respond reqd (Login_member_routes.delete t browser ~user_id)))
+    | [ user_id; "permission-set" ] when not (String.equal user_id "") ->
+      with_browser request reqd (fun browser ->
+        with_body reqd (fun (_ : string) ->
+          respond reqd (Login_permission_set_routes.detach_member t browser ~user_id)))
+    | _ -> Http.Response.not_found reqd)
+;;
+
+let list_permission_sets t request reqd =
+  with_browser request reqd (fun browser ->
+    respond reqd (Login_permission_set_routes.list t browser))
+;;
+
+let create_permission_set t request reqd =
+  with_browser request reqd (fun browser ->
+    with_body reqd (fun body ->
+      respond reqd (Login_permission_set_routes.create t browser ~body)))
+;;
+
+let revise_permission_set t request reqd =
+  with_entry ~prefix:permission_set_entry_prefix request reqd (fun permission_set_id ->
+    if String.equal permission_set_id "" || String.contains permission_set_id '/'
+    then Http.Response.not_found reqd
+    else
+      with_browser request reqd (fun browser ->
+        with_body reqd (fun body ->
+          respond
+            reqd
+            (Login_permission_set_routes.revise t browser ~permission_set_id ~body))))
+;;
+
+let delete_permission_set t request reqd =
+  with_entry ~prefix:permission_set_entry_prefix request reqd (fun permission_set_id ->
+    if String.equal permission_set_id "" || String.contains permission_set_id '/'
     then Http.Response.not_found reqd
     else
       with_browser request reqd (fun browser ->
         with_body reqd (fun (_ : string) ->
-          respond reqd (Login_member_routes.delete t browser ~user_id))))
+          respond reqd (Login_permission_set_routes.delete t browser ~permission_set_id))))
 ;;
 
 let remove t request reqd =
@@ -322,6 +368,10 @@ let add_routes t router =
   |> Server_route.prefix_post access member_entry_prefix (member_post_action t)
   |> Server_route.prefix_get access member_entry_prefix (member_access t)
   |> Server_route.prefix_delete access member_entry_prefix (delete_member t)
+  |> Server_route.get access permission_sets_path (list_permission_sets t)
+  |> Server_route.post access permission_sets_path (create_permission_set t)
+  |> Server_route.prefix_put access permission_set_entry_prefix (revise_permission_set t)
+  |> Server_route.prefix_delete access permission_set_entry_prefix (delete_permission_set t)
   |> Server_route.post access pats_path (issue_pat t)
   |> Server_route.get access pats_path (list_pats t)
   |> Server_route.prefix_delete access pat_prefix (revoke_pat t)

@@ -538,6 +538,7 @@ let a_browser_signs_in_acts_and_signs_out () =
     Alcotest.(check int) "the spent and the removed entry" 2 (listed "/api/v1/auth/allowlist" "registrations");
     Alcotest.(check int) "the first Admin's invitation" 1 (listed "/api/v1/auth/invites" "invites");
     Alcotest.(check int) "the Admin and the Member" 2 (listed "/api/v1/auth/members" "members");
+    Alcotest.(check int) "no permission sets yet" 0 (listed "/api/v1/auth/permission-sets" "permission_sets");
     (* What one person may do, as an Admin reads it. *)
     let member_id =
       let reply = send admin t.router ~meth:"GET" ~path:"/api/v1/auth/members" in
@@ -612,7 +613,82 @@ let a_browser_signs_in_acts_and_signs_out () =
           (path ^ " from another origin")
           403
           (send admin t.router ~meth:"GET" ~path ~headers:(changing ~origin:(Some "https://elsewhere.example") ())).status)
-      [ "/api/v1/auth/allowlist"; "/api/v1/auth/invites"; "/api/v1/auth/members" ];
+      [ "/api/v1/auth/allowlist"
+      ; "/api/v1/auth/invites"
+      ; "/api/v1/auth/members"
+      ; "/api/v1/auth/permission-sets"
+      ];
+    (* Permission-set CRUD and member attach/detach over HTTP. *)
+    let created_ps =
+      send
+        admin
+        t.router
+        ~meth:"POST"
+        ~path:"/api/v1/auth/permission-sets"
+        ~headers:(("Content-Type", "application/json") :: changing ~csrf ())
+        ~body:{|{"name":"read only","permissions":["CanReadState"],"scope":{"runtimes":"all","allowed_effects":"all"}}|}
+    in
+    Alcotest.(check int) ("created ps: " ^ created_ps.body) 200 created_ps.status;
+    let ps_id =
+      match member "permission_set_id" created_ps with
+      | Some (`String id) -> id
+      | _ -> Alcotest.failf "no permission_set_id in %S" created_ps.body
+    in
+    Alcotest.(check int) "one permission set" 1 (listed "/api/v1/auth/permission-sets" "permission_sets");
+    Alcotest.(check int)
+      "revise permission set"
+      204
+      (send
+         admin
+         t.router
+         ~meth:"PUT"
+         ~path:("/api/v1/auth/permission-sets/" ^ ps_id)
+         ~headers:(("Content-Type", "application/json") :: changing ~csrf ())
+         ~body:{|{"name":"read only v2","permissions":["CanReadState"],"scope":{"runtimes":"all","allowed_effects":"all"}}|})
+        .status;
+    Alcotest.(check int)
+      "nested permission set PUT path is 404"
+      404
+      (send
+         admin
+         t.router
+         ~meth:"PUT"
+         ~path:("/api/v1/auth/permission-sets/" ^ ps_id ^ "/extra")
+         ~headers:(("Content-Type", "application/json") :: changing ~csrf ())
+         ~body:"{}")
+        .status;
+    Alcotest.(check int)
+      "attach permission set to Member"
+      204
+      (send
+         admin
+         t.router
+         ~meth:"POST"
+         ~path:("/api/v1/auth/members/" ^ member_id ^ "/permission-set")
+         ~headers:(("Content-Type", "application/json") :: changing ~csrf ())
+         ~body:(Printf.sprintf {|{"permission_set_id":%S}|} ps_id))
+        .status;
+    Alcotest.(check int)
+      "held permission set refuses delete with 409"
+      409
+      (send admin t.router ~meth:"DELETE" ~path:("/api/v1/auth/permission-sets/" ^ ps_id) ~headers:(changing ~csrf ()))
+        .status;
+    Alcotest.(check int)
+      "detach permission set from Member"
+      204
+      (send
+         admin
+         t.router
+         ~meth:"DELETE"
+         ~path:("/api/v1/auth/members/" ^ member_id ^ "/permission-set")
+         ~headers:(changing ~csrf ()))
+        .status;
+    Alcotest.(check int)
+      "delete unheld permission set"
+      204
+      (send admin t.router ~meth:"DELETE" ~path:("/api/v1/auth/permission-sets/" ^ ps_id) ~headers:(changing ~csrf ()))
+        .status;
+    Alcotest.(check int) "permission sets empty again" 0 (listed "/api/v1/auth/permission-sets" "permission_sets");
     Alcotest.(check int)
       "a path that only starts like a list"
       404
@@ -2542,6 +2618,10 @@ let the_route_table () =
       ; "/api/v1/auth/pats"
       ; "/api/v1/auth/pats"
       ; "/api/v1/auth/pats/"
+      ; "/api/v1/auth/permission-sets"
+      ; "/api/v1/auth/permission-sets"
+      ; "/api/v1/auth/permission-sets/"
+      ; "/api/v1/auth/permission-sets/"
       ; "/auth/github/callback"
       ; "/auth/github/start"
       ; "/auth/logout"

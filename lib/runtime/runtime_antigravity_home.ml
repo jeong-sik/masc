@@ -72,7 +72,6 @@ type keychain_state =
 
 type t =
   { home_dir : string
-  ; runtime_root : string
   ; settings_path : string
   ; mcp_config_path : string
   ; oauth_path : string
@@ -707,10 +706,10 @@ let prepare_home_storage ~home_dir ~oauth_seed =
   Ok (home_dir, settings_path, mcp_config_path, oauth_path)
 ;;
 
-let home_with_keychain ~runtime_root (home_dir, settings_path, mcp_config_path, oauth_path) =
+let home_with_keychain (home_dir, settings_path, mcp_config_path, oauth_path) =
   (* Keychain setup may use Eio.Process; keep it on the owning fiber. *)
   let keychain = ensure_login_keychain home_dir in
-  {home_dir; runtime_root; settings_path; mcp_config_path; oauth_path; keychain}
+  {home_dir; settings_path; mcp_config_path; oauth_path; keychain}
 ;;
 
 let generation_error path detail = Invalid_managed_oauth {path; detail}
@@ -983,7 +982,7 @@ let with_prepared_account_using_sync ~sync_store ~publish_pointer ~read_keychain
       | Sys_error detail -> Error (generation_error runtime_root detail)
       | Unix.Unix_error (error, fn, arg) ->
         Error (generation_error runtime_root (unix_error_detail error fn arg))) in
-    let home = home_with_keychain ~runtime_root paths in
+    let home = home_with_keychain paths in
     publish_policy home) with
   | Ok result -> result
   | Error error -> Error (Invalid_runtime_root (File_lock_eio.durable_lock_error_to_string error))

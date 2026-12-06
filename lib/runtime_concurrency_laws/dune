@@ -1,0 +1,10 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted laws for Eio_context switch resolution and
+;; Dashboard_cache claim/stale-restore transitions
+;; (proofs/runtime_concurrency/RuntimeConcurrencyLaws.v).
+
+(library
+ (name masc_runtime_concurrency_laws)
+ (public_name masc.runtime_concurrency_laws)
+ (wrapped false))

@@ -307,6 +307,12 @@ class Flow:
         """The session's reads, each with what the listing keeps of its result."""
         return self._reads.summaries([event.digest for event in session.material], session.grants)
 
+    def _cursor_reads(self, session: q.Session) -> list[records.Read]:
+        """The session's record-page reads alone, which is all the start of a
+        later session needs from it. Its file reads are not parsed."""
+        return self._reads.summaries([event.digest for event in session.material], session.grants,
+                                     records.CURSOR_READS)
+
     def _material(self, session: q.Session, sessions: list[q.Session]) -> list[dict]:
         """The material of a session that has read everything, in the order
         read, with the oldest left out once the rest no longer fits one
@@ -340,7 +346,7 @@ class Flow:
 
         A cursor the host refused is skipped (records.last_cursor)."""
         position = next(i for i, session in enumerate(sessions) if session.session_id == session_id)
-        return records.last_cursor(grant, [(bool(session.posed), lambda session=session: self._session_reads(session))
+        return records.last_cursor(grant, [(bool(session.posed), lambda session=session: self._cursor_reads(session))
                                            for session in sessions[:position]])
 
     def _next_read(self, session: q.Session, sessions: list[q.Session]) -> dict | None:

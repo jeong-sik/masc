@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # records.py
 
@@ -38,6 +39,52 @@ class LastCursorLazy(unittest.TestCase):
     def test_a_list_of_reads_still_works(self):
         earlier = [(True, [page(None, "c0")]), (True, [page("c0", "c1")])]
         self.assertEqual(records.last_cursor(GRANT, earlier), "c1")
+
+
+class FakeBlobs:
+    def __init__(self, entries: dict[str, dict]):
+        self.entries = entries
+        self.read_digests: list[str] = []
+
+    def read(self, digest: str) -> dict:
+        self.read_digests.append(digest)
+        return self.entries[digest]
+
+
+class OnlyRecordPagesAreParsed(unittest.TestCase):
+    """Finding the start cursor parses a session's record pages, never its
+    file reads or the pieces of them (#57291 follow-up)."""
+
+    def setUp(self):
+        self.entries = {
+            "a": {"request": {"kind": "read_file", "request_id": "f1", "source_id": "repo"}, "result": {}},
+            "b": {"request": {"kind": "read_result", "request_id": "p1", "original_request_id": "f1",
+                              "source_id": "repo"}, "result": {}},
+            "c": {"request": {"kind": "read_records", "request_id": "r1", "source_id": "board",
+                              "after": None}, "result": {}},
+            "d": {"request": {"kind": "read_file", "request_id": "f2", "source_id": "repo"}, "result": {}},
+        }
+        self.parsed: list[str] = []
+
+        def parse(request, result, grants):
+            self.parsed.append(request["request_id"])
+            return records.Page("0" * 64, "c9", False, ()), []
+
+        patcher = mock.patch.object(records, "parse_result", parse)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.pages = records.Pages(FakeBlobs(self.entries))
+
+    def test_file_reads_and_their_pieces_are_not_parsed_or_kept(self):
+        reads = self.pages.summaries(["a", "b", "c", "d"], (GRANT,), records.CURSOR_READS)
+        self.assertEqual(self.parsed, ["r1"])
+        self.assertEqual([r.request["request_id"] for r in reads], ["r1"])
+        self.assertEqual(len(self.pages._kept), 1)
+
+    def test_the_cursor_is_the_same_as_from_every_read(self):
+        every = [r for r in self.pages.summaries(["c"], (GRANT,)) if r.request["kind"] == "read_records"]
+        only = self.pages.summaries(["a", "b", "c", "d"], (GRANT,), records.CURSOR_READS)
+        self.assertEqual(records.last_cursor(GRANT, [(True, every)]), records.last_cursor(GRANT, [(True, only)]))
 
 
 if __name__ == "__main__":

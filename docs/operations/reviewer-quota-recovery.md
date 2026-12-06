@@ -36,7 +36,7 @@ For an existing workspace:
    candidates = [
      "codex_subscription.codex-gpt-6-1-sol-high",
      "glm-coding.glm-5-4",
-     "antigravity_subscription.antigravity-gemini-3-8-flash-high",
+     "antigravity_acp.acp-agy-gemini-3-8-flash-high",
    ]
    ```
 

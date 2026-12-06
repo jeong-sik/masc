@@ -6563,24 +6563,39 @@ let test_port_announcement_refusal_reaches_stderr_when_console_mirror_stalled ()
                 Unix.close out_fd)
               (fun () ->
                 Unix.dup2 out_fd Unix.stderr;
-                Server_runtime_bootstrap.report_port_announcement_refusal rejection;
+                Server_runtime_bootstrap.report_account_server_refusal
+                  (Server_accounts.Port_not_announced rejection);
+                Server_runtime_bootstrap.report_account_server_refusal
+                  (Server_accounts.Http_mode_refused "bad-http-mode");
                 Console_sink.For_testing.queued_count ()))
       in
-      Alcotest.(check bool) "authoritative log line enqueued in stalled mirror" true
-        (queued_after >= 1);
+      Alcotest.(check bool) "authoritative log lines enqueued in stalled mirror" true
+        (queued_after >= 2);
       let captured = read_file stderr_file in
-      let expected =
+      let expected_port =
         "[FATAL] the HTTP port of this server is not announced to the host: port \
          announcement refused: the byte of port 18935 is locked by pid 42424"
       in
-      if not (String_util.contains_substring captured expected)
+      if not (String_util.contains_substring captured expected_port)
       then
         Alcotest.failf
           "expected refusal line on stderr even while console mirror is stalled\n\
            expected substring: %s\n\
            captured:\n\
            %s"
-          expected captured)
+          expected_port captured;
+      let expected_http =
+        "[FATAL] the account server does not start: "
+        ^ Server_accounts.refusal_to_string (Server_accounts.Http_mode_refused "bad-http-mode")
+      in
+      if not (String_util.contains_substring captured expected_http)
+      then
+        Alcotest.failf
+          "expected account-server refusal line on stderr even while console mirror is stalled\n\
+           expected substring: %s\n\
+           captured:\n\
+           %s"
+          expected_http captured)
 
 let require_startup_ready ~pid ~port ~log_file =
   require_server_reached ~what:"main_eio startup.phase=ready" ~timeout_s:10.0 ~log_file

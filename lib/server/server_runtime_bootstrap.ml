@@ -2005,6 +2005,18 @@ let report_port_announcement_refusal rejection =
    | Sys_error _ -> ())
 ;;
 
+let report_account_server_refusal = function
+  | Server_accounts.Port_not_announced rejection ->
+    report_port_announcement_refusal rejection
+  | refusal ->
+    let message =
+      "the account server does not start: " ^ Server_accounts.refusal_to_string refusal
+    in
+    Log.Server.error "[FATAL] %s" message;
+    (try Printf.eprintf "[FATAL] %s\n%!" message with
+     | Sys_error _ -> ())
+;;
+
 (* The account mode is decided here, once per boot, after the BasePath lease
    and before anything else runs. On a fresh workspace ([Needs_auto_bootstrap]),
    existing Keeper TOMLs are preflighted and enrolled as [Operator] Keepers via
@@ -2157,9 +2169,9 @@ let run ~sw ~runtime_sw ~env ~address ~port ~judged ?input_base_path ?on_ready
   with
   | Ok () -> ()
   | Error refusal ->
+    report_account_server_refusal refusal;
     let message =
       "the account server does not start: " ^ Server_accounts.refusal_to_string refusal
     in
-    Log.Server.error "[FATAL] %s" message;
     raise (Env_config_core.Config_error message)
 ;;

@@ -222,6 +222,7 @@ let test_checkpoint_compaction_and_digest_and_fts () =
   let q : Masc.Librarian_room_result.question =
     { id = asked
     ; memory
+    ; shown_memory = None
     ; basis = Masc.Librarian_log.snapshot_after (Store.tail store)
     ; trace = "molt-1"
     }
@@ -408,6 +409,7 @@ let test_promotion_only_plan_commits_without_fact_change () =
   let q : Masc.Librarian_room_result.question =
     { id = asked
     ; memory
+    ; shown_memory = None
     ; basis = Masc.Librarian_log.snapshot_after (Store.tail store)
     ; trace = "molt-promo-only"
     }

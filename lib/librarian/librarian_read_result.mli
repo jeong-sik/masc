@@ -30,6 +30,13 @@ type asked =
       asks it only after every slot it declares refused the head item with
       Memory for the input's size. *)
 
+type shown_memory =
+  { snapshot_revision : int
+  ; facts : Keeper_memory_os_types.fact list
+  }
+(** The immutable ordinary facts used to render a question's memory rows, in
+    their displayed order. *)
+
 (** What a question read and showed, as the writer commits it (§8.1, §8.4).
     The question's text is not here: the ask sends it and the writer does
     not read it. Where reading started and which turn log it read are the
@@ -38,6 +45,8 @@ type asked =
 type question =
   { id : Librarian_question_id.t
   ; shown : Librarian_plan.read
+  ; shown_memory : shown_memory option
+  (** Absent when the question did not include a memory section. *)
   ; personal_sources : Librarian_plan.personal_source list
   (** Verified original-message items addressed by the indices in the question. *)
   ; basis : Digest.digest

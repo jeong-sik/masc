@@ -404,6 +404,7 @@ let question place (value : Machine.t) : Read_result.question =
               (Store.memory store).facts
         ; units = [ "u1", span.line ]
         }
+  ; shown_memory = None
   ; personal_sources = []
   ; basis = Log.snapshot_after (Store.tail store)
   ; reach = Unread.reach span Whole
@@ -724,7 +725,7 @@ let test_a_refusal_narrows () =
    answer may do, and the test question's id stands for either. *)
 let alone_of (question : Read_result.question) : Read_result.question =
   match question.shown with
-  | Range { units; _ } | Item_alone { units } -> { question with shown = Item_alone { units } }
+  | Range { units; _ } | Item_alone { units } -> { question with shown = Item_alone { units }; shown_memory = None }
 ;;
 
 let asked_of (value : Machine.t) =
@@ -1004,6 +1005,7 @@ let room_question (value : Machine.t) : Masc.Librarian_room_result.question =
       List.mapi
         (fun index fact -> Printf.sprintf "m%d" (index + 1), Types.memory_id fact)
         (Store.memory store).facts
+  ; shown_memory = None
   ; basis = Log.snapshot_after (Store.tail store)
   ; trace = "trace-1"
   }

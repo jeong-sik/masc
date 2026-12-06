@@ -23,7 +23,11 @@ type unit_source =
   | Reset of { at : float }
   | Unit_unavailable
 
-type event_kind = Materialized | Revised | Merged | Reobserved
+type event_kind = Keeper_memory_formation_proof.kind =
+  | Materialized
+  | Revised
+  | Merged
+  | Reobserved
 
 type event =
   { kind : event_kind
@@ -34,6 +38,9 @@ type event =
   }
 
 type t = { coverage : coverage; events : event list }
+
+val proof_coverage : t -> Keeper_memory_formation_proof.coverage
+val proof_event : event -> Keeper_memory_formation_proof.event
 
 val resolve_many
   :  keepers_dir:string

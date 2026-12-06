@@ -359,13 +359,38 @@ let test_world_update_and_history_share_one_transaction () = with_base (fun base
 
 let test_world_history_ends_and_writer_are_retained () = with_base (fun base_path ->
   let scope = "workspace" in
+  let module Lifecycle = Masc.Librarian_lifecycle in
+  let module Digest = Agent_core.Checkpoint_objects in
+  let memory_id = "sha256:" ^ String.make 64 'a' in
+  let question_id =
+    match Masc.Librarian_question_id.of_halves ~front:(String.make 32 'c') ~back:(String.make 32 'd') with
+    | Some id -> id
+    | None -> Alcotest.fail "invalid question ID fixture" in
+  let receipt : Lifecycle.world_promotion_receipt =
+    { question_id; snapshot_sha256 = Digest.digest_of_bytes "snapshot"; snapshot_revision = 8
+    ; journal_seq = 9; journal_basis = Digest.digest_of_bytes "basis"
+    ; journal_after = Digest.digest_of_bytes "after"; effect_index = 0
+    ; sources =
+        [{ memory_id; fact_version = "sha256:" ^ String.make 64 'b'; turn_refs = []; formation = None }]
+    } in
   let promotion : Masc.Librarian_lifecycle.world_promotion =
-    { source_fact_ids = ["sha256:" ^ String.make 64 'a']; claim = "shared observation"
-    ; category = Fact; facets = []; scope } in
-  let created = match World_store.apply_promotion_batch ~base_path ~now:1. ~keeper_id:"writer" [promotion]
-                      |> require_world with
+    { source_fact_ids = [memory_id]; claim = "shared observation"
+    ; category = Fact; facets = []; scope; receipt = Some receipt } in
+  let promote ~now promotion =
+    match World_store.apply_promotion_batch ~base_path ~now ~keeper_id:"writer"
+            ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ -> None) [promotion]
+          |> require_world with
     | [fact], _, _, _, _ -> fact
-    | _ -> Alcotest.fail "the Librarian promotion did not create its fact" in
+    | _ -> Alcotest.fail "the Librarian promotion did not return exactly one fact" in
+  let created = promote ~now:1. promotion in
+  let repeated =
+    promote ~now:1.5 { promotion with receipt = Some { receipt with journal_seq = 10 } } in
+  Alcotest.(check bool) "a no-op preserves the public version" true
+    (repeated.updated_seq = created.updated_seq && repeated.revision = created.revision);
+  let different =
+    promote ~now:1.75
+      { promotion with claim = "another public observation";
+        source_fact_ids = ["sha256:" ^ String.make 64 'd'] } in
   let updates = List.init 30 (fun i ->
     world_write ~base_path ~fact_id:created.fact_id ~scope ~now:(Float.of_int (i + 2))
       ~actor:"librarian:opaque" (Printf.sprintf "shared revision %d" i)) in
@@ -378,7 +403,27 @@ let test_world_history_ends_and_writer_are_retained () = with_base (fun base_pat
      && List.exists (fun (event : World_store.fact_history_event) -> event.seq = latest.updated_seq) result.events);
   Alcotest.(check bool) "only an explicit promotion names a Keeper writer" true
     (first.writer = Some (Librarian_promotion { keeper_id = "writer" })
-     && result.captured.writer = None))
+     && result.captured.writer = None);
+  Alcotest.(check bool) "only the committed promotion records private source coordinates" true
+    (first.promotion_source_recorded && not result.captured.promotion_source_recorded);
+  let read_source ~can_read_source fact ~event_seq =
+    World_store.read_promotion_source_for_reply ~base_path fact ~event_seq ~can_read_source
+    |> require_world in
+  let granted = String.equal "writer" in
+  let fact = capture focus in
+  Alcotest.(check bool) "the permission gate returns the original private receipt" true
+    (read_source ~can_read_source:granted fact ~event_seq:created.updated_seq = Some ("writer", receipt));
+  let different_history = history ~base_path different |> require_history in
+  Alcotest.(check bool) "an inconsistent receipt does not invalidate the promotion or record a source" true
+    (different_history.captured.writer = Some (Librarian_promotion { keeper_id = "writer" })
+     && not different_history.captured.promotion_source_recorded
+     && read_source ~can_read_source:granted (capture different) ~event_seq:different.updated_seq = None);
+  Alcotest.(check bool) "permission, exact capture and selected public promotion are each required" true
+    (read_source ~can_read_source:(Fun.const false) fact ~event_seq:created.updated_seq = None
+     && read_source ~can_read_source:granted { fact with revision = fact.revision + 1 }
+          ~event_seq:created.updated_seq = None
+     && read_source ~can_read_source:granted fact ~event_seq:different.updated_seq = None
+     && read_source ~can_read_source:granted fact ~event_seq:latest.updated_seq = None))
 
 let () = Alcotest.run "workspace memory ledger view"
   [ "summary consistency",

@@ -29,6 +29,8 @@ type question =
   ; memory : (string * string) list
   (** Short name and Memory id of every fact shown
       ({!Librarian_plan.Room}). *)
+  ; shown_memory : Librarian_read_result.shown_memory option
+  (** The ordinary fact versions rendered into this question. *)
   ; basis : Digest.digest (** The snapshot the question showed. *)
   ; trace : string (** [asked.trace]. *)
   }

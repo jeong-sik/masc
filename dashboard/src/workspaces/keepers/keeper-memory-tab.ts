@@ -22,6 +22,7 @@ import { UPlotChart, type UPlotBrushRange, type UPlotSeriesSpec } from '../../co
 import { activeWorkspaceId, authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { currentRoute } from '../../routes/router'
+import { worldMemoryHash } from '../knowledge/world-memory-location'
 import { pushShellToast } from '../../shell/shell-state'
 import { canAccessKeeperChat, canAccessKeeperPrivateContent, isOperatorKeeper, isPersonKeeper } from './keeper-access'
 import {
@@ -517,6 +518,10 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
           <${RefreshButton} onRefresh=${loadAll} />
         </div>
       </div>
+
+      <a class="btn-ghost" href=${worldMemoryHash({ kind: 'keeper', id: keeperName })}>
+        월드 메모리 기여 보기
+      </a>
 
       <div hidden=${diveOpen}>
         ${!diveOpen && html`<${KeeperReadNotice} label="기억별 턴 캡처" read=${capturesRead} />

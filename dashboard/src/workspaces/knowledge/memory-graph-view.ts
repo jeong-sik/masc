@@ -55,7 +55,8 @@ import {
 export type MemoryGraphTab = 'chronology' | 'browse' | 'matrix' | 'categories' | 'merge' | 'mermaid' | 'tree'
 
 export interface MemoryGraphFocusRequest {
-  readonly rawId: string
+  /** A null target opens the relationship map without selecting a claim. */
+  readonly rawId: string | null
   readonly seq: number
   readonly destination?: 'replacement' | 'preserve'
 }
@@ -89,6 +90,7 @@ export interface MemoryGraphViewProps {
     readonly claimId: string | null
     readonly onChange: (claimId: string | null) => void
     readonly onReveal: (claimId: string) => void
+    readonly onCopyClaim?: (claimId: string) => void
     readonly inspectorDates?: ComponentChildren
     readonly replacement?: ReplacementRecords
     readonly replacementRoute?: {
@@ -1376,9 +1378,16 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const focusDestination = props.focusRequest?.destination
   const focusReplacementRoute = props.worldSelection?.replacementRoute?.focus
   useLayoutEffect(() => {
-    if (focusSeq === null || !focusRawId || focusSeq === lastHandledFocusSeqRef.current) return
+    if (focusSeq === null || focusSeq === lastHandledFocusSeqRef.current) return
     if (tab !== 'categories') {
       selectTab('categories')
+      return
+    }
+    if (focusRawId === null) {
+      lastHandledFocusSeqRef.current = focusSeq
+      setNodeQuery('')
+      setMatchCursor(null)
+      atlasTabRef.current?.focus({ preventScroll: true })
       return
     }
     if (focusDestination && showAtlasIndex) {
@@ -2521,6 +2530,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   onClick=${() => props.onTogglePinnedClaim?.(selectedNode.rawId)}>
                   기억 고정
                 </button>
+              `}
+              ${selectedNode.kind === 'claim' && props.worldSelection?.onCopyClaim && html`
+                <button type="button" class="mg-cat-chip"
+                  onClick=${() => props.worldSelection?.onCopyClaim?.(selectedNode.rawId)}>기억 링크 복사</button>
               `}
               ${props.onSelectForRetract && selectedNode.kind === 'fact' && selectedNode.status !== 'consumed' && html`
                 <button

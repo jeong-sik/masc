@@ -62,6 +62,10 @@
   worker reads `records.py` from its image, and the new flow code fails with
   an older copy (#57530).
 
+### Performance
+
+- World Memory scope filters now mount one page of options at a time and let readers search large lists while keeping selections across pages (#57081).
+
 ## [0.83.45] - 2026-12-06
 
 ### Fixed

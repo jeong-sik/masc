@@ -12,7 +12,7 @@ const crown = { seq: 7, item: 'crown', amount_milli: '2450', at: '2026-11-30T23:
 const another = { ...crown, seq: 12, amount_milli: '97000' }
 const lantern = { ...crown, seq: 18, item: 'lantern', amount_milli: '0' }
 const path = '/api/v1/keepers/lumen/shop-receipts'
-const trigger = { name: /^영수증 서랍 (열기|닫기)$/ }
+const trigger = { name: /^상점 주인 영수증 서랍 (열기|닫기)$/ }
 const page = (keeper = lumen) => html`<${ShopkeeperPortrait} keeper=${keeper} />`
 const reply = (receipts: unknown[], keeper = lumen.name as string) => Response.json({ keeper, receipts, next_before_seq: null })
 

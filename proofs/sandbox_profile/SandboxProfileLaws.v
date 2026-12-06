@@ -1,8 +1,5 @@
-(** Formally verified laws for MASC [Keeper_types_profile_sandbox] and the
-    routing / containment specifications:
-    - [specs/boundary/SandboxDispatch.tla]
-    - [specs/shell-ir-first-class/ShellIRFirstClass.tla]
-    - [specs/bug-models/KeeperWorktreeContainment.tla]
+(** Formally verified laws for MASC [Keeper_types_profile_sandbox] and its
+    sandbox routing, ShellIR dispatch, and Keeper worktree containment models.
 
     Scope of extracted OCaml code:
     - [sandbox_profile] (3 profiles) and [all_sandbox_profiles]
@@ -18,7 +15,7 @@
     Proof-only models (not extracted):
     - Cross-axis configuration validity over all 27 [(profile, network_mode,
       option observation_run)] combinations (proving exact 14 valid configs).
-    - Exact mechanization of [specs/boundary/SandboxDispatch.tla] ([sd_state],
+    - Exact mechanization of the sandbox dispatch routing model ([sd_state],
       [tla_sd_step], [tla_sd_reachable]) whose backend-vs-SSH lane partition is
       driven directly by the extracted [runs_in_disposable_guest], proving
       [BackendImpliesBackendVia], [RemoteSshImpliesSshVia], universal
@@ -26,10 +23,10 @@
       11-of-30 reachable state characterization [<->], universal liveness and
       reconfiguration, and non-vacuous refutations of [ExecuteHostFallback]
       (for all 3 profiles) and cross-lane dispatch swaps.
-    - Unbounded-command mechanization of [ShellIRFirstClass.tla] proving
+    - Unbounded-command mechanization of the ShellIR dispatch lifecycle proving
       [SafetyInvariant] (dispatch requires validated structure and bound
       sandbox) and refuting [DispatchWithoutSandbox].
-    - Unbounded-keeper mechanization of [KeeperWorktreeContainment.tla]
+    - Unbounded-keeper mechanization of the Keeper worktree containment model
       proving both independent invariants ([KeeperWorktreeKind] and
       [KeeperWorktreeOwner]), refuting [CreateAtServerRoot] and
       [CreateInOtherPlayground], and proving their independence (cross-keeper
@@ -144,7 +141,7 @@ Definition tree_location_of_profile (p : sandbox_profile) : tree_location :=
   | Prof_remote_ssh => Loc_endpoint_owned
   end.
 
-(** * 2. Proof-only enumerations, cross-axis validity, and [SandboxDispatch.tla] *)
+(** * 2. Proof-only enumerations, cross-axis validity, and sandbox dispatch model *)
 
 Definition all_tree_locations : list tree_location :=
   [ Loc_shared_mount; Loc_endpoint_owned ].
@@ -205,7 +202,7 @@ Record sd_state : Type := mk_sd_state {
 Definition sd_init (p : sandbox_profile) : sd_state :=
   mk_sd_state p false Via_none.
 
-(** Clean transition relation mirroring [SandboxDispatch.tla] [Next], driven
+(** Clean transition relation for sandbox dispatch routing, driven
     directly by the extracted [runs_in_disposable_guest] classification. *)
 Inductive tla_sd_step : sd_state -> sd_state -> Prop :=
 | Sd_effective_resolve : forall s p',
@@ -230,7 +227,7 @@ Inductive tla_sd_reachable : sd_state -> sd_state -> Prop :=
     tla_sd_reachable s2 s3 ->
     tla_sd_reachable s1 s3.
 
-(** Safety invariants from [SandboxDispatch.tla]. *)
+(** Safety invariants for the sandbox dispatch model. *)
 Definition sd_backend_implies_backend_via (s : sd_state) : Prop :=
   runs_in_disposable_guest (sd_profile s) = true ->
   sd_pending s = false ->
@@ -281,7 +278,7 @@ Definition all_sd_states : list sd_state :=
         [ false; true ])
     all_sandbox_profiles.
 
-(** Bug model 1: [ExecuteHostFallback] from [SandboxDispatch.tla]. *)
+(** Bug model 1: [ExecuteHostFallback] (host fallback while pending). *)
 Inductive tla_sd_step_host_fallback : sd_state -> sd_state -> Prop :=
 | Sd_execute_host_fallback : forall s,
     sd_pending s = true ->
@@ -302,7 +299,7 @@ Inductive tla_sd_step_cross_lane : sd_state -> sd_state -> Prop :=
 Ltac prove_nodup :=
   repeat (constructor; [ simpl; intuition discriminate | ]); constructor.
 
-(** * 3. Policy matrix & [SandboxDispatch.tla] theorems (15 closed theorems) *)
+(** * 3. Policy matrix & sandbox dispatch theorems (15 closed theorems) *)
 
 Theorem all_enumerations_complete_and_nodup :
   (forall p, In p all_sandbox_profiles) /\ NoDup all_sandbox_profiles /\ length all_sandbox_profiles = 3 /\
@@ -738,7 +735,7 @@ Proof.
 Qed.
 
 
-(** * 4. Proof-only unbounded [ShellIRFirstClass.tla] and [KeeperWorktreeContainment.tla] *)
+(** * 4. Proof-only unbounded ShellIR dispatch and Keeper worktree containment *)
 
 Inductive sir_cmd_state : Type :=
 | Sir_raw

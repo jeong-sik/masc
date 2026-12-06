@@ -73,6 +73,7 @@ function ReceiptDrawer({ keeper }: { readonly keeper: Buyer }) {
   return html`
     <div class="kp-shopkeeper-counter">
       <button type="button" class="kp-shopkeeper-wall" aria-expanded=${open} aria-controls=${id}
+        aria-label=${open ? '상점 주인 영수증 서랍 닫기' : '상점 주인 영수증 서랍 열기'}
         onClick=${() => setOpen(!open)}>
         <${HungPortrait} alt="" />
         <span class="kp-shopkeeper-drawer">${open ? '영수증 서랍 닫기' : '영수증 서랍 열기'}</span>

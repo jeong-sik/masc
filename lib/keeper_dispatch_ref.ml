@@ -13,14 +13,25 @@ type external_effect_authorizer =
 (* See the signature in [keeper_dispatch_ref.mli]. The
    type is abstract there, so a caller-supplied string cannot become one. *)
 module Turn_caller = struct
-  type t = { keeper_name : string }
+  type t =
+    { keeper_name : string
+    ; access_caller : Keeper_access.caller
+    }
 
   let of_running_turn (meta : Keeper_meta_contract.keeper_meta) =
-    { keeper_name = meta.Keeper_meta_contract.name }
+    let keeper_name = meta.Keeper_meta_contract.name in
+    { keeper_name
+    ; access_caller = Keeper_access.caller_of_keeper_turn keeper_name
+    }
   ;;
 
   let keeper_name t = t.keeper_name
+  let access_caller t = t.access_caller
   let sender t = Keeper_identity.Keeper_id.of_string t.keeper_name
+
+  module For_testing = struct
+    let with_access_caller ~keeper_name access_caller = { keeper_name; access_caller }
+  end
 end
 
 let dispatch

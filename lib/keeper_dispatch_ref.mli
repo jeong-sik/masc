@@ -59,9 +59,17 @@ module Turn_caller : sig
 
   val keeper_name : t -> string
 
+  val access_caller : t -> Keeper_access.caller
+  (** The D7 {!Keeper_access.caller} resolved when this turn caller was built
+      ({!Keeper_access.caller_of_keeper_turn}). *)
+
   val sender : t -> Keeper_identity.Keeper_id.t option
   (** The sender Keeper a request from this turn is recorded under. [None]
       for a blank name, which leaves the request with the gate. *)
+
+  module For_testing : sig
+    val with_access_caller : keeper_name:string -> Keeper_access.caller -> t
+  end
 end
 
 val dispatch

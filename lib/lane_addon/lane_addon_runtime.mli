@@ -11,7 +11,8 @@ type operation = Attach | Inspect | Observe | Detach | Retain | Slice | Evidence
 type error = Request_rejected of string | Runtime_failed of string
 val error_to_string : error -> string
 val register_delivery_handler :
-  (config:Workspace.config -> caller:string -> keeper_name:string -> prompt:string ->
+  (config:Workspace.config -> caller:string -> keeper_caller:Keeper_access.caller ->
+    keeper_name:Keeper_id.Keeper_name.t -> prompt:string ->
     (Yojson.Safe.t, string) result) -> unit
 val register_exact_runner : authorize_request:Lane_addon_exact.execution_authority -> Lane_addon_exact.runner -> unit(** Server-owned runner and mandatory host execution authority for packages'
     exact-output requests, registered together before
@@ -81,6 +82,7 @@ val register_fleet_backend : fleet_backend -> unit
 val recover_fleet : config:Workspace.config -> sw:Eio.Switch.t -> (unit,string) result
 val start_fleet_service : config:Workspace.config -> sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> unit
 val dispatch : ?caller:string -> ?access:Lane_addon_sources.access ->
+  ?keeper_caller:Keeper_access.caller ->
   ?judged_keeper:Keeper_id.Keeper_name.t ->
   config:Workspace.config -> operation:operation -> Yojson.Safe.t ->
   (Yojson.Safe.t, error) result

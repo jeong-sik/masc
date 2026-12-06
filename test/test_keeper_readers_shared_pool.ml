@@ -590,8 +590,31 @@ let test_a_person_keepers_turn_asks_as_its_owner () =
      (judge admins_turn Ctx.Private_read operator_keeper);
    check bool "nor moves an Operator Keeper" false
      (judge admins_turn Ctx.Private_mutate operator_keeper);
-   check bool "an Operator Keeper's turn is not judged" true
-     (judge Masc.Keeper_access.Operator_keeper_turn Ctx.Private_mutate "kp-turn-admin");
+   let op_turn = Masc.Keeper_access.Operator_keeper_turn in
+   check bool "an Operator Keeper's turn reads Operator Keeper" true
+     (judge op_turn Ctx.Private_read operator_keeper);
+   check bool "an Operator Keeper's turn mutates Operator Keeper" true
+     (judge op_turn Ctx.Private_mutate operator_keeper);
+   check bool "an Operator Keeper's turn stops Operator Keeper" true
+     (judge op_turn Ctx.Sandbox_or_stop operator_keeper);
+   check bool "an Operator Keeper's turn administers Operator Keeper" true
+     (judge op_turn Ctx.Operator_admin operator_keeper);
+   check bool "an Operator Keeper's turn does not read unpooled Person Keeper" false
+     (judge op_turn Ctx.Private_read "kp-turn-a");
+   check bool "an Operator Keeper's turn does not mutate unpooled Person Keeper" false
+     (judge op_turn Ctx.Private_mutate "kp-turn-a");
+   check bool "an Operator Keeper's turn stops unpooled Person Keeper" true
+     (judge op_turn Ctx.Sandbox_or_stop "kp-turn-a");
+   check bool "an Operator Keeper's turn is not operator of Person Keeper" false
+     (judge op_turn Ctx.Operator_admin "kp-turn-a");
+   check bool "an Operator Keeper's turn reads pooled Person Keeper" true
+     (judge op_turn Ctx.Private_read "kp-turn-admin");
+   check bool "an Operator Keeper's turn does not mutate pooled Person Keeper" false
+     (judge op_turn Ctx.Private_mutate "kp-turn-admin");
+   check bool "an Operator Keeper's turn stops pooled Person Keeper" true
+     (judge op_turn Ctx.Sandbox_or_stop "kp-turn-admin");
+   check bool "an Operator Keeper's turn reaches no unregistered Keeper" false
+     (judge op_turn Ctx.Private_read "kp-never-made");
    check bool "an unresolved turn passes nothing" false
      (judge Masc.Keeper_access.Unresolved_turn Ctx.Private_read "kp-turn-b");
    check bool "a turn named for an Operator Keeper is no person's" false
@@ -1364,6 +1387,191 @@ let test_mcp_and_stdio_and_http_pat_effects () =
          (is_pat_lacks_own (post (Server_routes_http_agui_run.path_prefix ^ member_keeper) "{}")))
 ;;
 
+(* RFC keeper-events-reach-their-readers D7 layer 9c: Keeper turn dispatch
+   (!Keeper_dispatch_ref.dispatch, Keeper_tag_dispatch.dispatch) and evidence
+   delivery judge with the turn's resolved Keeper_access.caller, and an
+   Operator Keeper turn uses Admin-session rules. *)
+let tool_result_denied = function
+  | Some r ->
+    Tool_result.is_failed r
+    && String_util.contains_substring (Tool_result.message r) denied_keeper_text
+  | None -> false
+;;
+
+let tool_result_passed_auth = function
+  | Some r ->
+    not (String_util.contains_substring (Tool_result.message r) denied_keeper_text)
+    && not (String_util.contains_substring (Tool_result.message r) lacks_own_keeper_text)
+  | None -> false
+;;
+
+let test_keeper_turn_caller_resolution_and_dispatch () =
+  with_mcp_workspace (Published (keeper_readers "admins"))
+    (fun ~env:_ ~sw ~clock ~config ~state ~router:_ ~member_keeper ~admin_keeper fx ->
+       let sibling_keeper = "kp-member-sibling" in
+       Masc_test_rbac_fixture.create_person_keeper
+         fx ~owner:fx.worker_user_id ~keeper_id:"member-sibling" ~engine_name:sibling_keeper;
+       let sibling_meta = keeper_meta sibling_keeper in
+       Result.get_ok (Masc.Keeper_meta_store.replace_snapshot config sibling_meta);
+       let workspace = config.Masc.Workspace.base_path in
+       ignore
+         (Masc.Keeper_registry.For_testing.register ~base_path:workspace sibling_keeper sibling_meta
+          : Masc.Keeper_registry.registry_entry);
+       Fun.protect
+         ~finally:(fun () ->
+           Masc.Keeper_registry.For_testing.unregister ~base_path:workspace sibling_keeper)
+       @@ fun () ->
+       let provider = Masc.Mcp_server.publication_recovery_availability_provider state in
+       let call_ref ~caller ~name ~args =
+         !Masc.Keeper_dispatch_ref.dispatch
+           ~config ~caller ~publication_recovery_provider:provider ~sw ~clock ~name ~args ()
+       in
+       let call_tag ~keeper_name ~tag ~name ~args =
+         Masc.Keeper_tag_dispatch.dispatch
+           ~config ~keeper_name ~agent_name:("keeper-" ^ keeper_name ^ "-agent") ~tag ~name ~args
+       in
+       let member_turn =
+         Masc.Keeper_dispatch_ref.Turn_caller.of_running_turn (keeper_meta member_keeper)
+       in
+       let admin_person_turn =
+         Masc.Keeper_dispatch_ref.Turn_caller.of_running_turn (keeper_meta admin_keeper)
+       in
+       let operator_turn =
+         Masc.Keeper_dispatch_ref.Turn_caller.of_running_turn (keeper_meta operator_keeper)
+       in
+       let unresolved_turn =
+         Masc.Keeper_dispatch_ref.Turn_caller.For_testing.with_access_caller
+           ~keeper_name:member_keeper
+           Masc.Keeper_access.Unresolved_turn
+       in
+       (* 1. caller_of_keeper_turn variants *)
+       check bool "operator keeper resolves to Operator_keeper_turn" true
+         (match Masc.Keeper_access.caller_of_keeper_turn operator_keeper with
+          | Masc.Keeper_access.Operator_keeper_turn -> true
+          | Masc.Keeper_access.Caller _
+          | Masc.Keeper_access.Person_keeper_turn _
+          | Masc.Keeper_access.Unresolved_turn -> false);
+       check bool "person keeper resolves to Person_keeper_turn" true
+         (match Masc.Keeper_access.caller_of_keeper_turn member_keeper with
+          | Masc.Keeper_access.Person_keeper_turn en ->
+            String.equal (Authz_types.Engine_name.to_string en) member_keeper
+          | Masc.Keeper_access.Caller _
+          | Masc.Keeper_access.Operator_keeper_turn
+          | Masc.Keeper_access.Unresolved_turn -> false);
+       check bool "unknown keeper resolves to Unresolved_turn" true
+         (match Masc.Keeper_access.caller_of_keeper_turn "kp-never-made" with
+          | Masc.Keeper_access.Unresolved_turn -> true
+          | Masc.Keeper_access.Caller _
+          | Masc.Keeper_access.Person_keeper_turn _
+          | Masc.Keeper_access.Operator_keeper_turn -> false);
+       (* 2. Member's Person Keeper turn *)
+       check bool "member turn messages sibling keeper" true
+         (tool_result_passed_auth
+            (call_ref ~caller:member_turn ~name:"masc_keeper_msg" ~args:(msg_args sibling_keeper)));
+       check bool "member turn delegates to sibling keeper" true
+         (tool_result_passed_auth
+            (call_ref ~caller:member_turn ~name:"masc_keeper_delegate" ~args:(delegate_args sibling_keeper)));
+       check bool "member turn reads sibling timeline via tag dispatch" true
+         (tool_result_passed_auth
+            (call_tag ~keeper_name:member_keeper ~tag:Tool_dispatch.Mod_agent_timeline
+               ~name:"masc_agent_timeline" ~args:(timeline_args sibling_keeper)));
+       check bool "member turn schedules sibling keeper via tag dispatch" true
+         (tool_result_passed_auth
+            (call_tag ~keeper_name:member_keeper ~tag:Tool_dispatch.Mod_schedule
+               ~name:"masc_schedule_create" ~args:(schedule_args sibling_keeper)));
+       check bool "member turn refused masc_keeper_up on own keeper (Operator_admin)" true
+         (tool_result_denied
+            (call_ref ~caller:member_turn ~name:"masc_keeper_up" ~args:(`Assoc [ "name", `String member_keeper ])));
+       check bool "member turn refused masc_keeper_clear on own keeper" true
+         (tool_result_denied
+            (call_ref ~caller:member_turn ~name:"masc_keeper_clear" ~args:(`Assoc [ "name", `String member_keeper ])));
+       check bool "member turn refused masc_keeper_reset on own keeper" true
+         (tool_result_denied
+            (call_ref ~caller:member_turn ~name:"masc_keeper_reset" ~args:(`Assoc [ "name", `String member_keeper ])));
+       check bool "member turn refused on operator keeper msg" true
+         (tool_result_denied
+            (call_ref ~caller:member_turn ~name:"masc_keeper_msg" ~args:(msg_args operator_keeper)));
+       check bool "member turn refused on admin person keeper timeline" true
+         (tool_result_denied
+            (call_tag ~keeper_name:member_keeper ~tag:Tool_dispatch.Mod_agent_timeline
+               ~name:"masc_agent_timeline" ~args:(timeline_args admin_keeper)));
+       check bool "member turn refused on operator schedule" true
+         (tool_result_denied
+            (call_tag ~keeper_name:member_keeper ~tag:Tool_dispatch.Mod_schedule
+               ~name:"masc_schedule_create" ~args:(schedule_args operator_keeper)));
+       check bool "member turn refused on operator lane_evidence delivery" true
+         (tool_result_denied
+            (call_tag ~keeper_name:member_keeper ~tag:Tool_dispatch.Mod_misc
+               ~name:"masc_lane_evidence"
+               ~args:(`Assoc [ "keeper_name", `String operator_keeper; "instance_id", `String "i1"; "row_ids", `List [] ])));
+       (* 3. Admin's Person Keeper turn acts as a PERSON, never as Admin *)
+       check bool "admin person turn refused masc_keeper_up on operator keeper" true
+         (tool_result_denied
+            (call_ref ~caller:admin_person_turn ~name:"masc_keeper_up" ~args:(`Assoc [ "name", `String operator_keeper ])));
+       check bool "admin person turn refused msg on operator keeper under admins" true
+         (tool_result_denied
+            (call_ref ~caller:admin_person_turn ~name:"masc_keeper_msg" ~args:(msg_args operator_keeper)));
+       check bool "admin person turn refused sandbox_start on member keeper" true
+         (tool_result_denied
+            (call_ref ~caller:admin_person_turn ~name:"masc_keeper_sandbox_start" ~args:(sandbox_start_args member_keeper)));
+       check bool "admin person turn refused down on member keeper" true
+         (tool_result_denied
+            (call_ref ~caller:admin_person_turn ~name:"masc_keeper_down" ~args:(`Assoc [ "name", `String member_keeper ])));
+       (* 4. Operator Keeper turn uses Admin-session rules *)
+       check bool "operator turn messages operator keeper" true
+         (tool_result_passed_auth
+            (call_ref ~caller:operator_turn ~name:"masc_keeper_msg" ~args:(msg_args operator_keeper)));
+       check bool "operator turn allowed allow_unregistered_keeper schedule" true
+         (tool_result_passed_auth
+            (call_tag ~keeper_name:operator_keeper ~tag:Tool_dispatch.Mod_schedule
+               ~name:"masc_schedule_create" ~args:(schedule_args ~allow_unregistered:true "kp-fresh-from-op")));
+       check bool "operator turn refused msg on unpooled member keeper" true
+         (tool_result_denied
+            (call_ref ~caller:operator_turn ~name:"masc_keeper_msg" ~args:(msg_args member_keeper)));
+       check bool "operator turn refused timeline on unpooled member keeper" true
+         (tool_result_denied
+            (call_tag ~keeper_name:operator_keeper ~tag:Tool_dispatch.Mod_agent_timeline
+               ~name:"masc_agent_timeline" ~args:(timeline_args member_keeper)));
+       check bool "operator turn refused masc_keeper_clear on member keeper" true
+         (tool_result_denied
+            (call_ref ~caller:operator_turn ~name:"masc_keeper_clear" ~args:(`Assoc [ "name", `String member_keeper ])));
+       check bool "operator turn allowed sandbox_start on member keeper (passes auth)" true
+         (tool_result_passed_auth
+            (call_ref ~caller:operator_turn ~name:"masc_keeper_sandbox_start" ~args:(sandbox_start_args member_keeper)));
+       check bool "operator turn allowed down on member keeper (passes auth)" true
+         (tool_result_passed_auth
+            (call_ref ~caller:operator_turn ~name:"masc_keeper_down" ~args:(`Assoc [ "name", `String member_keeper ])));
+       check int "member shares own keeper into pool" 200
+         (fst (set_readers fx ~by:fx.worker_user_id "member-own" "shared_pool"));
+       check bool "operator turn reads pooled member keeper timeline" true
+         (tool_result_passed_auth
+            (call_tag ~keeper_name:operator_keeper ~tag:Tool_dispatch.Mod_agent_timeline
+               ~name:"masc_agent_timeline" ~args:(timeline_args member_keeper)));
+       check bool "operator turn still refused msg on pooled member keeper" true
+         (tool_result_denied
+            (call_ref ~caller:operator_turn ~name:"masc_keeper_msg" ~args:(msg_args member_keeper)));
+       (* 5. Unresolved_turn & disabled owner fail closed *)
+       check bool "unresolved turn refused delegate_list on own keeper" true
+         (tool_result_denied
+            (call_ref ~caller:unresolved_turn ~name:"masc_keeper_delegate_list" ~args:(delegate_list_args member_keeper)));
+       check bool "unresolved turn refused msg on operator keeper" true
+         (tool_result_denied
+            (call_ref ~caller:unresolved_turn ~name:"masc_keeper_msg" ~args:(msg_args operator_keeper)));
+       commit_as_admin
+         fx
+         ~kind:Authz_record.Kind.Principal
+         (Authz_principal_event.to_body (Authz_principal_event.Disabled { user_id = fx.worker_user_id }));
+       check bool "disabled owner's keeper resolves to Unresolved_turn" true
+         (match Masc.Keeper_access.caller_of_keeper_turn member_keeper with
+          | Masc.Keeper_access.Unresolved_turn -> true
+          | Masc.Keeper_access.Caller _
+          | Masc.Keeper_access.Person_keeper_turn _
+          | Masc.Keeper_access.Operator_keeper_turn -> false);
+       check bool "disabled owner's existing Turn_caller refused on sibling" true
+         (tool_result_denied
+            (call_ref ~caller:member_turn ~name:"masc_keeper_msg" ~args:(msg_args sibling_keeper))))
+;;
+
 let () =
   run
     "keeper_readers_shared_pool"
@@ -1406,6 +1614,10 @@ let () =
             test_mcp_shared_pool_and_unregistered_admin
         ; test_case "PAT effects across HTTP MCP, stdio, and HTTP turn routes" `Quick
             test_mcp_and_stdio_and_http_pat_effects
+        ] )
+    ; ( "keeper_turn_caller"
+      , [ test_case "turn caller resolution and dispatch rules" `Quick
+            test_keeper_turn_caller_resolution_and_dispatch
         ] )
     ]
 ;;

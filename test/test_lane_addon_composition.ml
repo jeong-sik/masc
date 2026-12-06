@@ -769,8 +769,8 @@ let test_native_fusion_report_is_readable_after_detach () =
         check bool "report retains the Board analysis body" true
           (String.split_on_char '\n' (text "body" fields) |> List.mem body);
         let delivery = ref None in
-        Runtime.register_delivery_handler (fun ~config:_ ~caller ~keeper_name ~prompt ->
-          delivery := Some (caller, keeper_name, prompt);
+        Runtime.register_delivery_handler (fun ~config:_ ~caller ~keeper_caller:_ ~keeper_name ~prompt ->
+          delivery := Some (caller, Keeper_id.Keeper_name.to_string keeper_name, prompt);
           Ok (`Assoc ["request_id",`String "fixture-request";"status",`String "deferred"]));
         let frozen = Runtime.dispatch ~caller:"fixture-operator" ~access:Lane_addon_sources.Operator_configuration
           ~config ~operation:Runtime.Evidence

@@ -551,6 +551,7 @@ let execute_tool_eio
                      Tool_misc.dispatch
                        ~browser_principal:(browser_principal_for_caller caller_identity)
                        ~lane_access
+                       ~keeper_caller
                        ?judged_keeper
                        { Tool_misc.config
                        ; agent_name

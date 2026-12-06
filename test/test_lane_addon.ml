@@ -654,8 +654,8 @@ let test_evidence_is_optional_retained_and_delivery_is_only_acceptance () =
     check bool "failed delivery retains evidence" true
       (Sys.file_exists (unavailable |> member "evidence" |> text "path"));
     let delivered = ref [] in
-    Runtime.register_delivery_handler (fun ~config:_ ~caller ~keeper_name ~prompt ->
-      delivered := (caller, keeper_name, prompt) :: !delivered;
+    Runtime.register_delivery_handler (fun ~config:_ ~caller ~keeper_caller:_ ~keeper_name ~prompt ->
+      delivered := (caller, Keeper_id.Keeper_name.to_string keeper_name, prompt) :: !delivered;
       Ok (`Assoc ["request_id", `String "keeper-request"; "status", `String "deferred"]));
     let accepted = unwrap (Runtime.dispatch ~caller:"operator" ~config ~operation:Runtime.Evidence
       (`Assoc (("keeper_name", `String "keeper") :: args))) in
@@ -1906,7 +1906,7 @@ let test_broadcast_pending_commit_recovers_same_identity () =
     unwrap (Runtime.recover_fleet ~config ~sw);
     check Alcotest.int "empty accepted audience stays empty despite the later backend" 0
       (List.length !projections);
-    Runtime.register_delivery_handler (fun ~config:_ ~caller:_ ~keeper_name:_ ~prompt:_ ->
+    Runtime.register_delivery_handler (fun ~config:_ ~caller:_ ~keeper_caller:_ ~keeper_name:_ ~prompt:_ ->
       failwith "fixture recipient raised after accepting");
     let uncertain = Runtime.dispatch ~caller:"fixture-operator" ~config ~operation:Runtime.Evidence
       (`Assoc (args @ ["keeper_name",`String "fixture-recipient"])) |> unwrap in

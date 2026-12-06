@@ -122,6 +122,44 @@ let param_role_of_string ~context = function
   | other -> Error (sprintf "%s must be \"path\", got %S" context other)
 ;;
 
+(* Whether a call may carry a key the declaration does not name. An object
+   that declares its fields refuses such a key ([additionalProperties: false])
+   unless its declaration says [additional_properties = true]. A nested object
+   or array element with no declared fields stays unconstrained and does not
+   use this type. *)
+type undeclared_keys =
+  | Refused
+  | Admitted
+
+let undeclared_keys_of_flag = function
+  | true -> Admitted
+  | false -> Refused
+;;
+
+let undeclared_keys_json = function
+  | Refused -> `Bool false
+  | Admitted -> `Bool true
+;;
+
+(* The flag on the tool itself or on one of its projections. A table value
+   ([{ type = ... }]) is refused here; only a nested object or an array
+   element may name the type an undeclared key must have. *)
+let undeclared_keys_of_pairs ~key_context pairs =
+  match List.assoc_opt "additional_properties" pairs with
+  | None -> Ok Refused
+  | Some value ->
+    let* flag = as_bool ~context:key_context value in
+    Ok (undeclared_keys_of_flag flag)
+;;
+
+(* A nested object or an array element that declares [params] is closed the
+   same way the tool is, unless it carries the flag itself. *)
+let with_undeclared_keys_default ~pairs fields =
+  match List.assoc_opt "additional_properties" pairs with
+  | Some _ -> fields
+  | None -> fields @ [ "additionalProperties", undeclared_keys_json Refused ]
+;;
+
 type parsed_param =
   { param_name : string
   ; param_required : bool
@@ -327,7 +365,8 @@ and typed_schema_json ~context pairs =
          different key. *)
       let* () = only_for ~context:key_context ~declared Ptype_object in
       (match value with
-       | Otoml.TomlBoolean flag -> Ok (Some ("additionalProperties", `Bool flag))
+       | Otoml.TomlBoolean flag ->
+         Ok (Some ("additionalProperties", undeclared_keys_json (undeclared_keys_of_flag flag)))
        | Otoml.TomlTable _ | Otoml.TomlInlineTable _ ->
          let* pairs = as_table_pairs ~context:key_context value in
          let* declared_type =
@@ -383,6 +422,7 @@ and typed_schema_json ~context pairs =
     match declared, List.assoc_opt "params" pairs with
     | Ptype_object, Some value ->
       let* parsed = params_of_value ~context value in
+      let fields = with_undeclared_keys_default ~pairs fields in
       (match List.filter (fun p -> p.param_required) parsed with
        | [] -> Ok fields
        | needed ->
@@ -477,7 +517,8 @@ and items_json ~context pairs =
          different key. *)
       let* () = only_for ~context:key_context ~declared Ptype_object in
       (match value with
-       | Otoml.TomlBoolean flag -> Ok (Some ("additionalProperties", `Bool flag))
+       | Otoml.TomlBoolean flag ->
+         Ok (Some ("additionalProperties", undeclared_keys_json (undeclared_keys_of_flag flag)))
        | Otoml.TomlTable _ | Otoml.TomlInlineTable _ ->
          let* pairs = as_table_pairs ~context:key_context value in
          let* declared_type =
@@ -519,11 +560,14 @@ and items_json ~context pairs =
      not what the surface does. keeper_surface_post carries Slack Block Kit
      blocks as bare {"type": "object"} items and checks their shape at run
      time, because the set of block types is Slack's to change, not ours. *)
-  let* params =
+  let* params, fields =
     match declared, List.assoc_opt "params" pairs with
-    | Ptype_object, Some value -> params_of_value ~context value
+    | Ptype_object, Some value ->
+      let* parsed = params_of_value ~context value in
+      Ok (parsed, with_undeclared_keys_default ~pairs fields)
     | (Ptype_object, None)
-    | ((Ptype_string | (Ptype_integer | (Ptype_number | (Ptype_boolean | Ptype_array)))), _) -> Ok []
+    | ((Ptype_string | (Ptype_integer | (Ptype_number | (Ptype_boolean | Ptype_array)))), _) ->
+      Ok ([], fields)
   in
   (* Same rule as a nested object: the item's required children are listed on
      the item, not marked on each child. *)
@@ -733,7 +777,7 @@ let alternatives_of_pairs ~context pairs =
   collect 0 [] blocks
 ;;
 
-let assemble_input_schema ~params ~additional_properties ~alternatives : Yojson.Safe.t =
+let assemble_input_schema ~params ~undeclared_keys ~alternatives : Yojson.Safe.t =
   let properties = List.map (fun p -> p.param_name, p.param_json) params in
   let required =
     params
@@ -745,9 +789,7 @@ let assemble_input_schema ~params ~additional_properties ~alternatives : Yojson.
      @ (match required with
         | [] -> []
         | _ :: _ -> [ "required", `List required ])
-     @ (match additional_properties with
-        | None -> []
-        | Some flag -> [ "additionalProperties", `Bool flag ])
+     @ [ "additionalProperties", undeclared_keys_json undeclared_keys ]
      @ (match alternatives with
         | [] -> []
         | _ :: _ -> [ "oneOf", `List alternatives ]))
@@ -764,14 +806,10 @@ let projection_of_pairs ~context ~name pairs =
     | Some value ->
       as_non_empty_string ~context:(sprintf "%s.description" context) value
   in
-  let* additional_properties =
-    match List.assoc_opt "additional_properties" pairs with
-    | None -> Ok None
-    | Some value ->
-      let* flag =
-        as_bool ~context:(sprintf "%s.additional_properties" context) value
-      in
-      Ok (Some flag)
+  let* undeclared_keys =
+    undeclared_keys_of_pairs
+      ~key_context:(sprintf "%s.additional_properties" context)
+      pairs
   in
   let* params =
     match List.assoc_opt "params" pairs with
@@ -796,7 +834,7 @@ let projection_of_pairs ~context ~name pairs =
   Ok
     { Masc_domain.name
     ; description
-    ; input_schema = assemble_input_schema ~params ~additional_properties ~alternatives:[]
+    ; input_schema = assemble_input_schema ~params ~undeclared_keys ~alternatives:[]
     }
 ;;
 
@@ -832,12 +870,8 @@ let tool_of_pairs ~name pairs =
       let* fields = as_string_list ~context:"identity_fields" value in
       Ok (Some fields)
   in
-  let* additional_properties =
-    match List.assoc_opt "additional_properties" pairs with
-    | None -> Ok None
-    | Some value ->
-      let* flag = as_bool ~context:"additional_properties" value in
-      Ok (Some flag)
+  let* undeclared_keys =
+    undeclared_keys_of_pairs ~key_context:"additional_properties" pairs
   in
   let* params =
     match List.assoc_opt "params" pairs with
@@ -944,7 +978,7 @@ let tool_of_pairs ~name pairs =
         { Masc_domain.name = declared_name
         ; description
         ; input_schema =
-            assemble_input_schema ~params ~additional_properties ~alternatives
+            assemble_input_schema ~params ~undeclared_keys ~alternatives
         }
     ; title
     ; identity_fields

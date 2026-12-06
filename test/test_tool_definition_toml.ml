@@ -373,6 +373,7 @@ let full_feature_expected : Masc_domain.tool_schema =
                                         , `String "Short relevant quote or snippet" )
                                       ] )
                                 ] )
+                          ; "additionalProperties", `Bool false
                           ] )
                     ] )
               ] )
@@ -395,7 +396,12 @@ description = "Get board activity statistics."
 |}
     { name = "masc_example_stats"
     ; description = "Get board activity statistics."
-    ; input_schema = `Assoc [ "type", `String "object"; "properties", `Assoc [] ]
+    ; input_schema =
+        `Assoc
+          [ "type", `String "object"
+          ; "properties", `Assoc []
+          ; "additionalProperties", `Bool false
+          ]
     }
 ;;
 
@@ -432,10 +438,10 @@ default = 20
     | Error message -> failf "expected a schema, got error: %s" message
   in
   check string "description last"
-    {|{"type":"object","properties":{"limit":{"type":"integer","default":20,"description":"Max results"}}}|}
+    {|{"type":"object","properties":{"limit":{"type":"integer","default":20,"description":"Max results"}},"additionalProperties":false}|}
     (load description_last);
   check string "description first"
-    {|{"type":"object","properties":{"limit":{"type":"integer","description":"Max results","default":20}}}|}
+    {|{"type":"object","properties":{"limit":{"type":"integer","description":"Max results","default":20}},"additionalProperties":false}|}
     (load description_first)
 ;;
 
@@ -771,6 +777,7 @@ let test_array_unique_items () =
                     ; "uniqueItems", `Bool true
                     ; "items", `Assoc [ "type", `String "string" ]
                     ] ) ] )
+        ; "additionalProperties", `Bool false
         ]
     in
     check string "uniqueItems schema" (Yojson.Safe.to_string expected)
@@ -1160,6 +1167,169 @@ let test_additional_properties_may_be_a_schema () =
   check bool "the value schema reaches the object" true
     (member (property schema [ "env" ]) "additionalProperties"
      = Some (`Assoc [ "type", `String "string" ]))
+;;
+
+(* An object that declares [params] refuses a key it does not name, unless its
+   declaration says [additional_properties = true]. The flag is read on each
+   object by itself: a projection does not take the tool's value, and a nested
+   object does not take its parent's. *)
+let additional_properties_of (json : Yojson.Safe.t) = member json "additionalProperties"
+
+let projection_of ~name ~contents pick =
+  match Tool_definition_toml.load ~name ~contents with
+  | Ok loaded ->
+    (match pick loaded with
+     | Some (projection : Masc_domain.tool_schema) -> projection.Masc_domain.input_schema
+     | None -> failf "expected a projection in %s" name)
+  | Error message -> failf "expected a schema, got error: %s" message
+;;
+
+let test_a_top_level_without_the_flag_is_closed () =
+  let declared flag =
+    (match flag with
+     | None -> ""
+     | Some value -> Printf.sprintf "additional_properties = %b\n" value)
+    ^ "[[params]]\nname = \"p\"\ntype = \"string\"\n"
+  in
+  let top flag =
+    let schema = load_ok ~name:"t" ~contents:(minimal "t" ^ declared flag) in
+    additional_properties_of schema.Masc_domain.input_schema
+  in
+  check bool "no flag closes the schema" true (top None = Some (`Bool false));
+  check bool "false closes the schema" true (top (Some false) = Some (`Bool false));
+  check bool "true opens the schema" true (top (Some true) = Some (`Bool true));
+  (* A schema with no fields says so too: a tool that takes no arguments
+     refuses any. *)
+  let fieldless = load_ok ~name:"t" ~contents:(minimal "t") in
+  check bool "no params and no flag closes the schema" true
+    (additional_properties_of fieldless.Masc_domain.input_schema = Some (`Bool false));
+  let fieldless_open =
+    load_ok ~name:"t" ~contents:("additional_properties = true\n" ^ minimal "t")
+  in
+  check bool "no params and true opens the schema" true
+    (additional_properties_of fieldless_open.Masc_domain.input_schema = Some (`Bool true));
+  check_rejects ~name:"t"
+    ~contents:(minimal "t" ^ "additional_properties = { type = \"string\" }\n")
+    "additional_properties must be a boolean"
+;;
+
+let test_a_projection_without_the_flag_is_closed () =
+  let contents ~top ~keeper ~agent_core =
+    let flag = function
+      | None -> ""
+      | Some value -> Printf.sprintf "additional_properties = %b\n" value
+    in
+    flag top
+    ^ minimal "t"
+    ^ "[[params]]\nname = \"p\"\ntype = \"string\"\n"
+    ^ "[keeper_projection]\ndescription = \"d.\"\n"
+    ^ flag keeper
+    ^ "[[keeper_projection.params]]\nname = \"p\"\ntype = \"string\"\n"
+    ^ "[agent_core_projection]\ndescription = \"d.\"\n"
+    ^ flag agent_core
+    ^ "[[agent_core_projection.params]]\nname = \"p\"\ntype = \"string\"\n"
+  in
+  let keeper c = projection_of ~name:"t" ~contents:c (fun l -> l.Tool_definition_toml.keeper_projection) in
+  let agent_core c =
+    projection_of ~name:"t" ~contents:c (fun l -> l.Tool_definition_toml.agent_core_projection)
+  in
+  let bare = contents ~top:None ~keeper:None ~agent_core:None in
+  check bool "a keeper projection with no flag is closed" true
+    (additional_properties_of (keeper bare) = Some (`Bool false));
+  check bool "an agent-core projection with no flag is closed" true
+    (additional_properties_of (agent_core bare) = Some (`Bool false));
+  let top_open = contents ~top:(Some true) ~keeper:None ~agent_core:None in
+  check bool "the tool's true is not inherited by a keeper projection" true
+    (additional_properties_of (keeper top_open) = Some (`Bool false));
+  check bool "the tool's true is not inherited by an agent-core projection" true
+    (additional_properties_of (agent_core top_open) = Some (`Bool false));
+  let projections_open = contents ~top:None ~keeper:(Some true) ~agent_core:(Some true) in
+  check bool "true opens a keeper projection" true
+    (additional_properties_of (keeper projections_open) = Some (`Bool true));
+  check bool "true opens an agent-core projection" true
+    (additional_properties_of (agent_core projections_open) = Some (`Bool true));
+  check_rejects ~name:"t"
+    ~contents:
+      (minimal "t"
+       ^ "[keeper_projection]\ndescription = \"d.\"\n\
+          additional_properties = { type = \"string\" }\n")
+    "keeper_projection.additional_properties must be a boolean"
+;;
+
+let test_a_nested_object_with_params_is_closed () =
+  let nested flag =
+    let schema =
+      load_ok ~name:"t"
+        ~contents:
+          (minimal "t"
+           ^ "[[params]]\nname = \"contract\"\ntype = \"object\"\n"
+           ^ (match flag with
+              | None -> ""
+              | Some value -> Printf.sprintf "additional_properties = %b\n" value)
+           ^ "[[params.params]]\nname = \"strict\"\ntype = \"boolean\"\n")
+    in
+    additional_properties_of (property schema [ "contract" ])
+  in
+  check bool "no flag closes the nested object" true (nested None = Some (`Bool false));
+  check bool "false closes the nested object" true (nested (Some false) = Some (`Bool false));
+  check bool "true opens the nested object" true (nested (Some true) = Some (`Bool true));
+  (* The nested object's flag is its own: the tool's [true] does not reach it. *)
+  let schema =
+    load_ok ~name:"t"
+      ~contents:
+        ("additional_properties = true\n"
+         ^ minimal "t"
+         ^ "[[params]]\nname = \"contract\"\ntype = \"object\"\n\
+            [[params.params]]\nname = \"strict\"\ntype = \"boolean\"\n")
+  in
+  check bool "the tool's true does not open the nested object" true
+    (additional_properties_of (property schema [ "contract" ]) = Some (`Bool false))
+;;
+
+let test_a_nested_object_without_params_stays_unconstrained () =
+  let nested flag =
+    let schema =
+      load_ok ~name:"t"
+        ~contents:
+          (minimal "t"
+           ^ "[[params]]\nname = \"meta\"\ntype = \"object\"\n"
+           ^ (match flag with
+              | None -> ""
+              | Some value -> Printf.sprintf "additional_properties = %b\n" value))
+    in
+    additional_properties_of (property schema [ "meta" ])
+  in
+  check bool "no flag emits nothing" true (nested None = None);
+  check bool "true is emitted" true (nested (Some true) = Some (`Bool true))
+;;
+
+let test_an_array_element_follows_the_same_rule () =
+  let items ~with_params flag =
+    let schema =
+      load_ok ~name:"t"
+        ~contents:
+          (minimal "t"
+           ^ "[[params]]\nname = \"rows\"\ntype = \"array\"\n\
+              [params.items]\ntype = \"object\"\n"
+           ^ (match flag with
+              | None -> ""
+              | Some value -> Printf.sprintf "additional_properties = %b\n" value)
+           ^ (if with_params
+              then "[[params.items.params]]\nname = \"title\"\ntype = \"string\"\n"
+              else ""))
+    in
+    match member (property schema [ "rows" ]) "items" with
+    | Some element -> additional_properties_of element
+    | None -> failf "rows lost its items"
+  in
+  check bool "an element with params and no flag is closed" true
+    (items ~with_params:true None = Some (`Bool false));
+  check bool "an element with params and true is open" true
+    (items ~with_params:true (Some true) = Some (`Bool true));
+  check bool "an element without params and no flag emits nothing" true
+    (items ~with_params:false None = None);
+  check bool "an element without params and true is open" true
+    (items ~with_params:false (Some true) = Some (`Bool true))
 ;;
 
 (* [[one_of]] names the fields a call must carry and the ones it must not. One
@@ -1652,6 +1822,26 @@ let () =
             "additional properties may be a schema"
             `Quick
             test_additional_properties_may_be_a_schema
+        ; test_case
+            "a top level without the flag is closed"
+            `Quick
+            test_a_top_level_without_the_flag_is_closed
+        ; test_case
+            "a projection without the flag is closed"
+            `Quick
+            test_a_projection_without_the_flag_is_closed
+        ; test_case
+            "a nested object with params is closed unless it opts out"
+            `Quick
+            test_a_nested_object_with_params_is_closed
+        ; test_case
+            "a nested object without params stays unconstrained"
+            `Quick
+            test_a_nested_object_without_params_stays_unconstrained
+        ; test_case
+            "an array element follows the same rule"
+            `Quick
+            test_an_array_element_follows_the_same_rule
         ; test_case
             "one_of writes the negation two ways"
             `Quick

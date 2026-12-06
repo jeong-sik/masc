@@ -1108,26 +1108,6 @@ let test_keeper_up_accepts_network_mode () =
       (Yojson.Safe.to_string (Tool_result.data result))
 
 
-(* Every schema in the keeper surface forbids undeclared fields. A new tool
-   added without [additionalProperties] reopens the silent-drop path, so the
-   invariant is asserted over the whole list rather than per tool. *)
-let test_every_keeper_schema_forbids_additional_properties () =
-  List.iter
-    (fun (schema : Masc_domain.tool_schema) ->
-      let forbids =
-        match schema.input_schema with
-        | `Assoc fields ->
-          (match List.assoc_opt "additionalProperties" fields with
-           | Some (`Bool false) -> true
-           | _ -> false)
-        | _ -> false
-      in
-      Alcotest.(check bool)
-        (Printf.sprintf "%s forbids additional properties" schema.name)
-        true
-        forbids)
-    Masc.Keeper_schema.schemas
-
 let test_validate_args_keeper_memory_search_rejects_removed_kind () =
   match
     Tool_input_validation.validate_args
@@ -2260,19 +2240,15 @@ let test_keeper_tool_schemas_pin_required_fields () =
        ()
    with
    | Ok _ ->
-     (* keeper_task_claim is an in-process-only (Mod_keeper_task) tool: the MCP
-        endpoint refuses every call with "use the keeper in-process task
-        handler" before any handler runs, and the in-process parser
-        (Tool_task_args.parse_task_claim_request) rejects unknown keys with
-        "unsupported argument(s)", so the TOML schema must not pre-empt that
-        routing contract with [additional_properties = false]. The alias field
-        is rejected at the parser layer instead (test_keeper_task_outcomes
-        "unsupported alias field"). *)
-     ()
+     Alcotest.fail
+       "keeper_task_claim accepted the undeclared alias field task; its declaration names task_id only"
    | Error result ->
-     Alcotest.failf
-       "keeper_task_claim schema-level validation must not pre-empt the Mod_keeper_task routing refusal: %s"
-       (Yojson.Safe.to_string (Tool_result.data result)));
+     (* Every declaration is closed unless it opts out, so the schema refuses
+        the alias before any handler or parser reads it. *)
+     assert_contains
+       "keeper_task_claim refusal names the undeclared alias"
+       (Yojson.Safe.to_string (Tool_result.data result))
+       "unsupported field(s): task;");
   assert_schema_requires "keeper_task_done schema" keeper_task_done_schema "task_id";
   assert_schema_requires "keeper_task_done schema" keeper_task_done_schema "result";
   assert_schema_requires "keeper_task_done schema" keeper_task_done_schema "evidence_refs";
@@ -2632,6 +2608,170 @@ let test_negated_required_group_is_a_conjunction () =
 ;;
 
 (* ================================================================ *)
+(* Every shipped declaration is closed unless it opts out            *)
+(* ================================================================ *)
+
+(* The declarations the binary ships, read the way boot reads them. The list
+   comes from the embedded tree, so a declaration added later is covered with
+   no edit here. *)
+let shipped_declarations () =
+  List.filter_map
+    (fun path ->
+       match Filename.dirname path, Filename.extension path with
+       | "tools", ".toml" ->
+         let name = Filename.remove_extension (Filename.basename path) in
+         (match Embedded_config.read path with
+          | None -> Alcotest.failf "embedded tool declaration unreadable: %s" path
+          | Some contents ->
+            (match Tool_definition_toml.load ~name ~contents with
+             | Ok loaded -> Some (name, loaded)
+             | Error message -> Alcotest.failf "%s" message))
+       | _, _ -> None)
+    Embedded_config.file_list
+
+(* A key no declared name equals: the declared names joined behind a prefix
+   that is not an underscore, so the host-tool marker strip keeps it and it
+   is not one of the names [masc_transition] refuses earlier. *)
+let undeclared_key schema =
+  "undeclared_" ^ String.concat "_" (schema_property_names schema)
+
+let admits_undeclared_keys schema =
+  match Yojson.Safe.Util.member "additionalProperties" schema with
+  | `Bool true -> true
+  | _ -> false
+
+(* A schema that admits undeclared keys must not refuse [key] for being
+   undeclared. Any other schema must refuse it: as an unsupported field, or,
+   for a schema with no fields at all, as arguments for a fieldless schema. *)
+let check_undeclared_key ~tool_name ~label ~key schema =
+  let outcome =
+    Tool_input_contract.check_arguments
+      ~contract:Tool_input_contract.Host_tool
+      ~schema:(Some schema)
+      ~name:tool_name
+      ~args:(`Assoc [ key, `Bool true ])
+  in
+  let fieldless = schema_property_names schema = [] in
+  if admits_undeclared_keys schema
+  then (
+    match outcome with
+    | Error { Tool_input_contract.violation = Tool_input_contract.Unsupported_fields _; _ } ->
+      Alcotest.failf "%s opts out of closure but refused %s as unsupported" label key
+    | Ok _ | Error _ -> ())
+  else (
+    match outcome with
+    | Ok _ -> Alcotest.failf "%s accepted the undeclared key %s" label key
+    | Error
+        { Tool_input_contract.violation = Tool_input_contract.Unsupported_fields { fields }
+        ; _
+        } ->
+      Alcotest.(check bool) (label ^ " names the key it refused") true (List.mem key fields)
+    | Error { Tool_input_contract.violation = Tool_input_contract.Arguments_for_fieldless_schema; _ } ->
+      Alcotest.(check bool) (label ^ " declares no fields") true fieldless
+    | Error rejection ->
+      Alcotest.failf
+        "%s refused %s for another reason: %s"
+        label
+        key
+        rejection.Tool_input_contract.message)
+
+let declaration_schemas (loaded : Tool_definition_toml.loaded) =
+  let projection kind = function
+    | Some (schema : Masc_domain.tool_schema) -> [ kind, schema.input_schema ]
+    | None -> []
+  in
+  ("schema", loaded.Tool_definition_toml.schema.input_schema)
+  :: (projection "keeper_projection" loaded.Tool_definition_toml.keeper_projection
+      @ projection "agent_core_projection" loaded.Tool_definition_toml.agent_core_projection)
+
+let test_every_declaration_refuses_an_undeclared_key () =
+  let declarations = shipped_declarations () in
+  Alcotest.(check bool) "the embedded tree holds declarations" true (declarations <> []);
+  List.iter
+    (fun (name, loaded) ->
+      List.iter
+        (fun (kind, schema) ->
+          check_undeclared_key
+            ~tool_name:name
+            ~label:(Printf.sprintf "%s %s" name kind)
+            ~key:(undeclared_key schema)
+            schema)
+        (declaration_schemas loaded))
+    declarations
+
+(* An object that lists [properties] states what it does with a key it does
+   not list. Nested objects and array elements are reached through
+   [properties], [items] and the union keywords only, so a property that
+   happens to be called "properties" is not mistaken for a schema. *)
+let rec check_objects_state_additional_properties ~label schema =
+  match schema with
+  | `Assoc fields ->
+    (match List.assoc_opt "properties" fields with
+     | Some (`Assoc properties) ->
+       Alcotest.(check bool)
+         (label ^ " states additionalProperties")
+         true
+         (List.mem_assoc "additionalProperties" fields);
+       List.iter
+         (fun (name, child) ->
+           check_objects_state_additional_properties ~label:(label ^ "." ^ name) child)
+         properties
+     | Some _ | None -> ());
+    (match List.assoc_opt "items" fields with
+     | Some items -> check_objects_state_additional_properties ~label:(label ^ "[]") items
+     | None -> ());
+    List.iter
+      (fun keyword ->
+        match List.assoc_opt keyword fields with
+        | Some (`List branches) ->
+          List.iteri
+            (fun index branch ->
+              check_objects_state_additional_properties
+                ~label:(Printf.sprintf "%s<%s %d>" label keyword index)
+                branch)
+            branches
+        | Some _ | None -> ())
+      [ "oneOf"; "anyOf" ]
+  | _ -> ()
+
+let test_every_declared_object_states_additional_properties () =
+  List.iter
+    (fun (name, loaded) ->
+      List.iter
+        (fun (kind, schema) ->
+          check_objects_state_additional_properties
+            ~label:(Printf.sprintf "%s %s" name kind)
+            schema)
+        (declaration_schemas loaded))
+    (shipped_declarations ())
+
+(* The schema a Keeper is checked against is the descriptor's, not the
+   declaration's: a Board tool without a projection drops its identity fields
+   from the top-level schema. A Keeper that sends one is refused, since the
+   server writes those fields itself. *)
+let test_every_keeper_descriptor_refuses_an_undeclared_key () =
+  let descriptors = Keeper_tool_descriptor.all_descriptors () in
+  Alcotest.(check bool) "the registry holds descriptors" true (descriptors <> []);
+  List.iter
+    (fun (descriptor : Keeper_tool_descriptor.t) ->
+      let schema = descriptor.input_schema in
+      let label = "descriptor " ^ descriptor.id in
+      let tool_name = descriptor.internal_name in
+      check_undeclared_key ~tool_name ~label ~key:(undeclared_key schema) schema;
+      match Tool_name.Board_name.of_string descriptor.internal_name with
+      | None -> ()
+      | Some board_name ->
+        List.iter
+          (fun identity_field ->
+            check_undeclared_key
+              ~tool_name
+              ~label:(label ^ " identity field")
+              ~key:identity_field
+              schema)
+          (Board_tool_registry.identity_fields_for_board_name board_name))
+    descriptors
+
+(* ================================================================ *)
 (* Runner                                                            *)
 (* ================================================================ *)
 
@@ -2919,8 +3059,12 @@ let () =
         test_keeper_clear_accepts_live_traffic_fields;
       Alcotest.test_case "keeper_up accepts network_mode" `Quick
         test_keeper_up_accepts_network_mode;
-      Alcotest.test_case "every keeper schema forbids additional properties" `Quick
-        test_every_keeper_schema_forbids_additional_properties;
+      Alcotest.test_case "every shipped declaration refuses an undeclared key" `Quick
+        test_every_declaration_refuses_an_undeclared_key;
+      Alcotest.test_case "every declared object states additionalProperties" `Quick
+        test_every_declared_object_states_additional_properties;
+      Alcotest.test_case "every keeper descriptor refuses an undeclared key" `Quick
+        test_every_keeper_descriptor_refuses_an_undeclared_key;
     ]);
     ("oneof_const_discriminator", [
       Alcotest.test_case "alpha branch matches via const" `Quick

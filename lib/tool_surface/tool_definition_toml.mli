@@ -150,6 +150,18 @@ val load
     [params] (object params only) and [items] (array params only).
     Everything else is an [Error] naming the offending key or value.
 
+    [additional_properties] defaults to closed: a declaration that omits it
+    emits [additionalProperties: false], so a call that carries a key the
+    declaration does not name is refused. [true] admits undeclared keys on
+    that one object and does not carry over to another. The default applies
+    to the top level (also with no [[params]]), to each of [keeper_projection]
+    and [agent_core_projection] (a projection does not inherit the top-level
+    value), and to a nested object or an array element that declares
+    [params]. A nested object or element with no [params] emits nothing unless
+    [additional_properties] says so. At the top level and in a projection the
+    value must be a bool; a nested object or array element may also give a
+    table naming the type an undeclared key's value must have.
+
     A parameter may declare [one_of] instead of [type], as a non-empty array
     of schema tables. Each alternative uses the same typed parameter grammar,
     without [name] or [required], or recursively declares [one_of]. The union

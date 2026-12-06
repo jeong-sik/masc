@@ -565,7 +565,7 @@
 
 .pulse-digest-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
   gap: var(--sp-3);
   align-items: start;
   min-width: 0;
@@ -696,6 +696,15 @@
   grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
   gap: var(--sp-2);
   min-width: 0;
+}
+
+.pulse-rt-unmeasured {
+  margin-top: var(--sp-2);
+  background: var(--bg-2);
+}
+
+.pulse-rt-unmeasured .ap-disclosure-body {
+  padding-top: var(--sp-2);
 }
 
 .pulse-rt-tile {

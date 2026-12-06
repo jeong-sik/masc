@@ -1528,9 +1528,9 @@ export function QuotasTab(props: WorkspaceViewProps) {
       <header class="ov-head">
         <div>
           <span class="ov-eyebrow">5 RUNTIME · USAGE & BALANCES</span>
-          <h1>사용 가능한 런타임 사용량 · 크레딧 잔액 · 자격 증명</h1>
+          <h1>런타임 사용량 및 한도</h1>
           <p class="ov-sub">
-            쓸 수 있는 런타임 · 남은 한도 · 24시간 토큰 · 지금 도는 요청 · 조회 창 ${win} (Provider History ${providerDays}d)
+            사용 가능 런타임 · 잔여 크레딧 · 조회 창 ${win} (${providerDays}d)
           </p>
         </div>
         <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>

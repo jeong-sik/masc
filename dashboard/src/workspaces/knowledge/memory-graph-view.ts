@@ -100,6 +100,7 @@ export interface MemoryGraphViewProps {
       readonly onClear: () => void
     }
     readonly replyContext?: {
+      readonly claimId: string
       readonly renderRail: (onDismiss: () => void) => ComponentChildren
       readonly version?: number
       readonly reveal: () => void
@@ -1277,6 +1278,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const nodeById = preparedGraph?.nodesById ?? NO_NODES
 
   const selectedNode = selectedNodeId ? nodeById.get(selectedNodeId) ?? null : null
+  const isReplyClaim = replyContext !== undefined && selectedNode?.rawId === replyContext.claimId
   const mapViewportReady = () => {
     const stage = stageRef.current
     if (!stage) return true
@@ -2544,9 +2546,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
               : html`<p class="mg-inspector-claim" ref=${claimRef} tabindex="-1">${selectedNode.fullClaim}</p>`}
 
             ${atlasContext && replyContext && html`
-              <button type="button" class="mg-reply-context-link" aria-label="답변에 쓰인 기억 보기" onClick=${replyContext.reveal}>
-                <span>답변에 쓰인 기억</span>
-                ${replyContext.version !== undefined && html`<strong>버전 ${replyContext.version}</strong>`}
+              <button type="button" class="mg-reply-context-link" onClick=${replyContext.reveal}
+                aria-label=${isReplyClaim ? '답변에 쓰인 기억 보기' : undefined}>
+                <span>${isReplyClaim ? '답변에 쓰인 기억' : '답변의 원래 기억 보기'}</span>
+                ${isReplyClaim && replyContext.version !== undefined && html`<strong>버전 ${replyContext.version}</strong>`}
                 <span aria-hidden="true">↗</span>
               </button>
             `}

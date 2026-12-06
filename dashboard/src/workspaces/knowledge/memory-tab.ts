@@ -108,7 +108,11 @@ interface WorldMemorySelection {
 const EMPTY_MEMORY_SELECTION: WorldMemorySelection = { claimId: null, dated: null }
 
 function rememberRelationRevision(event: WorldMemoryChronicleEvent): WorldMemoryChronologySelection {
-  return { event: { ...event, relation: undefined }, snapshot: null, origin: 'relation' }
+  return {
+    event: event.relation?.retiredPredecessor ? event : { ...event, relation: undefined },
+    snapshot: null,
+    origin: 'relation',
+  }
 }
 
 const EMPTY_WORLD_EDGES: readonly WorldMemoryEdge[] = []
@@ -424,7 +428,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
         && sameChronicleRecord(event, current.dated.event)) {
         return current.claimId === event.currentClaimId ? current : { ...current, claimId: event.currentClaimId }
       }
-      const recorded = event.relation ? { ...event, relation: undefined } : event
+      const recorded = event.relation && !event.relation.retiredPredecessor ? { ...event, relation: undefined } : event
       return { claimId: event.currentClaimId, dated: { event: recorded, snapshot: event.seq === null ? diffData : null, origin } }
     })
   }
@@ -439,6 +443,9 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     focusGraphClaim(claimId)
   }, [focusGraphClaim, selectWorldClaim])
   const hasFreshWorld = worldObs.kind === 'value' && !worldObs.stale
+  const freshWorldRevision = canReadMember && hasFreshWorld ? world?.observedRev : undefined
+  const currentHistoryRevision = diffObs.kind === 'value' && !diffObs.stale && diffData?.observedRev === freshWorldRevision
+    ? freshWorldRevision : undefined
   useEffect(() => {
     const previous = consumedLink.current
     if (previous && (previous.link !== routeLink || previous.epoch !== epoch || !canReadMember)) {
@@ -494,8 +501,8 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     }
   }, [diving])
   const chronology = useMemo(
-    () => diffData ? buildWorldMemoryChronology(diffData, world?.claims ?? [], worldEdges) : null,
-    [diffData, world?.claims, worldEdges],
+    () => diffData ? buildWorldMemoryChronology(diffData, world?.claims ?? [], worldEdges, currentHistoryRevision) : null,
+    [diffData, world?.claims, worldEdges, currentHistoryRevision],
   )
   const revealChronology = useCallback((focusRecord = false) => setChronologyRequest(({ sequence, byView }) => ({
     sequence: sequence + 1,
@@ -537,7 +544,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       decode: (raw) => {
         const decoded = decodeWorldDiff(raw)
         if (!decoded.ok) throw new Error(decoded.error)
-        return findDatedWorldMemoryRelation(buildWorldMemoryChronology(decoded.value, []).events, ref)
+        return findDatedWorldMemoryRelation(buildWorldMemoryChronology(decoded.value, [], [], freshWorldRevision).events, ref)
       },
     }).then((response) => {
       if (abort.signal.aborted || !isEpochCurrent(epoch)) return
@@ -550,7 +557,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       })
     })
     return () => abort.abort()
-  }, [relationLookup, periodRelation, epoch])
+  }, [relationLookup, periodRelation, epoch, freshWorldRevision])
   const changedClaimIds = useMemo(() => {
     if (!chronology) return null
     const ids = new Set<string>()
@@ -593,7 +600,9 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     const current = findClaim(event.factId)
     const edge = inWindow || event.seq === null ? undefined
       : worldEdges.find(({ createdSeq, fromFactId }) => createdSeq === event.seq && fromFactId === event.factId)
-    const relation = inWindow?.relation ?? (edge && describeWorldMemoryRelation(edge, findClaim))
+    const retained = !inWindow && currentHistoryRevision !== undefined
+      && event.relation?.retiredPredecessor?.observedRev === currentHistoryRevision ? event.relation : undefined
+    const relation = inWindow?.relation ?? retained ?? (edge && describeWorldMemoryRelation(edge, findClaim))
     return {
       ...selection,
       event: {
@@ -603,7 +612,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
         category: current?.category ?? null,
       },
     }
-  }, [memorySelection.dated, periodRelation, chronology, diffData, selectedClaim, verifiedReplyChange, world, worldEdges])
+  }, [memorySelection.dated, periodRelation, chronology, diffData, selectedClaim, verifiedReplyChange, world, worldEdges, currentHistoryRevision])
   const selectedDatedEvent = datedSelection?.event
   const replacementSeq = selectedDatedEvent?.relation?.kind === 'supersedes' && selectedDatedEvent.timestampSec !== null
     ? selectedDatedEvent.seq : null
@@ -620,10 +629,12 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     chronologyRecordRef.current?.focus({ preventScroll: true })
     chronologyRecordRef.current?.scrollIntoView?.({ block: 'center', behavior: 'instant' })
   }, [])
-  const replacementRoute = replacementEdge && selectedDatedEvent ? {
+  const retiredPredecessor = selectedDatedEvent?.relation?.retiredPredecessor
+  const successorId = retiredPredecessor ? selectedDatedEvent?.currentClaimId : replacementEdge?.fromFactId
+  const replacementRoute = selectedDatedEvent && successorId ? {
     content: html`<${WorldMemoryReplacementRoute}
       anchor=${replacementRouteRef} event=${selectedDatedEvent}
-      priorId=${replacementEdge.toFactId} successorId=${replacementEdge.fromFactId}
+      priorId=${retiredPredecessor ? null : replacementEdge?.toFactId ?? null} successorId=${successorId}
       selectedClaimId=${selectedClaimId}
       onFocusClaim=${(claimId: string) => {
         setMemorySelection((current) => current === memorySelection ? { ...current, claimId } : current)
@@ -638,6 +649,9 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     focus: focusReplacementRoute,
   } : undefined
   const linkedEvent = datedSelection?.origin === 'reply-link' ? datedSelection.event : null
+  const linkedReplacement = activeReplyLink && !linkedClaim && chronology?.events.find(
+    (event) => event.relation?.retiredPredecessor?.factId === activeReplyLink.claimId,
+  )
   const revealedLinkedEvent = useRef<WorldMemoryChronicleEvent | null>(null)
   useEffect(() => {
     if (!linkedEvent || revealedLinkedEvent.current === linkedEvent) return
@@ -668,6 +682,13 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   } : undefined
   const renderReplyRail = (onDismiss?: () => void) => activeReplyLink ? html`
     <${WorldMemoryLinkContext} key=${JSON.stringify([epoch, activeReplyLink])} link=${activeReplyLink} claim=${linkedClaim}
+      onOpenReplacement=${linkedReplacement ? () => {
+        revealLinkedChange.current = false
+        setMemorySelection({ claimId: linkedReplacement.currentClaimId, replyLink: activeReplyLink,
+          dated: rememberRelationRevision(linkedReplacement) })
+        setFocusClaimReq(null)
+        revealChronology(true)
+      } : undefined}
       railRef=${replyContextRef} showCurrentText=${selectedClaimId !== activeReplyLink.claimId || linkedEvent !== null}
       diff=${linkedClaim && hasFreshWorld && diffObs.kind === 'value' && !diffObs.stale ? diffData : null}
       isWorldCurrent=${() => {
@@ -968,8 +989,10 @@ export function MemoryTab(_props: WorkspaceViewProps) {
             context: selectionContext, inspectorDates: claimDates, replacementRoute,
             replacement: { dateFor: replacementDate, onOpen: (ref: WorldMemoryRelationRevisionRef) =>
               openWorldRelation(ref, selectedClaimId ?? undefined) },
-            replyContext: activeReplyLink ? { renderRail: renderReplyRail, version: activeReplyLink.version?.revision,
-              reveal: () => replyContextRef.current?.focus() } : undefined }}
+            replyContext: activeReplyLink ? {
+              claimId: activeReplyLink.claimId, renderRail: renderReplyRail, version: activeReplyLink.version?.revision,
+              reveal: () => replyContextRef.current?.focus(),
+            } : undefined }}
           matrixPane=${() => html`
             <div class="wc-matrix-period">
               <${WorldMemoryHistoryCoverage} coverage=${diffData?.historyCoverage} />

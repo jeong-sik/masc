@@ -1,5 +1,67 @@
 ## [Unreleased]
 
+## [0.83.46] - 2026-12-06
+
+### Upgrade notes
+
+- Rolling back to a build without this change: an older build does not know
+  the `permission_set` and `permission_set_attachment` record kinds, so it
+  does not open an authorization log that holds one and the server does not
+  start. Upgrading needs nothing (#57464).
+
+### Added
+
+- Show the version and observation dates of ordinary memories captured in Keeper reply evidence. (#57005)
+- Trace the formation of memories in a Keeper reply and open the source turns recorded by Librarian. (#57016)
+- Identify the captured Keeper reply input that contained automatic memory and show its fact count and snapshot revision. (#57028)
+- Trace the ordinary facts included in a Keeper reply's automatic memory to their dated formation records and original turns. (#57032)
+- Copy a link to a published World Memory claim or open a Keeper's public contributions on the relationship map (#57037).
+- Keeper reply evidence shows the World Memory fact revision captured in its model input and can open the same claim on the current public map (#57040).
+- Keeper reply evidence identifies automatically selected World Memory facts present in the final request and shows their captured revisions without loading the full System context first (#57043).
+- World Memory evidence in Keeper replies can open the dated revision history around the version the model received, with changed wording and recorded Keeper contributions (#57046).
+- World Memory promotion history in Keeper replies can open the contributing Keeper's exact memory versions, recorded formation events and retained source conversations after a Librarian checkpoint (#57052).
+- Keeper reply evidence shows the recorded use of automatically selected World Memory and the query, scope, and returned order from captured memory searches (#57062).
+- Keeper reply evidence shows why each current-memory search result was returned, where its page falls in the full result order, and which candidate counts were deferred or excluded (#57065).
+- A reply path in Keeper chat links the recorded model call, automatic memories, and tool results to their exact positions in the retained input (#57067).
+- World Memory reply history can jump to the exact version supplied to the model and compare the wording of consecutive revisions (#57070).
+- Keeper chat links each recorded reply to its exact saved model input and memory formation, including after a same-turn retry (#57092).
+- World Memory maps trace dated replacement paths and open their exact chronology entries (#57093).
+- Keeper reply evidence shows the saved model input composition and opens exact parts directly (#57099).
+- Trace which input occurrences form each message row in native Anthropic requests (#57106).
+- Trace a delivered Keeper reply from its serialized Anthropic message positions to archived input and memory history (#57112).
+- Compare both memories in a dated replacement on the World Memory map and return to the same chronology record (#57123).
+- Browse the recorded provider message order from a Keeper reply and jump between each message and its archived inputs (#57132).
+- Follow a superseded public World Memory claim from a Keeper reply to its dated replacement in the chronology and relationship map (#57144).
+- The authorization log records permission sets and which person holds one
+  (RFC a-person-is-narrowed-inside-their-role, L2a). An Admin who acts
+  creates, revises, or deletes a set and attaches it to or detaches it from a
+  Member, disabled or not. A person holds at most one set, an Admin or a
+  Player holds none, a set is deleted only when no principal that is not
+  deleted holds it, and deleting a principal drops what they hold. No
+  decision reads a set yet (#57464).
+- Admins can create, list, revise, and delete permission sets over `/api/v1/auth/permission-sets` and attach or detach them on Members via `/api/v1/auth/members/<id>/permission-set` (RFC a-person-is-narrowed-inside-their-role, L2b) (#57523).
+
+### Changed
+
+- Keeper reply evidence shows model input and reply times, opens the automatic memory history before the full input, and marks the World Memory version included in the reply (#57061).
+- World Memory keeps the reply's cited revision and current fact available while readers follow related memories in the map, categories, and chronology (#57082).
+- Keeper reply evidence shows the recorded request node, serialized body size, and SHA-256 in the request details (#57085).
+- Open captured memory from Keeper reply input and return to the exact saved input position (#57100).
+- Show recorded message origins and exact input positions in Keeper reply evidence (#57104).
+- Prepare large World Memory atlas layouts in a browser Worker to reduce click and first-render delay (#57107).
+
+### Fixed
+
+- Keeper replies retain the formation history of automatically included and searched ordinary memories across Librarian checkpoints (#57056).
+- World Memory links from Keeper replies now open the matching public fact and can show the recorded change for the revision supplied to the model (#57074).
+- The operator quiz and lesson workers no longer parse a past session's file
+  reads to find where reading starts. Only record-page reads are looked at,
+  so the first listing after a long session no longer peaks near the 128 MiB
+  limit (12,324 reads parsed, 118 MiB before) (#57530).
+- The quiz and lesson images are versioned to 0.2.5 and 0.1.5 because the
+  worker reads `records.py` from its image, and the new flow code fails with
+  an older copy (#57530).
+
 ## [0.83.45] - 2026-12-06
 
 ### Fixed

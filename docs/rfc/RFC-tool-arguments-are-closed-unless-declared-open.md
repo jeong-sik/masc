@@ -3,7 +3,7 @@ rfc: "tool-arguments-are-closed-unless-declared-open"
 title: "Refuse a tool argument the declaration does not name, unless the declaration opts out"
 status: Draft
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-06
 author: claude
 related: []
 ---
@@ -69,7 +69,7 @@ related: []
 ### 2.4 열린 도구에서 일어나는 일
 
 - `keeper_tasks_list`: `lib/keeper/keeper_tool_task_runtime.ml:360-361` → `lib/keeper/keeper_tasks_list_query.ml:29-43`. `assignee`, `goal_id`, `query`, `task_ids` 만 이름으로 읽는다. `keeper` 나 `owner` 를 보내면 거르지 않은 첫 쪽이 온다.
-- `Write`: `translate_write_file` 은 선언하지 않은 키를 그대로 넘기고, 쓰기 runtime 은 그 키를 읽지 않는다 (`lib/keeper/keeper_tool_descriptor.ml:520-535`). `cwd` 는 선언되어 있고 `Edit` 과 같은 함수로 경로에 붙는다 (13절 3).
+- `Write`: `translate_write_file` 은 선언하지 않은 키를 그대로 넘긴다 (`lib/keeper/keeper_tool_descriptor.ml:520-534`). 쓰기 runtime 은 그 가운데 `path` 만 읽는다. `file_path` 와 함께 `path` 를 보내면 입력에서 먼저 적힌 쪽에 쓴다. `cwd` 는 선언되어 있고 `Edit` 과 같은 함수로 경로에 붙는다 (13절 3).
 - `Grep`: 검색 handler 는 `path`, `pattern`, `type`, `glob`, `op` 를 읽는다 (`lib/keeper/keeper_workspace_ops.ml:21-26`, `lib/keeper/keeper_workspace_read_ops.ml:231-248`). `head_limit`, `-n`, `-C`, `output_mode` 는 읽지 않는다.
 - projection 없는 Board 도구 가운데 Keeper 가 부를 수 있는 것은 여섯 개다 (`lib/keeper/keeper_tool_descriptor.ml:1392-1415`). 괄호 안은 schema 에서 빠진 identity field 다.
   - `masc_board_close` (`closed_by`), `masc_board_comment_vote` (`voter`), `masc_board_delete` (`author`)

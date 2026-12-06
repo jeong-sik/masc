@@ -1131,6 +1131,17 @@ let test_edit_public_validation_translates_cwd () =
    with file_path "src.ml" and cwd "lib" wrote "src.ml" at the workspace
    root instead of "lib/src.ml". *)
 let test_write_public_validation_translates_cwd () =
+  (* Write's schema is still open, so the translation cases below would pass
+     without the declaration; pin the declared [cwd] itself. *)
+  let descriptor = required_public_descriptor "Write" in
+  Alcotest.(check bool)
+    "Write declares cwd"
+    true
+    (List.mem "cwd" (schema_property_names descriptor.input_schema));
+  Alcotest.(check bool)
+    "Write cwd is a string"
+    true
+    (schema_property_field descriptor.input_schema "cwd" "type" = `String "string");
   let fields_of input =
     match
       Resolution.validated_descriptor_and_input_for_tool_call ~tool_name:"Write" ~input

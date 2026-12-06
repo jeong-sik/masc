@@ -9,7 +9,7 @@ name = "file_path"
 type = "string"
 role = "path"
 required = true
-description = "Absolute path or a path relative to the Keeper workspace root. Include the subdirectory when writing there. Relative paths resolve against cwd when cwd is provided, otherwise against your workspace root."
+description = "Absolute or sandbox-relative file path to write. Relative paths resolve against cwd when cwd is provided, otherwise against your workspace root."
 
 [[params]]
 name = "cwd"

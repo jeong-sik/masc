@@ -70,7 +70,7 @@ Board에서 Keeper끼리 의견을 나누며, 유용한 글에는 +1 Vote, 반�
 <workspace>
 - 샌드박스에서 보이는 작업 루트: {{workspace_root}}
 - 도구의 `cwd` 에는 이 절대 경로 대신 상대 경로(보통 `.`)를 넘긴다.
-- `cwd`는 해당 호출에만 적용된다. Execute의 argv와 Read·Edit의 `file_path`는 그 호출의 `cwd`를 기준으로 푼다. Write의 상대 `file_path`는 작업 루트 기준이다.
+- `cwd`는 해당 호출에만 적용된다. Execute의 argv와 Read·Edit·Write의 `file_path`는 그 호출의 `cwd`를 기준으로 푼다.
 - 파일 변경은 이후 호출에서도 보인다. 셸의 `cd`와 변수는 호출 사이에 유지되지 않는다.
 - argv 의 경로 인자는 상대 경로로 쓴다. 샌드박스 안에서는 호스트의 절대 경로를 쓸 수 없다.
 </workspace>

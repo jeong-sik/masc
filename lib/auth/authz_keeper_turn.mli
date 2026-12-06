@@ -19,8 +19,10 @@
     - [delegate_policy]: the policy the Keeper record names, for the owner to
       the owner. A [Direct] turn needs none (design 6.2); every other channel
       is limited by its [turn_scope].
-    - [runtime] and [grant]: the Runtime record and its Self grant, with the
-      effects the record names. The grant is the owner's only.
+    - [runtime] and [grant]: the Runtime record and either its Self grant (when
+      the principal owns the Runtime) or the principal's latest delegated grant
+      from {!Authz_state.runtime_grants} (RFC
+      a-person-is-narrowed-inside-their-role 3.1).
     - Runtime status: the log of phase 1 has no record that disables,
       blocks, quarantines or purges a Runtime, so a Runtime the log has is
       [Active] (plan D2, D5 adds the records).
@@ -73,6 +75,9 @@ type turn = private
   { keeper_id : Keeper_id.t
   ; owner : User_id.t
   ; runtime_id : Runtime_id.t
+  ; runtime_owner : User_id.t
+        (** The owner of [runtime_id] and [provider_account_id]. Equals [owner]
+            for a Self grant and differs for a Delegated grant. *)
   ; provider_account_id : Provider_account_id.t
   ; channel : Channel.t
   ; allowance : Authz_decision.allowance

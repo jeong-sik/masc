@@ -47,6 +47,9 @@ end
 module Kind : sig
   type t =
     | Runtime_grant
+      (** A Runtime owner delegates use of their Runtime to another human
+          principal (RFC a-person-is-narrowed-inside-their-role 3.1). The body
+          is that of {!Authz_runtime_grant_event}. *)
     | Delegate_policy
     | Principal
       (** A human principal is disabled, enabled, or deleted (design 4.1 and
@@ -59,6 +62,9 @@ module Kind : sig
           only [CanPlayMachine] and expires. The body is that of
           {!Authz_player_credential_event}. *)
     | Permission_revocation
+      (** Revokes one {!Authz_records.Subject.t} (RFC
+          a-person-is-narrowed-inside-their-role 3.1). The body is that of
+          {!Authz_revocation_event}. *)
     | Trigger_evidence
     | Lease_terminal_evidence
     | Preauthorized_expiry

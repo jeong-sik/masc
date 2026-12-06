@@ -20,6 +20,7 @@ type t =
 let empty = { runtimes = Runtime_map.empty; grants = Grant_id.Set.empty }
 let find t runtime_id = Runtime_map.find_opt runtime_id t.runtimes
 let owner t runtime_id = Option.map (fun runtime -> runtime.owner) (find t runtime_id)
+let mem_grant t grant_id = Grant_id.Set.mem grant_id t.grants
 
 let owned_by t user_id =
   Runtime_map.bindings t.runtimes

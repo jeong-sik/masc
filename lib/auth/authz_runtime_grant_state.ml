@@ -75,3 +75,31 @@ let add t (grant : Runtime_grant.t) =
     in
     Ok { grants = Grant_map.add grant.id grant t.grants; by_runtime })
 ;;
+
+type revoke_refusal =
+  | Unknown_grant of Grant_id.t
+  | Grant_not_active of Grant_id.t
+
+let revoke_refusal_to_string = function
+  | Unknown_grant id -> Printf.sprintf "no grant %s exists" (Grant_id.to_string id)
+  | Grant_not_active id -> Printf.sprintf "the grant %s is already revoked" (Grant_id.to_string id)
+;;
+
+let revoke t grant_id =
+  match Grant_map.find_opt grant_id t.grants with
+  | None -> Error (Unknown_grant grant_id)
+  | Some grant ->
+    (match grant.Runtime_grant.status with
+     | Grant_status.Revoked | Grant_status.Purged -> Error (Grant_not_active grant_id)
+     | Grant_status.Active ->
+       let revoked = { grant with Runtime_grant.status = Grant_status.Revoked } in
+       let updated_runtime =
+         of_runtime t grant.runtime_id
+         |> List.map (fun (id, entry) ->
+           if Grant_id.equal id grant_id then id, revoked else id, entry)
+       in
+       Ok
+         { grants = Grant_map.add grant_id revoked t.grants
+         ; by_runtime = Runtime_map.add grant.runtime_id updated_runtime t.by_runtime
+         })
+;;

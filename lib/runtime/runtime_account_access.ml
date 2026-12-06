@@ -603,7 +603,7 @@ let multi_account ~zone ~base_path ~now request claim =
       let* turn =
         decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_id ~now
       in
-      let owner = turn.Authz_keeper_turn.owner in
+      let owner = turn.Authz_keeper_turn.runtime_owner in
       let provider_account_id = turn.Authz_keeper_turn.provider_account_id in
       let* runtime_root = person_root ~base_path state owner in
       let* () = own_home ~runtime_root provider_account_id claim in
@@ -829,7 +829,7 @@ let authorize_person request (person : _ person_sealed) =
          let* turn =
            decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_id ~now
          in
-         let owner = turn.Authz_keeper_turn.owner in
+         let owner = turn.Authz_keeper_turn.runtime_owner in
          let provider_account_id = turn.Authz_keeper_turn.provider_account_id in
          let* runtime_root = person_root ~base_path state owner in
          let* expected_home = person_expected_home ~runtime_root provider_account_id person in
@@ -1055,7 +1055,12 @@ let authorize_person_api_multi ~zone ~base_path ~now ~provider_account_id reques
       let* turn = decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_id ~now in
       if not (Authz_types.Provider_account_id.equal turn.Authz_keeper_turn.provider_account_id provider_account_id)
       then Error (Not_the_account_key turn.Authz_keeper_turn.provider_account_id)
-      else read_person_api_key ~base_path state ~owner:turn.Authz_keeper_turn.owner provider_account_id)
+      else
+        read_person_api_key
+          ~base_path
+          state
+          ~owner:turn.Authz_keeper_turn.runtime_owner
+          provider_account_id)
 ;;
 
 let authorize_person_api ~provider_account_id request =

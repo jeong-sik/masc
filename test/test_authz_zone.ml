@@ -364,6 +364,10 @@ let refusal_name : Authz_state.refusal -> string = function
   | Authz_state.Provider_account _ -> "Provider_account"
   | Authz_state.Runtime_unreadable _ -> "Runtime_unreadable"
   | Authz_state.Runtime _ -> "Runtime"
+  | Authz_state.Runtime_grant_unreadable _ -> "Runtime_grant_unreadable"
+  | Authz_state.Runtime_grant _ -> "Runtime_grant"
+  | Authz_state.Permission_revocation_unreadable _ -> "Permission_revocation_unreadable"
+  | Authz_state.Permission_revocation _ -> "Permission_revocation"
   | Authz_state.Keeper_unreadable _ -> "Keeper_unreadable"
   | Authz_state.Keeper _ -> "Keeper"
   | Authz_state.Purge_unreadable _ -> "Purge_unreadable"
@@ -578,9 +582,9 @@ let refused_records_write_nothing () =
       ; "a reactivation while on", mode_draft M.Reactivate, "Refused Mode"
       ; "an off for another workspace", mode_draft ~workspace_id:other_workspace M.Off, "Refused Mode"
       ; "a mode event from a user", with_author user (mode_draft M.Off), "Record_not_built"
-      ; ( "a grant, which no layer reads yet"
-        , timed ~at_ms ~author:user ~kind:R.Kind.Runtime_grant grant_body
-        , "Refused Kind_not_read " ^ R.Kind.to_string R.Kind.Runtime_grant )
+      ; ( "a delegate policy, which no layer reads yet"
+        , timed ~at_ms ~author:user ~kind:R.Kind.Delegate_policy grant_body
+        , "Refused Kind_not_read " ^ R.Kind.to_string R.Kind.Delegate_policy )
       ];
     let next = commit_ok zone (mode_draft M.Off) in
     check_settled "a refusal leaves nothing to close" "Nothing_to_settle" next;

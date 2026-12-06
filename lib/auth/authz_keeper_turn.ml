@@ -28,6 +28,7 @@ type turn =
   { keeper_id : Keeper_id.t
   ; owner : User_id.t
   ; runtime_id : Runtime_id.t
+  ; runtime_owner : User_id.t
   ; provider_account_id : Provider_account_id.t
   ; channel : Channel.t
   ; allowance : D.allowance
@@ -74,8 +75,10 @@ let provider_account (state : Authz_state.t) account_id =
   found_or_absent (Authz_state.provider_account_status state account_id)
 ;;
 
-(* The Self grant of the Runtime, for its owner and no one else. *)
-let self_grant (state : Authz_state.t) principal runtime_id =
+(* The Self grant when [principal] owns [runtime_id], or the principal's latest
+   delegated grant (preferring [Active], otherwise the latest closed record so
+   [Authz_decision] reports [Grant_revoked] / [Grant_purged]). *)
+let grant_of (state : Authz_state.t) principal runtime_id =
   match principal, Rs.find state.runtimes runtime_id with
   | Principal.Human user_id, Some runtime ->
     if User_id.equal user_id runtime.Rs.owner
@@ -88,7 +91,9 @@ let self_grant (state : Authz_state.t) principal runtime_id =
         ; status = Grant_status.Active
         ; kind = Runtime_grant.Self
         }
-    else D.Absent
+    else
+      found_or_absent
+        (Authz_runtime_grant_state.find_for state.runtime_grants ~grantee:principal ~runtime_id)
   | Principal.Human (_ : User_id.t), None | Principal.Service (_ : Service_id.t), (None | Some _)
     -> D.Absent
 ;;
@@ -133,7 +138,7 @@ let facts (state : Authz_state.t) ~(keeper : Ks.keeper) ~now =
         else D.Absent)
   ; runtime = runtime_row state
   ; provider_account = provider_account state
-  ; grant = self_grant state
+  ; grant = grant_of state
   ; initiator_permission_set = initiator_permission_set state
   ; revocation = (fun subject -> D.Found (Authz_state.revocation state subject))
   ; dependencies = (fun (_ : D.Chain.t) -> D.Found Dependency_state.Cleared)
@@ -187,6 +192,7 @@ let decide
          { keeper_id
          ; owner = keeper.Ks.owner
          ; runtime_id
+         ; runtime_owner = runtime.Rs.owner
          ; provider_account_id = runtime.Rs.provider_account_id
          ; channel
          ; allowance

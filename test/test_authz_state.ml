@@ -70,6 +70,8 @@ let other_kinds =
       && kind <> K.Pat
       && kind <> K.Provider_account
       && kind <> K.Runtime
+      && kind <> K.Runtime_grant
+      && kind <> K.Permission_revocation
       && kind <> K.Keeper
       && kind <> K.Operator_keeper
       && kind <> K.Player_credential

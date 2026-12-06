@@ -62,6 +62,8 @@ type t = private
   ; player_credentials : Authz_player_credential_state.t  (** D2. *)
   ; provider_accounts : Authz_provider_account_state.t  (** Plan D1-1. *)
   ; runtimes : Authz_runtime_state.t  (** Plan D1. *)
+  ; runtime_grants : Authz_runtime_grant_state.t
+        (** Delegated Runtime grants (RFC a-person-is-narrowed-inside-their-role 3.1). *)
   ; keepers : Authz_keeper_state.t  (** Plan D1-5. *)
   ; purges : Authz_purge_state.t  (** Plan S1b-3c. *)
   ; permission_sets : Authz_permission_set_state.t
@@ -144,6 +146,54 @@ val provider_account_status
   :  t
   -> Authz_types.Provider_account_id.t
   -> Authz_records.Resource_status.t option
+
+(** Why a [Runtime_grant] record is refused. *)
+type runtime_grant_refusal =
+  | Not_the_runtime_owner of
+      { runtime_id : Authz_types.Runtime_id.t
+      ; author : Authz_types.User_id.t
+      }
+      (** The Runtime was never made, or belongs to another person. Checked
+          first so a non-owner (including an Admin) learns nothing of another
+          person's Runtime (RFC a-person-is-narrowed-inside-their-role 3.1). *)
+  | Cannot_grant_to_self of Authz_types.User_id.t
+  | Grantee_not_active of Authz_types.User_id.t
+  | Grantee_is_player of Authz_types.User_id.t
+  | Empty_grant_effects
+  | Effects_exceed_runtime of { runtime_id : Authz_types.Runtime_id.t }
+      (** The delegated grant names an effect that the Runtime's own
+          [self_effects] lacks. *)
+  | Active_grant_exists of
+      { grant_id : Authz_types.Grant_id.t
+      ; runtime_id : Authz_types.Runtime_id.t
+      ; grantee : Authz_types.User_id.t
+      }
+      (** Design 4.2-1: one live delegated grant per [(grantee, Runtime)] pair.
+          Revoke the existing grant first. *)
+  | Grant_already_named of Authz_types.Grant_id.t
+      (** The grant id was already used by a Self or Delegated grant. *)
+  | Grant_author_not_active of Authz_types.User_id.t
+  | Grant_not_a_human of Authz_types.Principal.t
+  | Not_a_grant_author of Authz_records.Author.t
+
+val runtime_grant_refusal_to_string : runtime_grant_refusal -> string
+
+(** Why a [Permission_revocation] record is refused. *)
+type permission_revocation_refusal =
+  | Not_the_grant_owner of
+      { grant_id : Authz_types.Grant_id.t
+      ; author : Authz_types.User_id.t
+      }
+      (** No delegated grant has this id, or its Runtime belongs to another
+          person. Checked before [Grant_already_revoked] so a non-owner learns
+          nothing of another person's grants. *)
+  | Grant_already_revoked of Authz_types.Grant_id.t
+  | Unsupported_revocation_subject of Authz_records.Subject.t
+  | Revocation_author_not_active of Authz_types.User_id.t
+  | Revocation_not_a_human of Authz_types.Principal.t
+  | Not_a_revocation_author of Authz_records.Author.t
+
+val permission_revocation_refusal_to_string : permission_revocation_refusal -> string
 
 type refusal =
   | Before_bootstrap of Authz_record.Kind.t
@@ -231,6 +281,10 @@ type refusal =
   | Provider_account of Authz_provider_account_state.refusal
   | Runtime_unreadable of Authz_runtime_event.error
   | Runtime of Authz_runtime_state.refusal
+  | Runtime_grant_unreadable of Authz_runtime_grant_event.error
+  | Runtime_grant of runtime_grant_refusal
+  | Permission_revocation_unreadable of Authz_revocation_event.error
+  | Permission_revocation of permission_revocation_refusal
   | Keeper_unreadable of Authz_keeper_event.error
   | Keeper of Authz_keeper_state.refusal
   | Purge_unreadable of Authz_purge_event.error

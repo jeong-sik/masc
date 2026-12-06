@@ -160,6 +160,10 @@ let state_status = function
   | S.Accounts_off (_ : Authz_record.Kind.t) -> R.Service_unavailable_503
   | S.Permission_set_unreadable (_ : E.error)
   | S.Permission_set_attachment_unreadable (_ : Authz_permission_set_attachment_event.error)
+  | S.Runtime_grant_unreadable _
+  | S.Runtime_grant _
+  | S.Permission_revocation_unreadable _
+  | S.Permission_revocation _
   | S.Mode_event_unreadable _
   | S.Mode _
   | S.Invite_unreadable _

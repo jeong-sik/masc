@@ -25,6 +25,17 @@ let error_detail = function
 
 (* What {!Authz_state} does with the record, on the state of the zone now, so
    a refusal comes back as a refusal of a Keeper. The commit decides again. *)
+let has_active_delegated_grant (state : Authz_state.t) ~grantee runtime_id =
+  match
+    Authz_runtime_grant_state.find_for
+      state.Authz_state.runtime_grants
+      ~grantee:(Principal.Human grantee)
+      ~runtime_id
+  with
+  | Some { Runtime_grant.status = Grant_status.Active; _ } -> true
+  | Some { Runtime_grant.status = Grant_status.Revoked | Grant_status.Purged; _ } | None -> false
+;;
+
 let check (state : Authz_state.t) ~author event =
   Authz_keeper_state.apply
     state.Authz_state.keepers
@@ -32,6 +43,7 @@ let check (state : Authz_state.t) ~author event =
     ~is_active:(Authz_principal_state.is_active state.Authz_state.principals)
     ~is_admin:(Authz_principal_state.is_admin state.Authz_state.principals)
     ~runtime_owner:(Authz_runtime_state.owner state.Authz_state.runtimes)
+    ~has_delegated_grant:(has_active_delegated_grant state)
     event
   |> Result.map (fun (_ : Authz_keeper_state.t) -> ())
 ;;

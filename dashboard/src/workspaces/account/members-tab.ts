@@ -19,16 +19,20 @@ import { pushShellToast } from '../../shell/shell-state'
 import { MemberAccessPanel } from './member-access'
 import {
   REVOKE_ADMIN_CAUSES,
+  attachMemberPermissionSet,
   deleteMember,
+  detachMemberPermissionSet,
   disableMember,
   grantAdminMember,
   enableMember,
   formatIdentity,
   listMembers,
+  listPermissionSets,
   revokeAdminMember,
   type MemberRecord,
   type MemberRole,
   type MemberStatus,
+  type PermissionSetRecord,
   type RevokeAdminCause,
 } from './wire'
 
@@ -62,6 +66,9 @@ interface Confirming {
 export function MembersTab(): VNode {
   const epoch = sessionEpoch.value
   const [members, setMembers] = useState<readonly MemberRecord[]>([])
+  const [permissionSets, setPermissionSets] = useState<readonly PermissionSetRecord[]>([])
+  const [selectedSetByUser, setSelectedSetByUser] = useState<Readonly<Record<string, string>>>({})
+  const [accessRefreshSeq, setAccessRefreshSeq] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busyUserIds, setBusyUserIds] = useState<ReadonlySet<string>>(() => new Set())
@@ -79,13 +86,36 @@ export function MembersTab(): VNode {
     const startEpoch = currentSessionEpoch()
     setLoading(true)
     setError(null)
-    const res = await listMembers(undefined, ctrl.signal)
+    const [membersRes, setsRes] = await Promise.all([
+      listMembers(undefined, ctrl.signal),
+      listPermissionSets(undefined, ctrl.signal),
+    ])
     if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
-    if (res.ok) {
-      setMembers(res.value)
+    if (membersRes.ok) {
+      setMembers(membersRes.value)
       setLoadedOnce(true)
-    } else if (res.error.kind !== 'epoch_stale' && res.error.kind !== 'aborted') {
-      setError(res.error.message)
+    } else if (membersRes.error.kind !== 'epoch_stale' && membersRes.error.kind !== 'aborted') {
+      setError(membersRes.error.message)
+    }
+    if (setsRes.ok) {
+      const liveIds = new Set(setsRes.value.map((ps) => ps.id))
+      setPermissionSets(setsRes.value)
+      setSelectedSetByUser((prev) => {
+        let changed = false
+        const next: Record<string, string> = {}
+        for (const [uid, sid] of Object.entries(prev)) {
+          if (liveIds.has(sid)) next[uid] = sid
+          else changed = true
+        }
+        return changed ? next : prev
+      })
+    } else if (
+      membersRes.ok
+      && setsRes.error.kind !== 'epoch_stale'
+      && setsRes.error.kind !== 'aborted'
+    ) {
+      setPermissionSets([])
+      setError(`권한 묶음 목록을 불러오지 못했어요: ${setsRes.error.message}`)
     }
     setLoading(false)
   }, [])
@@ -93,6 +123,9 @@ export function MembersTab(): VNode {
   useEffect(() => {
     mountedRef.current = true
     setMembers([])
+    setPermissionSets([])
+    setSelectedSetByUser({})
+    setAccessRefreshSeq(0)
     setLoadedOnce(false)
     setError(null)
     setBusyUserIds(new Set())
@@ -124,6 +157,7 @@ export function MembersTab(): VNode {
       pushShellToast(`${label}: ${userId}`, 'success')
       setConfirming(null)
       setRevokeCause('')
+      setAccessRefreshSeq((prev) => prev + 1)
       await reload()
     } finally {
       if (mountedRef.current) {
@@ -140,6 +174,13 @@ export function MembersTab(): VNode {
   const toggleConfirm = (action: ConfirmAction, userId: string) => {
     setRevokeCause('')
     setConfirming((prev) => (prev !== null && prev.action === action && prev.userId === userId ? null : { action, userId }))
+  }
+
+  const holderToSet = new Map<string, PermissionSetRecord>()
+  for (const ps of permissionSets) {
+    for (const holder of ps.holders) {
+      holderToSet.set(holder, ps)
+    }
   }
 
   return html`
@@ -166,6 +207,11 @@ export function MembersTab(): VNode {
                 ${members.map((member) => {
                   const busy = busyUserIds.has(member.userId)
                   const confirmingHere = confirming !== null && confirming.userId === member.userId ? confirming.action : null
+                  const attachedSet = member.role === 'player' ? undefined : holderToSet.get(member.userId)
+                  const rawSelected = selectedSetByUser[member.userId]
+                  const chosenSetId = (rawSelected !== undefined && permissionSets.some((ps) => ps.id === rawSelected))
+                    ? rawSelected
+                    : (permissionSets[0]?.id ?? '')
                   return html`
                     <li key=${member.userId} class="ap-acct-row ap-acct-row--col" data-member-id=${member.userId}>
                       <div class="ap-acct-row-split">
@@ -178,6 +224,20 @@ export function MembersTab(): VNode {
                             <span class=${`ap-badge ap-badge--${member.status === 'active' ? 'ok' : 'warn'}`} data-status=${member.status}>
                               ${STATUS_WORDS[member.status]}
                             </span>
+                            ${attachedSet && member.role === 'member' && html`
+                              <span class="ap-badge ap-badge--muted" data-member-permission-set=${attachedSet.id}>
+                                묶음: ${attachedSet.name}
+                              </span>
+                            `}
+                            ${attachedSet && member.role === 'admin' && html`
+                              <span
+                                class="ap-badge ap-badge--muted"
+                                data-member-permission-set=${attachedSet.id}
+                                title="관리자 동안에는 쓰지 않고, 관리자를 내리면 다시 적용돼요."
+                              >
+                                묶음: ${attachedSet.name} (관리자라 쓰지 않음)
+                              </span>
+                            `}
                             ${member.held.map((h) => html`
                               <span key=${h} class="ap-badge ap-badge--err" title="기록되지 않은 변경이에요. 같은 변경을 한 번 더 하면 끝나요.">보류: ${h}</span>
                             `)}
@@ -195,6 +255,49 @@ export function MembersTab(): VNode {
                           >
                             권한 보기
                           </button>
+                          ${attachedSet && (member.role === 'member' || member.role === 'admin') && html`
+                            <button
+                              type="button"
+                              class="btn-ghost"
+                              disabled=${busy}
+                              data-action="detach-permission-set"
+                              onClick=${() => {
+                                void runAction(member.userId, `권한 묶음 떼기 (${attachedSet.name})`, () => detachMemberPermissionSet(member.userId))
+                              }}
+                            >
+                              묶음 떼기
+                            </button>
+                          `}
+                          ${!attachedSet && member.role === 'member' && permissionSets.length > 0 && html`
+                            <select
+                              class="ap-input"
+                              aria-label="붙일 권한 묶음"
+                              data-action="select-permission-set"
+                              disabled=${busy}
+                              value=${chosenSetId}
+                              onChange=${(e: Event) => {
+                                const value = (e.currentTarget as HTMLSelectElement).value
+                                setSelectedSetByUser((prev) => ({ ...prev, [member.userId]: value }))
+                              }}
+                            >
+                              ${permissionSets.map((ps) => html`
+                                <option key=${ps.id} value=${ps.id}>${ps.name}</option>
+                              `)}
+                            </select>
+                            <button
+                              type="button"
+                              class="btn-ghost"
+                              disabled=${busy || chosenSetId.length === 0}
+                              data-action="attach-permission-set"
+                              onClick=${() => {
+                                const targetSet = permissionSets.find((ps) => ps.id === chosenSetId)
+                                const setName = targetSet ? targetSet.name : chosenSetId
+                                void runAction(member.userId, `권한 묶음 붙이기 (${setName})`, () => attachMemberPermissionSet(member.userId, chosenSetId))
+                              }}
+                            >
+                              묶음 붙이기
+                            </button>
+                          `}
                           ${member.status === 'active'
                             ? html`
                                 <button
@@ -257,7 +360,7 @@ export function MembersTab(): VNode {
                         </div>
                       </div>
 
-                      ${accessOpenFor === member.userId && html`<${MemberAccessPanel} userId=${member.userId} />`}
+                      ${accessOpenFor === member.userId && html`<${MemberAccessPanel} key=${`${member.userId}-${accessRefreshSeq}`} userId=${member.userId} />`}
 
                       ${confirmingHere === 'grant-admin' && html`
                         <div class="ap-inline-panel" data-testid="grant-admin-confirm">

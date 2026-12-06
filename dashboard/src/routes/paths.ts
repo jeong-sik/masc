@@ -32,6 +32,7 @@ export const ROUTE = {
   accountProfile: '/account/profile',
   accountPats: '/account/pats',
   accountMembers: '/account/members',
+  accountPermissionSets: '/account/permission-sets',
   accountInvites: '/account/invites',
   accountAllowlist: '/account/allowlist',
 } as const

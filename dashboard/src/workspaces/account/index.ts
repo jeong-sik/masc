@@ -27,10 +27,11 @@ import { AllowlistTab } from './allowlist-tab'
 import { InvitesTab } from './invites-tab'
 import { MembersTab } from './members-tab'
 import { PatsTab } from './pats-tab'
+import { PermissionSetsTab } from './permission-sets-tab'
 import { ProfileSessionsTab } from './profile-tab'
 import { ROUTE } from '../../routes/paths'
 
-const ADMIN_TABS = new Set(['members', 'invites', 'allowlist'])
+const ADMIN_TABS = new Set(['members', 'permission-sets', 'invites', 'allowlist'])
 
 function ProviderSeparationNote({ onNavigate }: { readonly onNavigate: (path: string) => void }): VNode {
   return html`
@@ -258,6 +259,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): VNode {
                 { id: 'profile', label: 'Profile & Sessions', requires: 'public' as const },
                 { id: 'pats', label: 'Personal Access Tokens', requires: 'member' as const },
                 { id: 'members', label: 'Members', requires: 'admin' as const },
+                { id: 'permission-sets', label: 'Permission Sets', requires: 'admin' as const },
                 { id: 'invites', label: 'Invites', requires: 'admin' as const },
                 { id: 'allowlist', label: 'Allowlist', requires: 'admin' as const },
               ]).map((tab) => {
@@ -309,7 +311,9 @@ export function AccountWorkspace(props: WorkspaceViewProps): VNode {
                 ? html`<${PatsTab} key=${epoch} />`
                 : activeTab === 'members'
                   ? html`<${MembersTab} key=${epoch} />`
-                  : activeTab === 'invites'
+                  : activeTab === 'permission-sets'
+                    ? html`<${PermissionSetsTab} key=${epoch} />`
+                    : activeTab === 'invites'
                     ? html`<${InvitesTab} key=${epoch} />`
                     : activeTab === 'allowlist'
                       ? html`<${AllowlistTab} key=${epoch} />`

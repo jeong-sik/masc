@@ -21,10 +21,10 @@
  *   audio, and no waveform is drawn for them.
  * - stored bytes: `GET /api/v1/artifact-bytes/<sha256>`, which needs admin.
  *
- * Single-user installations only. The multi-account dashboard does not serve
- * the artifact route, and its CSP (`default-src 'none'`, `media-src 'self'
- * blob:`) blocks both external media and the YouTube iframe, so there the
- * card says it cannot play.
+ * Authenticated member workspaces only (`canAccessMemberWorkspace`). Stored
+ * artifact bytes require admin access (`GET /api/v1/artifact-bytes/<sha256>`),
+ * and strict CSP policies may still restrict external media or YouTube iframes,
+ * in which case the card explains why playback is unavailable.
  */
 
 import { html } from 'htm/preact'

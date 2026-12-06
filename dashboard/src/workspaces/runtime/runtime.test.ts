@@ -3034,17 +3034,17 @@ describe('workspaces/runtime', () => {
       expect(form.isConnected).toBe(false)
     }
 
-    // Single-user credential save MUST NOT fabricate source_revision: 'latest' when config/raw lacks revision
+    // Admin credential save MUST NOT fabricate source_revision: 'latest' when config/raw lacks revision
     resetAuthStateForTests()
     authSession.value = makeSignedInSession({ role: 'admin' })
     resourceCache.clearAll()
-    const singleUserPosts: string[] = []
+    const adminPosts: string[] = []
     let hostInventoryRead = false
     let hostRawConfigRead = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (init?.method === 'POST') {
-        singleUserPosts.push(url)
+        adminPosts.push(url)
         return jsonResponse({ ok: true })
       }
       if (url.startsWith('/api/v1/runtime/config/raw')) {
@@ -3088,7 +3088,7 @@ describe('workspaces/runtime', () => {
       return f!
     })
     const pw2 = form2.querySelector('input[type="password"]') as HTMLInputElement
-    pw2.value = 'sk-single-user'
+    pw2.value = 'sk-admin-test'
     pw2.dispatchEvent(new Event('input', { bubbles: true }))
     await flushUi(10)
     form2.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
@@ -3096,7 +3096,7 @@ describe('workspaces/runtime', () => {
       expect(container.textContent).toContain('source_revision')
     })
 
-    expect(singleUserPosts).toEqual([])
+    expect(adminPosts).toEqual([])
   })
 
   it('submits Lane-Addon asks to POST /api/v1/lane-addons/ask-answer with exact {declaration_id,ask_id,answers} and enforces resolveWorkspaceUrl + sessionEpoch on openViewSseStream', async () => {
@@ -4157,7 +4157,7 @@ describe('workspaces/runtime', () => {
     render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await flushUi(30)
 
-    // Multi-account worker never hits single-user setup/inventory or runtime/config/raw
+    // Worker never hits admin-only setup/inventory or runtime/config/raw
     expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(false)
     expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(false)
 

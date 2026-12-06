@@ -1317,7 +1317,7 @@ export function decodeMultiAccountIntegrations(raw: unknown): MultiAccountIntegr
   })
   return { ...(rec as unknown as MultiAccountIntegrationsResponse), integrations }
 }
-// ── Single-user view SSE ──
+// ── View SSE ──
 
 function waitForSseRetry(attempt: number, serverFloorMs: number | null, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) return Promise.resolve(false)

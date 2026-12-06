@@ -5,8 +5,8 @@
  * - On expand (or explicit refresh), queries the 5 bridged read-only observability
  *   endpoints (`dashboard/bootstrap`, `dashboard/execution-trust`,
  *   `dashboard/execution/publication`, `dashboard/telemetry/summary`,
- *   `dashboard/telemetry?n=20`) — live on both single-user and multi-account
- *   servers (`0x 404` / `0x 403`).
+ *   `dashboard/telemetry?n=20`) — live on authenticated workspace servers
+ *   (`0x 404` / `0x 403`).
  * - Isolates per-source failures via `Promise.allSettled` and fences responses
  *   with `sessionEpoch` + `AbortController`.
  */

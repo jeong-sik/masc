@@ -81,7 +81,7 @@ describe('PulseObservabilityPanel', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('loads all 5 bridged observability endpoints on expand in single-user mode and opens inspector', async () => {
+  it('loads all 5 bridged observability endpoints on expand for an authenticated session and opens inspector', async () => {
     const fetchMock = vi.fn(makeDefaultHandler())
     vi.stubGlobal('fetch', fetchMock)
     const inspected: WorkspaceInspectPayload[] = []

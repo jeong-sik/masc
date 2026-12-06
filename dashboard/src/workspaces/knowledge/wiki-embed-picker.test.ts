@@ -132,7 +132,7 @@ describe('WikiEmbedPicker', () => {
     expect(container.querySelector('[data-testid="wiki-embed-picker-popover"]')).toBeNull()
   })
 
-  it('lazily loads published artifacts for single-user admin and inserts ![[artifact:<id>]]', async () => {
+  it('lazily loads published artifacts for an admin session and inserts ![[artifact:<id>]]', async () => {
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       expect(String(input)).toBe('/api/v1/published-artifacts')
       return jsonResponse({

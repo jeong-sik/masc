@@ -393,7 +393,7 @@ describe('workspaces/settings', () => {
     expect(matchCanonicalCategoryId({ id: 'memory_knowledge', title: '메모리', field_count: 0, fields: [] })).toBe('board_memory_candle')
   })
 
-  it('hides single-user-only Export World Config in multi_account admin and skips all schema reads for non-admin workers', async () => {
+  it('renders Export World Config for admin sessions and skips all schema reads for non-admin sessions', async () => {
     const seenUrls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)

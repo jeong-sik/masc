@@ -124,29 +124,140 @@ let clear_hooks () =
       span_wrapper = identity_span_wrapper;
     }
 
+let outcome_to_law : Dispatch_outcome.t -> Tool_dispatch_laws.dispatch_outcome = function
+  | Dispatch_outcome.Handled -> Tool_dispatch_laws.Outcome_handled
+  | Dispatch_outcome.No_handler -> Tool_dispatch_laws.Outcome_no_handler
+;;
+
+let outcome_of_law : Tool_dispatch_laws.dispatch_outcome -> Dispatch_outcome.t = function
+  | Tool_dispatch_laws.Outcome_handled -> Dispatch_outcome.Handled
+  | Tool_dispatch_laws.Outcome_no_handler -> Dispatch_outcome.No_handler
+;;
+
+let surface_label_of_law : Tool_dispatch_laws.tool_surface -> string = function
+  | Tool_dispatch_laws.Surface_mcp -> "mcp"
+  | Tool_dispatch_laws.Surface_keeper -> "keeper"
+  | Tool_dispatch_laws.Surface_internal -> "internal"
+;;
+
+let law_of_surface_label_exn : string -> Tool_dispatch_laws.tool_surface = function
+  | "mcp" -> Tool_dispatch_laws.Surface_mcp
+  | "keeper" -> Tool_dispatch_laws.Surface_keeper
+  | "internal" -> Tool_dispatch_laws.Surface_internal
+  | other -> invalid_arg ("unknown tool surface label: " ^ other)
+;;
+
+let decision_of_pre_hook_action = function
+  | Pass -> Tool_dispatch_laws.Hook_pass
+  | Proceed new_args -> Tool_dispatch_laws.Hook_proceed new_args
+  | Reject result -> Tool_dispatch_laws.Hook_reject result
+;;
+
+let pre_hook_action_of_decision = function
+  | Tool_dispatch_laws.Hook_pass -> Pass
+  | Tool_dispatch_laws.Hook_proceed new_args -> Proceed new_args
+  | Tool_dispatch_laws.Hook_reject result -> Reject result
+;;
+
+let same_decision d1 d2 =
+  match d1 with
+  | Tool_dispatch_laws.Hook_pass ->
+    (match d2 with
+     | Tool_dispatch_laws.Hook_pass -> true
+     | Tool_dispatch_laws.Hook_proceed _ | Tool_dispatch_laws.Hook_reject _ -> false)
+  | Tool_dispatch_laws.Hook_proceed a1 ->
+    (match d2 with
+     | Tool_dispatch_laws.Hook_proceed a2 -> a1 == a2
+     | Tool_dispatch_laws.Hook_pass | Tool_dispatch_laws.Hook_reject _ -> false)
+  | Tool_dispatch_laws.Hook_reject r1 ->
+    (match d2 with
+     | Tool_dispatch_laws.Hook_reject r2 -> r1 == r2
+     | Tool_dispatch_laws.Hook_pass | Tool_dispatch_laws.Hook_proceed _ -> false)
+;;
+
+let same_action a1 a2 =
+  match a1 with
+  | Pass ->
+    (match a2 with
+     | Pass -> true
+     | Proceed _ | Reject _ -> false)
+  | Proceed x1 ->
+    (match a2 with
+     | Proceed x2 -> x1 == x2
+     | Pass | Reject _ -> false)
+  | Reject r1 ->
+    (match a2 with
+     | Reject r2 -> r1 == r2
+     | Pass | Proceed _ -> false)
+;;
+
+let () =
+  assert (
+    List.for_all
+      (fun arm -> Dispatch_outcome.equal (outcome_of_law (outcome_to_law arm)) arm)
+      Dispatch_outcome.all_arms);
+  assert (
+    List.for_all
+      (fun law -> outcome_to_law (outcome_of_law law) = law)
+      Tool_dispatch_laws.all_dispatch_outcomes);
+  assert (
+    List.for_all
+      (fun s -> law_of_surface_label_exn (surface_label_of_law s) = s)
+      Tool_dispatch_laws.all_tool_surfaces);
+  assert (
+    List.for_all
+      (fun lbl -> surface_label_of_law (law_of_surface_label_exn lbl) = lbl)
+      [ "mcp"; "keeper"; "internal" ]);
+  let probe_arg = `String "probe" in
+  let probe_err : Tool_result.result =
+    Tool_result.Failed
+      Tool_result.
+        { effect_disposition = Proven_pre_effect
+        ; class_ = Policy_rejection
+        ; message = ""
+        ; data_source = Message_as_data
+        ; metadata = None
+        ; tool_name = ""
+        ; duration_ms = 0.0
+        }
+  in
+  let sample_decisions =
+    Tool_dispatch_laws.sample_pre_hook_decisions probe_arg probe_err
+  in
+  assert (
+    List.for_all
+      (fun d -> same_decision (decision_of_pre_hook_action (pre_hook_action_of_decision d)) d)
+      sample_decisions);
+  assert (
+    List.for_all
+      (fun a -> same_action (pre_hook_action_of_decision (decision_of_pre_hook_action a)) a)
+      [ Pass; Proceed probe_arg; Reject probe_err ])
+;;
+
 let surface_of_tool_name name =
   let name = String.lowercase_ascii (String.trim name) in
-  if String.starts_with ~prefix:"masc_" name
-     || Tool_transport_prefix.has name
-  then "mcp"
-  else if String.starts_with ~prefix:"keeper_" name
-  then "keeper"
-  else "internal"
+  let has_masc_or_transport_prefix =
+    String.starts_with ~prefix:"masc_" name
+    || Tool_transport_prefix.has name
+  in
+  let has_keeper_prefix = String.starts_with ~prefix:"keeper_" name in
+  surface_label_of_law
+    (Tool_dispatch_laws.classify_tool_surface
+       has_masc_or_transport_prefix
+       has_keeper_prefix)
 ;;
+
+let eval_pre_hook ~schema ~name hook current_args =
+  decision_of_pre_hook_action (hook ~schema ~name ~args:current_args)
 
 (** Run pre-hooks in order, threading coerced args through the chain.
     First [Reject] wins (short-circuit). [Proceed] replaces args for
     subsequent hooks and the final handler. *)
 let run_pre_hook_chain hooks ~schema ~name ~args =
-  let rec go current_args = function
-    | [] -> (None, current_args)
-    | hook :: rest ->
-      (match hook ~schema ~name ~args:current_args with
-       | Reject result -> (Some result, current_args)
-       | Proceed new_args -> go new_args rest
-       | Pass -> go current_args rest)
-  in
-  go args hooks
+  Tool_dispatch_laws.run_pre_hook_chain
+    (eval_pre_hook ~schema ~name)
+    args
+    hooks
 
 let run_pre_hooks ~schema ~name ~args =
   run_pre_hook_chain (Atomic.get hook_snapshot).pre_hooks ~schema ~name ~args
@@ -195,23 +306,27 @@ let dispatch_with_handler ~name ~schema ~surface ~args handler =
       ~tool_name:name
       ~surface
       (fun _trace_id_thunk ->
-      let r =
-        match run_pre_hook_chain hooks.pre_hooks ~schema ~name ~args with
-        | (Some _ as blocked, _) -> blocked
-        | (None, coerced_args) ->
-          (match handler with
-           | Some handler ->
-             let start_time = Tool_timing.start () in
-             (try Some (handler ~name ~args:coerced_args)
-              with
-              | Eio.Cancel.Cancelled _ as e -> raise e
-              | exn -> Some (Tool_result.make_err_of_exn ~tool_name:name ~start_time exn))
-           | None -> None)
+      let wrapped_handler =
+        Option.map
+          (fun h coerced_args ->
+            let start_time = Tool_timing.start () in
+            try h ~name ~args:coerced_args
+            with
+            | Eio.Cancel.Cancelled _ as e -> raise e
+            | exn -> Tool_result.make_err_of_exn ~tool_name:name ~start_time exn)
+          handler
+      in
+      let r, law_outcome =
+        Tool_dispatch_laws.execute_dispatch_core
+          (eval_pre_hook ~schema ~name)
+          hooks.pre_hooks
+          args
+          wrapped_handler
       in
       (* Finalization is done inline because [Tool_dispatch] cannot depend on
          [Tool_dispatch_emit] without creating a dependency cycle.  Observers
          receive the exact handler result and cannot mutate it. *)
-      let typed_outcome = Dispatch_outcome.of_result_option r in
+      let typed_outcome = outcome_of_law law_outcome in
       notify_dispatch_observers hooks.dispatch_observers typed_outcome r;
       r, Dispatch_outcome.to_string typed_outcome)
   in

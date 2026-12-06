@@ -3672,7 +3672,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
       <div class="kp-chat-main">
         <div class="kp-chat-toolbar">
           <div class="kp-pill-row">
-            <span class="kp-pill" data-tone="info">Origin_bare · AG-UI SSE</span>
+            <span class="kp-pill" data-tone="info" title="Origin_bare · AG-UI SSE">실시간 대화</span>
             <${PopoverMenu}
               triggerLabel=${`표시 ▾`}
               triggerClassName="btn-ghost kp-toggle-btn"

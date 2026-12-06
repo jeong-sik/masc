@@ -3090,13 +3090,13 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     select.value = 'autonomous'
     fireEvent(select, new Event('change', { bubbles: true }))
 
-    fireEvent.click(cfg.getByRole('button', { name: 'Dry-Run Unified Diff 미리보기' }))
+    fireEvent.click(cfg.getByRole('button', { name: '변경분 Diff 미리보기' }))
     await waitFor(() => {
       expect(cfg.container.textContent).toContain('reload_scope: next_turn')
       expect(cfg.container.textContent).toContain('+activation_mode = "autonomous"')
     })
 
-    fireEvent.click(cfg.getByRole('button', { name: 'CAS 설정 적용 (expected_sha256)' }))
+    fireEvent.click(cfg.getByRole('button', { name: '설정 적용' }))
     await waitFor(() => {
       expect(cfg.container.querySelector('[data-cas-conflict="true"]')).toBeTruthy()
     })
@@ -4701,9 +4701,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       select.value = 'autonomous'
       fireEvent(select, new Event('change', { bubbles: true }))
       await waitFor(() => {
-        expect((cfg.getByRole('button', { name: 'CAS 설정 적용 (expected_sha256)' }) as HTMLButtonElement).disabled).toBe(false)
+        expect((cfg.getByRole('button', { name: '설정 적용' }) as HTMLButtonElement).disabled).toBe(false)
       })
-      fireEvent.click(cfg.getByRole('button', { name: 'CAS 설정 적용 (expected_sha256)' }))
+      fireEvent.click(cfg.getByRole('button', { name: '설정 적용' }))
       await waitFor(() => expect(cfg.container.textContent).toContain('sha-3'))
       expect(schemaCalls).toBe(3)
       expect(cfg.getByRole('tab', { name: /Autonomy/ }).getAttribute('aria-selected')).toBe('true')

@@ -772,9 +772,10 @@
   min-width: 0;
 }
 
-/* A named route already exposes these tabs in the app shell. On the
-   desktop list route the default detail still needs its own navigation. */
-[data-keeper-pane="detail"] .kp-tabs {
+/* A named route already exposes the hero entity tabs in the app shell. On the
+   desktop list route the default detail still needs its own navigation. Keep
+   section-level `.kp-tabs` (such as Config category tabs) visible. */
+[data-keeper-pane="detail"] .kp-hero > .kp-tabs {
   display: none;
 }
 
@@ -880,6 +881,15 @@
   border-bottom: 1px solid var(--line-1);
   background: var(--bg-1);
   min-width: 0;
+}
+
+.kp-chat-toolbar .kp-pill,
+.kp-chat-toolbar .btn-ghost,
+.kp-chat-toolbar .btn-ghost.kp-toggle-btn {
+  height: 28px;
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
 }
 
 .kp-chat-stage {

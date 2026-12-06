@@ -311,9 +311,7 @@ let get_switch_opt () =
     | Eio.Cancel.Cancelled _ as e -> raise e
     | _ -> None
   in
-  match from_fiber with
-  | Some _ as some_sw -> some_sw
-  | None -> get_root_switch_opt ()
+  Runtime_concurrency_laws.resolve_switch_lazy from_fiber get_root_switch_opt
 
 let get_clock () : (float Eio.Time.clock_ty Eio.Resource.t, string) result =
   match Atomic.get current_clock with

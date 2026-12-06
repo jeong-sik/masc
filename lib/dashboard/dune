@@ -55,7 +55,8 @@
   masc.config
   masc.dashboard_utils
   masc.activity_graph
-  masc.prompt_registry)
+  masc.prompt_registry
+  masc.runtime_concurrency_laws)
  (preprocess
   (pps ppx_deriving.eq))
  (instrumentation

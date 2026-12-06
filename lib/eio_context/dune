@@ -9,4 +9,4 @@
  ; Warning 4 (fragile pattern match), 33 (unused open) and 37 (unused constructor) on.
  (flags
   (:standard -w +4 -w +33 -w +37))
- (libraries eio eio.unix uri ca-certs tls tls-eio domain-name masc.crypto_rng))
+ (libraries eio eio.unix uri ca-certs tls tls-eio domain-name masc.crypto_rng masc.runtime_concurrency_laws))

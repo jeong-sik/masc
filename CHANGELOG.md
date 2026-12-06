@@ -11,6 +11,8 @@
 
 - A tool declaration under `config/tools` now refuses arguments it does not name unless it sets `additional_properties = true`. The default closes the top level (also a declaration with no `params`), each of `[keeper_projection]` and `[agent_core_projection]`, and every nested object or array element that declares `params`; a nested object or element without `params` stays unconstrained. A caller that sends an undeclared key, such as a `Write` call with `mode`, now gets a refusal instead of a call that succeeds with the key ignored: at the top level the refusal names the accepted fields, inside a nested object it names the fields that object declares, and a declaration with no `params` refuses any argument. The undeclared aliases `sort` (`masc_board_list`), `judgement` (`masc_board_post`) and `user` (`masc_board_reaction`) are refused the same way; send `sort_by`, `judgment` and `user_id`. A Keeper that sends a Board identity field the server fills in is refused the same way (#57546).
 - The Candle shop card hangs the shopkeeper's portrait on a wall above the receipt drawer and introduces the shopkeeper beside it; the shop facts sit under the counter (#57177).
+- The defaults of the MCP session age and SSE grace period, the voice bridge request and test tone timeouts, and the startup watchdog limit come from the runtime.toml this build carries instead of values in code; a build whose file lacks one reports an error. The values are unchanged. The session and voice values are read when they are used, so a value in the workspace runtime.toml reaches them; before, they were fixed when the process started (#57526, #57307).
+- The settings surface lists the five values. The session pair has a new `session` category and the voice pair a new `voice` category (#57526).
 
 ### Fixed
 
@@ -31,6 +33,7 @@
 - Restore hidden Keepers Config category tabs, align Keeper Chat toolbar controls and labels, layer Add-on rack SVG cables behind cards when unlit, and abbreviate raw UUIDs and host directory paths with full tooltips (#57558).
 - `Pages.summaries` 가 kinds 필터링을 하려고 모든 page 파일을 `Blobs.read` 로 통째로 읽던 것을, 파일 앞부분에서 request 만 꺼내는 `Blobs.peek_request` 로 바꿔서 커서를 찾을 때 file 읽기 page 의 본문을 열지 않아요. operator-quiz 0.2.6 / operator-lesson 0.1.6 이미지와 가이드 태그를 갱신해요 (#57560).
 - Close `translate_write_file` to declared `Write` fields (`file_path`, `cwd`, `content`, `endpoint`), omit `crossfade_from` when a Cubase crossfade slot is not listed instead of emitting `-1`, validate `scripts/install-music-studio-lane.py --write` declarations before publishing a package directory, and remove stale comments from `#57529` and `#57533` (#57563).
+- 로컬 빌드 설치가 깔려 있던 Music 동반 프로그램도 같은 체크아웃으로 다시 깔아요 (#57562).
 
 ### Documentation
 
@@ -42,6 +45,11 @@
 - 서버 상태 직교 합성 FSM(`Lifecycle × LazyTaskQueue × Readiness`)과 `ServerState` 안전성·유한 종료 도달 성질을 Rocq(`proofs/server_state_product/ServerStateProductLaws.v`, 닫힌 정리 15개)으로 증명하고, 제로-의존성 OCaml 모듈 `lib/server_state_product_laws/`로 추출합니다 (#57552).
 - `Server_state_product`의 전이·교차 차원 불변식·`derive_phase`를 Rocq 추출 `Server_state_product_laws`로 위임하고, 중복된 `specs/server-state/ServerState.{tla,cfg,-buggy.cfg}` 디렉터리 전체를 제거합니다 (#57553).
 - `ChatOperationReducerLaws.v`(2-Keeper / 3-연산 fleet, 15 → 17)와 `KeeperHeartbeatLaws.v`(무한 `nat` 이벤트 큐 및 무한 fleet 싱글 플라이트, 15 → 19)에 Rocq 증명을 추가하고, 중복된 TLA+ 명세 3종(`KeeperOwnerOperation`, `KeeperEventQueue`, `KeeperTurnSingleFlight`) 9개 파일을 제거합니다 (#57554).
+- Full-mode test runs reach each test from one shard target: a name from `test/dune` becomes `@@test/runtest-<name>`, which builds that directory only, and a directory target under an earlier listed directory is left out. A test that failed in one shard is no longer run again by a later shard after its executable was removed. Each shard's dune output now follows its header in the uploaded log, the keep list reads dotted executable names whole, and a keep list that cannot be read removes nothing (#57565).
+
+### Upgrade notes
+
+- The server no longer reads `MASC_SESSION_MAX_AGE_SEC`, `MASC_SESSION_SSE_GRACE_PERIOD_SEC`, `VOICE_HTTP_REQUEST_TIMEOUT_SEC`, `VOICE_AUDIO_TEST_TONE_TIMEOUT_SEC` and `MASC_STARTUP_STALL_SEC`. Set `[session] max_age_sec` and `sse_grace_period_sec`, `[voice_bridge] http_request_timeout_sec` and `audio_test_tone_timeout_sec`, and `[bootstrap] startup_stall_sec` in the workspace runtime.toml instead (#57526, #57307).
 
 ## [0.83.47] - 2026-12-06
 

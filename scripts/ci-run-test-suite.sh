@@ -358,8 +358,59 @@ run_suite_under_deadline() {
 # 44883154772), because each suite links the whole library closure and the
 # binary keeps its debug sections (about 110MiB each). A sharded run builds and
 # runs one slice at a time and removes the slice's executables before the next
-# one builds, so the peak is one slice, not the whole tree. `SUITE_SHARD_COUNT=1`
-# (the default) keeps the single `@runtest` build exactly as before.
+# one builds, so the peak holds one slice of executables, not all of them.
+# `SUITE_SHARD_COUNT=1` (the default) keeps the single `@runtest` build exactly
+# as before.
+#
+# Only executables are removed, and only those no dune file names. Dune 3.23 and
+# later decide a rule is up to date from the target digests in `_build/.db`
+# without looking at the disk (dune PR 13875), so a file removed behind dune's
+# back stays "built" for every later dune process. Removing the whole
+# `_build/default/test` made the next shards compile against a missing
+# `Dune__exe` alias module and missing `test/deps` libraries (#57524). An
+# executable is removed once the shard holding its own `runtest-<name>` alias
+# has run. A recursive `@<dir>/runtest` and its child directory's target can
+# sit in different shards (`test/masc_tui_v2`, `test/agui_schema`): a test that
+# passed is a recorded result there and does not run again, but one that failed
+# runs again and also reports its removed executable as missing. One that a
+# dune file names (`%{exe:x.exe}`, `%{dep:x.exe}`, `(deps x.exe)`) can be run by
+# a later shard, so it stays.
+dune_named_executables() {
+  grep -rhoE '[A-Za-z0-9_-]+\.exe' --include=dune --include='*.inc' \
+    --exclude-dir=_build --exclude-dir=node_modules --exclude-dir=.git \
+    "$repo_root" 2>/dev/null | sort -u
+}
+
+remove_shard_executables() {
+  local test_build="$repo_root/_build/default/test"
+  local doomed="$tmp/test-suite-executables-to-remove.txt"
+  local used_before used_after
+  [ -d "$test_build" ] || return 0
+  if [ "$keep_list_listed" != yes ]; then
+    echo "[test-suite] WARN - ${shard_tag}: the executables dune files name were not listed, so no test executable is removed"
+    return 0
+  fi
+  used_before=$(df -BM --output=used / | tail -1 | tr -dc '0-9')
+  # awk reads the whole listing, so a closed pipe cannot hide behind pipefail.
+  if ! find "$test_build" -type f -name '*.exe' -printf '%f\t%s\t%p\n' \
+    | awk -F '\t' -v kept_file="$kept_executables_file" -v out="$doomed" -v tag="$shard_tag" '
+        BEGIN { while ((getline name < kept_file) > 0) kept[name] = 1; printf "" > out }
+        ($1 in kept) { kept_count++; next }
+        { print $3 > out; removed_count++; bytes += $2 }
+        END {
+          printf "[test-suite] %s: removing %d test executable(s) with %d MiB of file size; keeping %d that a dune file names\n",
+            tag, removed_count, bytes / 1048576, kept_count
+        }'; then
+    echo "[test-suite] WARN - ${shard_tag}: listing the test executables failed; the ones listed are removed, the rest stay on disk"
+  fi
+  if ! xargs -r -d '\n' rm -f -- < "$doomed"; then
+    echo "[test-suite] WARN - ${shard_tag}: removing the test executables failed; they stay on disk"
+  fi
+  rm -f "$doomed"
+  # File size is not freed space: a file with another hard link keeps its blocks.
+  used_after=$(df -BM --output=used / | tail -1 | tr -dc '0-9')
+  echo "[test-suite] ${shard_tag}: disk used ${used_before} MiB before the removal, ${used_after} MiB after"
+}
 # Every target the bare `@runtest` would run, one per line, so a sharded run
 # covers the same set. `dune build @runtest` is recursive, so the list has two
 # shapes:
@@ -557,6 +608,14 @@ if [ "$shard_count" -gt 1 ]; then
   # uploaded log is rebuilt at the end in shard order, so a failure in shard 2
   # is still readable after shard 7 ran.
   : > "$log"
+  kept_executables_file="$tmp/test-suite-kept-executables.txt"
+  # grep finding no name or failing leaves the list empty; removing against an
+  # empty list would delete executables a later shard runs.
+  if dune_named_executables > "$kept_executables_file"; then
+    keep_list_listed=yes
+  else
+    keep_list_listed=no
+  fi
   for idx in $shard_indexes; do
     targets="$(shard_aliases "$shard_count" "$idx")"
     shard_size="$(printf '%s\n' "$targets" | grep -c . || true)"
@@ -564,7 +623,7 @@ if [ "$shard_count" -gt 1 ]; then
     active_log="$tmp/test-suite.shard-${idx}.log"
     shard_tag="shard ${idx}/${shard_count}"
     # Each shard starts its band state over: the previous shard's crossings were
-    # observed against a tree this shard has since deleted.
+    # observed before that shard's executables were removed.
     disk_bands_seen=" "
     trace="$tmp/test-suite-trace.shard-${idx}.csexp"
     shard_traces="$shard_traces $trace"
@@ -586,8 +645,9 @@ if [ "$shard_count" -gt 1 ]; then
     } >> "$log"
     # Drop this slice's executables before the next slice links its own: the
     # disk evidence of the band is already streamed, and the run's log and
-    # trace stay in place.
-    rm -rf "$repo_root/_build/default/test"
+    # trace stay in place. Libraries, module objects and the executables a dune
+    # file names stay, because a later shard's dune still counts them as built.
+    remove_shard_executables
   done
   # One timing summary for the whole sharded run: the summary parser reads a
   # stream of records, so the shard traces are concatenated in shard order.

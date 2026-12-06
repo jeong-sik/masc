@@ -1,9 +1,10 @@
 import { html } from 'htm/preact'
 import { fireEvent, render, waitFor, within } from '@testing-library/preact'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
+import type { AutomaticMemoryDigest, ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import { KeeperInputPartContent } from './keeper-input-part-content'
 import { KeeperProviderInputParts } from './keeper-provider-input-parts'
+import { KeeperAutomaticMemoryFormation } from './keeper-reply-memory-formation'
 
 const firstSeen = '2026-12-01T08:20:14Z'
 const lastSeen = '2026-12-03T12:34:56Z'
@@ -57,6 +58,32 @@ function formationResponse(overrides: Record<string, unknown> = {}) {
     ],
     ...overrides,
   })
+}
+
+const automaticDigest: AutomaticMemoryDigest = {
+  partIndex: 1,
+  snapshotRevision: 17,
+  facts: [
+    { memoryId, factVersion },
+    { memoryId: 'sha256:' + 'c'.repeat(64), factVersion: 'sha256:' + 'd'.repeat(64) },
+  ],
+}
+const automaticClaim = '캡처 당시 공차는 9121µs였습니다.'
+
+function automaticFormationPayload() {
+  return {
+    schema: 'masc.reply-automatic-memory-formation.v1',
+    turn_ref: capturedReply.turnRef,
+    part_index: automaticDigest.partIndex,
+    snapshot_revision: automaticDigest.snapshotRevision,
+    facts: automaticDigest.facts.map((fact, index) => ({
+      memory_id: fact.memoryId,
+      fact_version: fact.factVersion,
+      claim: index === 0 ? automaticClaim : null,
+      status: index === 0 ? 'partial' : 'unavailable',
+      events: index === 0 ? [{ kind: 'revised', at_unix: Date.parse(revisedAt) / 1000, turn_refs: ['trace#31'] }] : [],
+    })),
+  }
 }
 
 afterEach(() => vi.unstubAllGlobals())
@@ -199,5 +226,108 @@ describe('captured memory input evidence', () => {
     await waitFor(() => expect(formationSignal).not.toBeNull())
     part.open = false
     await waitFor(() => expect(formationSignal?.aborted).toBe(true))
+  })
+})
+
+describe('automatic memory formation in a captured reply', () => {
+  it('opens a single ordered batch with claims, availability, and exact source turns', async () => {
+    const onOpenSourceTurn = vi.fn()
+    const fetchBatch = vi.fn<(input: string) => Promise<Response>>()
+      .mockImplementation(async () => Response.json(automaticFormationPayload()))
+    vi.stubGlobal('fetch', fetchBatch)
+    const view = render(html`<${KeeperAutomaticMemoryFormation}
+      capturedReply=${{ ...capturedReply, onOpenSourceTurn }} digest=${automaticDigest}
+    />`)
+
+    const disclosure = view.getByRole('button', { name: '형성 기록' })
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false')
+    expect(fetchBatch).not.toHaveBeenCalled()
+    fireEvent.click(disclosure)
+    const batch = await view.findByRole('list', { name: '자동 기억의 형성 기록' })
+    const [first, second] = Array.from(batch.children) as HTMLLIElement[]
+    expect(within(first!).getByText(automaticClaim)).toBeTruthy()
+    expect(within(first!).getByText('형성 기록을 모두 확인할 수 없어요.')).toBeTruthy()
+    expect(within(first!).getByText('기억을 정정')).toBeTruthy()
+    expect(within(second!).getByText('내용을 확인할 수 없는 기억')).toBeTruthy()
+    expect(within(second!).getByText('이 기억의 형성 기록을 확인할 수 없어요.')).toBeTruthy()
+    expect(within(second!).queryByRole('button', { name: '근거 대화' })).toBeNull()
+    expect(batch.textContent).not.toContain(memoryId)
+    expect(batch.textContent).not.toContain(factVersion)
+    fireEvent.click(within(first!).getByRole('button', { name: '근거 대화' }))
+    expect(onOpenSourceTurn).toHaveBeenCalledExactlyOnceWith('trace#31')
+    expect(fetchBatch).toHaveBeenCalledTimes(1)
+    const url = new URL(fetchBatch.mock.calls[0]![0], 'http://localhost')
+    expect(url.pathname).toBe('/api/v1/keepers/test-keeper/provider-input/memory-formation')
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      origin: 'automatic_digest', turn_ref: capturedReply.turnRef, index: '1',
+    })
+  })
+
+  const batch = automaticFormationPayload()
+  it.each([
+    ['a different turn', { turn_ref: 'trace#49' }],
+    ['a different captured part', { part_index: 2 }],
+    ['a different snapshot revision', { snapshot_revision: 18 }],
+    ['an incomplete batch', { facts: batch.facts.slice(1) }],
+    ['reordered facts', { facts: [...batch.facts].reverse() }],
+    ['a different fact version', {
+      facts: [{ ...batch.facts[0], fact_version: 'sha256:' + 'e'.repeat(64) }, batch.facts[1]],
+    }],
+  ])('rejects automatic formation for %s before rendering any claim', async (_label, overrides) => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...batch, ...overrides })))
+    const view = render(html`<${KeeperAutomaticMemoryFormation} capturedReply=${capturedReply} digest=${automaticDigest} />`)
+    fireEvent.click(view.getByRole('button', { name: '형성 기록' }))
+    expect((await view.findByRole('alert')).textContent).toBe('형성 기록을 읽지 못했어요.')
+    expect(view.queryByText(automaticClaim)).toBeNull()
+    expect(view.queryByRole('list', { name: '자동 기억의 형성 기록' })).toBeNull()
+  })
+
+  it('aborts the batch when its disclosure or captured input closes', async () => {
+    const text = JSON.stringify({ role: 'user', content_blocks: [{ type: 'text', text: '자동으로 준비된 컨텍스트' }] })
+    const part: ProviderInputPart = {
+      kind: 'message', index: automaticDigest.partIndex, role: 'user',
+      bytes: new TextEncoder().encode(text).length, sha256: 'b'.repeat(64),
+    }
+    const snapshot: ProviderInputSnapshot = {
+      ...capturedReply, traceId: 'trace', absoluteTurn: 48, runtimeProfile: 'local', capturedAt: 1800000200,
+      wire: {
+        phase: 'Pre_dispatch_serialization', captureId: null, provider: 'ollama', model: 'model',
+        httpCodec: 'chat', stream: false, bodyBytes: part.bytes, bodySha256: 'c'.repeat(64),
+      },
+      parts: [{ kind: 'system_prompt', index: 0, bytes: 4, sha256: 'd'.repeat(64) }, part],
+      replyRequest: { nodeId: 'provider-48' }, automaticMemoryDigest: automaticDigest,
+    }
+    const signals: AbortSignal[] = []
+    const request = vi.fn(async (input: string, init?: RequestInit) => {
+      if (input.includes('/memory-formation?')) {
+        const signal = init?.signal
+        if (!signal) throw new Error('formation request missing AbortSignal')
+        signals.push(signal)
+        return new Promise<Response>((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+        })
+      }
+      return Response.json({
+        dashboard_surface: '/api/v1/keepers/:name/provider-input/part', schema: 'masc.provider-input-part.v1',
+        keeper: capturedReply.keeper, turn_ref: capturedReply.turnRef, part, text,
+      })
+    })
+    vi.stubGlobal('fetch', request)
+    const view = render(html`<${KeeperProviderInputParts} snapshot=${snapshot} showReplyEvidence=${true} />`)
+
+    expect(request).not.toHaveBeenCalled()
+    const capturedInput = view.getAllByTestId('keeper-prompt-part')[1] as HTMLDetailsElement
+    capturedInput.open = true
+    const disclosure = await within(capturedInput).findByRole('button', { name: '형성 기록' })
+    expect(request).toHaveBeenCalledTimes(1)
+    fireEvent.click(disclosure)
+    await waitFor(() => expect(signals).toHaveLength(1))
+    fireEvent.click(disclosure)
+    await waitFor(() => expect(signals[0]?.aborted).toBe(true))
+    fireEvent.click(disclosure)
+    await waitFor(() => expect(signals).toHaveLength(2))
+    capturedInput.open = false
+    await waitFor(() => expect(signals[1]?.aborted).toBe(true))
+    expect(within(capturedInput).queryByRole('button', { name: '형성 기록' })).toBeNull()
   })
 })

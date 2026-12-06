@@ -20,7 +20,7 @@ export type ProviderInputPart =
   | { kind: 'message'; role: string; index: number; bytes: number; sha256: string }
   | { kind: 'tool_schema'; name: string; index: number; bytes: number; sha256: string }
 
-type AutomaticMemoryDigest = {
+export type AutomaticMemoryDigest = {
   readonly partIndex: number
   readonly snapshotRevision: number
   readonly facts: readonly { readonly memoryId: string; readonly factVersion: string }[]

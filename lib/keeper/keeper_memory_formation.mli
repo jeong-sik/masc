@@ -35,6 +35,19 @@ type event =
 
 type t = { coverage : coverage; events : event list }
 
+val resolve_many
+  :  keepers_dir:string
+  -> turns_dir:string
+  -> keeper_id:string
+  -> facts:(string * string) list
+  -> snapshot_sha256:Agent_core.Checkpoint_objects.digest
+  -> snapshot_revision:int
+  -> (string option * (t, unavailable) result) list
+(** Replay one retained generation for the requested [(memory_id, fact_version)]
+    pairs, in caller order. The claim is present only when the replay proves
+    the exact recorded version. All facts share a journal read and captured
+    generation. Each result reports its own lineage coverage. *)
+
 val resolve
   :  keepers_dir:string
   -> turns_dir:string

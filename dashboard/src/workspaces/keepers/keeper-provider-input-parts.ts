@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import type { ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import { fetchKeeperProviderInputPartApi } from './keepers-api'
 import { KeeperInputPartContent } from './keeper-input-part-content'
+import { KeeperAutomaticMemoryFormation } from './keeper-reply-memory-formation'
 
 type PartText =
   | { readonly kind: 'loading' }
@@ -61,6 +62,7 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
       ${snapshot.parts.map((part) => {
         const state = texts.get(part.index)
         const includesAutomaticMemory = automaticMemory?.partIndex === part.index
+        const openReply = openPartIndices.has(part.index) ? capturedReply : undefined
         return html`
           <li key=${part.index}>
             <details
@@ -96,10 +98,14 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
                   <button class="btn-ghost" type="button" onClick=${() => void loadPart(part)}>다시 시도</button>
                 </div>
               `}
-              ${state?.kind === 'text' && html`<${KeeperInputPartContent}
-                part=${part} text=${state.text}
-                capturedReply=${openPartIndices.has(part.index) ? capturedReply : undefined}
-              />`}
+              ${state?.kind === 'text' && html`
+                ${includesAutomaticMemory && openReply && html`
+                  <div class="kpt-automatic-formation">
+                    <${KeeperAutomaticMemoryFormation} capturedReply=${openReply} digest=${automaticMemory} />
+                  </div>
+                `}
+                <${KeeperInputPartContent} part=${part} text=${state.text} capturedReply=${openReply} />
+              `}
             </details>
           </li>
         `

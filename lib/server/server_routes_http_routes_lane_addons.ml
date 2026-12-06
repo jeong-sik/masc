@@ -44,9 +44,24 @@ let respond request reqd = function
   | Ok json -> respond_json_value_with_cors request reqd json
   | Error detail -> respond_json_value_with_cors ~status:`Bad_request request reqd (error_json detail)
 
-let dispatch ?caller ?access state operation args =
-  Runtime.dispatch ?caller ?access ~config:(Mcp_server.workspace_config state) ~operation args
+let dispatch ?caller ?access ?keeper_caller state operation args =
+  Runtime.dispatch
+    ?caller ?access ?keeper_caller
+    ~config:(Mcp_server.workspace_config state) ~operation args
   |> Result.map_error Runtime.error_to_string
+
+let http_keeper_caller () =
+  match Server_auth_context.current () with
+  | Some { Server_auth_context.caller; _ } -> Keeper_access.Caller caller
+  | None ->
+    (match Runtime_account_access.keeper_access_environment () with
+     | Runtime_account_access.Test_operator_access ->
+       (match request_credential_standing () with
+        | Operator_credential -> Keeper_access.Operator_keeper_turn
+        | Agent_credential | Player_credential | No_credential ->
+          Keeper_access.Unresolved_turn)
+     | Runtime_account_access.Multi_account_zone _
+     | Runtime_account_access.No_keeper_access -> Keeper_access.Unresolved_turn)
 
 (* Route errors share [Server_auth.request_error] with the schedule routes. *)
 let source_access caller =
@@ -575,9 +590,13 @@ let get_live = (fun state request reqd ->
              (Server_refusal.json ~code:Server_refusal.Code.(Lane_addon Machine_observation_unavailable) detail)))
 
 let post ~operation state caller request reqd =
+    let access = source_access caller in
+    let keeper_caller = http_keeper_caller () in
     Http.Request.read_body_async reqd (fun body ->
-      let access = source_access caller in
-        let result = let* args = decode_body body in dispatch ~caller ~access state operation args in
+        let result =
+          let* args = decode_body body in
+          dispatch ~caller ~access ~keeper_caller state operation args
+        in
         respond request reqd result)
 
 let respond_declaration request reqd = function
@@ -839,29 +858,41 @@ let handle_ask_answer ~actor state request reqd =
         respond_json_value_with_cors ~status request reqd json)
 
 let register_delivery ~sw ~clock =
-  Runtime.register_delivery_handler (fun ~config ~caller ~keeper_name ~prompt ->
-    match current_server_state () with
-    | None -> Error "server state is unavailable for Keeper evidence delivery"
-    | Some state ->
-        let current_config = Mcp_server.workspace_config state in
-        if not (String.equal config.Workspace.base_path current_config.Workspace.base_path)
-        then Error "evidence belongs to a different workspace"
-        else
-          let context : _ Keeper_tool_surface.context = {
-            config; agent_name = caller; sw; clock;
-            proc_mgr = state.Mcp_server.proc_mgr; net = state.Mcp_server.net;
-            publication_recovery_provider = Mcp_server.publication_recovery_availability_provider state;
-          } in
-          let* message = Keeper_invocation_contract.direct_message
-            ~media_store:(Tool_blob_media_store.of_base_path ~base_path:config.Workspace.base_path)
-            ~keeper_name ~prompt ~direct_reply:true
-            ~surface_context:(`Assoc ["kind", `String "lane_addon_evidence"; "optional", `Bool true])
-            ~channel:"" ~user_blocks:[] ~attachments:[] ()
-            |> Result.map_error Keeper_invocation_contract.request_error_to_string in
-          let result = Keeper_tool_surface.dispatch_keeper_msg ~submitted_by:caller context ~message in
-          match result with
-          | Tool_result.Completed _ | Tool_result.Deferred _ -> Ok (Tool_result.to_json result)
-          | Tool_result.Failed failure -> Error failure.message)
+  Runtime.register_delivery_handler (fun ~config ~caller ~keeper_caller ~keeper_name ~prompt ->
+    let keeper_name_str = Keeper_id.Keeper_name.to_string keeper_name in
+    match
+      Keeper_access.judge_named_keeper
+        ~caller:keeper_caller
+        ~scope:Keeper_access_scope.Private_mutate
+        ~allow_unregistered_for_admin:false
+        ~keeper:keeper_name_str
+    with
+    | Keeper_access.Denied_access -> Error "caller is not authorized for this Keeper"
+    | Keeper_access.Denied_pat_lacks_own_keeper ->
+      Error (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)
+    | Keeper_access.Allowed ->
+      (match current_server_state () with
+       | None -> Error "server state is unavailable for Keeper evidence delivery"
+       | Some state ->
+         let current_config = Mcp_server.workspace_config state in
+         if not (String.equal config.Workspace.base_path current_config.Workspace.base_path)
+         then Error "evidence belongs to a different workspace"
+         else
+           let context : _ Keeper_tool_surface.context = {
+             config; agent_name = caller; sw; clock;
+             proc_mgr = state.Mcp_server.proc_mgr; net = state.Mcp_server.net;
+             publication_recovery_provider = Mcp_server.publication_recovery_availability_provider state;
+           } in
+           let* message = Keeper_invocation_contract.direct_message
+             ~media_store:(Tool_blob_media_store.of_base_path ~base_path:config.Workspace.base_path)
+             ~keeper_name:keeper_name_str ~prompt ~direct_reply:true
+             ~surface_context:(`Assoc ["kind", `String "lane_addon_evidence"; "optional", `Bool true])
+             ~channel:"" ~user_blocks:[] ~attachments:[] ()
+             |> Result.map_error Keeper_invocation_contract.request_error_to_string in
+           let result = Keeper_tool_surface.dispatch_keeper_msg ~submitted_by:caller context ~message in
+           match result with
+           | Tool_result.Completed _ | Tool_result.Deferred _ -> Ok (Tool_result.to_json result)
+           | Tool_result.Failed failure -> Error failure.message))
 
 let add_routes ~sw ~clock router =
   register_delivery ~sw ~clock;

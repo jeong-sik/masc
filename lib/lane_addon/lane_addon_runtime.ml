@@ -5,7 +5,7 @@ module String_set = Set.Make (String)
 open Result.Syntax
 type operation = Attach | Inspect | Observe | Detach | Retain | Slice | Evidence | Act | Action_status
 type error = Request_rejected of string | Runtime_failed of string
-type evidence_destination = Preserve_only | To_keeper of string | To_broadcast
+type evidence_destination = Preserve_only | To_keeper of Keeper_id.Keeper_name.t | To_broadcast
 type evidence_delivery = Delivery_receipt of Yojson.Safe.t | Delivery_failed of string
   | Delivery_outcome_unknown of string | Delivery_pending_commit of string
 let error_to_string = function Request_rejected detail | Runtime_failed detail -> detail
@@ -4466,7 +4466,7 @@ let prepare_broadcast m ~base_path ~caller ~access ~instance_id ~request_id ~row
           ~instance_id ~request_id:broadcast_id record) in
         Ok (broadcast_id, evidence))
 
-let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?judged_keeper ~config ~operation json = Eio_context.run_on_owner_domain (fun () ->
+let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_caller ?judged_keeper ~config ~operation json = Eio_context.run_on_owner_domain (fun () ->
   let* args = request_result (object_ json) in
   let allowed = match operation with
     | Attach -> ["manifest_path"; "run_id"; "binding"]
@@ -4513,11 +4513,11 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?judged_keep
         | true, Some _, (None | Some _) | true, None, Some _ ->
             Error (Request_rejected "choose Broadcast or one Keeper, not both")
         | true, None, None -> Ok To_broadcast
-        | false, Some k, (None | Some _) -> Ok (To_keeper (Keeper_id.Keeper_name.to_string k))
+        | false, Some k, (None | Some _) -> Ok (To_keeper k)
         | false, None, (None | Some `Null) -> Ok Preserve_only
         | false, None, Some (`String raw) ->
             (match Keeper_id.Keeper_name.of_string raw with
-             | Ok k -> Ok (To_keeper (Keeper_id.Keeper_name.to_string k))
+             | Ok k -> Ok (To_keeper k)
              | Error detail ->
                  Error (Request_rejected (Printf.sprintf "invalid keeper_name %S: %s" raw detail)))
         | false, None, Some (`Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
@@ -4534,6 +4534,38 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?judged_keep
             List.fold_left (fun acc -> function `String id -> let* ids = acc in Ok (id :: ids)
               | _ -> Error (Request_rejected "row_ids must contain strings")) (Ok []) values
         | _ -> Error (Request_rejected "row_ids requires an array") in
+      let effective_keeper_caller =
+        match keeper_caller with
+        | Some c -> c
+        | None ->
+          (match Runtime_account_access.keeper_access_environment () with
+           | Runtime_account_access.Test_operator_access ->
+             (match access with
+              | Lane_addon_sources.Operator_configuration | Lane_addon_sources.Keeper _ ->
+                Keeper_access.Operator_keeper_turn
+              | Lane_addon_sources.Unauthenticated -> Keeper_access.Unresolved_turn)
+           | Runtime_account_access.Multi_account_zone _
+           | Runtime_account_access.No_keeper_access -> Keeper_access.Unresolved_turn)
+      in
+      let* () =
+        match destination with
+        | To_keeper keeper_name ->
+          (match
+             Keeper_access.judge_named_keeper
+               ~caller:effective_keeper_caller
+               ~scope:Keeper_access_scope.Private_mutate
+               ~allow_unregistered_for_admin:false
+               ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
+           with
+           | Keeper_access.Allowed -> Ok ()
+           | Keeper_access.Denied_access ->
+             Error (Request_rejected "caller is not authorized for this Keeper")
+           | Keeper_access.Denied_pat_lacks_own_keeper ->
+             Error
+               (Request_rejected
+                  (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)))
+        | Preserve_only | To_broadcast -> Ok ()
+      in
       let freeze_with_visibility () =
         let* binding = match Hashtbl.find_opt m.entries id with
           | Some e -> Ok (entry_json e)
@@ -4571,7 +4603,7 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?judged_keep
                | To_keeper keeper_name ->
                    let* handler = match !delivery_handler with
                      | Some handler -> Ok handler | None -> Error "Keeper evidence delivery is unavailable" in
-                   handler ~config ~caller ~keeper_name ~prompt
+                   handler ~config ~caller ~keeper_caller:effective_keeper_caller ~keeper_name ~prompt
                | To_broadcast ->
                    let* request_id = match broadcast_request with
                      | Some id -> Ok id | None -> Error "Broadcast request identity is missing" in
@@ -4599,7 +4631,7 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?judged_keep
              | Error message ->
                  let* frozen = freeze () in Ok (frozen, Delivery_failed message) in
            let recipient_fields = match destination with
-             | To_keeper name -> ["keeper_name", `String name]
+             | To_keeper name -> ["keeper_name", `String (Keeper_id.Keeper_name.to_string name)]
              | To_broadcast | Preserve_only -> [] in
            let delivery_fields = match receipt with
              | Delivery_receipt receipt -> ["status", `String (match destination with To_broadcast -> "committed"

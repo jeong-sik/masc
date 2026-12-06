@@ -227,7 +227,7 @@ let ask_context (ctx : context) arguments : Mcp_tool_runtime_ask.context =
    added to [Tool_schemas_misc.misc_operation] is a compile error here. [None]
    means the name is not this facade's -- the tag dispatcher owns that case. *)
 let dispatch ?ask_source_turn_ref ?(lane_access = Lane_addon_sources.Unauthenticated)
-    ?(browser_principal=Lane_addon_call_context.Anonymous) ?judged_keeper ctx ~name ~args : Tool_result.result option =
+    ?(browser_principal=Lane_addon_call_context.Anonymous) ?keeper_caller ?judged_keeper ctx ~name ~args : Tool_result.result option =
   let start = Tool_timing.start () in
   let browser tool=Browser_addon_tools.handle ~config:ctx.config ~access:lane_access
     ~principal:browser_principal
@@ -324,7 +324,7 @@ let dispatch ?ask_source_turn_ref ?(lane_access = Lane_addon_sources.Unauthentic
         | Ok data -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
         | Error error -> lane_error error)
   | Some Tool_schemas_misc.Misc_lane_evidence ->
-      Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?judged_keeper ~config:ctx.config ~operation:Lane_addon_runtime.Evidence args with
+      Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?keeper_caller ?judged_keeper ~config:ctx.config ~operation:Lane_addon_runtime.Evidence args with
         | Ok data ->
             let result = Tool_result.make_ok ~tool_name:name ~start_time:start ~data () in
             (match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->

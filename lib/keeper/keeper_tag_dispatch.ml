@@ -100,46 +100,91 @@ let dispatch
     | Mod_control ->
       Tool_control.dispatch { Tool_control.config; agent_name } ~name ~args
     | Mod_agent_timeline ->
-      Tool_agent_timeline.dispatch
-        ~load_chat:(fun ~agent_name:requested_agent_name ->
-          Keeper_chat_timeline_source.lines_for_self
-            ~base_dir:config.base_path ~caller_keeper_name:agent_name
-            ~agent_name:requested_agent_name)
-        { Tool_agent_timeline.config; agent_name } ~name ~args
+      let turn_caller = Keeper_access.caller_of_keeper_turn keeper_name in
+      (match
+         Keeper_tool_access.judge_tool_call
+           ~config ~caller:turn_caller ~tool_name:name ~start_time ~args
+       with
+       | Keeper_tool_access.Refused refusal -> Some refusal
+       | Keeper_tool_access.Judged_timeline tl ->
+         let target =
+           match tl with
+           | Keeper_tool_access.Timeline_keeper k_name ->
+             Tool_agent_timeline.Keeper
+               { keeper_name = k_name
+               ; load_chat =
+                   (fun k ->
+                     Keeper_chat_timeline_source.lines_for_self
+                       ~base_dir:config.base_path
+                       ~caller_keeper_name:keeper_name
+                       ~agent_name:(Keeper_id.Keeper_name.to_string k))
+               }
+           | Keeper_tool_access.Timeline_agent raw -> Tool_agent_timeline.Agent raw
+         in
+         Tool_agent_timeline.dispatch
+           ~target { Tool_agent_timeline.config; agent_name } ~name ~args
+       | Keeper_tool_access.No_keeper_named | Keeper_tool_access.Judged_keeper _ ->
+         Tool_agent_timeline.dispatch
+           { Tool_agent_timeline.config; agent_name } ~name ~args)
     (* Routed by the descriptor runtime rather than here: a code query needs
        the turn's language-server pool, which is read where the turn bound
        it. *)
     | Mod_code_query -> None
     | Mod_schedule ->
-      Tool_schedule.dispatch
-        { Tool_schedule.config
-        ; caller = Tool_schedule.Named_caller agent_name
-        ; stamp_keeper_wake_result_delivery =
-            (fun ~payload ->
-               Schedule_payload_projection.set_keeper_wake_result_delivery
-                 ~payload
-                 ~channel:None)
-        ; admit_keeper_wake_creation = Keeper_schedule_creation_admission.run
-        ; withdraw_queued_keeper_wakes = Keeper_schedule_cancel_withdrawal.run
-        ; result_boundary = Tool_output.Sent_to_client
-        }
-        ~name
-        ~args
-    | Mod_misc ->
-      let candle operation = Some (Keeper_candle_tools.handle ~operation
-        ~base_path:config.base_path ~keeper_name ~keeper_names:(Play_seat.keeper_names config)
-        ~tool_name:name ~start_time ~args) in
+      let turn_caller = Keeper_access.caller_of_keeper_turn keeper_name in
+      let run_schedule ?judged_keeper () =
+        Tool_schedule.dispatch
+          ?judged_keeper
+          { Tool_schedule.config
+          ; caller = Tool_schedule.Named_caller agent_name
+          ; stamp_keeper_wake_result_delivery =
+              (fun ~payload ->
+                 Schedule_payload_projection.set_keeper_wake_result_delivery
+                   ~payload
+                   ~channel:None)
+          ; admit_keeper_wake_creation = Keeper_schedule_creation_admission.run
+          ; withdraw_queued_keeper_wakes = Keeper_schedule_cancel_withdrawal.run
+          ; result_boundary = Tool_output.Sent_to_client
+          }
+          ~name
+          ~args
+      in
       (match
-         Option.bind (Tool_schemas_misc.misc_operation_of_tool_name name)
-           Keeper_candle_tools.operation_of_misc
+         Keeper_tool_access.judge_tool_call
+           ~config ~caller:turn_caller ~tool_name:name ~start_time ~args
        with
-       | Some operation -> candle operation
-       | None ->
-         Tool_misc.dispatch
-           ~lane_access:(Lane_addon_sources.Keeper keeper_name)
-           { Tool_misc.config; agent_name;
-             help_schemas = Keeper_tool_descriptor.model_visible_schemas () }
-           ~name ~args)
+       | Keeper_tool_access.Refused refusal -> Some refusal
+       | Keeper_tool_access.Judged_keeper k -> run_schedule ~judged_keeper:k ()
+       | Keeper_tool_access.No_keeper_named | Keeper_tool_access.Judged_timeline _ ->
+         run_schedule ())
+    | Mod_misc ->
+      let turn_caller = Keeper_access.caller_of_keeper_turn keeper_name in
+      let run_misc ?judged_keeper () =
+        let candle operation = Some (Keeper_candle_tools.handle ~operation
+          ~base_path:config.base_path ~keeper_name ~keeper_names:(Play_seat.keeper_names config)
+          ~tool_name:name ~start_time ~args) in
+        match
+          Option.bind (Tool_schemas_misc.misc_operation_of_tool_name name)
+            Keeper_candle_tools.operation_of_misc
+        with
+        | Some operation -> candle operation
+        | None ->
+          Tool_misc.dispatch
+            ~lane_access:(Lane_addon_sources.Keeper keeper_name)
+            ~keeper_caller:turn_caller
+            ?judged_keeper
+            { Tool_misc.config; agent_name;
+              help_schemas = Keeper_tool_descriptor.model_visible_schemas () }
+            ~name ~args
+      in
+      (match
+         Keeper_tool_access.judge_tool_call
+           ~config ~caller:turn_caller ~tool_name:name ~start_time ~args
+       with
+       | Keeper_tool_access.Refused refusal -> Some refusal
+       | Keeper_tool_access.Judged_keeper k -> run_misc ~judged_keeper:k ()
+       | Keeper_tool_access.No_keeper_named | Keeper_tool_access.Judged_timeline _ ->
+         run_misc ())
     | Mod_wiki ->
       Tool_wiki.dispatch
         { Tool_wiki.base_path = config.base_path; agent_name }

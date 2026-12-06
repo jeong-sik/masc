@@ -721,116 +721,138 @@ let () =
         continue ctx
       | _ -> eio_context_missing name
     in
-    (* Same vocabulary as [dispatch]; this path is the one that has the Eio
-       context. Both read Tool_name.Keeper_name, so a constructor cannot be
-       handled on one path and silently dropped on the other. *)
-    match Keeper_tool_name.of_string name with
-    | None -> None
-    | Some keeper_name ->
-      (match keeper_name with
-      | Keeper_tool_name.Keeper_list ->
-        Some (tool_result_with_tool_name ~tool_name:name (keeper_list_body ~config args))
-      | Keeper_tool_name.Keeper_delegate_status ->
-        Some
-          (tool_result_with_tool_name
-             ~tool_name:name
-             (Keeper_tool_surface_ops.keeper_delegate_status_body
-                ~config
-                ~caller:agent_name
-                args))
-      | Keeper_tool_name.Keeper_delegate_status_many ->
-        Some
-          (tool_result_with_tool_name
-             ~tool_name:name
-             (Keeper_tool_surface_ops.keeper_delegate_status_many_body
-                ~config
-                ~caller:agent_name
-                args))
-      | Keeper_tool_name.Keeper_delegate_cancel ->
-        Some
-          (tool_result_with_tool_name
-             ~tool_name:name
-             (Keeper_tool_surface_ops.keeper_delegate_cancel_body
-                ~config
-                ~caller:agent_name
-                args))
-      | Keeper_tool_name.Keeper_delegate_list ->
-        Some
-          (tool_result_with_tool_name
-             ~tool_name:name
-             (Keeper_tool_surface_ops.keeper_delegate_list_body
-                ~config
-                ~caller:agent_name
-                args))
-      | Keeper_tool_name.Keeper_delegate_targets ->
-        Some
-          (tool_result_with_tool_name
-             ~tool_name:name
-             (Keeper_delegate_targets.body ~config args))
-      | Keeper_tool_name.Keeper_clear ->
-        run_external_effect (fun () ->
-          Some (tool_result_with_tool_name ~tool_name:name (keeper_clear_body ~config args)))
-      | Keeper_tool_name.Keeper_reset ->
-        Some (tool_result_with_tool_name ~tool_name:name (keeper_reset_body ~config args))
-      | Keeper_tool_name.Keeper_audit ->
-        Some
-          (tool_result_with_tool_name
-             ~tool_name:name
-             (Keeper_tool_keeper_audit.handle ~config args))
-      | Keeper_tool_name.Keeper_status ->
-        Some
-          (tool_result_with_tool_name
-             ~tool_name:name
-             (Keeper_tool_surface_ops.keeper_status_body ~config ~agent_name args))
-      | Keeper_tool_name.Keeper_sandbox_start ->
-        run_external_effect (fun () ->
+    (* Enforce RFC keeper-events-reach-their-readers D7 layer 9c before any
+       handler or external-effect hook runs. *)
+    let dispatch_with_keeper ~judged_keeper =
+      (* Same vocabulary as [dispatch]; this path is the one that has the Eio
+         context. Both read Tool_name.Keeper_name, so a constructor cannot be
+         handled on one path and silently dropped on the other. *)
+      match Keeper_tool_name.of_string name with
+      | None -> None
+      | Some keeper_name ->
+        (match keeper_name with
+        | Keeper_tool_name.Keeper_list ->
+          Some (tool_result_with_tool_name ~tool_name:name (keeper_list_body ~config args))
+        | Keeper_tool_name.Keeper_delegate_status ->
           Some
             (tool_result_with_tool_name
                ~tool_name:name
-               (keeper_sandbox_start_body ~config args)))
-      | Keeper_tool_name.Keeper_sandbox_stop ->
-        run_external_effect (fun () ->
+               (Keeper_tool_surface_ops.keeper_delegate_status_body
+                  ?judged_keeper
+                  ~config
+                  ~caller:agent_name
+                  args))
+        | Keeper_tool_name.Keeper_delegate_status_many ->
           Some
             (tool_result_with_tool_name
                ~tool_name:name
-               (keeper_sandbox_stop_body ~config args)))
-      | Keeper_tool_name.Keeper_down ->
-        with_eio_context (fun ctx ->
-           run_external_effect (fun () ->
-             Keeper_tool_surface_ops.invalidate_keeper_list_cache ();
+               (Keeper_tool_surface_ops.keeper_delegate_status_many_body
+                  ~config
+                  ~caller:agent_name
+                  args))
+        | Keeper_tool_name.Keeper_delegate_cancel ->
+          Some
+            (tool_result_with_tool_name
+               ~tool_name:name
+               (Keeper_tool_surface_ops.keeper_delegate_cancel_body
+                  ?judged_keeper
+                  ~config
+                  ~caller:agent_name
+                  args))
+        | Keeper_tool_name.Keeper_delegate_list ->
+          Some
+            (tool_result_with_tool_name
+               ~tool_name:name
+               (Keeper_tool_surface_ops.keeper_delegate_list_body
+                  ?judged_keeper
+                  ~config
+                  ~caller:agent_name
+                  args))
+        | Keeper_tool_name.Keeper_delegate_targets ->
+          Some
+            (tool_result_with_tool_name
+               ~tool_name:name
+               (Keeper_delegate_targets.body ~config args))
+        | Keeper_tool_name.Keeper_clear ->
+          run_external_effect (fun () ->
+            Some (tool_result_with_tool_name ~tool_name:name (keeper_clear_body ?judged_keeper ~config args)))
+        | Keeper_tool_name.Keeper_reset ->
+          Some (tool_result_with_tool_name ~tool_name:name (keeper_reset_body ?judged_keeper ~config args))
+        | Keeper_tool_name.Keeper_audit ->
+          Some
+            (tool_result_with_tool_name
+               ~tool_name:name
+               (Keeper_tool_keeper_audit.handle ~config args))
+        | Keeper_tool_name.Keeper_status ->
+          Some
+            (tool_result_with_tool_name
+               ~tool_name:name
+               (Keeper_tool_surface_ops.keeper_status_body ~config ~agent_name args))
+        | Keeper_tool_name.Keeper_sandbox_start ->
+          run_external_effect (fun () ->
+            Some
+              (tool_result_with_tool_name
+                 ~tool_name:name
+                 (keeper_sandbox_start_body ?judged_keeper ~config args)))
+        | Keeper_tool_name.Keeper_sandbox_stop ->
+          run_external_effect (fun () ->
+            Some
+              (tool_result_with_tool_name
+                 ~tool_name:name
+                 (keeper_sandbox_stop_body ~config args)))
+        | Keeper_tool_name.Keeper_down ->
+          with_eio_context (fun ctx ->
+             run_external_effect (fun () ->
+               Keeper_tool_surface_ops.invalidate_keeper_list_cache ();
+               Some
+                 (tool_result_with_tool_name
+                    ~tool_name:name
+                    (Keeper_turn_lifecycle.handle_keeper_down ?judged_keeper ctx args))))
+        | Keeper_tool_name.Keeper_delegate ->
+          with_eio_context (fun ctx ->
+            Some
+              (Keeper_tool_surface_ops.handle_keeper_delegate
+                 ?judged_keeper
+                 ~submitter:(Keeper_tool_surface_ops.Own_turn turn_caller)
+                 ctx
+                 args))
+        | Keeper_tool_name.Keeper_msg ->
+          with_eio_context (fun ctx ->
+            Some
+              (tool_result_with_tool_name
+                 ~tool_name:name
+                 (Keeper_tool_surface_ops.handle_keeper_msg_from_args
+                    ?judged_keeper
+                    ~submitter:(Keeper_tool_surface_ops.Own_turn turn_caller)
+                    ctx
+                    args)))
+        | Keeper_tool_name.Keeper_up ->
+          (match sw, clock with
+           | Some sw, Some clock ->
              Some
-               (tool_result_with_tool_name
-                  ~tool_name:name
-                  (Keeper_turn_lifecycle.handle_keeper_down ctx args))))
-      | Keeper_tool_name.Keeper_delegate ->
-        with_eio_context (fun ctx ->
-          Some
-            (Keeper_tool_surface_ops.handle_keeper_delegate
-               ~submitter:(Keeper_tool_surface_ops.Own_turn turn_caller)
-               ctx
-               args))
-      | Keeper_tool_name.Keeper_msg ->
-        with_eio_context (fun ctx ->
-          Some
-            (tool_result_with_tool_name
-               ~tool_name:name
-               (Keeper_tool_surface_ops.handle_keeper_msg_from_args
-                  ~submitter:(Keeper_tool_surface_ops.Own_turn turn_caller)
-                  ctx
-                  args)))
-      | Keeper_tool_name.Keeper_up ->
-        (match sw, clock with
-         | Some sw, Some clock ->
-           Some
-             (Keeper_tool_surface_ops.keeper_up_body
-                ~config
-                ~agent_name
-                ~sw
-                ~clock
-                ~publication_recovery_provider
-                ?proc_mgr
-                ?net
-                args)
-         | _ -> eio_context_missing Keeper_tool_name.(to_string Keeper_up))
-      )
+               (Keeper_tool_surface_ops.keeper_up_body
+                  ?judged_keeper
+                  ~config
+                  ~agent_name
+                  ~sw
+                  ~clock
+                  ~publication_recovery_provider
+                  ?proc_mgr
+                  ?net
+                  args)
+           | _ -> eio_context_missing Keeper_tool_name.(to_string Keeper_up))
+        )
+    in
+    match
+      Keeper_tool_access.judge_tool_call
+        ~config
+        ~caller:(Keeper_dispatch_ref.Turn_caller.access_caller turn_caller)
+        ~tool_name:name
+        ~start_time:(Tool_timing.start ())
+        ~args
+    with
+    | Keeper_tool_access.Refused refusal -> Some refusal
+    | Keeper_tool_access.Judged_keeper k -> dispatch_with_keeper ~judged_keeper:(Some k)
+    | Keeper_tool_access.No_keeper_named | Keeper_tool_access.Judged_timeline _ ->
+      dispatch_with_keeper ~judged_keeper:None
 ;;

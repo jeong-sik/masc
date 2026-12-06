@@ -157,11 +157,27 @@ let check_person_turn ~state ~turn_keeper ~scope ~keeper =
         | Private_mutate | Sandbox_or_stop | Operator_admin -> false))
 ;;
 
+(* RFC keeper-events-reach-their-readers D7 (§6-7): an Operator Keeper's turn
+   carries Admin-session authority — full access on Operator Keepers,
+   [Sandbox_or_stop] and pooled [Private_read] on Person Keepers, never
+   [Private_mutate] or [Operator_admin] on a Person Keeper, and [false] on an
+   unregistered Keeper. *)
+let check_operator_turn ~state ~scope ~keeper =
+  match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
+  | Some Authz_keeper_state.Operator -> true
+  | Some (Authz_keeper_state.Person (owner, keeper_id)) ->
+    (match scope with
+     | Private_read -> shared_by_its_owner ~state ~owner ~keeper_id
+     | Sandbox_or_stop -> true
+     | Private_mutate | Operator_admin -> false)
+  | None -> false
+;;
+
 let check ~state ~caller ~scope ~keeper =
   match caller with
   | Caller authenticated -> check_authenticated ~state ~caller:authenticated ~scope ~keeper
   | Person_keeper_turn turn_keeper -> check_person_turn ~state ~turn_keeper ~scope ~keeper
-  | Operator_keeper_turn -> true
+  | Operator_keeper_turn -> check_operator_turn ~state ~scope ~keeper
   | Unresolved_turn -> false
 ;;
 
@@ -282,4 +298,25 @@ let caller_of_request_principal (p : Auth.request_principal) =
     ; role = p.Auth.role
     ; narrowing = p.Auth.narrowing
     }
+;;
+
+let caller_of_keeper_turn keeper_name =
+  match Runtime_account_access.keeper_access_environment () with
+  | Runtime_account_access.Test_operator_access -> Operator_keeper_turn
+  | Runtime_account_access.No_keeper_access -> Unresolved_turn
+  | Runtime_account_access.Multi_account_zone zone ->
+    (match Authz_zone.read zone with
+     | Error (_ : Authz_zone.uncertain) -> Unresolved_turn
+     | Ok trusted ->
+       let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+       (match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper_name with
+        | Some Authz_keeper_state.Operator -> Operator_keeper_turn
+        | Some (Authz_keeper_state.Person (owner, (_ : Authz_types.Keeper_id.t))) ->
+          if person_acts state owner
+          then (
+            match Authz_types.Engine_name.of_string keeper_name with
+            | Ok en -> Person_keeper_turn en
+            | Error (_ : Authz_id.error) -> Unresolved_turn)
+          else Unresolved_turn
+        | None -> Unresolved_turn))
 ;;

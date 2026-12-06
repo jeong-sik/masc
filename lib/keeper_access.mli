@@ -12,7 +12,9 @@ type caller =
   | Person_keeper_turn of Authz_types.Engine_name.t
       (** A turn of the Person Keeper of this engine name. Its owner asks, as
           a person: neither a session nor a PAT. *)
-  | Operator_keeper_turn  (** A turn of an Operator Keeper. Always true. *)
+  | Operator_keeper_turn
+      (** A turn of an Operator Keeper. Judged by Admin-session rules (RFC
+          keeper-events-reach-their-readers §6-7). *)
   | Unresolved_turn
       (** A turn whose Keeper resolved to no acting owner. Always false. *)
 
@@ -33,8 +35,11 @@ type caller =
       [Private_mutate] and [Sandbox_or_stop]. A Keeper in the shared pool
       takes [Private_read] when the owner's role holds [CanReadState]. Nothing
       else, an Admin owner included.
-    - An unregistered Keeper is false for every caller but
-      [Operator_keeper_turn]. *)
+    - [Operator_keeper_turn]: every scope on an Operator Keeper; on a Person
+      Keeper, [Private_read] only when in the shared pool with an acting owner,
+      [Sandbox_or_stop] always, and never [Private_mutate] or [Operator_admin].
+    - An unregistered Keeper is false for every caller (creation and
+      [allow_unregistered_keeper] go through {!judge_named_keeper}). *)
 val check
   :  state:Authz_state.t
   -> caller:caller
@@ -94,3 +99,12 @@ val judge_named_keeper
     [narrowing]. Production HTTP and stdio doors always pass the real
     {!Auth_gate.authenticated} record via [Caller]. *)
 val caller_of_request_principal : Auth.request_principal -> caller
+
+(** Resolve the {!caller} representing a running turn of the Keeper whose
+    engine name is [keeper_name].
+    - Under [Test_operator_access]: {!Operator_keeper_turn}.
+    - Under [No_keeper_access] or an uncertain zone read: {!Unresolved_turn}.
+    - Under [Multi_account_zone]: {!Operator_keeper_turn} for an Operator
+      Keeper; {!Person_keeper_turn} for a Person Keeper with an acting owner
+      and valid {!Authz_types.Engine_name.t}; {!Unresolved_turn} otherwise. *)
+val caller_of_keeper_turn : string -> caller

@@ -2611,11 +2611,27 @@ let handle_masc_workspace_with_outcome ~(config : Workspace.config) ~(meta : kee
    Keeper_tool_in_process_runtime. *)
 let handle_masc_misc_with_outcome ~(config : Workspace.config) ~(meta : keeper_meta)
     ~(source_context : Keeper_tool_call_log_context.turn_context option) ~name ~args =
+  let start_time = Tool_timing.start () in
+  let turn_caller = Keeper_access.caller_of_keeper_turn meta.name in
+  match
+    Keeper_tool_access.judge_tool_call
+      ~config ~caller:turn_caller ~tool_name:name ~start_time ~args
+  with
+  | Keeper_tool_access.Refused refusal ->
+    Some refusal |> dispatch_option_to_execution ~name
+  | (Keeper_tool_access.Judged_keeper _ | Keeper_tool_access.No_keeper_named | Keeper_tool_access.Judged_timeline _) as decision ->
+  let judged_keeper =
+    match decision with
+    | Keeper_tool_access.Judged_keeper k -> Some k
+    | Keeper_tool_access.No_keeper_named
+    | Keeper_tool_access.Judged_timeline _
+    | Keeper_tool_access.Refused _ -> None
+  in
   let ask_source_turn_ref = Option.bind source_context Keeper_tool_call_log_context.source_turn_ref in
   let candle operation =
     Some (Keeper_candle_tools.handle ~operation ~base_path:config.base_path
       ~keeper_name:meta.name ~keeper_names:(Play_seat.keeper_names config)
-      ~tool_name:name ~start_time:(Tool_timing.start ()) ~args) in
+      ~tool_name:name ~start_time ~args) in
   let ctx : Tool_misc.context =
     { config
     ; agent_name = meta.name
@@ -2670,18 +2686,41 @@ let handle_masc_misc_with_outcome ~(config : Workspace.config) ~(meta : keeper_m
    | (Some (Tool_schemas_misc.Misc_dos_restore), None)
    | (Some (Tool_schemas_misc.Misc_pull_requests), None) ->
      Tool_misc.dispatch ?ask_source_turn_ref ~lane_access:(Lane_addon_sources.Keeper meta.name)
-       ~browser_principal:(Lane_addon_call_context.Keeper meta.name) ctx ~name ~args)
+       ~browser_principal:(Lane_addon_call_context.Keeper meta.name)
+       ~keeper_caller:turn_caller ?judged_keeper ctx ~name ~args)
   |> dispatch_option_to_execution ~name
 ;;
 
 let handle_masc_agent_timeline_with_outcome ~(config : Workspace.config) ~(meta : keeper_meta) ~name ~args =
-  let ctx : Tool_agent_timeline.context = { config; agent_name = meta.name } in
-  Tool_agent_timeline.dispatch
-    ~load_chat:(fun ~agent_name ->
-      Keeper_chat_timeline_source.lines_for_self
-        ~base_dir:config.base_path ~caller_keeper_name:meta.name ~agent_name)
-    ctx ~name ~args
-  |> dispatch_option_to_execution ~name
+  let turn_caller = Keeper_access.caller_of_keeper_turn meta.name in
+  match
+    Keeper_tool_access.judge_tool_call
+      ~config ~caller:turn_caller ~tool_name:name ~start_time:(Tool_timing.start ()) ~args
+  with
+  | Keeper_tool_access.Refused refusal ->
+    Some refusal |> dispatch_option_to_execution ~name
+  | Keeper_tool_access.Judged_timeline tl ->
+    let target =
+      match tl with
+      | Keeper_tool_access.Timeline_keeper keeper_name ->
+        Tool_agent_timeline.Keeper
+          { keeper_name
+          ; load_chat =
+              (fun k ->
+                Keeper_chat_timeline_source.lines_for_self
+                  ~base_dir:config.base_path
+                  ~caller_keeper_name:meta.name
+                  ~agent_name:(Keeper_id.Keeper_name.to_string k))
+          }
+      | Keeper_tool_access.Timeline_agent raw -> Tool_agent_timeline.Agent raw
+    in
+    let ctx : Tool_agent_timeline.context = { config; agent_name = meta.name } in
+    Tool_agent_timeline.dispatch ~target ctx ~name ~args
+    |> dispatch_option_to_execution ~name
+  | Keeper_tool_access.No_keeper_named | Keeper_tool_access.Judged_keeper _ ->
+    let ctx : Tool_agent_timeline.context = { config; agent_name = meta.name } in
+    Tool_agent_timeline.dispatch ctx ~name ~args
+    |> dispatch_option_to_execution ~name
 ;;
 
 (* The server runs over code the Keeper may have written, in the box an
@@ -2754,7 +2793,17 @@ let handle_masc_schedule_with_outcome
     ; result_boundary = Tool_output.Projected_for_model result_projection
     }
   in
-  Tool_schedule.dispatch ctx ~name ~args |> dispatch_option_to_execution ~name
+  let turn_caller = Keeper_access.caller_of_keeper_turn meta.name in
+  match
+    Keeper_tool_access.judge_tool_call
+      ~config ~caller:turn_caller ~tool_name:name ~start_time:(Tool_timing.start ()) ~args
+  with
+  | Keeper_tool_access.Refused refusal ->
+    Some refusal |> dispatch_option_to_execution ~name
+  | Keeper_tool_access.Judged_keeper k ->
+    Tool_schedule.dispatch ~judged_keeper:k ctx ~name ~args |> dispatch_option_to_execution ~name
+  | Keeper_tool_access.No_keeper_named | Keeper_tool_access.Judged_timeline _ ->
+    Tool_schedule.dispatch ctx ~name ~args |> dispatch_option_to_execution ~name
 ;;
 
 (* masc_fusion out-of-band panel+judge deliberation.  The

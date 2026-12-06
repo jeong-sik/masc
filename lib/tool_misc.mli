@@ -36,6 +36,7 @@ val dispatch :
   ?ask_source_turn_ref:Ids.Turn_ref.t ->
   ?lane_access:Lane_addon_sources.access ->
   ?browser_principal:Lane_addon_call_context.principal ->
+  ?keeper_caller:Keeper_access.caller ->
   ?judged_keeper:Keeper_id.Keeper_name.t ->
   context -> name:string ->
   args:Yojson.Safe.t -> Tool_result.result option

@@ -144,10 +144,11 @@ module Runtime : sig
   (** {!microvm_dns_effective_from} over the process setting and the host's
       resolv.conf. *)
 
-  val microvm_memory_default : string
-  val microvm_cpus_default : int
-  (** What a guest boots with when neither the keeper nor the workspace names
-      a size. The registry row displays these rather than restating them. *)
+  val microvm_memory_toml_key : string
+  val microvm_cpus_toml_key : string
+  (** The runtime.toml keys of the workspace guest size. What a guest boots
+      with when neither the keeper nor the workspace names a size is under
+      these keys in the runtime.toml this build carries. *)
 
   val microvm_memory_configured :
     string -> (Keeper_microvm_guest_size.memory option, string) result
@@ -158,16 +159,17 @@ module Runtime : sig
 
   val microvm_memory : unit -> (Keeper_microvm_guest_size.memory, string) result
   (** The workspace's guest memory: [runtime.toml] [sandbox.microvm_memory],
-      else {!microvm_memory_default}. The process environment is not read.
-      Blank counts as unset. A set value that does not parse is [Error] naming
-      the key, never the default. The guest holds this allocation for its
-      whole keeper lifetime -- size it for the heaviest build the keeper runs,
-      not the average turn. *)
+      else the same key in the runtime.toml this build carries. The process
+      environment is not read. Blank counts as unset. A set value that does
+      not parse is [Error] naming the key, never the default. The guest holds
+      this allocation for its whole keeper lifetime -- size it for the
+      heaviest build the keeper runs, not the average turn. *)
 
   val microvm_cpus : unit -> (Keeper_microvm_guest_size.cpus, string) result
   (** The workspace's guest CPU count: [runtime.toml] [sandbox.microvm_cpus],
-      else {!microvm_cpus_default}. The process environment is not read. Same
-      blank and refusal rules as {!microvm_memory}. *)
+      else the same key in the runtime.toml this build carries. The process
+      environment is not read. Same blank and refusal rules as
+      {!microvm_memory}. *)
 
   val microvm_guest_size :
     memory:Keeper_microvm_guest_size.memory option ->

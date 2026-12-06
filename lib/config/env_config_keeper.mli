@@ -56,24 +56,31 @@ end
 
 (** {1 Keeper turn} *)
 
-(** The runtime.toml/default layer under [Keeper_config]'s [keeper.turn.*]
-    runtime params: their default thunks and validation bounds. *)
+(** The runtime.toml layer under [Keeper_config]'s [keeper.turn.*] runtime
+    params: their default thunks and validation bounds. A default is in the
+    runtime.toml this build carries ({!Shipped_runtime_toml}). *)
 module KeeperTurn : sig
-  val batch_limit_default : int
+  val batch_limit_env : string
+  val batch_limit_toml_key : string
   val batch_limit_min : int
   val batch_limit_max : int
 
   val batch_limit : unit -> int
-  (** [MASC_KEEPER_BATCH_LIMIT], clamped to
-      [[batch_limit_min, batch_limit_max]]. *)
+  (** [turn.batch_limit], clamped to [[batch_limit_min, batch_limit_max]].
+      The loader leaves the file's value in the boot store under
+      {!batch_limit_env}. A process that has not run the loader reads the
+      environment variable of that name instead. *)
 
-  val temperature_default : float
+  val temperature_env : string
+  val temperature_toml_key : string
   val temperature_min : float
   val temperature_max : float
 
   val temperature : unit -> float
-  (** [MASC_KEEPER_UNIFIED_TEMP], clamped to
-      [[temperature_min, temperature_max]]. *)
+  (** [turn.temperature], clamped to [[temperature_min, temperature_max]].
+      The loader leaves the file's value in the boot store under
+      {!temperature_env}. A process that has not run the loader reads the
+      environment variable of that name instead. *)
 
   val enable_thinking : unit -> bool option
   (** [MASC_KEEPER_ENABLE_THINKING]. [None] when unset or blank: the
@@ -274,11 +281,12 @@ module KeeperAdmissionBounds : sig
       both read it from here. *)
   val max_events_env_key : string
 
-  (** The default, and the range the runtime file's
-      [turn.admission_max_events] is accepted in. The registry row reads
-      them, so the loader and {!max_events} cannot disagree on the range. *)
-  val max_events_default : int
+  (** The runtime file key, [turn.admission_max_events]. Its default is in the
+      runtime.toml this build carries. *)
+  val max_events_toml_key : string
 
+  (** The range the runtime file's value is accepted in. The registry row
+      reads it, so the loader and {!max_events} cannot disagree on the range. *)
   val max_events_floor : int
   val max_events_ceiling : int
 
@@ -303,14 +311,6 @@ module KeeperGeneratedMedia : sig
   (** Raw generated-media byte budget for durable store and serve, clamped to
       [1, 50 MiB]. *)
   val max_bytes : unit -> int
-
-  (** Generated-media directory byte cap after opportunistic cleanup, clamped to
-      [1, 5 GiB]. *)
-  val dir_max_bytes : unit -> int
-
-  (** Generated-media file retention age for opportunistic cleanup, clamped to
-      [1 second, 30 days]. *)
-  val retention_seconds : unit -> float
 end
 
 (** {1 Work-as-Heartbeat (Phase 1)} *)

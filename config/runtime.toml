@@ -70,6 +70,14 @@ lane_admission_wait_budget_sec = 60.0
 # more records in memory for a hard kill to lose. Stopping the server writes
 # what is queued.
 crash_persist_drain_interval_sec = 2.0
+# Largest batch one Keeper cycle processes, from 10 to 2000.
+batch_limit = 200
+# Sampling temperature a Keeper turn sends when its runtime entry sets none,
+# from 0.0 to 2.0.
+temperature = 0.4
+# Durable queue selections admitted into one Keeper turn, from 1 to 256. The
+# rest stay pending for a later turn instead of being dropped (#29365).
+admission_max_events = 32
 
 [supervisor]
 # Seconds between Keeper supervisor sweeps, from 10 to 120.
@@ -168,6 +176,16 @@ microvm_work_volume_size = "256g"
 # output, Apple container only. It was sized against one Keeper's measured
 # 87 GB of _build across three checkouts. The image is sparse.
 microvm_build_volume_size = "128g"
+# Memory a Keeper's microVM guest boots with when the Keeper names none: a
+# whole number followed by m or g. The guest holds it for the Keeper's whole
+# life, so size it for the heaviest build the Keeper runs. On 2026-09-18 a
+# Keeper build inside a 2 GiB guest timed out or was killed (exit 137); a
+# Keeper that builds names its own size. Written in MiB, as the settings
+# surface shows the size in effect; 2048m is 2 GiB.
+microvm_memory = "2048m"
+# CPUs a Keeper's microVM guest boots with when the Keeper names none, 1 or
+# more.
+microvm_cpus = 4
 # Container-side root under which Keeper playground bundles are mounted:
 # <base_path>/.masc/playground/<keeper>/ on the host is
 # <docker_playground_root>/<keeper>/ inside the container.

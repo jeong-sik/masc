@@ -72,33 +72,35 @@ end
 
 (** {1 Keeper Turn Configuration} *)
 
-(* The boot layer (runtime.toml > default) under the
-   [keeper.turn.*] Runtime_params in [Keeper_config]: each param's default
-   thunk and validation bounds are these, and the operator settings
-   projection reads the same readers. *)
+(* The boot layer (the workspace's runtime.toml, else the one this build
+   carries) under the [keeper.turn.*] Runtime_params in [Keeper_config]: each
+   param's default thunk and validation bounds are these, and the operator
+   settings projection reads the same readers. *)
 module KeeperTurn = struct
-  let batch_limit_default = 200
+  let batch_limit_env = "MASC_KEEPER_BATCH_LIMIT"
+  let batch_limit_toml_key = "turn.batch_limit"
   let batch_limit_min = 10
   let batch_limit_max = 2000
 
   let batch_limit () =
     get_int_clamped
-      ~default:batch_limit_default
+      ~default:(Shipped_runtime_toml.int batch_limit_toml_key)
       ~min_v:batch_limit_min
       ~max_v:batch_limit_max
-      "MASC_KEEPER_BATCH_LIMIT"
+      batch_limit_env
   ;;
 
-  let temperature_default = 0.4
+  let temperature_env = "MASC_KEEPER_UNIFIED_TEMP"
+  let temperature_toml_key = "turn.temperature"
   let temperature_min = 0.0
   let temperature_max = 2.0
 
   let temperature () =
     get_float_clamped
-      ~default:temperature_default
+      ~default:(Shipped_runtime_toml.float temperature_toml_key)
       ~min_v:temperature_min
       ~max_v:temperature_max
-      "MASC_KEEPER_UNIFIED_TEMP"
+      temperature_env
   ;;
 
   (* Unset (or blank) is [None]: no thinking request is sent and the selected
@@ -581,7 +583,7 @@ module KeeperAdmissionBounds = struct
   ;;
 
   let max_events_env_key = "MASC_KEEPER_ADMISSION_MAX_EVENTS"
-  let max_events_default = 32
+  let max_events_toml_key = "turn.admission_max_events"
   let max_events_floor = 1
   let max_events_ceiling = 256
 
@@ -589,11 +591,12 @@ module KeeperAdmissionBounds = struct
       [ready_batch] used to admit every ready selection in the snapshot, so a
       steady arrival rate became an unbounded backlog even while every Keeper
       stayed alive (#29365). Selections past this bound stay pending for a
-      later turn instead of being dropped. Range: [1, 256]. Default 32.
+      later turn instead of being dropped. Range: [1, 256]. The default is in
+      the runtime.toml this build carries, under [[turn]].
 
       @category Limits @ops_class operator *)
   let max_events () =
-    get_int_nonneg ~default:max_events_default max_events_env_key
+    get_int_nonneg ~default:(Shipped_runtime_toml.int max_events_toml_key) max_events_env_key
     |> clamp_int ~min_value:max_events_floor ~max_value:max_events_ceiling
   ;;
 end
@@ -605,17 +608,9 @@ module KeeperGeneratedMedia = struct
     max min_value (min max_value value)
   ;;
 
-  let clamp_float ~min_value ~max_value value =
-    Float.max min_value (Float.min max_value value)
-  ;;
-
   let max_bytes_env = "MASC_KEEPER_GENERATED_MEDIA_MAX_BYTES"
   let max_bytes_toml_key = "generated_media.max_bytes"
   let max_bytes_ceiling = 50 * 1024 * 1024
-  let dir_max_bytes_default = 500 * 1024 * 1024
-  let dir_max_bytes_ceiling = 5 * 1024 * 1024 * 1024
-  let retention_seconds_default = Masc_time_constants.day
-  let retention_seconds_ceiling = Masc_time_constants.days_to_seconds 30
 
   (** Maximum raw generated-media bytes accepted by the durable store and serve
       route. Range: [1, 50 MiB]. The default is in the runtime.toml this build
@@ -625,28 +620,6 @@ module KeeperGeneratedMedia = struct
   let max_bytes () =
     get_int_nonneg ~default:(Shipped_runtime_toml.int max_bytes_toml_key) max_bytes_env
     |> clamp_int ~min_value:1 ~max_value:max_bytes_ceiling
-  ;;
-
-  (** Maximum total bytes retained in [<masc_dir>/media] after opportunistic
-      cleanup. Default is 500 MiB. Range: [1, 5 GiB].
-
-      @category Policies @ops_class operator *)
-  let dir_max_bytes () =
-    get_int_nonneg
-      ~default:dir_max_bytes_default
-      "MASC_KEEPER_GENERATED_MEDIA_DIR_MAX_BYTES"
-    |> clamp_int ~min_value:1 ~max_value:dir_max_bytes_ceiling
-  ;;
-
-  (** Maximum generated-media file age retained by opportunistic cleanup. Default
-      is 24 hours. Range: [1 second, 30 days].
-
-      @category Policies @ops_class operator *)
-  let retention_seconds () =
-    get_float_nonneg
-      ~default:retention_seconds_default
-      "MASC_KEEPER_GENERATED_MEDIA_RETENTION_SEC"
-    |> clamp_float ~min_value:1.0 ~max_value:retention_seconds_ceiling
   ;;
 end
 

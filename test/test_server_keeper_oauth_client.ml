@@ -150,18 +150,18 @@ let test_the_listing_says_whether_an_app_is_on_file () =
     (Some "none")
     (client_state_kind
        "slack"
-       (Oauth.declarations_json ~base_path:listing_base));
+       (Oauth.declarations_json ~base_path:listing_base ()));
   let _ = set listing_base ~client_secret:None in
   check (Alcotest.option Alcotest.string) "and it says so once there is"
     (Some "on_file")
     (client_state_kind
        "slack"
-       (Oauth.declarations_json ~base_path:listing_base));
+       (Oauth.declarations_json ~base_path:listing_base ()));
   check (Alcotest.option Alcotest.string) "without claiming it for another provider"
     (Some "none")
     (client_state_kind
        "figma"
-       (Oauth.declarations_json ~base_path:listing_base));
+       (Oauth.declarations_json ~base_path:listing_base ()));
   let unreadable_base = base_path () in
   let provider = provider_or_fail "slack" in
   let app_path = Store.app_path ~identity_dir:(identity_dir unreadable_base) ~provider in
@@ -171,7 +171,7 @@ let test_the_listing_says_whether_an_app_is_on_file () =
   Unix.mkdir app_path 0o700;
   check Alcotest.bool "an unreadable store says what failed rather than none" true
     (match
-       client_state "slack" (Oauth.declarations_json ~base_path:unreadable_base)
+       client_state "slack" (Oauth.declarations_json ~base_path:unreadable_base ())
      with
      | Some (`Assoc fields) ->
        List.assoc_opt "kind" fields = Some (`String "problem")
@@ -298,7 +298,7 @@ let test_each_provider_names_the_callback_it_accepts () =
       (* The providers listing names the same callback per row. *)
       with_env "MASC_HOST" "127.0.0.1" (fun () ->
         let row id =
-          match Oauth.declarations_json ~base_path:(base_path ()) with
+          match Oauth.declarations_json ~base_path:(base_path ()) () with
           | `List rows ->
             List.find_map
               (function
@@ -385,7 +385,7 @@ let test_request_authority_keeps_local_callbacks_local () =
   let local_cb = "http://127.0.0.1:55137/api/v1/keepers/oauth/callback" in
   let public_cb = "https://masc.example.org/api/v1/keepers/oauth/callback" in
   let row_callback ~request_authority id =
-    match Oauth.declarations_json ~request_authority ~base_path:(base_path ()) with
+    match Oauth.declarations_json ~request_authority ~base_path:(base_path ()) () with
     | `List rows ->
       List.find_map
         (function

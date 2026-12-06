@@ -213,7 +213,7 @@ let app_state_to_json = function
     `Assoc [ "kind", `String "problem"; "problem", `String problem ]
 ;;
 
-let declarations_json ?request_authority ~base_path =
+let declarations_json ?request_authority ~base_path () =
   `List
     (List.map
        (function
@@ -362,7 +362,7 @@ let refresh_tools ~clock ~(config : Workspace.config) ~keeper ~provider_id ~now 
       ])
 ;;
 
-let attached_tools_json ?request_authority ~base_path ~keeper =
+let attached_tools_json ?request_authority ~base_path ~keeper () =
   (* Read once for the listing. The screen this feeds carries the on/off
      switch, so what it shows must be the store's answer — an unreadable
      store is shown as a problem on each attached row, never as "on". *)

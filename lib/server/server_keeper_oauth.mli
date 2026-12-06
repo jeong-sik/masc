@@ -30,6 +30,7 @@ val callback_json :
 val declarations_json :
   ?request_authority:Server_request_authority.authority ->
   base_path:string ->
+  unit ->
   Yojson.Safe.t
 (** Every provider declared under [config/identity/], as a screen could list
     them. A provider declared [callback = "loopback"] or [callback = "https"]
@@ -155,6 +156,7 @@ val attached_tools_json :
   ?request_authority:Server_request_authority.authority ->
   base_path:string ->
   keeper:string ->
+  unit ->
   Yojson.Safe.t
 (** What every declared provider currently offers this Keeper, as a screen
     would list it: when it was found out, and the tool names. A provider this

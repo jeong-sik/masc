@@ -158,6 +158,7 @@ let keeper_context_librarian_unavailable = "keeper.context.librarian_unavailable
 let keeper_context_librarian_recall = "keeper.context.librarian_recall"
 let keeper_context_librarian_preview = "keeper.context.librarian_preview"
 let keeper_codex_native_read = "keeper.codex.native_read"
+let keeper_antigravity_native_none = "keeper.antigravity.native_none"
 let keeper_official_client_resume = "keeper.official_client.resume"
 let eval_calibration_few_shot = "eval.calibration.few_shot"
 let eval_calibration_few_shot_example = "eval.calibration.few_shot.example"

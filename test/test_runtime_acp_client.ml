@@ -4962,6 +4962,95 @@ let test_a_fresh_start_fit_ends_and_keeps_compose_failures () =
   | Error (Start_fit.Failed detail) -> check string "a failure under a budget" "within" detail
   | Error (Start_fit.Over _) | Ok () -> fail "a compose failure under a budget must stay one"
 
+let test_a_fresh_start_fits_when_framing_overshoot_exceeds_history () =
+  let max_bytes = Runtime_acp_client.antigravity_message_max_bytes in
+  let atoms = List.init 25 (fun _ -> 4_000) in
+  (* Framing overshoot makes message_bytes - max_bytes > history_bytes, so a
+     single linear step jumps to 0 and would hit Budget_refused against the
+     pinned compaction anchor instead of probing intermediate budgets. *)
+  let start_pinned = { head = 50_000; pinned = 20_000; framing = 6_000; atoms } in
+  let whole_pinned = snd (compose_start start_pinned ~kept:atoms) in
+  check bool "framing overshoot exceeds carried history" true
+    (whole_pinned.message_bytes - max_bytes > whole_pinned.history_bytes);
+  (match fit_start ~max_bytes start_pinned with
+   | Ok kept ->
+     let message_bytes = (snd (compose_start start_pinned ~kept)).message_bytes in
+     check bool "pinned start fits under limit" true (message_bytes <= max_bytes);
+     check bool "pinned start preserves newest history" true (kept <> [])
+   | Error _ -> fail "pinned start with intermediate fitting budget was refused");
+  (* Initial midpoint falls below pinned (87_499 < 95_000), raising [low] on
+     Budget_refused and bisecting upward to find a fitting range. *)
+  let atoms_high_pin = List.init 20 (fun _ -> 4_000) in
+  let start_high_pin =
+    { head = 20_000; pinned = 95_000; framing = 9_000; atoms = atoms_high_pin }
+  in
+  let whole_high_pin = snd (compose_start start_high_pin ~kept:atoms_high_pin) in
+  check bool "high-pin overshoot exceeds carried history" true
+    (whole_high_pin.message_bytes - max_bytes > whole_high_pin.history_bytes);
+  (match fit_start ~max_bytes start_high_pin with
+   | Ok kept ->
+     let message_bytes = (snd (compose_start start_high_pin ~kept)).message_bytes in
+     check bool "high-pin start fits after Budget_refused" true (message_bytes <= max_bytes);
+     check bool "high-pin start keeps newest atoms" true (kept <> [])
+   | Error _ -> fail "high-pin start that fits above pinned floor was refused");
+  (* Unpinned framing overshoot keeps newest history instead of dropping to 0. *)
+  let start_unpinned = { head = 50_000; pinned = 0; framing = 6_000; atoms } in
+  let whole_unpinned = snd (compose_start start_unpinned ~kept:atoms) in
+  check bool "unpinned overshoot exceeds carried history" true
+    (whole_unpinned.message_bytes - max_bytes > whole_unpinned.history_bytes);
+  (match fit_start ~max_bytes start_unpinned with
+   | Ok kept ->
+     let message_bytes = (snd (compose_start start_unpinned ~kept)).message_bytes in
+     check bool "unpinned start fits under limit" true (message_bytes <= max_bytes);
+     check bool "unpinned start does not discard all history" true (kept <> [])
+   | Error _ -> fail "unpinned start with fitting history was refused");
+  (* Even the pinned anchor alone exceeds max_bytes: bracket search terminates with Over. *)
+  let pinned_impossible =
+    { head = 100_000; pinned = 95_000; framing = 9_000; atoms = atoms_high_pin }
+  in
+  match fit_start ~max_bytes pinned_impossible with
+  | Error (Start_fit.Over { message_bytes; max_bytes = limit }) ->
+    check int "over limit echoed" max_bytes limit;
+    check bool "over message exceeds limit" true (message_bytes > max_bytes)
+  | Error (Start_fit.Failed ()) -> fail "over-limit pinned start is not a compose failure"
+  | Ok _ -> fail "start whose pinned anchor exceeds limit must be refused"
+
+let test_antigravity_native_none_uses_managed_posture_guidance () =
+  let require = function Ok value -> value | Error detail -> fail detail in
+  let key = Prompt_names.keeper_antigravity_native_none in
+  let default_notes =
+    Keeper_acp_runtime.For_testing.native_posture_note
+      ~driver:Runtime_acp_client.Antigravity Runtime_native_tools.Native_none
+    |> require
+  in
+  check bool "default managed prompt resolves non-empty" true
+    (match default_notes with [ note ] -> String.trim note <> "" | [] | _ :: _ :: _ -> false);
+  let previous = (Prompt_registry.resolve_prompt key).override_value in
+  let note = "OPERATOR_ANTIGRAVITY_NATIVE_NONE" in
+  Prompt_registry.set_override key note |> require;
+  Fun.protect
+    ~finally:(fun () ->
+      match previous with
+      | Some value -> Prompt_registry.set_override key value |> require
+      | None -> Prompt_registry.clear_prompt_override key)
+    (fun () ->
+      check (list string) "Antigravity Native_none carries managed override" [ note ]
+        (Keeper_acp_runtime.For_testing.native_posture_note
+           ~driver:Runtime_acp_client.Antigravity Runtime_native_tools.Native_none
+         |> require);
+      check (list string) "Antigravity Native_read carries none" []
+        (Keeper_acp_runtime.For_testing.native_posture_note
+           ~driver:Runtime_acp_client.Antigravity Runtime_native_tools.Native_read
+         |> require);
+      check (list string) "Antigravity Native_full carries none" []
+        (Keeper_acp_runtime.For_testing.native_posture_note
+           ~driver:Runtime_acp_client.Antigravity Runtime_native_tools.Native_full
+         |> require);
+      check (list string) "non-Antigravity Native_none carries none" []
+        (Keeper_acp_runtime.For_testing.native_posture_note
+           ~driver:Runtime_acp_client.Kimi_code Runtime_native_tools.Native_none
+         |> require))
+
 let test_antigravity_acp_mcp_permission_and_call_mcp_tool () =
   let mcp_only =
     Runtime_acp_client.Allow_masc_mcp_only
@@ -9023,6 +9112,10 @@ let () =
             test_a_fresh_start_drops_the_oldest_history_until_its_message_fits
         ; test_case "a fresh start fit ends and keeps compose failures" `Quick
             test_a_fresh_start_fit_ends_and_keeps_compose_failures
+        ; test_case "a fresh start fits when framing overshoot exceeds history" `Quick
+            test_a_fresh_start_fits_when_framing_overshoot_exceeds_history
+        ; test_case "Antigravity Native_none uses managed posture guidance" `Quick
+            test_antigravity_native_none_uses_managed_posture_guidance
         ] )
     ; ( "mcp_bridge"
       , [ test_case "pinned tools advertised before turn_slot is bound" `Quick

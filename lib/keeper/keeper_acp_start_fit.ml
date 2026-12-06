@@ -15,28 +15,36 @@ let over ~max_bytes (measure : measure) : Runtime_acp_client.message_over_limit 
   { message_bytes = measure.message_bytes; max_bytes }
 ;;
 
-(* The history a message carried, less what the message is over by. The
-   framing around each history message is dropped with it, so the next
-   message is at least as far under the limit as this one was over. *)
-let next_budget ~max_bytes ~budget (measure : measure) =
-  Int.max 0 (Int.min budget measure.history_bytes - (measure.message_bytes - max_bytes))
+(* Linearly step below [measure.history_bytes] by the message's excess over
+   [max_bytes] when that stays inside [(low, high)]; otherwise bisect the
+   remaining bracket so framing overshoot or [Budget_refused] at small
+   budgets still tests intermediate budgets before giving up. *)
+let pick_budget ~max_bytes ~low ~high (measure : measure) =
+  let linear =
+    Int.min (high - 1) measure.history_bytes - (measure.message_bytes - max_bytes)
+  in
+  if linear > low && linear < high
+  then linear
+  else low + ((high - low) / 2)
 ;;
 
 let fit ~max_bytes ~compose_whole ~compose_within =
-  let rec within ~budget ~last =
-    match compose_within ~history_budget:budget with
-    | Error Budget_refused -> Error (Over (over ~max_bytes last))
-    | Error (Compose_failed error) -> Error (Failed error)
-    | Ok (value, measure) when measure.message_bytes <= max_bytes -> Ok value
-    | Ok (_, measure) ->
-      let next = next_budget ~max_bytes ~budget measure in
-      if next < budget
-      then within ~budget:next ~last:measure
-      else Error (Over (over ~max_bytes measure))
+  let rec search ~low ~high ~last =
+    if low + 1 >= high
+    then Error (Over (over ~max_bytes last))
+    else (
+      let budget = pick_budget ~max_bytes ~low ~high last in
+      match compose_within ~history_budget:budget with
+      | Error (Compose_failed error) -> Error (Failed error)
+      | Error Budget_refused -> search ~low:budget ~high ~last
+      | Ok (value, measure) when measure.message_bytes <= max_bytes -> Ok value
+      | Ok (_, measure) ->
+        let high = Int.min budget (Int.max 0 measure.history_bytes) in
+        search ~low ~high ~last:measure)
   in
   match compose_whole () with
   | Error error -> Error (Failed error)
   | Ok (value, measure) when measure.message_bytes <= max_bytes -> Ok value
   | Ok (_, measure) ->
-    within ~budget:(next_budget ~max_bytes ~budget:measure.history_bytes measure) ~last:measure
+    search ~low:(-1) ~high:(Int.max 1 measure.history_bytes) ~last:measure
 ;;

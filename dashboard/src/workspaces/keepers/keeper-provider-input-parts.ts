@@ -103,6 +103,7 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
           <li key=${part.index}>
             <details
               data-testid="keeper-prompt-part"
+              data-provider-part-index=${showReplyEvidence ? part.index : undefined}
               onToggle=${(event: Event) => {
                 const open = (event.currentTarget as HTMLDetailsElement).open
                 if (capturedReply) {

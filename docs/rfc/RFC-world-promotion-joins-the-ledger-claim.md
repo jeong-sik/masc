@@ -57,6 +57,7 @@ facet 태그로 글을 이어 붙이던 「합성」은 지운다.
 - 승격은 원본 Keeper 기억 id(`source_fact_ids`, `sha256:` + 글의 해시)를 싣는다(`lib/librarian/librarian_lifecycle.mli:51-54`). 장부의 지지 기록은 같은 해시(`claim_sha256`)로 기억을 가리킨다. 측정한 설치에서 장부 지지 970개 중 967개가 현재 기억과 맞았다.
 - World 사실의 정체성은 (scope, 장부 `claim_id`) 다. 같은 claim 을 가리키는 승격은 provenance 를 합친다. 글은 가장 최근 승격의 글을 보이고, 앞선 글들은 provenance 에 남긴다.
 - 원본 기억이 아직 분류되지 않았으면, 승격은 지금처럼 그 글로 working 사실을 만든다. 큐레이터가 그 기억을 claim 으로 분류하면 같은 claim 의 사실과 합친다. 장부가 그 기억을 `Excluded` 로 판정하면 working 사실을 그대로 둔다.
+- 합치기는 큐레이터가 분류 답을 장부에 쓴 직후 한 번 돈다. 다음 승격을 기다리지 않는다. 같은 때 claim 의 사실은 장부의 지지 단계를 다시 읽어, 두 Keeper 이상이 지지하면 Consolidated 로 오른다.
 - 원본 기억이 장부의 충돌(conflict)에 속하면 합치지 않는다. 충돌의 두 쪽을 같은 사실로 만들지 않는다.
 
 ### 3.2 canonical 은 지금 규칙 그대로

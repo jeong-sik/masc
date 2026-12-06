@@ -75,6 +75,10 @@ let process_promotions_sync ~base_path ~now ~keeper_id promotions =
   Ok { upserted_facts; edges_added; digest; digest_changed }
 ;;
 
+let fold_shared_claims_sync ~base_path ~now =
+  Store.fold_shared_claims ~base_path ~now ~shared_claim:(shared_claims ~base_path)
+;;
+
 let supersede_fact_sync ~base_path ~now ~actor ~old_fact_id ~new_fact_id ~reason =
   Store.supersede_fact ~base_path ~now ~actor ~old_fact_id ~new_fact_id ~reason
 ;;
@@ -225,12 +229,20 @@ type msg =
       ; promotions : Librarian_lifecycle.world_promotion list
       }
   | Sync_index
+  | Fold_shared_claims
   | Flush of unit Eio.Promise.u
 
-type t = { mailbox : msg Eio.Stream.t }
+(* [fold_queued] is true while a [Fold_shared_claims] waits in the mailbox: a
+   fold reads the ledger when it runs, so one queued fold answers every
+   ledger change made before it starts. *)
+type t =
+  { mailbox : msg Eio.Stream.t
+  ; fold_queued : bool Atomic.t
+  }
 
 let start ~sw ~base_path ~now ~on_updated =
   let mailbox = Eio.Stream.create 256 in
+  let fold_queued = Atomic.make false in
   let notify () =
     try on_updated () with
     | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -255,6 +267,14 @@ let start ~sw ~base_path ~now ~on_updated =
            | Error err ->
              Log.Server.warn "world_memory curator index sync failed: %s"
                (Store.error_to_string err))
+        | Fold_shared_claims ->
+          Atomic.set fold_queued false;
+          (match fold_shared_claims_sync ~base_path ~now:(now ()) with
+           | Ok (_, true) -> notify ()
+           | Ok (_, false) -> ()
+           | Error err ->
+             Log.Server.warn "world_memory curator shared claim fold failed: %s"
+               (Store.error_to_string err))
         | Flush reply -> Eio.Promise.resolve reply ()
       in
       let msg = Eio.Stream.take mailbox in
@@ -265,11 +285,11 @@ let start ~sw ~base_path ~now ~on_updated =
            (Printexc.to_string exn);
          (match msg with
           | Flush reply -> ignore (Eio.Promise.try_resolve reply () : bool)
-          | Promotions _ | Sync_index -> ()));
+          | Promotions _ | Sync_index | Fold_shared_claims -> ()));
       loop ()
     in
     loop ());
-  { mailbox }
+  { mailbox; fold_queued }
 ;;
 
 let enqueue_promotions t ~keeper_id promotions =
@@ -279,6 +299,11 @@ let enqueue_promotions t ~keeper_id promotions =
 ;;
 
 let enqueue_index_sync t = Eio.Stream.add t.mailbox Sync_index
+
+let enqueue_shared_claim_fold t =
+  if Atomic.compare_and_set t.fold_queued false true
+  then Eio.Stream.add t.mailbox Fold_shared_claims
+;;
 
 let flush t =
   let done_, resolve = Eio.Promise.create () in

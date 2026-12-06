@@ -26,6 +26,14 @@ val process_promotions_sync
   -> Librarian_lifecycle.world_promotion list
   -> (batch_report, World_memory_store.store_error) result
 
+(** Fold the World facts the shared ledger now classifies into their claims'
+    facts ({!World_memory_store.fold_shared_claims}), reading the ledger once.
+    Returns the supersede edges added and whether the digest changed. *)
+val fold_shared_claims_sync
+  :  base_path:string
+  -> now:float
+  -> (world_edge list * bool, World_memory_store.store_error) result
+
 (** Declaratively supersede or molt an existing world fact with a replacement,
     recording a typed [Supersedes] edge and updating the immutable world digest. *)
 val supersede_fact_sync
@@ -69,6 +77,11 @@ val enqueue_promotions
 
 (** Non-blocking enqueue of a Wiki/Artifact/Resource index refresh. *)
 val enqueue_index_sync : t -> unit
+
+(** Enqueue one shared-claim fold after the shared ledger changed. While a fold
+    already waits in the mailbox this adds nothing: that fold reads the ledger
+    when it runs. *)
+val enqueue_shared_claim_fold : t -> unit
 
 (** Wait until all previously enqueued mailbox items have been processed and
     committed to SQLite WAL. *)

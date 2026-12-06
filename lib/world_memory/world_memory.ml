@@ -48,6 +48,16 @@ let promote_from_librarian ~base_path ~keeper_id promotions =
             keeper_id (Store.error_to_string err)))
 ;;
 
+let fold_shared_claims ~base_path =
+  match find_workspace_curator ~base_path with
+  | Some curator -> Curator.enqueue_shared_claim_fold curator
+  | None ->
+    (match Curator.fold_shared_claims_sync ~base_path ~now:(Time_compat.now ()) with
+     | Ok _ -> ()
+     | Error err ->
+       Log.Server.warn "world_memory shared claim fold failed: %s" (Store.error_to_string err))
+;;
+
 let read_index_snapshot_for_librarian ~base_path =
   match Store.read_index_snapshot ~base_path with
   | Ok snap -> snap

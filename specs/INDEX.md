@@ -5,7 +5,7 @@ Edit the generator, not this file. Re-run: scripts/gen-tla-index.sh > specs/INDE
 
 # TLA+ Spec Index
 
-Generated: 2026-12-06T03:46:24Z (HEAD: ec9d565)
+Generated: 2026-12-06T09:54:49Z (HEAD: 1fabbf4c8d)
 
 Source of truth: `specs/`. Run `scripts/gen-tla-index.sh > specs/INDEX.md` to refresh.
 
@@ -13,12 +13,12 @@ Source of truth: `specs/`. Run `scripts/gen-tla-index.sh > specs/INDEX.md` to re
 
 | Metric | Value |
 |--------|-------|
-| Total .tla files | 36 |
-| Manual specs | 36 |
+| Total .tla files | 35 |
+| Manual specs | 35 |
 | TTrace (auto-generated) | 0 |
-| Directories | 8 |
-| Total .cfg files | 230 |
-| Buggy .cfg (bug-model pair) | 171 |
+| Directories | 7 |
+| Total .cfg files | 228 |
+| Buggy .cfg (bug-model pair) | 170 |
 
 `kind` column: **manual** = hand-authored spec; **ttrace** = TLC counterexample export (`*TTrace*` or trace marker in header). `cfg`/`buggy` columns count companion `.cfg` files. `invariants/properties` lists names per cfg label (`clean=...`, `buggy=...`). `source hash` is the tracked `.tla` blob fingerprint.
 
@@ -81,12 +81,6 @@ Source of truth: `specs/`. Run `scripts/gen-tla-index.sh > specs/INDEX.md` to re
 | KeeperFiberLocalSwitch.tla | KeeperFiberLocalSwitch | manual | 2 | 1 | clean={inv:TypeOK, inv:SafetyInvariant, inv:ServerBindingAlwaysNone} buggy={inv:SafetyInvariant} | d89af0f18c5c |
 | KeeperSwitchHierarchy.tla | KeeperSwitchHierarchy | manual | 2 | 1 | clean={inv:TypeOK, inv:SafetyInvariant} buggy={inv:SafetyInvariant} | 81b9787d0da6 |
 | Pool_no_double_close.tla | Pool_no_double_close | manual | 2 | 1 | clean={inv:TypeOK, inv:SafetyInvariant} buggy={inv:SafetyInvariant} | 61bf7d6d5fc0 |
-
-### specs/server-state (1 specs)
-
-| File | Module | Kind | cfg | buggy | Invariants / Properties | Source Hash |
-|------|--------|------|-----|-------|-------------------------|---------------|
-| ServerState.tla | ServerState | manual | 2 | 1 | clean={inv:SafetyInvariant} buggy={inv:InvariantViolated} | 893e7fa0a4a5 |
 
 ### specs/shell-ir-first-class (1 specs)
 

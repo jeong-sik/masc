@@ -939,18 +939,6 @@ let rec dispatch_event_with_audit_internal
            with
            | Eio.Cancel.Cancelled _ as e -> raise e
            | exn -> record_phase_broadcast_failure ~name exn);
-          (* TLA+ trace emission (MASC_TLA_TRACE=1) *)
-          if Keeper_trace_emit.enabled ()
-          then
-            Keeper_trace_emit.emit_transition
-              ~keeper_name:name
-              ~base_path:entry.base_path
-              ~seq:new_seq
-              ~event
-              ~prev_phase:tr.prev_phase
-              ~new_phase:tr.new_phase
-              ~conditions_after:tr.updated_conditions
-              ~restart_count:entry.restart_count;
           List.iter
             (execute_entry_action_observability ~name ~phase:tr.new_phase ~ts_unix:now)
             tr.entry_actions;
@@ -1004,17 +992,6 @@ let rec dispatch_event_with_audit_internal
                })
         | Entry_installed ->
           record_transition_attribution tr;
-          if Keeper_trace_emit.enabled ()
-          then
-            Keeper_trace_emit.emit_transition
-              ~keeper_name:name
-              ~base_path:entry.base_path
-              ~seq:new_seq
-              ~event
-              ~prev_phase:tr.prev_phase
-              ~new_phase:tr.new_phase
-              ~conditions_after:tr.updated_conditions
-              ~restart_count:entry.restart_count;
           broadcast_composite_changed ~base_path:entry.base_path ~name ~ts_unix:now;
           Ok tr)
      | Error e -> reject_dispatch e)

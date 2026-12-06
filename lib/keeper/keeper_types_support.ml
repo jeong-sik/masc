@@ -320,7 +320,7 @@ let maybe_rotate_file path =
 let jsonl_row (json : Yojson.Safe.t) = utf8_repair_string (Yojson.Safe.to_string json)
 
 (* The writer of the JSONL files a Keeper keeps beside its dated stores,
-   other than the decision record: the TLA trace and runtime manifests.
+   other than the decision record: runtime manifests.
    The decision record has its own writer below, which goes by the same
    write. That write makes the file's directory, inside its job on
    a system thread, so no caller makes it first: a caller that did paid an

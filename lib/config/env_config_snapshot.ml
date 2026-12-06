@@ -121,12 +121,6 @@ let transport_entries =
     Env_config_runtime.Transport.h2_snapshot_entry;
   ]
 
-let keeper_entries =
-  [
-    entry ~default:"(none)" "MASC_TLA_TRACE"
-      "Enable TLA+ trace emission";
-  ]
-
 let dashboard_entries =
   [
     entry ~default:"(none)" "MASC_DASHBOARD_CACHE_MAX_ENTRIES"
@@ -254,8 +248,7 @@ let category_specs () =
       @ declared_entries "runtime" );
     "inference", local_runtime_entries;
     ( "keeper"
-    , registry_entries Keeper_section @ keeper_entries
-      @ keeper_sandbox_entries );
+    , registry_entries Keeper_section @ keeper_sandbox_entries );
     "keeper_execution", decision_entries;
     "dashboard", dashboard_entries;
     "operations", operator_entries;

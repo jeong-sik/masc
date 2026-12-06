@@ -146,7 +146,7 @@ let undeclared_keys_json = function
    element may name the type an undeclared key must have. *)
 let undeclared_keys_of_pairs ~key_context pairs =
   match List.assoc_opt "additional_properties" pairs with
-  | None -> Ok Refused
+  | None -> Ok Admitted
   | Some value ->
     let* flag = as_bool ~context:key_context value in
     Ok (undeclared_keys_of_flag flag)
@@ -157,7 +157,7 @@ let undeclared_keys_of_pairs ~key_context pairs =
 let with_undeclared_keys_default ~pairs fields =
   match List.assoc_opt "additional_properties" pairs with
   | Some _ -> fields
-  | None -> fields @ [ "additionalProperties", undeclared_keys_json Refused ]
+  | None -> fields @ [ "additionalProperties", undeclared_keys_json Admitted ]
 ;;
 
 type parsed_param =

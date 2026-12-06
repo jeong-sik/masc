@@ -375,6 +375,26 @@ test('a level read takes an audio track, and an event whose volume could not be 
   assert.deepEqual([peaks(read), read.unread], [['unread'], [{ file: 'loud.wav', status: 'details' }]])
 })
 
+test('an audio track that was not read in full gives no levels', async t => {
+  // An event named twice ends the list there, so the event after it is not
+  // read: it could lie anywhere, on top of the first.
+  const { root, id } = await project(t, [
+    (w, clip) => {
+      let once
+      w.track('MAudioTrackEvent', 'Vox', [
+        () => { once = w.audio(0, half, 0, clip(w, 'loud.wav')) },
+        () => w.a.ref(once),
+        () => w.audio(480, half, 0, clip(w, 'quiet.wav')),
+      ])
+    },
+    // An audio track that holds no event list at all.
+    w => w.track('MAudioTrackEvent', 'Odd', [], 'MChordTrackNode'),
+  ])
+  for (const track of [0, 1]) {
+    await assert.rejects(once(root, id, track, 0, 960, 2), { studioCode: 'invalid', message: /not read in full/ })
+  }
+})
+
 test('one file named by clips at two rates is judged for each clip, in either order', async t => {
   for (const rates of [[44100, 48000], [48000, 44100]]) {
     const { root, id } = await project(t, [(w, clip, dir) => w.track('MAudioTrackEvent', 'Vox', rates.map((rate, i) =>

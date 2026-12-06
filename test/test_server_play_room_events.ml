@@ -36,13 +36,13 @@ let scope ?(client = "tab1") ?(machine = Masc.Machine_lane.Dos) () =
   { Events.play_client = client; machine }
 
 let connect base_path ?(agent_name = "player") ?(role = Masc_domain.Player) ?(sse_client_id = 1) room_scope =
-  match Events.connect ~base_path ~agent_name ~role ~scope:room_scope ~sse_client_id with
+  match Events.connect ~base_path ~agent_name ~role ~narrowing:Auth.Unnarrowed ~scope:room_scope ~sse_client_id with
   | Ok Events.Connected -> ()
   | Ok Events.Stale -> fail "a stale connect was accepted as the successor"
   | Error error -> fail (Room.error_message error)
 
 let disconnect base_path ?(agent_name = "player") ?(role = Masc_domain.Player) ?(sse_client_id = 1) room_scope =
-  Events.disconnect ~base_path ~agent_name ~role ~scope:room_scope ~sse_client_id |> ok
+  Events.disconnect ~base_path ~agent_name ~role ~narrowing:Auth.Unnarrowed ~scope:room_scope ~sse_client_id |> ok
 
 let members base_path =
   (Room.read ~base_path ~now:(Time_compat.now ()) ~before:None |> ok).members
@@ -65,7 +65,7 @@ let test_connect_renew_disconnect () = workspace (fun base_path ->
     check (list string) "connect joins the authenticated principal" ["player"] (names base_path);
     check int "connect announces once" 1 (event_count heard);
     let before = List.hd (members base_path) in
-    Events.renew ~base_path ~agent_name:"player" ~role:Masc_domain.Player
+    Events.renew ~base_path ~agent_name:"player" ~role:Masc_domain.Player ~narrowing:Auth.Unnarrowed
       ~scope:room_scope ~sse_client_id:1 |> ok;
     let after = List.hd (members base_path) in
     check bool "renewal cannot move presence backwards" true (after.seen_at >= before.seen_at);
@@ -81,7 +81,7 @@ let test_replacement_and_http_lease () = workspace (fun base_path ->
     connect base_path ~sse_client_id:11 room_scope;
     check int "replacement does not duplicate the public member" 1 (event_count heard);
     let current = List.hd (members base_path) in
-    Events.renew ~base_path ~agent_name:"player" ~role:Masc_domain.Player
+    Events.renew ~base_path ~agent_name:"player" ~role:Masc_domain.Player ~narrowing:Auth.Unnarrowed
       ~scope:room_scope ~sse_client_id:10 |> ok;
     check bool "a stale renewal is inert" true
       ((List.hd (members base_path)).seen_at = current.seen_at);
@@ -102,7 +102,7 @@ let test_stale_connect_is_explicit () = workspace (fun base_path ->
     let room_scope = scope () in
     connect base_path ~sse_client_id:60 room_scope;
     connect base_path ~sse_client_id:61 room_scope;
-    (match Events.connect ~base_path ~agent_name:"player" ~role:Masc_domain.Player
+    (match Events.connect ~base_path ~agent_name:"player" ~role:Masc_domain.Player ~narrowing:Auth.Unnarrowed
       ~scope:room_scope ~sse_client_id:60 with
      | Ok Events.Stale -> ()
      | Ok Events.Connected -> fail "the older connect replaced its successor"
@@ -115,7 +115,7 @@ let test_permission_denial_leaves_no_lease () = workspace (fun base_path ->
   with_events (fun heard ->
     let room_scope = scope () in
     Events.For_testing.with_permission (fun _ _ -> false) (fun () ->
-      match Events.connect ~base_path ~agent_name:"player" ~role:Masc_domain.Player
+      match Events.connect ~base_path ~agent_name:"player" ~role:Masc_domain.Player ~narrowing:Auth.Unnarrowed
         ~scope:room_scope ~sse_client_id:20 with
       | Error _ -> ()
       | Ok _ -> fail "permission denial admitted presence");
@@ -135,14 +135,14 @@ let test_renew_failure_keeps_lease_for_next_ping () = workspace (fun base_path -
         if !fail_next then Error (Room.Unavailable "injected renewal failure")
         else Room.perform_with_change ~base_path ~who ~speaker ~now action)
       (fun () ->
-        match Events.renew ~base_path ~agent_name:"player" ~role:Masc_domain.Player
+        match Events.renew ~base_path ~agent_name:"player" ~role:Masc_domain.Player ~narrowing:Auth.Unnarrowed
           ~scope:room_scope ~sse_client_id:30 with
         | Error (Room.Unavailable _) -> ()
         | Error _ | Ok () -> fail "the injected renewal failure was lost");
     check (list string) "a failed renewal leaves presence for the next ping" ["player"] (names base_path);
     check int "a failed renewal announces nothing new" 1 (event_count heard);
     fail_next := false;
-    Events.renew ~base_path ~agent_name:"player" ~role:Masc_domain.Player
+    Events.renew ~base_path ~agent_name:"player" ~role:Masc_domain.Player ~narrowing:Auth.Unnarrowed
       ~scope:room_scope ~sse_client_id:30 |> ok;
     disconnect base_path ~sse_client_id:30 room_scope))
 
@@ -156,7 +156,7 @@ let test_disconnect_finishes_before_cancellation () =
       try
         Eio.Cancel.sub (fun context ->
           Eio.Cancel.cancel context Disconnect_fixture;
-          ignore (Events.disconnect ~base_path ~agent_name:"player" ~role:Masc_domain.Player
+          ignore (Events.disconnect ~base_path ~agent_name:"player" ~role:Masc_domain.Player ~narrowing:Auth.Unnarrowed
             ~scope:room_scope ~sse_client_id:40);
           false)
       with

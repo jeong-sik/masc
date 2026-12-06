@@ -5467,7 +5467,7 @@ let play_events_sse_binding_revocation_and_expiry () =
           | [] -> Alcotest.fail "no player credential in authz state"
         in
         let make_caller ~principal ~role ~pat_binding binding : Masc.Auth_gate.authenticated =
-          { Masc.Auth_gate.principal; role; pat_binding; binding; narrowing = Masc.Auth.Unnarrowed }
+          { Masc.Auth_gate.principal; role; pat_binding; binding; narrowing = Auth.Unnarrowed }
         in
         let admin_pat_caller =
           make_caller
@@ -5660,7 +5660,7 @@ let local_operator_setup_resume_imp_directory_authorization () =
               ; binding = Masc.Auth_gate.Session (get_ok (Session_id.of_string "oauth-admin-sess"))
               ; pat_binding = Pat_binding.Not_pat
               ; role = Masc_domain.Admin
-              ; narrowing = Masc.Auth.Unnarrowed
+              ; narrowing = Auth.Unnarrowed
               }
             in
             Alcotest.(check bool)
@@ -5745,7 +5745,7 @@ let local_operator_setup_resume_imp_directory_authorization () =
             ; binding = Masc.Auth_gate.Session local_sid
             ; pat_binding = Pat_binding.Not_pat
             ; role = Masc_domain.Admin
-            ; narrowing = Masc.Auth.Unnarrowed
+            ; narrowing = Auth.Unnarrowed
             }
           in
           let local_pat_caller =
@@ -5755,7 +5755,7 @@ let local_operator_setup_resume_imp_directory_authorization () =
                 Pat_binding.Pat
                   { Pat_scope.scope = Authz_local_operator.mcp_pat_scope; expires_at = None }
             ; role = Masc_domain.Admin
-            ; narrowing = Masc.Auth.Unnarrowed
+            ; narrowing = Auth.Unnarrowed
             }
           in
           Alcotest.(check bool)

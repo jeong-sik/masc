@@ -6,6 +6,11 @@
 
 - Enforce attached permission-set narrowing across HTTP Gate, MCP tool dispatch (HTTP and stdio), multi-account bindings, Operator/Person Keeper access, and Play Room, and surface permission-set status and `outside_permission_set` tool answers in `/api/v1/auth/members/<id>/access` and the Account Members panel (#57547).
 - Enforce attached permission-set runtime and effect scope narrowing inside `Authz_decision` and `Authz_keeper_turn`, and attribute scope denials (`Runtime_out_of_scope`, `Channel_out_of_scope`, `Effects_out_of_scope`) to the cutting sources (#57548).
+- An RFC describes how a Keeper reads a Cubase project and its waveforms
+  and proposes new parts for it: a CPR enters the Music Studio library as
+  kind `cubase`, the host stores waveform summaries of the audio files it
+  names, and Keepers get `music_read_events` and `music_read_waveform`
+  (#57321).
 
 ### Changed
 

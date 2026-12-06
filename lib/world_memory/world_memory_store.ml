@@ -6,6 +6,40 @@ type store_error =
   | Db_unavailable of string
   | Invalid_state of string
 
+type captured_fact_version =
+  { fact_id : string
+  ; revision : int
+  ; updated_seq : int
+  ; claim : string
+  }
+
+type fact_history_action = Recorded | Revised | Retracted
+type fact_history_writer = Librarian_promotion of { keeper_id : string }
+
+type fact_history_event =
+  { seq : int
+  ; revision : int
+  ; claim : string
+  ; at_unix : float
+  ; lifecycle : lifecycle
+  ; action : fact_history_action
+  ; actor : string
+  ; writer : fact_history_writer option
+  }
+
+type fact_history =
+  { captured : fact_history_event
+  ; events : fact_history_event list
+  ; complete : bool
+  }
+
+type retained_fact_event =
+  { target : string
+  ; scope : string
+  ; previous_scope : string option
+  ; event : fact_history_event
+  }
+
 let error_to_string = function
   | Db_unavailable detail -> "world_memory_db_unavailable: " ^ detail
   | Invalid_state detail -> "world_memory_invalid_state: " ^ detail
@@ -95,6 +129,152 @@ let ensure_change_evidence_table db =
        );"
 ;;
 
+let history_action ~created lifecycle =
+  if created then Recorded else if is_active_lifecycle lifecycle then Revised else Retracted
+;;
+
+let history_action_to_string = function
+  | Recorded -> "recorded"
+  | Revised -> "revised"
+  | Retracted -> "retracted"
+;;
+
+let event_is_public ~scope ~previous_scope =
+  not (is_private_scope scope || Option.exists is_private_scope previous_scope)
+;;
+
+let select_history_rows db sql params decode =
+  with_stmt db sql (fun stmt ->
+    let* () = check db "bind fact history query" (Sqlite3.bind_values stmt params) in
+    let rec loop acc =
+      let result = Sqlite3.step stmt in
+      if result = Sqlite3.Rc.ROW then
+        let* row = decode stmt in
+        loop (Option.fold ~none:acc ~some:(fun row -> row :: acc) row)
+      else if result = Sqlite3.Rc.DONE then Ok (List.rev acc)
+      else Error (sqlite_err db "read fact history")
+    in
+    loop [])
+;;
+
+let insert_fact_history_row db { target; scope; previous_scope; event } =
+  if not (event_is_public ~scope ~previous_scope) then Ok ()
+  else
+    let writer_keeper_id =
+      Option.map (fun (Librarian_promotion { keeper_id }) -> keeper_id) event.writer in
+    let text_opt = Option.fold ~none:Sqlite3.Data.NULL ~some:(fun value -> Sqlite3.Data.TEXT value) in
+    with_stmt db
+    {|INSERT INTO world_fact_history(
+        fact_id, seq, revision, claim, scope, previous_scope, lifecycle, action,
+        actor, recorded_at, writer_keeper_id
+      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)|}
+    (fun stmt ->
+       let* () = check db "bind world fact history event"
+         (Sqlite3.bind_values stmt (Sqlite3.Data.
+            [ TEXT target
+            ; INT (Int64.of_int event.seq)
+            ; INT (Int64.of_int event.revision)
+            ; TEXT event.claim
+            ; TEXT scope
+            ; text_opt previous_scope
+            ; TEXT (lifecycle_to_string event.lifecycle)
+            ; TEXT (history_action_to_string event.action)
+            ; TEXT event.actor
+            ; FLOAT event.at_unix
+            ; text_opt writer_keeper_id
+            ])) in
+       step_done db "insert world fact history event" stmt)
+;;
+
+(* Older writers saved exact typed evidence before they had a durable
+   per-fact archive. An encode/decode round trip verifies the complete
+   historical wire shape, including the scope and preceding revision. *)
+let retained_fact_history_row stmt =
+  let target = Sqlite3.column_text stmt 0 in
+  let seq = Sqlite3.column_int stmt 1 in
+  let at_unix = Sqlite3.column_double stmt 4 in
+  let actor = Sqlite3.column_text stmt 3 in
+  let kind = change_event_kind_of_string (Sqlite3.column_text stmt 2) in
+  match Yojson.Safe.from_string (Sqlite3.column_text stmt 5) with
+  | exception Yojson.Json_error _ -> Ok None
+  | json ->
+    (match change_evidence_of_json json, kind with
+     | Ok (Fact_written { current; previous } as evidence),
+       Some ((Fact_upserted | Fact_lifecycle_changed) as kind)
+       when seq > 0 && Float.is_finite at_unix && is_world_fact_id target
+            && String.is_valid_utf_8 actor && String.is_valid_utf_8 current.version_text
+            && Yojson.Safe.equal json (change_evidence_to_json evidence) ->
+       let consistent = match kind, previous with
+         | Fact_upserted, _ -> true
+         | Fact_lifecycle_changed, Some prior ->
+           String.equal prior.version_scope current.version_scope
+           && String.equal prior.version_text current.version_text
+           && Result.is_ok (transition_lifecycle ~from:prior.version_lifecycle ~to_:current.version_lifecycle)
+         | Fact_lifecycle_changed, None | (Edge_added | Index_upserted | Digest_committed), _ -> false
+       in
+       if not consistent then Ok None
+       else
+         let previous_scope = Option.map (fun fact -> fact.version_scope) previous in
+         let lifecycle = current.version_lifecycle in
+         let action = history_action ~created:(Option.is_none previous) lifecycle in
+         let event = { seq; revision = current.version_revision; claim = current.version_text;
+                       at_unix; lifecycle; action; actor; writer = None } in
+         Ok (Some { target; scope = current.version_scope; previous_scope; event })
+     | Ok (Fact_written _),
+       (None | Some (Fact_upserted | Fact_lifecycle_changed | Edge_added | Index_upserted | Digest_committed))
+     | Ok (Edge_written _), _ | Error _, _ -> Ok None)
+;;
+
+let unique_retained_revisions rows =
+  let counts = Hashtbl.create (List.length rows) in
+  let key row = row.target, row.event.revision in
+  List.iter (fun row ->
+    let k = key row in
+    let count = Option.value (Hashtbl.find_opt counts k) ~default:0 in
+    Hashtbl.replace counts k (count + 1)) rows;
+  List.filter (fun row -> Hashtbl.find counts (key row) = 1) rows
+;;
+
+let retained_fact_query =
+  {|SELECT l.target_id, l.seq, l.kind, l.actor, l.recorded_at, e.evidence
+    FROM world_change_log l JOIN world_change_evidence e ON e.seq = l.seq
+    WHERE l.kind IN (?1, ?2)|}
+;;
+
+let retained_fact_kind_params =
+  Sqlite3.Data.[TEXT (change_event_kind_to_string Fact_upserted);
+                TEXT (change_event_kind_to_string Fact_lifecycle_changed)]
+;;
+
+let ensure_fact_history_in_tx db =
+  let* exists = schema_table_present db "world_fact_history" in
+  if exists then Ok ()
+  else (
+    let* () = exec_ok db "create world_fact_history"
+      {|CREATE INDEX IF NOT EXISTS world_change_log_target_seq
+          ON world_change_log(target_id, seq);
+        CREATE TABLE IF NOT EXISTS world_fact_history (
+          fact_id TEXT NOT NULL,
+          seq INTEGER NOT NULL,
+          revision INTEGER NOT NULL,
+          claim TEXT NOT NULL,
+          scope TEXT NOT NULL,
+          previous_scope TEXT,
+          lifecycle TEXT NOT NULL,
+          action TEXT NOT NULL,
+          actor TEXT NOT NULL,
+          recorded_at REAL NOT NULL,
+          writer_keeper_id TEXT,
+          PRIMARY KEY(fact_id, seq),
+          UNIQUE(fact_id, revision)
+        ) WITHOUT ROWID;|} in
+    let* retained = select_history_rows db (retained_fact_query ^ " ORDER BY l.seq")
+      retained_fact_kind_params retained_fact_history_row in
+    List.fold_left (fun result row ->
+      let* () = result in
+      insert_fact_history_row db row) (Ok ()) (unique_retained_revisions retained))
+;;
+
 let with_write_tx db f =
   let* () = exec_ok db "begin immediate" "BEGIN IMMEDIATE;" in
   match f db with
@@ -135,7 +315,10 @@ let init_schema db =
   let* () = exec_ok db "pragma synchronous" "PRAGMA synchronous=NORMAL;" in
   let* ready = schema_initialized db in
   if ready
-  then ensure_change_evidence_table db
+  then (
+    let* () = ensure_change_evidence_table db in
+    let* has_history = schema_table_present db "world_fact_history" in
+    if has_history then Ok () else with_write_tx db ensure_fact_history_in_tx)
   else (
     let* () =
       Sqlite_file.set_journal db sqlite_journal
@@ -221,6 +404,7 @@ let init_schema db =
            );"
       in
       let* () = ensure_change_evidence_table db in
+      let* () = ensure_fact_history_in_tx db in
       exec_ok db "create world_memory_fts"
         "CREATE VIRTUAL TABLE IF NOT EXISTS world_memory_fts USING \
          fts5(entry_type UNINDEXED, target_id UNINDEXED, title, body, facets, tokenize='trigram');"))
@@ -319,6 +503,16 @@ let log_change_in_tx ?evidence db ~seq ~kind ~target_id ~summary ~actor ~now =
       in
       step_done db "prune world_change_log" stmt)
   else Ok ()
+;;
+
+let record_fact_change_in_tx ?writer db ~kind ~previous ~(fact : world_fact) ~summary ~actor ~now =
+  let previous_scope = Option.map (fun (previous : world_fact) -> previous.scope) previous in
+  let action = history_action ~created:(Option.is_none previous) fact.lifecycle in
+  let event = { seq = fact.updated_seq; revision = fact.revision; claim = fact.claim;
+                at_unix = now; lifecycle = fact.lifecycle; action; actor; writer } in
+  let* () = insert_fact_history_row db { target = fact.fact_id; scope = fact.scope; previous_scope; event } in
+  let evidence = Fact_written { previous = Option.map fact_version previous; current = fact_version fact } in
+  log_change_in_tx ~evidence db ~seq:fact.updated_seq ~kind ~target_id:fact.fact_id ~summary ~actor ~now
 ;;
 
 let replace_fts_in_tx db ~entry_type ~target_id ~title ~body ~facets =
@@ -1248,6 +1442,152 @@ let shared_change_of_snapshot (snapshot : consistent_snapshot) =
     | (Index_upserted | Digest_committed), Some _ -> Missing_change_evidence
 ;;
 
+(* The two endpoint rows remain visible even when a fact has many more
+   revisions than fit beside the captured version. *)
+let nearby_fact_history_rows = 12
+
+let optional_history_text stmt column =
+  match Sqlite3.column stmt column with
+  | Sqlite3.Data.NULL -> Ok None
+  | Sqlite3.Data.TEXT text -> Ok (Some text)
+  | Sqlite3.Data.(NONE | INT _ | FLOAT _ | BLOB _) ->
+    Error (Invalid_state "invalid optional fact history text")
+;;
+
+let archived_fact_history_rows db (capture : captured_fact_version) =
+  select_history_rows db
+    {|WITH
+        earlier AS (
+          SELECT seq FROM world_fact_history
+          WHERE fact_id = ?1 AND seq < ?2
+          ORDER BY seq DESC LIMIT ?3
+        ),
+        later AS (
+          SELECT seq FROM world_fact_history
+          WHERE fact_id = ?1 AND seq > ?2
+          ORDER BY seq LIMIT ?3
+        ),
+        earliest AS (
+          SELECT seq FROM world_fact_history
+          WHERE fact_id = ?1
+          ORDER BY seq LIMIT 1
+        ),
+        latest AS (
+          SELECT seq FROM world_fact_history
+          WHERE fact_id = ?1
+          ORDER BY seq DESC LIMIT 1
+        )
+      SELECT seq, revision, claim, scope, previous_scope, lifecycle, action,
+             actor, recorded_at, writer_keeper_id
+      FROM world_fact_history
+      WHERE fact_id = ?1
+        AND seq IN (
+          SELECT ?2 UNION SELECT seq FROM earlier UNION SELECT seq FROM later
+          UNION SELECT seq FROM earliest UNION SELECT seq FROM latest
+        )
+      ORDER BY seq|}
+    Sqlite3.Data.[TEXT capture.fact_id; INT (Int64.of_int capture.updated_seq);
+                  INT (Int64.of_int nearby_fact_history_rows)]
+    (fun stmt ->
+      let scope = Sqlite3.column_text stmt 3 in
+      let* previous_scope = optional_history_text stmt 4 in
+      if not (event_is_public ~scope ~previous_scope) then Ok None
+      else
+        let seq = Sqlite3.column_int stmt 0 in
+        let revision = Sqlite3.column_int stmt 1 in
+        let claim = Sqlite3.column_text stmt 2 in
+        let at_unix = Sqlite3.column_double stmt 8 in
+        let actor = Sqlite3.column_text stmt 7 in
+        let* writer = optional_history_text stmt 9 in
+        let* lifecycle =
+          match lifecycle_of_string (Sqlite3.column_text stmt 5) with
+          | Some lifecycle -> Ok lifecycle
+          | None -> Error (Invalid_state "invalid fact history lifecycle")
+        in
+        let action = history_action ~created:(Option.is_none previous_scope) lifecycle in
+        if seq <= 0 || revision <= 0 || not (Float.is_finite at_unix)
+           || not (String.equal (history_action_to_string action) (Sqlite3.column_text stmt 6))
+        then Error (Invalid_state "invalid fact history event")
+        else if not (String.is_valid_utf_8 claim && String.is_valid_utf_8 actor)
+        then Ok None
+        else
+          let writer = Option.map (fun keeper_id -> Librarian_promotion { keeper_id }) writer in
+          Ok (Some { seq; revision; claim; at_unix; lifecycle; action; actor; writer }))
+;;
+
+let retained_fact_history_rows db ~has_archive ~fact_id =
+  let absent_from_archive =
+    if has_archive then
+      {| AND NOT EXISTS (
+           SELECT 1 FROM world_fact_history h
+           WHERE h.fact_id = l.target_id AND h.seq = l.seq
+         )|}
+    else ""
+  in
+  let query = retained_fact_query ^ " AND l.target_id = ?3" ^ absent_from_archive ^ " ORDER BY l.seq" in
+  let+ retained = select_history_rows db query (retained_fact_kind_params @ [Sqlite3.Data.TEXT fact_id])
+    retained_fact_history_row in
+  unique_retained_revisions retained
+  |> List.filter_map (fun { scope; previous_scope; event; target = _ } ->
+    if event_is_public ~scope ~previous_scope then Some event else None)
+;;
+
+let project_fact_history ~(current : world_fact) (capture : captured_fact_version) events =
+  let event_sequence (a : fact_history_event) (b : fact_history_event) = Int.compare a.seq b.seq in
+  let matches_capture (event : fact_history_event) =
+    event.seq = capture.updated_seq && event.revision = capture.revision
+    && is_active_lifecycle event.lifecycle && String.equal event.claim capture.claim
+  in
+  Option.map (fun captured ->
+    let ordered = List.sort event_sequence events in
+    let earlier, later = List.partition (fun event -> event.seq < captured.seq) ordered in
+    let first, last = match ordered with
+      | first :: rest -> first, List.fold_left (fun _ event -> event) first rest
+      | [] -> captured, captured in
+    let nearby = List.take nearby_fact_history_rows (List.rev earlier)
+                 @ List.take (nearby_fact_history_rows + 1) later in
+    let events = List.sort_uniq event_sequence (first :: last :: nearby) in
+    let rec contiguous expected = function
+      | [] -> expected - 1 = current.revision
+      | event :: rest -> event.revision = expected && contiguous (expected + 1) rest
+    in
+    { captured; events; complete = contiguous 1 events })
+    (List.find_opt matches_capture events)
+;;
+
+let read_fact_histories_for_reply ~base_path captures =
+  match captures with
+  | [] -> Ok []
+  | _ :: _ ->
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      let* result =
+        open_db ~create_if_missing:false ~base_path (fun db ->
+          with_read_tx db (fun db ->
+            let* has_archive = schema_table_present db "world_fact_history" in
+            let* has_evidence = schema_table_present db "world_change_evidence" in
+            let read_capture (capture : captured_fact_version) =
+              let* current = get_fact_on_db db ~fact_id:capture.fact_id in
+              match current with
+              | Some current when not (is_private_scope current.scope) ->
+                let* archive =
+                  if has_archive then archived_fact_history_rows db capture else Ok [] in
+                let* retained =
+                  if has_evidence then retained_fact_history_rows db ~has_archive ~fact_id:capture.fact_id
+                  else Ok [] in
+                Ok (project_fact_history ~current capture (archive @ retained))
+              | Some _ | None -> Ok None
+            in
+            let rec collect acc = function
+              | [] -> Ok (List.rev acc)
+              | capture :: rest ->
+                let* history = read_capture capture in
+                collect (history :: acc) rest
+            in
+            collect [] captures))
+      in
+      Ok (Option.value result ~default:(List.map (fun _ -> None) captures)))
+;;
+
 (* --- Atomic Off-Domain Writes (Shared In-Transaction Primitives) --- *)
 
 type index_sync_input =
@@ -1280,6 +1620,7 @@ let validate_upsert_fields ~scope ~claim ~facets =
 ;;
 
 let upsert_fact_in_tx
+      ?writer
       db
       ~now
       ~actor
@@ -1383,11 +1724,8 @@ let upsert_fact_in_tx
       ; updated_seq = seq
       }
     in
-    let evidence =
-      Fact_written { previous = Option.map fact_version existing; current = fact_version fact }
-    in
     let* () =
-      log_change_in_tx ~evidence db ~seq ~kind:Fact_upserted ~target_id:fact_id
+      record_fact_change_in_tx ?writer db ~kind:Fact_upserted ~previous:existing ~fact
         ~summary:
           (Printf.sprintf "[%s] rev=%d scope=%s (%dB)"
              (lifecycle_to_string lifecycle) revision scope (String.length claim))
@@ -1539,9 +1877,8 @@ let transition_fact_lifecycle_in_tx db ~now ~actor ~fact_id ~to_lifecycle ~reaso
          else Ok ()
        in
        let current = { prev with lifecycle = next_life; revision = next_rev; updated_seq = seq } in
-       let evidence = Fact_written { previous = Some (fact_version prev); current = fact_version current } in
        let* () =
-         log_change_in_tx ~evidence db ~seq ~kind:Fact_lifecycle_changed ~target_id:fact_id
+         record_fact_change_in_tx db ~kind:Fact_lifecycle_changed ~previous:(Some prev) ~fact:current
            ~summary:
              (Printf.sprintf "%s -> %s: %s"
                 (lifecycle_to_string prev.lifecycle)
@@ -2295,7 +2632,8 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
                        merged_prov, next_life, merged_facets, prev.category
                    in
                    let* upserted =
-                     upsert_fact_in_tx db ~now ~actor:("librarian:" ^ keeper_id)
+                     upsert_fact_in_tx ~writer:(Librarian_promotion { keeper_id }) db
+                       ~now ~actor:("librarian:" ^ keeper_id)
                        ~fact_id ~claim ~category ~facets ~scope ~provenance ~lifecycle
                    in
                    let changed =

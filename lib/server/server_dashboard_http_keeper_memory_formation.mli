@@ -10,6 +10,10 @@ val handle_get :
     [origin=world_fact] lookup verifies a captured World Memory by-ID exchange
     and returns the observed fact version from the captured result.
     [origin=world_recall] reads the fresh bound System-context carrier and
-    returns its selected World fact versions with their captured text. Invalid
-    coordinates answer 400, absent captures answer 404, and unreadable captures
-    answer 503. Ordinary fact captures report retained formation coverage. *)
+    returns its selected World fact versions with their captured text. Either
+    World origin accepts [view=history&fact_id=...] to read the dated ledger
+    for one verified captured version. Current and event-time visibility
+    apply to ledger rows. An unproved ledger anchor returns unavailable
+    coverage without rows. Invalid coordinates answer 400, absent captures
+    answer 404, and unreadable captures answer 503. Ordinary fact captures
+    report retained formation coverage. *)

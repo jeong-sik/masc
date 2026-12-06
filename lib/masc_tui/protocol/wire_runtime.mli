@@ -553,7 +553,7 @@ val human_provider_label :
   string
 (** Clean human display label for a provider usage account: resolves raw hash
     IDs via binding tags ([alice], [bob]) or short hash ([#1c05]), collapses
-    unique CLI accounts ([Antigravity CLI], [Codex CLI (N계정)]),
+    unique CLI accounts ([Codex CLI (N계정)]),
     and NEVER appends [(#scope_id)] when the label is already unique. *)
 
 val human_runtime_slot_label :

@@ -2773,7 +2773,7 @@ let test_v25_round55_attention_bar_5companies_fail_and_settings_polish () =
     ];
 
   (* 3. [P2] Settings Left Tree renders human provider titles (Claude Code #a1b2,
-     Claude Code #b2c3, Antigravity CLI — ZERO raw hex8 slugs) and Right Inspector
+     Claude Code #b2c3, Antigravity #e5f6 — ZERO raw hex8 slugs) and Right Inspector
      renders distinct per-model binding dividers ("모델 바인딩 · <model_id>"). *)
   let base_ko = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_ko in
   let mk_f ~table ~key ~kind ~value () : Wire_config.schema_field =
@@ -2929,7 +2929,7 @@ let test_v25_round55_attention_bar_5companies_fail_and_settings_polish () =
   List.iter
     (fun human ->
       assert_contains ~label:"r55_tree_human_provider" ~needle:human tree_text)
-    [ "Claude Code #a1b2"; "Claude Code #b2c3"; "Antigravity CLI" ];
+    [ "Claude Code #a1b2"; "Claude Code #b2c3"; "Antigravity #e5f6" ];
   List.iter
     (fun raw ->
       assert_not_contains ~label:"r55_tree_no_raw_slug" ~needle:raw tree_text)

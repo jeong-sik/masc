@@ -42,8 +42,7 @@ let session_status = function
   | Session.Already_running | Not_running | Input_pending -> `Conflict
   | Not_found -> `Not_found
   | Invalid_input -> `Bad_request
-  | Cancelled | Transport_failed | Process_failed _ | Interpreter_missing
-  | Completion_failed _ -> `Bad_gateway
+  | Cancelled | Transport_failed | Process_failed _ | Interpreter_missing -> `Bad_gateway
 
 let receipt_failure = "The private login recovery record could not be saved."
 let account_failure = "The private login account could not be prepared."
@@ -355,8 +354,8 @@ let start ~owner ~base_path ~body request reqd =
                     let status = match error with
                       | Session.Cancelled -> Receipt.Cancelled
                       | Already_running | Not_found | Not_running | Input_pending
-                      | Invalid_input | Transport_failed | Process_failed _ | Interpreter_missing
-                      | Completion_failed _ -> Receipt.Failed in
+                      | Invalid_input | Transport_failed | Process_failed _
+                      | Interpreter_missing -> Receipt.Failed in
                     status, Session.error_message error) in
                 let* observed = observe () |> Result.map_error (fun detail ->
                   (* The caller is told only that the account was not
@@ -392,7 +391,7 @@ let start ~owner ~base_path ~body request reqd =
                    ((Session.Already_running | Session.Not_found | Session.Not_running
                     | Session.Input_pending | Session.Invalid_input
                     | Session.Transport_failed | Session.Process_failed _
-                    | Session.Interpreter_missing | Session.Completion_failed _) as error) ->
+                    | Session.Interpreter_missing) as error) ->
                  Receipt.Failed, Session.error_message error
                | Ok (Error (status, message)) -> status, message
                | Ok (Ok ()) -> Receipt.Failed, receipt_failure in

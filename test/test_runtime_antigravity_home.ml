@@ -150,8 +150,7 @@ let test_keeper_account_switch_preserves_each_refreshed_home () =
   write_file ~mode:0o600 source_a (Masc_test_deps.antigravity_oauth_fixture "synthetic-a");
   write_file ~mode:0o600 source_b (Masc_test_deps.antigravity_oauth_fixture "synthetic-b");
   let prepare oauth_source =
-    let owner_leaf = Runtime_antigravity_home.keeper_owner_leaf
-        ~keeper_name:"keeper-alpha" ~oauth_source in
+    let owner_leaf = "owner-" ^ Filename.basename oauth_source in
     let home = Runtime_antigravity_home.prepare ~host:(antigravity_host ()) ~runtime_root ~owner_leaf ~oauth_source
       |> require_ok in
     home in
@@ -194,30 +193,6 @@ let test_keeper_account_switch_preserves_each_refreshed_home () =
     (Fs_compat.load_file (Runtime_antigravity_home.oauth_path relogged));
   check string "in-flight old generation remains untouched" (Masc_test_deps.antigravity_oauth_fixture ~revision:"native-refresh" "synthetic-a")
     (Fs_compat.load_file (Runtime_antigravity_home.oauth_path first))
-;;
-
-let test_account_identity_preparation_does_not_reset_active_policy () =
-  with_temp_root @@ fun runtime_root ->
-  let oauth_source = Filename.concat runtime_root "source" in
-  write_file ~mode:0o600 oauth_source (Masc_test_deps.antigravity_oauth_fixture "synthetic-source");
-  let home, _ = Runtime_antigravity_home.prepare_native ~host:(antigravity_host ()) ~runtime_root
-      ~owner_leaf:"active-policy" ~oauth_source ~posture:Runtime_native_tools.Native_read
-      ~workspace:Runtime_antigravity_home.Private_workspace ~additional_workspaces:[] |> require_ok in
-  let settings = (Runtime_antigravity_home.For_testing.paths home).settings_path in
-  let policy_before = Fs_compat.load_file settings in
-  let refreshed = Masc_test_deps.antigravity_oauth_fixture
-      ~revision:"native-refresh" "synthetic-source" in
-  write_file ~mode:0o600 (Runtime_antigravity_home.oauth_path home) refreshed;
-  let planned = Runtime_antigravity_home.prepare_account ~host:(antigravity_host ()) ~runtime_root
-      ~owner_leaf:"active-policy" ~oauth_source |> require_ok in
-  check string "planning retains the account generation" (Runtime_antigravity_home.home_dir home)
-    (Runtime_antigravity_home.home_dir planned);
-  ignore (Runtime_antigravity_home.prepare_native_workspace planned
-    ~workspace:Runtime_antigravity_home.Private_workspace |> require_ok);
-  check string "identity and workspace planning cannot reset the active permission policy"
-    policy_before (Fs_compat.load_file settings);
-  check string "planning cannot replace native refresh" refreshed
-    (Fs_compat.load_file (Runtime_antigravity_home.oauth_path planned))
 ;;
 
 let test_every_managed_hierarchy_link_reconfirms_parent_sync () =
@@ -755,248 +730,6 @@ let test_keychain_value_reads_as_go_keyring_get () =
     ; "a byte below space is not printable", "\031{}", Error C.Not_printable ]
 ;;
 
-let test_native_permissions_match_posture_and_workspace () =
-  with_temp_root @@ fun runtime_root ->
-  let source = Filename.concat runtime_root "source" in
-  write_file ~mode:0o600 source (Masc_test_deps.antigravity_oauth_fixture "synthetic");
-  let home = Runtime_antigravity_home.prepare ~host:(antigravity_host ()) ~runtime_root ~owner_leaf:"native-policy"
-      ~oauth_source:source |> require_ok in
-  let workspace = Filename.concat runtime_root "workspace" in
-  Unix.mkdir workspace 0o700;
-  let paths = Runtime_antigravity_home.For_testing.paths home in
-  (* Every posture names the lazily loaded masc tools'
-     schema folder and the two secret paths. None of them emit the broad
-     all-files read deny that would shadow schema reads; Native_none denies
-     workspace roots explicitly and pairs with the read-guard hook. *)
-  let schema_allow =
-    "read_file(" ^ Filename.concat (Filename.dirname paths.settings_path) "mcp/masc" ^ ")" in
-  let secret_denies =
-    [ "read_file(" ^ Filename.dirname paths.mcp_config_path ^ ")"
-    ; "read_file(" ^ paths.oauth_path ^ ")" ] in
-  let check_policy posture expected_allow expected_deny =
-    let cwd = Runtime_antigravity_home.prepare_native_tools home ~additional_workspaces:[] ~posture
-        ~workspace:(Runtime_antigravity_home.Shared_workspace workspace) |> require_ok in
-    check string "native cwd is the actual granted directory" workspace cwd;
-    let open Yojson.Safe.Util in
-    let settings = Yojson.Safe.from_file paths.settings_path |> member "permissions" in
-    let rules field = settings |> member field |> to_list |> List.map to_string in
-    check (list string) "exact positive grants" expected_allow (rules "allow");
-    check (list string) "effect/network boundaries" expected_deny (rules "deny");
-    check bool "no workspace-wide root read" false
-      (List.mem ("read_file(" ^ runtime_root ^ ")") (rules "allow"));
-    check bool "no all-files read" false (List.mem "read_file(*)" (rules "allow"));
-    check bool "no posture shadows the schema allow with read_file(*)" false
-      (List.mem "read_file(*)" (rules "deny"));
-    check bool "no command grant can authorize sandbox escape" false
-      (List.mem "command(*)" (rules "allow"));
-    check bool "no unsupported unsandboxed rule" false
-      (List.mem "unsandboxed(*)" (rules "deny")) in
-  let network_denies = ["read_url(*)"; "execute_url(*)"] in
-  check_policy Runtime_native_tools.Native_none
-    ["mcp(masc/*)"; schema_allow]
-    (secret_denies @ ["read_file(" ^ workspace ^ ")"; "write_file(*)"; "command(*)"] @ network_denies);
-  check_policy Runtime_native_tools.Native_read
-    ["mcp(masc/*)"; schema_allow; "read_file(" ^ workspace ^ ")"]
-    (secret_denies @ ["write_file(*)"; "command(*)"] @ network_denies);
-  check_policy Runtime_native_tools.Native_full
-    ["mcp(masc/*)"; schema_allow; "read_file(" ^ workspace ^ ")";
-     "write_file(" ^ workspace ^ ")"] (secret_denies @ network_denies);
-  (* The runtime root itself is refused by the runtime-root rule before the
-     HOME rule is reached, so a root that holds the HOME but not the runtime
-     root is the HOME's parent folder. *)
-  let before_refusal = Fs_compat.load_file paths.settings_path in
-  let home_holder = Filename.dirname (Runtime_antigravity_home.home_dir home) in
-  (match Runtime_antigravity_home.prepare_native_tools home ~additional_workspaces:[]
-           ~posture:Runtime_native_tools.Native_none
-           ~workspace:(Runtime_antigravity_home.Shared_workspace home_holder) with
-   | Error (Runtime_antigravity_home.Unsafe_directory { path; detail }) ->
-     check string "refused root" home_holder path;
-     check string "refusal names the HOME" "a Native_none workspace holds the managed HOME" detail
-   | Error error -> fail (Runtime_antigravity_home.error_to_string error)
-   | Ok _ -> fail "a Native_none workspace holding the HOME was granted");
-  check string "a refused root leaves the published policy as it was" before_refusal
-    (Fs_compat.load_file paths.settings_path);
-  with_temp_root @@ fun operator_root ->
-  let extra = Filename.concat operator_root "operator-extra" in
-  Unix.mkdir extra 0o700;
-  ignore (Runtime_antigravity_home.prepare_native_tools home
-    ~additional_workspaces:[extra] ~posture:Runtime_native_tools.Native_full
-    ~workspace:(Runtime_antigravity_home.Shared_workspace workspace) |> require_ok);
-  let paths = Runtime_antigravity_home.For_testing.paths home in
-  let open Yojson.Safe.Util in
-  let extra_grants = Yojson.Safe.from_file paths.settings_path
-    |> member "permissions" |> member "allow" |> to_list |> List.map to_string in
-  check bool "explicit operator extra root remains readable" true
-    (List.mem ("read_file(" ^ extra ^ ")") extra_grants);
-  check bool "explicit operator extra root remains writable" true
-    (List.mem ("write_file(" ^ extra ^ ")") extra_grants);
-  let private_cwd = Runtime_antigravity_home.prepare_native_tools home ~additional_workspaces:[]
-      ~posture:Runtime_native_tools.Native_read
-      ~workspace:Runtime_antigravity_home.Private_workspace |> require_ok in
-  check int "private endpoint host cwd" 0o700 (permission private_cwd);
-  check (list string) "endpoint workspace starts empty" [] (Array.to_list (Sys.readdir private_cwd));
-  let indirect = Filename.concat runtime_root "workspace-link" in
-  Unix.symlink workspace indirect;
-  check bool "workspace symlink refused" true
-    (Result.is_error (Runtime_antigravity_home.prepare_native_tools home ~additional_workspaces:[]
-      ~posture:Runtime_native_tools.Native_full
-      ~workspace:(Runtime_antigravity_home.Shared_workspace indirect)));
-  let wildcard = Filename.concat runtime_root "wild*workspace" in
-  Unix.mkdir wildcard 0o700;
-  check bool "filesystem name cannot inject permission glob" true
-    (Result.is_error (Runtime_antigravity_home.prepare_native_tools home ~additional_workspaces:[]
-      ~posture:Runtime_native_tools.Native_full
-      ~workspace:(Runtime_antigravity_home.Shared_workspace wildcard)))
-;;
-
-(* macOS keeps the data volume's firmlink alias as its own canonical spelling.
-   Hosts without one have no alias, and the alias cases do not run there. *)
-let firmlink_alias path =
-  let alias = "/System/Volumes/Data" ^ path in
-  match Unix.stat alias, Unix.stat path with
-  | exception Unix.Unix_error _ -> None
-  | alias_stats, stats ->
-    if Int.equal alias_stats.Unix.st_dev stats.Unix.st_dev
-       && Int.equal alias_stats.Unix.st_ino stats.Unix.st_ino
-       && String.equal (Unix.realpath alias) alias
-    then Some alias
-    else None
-;;
-
-(* The runtime root stands where a Keeper's is: [<base>/.masc]. A root that
-   holds it, or an extra root inside it, would grant reads over every
-   Keeper's credentials, so each posture refuses it before any write. *)
-let test_published_read_hook_preserves_permissions_and_scopes_reads () =
-  with_temp_root @@ fun runtime_root ->
-  let oauth_source = Filename.concat runtime_root "oauth" in
-  write_file ~mode:0o600 oauth_source (Masc_test_deps.antigravity_oauth_fixture "fixture");
-  let home = Runtime_antigravity_home.prepare ~host:(antigravity_host ()) ~runtime_root ~owner_leaf:"read-hook" ~oauth_source
-    |> require_ok in
-  let workspace = Filename.concat runtime_root "workspace" in
-  Unix.mkdir workspace 0o700;
-  let inside = Filename.concat workspace "inside.txt" in
-  write_file ~mode:0o600 inside "inside";
-  let cwd = Runtime_antigravity_home.prepare_native_tools home
-    ~posture:Runtime_native_tools.Native_read
-    ~workspace:(Runtime_antigravity_home.Shared_workspace workspace) ~additional_workspaces:[] |> require_ok in
-  let paths = Runtime_antigravity_home.For_testing.paths home in
-  let mcp_dir = Filename.concat (Filename.dirname paths.settings_path) "mcp" in
-  let schema_dir = Filename.concat mcp_dir "masc" in
-  Unix.mkdir mcp_dir 0o700;
-  Unix.mkdir schema_dir 0o700;
-  let schema_file = Filename.concat schema_dir "Execute.json" in
-  write_file ~mode:0o600 schema_file "{}";
-  let permissions = Fs_compat.load_file paths.settings_path in
-  Runtime_antigravity_home.prepare_read_hook home ~posture:Runtime_native_tools.Native_read
-    ~cwd ~additional_workspaces:[] |> require_ok;
-  check string "publishing the read guard does not change permissions" permissions
-    (Fs_compat.load_file paths.settings_path);
-  let hooks_path = Filename.concat (Filename.dirname paths.mcp_config_path) "hooks.json" in
-  check int "hook config stays private" 0o600 (permission hooks_path);
-  let open Yojson.Safe.Util in
-  let input = Filename.concat runtime_root "hook-input.json" in
-  let output = Filename.concat runtime_root "hook-output.json" in
-  let invoke_current path =
-    let handler = Yojson.Safe.from_file hooks_path |> member "masc-native-read"
-      |> member "PreToolUse" |> to_list |> List.hd in
-    let command = handler |> member "hooks" |> to_list |> List.hd |> member "command" |> to_string in
-    write_file ~mode:0o600 input (Yojson.Safe.to_string (`Assoc [
-      "toolCall", `Assoc ["name", `String "read_file"; "args", `Assoc ["Path", `String path]];
-      "conversationId", `String "fixture"]));
-    check int "published hook exits with a decision" 0
-      (Sys.command (command ^ " < " ^ Filename.quote input ^ " > " ^ Filename.quote output));
-    Yojson.Safe.from_file output |> member "decision" |> to_string in
-  let extra = Filename.concat runtime_root "extra-workspace" in
-  Unix.mkdir extra 0o700;
-  let extra_file = Filename.concat extra "extra.txt" in
-  write_file ~mode:0o600 extra_file "extra";
-  check string "Native_read workspace read delegates" "allow" (invoke_current inside);
-  check string "Native_read schema read delegates" "allow" (invoke_current schema_file);
-  check string "Native_read account credential read is denied" "deny" (invoke_current paths.oauth_path);
-  let brain_dir = Filename.concat (Filename.dirname paths.settings_path) "brain" in
-  let mk_brain_output conv =
-    let conv_dir = Filename.concat brain_dir conv in
-    let sys_dir = Filename.concat conv_dir ".system_generated" in
-    let steps_dir = Filename.concat sys_dir "steps" in
-    let step_dir = Filename.concat steps_dir "1" in
-    List.iter (fun dir -> if not (Sys.file_exists dir) then Unix.mkdir dir 0o700)
-      [ brain_dir; conv_dir; sys_dir; steps_dir; step_dir ];
-    let file = Filename.concat step_dir "output.txt" in
-    write_file ~mode:0o600 file "generated";
-    file
-  in
-  let own_brain_output = mk_brain_output "fixture" in
-  let other_brain_output = mk_brain_output "other-conversation" in
-  Runtime_antigravity_home.prepare_read_hook home ~posture:Runtime_native_tools.Native_none
-    ~cwd ~additional_workspaces:[extra] |> require_ok;
-  check string "Native_none schema read delegates" "allow" (invoke_current schema_file);
-  check string "Native_none own brain generated output delegates" "allow"
-    (invoke_current own_brain_output);
-  check string "Native_none other conversation brain output is denied" "deny"
-    (invoke_current other_brain_output);
-  check string "Native_none workspace read is denied" "deny" (invoke_current inside);
-  check string "Native_none relative workspace read is denied" "deny" (invoke_current "inside.txt");
-  check string "Native_none additional workspace read is denied" "deny" (invoke_current extra_file);
-  check string "Native_none account credential read is denied" "deny" (invoke_current paths.oauth_path)
-;;
-
-let test_native_roots_never_overlap_the_runtime_root () =
-  with_temp_root @@ fun base ->
-  let runtime_root = Filename.concat base ".masc" in
-  Unix.mkdir runtime_root 0o700;
-  let source = Filename.concat base "operator-oauth-token" in
-  write_file ~mode:0o600 source (Masc_test_deps.antigravity_oauth_fixture "synthetic");
-  let home = Runtime_antigravity_home.prepare ~host:(antigravity_host ()) ~runtime_root ~owner_leaf:"overlap"
-      ~oauth_source:source |> require_ok in
-  let settings_path = (Runtime_antigravity_home.For_testing.paths home).settings_path in
-  let sibling = Filename.concat base "project" in
-  let prefix_named = Filename.concat base ".masc-notes" in
-  List.iter (fun path -> Unix.mkdir path 0o700) [sibling; prefix_named];
-  let inside = Filename.concat runtime_root "official-clients" in
-  (* Inside the runtime root without holding this HOME: a check against the
-     HOME instead of the runtime root lets it through. *)
-  let playground = Filename.concat runtime_root "playground" in
-  Unix.mkdir playground 0o700;
-  let prepare ~posture ~workspace ~extra =
-    Runtime_antigravity_home.prepare_native_tools home ~posture ~workspace
-      ~additional_workspaces:extra in
-  let expect_refused label ~posture ~workspace ~extra refused_root =
-    let before = Fs_compat.load_file settings_path in
-    (match prepare ~posture ~workspace ~extra with
-     | Error (Runtime_antigravity_home.Unsafe_directory { path; _ }) ->
-       check string (label ^ " names the refused root") refused_root path
-     | Error error -> fail (label ^ ": " ^ Runtime_antigravity_home.error_to_string error)
-     | Ok _ -> fail (label ^ " was granted"));
-    check string (label ^ " leaves the settings unchanged") before
-      (Fs_compat.load_file settings_path) in
-  List.iter (fun posture ->
-    let name = Runtime_native_tools.to_string posture in
-    expect_refused (name ^ ": cwd holding the runtime root") ~posture
-      ~workspace:(Runtime_antigravity_home.Shared_workspace base) ~extra:[] base;
-    expect_refused (name ^ ": extra root holding the runtime root") ~posture
-      ~workspace:Runtime_antigravity_home.Private_workspace ~extra:[base] base;
-    expect_refused (name ^ ": the runtime root as an extra root") ~posture
-      ~workspace:Runtime_antigravity_home.Private_workspace ~extra:[runtime_root] runtime_root;
-    expect_refused (name ^ ": extra root inside the runtime root") ~posture
-      ~workspace:Runtime_antigravity_home.Private_workspace ~extra:[inside] inside;
-    expect_refused (name ^ ": later extra root inside the runtime root, beside no HOME")
-      ~posture ~workspace:Runtime_antigravity_home.Private_workspace
-      ~extra:[sibling; playground] playground;
-    Option.iter (fun alias ->
-      expect_refused (name ^ ": alias spelling holding the runtime root") ~posture
-        ~workspace:Runtime_antigravity_home.Private_workspace ~extra:[alias] alias;
-      let alias_inside = Filename.concat (Filename.concat alias ".masc") "playground" in
-      expect_refused (name ^ ": alias spelling inside the runtime root") ~posture
-        ~workspace:Runtime_antigravity_home.Private_workspace ~extra:[alias_inside]
-        alias_inside)
-      (firmlink_alias base);
-    let cwd = prepare ~posture ~workspace:Runtime_antigravity_home.Private_workspace
-        ~extra:[sibling; prefix_named] |> require_ok in
-    check bool (name ^ ": the private cwd lies inside the runtime root") true
-      (String.starts_with ~prefix:(runtime_root ^ "/") cwd))
-    Runtime_native_tools.[Native_none; Native_read; Native_full]
-;;
-
 let test_unknown_account_identity_causes_no_managed_mutation () =
   let module C = Runtime_antigravity_oauth_credential in
   let edit fixture change =
@@ -1133,8 +866,7 @@ let test_cli_1_5_login_file_selects_its_account_generation () =
   let login ?revision account =
     Masc_test_deps.antigravity_id_token_email_fixture ?revision account in
   write_file ~mode:0o600 oauth_source (login "account-a");
-  let owner_leaf = Runtime_antigravity_home.keeper_owner_leaf
-      ~keeper_name:"keeper-alpha" ~oauth_source in
+  let owner_leaf = "usage-read" in
   let prepare () =
     Runtime_antigravity_home.prepare ~host:(antigravity_host ()) ~runtime_root ~owner_leaf ~oauth_source |> require_ok in
   let first = prepare () in
@@ -1289,36 +1021,6 @@ let test_rejects_unsafe_existing_runtime_oauth () =
   | Error (Runtime_antigravity_home.Invalid_managed_oauth _) -> ()
   | Error error -> fail (Runtime_antigravity_home.error_to_string error)
   | Ok _ -> fail "unsafe existing runtime OAuth file was silently replaced"
-;;
-
-let test_mcp_capability_is_turn_scoped () =
-  with_temp_root
-  @@ fun runtime_root ->
-  let oauth_source = Filename.concat runtime_root "operator-oauth-token" in
-  write_file ~mode:0o600 oauth_source (Masc_test_deps.antigravity_oauth_fixture "operator-secret");
-  let layout =
-    Runtime_antigravity_home.prepare ~host:(antigravity_host ())
-      ~runtime_root
-      ~owner_leaf:"keeper-alpha"
-      ~oauth_source
-    |> require_ok
-  in
-  let paths = Runtime_antigravity_home.For_testing.paths layout in
-  let config =
-    `Assoc
-      [ ( "mcpServers"
-        , `Assoc
-            [ ( "masc"
-              , `Assoc [ "url", `String "http://127.0.0.1:1234/mcp" ] )
-            ] )
-      ]
-  in
-  Runtime_antigravity_home.publish_mcp_config layout config |> require_ok;
-  check int "MCP config mode" 0o600 (permission paths.mcp_config_path);
-  check bool "published exact MCP config" true
-    (Yojson.Safe.equal config (Yojson.Safe.from_file paths.mcp_config_path));
-  Runtime_antigravity_home.clear_mcp_config layout |> require_ok;
-  check bool "turn capability removed" false (Sys.file_exists paths.mcp_config_path)
 ;;
 
 let test_rejects_owner_path_escape_before_mutation () =
@@ -1579,12 +1281,6 @@ let () =
             "private HOME and OAuth seed"
             `Quick
             test_prepares_private_home_with_oauth_seed
-        ; test_case "native permission and workspace boundaries" `Quick
-            test_native_permissions_match_posture_and_workspace
-        ; test_case "published read hook preserves policy and scopes reads" `Quick
-            test_published_read_hook_preserves_permissions_and_scopes_reads
-        ; test_case "native roots never overlap the runtime root" `Quick
-            test_native_roots_never_overlap_the_runtime_root
         ; test_case "pattern syntax in the managed HOME is refused" `Quick
             test_pattern_syntax_in_managed_home_is_refused
         ; test_case "Keeper account selection and refresh" `Quick
@@ -1613,8 +1309,6 @@ let () =
             test_every_managed_hierarchy_link_reconfirms_parent_sync
         ; test_case "failed parent sync retries visible child" `Quick
             test_failed_parent_sync_retries_visible_child
-        ; test_case "preclaim identity preserves active permissions" `Quick
-            test_account_identity_preparation_does_not_reset_active_policy
         ; test_case
             "private direct OAuth source"
             `Quick
@@ -1637,10 +1331,6 @@ let () =
             "unsafe existing runtime OAuth"
             `Quick
             test_rejects_unsafe_existing_runtime_oauth
-        ; test_case
-            "turn-scoped MCP capability"
-            `Quick
-            test_mcp_capability_is_turn_scoped
         ; test_case
             "owner path containment"
             `Quick

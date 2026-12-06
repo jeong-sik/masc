@@ -172,10 +172,6 @@ let read_in ~host ~cli_path ~oauth_source runtime_root =
     Runtime_antigravity_home.prepare ~host ~runtime_root ~owner_leaf:"usage-read" ~oauth_source
     |> Result.map_error (fun (_ : Runtime_antigravity_home.error) -> Private_home_unavailable)
   in
-  let* () =
-    Runtime_antigravity_home.clear_mcp_config home
-    |> Result.map_error (fun (_ : Runtime_antigravity_home.error) -> Private_home_unavailable)
-  in
   let home_dir = Runtime_antigravity_home.home_dir home in
   let env = environment ~home_dir ~runtime_root in
   let* printed = run ~phase:Version_probe ~env ~cwd:home_dir [ cli_path; "--version" ] in

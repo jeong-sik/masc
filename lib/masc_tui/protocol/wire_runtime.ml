@@ -1913,7 +1913,6 @@ let generic_runtime_prefixes =
     "claude";
     "claude_code";
     "codex";
-    "antigravity";
     "default";
     "local";
     "main";
@@ -1997,7 +1996,6 @@ let human_provider_id_label ?(runtimes = []) ?display_name provider_id =
                   match binding_tag_for_provider ~runtimes raw with
                   | Some tag -> Printf.sprintf "Claude Code (%s)" tag
                   | None -> Printf.sprintf "Claude Code #%s" short4)
-              | "antigravity" -> "Antigravity CLI"
               | "codex" -> "Codex CLI"
               | other ->
                   Printf.sprintf "%s #%s" (title_case_provider_id other) short4))

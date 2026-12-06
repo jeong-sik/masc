@@ -1984,7 +1984,7 @@ let world_graph_json ~ko ?palette (wg : world_graph) =
   let payload =
     `Assoc
       [
-        ("title", `String (text "월드 메모리 종합·충돌 그래프" "World Memory Synthesis & Conflict Graph"));
+        ("title", `String (text "월드 메모리 관계·충돌 그래프" "World Memory Relation & Conflict Graph"));
         ( "subtitle",
           `String
             (Printf.sprintf
@@ -1998,7 +1998,7 @@ let world_graph_json ~ko ?palette (wg : world_graph) =
               ("retained", `String (text "정본(Canonical)" "Canonical"));
               ("consumed", `String (text "통합(Consolidated)" "Consolidated"));
               ("unconfirmed", `String (text "작업(Working)" "Working"));
-              ("solid", `String (text "종합·구체화·대체" "Synthesizes / Refines / Supersedes"));
+              ("solid", `String (text "구체화·대체" "Refines / Supersedes"));
               ("dashed", `String (text "충돌(Contradicts)" "Contradicts"));
               ( "footer",
                 `String

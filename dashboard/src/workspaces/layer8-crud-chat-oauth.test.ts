@@ -1553,6 +1553,95 @@ candidates = ["safe.model"]
     expect(signInLink.getAttribute('href')).toBe('/?return_to=%2Fdashboard%23account')
   })
 
+  it('OAuth app setup drawers prefer per-row https callback URLs and surface callback problems', async () => {
+    const localCb = 'http://127.0.0.1:8935/api/v1/keepers/oauth/callback'
+    const httpsCb = 'https://masc.example/api/v1/keepers/oauth/callback'
+    const missingHttpsProblem = 'this provider requires an https:// callback; set MASC_HTTP_BASE_URL'
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/gate/keepers') return jsonResponse({ keepers: [{ name: 'sangsu' }] })
+      if (url.startsWith('/api/v1/keepers/oauth/attached-tools?')) {
+        return jsonResponse({
+          keeper: 'sangsu',
+          callback: { url: localCb },
+          providers: [
+            {
+              provider: 'slack',
+              provider_label: 'Slack',
+              attached: false,
+              callback: { kind: 'https', url: httpsCb },
+            },
+            {
+              provider: 'calendly',
+              provider_label: 'Calendly',
+              attached: false,
+              callback: { kind: 'https', problem: missingHttpsProblem },
+            },
+            {
+              provider: 'linear',
+              provider_label: 'Linear',
+              attached: false,
+            },
+          ],
+        })
+      }
+      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [], total: {} })
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await vi.waitFor(() => {
+      const tab = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Keeper OAuth'))
+      if (!tab) throw new Error('OAuth tab not ready')
+      tab.click()
+    })
+    await vi.waitFor(() => expect(container.textContent).toContain('Slack'))
+
+    const toolsSetupBtns = () =>
+      [...container.querySelectorAll('button')].filter((b) => b.textContent?.trim() === '앱 설정') as HTMLButtonElement[]
+    expect(toolsSetupBtns()).toHaveLength(3)
+
+    // Slack row carries https callback override despite local top-level callback
+    toolsSetupBtns()[0]!.click()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="tools-oauth-client-form"]')).not.toBeNull())
+    expect(container.querySelector('[data-testid="tools-oauth-client-form"]')!.textContent).toContain(httpsCb)
+    expect(container.querySelector('[data-testid="tools-oauth-client-form"]')!.textContent).not.toContain(localCb)
+
+    // Calendly row carries callback problem -> displays problem instead of misleading local http fallback
+    toolsSetupBtns()[1]!.click()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="tools-oauth-callback-problem"]')).not.toBeNull())
+    expect(container.querySelector('[data-testid="tools-oauth-callback-problem"]')!.textContent).toContain(missingHttpsProblem)
+    expect(container.querySelector('[data-testid="tools-oauth-client-form"]')!.textContent).not.toContain(localCb)
+
+    // Linear row has no row override -> inherits top-level local callback
+    toolsSetupBtns()[2]!.click()
+    await vi.waitFor(() =>
+      expect(container.querySelector('[data-testid="tools-oauth-client-form"]')!.textContent).toContain(localCb),
+    )
+
+    // KeeperConfigTab enforces the same per-row callback precedence
+    render(null, container)
+    render(html`<${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, container)
+    await waitFor(() => (container.textContent ?? '').includes('Calendly'))
+
+    const cfgSetupBtns = () =>
+      [...container.querySelectorAll('button')].filter((b) => b.textContent?.trim() === '앱 설정') as HTMLButtonElement[]
+    expect(cfgSetupBtns()).toHaveLength(3)
+
+    cfgSetupBtns()[0]!.click()
+    await waitFor(() => container.querySelector('[data-testid="keeper-oauth-callback-url"]') !== null)
+    expect(container.querySelector('[data-testid="keeper-oauth-callback-url"]')!.textContent).toContain(httpsCb)
+
+    cfgSetupBtns()[1]!.click()
+    await waitFor(() => container.querySelector('[data-testid="keeper-oauth-callback-problem"]') !== null)
+    expect(container.querySelector('[data-testid="keeper-oauth-callback-problem"]')!.textContent).toContain(missingHttpsProblem)
+    expect(container.querySelector('[data-testid="keeper-oauth-callback-url"]')).toBeNull()
+
+    cfgSetupBtns()[2]!.click()
+    await waitFor(() => container.querySelector('[data-testid="keeper-oauth-callback-url"]') !== null)
+    expect(container.querySelector('[data-testid="keeper-oauth-callback-url"]')!.textContent).toContain(localCb)
+  })
+
   it('switching Keepers cancels the old OAuth flow and ignores a late attached-tools read', async () => {
     const popup = { closed: false, location: { href: '' }, close: vi.fn() }
     vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)

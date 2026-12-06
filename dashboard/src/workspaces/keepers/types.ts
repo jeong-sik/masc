@@ -722,4 +722,6 @@ export interface KeeperAttachedProvider {
   readonly tools?: readonly string[]
   readonly problem?: string
   readonly switch_problem?: string
+  readonly callback_url?: string
+  readonly callback_problem?: string
 }

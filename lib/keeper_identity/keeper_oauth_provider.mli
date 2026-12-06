@@ -37,12 +37,21 @@ type credential_source =
 
 type callback =
   | Server_callback
-      (** The provider sends the browser back to this server's own base URL
-          ([MASC_HTTP_BASE_URL], or the address it bound). *)
+      (** The provider sends the browser back to the authority the request
+          arrived on (so a local loopback request stays on that loopback
+          listener even when [MASC_HTTP_BASE_URL] names a public host), or
+          to [MASC_HTTP_BASE_URL] / the bound loopback address when no
+          request authority is bound. *)
   | Loopback_callback
       (** The provider accepts only an RFC 8252 loopback redirect URI,
           [http://127.0.0.1:<port>/...], and refuses one on a public host.
           Declared as [callback = "loopback"]; measured per provider. *)
+  | Https_callback
+      (** The provider refuses plain [http://] loopback redirects and
+          requires an [https://] redirect URI. Declared as
+          [callback = "https"]; uses an [https://] request authority on the
+          public host or [MASC_HTTP_BASE_URL] when that is [https://] (with
+          a local [Https] request authority as last resort). *)
 
 type t = private {
   id : string;

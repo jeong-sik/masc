@@ -149,6 +149,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     readonly clientId: string
     readonly clientSecret: string
     readonly scopes: string
+    readonly callbackUrl: string | null
+    readonly callbackProblem: string | null
   } | null>(null)
   const [clientBusy, setClientBusy] = useState(false)
   const oauthFlowRef = useRef<KeeperOAuthFlowHandle | null>(null)
@@ -683,15 +685,17 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 <strong>내 OAuth 앱 등록 · ${clientDrawer.providerLabel}</strong>
                 <button type="button" class="btn-ghost" onClick=${() => setClientDrawer(null)}>닫기</button>
               </div>
-              ${oauthCallbackUrl && html`
+              ${clientDrawer.callbackUrl && html`
                 <div class="kp-pill-row" data-testid="keeper-oauth-callback-url" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
                   <span>Callback URL:</span>
-                  <code class="mono" style=${{ overflowWrap: 'anywhere' }}>${oauthCallbackUrl}</code>
+                  <code class="mono" style=${{ overflowWrap: 'anywhere' }}>${clientDrawer.callbackUrl}</code>
                   <button
                     type="button"
                     class="btn-ghost"
                     onClick=${() => {
-                      void copyToClipboard(oauthCallbackUrl).then((copied) => {
+                      const targetUrl = clientDrawer.callbackUrl
+                      if (!targetUrl) return
+                      void copyToClipboard(targetUrl).then((copied) => {
                         if (!mountedRef.current) return
                         if (copied) {
                           setOauthError(null)
@@ -704,6 +708,11 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                   >
                     복사
                   </button>
+                </div>
+              `}
+              ${!clientDrawer.callbackUrl && clientDrawer.callbackProblem && html`
+                <div class="kp-err" data-testid="keeper-oauth-callback-problem" style=${{ fontSize: 'var(--fs-11)' }}>
+                  Callback 오류: ${clientDrawer.callbackProblem}
                 </div>
               `}
               <input
@@ -771,6 +780,10 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                             clientId: '',
                             clientSecret: '',
                             scopes: '',
+                            callbackUrl: prov.callback_problem
+                              ? null
+                              : (prov.callback_url ?? oauthCallbackUrl),
+                            callbackProblem: prov.callback_problem ?? null,
                           })}
                         >
                           앱 설정

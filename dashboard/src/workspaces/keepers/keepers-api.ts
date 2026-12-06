@@ -3589,17 +3589,22 @@ export interface KeeperAttachedToolsSnapshot {
 
 function decodeKeeperAttachedProviders(raw: unknown): readonly KeeperAttachedProvider[] {
   const list = isRecord(raw) && Array.isArray(raw.providers) ? raw.providers : []
-  return list.filter(isRecord).map((p) => ({
-    provider: asStr(p.provider) ?? '',
-    provider_label: asStr(p.provider_label) ?? asStr(p.provider) ?? '',
-    attached: p.attached === true,
-    enabled: typeof p.enabled === 'boolean' ? p.enabled : undefined,
-    tools: Array.isArray(p.tools)
-      ? p.tools.filter((x): x is string => typeof x === 'string')
-      : undefined,
-    problem: asStr(p.problem) ?? undefined,
-    switch_problem: asStr(p.switch_problem) ?? undefined,
-  })).filter((p) => p.provider.length > 0)
+  return list.filter(isRecord).map((p) => {
+    const cb = isRecord(p.callback) ? p.callback : null
+    return {
+      provider: asStr(p.provider) ?? '',
+      provider_label: asStr(p.provider_label) ?? asStr(p.provider) ?? '',
+      attached: p.attached === true,
+      enabled: typeof p.enabled === 'boolean' ? p.enabled : undefined,
+      tools: Array.isArray(p.tools)
+        ? p.tools.filter((x): x is string => typeof x === 'string')
+        : undefined,
+      problem: asStr(p.problem) ?? undefined,
+      switch_problem: asStr(p.switch_problem) ?? undefined,
+      callback_url: cb ? (asStr(cb.url) ?? undefined) : undefined,
+      callback_problem: cb ? (asStr(cb.problem) ?? undefined) : undefined,
+    }
+  }).filter((p) => p.provider.length > 0)
 }
 
 export function fetchKeeperOAuthAttachedToolsApi(

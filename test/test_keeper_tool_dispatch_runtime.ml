@@ -470,6 +470,69 @@ let check_success_result label result =
   check bool (label ^ " ok") true (json_bool_field ~default:false "ok" json);
   json
 
+(* A declaration closes its arguments unless it opts out, so a key the
+   declaration does not name is refused before any handler runs. These two
+   tools carried no flag and answered an undeclared key as if it had been
+   read. *)
+let check_undeclared_key_refused ~label ~key result =
+  check string (label ^ " outcome") "failure" (outcome_label result.KTE.disposition);
+  let json =
+    match result.KTE.data with
+    | Some data -> data
+    | None -> fail (label ^ " refusal omitted typed data")
+  in
+  let error =
+    Yojson.Safe.Util.(member "error" json |> to_string_option) |> Option.value ~default:""
+  in
+  check bool (label ^ " names unsupported fields") true
+    (String_util.contains_substring error "unsupported field");
+  check bool (label ^ " names " ^ key) true (String_util.contains_substring error key);
+  json
+;;
+
+let test_tasks_list_refuses_an_undeclared_owner () =
+  with_exec_fixture ~always_allow:true "keeper_tool_dispatch_tasks_list_undeclared_owner"
+    (fun ~config ~meta ~publication_recovery ~ctx_work ->
+       ignore (Workspace.init config ~agent_name:None);
+       ignore
+         (Workspace.add_task config ~created_by:"dispatch-observation-test"
+            ~title:"listed task" ~priority:3 ~description:"");
+       let invoke input =
+         KET.execute_keeper_tool_call_with_outcome
+           ~config ~meta ~publication_recovery ~ctx_work
+           ~name:"keeper_tasks_list" ~input ()
+       in
+       let declared = invoke (`Assoc []) in
+       check string "the call without the key lists tasks" "success"
+         (outcome_label declared.KTE.disposition);
+       let refused = invoke (`Assoc [ "owner", `String "someone-else" ]) in
+       let json = check_undeclared_key_refused ~label:"keeper_tasks_list" ~key:"owner" refused in
+       check bool "the refusal carries no task list" true
+         (Yojson.Safe.Util.member "snapshot" json = `Null))
+;;
+
+let test_write_refuses_an_undeclared_mode () =
+  with_exec_fixture ~always_allow:true "keeper_tool_dispatch_write_undeclared_mode"
+    (fun ~config ~meta ~publication_recovery ~ctx_work ->
+       let path = playground_file ~config ~meta "mode-target.txt" in
+       let original = "original line\n" in
+       write_file path original;
+       let result =
+         KET.execute_keeper_tool_call_with_outcome
+           ~config ~meta ~publication_recovery ~ctx_work
+           ~name:"Write"
+           ~input:
+             (`Assoc
+                [ "file_path", `String path
+                ; "content", `String "appended line\n"
+                ; "mode", `String "append"
+                ])
+           ()
+       in
+       ignore (check_undeclared_key_refused ~label:"Write" ~key:"mode" result);
+       check string "the file keeps its content" original (read_file path))
+;;
+
 let test_public_read_rejects_unsupported_range_fields () =
   with_exec_fixture
     "keeper_tool_dispatch_runtime_read_rejects_range_fields"
@@ -2978,7 +3041,7 @@ let test_keeper_task_claim_explicit_unclaimable_rejects_without_auto_claim () =
         ; "unknown task_id", `Assoc [ "task_id", `String "task-999" ], Tool_result.Workflow_rejection
         ; "awaiting_verification task_id", `Assoc [ "task_id", `String "task-003" ], Tool_result.Workflow_rejection
         ; "whitespace-only task_id", `Assoc [ "task_id", `String "   " ], Tool_result.Workflow_rejection
-        ; "unsupported alias field", `Assoc [ "task", `String "task-002" ], Tool_result.Workflow_rejection
+        ; "unsupported alias field", `Assoc [ "task", `String "task-002" ], Tool_result.Policy_rejection
         ])
 
 let test_keeper_task_claim_omitted_task_id_auto_claims_highest_priority () =
@@ -8175,6 +8238,10 @@ let () =
     ("execute_keeper_tool_call_with_outcome", [
       test_case "public Read rejects unsupported range fields" `Quick
         test_public_read_rejects_unsupported_range_fields;
+      test_case "keeper_tasks_list refuses an undeclared owner" `Quick
+        test_tasks_list_refuses_an_undeclared_owner;
+      test_case "Write refuses an undeclared mode" `Quick
+        test_write_refuses_an_undeclared_mode;
       test_case "public Read rejects offset without dispatch enrichment" `Quick
         test_public_read_accepts_offset_without_enrichment;
       test_case "surface Read rejects duplicate dispatch fields" `Quick

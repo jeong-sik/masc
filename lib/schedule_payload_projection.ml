@@ -458,6 +458,28 @@ let creation_keeper_wake_target ~payload =
   | _ -> Error "payload must be a JSON object"
 ;;
 
+let creation_lane_act_installation_id ~payload =
+  match payload with
+  | `Assoc fields ->
+    (match assoc_string "kind" fields with
+     | Some raw_kind ->
+       (match classify_kind raw_kind with
+        | Some Lane_act ->
+          (match List.assoc_opt "body" fields with
+           | Some (`Assoc body) ->
+             (match assoc_string "installation_id" body with
+              | Some installation_id -> Ok (Some installation_id)
+              | None ->
+                Error
+                  (Schedule_supported_kinds.lane_act
+                   ^ " payload requires non-empty body.installation_id"))
+           | Some _ | None ->
+             Error (Schedule_supported_kinds.lane_act ^ " payload.body must be an object"))
+        | Some Keeper_wake | None -> Ok None)
+     | None -> Error "payload.kind is required")
+  | _ -> Error "payload must be a JSON object"
+;;
+
 let keeper_participants (request : Schedule_domain.schedule_request) =
   let creators =
     match request.scheduled_by.kind with
@@ -667,6 +689,15 @@ let wake_keeper_name_result (request : Schedule_domain.schedule_request) =
     (match classify_kind view.raw_kind with
      | Some Keeper_wake -> Ok (keeper_wake_keeper_name view.body)
      | Some Lane_act | None -> Ok None)
+;;
+
+let lane_act_installation_id_result (request : Schedule_domain.schedule_request) =
+  match payload_view request with
+  | Error msg -> Error msg
+  | Ok view ->
+    (match classify_kind view.raw_kind with
+     | Some Lane_act -> Ok (assoc_string "installation_id" view.body)
+     | Some Keeper_wake | None -> Ok None)
 ;;
 
 let wake_keeper_name request =

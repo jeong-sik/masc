@@ -155,7 +155,27 @@ let select_subscription ~caller args subscriptions =
   match List.find_opt (fun s -> s.keeper_name=caller && s.run_id=run_id
     && s.installation_id=installation_id && s.output_id=output_id) subscriptions with
   | Some s -> Ok s | None -> Error "caller has no matching subscription"
-let producer ~access bindings s =
+let judge_sub_keeper ~caller ~scope raw_keeper =
+  match Keeper_id.Keeper_name.of_string raw_keeper with
+  | Error _ -> Error "caller is not authorized for this Keeper"
+  | Ok keeper_name ->
+    (match
+       Keeper_access.judge_named_keeper
+         ~caller
+         ~scope
+         ~allow_unregistered_for_admin:false
+         ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
+     with
+     | Keeper_access.Allowed -> Ok ()
+     | Keeper_access.Denied_access -> Error "caller is not authorized for this Keeper"
+     | Keeper_access.Denied_pat_lacks_own_keeper ->
+       Error (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper))
+let sub_readable ~caller raw_keeper =
+  Result.is_ok
+    (judge_sub_keeper ~caller ~scope:Keeper_access_scope.Private_read raw_keeper)
+let mem_sub target list =
+  List.exists (fun item -> compare_subscription item target = 0) list
+let producer ?keeper_caller ~access bindings s =
   let matches value = match get "run_id" text value,field "configuration" value with
     | Ok run,Ok owner when run=s.run_id -> get "id" text owner=Ok s.installation_id
     | Ok _,Ok _ | Ok _,Error _ | Error _,Ok _ | Error _,Error _ -> false in
@@ -170,11 +190,11 @@ let producer ~access bindings s =
         | Types.Detached | Types.Detaching -> Ok rest in
   (* Do not parse hidden producer metadata or count it as an ambiguous owner. *)
   let readable = List.filter (fun value ->
-    Result.is_ok (Lane_addon_runtime.authorize_retained_read ~bindings ~access value)) bindings in
+    Result.is_ok (Lane_addon_runtime.authorize_retained_read ?keeper_caller ~bindings ~access value)) bindings in
   let* candidates = live (List.filter matches readable) in
   match candidates with
   | [value] ->
-      let* () = Lane_addon_runtime.authorize_retained_read ~bindings ~access value in
+      let* () = Lane_addon_runtime.authorize_retained_read ?keeper_caller ~bindings ~access value in
       let* instance = get "instance_id" text value in
       let* sequence = get "observation_seq" integer value in
       let* package = field "package" value in
@@ -190,8 +210,8 @@ let producer ~access bindings s =
       Ok (instance,sequence,lanes,max_bytes)
   | [] -> Error "subscribed installation unavailable"
   | _ -> Error "subscribed installation has multiple owners"
-let notice ~io ~access config bindings s =
-  match producer ~access bindings s,protect (fun () -> cursor ~io ~verification:Durable config s) with
+let notice ~io ?keeper_caller ~access config bindings s =
+  match producer ?keeper_caller ~access bindings s,protect (fun () -> cursor ~io ~verification:Durable config s) with
   | Ok (instance,latest,_,_),Ok prior ->
       let after,replaced = match prior with
         | None -> 0,false | Some prior when prior.instance_id=instance -> prior.sequence,false
@@ -209,8 +229,9 @@ let observe_with ~io ~config ~keeper_name =
   let* bindings = match subscriptions with
     | [] -> Ok []
     | _ -> Store.bindings (Store.of_config config) in
+  let keeper_caller = Keeper_access.caller_of_keeper_turn keeper_name in
   let rec loop = function [] -> Ok [] | s::rest ->
-    let* value=notice ~io ~access:(Lane_addon_sources.Keeper keeper_name) config bindings s in let* rest=loop rest in Ok(value::rest) in
+    let* value=notice ~io ~keeper_caller ~access:(Lane_addon_sources.Keeper keeper_name) config bindings s in let* rest=loop rest in Ok(value::rest) in
   let* notices=loop subscriptions in
   Ok (`List (List.filter (fun json -> match json with
     | `Assoc fields -> List.mem_assoc "unavailable" fields || List.assoc_opt "new_observations" fields=Some (`Bool true)
@@ -222,37 +243,122 @@ let render = function
       "Use masc_lane_updates with operation=read for the next retained observation; " ^
       "acknowledge its receipt only after reading. No source bodies are included here.\n" ^ Yojson.Safe.to_string json)
   | Ok _ -> Some "Lane subscription discovery returned an invalid envelope."
-let configuration_snapshot ~io ~access ~caller config subscriptions revision =
-  let subscriptions = match access with
-    | Lane_addon_sources.Operator_configuration -> subscriptions
-    | Keeper keeper when String.equal keeper caller -> List.filter (fun s -> String.equal s.keeper_name keeper) subscriptions
-    | Keeper _ | Unauthenticated -> [] in
+let configuration_snapshot ~io ?keeper_caller ~access ~caller config subscriptions revision =
+  let subscriptions =
+    match Runtime_account_access.keeper_access_environment () with
+    | Runtime_account_access.Test_operator_access ->
+      (match access with
+       | Lane_addon_sources.Operator_configuration -> subscriptions
+       | Keeper keeper when String.equal keeper caller ->
+         List.filter (fun s -> String.equal s.keeper_name keeper) subscriptions
+       | Keeper _ | Unauthenticated -> [])
+    | Runtime_account_access.No_keeper_access -> []
+    | Runtime_account_access.Multi_account_zone _ ->
+      let effective_caller = Keeper_access.default_in_process_caller keeper_caller in
+      (match effective_caller with
+       | Keeper_access.Unresolved_turn -> []
+       | Keeper_access.Caller (_ : Auth_gate.authenticated) ->
+         List.filter (fun s -> sub_readable ~caller:effective_caller s.keeper_name) subscriptions
+       | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
+       | Keeper_access.Operator_keeper_turn ->
+         (match access with
+          | Lane_addon_sources.Keeper keeper when not (String.equal keeper caller) -> []
+          | Lane_addon_sources.Keeper keeper ->
+            List.filter
+              (fun s ->
+                String.equal s.keeper_name keeper
+                && sub_readable ~caller:effective_caller s.keeper_name)
+              subscriptions
+          | Lane_addon_sources.Operator_configuration
+          | Lane_addon_sources.Unauthenticated ->
+            List.filter (fun s -> sub_readable ~caller:effective_caller s.keeper_name) subscriptions))
+  in
   let bindings = match subscriptions with [] -> Ok []
     | _ -> Store.bindings (Store.of_config config) in
   let reader_states = List.map (fun s ->
-    match protect (fun () -> let* bindings=bindings in notice ~io ~access config bindings s) with
+    match protect (fun () -> let* bindings=bindings in notice ~io ?keeper_caller ~access config bindings s) with
     | Ok value -> value
     | Error detail -> `Assoc ["subscription",json s;"unavailable",`String detail]) subscriptions in
   `Assoc ["source_path",`String (config_path config);
     "source_revision",(match revision with None->`Null|Some value->`String value);
     "subscriptions",`List (List.map json subscriptions);"reader_states",`List reader_states]
 
-let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~config ~caller ~operation args =
+let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_caller ~config ~caller ~operation args =
   Eio_guard.run_in_systhread ~label:"lane-subscription-dispatch" (fun () ->
   protect (fun () -> Mutex.protect mutex (fun () ->
+  let effective_caller = Keeper_access.default_in_process_caller keeper_caller in
   let* subscriptions,revision = load config in
   (* Read and Acknowledge differ in the fields they accept and in whether the
      request carries a receipt. The rest is shared. *)
-  let reader ~allowed ~request =
+  let reader ~scope ~allowed ~request =
     let* ()=exact allowed args in
-    let* ()=match access with
-      | Lane_addon_sources.Operator_configuration -> Ok ()
-      | Keeper keeper when String.equal keeper caller -> Ok ()
-      | Keeper _ | Unauthenticated -> Error "Authenticated subscription owner required" in
-    let* s=select_subscription ~caller args subscriptions in
+    let* s =
+      match Runtime_account_access.keeper_access_environment () with
+      | Runtime_account_access.Test_operator_access ->
+        let* () =
+          match access with
+          | Lane_addon_sources.Operator_configuration -> Ok ()
+          | Keeper keeper when String.equal keeper caller -> Ok ()
+          | Keeper _ | Unauthenticated -> Error "Authenticated subscription owner required"
+        in
+        select_subscription ~caller args subscriptions
+      | Runtime_account_access.No_keeper_access ->
+        Error "caller is not authorized for this Keeper"
+      | Runtime_account_access.Multi_account_zone _ ->
+        let select_for_human_or_operator () =
+          let* run_id = get "run_id" text args in
+          let* installation_id = get "installation_id" text args in
+          let* output_id = get "output_id" text args in
+          let matches =
+            List.filter
+              (fun s ->
+                String.equal s.run_id run_id
+                && String.equal s.installation_id installation_id
+                && String.equal s.output_id output_id)
+              subscriptions
+          in
+          match matches with
+          | [] -> Error "caller has no matching subscription"
+          | [ s ] ->
+            let* () = judge_sub_keeper ~caller:effective_caller ~scope s.keeper_name in
+            Ok s
+          | _ :: _ :: _ ->
+            let allowed, errors =
+              List.fold_left
+                (fun (ok_acc, err_acc) s ->
+                  match judge_sub_keeper ~caller:effective_caller ~scope s.keeper_name with
+                  | Ok () -> s :: ok_acc, err_acc
+                  | Error detail -> ok_acc, detail :: err_acc)
+                ([], [])
+                matches
+            in
+            (match List.rev allowed, List.rev errors with
+             | [ s ], _ -> Ok s
+             | [], first_err :: _ -> Error first_err
+             | [], [] -> Error "caller is not authorized for this Keeper"
+             | _ :: _ :: _, _ ->
+               Error "matching subscription is ambiguous across Keepers")
+        in
+        (match effective_caller with
+         | Keeper_access.Unresolved_turn ->
+           Error "caller is not authorized for this Keeper"
+         | Keeper_access.Caller (_ : Auth_gate.authenticated) ->
+           select_for_human_or_operator ()
+         | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
+         | Keeper_access.Operator_keeper_turn ->
+           (match access with
+            | Lane_addon_sources.Keeper keeper when not (String.equal keeper caller) ->
+              Error "Authenticated subscription owner required"
+            | Lane_addon_sources.Keeper keeper ->
+              let* () = judge_sub_keeper ~caller:effective_caller ~scope keeper in
+              select_subscription ~caller:keeper args subscriptions
+            | Lane_addon_sources.Operator_configuration
+            | Lane_addon_sources.Unauthenticated ->
+              select_for_human_or_operator ()))
+    in
     let store=Store.of_config config in
     let* bindings=Store.bindings store in
-    let* instance,latest,lanes,max_bytes=producer ~access bindings s in
+    let* instance,latest,lanes,max_bytes=producer ~keeper_caller:effective_caller ~access bindings s in
     let* prior=cursor ~io ~verification:Durable config s in
     let after=match prior with Some prior when prior.instance_id=instance -> prior.sequence | _ -> 0 in
     let* request=request () in
@@ -305,7 +411,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~config ~call
   in
   match operation with
   | Inspect -> let* ()=exact [] args in
-      Ok (configuration_snapshot ~io ~access ~caller config subscriptions revision)
+      Ok (configuration_snapshot ~io ~keeper_caller:effective_caller ~access ~caller config subscriptions revision)
   | Save ->
       let* ()=exact ["expected_source_revision";"subscriptions"] args in
       let* fields=object_ args in
@@ -314,27 +420,109 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~config ~call
       if expected<>actual then Error "subscription configuration revision conflict" else
       let* rows=get "subscriptions" (array decode) args in
       if List.length rows<>List.length (List.sort_uniq compare_subscription rows) then Error "duplicate subscription" else
-      let* rows = match access with
-        | Lane_addon_sources.Operator_configuration -> Ok rows
-        | Keeper keeper when String.equal keeper caller ->
-            if List.for_all (fun s -> String.equal s.keeper_name keeper) rows then
-              Ok (List.filter (fun s -> not (String.equal s.keeper_name keeper)) subscriptions @ rows)
-            else Error "Keeper saves may contain only the caller's subscriptions"
-        | Keeper _ | Unauthenticated -> Error "Authenticated subscription owner required" in
+      let* rows =
+        match Runtime_account_access.keeper_access_environment () with
+        | Runtime_account_access.Test_operator_access ->
+          (match access with
+           | Lane_addon_sources.Operator_configuration -> Ok rows
+           | Keeper keeper when String.equal keeper caller ->
+               if List.for_all (fun s -> String.equal s.keeper_name keeper) rows then
+                 Ok (List.filter (fun s -> not (String.equal s.keeper_name keeper)) subscriptions @ rows)
+               else Error "Keeper saves may contain only the caller's subscriptions"
+           | Keeper _ | Unauthenticated -> Error "Authenticated subscription owner required")
+        | Runtime_account_access.No_keeper_access ->
+          Error "caller is not authorized for this Keeper"
+        | Runtime_account_access.Multi_account_zone _ ->
+          let* () =
+            match effective_caller with
+            | Keeper_access.Unresolved_turn ->
+              Error "caller is not authorized for this Keeper"
+            | Keeper_access.Caller _
+            | Keeper_access.Person_keeper_turn _
+            | Keeper_access.Operator_keeper_turn ->
+              if
+                Keeper_access.caller_lacks_own_keeper_pat
+                  ~caller:effective_caller
+                  ~scope:Keeper_access_scope.Private_mutate
+              then Error (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)
+              else Ok ()
+          in
+          let save_with_diff () =
+            let rec check_added = function
+              | [] -> Ok ()
+              | s :: rest ->
+                if mem_sub s subscriptions && sub_readable ~caller:effective_caller s.keeper_name
+                then check_added rest
+                else
+                  let* () =
+                    judge_sub_keeper
+                      ~caller:effective_caller
+                      ~scope:Keeper_access_scope.Private_mutate
+                      s.keeper_name
+                  in
+                  check_added rest
+            in
+            let* () = check_added rows in
+            let rec partition_omitted preserved = function
+              | [] -> Ok (List.rev preserved)
+              | s :: rest ->
+                if mem_sub s rows
+                then partition_omitted preserved rest
+                else if sub_readable ~caller:effective_caller s.keeper_name
+                then
+                  let* () =
+                    judge_sub_keeper
+                      ~caller:effective_caller
+                      ~scope:Keeper_access_scope.Private_mutate
+                      s.keeper_name
+                  in
+                  partition_omitted preserved rest
+                else partition_omitted (s :: preserved) rest
+            in
+            let* preserved = partition_omitted [] subscriptions in
+            Ok (preserved @ rows)
+          in
+          (match effective_caller with
+           | Keeper_access.Unresolved_turn ->
+             Error "caller is not authorized for this Keeper"
+           | Keeper_access.Caller (_ : Auth_gate.authenticated) ->
+             save_with_diff ()
+           | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
+           | Keeper_access.Operator_keeper_turn ->
+             (match access with
+              | Lane_addon_sources.Keeper keeper when String.equal keeper caller ->
+                if List.for_all (fun s -> String.equal s.keeper_name keeper) rows
+                then
+                  let* () =
+                    judge_sub_keeper
+                      ~caller:effective_caller ~scope:Keeper_access_scope.Private_mutate keeper
+                  in
+                  Ok (List.filter (fun s -> not (String.equal s.keeper_name keeper)) subscriptions @ rows)
+                else Error "Keeper saves may contain only the caller's subscriptions"
+              | Lane_addon_sources.Keeper _ ->
+                Error "Authenticated subscription owner required"
+              | Lane_addon_sources.Operator_configuration
+              | Lane_addon_sources.Unauthenticated ->
+                save_with_diff ()))
+      in
       let string s=Otoml.Printer.to_string (Otoml.TomlString s) in
       let bytes=if rows=[] then "subscriptions = []\n" else String.concat "\n" (List.map (fun s ->
         String.concat "\n" ["[[subscriptions]]";"keeper_name = " ^ string s.keeper_name;
           "run_id = " ^ string s.run_id;"installation_id = " ^ string s.installation_id;
           "output_id = " ^ string s.output_id;""]) rows) in
       let* ()=write (config_path config) bytes in
-      Ok (configuration_snapshot ~io ~access ~caller config rows (Some (Store.digest bytes)))
-  | Read -> reader ~allowed:["run_id";"installation_id";"output_id"] ~request:(fun () -> Ok Reading)
+      Ok (configuration_snapshot ~io ~keeper_caller:effective_caller ~access ~caller config rows (Some (Store.digest bytes)))
+  | Read ->
+      reader ~scope:Keeper_access_scope.Private_read
+        ~allowed:["run_id";"installation_id";"output_id"] ~request:(fun () -> Ok Reading)
   | Acknowledge ->
-      reader ~allowed:["run_id";"installation_id";"output_id";"receipt"]
+      reader ~scope:Keeper_access_scope.Private_mutate
+        ~allowed:["run_id";"installation_id";"output_id";"receipt"]
         ~request:(fun () -> field "receipt" args |> Result.map (fun receipt -> Acknowledging receipt)))))
-let dispatch = dispatch_with ~io:real_cursor_io
+let dispatch ?access ?keeper_caller ~config ~caller ~operation args =
+  dispatch_with ~io:real_cursor_io ?access ?keeper_caller ~config ~caller ~operation args
 let observe = observe_with ~io:real_cursor_io
-let handle_with ~io ?access ~config ~caller args =
+let handle_with ~io ?access ?keeper_caller ~config ~caller args =
   let* operation = get "operation" (function
     | `String "inspect" -> Ok Inspect | `String "save" -> Ok Save
     | `String "read" -> Ok Read | `String "acknowledge" -> Ok Acknowledge
@@ -342,12 +530,13 @@ let handle_with ~io ?access ~config ~caller args =
   let* fields = object_ args in
   if List.length fields<>List.length (List.sort_uniq String.compare (List.map fst fields))
   then Error "duplicate subscription request field"
-  else dispatch_with ~io ?access ~config ~caller ~operation (`Assoc (List.remove_assoc "operation" fields))
+  else dispatch_with ~io ?access ?keeper_caller ~config ~caller ~operation (`Assoc (List.remove_assoc "operation" fields))
 
-let handle = handle_with ~io:real_cursor_io
+let handle ?access ?keeper_caller ~config ~caller args =
+  handle_with ~io:real_cursor_io ?access ?keeper_caller ~config ~caller args
 module For_testing = struct
-  let handle ?access ~replace_cursor_file ~sync_file ~sync_parent ~config ~caller args =
-    handle_with ~io:{replace_cursor_file;sync_file;sync_parent} ?access ~config ~caller args
+  let handle ?access ?keeper_caller ~replace_cursor_file ~sync_file ~sync_parent ~config ~caller args =
+    handle_with ~io:{replace_cursor_file;sync_file;sync_parent} ?access ?keeper_caller ~config ~caller args
   let observe ~sync_file ~sync_parent =
     observe_with ~io:{real_cursor_io with sync_file;sync_parent}
 end

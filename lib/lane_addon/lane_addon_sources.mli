@@ -88,6 +88,10 @@ val access_of_json : Yojson.Safe.t -> (access, string) result
 val fusion_owner : access:access -> run_id:string -> (string, string) result
 (** Read the authoritative registry owner only after the same Fusion access
     check used for acquisition. Unknown and foreign runs share one denial. *)
+val fusion_run_keeper : run_id:string -> (string, string) result
+(** Read the authoritative Keeper owner of [run_id] from the global Fusion
+    registry without the single-user [access] gate, for callers that immediately
+    judge the returned Keeper via {!Keeper_access}. *)
 val authorize : ?workspace:string -> access:access -> Yojson.Safe.t -> (unit, string) result
 (** Reject unowned native Fusion bindings and non-operator [snapshot_file] paths
     outside [workspace] before attaching. Acquisition repeats the check before

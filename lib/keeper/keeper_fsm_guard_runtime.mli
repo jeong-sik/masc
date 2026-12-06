@@ -1,14 +1,9 @@
-(** Runtime safety wrapper for [@@fsm_guard]-bearing identity helpers.
+(** Runtime safety wrapper for FSM invariant guard helpers.
 
-    Cycle 43 / Tier I3 follow-up to the smoke test at
-    [keeper_turn_fsm.ml:118] (PR #11377 era). The PPX
-    [@@fsm_guard "<bool-expr>"] injects [assert (<bool-expr>);] into
-    the function body.
-
-    [wrap_unit] runs a [unit -> unit] thunk under that contract: any
-    exception escaping the thunk (legacy [Assert_failure] from PPX-injected
-    asserts, legacy [Invalid_argument] from string-message validators, or
-    the typed [Turn_phase_transition_violation]) bumps the
+    [wrap_unit] runs a [unit -> unit] guard thunk under a fail-closed contract:
+    any exception escaping the thunk ([Assert_failure] from heartbeat guards,
+    [Invalid_argument] from string-message validators, or the typed
+    [Turn_phase_transition_violation]) bumps the
     [Otel_metric_store.metric_fsm_guard_violation] counter labelled with
     [action] / [stage], and is re-raised unchanged.  FSM contract
     violations are fail-closed in production and tests;
@@ -17,8 +12,6 @@
     ones) because [Keeper_registry] already depends on this module, so a
     back-reference would form a dependency cycle.
 
-    The thunk is expected to call an identity helper of return type
-    [unit] (a function whose only purpose is to carry the
-    [@@fsm_guard] attribute). *)
+    The thunk is expected to evaluate an invariant check and return [unit]. *)
 
 val wrap_unit : action:string -> stage:string -> (unit -> unit) -> unit

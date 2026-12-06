@@ -55,10 +55,9 @@ let run_test_hook hook =
   | None -> ()
 
 type session_kind = Transport_metrics.sse_session_kind =
-  | Observer [@tla.symbol "observer"]    (** Dashboard / read-only viewers *)
-  | Agent_stream [@tla.symbol "agent_stream"] (** MCP agent connections *)
-  | Presence [@tla.symbol "presence"]    (** Ephemeral liveness / awareness channel *)
-[@@deriving tla]
+  | Observer    (** Dashboard / read-only viewers *)
+  | Agent_stream (** MCP agent connections *)
+  | Presence    (** Ephemeral liveness / awareness channel *)
 
 (** Broadcast targeting selector. *)
 type broadcast_target =

@@ -193,10 +193,9 @@ type audience =
     identities into Keeper lanes without making Board depend on Keeper. *)
 
 type post_kind =
-  | Human_post [@tla.symbol "human_post"]
-  | Automation_post [@tla.symbol "automation_post"]
-  | System_post [@tla.symbol "system_post"]
-[@@deriving tla]
+  | Human_post
+  | Automation_post
+  | System_post
 
 (* Typed provenance of a board post — which keeper turn produced
    it and through which channel. Replaces the fusion [meta_json] [run_id]

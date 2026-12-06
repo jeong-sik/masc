@@ -29,7 +29,6 @@ type config = Workspace_utils.config
 type outcome =
   | Success
   | Failure of string
-[@@deriving tla]
 
 type gate_audit_decision =
   | Gate_allow
@@ -39,7 +38,6 @@ type gate_audit_decision =
   | Gate_expired
   | Gate_unauthorized
   | Gate_other of string
-[@@deriving tla]
 
 type action =
   | ClaimTask
@@ -59,7 +57,6 @@ type action =
   | RuntimeConfigWrite
   | Custom of string
   | Unknown of string
-[@@deriving tla]
 
 type audit_entry = {
   timestamp : float;

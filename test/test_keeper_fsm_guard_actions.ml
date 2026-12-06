@@ -1,18 +1,15 @@
 (** test_keeper_fsm_guard_actions — verify the runtime safety wrapper
-    [Keeper_fsm_guard_runtime.wrap_unit] used by Keeper heartbeat actions.
+    [Keeper_fsm_guard_runtime.wrap_unit] used by Keeper FSM/heartbeat guards.
 
-    The PPX [@@fsm_guard] itself is exercised by the smoke test at
-    [keeper_turn_fsm.ml:118] (Cycle 12 / Tier I3); this file pins the
-    surrounding policy contract:
+    This file pins the surrounding instrumentation and fail-closed contract:
 
     1. The Otel_metric_store counter constant matches the documented series.
     2. An honest thunk (no assert raised) leaves the counter alone.
-    3. A buggy thunk (raises [Assert_failure], simulating a PPX-injected
-       guard that observed a spec violation) bumps the counter by one
-       and re-raises.
+    3. A buggy thunk (raises [Assert_failure], simulating a guard that
+       observed a spec violation) bumps the counter by one and re-raises.
     4. [MASC_FSM_GUARD_ASSERT=0] no longer enables counter-only mode.
-    5. Non-[Assert_failure] exceptions propagate unchanged — only the
-       spec-violation channel is intercepted. *)
+    5. Non-[Assert_failure] exceptions also bump the counter and propagate
+       unchanged (wide catch avoids a module dependency cycle). *)
 
 module P = Masc.Otel_metric_store
 module G = Masc.Keeper_fsm_guard_runtime

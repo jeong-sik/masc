@@ -4,7 +4,7 @@ import { inspectCubaseProject } from '../studio-web/cubase-project.mjs'
 import { arrangeView } from '../studio-web/cubase-arrange.mjs'
 import { filePeaks } from '../studio-web/cubase-audio.mjs'
 import { encodeSummary, peaksSummary, summaryFrames } from '../studio-web/cubase-wave-summary.mjs'
-import { cubaseProject, uint, wave } from './cubase-fixture.mjs'
+import { cubaseProject, string, uint, wave } from './cubase-fixture.mjs'
 
 const second = 48000
 const folder = '/Volumes/Song/Audio/'
@@ -39,6 +39,40 @@ const until = async (check, ms = 2000) => {
   assert.fail('timed out')
 }
 const never = new Promise(() => {})
+
+test('a muted part draws the waves of its events grey, and a part that plays draws them in its track color', async () => {
+  const doc = inspectCubaseProject(cubaseProject(4, {}, w => {
+    w.a.put(uint(1))
+    const part = (name, start, muted) => () => w.a.object('MAudioPartEvent', () => {
+      w.place(start, 960, 0, muted ? 2 : 0)
+      w.a.object('MAudioPart', () => {
+        w.a.put(string(name), uint(0)); w.a.ref(w.conductor.tempo); w.a.ref(w.conductor.signatures); w.a.put(uint(1))
+        w.audio(0, second, 0, () => w.clip('A', 'a.wav'))
+      })
+    })
+    w.track('MAudioTrackEvent', 'Vox', [part('Muted', 0, true), part('Open', 1920, false)])
+  }), 'song.cpr')
+  // A second of sound, so each part's wave spans its window.
+  const long = wave(Array(second * 2).fill(0.5), { channels: 2, bits: 16 })
+  const ready = { status: 'ready', data: encodeSummary(peaksSummary(await filePeaks(long)), { bytes: 1, modified: 1 }) }, painted = []
+  let frame
+  globalThis.requestAnimationFrame = run => { frame = run; return 1 }
+  ctx.fillRect = function (x, y, width) { if (width === 1) painted.push([x, this.fillStyle]) }
+  try {
+    const { view, status } = mount()
+    view.show(doc, { load: async () => ready, keep: () => never })
+    await until(() => !status().includes('읽는 중'))
+    painted.length = 0
+    frame()
+  } finally {
+    delete ctx.fillRect
+    globalThis.requestAnimationFrame = () => 1
+  }
+  // The track has no color of its own, so it plays in Cubase's grey.
+  const xs = color => painted.filter(([, c]) => c === color).map(([x]) => x)
+  const [muted, open] = [xs('#444'), xs('#929395')]
+  assert.ok(muted.length > 50 && open.length > 50 && Math.max(...muted) < Math.min(...open), JSON.stringify([muted.length, open.length]))
+})
 
 test('a library project draws from the host summaries, one file after another, and one failure does not stop the rest', async () => {
   const asked = [], replies = { 'a.wav': Promise.reject(new Error('route down')), 'b.wav': { status: 'ready', data: await summary(0.5) }, 'c.wav': { status: 'missing' } }

@@ -119,7 +119,10 @@ export function audioEventDetails(object, next, width, claim) {
   const body = object.body
   const found = attributes(body, next, width, claim)
   claim(body.pos, body.end)
-  body.take(4)
+  // Where the event lies among those it overlaps: the higher one lies on top
+  // and alone sounds. Cubase's Move to Front sets one above the highest,
+  // Move to Back one below the lowest; events made by editing hold -1.
+  const layer = body.view.getInt32(body.take(4))
   const fadeIn = empty(body, width) ? null : fade(own(body, next, width), next, width, 'MFadeIn')
   const fadeOut = empty(body, width) ? null : fade(own(body, next, width), next, width, 'MFadeOut')
   f64(body)
@@ -133,7 +136,7 @@ export function audioEventDetails(object, next, width, claim) {
   if (body.pos !== body.end || !(volume >= 0) || !Number.isFinite(volume)) unreadable('Invalid Cubase audio event')
   const color = found.get(colorTag)
   if (color !== undefined && (typeof color !== 'bigint' || color < 0n || color > 0xffffn)) unreadable('Invalid Cubase event color')
-  return { name, volume, fadeIn, fadeOut, ...(color === undefined ? {} : { colorIndex: Number(color) }) }
+  return { name, volume, fadeIn, fadeOut, layer, ...(color === undefined ? {} : { colorIndex: Number(color) }) }
 }
 
 // A track's color: an attribute after the track's name-bearing node, as an
@@ -192,4 +195,28 @@ export function curveAt(points, x) {
   }
   const [x0, y0] = points[low - 1], [x1, y1] = points[low]
   return x1 === x0 ? y1 : y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+}
+
+// After a part event's part: attributes, the event's layer as an audio
+// event keeps it, and for a MIDI part four more bytes.
+export function partEventLayer(body, midi, next, width, claim) {
+  attributes(body, next, width, claim)
+  claim(body.pos, body.end)
+  const layer = body.view.getInt32(body.take(4))
+  if (midi) body.take(4)
+  if (body.pos !== body.end) unreadable('Invalid Cubase part event')
+  return layer
+}
+
+// The order events lie in, bottom first: by layer, then by their place in
+// the list, a later one higher. An event whose layer could not be read
+// (null) is taken as on top, above any layer Cubase stores, so nothing it
+// may hide is taken as sounding. A muted audio part covers nothing, and
+// Cubase draws it under the events it overlaps: it lies below any layer.
+// Markers hold no layer and keep their order.
+const unknownLayer = 2 ** 31, mutedPartLayer = -(2 ** 31) - 1
+export const stackLayer = event => event.type === 'audio-part' && event.muted ? mutedPartLayer : event.layer ?? unknownLayer
+export function stacked(items, eventOf = item => item) {
+  return items.map((item, index) => ({ item, index, layer: stackLayer(eventOf(item)) }))
+    .sort((a, b) => a.layer - b.layer || a.index - b.index).map(({ item }) => item)
 }

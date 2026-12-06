@@ -10,7 +10,7 @@ import { auditionMidi } from './studio-audition-midi.mjs'
 import { nativeCommand, nativeEntries } from './studio-native.mjs'
 import { recordStudioDiagnostic } from './studio-diagnostics.mjs'
 import { applySourceEdits, blankBacking, describePerformance, importBacking, normalizeParts, performanceMidi, validatePartRoutes } from './studio-performance.mjs'
-import { cubaseAudioFiles, importCubase } from './studio-cubase.mjs'
+import { cubaseAudioFiles, cubaseProjectArrangement, importCubase } from './studio-cubase.mjs'
 import { clipKey, clipWaves, pickedWaves } from './studio-cubase-waves.mjs'
 import { cubaseTrackLevels } from './studio-cubase-levels.mjs'
 
@@ -73,11 +73,13 @@ export async function studioList(projectRoot) {
   return projects.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id))
 }
 
-// A Cubase project keeps each imported CPR under its own hash with what was
+// A Cubase project keeps each imported CPR under its own hash with the MIDI
 // made from it and the name and warnings it came with, so every revision
-// names the source it was saved against.
+// names the source it was saved against. Its arrangement is read from the
+// CPR on each request, so a newer reader is seen by a project imported
+// before it.
 const cubaseSourceKey = original => hash(original)
-const cubaseFiles = ['original', 'backing.mid', 'arrangement.json', 'source.json']
+const cubaseFiles = ['original', 'backing.mid', 'source.json']
 // The folder the project's CPR was last read from, which only the TUI knows.
 // The host also looks for clip files in its Audio folder, as Cubase does for
 // a moved project. It belongs to the project, like its waveform summaries.
@@ -104,7 +106,6 @@ async function writeCubaseSource(folder, source) {
   try {
     await writeFile(join(staging, 'original'), source.original, { mode: 0o600 })
     await writeFile(join(staging, 'backing.mid'), source.backing, { mode: 0o600 })
-    await writeFile(join(staging, 'arrangement.json'), JSON.stringify(source.arrangement), { mode: 0o600 })
     await writeFile(join(staging, 'source.json'), JSON.stringify({ name: source.name, warnings: source.warnings }), { mode: 0o600 })
     try { await rename(staging, target) } catch (error) { if (error.code !== 'ENOTEMPTY' && error.code !== 'EEXIST') throw error }
   } finally { await rm(staging, { recursive: true, force: true }) }
@@ -113,7 +114,7 @@ async function writeCubaseSource(folder, source) {
 async function readCubaseSource(folder, key) {
   if (typeof key !== 'string' || !/^[0-9a-f]{64}$/.test(key)) throw fault('invalid', 'Invalid Cubase source')
   const base = await directory(join(await directory(join(folder, 'sources')), key))
-  const [original, backing, , meta] = await Promise.all(cubaseFiles.map(name => readOwned(join(base, name))))
+  const [original, backing, meta] = await Promise.all(cubaseFiles.map(name => readOwned(join(base, name))))
   if (hash(original) !== key) throw fault('invalid', 'Damaged Cubase source')
   const { name, warnings } = JSON.parse(meta)
   return { key, original, backing, name, warnings }
@@ -184,7 +185,7 @@ async function createProject(root, request, fork = null, markSaveEffect) {
   const parts = fork?.parts ?? (request.op === 'new' ? [{ id: randomUUID(), name: 'Part 1', channel: 0, notes: [] }] : [])
   validatePartRoutes(parts, projection.tracks)
   const cubase = info.kind === 'cubase'
-    ? { key: cubaseSourceKey(original), original, backing: backing.bytes, arrangement: backing.arrangement ?? fork.arrangement,
+    ? { key: cubaseSourceKey(original), original, backing: backing.bytes,
         cprFolder: fork ? fork.cprFolder : cprFolderOf(request.folder),
         name: sourceName, warnings: backing.warnings ?? [] } : null
   const document = Buffer.from(JSON.stringify({ parts, changes: source.changes, insertions: source.insertions,
@@ -248,8 +249,7 @@ async function reimportCubase(state, request, markSaveEffect) {
   validatePartRoutes(state.parts, describePerformance(state.info, midi).tracks)
   const key = cubaseSourceKey(original)
   const cprFolder = cprFolderOf(request.folder)
-  const wrote = await writeCubaseSource(state.folder, { key, original, backing: backing.bytes, arrangement: backing.arrangement,
-    name, warnings: backing.warnings })
+  const wrote = await writeCubaseSource(state.folder, { key, original, backing: backing.bytes, name, warnings: backing.warnings })
   await readCubaseSource(state.folder, key)
   try {
     const revision = await saveDraft(state.folder, state.revision, { parts: state.parts, changes: midi.changes, insertions: midi.insertions,
@@ -383,7 +383,7 @@ async function dispatch(projectRoot, request, markSaveEffect) {
   // how much of the CPR was read.
   if (request.op === 'arrangement') {
     if (!state.cubaseSource) throw fault('invalid', 'Arrangement events are kept for Cubase projects')
-    return JSON.parse(await readOwned(join(state.folder, 'sources', state.cubaseSource, 'arrangement.json')))
+    return cubaseProjectArrangement(original)
   }
   if (['waves', 'put_waves', 'levels'].includes(request.op)) {
     if (!state.cubaseSource) throw fault('invalid', 'Waveform summaries are kept for Cubase projects')
@@ -396,8 +396,7 @@ async function dispatch(projectRoot, request, markSaveEffect) {
   const projection = describePerformance(info, midi)
   validatePartRoutes(parts, projection.tracks)
   if (request.op === 'save-as') {
-    const cubase = state.cubaseSource ? { cprFolder: await cprFolderRead(state.folder),
-      arrangement: JSON.parse(await readOwned(join(state.folder, 'sources', state.cubaseSource, 'arrangement.json'))) } : {}
+    const cubase = state.cubaseSource ? { cprFolder: await cprFolderRead(state.folder) } : {}
     return createProject(root, request, { ...state, midi, parts, ...cubase }, markSaveEffect)
   }
   if (request.op === 'export') {

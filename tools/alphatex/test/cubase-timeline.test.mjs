@@ -27,7 +27,7 @@ for (const width of [4, 8]) {
       ])
     })
     const take = { name: 'Take 1', file: 'Vocal_01.wav', folder: '/Volumes/Song/Audio/', secondsPerSample: 1 / 48000 }
-    const plain = { muted: false, name: '', volume: 1, fadeIn: null, fadeOut: null }
+    const plain = { muted: false, name: '', volume: 1, fadeIn: null, fadeOut: null, layer: -1 }
     assert.deepEqual(result.tracks, [{ name: 'Vocal', kind: 'Audio', depth: 0, events: [
       { type: 'audio', start: 1920, length: 2 * second, offset: 0, clip: take, ...plain },
       { type: 'audio', start: 7680, length: 1.5 * second, offset: 0.25 * second, clip: take, ...plain },
@@ -128,8 +128,8 @@ for (const width of [4, 8]) {
       { type: 'range', id: 3, name: 'Chorus', start: 7680, length: 3840, offset: 0 },
     ])
     assert.deepEqual(result.tracks[1].events, [
-      { type: 'midi-part', name: 'Riff', start: 0, length: 7680, offset: 0, muted: false, notes: [], otherEvents: 0 },
-      { type: 'midi-part', name: 'Riff', start: 7680, length: 7680, offset: 0, muted: false, notes: [], otherEvents: 0 },
+      { type: 'midi-part', name: 'Riff', start: 0, length: 7680, offset: 0, muted: false, notes: [], otherEvents: 0, layer: -1 },
+      { type: 'midi-part', name: 'Riff', start: 7680, length: 7680, offset: 0, muted: false, notes: [], otherEvents: 0, layer: -1 },
     ])
     const [fill] = result.tracks[2].events
     assert.equal(fill.type, 'audio-part')

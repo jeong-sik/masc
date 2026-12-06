@@ -3,7 +3,7 @@
 // and offset are in its own: an audio event counts samples of its clip, a part
 // counts ticks.
 import { UnreadableLayout, archiveReader, byteClaims } from './cubase-archive.mjs'
-import { audioEventDetails, eventColors, mutedFlag, trackColorIndex } from './cubase-event-details.mjs'
+import { audioEventDetails, eventColors, mutedFlag, partEventLayer, trackColorIndex } from './cubase-event-details.mjs'
 import { midiPartEvents } from './cubase-midi.mjs'
 
 export const ticksPerQuarter = 480
@@ -169,19 +169,22 @@ export function readArrangement(archive, width) {
     return body.u32()
   }
 
+  // The events a list holds, and whether all of them were read.
   function timedEvents(body, accept) {
-    const count = listHead(body), out = []
+    const count = listHead(body), events = []
+    let whole = true
     for (let i = 0; i < count; i++) {
       const object = next(body)
-      if (!member(object)) { result.timelineComplete = false; break }
+      if (!member(object)) { whole = false; break }
       try {
         const event = accept(object)
-        if (event) out.push(event)
-        else result.timelineComplete = false
-      } catch (error) { partial(error) }
+        if (event) events.push(event)
+        else whole = false
+      } catch (error) { partial(error); whole = false }
     }
-    if (body.pos !== body.end) result.timelineComplete = false
-    return out
+    if (body.pos !== body.end) whole = false
+    if (!whole) result.timelineComplete = false
+    return { events, whole }
   }
 
   // An audio clip: its name, time domain 10 with the f64 seconds per sample,
@@ -207,10 +210,11 @@ export function readArrangement(archive, width) {
     return { name, file, folder, secondsPerSample }
   }
 
-  // An event whose details after the clip cannot be read is still placed.
+  // An event whose details after the clip cannot be read is still placed,
+  // with its layer unknown.
   function audioEvent(object) {
     if (object.name !== 'MAudioEvent') return null
-    const event = { type: 'audio', ...placement(object.body), clip: clip(next(object.body)) }
+    const event = { type: 'audio', ...placement(object.body), clip: clip(next(object.body)), layer: null }
     try {
       Object.assign(event, audioEventDetails(object, next, width, claimDetails))
       if (event.colorIndex !== undefined) highestColor = Math.max(highestColor, event.colorIndex)
@@ -238,6 +242,13 @@ export function readArrangement(archive, width) {
     }
   }
 
+  // An audio part's events, and whether all were read: where one was not,
+  // what the part plays is not known.
+  function audioPartEvents(body) {
+    const { events, whole } = timedEvents(body, audioEvent)
+    return { events, eventsComplete: whole }
+  }
+
   // Shared copies of a part name one part node; it is read once. The node's
   // class, kept with what was read, decides which kind of part event it fits.
   function part(type, object) {
@@ -247,13 +258,19 @@ export function readArrangement(archive, width) {
       return {
         name: node.name, value: {
           name: node.body.string(),
-          ...(node.name === 'MAudioPart' ? { events: timedEvents(node.body, audioEvent) } : {}),
+          ...(node.name === 'MAudioPart' ? audioPartEvents(node.body) : {}),
           ...(node.name === 'MMidiPart' ? midiPart(node.body) : {}),
         },
       }
     })
     if (found.name !== (type === 'midi' ? 'MMidiPart' : 'MAudioPart')) unreadable('Unknown Cubase part')
-    return { type: type + '-part', ...place, ...found.value }
+    // Each copy keeps its own layer after the part; one that cannot be read
+    // is unknown.
+    let layer = null
+    try {
+      layer = partEventLayer(body, type === 'midi', next, width, claimDetails)
+    } catch (error) { partial(error) }
+    return { type: type + '-part', ...place, ...found.value, layer }
   }
 
   function marker(object) {
@@ -330,7 +347,7 @@ export function readArrangement(archive, width) {
         }
         if (node.name === 'MTrackList') stack.push(children(node.body))
         else if (node.name === 'MListNode') {
-          try { entry.events = timedEvents(node.body, trackEvent) } catch (error) { partial(error) }
+          try { entry.events = timedEvents(node.body, trackEvent).events } catch (error) { partial(error) }
         } else {
           // A chord track lists its events like the others. Chord events are
           // not read, so a chord track with any makes the timeline partial.

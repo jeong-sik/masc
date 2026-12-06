@@ -157,7 +157,9 @@ function color(doc, index) {
 }
 
 function eventSummary(doc, event, index, at = event.start) {
-  const base = { index, type: event.type, start_tick: round(at), muted: event.muted }
+  // Of overlapping audio, only the one on the highest layer sounds; null
+  // where the layer could not be read.
+  const base = { index, type: event.type, start_tick: round(at), muted: event.muted, layer: event.layer }
   if (event.type === 'audio') {
     const period = event.clip.secondsPerSample, start = secondsAtTick(doc.tempo, at)
     const fade = f => f ? round(f.length * period) : 0
@@ -222,5 +224,10 @@ export async function importCubase(name, original, { reserved = [] } = {}) {
   if (end > maxTick) refuse('it ends too late to convert')
   const tracks = [transport(doc, end, warnings), ...music.map(t => [...t.events, meta(t.end, 0x2f, [])])]
   return { kind: 'cubase', title: basename(name, extname(name)) || name, warnings: [...warnings],
-    bytes: await encodeMidiFile({ division: ticksPerQuarter, tracks }), arrangement }
+    bytes: await encodeMidiFile({ division: ticksPerQuarter, tracks }) }
+}
+
+// The arrangement of a stored CPR.
+export function cubaseProjectArrangement(original) {
+  return cubaseArrangement(inspectCubaseProject(new Uint8Array(original.buffer, original.byteOffset, original.byteLength), 'project.cpr'))
 }

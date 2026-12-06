@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { inspectCubaseProject } from '../studio-web/cubase-project.mjs'
-import { curveAt, eventGain } from '../studio-web/cubase-event-details.mjs'
-import { arrangeView, cubaseTrackColor, eventName } from '../studio-web/cubase-arrange.mjs'
+import { curveAt, eventGain, partEventLayer, stacked } from '../studio-web/cubase-event-details.mjs'
+import { arrangeView, cubaseTrackColor, eventName, layoutRows } from '../studio-web/cubase-arrange.mjs'
 import { Reader, UnreadableLayout, archiveReader, byteClaims } from '../studio-web/cubase-archive.mjs'
 import { cubaseProject, defaultEventColors, float, string, uint } from './cubase-fixture.mjs'
 
@@ -22,7 +22,7 @@ for (const width of [4, 8]) {
     const [lead, plain] = result.tracks[0].events
     assert.deepEqual({ ...lead, clip: undefined }, {
       type: 'audio', start: 0, length: second, offset: 0, muted: true, clip: undefined, name: 'Lead', volume: 0.5,
-      fadeIn: { length: 4800, points: fadeIn }, fadeOut: { length: 2400, points: fadeOut }, colorIndex: 2,
+      fadeIn: { length: 4800, points: fadeIn }, fadeOut: { length: 2400, points: fadeOut }, colorIndex: 2, layer: -1,
     })
     assert.deepEqual([plain.muted, plain.name, plain.volume, plain.fadeIn, plain.fadeOut, 'colorIndex' in plain], [false, '', 1, null, null, false])
     assert.equal(result.eventColors.length, 16)
@@ -309,7 +309,8 @@ test('reads an object header only as long as Cubase writes one', () => {
 })
 
 // Paints a project once on a canvas that only records calls. Gives the path
-// call counts, the path points drawn in `ink`, and each box outline.
+// call counts, the path points drawn in `ink`, each box outline, and the
+// view's elements, to move the pointer over.
 const ink = '#777'
 function paintCalls(doc, width = 1000) {
   const counts = { lineTo: 0, moveTo: 0 }, path = [], boxes = []
@@ -326,13 +327,13 @@ function paintCalls(doc, width = 1000) {
     getContext: () => ctx, getBoundingClientRect: () => ({ left: 0, top: 0 }),
   })
   const saved = Object.fromEntries(['requestAnimationFrame', 'devicePixelRatio', 'ResizeObserver', 'document', 'window'].map(k => [k, globalThis[k]]))
-  let frame
+  let frame, host
   Object.assign(globalThis, {
     requestAnimationFrame: run => { frame = run; return 1 }, devicePixelRatio: 1,
     ResizeObserver: class { observe() {} disconnect() {} }, document: { createElement: element }, window: {},
   })
   try {
-    const host = {
+    host = {
       hidden: false,
       set innerHTML(html) { this.found = [...html.matchAll(/data-a="(\w+)"/g)].map(m => Object.assign(element(), { dataset: { a: m[1] } })) },
       querySelectorAll() { return this.found },
@@ -341,7 +342,10 @@ function paintCalls(doc, width = 1000) {
     arrangeView(host, colors).show(doc)
     frame()
   } finally { Object.assign(globalThis, saved) }
-  return { ...counts, path, boxes }
+  const el = Object.fromEntries(host.found.map(n => [n.dataset.a, n]))
+  // A browser keeps scrollLeft at 0 or more; the fake element does not.
+  el.lanes.scrollLeft = Math.max(0, el.lanes.scrollLeft)
+  return { ...counts, path, boxes, el }
 }
 
 // The drawn fade lines, each a list of [x, y] from a moveTo to the next.
@@ -410,6 +414,81 @@ test('draws no part of a fade under a later event, nor a fade under two pixels',
   assert.ok(Math.abs(fadeIn[0][0] - laterEnd) <= 1.5, JSON.stringify([fadeIn[0], laterEnd]))
   const tiny = song(4, {}, audioTrack(w => [() => w.audio(0, 4 * second, 0, () => w.clip('A', 'a.wav'), { fadeIn: [[0, 0], [1, 1]] })]))
   assert.equal(paintCalls(tiny).path.length, 0)
+})
+
+test('an event keeps its layer, and the one on the higher layer is drawn over the other', () => {
+  // The first event lies on a higher layer, as after Cubase's Move to Front,
+  // so it is drawn last though the second comes later in the list.
+  const fronted = song(4, {}, audioTrack(w => [
+    () => w.audio(0, 2 * second, 0, () => w.clip('A', 'a.wav'), { layer: 0 }),
+    () => w.audio(480, second, 0, () => w.clip('B', 'b.wav')),
+  ]))
+  assert.deepEqual(fronted.tracks[0].events.map(e => e.layer), [0, -1])
+  const { boxes, el } = paintCalls(fronted)
+  assert.ok(boxes[0][0] > boxes[1][0], JSON.stringify(boxes))
+  // The pointer over the overlap describes the event drawn on top.
+  const scale = (boxes[1][2] + 1) / 1920
+  el.lanes.onpointermove({ clientX: 700 * scale, clientY: 20 })
+  assert.match(el.readout.textContent, /a\.wav/)
+  // On one layer the later event lies over the earlier.
+  const listed = song(4, {}, audioTrack(w => [
+    () => w.audio(0, 2 * second, 0, () => w.clip('A', 'a.wav')),
+    () => w.audio(480, second, 0, () => w.clip('B', 'b.wav')),
+  ]))
+  const { boxes: order, el: listedView } = paintCalls(listed)
+  assert.ok(order[0][0] < order[1][0], JSON.stringify(order))
+  listedView.lanes.onpointermove({ clientX: 700 * scale, clientY: 20 })
+  assert.match(listedView.readout.textContent, /b\.wav/)
+  // A muted part lies under the event it overlaps, as Cubase draws it, even
+  // on a higher layer.
+  const mutedOver = song(4, {}, audioTrack(w => [
+    () => w.audio(0, 2 * second, 0, () => w.clip('A', 'a.wav')),
+    () => w.a.object('MAudioPartEvent', () => {
+      w.place(480, 960, 0, 2)
+      w.a.object('MAudioPart', () => { w.a.put(string('Takes'), uint(0)); w.a.ref(w.conductor.tempo); w.a.ref(w.conductor.signatures); w.a.put(uint(0)) })
+      w.partTail({ layer: 1 })
+    }),
+  ]))
+  const under = paintCalls(mutedOver).boxes
+  assert.ok(under[0][0] > under[1][0], JSON.stringify(under))
+  // A layer that could not be read is taken as on top.
+  assert.deepEqual(stacked([{ layer: 2 }, { layer: null }, { layer: -1 }, { layer: 2 }]).map(e => e.layer), [-1, 2, 2, null])
+})
+
+test('a part event keeps its own layer after its part, and the events inside it are stacked by theirs', () => {
+  const doc = song(4, {}, audioTrack(w => [
+    () => w.a.object('MAudioPartEvent', () => {
+      w.place(0, 1920)
+      w.a.object('MAudioPart', () => {
+        w.a.put(string('Takes'), uint(0)); w.a.ref(w.conductor.tempo); w.a.ref(w.conductor.signatures); w.a.put(uint(2))
+        w.audio(0, second, 0, () => w.clip('A', 'a.wav'), { layer: 3 })
+        w.audio(0, second, 0, () => w.clip('B', 'b.wav'), { layer: 1 })
+      })
+      w.partTail({ layer: 4 })
+    }),
+    () => w.a.object('MMidiPartEvent', () => { w.place(1920, 1920); w.midiPart('Riff', []); w.partTail({ layer: 7 }) }),
+  ]))
+  assert.deepEqual([doc.tracks[0].events.map(e => e.layer), doc.timelineComplete], [[4, 7], true])
+  const [row] = layoutRows(doc.tracks, doc.tempo).rows
+  assert.deepEqual(row.stack[0].inner.map(e => e.clip.name), ['B', 'A'])
+  // The tail is claimed to its end, so no other node reads its bytes again.
+  for (const midi of [false, true]) {
+    const tail = Buffer.concat([uint(0), uint(5), ...(midi ? [uint(0)] : [])])
+    const body = new Reader(new Uint8Array(tail.buffer, tail.byteOffset, tail.byteLength)), claimed = []
+    assert.equal(partEventLayer(body, midi, () => assert.fail('no attribute holds a node'), 4, (a, b) => claimed.push([a, b])), 5)
+    assert.equal(Math.max(...claimed.map(([, b]) => b)), tail.length)
+  }
+  // A part event that ends without its tail, or with more after it, has no
+  // layer, and the project is read only in part.
+  for (const tail of [() => {}, () => uint(9)]) {
+    const cut = song(4, {}, audioTrack(w => [() => w.a.object('MMidiPartEvent', () => {
+      w.place(0, 1920)
+      w.midiPart('Riff', [])
+      const extra = tail()
+      if (extra) { w.partTail({ layer: 2 }); w.a.put(extra) } else w.partTail({ layer: null })
+    })]))
+    assert.deepEqual([cut.tracks[0].events[0].layer, cut.timelineComplete], [null, false])
+  }
 })
 
 test('refuses a claim on any byte already taken, not only its first', () => {

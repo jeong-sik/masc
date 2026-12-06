@@ -135,13 +135,14 @@ class StudioLaneTest(unittest.TestCase):
 
     def test_keeper_reads_a_cubase_audio_track_as_levels(self):
         # One take that is loud for 23 summary blocks of 1024 frames, just
-        # under half a second, then silent, and a second event whose file is
-        # not on the host. At 120 BPM 480 ticks last half a second.
+        # under half a second, then silent, a second event whose file is not
+        # on the host, and after them an empty part whose layer cannot be
+        # read. At 120 BPM 480 ticks last half a second.
         audio = Path(self.scratch.name) / "audio"
         audio.mkdir()
         make = r'''
 import { writeFileSync } from 'node:fs'
-import { cubaseProject, uint, wave } from './test/cubase-fixture.mjs'
+import { cubaseProject, string, uint, wave } from './test/cubase-fixture.mjs'
 const [folder] = process.argv.slice(1)
 const take = wave([...Array(23 * 1024).fill(0.5), ...Array(48000 - 23 * 1024).fill(0)].flatMap(v => [v, v]), { channels: 2, bits: 16 })
 writeFileSync(folder + '/take.wav', Buffer.from(await take.arrayBuffer()))
@@ -150,6 +151,11 @@ const bytes = cubaseProject(4, {}, w => {
   w.track('MAudioTrackEvent', 'Vox', [
     () => w.audio(0, 48000, 0, () => w.clip('Take', 'take.wav', { folder: folder + '/' })),
     () => w.audio(1440, 24000, 0, () => w.clip('Gone', 'gone.wav', { folder: folder + '/' })),
+    () => w.a.object('MAudioPartEvent', () => {
+      w.place(1920, 960)
+      w.a.object('MAudioPart', () => { w.a.put(string('Takes'), uint(0)); w.a.ref(w.conductor.tempo); w.a.ref(w.conductor.signatures); w.a.put(uint(0)) })
+      w.partTail({ layer: null })
+    }),
   ])
 })
 process.stdout.write(bytes.toString('base64'))
@@ -168,6 +174,10 @@ process.stdout.write(bytes.toString('base64'))
         later = self.music("music_read_waveform", **target, revision=revision, track_index=0, start_tick=0,
                            end_tick=1920, columns=4, unread_offset=1)["structuredContent"]["result"]
         self.assertEqual((later["unread"]["total"], later["unread"]["items"]), (1, []))
+        part = self.music("music_read_waveform", **target, revision=revision, track_index=0, start_tick=1920,
+                          end_tick=2880, columns=1)["structuredContent"]["result"]
+        self.assertEqual(([c.get("unread") for c in part["columns"]], part["unread"]["items"]),
+                         ([True], [{"part": "Takes", "status": "details"}]))
         for wrong in ({"columns": 0}, {"columns": 257}, {"track_index": 5}, {"revision": "stale"}):
             call = {**target, "revision": revision, "track_index": 0, "start_tick": 0, "end_tick": 1920, "columns": 4, **wrong}
             self.assertTrue(self.music("music_read_waveform", **call)["isError"])

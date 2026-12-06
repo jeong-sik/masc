@@ -105,7 +105,9 @@ async function readWaveform(id, revision, action) {
   const levels = await run({ op: 'levels', id, revision, track: action.track_index,
     start_tick: action.start_tick, end_tick: action.end_tick, columns: action.columns })
   return { ...levels, track: { ...levels.track, name: display(levels.track.name ?? '') },
-    unread: page(levels.unread, action.unread_offset ?? 0, ({ file, status }) => ({ file: display(file), status })) }
+    // An unread entry names a file, or a part whose layer could not be read.
+    unread: page(levels.unread, action.unread_offset ?? 0,
+      ({ file, part, status }) => part === undefined ? { file: display(file), status } : { part: display(part), status }) }
 }
 // An audio track of a Cubase project as an arrangement source: its events
 // over the range, with the timing there. The Keeper reads its sound with

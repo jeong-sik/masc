@@ -553,7 +553,7 @@ let render_world_lines ~ko ~max_width (wg : Memory_lineage.world_graph) =
   let text korean english = if ko then korean else english in
   let acc = ref [] in
   let push kind s = acc := { kind; text = fit ~max_width s } :: !acc in
-  push Header (text "월드 메모리 종합 · 충돌 트리" "World Memory Synthesis & Conflict Tree");
+  push Header (text "월드 메모리 관계 · 충돌 트리" "World Memory Relation & Conflict Tree");
   push Scope
     (Printf.sprintf
        (if ko then "주장 %d건 · 관계 %d건 · 충돌 %d건"

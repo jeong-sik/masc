@@ -207,8 +207,6 @@ let world_edge_kind_of_wire = function
   | Wire_knowledge.World_edge_supersedes -> Memory_lineage.World_supersedes
   | Wire_knowledge.World_edge_refines -> Memory_lineage.World_refines
   | Wire_knowledge.World_edge_contradicts -> Memory_lineage.World_contradicts
-  | Wire_knowledge.World_edge_synthesizes_from ->
-      Memory_lineage.World_synthesizes_from
 
 let world_graph_of_world_memory (wm : Wire_knowledge.world_memory) =
   if wm.claims = [] then None

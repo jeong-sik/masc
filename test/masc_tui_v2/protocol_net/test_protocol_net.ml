@@ -1153,7 +1153,7 @@ let test_wire_knowledge () =
                 ],
                 "edges": [
                   { "from_fact_id": "w1", "to_fact_id": "w2", "kind": "contradicts", "reason": "conflict" },
-                  { "from_fact_id": "w2", "to_fact_id": "w1", "kind": "synthesizes_from", "reason": "merge" }
+                  { "from_fact_id": "w2", "to_fact_id": "w1", "kind": "refines", "reason": "narrows" }
                 ],
                 "active_conflicts": [],
                 "briefing": { "status": "current", "text": "ok", "source_ids_count": 2, "error": null, "building_pass": null },

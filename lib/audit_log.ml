@@ -15,41 +15,40 @@ module StringMap = Set_util.StringMap
 (** {1 Types} *)
 
 type outcome =
-  | Success [@tla.symbol "success"]
-  | Failure of string [@tla.symbol "failure"]
-[@@deriving tla]
+  | Success
+  | Failure of string
 
-let outcome_tla_symbol = to_tla_symbol
+let outcome_status_string = function
+  | Success -> "success"
+  | Failure _ -> "failure"
 
 type gate_audit_decision =
-  | Gate_allow [@tla.symbol "gate_allow"]
-  | Gate_require_confirmation [@tla.symbol "gate_require_confirmation"]
-  | Gate_deny [@tla.symbol "gate_deny"]
-  | Gate_confirm [@tla.symbol "gate_confirm"]
-  | Gate_expired [@tla.symbol "gate_expired"]
-  | Gate_unauthorized [@tla.symbol "gate_unauthorized"]
-  | Gate_other of string [@tla.symbol "gate_other"]
-[@@deriving tla]
+  | Gate_allow
+  | Gate_require_confirmation
+  | Gate_deny
+  | Gate_confirm
+  | Gate_expired
+  | Gate_unauthorized
+  | Gate_other of string
 
 type action =
-  | ClaimTask [@tla.symbol "claim_task"]
-  | StartTask [@tla.symbol "start_task"]
-  | DoneTask [@tla.symbol "done_task"]
-  | CancelTask [@tla.symbol "cancel_task"]
-  | ReleaseTask [@tla.symbol "release_task"]
-  | Broadcast [@tla.symbol "broadcast"]
-  | Suspend [@tla.symbol "suspend"]
-  | ToolCall of string [@tla.symbol "tool_call"]
-  | AuthSuccess [@tla.symbol "auth_success"]
-  | AuthFailure [@tla.symbol "auth_failure"]
-  | CircuitOpen [@tla.symbol "circuit_open"]
-  | CircuitClose [@tla.symbol "circuit_close"]
-  | SearchRefinement [@tla.symbol "search_refinement"]
-  | GateDecision of gate_audit_decision [@tla.symbol "gate_decision"]
-  | RuntimeConfigWrite [@tla.symbol "runtime_config_write"]
-  | Custom of string [@tla.symbol "custom"]
-  | Unknown of string [@tla.symbol "unknown"]
-[@@deriving tla]
+  | ClaimTask
+  | StartTask
+  | DoneTask
+  | CancelTask
+  | ReleaseTask
+  | Broadcast
+  | Suspend
+  | ToolCall of string
+  | AuthSuccess
+  | AuthFailure
+  | CircuitOpen
+  | CircuitClose
+  | SearchRefinement
+  | GateDecision of gate_audit_decision
+  | RuntimeConfigWrite
+  | Custom of string
+  | Unknown of string
 
 type audit_entry = {
   timestamp: float;
@@ -152,9 +151,9 @@ let string_to_action s =
      | _ -> unknown_action s)
 
 let outcome_to_json = function
-  | Success -> `Assoc [("status", `String (outcome_tla_symbol Success))]
+  | Success -> `Assoc [("status", `String (outcome_status_string Success))]
   | Failure reason -> `Assoc [
-      ("status", `String (outcome_tla_symbol (Failure reason)));
+      ("status", `String (outcome_status_string (Failure reason)));
       ("reason", `String reason);
     ]
 
@@ -188,7 +187,7 @@ let entry_of_json_r (json : Yojson.Safe.t) : (audit_entry, string) result =
       match Json_util.get_object json "outcome" with
       | Some o ->
         (match Json_util.get_string o "status" with
-         | Some status when String.equal status (outcome_tla_symbol Success) ->
+         | Some status when String.equal status (outcome_status_string Success) ->
            Success
          | Some _ | None ->
            let reason = Safe_ops.json_string ~default:"unknown" "reason" o in

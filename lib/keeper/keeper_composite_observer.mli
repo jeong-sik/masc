@@ -214,7 +214,7 @@ type snapshot = {
           in [Keeper_supervisor] reads this exact field. A value of [0.0]
           means the registry never recorded a completed turn. *)
   fsm_guard_violations : int;
-      (** Runtime [@@fsm_guard] assertion violations observed fleet-wide
+      (** Runtime FSM guard assertion violations observed fleet-wide
           since process start. Bumped by
           [Keeper_fsm_guard_runtime.wrap_unit] on every invariant breach.
           Exposed in the dashboard FSM matrix top strip so operators can
@@ -222,7 +222,7 @@ type snapshot = {
   fsm_guard_violation_breakdown : fsm_guard_violation_bucket list;
       (** Bounded fleet-wide breakdown of [fsm_guard_violations] by
           [(action, stage)] label. The total is still fleet-wide because
-          [@@fsm_guard] call sites do not all carry a keeper label; this
+          FSM guard call sites do not all carry a keeper label; this
           field makes the runtime monitor actionable by identifying the
           specific guard source that is currently firing. *)
 }

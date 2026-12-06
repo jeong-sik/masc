@@ -13,7 +13,6 @@ type session_kind = Transport_metrics.sse_session_kind =
   | Observer
   | Agent_stream
   | Presence
-[@@deriving tla]
 
 (** A server process serves one workspace base path, so every session and
     subscriber of this hub belongs to it; a target selects by session kind

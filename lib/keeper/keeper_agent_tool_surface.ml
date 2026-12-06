@@ -6,8 +6,7 @@
    - keeper_turn_helpers.pre_dispatch_tool_surface emits the
      [Lane_pre_dispatch] placeholder before the per-turn lane logic
      runs.
-   No [@@deriving tla] because this is a small runtime-local lane
-   label, not a spec catalog. *)
+   Small runtime-local lane label, not a formal spec catalog. *)
 type turn_lane =
   | Lane_pre_dispatch
   | Lane_text_only

@@ -1,4 +1,4 @@
-(* Runtime safety wrapper for [@@fsm_guard]-bearing identity helpers.
+(* Runtime safety wrapper for FSM invariant guard helpers.
 
    See keeper_fsm_guard_runtime.mli for the contract. *)
 
@@ -9,12 +9,12 @@ let bump_counter ~action ~stage =
     ()
 ;;
 
-(* Any exception escaping a [@@fsm_guard]-bearing identity helper is the
+(* Any exception escaping an FSM guard helper is the
    spec-violation channel for instrumentation purposes: the wrapped thunk's
-   only job is to dispatch a (from, to) pair against a total resolver and
-   raise on a forbidden pair.  Historically that raise was [Assert_failure]
-   (PPX-injected) or [Invalid_argument] (validators embedding the pair in a
-   string).  The validators raise the typed
+   only job is to validate an invariant or dispatch a (from, to) pair against
+   a total resolver and raise on a forbidden state.  Callers raise
+   [Assert_failure] (direct heartbeat guards), [Invalid_argument] (validators
+   embedding the pair in a string), or the typed
    [Turn_phase_transition_violation]; naming it here would create a
    module dependency cycle ([Keeper_registry] already depends on this
    module), so the catch is widened to all exceptions.  The counter is

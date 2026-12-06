@@ -15,6 +15,7 @@ val resolve_read_file_cwd :
     shared-mount tree is refused with the checkouts that do exist. *)
 
 val handle_read_file_with_outcome :
+  fits_ceiling:(string -> bool) ->
   turn_sandbox_factory:Keeper_sandbox_factory.t option ->
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
@@ -22,11 +23,13 @@ val handle_read_file_with_outcome :
   Keeper_tool_execution.t
 
 val handle_read_file_with_authority :
+  fits_ceiling:(string -> bool) ->
   read_authority:Keeper_sandbox_remote_lane.read_authority ->
   turn_sandbox_factory:Keeper_sandbox_factory.t option ->
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta ->
   args:Yojson.Safe.t -> Keeper_tool_execution.t
-(** Read with one captured endpoint for admission, translation and execution. *)
+(** Read with one captured endpoint for admission, translation and execution.
+    [fits_ceiling] is the check of {!handle_read_file_with_outcome}. *)
 
 val read_owned_bytes :
   ownership_root:string -> path:string -> ?cwd:string -> max_bytes:int -> unit ->

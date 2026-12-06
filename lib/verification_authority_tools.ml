@@ -713,11 +713,20 @@ let run t tool ~args =
   in
   match t.producer_scope, tool with
   | Keeper_producer producer_meta, Read_file ->
+    (* The review loop sends the judge's results through
+       [lookup_result_projection], so a Read page is held to that projection's
+       ceiling, the one the bridge applies to it. *)
+    let fits_ceiling text =
+      Tool_projection.within_ceiling
+        ~model_projection:Task.Anti_rationalization.lookup_result_projection
+        text
+    in
     (match t.read_authority with
      | None -> Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
-         ~turn_sandbox_factory:None ~config:t.config ~meta:producer_meta ~args
+         ~fits_ceiling ~turn_sandbox_factory:None ~config:t.config ~meta:producer_meta ~args
      | Some read_authority -> Keeper_tool_filesystem_runtime.handle_read_file_with_authority
-         ~read_authority ~turn_sandbox_factory:None ~config:t.config ~meta:producer_meta ~args)
+         ~fits_ceiling ~read_authority ~turn_sandbox_factory:None ~config:t.config
+         ~meta:producer_meta ~args)
     |> execution_result
   | Keeper_producer producer_meta, Search_files ->
     (match t.read_authority with

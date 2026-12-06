@@ -18,6 +18,12 @@
     [handle_read_file] runs one Read for a read authority and returns its tool
     outcome. [handle_read_file_with_outcome] and
     [handle_read_file_with_authority] fix that argument.
+    [fits_ceiling] is asked of the serialized result of a candidate page, with
+    every field the caller receives. The page returned holds the most whole
+    lines for which it answers true; when no whole-line page passes, it is the
+    page at the byte budget, as before. See
+    {!Keeper_tool_read_window.slice_read_window_fitting}. The caller names the
+    ceiling of the reader the result crosses.
     [Keeper_tool_filesystem_runtime] includes this module. *)
 open Keeper_meta_contract
 open Keeper_tool_read_window
@@ -65,6 +71,7 @@ val read_sandbox_raw_prefix :
   (string, Keeper_sandbox_read_backend.read_error) result
 
 val handle_read_file_with_outcome :
+  fits_ceiling:(string -> bool) ->
   turn_sandbox_factory:Keeper_sandbox_factory.t option ->
   config:Workspace.config ->
   meta:keeper_meta ->
@@ -72,6 +79,7 @@ val handle_read_file_with_outcome :
   Keeper_tool_execution.t
 
 val handle_read_file_with_authority :
+  fits_ceiling:(string -> bool) ->
   read_authority:Keeper_sandbox_remote_lane.read_authority ->
   turn_sandbox_factory:Keeper_sandbox_factory.t option ->
   config:Workspace.config -> meta:keeper_meta ->

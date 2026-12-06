@@ -1731,7 +1731,7 @@ let test_read_and_grep_report_the_endpoint_profile ~fs ~net () =
     in
     check "Read" "content" (`String "remote-file-content")
       (Filename.concat root "read-target.txt")
-      (Masc.Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+      (Masc.Keeper_tool_filesystem_runtime.handle_read_file_with_outcome ~fits_ceiling:(fun _ -> true)
          ~turn_sandbox_factory:None ~config ~meta
          ~args:(`Assoc [ "path", `String "read-target.txt" ]));
     match
@@ -1838,10 +1838,10 @@ let test_read_and_grep_reach_the_endpoint_the_call_names () =
     let args = `Assoc (("path", `String path) :: fields) in
     match read_authority with
     | None ->
-      Masc.Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+      Masc.Keeper_tool_filesystem_runtime.handle_read_file_with_outcome ~fits_ceiling:(fun _ -> true)
         ~turn_sandbox_factory:None ~config ~meta ~args
     | Some read_authority ->
-      Masc.Keeper_tool_filesystem_runtime.handle_read_file_with_authority
+      Masc.Keeper_tool_filesystem_runtime.handle_read_file_with_authority ~fits_ceiling:(fun _ -> true)
         ~read_authority ~turn_sandbox_factory:None ~config ~meta ~args
   in
   let grep ?read_authority ~meta fields =
@@ -2007,7 +2007,7 @@ esac
   with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "true" @@ fun () ->
   with_logged_ssh ~base ~shim @@ fun ~take_argv ->
   let result =
-    Masc.Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+    Masc.Keeper_tool_filesystem_runtime.handle_read_file_with_outcome ~fits_ceiling:(fun _ -> true)
       ~turn_sandbox_factory:None ~config ~meta
       ~args:(`Assoc [ "path", `String "read-target.txt"; "endpoint", `String "far-root" ])
   in

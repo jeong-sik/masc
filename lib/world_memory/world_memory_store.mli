@@ -281,11 +281,11 @@ val sync_index_batch
   -> (int * int * world_digest * bool, store_error) result
 
 (** Atomically apply a batch of per-Keeper [Promote_to_world] proposals in ONE
-    off-domain SQLite WAL transaction: rejects/skips terminal ([Superseded] /
-    [Molted]) facts without resurrection, performs bounded idempotent
-    per-[(scope, facet)] cross-Keeper synthesis with [Synthesizes_from] edges
-    and declarative [Working -> Consolidated] transitions, and commits the
-    updated {!world_digest}.
+    off-domain SQLite WAL transaction: skips terminal ([Superseded] /
+    [Molted]) facts without resurrection and commits the updated
+    {!world_digest}. Facts that share a facet tag stay separate facts; only
+    the shared ledger joins facts (RFC world-promotion-joins-the-ledger-claim
+    §3.3).
 
     [shared_claim ~keeper_id ~source_fact_ids] names the shared ledger claim a
     proposer's source facts were classified into (RFC
@@ -302,7 +302,7 @@ val apply_promotion_batch
   -> keeper_id:string
   -> shared_claim:(keeper_id:string -> source_fact_ids:string list -> shared_claim option)
   -> Librarian_lifecycle.world_promotion list
-  -> (world_fact list * world_fact list * world_edge list * world_digest * bool, store_error) result
+  -> (world_fact list * world_edge list * world_digest * bool, store_error) result
 
 (** Deterministically compile and persist a new immutable {!world_digest}
     revision whenever the active fact set or unified index hash changed. *)

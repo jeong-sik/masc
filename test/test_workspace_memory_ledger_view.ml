@@ -380,7 +380,7 @@ let test_world_history_ends_and_writer_are_retained () = with_base (fun base_pat
     match World_store.apply_promotion_batch ~base_path ~now ~keeper_id:"writer"
             ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ -> None) [promotion]
           |> require_world with
-    | [fact], _, _, _, _ -> fact
+    | [fact], _, _, _ -> fact
     | _ -> Alcotest.fail "the Librarian promotion did not return exactly one fact" in
   let created = promote ~now:1. promotion in
   let repeated =

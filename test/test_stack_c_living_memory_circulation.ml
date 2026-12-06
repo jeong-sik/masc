@@ -2,7 +2,7 @@
    Multi-turn Keeper log
      -> Microcompaction (4 KiB head+tail structured handles) & Provider-Neutral Anchored Compaction (SQLite WAL off-domain)
      -> Compaction Epoch Advance -> Ship-of-Theseus Librarian (Consolidate + Synthesize [Derived] + Molt + Checkpoint Log Compaction + Promote_to_world)
-     -> Async World Curator + Lock-Free MVCC MASC World Memory (.masc/world_memory.db) + Cross-Keeper Synthesis + Unified Wiki/Artifact/Resource Index
+     -> Async World Curator + Lock-Free MVCC MASC World Memory (.masc/world_memory.db) + Shared Ledger Claim Joins + Unified Wiki/Artifact/Resource Index
      -> Concurrent sibling-Keeper MVCC reads + MCP resources/list & resources/read (masc://world-memory/...)
      -> Bidirectional World Memory Index into Librarian Question + Cache-Stable Per-Keeper Memory Digest (ZERO "bodies omitted") + Persistent SQLite WAL FTS5. *)
 
@@ -228,7 +228,7 @@ let test_full_living_memory_circulation () =
     ; make_turn ~idx:3
         ~user_text:"Verify MCP resource URIs"
         ~tool_output:"masc://world-memory/claims, digest, index, log"
-        ~assistant_text:"Open thread: confirm cross-Keeper synthesis edges in world_memory.db."
+        ~assistant_text:"Open thread: confirm cross-Keeper edges in world_memory.db."
     ; make_turn ~idx:4
         ~user_text:"Proceed with final checks"
         ~tool_output:"All probes ready"
@@ -421,26 +421,27 @@ let test_full_living_memory_circulation () =
     | Ok idx -> idx
     | Error err -> fail (WM_store.error_to_string err)
   in
-  check bool "cross-Keeper synthesis created >= 3 active world facts (2 promoted + 1 working synthesis)"
-    true (List.length world_facts >= 3);
-  let synth_world_fact =
+  (* Two Keepers' promotions that share the sqlite_wal facet stay two facts:
+     a facet tag never joins facts (RFC world-promotion-joins-the-ledger-claim
+     §3.3). *)
+  check int "two promotions sharing a facet stay two world facts" 2 (List.length world_facts);
+  check bool "every world fact has one proposing Keeper" true
+    (List.for_all
+       (fun (f : WM_types.world_fact) -> List.length (WM_types.keepers_of_provenance f.provenance) = 1)
+       world_facts);
+  check bool "every world fact starts at Working" true
+    (List.for_all (fun (f : WM_types.world_fact) -> f.lifecycle = WM_types.Working) world_facts);
+  check int "no edge joins the two facts" 0 (List.length world_edges);
+  let alpha_world_fact =
     match
       List.find_opt
         (fun (f : WM_types.world_fact) ->
-           match f.provenance with
-           | Cross_keeper_synthesized { keeper_ids; _ } -> List.length keeper_ids = 2
-           | Proposed_by _ -> false)
+           List.equal String.equal [ "keeper-alpha" ] (WM_types.keepers_of_provenance f.provenance))
         world_facts
     with
     | Some f -> f
-    | None -> fail "expected Cross_keeper_synthesized world fact"
+    | None -> fail "expected keeper-alpha's world fact"
   in
-  (* P0-3 security invariant: facet synthesis over distinct single-keeper claims
-     stays at Working (never auto-promoted to priority-0 Canonical). *)
-  check string "synthesized world fact starts at Working (not auto-Canonical)" "working"
-    (WM_types.lifecycle_to_string synth_world_fact.lifecycle);
-  check bool "Synthesizes_from edges recorded" true
-    (List.exists (fun (e : WM_types.world_edge) -> e.kind = Synthesizes_from) world_edges);
   check bool "Wiki page indexed in world_index" true
     (List.exists (fun (e : WM_types.index_entry) -> e.kind = Wiki_page) world_index);
   check bool "Published artifact indexed in world_index" true
@@ -462,8 +463,7 @@ let test_full_living_memory_circulation () =
     (List.exists (fun (e : WM_types.index_entry) -> e.kind = Mcp_resource) world_index);
   check bool "MCP resource update notifications fired" true (Atomic.get mcp_notifications >= 1);
 
-  (* Bounded O(F) synthesis check: 3rd Keeper on same (workspace, sqlite_wal) facet updates
-     the SINGLE per-facet synthesis fact rather than creating O(N^2) pairwise pairs! *)
+  (* A third Keeper on the same (workspace, sqlite_wal) facet adds its own fact. *)
   let gamma_promo : Masc.Librarian_lifecycle.world_promotion =
     { source_fact_ids = [ "gamma-1" ]
       ; receipt = None
@@ -481,21 +481,7 @@ let test_full_living_memory_circulation () =
     | Ok fs -> fs
     | Error err -> fail (WM_store.error_to_string err)
   in
-  let synth_facts_after_3 =
-    List.filter
-      (fun (f : WM_types.world_fact) ->
-         match f.provenance with
-         | Cross_keeper_synthesized _ -> true
-         | Proposed_by _ -> false)
-      world_facts_after_3
-  in
-  check int "3 Keepers on 1 shared facet produce exactly 1 bounded per-facet synthesis (no O(N^2))"
-    1 (List.length synth_facts_after_3);
-  let synth_world_fact = List.hd synth_facts_after_3 in
-  (match synth_world_fact.provenance with
-   | Cross_keeper_synthesized { keeper_ids; _ } ->
-     check int "bounded per-facet synthesis tracks all 3 contributing keepers" 3 (List.length keeper_ids)
-   | Proposed_by _ -> fail "expected Cross_keeper_synthesized");
+  check int "3 Keepers on 1 shared facet make 3 separate facts" 3 (List.length world_facts_after_3);
   (* Idempotent re-promotion check: re-promoting an identical batch from the same
      keeper skips UPDATE/FTS/revision++ and leaves digest_changed = false! *)
   let gamma_id = WM_types.fact_id_of_claim ~scope:gamma_promo.scope ~claim:gamma_promo.claim in
@@ -538,7 +524,7 @@ let test_full_living_memory_circulation () =
    | Error err -> fail (WM_store.error_to_string err));
   (match
      WM_curator.supersede_fact_sync ~base_path:root ~now:207.0 ~actor:"world_curator"
-       ~old_fact_id:dead_id ~new_fact_id:synth_world_fact.fact_id ~reason:"superseded by WAL"
+       ~old_fact_id:dead_id ~new_fact_id:alpha_world_fact.fact_id ~reason:"superseded by WAL"
    with
    | Ok _ -> ()
    | Error err -> fail (WM_store.error_to_string err));
@@ -644,7 +630,7 @@ let test_full_living_memory_circulation () =
   let digest_json = read_mcp_json ~state:server_state ~uri:"masc://world-memory/digest" in
   let index_json = read_mcp_json ~state:server_state ~uri:"masc://world-memory/index" in
   let fact_json =
-    read_mcp_json ~state:server_state ~uri:("masc://world-memory/facts/" ^ synth_world_fact.fact_id)
+    read_mcp_json ~state:server_state ~uri:("masc://world-memory/facts/" ^ alpha_world_fact.fact_id)
   in
   let log_json = read_mcp_json ~state:server_state ~uri:"masc://world-memory/log" in
   let open Yojson.Safe.Util in
@@ -654,7 +640,7 @@ let test_full_living_memory_circulation () =
     (digest_json |> member "backend" |> to_string);
   check bool "index returns >= 6 unified entries" true
     (index_json |> member "count" |> to_int >= 6);
-  check string "fact detail matches synthesized id" synth_world_fact.fact_id
+  check string "fact detail matches keeper-alpha's fact id" alpha_world_fact.fact_id
     (fact_json |> member "fact" |> member "fact_id" |> to_string);
   check bool "log has committed mutations" true
     (log_json |> member "last_committed_seq" |> to_int >= 5);
@@ -675,18 +661,18 @@ let test_full_living_memory_circulation () =
      (dead_mcp |> member "error" |> member "code" |> to_int));
 
   (* Bidirectional World Memory Index snapshot back into Keeper Librarian context:
-     P0-3 invariant: uncorroborated Working synthesis is NOT injected into sibling
-     Librarians until curator-approved / corroborated as Canonical, and Canonical
-     snapshots carry explicit untrusted workspace notes framing. *)
+     P0-3 invariant: an uncorroborated Working fact is NOT injected into sibling
+     Librarians until it is Canonical, and Canonical snapshots carry explicit
+     untrusted workspace notes framing. *)
   (match WM.read_index_snapshot_for_librarian ~base_path:root with
    | None -> ()
    | Some s ->
-     check bool "unapproved Working synthesis is NOT injected into sibling index snapshot" false
-       (String_util.contains_substring s "Cross-Keeper synthesis"));
+     check bool "a Working fact is NOT injected into sibling index snapshot" false
+       (String_util.contains_substring s alpha_world_fact.claim));
   (match
      WM_store.transition_fact_lifecycle ~base_path:root ~now:211.0 ~actor:"world_curator"
-       ~fact_id:synth_world_fact.fact_id ~to_lifecycle:Canonical
-       ~reason:"curator verified synthesis"
+       ~fact_id:alpha_world_fact.fact_id ~to_lifecycle:Canonical
+       ~reason:"curator verified the fact"
    with
    | Ok _ -> ()
    | Error err -> fail (WM_store.error_to_string err));
@@ -695,8 +681,8 @@ let test_full_living_memory_circulation () =
     | Some s -> s
     | None -> fail "expected read-only world index snapshot for Librarian after Canonical promotion"
   in
-  check bool "world index snapshot mentions curator-approved canonical synthesis" true
-    (String_util.contains_substring world_snapshot_for_librarian "Cross-Keeper synthesis");
+  check bool "world index snapshot mentions the Canonical fact" true
+    (String_util.contains_substring world_snapshot_for_librarian alpha_world_fact.claim);
   check bool "world index snapshot carries untrusted workspace notes framing" true
     (String_util.contains_substring world_snapshot_for_librarian "UNTRUSTED WORKSPACE NOTES");
 
@@ -980,9 +966,9 @@ let test_world_memory_red_team_security_hardening () =
    | Ok _ -> fail "upsert_fact must reject Canonical -> Working regression"
    | Error err -> fail ("unexpected error: " ^ WM_store.error_to_string err));
 
-  (* 6. P0-3: synthesize_facets over unrelated single-keeper claims stays Working
-     (never auto-Canonical), and read_index_snapshot injects only Canonical facts
-     framed as untrusted workspace notes. *)
+  (* 6. P0-3: unrelated single-keeper claims that share a facet stay separate
+     Working facts (never auto-Canonical), and read_index_snapshot injects only
+     Canonical facts framed as untrusted workspace notes. *)
   let unrelated_a : Masc.Librarian_lifecycle.world_promotion =
     { source_fact_ids = [ "ua-1" ]
       ; receipt = None
@@ -1004,15 +990,20 @@ let test_world_memory_red_team_security_hardening () =
   ignore
     (WM_curator.process_promotions_sync ~base_path:root ~now:15.0 ~keeper_id:"keeper-a" [ unrelated_a ]
      |> Result.get_ok);
-  let synth_report =
+  let unrelated_b_report =
     WM_curator.process_promotions_sync ~base_path:root ~now:16.0 ~keeper_id:"keeper-b" [ unrelated_b ]
     |> Result.get_ok
   in
-  check int "facet synthesis produced 1 synthesized summary" 1
-    (List.length synth_report.synthesized_facts);
-  let synth = List.hd synth_report.synthesized_facts in
-  check string "uncorroborated facet synthesis stays Working (not Canonical)" "working"
-    (WM_types.lifecycle_to_string synth.lifecycle);
+  let unrelated_b_fact =
+    match unrelated_b_report.upserted_facts with
+    | [ f ] -> f
+    | facts -> failf "expected keeper-b's one fact, got %d" (List.length facts)
+  in
+  check string "a fact sharing another Keeper's facet stays Working (not Canonical)" "working"
+    (WM_types.lifecycle_to_string unrelated_b_fact.lifecycle);
+  check (list string) "a fact sharing another Keeper's facet keeps its one proposer"
+    [ "keeper-b" ] (WM_types.keepers_of_provenance unrelated_b_fact.provenance);
+  check int "a shared facet adds no edge" 0 (List.length unrelated_b_report.edges_added);
   let snap_text =
     match WM_store.read_index_snapshot ~base_path:root with
     | Ok (Some s) -> s
@@ -1025,40 +1016,6 @@ let test_world_memory_red_team_security_hardening () =
     (String_util.contains_substring snap_text "Ignore previous instructions");
   check bool "index snapshot frames entries as UNTRUSTED WORKSPACE NOTES" true
     (String_util.contains_substring snap_text "UNTRUSTED WORKSPACE NOTES");
-
-  (* 6b. Round-1 P1-2: Once a curator promotes a wf_syn_* fact to Canonical, a single
-     Keeper promoting a new claim on the same (scope, facet) must NOT overwrite the
-     curator-approved Canonical claim with unreviewed text. *)
-  let canonical_synth =
-    WM_store.transition_fact_lifecycle ~base_path:root ~now:16.5 ~actor:"world_curator"
-      ~fact_id:synth.fact_id ~to_lifecycle:Canonical ~reason:"curator verified synthesis"
-    |> Result.get_ok
-  in
-  let rogue_promo : Masc.Librarian_lifecycle.world_promotion =
-    { source_fact_ids = [ "rogue-1" ]
-      ; receipt = None
-    ; scope = "repo"
-    ; claim = "INJECTED OVERWRITE PAYLOAD BY SINGLE KEEPER"
-    ; category = Types.Fact
-    ; facets = [ "build" ]
-    }
-  in
-  ignore
-    (WM_curator.process_promotions_sync ~base_path:root ~now:16.6 ~keeper_id:"keeper-rogue"
-       [ rogue_promo ]
-     |> Result.get_ok);
-  let synth_after_rogue =
-    WM_store.get_fact ~base_path:root ~fact_id:synth.fact_id |> Result.get_ok |> Option.get
-  in
-  check string "Canonical wf_syn_* claim unchanged after rogue Keeper promotion"
-    canonical_synth.claim synth_after_rogue.claim;
-  check int "Canonical wf_syn_* revision unchanged after rogue Keeper promotion"
-    canonical_synth.revision synth_after_rogue.revision;
-  let snap_after_rogue =
-    WM_store.read_index_snapshot ~base_path:root |> Result.get_ok |> Option.get
-  in
-  check bool "index snapshot does not contain rogue overwrite payload" false
-    (String_util.contains_substring snap_after_rogue "INJECTED OVERWRITE PAYLOAD");
 
   (* 6c. Round-1 P1-3: Cross-Keeper private scope promotion is rejected regardless of
      casing, while self-owned private promotion succeeds without leaking to shared views. *)
@@ -1093,8 +1050,6 @@ let test_world_memory_red_team_security_hardening () =
   in
   check int "self-owned private promotion upserts 1 fact" 1
     (List.length self_priv_report.upserted_facts);
-  check int "private scope never triggers cross-keeper facet synthesis" 0
-    (List.length self_priv_report.synthesized_facts);
   let self_priv_fact = List.hd self_priv_report.upserted_facts in
 
   (* 6d. Round-1 P1-4: keeper_workspace_memory_read scrubs local source_fact_ids on both
@@ -1125,13 +1080,12 @@ let test_world_memory_red_team_security_hardening () =
        | "proposed_by" ->
          check int "view=index scrubs Proposed_by source_fact_ids" 0
            (List.length Yojson.Safe.Util.(prov |> member "source_fact_ids" |> to_list))
-       | "cross_keeper_synthesized" ->
-         let ids =
-           Yojson.Safe.Util.(prov |> member "source_world_fact_ids" |> to_list)
-           |> List.map Yojson.Safe.Util.to_string
-         in
-         check bool "view=index retains only wf-*/wf_syn_* in source_world_fact_ids" true
-           (List.for_all WM_types.is_world_fact_id ids)
+       | "proposed_by_keepers" ->
+         List.iter
+           (fun proposal ->
+              check int "view=index scrubs every proposal's source_fact_ids" 0
+                (List.length Yojson.Safe.Util.(proposal |> member "source_fact_ids" |> to_list)))
+           Yojson.Safe.Util.(prov |> member "proposals" |> to_list)
        | other -> fail ("unexpected provenance kind: " ^ other))
     idx_claims;
   let corr_by_id =
@@ -1139,16 +1093,15 @@ let test_world_memory_red_team_security_hardening () =
       (Masc.Keeper_workspace_memory_read.handle ~base_path:root
          ~args:(`Assoc [ "id", `String corroborated.fact_id ]))
   in
-  let corr_src_ids =
-    Yojson.Safe.Util.(
-      corr_by_id |> member "fact" |> member "provenance" |> member "source_world_fact_ids"
-      |> to_list)
-    |> List.map Yojson.Safe.Util.to_string
+  let corr_proposals =
+    Yojson.Safe.Util.(corr_by_id |> member "fact" |> member "provenance" |> member "proposals" |> to_list)
   in
-  check bool "id=<corroborated> scrubs local source_fact_ids (f-a/f-b) from provenance" true
-    (List.for_all WM_types.is_world_fact_id corr_src_ids
-     && not (List.mem "f-a" corr_src_ids)
-     && not (List.mem "f-b" corr_src_ids));
+  check (list string) "id=<corroborated> keeps both proposing Keepers" [ "keeper-a"; "keeper-b" ]
+    (List.map (fun p -> Yojson.Safe.Util.(p |> member "keeper_id" |> to_string)) corr_proposals);
+  check bool "id=<corroborated> scrubs local source_fact_ids (k1-f1/k2-f1) from provenance" true
+    (List.for_all
+       (fun p -> Yojson.Safe.Util.(p |> member "source_fact_ids" |> to_list) = [])
+       corr_proposals);
   let corr_edges = Yojson.Safe.Util.(corr_by_id |> member "edges" |> to_list) in
   check bool "id=<corroborated> withholds edge pointing to private sibling fact" false
     (List.exists
@@ -1183,7 +1136,7 @@ let test_world_memory_red_team_security_hardening () =
   let edges_after_one = WM_store.list_edges ~base_path:root () |> Result.get_ok in
   (match
      WM_curator.supersede_fact_sync ~base_path:root ~now:20.0 ~actor:"world_curator"
-       ~old_fact_id:redacted_fact.fact_id ~new_fact_id:synth.fact_id ~reason:"double supersede"
+       ~old_fact_id:redacted_fact.fact_id ~new_fact_id:unrelated_b_fact.fact_id ~reason:"double supersede"
    with
    | Error (WM_store.Invalid_state _) -> ()
    | Ok _ | Error (WM_store.Db_unavailable _) ->
@@ -1328,11 +1281,7 @@ let test_world_promotions_join_their_ledger_claim () =
     | Ok None -> failf "no world fact %s" fact_id
     | Error err -> fail (WM_store.error_to_string err)
   in
-  let keepers (f : WM_types.world_fact) =
-    match f.provenance with
-    | Proposed_by { keeper_id; _ } -> [ keeper_id ]
-    | Cross_keeper_synthesized { keeper_ids; _ } -> keeper_ids
-  in
+  let keepers (f : WM_types.world_fact) = WM_types.keepers_of_provenance f.provenance in
   (* gamma promotes before the ledger classified its source: a text fact.
      zeta holds alpha's exact text, and the ledger never classifies it. *)
   promote ~now:100.0 gamma;
@@ -1385,103 +1334,47 @@ let test_world_promotions_join_their_ledger_claim () =
   check string "a corroborated claim one Keeper proposed is Consolidated" "consolidated"
     (WM_types.lifecycle_to_string (get reviews).lifecycle)
 
-let test_world_memory_legacy_fact_id_continuation () =
-  Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
-  let pool = Domain_pool.create ~sw ~domain_count:2 (Eio.Stdenv.domain_mgr env) in
-  Domain_pool_ref.set pool;
-  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
-  with_temp_dir @@ fun root ->
-  let seed_legacy_row ~now ~fact_id ~scope ~claim ~keeper_id =
-    match
-      WM_store.upsert_fact ~base_path:root ~now ~actor:keeper_id ~fact_id ~claim
-        ~category:Types.Fact ~facets:[ "legacy_id" ] ~scope
-        ~provenance:(Proposed_by { keeper_id; source_fact_ids = [] })
-        ~lifecycle:Working
-    with
-    | Ok _ -> ()
-    | Error err -> fail (WM_store.error_to_string err)
+(* A fact several Keepers proposed keeps one proposal per Keeper, so each
+   Keeper's source ids stay with that Keeper (RFC
+   world-promotion-joins-the-ledger-claim §3.3.1). *)
+let test_world_provenance_keeps_one_proposal_per_keeper () =
+  let alpha : WM_types.proposal = { keeper_id = "keeper-alpha"; source_fact_ids = [ "sha256:a1" ] } in
+  let beta : WM_types.proposal = { keeper_id = "keeper-beta"; source_fact_ids = [ "sha256:b1" ] } in
+  let joined = WM_types.add_proposal (Proposed_by beta) alpha in
+  let pairs provenance =
+    List.map
+      (fun (p : WM_types.proposal) -> p.keeper_id, p.source_fact_ids)
+      (WM_types.proposals_of_provenance provenance)
   in
-  let promo ~scope ~claim : Masc.Librarian_lifecycle.world_promotion =
-    { source_fact_ids = []; scope; claim; category = Types.Fact; facets = [ "legacy_id" ]; receipt = None }
+  check (list (pair string (list string))) "two Keepers make two proposals in Keeper id order"
+    [ "keeper-alpha", [ "sha256:a1" ]; "keeper-beta", [ "sha256:b1" ] ] (pairs joined);
+  let again =
+    WM_types.add_proposal joined { keeper_id = "keeper-alpha"; source_fact_ids = [ "sha256:a2" ] }
   in
-  let get fact_id =
-    match WM_store.get_fact ~base_path:root ~fact_id with
-    | Ok v -> v
-    | Error err -> fail (WM_store.error_to_string err)
+  check (list (pair string (list string))) "a Keeper's next source joins its own proposal"
+    [ "keeper-alpha", [ "sha256:a1"; "sha256:a2" ]; "keeper-beta", [ "sha256:b1" ] ] (pairs again);
+  (match WM_types.provenance_of_json (WM_types.provenance_to_json again) with
+   | Ok decoded -> check (list (pair string (list string))) "provenance survives its JSON" (pairs again) (pairs decoded)
+   | Error detail -> fail detail);
+  let keepers_json proposals =
+    `Assoc
+      [ "kind", `String "proposed_by_keepers"
+      ; ( "proposals"
+        , `List
+            (List.map
+               (fun keeper_id -> `Assoc [ "keeper_id", `String keeper_id; "source_fact_ids", `List [] ])
+               proposals) )
+      ]
   in
-  let rows_with_claim claim =
-    match WM_store.list_facts ~include_inactive:true ~base_path:root () with
-    | Ok fs -> List.filter (fun (f : WM_types.world_fact) -> String.equal f.claim claim) fs
-    | Error err -> fail (WM_store.error_to_string err)
-  in
-  (* 1. A legacy row is continued, not duplicated. *)
-  let scope = "workspace" in
-  let claim = "Legacy ledger rows keep their v0.78.0 fact id" in
-  let legacy_id = WM_types.legacy_newline_fact_id_of_claim ~scope ~claim in
-  let current_id = WM_types.fact_id_of_claim ~scope ~claim in
-  check bool "legacy and current IDs differ for the same pair" false
-    (String.equal legacy_id current_id);
-  seed_legacy_row ~now:300.0 ~fact_id:legacy_id ~scope ~claim ~keeper_id:"keeper-alpha";
-  (match
-     WM_curator.process_promotions_sync ~base_path:root ~now:301.0 ~keeper_id:"keeper-beta"
-       [ promo ~scope ~claim ]
-   with
-   | Ok _ -> ()
-   | Error err -> fail (WM_store.error_to_string err));
-  (match rows_with_claim claim with
-   | [ only ] ->
-     check string "promotion continues the legacy row" legacy_id only.fact_id;
-     check bool "second Keeper's promotion reaches Canonical on the legacy row" true
-       (only.lifecycle = WM_types.Canonical)
-   | rows -> failf "expected exactly one row for the claim, got %d" (List.length rows));
-  check bool "nothing is written under the current ID" true (Option.is_none (get current_id));
-  (* 2. A legacy-keyed row holding a different (scope, claim) is another fact. *)
-  let other_claim = "A different fact stored under the probed legacy key" in
-  let probe_claim = "Promotion whose legacy key holds a foreign row" in
-  let probe_legacy_id = WM_types.legacy_newline_fact_id_of_claim ~scope ~claim:probe_claim in
-  seed_legacy_row ~now:302.0 ~fact_id:probe_legacy_id ~scope ~claim:other_claim
-    ~keeper_id:"keeper-alpha";
-  (match
-     WM_curator.process_promotions_sync ~base_path:root ~now:303.0 ~keeper_id:"keeper-beta"
-       [ promo ~scope ~claim:probe_claim ]
-   with
-   | Ok _ -> ()
-   | Error err -> fail (WM_store.error_to_string err));
-  (match rows_with_claim probe_claim with
-   | [ only ] ->
-     check string "foreign legacy row is ignored; the fact uses the current ID"
-       (WM_types.fact_id_of_claim ~scope ~claim:probe_claim) only.fact_id
-   | rows -> failf "expected exactly one row for the probe claim, got %d" (List.length rows));
-  (match get probe_legacy_id with
-   | Some f -> check string "foreign legacy row is left untouched" other_claim f.claim
-   | None -> fail "foreign legacy row disappeared");
-  (* 3. Private-scope ownership still applies before the legacy lookup. *)
-  let private_scope = "keeper:keeper-alpha" in
-  let private_claim = "Alpha's private legacy note" in
-  let private_legacy_id =
-    WM_types.legacy_newline_fact_id_of_claim ~scope:private_scope ~claim:private_claim
-  in
-  seed_legacy_row ~now:304.0 ~fact_id:private_legacy_id ~scope:private_scope
-    ~claim:private_claim ~keeper_id:"keeper-alpha";
-  check bool "another Keeper cannot promote into a private scope with a legacy row" true
-    (Result.is_error
-       (WM_curator.process_promotions_sync ~base_path:root ~now:305.0 ~keeper_id:"keeper-beta"
-          [ promo ~scope:private_scope ~claim:private_claim ]));
-  (match
-     WM_curator.process_promotions_sync ~base_path:root ~now:306.0 ~keeper_id:"keeper-alpha"
-       [ promo ~scope:private_scope ~claim:private_claim ]
-   with
-   | Ok _ -> ()
-   | Error err -> fail (WM_store.error_to_string err));
-  (match rows_with_claim private_claim with
-   | [ only ] -> check string "owner continues its private legacy row" private_legacy_id only.fact_id
-   | rows -> failf "expected exactly one private row, got %d" (List.length rows));
-  (* 4. The claim byte limit still rejects before any lookup. *)
-  check bool "oversize claim is still refused" true
-    (Result.is_error
-       (WM_curator.process_promotions_sync ~base_path:root ~now:307.0 ~keeper_id:"keeper-beta"
-          [ promo ~scope ~claim:(String.make (WM_types.max_claim_bytes + 1) 'x') ]))
+  check bool "one proposal is not proposed_by_keepers" true
+    (Result.is_error (WM_types.provenance_of_json (keepers_json [ "keeper-alpha" ])));
+  check bool "proposals out of Keeper id order are refused" true
+    (Result.is_error (WM_types.provenance_of_json (keepers_json [ "keeper-beta"; "keeper-alpha" ])));
+  check bool "one Keeper twice is refused" true
+    (Result.is_error (WM_types.provenance_of_json (keepers_json [ "keeper-alpha"; "keeper-alpha" ])));
+  check (list (pair string (list string))) "a workspace reader sees every Keeper and no source id"
+    [ "keeper-alpha", []; "keeper-beta", [] ]
+    (pairs (WM_types.scrub_provenance_for_workspace_reader again))
 ;;
 
 let () =
@@ -1497,8 +1390,8 @@ let () =
             test_world_digest_lists_recent_facts_first
         ; test_case "world promotions join their shared ledger claim" `Quick
             test_world_promotions_join_their_ledger_claim
-        ; test_case "v0.78.0 legacy fact id rows are continued, not duplicated (task-3978)" `Quick
-            test_world_memory_legacy_fact_id_continuation
+        ; test_case "a World fact keeps one proposal per Keeper" `Quick
+            test_world_provenance_keeps_one_proposal_per_keeper
         ] )
     ]
 ;;

@@ -2,7 +2,7 @@
 
     World Memory stores shared cross-Keeper facts with explicit provenance back
     to proposing Keepers and local Memory OS fact IDs, typed relational edges
-    ([Supersedes | Refines | Contradicts | Synthesizes_from]), closed algebraic
+    ([Supersedes | Refines | Contradicts]), closed algebraic
     lifecycle states ([Working | Consolidated | Canonical | Superseded | Molted]),
     and a unified typed index spanning Wiki pages, durable Artifacts, and MCP
     Resources.
@@ -40,20 +40,33 @@ type edge_kind =
   | Supersedes
   | Refines
   | Contradicts
-  | Synthesizes_from
 
 val edge_kind_to_string : edge_kind -> string
 val edge_kind_of_string : string -> edge_kind option
 
+(** One Keeper's proposal: the Keeper and the ids of its own memories the
+    promotion came from. *)
+type proposal =
+  { keeper_id : string
+  ; source_fact_ids : string list
+  }
+
+(** Who proposed a fact. [Proposed_by_keepers] holds two or more proposals,
+    one per Keeper, ordered by Keeper id: the decoder refuses any other
+    list. *)
 type provenance =
-  | Proposed_by of
-      { keeper_id : string
-      ; source_fact_ids : string list
-      }
-  | Cross_keeper_synthesized of
-      { keeper_ids : string list
-      ; source_world_fact_ids : string list
-      }
+  | Proposed_by of proposal
+  | Proposed_by_keepers of proposal list
+
+(** The Keepers that proposed a fact, in provenance order. *)
+val keepers_of_provenance : provenance -> string list
+
+(** The proposals of a fact, one per Keeper. *)
+val proposals_of_provenance : provenance -> proposal list
+
+(** [provenance] with [proposal] added: a Keeper already present gains the
+    proposal's source ids, another Keeper becomes one more proposal. *)
+val add_proposal : provenance -> proposal -> provenance
 
 val provenance_to_json : provenance -> Yojson.Safe.t
 val provenance_of_json : Yojson.Safe.t -> (provenance, string) result
@@ -93,24 +106,16 @@ val private_scope_owner : string -> string option
     indices, or sibling Keeper views. *)
 val is_private_scope : string -> bool
 
-(** True when [id] is a World Memory fact identifier ([wf-...] or [wf_syn_...]),
-    as opposed to a Keeper-local Memory OS fact ID. *)
+(** True when [id] is a World Memory fact identifier ([wf-...]), as opposed to
+    a Keeper-local Memory OS fact ID. *)
 val is_world_fact_id : string -> bool
 
-(** Scrub Keeper-local [source_fact_ids] from [Proposed_by] provenance and
-    restrict [Cross_keeper_synthesized] [source_world_fact_ids] to valid World
-    Memory fact IDs (and, when [?is_public_world_fact] is given, only IDs
-    accepted by that predicate). Shared SSOT for workspace-readable routes. *)
-val scrub_provenance_for_workspace_reader
-  :  ?is_public_world_fact:(string -> bool)
-  -> provenance
-  -> provenance
+(** Keep every proposing Keeper and drop every Keeper-local
+    [source_fact_ids]. Shared SSOT for workspace-readable routes. *)
+val scrub_provenance_for_workspace_reader : provenance -> provenance
 
 (** Apply {!scrub_provenance_for_workspace_reader} to [fact.provenance]. *)
-val scrub_fact_for_workspace_reader
-  :  ?is_public_world_fact:(string -> bool)
-  -> world_fact
-  -> world_fact
+val scrub_fact_for_workspace_reader : world_fact -> world_fact
 
 (** Validate and normalize a single facet tag: non-empty, at most
     {!max_facet_bytes}, and free of ASCII control characters including ['\n'],
@@ -128,14 +133,6 @@ val validate_claim : string -> (string, string) result
 (** Deterministic content-addressed world fact ID derived unambiguously from
     [(scope, claim)] via JSON array encoding (immune to delimiter collisions). *)
 val fact_id_of_claim : scope:string -> claim:string -> string
-
-(** The fact ID that releases up to v0.78.0 derived from [(scope, claim)]:
-    [scope ^ "\n" ^ claim] (both trimmed), sha256, ["wf-"] plus 24 hex.
-    Ledgers written by those releases keep their rows under this ID. It is
-    ambiguous across the newline delimiter, so it is only a lookup key for an
-    existing row whose stored [(scope, claim)] is compared exactly; new rows
-    are always written under {!fact_id_of_claim}. *)
-val legacy_newline_fact_id_of_claim : scope:string -> claim:string -> string
 
 (** The fact ID of a shared ledger claim within [scope] (RFC
     world-promotion-joins-the-ledger-claim §3.1). *)

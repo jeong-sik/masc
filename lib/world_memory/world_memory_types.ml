@@ -58,45 +58,77 @@ type edge_kind =
   | Supersedes
   | Refines
   | Contradicts
-  | Synthesizes_from
 
 let edge_kind_to_string = function
   | Supersedes -> "supersedes"
   | Refines -> "refines"
   | Contradicts -> "contradicts"
-  | Synthesizes_from -> "synthesizes_from"
 ;;
 
 let edge_kind_of_string = function
   | "supersedes" -> Some Supersedes
   | "refines" -> Some Refines
   | "contradicts" -> Some Contradicts
-  | "synthesizes_from" -> Some Synthesizes_from
   | _ -> None
 ;;
 
+type proposal =
+  { keeper_id : string
+  ; source_fact_ids : string list
+  }
+
 type provenance =
-  | Proposed_by of
-      { keeper_id : string
-      ; source_fact_ids : string list
+  | Proposed_by of proposal
+  | Proposed_by_keepers of proposal list
+
+let proposals_of_provenance = function
+  | Proposed_by proposal -> [ proposal ]
+  | Proposed_by_keepers proposals -> proposals
+;;
+
+let keepers_of_provenance provenance =
+  List.map (fun (p : proposal) -> p.keeper_id) (proposals_of_provenance provenance)
+;;
+
+(* [first] and [others] hold one proposal per Keeper. Two or more are
+   ordered by Keeper id. *)
+let provenance_of_proposals (first : proposal) others =
+  match others with
+  | [] -> Proposed_by first
+  | _ :: _ ->
+    Proposed_by_keepers
+      (List.sort
+         (fun (a : proposal) (b : proposal) -> String.compare a.keeper_id b.keeper_id)
+         (first :: others))
+;;
+
+let add_proposal provenance (incoming : proposal) =
+  let proposals = proposals_of_provenance provenance in
+  let same (p : proposal) = String.equal p.keeper_id incoming.keeper_id in
+  let merged =
+    match List.find_opt same proposals with
+    | Some p ->
+      { p with
+        source_fact_ids =
+          List.sort_uniq String.compare (p.source_fact_ids @ incoming.source_fact_ids)
       }
-  | Cross_keeper_synthesized of
-      { keeper_ids : string list
-      ; source_world_fact_ids : string list
-      }
+    | None -> incoming
+  in
+  provenance_of_proposals merged (List.filter (fun p -> not (same p)) proposals)
+;;
+
+let proposal_fields (p : proposal) =
+  [ "keeper_id", `String p.keeper_id
+  ; "source_fact_ids", `List (List.map (fun s -> `String s) p.source_fact_ids)
+  ]
+;;
 
 let provenance_to_json = function
-  | Proposed_by { keeper_id; source_fact_ids } ->
+  | Proposed_by proposal -> `Assoc (("kind", `String "proposed_by") :: proposal_fields proposal)
+  | Proposed_by_keepers proposals ->
     `Assoc
-      [ "kind", `String "proposed_by"
-      ; "keeper_id", `String keeper_id
-      ; "source_fact_ids", `List (List.map (fun s -> `String s) source_fact_ids)
-      ]
-  | Cross_keeper_synthesized { keeper_ids; source_world_fact_ids } ->
-    `Assoc
-      [ "kind", `String "cross_keeper_synthesized"
-      ; "keeper_ids", `List (List.map (fun s -> `String s) keeper_ids)
-      ; "source_world_fact_ids", `List (List.map (fun s -> `String s) source_world_fact_ids)
+      [ "kind", `String "proposed_by_keepers"
+      ; "proposals", `List (List.map (fun p -> `Assoc (proposal_fields p)) proposals)
       ]
 ;;
 
@@ -111,27 +143,35 @@ let decode_strings = function
   | _ -> Error "expected JSON array"
 ;;
 
+let proposal_of_fields fields =
+  match List.assoc_opt "keeper_id" fields, List.assoc_opt "source_fact_ids" fields with
+  | Some (`String keeper_id), Some ids_json ->
+    Result.map (fun source_fact_ids -> { keeper_id; source_fact_ids }) (decode_strings ids_json)
+  | _ -> Error "invalid proposal"
+;;
+
 let provenance_of_json = function
   | `Assoc fields ->
     (match List.assoc_opt "kind" fields with
      | Some (`String "proposed_by") ->
-       (match List.assoc_opt "keeper_id" fields, List.assoc_opt "source_fact_ids" fields with
-        | Some (`String keeper_id), Some ids_json ->
-          Result.map
-            (fun source_fact_ids -> Proposed_by { keeper_id; source_fact_ids })
-            (decode_strings ids_json)
-        | _ -> Error "invalid proposed_by provenance")
-     | Some (`String "cross_keeper_synthesized") ->
-       (match
-          List.assoc_opt "keeper_ids" fields, List.assoc_opt "source_world_fact_ids" fields
-        with
-        | Some keepers_json, Some world_ids_json ->
-          Result.bind (decode_strings keepers_json) (fun keeper_ids ->
-            Result.map
-              (fun source_world_fact_ids ->
-                 Cross_keeper_synthesized { keeper_ids; source_world_fact_ids })
-              (decode_strings world_ids_json))
-        | _ -> Error "invalid cross_keeper_synthesized provenance")
+       Result.map (fun proposal -> Proposed_by proposal) (proposal_of_fields fields)
+     | Some (`String "proposed_by_keepers") ->
+       (match List.assoc_opt "proposals" fields with
+        | Some (`List items) ->
+          let rec decode acc = function
+            | [] -> Ok (List.rev acc)
+            | `Assoc proposal_json :: rest ->
+              Result.bind (proposal_of_fields proposal_json) (fun p -> decode (p :: acc) rest)
+            | _ :: _ -> Error "invalid proposal"
+          in
+          Result.bind (decode [] items) (fun proposals ->
+            let keepers = List.map (fun (p : proposal) -> p.keeper_id) proposals in
+            match proposals with
+            | _ :: _ :: _ when List.equal String.equal keepers (List.sort_uniq String.compare keepers) ->
+              Ok (Proposed_by_keepers proposals)
+            | [] | [ _ ] | _ :: _ :: _ ->
+              Error "proposed_by_keepers needs two or more Keepers in Keeper id order")
+        | _ -> Error "invalid proposed_by_keepers provenance")
      | _ -> Error "unknown provenance kind")
   | _ -> Error "provenance must be a JSON object"
 ;;
@@ -214,32 +254,17 @@ let private_scope_owner scope =
 
 let is_private_scope scope = Option.is_some (private_scope_owner scope)
 
-let is_world_fact_id id =
-  String.starts_with ~prefix:"wf-" id || String.starts_with ~prefix:"wf_syn_" id
+let is_world_fact_id id = String.starts_with ~prefix:"wf-" id
+
+let scrub_proposal (p : proposal) = { p with source_fact_ids = [] }
+
+let scrub_provenance_for_workspace_reader = function
+  | Proposed_by proposal -> Proposed_by (scrub_proposal proposal)
+  | Proposed_by_keepers proposals -> Proposed_by_keepers (List.map scrub_proposal proposals)
 ;;
 
-let scrub_provenance_for_workspace_reader ?is_public_world_fact = function
-  | Proposed_by { keeper_id; source_fact_ids = _ } ->
-    Proposed_by { keeper_id; source_fact_ids = [] }
-  | Cross_keeper_synthesized { keeper_ids; source_world_fact_ids } ->
-    let filtered_ids =
-      List.filter
-        (fun id ->
-           is_world_fact_id id
-           &&
-           match is_public_world_fact with
-           | None -> true
-           | Some pred -> pred id)
-        source_world_fact_ids
-    in
-    Cross_keeper_synthesized { keeper_ids; source_world_fact_ids = filtered_ids }
-;;
-
-let scrub_fact_for_workspace_reader ?is_public_world_fact fact =
-  { fact with
-    provenance =
-      scrub_provenance_for_workspace_reader ?is_public_world_fact fact.provenance
-  }
+let scrub_fact_for_workspace_reader fact =
+  { fact with provenance = scrub_provenance_for_workspace_reader fact.provenance }
 ;;
 
 let validate_facet raw =
@@ -314,12 +339,6 @@ type shared_claim =
   { claim_id : string
   ; corroborated : bool
   }
-
-let legacy_newline_fact_id_of_claim ~scope ~claim =
-  let payload = String.trim scope ^ "\n" ^ String.trim claim in
-  let hex = Agent_core_sha256.(digest_string payload |> to_hex) in
-  "wf-" ^ String.sub hex 0 24
-;;
 
 let world_fact_to_json (f : world_fact) =
   `Assoc

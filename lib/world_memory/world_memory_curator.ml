@@ -4,7 +4,6 @@ module Store = World_memory_store
 
 type batch_report =
   { upserted_facts : world_fact list
-  ; synthesized_facts : world_fact list
   ; edges_added : world_edge list
   ; digest : world_digest
   ; digest_changed : bool
@@ -69,11 +68,11 @@ let shared_claims ~base_path =
       | true, _ | false, ([] | _ :: _ :: _) -> None
 
 let process_promotions_sync ~base_path ~now ~keeper_id promotions =
-  let* upserted_facts, synthesized_facts, edges_added, digest, digest_changed =
+  let* upserted_facts, edges_added, digest, digest_changed =
     Store.apply_promotion_batch ~base_path ~now ~keeper_id
       ~shared_claim:(shared_claims ~base_path) promotions
   in
-  Ok { upserted_facts; synthesized_facts; edges_added; digest; digest_changed }
+  Ok { upserted_facts; edges_added; digest; digest_changed }
 ;;
 
 let supersede_fact_sync ~base_path ~now ~actor ~old_fact_id ~new_fact_id ~reason =

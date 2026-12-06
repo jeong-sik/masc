@@ -237,9 +237,7 @@ let rfc3339_of_unix ts =
 ;;
 
 let world_fact_supporting_keepers (fact : World_memory_types.world_fact) =
-  match fact.provenance with
-  | World_memory_types.Proposed_by { keeper_id; _ } -> [ keeper_id ]
-  | World_memory_types.Cross_keeper_synthesized { keeper_ids; _ } -> keeper_ids
+  World_memory_types.keepers_of_provenance fact.provenance
 ;;
 
 let world_fact_as_competing_claim_json (fact : World_memory_types.world_fact) =
@@ -318,12 +316,10 @@ let world_json_from_mvcc_db ~now ~base_path ~writer_health =
                  ; ( "competing_claims"
                    , `List (List.map world_fact_as_competing_claim_json members) )
                  ])
-           | Supersedes | Refines | Synthesizes_from -> None)
+           | Supersedes | Refines -> None)
     in
     let public_provenance_json (prov : World_memory_types.provenance) =
-      World_memory_types.scrub_provenance_for_workspace_reader
-        ~is_public_world_fact:(Hashtbl.mem public_fact_tbl)
-        prov
+      World_memory_types.scrub_provenance_for_workspace_reader prov
       |> World_memory_types.provenance_to_json
     in
     let claims_json =

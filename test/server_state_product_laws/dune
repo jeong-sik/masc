@@ -1,0 +1,6 @@
+; Standalone alcotest for the Rocq-extracted Server_state_product orthogonal
+; composition laws ([Server_state_product_laws]).
+
+(test
+ (name test_server_state_product_laws)
+ (libraries alcotest masc.server_state_product_laws))

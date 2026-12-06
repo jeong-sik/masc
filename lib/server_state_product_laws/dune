@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted laws for Server_state_product orthogonal composition
+;; (proofs/server_state_product/ServerStateProductLaws.v).
+
+(library
+ (name masc_server_state_product_laws)
+ (public_name masc.server_state_product_laws)
+ (wrapped false))

@@ -662,7 +662,7 @@ let cause_text : Log.cause -> string = function
       (if Masc.Librarian_question_id.equal id question_id then "the question" else "another")
       slot trace
   | Molt_and_synthesize { slot; trace; _ } -> Printf.sprintf "molt by %s on %s" slot trace
-  | Checkpoint { compacted_lines; archived_entries } ->
+  | Checkpoint { compacted_lines; archived_entries; formation_segment = _ } ->
     Printf.sprintf "checkpoint compacted=%d archived=%d" compacted_lines archived_entries
 ;;
 

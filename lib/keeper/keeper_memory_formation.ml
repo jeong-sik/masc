@@ -1,5 +1,6 @@
 module Digest = Agent_core.Checkpoint_objects
-module Log = Librarian_log
+module Row = Librarian_formation_row
+module Archive = Librarian_formation_archive
 module Memory = Keeper_memory_os_types
 module Turn_log = Keeper_turn_log
 module Turn_store = Keeper_turn_log_store
@@ -105,17 +106,21 @@ let equal_digest (left : Digest.digest) (right : Digest.digest) =
 ;;
 
 type fact_effects =
-  { effects : Librarian_effects.t
+  { added : Memory.fact list
+  ; removed : bool
+  ; touched : bool
+  ; offsets : int list
   ; relationship : event_kind option
   }
 
-let requested_effects requested (effects : Librarian_effects.t) =
+let requested_effects requested (commit : Row.commit) =
   let update id f by_id =
     if Id_set.mem id requested
     then
       By_id.update id
         (fun prior ->
-           let prior = Option.value prior ~default:{ effects = Librarian_effects.empty; relationship = None } in
+           let prior = Option.value prior
+               ~default:{ added = []; removed = false; touched = false; offsets = []; relationship = None } in
            Some (f prior))
         by_id
     else by_id
@@ -123,79 +128,68 @@ let requested_effects requested (effects : Librarian_effects.t) =
   let added =
     List.fold_left
       (fun by_id fact ->
-         if Memory.is_ordinary fact
-         then update (Memory.memory_id fact)
-             (fun entry -> { entry with effects = { entry.effects with added = fact :: entry.effects.added } })
-             by_id
-         else by_id)
-      By_id.empty effects.added
+         update (Memory.memory_id fact) (fun entry -> { entry with added = fact :: entry.added }) by_id)
+      By_id.empty commit.added
   in
   let removed =
     List.fold_left
-      (fun by_id ((fact, (removal : Librarian_effects.removal)) as row) ->
-         if not (Memory.is_ordinary fact)
-         then by_id
-         else
-           let by_id = update (Memory.memory_id fact)
-             (fun entry -> { entry with effects = { entry.effects with removed = row :: entry.effects.removed } })
+      (fun by_id (id, (removal : Row.removal)) ->
+         let by_id = update id (fun entry -> { entry with removed = true }) by_id in
+         match removal with
+         | Revised_into into ->
+           update into (fun entry -> { entry with relationship = Some Revised }) by_id
+         | Merged_into into ->
+           update into
+             (fun entry -> if entry.relationship = Some Revised then entry
+               else { entry with relationship = Some Merged })
              by_id
-           in
-           match removal with
-           | Revised_into into | Superseded_by into ->
-             update into (fun entry -> { entry with relationship = Some Revised }) by_id
-           | Merged_into into ->
-             update into
-               (fun entry -> if entry.relationship = Some Revised then entry
-                 else { entry with relationship = Some Merged })
-               by_id
-           | Dropped _ | Retracted _ | Support_lost _ | Molted _ -> by_id)
-      added effects.removed
+         | Removed -> by_id)
+      added commit.removed
   in
   let touched =
     List.fold_left
       (fun by_id id ->
-         update id (fun entry -> { entry with effects = { entry.effects with touched = id :: entry.effects.touched } })
-           by_id)
-      removed effects.touched
+         update id (fun entry -> { entry with touched = true }) by_id)
+      removed commit.touched
   in
   List.fold_left
-    (fun by_id ((id, _) as source) ->
+    (fun by_id (id, offsets) ->
        By_id.update id
-         (Option.map (fun entry -> { entry with effects = { entry.effects with sources = source :: entry.effects.sources } }))
+         (Option.map (fun entry -> { entry with offsets = List.rev_append offsets entry.offsets }))
          by_id)
-    touched effects.sources
+    touched commit.sources
 ;;
 
-let pending_event ~sources ~kind cause slot (commit : Log.commit) =
+let pending_event ~offsets ~kind cause slot (commit : Row.commit) =
   let attributed_units =
-    match commit.cause, commit.covers_through with
-    | Read { shown; _ }, Through { line; _ } ->
-      let offsets = List.concat_map snd sources |> List.sort_uniq Int.compare in
+    match commit.action with
+    | Read { turn_log; range = Some range; _ } ->
       List.map
         (fun offset ->
            let in_range =
              offset >= 0
-             && (match shown with With_memory -> offset <= line | Item_alone _ -> Int.equal offset line)
+             && (match range with Through_line line -> offset <= line | Single_line line -> Int.equal offset line)
            in
-           if in_range then Source_offset { turn_log = commit.turn_log; offset }
+           if in_range then Source_offset { turn_log; offset }
            else Invalid_offset)
-        offsets
-    | Read _, Before_first
-    | (Direct _ | Make_room _ | Molt_and_synthesize _ | Adopt _ | Skip _ | Checkpoint _), _ -> []
+        (List.sort_uniq Int.compare offsets)
+    | Read { range = None; _ } | Direct | Make_room _ | Synthesize _ | Adopt | Skip | Checkpoint -> []
   in
   { event = { kind; at = commit.at; cause; slot; units = [] }; attributed_units }
 ;;
 
-let follow_fact ~cause ~slot (commit : Log.commit) { effects; relationship } tracked =
-  let effects = { effects with added = List.rev effects.added; removed = List.rev effects.removed } in
+let follow_fact ~cause ~slot (commit : Row.commit) { added; removed; touched; offsets; relationship } tracked =
   let current =
-    match tracked with Held (fact, _) -> [ fact ] | Unknown | Absent | Inconsistent -> []
+    match tracked with
+    | Held (fact, _) when not removed ->
+      [ if touched then { fact with last_seen = Float.max fact.last_seen commit.at } else fact ]
+    | Held _ | Unknown | Absent | Inconsistent -> []
   in
-  let event kind = pending_event ~sources:effects.sources ~kind cause slot commit in
-  match Librarian_effects.apply ~at:commit.at current effects with
-  | [] when effects.removed <> [] -> Absent
+  let event kind = pending_event ~offsets ~kind cause slot commit in
+  match List.append current (List.rev added) with
+  | [] when removed -> Absent
   | [] -> tracked
-  | [ fact ] when effects.added <> [] ->
+  | [ fact ] when added <> [] ->
     Held (fact, [ event (Option.value relationship ~default:Materialized) ])
   | [ fact ] ->
     (match tracked, relationship with
@@ -210,8 +204,8 @@ let tracked_fact facts id =
   Option.value (By_id.find_opt id facts.by_id) ~default:facts.untracked
 ;;
 
-let follow_facts ~requested ~cause ~slot (commit : Log.commit) facts =
-  let updates = requested_effects requested commit.effects in
+let follow_facts ~requested ~cause ~slot (commit : Row.commit) facts =
+  let updates = requested_effects requested commit in
   let by_id =
     By_id.fold
       (fun id changes by_id ->
@@ -222,11 +216,11 @@ let follow_facts ~requested ~cause ~slot (commit : Log.commit) facts =
   { facts with by_id }
 ;;
 
-let continues previous (commit : Log.commit) ~same_bytes =
+let continues previous (commit : Row.commit) ~same_bytes =
   let revision_continues =
-    match commit.cause with
-    | Adopt _ -> true
-    | Direct _ | Read _ | Make_room _ | Molt_and_synthesize _ | Skip _ | Checkpoint _ ->
+    match commit.action with
+    | Adopt -> true
+    | Direct | Read _ | Make_room _ | Synthesize _ | Skip | Checkpoint ->
       Int.equal commit.revision (if same_bytes then previous.revision else previous.revision + 1)
   in
   Option.fold
@@ -237,7 +231,7 @@ let continues previous (commit : Log.commit) ~same_bytes =
   && revision_continues
 ;;
 
-let advance ~requested scan (commit : Log.commit) =
+let advance ~requested scan (commit : Row.commit) =
   let same_bytes = equal_digest commit.basis commit.after in
   let continuous =
     match scan.chain with
@@ -258,18 +252,19 @@ let advance ~requested scan (commit : Log.commit) =
     | Found _ | Repeated -> facts
   in
   let boundary, facts =
-    match commit.cause, same_bytes with
-    | Checkpoint _, _ -> Before_retained_history, unknown_facts
-    | Adopt _, false -> After_adoption, unknown_facts
-    | Skip _, false -> After_journal_gap, { unknown_facts with untracked = Inconsistent }
-    | (Adopt _ | Skip _ | Direct _ | Read _ | Make_room _ | Molt_and_synthesize _), true ->
+    match commit.action, same_bytes with
+    | Checkpoint, true when Option.is_some continuous -> boundary, facts
+    | Checkpoint, _ -> Before_retained_history, unknown_facts
+    | Adopt, false -> After_adoption, unknown_facts
+    | Skip, false -> After_journal_gap, { unknown_facts with untracked = Inconsistent }
+    | (Adopt | Skip | Direct | Read _ | Make_room _ | Synthesize _), true ->
       boundary, facts
-    | Direct _, false -> boundary, follow ~cause:Direct ~slot:None
+    | Direct, false -> boundary, follow ~cause:Direct ~slot:None
     | Read { slot; _ }, false ->
       boundary, follow ~cause:Librarian_read ~slot:(Some slot)
-    | Make_room { slot; _ }, false ->
+    | Make_room slot, false ->
       boundary, follow ~cause:Librarian_make_room ~slot:(Some slot)
-    | Molt_and_synthesize { slot; _ }, false ->
+    | Synthesize slot, false ->
       boundary, follow ~cause:Librarian_synthesis ~slot:(Some slot)
   in
   ( { seq = Some commit.seq; after = commit.after; revision = commit.revision; boundary; facts }
@@ -283,7 +278,7 @@ let decode codec raw =
   | exception Yojson.Json_error _ -> None
 ;;
 
-let scan_row ~requested ~snapshot_sha256 ~snapshot_revision scan raw =
+let scan_row ~requested ~snapshot_sha256 ~snapshot_revision scan row =
   let observe ~same_snapshot ~gap chain =
     let anchor =
       if Int.equal chain.revision snapshot_revision && equal_digest chain.after snapshot_sha256
@@ -298,14 +293,13 @@ let scan_row ~requested ~snapshot_sha256 ~snapshot_revision scan raw =
   if scan.gap
   then scan
   else
-    match decode Librarian_log_codec.of_json raw with
-    | Some (Log.Started { snapshot; revision; _ }) ->
+    match row with
+    | Row.Started { snapshot; revision } ->
       observe ~same_snapshot:false ~gap:(Option.is_some scan.chain)
         { seq = None; after = snapshot; revision; boundary = Before_retained_history; facts = unknown_facts }
-    | Some (Committed commit) ->
+    | Committed commit ->
       let chain, same_snapshot, gap = advance ~requested scan commit in
       observe ~same_snapshot ~gap chain
-    | None -> { scan with chain = None; gap = true }
 ;;
 
 let read_log_line path offset =
@@ -391,7 +385,25 @@ let read_anchor ~keepers_dir ~keeper_id ~requested ~snapshot_sha256 ~snapshot_re
   | Private_file_succeeded_with_cleanup_failure { value = Missing; _ } -> Error Snapshot_not_retained
   | Private_file_succeeded (Present { value; _ })
   | Private_file_succeeded_with_cleanup_failure { value = Present { value; _ }; _ } ->
-    List.fold_left f init (List.rev value) |> verify_scan
+    let rec decode_rows rows = function
+      | [] -> Ok (List.rev rows)
+      | raw :: rest ->
+        (match Archive.decode_log_row raw with
+         | None -> Error Journal_unreadable
+         | Some line -> decode_rows (line :: rows) rest)
+    in
+    let ( let* ) = Result.bind in
+    let* live = decode_rows [] (List.rev value) in
+    let* archived =
+      match live with
+      | [] -> Ok []
+      | first :: _ ->
+        (match Archive.previous_segment first with
+         | None -> Ok []
+         | Some digest -> Result.map_error (fun _ -> Journal_unreadable) (Archive.read ~log_path:path digest))
+    in
+    let scan = List.fold_left f init archived in
+    List.fold_left (fun scan line -> f scan (Row.of_log line)) scan live |> verify_scan
   | Private_file_failed _ | Private_file_failed_with_cleanup_failure _ -> Error Journal_unreadable
 ;;
 

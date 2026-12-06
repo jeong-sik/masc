@@ -5,7 +5,7 @@ Edit the generator, not this file. Re-run: scripts/gen-tla-index.sh > specs/INDE
 
 # TLA+ Spec Index
 
-Generated: 2026-12-06T16:09:35Z (HEAD: 3c719e0f86)
+Generated: 2026-12-06T16:23:23Z (HEAD: 34cd9eb779)
 
 Source of truth: `specs/`. Run `scripts/gen-tla-index.sh > specs/INDEX.md` to refresh.
 

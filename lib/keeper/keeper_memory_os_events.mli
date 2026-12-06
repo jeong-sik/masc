@@ -25,11 +25,23 @@ type event_kind =
       [dropped] or [all]) returns it. Assessment without delivery does not
       create a retrieval event. *)
 
+type observed_version =
+  { retrieval_id : string
+  ; fact_version : string
+  ; snapshot_revision : int
+  ; snapshot_updated_at : float
+  }
+(** Producer-owned receipt for a fact copied out of an exact snapshot read.
+    Its mixed-visibility snapshot metadata is kept in the retrieval sidecar.
+    Product summaries omit it. *)
+
 type event =
   { recorded_at : float (** Unix seconds, the producer's clock. *)
   ; memory_id : string (** The fact this happened to. *)
   ; trace_id : string (** The turn it happened in; empty when there is none. *)
   ; kind : event_kind
+  ; observed_version : observed_version option
+    (** None for earlier events and retrieval producers without capture. *)
   }
 
 val path_for_keepers_dir : keepers_dir:string -> keeper_id:string -> string
@@ -39,7 +51,8 @@ val suffix : string
 (** {1 Codec}
 
     One JSON object per line. [recorded_at], [memory_id], [trace_id], [kind]
-    and the kind's payload ([query]). The decoder rejects a missing, extra or
+    and the kind's payload ([query]). [observed_version] is present only for
+    recorded snapshot receipts. The decoder rejects a missing, extra or
     duplicate field, an unknown kind token (including the [retracted] and
     [revised] rows earlier builds wrote), a non-finite time, a string that is
     not a memory id, and a blank [query]. *)

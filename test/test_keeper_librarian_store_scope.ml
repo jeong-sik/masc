@@ -30,7 +30,7 @@ let test_purge_removes_memory_events () =
   let path = Events.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper_name in
   let retrieved trace_id : Events.event =
     { recorded_at = 1.0; memory_id = "sha256:" ^ String.make 64 'a'; trace_id
-    ; kind = Events.Retrieved { query = "pdf pages" } } in
+    ; kind = Events.Retrieved { query = "pdf pages" }; observed_version = None } in
   let append trace_id = match Events.append ~keepers_dir ~keeper_id:keeper_name
       (retrieved trace_id) with
     | Ok () -> ()

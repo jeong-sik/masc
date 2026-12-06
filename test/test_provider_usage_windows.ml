@@ -1839,15 +1839,8 @@ let reported scope =
 let codex_exec : Runtime_execution.codex_app_server =
   { Runtime_execution.cli_path = "/usr/bin/true"; account_home = Masc_test_deps.codex_account (); model = None; timeout_s = 1.0 }
 
-let antigravity_exec : Runtime_execution.antigravity_cli =
-  { Runtime_execution.cli_path = "/usr/bin/true"
-  ; model = "gemini-fixture"
-  ; agent = None
-  ; effort = None
-  ; oauth_source = "/nonexistent/oauth"
-  ; timeout_s = 1.0
-  ; add_dirs = []
-  }
+let antigravity_read : Read.antigravity_read =
+  { Read.cli_path = "/usr/bin/true"; oauth_source = "/nonexistent/oauth" }
 
 let no_antigravity ~scope:_ _ = fail "an Antigravity read was asked for"
 let no_muse ~scope:_ _ = fail "a Muse Code read was asked for"
@@ -1864,6 +1857,72 @@ let muse_exec : Runtime_execution.acp_client =
   ; contributor_mode = Runtime_acp_client.default_contributor_mode
   ; oauth_source = None
   }
+
+(* agy answers [/usage] for the account whose OAuth file an ACP binding of
+   the Antigravity driver declares. A binding that declares none has no
+   account to read, and the Antigravity CLI lane is not read. *)
+let test_an_antigravity_read_takes_the_acp_binding () =
+  let snapshot = Runtime.For_testing.snapshot () in
+  with_temp_file ~suffix:".json" (Masc_test_deps.antigravity_oauth_fixture "usage-fixture")
+  @@ fun oauth_file ->
+  Unix.chmod oauth_file 0o600;
+  Fun.protect
+    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    (fun () ->
+       let config =
+         Printf.sprintf
+           {|[providers.agy_signed_in]
+protocol = "acp"
+driver = "antigravity"
+command = "/usr/bin/true"
+args = ["acp"]
+credentials = { type = "file", path = %S }
+
+[providers.agy_no_account]
+protocol = "acp"
+driver = "antigravity"
+command = "/usr/bin/true"
+args = ["acp"]
+
+[providers.agy_cli]
+protocol = "antigravity-cli"
+command = "/usr/bin/true"
+timeout-s = 10.0
+credentials = { type = "file", path = %S }
+
+[models.m_agy]
+api-name = "gemini-fixture"
+max-context = 128000
+
+[agy_signed_in.m_agy]
+[agy_no_account.m_agy]
+[agy_cli.m_agy]
+
+[runtime]
+default = "agy_signed_in.m_agy"
+|}
+           oauth_file
+           oauth_file
+       in
+       with_temp_file ~suffix:".toml" config (fun path ->
+         match Runtime.init_default ~config_path:path with
+         | Error msg -> failf "fixture runtime.toml should load: %s" msg
+         | Ok () ->
+           let how id =
+             match Runtime.get_runtime_by_id id with
+             | None -> failf "runtime %s should load" id
+             | Some runtime -> Read.For_testing.how_of_runtime runtime
+           in
+           (match how "agy_signed_in.m_agy" with
+            | Some (Read.Antigravity { cli_path; oauth_source }) ->
+              check string "the read runs the binding's agy" "/usr/bin/true" cli_path;
+              check string "on the binding's OAuth file" oauth_file oauth_source
+            | Some (Read.Codex _ | Read.Muse _ | Read.Http _) | None ->
+              fail "an ACP Antigravity binding with an OAuth file is read through agy");
+           check bool "a binding without an OAuth file has no account to read" true
+             (Option.is_none (how "agy_no_account.m_agy"));
+           check bool "the Antigravity CLI lane is not read" true
+             (Option.is_none (how "agy_cli.m_agy"))))
 
 let test_http_empty_report_replaces_old_limit () =
   let account =
@@ -1972,7 +2031,7 @@ let test_a_raising_scope_does_not_stop_the_rest () =
   let antigravity_raising =
     { Read.scope =
         Runtime_quota_window.scope_of_credential ~provider_id:"usage_read_antigravity_raises" None
-    ; how = Antigravity antigravity_exec
+    ; how = Antigravity antigravity_read
     }
   in
   let muse_raising =
@@ -2620,6 +2679,8 @@ let () =
             test_openrouter_primary_and_credit_reads_are_independent
         ; test_case "a raising scope does not stop the rest" `Quick
             test_a_raising_scope_does_not_stop_the_rest
+        ; test_case "an Antigravity read takes the ACP binding" `Quick
+            test_an_antigravity_read_takes_the_acp_binding
         ; test_case "failed background schedule releases the account" `Quick
             test_failed_background_schedule_releases_scope
         ; test_case "an empty key sends no request" `Quick test_an_empty_key_sends_no_request

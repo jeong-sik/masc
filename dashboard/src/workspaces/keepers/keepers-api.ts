@@ -18,9 +18,12 @@ import { decodeDiscordReplyOrigin } from './discord-reply'
 import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
 import {
   decodeProviderInputPart,
+  decodeReplyProviderInputPart,
   decodeProviderInputSnapshot,
   keeperProviderInputManifestPath,
+  keeperProviderInputPartPath,
   type ProviderInputPart,
+  type ReplyProviderInputPart,
   type ProviderInputSnapshot,
 } from '../../api/dashboard-provider-input'
 import {
@@ -2910,15 +2913,30 @@ export function fetchKeeperProviderInputPartApi(
   turnRef: string,
   part: ProviderInputPart,
   signal?: AbortSignal,
-): Promise<Result<string, ApiError>> {
-  return apiGet<string>(
-    `/api/v1/keepers/${encodeURIComponent(keeper)}/provider-input/part?turn_ref=${encodeURIComponent(turnRef)}&index=${part.index}`,
+): Promise<Result<string, ApiError>>
+export function fetchKeeperProviderInputPartApi(
+  keeper: string,
+  turnRef: string,
+  part: ProviderInputPart,
+  signal: AbortSignal | undefined,
+  replyEvidence: true,
+): Promise<Result<ReplyProviderInputPart, ApiError>>
+export function fetchKeeperProviderInputPartApi(
+  keeper: string,
+  turnRef: string,
+  part: ProviderInputPart,
+  signal?: AbortSignal,
+  replyEvidence = false,
+): Promise<Result<string | ReplyProviderInputPart, ApiError>> {
+  return apiGet<string | ReplyProviderInputPart>(
+    keeperProviderInputPartPath(keeper, turnRef, part.index, replyEvidence),
     {
       signal,
       decode: (raw) => {
-        const text = decodeProviderInputPart(raw, { keeper, turnRef, part })
-        if (text === null) throw new Error(`provider-input part ${part.index} does not match the manifest`)
-        return text
+        const expected = { keeper, turnRef, part }
+        const content = replyEvidence ? decodeReplyProviderInputPart(raw, expected) : decodeProviderInputPart(raw, expected)
+        if (content === null) throw new Error(`provider-input part ${part.index} does not match the manifest`)
+        return content
       },
     },
   )

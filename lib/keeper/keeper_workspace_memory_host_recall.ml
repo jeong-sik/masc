@@ -43,6 +43,7 @@ type delivered_fact =
   ; revision : int
   ; updated_seq : int
   ; claim : string
+  ; selection_use : Selection.use option
   }
 
 type rendered = { text : string; world_facts : delivered_fact list }
@@ -50,14 +51,14 @@ type rendered = { text : string; world_facts : delivered_fact list }
 type retrieval_phase =
   { summary : Yojson.Safe.t
   ; detail : id:string -> (Yojson.Safe.t, string) result
-  ; world_fact : id:string -> delivered_fact option
+  ; world_fact : id:string -> use:Selection.use -> delivered_fact option
   }
 
 let read_curator_phase ~base_path () =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     let* snapshot = View.resolve_snapshot ~base_path in
     let* summary = View.summary_in_snapshot snapshot in
-    Ok { summary; detail = View.detail_in_snapshot snapshot; world_fact = (fun ~id:_ -> None) })
+    Ok { summary; detail = View.detail_in_snapshot snapshot; world_fact = (fun ~id:_ ~use:_ -> None) })
 ;;
 
 let world_recall_record (fact : World_memory_types.world_fact) =
@@ -120,13 +121,14 @@ let read_world_phase ~base_path () =
             ; "semantic_verification", `String "not_performed"
             ] @ fields))
   in
-  let world_fact ~id =
+  let world_fact ~id ~use =
     String_map.find_opt id records
     |> Option.map (fun (_, (fact : World_memory_types.world_fact)) ->
       { fact_id = fact.fact_id
       ; revision = fact.revision
       ; updated_seq = fact.updated_seq
       ; claim = fact.claim
+      ; selection_use = Some use
       })
   in
   Ok { summary; detail; world_fact }
@@ -161,10 +163,10 @@ let collect_with ~is_excluded ~initial ~read_phase ~evaluate ~purpose =
         else
           let row = `Assoc
             ["id",`String candidate.id;
-             "use",`String (match use with For_current_decision -> "current_decision" | For_comparison -> "comparison");
+             "use",`String (Selection.use_to_string use);
              "shared_interpretation",`String candidate.summary;
              "sources",source_detail] in
-          Ok ((row, final.world_fact ~id:candidate.id) :: rows)
+          Ok ((row, final.world_fact ~id:candidate.id ~use) :: rows)
       | Not_needed _ | Deferred _ -> Ok rows) (Ok []) decisions in
     let deferred = List.filter_map (function
       | Selection.Deferred {candidate;reason} ->
@@ -367,7 +369,7 @@ module For_testing = struct
   let collect_fixture ~is_excluded ~summary ~detail_snapshot ~evaluate ~purpose =
     let read_phase () =
       let* summary = summary () in
-      Ok { summary; detail = detail_snapshot (); world_fact = (fun ~id:_ -> None) }
+      Ok { summary; detail = detail_snapshot (); world_fact = (fun ~id:_ ~use:_ -> None) }
     in
     let* initial = read_phase () in
     collect_with ~is_excluded ~initial ~read_phase ~evaluate ~purpose |> Result.map fst

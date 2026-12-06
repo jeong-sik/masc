@@ -10,6 +10,14 @@ export interface CapturedWorldFact extends CapturedWorldFactVersion {
   readonly claim: string
 }
 
+const SELECTION_LABELS = {
+  current_decision: '현재 판단에 참고',
+  comparison: '비교 자료로 참고',
+} as const
+
+type SelectionUse = keyof typeof SELECTION_LABELS
+type AutomaticWorldFact = CapturedWorldFact & { readonly selectionUse: SelectionUse | undefined }
+
 const WORLD_MEMORY_LABEL = '답변 당시 월드 메모리'
 const WORLD_RECALL_LABEL = '답변에 자동 포함된 월드 메모리'
 
@@ -51,7 +59,7 @@ type WorldSource =
 
 type WorldEvidence =
   | { readonly kind: 'lookup'; readonly fact: CapturedWorldFact }
-  | { readonly kind: 'recall'; readonly facts: readonly CapturedWorldFact[] }
+  | { readonly kind: 'recall'; readonly facts: readonly AutomaticWorldFact[] }
 
 type WorldRead =
   | { readonly kind: 'loading' }
@@ -73,22 +81,29 @@ function decodeEvidence(raw: unknown, turnRef: string, source: WorldSource): Wor
   return {
     kind: 'recall',
     facts: source.facts.map((expected, index) => {
-      const fact = decodeWorldFact(facts[index])
+      const rawFact: unknown = facts[index]
+      if (!isRecord(rawFact)) throw mismatch()
+      const fact = decodeWorldFact(rawFact)
       if (fact === null || !sameWorldVersion(expected, fact)) throw mismatch()
-      return fact
+      const use = rawFact.selection_use
+      if (use !== undefined && use !== 'current_decision' && use !== 'comparison') throw mismatch()
+      return { ...fact, selectionUse: use }
     }),
   }
 }
 
-function WorldFactText({ fact, endpoint, turnRef, index }: {
+function WorldFactText({ fact, endpoint, turnRef, index, selectionUse }: {
   readonly fact: CapturedWorldFact
   readonly endpoint: string
   readonly turnRef: string
   readonly index: number
+  readonly selectionUse?: SelectionUse
 }) {
   const claimId = useId()
   return html`
-    <span class="kpt-input-memory-label tnum">${`버전 ${fact.revision}`}</span>
+    <span class="kpt-input-memory-label tnum">
+      버전 ${fact.revision}${selectionUse === undefined ? '' : ` · ${SELECTION_LABELS[selectionUse]}`}
+    </span>
     <p class="kpt-input-excerpt" id=${claimId}>${fact.claim}</p>
     <${WorldFactActions} source=${{ endpoint, turnRef, index, fact }} claimId=${claimId} />
   `
@@ -136,7 +151,8 @@ function WorldCaptureReadout({ keeper, turnRef, source }: ReplyLocation & { read
           <ul class="kpt-input-memory-matches" role="list" aria-label="자동으로 포함된 공유 기억">
             ${evidence.facts.map(fact => html`
               <li key=${fact.factId} class="kpt-world-evidence">
-                <${WorldFactText} fact=${fact} endpoint=${endpoint} turnRef=${turnRef} index=${source.index} />
+                <${WorldFactText} fact=${fact} endpoint=${endpoint} turnRef=${turnRef} index=${source.index}
+                  selectionUse=${fact.selectionUse} />
               </li>
             `)}
           </ul>

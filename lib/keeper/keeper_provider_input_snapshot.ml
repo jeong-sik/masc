@@ -240,20 +240,28 @@ let ordinary_digest_to_json digest =
      @ ordinary_digest_summary digest)
 ;;
 
-let world_recall_fact_to_json ~include_claim
+let world_recall_fact_to_json ~include_details
       (fact : Keeper_workspace_memory_host_recall.delivered_fact) =
-  let claim = if include_claim then [ "claim", `String fact.claim ] else [] in
+  let details =
+    if include_details then
+      ("claim", `String fact.claim)
+      :: (match fact.selection_use with
+          | None -> []
+          | Some use ->
+            [ "selection_use", `String (Keeper_workspace_memory_selection.use_to_string use) ])
+    else []
+  in
   `Assoc
     ([ "fact_id", `String fact.fact_id
      ; "revision", `Int fact.revision
      ; "updated_seq", `Int fact.updated_seq
-     ] @ claim)
+     ] @ details)
 ;;
 
-let world_recall_to_json ~index_key ~index ~include_claim recall =
+let world_recall_to_json ~index_key ~index ~include_details recall =
   `Assoc
     [ index_key, `Int index
-    ; "facts", `List (List.map (world_recall_fact_to_json ~include_claim) recall.world_facts)
+    ; "facts", `List (List.map (world_recall_fact_to_json ~include_details) recall.world_facts)
     ]
 ;;
 
@@ -268,7 +276,7 @@ let to_json snapshot =
     | Some recall, _ ->
       "masc.provider-input-snapshot.v4",
       ("automatic_world_recall",
-       world_recall_to_json ~index_key:"message_index" ~index:recall.world_message_index ~include_claim:true recall)
+       world_recall_to_json ~index_key:"message_index" ~index:recall.world_message_index ~include_details:true recall)
       :: ordinary
     | None, Some _ -> "masc.provider-input-snapshot.v3", ordinary
     | None, None -> "masc.provider-input-snapshot.v2", []
@@ -461,18 +469,31 @@ let world_recall_of_json = function
   | `Assoc fields when exact_fields [ "message_index"; "facts" ] fields ->
     let* index = field "message_index" fields in
     let* world_message_index = nonnegative_int "World recall message index" index in
+    let fact_fields = [ "fact_id"; "claim"; "revision"; "updated_seq" ] in
+    let decode_selection_use = function
+      | None -> Ok None
+      | Some (`String value) ->
+        (match Keeper_workspace_memory_selection.use_of_string value with
+         | Some _ as use -> Ok use
+         | None -> Error "invalid World recall selection use")
+      | Some _ -> Error "invalid World recall selection use"
+    in
     let rec decode_facts parsed = function
       | [] -> Ok (List.rev parsed)
-      | `Assoc fact :: rest when exact_fields [ "fact_id"; "claim"; "revision"; "updated_seq" ] fact ->
+      | `Assoc fact :: rest
+        when exact_fields fact_fields fact || exact_fields ("selection_use" :: fact_fields) fact ->
         let* fact_id = field "fact_id" fact in
         let* claim = field "claim" fact in
         let* revision = field "revision" fact in
         let* updated_seq = field "updated_seq" fact in
+        let* selection_use = decode_selection_use (List.assoc_opt "selection_use" fact) in
         (match fact_id, claim, revision, updated_seq with
          | `String fact_id, `String claim, `Int revision, `Int updated_seq
            when World_memory_types.is_world_fact_id fact_id
                 && String.trim claim <> "" && revision > 0 && updated_seq > 0 ->
-           let fact : Keeper_workspace_memory_host_recall.delivered_fact = { fact_id; claim; revision; updated_seq } in
+           let fact : Keeper_workspace_memory_host_recall.delivered_fact =
+             { fact_id; claim; revision; updated_seq; selection_use }
+           in
            decode_facts (fact :: parsed) rest
          | _, _, _, _ -> Error "invalid World recall fact")
       | _ :: _ -> Error "World recall fact fields are not exact"
@@ -1067,7 +1088,7 @@ let manifest_to_json ?(include_reply_evidence = false) manifest =
     | true, Some recall ->
       [ "automatic_world_recall",
         world_recall_to_json ~index_key:"part_index" ~index:(prefix + recall.world_message_index)
-          ~include_claim:false recall ]
+          ~include_details:false recall ]
     | false, _ | true, None -> []
   in
   `Assoc
@@ -1086,12 +1107,12 @@ let manifest_to_json ?(include_reply_evidence = false) manifest =
      @ automatic_world)
 ;;
 
-let part_content_to_json content =
+let part_content_to_json ?memory_search_tool_use_id content =
   `Assoc
-    [ "schema", `String part_schema
+    ([ "schema", `String part_schema
     ; "keeper", `String content.pc_keeper
     ; "turn_ref", Ids.Turn_ref.to_yojson content.pc_turn_ref
     ; "part", part_to_json content.pc_part
     ; "text", `String content.pc_text
-    ]
+    ] @ Option.to_list (Option.map (fun id -> "memory_search_tool_use_id", `String id) memory_search_tool_use_id))
 ;;

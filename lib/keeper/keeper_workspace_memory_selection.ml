@@ -3,6 +3,15 @@ module Types = Typesafeai_types
 type candidate = { id : string; summary : string }
 type use = For_current_decision | For_comparison
 
+let use_to_string = function
+  | For_current_decision -> "current_decision"
+  | For_comparison -> "comparison"
+
+let use_of_string = function
+  | "current_decision" -> Some For_current_decision
+  | "comparison" -> Some For_comparison
+  | _ -> None
+
 type evaluation_error = Capacity_refused of string | Unavailable of string
 
 type deferred =
@@ -24,8 +33,7 @@ type evaluate =
 type decision = Include of use | Inspect_source | Omit
 
 let label = function
-  | Include For_current_decision -> "current_decision"
-  | Include For_comparison -> "comparison"
+  | Include use -> use_to_string use
   | Inspect_source -> "inspect_source"
   | Omit -> "not_needed"
 

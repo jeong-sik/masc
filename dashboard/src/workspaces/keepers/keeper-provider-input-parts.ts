@@ -1,12 +1,12 @@
 import { html } from 'htm/preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import type { ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
+import type { ProviderInputPart, ProviderInputSnapshot, ReplyProviderInputPart } from '../../api/dashboard-provider-input'
 import { fetchKeeperProviderInputPartApi } from './keepers-api'
 import { KeeperInputPartContent } from './keeper-input-part-content'
 
 type PartText =
   | { readonly kind: 'loading' }
-  | { readonly kind: 'text'; readonly text: string }
+  | ({ readonly kind: 'text' } & ReplyProviderInputPart)
   | { readonly kind: 'failed'; readonly why: string }
 
 function PartReadStatus({ state, onRead }: { readonly state: PartText | undefined; readonly onRead: () => void }) {
@@ -79,11 +79,15 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
     const controller = new AbortController()
     inFlight.current.set(part.index, controller)
     setTexts((current) => new Map(current).set(part.index, { kind: 'loading' }))
-    const result = await fetchKeeperProviderInputPartApi(snapshot.keeper, snapshot.turnRef, part, controller.signal)
+    const result = await (capturedReply && part.kind === 'message' && part.role === 'tool'
+      ? fetchKeeperProviderInputPartApi(snapshot.keeper, snapshot.turnRef, part, controller.signal, true)
+      : fetchKeeperProviderInputPartApi(snapshot.keeper, snapshot.turnRef, part, controller.signal))
     if (controller.signal.aborted) return
     inFlight.current.delete(part.index)
     setTexts((current) => new Map(current).set(part.index, result.ok
-      ? { kind: 'text', text: result.value }
+      ? { kind: 'text', ...(typeof result.value === 'string'
+        ? { text: result.value, memorySearchToolUseId: null }
+        : result.value) }
       : { kind: 'failed', why: result.error.message }))
   }
 
@@ -132,7 +136,8 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
               ` : html`
                 <${PartReadStatus} state=${state} onRead=${readPart} />
                 ${state?.kind === 'text' && html`
-                  <${KeeperInputPartContent} part=${part} text=${state.text} capturedReply=${openReply} />
+                  <${KeeperInputPartContent} part=${part} text=${state.text} capturedReply=${openReply}
+                    memorySearchToolUseId=${openReply && state.memorySearchToolUseId} />
                 `}
               `}
             </details>

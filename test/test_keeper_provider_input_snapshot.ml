@@ -667,7 +667,8 @@ let test_world_recall_requires_a_fresh_carrier () =
     let ordinary_user = { carrier with origin = Conversation } in
     let recovery = { message with origin = Recovery_instruction } in
     let fact : Keeper_workspace_memory_host_recall.delivered_fact =
-      { fact_id = "wf-312d13c497fc3faf7a663bac"; claim = "Retained World claim"; revision = 2; updated_seq = 4 } in
+      { fact_id = "wf-312d13c497fc3faf7a663bac"; claim = "Retained World claim"; revision = 2
+      ; updated_seq = 4; selection_use = Some Keeper_workspace_memory_selection.For_comparison } in
     let bind = Snapshot.bind_world_recall ~system_text:text [ fact ] in
     List.iter (fun messages ->
       check bool "ambiguous, historical, changed, or spent context does not prove inclusion" true
@@ -709,10 +710,36 @@ let test_world_recall_requires_a_fresh_carrier () =
     check bool "ordinary digest still names the separate Outside-context part" true
       (Option.map (fun (digest : Snapshot.ordinary_digest) -> digest.captured_message_index)
          manifest.mf_snapshot.automatic_memory_digest = Some 2);
-    match manifest.mf_snapshot.automatic_world_recall with
-    | Some { world_message_index = 3; world_facts = [ got ] } ->
-      check string "the stored fact keeps its captured wording" fact.claim got.claim
-    | Some _ | None -> fail "World facts did not round-trip with their part")
+    (match manifest.mf_snapshot.automatic_world_recall with
+     | Some { world_message_index = 3; world_facts = [ got ] } ->
+       check bool "the stored fact keeps its captured wording and selection use" true (got = fact)
+     | Some _ | None -> fail "World facts did not round-trip with their part");
+    let snapshot_fields = Snapshot.to_json manifest.mf_snapshot |> to_assoc in
+    let recall_fields = List.assoc "automatic_world_recall" snapshot_fields |> to_assoc in
+    let fact_fields =
+      match List.assoc "facts" recall_fields with
+      | `List [ `Assoc fields ] -> fields
+      | _ -> fail "expected one stored recall fact"
+    in
+    let with_facts fields =
+      let recall = `Assoc (("facts", `List [ `Assoc fields ]) :: List.remove_assoc "facts" recall_fields) in
+      ("automatic_world_recall", recall) :: List.remove_assoc "automatic_world_recall" snapshot_fields
+    in
+    check bool "the private stored fact serializes the typed use" true
+      (List.assoc_opt "selection_use" fact_fields = Some (`String "comparison"));
+    let absent = List.remove_assoc "selection_use" fact_fields in
+    let invalid = ("selection_use", `String "inspect_source") :: absent in
+    check bool "an undeliverable selector decision is rejected" true
+      (Result.is_error (Snapshot.of_json (`Assoc (with_facts invalid))));
+    let historical =
+      ("schema", `String "masc.provider-input-snapshot.v4")
+      :: List.remove_assoc "schema" (with_facts absent)
+    in
+    match Snapshot.of_json (`Assoc historical) with
+    | Ok { automatic_world_recall = Some { world_facts = [ got ]; _ }; _ } ->
+      check bool "a historical capture preserves the fact without inventing a use" true
+        (got = { fact with selection_use = None })
+    | Error _ | Ok _ -> fail "historical World recall did not decode")
 ;;
 
 let () =

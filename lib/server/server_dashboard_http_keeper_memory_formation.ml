@@ -170,18 +170,22 @@ let rec unique_json_fields (json : Yojson.Safe.t) =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ -> true
 ;;
 
-let read_captured_message ?(reject_duplicate_fields = false) ~config ~keeper ~turn_ref ~index manifest =
-  let* part =
-    Snapshot.read_manifest_part ~config ~keeper ~turn_ref ~index manifest
-    |> Result.map_error snapshot_error
-  in
+let decode_captured_message ~reject_duplicate_fields text =
   match
-    let json = Yojson.Safe.from_string part.pc_text in
+    let json = Yojson.Safe.from_string text in
     if reject_duplicate_fields && not (unique_json_fields json) then Error Unavailable
     else Ok (Keeper_context_core_message_json.message_of_json json)
   with
   | outcome -> outcome
   | exception (Yojson.Json_error _ | Invalid_argument _) -> Error Unavailable
+;;
+
+let read_captured_message ?(reject_duplicate_fields = false) ~config ~keeper ~turn_ref ~index manifest =
+  let* part =
+    Snapshot.read_manifest_part ~config ~keeper ~turn_ref ~index manifest
+    |> Result.map_error snapshot_error
+  in
+  decode_captured_message ~reject_duplicate_fields part.pc_text
 ;;
 
 let captured_search_id lookup (message : Message.message) =
@@ -228,6 +232,33 @@ let captured_tool_input ~descriptor_id tool_use_id (message : Message.message) =
       then Some input
       else None
     | _, _ -> None
+;;
+
+let captured_search_tool_use_id ~config (manifest : Snapshot.manifest) (part : Snapshot.part_content) =
+  let open Option.Syntax in
+  let* _ = manifest.mf_snapshot.reply_request_node_id in
+  let* assistant_index = assistant_index_for_result part.pc_part.part_index manifest in
+  let* result = decode_captured_message ~reject_duplicate_fields:true part.pc_text |> Result.to_option in
+  if result.role <> Message.Tool then None
+  else
+    let* tool_use_id =
+      match result.tool_call_id, result.content with
+      | Some owner, [ Message.ToolResult { tool_use_id; outcome; content_blocks; _ } ]
+        when Option.is_none content_blocks && String.trim tool_use_id <> ""
+             && String.equal owner tool_use_id
+             && not (Message.tool_result_outcome_is_error outcome) -> Some tool_use_id
+      | Some _, [ (Message.ToolResult _ | Message.Text _ | Message.Thinking _
+                  | Message.ReasoningDetails _ | Message.RedactedThinking _ | Message.ToolUse _
+                  | Message.ToolReference _ | Message.Image _ | Message.Document _ | Message.Audio _) ]
+      | Some _, ([] | _ :: _ :: _) | None, _ -> None
+    in
+    let* assistant =
+      read_captured_message ~reject_duplicate_fields:true ~config ~keeper:part.pc_keeper
+        ~turn_ref:part.pc_turn_ref ~index:assistant_index manifest
+      |> Result.to_option
+    in
+    let+ _ = captured_tool_input ~descriptor_id:"keeper.memory.search" tool_use_id assistant in
+    tool_use_id
 ;;
 
 let verify_capture ~config ~keeper lookup =
@@ -575,7 +606,7 @@ let read_captured_world ~config ~keeper ~turn_ref ~index ~can_read_source ~origi
   | World_recall, Capture ->
     let* facts = read_world_recall ~config ~keeper ~turn_ref ~index in
     Ok (world_capture_json ~schema:"masc.reply-automatic-world-recall.v1" ~turn_ref ~index
-      [ "facts", `List (List.map (Snapshot.world_recall_fact_to_json ~include_claim:true) facts) ])
+      [ "facts", `List (List.map (Snapshot.world_recall_fact_to_json ~include_details:true) facts) ])
   | World_fact, Evidence { fact_id; evidence } ->
     let* fact = read_world_fact ~config ~keeper ~turn_ref ~index in
     if not (String.equal fact_id fact.fact_id) then Error Not_found
@@ -585,7 +616,7 @@ let read_captured_world ~config ~keeper ~turn_ref ~index ~can_read_source ~origi
     match List.find_opt (fun (fact : Keeper_workspace_memory_host_recall.delivered_fact) ->
       String.equal fact_id fact.fact_id) facts with
     | None -> Error Not_found
-    | Some { fact_id; claim; revision; updated_seq } ->
+    | Some { fact_id; claim; revision; updated_seq; selection_use = _ } ->
       read_evidence { fact_id; claim; revision; updated_seq } evidence
 ;;
 

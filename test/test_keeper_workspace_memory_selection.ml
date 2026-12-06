@@ -359,6 +359,7 @@ let test_host_refreshes_one_snapshot_per_phase_for_many_candidates () =
 let test_host_binds_mvcc_candidates_details_and_publication () =
   let module Ledger = Masc.Workspace_memory_ledger in
   let module Host = Masc.Keeper_workspace_memory_host_recall in
+  let module World = Masc.World_memory_types in
   let base_path = Filename.temp_dir "workspace-recall-mvcc-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     (match Ledger.save ~base_path Ledger.empty with
@@ -375,7 +376,11 @@ let test_host_binds_mvcc_candidates_details_and_publication () =
       | Ok fact -> fact
       | Error error -> Alcotest.fail (Masc.World_memory_store.error_to_string error)
     in
-    let public = upsert ~scope:"workspace" ~keeper_id:"allowed" "Shared deployment rule" in
+    let first = upsert ~scope:"workspace" ~keeper_id:"allowed" "Shared deployment rule" in
+    let second = upsert ~scope:"workspace" ~keeper_id:"allowed" "Earlier release exception" in
+    let kept, deferred =
+      if String.compare first.fact_id second.fact_id < 0 then first, second else second, first
+    in
     ignore (upsert ~scope:"keeper:allowed" ~keeper_id:"allowed" "Private rule");
     ignore (upsert ~scope:"workspace" ~keeper_id:"excluded" "Excluded source rule");
     let collect ~evaluate =
@@ -384,10 +389,16 @@ let test_host_binds_mvcc_candidates_details_and_publication () =
     let checked_evaluate ~state ~questions =
       let open Yojson.Safe.Util in
       let candidates = state |> member "candidates" |> to_list in
-      Alcotest.(check (list string)) "only allowed public candidate reaches evaluation"
-        [public.fact_id]
+      Alcotest.(check (list string)) "only allowed public candidates reach evaluation"
+        [kept.fact_id; deferred.fact_id]
         (List.map (fun row -> row |> member "candidate" |> member "id" |> to_string) candidates);
-      Ok (batch_response questions "comparison")
+      let detailed = List.exists (fun row -> member "source_detail" row <> `Null) candidates in
+      let result = response "current_decision" in
+      let answers = List.map (fun (id, _) ->
+        let use = if detailed && id = kept.fact_id then "comparison" else "current_decision" in
+        id, snd (List.hd (response use).answers)) questions
+      in
+      Ok { result with answers }
     in
     (match collect ~evaluate:checked_evaluate with
      | Error detail -> Alcotest.fail detail
@@ -395,8 +406,11 @@ let test_host_binds_mvcc_candidates_details_and_publication () =
        let open Yojson.Safe.Util in
        let selected = result |> member "selected" |> to_list in
        Alcotest.(check (list string)) "stable MVCC selection retains its source id"
-         [public.fact_id]
+         [kept.fact_id; deferred.fact_id]
          (List.map (fun row -> row |> member "sources" |> member "id" |> to_string) selected);
+       Alcotest.(check (list string)) "resolved detail determines each selected row's use"
+         ["comparison"; "current_decision"]
+         (List.map (fun row -> row |> member "use" |> to_string) selected);
        Alcotest.(check int) "excluded source is withheld" 1
          (result |> member "source_policy_withheld_count" |> to_int));
     Prompt_registry.set_markdown_dir (Masc_test_deps.source_path "config/prompts");
@@ -409,24 +423,30 @@ let test_host_binds_mvcc_candidates_details_and_publication () =
     in
     let prepared = prepare () in
     let original = Host.render_prepared_with_evidence prepared in
-    let exact : Host.delivered_fact =
-      { fact_id = public.fact_id; revision = public.revision
-      ; updated_seq = public.updated_seq; claim = public.claim }
+    let proof (fact : World.world_fact) use : Host.delivered_fact =
+      { fact_id = fact.fact_id; revision = fact.revision
+      ; updated_seq = fact.updated_seq; claim = fact.claim; selection_use = Some use }
     in
-    Alcotest.(check bool) "render carries the exact selected public version" true
-      (original.world_facts = [exact] && String_util.contains_substring original.text exact.claim);
+    let retained_proof = proof kept Selection.For_comparison in
+    let deferred_proof = proof deferred Selection.For_current_decision in
+    Alcotest.(check bool) "render carries each exact public version with its final selection use" true
+      (original.world_facts = [retained_proof; deferred_proof]
+       && String_util.contains_substring original.text retained_proof.claim
+       && String_util.contains_substring original.text deferred_proof.claim);
     let refusal = Agent_core.Error.Api (ContextOverflow {message="fixture";limit=None}) in
     (match Host.defer_for_capacity prepared ~refusal with
      | Ok Masc.Keeper_memory_delivery_reprojection.Reprojected -> ()
      | Ok Unchanged | Error _ -> Alcotest.fail "the selected projection did not shrink");
     let reduced = Host.render_prepared_with_evidence prepared in
-    Alcotest.(check bool) "deferred records have no rendered fact evidence" true
-      (reduced.world_facts = [] && not (String_util.contains_substring reduced.text exact.claim));
+    Alcotest.(check bool) "capacity reduction preserves the retained fact's selection use only" true
+      (reduced.world_facts = [retained_proof]
+       && String_util.contains_substring reduced.text retained_proof.claim
+       && not (String_util.contains_substring reduced.text deferred_proof.claim));
     with_prompt_override Prompt_names.keeper_context_workspace_memory_host_selected
       "Shared memory instructions only" (fun () ->
         let omitted = Host.render_prepared_with_evidence (prepare ()) in
         Alcotest.(check bool) "a template without the payload emits no fact evidence" true
-          (omitted.world_facts = [] && not (String_util.contains_substring omitted.text exact.claim)));
+          (omitted.world_facts = [] && not (String_util.contains_substring omitted.text retained_proof.claim)));
     let evaluate ~state ~questions =
       let result = checked_evaluate ~state ~questions in
       ignore (upsert ~scope:"workspace" ~keeper_id:"allowed" "New shared fact during evaluation");

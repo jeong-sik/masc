@@ -5,9 +5,9 @@
    shapes.  Live piaf integration (acquire/release lifecycle,
    keep-alive reuse) is exercised in the D.2e runtime-storm reproducer.
 
-   The Pool_no_double_close TLA+ spec
-   ([specs/keeper-switch-hierarchy/Pool_no_double_close.tla])
-   complements these unit tests by model-checking the
+   The Rocq proof [pool_no_double_close]
+   ([proofs/runtime_concurrency/RuntimeConcurrencyLaws.v])
+   complements these unit tests by proving the
    exactly-one-owner invariant on connection lifetime, motivated by
    Eio #244. *)
 

@@ -1159,7 +1159,7 @@ let broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_commit
          No producer can fill the stream between [length] and [add] because
          all producers share [delivery_fanout_mutex]; consumers only reduce
          its length.  try/catch is retained as defense-in-depth.
-         See TLA+ SSEBroadcastBlock spec. *)
+         See [sse_clean_no_permanent_block] in [proofs/runtime_concurrency/RuntimeConcurrencyLaws.v]. *)
       (let queue_len = Eio.Stream.length client.event_stream.queue in
        if queue_len >= stream_capacity then begin
          (* Retire this connection after releasing the fanout mutex. Its

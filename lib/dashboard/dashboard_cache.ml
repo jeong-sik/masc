@@ -160,13 +160,9 @@ type entry = {
    compute queued behind it. Whoever runs the compute publishes it under the
    slot's token and settles [outcome]; the owner returns on [outcome] as soon
    as it is settled, whether or not its own job has reached a worker. An owner
-   that gives up first marks an unclaimed compute [Abandoned] and clears the
+   that gives up first marks an unclaimed compute [Ch_abandoned] and clears the
    slot; a claimed one stays with whoever runs it. *)
-type holder =
-  | Unclaimed
-  | Owner_job
-  | Waiting_job
-  | Abandoned
+type holder = Runtime_concurrency_laws.claim_holder
 
 type claim_outcome =
   | Published of entry
@@ -181,7 +177,7 @@ type claim = {
 
 let new_claim () =
   let outcome, settle = Eio.Promise.create () in
-  { holder = Atomic.make Unclaimed; outcome; settle }
+  { holder = Atomic.make Runtime_concurrency_laws.Ch_unclaimed; outcome; settle }
 
 type slot =
   | Ready of entry
@@ -507,18 +503,34 @@ let origin_of_cached_value = function
    - [Raised]: the seed stays only so that [seed_stale_if_missing] does not
      plant it again. It is past its grace, so the next read computes inline
      and the failure reaches that reader, as for a key with no stale value. *)
+let stale_origin_of_payload_origin = function
+  | Seeded -> Runtime_concurrency_laws.So_seeded
+  | Computed -> Runtime_concurrency_laws.So_computed
+  | Timeout -> Runtime_concurrency_laws.So_timeout
+
+let unfinished_kind_of_unfinished = function
+  | Gave_up -> Runtime_concurrency_laws.Uk_gave_up
+  | Timed_out { role; timeout_sec } ->
+    Runtime_concurrency_laws.Uk_timed_out (role, timeout_sec)
+  | Raised -> Runtime_concurrency_laws.Uk_raised
+
 let entry_after_unfinished ~key ~ts ~expires_at ~stale_until unfinished stale =
-  match origin_of_cached_value stale.payload, unfinished with
-  | (Computed | Timeout), (Gave_up | Timed_out _ | Raised)
-  | Seeded, Gave_up -> { stale with expires_at; stale_until }
-  | Seeded, Timed_out { role; timeout_sec } ->
+  match
+    Runtime_concurrency_laws.decide_stale_restore
+      (stale_origin_of_payload_origin (origin_of_cached_value stale.payload))
+      (unfinished_kind_of_unfinished unfinished)
+  with
+  | Runtime_concurrency_laws.Sra_keep_with_backoff ->
+    { stale with expires_at; stale_until }
+  | Runtime_concurrency_laws.Sra_replace_with_timeout (role, timeout_sec) ->
     let envelope =
       timeout_envelope_json ~kind:(timeout_kind_of_role role) ~key ~timeout_sec
     in
     { payload = Prepared (payload_of_json ~origin:Timeout envelope);
       expires_at;
       stale_until }
-  | Seeded, Raised -> { stale with expires_at = ts; stale_until = ts }
+  | Runtime_concurrency_laws.Sra_expire_immediately ->
+    { stale with expires_at = ts; stale_until = ts }
 
 (** Maximum seconds a waiter will poll for a [Computing] slot before evicting
     it and recomputing.
@@ -678,7 +690,10 @@ let get_or_compute_eio : type closed.
     (* The job has no window of its own: the owner's window bounds the wait. *)
     let job =
       Pool_work.wrap produce (fun body ->
-        if Atomic.compare_and_set claim.holder Unclaimed Owner_job then
+        if Atomic.compare_and_set claim.holder
+             Runtime_concurrency_laws.Ch_unclaimed
+             (Runtime_concurrency_laws.holder_of_actor Runtime_concurrency_laws.Ca_owner)
+        then
           match run_claimed ~token claim (fun () -> (Ok (body ()) : (cached_value, no_window) result)) with
           | Ok _entry -> ()
           | exception (Eio.Cancel.Cancelled _ as cancelled) when runner_gave_up () ->
@@ -689,8 +704,13 @@ let get_or_compute_eio : type closed.
        is left to whoever runs it, which publishes or clears; the owner's own
        job is cancelled with the owner and clears as it exits. *)
     let abandon () =
-      if Atomic.compare_and_set claim.holder Unclaimed Abandoned then
-        clear_claimed ~token
+      match Runtime_concurrency_laws.decide_owner_abandon (Atomic.get claim.holder) with
+      | Runtime_concurrency_laws.Ad_abandoned_and_clear ->
+        if Atomic.compare_and_set claim.holder
+             Runtime_concurrency_laws.Ch_unclaimed
+             Runtime_concurrency_laws.Ch_abandoned
+        then clear_claimed ~token
+      | Runtime_concurrency_laws.Ad_keep_for_runner -> ()
     in
     match
       within_window window (fun () ->
@@ -774,7 +794,9 @@ let get_or_compute_eio : type closed.
     (* The guard claims: only the job whose CAS succeeds computes. *)
     | `Wait (token, Some claim)
       when Executor_pool_ref.in_worker_context ()
-           && Atomic.compare_and_set claim.holder Unclaimed Waiting_job ->
+           && Atomic.compare_and_set claim.holder
+                Runtime_concurrency_laws.Ch_unclaimed
+                (Runtime_concurrency_laws.holder_of_actor Runtime_concurrency_laws.Ca_waiter) ->
       inc_cache_miss ();
       run_claimed ~token claim compute
     | `Wait (token, (Some _ | None)) ->

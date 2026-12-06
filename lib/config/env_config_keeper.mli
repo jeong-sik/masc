@@ -66,8 +66,10 @@ module KeeperTurn : sig
   val batch_limit_max : int
 
   val batch_limit : unit -> int
-  (** [turn.batch_limit] from the boot store, where the loader leaves it under
-      {!batch_limit_env}, clamped to [[batch_limit_min, batch_limit_max]]. *)
+  (** [turn.batch_limit], clamped to [[batch_limit_min, batch_limit_max]].
+      The loader leaves the file's value in the boot store under
+      {!batch_limit_env}. A process that has not run the loader reads the
+      environment variable of that name instead. *)
 
   val temperature_env : string
   val temperature_toml_key : string
@@ -75,8 +77,10 @@ module KeeperTurn : sig
   val temperature_max : float
 
   val temperature : unit -> float
-  (** [turn.temperature] from the boot store, where the loader leaves it under
-      {!temperature_env}, clamped to [[temperature_min, temperature_max]]. *)
+  (** [turn.temperature], clamped to [[temperature_min, temperature_max]].
+      The loader leaves the file's value in the boot store under
+      {!temperature_env}. A process that has not run the loader reads the
+      environment variable of that name instead. *)
 
   val enable_thinking : unit -> bool option
   (** [MASC_KEEPER_ENABLE_THINKING]. [None] when unset or blank: the

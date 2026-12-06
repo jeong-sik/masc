@@ -280,7 +280,8 @@ module Runtime = struct
     guest_dimension_configured Keeper_microvm_guest_size.memory_of_string
   ;;
 
-  (* A reader's refusal names the runtime.toml key. *)
+  (* A reader's refusal names the runtime.toml key. The build's value is
+     looked up only when the workspace sets none. *)
   let configured_guest_dimension ~key ~toml_key ~default parse =
     let configured =
       match Config_boot_overrides.get_opt key with
@@ -289,7 +290,7 @@ module Runtime = struct
     in
     (match configured with
      | Ok (Some dimension) -> Ok dimension
-     | Ok None -> parse default
+     | Ok None -> parse (default ())
      | Error _ as refused -> refused)
     |> Result.map_error (fun detail -> toml_key ^ ": " ^ detail)
   ;;
@@ -298,7 +299,7 @@ module Runtime = struct
     configured_guest_dimension
       ~key:microvm_memory_key
       ~toml_key:microvm_memory_toml_key
-      ~default:(Shipped_runtime_toml.string microvm_memory_toml_key)
+      ~default:(fun () -> Shipped_runtime_toml.string microvm_memory_toml_key)
       Keeper_microvm_guest_size.memory_of_string
   ;;
 

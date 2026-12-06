@@ -369,12 +369,9 @@ run_suite_under_deadline() {
 # `_build/default/test` made the next shards compile against a missing
 # `Dune__exe` alias module and missing `test/deps` libraries (#57524). An
 # executable is removed once the shard holding its own `runtest-<name>` alias
-# has run. A recursive `@<dir>/runtest` and its child directory's target can
-# sit in different shards (`test/masc_tui_v2`, `test/agui_schema`): a test that
-# passed is a recorded result there and does not run again, but one that failed
-# runs again and also reports its removed executable as missing. One that a
-# dune file names (`%{exe:x.exe}`, `%{dep:x.exe}`, `(deps x.exe)`) can be run by
-# a later shard, so it stays.
+# has run, and no target of a later shard reaches that alias
+# (shard_target_list). One that a dune file names (`%{exe:x.exe}`,
+# `%{dep:x.exe}`, `(deps x.exe)`) can be run by a later shard, so it stays.
 dune_named_executables() {
   # The name may carry dots (`x.bc.exe`); find compares the whole basename.
   # grep's stderr stays visible: an unreadable path exits 2 and turns removal
@@ -424,13 +421,20 @@ remove_shard_executables() {
 # Every target the bare `@runtest` would run, one per line, so a sharded run
 # covers the same set. `dune build @runtest` is recursive, so the list has two
 # shapes:
-#   - `test/`, where the peak lives: one `@test/runtest-<name>` per suite. The
+#   - `test/`, where the peak lives: one `@@test/runtest-<name>` per suite. The
 #     `(rule (alias runtest-<name>))`, `(test (name <name>))`, and
 #     `(tests (names ...))` spellings are all collected, because dune gives a
 #     test stanza that per-test alias too and the bare `@runtest` reaches it
-#     without any `runtest-*` text in the file.
+#     without any `runtest-*` text in the file. `@@` builds the alias in
+#     `test/` only: a subdirectory that defines the same name is covered by
+#     its own directory target.
 #   - every other directory that declares a runtest alias or a test stanza:
-#     its own recursive `@<dir>/runtest`, which is small today.
+#     its own recursive `@<dir>/runtest`, which is small today. A directory
+#     under another listed one is left out, because the recursive target above
+#     already reaches it.
+# No two targets reach the same test, so a test runs in one shard only. That
+# matters after a removal: a test that failed has no recorded result, and a
+# second target in a later shard would run it again with its executable gone.
 # The test stanza names in the given dune files, singular or plural. Paren depth
 # ends the stanza, so a following stanza's `(name ...)` is not collected. A name that
 # no stanza defines would make dune refuse the alias target ("Alias ... is
@@ -491,7 +495,7 @@ shard_target_list() {
     # A test stanza's alias is `runtest-<name>`, spelled nowhere in the file.
     extract_test_names "$repo_root/test/dune" "$repo_root"/test/stanzas/*.inc \
       | sed 's/^/runtest-/'
-  } | sort -u | sed 's|^|@test/|'
+  } | sort -u | sed 's|^|@@test/|'
   # Every other directory with a runtest alias or a test stanza: one recursive
   # target. These trees are small enough that splitting them further buys
   # nothing, and `@dir/runtest` reaches the same suites `@runtest` did.
@@ -501,12 +505,17 @@ shard_target_list() {
     if [ "$dir" = "test" ]; then
       continue
     fi
-    printf '@%s/runtest\n' "$dir"
+    printf '%s\n' "$dir"
   done < <(
     grep -rlE 'alias runtest-|^[[:space:]]*\((test|tests|inline_tests)([[:space:]()]|$)|alias runtest\)' \
       --include=dune "$repo_root" 2>/dev/null \
       | grep -v '/_build/' | grep -v '/vendor/'
-  )
+  ) | LC_ALL=C sort -u | awk '
+    # Byte order puts a directory before every directory under it, and the
+    # order no longer depends on how the filesystem lists directories.
+    { for (i = 1; i <= listed; i++) if (index($0, kept[i] "/") == 1) next
+      kept[++listed] = $0
+      print "@" $0 "/runtest" }'
 }
 
 # Keep only the targets dune actually defines. The scan above is a candidate
@@ -534,7 +543,7 @@ drop_undefined_targets() {
     kept=""
     for candidate in $candidates; do
       case "$candidate" in
-        "@test/$rejected"|"@*/$rejected") continue ;;
+        "@@test/$rejected"|"@*/$rejected") continue ;;
       esac
       kept="$kept $candidate"
     done

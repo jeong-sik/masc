@@ -3,7 +3,8 @@
 extract_test_names and shard_target_list are sourced out of the real
 ci-run-test-suite.sh and run against fixture dune files in a temp repo root,
 so the test fails when a stanza spelling (`(test`, `(tests`, `(inline_tests`,
-multi-line or indented) is dropped from the shard list. No Dune build runs
+multi-line or indented) is dropped from the shard list, or when two targets
+reach the same test. No Dune build runs
 here; equality with the bare `@runtest` set is checked by dune itself in a
 full run (drop_undefined_targets asks `dune rules`).
 """
@@ -34,6 +35,10 @@ SUBDIR_TESTS = "(tests (names test_sub_plural))\n"
 SUBDIR_EOL_TEST = "(test\n"
 SUBDIR_INLINE = "  (inline_tests (deps inline_runner.exe))\n"
 SUBDIR_INLINE_NO_FIELDS = "  (inline_tests)\n"
+# A directory under a listed one, and a `test/` subdirectory reusing a name
+# that `test/dune` also defines.
+NESTED_UNDER_LISTED = "(test (name nested_suite))\n"
+SAME_NAME_UNDER_TEST = "(test (name test_singular))\n"
 
 
 def extract_function(name):
@@ -56,6 +61,8 @@ class ShardTargetList(unittest.TestCase):
             ("lib/exec/test/dune", SUBDIR_EOL_TEST),
             ("lib/inline/test/dune", SUBDIR_INLINE),
             ("lib/inline/no_fields/dune", SUBDIR_INLINE_NO_FIELDS),
+            ("lib/inline/test/nested/dune", NESTED_UNDER_LISTED),
+            ("test/sub/dune", SAME_NAME_UNDER_TEST),
         ):
             path = self.root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -88,7 +95,7 @@ class ShardTargetList(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         targets = set(result.stdout.split())
         for name in ("test_singular", "test_plural_a", "test_plural_b", "test_plural_c", "test_plural_d"):
-            self.assertIn("@test/runtest-" + name, targets)
+            self.assertIn("@@test/runtest-" + name, targets)
         # (tests ...), a line-end (test, and an indented (inline_tests ...)
         # in other directories each contribute their recursive alias.
         for target in (
@@ -96,8 +103,28 @@ class ShardTargetList(unittest.TestCase):
             "@lib/exec/test/runtest",
             "@lib/inline/test/runtest",
             "@lib/inline/no_fields/runtest",
+            "@test/sub/runtest",
         ):
             self.assertIn(target, targets)
+
+    def test_no_two_targets_reach_the_same_test(self):
+        result = self.run_shell("shard_target_list")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        targets = result.stdout.split()
+        # `@lib/inline/test/runtest` is recursive and already reaches nested/.
+        self.assertNotIn("@lib/inline/test/nested/runtest", targets)
+        # A `test/` target builds its alias in `test/` only; `test/sub` defines
+        # the same name and is reached by its own directory target.
+        self.assertNotIn("@test/runtest-test_singular", targets)
+        dirs = [
+            target[len("@"):-len("/runtest")]
+            for target in targets
+            if not target.startswith("@@")
+        ]
+        self.assertEqual(dirs, sorted(dirs))
+        for upper in dirs:
+            for lower in dirs:
+                self.assertFalse(lower.startswith(upper + "/"), (upper, lower))
 
 
 # The removal between shards runs GNU find -printf, df --output and xargs -d,

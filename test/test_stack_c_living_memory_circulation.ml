@@ -561,8 +561,8 @@ let test_full_living_memory_circulation () =
   Fs_compat.save_file (Filename.concat legacy_dir "ledger.json") "{invalid-stale-legacy-ledger";
   (match Masc.Workspace_memory_ledger.observe_with_briefing_template ~briefing_template:"" ~base_path:root with
    | Masc.Workspace_memory_ledger.Available obs ->
-     check bool "observe prefers world_memory.db over stale legacy ledger.json" true
-       (obs.claim_count >= 4)
+     check int "observe reads the three active facts of world_memory.db, not the stale ledger.json" 3
+       obs.claim_count
    | Masc.Workspace_memory_ledger.Missing | Masc.Workspace_memory_ledger.Unavailable _ ->
      fail "expected Available from lock-free world_memory.db despite stale legacy ledger.json");
 

@@ -251,6 +251,9 @@ let route_auth_rows : (string * metadata) list =
         (hidden_active
            ~required_permission:Masc_domain.CanAdmin
            "Internal HTTP runtime-parameter mutation route; hidden from the public tool surface.") );
+    (* POST /api/v1/prompts. An override replaces a prompt for every keeper the
+       runtime serves, so it carries the same admin permission as the other
+       fleet-wide mutations here. *)
     ("masc_prompt_override", admin_tool);
   ]
 
@@ -421,9 +424,6 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     (* Volume reclamation deletes retired keepers' disks; the report-only
        call shares the tier so the tool is one surface, not two. *)
     ("masc_sandbox_volume_gc", No_keeper, admin_tool);
-    (* POST /api/v1/prompts. An override replaces a prompt for every keeper the
-       runtime serves, so it carries the same admin permission as the other
-       fleet-wide mutations here. *)
     ("masc_pause_status", No_keeper, read_state_tool);
     ("masc_run_get", No_keeper, broadcast_tool);
     ("masc_run_list", No_keeper, read_state_tool);

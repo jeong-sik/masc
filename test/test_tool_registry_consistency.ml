@@ -357,17 +357,26 @@ let test_route_auth_keys_are_dedicated_hidden_entries () =
    keeps a row from lacking a slot; this keeps a slot from naming an argument
    its tool does not take. *)
 let test_a_named_keeper_argument_is_a_tool_input () =
+  let inputs_of (schema : Masc_domain.tool_schema) =
+    match Yojson.Safe.Util.member "properties" schema.input_schema with
+    | `Assoc properties -> List.map fst properties
+    | _ -> []
+  in
+  (* The operator tools are published by masc.operator, which sits above
+     Config, so [Config.raw_all_tool_schemas] does not hold them. Their schema
+     is the embedded [config/tools/<name>.toml] definition that
+     [Operator_tool_toml] reads. *)
   let inputs name =
-    List.find_map
-      (fun (schema : Masc_domain.tool_schema) ->
-        if String.equal schema.name name
-        then
-          Some
-            (match Yojson.Safe.Util.member "properties" schema.input_schema with
-             | `Assoc properties -> List.map fst properties
-             | _ -> [])
-        else None)
-      (Config.raw_all_tool_schemas @ Keeper_schema.schemas)
+    match
+      List.find_opt
+        (fun (schema : Masc_domain.tool_schema) -> String.equal schema.name name)
+        Config.raw_all_tool_schemas
+    with
+    | Some schema -> Some (inputs_of schema)
+    | None ->
+      (match Tool_definition_embedded.find name with
+       | Ok loaded -> Some (inputs_of loaded.Tool_definition_toml.schema)
+       | Error (_ : string) -> None)
   in
   let refused =
     List.filter_map
@@ -390,6 +399,22 @@ let test_a_named_keeper_argument_is_a_tool_input () =
       Tool_catalog.explicit_metadata
   in
   Alcotest.(check (list string)) "every named Keeper argument is a tool input" [] refused
+;;
+
+(* [Tool_catalog.keeper_column] and the metadata table keep the last row of a
+   name, so a second row of one name would replace the first silently. *)
+let test_a_catalog_name_has_one_row () =
+  let rec repeated = function
+    | first :: (second :: _ as rest) when String.equal first second ->
+      first :: repeated rest
+    | (_ : string) :: rest -> repeated rest
+    | [] -> []
+  in
+  let names = List.map fst Tool_catalog.explicit_metadata in
+  Alcotest.(check (list string))
+    "every catalog name has one row"
+    []
+    (List.sort_uniq String.compare (repeated (List.sort String.compare names)))
 ;;
 
 let () =
@@ -447,6 +472,7 @@ let () =
             "a named Keeper argument is a tool input"
             `Quick
             test_a_named_keeper_argument_is_a_tool_input
+        ; test_case "a catalog name has one row" `Quick test_a_catalog_name_has_one_row
         ] )
     ]
 ;;

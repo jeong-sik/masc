@@ -237,9 +237,9 @@ let set_keeper_paused_state ~base_path ~agent_name paused =
            then (
              (* tla-lint: allow-mutation: fiber signal — Atomic flag wakes the keeper from Eio.Promise.await *)
              Atomic.set entry.fiber_wakeup true;
-             (* Cycle 43: KeeperHeartbeat.tla WakeupSignal post-condition.
-                The [@@fsm_guard] PPX routes the assertion through
-                [wrap_unit ~stage:"guard"] automatically. *)
+             (* Cycle 43: [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v]
+                [Hb_wakeup_signal] post-condition routed through
+                [Keeper_fsm_guard_runtime.wrap_unit ~stage:"guard"]. *)
              post_wakeup_signal ~wakeup:entry.fiber_wakeup;
              Keeper_board_attention_worker_wake.request_after_resume_for_base_path
                ~base_path:(Keeper_registry.Registry_base_path.of_entry entry)
@@ -1401,10 +1401,10 @@ let request_entry_stop (entry : Keeper_registry.registry_entry) =
        (* tla-lint: allow-mutation: fiber signal — stop+wakeup pair triggers cooperative shutdown *)
        Atomic.set entry.fiber_stop true;
        Atomic.set entry.fiber_wakeup true;
-       (* Cycle 43: KeeperHeartbeat.tla WakeupSignal post-condition fires
-          even on stop_keepalive — the wakeup atomic must be observable
-          as TRUE before the heartbeat fiber consumes its termination
-          signal. *)
+       (* Cycle 43: [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v]
+          [Hb_wakeup_signal] post-condition fires even on stop_keepalive — the
+          wakeup atomic must be observable as TRUE before the heartbeat fiber
+          consumes its termination signal. *)
        post_wakeup_signal ~wakeup:entry.fiber_wakeup
 ;;
 

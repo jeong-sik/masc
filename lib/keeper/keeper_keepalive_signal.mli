@@ -69,8 +69,10 @@ val register_record_execute_stream_end :
   (keeper_name:string -> stream_id:int -> task_id:string option -> status:Yojson.Safe.t -> unit) ->
   unit
 
-(** FSM guard identity helpers (Cycle 43).
-    Wrapped by [Keeper_fsm_guard_runtime.wrap_unit] at call sites. *)
+(** Heartbeat runtime guard helpers (Cycle 43).
+    Each helper asserts its pre/postcondition through
+    [Keeper_fsm_guard_runtime.wrap_unit] so invariant breaches increment
+    [masc_fsm_guard_violation_total] and re-raise. *)
 val pre_turn_complete_heartbeat : turn_running:bool ref -> unit
 val post_turn_complete_heartbeat : turn_running:bool ref -> unit
 val post_wakeup_signal : wakeup:bool Atomic.t -> unit

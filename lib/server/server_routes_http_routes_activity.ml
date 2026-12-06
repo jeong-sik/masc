@@ -157,10 +157,31 @@ let schedule_caller ~agent_name : Tool_schedule.caller =
   | Server_auth.No_credential -> Tool_schedule.Unnamed_caller
 ;;
 
+let http_keeper_caller () =
+  match Server_auth_context.current () with
+  | Some { Server_auth_context.caller; _ } -> Keeper_access.Caller caller
+  | None ->
+    (match
+       Runtime_account_access.keeper_access_environment (),
+       Server_auth.request_credential_standing ()
+     with
+     | Runtime_account_access.Test_operator_access, Server_auth.Operator_credential ->
+       Keeper_access.Operator_keeper_turn
+     | ( ( Runtime_account_access.Test_operator_access
+         | Runtime_account_access.Multi_account_zone _
+         | Runtime_account_access.No_keeper_access )
+       , ( Server_auth.Operator_credential
+         | Server_auth.Agent_credential
+         | Server_auth.Player_credential
+         | Server_auth.No_credential ) ) ->
+       Keeper_access.Unresolved_turn)
+;;
+
 let handle_schedule_write_request
       ~tool:schedule_tool
       ~state
       ~agent_name
+      ?keeper_caller
       ~request
       reqd
       body_str
@@ -173,7 +194,7 @@ let handle_schedule_write_request
         respond_json_value_with_cors ~status:`Bad_request request reqd
           (activity_result_json ~ok:false ~message)
     in
-    let* args =
+    let* raw_args =
       try Ok (Yojson.Safe.from_string body_str) with
       | Yojson.Json_error message ->
         Error (Bad_request_detail ("Invalid JSON: " ^ message))
@@ -188,13 +209,44 @@ let handle_schedule_write_request
       Tool_input_validation.validate_args
         ~schema
         ~name:tool_name
-        ~args
+        ~args:raw_args
         ()
       |> Result.map_error (fun error ->
         Bad_request_detail (Tool_result.message error))
     in
     let caller = schedule_caller ~agent_name in
     let config = (Mcp_server.workspace_scope state).Mcp_server.config in
+    let start_time = Tool_timing.start () in
+    let keeper_refusal =
+      match schedule_tool with
+      | Schedule_create ->
+        let effective_caller =
+          match keeper_caller with
+          | Some c -> c
+          | None -> http_keeper_caller ()
+        in
+        (match
+           Keeper_tool_access.judge_tool_call
+             ~config ~caller:effective_caller ~tool_name ~start_time ~args:raw_args
+         with
+         | Keeper_tool_access.Refused refusal -> Some refusal
+         | Keeper_tool_access.Judged_keeper (_ : Keeper_id.Keeper_name.t)
+         | Keeper_tool_access.Judged_timeline (_ : Keeper_tool_access.timeline_target)
+         | Keeper_tool_access.No_keeper_named -> None)
+      | Schedule_update | Schedule_lane_act_create | Schedule_lane_act_update -> None
+    in
+    match keeper_refusal with
+    | Some refusal ->
+      let message = Tool_result.message refusal in
+      let status =
+        if String_util.contains_substring message "invalid keeper name"
+           || String_util.contains_substring message "duplicate argument"
+        then `Bad_request
+        else `Forbidden
+      in
+      respond_json_value_with_cors ~status request reqd
+        (activity_result_json_with_data ~ok:false ~message ~data:(Tool_result.data refusal))
+    | None ->
     let context : Tool_schedule.context =
       { config
       ; caller
@@ -207,7 +259,6 @@ let handle_schedule_write_request
       ; result_boundary = Tool_output.Sent_to_client
       }
     in
-    let start_time = Tool_timing.start () in
     let result =
       schedule_write_handler schedule_tool ~tool_name ~start_time context args
     in
@@ -1358,9 +1409,10 @@ let add_routes ~sw ~clock router =
      auth resolves the caller; the tool records that caller as the actor and
      refuses a form field that names someone else. *)
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_schedule_create" }) "/api/v1/tools/masc_schedule_create" (fun state agent_name request reqd ->
+            let keeper_caller = http_keeper_caller () in
             Http.Request.read_body_async reqd
               (handle_schedule_write_request ~tool:Schedule_create ~state ~agent_name
-                 ~request reqd))
+                 ~keeper_caller ~request reqd))
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_schedule_update" }) "/api/v1/tools/masc_schedule_update" (fun state agent_name request reqd ->
             Http.Request.read_body_async reqd
               (handle_schedule_write_request ~tool:Schedule_update ~state ~agent_name

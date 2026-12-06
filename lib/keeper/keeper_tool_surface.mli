@@ -23,6 +23,7 @@ val schemas : Masc_domain.tool_schema list
     the same tools through [Keeper_dispatch_ref]. *)
 val dispatch :
   ?invocation_ref:Tool_invocation_ref.t ->
+  ?judged_keeper:Keeper_id.Keeper_name.t ->
   _ context ->
   name:string ->
   args:Yojson.Safe.t ->

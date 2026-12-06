@@ -14,6 +14,7 @@ type runtime = Server_mcp_transport_http_types.runtime = {
     ?otel_mcp_protocol_version:string ->
     ?otel_transport_context:Otel_dispatch_hook.transport_context ->
     principal:Auth.request_principal ->
+    ?keeper_caller:Keeper_access.caller ->
     ?auth_token:string ->
     string ->
     Yojson.Safe.t;
@@ -34,6 +35,7 @@ type deps = {
   get_base_path : unit -> string;
   get_server_state : unit -> Mcp_server.server_state option;
   principal : Auth.request_principal;
+  keeper_caller : Keeper_access.caller option;
 }
 
 val mcp_protocol_versions : string list

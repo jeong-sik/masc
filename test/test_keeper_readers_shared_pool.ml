@@ -923,6 +923,447 @@ let test_a_member_without_can_read_state_leaves_the_pool () =
   check bool "service credential still reads Operator Keeper" true (reads service_headers)
 ;;
 
+(* RFC keeper-events-reach-their-readers D7 layer 9b: MCP Names_keeper tools,
+   masc_agent_timeline split, canonical Keeper_name parsing, masc://keepers
+   memory resources, PAT effects (HTTP MCP, stdio, HTTP Person Keeper turn
+   routes), and CanAdmin for allow_unregistered_keeper. *)
+let with_mcp_workspace publication use =
+  with_runtime @@ fun path ->
+  publish_or_clear path publication;
+  Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
+  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
+  let base_path = Filename.temp_dir "keeper-readers-mcp-" "" in
+  let previous_state = Server_auth.For_testing.snapshot_server_state () in
+  let was_ready = Eio_guard.is_ready () in
+  Eio_guard.enable ();
+  Config_dir_resolver.reset ();
+  Fun.protect
+    ~finally:(fun () ->
+      Server_auth.For_testing.restore_server_state previous_state;
+      Config_dir_resolver.reset ();
+      Masc.Board_dispatch.reset_for_test ();
+      Masc.Board.reset_global_for_test ();
+      Fs_compat.clear_fs ();
+      if not was_ready then Eio_guard.disable ();
+      remove_tree base_path)
+    (fun () ->
+       Eio_main.run @@ fun env ->
+       Fs_compat.set_fs (Eio.Stdenv.fs env);
+       let clock = Eio.Stdenv.clock env in
+       Eio.Switch.run @@ fun sw ->
+       Eio_context.with_test_env
+         ~sw
+         ~net:(Eio.Stdenv.net env)
+         ~clock
+         ~mono_clock:(Eio.Stdenv.mono_clock env)
+       @@ fun () ->
+       Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ operator_keeper ]
+       @@ fun fx ->
+       let state = Masc.Mcp_server.For_testing.create_state ~base_path in
+       let config = Masc.Mcp_server.workspace_config state in
+       ignore (Masc.Workspace.init config ~agent_name:None : string);
+       Server_auth.For_testing.restore_server_state (Some state);
+       let workspace = config.Masc.Workspace.base_path in
+       Masc.Board.reset_global_for_test ();
+       Masc.Board_dispatch.reset_for_test ();
+       Result.get_ok
+         (Masc.Board_dispatch.init_jsonl
+            ~base_path:workspace
+            ~recipient_lookup:Masc.Recipient_lookup.none_declared
+            ());
+       let member_keeper = "kp-member-own" in
+       let admin_keeper = "kp-admin-own" in
+       Masc_test_rbac_fixture.create_person_keeper
+         fx ~owner:fx.worker_user_id ~keeper_id:"member-own" ~engine_name:member_keeper;
+       Masc_test_rbac_fixture.create_person_keeper
+         fx ~owner:fx.admin_user_id ~keeper_id:"admin-own" ~engine_name:admin_keeper;
+       let keepers = [ operator_keeper; member_keeper; admin_keeper ] in
+       List.iter
+         (fun name ->
+            let meta = keeper_meta name in
+            (match Masc.Keeper_meta_store.replace_snapshot config meta with
+             | Ok () -> ()
+             | Error detail -> failf "replace_snapshot %s: %s" name detail);
+            ignore
+              (Masc.Keeper_registry.For_testing.register ~base_path:workspace name meta
+               : Masc.Keeper_registry.registry_entry))
+         keepers;
+       Masc.Keeper_chat_store.append_user_message
+         ~base_dir:workspace ~keeper_name:member_keeper ~content:"secret-member-chat" ();
+       Masc.Keeper_chat_store.append_user_message
+         ~base_dir:workspace ~keeper_name:operator_keeper ~content:"secret-operator-chat" ();
+       Masc.Keeper_chat_store.append_user_message
+         ~base_dir:workspace ~keeper_name:admin_keeper ~content:"secret-admin-chat" ();
+       let router =
+         Masc.Http_server_eio.Router.create ()
+         |> Server_routes_http_routes_dashboard.add_routes ~sw ~clock
+         |> Server_routes_http_routes_keepers.add_routes ~sw ~clock
+       in
+       Fun.protect
+         ~finally:(fun () ->
+           List.iter (Masc.Keeper_registry.For_testing.unregister ~base_path:workspace) keepers)
+         (fun () ->
+            use ~env ~sw ~clock ~config ~state ~router ~member_keeper ~admin_keeper fx))
+;;
+
+let admit_mcp_caller (fx : Masc_test_rbac_fixture.t) headers =
+  let req = Httpun.Request.create ~headers:(Httpun.Headers.of_list headers) `POST "/mcp" in
+  let gate_req =
+    Server_auth_gate_wrappers.gate_request
+      ~forbid_query_token:true
+      ~request_authority:(loopback ())
+      req
+  in
+  let trusted =
+    match Authz_zone.read fx.zone with
+    | Ok t -> t
+    | Error (_ : Authz_zone.uncertain) -> fail "zone read failed"
+  in
+  match Masc.Auth_gate.decide trusted ~now_ms:(fx.now_ms ()) Masc.Route_access.Read_auth gate_req with
+  | Ok (Masc.Auth_gate.Authenticated caller) ->
+    let binding_id =
+      match caller.Masc.Auth_gate.binding with
+      | Masc.Auth_gate.Session id -> Authz_types.Session_id.to_string id
+      | Masc.Auth_gate.Pat id -> Authz_types.Pat_id.to_string id
+      | Masc.Auth_gate.Service_credential id -> Authz_types.Service_credential_id.to_string id
+      | Masc.Auth_gate.Player_credential id -> Authz_types.Player_credential_id.to_string id
+    in
+    let sender =
+      Auth.request_principal_of_auth_gate
+        ~agent_name:(Ctx.actor_of_principal caller.Masc.Auth_gate.principal)
+        ~role:(Ctx.effective_tool_role caller)
+        ~pat_binding:caller.Masc.Auth_gate.pat_binding
+        ~narrowing:caller.Masc.Auth_gate.narrowing
+        ~binding_id
+    in
+    sender, Masc.Keeper_access.Caller caller
+  | Ok (Masc.Auth_gate.Anonymous | Masc.Auth_gate.Judged_by_route) ->
+    fail "expected authenticated MCP caller"
+  | Error reason -> fail (Masc.Auth_gate.reason_to_string reason)
+;;
+
+let jsonrpc_tool_call name arguments =
+  `Assoc
+    [ "jsonrpc", `String "2.0"
+    ; "id", `Int 1
+    ; "method", `String "tools/call"
+    ; "params", `Assoc [ "name", `String name; "arguments", arguments ]
+    ]
+;;
+
+let jsonrpc_resource_read uri =
+  `Assoc
+    [ "jsonrpc", `String "2.0"
+    ; "id", `Int 2
+    ; "method", `String "resources/read"
+    ; "params", `Assoc [ "uri", `String uri ]
+    ]
+;;
+
+let call_mcp ~clock ~sw ~state fx headers req_json =
+  let sender, keeper_caller = admit_mcp_caller fx headers in
+  Masc.Mcp_server_eio.handle_request
+    ~clock ~sw ~sender ~keeper_caller state (Yojson.Safe.to_string req_json)
+;;
+
+let call_stdio ~env ~sw ~state (fx : Masc_test_rbac_fixture.t) ~pat req_json =
+  let auth_token = Authz_credential_token.Pat.to_string pat in
+  let input, input_writer = Eio_unix.pipe sw in
+  let output, output_writer = Eio_unix.pipe sw in
+  let stdio_env : Eio_unix.Stdenv.base =
+    object
+      method stdin = input
+      method stdout = output_writer
+      method stderr = env#stderr
+      method net = env#net
+      method domain_mgr = env#domain_mgr
+      method process_mgr = env#process_mgr
+      method clock = env#clock
+      method mono_clock = env#mono_clock
+      method fs = env#fs
+      method cwd = env#cwd
+      method secure_random = env#secure_random
+      method debug = env#debug
+      method backend_id = env#backend_id
+    end
+  in
+  let finished, finish = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+    Fun.protect
+      ~finally:(fun () ->
+        Eio.Flow.close output_writer;
+        Eio.Promise.resolve finish ())
+      (fun () ->
+         Masc.Mcp_server_eio.run_stdio ~zone:fx.zone ~auth_token ~sw ~env:stdio_env state));
+  Eio.Flow.copy_string (Yojson.Safe.to_string req_json ^ "\n") input_writer;
+  let line = Eio.Buf_read.of_flow output ~max_size:(1024 * 1024) |> Eio.Buf_read.line in
+  Eio.Flow.close input_writer;
+  Eio.Promise.await finished;
+  Yojson.Safe.from_string line
+;;
+
+let mcp_is_error resp =
+  let open Yojson.Safe.Util in
+  member "error" resp <> `Null
+  || member "result" resp |> member "isError" = `Bool true
+;;
+
+let mcp_error_code resp =
+  Yojson.Safe.Util.(resp |> member "error" |> member "code" |> to_int_option)
+;;
+
+let mcp_has_text resp sub =
+  String_util.contains_substring (Yojson.Safe.to_string resp) sub
+;;
+
+let denied_keeper_text = "caller is not authorized for this Keeper"
+let lacks_own_keeper_text = Masc.Auth_gate.reason_to_string Masc.Auth_gate.Pat_scope_lacks_own_keeper
+
+let msg_args name = `Assoc [ "name", `String name; "message", `String "hello" ]
+let delegate_args target = `Assoc [ "target", `String target; "prompt", `String "do work" ]
+let delegate_list_args target = `Assoc [ "target", `String target ]
+let sandbox_start_args name = `Assoc [ "name", `String name; "timeout_sec", `Float 10.0 ]
+let timeline_args agent_name = `Assoc [ "agent_name", `String agent_name ]
+
+let schedule_args ?(allow_unregistered = false) keeper_name =
+  `Assoc
+    ([ "keeper_name", `String keeper_name
+     ; "message", `String "wake"
+     ; "due_in_sec", `Int 600
+     ; "recurrence_kind", `String "one_shot"
+     ]
+     @ if allow_unregistered then [ "allow_unregistered_keeper", `Bool true ] else [])
+;;
+
+let test_mcp_names_keeper_member_and_canonicalization () =
+  with_mcp_workspace (Published (keeper_readers "admins"))
+    (fun ~env:_ ~sw ~clock ~config:_ ~state ~router:_ ~member_keeper ~admin_keeper fx ->
+       let call = call_mcp ~clock ~sw ~state fx in
+       let member_session = Masc_test_rbac_fixture.worker_headers ~unsafe:true fx in
+       let member_pat = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+       let admin_session = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+       List.iter
+         (fun (label, headers) ->
+            List.iter
+              (fun (tool, args) ->
+                 let r = call headers (jsonrpc_tool_call tool args) in
+                 check bool (label ^ " refused on operator " ^ tool) true
+                   (mcp_is_error r && mcp_has_text r denied_keeper_text))
+              [ "masc_keeper_msg", msg_args operator_keeper
+              ; "masc_keeper_delegate", delegate_args operator_keeper
+              ; "masc_keeper_sandbox_start", sandbox_start_args operator_keeper
+              ; "masc_agent_timeline", timeline_args operator_keeper
+              ; "masc_agent_timeline", timeline_args admin_keeper
+              ];
+            let own_list = call headers (jsonrpc_tool_call "masc_keeper_delegate_list" (delegate_list_args member_keeper)) in
+            check bool (label ^ " reads own delegate list") false (mcp_is_error own_list);
+            let own_tl = call headers (jsonrpc_tool_call "masc_agent_timeline" (timeline_args member_keeper)) in
+            check bool (label ^ " reads own timeline") false (mcp_is_error own_tl);
+            check bool (label ^ " own timeline includes chat") true (mcp_has_text own_tl "secret-member-chat");
+            let own_msg = call headers (jsonrpc_tool_call "masc_keeper_msg" (msg_args member_keeper)) in
+            check bool (label ^ " own msg passes Keeper auth") false
+              (mcp_has_text own_msg denied_keeper_text || mcp_has_text own_msg lacks_own_keeper_text);
+            let plain_tl = call headers (jsonrpc_tool_call "masc_agent_timeline" (timeline_args "plain-workspace-agent")) in
+            check bool (label ^ " non-keeper timeline allowed") false (mcp_is_error plain_tl);
+            check bool (label ^ " non-keeper timeline has no keeper chat") false
+              (mcp_has_text plain_tl "secret-"))
+         [ "member session", member_session; "member PAT", member_pat ];
+       (* Uncanonical names: whitespace / uppercase refused on Keeper-selecting tools,
+          and never load Keeper chat on masc_agent_timeline. *)
+       List.iter
+         (fun bad ->
+            let r_msg = call member_session (jsonrpc_tool_call "masc_keeper_msg" (msg_args bad)) in
+            check bool ("invalid keeper name refused on msg: " ^ bad) true
+              (mcp_is_error r_msg && mcp_has_text r_msg "invalid keeper name");
+            let r_del = call member_session (jsonrpc_tool_call "masc_keeper_delegate" (delegate_args bad)) in
+            check bool ("invalid keeper name refused on delegate: " ^ bad) true
+              (mcp_is_error r_del && mcp_has_text r_del "invalid keeper name");
+            let r_sch = call member_session (jsonrpc_tool_call "masc_schedule_create" (schedule_args bad)) in
+            check bool ("invalid keeper name refused on schedule: " ^ bad) true
+              (mcp_is_error r_sch && mcp_has_text r_sch "invalid keeper name"))
+         [ " " ^ member_keeper; member_keeper ^ " "; String.uppercase_ascii member_keeper ];
+       List.iter
+         (fun bad ->
+            let tl = call member_session (jsonrpc_tool_call "masc_agent_timeline" (timeline_args bad)) in
+            check bool ("uncanonical timeline falls into agent: " ^ bad) false (mcp_is_error tl);
+            check bool ("uncanonical timeline leaks no keeper chat: " ^ bad) false
+              (mcp_has_text tl "secret-member-chat"))
+         [ String.uppercase_ascii member_keeper; " " ^ member_keeper ^ " " ];
+       let dup_msg =
+         call member_session
+           (jsonrpc_tool_call
+              "masc_keeper_msg"
+              (`Assoc
+                  [ "name", `String member_keeper
+                  ; "name", `String operator_keeper
+                  ; "message", `String "smuggle"
+                  ]))
+       in
+       check bool "duplicate keeper argument is refused" true
+         (mcp_is_error dup_msg && mcp_has_text dup_msg "duplicate argument");
+       (* Multi-account MCP memory resources. *)
+       let read_res headers uri = call headers (jsonrpc_resource_read uri) in
+       check (option int) "member reads own memory" None
+         (mcp_error_code (read_res member_session ("masc://keepers/" ^ member_keeper ^ "/memory")));
+       check (option int) "member reads own memory health" None
+         (mcp_error_code (read_res member_session ("masc://keepers/" ^ member_keeper ^ "/memory/health")));
+       check (option int) "member refused on operator memory" (Some (-32007))
+         (mcp_error_code (read_res member_session ("masc://keepers/" ^ operator_keeper ^ "/memory")));
+       check (option int) "member refused on other person memory" (Some (-32007))
+         (mcp_error_code (read_res member_session ("masc://keepers/" ^ admin_keeper ^ "/memory")));
+       check (option int) "admin reads operator memory" None
+         (mcp_error_code (read_res admin_session ("masc://keepers/" ^ operator_keeper ^ "/memory")));
+       check (option int) "admin reads operator memory health" None
+         (mcp_error_code (read_res admin_session ("masc://keepers/" ^ operator_keeper ^ "/memory/health")));
+       check (option int) "admin refused on unpooled member memory" (Some (-32007))
+         (mcp_error_code (read_res admin_session ("masc://keepers/" ^ member_keeper ^ "/memory")));
+       check (option int) "admin refused on unpooled member memory health" (Some (-32007))
+         (mcp_error_code (read_res admin_session ("masc://keepers/" ^ member_keeper ^ "/memory/health")));
+       check (option int) "uppercase resource name returns -32602" (Some (-32602))
+         (mcp_error_code (read_res member_session ("masc://keepers/" ^ String.uppercase_ascii member_keeper ^ "/memory"))))
+;;
+
+let test_mcp_shared_pool_and_unregistered_admin () =
+  with_mcp_workspace (Published (keeper_readers "everyone"))
+    (fun ~env:_ ~sw ~clock ~config:_ ~state ~router:_ ~member_keeper ~admin_keeper fx ->
+       let call = call_mcp ~clock ~sw ~state fx in
+       let member_session = Masc_test_rbac_fixture.worker_headers ~unsafe:true fx in
+       let admin_session = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+       let op_pat =
+         Masc_test_rbac_fixture.pat_headers
+           (issue_pat
+              fx
+              ~owner:fx.admin_user_id
+              Authz_types.Effect.[ Read_state; Use_tool; Manage_own_keeper; Manage_operator_keeper ])
+       in
+       check int "admin shares own person keeper" 200
+         (fst (set_readers fx ~by:fx.admin_user_id "admin-own" "shared_pool"));
+       let op_tl = call member_session (jsonrpc_tool_call "masc_agent_timeline" (timeline_args operator_keeper)) in
+       check bool "everyone: member reads operator timeline" false (mcp_is_error op_tl);
+       check bool "everyone: operator timeline carries chat" true (mcp_has_text op_tl "secret-operator-chat");
+       check (option int) "everyone: member reads operator memory" None
+         (mcp_error_code (call member_session (jsonrpc_resource_read ("masc://keepers/" ^ operator_keeper ^ "/memory"))));
+       let pooled_tl = call member_session (jsonrpc_tool_call "masc_agent_timeline" (timeline_args admin_keeper)) in
+       check bool "pooled: member reads shared person keeper timeline" false (mcp_is_error pooled_tl);
+       check bool "pooled: member cannot message operator keeper" true
+         (mcp_has_text (call member_session (jsonrpc_tool_call "masc_keeper_msg" (msg_args operator_keeper))) denied_keeper_text);
+       check bool "pooled: member cannot delegate to shared person keeper" true
+         (mcp_has_text (call member_session (jsonrpc_tool_call "masc_keeper_delegate" (delegate_args admin_keeper))) denied_keeper_text);
+       (* Unregistered keeper schedule_create requires CanAdmin (Admin session only,
+          and NEVER bypasses an already-registered Person Keeper). *)
+       let fresh_args = schedule_args ~allow_unregistered:true "brand-new-keeper" in
+       let admin_fresh = call admin_session (jsonrpc_tool_call "masc_schedule_create" fresh_args) in
+       check bool "admin session schedules unregistered keeper (passes auth)" false
+         (mcp_has_text admin_fresh denied_keeper_text);
+       check bool "member refused unregistered schedule" true
+         (mcp_has_text (call member_session (jsonrpc_tool_call "masc_schedule_create" fresh_args)) denied_keeper_text);
+       check bool "admin PAT refused unregistered schedule" true
+         (mcp_has_text (call op_pat (jsonrpc_tool_call "masc_schedule_create" fresh_args)) denied_keeper_text);
+       let existing_person_args = schedule_args ~allow_unregistered:true member_keeper in
+       check bool "admin refused unregistered override on existing person keeper" true
+         (mcp_has_text (call admin_session (jsonrpc_tool_call "masc_schedule_create" existing_person_args)) denied_keeper_text))
+;;
+
+let test_mcp_and_stdio_and_http_pat_effects () =
+  with_mcp_workspace (Published (keeper_readers "admins"))
+    (fun ~env ~sw ~clock ~config:_ ~state ~router ~member_keeper ~admin_keeper:_ fx ->
+       let module E = Authz_types.Effect in
+       let call = call_mcp ~clock ~sw ~state fx in
+       let stdio pat req = call_stdio ~env ~sw ~state fx ~pat req in
+       let op_full_pat =
+         issue_pat fx ~owner:fx.admin_user_id E.[ Read_state; Use_tool; Manage_operator_keeper; Manage_own_keeper ]
+       in
+       let op_read_pat =
+         issue_pat fx ~owner:fx.admin_user_id E.[ Read_state; Use_tool; Manage_operator_keeper ]
+       in
+       let member_no_own_pat =
+         issue_pat fx ~owner:fx.worker_user_id E.[ Read_state; Use_tool ]
+       in
+       (* Admin PAT naming Manage_operator_keeper + Manage_own_keeper works over HTTP MCP & stdio. *)
+       let check_op_full label invoke =
+         let tl = invoke (jsonrpc_tool_call "masc_agent_timeline" (timeline_args operator_keeper)) in
+         check bool (label ^ " reads operator timeline") false (mcp_is_error tl);
+         let del = invoke (jsonrpc_tool_call "masc_keeper_delegate" (delegate_args operator_keeper)) in
+         check bool (label ^ " delegate passes Keeper auth") false
+           (mcp_has_text del denied_keeper_text || mcp_has_text del lacks_own_keeper_text)
+       in
+       check_op_full "http op_full" (call (Masc_test_rbac_fixture.pat_headers op_full_pat));
+       check_op_full "stdio op_full" (stdio op_full_pat);
+       (* Admin PAT with Manage_operator_keeper alone reads Operator Keeper, refused on mutations. *)
+       let check_op_read label invoke =
+         let tl = invoke (jsonrpc_tool_call "masc_agent_timeline" (timeline_args operator_keeper)) in
+         check bool (label ^ " reads operator timeline") false (mcp_is_error tl);
+         let lst = invoke (jsonrpc_tool_call "masc_keeper_delegate_list" (delegate_list_args operator_keeper)) in
+         check bool (label ^ " reads operator delegate list") false (mcp_is_error lst);
+         check (option int) (label ^ " reads operator memory") None
+           (mcp_error_code (invoke (jsonrpc_resource_read ("masc://keepers/" ^ operator_keeper ^ "/memory"))));
+         List.iter
+           (fun (tool, args) ->
+              let r = invoke (jsonrpc_tool_call tool args) in
+              check bool (label ^ " refused on " ^ tool) true
+                (mcp_is_error r && mcp_has_text r denied_keeper_text))
+           [ "masc_keeper_msg", msg_args operator_keeper
+           ; "masc_keeper_delegate", delegate_args operator_keeper
+           ; "masc_keeper_sandbox_start", sandbox_start_args operator_keeper
+           ]
+       in
+       check_op_read "http op_read" (call (Masc_test_rbac_fixture.pat_headers op_read_pat));
+       check_op_read "stdio op_read" (stdio op_read_pat);
+       (* Admin All PAT does not name Manage_operator_keeper. *)
+       let all_pat_headers = Masc_test_rbac_fixture.pat_headers fx.admin_pat in
+       check bool "all PAT refused on operator timeline" true
+         (mcp_has_text (call all_pat_headers (jsonrpc_tool_call "masc_agent_timeline" (timeline_args operator_keeper))) denied_keeper_text);
+       check bool "all PAT refused on operator delegate" true
+         (mcp_has_text (call all_pat_headers (jsonrpc_tool_call "masc_keeper_delegate" (delegate_args operator_keeper))) denied_keeper_text);
+       (* Demoted Admin's PAT loses Manage_operator_keeper immediately. *)
+       commit_admin_assignment fx (Authz_admin_event.Granted { user_id = fx.worker_user_id });
+       let promoted_pat =
+         issue_pat fx ~owner:fx.worker_user_id E.[ Read_state; Use_tool; Manage_operator_keeper; Manage_own_keeper ]
+       in
+       check bool "promoted PAT reads operator timeline" false
+         (mcp_is_error (stdio promoted_pat (jsonrpc_tool_call "masc_agent_timeline" (timeline_args operator_keeper))));
+       commit_admin_assignment
+         fx
+         (Authz_admin_event.Revoked { user_id = fx.worker_user_id; cause = Authz_admin_event.Operational });
+       check bool "demoted PAT refused on operator timeline" true
+         (mcp_has_text (stdio promoted_pat (jsonrpc_tool_call "masc_agent_timeline" (timeline_args operator_keeper))) denied_keeper_text);
+       (* Person Keeper owner PAT without Manage_own_keeper reads own Keeper,
+          refused with Pat_scope_lacks_own_keeper on MCP mutations and HTTP turn routes. *)
+       let owner_headers = Masc_test_rbac_fixture.pat_headers member_no_own_pat in
+       check bool "owner PAT without Manage_own_keeper reads own timeline" false
+         (mcp_is_error (call owner_headers (jsonrpc_tool_call "masc_agent_timeline" (timeline_args member_keeper))));
+       check (option int) "owner PAT without Manage_own_keeper reads own memory" None
+         (mcp_error_code (call owner_headers (jsonrpc_resource_read ("masc://keepers/" ^ member_keeper ^ "/memory"))));
+       check bool "owner PAT without Manage_own_keeper refused on msg" true
+         (mcp_has_text (call owner_headers (jsonrpc_tool_call "masc_keeper_msg" (msg_args member_keeper))) lacks_own_keeper_text);
+       check bool "owner PAT without Manage_own_keeper refused on delegate" true
+         (mcp_has_text (call owner_headers (jsonrpc_tool_call "masc_keeper_delegate" (delegate_args member_keeper))) lacks_own_keeper_text);
+       let post path body =
+         send_json
+           ~router
+           ~headers:(("Content-Type", "application/json") :: owner_headers)
+           ~meth:"POST"
+           ~body
+           path
+       in
+       let is_pat_lacks_own (status, body) =
+         status = 403
+         && Yojson.Safe.Util.(body |> member "error" |> to_string_option) = Some lacks_own_keeper_text
+       in
+       let turn =
+         Yojson.Safe.to_string
+           (`Assoc
+               [ "name", `String member_keeper
+               ; "message", `String "hi"
+               ; "request_id", `String "req-person-pat-turn"
+               ])
+       in
+       check bool "HTTP chat/stream refuses person PAT without Manage_own_keeper" true
+         (is_pat_lacks_own (post "/api/v1/keepers/chat/stream" turn));
+       check bool "HTTP AG-UI refuses person PAT without Manage_own_keeper" true
+         (is_pat_lacks_own (post (Server_routes_http_agui_run.path_prefix ^ member_keeper) "{}")))
+;;
+
 let () =
   run
     "keeper_readers_shared_pool"
@@ -957,6 +1398,14 @@ let () =
             test_the_routes_read_with_the_request_caller
         ; test_case "a PAT without Manage_own_keeper sends no turn over HTTP" `Quick
             test_a_pat_without_manage_own_keeper_sends_no_turn_over_http
+        ] )
+    ; ( "mcp_names_keeper"
+      , [ test_case "member, canonicalization, duplicates, and resources" `Quick
+            test_mcp_names_keeper_member_and_canonicalization
+        ; test_case "shared pool and unregistered keeper CanAdmin rule" `Quick
+            test_mcp_shared_pool_and_unregistered_admin
+        ; test_case "PAT effects across HTTP MCP, stdio, and HTTP turn routes" `Quick
+            test_mcp_and_stdio_and_http_pat_effects
         ] )
     ]
 ;;

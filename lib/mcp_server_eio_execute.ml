@@ -119,6 +119,7 @@ let execute_tool_eio
       ?mcp_session_id
       ?invocation_ref
       ~bearer
+      ?keeper_caller
       ?on_caller_resolved
       state
       ~name
@@ -169,6 +170,11 @@ let execute_tool_eio
       ~log_mcp_exn:Mcp_server_eio_helpers.log_mcp_exn
   in
   Option.iter (fun observe -> observe caller_identity) on_caller_resolved;
+  let keeper_caller =
+    match keeper_caller with
+    | Some c -> c
+    | None -> Keeper_access.caller_of_request_principal caller_identity.bearer
+  in
   let agent_name = caller_identity.agent_name in
   let owner_keeper_identity = caller_identity.owner_keeper_identity in
   let mode_gate_error = caller_identity.mode_gate_error in
@@ -387,35 +393,46 @@ let execute_tool_eio
               match Tool_dispatch.run_pre_hooks ~schema:None ~name ~args:arguments with
               | Some blocked, _ -> Some blocked
               | None, coerced_args ->
-                (match tag with
-                 | Mod_plan -> Tool_plan.dispatch { config; agent_name } ~name ~args:coerced_args
-                 | Mod_operator ->
-                   let delegated_dispatch =
-                     Keeper_tool_boundary.delegated_dispatch
-                       ?invocation_ref
-                       ~config
-                       ~agent_name
-                       ~sw
-                       ~clock
-                       ~proc_mgr:state.Mcp_server.proc_mgr
-                       ~net:state.Mcp_server.net
-                       ~publication_recovery_provider:
-                         (Mcp_server.publication_recovery_availability_provider
-                            state)
-                       ()
-                   in
-                   let ctx =
-                     { Tool_operator.config
-                     ; agent_name
-                     ; sw
-                     ; clock
-                     ; proc_mgr = state.Mcp_server.proc_mgr
-                     ; net = state.Mcp_server.net
-                     ; delegated_dispatch = Some delegated_dispatch
-                     ; mcp_session_id
-                     }
-                   in
-                   Tool_operator.dispatch ctx ~name ~args:coerced_args
+                let dispatch_judged ~judged_keeper ~timeline_target =
+                  match tag with
+                  | Mod_plan -> Tool_plan.dispatch { config; agent_name } ~name ~args:coerced_args
+                  | Mod_operator ->
+                    let delegated_dispatch ~name:d_name ~args:d_args =
+                      let d_start = Tool_timing.start () in
+                      match
+                        Keeper_tool_access.judge_tool_call
+                          ~config
+                          ~caller:keeper_caller
+                          ~tool_name:d_name
+                          ~start_time:d_start
+                          ~args:d_args
+                      with
+                      | Keeper_tool_access.Refused refusal -> Some refusal
+                      | Keeper_tool_access.Judged_keeper k_name ->
+                        Keeper_tool_boundary.dispatch
+                          ~judged_keeper:k_name
+                          (make_keeper_tool_ctx ())
+                          ~name:d_name
+                          ~args:d_args
+                      | Keeper_tool_access.No_keeper_named
+                      | Keeper_tool_access.Judged_timeline _ ->
+                        Keeper_tool_boundary.dispatch
+                          (make_keeper_tool_ctx ())
+                          ~name:d_name
+                          ~args:d_args
+                    in
+                    let ctx =
+                      { Tool_operator.config
+                      ; agent_name
+                      ; sw
+                      ; clock
+                      ; proc_mgr = state.Mcp_server.proc_mgr
+                      ; net = state.Mcp_server.net
+                      ; delegated_dispatch = Some delegated_dispatch
+                      ; mcp_session_id
+                      }
+                    in
+                    Tool_operator.dispatch ?judged_keeper ctx ~name ~args:coerced_args
                  | Mod_local_runtime ->
                    Tool_local_runtime.dispatch
                      ({ Tool_local_runtime_core.config
@@ -452,24 +469,40 @@ let execute_tool_eio
                      ~name
                      ~args:coerced_args
                  | Mod_agent_timeline ->
-                   let caller_is_registered_keeper =
-                     Keeper_registry.all ~base_path:config.base_path ()
-                     |> List.exists
-                          (fun (entry : Keeper_registry.registry_entry) ->
-                            String.equal entry.name agent_name)
+                   let target =
+                     match timeline_target with
+                     | Some (Keeper_tool_access.Timeline_keeper keeper_name) ->
+                       let caller_is_registered_keeper =
+                         Keeper_registry.all ~base_path:config.base_path ()
+                         |> List.exists
+                              (fun (entry : Keeper_registry.registry_entry) ->
+                                String.equal entry.name agent_name)
+                       in
+                       Some
+                         (Tool_agent_timeline.Keeper
+                            { keeper_name
+                            ; load_chat =
+                                (fun k ->
+                                  let requested_agent_name =
+                                    Keeper_id.Keeper_name.to_string k
+                                  in
+                                  if caller_is_registered_keeper
+                                  then
+                                    Keeper_chat_timeline_source.lines_for_self
+                                      ~base_dir:config.base_path
+                                      ~caller_keeper_name:agent_name
+                                      ~agent_name:requested_agent_name
+                                  else
+                                    Keeper_chat_timeline_source.lines_for
+                                      ~base_dir:config.base_path
+                                      ~keeper_name:requested_agent_name)
+                            })
+                     | Some (Keeper_tool_access.Timeline_agent raw) ->
+                       Some (Tool_agent_timeline.Agent raw)
+                     | None -> None
                    in
                    Tool_agent_timeline.dispatch
-                     ~load_chat:(fun ~agent_name:requested_agent_name ->
-                       if caller_is_registered_keeper
-                       then
-                         Keeper_chat_timeline_source.lines_for_self
-                           ~base_dir:config.base_path
-                           ~caller_keeper_name:agent_name
-                           ~agent_name:requested_agent_name
-                       else
-                         Keeper_chat_timeline_source.lines_for
-                           ~base_dir:config.base_path
-                           ~keeper_name:requested_agent_name)
+                     ?target
                      { Tool_agent_timeline.config; agent_name }
                      ~name
                      ~args:coerced_args
@@ -479,6 +512,7 @@ let execute_tool_eio
                    refusal_before_arguments tag ~name ~start_time
                  | Mod_schedule ->
                    Tool_schedule.dispatch
+                     ?judged_keeper
                      { Tool_schedule.config
                      ; (* The endpoint's own typed origin decides whether it
                           knows the caller: a name it minted for a session
@@ -517,6 +551,7 @@ let execute_tool_eio
                      Tool_misc.dispatch
                        ~browser_principal:(browser_principal_for_caller caller_identity)
                        ~lane_access
+                       ?judged_keeper
                        { Tool_misc.config
                        ; agent_name
                        ; help_schemas = Config.raw_all_tool_schemas
@@ -594,6 +629,7 @@ let execute_tool_eio
                       handler is bound. *)
                    (match
                       Keeper_tool_boundary.dispatch
+                        ?judged_keeper
                         (make_keeper_tool_ctx ())
                         ~name
                         ~args:coerced_args
@@ -642,7 +678,23 @@ let execute_tool_eio
                      }
                    in
                    Mcp_tool_runtime.dispatch mcp_runtime_ctx ~name
-                     ~broadcast_sender_origin:Masc_domain.External_request)
+                     ~broadcast_sender_origin:Masc_domain.External_request
+                in
+                (match
+                   Keeper_tool_access.judge_tool_call
+                     ~config
+                     ~caller:keeper_caller
+                     ~tool_name:name
+                     ~start_time
+                     ~args:coerced_args
+                 with
+                 | Keeper_tool_access.Refused refusal -> Some refusal
+                 | Keeper_tool_access.No_keeper_named ->
+                   dispatch_judged ~judged_keeper:None ~timeline_target:None
+                 | Keeper_tool_access.Judged_keeper k_name ->
+                   dispatch_judged ~judged_keeper:(Some k_name) ~timeline_target:None
+                 | Keeper_tool_access.Judged_timeline tl ->
+                   dispatch_judged ~judged_keeper:None ~timeline_target:(Some tl))
             in
             (* Primary dispatch: mint token and resolve module tag in a single
                routing snapshot lookup at the I/O boundary (Parse, Don't

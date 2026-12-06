@@ -420,8 +420,21 @@ let stamped_kind : Schedule_payload_projection.known_kind -> string = function
    that was not declared, such as "tmp" and "x" (RFC operator-quiz §4.7). [result_delivery] is absent on purpose: it
    is stamped from the creating turn's continuation and a supplied one is not
    honoured. *)
-let keeper_wake_payload_from_args args =
-  let* keeper_name = required_string args "keeper_name" in
+let keeper_wake_payload_from_args ?judged_keeper args =
+  let* keeper_name =
+    match judged_keeper with
+    | Some k -> Ok (Keeper_id.Keeper_name.to_string k)
+    | None ->
+      (match Json_util.assoc_member_opt "keeper_name" args with
+       | Some (`String raw) ->
+         Keeper_id.Keeper_name.of_string raw
+         |> Result.map Keeper_id.Keeper_name.to_string
+         |> Result.map_error (fun detail ->
+           Printf.sprintf "keeper_name is invalid (%s)" detail)
+       | Some (`Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
+         Error "keeper_name must be a string"
+       | None | Some `Null -> Error "keeper_name is required")
+  in
   let* message = required_string args "message" in
   let* watch =
     match
@@ -478,9 +491,10 @@ let lane_act_payload_from_args args =
       ])
 ;;
 
-let payload_from_args ~kind args =
+let payload_from_args ?judged_keeper ~kind args =
   match kind with
-  | Schedule_payload_projection.Keeper_wake -> keeper_wake_payload_from_args args
+  | Schedule_payload_projection.Keeper_wake ->
+    keeper_wake_payload_from_args ?judged_keeper args
   | Schedule_payload_projection.Lane_act -> lane_act_payload_from_args args
 ;;
 
@@ -1084,10 +1098,10 @@ type write_target =
       ; stored : Schedule_domain.schedule_request
       }
 
-let handle_write ~action ~kind ~tool_name ~start_time ctx args =
+let handle_write ?judged_keeper ~action ~kind ~tool_name ~start_time ctx args =
   let dispatched_at = Tool_timing.started_at start_time in
   let result =
-    let* payload = plain (payload_from_args ~kind args) in
+    let* payload = plain (payload_from_args ?judged_keeper ~kind args) in
     let* payload = plain (ctx.stamp_keeper_wake_result_delivery ~payload) in
     let* () = plain (validate_known_payload_request ~payload) in
     let* keeper_wake_target =
@@ -1248,20 +1262,24 @@ let handle_write ~action ~kind ~tool_name ~start_time ctx args =
   | Ok (Ok request) -> ok ~tool_name ~start_time (schedule_request_json request)
 ;;
 
-let handle_create =
+let handle_create ~tool_name ~start_time ctx args =
   handle_write ~action:Create_schedule ~kind:Schedule_payload_projection.Keeper_wake
+    ~tool_name ~start_time ctx args
 ;;
 
-let handle_update =
+let handle_update ~tool_name ~start_time ctx args =
   handle_write ~action:Update_schedule ~kind:Schedule_payload_projection.Keeper_wake
+    ~tool_name ~start_time ctx args
 ;;
 
-let handle_lane_act_create =
+let handle_lane_act_create ~tool_name ~start_time ctx args =
   handle_write ~action:Create_schedule ~kind:Schedule_payload_projection.Lane_act
+    ~tool_name ~start_time ctx args
 ;;
 
-let handle_lane_act_update =
+let handle_lane_act_update ~tool_name ~start_time ctx args =
   handle_write ~action:Update_schedule ~kind:Schedule_payload_projection.Lane_act
+    ~tool_name ~start_time ctx args
 ;;
 
 let take limit items =
@@ -1923,7 +1941,7 @@ let handle_notes_list ~tool_name ~start_time ctx args =
                      page)))))
 ;;
 
-let dispatch ctx ~name ~args : Tool_result.result option =
+let dispatch ?judged_keeper ctx ~name ~args : Tool_result.result option =
   let start_time = Tool_timing.start () in
   let handle f =
     try Some (f ~tool_name:name ~start_time ctx args) with
@@ -1935,7 +1953,12 @@ let dispatch ctx ~name ~args : Tool_result.result option =
   in
   let open Tool_schemas_schedule in
   match find_definition name with
-  | Some { action = Create_request; _ } -> handle handle_create
+  | Some { action = Create_request; _ } ->
+    handle
+      (handle_write
+         ?judged_keeper
+         ~action:Create_schedule
+         ~kind:Schedule_payload_projection.Keeper_wake)
   | Some { action = Update_request; _ } -> handle handle_update
   | Some { action = List_requests; _ } -> handle handle_list
   | Some { action = Get_request; _ } -> handle handle_get

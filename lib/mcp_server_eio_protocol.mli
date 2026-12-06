@@ -113,12 +113,14 @@ val handle_request :
      protocol:Mcp_transport_protocol.request_protocol ->
      ?mcp_session_id:string ->
      bearer:Auth.request_principal ->
+     ?keeper_caller:Keeper_access.caller ->
      Mcp_server.server_state ->
      Yojson.Safe.t ->
      Mcp_server_eio_call_request.t ->
      Yojson.Safe.t) ->
   handle_read_resource_eio:
     (?caller:Mcp_server_eio_resource.resource_caller ->
+     ?keeper_caller:Keeper_access.caller ->
      Mcp_server.server_state ->
      Yojson.Safe.t ->
      Yojson.Safe.t option ->
@@ -130,6 +132,7 @@ val handle_request :
   ?otel_mcp_protocol_version:string ->
   ?otel_transport_context:Otel_dispatch_hook.transport_context ->
   sender:Auth.request_principal ->
+  ?keeper_caller:Keeper_access.caller ->
   ?auth_token:string ->
   Mcp_server.server_state ->
   string ->

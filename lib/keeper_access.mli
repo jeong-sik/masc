@@ -52,3 +52,45 @@ val is_admin_session : Auth_gate.authenticated -> bool
     and {!check} asks it on an Operator Keeper for every scope but
     [Private_read]. *)
 val pat_allows_keeper_mutation : Auth_gate.authenticated -> bool
+
+(** Whether [caller] holds [CanAdmin] for naming a not-yet-registered Keeper
+    ([masc_keeper_up] creation, [masc_schedule_create] with
+    [allow_unregistered_keeper = true]): an Admin browser session or
+    [Operator_keeper_turn]. Never a PAT, never a [Person_keeper_turn]. *)
+val holds_admin : caller:caller -> bool
+
+(** Whether [caller] may do [scope] to [keeper] under the process's published
+    {!Runtime_account_access.keeper_access_environment}. Fails closed when the
+    zone is uncertain or unpublished; under [Test_operator_access], every
+    Keeper name is treated as an Operator Keeper. *)
+val check_in_process
+  :  caller:caller
+  -> scope:Keeper_access_scope.t
+  -> keeper:string
+  -> bool
+
+(** Outcome of judging one named Keeper tool call against a single snapshot of
+    the process's authorization state. *)
+type keeper_judgment =
+  | Allowed
+  | Denied_access
+  | Denied_pat_lacks_own_keeper
+
+(** Judges [caller] for [scope] on [keeper] against a single read of the
+    published authorization zone. When [allow_unregistered_for_admin] is [true]
+    and [keeper] is absent from the authorization state, admits only callers
+    satisfying {!holds_admin}. For every non-[Private_read] scope called by a
+    [Caller] PAT, also enforces {!pat_allows_keeper_mutation}. *)
+val judge_named_keeper
+  :  caller:caller
+  -> scope:Keeper_access_scope.t
+  -> allow_unregistered_for_admin:bool
+  -> keeper:string
+  -> keeper_judgment
+
+(** Fallback [caller] derived from an admitted {!Auth.request_principal} when a
+    direct in-process caller (such as a unit test) invokes MCP dispatch without
+    an explicit [?keeper_caller]. Preserves [role], [pat_binding], and
+    [narrowing]. Production HTTP and stdio doors always pass the real
+    {!Auth_gate.authenticated} record via [Caller]. *)
+val caller_of_request_principal : Auth.request_principal -> caller

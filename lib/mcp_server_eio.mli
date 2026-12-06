@@ -99,6 +99,7 @@ val handle_request :
   ?otel_mcp_protocol_version:string ->
   ?otel_transport_context:Otel_dispatch_hook.transport_context ->
   sender:Auth.request_principal ->
+  ?keeper_caller:Keeper_access.caller ->
   ?auth_token:string ->
   server_state ->
   string ->
@@ -115,6 +116,7 @@ val execute_tool_eio :
   ?mcp_session_id:string ->
   ?invocation_ref:Tool_invocation_ref.t ->
   bearer:Auth.request_principal ->
+  ?keeper_caller:Keeper_access.caller ->
   ?on_caller_resolved:(Mcp_server_eio_caller_identity.t -> unit) ->
   server_state ->
   name:string ->

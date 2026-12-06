@@ -2188,7 +2188,7 @@ let test_committed_board_projection_failure_reaches_callers_as_completed () =
   let observed = ref None and dispatches = ref 0 in
   let response = Mcp_server_eio_call_tool.handle_call_tool_eio
     ~execute_tool_eio:(fun ~sw:_ ~clock:_ ~workspace_scope:_ ?profile:_
-      ?mcp_session_id:_ ?invocation_ref:_ ~bearer:_
+      ?mcp_session_id:_ ?invocation_ref:_ ~bearer:_ ?keeper_caller:_
       ?on_caller_resolved:_ state ~name ~arguments ->
       incr dispatches;
       let result = match Mcp_tool_runtime_board.dispatch ~reader:Masc_board_handlers.Board_access.Operator ~config ~state ~name ~arguments
@@ -4049,7 +4049,7 @@ let test_comment_write_evidence_crosses_mcp_and_native_projection () =
   let observed = ref None in
   let response = Mcp_server_eio_call_tool.handle_call_tool_eio
       ~execute_tool_eio:(fun ~sw:_ ~clock:_ ~workspace_scope:_ ?profile:_
-        ?mcp_session_id:_ ?invocation_ref:_ ~bearer:_
+        ?mcp_session_id:_ ?invocation_ref:_ ~bearer:_ ?keeper_caller:_
         ?on_caller_resolved:_ state ~name ~arguments ->
         let result = match Mcp_tool_runtime_board.dispatch
             ~reader:Masc_board_handlers.Board_access.Operator ~config ~state ~name ~arguments

@@ -755,6 +755,7 @@ let handle_request
       ?otel_mcp_protocol_version
       ?otel_transport_context
       ~sender
+      ?keeper_caller
       ?auth_token
       state
       request_str
@@ -834,7 +835,15 @@ let handle_request
                   ?auth_token
                   (fun _auth_token ->
                      let caller = resource_caller_for sender in
-                     handle_read_resource_eio ?caller:(Some caller) state id req.params)
+                     let effective_keeper_caller =
+                       match keeper_caller with
+                       | Some c -> c
+                       | None -> Keeper_access.caller_of_request_principal sender
+                     in
+                     handle_read_resource_eio
+                       ?caller:(Some caller)
+                       ?keeper_caller:(Some effective_keeper_caller)
+                       state id req.params)
               | "resources/templates/list" ->
                 with_required_auth
                   ~requirement:Auth_requirement.Requires_auth
@@ -996,7 +1005,7 @@ let handle_request
                       | Some (access, principal, reserved, export), _ ->
                           let wire_result = ref None in
                           let execute ~sw:_ ~clock:_ ~workspace_scope ?profile:_ ?mcp_session_id
-                              ?invocation_ref:_ ~bearer ?on_caller_resolved state ~name ~arguments =
+                              ?invocation_ref:_ ~bearer ?keeper_caller:_ ?on_caller_resolved state ~name ~arguments =
                             let config = workspace_scope.Mcp_server.config in
                             let identity = Client_registry_eio.get_or_create_identity ?mcp_session_id arguments in
                             let caller = Mcp_server_eio_caller_identity.resolve ~config ~tool_name:name ~arguments
@@ -1130,6 +1139,7 @@ let handle_request
                                    ~protocol
                                    ?mcp_session_id
                                    ~bearer
+                                   ?keeper_caller
                                    state
                                    id
                                    call)

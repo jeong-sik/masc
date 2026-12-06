@@ -35,7 +35,9 @@ val with_web_fetch_http_get_for_test :
 val dispatch :
   ?ask_source_turn_ref:Ids.Turn_ref.t ->
   ?lane_access:Lane_addon_sources.access ->
-  ?browser_principal:Lane_addon_call_context.principal -> context -> name:string ->
+  ?browser_principal:Lane_addon_call_context.principal ->
+  ?judged_keeper:Keeper_id.Keeper_name.t ->
+  context -> name:string ->
   args:Yojson.Safe.t -> Tool_result.result option
 (** [lane_access] is host-verified authority for Lane operations. An omitted
     value is unauthenticated. Keeper access supplies the canonical Lane caller;

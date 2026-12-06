@@ -34,12 +34,19 @@ let active_operation ~config keeper_name =
      | _ -> Error "multiple non-terminal shutdown operations exist for one Keeper")
 ;;
 
-let handle_keeper_down (ctx : _ context) args : tool_result =
-  let requested_name = String.trim (get_string args "name" "") in
-  if not (validate_name requested_name)
-  then
-    tool_result_error ~class_:Tool_result.Policy_rejection (invalid_name_error requested_name)
-  else
+let handle_keeper_down ?judged_keeper (ctx : _ context) args : tool_result =
+  let parsed_name =
+    match judged_keeper with
+    | Some k -> Ok (Keeper_id.Keeper_name.to_string k)
+    | None ->
+      let raw = get_string args "name" "" in
+      Keeper_id.Keeper_name.of_string raw
+      |> Result.map Keeper_id.Keeper_name.to_string
+      |> Result.map_error (fun (_ : string) -> invalid_name_error raw)
+  in
+  match parsed_name with
+  | Error msg -> tool_result_error ~class_:Tool_result.Policy_rejection msg
+  | Ok requested_name ->
     match Keeper_registry.get ~base_path:ctx.config.base_path requested_name with
     | None ->
       (match active_operation ~config:ctx.config requested_name with

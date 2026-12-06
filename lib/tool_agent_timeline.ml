@@ -602,10 +602,24 @@ let schemas : Masc_domain.tool_schema list = Tool_schemas_agent_timeline.schemas
    [Yojson.Safe.t] envelope as [~data:json] first-class (drops the
    [Yojson.Safe.to_string] round-trip). *)
 
-let handle_agent_timeline ?load_chat ~tool_name ~start_time (ctx : context) args
+type target =
+  | Keeper of
+      { keeper_name : Keeper_id.Keeper_name.t
+      ; load_chat : Keeper_id.Keeper_name.t -> chat_line list
+      }
+  | Agent of string
+
+let handle_agent_timeline ?target ?load_chat ~tool_name ~start_time (ctx : context) args
   : Tool_result.result
   =
-  let agent_name = get_string args "agent_name" "" in
+  let agent_name, effective_load_chat =
+    match target with
+    | Some (Keeper { keeper_name; load_chat = load_keeper_chat }) ->
+      ( Keeper_id.Keeper_name.to_string keeper_name
+      , Some (fun ~agent_name:(_ : string) -> load_keeper_chat keeper_name) )
+    | Some (Agent raw) -> raw, None
+    | None -> get_string args "agent_name" "", load_chat
+  in
   if String.length agent_name = 0 then
     error_result_typed
       ~tool_name
@@ -619,7 +633,7 @@ let handle_agent_timeline ?load_chat ~tool_name ~start_time (ctx : context) args
     let include_board = get_bool args "include_board" false in
     let include_tool_calls = get_bool args "include_tool_calls" true in
     let json =
-      build_timeline ?load_chat ctx.config ~agent_name ~since_hours ~limit
+      build_timeline ?load_chat:effective_load_chat ctx.config ~agent_name ~since_hours ~limit
         ~include_tasks ~include_board ~include_tool_calls
     in
     Tool_result.make_ok ~tool_name ~start_time ~data:json ()
@@ -629,13 +643,13 @@ let handle_agent_timeline ?load_chat ~tool_name ~start_time (ctx : context) args
    this pure router.
    TEL-OK: pure dispatch router, delegates the significant action (and its
    telemetry) to [handle_agent_timeline]; no action of its own to instrument. *)
-let dispatch ?load_chat (ctx : context) ~name ~args : Tool_result.result option =
+let dispatch ?target ?load_chat (ctx : context) ~name ~args : Tool_result.result option =
   let start = Tool_timing.start () in
   match Tool_schemas_agent_timeline.operation_of_tool_name name with
   | None -> None
   | Some Tool_schemas_agent_timeline.Agent_timeline ->
       Some
-        (handle_agent_timeline ?load_chat ~tool_name:name ~start_time:start ctx
+        (handle_agent_timeline ?target ?load_chat ~tool_name:name ~start_time:start ctx
            args)
 
 (* ================================================================ *)

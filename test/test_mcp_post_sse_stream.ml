@@ -87,6 +87,7 @@ let post_handler ?(principal = Masc_test_deps.operator_principal) ~workspace
     ; get_base_path = (fun () -> workspace)
     ; get_server_state = (fun () -> None)
     ; principal
+    ; keeper_caller = None
     }
   in
   fun (gluten_reqd : Httpun.Reqd.t Gluten.Reqd.t) ->
@@ -102,7 +103,7 @@ let runtime_on ~sw ~workspace env ~handle : Server_mcp_transport_http.runtime =
   ; clock = Eio.Stdenv.clock env
   ; handle_request =
       (fun ?profile:_ ?mcp_session_id:_ ?otel_mcp_protocol_version:_
-           ?otel_transport_context:_ ~principal:_ ?auth_token:_ _ -> handle ())
+           ?otel_transport_context:_ ~principal:_ ?keeper_caller:_ ?auth_token:_ _ -> handle ())
   ; clear_resource_subscriptions_for_session = (fun _ -> ())
   }
 ;;
@@ -199,7 +200,7 @@ let runtime_seeing ~sw ~workspace env (seen : string list ref)
   ; clock = Eio.Stdenv.clock env
   ; handle_request =
       (fun ?profile:_ ?mcp_session_id:_ ?otel_mcp_protocol_version:_
-           ?otel_transport_context:_ ~principal:_ ?auth_token:_ body ->
+           ?otel_transport_context:_ ~principal:_ ?keeper_caller:_ ?auth_token:_ body ->
          seen := body :: !seen;
          answer)
   ; clear_resource_subscriptions_for_session = (fun _ -> ())

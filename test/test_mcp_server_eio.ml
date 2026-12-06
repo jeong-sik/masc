@@ -4262,10 +4262,11 @@ let test_handle_request_keeper_memory_access_and_readership () =
         in
         Mcp_eio.handle_request ~sender ~clock ~sw state req
       in
-      (* 2. An Admin, another Worker, and the matching Keeper. An Admin resolves
-            to Operator_admin, which reads board deliveries as the target keeper
-            (N2-B1 / #54377) rather than bypassing Direct post visibility,
-            withholding beta's 2 Direct-derived facts. *)
+      (* 2. Under D7 (RFC keeper-events-reach-their-readers), an Admin session
+            reads an Operator Keeper's memory and still reads board deliveries
+            as the target keeper (N2-B1 / #54377), withholding beta's 2
+            Direct-derived facts. A Worker principal gets Insufficient_scope
+            (-32007) even when its agent_name happens to match the keeper name. *)
       let admin = Masc_test_deps.gate_principal ~role:Masc_domain.Admin "op-admin" in
       let alpha = Masc_test_deps.gate_principal "alpha" in
       let beta = Masc_test_deps.gate_principal "beta" in
@@ -4275,40 +4276,41 @@ let test_handle_request_keeper_memory_access_and_readership () =
       in
       Alcotest.(check int) "admin withholds beta direct + derived facts (2)" 2
         Yojson.Safe.Util.(admin_json |> member "withheld_fact_count" |> to_int);
-      Alcotest.(check int) "admin sees 3 readable facts" 3
-        Yojson.Safe.Util.(admin_json |> member "ordinary" |> member "facts" |> to_list |> List.length);
+      let admin_facts =
+        Yojson.Safe.Util.(admin_json |> member "ordinary" |> member "facts" |> to_list)
+      in
+      Alcotest.(check int) "admin sees 3 readable facts" 3 (List.length admin_facts);
+      let admin_claims =
+        List.map (fun f -> Yojson.Safe.Util.(f |> member "claim" |> to_string)) admin_facts
+      in
+      Alcotest.(check bool) "withheld direct claim absent" false
+        (List.mem "Beta secret plan" admin_claims);
+      Alcotest.(check bool) "withheld derived claim absent" false
+        (List.mem "Derived from Beta secret" admin_claims);
+      Alcotest.(check bool) "readable derived claim kept" true
+        (List.mem "Derived from OCaml transcript" admin_claims);
+      let change_json = Yojson.Safe.Util.(admin_json |> member "ordinary" |> member "change") in
+      let added_len = Yojson.Safe.Util.(change_json |> member "added" |> to_list |> List.length) in
+      let retained_n = Yojson.Safe.Util.(change_json |> member "retained" |> to_int) in
+      Alcotest.(check int) "change.added scrubbed to 3 readable facts" 3 added_len;
+      Alcotest.(check int) "change retained + added = facts" 3 (retained_n + added_len);
       let beta_resp =
         read_via_protocol ~sender:beta
           "masc://keepers/alpha/memory"
       in
       Alcotest.(check int) "non-matching worker gets Insufficient_scope (-32007)" (-32007)
         (error_code_exn beta_resp);
-      let alpha_json =
-        Yojson.Safe.from_string
-          (resource_text_exn
-             (read_via_protocol ~sender:alpha
-                "masc://keepers/alpha/memory"))
+      let alpha_resp =
+        read_via_protocol ~sender:alpha
+          "masc://keepers/alpha/memory"
       in
-      Alcotest.(check int) "matching keeper withholds direct + derived (2)" 2
-        Yojson.Safe.Util.(alpha_json |> member "withheld_fact_count" |> to_int);
-      let alpha_facts =
-        Yojson.Safe.Util.(alpha_json |> member "ordinary" |> member "facts" |> to_list)
-      in
-      Alcotest.(check int) "matching keeper keeps 3 readable facts" 3 (List.length alpha_facts);
-      let alpha_claims =
-        List.map (fun f -> Yojson.Safe.Util.(f |> member "claim" |> to_string)) alpha_facts
-      in
-      Alcotest.(check bool) "withheld direct claim absent" false
-        (List.mem "Beta secret plan" alpha_claims);
-      Alcotest.(check bool) "withheld derived claim absent" false
-        (List.mem "Derived from Beta secret" alpha_claims);
-      Alcotest.(check bool) "readable derived claim kept" true
-        (List.mem "Derived from OCaml transcript" alpha_claims);
-      let change_json = Yojson.Safe.Util.(alpha_json |> member "ordinary" |> member "change") in
-      let added_len = Yojson.Safe.Util.(change_json |> member "added" |> to_list |> List.length) in
-      let retained_n = Yojson.Safe.Util.(change_json |> member "retained" |> to_int) in
-      Alcotest.(check int) "change.added scrubbed to 3 readable facts" 3 added_len;
-      Alcotest.(check int) "change retained + added = facts" 3 (retained_n + added_len);
+      Alcotest.(check int) "worker named alpha also gets Insufficient_scope (-32007) under D7" (-32007)
+        (error_code_exn alpha_resp);
+      (* 3. Uncanonical Keeper names (uppercase, leading/trailing whitespace) return Invalid_params (-32602). *)
+      Alcotest.(check int) "uppercase keeper name returns Invalid_params (-32602)" (-32602)
+        (error_code_exn (read_via_protocol ~sender:admin "masc://keepers/Alpha/memory"));
+      Alcotest.(check int) "padded keeper name returns Invalid_params (-32602)" (-32602)
+        (error_code_exn (read_via_protocol ~sender:admin "masc://keepers/%20alpha/memory"));
       (* 4. For_testing delta scrub: removed/invalidated withhold unreadable Board and ungrounded Derived. *)
       let dirty_snap : Memory_current.t =
         { snap with
@@ -4333,38 +4335,43 @@ let test_handle_request_keeper_memory_access_and_readership () =
         (List.length filtered_dirty.change.removed);
       Alcotest.(check int) "invalidated drops withheld direct and derived" 0
         (List.length filtered_dirty.change.invalidated);
-      (* 5. Memory health denies cross-keeper workers (-32007), allows matching keeper and admin,
-            and returns closed G16 tokens/counts without free-text detail/rejection/rejected_path. *)
+      (* 5. Memory health denies workers (-32007, including a worker named alpha
+            under D7), allows admin, and returns closed G16 tokens/counts without
+            free-text detail/rejection/rejected_path. *)
       let beta_health_resp =
         read_via_protocol ~sender:beta
           "masc://keepers/alpha/memory/health"
       in
       Alcotest.(check int) "non-matching worker gets Insufficient_scope (-32007) on health"
         (-32007) (error_code_exn beta_health_resp);
-      List.iter (fun (label, sender) ->
-        let health_json =
-          Yojson.Safe.from_string
-            (resource_text_exn
-               (read_via_protocol ~sender
-                  "masc://keepers/alpha/memory/health"))
-        in
-        Alcotest.(check string) (label ^ ": health schema") "keeper.memory.health.v1"
-          Yojson.Safe.Util.(health_json |> member "schema" |> to_string);
-        Alcotest.(check string) (label ^ ": health ordinary status") "readable"
-          Yojson.Safe.Util.(health_json |> member "ordinary" |> member "status" |> to_string);
-        let health_text = Yojson.Safe.to_string health_json in
-        Alcotest.(check bool) (label ^ ": no detail field on health") false
-          (String_util.contains_substring health_text "\"detail\"");
-        Alcotest.(check bool) (label ^ ": no rejection field on health") false
-          (String_util.contains_substring health_text "\"rejection\"");
-        Alcotest.(check bool) (label ^ ": no rejected_path field on health") false
-          (String_util.contains_substring health_text "\"rejected_path\""))
-        [ "matching keeper", alpha; "admin", admin ];
+      let alpha_health_resp =
+        read_via_protocol ~sender:alpha
+          "masc://keepers/alpha/memory/health"
+      in
+      Alcotest.(check int) "worker named alpha gets Insufficient_scope (-32007) on health under D7"
+        (-32007) (error_code_exn alpha_health_resp);
+      let health_json =
+        Yojson.Safe.from_string
+          (resource_text_exn
+             (read_via_protocol ~sender:admin
+                "masc://keepers/alpha/memory/health"))
+      in
+      Alcotest.(check string) "admin: health schema" "keeper.memory.health.v1"
+        Yojson.Safe.Util.(health_json |> member "schema" |> to_string);
+      Alcotest.(check string) "admin: health ordinary status" "readable"
+        Yojson.Safe.Util.(health_json |> member "ordinary" |> member "status" |> to_string);
+      let health_text = Yojson.Safe.to_string health_json in
+      Alcotest.(check bool) "admin: no detail field on health" false
+        (String_util.contains_substring health_text "\"detail\"");
+      Alcotest.(check bool) "admin: no rejection field on health" false
+        (String_util.contains_substring health_text "\"rejection\"");
+      Alcotest.(check bool) "admin: no rejected_path field on health" false
+        (String_util.contains_substring health_text "\"rejected_path\"");
       (* 6. Undecodable/unreadable errors on keeper/memory scrub free-text host paths/parser details. *)
       let ordinary_path = Memory_current.path_for_keepers_dir ~keepers_dir ~keeper_id:"alpha" in
       Fs_compat.save_file ordinary_path "{bad /secret/host/path/sentinel";
       let bad_mem_resp =
-        read_via_protocol ~sender:alpha
+        read_via_protocol ~sender:admin
           "masc://keepers/alpha/memory"
       in
       Alcotest.(check int) "undecodable keeper memory returns Internal_error"

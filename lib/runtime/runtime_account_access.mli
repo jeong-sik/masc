@@ -165,6 +165,20 @@ val current_multi_account_zone : unit -> (Authz_zone.t * (unit -> int)) option
 (** Returns [Some (zone, now_ms)] when this process has published
     {!Multi_account} access, and [None] otherwise. *)
 
+(** How {!Keeper_access} resolves authorization state for the process. *)
+type keeper_access_environment =
+  | Multi_account_zone of Authz_zone.t
+      (** Live or fixture multi-account process backed by an authorization zone. *)
+  | Test_operator_access
+      (** Non-HTTP unit test executable initialized with
+          {!For_testing.publish_test_operator_access}; treats every Keeper name
+          as an Operator Keeper. *)
+  | No_keeper_access
+      (** Unpublished process or host-local CLI tool; fails closed. *)
+
+val keeper_access_environment : unit -> keeper_access_environment
+(** Returns the process's Keeper authorization environment. *)
+
 (** Whether [path] lies under the workspace's [.masc/accounts] directory.
     Returns [false] before publication. *)
 val is_person_home : string -> bool

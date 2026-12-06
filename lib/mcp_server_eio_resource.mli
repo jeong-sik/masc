@@ -85,6 +85,7 @@ val notify_world_memory_updated : unit -> unit
 
 val handle_read_resource_eio :
   ?caller:resource_caller ->
+  ?keeper_caller:Keeper_access.caller ->
   Mcp_server.server_state ->
   Yojson.Safe.t ->
   Yojson.Safe.t option ->

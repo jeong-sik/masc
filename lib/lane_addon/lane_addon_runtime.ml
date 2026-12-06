@@ -4466,7 +4466,7 @@ let prepare_broadcast m ~base_path ~caller ~access ~instance_id ~request_id ~row
           ~instance_id ~request_id:broadcast_id record) in
         Ok (broadcast_id, evidence))
 
-let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ~config ~operation json = Eio_context.run_on_owner_domain (fun () ->
+let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?judged_keeper ~config ~operation json = Eio_context.run_on_owner_domain (fun () ->
   let* args = request_result (object_ json) in
   let allowed = match operation with
     | Attach -> ["manifest_path"; "run_id"; "binding"]
@@ -4509,11 +4509,19 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ~config ~ope
         | None | Some (`Bool false) -> Ok false
         | Some (`Bool true) -> Ok true
         | Some _ -> Error (Request_rejected "broadcast requires a boolean") in
-      let* destination = match broadcast, List.assoc_opt "keeper_name" args with
-        | true, Some _ -> Error (Request_rejected "choose Broadcast or one Keeper, not both")
-        | true, None -> Ok To_broadcast
-        | false, None -> Ok Preserve_only
-        | false, Some _ -> request_result (text args "keeper_name") |> Result.map (fun name -> To_keeper name) in
+      let* destination = match broadcast, judged_keeper, List.assoc_opt "keeper_name" args with
+        | true, Some _, (None | Some _) | true, None, Some _ ->
+            Error (Request_rejected "choose Broadcast or one Keeper, not both")
+        | true, None, None -> Ok To_broadcast
+        | false, Some k, (None | Some _) -> Ok (To_keeper (Keeper_id.Keeper_name.to_string k))
+        | false, None, (None | Some `Null) -> Ok Preserve_only
+        | false, None, Some (`String raw) ->
+            (match Keeper_id.Keeper_name.of_string raw with
+             | Ok k -> Ok (To_keeper (Keeper_id.Keeper_name.to_string k))
+             | Error detail ->
+                 Error (Request_rejected (Printf.sprintf "invalid keeper_name %S: %s" raw detail)))
+        | false, None, Some (`Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
+            Error (Request_rejected "keeper_name must be a string") in
       let* broadcast_request_id = match destination, List.assoc_opt "request_id" args with
         | To_broadcast, _ ->
             let* value=request_result (text args "request_id") in

@@ -133,7 +133,7 @@ let make ~keeper_name ~raw_partition_id ~requested_by request =
   else Ok { keeper_name; partition_id = raw_partition_id; request; requested_by }
 ;;
 
-let parse_tool_command ~requested_by json =
+let parse_tool_command ?judged_keeper ~requested_by json =
   let* fields =
     validate_exact_object
       ~expected:
@@ -145,7 +145,18 @@ let parse_tool_command ~requested_by json =
         ]
       json
   in
-  let* keeper_name = nonblank "keeper_name" (List.assoc "keeper_name" fields) in
+  let* keeper_name =
+    match judged_keeper with
+    | Some k -> Ok (Keeper_id.Keeper_name.to_string k)
+    | None ->
+      (match List.assoc "keeper_name" fields with
+       | `String raw ->
+         Keeper_id.Keeper_name.of_string raw
+         |> Result.map Keeper_id.Keeper_name.to_string
+         |> Result.map_error (fun (_ : string) -> Invalid_keeper_name raw)
+       | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
+         Error (Invalid_field "keeper_name"))
+  in
   let* partition_id = nonblank "partition_id" (List.assoc "partition_id" fields) in
   let* request = request_of_fields fields in
   make ~keeper_name ~raw_partition_id:partition_id ~requested_by request

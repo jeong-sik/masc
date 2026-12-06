@@ -102,9 +102,20 @@ val build_timeline :
     [turn_completed_events]); the [~limit] argument applies to
     the merged sorted list. *)
 
+(** Pre-resolved target supplied by the executor after partitioning Keeper vs
+    ordinary agent names (RFC keeper-events-reach-their-readers D7). Keeper chat
+    is loaded ONLY in the {!Keeper} branch using the judged name. *)
+type target =
+  | Keeper of
+      { keeper_name : Keeper_id.Keeper_name.t
+      ; load_chat : Keeper_id.Keeper_name.t -> chat_line list
+      }
+  | Agent of string
+
 (** {1 Dispatch + schemas} *)
 
 val dispatch :
+  ?target:target ->
   ?load_chat:(agent_name:string -> chat_line list) ->
   context ->
   name:string ->

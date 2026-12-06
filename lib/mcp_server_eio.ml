@@ -111,6 +111,7 @@ let handle_request
       ?otel_mcp_protocol_version
       ?otel_transport_context
       ~sender
+      ?keeper_caller
       ?auth_token
       state
       request_str
@@ -124,6 +125,7 @@ let handle_request
         ~protocol
         ?mcp_session_id
         ~bearer
+        ?keeper_caller
         state
         id
         call ->
@@ -138,6 +140,7 @@ let handle_request
         ~protocol
         ?mcp_session_id
         ~bearer
+        ?keeper_caller
         state
         id
         call)
@@ -149,6 +152,7 @@ let handle_request
     ?otel_mcp_protocol_version
     ?otel_transport_context
     ~sender
+    ?keeper_caller
     ?auth_token
     state
     request_str
@@ -205,14 +209,24 @@ let stdio_admission ~zone ~auth_token ~now_ms request_str =
                     , "Forbidden: this stdio endpoint requires CanReadState" )
                 | Auth.Permission_allowed ->
                   if Authz_types.Effect_scope.mem Authz_types.Effect.Read_state allowed_effects
-                  then
+                  then (
+                    let pat_binding = Authz_types.Pat_binding.Pat pat_scope in
+                    let authenticated : Auth_gate.authenticated =
+                      { Auth_gate.principal
+                      ; binding = Auth_gate.Pat pat_id
+                      ; pat_binding
+                      ; role = Auth_gate.role_of state principal
+                      ; narrowing
+                      }
+                    in
                     Ok
-                      (Auth.request_principal_of_auth_gate
-                         ~agent_name:(Auth_gate.actor_of_principal principal)
-                         ~role
-                         ~pat_binding:(Authz_types.Pat_binding.Pat pat_scope)
-                         ~narrowing
-                         ~binding_id:(Authz_types.Pat_id.to_string pat_id))
+                      ( Auth.request_principal_of_auth_gate
+                          ~agent_name:(Auth_gate.actor_of_principal principal)
+                          ~role
+                          ~pat_binding
+                          ~narrowing
+                          ~binding_id:(Authz_types.Pat_id.to_string pat_id)
+                      , Keeper_access.Caller authenticated ))
                   else
                     Error
                       ( Mcp_error_code.Auth_error
@@ -222,17 +236,25 @@ let stdio_admission ~zone ~auth_token ~now_ms request_str =
           | Authz_credential_token.Service_credential_token svc ->
             (match Authz_service_credential.authenticate trusted svc with
              | Ok { Authz_service_credential.service_id; credential_id } ->
+               let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
                let principal = Authz_types.Principal.Service service_id in
+               let narrowing = Auth.narrowing_of_principal state principal in
+               let authenticated : Auth_gate.authenticated =
+                 { Auth_gate.principal
+                 ; binding = Auth_gate.Service_credential credential_id
+                 ; pat_binding = Authz_types.Pat_binding.Not_pat
+                 ; role = Masc_domain.Worker
+                 ; narrowing
+                 }
+               in
                Ok
-                 (Auth.request_principal_of_auth_gate
-                    ~agent_name:(Auth_gate.actor_of_principal principal)
-                    ~role:Masc_domain.Worker
-                    ~pat_binding:Authz_types.Pat_binding.Not_pat
-                    ~narrowing:
-                      (Auth.narrowing_of_principal
-                         (trusted :> Authz_zone.snapshot).Authz_zone.state
-                         principal)
-                    ~binding_id:(Authz_types.Service_credential_id.to_string credential_id))
+                 ( Auth.request_principal_of_auth_gate
+                     ~agent_name:(Auth_gate.actor_of_principal principal)
+                     ~role:Masc_domain.Worker
+                     ~pat_binding:Authz_types.Pat_binding.Not_pat
+                     ~narrowing
+                     ~binding_id:(Authz_types.Service_credential_id.to_string credential_id)
+                 , Keeper_access.Caller authenticated )
              | Error (_ : Authz_service_credential.refusal) ->
                Error (Mcp_error_code.Auth_error, "Unauthorized: invalid or expired bearer token"))
           | Authz_credential_token.Player_credential_token (_ : Authz_credential_token.Player_credential.t) ->
@@ -246,8 +268,9 @@ let stdio_admission ~zone ~auth_token ~now_ms request_str =
             Error (Mcp_error_code.Auth_error, "Unauthorized: invalid or expired bearer token")))
   in
   Result.map
-    (fun (principal : Auth.request_principal) ->
+    (fun ((principal : Auth.request_principal), (keeper_caller : Keeper_access.caller)) ->
       ( principal
+      , keeper_caller
       , Mcp_actor_injection.inject_agent_name_into_body
           ~agent_name:principal.Auth.agent_name
           request_str ))
@@ -279,9 +302,9 @@ let run_stdio ~zone ?auth_token ~sw ~env state =
       | _ | exception Yojson.Json_error _ -> None
     in
     match authorization with
-    | Ok (principal, named_request) ->
-      handle_request ~clock ~sw ?mcp_session_id ~sender:principal ?auth_token
-        state named_request
+    | Ok (principal, keeper_caller, named_request) ->
+      handle_request ~clock ~sw ?mcp_session_id ~sender:principal ~keeper_caller
+        ?auth_token state named_request
     | Error (code, message) ->
       (match rejection ~code ~message with
        | Some response -> response

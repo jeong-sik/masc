@@ -207,8 +207,8 @@ let validation_error_data message =
     ]
 
 (* ctx-free body for keeper_dispatch_ref path. *)
-let keeper_sandbox_start_body ~(config : Workspace.config) args : tool_result =
-  match resolve_keeper_meta_config ~config args with
+let keeper_sandbox_start_body ?judged_keeper ~(config : Workspace.config) args : tool_result =
+  match resolve_keeper_meta_config ?judged_keeper ~config args with
   | Error err -> tool_result_error ~class_:Tool_result.Workflow_rejection err
   | Ok meta ->
       let timeout_sec = get_float args "timeout_sec" nan in
@@ -240,8 +240,8 @@ let keeper_sandbox_start_body ~(config : Workspace.config) args : tool_result =
                       ("sandbox", result);
                     ])))
 
-let handle_keeper_sandbox_start ctx args : tool_result =
-  keeper_sandbox_start_body ~config:ctx.config args
+let handle_keeper_sandbox_start ?judged_keeper ctx args : tool_result =
+  keeper_sandbox_start_body ?judged_keeper ~config:ctx.config args
 
 (* ctx-free body for keeper_dispatch_ref path. *)
 let keeper_sandbox_stop_body ~(config : Workspace.config) args : tool_result =
@@ -289,8 +289,8 @@ let handle_keeper_sandbox_stop ctx args : tool_result =
 let resolve_ctx ctx ~name:_ = ctx
 
 (* ctx-free body for keeper_dispatch_ref path. *)
-let keeper_reset_body ~(config : Workspace.config) args : tool_result =
-  match resolve_keeper_meta_config ~config args with
+let keeper_reset_body ?judged_keeper ~(config : Workspace.config) args : tool_result =
+  match resolve_keeper_meta_config ?judged_keeper ~config args with
   | Error err -> tool_result_error ~class_:Tool_result.Workflow_rejection err
   | Ok meta ->
     (match
@@ -315,8 +315,8 @@ let keeper_reset_body ~(config : Workspace.config) args : tool_result =
             meta.name
             (Keeper_owner_registry.command_error_to_string error)))
 
-let handle_keeper_reset ctx args : tool_result =
-  keeper_reset_body ~config:ctx.config args
+let handle_keeper_reset ?judged_keeper ctx args : tool_result =
+  keeper_reset_body ?judged_keeper ~config:ctx.config args
 
 (* A clear the store did not report as saved. [effect_disposition] says what is
    known of the checkpoint on disk: untouched, or not known. *)
@@ -340,8 +340,8 @@ let keeper_clear_failure
 (** Explicit operator clear. The original maintenance child owns preparation,
     official-session reset, retained/canonical installation and input publication.
     The two stores commit separately; no partial effect is reported as success. *)
-let keeper_clear_body ~(config : Workspace.config) args : tool_result =
-  match resolve_keeper_name_config ~config args with
+let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_result =
+  match resolve_keeper_name_config ?judged_keeper ~config args with
   | Error err -> tool_result_error ~class_:Tool_result.Workflow_rejection err
   | Ok name ->
     let reason = String.trim (get_string args "reason" "") in
@@ -495,10 +495,10 @@ let keeper_clear_body ~(config : Workspace.config) args : tool_result =
       ~labels:["keeper",name;"preserve_system",Bool.to_string preserve_system] ();
     result
 
-let handle_keeper_clear ctx args : tool_result =
-  keeper_clear_body ~config:ctx.config args
+let handle_keeper_clear ?judged_keeper ctx args : tool_result =
+  keeper_clear_body ?judged_keeper ~config:ctx.config args
 
-let dispatch ?invocation_ref ctx ~name ~args : tool_result option =
+let dispatch ?invocation_ref ?judged_keeper ctx ~name ~args : tool_result option =
   let ctx = resolve_ctx ctx ~name in
   (* Routing reads Tool_name.Keeper_name, so a constructor added there is a
      compile error here rather than a tool that is advertised and answers
@@ -507,7 +507,7 @@ let dispatch ?invocation_ref ctx ~name ~args : tool_result option =
   | None -> None
   | Some keeper_name ->
     (match keeper_name with
-    | Keeper_tool_name.Keeper_up -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_up ctx args))
+    | Keeper_tool_name.Keeper_up -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_up ?judged_keeper ctx args))
     | Keeper_tool_name.Keeper_status -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_status ctx args))
     | Keeper_tool_name.Keeper_delegate ->
         Some
@@ -515,6 +515,7 @@ let dispatch ?invocation_ref ctx ~name ~args : tool_result option =
              ~tool_name:name
              (Keeper_tool_surface_ops.handle_keeper_delegate
                 ?invocation_ref
+                ?judged_keeper
                 ~submitter:(Keeper_tool_surface_ops.Named_caller ctx.agent_name)
                 ctx
                 args))
@@ -523,6 +524,7 @@ let dispatch ?invocation_ref ctx ~name ~args : tool_result option =
           (tool_result_with_tool_name
              ~tool_name:name
              (Keeper_tool_surface_ops.handle_keeper_msg_from_args
+                ?judged_keeper
                 ~submitter:(Keeper_tool_surface_ops.Named_caller ctx.agent_name)
                 ctx
                 args))
@@ -530,7 +532,7 @@ let dispatch ?invocation_ref ctx ~name ~args : tool_result option =
         Some
           (tool_result_with_tool_name ~tool_name:name
              (Keeper_tool_surface_ops.keeper_delegate_status_body
-                ~config:ctx.config ~caller:ctx.agent_name args))
+                ?judged_keeper ~config:ctx.config ~caller:ctx.agent_name args))
     | Keeper_tool_name.Keeper_delegate_status_many ->
         Some
           (tool_result_with_tool_name ~tool_name:name
@@ -540,30 +542,30 @@ let dispatch ?invocation_ref ctx ~name ~args : tool_result option =
         Some
           (tool_result_with_tool_name ~tool_name:name
              (Keeper_tool_surface_ops.keeper_delegate_cancel_body
-                ~config:ctx.config ~caller:ctx.agent_name args))
+                ?judged_keeper ~config:ctx.config ~caller:ctx.agent_name args))
     | Keeper_tool_name.Keeper_delegate_list ->
         Some
           (tool_result_with_tool_name ~tool_name:name
              (Keeper_tool_surface_ops.keeper_delegate_list_body
-                ~config:ctx.config ~caller:ctx.agent_name args))
+                ?judged_keeper ~config:ctx.config ~caller:ctx.agent_name args))
     | Keeper_tool_name.Keeper_delegate_targets ->
         Some
           (tool_result_with_tool_name ~tool_name:name
              (Keeper_delegate_targets.body ~config:ctx.config args))
-    | Keeper_tool_name.Keeper_down -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_down ctx args))
+    | Keeper_tool_name.Keeper_down -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_down ?judged_keeper ctx args))
     | Keeper_tool_name.Keeper_list -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_list ctx args))
     | Keeper_tool_name.Keeper_audit ->
       Some
         (tool_result_with_tool_name
            ~tool_name:name
            (handle_keeper_audit ctx args))
-    | Keeper_tool_name.Keeper_reset -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_reset ctx args))
-    | Keeper_tool_name.Keeper_clear -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_clear ctx args))
+    | Keeper_tool_name.Keeper_reset -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_reset ?judged_keeper ctx args))
+    | Keeper_tool_name.Keeper_clear -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_clear ?judged_keeper ctx args))
     | Keeper_tool_name.Keeper_sandbox_start ->
       Some
         (tool_result_with_tool_name
            ~tool_name:name
-           (handle_keeper_sandbox_start ctx args))
+           (handle_keeper_sandbox_start ?judged_keeper ctx args))
     | Keeper_tool_name.Keeper_sandbox_stop ->
       Some
         (tool_result_with_tool_name

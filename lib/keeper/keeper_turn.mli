@@ -26,7 +26,11 @@ type dispatch =
       }
 
 (** Start or reconfigure a keeper agent. *)
-val handle_keeper_up : _ Keeper_types_profile.context -> Yojson.Safe.t -> tool_result
+val handle_keeper_up :
+  ?judged_keeper:Keeper_id.Keeper_name.t ->
+  _ Keeper_types_profile.context ->
+  Yojson.Safe.t ->
+  tool_result
 
 (** Send a message to a running keeper agent.
 
@@ -124,4 +128,8 @@ val handle_keeper_msg_admitted :
     the route from the typed request. *)
 
 (** Stop a running keeper agent. *)
-val handle_keeper_down : _ Keeper_types_profile.context -> Yojson.Safe.t -> tool_result
+val handle_keeper_down :
+  ?judged_keeper:Keeper_id.Keeper_name.t ->
+  _ Keeper_types_profile.context ->
+  Yojson.Safe.t ->
+  tool_result

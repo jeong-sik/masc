@@ -122,6 +122,7 @@ val handle_presence_events :
 
 val mcp_transport_http_deps :
   admitted:Auth.request_principal ->
+  ?keeper_caller:Keeper_access.caller ->
   ?handle_request_override:
     (profile:Server_mcp_transport_http.tool_profile ->
      default:(string -> Yojson.Safe.t) ->

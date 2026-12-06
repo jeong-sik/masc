@@ -136,6 +136,7 @@ let base_facts : D.facts =
             [ alice, found alice_grant; bob, found bob_grant; keeper, found keeper_grant ]
             principal
         else D.Absent)
+  ; initiator_permission_set = (fun _ -> found None)
   ; revocation = (fun _ -> found Revocation_state.Not_pending)
   ; dependencies = (fun _ -> found Dependency_state.Cleared)
   }
@@ -199,6 +200,13 @@ let set_membership who value (f : D.facts) =
 
 let set_grant who value (f : D.facts) =
   { f with D.grant = (fun p r -> if Principal.equal p who then value else f.D.grant p r) }
+;;
+
+let set_permission_set who value (f : D.facts) =
+  { f with
+    D.initiator_permission_set =
+      (fun p -> if Principal.equal p who then value else f.D.initiator_permission_set p)
+  }
 ;;
 
 (* Replace the effects of [who]'s stored grant. *)
@@ -432,7 +440,7 @@ let pat_naming =
                      ~channels:Channel_scope.empty
                      ~allowed_effects:(effects_only [ Effect.Manage_own_provider ])
                      ())))
-        (deny "channel_out_of_scope")
+        (deny "channel_out_of_scope:pat_scope")
     ; self
         "no PAT"
         ~f:alice_manages
@@ -491,25 +499,25 @@ let invocation =
        ; via_keeper
            "policy does not cover the channel"
            ~r:(with_channel Channel.Direct)
-           (deny "channel_out_of_scope")
+           (deny "channel_out_of_scope:policy_scope")
        ; via_keeper
            "policy allows no runtime"
            ~f:(policy_with (scope ~runtimes:Runtime_scope.empty ~channels:delegate_only ()))
-           (deny "runtime_out_of_scope")
+           (deny "runtime_out_of_scope:policy_scope")
        ; via_keeper
            "policy names another runtime"
            ~f:
              (policy_with
                 (scope ~runtimes:(runtimes_only [ other_rt ]) ~channels:delegate_only ()))
-           (deny "runtime_out_of_scope")
+           (deny "runtime_out_of_scope:policy_scope")
        ; via_keeper
            "policy allows no channel"
            ~f:(policy_with (scope ~channels:Channel_scope.empty ()))
-           (deny "channel_out_of_scope")
+           (deny "channel_out_of_scope:policy_scope")
        ; via_keeper
            "policy allows no effect"
            ~f:(policy_with (scope ~channels:delegate_only ~allowed_effects:Effect_scope.empty ()))
-           (deny "effects_out_of_scope:invoke_model")
+           (deny "effects_out_of_scope:invoke_model:policy_scope")
        ])
 ;;
 
@@ -672,11 +680,11 @@ let runtime_scope =
     [ self
         "stored scope allows no runtime"
         ~r:(with_stored_scope (scope ~runtimes:Runtime_scope.empty ()))
-        (deny "runtime_out_of_scope")
+        (deny "runtime_out_of_scope:stored_scope")
     ; self
         "stored scope names another runtime"
         ~r:(with_stored_scope (scope ~runtimes:(runtimes_only [ other_rt ]) ()))
-        (deny "runtime_out_of_scope")
+        (deny "runtime_out_of_scope:stored_scope")
     ; self
         "stored scope names this runtime"
         ~r:(with_stored_scope (scope ~runtimes:(runtimes_only [ other_rt; rt ]) ()))
@@ -684,11 +692,11 @@ let runtime_scope =
     ; self
         "PAT allows no runtime"
         ~r:(with_pat (pat (scope ~runtimes:Runtime_scope.empty ())))
-        (deny "runtime_out_of_scope")
+        (deny "runtime_out_of_scope:pat_scope")
     ; self
         "PAT names another runtime"
         ~r:(with_pat (pat (scope ~runtimes:(runtimes_only [ other_rt ]) ())))
-        (deny "runtime_out_of_scope")
+        (deny "runtime_out_of_scope:pat_scope")
     ]
 ;;
 
@@ -698,19 +706,19 @@ let channel_scope =
     [ self
         "stored scope allows no channel"
         ~r:(with_stored_scope (scope ~channels:Channel_scope.empty ()))
-        (deny "channel_out_of_scope")
+        (deny "channel_out_of_scope:stored_scope")
     ; self
         "stored scope names another channel"
         ~r:(with_stored_scope (scope ~channels:(channels_only [ Channel.Retry ]) ()))
-        (deny "channel_out_of_scope")
+        (deny "channel_out_of_scope:stored_scope")
     ; self
         "PAT allows no channel"
         ~r:(with_pat (pat (scope ~channels:Channel_scope.empty ())))
-        (deny "channel_out_of_scope")
+        (deny "channel_out_of_scope:pat_scope")
     ; self
         "PAT names another channel"
         ~r:(with_pat (pat (scope ~channels:(channels_only [ Channel.Schedule ]) ())))
-        (deny "channel_out_of_scope")
+        (deny "channel_out_of_scope:pat_scope")
     ; self
         "PAT names the channel"
         ~r:(with_pat (pat (scope ~channels:(channels_only [ Channel.Direct ]) ())))
@@ -725,44 +733,44 @@ let effect_scope =
     [ self
         "stored scope allows no effect"
         ~r:(with_stored_scope (scope ~allowed_effects:Effect_scope.empty ()))
-        (deny "effects_out_of_scope:invoke_model")
+        (deny "effects_out_of_scope:invoke_model:stored_scope")
     ; self
         "stored scope lacks the effect"
         ~r:(with_stored_scope (scope ~allowed_effects:(effects_only [ Effect.Use_tool ]) ()))
-        (deny "effects_out_of_scope:invoke_model")
+        (deny "effects_out_of_scope:invoke_model:stored_scope")
     ; self
         "grant lacks the effect"
         ~f:(narrow_grant alice alice_grant [ Effect.Use_tool ])
-        (deny "effects_out_of_scope:invoke_model")
+        (deny "effects_out_of_scope:invoke_model:initiator_grant")
     ; self
         "grant allows no effect"
         ~f:(narrow_grant alice alice_grant [])
-        (deny "effects_out_of_scope:invoke_model")
+        (deny "effects_out_of_scope:invoke_model:initiator_grant")
     ; via_keeper
         "initiator grant lacks the effect"
         ~f:(narrow_grant bob bob_grant [ Effect.Read_state ])
-        (deny "effects_out_of_scope:invoke_model")
+        (deny "effects_out_of_scope:invoke_model:initiator_grant")
     ; via_keeper
         "executor grant lacks the effect"
         ~f:(narrow_grant keeper keeper_grant [ Effect.Use_tool ])
-        (deny "effects_out_of_scope:invoke_model")
+        (deny "effects_out_of_scope:invoke_model:executor_grant")
     ; via_keeper
         "policy lacks the effect"
         ~f:(narrow_grant keeper keeper_grant Effect.[ Invoke_model; Read_state ])
         ~r:(with_requested [ Effect.Read_state ])
-        (deny "effects_out_of_scope:read_state")
+        (deny "effects_out_of_scope:read_state:policy_scope")
     ; self
         "PAT lacks the effect"
         ~r:(with_pat (pat (scope ~allowed_effects:(effects_only [ Effect.Use_tool ]) ())))
-        (deny "effects_out_of_scope:invoke_model")
+        (deny "effects_out_of_scope:invoke_model:pat_scope")
     ; self
         "PAT allows no effect"
         ~r:(with_pat (pat (scope ~allowed_effects:Effect_scope.empty ())))
-        (deny "effects_out_of_scope:invoke_model")
+        (deny "effects_out_of_scope:invoke_model:pat_scope")
     ; self
         "only the uncovered effects are named"
         ~r:(with_requested Effect.[ Invoke_model; Use_tool; Read_state; Manage_own_grant ])
-        (deny "effects_out_of_scope:manage_own_grant,read_state")
+        (deny "effects_out_of_scope:manage_own_grant,read_state:initiator_grant")
     ; self
         "every requested effect is covered"
         ~r:(with_requested Effect.[ Invoke_model; Use_tool ])
@@ -770,7 +778,46 @@ let effect_scope =
     ; self
         "All filters stay inside the grant"
         ~r:(with_requested [ Effect.Read_audit_metadata ])
-        (deny "effects_out_of_scope:read_audit_metadata")
+        (deny "effects_out_of_scope:read_audit_metadata:initiator_grant")
+    ]
+;;
+
+let permission_set_scope =
+  group
+    "permission set scope"
+    [ self "unattached initiator is unchanged" ~f:(set_permission_set alice (found None)) allow_self
+    ; self "absent permission set lookup is uncertain" ~f:(set_permission_set alice D.Absent) uncertain
+    ; self
+        "unreadable permission set lookup is uncertain"
+        ~f:(set_permission_set alice D.Unreadable)
+        uncertain
+    ; self
+        "permission set excludes runtime"
+        ~f:
+          (set_permission_set
+             alice
+             (found (Some (scope ~runtimes:(runtimes_only [ other_rt ]) ()))))
+        (deny "runtime_out_of_scope:permission_set")
+    ; self
+        "permission set names this runtime"
+        ~f:(set_permission_set alice (found (Some (scope ~runtimes:(runtimes_only [ rt ]) ()))))
+        allow_self
+    ; self
+        "permission set excludes effect"
+        ~f:
+          (set_permission_set
+             alice
+             (found (Some (scope ~allowed_effects:(effects_only [ Effect.Invoke_model ]) ()))))
+        ~r:(with_requested Effect.[ Invoke_model; Use_tool ])
+        (deny "effects_out_of_scope:use_tool:permission_set")
+    ; self
+        "both PAT and permission set exclude runtime"
+        ~f:
+          (set_permission_set
+             alice
+             (found (Some (scope ~runtimes:(runtimes_only [ other_rt ]) ()))))
+        ~r:(with_pat (pat (scope ~runtimes:Runtime_scope.empty ())))
+        (deny "runtime_out_of_scope:pat_scope,permission_set")
     ]
 ;;
 
@@ -872,8 +919,8 @@ let reason_labels_are_distinct () =
     | D.Executor_grant_not_current _ -> 8
     | D.Runtime_unavailable _ -> 9
     | D.Provider_account_unavailable _ -> 10
-    | D.Runtime_out_of_scope -> 11
-    | D.Channel_out_of_scope -> 12
+    | D.Runtime_out_of_scope _ -> 11
+    | D.Channel_out_of_scope _ -> 12
     | D.Effects_out_of_scope _ -> 13
     | D.Revocation_pending _ -> 14
     | D.Dependencies_not_cleared -> 15
@@ -891,10 +938,11 @@ let reason_labels_are_distinct () =
     ; D.Pat_expired
     ; D.Pat_scope_not_explicit
     ; D.Invocation_not_allowed
-    ; D.Runtime_out_of_scope
-    ; D.Channel_out_of_scope
-    ; D.Effects_out_of_scope (effects [ Effect.Read_state ])
-    ; D.Effects_out_of_scope (effects [ Effect.Use_tool ])
+    ; D.Runtime_out_of_scope [ D.Permission_set ]
+    ; D.Runtime_out_of_scope [ D.Pat_scope ]
+    ; D.Channel_out_of_scope [ D.Policy_scope ]
+    ; D.Effects_out_of_scope { missing = effects [ Effect.Read_state ]; cut_by = [ D.Permission_set ] }
+    ; D.Effects_out_of_scope { missing = effects [ Effect.Use_tool ]; cut_by = [ D.Initiator_grant ] }
     ; D.Revocation_pending (Subject.Runtime rt)
     ; D.Revocation_pending (Subject.Credential account)
     ; D.Dependencies_not_cleared
@@ -933,6 +981,7 @@ let unreadable =
     ; via_keeper "executor grant" ~f:(set_grant keeper D.Unreadable) uncertain
     ; via_keeper "owner principal" ~f:(set_principal alice D.Unreadable) uncertain
     ; via_keeper "owner membership" ~f:(set_membership alice D.Unreadable) uncertain
+    ; via_keeper "initiator permission set" ~f:(set_permission_set bob D.Unreadable) uncertain
     ; via_keeper "revocation" ~f:(set_all_revocations D.Unreadable) uncertain
     ; via_keeper "dependencies" ~f:(set_dependencies (fun _ -> D.Unreadable)) uncertain
     ]
@@ -955,6 +1004,7 @@ let () =
     ; runtime_scope
     ; channel_scope
     ; effect_scope
+    ; permission_set_scope
     ; pending_revocation
     ; dependencies
     ; ( "chain"

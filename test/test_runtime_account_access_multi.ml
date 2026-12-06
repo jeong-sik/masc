@@ -115,13 +115,20 @@ let codex_home ~runtime_root account =
 
 (* One person joins through an invitation, links one account, makes a Runtime
    on it, and makes a Keeper on that Runtime, each through its writer. *)
-let person zone ~base_path ~name ~hex =
+let person
+    ?(role = E.Admin)
+    ?(inviter = Authz_records.Author.Local_operator)
+    zone
+    ~base_path
+    ~name
+    ~hex
+  =
   let user_id = get (User_id.of_string (String.make 32 hex)) in
   let invite_id = get (Invite_id.of_string ("invite-" ^ name)) in
   let namespace = get (Account_home_namespace.of_string ("ns-" ^ name)) in
   commit
     zone
-    ~author:Authz_records.Author.Local_operator
+    ~author:inviter
     ~kind:Authz_record.Kind.Invite
     (get
        (E.to_body
@@ -129,7 +136,7 @@ let person zone ~base_path ~name ~hex =
              { invite_id
              ; token_digest = E.Token_digest.of_token ("token-" ^ name)
              ; expires_at_ms = start_ms + 3_600_000
-             ; role = E.Admin
+             ; role
              })));
   commit
     zone
@@ -502,16 +509,18 @@ let test_multi_account () =
           (by_pat (turn_pat alice ~effects:Effect.[ Manage_own_keeper; Read_state ] ()))
           alice_account
           (denied (function
-             | Authz_decision.Effects_out_of_scope missing ->
+             | Authz_decision.Effects_out_of_scope { missing; cut_by } ->
                Effect.Set.equal missing (Effect.Set.of_list Effect.[ Invoke_model; Use_tool ])
+               && cut_by = [ Authz_decision.Pat_scope ]
              | _ -> false));
         refused
           "a token that calls the model and uses no tool"
           (by_pat (turn_pat alice ~effects:Effect.[ Invoke_model ] ()))
           alice_account
           (denied (function
-             | Authz_decision.Effects_out_of_scope missing ->
+             | Authz_decision.Effects_out_of_scope { missing; cut_by } ->
                Effect.Set.equal missing (Effect.Set.singleton Effect.Use_tool)
+               && cut_by = [ Authz_decision.Pat_scope ]
              | _ -> false));
         refused
           "a token of another channel"
@@ -522,7 +531,7 @@ let test_multi_account () =
                 ()))
           alice_account
           (denied (function
-             | Authz_decision.Channel_out_of_scope -> true
+             | Authz_decision.Channel_out_of_scope [ Authz_decision.Pat_scope ] -> true
              | _ -> false));
         refused
           "a token of another Runtime"
@@ -530,7 +539,7 @@ let test_multi_account () =
              (turn_pat alice ~runtimes:(Runtime_scope.only (Runtime_id.Set.singleton bob.runtime)) ()))
           alice_account
           (denied (function
-             | Authz_decision.Runtime_out_of_scope -> true
+             | Authz_decision.Runtime_out_of_scope [ Authz_decision.Pat_scope ] -> true
              | _ -> false));
         refused
           "a token that expired"
@@ -547,7 +556,111 @@ let test_multi_account () =
           (by_pat
              (turn_pat alice ~runtimes:(Runtime_scope.only (Runtime_id.Set.singleton bob.runtime)) ()))
           (denied (function
-             | Authz_decision.Runtime_out_of_scope -> true
+             | Authz_decision.Runtime_out_of_scope [ Authz_decision.Pat_scope ] -> true
+             | _ -> false));
+        (* RFC a-person-is-narrowed-inside-their-role L4: a Member's attached
+           permission set narrows even their own Runtime and effects, while an
+           unattached Member and a promoted Admin are unaffected. *)
+        let admin_author = Authz_records.Author.Authenticated (Principal.Human alice.user_id) in
+        let ps_member =
+          person ~role:E.Member ~inviter:admin_author zone ~base_path ~name:"ps-member" ~hex:'8'
+        in
+        let ps_member_account = captured ps_member.home in
+        allowed
+          "unattached Member runs turn on own Runtime"
+          (turn ps_member ~channel:Channel.Direct ())
+          ps_member_account;
+        let ps_other_rt_id = get (Permission_set_id.of_string "ps-other-runtime-only") in
+        let ps_other_rt_name =
+          get (Authz_permission_set_event.Name.of_string "other runtime only")
+        in
+        commit
+          zone
+          ~author:admin_author
+          ~kind:Authz_record.Kind.Permission_set
+          (get
+             (Authz_permission_set_event.to_body
+                (Authz_permission_set_event.Created
+                   { permission_set_id = ps_other_rt_id
+                   ; definition =
+                       { name = ps_other_rt_name
+                       ; permissions = Authz_permission_set_event.Permissions.of_list []
+                       ; scope =
+                           { runtimes = Runtime_scope.only (Runtime_id.Set.singleton bob.runtime)
+                           ; allowed_effects = Effect_scope.all
+                           }
+                       }
+                   })));
+        commit
+          zone
+          ~author:admin_author
+          ~kind:Authz_record.Kind.Permission_set_attachment
+          (get
+             (Authz_permission_set_attachment_event.to_body
+                (Authz_permission_set_attachment_event.Attached
+                   { user_id = ps_member.user_id; permission_set_id = ps_other_rt_id })));
+        refused
+          "permission set cuts Member's own Runtime"
+          (turn ps_member ~channel:Channel.Direct ())
+          ps_member_account
+          (denied (function
+             | Authz_decision.Runtime_out_of_scope [ Authz_decision.Permission_set ] -> true
+             | _ -> false));
+        (* Revising the set to allow the Runtime but omit Use_tool cuts by Permission_set on effects. *)
+        commit
+          zone
+          ~author:admin_author
+          ~kind:Authz_record.Kind.Permission_set
+          (get
+             (Authz_permission_set_event.to_body
+                (Authz_permission_set_event.Revised
+                   { permission_set_id = ps_other_rt_id
+                   ; definition =
+                       { name = ps_other_rt_name
+                       ; permissions = Authz_permission_set_event.Permissions.of_list []
+                       ; scope =
+                           { runtimes = Runtime_scope.only (Runtime_id.Set.singleton ps_member.runtime)
+                           ; allowed_effects =
+                               Effect_scope.only (Effect.Set.singleton Effect.Invoke_model)
+                           }
+                       }
+                   })));
+        refused
+          "permission set cuts Member's turn effects"
+          (turn ps_member ~channel:Channel.Direct ())
+          ps_member_account
+          (denied (function
+             | Authz_decision.Effects_out_of_scope { missing; cut_by } ->
+               Effect.Set.equal missing (Effect.Set.singleton Effect.Use_tool)
+               && cut_by = [ Authz_decision.Permission_set ]
+             | _ -> false));
+        (* Promoting the Member to Admin lifts runtime narrowing; revoking restores it. *)
+        commit
+          zone
+          ~author:admin_author
+          ~kind:Authz_record.Kind.Admin_assignment
+          (get
+             (Authz_admin_event.to_body (Authz_admin_event.Granted { user_id = ps_member.user_id })));
+        allowed
+          "promoted Admin ignores dormant permission set runtime scope"
+          (turn ps_member ~channel:Channel.Direct ())
+          ps_member_account;
+        commit
+          zone
+          ~author:admin_author
+          ~kind:Authz_record.Kind.Admin_assignment
+          (get
+             (Authz_admin_event.to_body
+                (Authz_admin_event.Revoked
+                   { user_id = ps_member.user_id; cause = Authz_admin_event.Operational })));
+        refused
+          "demoted Member re-enforces dormant permission set runtime scope"
+          (turn ps_member ~channel:Channel.Direct ())
+          ps_member_account
+          (denied (function
+             | Authz_decision.Effects_out_of_scope { missing; cut_by } ->
+               Effect.Set.equal missing (Effect.Set.singleton Effect.Use_tool)
+               && cut_by = [ Authz_decision.Permission_set ]
              | _ -> false));
         not_admitted
           "a token that expired, before its account"

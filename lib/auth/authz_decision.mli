@@ -90,6 +90,12 @@ type facts =
   ; runtime : Runtime_id.t -> Runtime_row.t lookup
   ; provider_account : Provider_account_id.t -> Resource_status.t lookup
   ; grant : Principal.t -> Runtime_id.t -> Runtime_grant.t lookup
+  ; initiator_permission_set : Principal.t -> Authorization_scope.t option lookup
+        (** The permission-set scope attached to the initiator while their
+            stored role is Member (RFC a-person-is-narrowed-inside-their-role
+            2.2 and 2.3). [Found None] for an Admin, Player, service, or
+            unattached Member; [Found (Some scope)] for a Member holding a
+            set; [Absent] or [Unreadable] denies as {!Authorization_uncertain}. *)
   ; revocation : Subject.t -> Revocation_state.t lookup
         (** [Absent] is not an answer and denies as uncertain. *)
   ; dependencies : Chain.t -> Dependency_state.t lookup
@@ -136,6 +142,18 @@ val resource_defect : Resource_status.t -> resource_defect option
 (** [disabled], [blocked], [quarantined], or [purged]. *)
 val resource_defect_to_string : resource_defect -> string
 
+(** Which source in the scope intersection excluded the requested Runtime,
+    channel, or effect (RFC a-person-is-narrowed-inside-their-role 2.3). *)
+type scope_source =
+  | Stored_scope
+  | Policy_scope
+  | Pat_scope
+  | Permission_set
+  | Initiator_grant
+  | Executor_grant
+
+val scope_source_to_string : scope_source -> string
+
 type deny_reason =
   | Authorization_uncertain
   | Principal_inactive of party
@@ -153,10 +171,16 @@ type deny_reason =
   | Executor_grant_not_current of grant_defect
   | Runtime_unavailable of resource_defect
   | Provider_account_unavailable of resource_defect
-  | Runtime_out_of_scope
-  | Channel_out_of_scope
-  | Effects_out_of_scope of Effect.Set.t
-      (** The requested effects that no filter in the intersection allows. *)
+  | Runtime_out_of_scope of scope_source list
+      (** The sources whose Runtime scope excluded the requested Runtime. *)
+  | Channel_out_of_scope of scope_source list
+      (** The sources whose channel scope excluded the requested channel. *)
+  | Effects_out_of_scope of
+      { missing : Effect.Set.t
+      ; cut_by : scope_source list
+      }
+      (** The requested effects that the intersection omits, and the sources
+          that cut at least one of them. *)
   | Revocation_pending of Subject.t
   | Dependencies_not_cleared
 

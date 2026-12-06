@@ -509,7 +509,8 @@ let resolve_turn_walk_owner
         Error
           (Keeper_turn_driver.account_refused
              (Runtime_account_access.Turn_refused
-                (Authz_keeper_turn.Denied Authz_decision.Channel_out_of_scope)))
+                (Authz_keeper_turn.Denied
+                   (Authz_decision.Channel_out_of_scope [ Authz_decision.Policy_scope ]))))
       | Turn_record.Autonomous, Some Keeper_registry.Proactive_tick, None ->
         Ok (Authz_types.Channel.Autonomous, Authz_types.Authorization_scope.all, None)
       | Turn_record.Autonomous, Some (Keeper_registry.Woken (_ :: _ as stimuli)), None
@@ -522,7 +523,8 @@ let resolve_turn_walk_owner
         Error
           (Keeper_turn_driver.account_refused
              (Runtime_account_access.Turn_refused
-                (Authz_keeper_turn.Denied Authz_decision.Channel_out_of_scope)))
+                (Authz_keeper_turn.Denied
+                   (Authz_decision.Channel_out_of_scope [ Authz_decision.Policy_scope ]))))
     in
     (match channel_and_caller with
      | Error _ as err -> err
@@ -645,7 +647,8 @@ let run_turn
          Error
            (Keeper_turn_driver.account_refused
               (Runtime_account_access.Turn_refused
-                 (Authz_keeper_turn.Denied Authz_decision.Channel_out_of_scope)))
+                 (Authz_keeper_turn.Denied
+                   (Authz_decision.Channel_out_of_scope [ Authz_decision.Policy_scope ]))))
        | Turn_record.Autonomous, _, stimuli
          when not
                 (List.for_all
@@ -655,7 +658,8 @@ let run_turn
          Error
            (Keeper_turn_driver.account_refused
               (Runtime_account_access.Turn_refused
-                 (Authz_keeper_turn.Denied Authz_decision.Channel_out_of_scope)))
+                 (Authz_keeper_turn.Denied
+                   (Authz_decision.Channel_out_of_scope [ Authz_decision.Policy_scope ]))))
        | Turn_record.Autonomous, (None | Some (Keeper_registry.Proactive_tick | Keeper_registry.Woken _ | Keeper_registry.Chat_request)), _
        | Turn_record.Direct, (None | Some (Keeper_registry.Proactive_tick | Keeper_registry.Woken _ | Keeper_registry.Chat_request)), _ ->
          Ok walk_owner)

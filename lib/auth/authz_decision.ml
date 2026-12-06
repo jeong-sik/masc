@@ -30,6 +30,7 @@ type facts =
   ; runtime : Runtime_id.t -> Runtime_row.t lookup
   ; provider_account : Provider_account_id.t -> Resource_status.t lookup
   ; grant : Principal.t -> Runtime_id.t -> Runtime_grant.t lookup
+  ; initiator_permission_set : Principal.t -> Authorization_scope.t option lookup
   ; revocation : Subject.t -> Revocation_state.t lookup
   ; dependencies : Chain.t -> Dependency_state.t lookup
   }
@@ -59,6 +60,14 @@ type resource_defect =
   | Resource_quarantined
   | Resource_purged
 
+type scope_source =
+  | Stored_scope
+  | Policy_scope
+  | Pat_scope
+  | Permission_set
+  | Initiator_grant
+  | Executor_grant
+
 type deny_reason =
   | Authorization_uncertain
   | Principal_inactive of party
@@ -71,9 +80,12 @@ type deny_reason =
   | Executor_grant_not_current of grant_defect
   | Runtime_unavailable of resource_defect
   | Provider_account_unavailable of resource_defect
-  | Runtime_out_of_scope
-  | Channel_out_of_scope
-  | Effects_out_of_scope of Effect.Set.t
+  | Runtime_out_of_scope of scope_source list
+  | Channel_out_of_scope of scope_source list
+  | Effects_out_of_scope of
+      { missing : Effect.Set.t
+      ; cut_by : scope_source list
+      }
   | Revocation_pending of Subject.t
   | Dependencies_not_cleared
 
@@ -242,7 +254,14 @@ let current_grant facts ~runtime ~runtime_id ~not_current principal =
 
 (* scope_ok, channel_ok, effects_ok. Every source only narrows. [All] is the
    identity of the intersection and never reaches past the grants. *)
-let within_limits ~(request : request) ~policy_scope ~initiator_grant ~executor_grant =
+let within_limits
+    ~(request : request)
+    ~policy_scope
+    ~permission_set_scope
+    ~same_principal
+    ~initiator_grant
+    ~executor_grant
+  =
   let { Execution_context.initiator = _
       ; executor = _
       ; channel
@@ -252,28 +271,71 @@ let within_limits ~(request : request) ~policy_scope ~initiator_grant ~executor_
     =
     request.context
   in
+  let pat_auth_scope = Pat_binding.scope pat_scope in
+  let ps_scope = Option.value permission_set_scope ~default:Authorization_scope.all in
+  let scope_sources =
+    [ Stored_scope, stored_scope
+    ; Policy_scope, policy_scope
+    ; Pat_scope, pat_auth_scope
+    ; Permission_set, ps_scope
+    ]
+  in
   let { Authorization_scope.runtimes; channels; allowed_effects } =
     Authorization_scope.inter
       stored_scope
-      (Authorization_scope.inter policy_scope (Pat_binding.scope pat_scope))
+      (Authorization_scope.inter
+         policy_scope
+         (Authorization_scope.inter pat_auth_scope ps_scope))
   in
   if not (Runtime_scope.mem request.runtime_id runtimes)
-  then Error Runtime_out_of_scope
+  then (
+    let cut_by =
+      List.filter_map
+        (fun (source, (s : Authorization_scope.t)) ->
+          if Runtime_scope.mem request.runtime_id s.runtimes then None else Some source)
+        scope_sources
+    in
+    Error (Runtime_out_of_scope cut_by))
   else if not (Channel_scope.mem channel channels)
-  then Error Channel_out_of_scope
+  then (
+    let cut_by =
+      List.filter_map
+        (fun (source, (s : Authorization_scope.t)) ->
+          if Channel_scope.mem channel s.channels then None else Some source)
+        scope_sources
+    in
+    Error (Channel_out_of_scope cut_by))
   else (
     let grant_effects (grant : Runtime_grant.t) = Effect_scope.only grant.allowed_effects in
+    let initiator_effects = grant_effects initiator_grant in
+    let executor_effects = grant_effects executor_grant in
     let permitted =
       Effect_scope.inter
         allowed_effects
-        (Effect_scope.inter (grant_effects initiator_grant) (grant_effects executor_grant))
+        (Effect_scope.inter initiator_effects executor_effects)
     in
     let uncovered =
       Effect_scope.uncovered permitted (Effect_request.to_set request.requested)
     in
     if Effect.Set.is_empty uncovered
     then Ok ()
-    else Error (Effects_out_of_scope uncovered))
+    else (
+      let effect_sources =
+        List.map
+          (fun (source, (s : Authorization_scope.t)) -> source, s.allowed_effects)
+          scope_sources
+        @ [ Initiator_grant, initiator_effects ]
+        @ if same_principal then [] else [ Executor_grant, executor_effects ]
+      in
+      let cut_by =
+        List.filter_map
+          (fun (source, effects) ->
+            if Effect.Set.is_empty (Effect_scope.uncovered effects uncovered)
+            then None
+            else Some source)
+          effect_sources
+      in
+      Error (Effects_out_of_scope { missing = uncovered; cut_by })))
 ;;
 
 (* not revocation_pending(subject), for every subject the request stands on. *)
@@ -350,7 +412,18 @@ let evaluate facts (request : request) =
   in
   let* () = for_each owners (principal_active facts) in
   let* () = for_each owners (membership_current facts request.workspace_id) in
-  let* () = within_limits ~request ~policy_scope ~initiator_grant ~executor_grant in
+  let* permission_set_scope =
+    require (facts.initiator_permission_set initiator) ~absent:Authorization_uncertain
+  in
+  let* () =
+    within_limits
+      ~request
+      ~policy_scope
+      ~permission_set_scope
+      ~same_principal
+      ~initiator_grant
+      ~executor_grant
+  in
   let initiator_grant_id = initiator_grant.Runtime_grant.id in
   let executor_grant_id = executor_grant.Runtime_grant.id in
   let* () =
@@ -406,6 +479,20 @@ let resource_defect_to_string = function
   | Resource_purged -> "purged"
 ;;
 
+let scope_source_to_string = function
+  | Stored_scope -> "stored_scope"
+  | Policy_scope -> "policy_scope"
+  | Pat_scope -> "pat_scope"
+  | Permission_set -> "permission_set"
+  | Initiator_grant -> "initiator_grant"
+  | Executor_grant -> "executor_grant"
+;;
+
+let sources_suffix = function
+  | [] -> ""
+  | sources -> ":" ^ String.concat "," (List.map scope_source_to_string sources)
+;;
+
 let deny_reason_to_string = function
   | Authorization_uncertain -> "authorization_uncertain"
   | Principal_inactive party -> "principal_inactive:" ^ party_to_string party
@@ -421,11 +508,12 @@ let deny_reason_to_string = function
   | Runtime_unavailable defect -> "runtime_unavailable:" ^ resource_defect_to_string defect
   | Provider_account_unavailable defect ->
     "provider_account_unavailable:" ^ resource_defect_to_string defect
-  | Runtime_out_of_scope -> "runtime_out_of_scope"
-  | Channel_out_of_scope -> "channel_out_of_scope"
-  | Effects_out_of_scope effects ->
+  | Runtime_out_of_scope cut_by -> "runtime_out_of_scope" ^ sources_suffix cut_by
+  | Channel_out_of_scope cut_by -> "channel_out_of_scope" ^ sources_suffix cut_by
+  | Effects_out_of_scope { missing; cut_by } ->
     "effects_out_of_scope:"
-    ^ String.concat "," (List.map Effect.to_string (Effect.Set.elements effects))
+    ^ String.concat "," (List.map Effect.to_string (Effect.Set.elements missing))
+    ^ sources_suffix cut_by
   | Revocation_pending subject -> "revocation_pending:" ^ Subject.to_string subject
   | Dependencies_not_cleared -> "dependencies_not_cleared"
 ;;

@@ -93,6 +93,25 @@ let self_grant (state : Authz_state.t) principal runtime_id =
     -> D.Absent
 ;;
 
+(* The permission-set scope of [principal] while their stored role is Member
+   (RFC a-person-is-narrowed-inside-their-role 2.2 and 2.3). An Admin holding a
+   dormant set, a Player, a service, and an unattached Member are unnarrowed. *)
+let initiator_permission_set (state : Authz_state.t) = function
+  | Principal.Service (_ : Service_id.t) -> D.Found None
+  | Principal.Human user_id ->
+    if Ps.has_admin_assignment state.principals user_id
+       || Ps.has_player_assignment state.principals user_id
+    then D.Found None
+    else (
+      match Authz_permission_set_state.held_by state.permission_sets user_id with
+      | None -> D.Found None
+      | Some permission_set_id ->
+        (match Authz_permission_set_state.find state.permission_sets permission_set_id with
+         | Some { Authz_permission_set_state.definition; created_at_ms = _; revised_at_ms = _ } ->
+           D.Found (Some (Authz_permission_set_event.authorization_scope definition.scope))
+         | None -> D.Unreadable))
+;;
+
 let facts (state : Authz_state.t) ~(keeper : Ks.keeper) ~now =
   let owner = Principal.Human keeper.Ks.owner in
   { D.now
@@ -115,6 +134,7 @@ let facts (state : Authz_state.t) ~(keeper : Ks.keeper) ~now =
   ; runtime = runtime_row state
   ; provider_account = provider_account state
   ; grant = self_grant state
+  ; initiator_permission_set = initiator_permission_set state
   ; revocation = (fun subject -> D.Found (Authz_state.revocation state subject))
   ; dependencies = (fun (_ : D.Chain.t) -> D.Found Dependency_state.Cleared)
   }

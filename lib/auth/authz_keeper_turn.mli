@@ -42,6 +42,10 @@
       operation) was admitted. It defaults to {!Authorization_scope.all} for
       direct non-queued turns and narrows queued turns without re-checking the
       originating PAT.
+    - [initiator_permission_set]: the scope of the permission set attached to
+      the owner while their stored role is Member (RFC
+      a-person-is-narrowed-inside-their-role 2.2 and 2.3). [Found None] for an
+      Admin, Player, service, or unattached Member.
 
     {b One snapshot.} The facts and the gate read one snapshot, the one the
     caller took with {!Authz_zone.read}, so no record separates what they

@@ -131,9 +131,17 @@ type undeclared_keys =
   | Refused
   | Admitted
 
-let undeclared_keys_of_flag = function
-  | true -> Admitted
-  | false -> Refused
+(* The flag can only open an object. Closed is what an absent flag means, so
+   [false] would be a second way to write the default; the loader refuses it
+   and a closed object is always written the same way. *)
+let admitted_of_flag ~context = function
+  | true -> Ok Admitted
+  | false ->
+    Error
+      (sprintf
+         "%s = false is refused: an object that declares params is closed \
+          without it; remove the line"
+         context)
 ;;
 
 let undeclared_keys_json = function
@@ -149,7 +157,7 @@ let undeclared_keys_of_pairs ~key_context pairs =
   | None -> Ok Refused
   | Some value ->
     let* flag = as_bool ~context:key_context value in
-    Ok (undeclared_keys_of_flag flag)
+    admitted_of_flag ~context:key_context flag
 ;;
 
 (* A nested object or an array element that declares [params] is closed the
@@ -358,15 +366,16 @@ and typed_schema_json ~context pairs =
       let* v = as_bool ~context:key_context value in
       Ok (Some ("uniqueItems", `Bool v))
     | "additional_properties" ->
-      (* JSON Schema lets this be a boolean or a schema. [false] closes the
-         object; a schema says what an undeclared key must look like, which is
-         how tool_execute's [env] admits any name and demands a string value.
-         Only the value type is read here -- a nested [params] would be a
-         different key. *)
+      (* JSON Schema lets this be a boolean or a schema. [true] opens the
+         object and [false] is refused (see [admitted_of_flag]); a schema says
+         what an undeclared key must look like, which is how tool_execute's
+         [env] admits any name and demands a string value. Only the value type
+         is read here -- a nested [params] would be a different key. *)
       let* () = only_for ~context:key_context ~declared Ptype_object in
       (match value with
        | Otoml.TomlBoolean flag ->
-         Ok (Some ("additionalProperties", undeclared_keys_json (undeclared_keys_of_flag flag)))
+         let* undeclared_keys = admitted_of_flag ~context:key_context flag in
+         Ok (Some ("additionalProperties", undeclared_keys_json undeclared_keys))
        | Otoml.TomlTable _ | Otoml.TomlInlineTable _ ->
          let* pairs = as_table_pairs ~context:key_context value in
          let* declared_type =
@@ -510,15 +519,16 @@ and items_json ~context pairs =
       let* v = as_provider_portable_pattern ~context:key_context value in
       Ok (Some ("pattern", `String v))
     | "additional_properties" ->
-      (* JSON Schema lets this be a boolean or a schema. [false] closes the
-         object; a schema says what an undeclared key must look like, which is
-         how tool_execute's [env] admits any name and demands a string value.
-         Only the value type is read here -- a nested [params] would be a
-         different key. *)
+      (* JSON Schema lets this be a boolean or a schema. [true] opens the
+         object and [false] is refused (see [admitted_of_flag]); a schema says
+         what an undeclared key must look like, which is how tool_execute's
+         [env] admits any name and demands a string value. Only the value type
+         is read here -- a nested [params] would be a different key. *)
       let* () = only_for ~context:key_context ~declared Ptype_object in
       (match value with
        | Otoml.TomlBoolean flag ->
-         Ok (Some ("additionalProperties", undeclared_keys_json (undeclared_keys_of_flag flag)))
+         let* undeclared_keys = admitted_of_flag ~context:key_context flag in
+         Ok (Some ("additionalProperties", undeclared_keys_json undeclared_keys))
        | Otoml.TomlTable _ | Otoml.TomlInlineTable _ ->
          let* pairs = as_table_pairs ~context:key_context value in
          let* declared_type =

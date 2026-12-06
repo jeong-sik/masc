@@ -1040,8 +1040,7 @@ let test_unknown_payload_kind_is_rejected_by_the_validator () =
    and then dropped by the consumer, which is how a live schedule ended up
    carrying a channel_id no dispatch ever saw (#25689). The body is now built
    by the runtime from declared arguments, so the same key arrives as an
-   undeclared argument and the tool's own [additional_properties = false] is
-   what refuses it.
+   undeclared argument and the tool's closed declaration is what refuses it.
 
    Checked through [Tool_input_validation] rather than [Tool_schedule.dispatch]
    because that is where the refusal happens on every path a caller can reach:

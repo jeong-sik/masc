@@ -708,6 +708,40 @@
   white-space: nowrap;
 }
 
+.kpt-wire-placement {
+  display: grid;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+  border-bottom: 1px solid var(--line-1);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.kpt-wire-placement p,
+.kpt-wire-row-number {
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.kpt-wire-placement p {
+  margin: 0;
+}
+
+.kpt-wire-row,
+.kpt-wire-row-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.kpt-wire-row {
+  column-gap: var(--sp-3);
+}
+
+.kpt-wire-row-sources button {
+  min-inline-size: 44px;
+}
+
 .kpt-provider-parts .kpt-pre {
   max-height: min(42dvh, 22rem);
   margin: var(--sp-1) 0 var(--sp-2);

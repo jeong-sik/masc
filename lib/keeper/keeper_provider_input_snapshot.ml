@@ -276,6 +276,39 @@ let world_recall_to_json ~index_key ~index ~include_details recall =
     ]
 ;;
 
+let message_rows_match_archive ~message_count
+    ({ input_message_count; source_indices_by_wire_row } :
+      Llm_provider.Request_wire_observer.message_rows) =
+  let rec check_rows previous = function
+    | [] -> true
+    | [] :: _ -> false
+    | (source :: group) :: rows -> check_source previous source group rows
+  and check_source previous source group rows =
+    source > previous && source < message_count
+    && (match group with
+        | [] -> check_rows source rows
+        | next :: rest -> check_source source next rest rows)
+  in
+  input_message_count = message_count && check_rows (-1) source_indices_by_wire_row
+;;
+
+let save_reply_message_rows ~config ~keeper ~capture ~captured_at ~message_count
+    (wire : Llm_provider.Request_wire_observer.observation) =
+  match wire.message_rows with
+  | Some rows when message_rows_match_archive ~message_count rows ->
+    let contents =
+      `Assoc
+        [ "reply_capture_id", Keeper_reply_capture.id_to_json capture
+        ; "body_sha256", `String wire.body_sha256
+        ; "message_rows",
+          Llm_provider.Request_wire_observer.message_rows_to_yojson rows
+        ]
+    in
+    let store = Keeper_types_support.keeper_provider_input_message_rows_store config keeper in
+    Dated_jsonl.append_at store ~ts:captured_at contents
+  | None | Some _ -> ()
+;;
+
 let to_json snapshot =
   let ordinary =
     match snapshot.automatic_memory_digest with
@@ -307,8 +340,6 @@ let to_json snapshot =
     ; "runtime_profile", `String snapshot.runtime_profile
     ; "captured_at", `Float snapshot.captured_at
     ; ( "wire"
-      (* Serializer-local positions still need an exact binding to these
-         archived message rows. Keep the existing on-disk wire schema. *)
       , Llm_provider.Request_wire_observer.observation_to_yojson
           { snapshot.wire with message_rows = None } )
     ; ( "reply_request_node_id"
@@ -921,10 +952,14 @@ let write_best_effort
       ; tool_schemas
       }
     in
-    Dated_jsonl.append_notifying_commit
+    Dated_jsonl.append_notifying_commit ~ts:snapshot.captured_at
       (Keeper_types_support.keeper_provider_input_store config keeper)
       (to_json snapshot)
-      ~on_committed:(fun () -> committed_reply := reply_capture_id)
+      ~on_committed:(fun () -> committed_reply := reply_capture_id);
+    Option.iter (fun capture ->
+      save_reply_message_rows ~config ~keeper ~capture ~captured_at:snapshot.captured_at
+        ~message_count:(List.length messages) wire)
+      reply_capture_id
   in
   match write () with
   | () -> !committed_reply
@@ -1075,6 +1110,35 @@ let read_reply_manifest ~config ~keeper ~turn_ref ~id =
   manifest_of_snapshot snapshot
 ;;
 
+let read_reply_message_rows ~config manifest =
+  let snapshot = manifest.mf_snapshot in
+  Option.bind snapshot.reply_capture_id (fun capture ->
+    let store =
+      Keeper_types_support.keeper_provider_input_message_rows_store config snapshot.keeper
+    in
+    let capture_json = Keeper_reply_capture.id_to_json capture in
+    let find = function
+      | Dated_jsonl.Parsed (`Assoc fields)
+        when List.assoc_opt "reply_capture_id" fields = Some capture_json ->
+        let rows =
+          if exact_fields [ "reply_capture_id"; "body_sha256"; "message_rows" ] fields
+             && List.assoc_opt "body_sha256" fields = Some (`String snapshot.wire.body_sha256)
+          then Option.bind (List.assoc_opt "message_rows" fields) (fun json ->
+            match Llm_provider.Request_wire_observer.message_rows_of_yojson json with
+            | Ok rows when message_rows_match_archive ~message_count:(List.length snapshot.messages) rows ->
+              Some rows
+            | Ok _ | Error _ -> None)
+          else None
+        in
+        Some rows
+      | Dated_jsonl.Parsed _ | Dated_jsonl.Malformed_json _ -> None
+    in
+    match Dated_jsonl.find_latest_entry_on_day_result store ~ts:snapshot.captured_at find with
+    | Ok (Some rows) -> rows
+    | Ok None | Error _ -> None
+    | exception (Invalid_argument _ | Unix.Unix_error _ | Stack_overflow) -> None)
+;;
+
 (* Only a part this row lists is read. The blob store is shared by the whole
    workspace, so a digest alone must not open any blob in it. *)
 let read_snapshot_part ~(config : Workspace.config) ~index snapshot =
@@ -1169,6 +1233,7 @@ let public_wire_to_json
 let manifest_to_json
       ?(include_reply_evidence = false)
       ?(include_message_origin = false)
+      ?wire_message_rows
       manifest
   =
   let snapshot = manifest.mf_snapshot in
@@ -1177,6 +1242,14 @@ let manifest_to_json
     match include_reply_evidence, snapshot.reply_request_node_id with
     | true, Some node_id -> [ "reply_request", `Assoc [ "node_id", `String node_id ] ]
     | false, _ | true, None -> [] in
+  let wire_message_rows =
+    match include_reply_evidence, wire_message_rows with
+    | true, Some (rows : Llm_provider.Request_wire_observer.message_rows) ->
+      [ "wire_message_rows",
+        `List (List.map (fun group -> `List (List.map (fun index -> `Int index) group))
+          rows.source_indices_by_wire_row) ]
+    | false, _ | true, None -> []
+  in
   let automatic =
     match include_reply_evidence, snapshot.automatic_memory_digest with
     | true, Some digest ->
@@ -1206,6 +1279,7 @@ let manifest_to_json
      ; "parts", `List (List.map (part_to_json ~include_message_origin) manifest.mf_parts)
      ]
      @ reply_request
+     @ wire_message_rows
      @ automatic
      @ automatic_world)
 ;;

@@ -2925,6 +2925,10 @@ const replyMessageOriginHeaders = {
   accept: 'application/vnd.masc.reply-message-origin+json, application/json',
 }
 
+const exactReplyManifestHeaders = {
+  Accept: `application/vnd.masc.reply-wire-message-rows+json, ${replyMessageOriginHeaders.accept}`,
+}
+
 export function fetchKeeperReplyEvidenceApi(
   keeper: string,
   replyId: string,
@@ -2933,7 +2937,7 @@ export function fetchKeeperReplyEvidenceApi(
   const query = new URLSearchParams({ reply_id: replyId })
   return apiGet(`/api/v1/keepers/${encodeURIComponent(keeper)}/reply-evidence?${query}`, {
     signal,
-    headers: replyMessageOriginHeaders,
+    headers: exactReplyManifestHeaders,
     decode: raw => {
       const evidence = decodeKeeperReplyEvidence(raw, keeper, replyId)
       if (evidence === null) throw new Error('the request evidence does not match the selected reply')

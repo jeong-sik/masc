@@ -326,8 +326,8 @@ type registry_entry = {
       (** Event Layer queue for incoming stimuli. Independent of
           [fiber_wakeup] (which remains a hint signal). The Policy
           Layer turn must consult this queue at the start of every
-          [emit] tick — see [specs/keeper-state-machine/KeeperEventQueue.tla]
-          and the [TurnDequeue] action. *)
+          [emit] tick — see [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v]
+          and the [Keq_turn_dequeue] action. *)
   event_queue_owner : Keeper_event_queue_persistence.owner_identity;
       (** Durable owner resolved when the registry entry was admitted. *)
   started_at : float;

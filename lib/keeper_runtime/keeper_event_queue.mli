@@ -1,7 +1,7 @@
 (** Event Layer queue for the keeper heartbeat loop.
 
     Models the contract verified in
-    [specs/keeper-state-machine/KeeperEventQueue.tla]: enqueue is a
+    [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v] ([tla_keq_step]): enqueue is a
     side-effect-free Event Layer operation, the Policy Layer drains
     pending stimuli once it gets a turn, and dedup/urgency are
     bookkeeping concerns that never delay an [enqueue].
@@ -466,7 +466,8 @@ val to_list : t -> stimulus list
 val dequeue : t -> (stimulus * t) option
 (** [dequeue q] removes and returns the front of [q], or [None] when
     empty. The Policy Layer must call this at the start of every
-    [emit] turn to honour the KeeperEventQueue [TurnDequeue] action. *)
+    [emit] turn to honour the [Keq_turn_dequeue] step in
+    [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v]. *)
 
 val contains : t -> stimulus -> bool
 (** [contains q s] is [true] when some stimulus already in [q] compares equal

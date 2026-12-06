@@ -18,3 +18,5 @@ Print Assumptions tla_owner_operation_safety_invariants.
 Print Assumptions bug_start_uses_stale_prepared_input_refuted.
 Print Assumptions bug_fifo_inversion_and_double_start_refuted.
 Print Assumptions koo_composite_reachability_guards.
+Print Assumptions tla_koo_fleet_safety_invariants.
+Print Assumptions tla_koo_fleet_cross_keeper_independence.

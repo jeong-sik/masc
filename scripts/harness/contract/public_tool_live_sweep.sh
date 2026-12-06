@@ -285,7 +285,6 @@ r_curation_submit="$(
         summary:"Public tool sweep curation snapshot",
         ordering:[$post_id],
         highlights:[$post_id],
-        health_score:0.5,
         rationale:"Contract harness verifies public curation submit routing.",
         provenance:{source:"public_tool_live_sweep"}
       }'

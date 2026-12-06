@@ -90,9 +90,8 @@ votes or assign verifier authority.
 Board views render exact source ordering such as recent, updated, discussed,
 or voted. Delete receipts distinguish full durable persistence from in-memory
 mutation with a pending snapshot rewrite (`persisted` vs pending snapshot error
-receipts). Semantic recommendations come from a separately persisted configured
-LLM curation snapshot. Karma, flair, reputation, hot/trending formulas, and
-author-status inference are not dashboard contracts.
+receipts). Karma, flair, reputation, hot/trending formulas, and author-status
+inference are not dashboard contracts.
 
 The Turn Inspector links producer-recorded Board comment and reaction facts
 through the selected Keeper, trace, turn and unique execution identity. It

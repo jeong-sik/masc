@@ -14,7 +14,7 @@ defer_loading = true
 [keeper_projection]
 description = """
 Read the latest AI curation snapshot for the board, including summary, \
-recommended ordering, highlights, tag suggestions, answer matches, health \
-score, rationale, and provenance. Reading this snapshot requires operator access. \
+recommended ordering, highlights, tag suggestions, answer matches, \
+rationale, and provenance. Reading this snapshot requires operator access. \
 An unauthorized read returns permission_denied."""
 additional_properties = false

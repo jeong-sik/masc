@@ -375,11 +375,15 @@ AI curation은 board post/comment/vote mutation과 분리된 projection 계약�
 
 | Field | 의미 |
 |-------|------|
+| `id` | 서버가 만든 snapshot id. `cu-`로 시작한다 |
+| `generated_at` | 서버가 snapshot을 받은 시각(Unix 초) |
+| `submitted_by` | 제출한 이름. 비어 있으면 제출을 거절한다 |
 | `summary` | 현재 board window의 TL;DR |
 | `ordering` | 추천 읽기 순서의 post id 목록 |
 | `highlights` | 특히 중요하게 표시할 post id 목록 |
 | `tag_suggestions` | post별 추천 태그와 근거 |
 | `answer_matches` | 질문 post와 후보 답변 post의 매칭, score, 근거 |
+| `rationale` | snapshot 전체의 근거. 비어 있으면 제출을 거절한다 |
 | `provenance` | model, prompt/run id, source window 등 감사 가능한 메타데이터 |
 
 Board curation output never changes Keeper cadence, priority, lifecycle, or
@@ -391,6 +395,7 @@ authorization. It is model-authored projection data with provenance only.
 2. Empty snapshot은 JSON `null`로 반환한다.
 3. Snapshot은 operator-auditable provenance를 포함할 수 있어야 한다.
 4. Summary/tag/match fields는 missing 시 empty/null로 안전하게 normalize한다.
+5. 서버는 마지막 snapshot 하나만 메모리에 둔다. 서버를 다시 시작하면 읽기 결과가 `null`이다.
 
 ---
 

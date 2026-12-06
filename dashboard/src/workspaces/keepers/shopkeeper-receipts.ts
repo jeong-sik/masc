@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact'
 import { html } from 'htm/preact'
 import { useCallback, useEffect, useId, useState } from 'preact/hooks'
 import { authSession, sessionEpoch } from '../../core/auth'
@@ -26,25 +27,59 @@ const REACTIONS = {
 
 const printedDate = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'long', timeZone: 'UTC' })
 
-export function ShopkeeperPortrait({ keeper }: { readonly keeper: Buyer }) {
-  if (!canAccessKeeperPrivateContent(keeper.ownership, authSession.value)) {
-    return html`<img class="kp-shopkeeper-wall" src=${shopPortrait} alt="Candle 상점 주인의 초상화" />`
-  }
-  return html`<${ReceiptDrawer} key=${JSON.stringify([sessionEpoch.value, keeper.name, keeperOwnershipKey(keeper.ownership)])}
-    keeper=${keeper} />`
+// He sells what he once wore; each receipt prints the gesture he makes
+// toward the place the sold piece used to sit (REACTIONS above).
+const PROFILE = [
+  '진열대의 장신구는 모두 그가 한때 걸치던 것이다.',
+  '하나를 내줄 때마다 그 자리가 허전한 듯 손을 댄다. 영수증에는 그 몸짓이 찍힌다.',
+  '늘 반쯤 졸고 있지만 장부는 한 줄도 고치지 않는다. 지난 거래는 서랍에 그대로 남는다.',
+] as const
+
+interface ShopkeeperProps {
+  readonly keeper: Buyer
+  /** The shop's own facts, shown under the counter. */
+  readonly children?: ComponentChildren
+}
+
+/** The shop counter: his portrait on the wall, the receipt drawer under it, his story beside it. */
+export function ShopkeeperPortrait({ keeper, children }: ShopkeeperProps) {
+  return html`<div class="kp-shopkeeper">
+    ${canAccessKeeperPrivateContent(keeper.ownership, authSession.value)
+      ? html`<${ReceiptDrawer} key=${JSON.stringify([sessionEpoch.value, keeper.name, keeperOwnershipKey(keeper.ownership)])}
+          keeper=${keeper} />`
+      : html`<div class="kp-shopkeeper-counter">
+          <figure class="kp-shopkeeper-wall"><${HungPortrait} alt="Candle 상점 주인의 초상화" /></figure>
+          <${Profile} />
+        </div>`}
+    ${children}
+  </div>`
+}
+
+function HungPortrait({ alt }: { readonly alt: string }) {
+  return html`<span class="kp-shopkeeper-frame"><img src=${shopPortrait} alt=${alt} /></span>`
+}
+
+function Profile() {
+  return html`<section class="kp-shopkeeper-profile" aria-label="상점 주인 소개">
+    <header><small>상점 주인</small><h4>잠든 상인</h4></header>
+    ${PROFILE.map(line => html`<p key=${line}>${line}</p>`)}
+  </section>`
 }
 
 function ReceiptDrawer({ keeper }: { readonly keeper: Buyer }) {
   const [open, setOpen] = useState(false)
   const id = useId()
-  return html`<div class="kp-shopkeeper">
-    <button type="button" class="kp-shopkeeper-trigger" aria-expanded=${open} aria-controls=${id}
-      onClick=${() => setOpen(!open)}>
-      <img class="kp-shopkeeper-wall" src=${shopPortrait} alt="" />
-      <span><strong>상점 주인</strong><small>${open ? '영수증 서랍 닫기' : '영수증 서랍 열기'}</small></span>
-    </button>
-    <div id=${id}>${open && html`<${ReceiptBook} keeper=${keeper} />`}</div>
-  </div>`
+  // The portrait inside the button is decorative; the drawer front names it.
+  return html`
+    <div class="kp-shopkeeper-counter">
+      <button type="button" class="kp-shopkeeper-wall" aria-expanded=${open} aria-controls=${id}
+        onClick=${() => setOpen(!open)}>
+        <${HungPortrait} alt="" />
+        <span class="kp-shopkeeper-drawer">${open ? '영수증 서랍 닫기' : '영수증 서랍 열기'}</span>
+      </button>
+      <${Profile} />
+    </div>
+    <div id=${id}>${open && html`<${ReceiptBook} keeper=${keeper} />`}</div>`
 }
 
 function ReceiptBook({ keeper }: { readonly keeper: Buyer }) {

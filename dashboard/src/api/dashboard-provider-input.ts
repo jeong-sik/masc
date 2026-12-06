@@ -108,7 +108,7 @@ function memoryDigestToken(value: unknown): value is string {
   return typeof value === 'string' && /^sha256:[0-9a-f]{64}$/.test(value)
 }
 
-const WORLD_FACT_ID = /^(?:wf-[0-9a-f]{24}|wf_syn_[0-9a-f]{16})$/
+const WORLD_FACT_ID = /^wf-[0-9a-f]{24}$/
 
 export function decodeCapturedWorldFactVersion(raw: unknown): CapturedWorldFactVersion | null {
   if (!isRecord(raw) || typeof raw.fact_id !== 'string' || !WORLD_FACT_ID.test(raw.fact_id)) return null

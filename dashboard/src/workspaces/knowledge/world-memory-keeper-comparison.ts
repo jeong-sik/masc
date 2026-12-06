@@ -41,7 +41,9 @@ function ClaimCard({ claim, pair, selectedClaimId, onOpenClaim }: {
   readonly onOpenClaim: (claimId: string) => void
 }) {
   if (!claim) return null
-  const proposer = claim.provenance?.kind === 'proposed_by' ? asNonEmptyString(claim.provenance.keeperId) : null
+  const provenance = claim.provenance
+  const proposals = !provenance ? [] : provenance.kind === 'proposed_by' ? [provenance] : provenance.proposals
+  const proposers = new Set(proposals.map((proposal) => asNonEmptyString(proposal.keeperId)))
   const contributors = new Set(claim.supportingKeepers.map(asNonEmptyString))
   return html`
     <button type="button" class="wk-comparison-claim" aria-current=${claim.claimId === selectedClaimId ? 'true' : undefined}
@@ -50,7 +52,7 @@ function ClaimCard({ claim, pair, selectedClaimId, onOpenClaim }: {
       <strong>${claim.claim}</strong>
       <span class="wk-comparison-roles">
         ${pair.map((keeper) => {
-          const proposed = keeper === proposer
+          const proposed = proposers.has(keeper)
           if (!proposed && !contributors.has(keeper)) return null
           return html`<span key=${keeper} class="wk-comparison-role">
             <${KeeperBadge} id=${keeper} size="sm" />

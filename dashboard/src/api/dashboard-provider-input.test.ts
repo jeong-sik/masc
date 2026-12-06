@@ -188,7 +188,7 @@ describe('keeper provider input', () => {
   it('decodes only ordered identity rows on a bound World recall input part', () => {
     const reply_request = { node_id: 'request-3' }
     const facts = [
-      { fact_id: 'wf_syn_' + 'f'.repeat(16), revision: 3, updated_seq: 89 },
+      { fact_id: 'wf-' + 'f'.repeat(24), revision: 3, updated_seq: 89 },
       { fact_id: 'wf-' + 'b'.repeat(24), revision: 5, updated_seq: 120 },
     ]
     const recall = { part_index: 1, facts }

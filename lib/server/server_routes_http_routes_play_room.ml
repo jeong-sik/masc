@@ -22,12 +22,14 @@ let before request =
 let read ~base_path request =
   Result.bind (before request) (fun before ->
     Play_room.read ~base_path ~now:(Time_compat.now ()) ~before)
-let perform ~base_path ~who ~role body =
+let perform ~base_path ~who ~role ?(narrowing = Auth.Unnarrowed) body =
   let action =
     try Play_room.parse_action (Yojson.Safe.from_string body)
     with Yojson.Json_error _ -> Error (Play_room.Invalid_request "body must be JSON")
   in
-  Result.bind action (Server_play_room_events.perform_http ~base_path ~agent_name:who ~role)
+  Result.bind
+    action
+    (Server_play_room_events.perform_http ~base_path ~agent_name:who ~role ~narrowing)
 
 let role_of_caller () =
   match request_credential_standing () with
@@ -35,14 +37,20 @@ let role_of_caller () =
   | Agent_credential -> Masc_domain.Worker
   | Player_credential | No_credential -> Masc_domain.Player
 
-let perform_bound ~config ~who ~role body =
+let narrowing_of_caller () =
+  match Server_auth_context.current () with
+  | Some { Server_auth_context.caller; _ } -> caller.Auth_gate.narrowing
+  | None -> Auth.Unnarrowed
+
+let perform_bound ~config ~who ~role ?(narrowing = Auth.Unnarrowed) body =
   match Yojson.Safe.from_string body with
   | exception Yojson.Json_error _ ->
     response ~viewer:who (Error (Play_room.Invalid_request "body must be JSON"))
   | json ->
     match Workspace.validate_expected_workspace ~config json with
     | Error error -> Server_refusal.expected_workspace_error error
-    | Ok args -> perform ~base_path:config.Workspace.base_path ~who ~role (Yojson.Safe.to_string args)
+    | Ok args ->
+        perform ~base_path:config.Workspace.base_path ~who ~role ~narrowing (Yojson.Safe.to_string args)
         |> response ~viewer:who
 let add_routes router =
   router
@@ -52,6 +60,7 @@ let add_routes router =
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanPlayMachine) path (fun state name request reqd ->
       let config = Mcp_server.workspace_config state in
       let role = role_of_caller () in
+      let narrowing = narrowing_of_caller () in
       Http.Request.read_body_async reqd (fun body ->
-        let status, json = perform_bound ~config ~who:name ~role body in
+        let status, json = perform_bound ~config ~who:name ~role ~narrowing body in
         respond_json_value_with_cors ~status request reqd json))

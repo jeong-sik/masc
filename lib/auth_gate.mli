@@ -56,6 +56,9 @@ type authenticated =
   ; pat_binding : Authz_types.Pat_binding.t
         (** [Not_pat] but for a PAT: {!Authz_decision} reads it (design 5.3). *)
   ; role : Masc_domain.agent_role  (** [Admin], [Worker], or [Player]. *)
+  ; narrowing : Auth.permission_narrowing
+        (** Permission-set narrowing computed from the same snapshot
+            (RFC a-person-is-narrowed-inside-their-role 2.3). *)
   }
 
 type allowed =
@@ -77,6 +80,11 @@ type reason =
   | Service_credential_refused of Authz_service_credential.refusal
   | Player_credential_refused of Authz_player_credential.refusal
   | Permission_denied of Masc_domain.permission  (** The role does not hold it. *)
+  | Permission_set_lacks of
+      { permission : Masc_domain.permission
+      ; permission_set_name : string
+      }
+      (** The role holds [permission], but the attached permission set omits it. *)
   | Pat_admin_permission of Masc_domain.permission
   | Pat_scope_lacks of
       { permission : Masc_domain.permission

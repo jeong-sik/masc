@@ -19,9 +19,21 @@ let perform_action_with = ref Play_room.perform_with_change
 
 let key ~base_path ~agent_name ~play_client = base_path, agent_name, play_client
 
-let permitted role =
-  if !permission role Masc_domain.CanPlayMachine then Ok ()
-  else Error (Play_room.Invalid_request "play room presence is not permitted")
+let permitted ~role ~narrowing =
+  if not (!permission role Masc_domain.CanPlayMachine) then
+    Error (Play_room.Invalid_request "play room presence is not permitted")
+  else
+    match Auth.check_permission ~role ~narrowing ~permission:Masc_domain.CanPlayMachine with
+    | Auth.Permission_allowed -> Ok ()
+    | Auth.Permission_outside_role ->
+      Error (Play_room.Invalid_request "play room presence is not permitted")
+    | Auth.Permission_outside_set { name } ->
+      Error
+        (Play_room.Invalid_request
+           (Printf.sprintf
+              "play room presence is not permitted (permission set %s lacks %s)"
+              name
+              (Masc_domain.permission_to_string Masc_domain.CanPlayMachine)))
 
 (* Participant is the lesser of the two speakers. *)
 let speaker_of_role = function
@@ -57,8 +69,8 @@ let finish result =
     announce_change change;
     snapshot) result
 
-let connect ~base_path ~agent_name ~role ~scope ~sse_client_id =
-  let* () = permitted role in
+let connect ~base_path ~agent_name ~role ~narrowing ~scope ~sse_client_id =
+  let* () = permitted ~role ~narrowing in
   let* action = presence_action Play_room.Join scope in
   let speaker = speaker_of_role role in
   let key = key ~base_path ~agent_name ~play_client:scope.play_client in
@@ -75,8 +87,8 @@ let connect ~base_path ~agent_name ~role ~scope ~sse_client_id =
     announce_change change;
     outcome)
 
-let renew ~base_path ~agent_name ~role ~scope ~sse_client_id =
-  let* () = permitted role in
+let renew ~base_path ~agent_name ~role ~narrowing ~scope ~sse_client_id =
+  let* () = permitted ~role ~narrowing in
   let speaker = speaker_of_role role in
   let key = key ~base_path ~agent_name ~play_client:scope.play_client in
   with_lease_lock (fun () ->
@@ -93,8 +105,8 @@ let renew ~base_path ~agent_name ~role ~scope ~sse_client_id =
     announce_change change;
     ())
 
-let disconnect ~base_path ~agent_name ~role ~scope ~sse_client_id =
-  let* () = permitted role in
+let disconnect ~base_path ~agent_name ~role ~narrowing ~scope ~sse_client_id =
+  let* () = permitted ~role ~narrowing in
   let speaker = speaker_of_role role in
   let key = key ~base_path ~agent_name ~play_client:scope.play_client in
   let result = Eio.Cancel.protect (fun () ->
@@ -128,8 +140,8 @@ let perform_with_change ~base_path ~who ~speaker action =
          | Play_room.Join | Play_room.Leave ->
            perform_action ~base_path ~agent_name:who ~speaker action))
 
-let perform_http ~base_path ~agent_name ~role action =
-  let* () = permitted role in
+let perform_http ~base_path ~agent_name ~role ?(narrowing = Auth.Unnarrowed) action =
+  let* () = permitted ~role ~narrowing in
   perform_with_change ~base_path ~who:agent_name ~speaker:Play_room.Participant action
   |> finish
 

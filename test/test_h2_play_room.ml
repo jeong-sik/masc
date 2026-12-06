@@ -98,7 +98,7 @@ let test_room_routes () = with_gateway (fun ~base_path ~token client ->
   check string "body preserved" "hello from H2" message.text;
   let scope = { Server_play_room_events.play_client = "tab-a"; machine = Masc.Machine_lane.Dos } in
   (match Server_play_room_events.connect ~base_path ~agent_name:"guest" ~role:Masc_domain.Player
-    ~scope ~sse_client_id:91 with
+    ~narrowing:Auth.Unnarrowed ~scope ~sse_client_id:91 with
    | Ok _ -> ()
    | Error error -> fail (Masc.Play_room.error_message error));
   let join_body = {|{"action":"join","client_id":"tab-a","machine":"dos"}|} in
@@ -116,7 +116,7 @@ let test_room_routes () = with_gateway (fun ~base_path ~token client ->
      | Ok (_, snapshot) -> List.length snapshot.members
      | Error detail -> fail detail);
   (match Server_play_room_events.disconnect ~base_path ~agent_name:"guest" ~role:Masc_domain.Player
-    ~scope ~sse_client_id:91 with
+    ~narrowing:Auth.Unnarrowed ~scope ~sse_client_id:91 with
    | Ok _ -> ()
    | Error error -> fail (Masc.Play_room.error_message error));
   let status, json = request ~token ~meth:`POST ~body:leave_body client path in

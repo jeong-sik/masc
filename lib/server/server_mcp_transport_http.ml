@@ -762,7 +762,8 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
           let disconnect_play () =
             Option.iter (fun (client, scope) ->
               match Server_play_room_events.disconnect ~base_path
-                ~agent_name:client.Sse.agent_name ~role:client.Sse.role ~scope
+                ~agent_name:client.Sse.agent_name ~role:client.Sse.role
+                ~narrowing:principal.Auth.narrowing ~scope
                 ~sse_client_id:client.Sse.id with
               | Ok () -> ()
               | Error error ->
@@ -784,7 +785,8 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
           let renew_play () =
             Option.iter (fun (client, scope) ->
               match Server_play_room_events.renew ~base_path
-                ~agent_name:client.Sse.agent_name ~role:client.Sse.role ~scope
+                ~agent_name:client.Sse.agent_name ~role:client.Sse.role
+                ~narrowing:principal.Auth.narrowing ~scope
                 ~sse_client_id:client.Sse.id with
               | Ok () -> ()
               | Error error ->
@@ -807,7 +809,8 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
             match play with
             | Some scope ->
               (match Server_play_room_events.connect ~base_path
-                ~agent_name:client.Sse.agent_name ~role:client.Sse.role ~scope
+                ~agent_name:client.Sse.agent_name ~role:client.Sse.role
+                ~narrowing:principal.Auth.narrowing ~scope
                 ~sse_client_id:client.Sse.id with
                | Ok Server_play_room_events.Connected ->
                  if Atomic.get disconnected then begin

@@ -529,7 +529,7 @@ let ensure_rng_initialized () =
 let gate_principal ?(role = Masc_domain.Worker)
     ?(pat_binding = Authz_types.Pat_binding.Not_pat) agent_name =
   Auth.request_principal_of_auth_gate ~agent_name ~role ~pat_binding
-    ~binding_id:("test-binding:" ^ agent_name)
+    ~narrowing:Auth.Unnarrowed ~binding_id:("test-binding:" ^ agent_name)
 
 (** The credential the gate admits for [agent_name] holding [role] (a Worker
     unless named), as the transport hands it to {!Masc.Sse.register}. *)

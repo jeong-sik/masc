@@ -130,7 +130,7 @@ let test_admin_permissions () =
    PAT binding: the role against the tool's catalog permission. *)
 let authorize_tool ~agent_name ~role ~tool_name =
   Auth.authorize_tool_for_principal ~agent_name ~role
-    ~pat_binding:Authz_types.Pat_binding.Not_pat ~tool_name
+    ~pat_binding:Authz_types.Pat_binding.Not_pat ~narrowing:Auth.Unnarrowed ~tool_name
 
 let test_authorize_unknown_non_masc_tool_denied () =
   let before =

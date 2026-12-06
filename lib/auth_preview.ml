@@ -519,7 +519,9 @@ let identity_provider_members (trusted : Authz_zone.trusted) = function
 
 let whoami trusted ~now_ms request =
   match Auth_gate.decide trusted ~now_ms Route_access.Read_auth request with
-  | Ok (Auth_gate.Authenticated { Auth_gate.principal; binding; role; pat_binding = _ }) ->
+  | Ok
+      (Auth_gate.Authenticated
+         { Auth_gate.principal; binding; role; pat_binding = _; narrowing = _ }) ->
     R.json
       R.Ok_200
       ([ "principal", principal_json principal ]
@@ -546,7 +548,12 @@ let authenticated_human trusted ~now_ms access ~service_refused request =
   | Error reason -> Error (refused reason)
   | Ok
       (Auth_gate.Authenticated
-         { Auth_gate.principal = Principal.Human user_id; pat_binding; binding = _; role = _ }) ->
+         { Auth_gate.principal = Principal.Human user_id
+         ; pat_binding
+         ; binding = _
+         ; role = _
+         ; narrowing = _
+         }) ->
     Ok (user_id, pat_binding)
   | Ok (Auth_gate.Authenticated { Auth_gate.principal = Principal.Service service_id; _ }) ->
     (* [decide] refuses a service on these kinds; were it not to, it still

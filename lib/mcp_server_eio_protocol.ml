@@ -351,9 +351,15 @@ let addon_exports_for_request ~profile ~(bearer : Auth.request_principal) state 
   let config = Mcp_server.workspace_config state in
   let reserved = List.map (fun (schema : Masc_domain.tool_schema) -> schema.name)
       Config.raw_all_tool_schemas in
-  let permitted ~agent_name ~principal ~role ?(pat_binding = Authz_types.Pat_binding.Not_pat) access =
+  let permitted
+      ~agent_name
+      ~principal
+      ~role
+      ?(pat_binding = Authz_types.Pat_binding.Not_pat)
+      ?(narrowing = Auth.Unnarrowed)
+      access =
       let reading = Lane_addon_runtime.tool_export_snapshot ~config ~access ~reserved in
-      (* One role, the one the gate admitted, answers every name below. *)
+      (* One role and permission-set narrowing, from the gate, answer every name below. *)
       (* Retained tool metadata owns known permissions even when execution is
          supplied by an Add-on. Unknown package tools use the generic Lane
          action permission; package-provided annotations grant no role. *)
@@ -368,7 +374,7 @@ let addon_exports_for_request ~profile ~(bearer : Auth.request_principal) state 
         profile_permits
         && Result.is_ok
              (Auth.authorize_tool_for_principal
-                ~agent_name ~role ~pat_binding ~tool_name:permission_tool) in
+                ~agent_name ~role ~pat_binding ~narrowing ~tool_name:permission_tool) in
       let exports = List.filter (fun (export : Lane_addon_runtime.tool_export) ->
         permits export.tool.name) reading.exports in
       (* An installation that cannot serve keeps only the tools this caller
@@ -381,7 +387,7 @@ let addon_exports_for_request ~profile ~(bearer : Auth.request_principal) state 
         permits conflict.name) reading.conflicts in
       access, principal, reserved,
       ({ exports; conflicts; unready } : Lane_addon_runtime.export_snapshot) in
-  let credentialed (credential : Masc_domain.agent_credential) ~role ~pat_binding =
+  let credentialed (credential : Masc_domain.agent_credential) ~role ~pat_binding ~narrowing =
     let access = match credential.role with
       | Masc_domain.Admin -> Lane_addon_sources.Operator_configuration
       | Masc_domain.Worker ->
@@ -393,14 +399,14 @@ let addon_exports_for_request ~profile ~(bearer : Auth.request_principal) state 
       | Lane_addon_sources.Keeper keeper -> Lane_addon_call_context.Keeper keeper
       | Operator_configuration | Unauthenticated ->
           Lane_addon_call_context.Authenticated_agent credential.agent_name in
-    permitted ~agent_name:credential.agent_name ~principal ~role ~pat_binding access in
+    permitted ~agent_name:credential.agent_name ~principal ~role ~pat_binding ~narrowing access in
   match profile with
   | Managed_agent | Operator_remote ->
       (Lane_addon_sources.Unauthenticated, Lane_addon_call_context.Anonymous, reserved,
         ({ exports = []; conflicts = []; unready = [] } : Lane_addon_runtime.export_snapshot))
   | Full | Seat ->
-      let { Auth.credential; role; pat_binding; _ } = bearer in
-      credentialed credential ~role ~pat_binding
+      let { Auth.credential; role; pat_binding; narrowing; _ } = bearer in
+      credentialed credential ~role ~pat_binding ~narrowing
 ;;
 
 (* The worker SDK still models 2025 tool execution hints and a legacy [icon].

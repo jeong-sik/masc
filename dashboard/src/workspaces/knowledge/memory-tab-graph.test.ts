@@ -141,7 +141,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     stubWorldFlowCanvas()
     vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1100)
     vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(600)
-    const prepareGraph = vi.spyOn(graphModel, 'prepareWorldSynthesisGraph')
+    const prepareGraph = vi.spyOn(graphModel, 'prepareWorldRelationGraph')
     const envelope = { schema_version: 1, instance_id: 'test', generated_at_unix: 1000 }
     const change = (id: string, seq: number, claim: string, previous?: string) => ({
       fact_id: id, seq, claim_text: claim, before_text: previous, ts: seq, author_keeper: 'writer',
@@ -1320,7 +1320,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     }
   })
 
-  it('renders World synthesis/conflict graph from additive edges and structured Before/After diff cards', async () => {
+  it('renders World relation/conflict graph from additive edges and structured Before/After diff cards', async () => {
     const exactReads: string[] = []
     let sourceIsPublic = true
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {

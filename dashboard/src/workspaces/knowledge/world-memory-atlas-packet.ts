@@ -1,9 +1,9 @@
 import { isRecord } from '../../components/common/normalize'
 import { placeWorldTerritories } from './memory-dependency-layout'
 import {
-  matchesWorldAtlasEndpoints, prepareWorldAtlasTopology, prepareWorldSynthesisGraph, worldAtlasClaimTitle, worldAtlasGraphNode, worldAtlasSubtitle,
+  matchesWorldAtlasEndpoints, prepareWorldAtlasTopology, prepareWorldRelationGraph, worldAtlasClaimTitle, worldAtlasGraphNode, worldAtlasSubtitle,
   type GraphClusterBox, type GraphEdgePath, type GraphNodeBox,
-  type MemoryGraphLayout, type MemoryGraphStats, type WorldAtlasGeometrySnapshot, type WorldEdgeKind, type WorldSynthesisSnapshot,
+  type MemoryGraphLayout, type MemoryGraphStats, type WorldAtlasGeometrySnapshot, type WorldEdgeKind, type WorldRelationSnapshot,
 } from './memory-graph-model'
 import { WorldAtlasPlacedRelation } from './memory-atlas-relation-path'
 import { indexWorldMemoryBundles, type WorldMemoryBundle, type WorldMemoryBundleIndex } from './world-memory-bundles'
@@ -22,7 +22,7 @@ export interface WorldAtlasJob {
   readonly compact: boolean
 }
 
-export function packWorldAtlasRequest(snapshot: WorldSynthesisSnapshot, compact: boolean): WorldAtlasJob {
+export function packWorldAtlasRequest(snapshot: WorldRelationSnapshot, compact: boolean): WorldAtlasJob {
   const claims = snapshot.claims.map(({ claimId, claim, category }) => ({ claimId, title: worldAtlasClaimTitle(claim), category }))
   const claimOrdinals = new Map(claims.map(({ claimId }, ordinal) => [claimId, ordinal]))
   if (claimOrdinals.size !== claims.length || claimOrdinals.has('')) throw new Error('Atlas claim IDs require unique nonempty ordinals')
@@ -72,7 +72,7 @@ export function buildWorldAtlasPacket(job: WorldAtlasJob): WorldAtlasPacket {
   const snapshot = readWorldAtlasRequest(job)
   const topology = prepareWorldAtlasTopology(snapshot)
   const placed = topology.nodes.length > 0 ? placeWorldTerritories(topology, job.compact) : (() => {
-    const empty = prepareWorldSynthesisGraph({ claims: [], edges: [], activeConflicts: [] }).layout
+    const empty = prepareWorldRelationGraph({ claims: [], edges: [], activeConflicts: [] }).layout
     return { nodes: [], clusters: empty.clusters, width: empty.width, height: empty.height }
   })()
   const claimOrdinals = new Map(snapshot.claims.map(({ claimId }, ordinal) => [claimId, ordinal]))
@@ -113,7 +113,7 @@ export function buildWorldAtlasPacket(job: WorldAtlasJob): WorldAtlasPacket {
   }
 }
 
-export function isWorldAtlasPacket(value: unknown, snapshot: WorldSynthesisSnapshot): value is WorldAtlasPacket {
+export function isWorldAtlasPacket(value: unknown, snapshot: WorldRelationSnapshot): value is WorldAtlasPacket {
   if (!isRecord(value)) return false
   const { width, height, positions, relations, memberships, clusters, bundles, stats } = value
   if (typeof width !== 'number' || !Number.isFinite(width) || width <= 0
@@ -137,7 +137,7 @@ function validBounds(x: number, y: number, w: number, h: number) {
     && x >= 0 && y >= 0 && w > 0 && h > 0
 }
 
-export function unpackWorldAtlasBundles(snapshot: WorldSynthesisSnapshot, packet: WorldAtlasPacket): WorldMemoryBundleIndex {
+export function unpackWorldAtlasBundles(snapshot: WorldRelationSnapshot, packet: WorldAtlasPacket): WorldMemoryBundleIndex {
   const bundleByClaim = new Map<string, string>()
   const bundleIds = new Set<string>()
   for (const bundle of packet.bundles) {
@@ -160,7 +160,7 @@ export function unpackWorldAtlasBundles(snapshot: WorldSynthesisSnapshot, packet
 type AtlasLayoutCaption = Pick<MemoryGraphLayout, 'title' | 'notes'>
 
 export function* hydrateWorldAtlasLayout(
-  snapshot: WorldSynthesisSnapshot, topology: AtlasLayoutCaption, packet: WorldAtlasPacket,
+  snapshot: WorldRelationSnapshot, topology: AtlasLayoutCaption, packet: WorldAtlasPacket,
 ): Generator<undefined, MemoryGraphLayout, undefined> {
   const nodesByClaim = new Array<GraphNodeBox>(snapshot.claims.length)
   const clusterIds = new Set<string>()
@@ -212,7 +212,7 @@ export function* hydrateWorldAtlasLayout(
   }
 }
 
-export function unpackWorldAtlasLayout(snapshot: WorldSynthesisSnapshot, caption: AtlasLayoutCaption, packet: WorldAtlasPacket): MemoryGraphLayout {
+export function unpackWorldAtlasLayout(snapshot: WorldRelationSnapshot, caption: AtlasLayoutCaption, packet: WorldAtlasPacket): MemoryGraphLayout {
   const hydration = hydrateWorldAtlasLayout(snapshot, caption, packet)
   for (;;) {
     const step = hydration.next()

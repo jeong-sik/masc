@@ -1,10 +1,10 @@
 import { expect, it } from 'vitest'
 import { planAtlasEdgeLabels } from './memory-atlas-edge-labels'
-import { buildWorldSynthesisGraphLayout, type GraphEdgePath } from './memory-graph-model'
+import { buildWorldRelationGraphLayout, type GraphEdgePath } from './memory-graph-model'
 import { indexMemoryGraphScene } from './memory-graph-scene'
 
 it('admits only readable selected labels, prioritizing conflict and warning text at shared anchors', () => {
-  const layout = buildWorldSynthesisGraphLayout({
+  const layout = buildWorldRelationGraphLayout({
     claims: [{
       claimId: 'claim', claim: 'A nearby memory', stage: 'canonical', category: 'fact',
       supportingKeepers: [], supportCount: 1, hasSourceBound: false, scope: 'workspace', facets: [], revision: 1,

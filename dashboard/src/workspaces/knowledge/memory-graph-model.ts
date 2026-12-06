@@ -1263,7 +1263,7 @@ export function buildKeeperMergePipelineLayout(input: {
   }
 }
 
-export interface WorldSynthesisSnapshot {
+export interface WorldRelationSnapshot {
   readonly claims: readonly WorldClaimRow[]
   readonly edges: readonly WorldMemoryEdge[]
   readonly activeConflicts: readonly MemoryConflictRow[]
@@ -1302,7 +1302,7 @@ export function worldAtlasGraphNode(c: WorldClaimRow, ordinal: number, cat = nor
   }
 }
 
-function groupWorldSynthesisClaims(claims: readonly WorldClaimRow[]) {
+function groupWorldRelationClaims(claims: readonly WorldClaimRow[]) {
   const grouped = new Map<string, WorldClaimRow[]>()
   for (const claim of claims) {
     const cat = normalizeCategory(claim.category ?? 'fact')
@@ -1318,7 +1318,7 @@ function groupWorldSynthesisClaims(claims: readonly WorldClaimRow[]) {
   })
 }
 
-function layoutWorldSynthesisClaims(groups: ReturnType<typeof groupWorldSynthesisClaims>) {
+function layoutWorldRelationClaims(groups: ReturnType<typeof groupWorldRelationClaims>) {
   const colCount = Math.max(1, Math.min(3, groups.length))
   const clusterW = CARD_W + CLUSTER_PAD_X * 2
   const colHeights = new Array<number>(colCount).fill(LAYOUT_PAD)
@@ -1448,7 +1448,7 @@ function archivedConflictEndpoints(conflict: WorldConflictInput) {
 }
 
 export function matchesWorldAtlasEndpoints(
-  snapshot: WorldSynthesisSnapshot, ordinal: number, from: string, to: string,
+  snapshot: WorldRelationSnapshot, ordinal: number, from: string, to: string,
 ): boolean {
   if (ordinal < 0) {
     const conflict = snapshot.activeConflicts[-ordinal - 1]
@@ -1462,7 +1462,7 @@ export function matchesWorldAtlasEndpoints(
 
 /** A nonnegative ordinal addresses a recorded relation. A negative one addresses a fallback conflict. */
 export function readWorldAtlasRelation(
-  snapshot: WorldSynthesisSnapshot, ordinal: number, fromClaimId: string, toClaimId: string,
+  snapshot: WorldRelationSnapshot, ordinal: number, fromClaimId: string, toClaimId: string,
 ): GraphEdge {
   const from = encodeWorldNodeId(fromClaimId)
   const to = encodeWorldNodeId(toClaimId)
@@ -1529,7 +1529,7 @@ function admitWorldRelationPlan<Relation>(
   return { plan, conflictsCount }
 }
 
-function admitWorldRelations(snapshot: WorldSynthesisSnapshot) {
+function admitWorldRelations(snapshot: WorldRelationSnapshot) {
   const { plan: edges, conflictsCount } = admitWorldRelationPlan(snapshot, (ordinal, from, to, key) => ordinal < 0
     ? worldArchivedConflict(snapshot.activeConflicts[-ordinal - 1]!, from, to, key)
     : worldRecordedEdge(snapshot.edges[ordinal]!, from, to, key))
@@ -1559,11 +1559,11 @@ function formatWorldTopology(
   claims: readonly WorldClaimRow[],
   readRelations: () => { readonly edges: readonly GraphEdge[]; readonly conflictsCount: number },
 ): WorldMemoryTopology {
-  let geometry: ReturnType<typeof layoutWorldSynthesisClaims> | undefined
-  let groups: ReturnType<typeof groupWorldSynthesisClaims> | undefined
+  let geometry: ReturnType<typeof layoutWorldRelationClaims> | undefined
+  let groups: ReturnType<typeof groupWorldRelationClaims> | undefined
   let nodes: readonly GraphNode[] | undefined
-  const readGroups = () => groups ??= groupWorldSynthesisClaims(claims)
-  const readGeometry = () => geometry ??= layoutWorldSynthesisClaims(readGroups())
+  const readGroups = () => groups ??= groupWorldRelationClaims(claims)
+  const readGeometry = () => geometry ??= layoutWorldRelationClaims(readGroups())
   return {
     mode: 'world',
     title: '월드 메모리 관계 · 충돌 그래프',
@@ -1590,12 +1590,12 @@ function formatWorldTopology(
   }
 }
 
-export function buildWorldSynthesisGraphLayout(input: WorldSynthesisSnapshot & {
+export function buildWorldRelationGraphLayout(input: WorldRelationSnapshot & {
   readonly categoryFilter?: string | null
   readonly claimIds?: ReadonlySet<string>
 }): MemoryGraphLayout {
   const catFilter = input.categoryFilter ? normalizeCategory(input.categoryFilter) : null
-  const prepared = prepareWorldSynthesisGraph(input)
+  const prepared = prepareWorldRelationGraph(input)
   let source = prepared.layout
   if (input.claimIds) source = prepared.project(input.claimIds)
   else if (catFilter) {
@@ -1608,7 +1608,7 @@ export function buildWorldSynthesisGraphLayout(input: WorldSynthesisSnapshot & {
       .map((claim) => claim.claimId)))
   }
   const visible = new Set(source.nodes.map((node) => node.rawId))
-  const geometry = layoutWorldSynthesisClaims(groupWorldSynthesisClaims(input.claims.filter((claim) => visible.has(claim.claimId))))
+  const geometry = layoutWorldRelationClaims(groupWorldRelationClaims(input.claims.filter((claim) => visible.has(claim.claimId))))
   const nodes = new Map(geometry.nodes.map((node) => [node.id, node]))
   return {
     mode: source.mode, title: source.title, subtitle: source.subtitle, notes: source.notes, stats: source.stats,
@@ -1618,7 +1618,7 @@ export function buildWorldSynthesisGraphLayout(input: WorldSynthesisSnapshot & {
 }
 
 /** Admit each public relation once. Drawing surfaces add their own paths. */
-export function prepareWorldSynthesisGraph(snapshot: WorldSynthesisSnapshot) {
+export function prepareWorldRelationGraph(snapshot: WorldRelationSnapshot) {
   const { claims } = snapshot
   let admitted: ReturnType<typeof admitWorldRelations> | undefined
   const layout = formatWorldTopology(claims, () => admitted ??= admitWorldRelations(snapshot))

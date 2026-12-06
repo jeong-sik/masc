@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/preact'
 import { html } from 'htm/preact'
 import { expect, it, vi } from 'vitest'
 import type { TimeWindow } from '../../core/time-window'
-import { buildWorldSynthesisGraphLayout, type WorldMemoryEdge } from './memory-graph-model'
+import { buildWorldRelationGraphLayout, type WorldMemoryEdge } from './memory-graph-model'
 import type { WorldClaimRow } from './types'
 import { WorldMemoryRelationMatrix, type WorldMemoryMatrixPosition } from './world-memory-relation-matrix'
 
@@ -31,7 +31,7 @@ it('counts public directed graph relations and preserves their source when openi
     createdAt: null,
     actor: null,
   }
-  const layout = buildWorldSynthesisGraphLayout({
+  const layout = buildWorldRelationGraphLayout({
     claims: [
       claim('source', 'evidence', '원래 측정'),
       claim('result', 'lesson', '검증된 변경'),
@@ -85,7 +85,7 @@ it('opens a populated page in a sparse period and removes categories from exclud
     createdAt: null,
     actor: null,
   }))
-  const layout = buildWorldSynthesisGraphLayout({
+  const layout = buildWorldRelationGraphLayout({
     claims: [...categories.map((category) => claim(category, category, category)), claim('old-golf', 'golf', 'old golf')],
     edges: [...edges, { ...edges[0]!, toFactId: 'old-golf', createdSeq: edges.length + 1 }],
     activeConflicts: [],
@@ -119,7 +119,7 @@ it('opens a populated page in a sparse period and removes categories from exclud
 
 it('restores an explored cell page and follows a new shared selection to the actual evidence row', () => {
   const results = Array.from({ length: 9 }, (_, index) => claim(`result-${index + 1}`, 'lesson', `결과 ${index + 1}`))
-  const layout = buildWorldSynthesisGraphLayout({
+  const layout = buildWorldRelationGraphLayout({
     claims: [claim('source', 'evidence', '원본 근거'), ...results, claim('isolated', 'fact', '독립 기억')],
     edges: results.map(({ claimId }, index) => ({
       fromFactId: claimId, toFactId: 'source', kind: 'refines',

@@ -7,7 +7,7 @@ import {
   buildKeeperCategoryGraphLayout,
   buildKeeperMergePipelineLayout,
   buildKeeperMergeVelocityData,
-  buildWorldSynthesisGraphLayout,
+  buildWorldRelationGraphLayout,
   computeWorldFlowBucketSizeSec,
   decodeWorldMemoryEdges,
   generateMemoryMermaid,
@@ -15,7 +15,7 @@ import {
   parseActivityEventKind,
   parseStructuredDiffEntry,
   parseWorldEdgeKind,
-  prepareWorldSynthesisGraph,
+  prepareWorldRelationGraph,
   type KeeperGraphEvent,
   type KeeperGraphFact,
   type MemoryGraphLayout,
@@ -177,7 +177,7 @@ describe('memory-graph-model', () => {
     expect(edges).toHaveLength(1)
     expect(edges[0]!.kind).toBe('refines')
 
-    const worldLayout = buildWorldSynthesisGraphLayout({
+    const worldLayout = buildWorldRelationGraphLayout({
       claims: [
         {
           claimId: 'wf-1',
@@ -220,7 +220,7 @@ describe('memory-graph-model', () => {
         stage: node.badge, supportingKeepers: [], supportCount: 0, hasSourceBound: false,
         scope: null, facets: [], revision: null,
     }))
-    const filtered = buildWorldSynthesisGraphLayout({
+    const filtered = buildWorldRelationGraphLayout({
       claims: [...claimRows, { ...claimRows[1]!, claimId: 'wf-3' }, { ...claimRows[1]!, claimId: 'unrelated' }],
       edges: [...edges, { ...edges[0]!, kind: 'refines', fromFactId: 'wf-3', toFactId: 'wf-2' }],
       activeConflicts: [], categoryFilter: 'constraint',
@@ -264,11 +264,11 @@ describe('memory-graph-model', () => {
       { conflictId: 'b:' + quotedId, description: 'Legacy evidence', memberCount: 2, competingClaims: [] },
     ]
     const input = { claims, edges, activeConflicts }
-    const snapshot = prepareWorldSynthesisGraph(input)
+    const snapshot = prepareWorldRelationGraph(input)
     const visible = new Set(['a', 'b', quotedId, 'unknown'])
     const projected = snapshot.project(visible)
     expect(observedLayout(layoutMemoryDependencies(projected))).toEqual(
-      observedLayout(layoutMemoryDependencies(buildWorldSynthesisGraphLayout({ ...input, claimIds: visible }))),
+      observedLayout(layoutMemoryDependencies(buildWorldRelationGraphLayout({ ...input, claimIds: visible }))),
     )
     expect(projected.edges).toMatchObject([
       { fromId: 'wc:a', toId: 'wc:b', reason: 'Original reason' },
@@ -281,9 +281,9 @@ describe('memory-graph-model', () => {
     expect(projected.edges.every((edge) => !('pathD' in edge))).toBe(true)
     expect(snapshot.project(new Set(claims.map(({ claimId }) => claimId)))).toBe(snapshot.layout)
     const empty = new Set<string>()
-    expect(layoutMemoryDependencies(snapshot.project(empty))).toEqual(buildWorldSynthesisGraphLayout({ ...input, claimIds: empty }))
+    expect(layoutMemoryDependencies(snapshot.project(empty))).toEqual(buildWorldRelationGraphLayout({ ...input, claimIds: empty }))
 
-    const refreshed = prepareWorldSynthesisGraph({
+    const refreshed = prepareWorldRelationGraph({
       ...input, edges: edges.map((edge) => edge.createdSeq === 3 ? { ...edge, reason: 'Refreshed reason' } : edge),
     })
     expect(refreshed.project(visible).edges[0]?.reason).toBe('Refreshed reason')
@@ -311,7 +311,7 @@ describe('memory-graph-model', () => {
     ]
     const source = { claims, edges, activeConflicts }
     for (const snapshot of [source, { ...source, claims: [] }]) {
-      const topology = prepareWorldSynthesisGraph(snapshot).layout
+      const topology = prepareWorldRelationGraph(snapshot).layout
       for (const compact of [false, true]) {
         const request = packWorldAtlasRequest(snapshot, compact)
         const packet = buildWorldAtlasPacket(structuredClone(request, {

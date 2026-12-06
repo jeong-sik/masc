@@ -85,18 +85,6 @@ module For_testing : sig
     -> unit
     -> Agent_core.Tool.t list
 
-  val make_tools_for_descriptors
-    :  config:Workspace.config
-    -> meta:Keeper_meta_contract.keeper_meta
-    -> publication_recovery:
-         Keeper_publication_recovery_availability.turn_context
-    -> ctx_snapshot:Keeper_types.working_context
-    -> descriptors:Keeper_tool_descriptor.t list
-    -> unit
-    -> Agent_core.Tool.t list
-  (** Test seam for a closed per-turn descriptor set. Production obtains the
-*)
-
   val ordinary_on_failed
     :  mark_terminal_effect_failed:
          (Keeper_tools_agent_core.terminal_effect_failure -> unit)

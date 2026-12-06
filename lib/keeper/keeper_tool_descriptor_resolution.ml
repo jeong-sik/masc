@@ -75,13 +75,6 @@ let descriptor_and_input_for_tool_call ~tool_name ~input =
      | [] -> None)
 ;;
 
-let public_descriptor_and_name_for_tool_call tool_name =
-  let stripped = Tool_transport_prefix.strip tool_name in
-  match Keeper_tool_descriptor.find_public stripped with
-  | Some descriptor -> Some (stripped, descriptor)
-  | None -> None
-;;
-
 let validate_descriptor_input ~tool_name
       (descriptor : Keeper_tool_descriptor.t) input
   =
@@ -111,20 +104,44 @@ let prepare_model_input_for_descriptor ~tool_name
     Result.map translate (validate input)
 ;;
 
+type call_name_resolution =
+  | Model_name of Keeper_tool_descriptor.t
+  | Registered_name_not_shown_to_model of Keeper_tool_descriptor.t
+  | No_descriptor
+
+let resolve_call_name ~tool_name =
+  let stripped = Tool_transport_prefix.strip tool_name in
+  let descriptors = Keeper_tool_descriptor.all_descriptors () in
+  let has_name names = List.exists (String.equal stripped) names in
+  match
+    List.find_opt
+      (fun descriptor ->
+         has_name (Keeper_tool_descriptor.keeper_model_names descriptor))
+      descriptors
+  with
+  | Some descriptor -> Model_name descriptor
+  | None ->
+    (match
+       List.find_opt
+         (fun descriptor ->
+            has_name (Keeper_tool_descriptor.registered_names descriptor))
+         descriptors
+     with
+     | Some descriptor -> Registered_name_not_shown_to_model descriptor
+     | None -> No_descriptor)
+;;
+
 let validated_descriptor_and_input_for_tool_call ~tool_name ~input =
-  match public_descriptor_and_name_for_tool_call tool_name with
-  | Some (public_name, descriptor) ->
+  match resolve_call_name ~tool_name with
+  | Model_name descriptor ->
     Some
       (Result.map
          (fun prepared_input -> descriptor, prepared_input)
          (prepare_model_input_for_descriptor
-            ~tool_name:public_name
+            ~tool_name:(Tool_transport_prefix.strip tool_name)
             descriptor
             ~input))
-  | None ->
-    Option.map
-      (fun descriptor_and_input -> Ok descriptor_and_input)
-      (descriptor_and_input_for_tool_call ~tool_name ~input)
+  | Registered_name_not_shown_to_model _ | No_descriptor -> None
 ;;
 
 let readonly_for_tool_call ~tool_name ~input =

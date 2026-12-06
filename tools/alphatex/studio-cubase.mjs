@@ -165,12 +165,13 @@ function eventSummary(doc, event, index, at = event.start, indexOf = i => i) {
   if (event.type === 'audio') {
     const period = event.clip.secondsPerSample, start = secondsAtTick(doc.tempo, at)
     const fade = f => f ? round(f.length * period) : 0
+    const crossfadeFrom = event.crossfadeFrom === undefined ? -1 : indexOf(event.crossfadeFrom)
     return { ...base, end_tick: round(tickAtSeconds(doc.tempo, start + event.length * period)),
       name: event.name || event.clip.name, clip: event.clip.name, file: event.clip.file, offset_s: round(event.offset * period),
       ...(event.volume === undefined ? {} : { volume_db: decibels(event.volume), fade_in_s: fade(event.fadeIn), fade_out_s: fade(event.fadeOut) }),
       // The index of the earlier event of its list it crossfades from: both
-      // sound where they overlap.
-      ...(event.crossfadeFrom === undefined ? {} : { crossfade_from: indexOf(event.crossfadeFrom) }),
+      // sound where they overlap. Omit when the referenced slot is not listed.
+      ...(crossfadeFrom >= 0 ? { crossfade_from: crossfadeFrom } : {}),
       color: color(doc, event.colorIndex) }
   }
   const end = { end_tick: round(at + event.length) }

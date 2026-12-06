@@ -180,8 +180,9 @@ microvm_build_volume_size = "128g"
 # whole number followed by m or g. The guest holds it for the Keeper's whole
 # life, so size it for the heaviest build the Keeper runs. On 2026-09-18 a
 # Keeper build inside a 2 GiB guest timed out or was killed (exit 137); a
-# Keeper that builds names its own size.
-microvm_memory = "2g"
+# Keeper that builds names its own size. Written in MiB, as the settings
+# surface shows the size in effect; 2048m is 2 GiB.
+microvm_memory = "2048m"
 # CPUs a Keeper's microVM guest boots with when the Keeper names none, 1 or
 # more.
 microvm_cpus = 4

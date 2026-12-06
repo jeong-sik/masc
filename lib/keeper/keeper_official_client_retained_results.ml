@@ -6,9 +6,16 @@ let load ~keeper_name ~superseded run =
   match Outbox.run_carrier_load run with
   | Error _ as error -> error
   | Ok ((_, carrier) as loaded) ->
-    (match superseded with
-     | Session_store.Supersedes_no_size_refusal -> ()
-     | Session_store.Supersedes_size_refusal ->
+    let superseded_by_size_refusal =
+      match superseded with
+      | Session_store.Supersedes_no_size_refusal -> false
+      | Session_store.Supersedes_size_refusal -> true
+    in
+    (match
+       Keeper_scheduling_laws.decide_initial_carrier_action superseded_by_size_refusal
+     with
+     | Keeper_scheduling_laws.Ica_keep_inline -> ()
+     | Keeper_scheduling_laws.Ica_switch_to_address ->
        (match Outbox.switch_to_address carrier with
         | Ok (Reprojection.Reprojected | Reprojection.Unchanged) -> ()
         | Error detail ->

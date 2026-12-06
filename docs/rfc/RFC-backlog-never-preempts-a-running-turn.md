@@ -370,20 +370,19 @@ flowchart TD
 
 ### 4.1 모델
 
-**[사실]** `specs/keeper-state-machine/KeeperBacklogPreemption.tla` 는 슬롯 하나를 나눠 쓰는 두 일을 모델로 만든 것이다.
+**[사실]** `proofs/keeper_scheduling/KeeperSchedulingLaws.v`(Section 2d)는 슬롯 하나를 나눠 쓰는 두 일을 무경계 Rocq 모델로 증명한 것이다.
 하나는 채팅 작업(직접 턴), 하나는 시각이 된 예약(자율 턴)이다. 도구 호출이 영수증 행을 남기고, 체크포인트는 행을 지우지 않으며, 끝난 턴이 행을 지운다.
-불변식 `TurnsFollowOutsideCauses` 는 "두 일에 대해 시작한 턴 수가 2 + 2 × (나중에 들어온 채팅 수)를 넘지 않는다"이다. 바깥 원인 없이 멈추면 같은 일을 위해 턴이 더 시작되어 이 식이 깨진다.
-clean 모델은 나중에 들어온 채팅과 기다리는 채팅 작업에만 멈춘다. 스위치 셋이 지금 코드의 멈춤 유형 하나씩을 켠다.
+불변식 `kbp_rows_from_calls_and_turns_follow_outside_causes`는 임의의 `chat_calls >= 1`, `sched_calls >= 1`과 무경계 `addressed_total`에 대해 행 수 상한과 턴 수 상한(`kbp_turns_started s <= 2 + 2 * kbp_addressed_total s`)을 Lyapunov 보조불변식으로 증명한다. 바깥 원인 없이 멈추면 같은 일을 위해 턴이 더 시작되어 이 식이 깨진다.
+정상 스위치는 나중에 들어온 채팅과 기다리는 채팅 작업에만 멈춘다. 세 결함 스위치는 각각 반례 정리로 반증된다.
 
-| 설정 | 결과 | 기록 |
-|---|---|---|
-| clean | 오류 없음. 413개 상태 | `tlc-clean.txt` |
-| 셋 모두 켬 | `TurnsFollowOutsideCauses` 위반, 8번째 상태 | `tlc-buggy.txt` |
-| 직접 턴이 시각이 된 예약에 멈춤 (유형 C) | 위반, 8번째 상태 | `tlc-buggy-direct.txt` |
-| 자율 턴이 intake 뒤에 시각이 된 예약에 멈춤 (유형 D) | 위반, 14번째 상태 | `tlc-buggy-successor.txt` |
-| 자율 턴이 이미 쥔 영수증 행에 멈춤 (유형 B) | 위반, 14번째 상태 | `tlc-buggy-receipt.txt` |
+| 정리 | 결과 |
+|---|---|
+| `kbp_rows_from_calls_and_turns_follow_outside_causes` | 무경계 매개변수에서 행 수·턴 수 상한 증명(공리 0개) |
+| `bug_kbp_direct_yield_to_schedule_violates_turn_bound` | 직접 턴이 시각이 된 예약에 멈추는 결함(유형 C)의 상한 위반 반례 |
+| `bug_kbp_successor_yield_violates_turn_bound` | 자율 턴이 intake 뒤에 시각이 된 예약에 멈추는 결함(유형 D)의 상한 위반 반례 |
+| `bug_kbp_receipt_row_yield_violates_turn_bound` | 자율 턴이 이미 쥔 영수증 행에 멈추는 결함(유형 B)의 상한 위반 반례 |
 
-TLC 는 `-workers 1` 로 돌렸다. 모델은 종류 구분, intake 시점, 영수증 크기를 담지 않는다. 위반은 "원인 없이 새 턴이 생길 수 있다"는 뜻이고, 현실에서 얼마나 자주 나는지는 알려 주지 않는다.
+검증은 `bash proofs/verify.sh`로 실행한다. 모델은 종류 구분, intake 시점, 영수증 크기를 담지 않는다. 반례는 "원인 없이 새 턴이 생길 수 있다"는 뜻이고, 현실에서 얼마나 자주 나는지는 알려 주지 않는다.
 유형 A 는 모델에 없다.
 
 ### 4.2 시험

@@ -99,18 +99,18 @@ type autonomous_block =
 
 (* The two lines that share the slot. A maintenance run takes the slot only
    when it is free and belongs to neither line. *)
-type slot_line =
-  | Chat_line
-  | Autonomous_line
+type slot_line = Keeper_scheduling_laws.slot_line =
+  | Sl_chat
+  | Sl_autonomous
 
 (* Who a free slot goes to when both lines have a turn to start. An operator
    who runs a message next -- run-next, or a message that interrupts the
    running turn -- chooses the chat line for the next turn. The chat line
    claims in its own queue order, which only run-next changes. Otherwise the
    lines alternate. The choice lasts until the next chat child starts. *)
-type contended_slot =
-  | Lines_alternate
-  | Operator_chose_chat
+type contended_slot = Keeper_scheduling_laws.contended_slot =
+  | Cs_lines_alternate
+  | Cs_operator_chose_chat
 
 type shutdown_reservation =
   { operation_id : Keeper_shutdown_types.Operation_id.t
@@ -2042,7 +2042,7 @@ let start_impl
        the operator's choice of the next turn, kept in memory the same way. *)
     let parked_autonomous : parked_autonomous_turn option ref = ref None in
     let last_line : slot_line option ref = ref None in
-    let contended_slot = ref Lines_alternate in
+    let contended_slot = ref Cs_lines_alternate in
     (* The chat line's runner, when that line has a turn to start. No chat
        child starts while one of these holds. The cheap checks come first and
        [||] stops at the first that holds. A free slot is the caller's check. *)
@@ -2067,8 +2067,8 @@ let start_impl
         else None
     in
     let start_chat_child runner =
-          last_line := Some Chat_line;
-          contended_slot := Lines_alternate;
+          last_line := Some Sl_chat;
+          contended_slot := Cs_lines_alternate;
           let interrupt_token = Keeper_interrupt_token.fresh () in
           let observation = Keeper_turn_preview_owner.create_turn_observation () in
           publish_turn_in_flight
@@ -2247,7 +2247,7 @@ let start_impl
     in
     let start_parked_autonomous (Parked_autonomous_turn { run; resolve; _ }) =
       parked_autonomous := None;
-      last_line := Some Autonomous_line;
+      last_line := Some Sl_autonomous;
       start_owned_turn ~lane:Autonomous ~run ~resolve
     in
     let rec start_next_turn state shutdown_operation_id =
@@ -2266,22 +2266,16 @@ let start_impl
       match Atomic.get t.turn_in_flight with
       | Some _ -> ()
       | None ->
-        (match startable_chat_runner state shutdown_operation_id, !parked_autonomous with
-         | None, None -> ()
-         | Some runner, None -> start_chat_child runner
-         | None, Some parked -> start_parked_autonomous parked
-         | Some runner, Some parked ->
-           (match !contended_slot, !last_line with
-            | Lines_alternate, Some Chat_line -> start_parked_autonomous parked
-            | Lines_alternate, (Some Autonomous_line | None) ->
-              (* The parked turn keeps waiting for the next free slot, which
-                 goes to it because this one goes to chat. *)
-              start_chat_child runner
-            | Operator_chose_chat, (Some Chat_line | Some Autonomous_line | None) ->
-              (* The operator ran a message next, so chat takes this turn
-                 whichever line went last. The parked turn takes the slot
-                 after it, as after any chat turn. *)
-              start_chat_child runner))
+        (match
+           Keeper_scheduling_laws.select_slot_winner
+             !contended_slot
+             !last_line
+             (startable_chat_runner state shutdown_operation_id)
+             !parked_autonomous
+         with
+         | Keeper_scheduling_laws.Ss_none -> ()
+         | Keeper_scheduling_laws.Ss_chat runner -> start_chat_child runner
+         | Keeper_scheduling_laws.Ss_autonomous parked -> start_parked_autonomous parked)
     and loop state =
         (* Every command that can raise the fence returns here, so a fence up
            now has a recovery wake armed before the mailbox waits again; no
@@ -3100,7 +3094,7 @@ let start_impl
            | Error error -> Eio.Promise.resolve resolve (Error error); loop state
            | Ok () ->
              let signalled, interrupt_error = signal_exact observed in
-             contended_slot := Operator_chose_chat;
+             contended_slot := Cs_operator_chose_chat;
              Eio.Promise.resolve resolve (Ok (Run_next_applied { signalled; interrupt_error }));
              start_next_turn state shutdown_operation_id;
              loop state)
@@ -3153,7 +3147,7 @@ let start_impl
                 dashboard's Steer names its own queued message -- only joins
                 the queue, which keeps its order. *)
              (match outcome, signalled with
-              | Applied, true -> contended_slot := Operator_chose_chat
+              | Applied, true -> contended_slot := Cs_operator_chose_chat
               | Applied, false | (Stale_control | Paused | Replayed), (true | false) -> ());
              let receipt = {outcome; chat_control_token = chat_control_token t; signalled; resumed = false; interrupt_error} in
              Eio.Promise.resolve resolve (Ok (acceptance, receipt));

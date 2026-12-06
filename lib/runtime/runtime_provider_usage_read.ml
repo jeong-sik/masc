@@ -21,9 +21,14 @@ type http_read =
   ; usage_read : Runtime_schema.usage_read
   }
 
+type antigravity_read =
+  { cli_path : string
+  ; oauth_source : string
+  }
+
 type how =
   | Codex of Runtime_execution.codex_app_server
-  | Antigravity of Runtime_execution.antigravity_cli
+  | Antigravity of antigravity_read
   | Muse of Runtime_execution.acp_client
   | Http of http_read
 
@@ -38,8 +43,8 @@ type readable =
    windows land on the account the dispatch uses.  Re-resolving the
    credential here would re-run alias selection against the process
    environment of the read.  runtime.toml refuses [usage-read] on an
-   official-client protocol; a Codex app-server, the Antigravity CLI and the
-   Muse Code CLI answer without a turn. Claude Code states its windows only
+   official-client protocol; a Codex app-server, agy and the Muse Code CLI
+   answer without a turn. Claude Code states its windows only
    during one, and the other ACP hosts state none outside one: Kimi Code
    2.8.1 and Mistral Vibe 3.1.0 have no usage command, and grok 1.0.92
    answers [usage] that it cannot show the plan's usage there yet. *)
@@ -54,11 +59,16 @@ let how_of_runtime (rt : Runtime_instance.t) =
      | None, (Ok (_ : Llm_provider.Provider_config.t) | Error (_ : Runtime_account_access.refusal))
      | Some (_ : Runtime_schema.usage_read), Error (_ : Runtime_account_access.refusal) -> None)
   | Runtime_execution.Codex_app_server codex -> Some (Codex codex)
-  | Runtime_execution.Antigravity_cli antigravity -> Some (Antigravity antigravity)
+  | Runtime_execution.Antigravity_cli _ -> None
   | Runtime_execution.Acp acp ->
     (match acp.driver with
      | Runtime_acp_client.Muse_code -> Some (Muse acp)
-     | Runtime_acp_client.Antigravity
+     | Runtime_acp_client.Antigravity ->
+       (* The read seeds its HOME from the account's OAuth file; a binding
+          that names none leaves agy on whatever sign-in its HOME holds. *)
+       Option.map
+         (fun oauth_source -> Antigravity { cli_path = acp.cli_path; oauth_source })
+         acp.oauth_source
      | Runtime_acp_client.Kimi_code
      | Runtime_acp_client.Mistral_vibe
      | Runtime_acp_client.Grok_build -> None)
@@ -111,14 +121,14 @@ let read_codex ~mgr ~clock ~cwd ~scope (codex : Runtime_execution.codex_app_serv
       (read_codex_report ~mgr ~clock ~cwd ~scope ~account codex)
 ;;
 
-(* The read starts the client on a credential of the host. Like the Codex
-   read, it is a call of the operator for the operator projection (plan
-   D2-6). A refusal starts no process. *)
-let read_antigravity ~scope (antigravity : Runtime_execution.antigravity_cli) =
+(* The read starts agy on the ACP binding's sign-in. Like the Muse read, it
+   is a call of the operator for the operator projection (plan D2-6). A
+   refusal starts no process. *)
+let read_antigravity ~scope (antigravity : antigravity_read) =
   match
     Runtime_account_access.authorize_host_for
       Runtime_account_access.Operator_call
-      Runtime_account_access.Antigravity
+      (Runtime_account_access.Acp_client Runtime_acp_client.Antigravity)
   with
   | Error refusal -> Error (Runtime_account_access.refusal_to_string refusal)
   | Ok host ->
@@ -560,6 +570,7 @@ let read_client_in_background ~clock ~cwd ~scope read =
 
 module For_testing = struct
   let start_background = start_background
+  let how_of_runtime = how_of_runtime
 end
 
 

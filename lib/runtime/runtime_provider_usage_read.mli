@@ -9,8 +9,9 @@
     {!Runtime_quota_window}.
 
     Codex answers [account/rateLimits/read] after account admission, with no
-    thread or turn. The Antigravity CLI answers a print-mode [/usage] in a
-    disposable HOME ({!Runtime_antigravity_usage}), and the Muse Code CLI
+    thread or turn. agy answers a print-mode [/usage] in a disposable HOME
+    seeded from the OAuth file an ACP binding of the Antigravity driver
+    declares ({!Runtime_antigravity_usage}), and the Muse Code CLI
     answers [muse usage --json] on the operator's own sign-in
     ({!Runtime_muse_usage}), each at server start and after the runtime
     catalogue changes.
@@ -52,9 +53,17 @@ type http_read =
   ; usage_read : Runtime_schema.usage_read
   }
 
+(** What an Antigravity read needs from an ACP binding of the Antigravity
+    driver: the [agy] it runs and the account's OAuth file. A binding that
+    declares no OAuth file has no account to read. *)
+type antigravity_read =
+  { cli_path : string
+  ; oauth_source : string
+  }
+
 type how =
   | Codex of Runtime_execution.codex_app_server
-  | Antigravity of Runtime_execution.antigravity_cli
+  | Antigravity of antigravity_read
   | Muse of Runtime_execution.acp_client  (** An ACP binding of the Muse Code driver. *)
   | Http of http_read
 
@@ -68,7 +77,7 @@ val read_scopes :
          Runtime_execution.codex_app_server ->
          (unit, string) result) ->
   antigravity:(scope:Runtime_quota_window.scope ->
-               Runtime_execution.antigravity_cli ->
+               antigravity_read ->
                (unit, string) result) ->
   muse:(scope:Runtime_quota_window.scope ->
         Runtime_execution.acp_client ->
@@ -101,7 +110,7 @@ val refresh_readables :
 val watch_readables :
   clock:_ Eio.Time.clock ->
   codex:(scope:Runtime_quota_window.scope -> Runtime_execution.codex_app_server -> (unit, string) result) ->
-  antigravity:(scope:Runtime_quota_window.scope -> Runtime_execution.antigravity_cli -> (unit, string) result) ->
+  antigravity:(scope:Runtime_quota_window.scope -> antigravity_read -> (unit, string) result) ->
   muse:(scope:Runtime_quota_window.scope -> Runtime_execution.acp_client -> (unit, string) result) ->
   fetch:(api_key:Llm_provider.Secret.t -> string -> (string, http_error) result) ->
   catalogue:(unit -> readable list) ->
@@ -152,6 +161,9 @@ module For_testing : sig
     read:(unit -> unit) ->
     background
   (** Exercise the claim and fork boundary without a running server. *)
+
+  val how_of_runtime : Runtime_instance.t -> how option
+  (** How a runtime's account is read, if it can be read without a turn. *)
 end
 
 (** What a usage read said after the provider refused the account: an HTTP

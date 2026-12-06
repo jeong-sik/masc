@@ -5,6 +5,7 @@
 ### Upgrade notes
 
 - Releases no longer build or ship `masc-antigravity-path-hook`; nothing runs it since the Antigravity CLI lane was removed (#57578). An existing install prefix keeps the old file until it is deleted by hand, and `install.sh --uninstall` no longer removes it (#57587).
+- Operators who control Operator Keepers from local MCP clients (`stdio` or HTTP PAT) must re-run `masc mcp-config` to mint a PAT whose scope explicitly names `manage_operator_keeper`; an `all`-effects PAT no longer grants Operator Keeper access over MCP (#57592).
 
 ### Fresh state required
 
@@ -29,6 +30,8 @@
 - A tool declaration under `config/tools` that sets `additional_properties = false` is now refused when it loads, wherever the line appears. Closed is already the default at the top level, in both projections and in a nested object or array element that declares `params`, so the line only repeated it; the 210 such lines are removed from the bundled declarations. The refusal names where the line is and says to remove it; on a nested object or element with no `params`, where the line meant an empty object only and removing it leaves the object open, it says to declare the keys as `params` instead. `additional_properties = true` and a `{ type = ... }` table keep their meaning. In 14 tools the nested objects of the definitions sent to providers now list `additionalProperties` after `properties` (#57572).
 - World facts promoted before the workspace-memory curator classified their sources join their shared ledger claim's fact right after the curator records the classification, without waiting for the claim's next promotion. A claim's fact also rises to `consolidated` once the ledger counts two or more Keepers supporting the claim (#57574).
 - The TUI no longer labels an `antigravity_<hex>` provider "Antigravity CLI"; such a provider shows its title-cased name and short id like any other (#57586).
+- Enforce `Keeper_access` authorization on all `Names_keeper` MCP tools, `POST /api/v1/tools/masc_schedule_create`, and `masc://keepers/{keeper}/memory` (plus `/health`) using the admitted caller, strict canonical `Keeper_name` parsing without trimming, duplicate-key refusal, `CanAdmin` gating for unregistered Keeper creation, `Keeper_meta_store`-only `masc_agent_timeline` Keeper/agent partitioning, and `manage_own_keeper` PAT checks across non-read MCP calls and HTTP Person Keeper turn routes (#57592).
+- Judge `Operator_keeper_turn` by Admin-session rules instead of unconditionally allowing it, resolve running Keeper turns through `Keeper_access.caller_of_keeper_turn` across `Keeper_dispatch_ref` / `Keeper_tool_surface`, `Keeper_tool_in_process_runtime`, and `Keeper_tag_dispatch`, and enforce caller-bound `Keeper_access` checks before freezing or delivering Lane Add-on `Evidence` to a Keeper (#57593).
 
 ### Removed
 
@@ -41,6 +44,7 @@
 
 - A Cubase audio track whose events were not fully read no longer keeps its level unchanged; the level is lowered as intended (#57584).
 - 병합된 PR(#57177·#57554·#57580·#57581)의 비차단(P3) 리뷰 지적을 정리합니다: 상점 주인 영수증 서랍 버튼 접근성 이름 보강, 삭제된 TLA+ 경로 주석·RFC 참조 제거 (#57591).
+- Antigravity ACP 시작 메시지 맞춤(`Keeper_acp_start_fit.fit`)에 구간 이진 탐색을 도입하고 `Native_none` 격리 정책용 관리형 프롬프트 안내(`keeper.antigravity.native_none`)를 추가했어요 (#57595).
 
 ### Internal
 

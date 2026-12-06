@@ -1,9 +1,9 @@
 /**
  * Lazy `@rhwp/editor` HWP / HWPX Editing Modal (RFC 2 §5 L8).
  *
- * Loaded ONLY via dynamic `import('./hwp-editor-modal')` when a human clicks
- * 「HWP 편집」 on an HWP or HWPX `<DocumentPreviewCard>` (single-user member,
- * non-shared source). Never statically imported from any eagerly loaded module.
+ * Loaded ONLY via dynamic `import('./hwp-editor-modal')` when a signed-in member
+ * clicks 「HWP 편집」 on an HWP or HWPX `<DocumentPreviewCard>` (non-shared
+ * source). Never statically imported from any eagerly loaded module.
  *
  * Every save exports fresh HWP/HWPX bytes and uploads them as a NEW attachment
  * (`POST /api/v1/attachments`), leaving the original attachment untouched.

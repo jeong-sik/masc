@@ -1,9 +1,8 @@
 /**
  * Unified Attachment Store API client (`/api/v1/attachments`).
  *
- * - Upload-first binary transport (`POST /api/v1/attachments`) with mode-aware auth
- *   (Bearer token in single-user mode, same-origin cookie + CSRF retry in multi-account mode)
- *   and strict session-epoch fencing.
+ * - Upload-first binary transport (`POST /api/v1/attachments`) with same-origin
+ *   session-cookie + CSRF retry authentication and strict session-epoch fencing.
  * - Authenticated binary fetch (`GET /api/v1/attachments/<id>?max_px=...&download=1`)
  *   for thumbnails, full-resolution lightbox images, audio playback, document downloads,
  *   and inline Markdown attachment hydration.

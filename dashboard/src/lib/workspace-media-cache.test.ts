@@ -314,7 +314,7 @@ describe('workspace-media-cache', () => {
     expect(getWorkspaceMediaCacheStats().activeLeases).toBe(0)
   })
 
-  it('sends Bearer token in single-user mode and omits Authorization in multi-account mode', async () => {
+  it('uses same-origin session cookies and omits Authorization across admin and worker sessions', async () => {
     const seenInits: Array<RequestInit | undefined> = []
     const fetchMock = vi.fn<typeof globalThis.fetch>((_input, init) => {
       seenInits.push(init)

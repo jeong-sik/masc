@@ -1446,7 +1446,7 @@ describe('workspaces/infra', () => {
     }
   })
 
-  it('skips Repos in multi_account admin (0x 404) and gates CanAdmin Repos activity, Logs, and Sandboxes for single-user workers', async () => {
+  it('denies Repos for players and gates CanAdmin Repos activity, Logs, and Sandboxes for workers', async () => {
     const seenUrls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)

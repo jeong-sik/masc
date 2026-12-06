@@ -121,6 +121,17 @@ test('the arrangement summary keeps what MIDI cannot hold, read from the stored 
     ])
   })
   assert.deepEqual(cubaseProjectArrangement(crossfaded).tracks[0].events.map(e => e.crossfade_from), [undefined, 0])
+  // It counts as the summary lists events, without markers.
+  const marked = cubaseProject(4, {}, w => {
+    w.a.put(uint(1))
+    let first
+    w.track('MAudioTrackEvent', 'Vox', [
+      () => w.marker('MMarkerEvent', 'Intro', 1, 0, 0),
+      () => { first = w.audio(0, second, 0, () => w.clip('A', 'a.wav')) },
+      () => w.audio(480, second, 0, () => w.clip('B', 'b.wav'), { previous: () => first }),
+    ])
+  })
+  assert.deepEqual(cubaseProjectArrangement(marked).tracks[0].events.map(e => [e.index, e.crossfade_from]), [[0, undefined], [1, 0]])
   // The library serves it from the CPR, not from a file kept beside it, so a
   // project imported before a reader change reads as a new import does.
   const root = await library(t)

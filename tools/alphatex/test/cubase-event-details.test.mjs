@@ -51,6 +51,10 @@ for (const width of [4, 8]) {
     }))
     assert.deepEqual(result.tracks[0].events.map(e => [e.start, e.name, e.crossfadeFrom]), [[0, 'First', undefined], [960, 'Second', 0]])
     assert.equal(result.timelineComplete, true)
+    // A crossfade slot that names nothing leaves the event's details
+    // unread.
+    const empty = song(width, {}, audioTrack(w => [() => w.audio(0, second, 0, () => w.clip('A', 'a.wav'), { previous: () => 0 })]))
+    assert.deepEqual([empty.tracks[0].events[0].layer, empty.timelineComplete], [null, false])
     // A crossfade that names no earlier event of its list is not followed,
     // and the list is read in part.
     const self = song(width, {}, audioTrack(w => [

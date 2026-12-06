@@ -186,10 +186,11 @@ export function readArrangement(archive, width) {
       } catch (error) { partial(error); whole = false }
     }
     if (body.pos !== body.end) whole = false
+    const placeOf = new Map(events.map((event, i) => [positions.get(event), i]))
     events.forEach((event, i) => {
       if (!crossfades.has(event)) return
-      const from = events.findIndex(other => positions.get(other) === crossfades.get(event))
-      if (from >= 0 && from < i) event.crossfadeFrom = from
+      const from = placeOf.get(crossfades.get(event))
+      if (from < i) event.crossfadeFrom = from
       else whole = false
     })
     if (!whole) result.timelineComplete = false

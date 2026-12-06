@@ -93,7 +93,7 @@ EXPORTS = {
                       "A Cubase project also lists its arrangement tracks under cubase.tracks, paged by track_offset."),
     "music_read_events": ("read_events", READ_EVENTS,
                           "Read one Cubase track's events in project ticks at the inspected revision: audio events with clip, mute, "
-                          "volume_db and fades in seconds, crossfade_from (the earlier event it crossfades from), MIDI and audio parts, "
+                          "volume_db and fades in seconds, crossfade_from (the index in the same list of the earlier event it crossfades from), MIDI and audio parts, "
                           "and the events inside an audio part. Each has its layer: "
                           "of overlapping audio, the one on the highest layer sounds; a muted part counts as absent (null: unreadable). Take track_index "
                           "from inspect's cubase.tracks. Give start_tick and end_tick to read a range. Follow next_offset for more."),
@@ -103,7 +103,8 @@ EXPORTS = {
                             "top of overlapping events sounds, at its volume and fades, in Cubase's stacking order; a muted event on top "
                             "silences what lies under it, an audio part on top covers its whole window, and a muted part covers "
                             "nothing. Two crossfaded events both sound where they overlap: such a column adds their levels as if in "
-                            "phase, an upper bound, and has crossfade true. A column that plays a file the host cannot read, or where an event's or part's layer could not "
+                            "phase, an upper bound, and has crossfade true; a crossfade with a muted event, a third crossfaded event or an event "
+                            "between the two is unread with status crossfade. A column that plays a file the host cannot read, or where an event's or part's layer could not "
                             "be read, is marked unread, and unread lists those files or parts and why, paged by "
                             "unread_offset. Status pending means the host is summarizing that file, one per read: read again. "
                             "Levels come from blocks of 1024 frames, about 21 ms at 48 kHz: a peak is placed at its frame, and the "

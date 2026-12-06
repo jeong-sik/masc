@@ -31,11 +31,15 @@ const partUnknown = part => part.layer !== null && part.eventsComplete ? null
 // - a muted part plays nothing and covers nothing;
 // - two events joined by a crossfade both sound where they overlap, each
 //   at its own fades, added together: `partners` names the other.
+// No mixdown has shown a crossfade with a muted event in it, with a third
+// crossfaded event over the same stretch, or with another event stacked
+// between the two; such a pair is in `doubts`, and its overlap gives no
+// level.
 export function playedAudio(track, tempo) {
   const played = []
   const add = (item, from, to) => {
     if (!(to > from)) return null
-    const entry = { ...item, from, to, partners: [] }
+    const entry = { ...item, from, to, partners: [], doubts: new Set() }
     played.push(entry)
     return entry
   }
@@ -59,6 +63,19 @@ export function playedAudio(track, tempo) {
     }
   }
   join(track.events, entries)
+  const place = new Map(played.map((entry, i) => [entry, i]))
+  played.forEach((upper, i) => {
+    for (const lower of upper.partners) {
+      if (place.get(lower) > i) continue
+      const from = Math.max(upper.from, lower.from), to = Math.min(upper.to, lower.to)
+      const over = r => r !== upper && r !== lower && r.from < to && r.to > from
+      if (upper.silent || lower.silent || [...upper.partners, ...lower.partners].some(over)
+        || played.slice(place.get(lower) + 1, i).some(over)) {
+        upper.doubts.add(lower)
+        lower.doubts.add(upper)
+      }
+    }
+  })
   return played
 }
 
@@ -177,7 +194,9 @@ export function trackLevels(spans, tempo, { start, end, columns }, summaryOf) {
       const cuts = [...new Set([lo, hi, ...edges])].sort((x, y) => x - y)
       for (let k = 0; k + 1 < cuts.length; k++) {
         const x = cuts[k], y = cuts[k + 1]
-        const levels = [played, ...played.partners.filter(q => q.from <= x && q.to >= y)].map(entry => levelsOf(entry, x, y))
+        const partners = played.partners.filter(q => q.from <= x && q.to >= y)
+        if (partners.some(q => played.doubts.has(q))) { unread = true; continue }
+        const levels = [played, ...partners].map(entry => levelsOf(entry, x, y))
         if (levels.includes(null)) { unread = true; continue }
         crossfade ||= levels.length > 1
         peak = Math.max(peak, levels.reduce((sum, l) => sum + l.peak, 0))
@@ -208,7 +227,13 @@ export async function cubaseTrackLevels(original, request, summaryFor) {
   const summaries = new Map(), unread = new Map()
   let made = false
   // The entries a span plays: its top one, and crossfade partners under it.
-  const sounding = spans.flatMap(({ played, from, to }) => [played, ...played.partners.filter(q => q.from < to && q.to > from)])
+  const sounding = spans.flatMap(({ played, from, to }) => {
+    const partners = played.partners.filter(q => q.from < to && q.to > from)
+    if (partners.some(q => played.doubts.has(q))) {
+      unread.set('\0crossfade\0' + played.event.clip.file, { file: played.event.clip.file, status: 'crossfade' })
+    }
+    return [played, ...partners]
+  })
   for (const { event, silent, unknown } of sounding) {
     if (unknown) { unread.set(unknown.key, unknown.entry); continue }
     if (silent) continue

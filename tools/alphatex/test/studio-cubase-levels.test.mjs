@@ -151,14 +151,28 @@ test('a part on top covers its whole window, also where no event of it plays, an
 test('two events joined by a crossfade both sound where they overlap, added as if in phase', async t => {
   // The loud take fades out over its second half while the quiet one, on
   // top, fades in over the same half second.
-  const joined = crossfade => (w, clip) => {
+  // `layer` puts the earlier take on top instead.
+  const joined = (crossfade, { layer = -1, later = 'quiet.wav' } = {}) => (w, clip) => {
     let first
     w.track('MAudioTrackEvent', 'Takes', [
-      () => { first = w.audio(0, second, 0, clip(w, 'loud.wav'), { fadeOut: [[0, 1], [half, 0]] }) },
-      () => w.audio(480, second, 0, clip(w, 'quiet.wav'), { fadeIn: [[0, 0], [half, 1]], ...(crossfade ? { previous: () => first } : {}) }),
+      () => { first = w.audio(0, second, 0, clip(w, 'loud.wav'), { fadeOut: [[0, 1], [half, 0]], layer }) },
+      () => w.audio(480, second, 0, clip(w, later), { fadeIn: [[0, 0], [half, 1]], ...(crossfade ? { previous: () => first } : {}) }),
     ])
   }
-  const { root, id } = await project(t, [joined(true), joined(false)])
+  // The same two takes inside a part, and a copy of that part.
+  const inPart = (w, clip) => {
+    let shared
+    const fill = () => w.a.object('MAudioPartEvent', () => {
+      w.place(0, 1440)
+      shared = w.a.object('MAudioPart', () => {
+        w.a.put(string('Takes'), uint(0)); w.a.ref(w.conductor.tempo); w.a.ref(w.conductor.signatures); w.a.put(uint(2))
+        const first = w.audio(0, second, 0, clip(w, 'loud.wav'), { fadeOut: [[0, 1], [half, 0]] })
+        w.audio(480, second, 0, clip(w, 'quiet.wav'), { fadeIn: [[0, 0], [half, 1]], previous: () => first })
+      })
+    })
+    w.track('MAudioTrackEvent', 'Parts', [fill, () => w.a.object('MAudioPartEvent', () => { w.place(1920, 1440); w.a.ref(shared) })])
+  }
+  const { root, id } = await project(t, [joined(true), joined(false), joined(true, { layer: 3 }), inPart, joined(true, { later: 'gone.wav' })])
   const [both, top] = await Promise.all([0, 1].map(track => levels(root, id, track, 0, 1440, 3)))
   // In the middle column the peaks add at the gains their blocks' peak
   // frames get: 0.5 at 0.976 of the fade-out and 0.125 at 0.981 of the
@@ -173,6 +187,63 @@ test('two events joined by a crossfade both sound where they overlap, added as i
   // the crossfade.
   const late = await levels(root, id, 0, 480, 1440, 2)
   assert.deepEqual([peaks(late), late.unread], [[-4.3, -18.1], []])
+  // One column over all of it holds the energy of the three: the overlap is
+  // cut where the loud take ends.
+  const whole = (await levels(root, id, 0, 0, 1440, 1)).columns[0].rms_db
+  const thirds = 10 * Math.log10(both.columns.reduce((sum, c) => sum + 10 ** (c.rms_db / 10), 0) / 3)
+  assert.ok(Math.abs(whole - thirds) <= 0.1, JSON.stringify([whole, thirds]))
+  // With the earlier take on top the two still add, and in each copy of a
+  // part.
+  const reads = await Promise.all([[2, 0], [3, 0], [3, 1920]].map(([track, at]) => levels(root, id, track, at, at + 1440, 3)))
+  for (const read of reads) assert.deepEqual(read.columns.map(c => [c.peak_db, c.crossfade]), [[-6, undefined], [-4.3, true], [-18.1, undefined]])
+  // A partner wholly after the range is not read.
+  const before = await levels(root, id, 4, 0, 240, 1)
+  assert.deepEqual([peaks(before), before.unread], [[-6], []])
+})
+
+test('a crossfade partner whose summary is not made yet leaves its columns unread on that read', async t => {
+  const { root, id } = await project(t, [(w, clip) => {
+    let first
+    w.track('MAudioTrackEvent', 'Takes', [
+      () => { first = w.audio(0, second, 0, clip(w, 'loud.wav'), { fadeOut: [[0, 1], [half, 0]] }) },
+      () => w.audio(480, second, 0, clip(w, 'quiet.wav'), { fadeIn: [[0, 0], [half, 1]], previous: () => first }),
+    ])
+  }])
+  // The quiet take, on top, is summarized first; the loud one waits.
+  const first = await once(root, id, 0, 480, 1440, 2)
+  assert.deepEqual([peaks(first), first.unread], [['unread', -18.1], [{ file: 'loud.wav', status: 'pending' }]])
+})
+
+test('a crossfade no mixdown has shown gives no level: a muted take, a take between, or three at once', async t => {
+  const fadeOut = [[0, 1], [half, 0]], fadeIn = [[0, 0], [half, 1]]
+  const muted = (w, clip) => {
+    let first
+    w.track('MAudioTrackEvent', 'Muted', [
+      () => { first = w.audio(0, second, 0, clip(w, 'loud.wav'), { fadeOut }) },
+      () => w.audio(480, second, 0, clip(w, 'quiet.wav'), { fadeIn, previous: () => first, muted: true }),
+    ])
+  }
+  const between = (w, clip) => {
+    let first
+    w.track('MAudioTrackEvent', 'Between', [
+      () => { first = w.audio(0, second, 0, clip(w, 'loud.wav'), { fadeOut }) },
+      () => w.audio(480, half, 0, clip(w, 'halves.wav'), { layer: 0 }),
+      () => w.audio(480, second, 0, clip(w, 'quiet.wav'), { fadeIn, previous: () => first, layer: 1 }),
+    ])
+  }
+  const three = (w, clip) => {
+    let first, middle
+    w.track('MAudioTrackEvent', 'Three', [
+      () => { first = w.audio(0, second, 0, clip(w, 'loud.wav'), { fadeOut }) },
+      () => { middle = w.audio(480, second, 0, clip(w, 'quiet.wav'), { fadeIn, previous: () => first }) },
+      () => w.audio(720, second, 0, clip(w, 'quiet.wav'), { fadeIn, previous: () => middle }),
+    ])
+  }
+  const { root, id } = await project(t, [muted, between, three])
+  const reads = await Promise.all([0, 1, 2].map(track => levels(root, id, track, 0, 1440, 3)))
+  const doubt = [{ file: 'quiet.wav', status: 'crossfade' }]
+  assert.deepEqual(reads.map(read => [peaks(read), read.unread]),
+    [[[-6, 'unread', null], doubt], [[-6, 'unread', -18.1], doubt], [[-6, 'unread', 'unread'], doubt]])
 })
 
 test('an audio part plays its events only within its window, and a muted part or event in it plays none', async t => {

@@ -1,9 +1,9 @@
 ;; What a judgment of a Keeper is asked for (RFC
 ;; keeper-events-reach-their-readers D7).
 ;;
-;; The tool catalog writes this scope into each tool's Keeper slot, and the
-;; authorization library sits above the catalog, so the scope names no
-;; authorization type and depends on nothing.
+;; The tool catalog writes a Keeper slot, and this scope in it, into each
+;; tool's row, and the authorization library sits above the catalog, so the
+;; types name no authorization type and depend on nothing.
 
 (include_subdirs no)
 

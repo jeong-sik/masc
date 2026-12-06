@@ -38,6 +38,7 @@
   masc.tool_schemas_specs
   masc.tool_catalog_surfaces
   masc.msx_tool
+  masc.keeper_access_scope
   time_compat
   yojson
   eio)

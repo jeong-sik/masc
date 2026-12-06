@@ -3199,6 +3199,48 @@ details[open] > .kp-sub-summary::before {
   cursor: pointer;
 }
 
+.kp-wire-order > summary {
+  padding-block: var(--sp-1);
+  font-size: var(--fs-13);
+  font-weight: 650;
+  color: var(--fg-1);
+  cursor: pointer;
+}
+
+.kp-wire-order > summary .tnum { margin-inline-start: var(--sp-2); color: var(--fg-2); font-weight: 500; }
+.kp-wire-order-body { display: grid; gap: var(--sp-2); padding-block-start: var(--sp-2); }
+.kp-wire-order-note { margin: 0; color: var(--fg-2); font-size: var(--fs-12); }
+.kp-wire-rows, .kp-wire-inputs { margin: 0; padding: 0; list-style: none; }
+
+.kp-wire-order-row {
+  display: grid;
+  grid-template-columns: minmax(2.1rem, max-content) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--sp-2);
+  padding-block: var(--sp-1);
+  border-block-start: 1px solid color-mix(in oklch, var(--fg-2) 30%, transparent);
+  scroll-margin-block: var(--sp-2);
+}
+
+.kp-wire-order-row:focus-visible { outline: 1px solid var(--info-fg); outline-offset: 2px; }
+.kp-wire-ordinal { color: var(--info-fg); font-size: var(--fs-12); }
+.kp-wire-order-source p { margin: var(--sp-1) 0 0; color: var(--fg-2); font-size: var(--fs-12); }
+.kp-wire-inputs { display: flex; flex-wrap: wrap; gap: 0 var(--sp-2); }
+.kp-wire-inputs button { padding-inline: 0; text-align: start; }
+
+.kp-wire-jump, .kp-wire-order-pages, .kp-wire-input-pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}
+
+.kp-wire-order-pages { justify-content: space-between; }
+.kp-wire-jump input { width: 5.4em; margin-inline-start: var(--sp-1); }
+.kp-wire-order .btn-ghost { min-block-size: 2rem; padding-inline: var(--sp-1); }
+
 @media (max-width: 767px) {
   .kp-reply-evidence .kp-companion-body {
     gap: var(--sp-2);
@@ -3226,7 +3268,8 @@ details[open] > .kp-sub-summary::before {
   .kp-reply-evidence-position,
   .kp-reply-input-legend button,
   .kp-reply-input-positions summary,
-  .kp-reply-evidence-inputs > summary {
+  .kp-reply-evidence-inputs > summary,
+  .kp-wire-order > summary {
     min-height: 44px;
     touch-action: manipulation;
   }

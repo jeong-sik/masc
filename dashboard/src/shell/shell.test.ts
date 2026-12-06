@@ -1211,6 +1211,8 @@ describe('Proposal A+ Shell components', () => {
       expect(container.querySelector('[data-testid="addon-instance-menu"]')).not.toBeNull()
     })
     const menu = container.querySelector('[data-testid="addon-instance-menu"]')!
+    // Rendered as a dedicated secondary bar below <header class="ap-topbar"> so Runtime subtabs keep full width.
+    expect(container.querySelector('header.ap-topbar [data-testid="addon-instance-menu"]')).toBeNull()
     // Category order follows the server enum (memory_judgment, browser, …); unclassified packages come last.
     expect(Array.from(menu.querySelectorAll('[data-addon-category]')).map((g) => g.getAttribute('data-addon-category')))
       .toEqual(['memory_judgment', 'browser', 'uncategorized'])
@@ -2358,6 +2360,89 @@ describe('Proposal A+ Shell components', () => {
         expect(container.querySelector('[data-subtab="music"]')).toBeNull()
       })
     } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('abbreviates opaque hex principal IDs in TopBar trigger, hides redundant single default workspace, and quiets healthy provenance', async () => {
+    const opaqueHex = 'e800c7177c88f00d2a8cf1b7e63e6d53'
+    authSession.value = makeSignedInSession({
+      accountId: opaqueHex,
+      displayName: opaqueHex,
+      role: 'admin',
+      authMethods: AUTH_METHODS,
+    })
+    registerWorkspaceTargets([{ id: 'default', label: 'Default Workspace' }])
+    activeWorkspaceId.value = 'default'
+    navigate('/pulse')
+
+    const streamClosers: Array<() => void> = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/v1/auth/events')) {
+        const stream = new ReadableStream({
+          start(controller) {
+            streamClosers.push(() => {
+              try { controller.close() } catch { /* already closed */ }
+            })
+          },
+        })
+        return new Response(stream, { status: 200, headers: observerHeaders })
+      }
+      return hitlJson({ ok: true })
+    }))
+
+    try {
+      await act(async () => {
+        render(h(TopBar, {}), container)
+        void startObserverStream()
+      })
+      await waitFor(() => expect(observerConnected.value).toBe(true))
+
+      const trigger = container.querySelector('[data-testid="account-workspace-switcher"]') as HTMLButtonElement
+      expect(trigger.querySelector('.ap-switcher-avatar')?.textContent).toBe('OP')
+      expect(trigger.querySelector('.ap-switcher-principal')?.textContent).toBe('Operator')
+      expect(trigger.querySelector('.ap-switcher-role')?.textContent).toBe('Admin')
+      expect(trigger.querySelector('.ap-switcher-ws')).toBeNull()
+      expect(trigger.textContent).not.toContain(opaqueHex)
+      expect(trigger.getAttribute('title')).toContain(opaqueHex)
+
+      // Full accountId remains visible when opening the account popover.
+      await act(async () => {
+        fireEvent.click(trigger)
+      })
+      expect(container.querySelector('.ap-switcher-id-sub')?.textContent).toContain(opaqueHex)
+
+      // Healthy LIVE SSE provenance pill stays quiet (label sr-only); SNAPSHOT stays visible.
+      const provBtn = container.querySelector('[data-testid="provenance-pill"]') as HTMLButtonElement
+      expect(provBtn.getAttribute('data-quiet')).toBe('true')
+      expect(provBtn.querySelector('.ap-prov-label')?.classList.contains('sr-only')).toBe(true)
+
+      await act(async () => {
+        stopObserverStream()
+        for (const close of streamClosers) close()
+      })
+      await waitFor(() => expect(observerConnected.value).toBe(false))
+      expect(provBtn.getAttribute('data-quiet')).toBe('false')
+      expect(provBtn.querySelector('.ap-prov-label')?.classList.contains('sr-only')).toBe(false)
+
+      // Human displayName and multi-workspace targets stay explicit.
+      await act(async () => {
+        authSession.value = makeSignedInSession({
+          accountId: 'acc-alice',
+          displayName: 'alice',
+          role: 'worker',
+          authMethods: AUTH_METHODS,
+        })
+        registerWorkspaceTargets([
+          { id: 'default', label: 'Default Workspace' },
+          { id: 'staging', label: 'Staging', baseUrl: 'https://staging.example' },
+        ])
+      })
+      expect(trigger.querySelector('.ap-switcher-principal')?.textContent).toBe('@alice')
+      expect(trigger.querySelector('.ap-switcher-ws')?.textContent).toBe('Default Workspace')
+    } finally {
+      stopObserverStream()
+      for (const close of streamClosers) close()
       vi.unstubAllGlobals()
     }
   })

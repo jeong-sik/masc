@@ -66,6 +66,10 @@ import {
   unreadIncidentCount,
 } from './shell-state'
 
+function isOpaquePrincipalId(value: string): boolean {
+  return value === 'local_operator' || /^[0-9a-f]{16,64}$/i.test(value)
+}
+
 function principalLabel(session: AuthSession): {
   readonly avatar: string
   readonly name: string
@@ -78,12 +82,21 @@ function principalLabel(session: AuthSession): {
       return { avatar: '?', name: 'Sign In', roleBadge: null }
     case 'signed_in': {
       const cleaned = session.displayName.trim() || session.accountId
-      const avatar = cleaned.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toUpperCase() || 'AC'
       const roleBadge = session.role === 'admin'
         ? 'Admin'
         : session.role === 'worker'
           ? 'Worker'
           : 'Player'
+      if (isOpaquePrincipalId(cleaned)) {
+        const name = session.role === 'admin'
+          ? 'Operator'
+          : session.role === 'worker'
+            ? 'Worker'
+            : 'Player'
+        const avatar = session.role === 'admin' ? 'OP' : session.role === 'worker' ? 'WK' : 'PL'
+        return { avatar, name, roleBadge: session.role === 'admin' ? 'Admin' : null }
+      }
+      const avatar = cleaned.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toUpperCase() || 'AC'
       return { avatar, name: `@${cleaned}`, roleBadge }
     }
     case 'account_changed':
@@ -179,6 +192,11 @@ function AccountWorkspaceSwitcher(): VNode {
     }
   }
 
+  const showWorkspaceInTrigger = targets.length > 1 || Boolean(activeWs?.baseUrl)
+  const triggerTitle = session.kind === 'signed_in' && isOpaquePrincipalId(session.displayName.trim() || session.accountId)
+    ? `${principal.name} (${session.accountId}) / ${activeWs?.label ?? activeWsId}`
+    : `${principal.name} / ${activeWs?.label ?? activeWsId}`
+
   return html`
     <div class="ap-switcher-wrap" ref=${wrapRef}>
       <button
@@ -188,7 +206,7 @@ function AccountWorkspaceSwitcher(): VNode {
         aria-haspopup="menu"
         aria-expanded=${open ? 'true' : 'false'}
         aria-label="계정 및 워크스페이스 전환"
-        title=${`${principal.name} / ${activeWs?.label ?? activeWsId}`}
+        title=${triggerTitle}
         data-testid="account-workspace-switcher"
         onClick=${() => setOpen((v) => !v)}
       >
@@ -197,8 +215,10 @@ function AccountWorkspaceSwitcher(): VNode {
         ${principal.roleBadge && html`
           <span class="ap-switcher-role">${principal.roleBadge}</span>
         `}
-        <span class="ap-switcher-sep" aria-hidden="true">/</span>
-        <span class="ap-switcher-ws">${activeWs?.label ?? activeWsId}</span>
+        ${showWorkspaceInTrigger && html`
+          <span class="ap-switcher-sep" aria-hidden="true">/</span>
+          <span class="ap-switcher-ws">${activeWs?.label ?? activeWsId}</span>
+        `}
         <${ShellIcon} name="chevron" size=${13} />
       </button>
 
@@ -377,6 +397,7 @@ function ProvenancePill(): VNode {
     }
   }, [open])
 
+  const quiet = (resolved === 'LIVE SSE' || resolved === 'SYNCED') && !buildInfo.mismatched
   const provLabel = `연결 상태: ${resolved}${buildInfo.mismatched ? ' (소스 불일치)' : ''}`
   const serverBuild = formatSourceIdentity(buildInfo.serverSourceIdentity)
   const bundleBuild = formatSourceIdentity(buildInfo.bundleSourceIdentity)
@@ -393,6 +414,7 @@ function ProvenancePill(): VNode {
         title=${provLabel}
         data-testid="provenance-pill"
         data-provenance=${resolved}
+        data-quiet=${quiet ? 'true' : 'false'}
         onClick=${() => {
           const next = !open
           setOpen(next)
@@ -402,7 +424,7 @@ function ProvenancePill(): VNode {
         <span class=${`ap-prov-glyph${meta.tone === 'live' ? ' is-live' : ''}`} aria-hidden="true">
           ${meta.glyph}
         </span>
-        <span class="ap-prov-label">${resolved}</span>
+        <span class=${`ap-prov-label${quiet ? ' sr-only' : ''}`}>${resolved}</span>
         ${buildInfo.mismatched && html`
           <span class="ap-prov-drift-dot" title="서버와 대시보드 번들이 다른 소스에서 나왔어요" aria-hidden="true">•</span>
         `}
@@ -559,40 +581,6 @@ export function TopBar(): VNode {
           ${subtabs.map(renderSubtabLink)}
         </nav>
       `}
-      ${addonMenu.length > 0 && html`
-        <nav class="ap-subtabs ap-addon-menu" aria-label="붙은 Lane Add-on" data-testid="addon-instance-menu">
-          ${addonMenu.map((group) => html`
-            <div class="ap-addon-group" data-addon-category=${group.category} role="group" aria-label=${`Add-on 묶음: ${group.label}`}>
-              <span class="ap-addon-group-label" aria-hidden="true">${group.label}</span>
-              ${group.entries.map((entry) => {
-                const path = entityPath(ROUTE.runtimeAddons, entry.installationId)
-                const active = route.entityId === entry.installationId
-                return html`
-                  <a
-                    key=${entry.installationId}
-                    href=${`#${path}`}
-                    class=${`ap-subtab ap-addon-link${active ? ' is-active' : ''}`}
-                    aria-current=${active ? 'page' : undefined}
-                    data-subtab=${`addon:${entry.installationId}`}
-                    data-addon-instance=${entry.instanceId ?? undefined}
-                    title=${`${entry.title} — ${entry.instanceId ?? '미부착'}`}
-                    onClick=${(event: MouseEvent) => {
-                      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-                      event.preventDefault()
-                      navigate(path)
-                    }}
-                  >
-                    <span>${entry.title}</span>
-                    ${entry.live
-                      ? html`<span class="ap-addon-presence is-live" title="live">●</span>`
-                      : html`<span class="ap-addon-presence" title="retained">○</span>`}
-                  </a>
-                `
-              })}
-            </div>
-          `)}
-        </nav>
-      `}
 
       <div class="ap-topbar-right">
         ${route.supportsTimeWindow && (mobile
@@ -667,6 +655,7 @@ export function TopBar(): VNode {
             aria-label=${`Inbox (${pendingLabel})`}
             title=${`Inbox (${pendingLabel})`}
             data-testid="inbox-pill"
+            data-zero=${pending === 0 && !pendingUnchecked ? 'true' : undefined}
             onClick=${() => navigate(ROUTE.workInbox)}
           >
             <${ShellIcon} name="inbox" size=${13} />
@@ -684,7 +673,6 @@ export function TopBar(): VNode {
             onClick=${toggleQueueContextOverlay}
           >
             <${ShellIcon} name="layers" size=${13} />
-            <kbd class="ap-kbd">⌘T</kbd>
           </button>
 
           <button
@@ -697,12 +685,45 @@ export function TopBar(): VNode {
             onClick=${toggleIncidentsOverlay}
           >
             <${ShellIcon} name="bell" size=${13} />
-            <kbd class="ap-kbd">I</kbd>
             ${unreadInc > 0 && html`<span class="ap-pill-count tnum">${unreadInc}</span>`}
           </button>
         `}
       </div>
     </header>
+      ${addonMenu.length > 0 && html`
+        <nav class="ap-subtabs ap-addon-menu" aria-label="붙은 Lane Add-on" data-testid="addon-instance-menu">
+          ${addonMenu.map((group) => html`
+            <div class="ap-addon-group" data-addon-category=${group.category} role="group" aria-label=${`Add-on 묶음: ${group.label}`}>
+              <span class="ap-addon-group-label" aria-hidden="true">${group.label}</span>
+              ${group.entries.map((entry) => {
+                const path = entityPath(ROUTE.runtimeAddons, entry.installationId)
+                const active = route.entityId === entry.installationId
+                return html`
+                  <a
+                    key=${entry.installationId}
+                    href=${`#${path}`}
+                    class=${`ap-subtab ap-addon-link${active ? ' is-active' : ''}`}
+                    aria-current=${active ? 'page' : undefined}
+                    data-subtab=${`addon:${entry.installationId}`}
+                    data-addon-instance=${entry.instanceId ?? undefined}
+                    title=${`${entry.title} — ${entry.instanceId ?? '미부착'}`}
+                    onClick=${(event: MouseEvent) => {
+                      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+                      event.preventDefault()
+                      navigate(path)
+                    }}
+                  >
+                    <span>${entry.title}</span>
+                    ${entry.live
+                      ? html`<span class="ap-addon-presence is-live" title="live">●</span>`
+                      : html`<span class="ap-addon-presence" title="retained">○</span>`}
+                  </a>
+                `
+              })}
+            </div>
+          `)}
+        </nav>
+      `}
       ${mobile && subtabs.length > 0 && html`
         <nav
           class="ap-mobile-subtabs"

@@ -1,0 +1,20 @@
+(** The proof verification script counts one "Closed under the global context"
+    line per theorem below: none of them may depend on any axiom. *)
+
+From MascToolDispatch Require Import ToolDispatchLaws.
+
+Print Assumptions enumerations_complete_and_nodup.
+Print Assumptions outcome_of_option_exact_iff_and_surjective.
+Print Assumptions classify_tool_surface_partition_iff.
+Print Assumptions run_pre_hook_chain_app_short_circuit_and_threading.
+Print Assumptions run_pre_hook_chain_reject_prefix_witness_iff.
+Print Assumptions run_pre_hook_chain_all_pass_preserves_initial_args.
+Print Assumptions execute_dispatch_core_outcome_and_handler_skip_laws.
+Print Assumptions tla_dispatch_hook_chain_safety_unbounded.
+Print Assumptions bug_dispatch_hook_chain_short_circuit_bypass_refuted.
+Print Assumptions tla_dhc_refines_run_pre_hook_chain.
+Print Assumptions tla_continuation_correlation_safety_unbounded.
+Print Assumptions bug_continuation_correlation_and_decision_bypass_refuted.
+Print Assumptions tla_continuation_correlation_cycle_liveness.
+Print Assumptions tla_turn_evidence_chain_safety_unbounded.
+Print Assumptions bug_turn_evidence_missing_leg_refuted.

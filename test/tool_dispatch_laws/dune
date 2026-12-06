@@ -1,0 +1,6 @@
+; Standalone alcotest for the Rocq-extracted Tool_dispatch / Dispatch_outcome
+; laws ([Tool_dispatch_laws]).
+
+(test
+ (name test_tool_dispatch_laws)
+ (libraries alcotest masc.tool_dispatch_laws))

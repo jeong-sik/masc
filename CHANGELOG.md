@@ -18,6 +18,7 @@
 
 - Add owner-only delegated Runtime grant creation, listing, and revocation (`GET`/`POST /api/v1/auth/runtimes/<id>/grants`, `DELETE /api/v1/auth/runtimes/<id>/grants/<grant_id>`) backed by `Authz_runtime_grant_event`, `Authz_revocation_event` (`Change.Revoke` high-water intent on `Subject.Grant`), `Authz_runtime_grant_state.revoke`, global `Grant_id` uniqueness, and end-to-end delegated Keeper assignment and turn execution resolving the Runtime owner's provider account namespace (RFC #57350 L5) (#57575).
 - Add the Admin `Account -> Permission Sets` CRUD screen (`/account/permission-sets`) with canonical wire validation and no `channels` field (RFC #57350 §8 Q4), holder-guarded deletion (RFC §8 Q6), and inline permission-set badges (including dormant Admin markers per RFC §2.2) and attach/detach controls on `Account -> Members` rows (RFC #57350 L6) (#57576).
+- Eio 스위치 해소·대시보드 캐시 claim/stale 복원 정책 및 런타임 동시성 불변식 9종을 Rocq 12번째 스위트(`proofs/runtime_concurrency/`, 닫힌 정리 22개)로 증명하고, 무의존 OCaml 추출 모듈(`masc.runtime_concurrency_laws`)과 단독 Alcotest 스위트(`test/runtime_concurrency_laws/`)를 추가했어요 (#57598).
 
 ### Changed
 
@@ -32,6 +33,7 @@
 - The TUI no longer labels an `antigravity_<hex>` provider "Antigravity CLI"; such a provider shows its title-cased name and short id like any other (#57586).
 - Enforce `Keeper_access` authorization on all `Names_keeper` MCP tools, `POST /api/v1/tools/masc_schedule_create`, and `masc://keepers/{keeper}/memory` (plus `/health`) using the admitted caller, strict canonical `Keeper_name` parsing without trimming, duplicate-key refusal, `CanAdmin` gating for unregistered Keeper creation, `Keeper_meta_store`-only `masc_agent_timeline` Keeper/agent partitioning, and `manage_own_keeper` PAT checks across non-read MCP calls and HTTP Person Keeper turn routes (#57592).
 - Judge `Operator_keeper_turn` by Admin-session rules instead of unconditionally allowing it, resolve running Keeper turns through `Keeper_access.caller_of_keeper_turn` across `Keeper_dispatch_ref` / `Keeper_tool_surface`, `Keeper_tool_in_process_runtime`, and `Keeper_tag_dispatch`, and enforce caller-bound `Keeper_access` checks before freezing or delivering Lane Add-on `Evidence` to a Keeper (#57593).
+- `Eio_context.get_switch_opt`와 `Dashboard_cache`의 claim holder·`entry_after_unfinished` 결정을 Rocq 추출 모듈(`masc.runtime_concurrency_laws`)에 위임하고, 대응 TLA+ 명세 9종(27파일, `specs/keeper-switch-hierarchy/` 전체 포함)을 제거해 `specs/INDEX.md`를 갱신했어요 (#57599).
 
 ### Removed
 
@@ -45,6 +47,7 @@
 - A Cubase audio track whose events were not fully read no longer keeps its level unchanged; the level is lowered as intended (#57584).
 - 병합된 PR(#57177·#57554·#57580·#57581)의 비차단(P3) 리뷰 지적을 정리합니다: 상점 주인 영수증 서랍 버튼 접근성 이름 보강, 삭제된 TLA+ 경로 주석·RFC 참조 제거 (#57591).
 - Antigravity ACP 시작 메시지 맞춤(`Keeper_acp_start_fit.fit`)에 구간 이진 탐색을 도입하고 `Native_none` 격리 정책용 관리형 프롬프트 안내(`keeper.antigravity.native_none`)를 추가했어요 (#57595).
+- `Server_runtime_bootstrap.run`의 `Server_accounts.run` 부팅 거부 분기에서 `report_account_server_refusal`(`Port_not_announced`는 `report_port_announcement_refusal` 위임)을 호출해 `[FATAL]` 거부 로그를 `stderr`에 동기 flush하도록 복구했어요 (#57602).
 
 ### Internal
 

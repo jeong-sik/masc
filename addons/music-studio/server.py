@@ -107,7 +107,7 @@ EXPORTS = {
                             "between the two is unread with status crossfade. A column that plays a file the host cannot read, or where an event's or part's layer could not "
                             "be read, is marked unread, and unread lists those files or parts and why, paged by "
                             "unread_offset. Status pending means the host is summarizing that file, one per read: read again. "
-                            "A track whose events could not all be read gives no levels: the read is refused. "
+                            "An audio track the reader could not read in full, such as one holding an event it does not know, gives no levels: the read is refused. "
                             "Levels come from blocks of 1024 frames, about 21 ms at 48 kHz: a peak is placed at its frame, and the "
                             "RMS spreads a block evenly, so a column beside a loud block may show a little."),
     "music_read_notes": ("read_notes", READ_NOTES,

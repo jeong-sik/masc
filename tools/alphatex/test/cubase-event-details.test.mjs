@@ -60,7 +60,7 @@ for (const width of [4, 8]) {
     const self = song(width, {}, audioTrack(w => [
       () => w.audio(0, second, 0, () => w.clip('A', 'a.wav'), { previous: () => w.a.open.at(-1) }),
     ]))
-    assert.deepEqual([self.tracks[0].events.map(e => e.crossfadeFrom), self.timelineComplete], [[undefined], false])
+    assert.deepEqual([self.tracks[0].events.map(e => e.crossfadeFrom), self.tracks[0].eventsComplete, self.timelineComplete], [[undefined], false, false])
   })
 
   test('places an audio event whose details cannot be read, and reports the timeline partial' + bits, () => {

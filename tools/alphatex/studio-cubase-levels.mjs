@@ -223,9 +223,10 @@ export async function cubaseTrackLevels(original, request, summaryFor) {
   const track = Number.isInteger(index) ? doc.tracks[index] : undefined
   if (!track) invalid('Choose a track index from inspect')
   if (track.kind !== 'Audio') invalid('Choose an audio track')
-  // An event of the track that could not be read may lie anywhere in the
-  // range, on top of what was read: no column's level is known.
-  if (track.eventsComplete !== true) invalid('Some events of this audio track could not be read, so its levels are not known')
+  // What the reader missed in the track's list, an event it could not read
+  // or a crossfade it could not place, may lie anywhere in the range, on top
+  // of what was read: no column's level is known.
+  if (track.eventsComplete !== true) invalid('This audio track was not read in full, so its levels are not known')
   const spans = soundingSpans(playedAudio(track, doc.tempo), start, end)
   const summaries = new Map(), unread = new Map()
   let made = false

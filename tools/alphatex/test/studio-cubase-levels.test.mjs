@@ -375,7 +375,7 @@ test('a level read takes an audio track, and an event whose volume could not be 
   assert.deepEqual([peaks(read), read.unread], [['unread'], [{ file: 'loud.wav', status: 'details' }]])
 })
 
-test('an audio track whose events were not all read gives no levels', async t => {
+test('an audio track that was not read in full gives no levels', async t => {
   // An event named twice ends the list there, so the event after it is not
   // read: it could lie anywhere, on top of the first.
   const { root, id } = await project(t, [
@@ -391,7 +391,7 @@ test('an audio track whose events were not all read gives no levels', async t =>
     w => w.track('MAudioTrackEvent', 'Odd', [], 'MChordTrackNode'),
   ])
   for (const track of [0, 1]) {
-    await assert.rejects(once(root, id, track, 0, 960, 2), { studioCode: 'invalid', message: /could not be read/ })
+    await assert.rejects(once(root, id, track, 0, 960, 2), { studioCode: 'invalid', message: /not read in full/ })
   }
 })
 

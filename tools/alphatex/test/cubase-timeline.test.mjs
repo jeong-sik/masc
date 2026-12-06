@@ -77,6 +77,16 @@ for (const width of [4, 8]) {
     })
     assert.deepEqual(domain.tracks, [{ name: 'Seconds', kind: 'Audio', depth: 0, events: [], eventsComplete: false }])
     assert.equal(domain.timelineComplete, false)
+    // Bytes after the last event the list counts are not read.
+    const tail = song(width, {}, w => {
+      w.a.put(uint(1))
+      w.a.object('MAudioTrackEvent', () => {
+        w.a.put(Buffer.alloc(26))
+        w.a.object('MListNode', () => { w.a.put(string('Tail')); w.domain(); w.a.put(uint(0), uint(7)) })
+        w.a.put(uint(0))
+      })
+    })
+    assert.deepEqual([tail.tracks[0].events, tail.tracks[0].eventsComplete, tail.timelineComplete], [[], false, false])
     assert.equal(events.timelineComplete, false)
     // A track named twice in the track list: the tracks after it are not listed.
     const tracks = song(width, {}, w => {
@@ -159,6 +169,7 @@ for (const width of [4, 8]) {
       ])
     })
     assert.deepEqual(result.tracks[0].events.map(e => e.clip.file), ['a.wav'])
+    assert.equal(result.tracks[0].eventsComplete, false)
     assert.equal(result.timelineComplete, false)
   })
 

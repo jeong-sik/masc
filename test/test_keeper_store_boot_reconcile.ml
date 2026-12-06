@@ -747,6 +747,59 @@ let test_preflight_refuses_an_older_chat_operation_journal () =
   | Error detail -> failf "scan failed: %s" detail
 ;;
 
+(* World Memory dropped facet synthesis and its rows' shapes (#57566): a
+   store an earlier build wrote can hold a cross_keeper_synthesized fact and a
+   synthesizes_from edge, and every World read that meets one fails. The
+   preflight names the first such row. *)
+let test_preflight_refuses_a_world_store_with_synthesis_rows () =
+  with_workspace
+  @@ fun config ->
+  let base_path = config.Workspace.base_path in
+  let upsert claim =
+    let fact_id = World_memory_types.fact_id_of_claim ~scope:"workspace" ~claim in
+    match
+      World_memory_store.upsert_fact ~base_path ~now:1.0 ~actor:"writer" ~fact_id ~claim
+        ~category:Keeper_memory_os_types.Fact ~facets:[] ~scope:"workspace"
+        ~provenance:(Proposed_by { keeper_id = "writer"; source_fact_ids = [] })
+        ~lifecycle:World_memory_types.Working
+    with
+    | Ok fact -> fact.fact_id
+    | Error error -> fail (World_memory_store.error_to_string error)
+  in
+  let kept = upsert "A fact this build wrote" in
+  let stale = upsert "A fact an earlier build joined" in
+  let db = Sqlite3.db_open (World_memory_store.db_path ~base_path) in
+  let rc_fact =
+    Sqlite3.exec db
+      (Printf.sprintf
+         "UPDATE world_facts SET provenance_json = \
+          '{\"kind\":\"cross_keeper_synthesized\",\"keeper_ids\":[\"a\",\"b\"],\"source_world_fact_ids\":[]}' \
+          WHERE fact_id = '%s'"
+         stale)
+  in
+  let rc_edge =
+    Sqlite3.exec db
+      (Printf.sprintf
+         "INSERT INTO world_edges(from_fact_id, to_fact_id, kind, reason, created_seq) \
+          VALUES ('%s', '%s', 'synthesizes_from', 'joined', 99)"
+         stale kept)
+  in
+  ignore (Sqlite3.db_close db : bool);
+  check bool "the earlier rows are written" true
+    (Sqlite3.Rc.is_success rc_fact && Sqlite3.Rc.is_success rc_edge);
+  let scan =
+    match D.reader D.Id.World_memory with
+    | D.Preflight_only scan -> scan
+    | D.Refuse_boot _ | D.Degrade_typed _ -> fail "World Memory is read by the preflight only"
+  in
+  match D.run scan ~base_path with
+  | Ok { D.rows = 3; refused = 2; first_refusal = Some detail; _ } ->
+    check bool "the refusal names the earlier fact" true
+      (String.starts_with ~prefix:("world fact " ^ stale ^ ": ") detail)
+  | Ok report -> failf "rows %d refused %d" report.D.rows report.D.refused
+  | Error detail -> failf "scan failed: %s" detail
+;;
+
 (* [Id.all] is derived. Each store boot refuses on or reports must be
    reached from exactly one id, or boot would read it twice or never. *)
 let test_every_boot_store_has_exactly_one_id () =
@@ -2281,6 +2334,8 @@ let () =
             test_transcript_inventory_failure_is_not_empty
         ; test_case "the preflight refuses an older chat operation journal" `Quick
             test_preflight_refuses_an_older_chat_operation_journal
+        ; test_case "the preflight refuses a World store with synthesis rows" `Quick
+            test_preflight_refuses_a_world_store_with_synthesis_rows
         ; test_case "every boot store has exactly one id" `Quick
             test_every_boot_store_has_exactly_one_id
         ] )

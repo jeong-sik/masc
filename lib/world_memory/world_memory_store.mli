@@ -304,6 +304,14 @@ val apply_promotion_batch
   -> Librarian_lifecycle.world_promotion list
   -> (world_fact list * world_edge list * world_digest * bool, store_error) result
 
+(** Every stored fact and edge, each labelled and with this build's verdict:
+    [Ok ()] when it decodes, [Error detail] when every read that meets it
+    fails. The deploy preflight's [validate-stores] reads this; an absent
+    store gives no rows. *)
+val validate_rows
+  :  base_path:string
+  -> ((string * (unit, string) result) list, store_error) result
+
 (** Deterministically compile and persist a new immutable {!world_digest}
     revision whenever the active fact set or unified index hash changed. *)
 val commit_digest

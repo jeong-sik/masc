@@ -1781,6 +1781,10 @@ let upsert_fact_in_tx
   let* scope, claim, sorted_facets = validate_upsert_fields ~scope ~claim ~facets in
   let* existing = get_fact_on_db db ~fact_id in
   let prov_json = Yojson.Safe.to_string (provenance_to_json provenance) in
+  (* A provenance is written only in a shape every reader decodes. *)
+  let* (_ : provenance) =
+    provenance_of_json (provenance_to_json provenance) |> Result.map_error (fun e -> Invalid_state e)
+  in
   match existing with
   | Some prev when not (is_active_lifecycle prev.lifecycle) ->
     Error
@@ -2639,20 +2643,23 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
                 let* promo_facets =
                   validate_facets promo.facets |> Result.map_error (fun e -> Invalid_state e)
                 in
+                (* One order for a proposal's sources, so re-promoting the same
+                   batch rewrites nothing. *)
+                let source_fact_ids = List.sort_uniq String.compare promo.source_fact_ids in
                 let redacted_claim = Keeper_secret_redaction.redact_text redaction promo.claim in
                 let* claim =
                   validate_claim redacted_claim |> Result.map_error (fun e -> Invalid_state e)
                 in
                 let shared =
                   if is_private_scope scope then None
-                  else shared_claim ~keeper_id ~source_fact_ids:promo.source_fact_ids
+                  else shared_claim ~keeper_id ~source_fact_ids
                 in
                 match shared with
                 | Some shared ->
                   let* joined =
                     join_shared_claim_in_tx db ~now ~keeper_id ~receipt:(promotion_receipt promo)
                       ~scope ~claim ~facets:promo_facets ~category:promo.category
-                      ~source_fact_ids:promo.source_fact_ids ~shared ~shared_claim
+                      ~source_fact_ids ~shared ~shared_claim
                   in
                   (match joined with
                    | None -> apply_promos acc joined_edges rest
@@ -2669,7 +2676,7 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
                  | Some target ->
                    let* joined =
                      join_same_text_in_tx db ~now ~keeper_id ~receipt:(promotion_receipt promo)
-                       ~target ~facets:promo_facets ~source_fact_ids:promo.source_fact_ids
+                       ~target ~facets:promo_facets ~source_fact_ids
                    in
                    apply_promos (joined :: acc) joined_edges rest
                  | None ->
@@ -2692,14 +2699,14 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
                    let provenance, lifecycle, facets, category =
                      match existing_opt with
                      | None ->
-                       ( Proposed_by { keeper_id; source_fact_ids = promo.source_fact_ids }
+                       ( Proposed_by { keeper_id; source_fact_ids }
                        , Working
                        , promo_facets
                        , promo.category )
                      | Some prev ->
                        let merged_prov =
                          merge_provenance ~existing:prev.provenance ~keeper_id
-                           ~source_fact_ids:promo.source_fact_ids
+                           ~source_fact_ids
                        in
                        let distinct_keepers = keepers_of_provenance merged_prov in
                        let next_life =
@@ -2731,4 +2738,52 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
       match res with
       | Some tuple -> Ok tuple
       | None -> Error (Db_unavailable "failed to open world_memory.db"))
+;;
+
+(* Every stored fact and edge with this build's verdict on it, for the deploy
+   preflight: a row this build does not decode fails every read that meets it.
+   An absent store has no rows. *)
+let validate_rows ~base_path =
+  let* res =
+    open_db ~create_if_missing:false ~base_path (fun db ->
+      let collect sql verdict_of =
+        with_stmt db sql (fun stmt ->
+          let rec loop acc =
+            let rc = Sqlite3.step stmt in
+            if rc = Sqlite3.Rc.ROW
+            then loop (verdict_of stmt :: acc)
+            else if rc = Sqlite3.Rc.DONE
+            then Ok (List.rev acc)
+            else Error (sqlite_err db "validate world_memory rows")
+          in
+          loop [])
+      in
+      let* facts =
+        collect
+          "SELECT fact_id, claim, category, facets_json, scope, provenance_json, lifecycle, \
+           revision, created_seq, updated_seq FROM world_facts ORDER BY fact_id ASC"
+          (fun stmt ->
+             let label = "world fact " ^ Sqlite3.column_text stmt 0 in
+             label, Result.map_error error_to_string (Result.map ignore (decode_fact_row stmt)))
+      in
+      let* edges =
+        collect
+          "SELECT from_fact_id, to_fact_id, kind FROM world_edges \
+           ORDER BY created_seq ASC, from_fact_id ASC"
+          (fun stmt ->
+             let label =
+               Printf.sprintf "world edge %s -> %s" (Sqlite3.column_text stmt 0)
+                 (Sqlite3.column_text stmt 1)
+             in
+             let kind_raw = Sqlite3.column_text stmt 2 in
+             let verdict =
+               match edge_kind_of_string kind_raw with
+               | Some (_ : edge_kind) -> Ok ()
+               | None -> Error ("unknown edge kind: " ^ kind_raw)
+             in
+             label, verdict)
+      in
+      Ok (facts @ edges))
+  in
+  Ok (Option.value ~default:[] res)
 ;;

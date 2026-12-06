@@ -4871,6 +4871,35 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
        (fun e -> String.equal Yojson.Safe.Util.(e |> member "to_fact_id" |> to_string) obsolete_id)
        beta_shared_edges);
 
+  (* A fact two Keepers proposed keeps one proposal per Keeper: a reading
+     Keeper sees its own proposal's source ids and none of the other's. *)
+  let joint_claim = "Both Keepers read the same release checklist" in
+  let joint_id = WM_types.fact_id_of_claim ~scope:"workspace" ~claim:joint_claim in
+  ignore
+    (WM_store.upsert_fact ~base_path ~now:13.5 ~actor:"world_curator"
+       ~fact_id:joint_id ~claim:joint_claim ~category:Masc.Keeper_memory_os_types.Fact
+       ~facets:[ "release" ] ~scope:"workspace"
+       ~provenance:
+         (Proposed_by_keepers
+            [ { keeper_id = "keeper-alpha"; source_fact_ids = [ "sha256:alpha-joint" ] }
+            ; { keeper_id = "keeper-beta"; source_fact_ids = [ "sha256:beta-joint" ] }
+            ])
+       ~lifecycle:Canonical
+     |> Result.get_ok);
+  let joint_proposals =
+    Yojson.Safe.from_string
+      (text_of (read_direct ~caller:alpha_caller 309 ("masc://world-memory/facts/" ^ joint_id)))
+    |> Yojson.Safe.Util.(fun json -> json |> member "fact" |> member "provenance" |> member "proposals" |> to_list)
+    |> List.map (fun proposal ->
+      Yojson.Safe.Util.(
+        ( proposal |> member "keeper_id" |> to_string
+        , proposal |> member "source_fact_ids" |> to_list |> List.map to_string )))
+  in
+  Alcotest.(check (list (pair string (list string))))
+    "a Keeper sees its own proposal's sources and not the other Keeper's"
+    [ "keeper-alpha", [ "sha256:alpha-joint" ]; "keeper-beta", [] ]
+    joint_proposals;
+
   (* 3. Operator_admin sees world-memory/log and full provenance, while Superseded facts
         remain filtered out by default (-32602). *)
   let admin_log =

@@ -518,9 +518,10 @@ let config_category_title = function
 let category_of_registry_category : Registry.category -> config_category = function
   | Registry.Turn | Registry.Bootstrap | Registry.Lifecycle | Registry.Heartbeat ->
     Cat_keepers_autonomy
-  | Registry.Sandbox | Registry.Transport | Registry.Lane_addons -> Cat_sandbox_infra
+  | Registry.Sandbox | Registry.Transport | Registry.Session | Registry.Lane_addons ->
+    Cat_sandbox_infra
   | Registry.Memory | Registry.Web_search -> Cat_memory_knowledge
-  | Registry.Media -> Cat_economy_connectors
+  | Registry.Media | Registry.Voice -> Cat_economy_connectors
   | Registry.Diagnostics | Registry.Supervisor | Registry.Metrics | Registry.Otel ->
     Cat_observability_ops
 ;;

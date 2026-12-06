@@ -14,6 +14,7 @@ type registry_section =
   | Keeper_section
   | Transport_section
   | Web_search_section
+  | Session_section
   | Runtime_section
 
 let registry_section : Keeper_runtime_setting_registry.category -> registry_section =
@@ -23,7 +24,8 @@ let registry_section : Keeper_runtime_setting_registry.category -> registry_sect
     Keeper_section
   | Transport -> Transport_section
   | Web_search -> Web_search_section
-  | Otel | Lane_addons -> Runtime_section
+  | Session -> Session_section
+  | Otel | Lane_addons | Voice -> Runtime_section
 ;;
 
 let registry_entries section =
@@ -117,8 +119,6 @@ let transport_entries =
        fragments before the session is closed with WebSocket close code 1009. \
        0 disables the message-size gate.";
     Env_config_runtime.Transport.h2_snapshot_entry;
-    entry ~default:"240" "MASC_STARTUP_STALL_SEC"
-      "Seconds without boot progress before the startup watchdog ends the process";
   ]
 
 let keeper_entries =
@@ -208,14 +208,6 @@ let path_entries =
        BasePath must be given the same value";
   ]
 
-let session_entries =
-  [
-    entry ~default:"3600.0" "MASC_SESSION_MAX_AGE_SEC"
-      "Maximum session age before cleanup (seconds, 1 hour)";
-    entry ~default:"3600.0" "MASC_SESSION_SSE_GRACE_PERIOD_SEC"
-      "Grace period after SSE disconnect before reaping transport session (seconds, 1 hour)";
-  ]
-
 let shutdown_entries =
   [
     entry ~default:"(none)" "MASC_SHUTDOWN_CLEANUP_TIMEOUT"
@@ -270,7 +262,7 @@ let category_specs () =
     "channel", channel_gate_entries;
     "process", shutdown_entries;
     "web_search", registry_entries Web_search_section;
-    "session", session_entries;
+    "session", registry_entries Session_section;
   ]
 
 let all_categories () =

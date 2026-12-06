@@ -1,5 +1,6 @@
 import './world-memory-chronology.css'
 import { html } from 'htm/preact'
+import type { RefObject } from 'preact'
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { TIME_WINDOWS, type TimeWindow } from '../../core/time-window'
 import { currentUiLang, type UiLang } from '../../lib/copy'
@@ -44,6 +45,7 @@ interface ChronologyProps {
   readonly selectedClaimId: string | null
   readonly relationLookup?: { readonly status: WorldMemoryRelationLookupStatus; readonly seq: number }
   readonly onSelectEvent: (event: WorldMemoryChronicleEvent) => void
+  readonly selectedRecordAnchor?: RefObject<HTMLElement>
 }
 
 const KINDS = Object.keys(KIND_LABELS) as ChronicleKind[]
@@ -204,6 +206,52 @@ export function WorldMemorySelectionCaption({ claim, event, linked }: {
           : event && html`<span>시각 미상</span>`}
       </div>
     </div>
+  `
+}
+
+export function WorldMemoryReplacementRoute({
+  anchor, event, priorId, successorId, selectedClaimId, onFocusClaim, onShowRecord,
+}: {
+  readonly anchor: RefObject<HTMLElement>
+  readonly event: WorldMemoryChronicleEvent
+  readonly priorId: string
+  readonly successorId: string
+  readonly selectedClaimId: string | null
+  readonly onFocusClaim: (claimId: string) => void
+  readonly onShowRecord: () => void
+}) {
+  const { relation, seq } = event
+  const formats = chronologyFormatsByLanguage[currentUiLang()]
+  const date = recordDate(event.timestampSec)
+  if (!date || seq === null || relation?.kind !== 'supersedes') return null
+  const endpoint = (id: string, label: string, title: string) => html`
+    <button type="button" class="mg-replacement-endpoint"
+      aria-label=${`${label} ${title}`} aria-pressed=${selectedClaimId === id} onClick=${() => onFocusClaim(id)}>
+      <span>${label}</span>
+      <strong dir="auto">${title}</strong>
+    </button>
+  `
+  return html`
+    <section class="mg-replacement-route" aria-label="선택한 대체 관계" ref=${anchor} tabIndex=${-1}>
+      <header class="mg-replacement-header">
+        <h4>기억의 대체 관계</h4>
+        <div class="mg-replacement-date mono">
+          <time dateTime=${date.toISOString()}>${dayKey(date)} ${formats.recordTime.format(date)}</time>
+          <span aria-label=${`리비전 ${formats.number.format(seq)}`}>r${formats.number.format(seq)}</span>
+        </div>
+      </header>
+      <div class="mg-replacement-endpoints" role="group" aria-label="현재 공개 기억">
+        ${endpoint(priorId, '이전 기억', relation.sourceTitle)}
+        <span class="mg-replacement-arrow" aria-hidden="true"></span>
+        ${endpoint(successorId, '대체한 기억', relation.resultTitle)}
+      </div>
+      <footer class="mg-replacement-footer">
+        ${relation.reason && html`<p dir="auto">${relation.reason}</p>`}
+        <button type="button" class="wc-link" onClick=${onShowRecord}>
+          연대기에서 기록 보기 <span aria-hidden="true">↗</span>
+        </button>
+      </footer>
+    </section>
   `
 }
 
@@ -400,7 +448,7 @@ export function WorldMemoryHistoryCoverage({ coverage }: {
 
 export function WorldMemoryChronology({
   chronology, diff, window, onWindowChange, status, onOpenEventClaim, view, onViewChange,
-  selectedChange, replyChange, selectedClaimId, onSelectEvent, relationLookup, revealRequest,
+  selectedChange, replyChange, selectedClaimId, onSelectEvent, relationLookup, revealRequest, selectedRecordAnchor,
 }: ChronologyProps) {
   const formats = chronologyFormatsByLanguage[currentUiLang()]
   const [draft, setDraft] = useState<{ readonly window: TimeWindow; readonly filter: Filter }>({ window, filter: EMPTY_FILTER })
@@ -464,7 +512,7 @@ export function WorldMemoryChronology({
   `
   const selectedDetail = showSelectedDetail && detail(selectedEvent)
   const pinnedDetail = (event: WorldMemoryChronicleEvent, title: string, selected: boolean) => html`
-    <section class="wc-chosen" aria-label=${title}>
+    <section class="wc-chosen" aria-label=${title} ref=${selected ? selectedRecordAnchor : undefined} tabIndex=${selected ? -1 : undefined}>
       <h5>${title}${outsidePeriod(event.timestampSec) ? ' · 조회 기간 밖' : ''}</h5>
       <ul class="wc-entries" role="list">
         <${ChronicleEntry} event=${event} onOpenEventClaim=${onOpenEventClaim}

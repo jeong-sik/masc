@@ -31,7 +31,7 @@ for (const width of [4, 8]) {
     assert.deepEqual(result.tracks, [{ name: 'Vocal', kind: 'Audio', depth: 0, events: [
       { type: 'audio', start: 1920, length: 2 * second, offset: 0, clip: take, ...plain },
       { type: 'audio', start: 7680, length: 1.5 * second, offset: 0.25 * second, clip: take, ...plain },
-    ] }])
+    ], eventsComplete: true }])
     assert.equal(result.timelineComplete, true)
   })
 
@@ -64,7 +64,19 @@ for (const width of [4, 8]) {
       ])
     })
     assert.deepEqual(events.tracks[0].events.map(e => e.clip.file), ['c.wav'])
+    assert.equal(events.tracks[0].eventsComplete, false)
     assert.equal(events.trackListComplete, true)
+    // A list in a time domain other than ticks is not read at all.
+    const domain = song(width, {}, w => {
+      w.a.put(uint(1))
+      w.a.object('MAudioTrackEvent', () => {
+        w.a.put(Buffer.alloc(26))
+        w.a.object('MListNode', () => w.a.put(string('Seconds'), uint(1)))
+        w.a.put(uint(0))
+      })
+    })
+    assert.deepEqual(domain.tracks, [{ name: 'Seconds', kind: 'Audio', depth: 0, events: [], eventsComplete: false }])
+    assert.equal(domain.timelineComplete, false)
     assert.equal(events.timelineComplete, false)
     // A track named twice in the track list: the tracks after it are not listed.
     const tracks = song(width, {}, w => {

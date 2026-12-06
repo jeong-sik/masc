@@ -1126,6 +1126,102 @@ let test_edit_public_validation_translates_cwd () =
     (string_field fields "path")
 ;;
 
+(* Write declares [cwd] and joins it the way Edit and Read do. The write
+   runtime reads only [path], so before this the key was ignored and a call
+   with file_path "src.ml" and cwd "lib" wrote "src.ml" at the workspace
+   root instead of "lib/src.ml". *)
+let test_write_public_validation_translates_cwd () =
+  (* Write's schema is still open, so the translation cases below would pass
+     without the declaration; pin the declared [cwd] itself. *)
+  let descriptor = required_public_descriptor "Write" in
+  Alcotest.(check bool)
+    "Write declares cwd"
+    true
+    (List.mem "cwd" (schema_property_names descriptor.input_schema));
+  Alcotest.(check bool)
+    "Write cwd is a string"
+    true
+    (schema_property_field descriptor.input_schema "cwd" "type" = `String "string");
+  let fields_of input =
+    match
+      Resolution.validated_descriptor_and_input_for_tool_call ~tool_name:"Write" ~input
+    with
+    | Some (Ok (_, `Assoc fields)) -> fields
+    | Some (Ok (_, other)) ->
+      Alcotest.failf "Write translated input is not an object: %s" (Yojson.Safe.to_string other)
+    | Some (Error validation_result) ->
+      Alcotest.failf
+        "Write public validation unexpectedly failed: %s"
+        (Tool_result.data validation_result |> Yojson.Safe.to_string)
+    | None -> Alcotest.fail "Write public descriptor did not resolve"
+  in
+  let string_field fields key =
+    match List.assoc_opt key fields with
+    | Some (`String value) -> Some value
+    | Some _ | None -> None
+  in
+  let write_input ?cwd file_path =
+    `Assoc
+      ([ "file_path", `String file_path; "content", `String "let x = 1\n" ]
+       @ match cwd with None -> [] | Some cwd -> [ "cwd", `String cwd ])
+  in
+  let fields = fields_of (write_input ~cwd:"lib" "src.ml") in
+  Alcotest.(check (option string))
+    "relative file_path joins against cwd"
+    (Some "lib/src.ml")
+    (string_field fields "path");
+  Alcotest.(check bool)
+    "cwd is consumed by translation"
+    true
+    (List.assoc_opt "cwd" fields = None);
+  Alcotest.(check (option string))
+    "mode stays pinned to overwrite"
+    (Some "overwrite")
+    (string_field fields "mode");
+  Alcotest.(check (option string))
+    "content still reaches the translated input"
+    (Some "let x = 1\n")
+    (string_field fields "content");
+  let fields = fields_of (write_input ~cwd:"lib" "/abs/src.ml") in
+  Alcotest.(check (option string))
+    "absolute file_path ignores cwd"
+    (Some "/abs/src.ml")
+    (string_field fields "path");
+  let fields = fields_of (write_input "lib/src.ml") in
+  Alcotest.(check (option string))
+    "missing cwd leaves the path alone"
+    (Some "lib/src.ml")
+    (string_field fields "path");
+  let fields = fields_of (write_input ~cwd:"  " "lib/src.ml") in
+  Alcotest.(check (option string))
+    "blank cwd is ignored"
+    (Some "lib/src.ml")
+    (string_field fields "path");
+  (* Read trims cwd and file_path separately before joining them; the
+     runtime trims only the joined path, so padding inside the join would
+     name a different file than Read opens for the same arguments. *)
+  let fields = fields_of (write_input ~cwd:" lib " "src.ml") in
+  Alcotest.(check (option string))
+    "padded cwd is trimmed before the join"
+    (Some "lib/src.ml")
+    (string_field fields "path");
+  let fields = fields_of (write_input ~cwd:"lib" " src.ml ") in
+  Alcotest.(check (option string))
+    "padded file_path is trimmed before the join"
+    (Some "lib/src.ml")
+    (string_field fields "path");
+  let fields = fields_of (write_input ~cwd:"lib" " /abs/src.ml") in
+  Alcotest.(check (option string))
+    "padded absolute file_path still ignores cwd"
+    (Some "/abs/src.ml")
+    (string_field fields "path");
+  let fields = fields_of (write_input ~cwd:"lib" "  ") in
+  Alcotest.(check (option string))
+    "blank file_path is not joined into cwd"
+    (Some "")
+    (string_field fields "path")
+;;
+
 (* The translator stays closed for callers that bypass validation: a
    non-string [cwd] is ignored rather than joined, and undeclared keys still
    never reach the runtime. *)
@@ -2385,6 +2481,10 @@ let () =
             "Edit validates then joins an explicit cwd into path"
             `Quick
             test_edit_public_validation_translates_cwd
+        ; test_case
+            "Write validates then joins an explicit cwd into path"
+            `Quick
+            test_write_public_validation_translates_cwd
         ; test_case
             "Edit translation consumes cwd without validation"
             `Quick

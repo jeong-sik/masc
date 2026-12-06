@@ -3,7 +3,7 @@ rfc: "tool-arguments-are-closed-unless-declared-open"
 title: "Refuse a tool argument the declaration does not name, unless the declaration opts out"
 status: Draft
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-06
 author: claude
 related: []
 ---
@@ -69,7 +69,7 @@ related: []
 ### 2.4 열린 도구에서 일어나는 일
 
 - `keeper_tasks_list`: `lib/keeper/keeper_tool_task_runtime.ml:360-361` → `lib/keeper/keeper_tasks_list_query.ml:29-43`. `assignee`, `goal_id`, `query`, `task_ids` 만 이름으로 읽는다. `keeper` 나 `owner` 를 보내면 거르지 않은 첫 쪽이 온다.
-- `Write`: `translate_write_file` 이 모르는 키를 그대로 넘긴다 (`lib/keeper/keeper_tool_descriptor.ml:518-532`). 쓰기 runtime 은 `cwd` 를 읽지 않는다. `cwd` 를 보낸 호출은 `cwd` 없이 풀린 경로에 쓴다.
+- `Write`: `translate_write_file` 은 선언하지 않은 키를 그대로 넘긴다 (`lib/keeper/keeper_tool_descriptor.ml:520-534`). 쓰기 runtime 은 그 가운데 `path` 만 읽는다. `file_path` 와 함께 `path` 를 보내면 입력에서 먼저 적힌 쪽에 쓴다. `cwd` 는 선언되어 있고 `Edit` 과 같은 함수로 경로에 붙는다 (13절 3).
 - `Grep`: 검색 handler 는 `path`, `pattern`, `type`, `glob`, `op` 를 읽는다 (`lib/keeper/keeper_workspace_ops.ml:21-26`, `lib/keeper/keeper_workspace_read_ops.ml:231-248`). `head_limit`, `-n`, `-C`, `output_mode` 는 읽지 않는다.
 - projection 없는 Board 도구 가운데 Keeper 가 부를 수 있는 것은 여섯 개다 (`lib/keeper/keeper_tool_descriptor.ml:1392-1415`). 괄호 안은 schema 에서 빠진 identity field 다.
   - `masc_board_close` (`closed_by`), `masc_board_comment_vote` (`voter`), `masc_board_delete` (`author`)
@@ -259,7 +259,7 @@ schema 밖 키는 그 경로가 검사에 쓰는 schema 로 가렸다. 선언의
 - Keeper descriptor 의 `input_schema` 에도 같은 검사를 한다. 목록은 descriptor registry 에서 얻는다. Board 도구는 `Board_tool_registry.identity_fields_for_board_name` 이 주는 이름을 실어 거절되는지 본다.
 - 안쪽 object 는 schema 를 내려가며 본다. `properties` 가 있는 object 는 `additionalProperties` 키를 가져야 한다.
 - loader 시험(`test/test_tool_definition_toml.ml`)에 네 경우를 더한다. flag 없는 맨 위, flag 없는 projection, `params` 있는 안쪽 object, `params` 없는 안쪽 object.
-- 동작 시험 둘을 더한다. `keeper_tasks_list` 에 `owner` 를 실으면 거절이 오고 목록이 오지 않는다. `Write` 에 `cwd` 를 실으면 파일이 생기지 않는다.
+- 동작 시험 둘을 더한다. `keeper_tasks_list` 에 `owner` 를 실으면 거절이 오고 목록이 오지 않는다. `Write` 에 선언하지 않은 `mode` 를 실으면 거절이 오고 파일은 그대로다.
 - 화면 문구나 건수를 고정하는 시험은 만들지 않는다.
 
 ## 8. ledger 가 보여 주지 않는 호출자
@@ -336,7 +336,7 @@ schema 밖 키는 그 경로가 검사에 쓰는 schema 로 가렸다. 선언의
 
 1. `Grep` 에 `head_limit`, `-n`, `-C` 를 진짜 인자로 만들지. 이 RFC 는 만들지 않고 거절한다. 31일 수요는 `head_limit` 325건, `-C` 33건, `-n` 23건이다.
 2. 남는 `additional_properties = false` 210줄(파일 167개)을 지울지. 기본값이 닫힘이면 이 줄은 뜻이 없다. 지우려면 파일 167개를 한 번에 고치는 PR 이 하나 필요하다. 지운 뒤에는 loader 가 `false` 를 거절하게 해서 쓰는 방법을 하나로 둘 수 있다. 권하는 쪽은 지우는 것이다. 파일 수 규칙의 예외라 묻는다.
-3. `Write` 의 `cwd`. 이 RFC 는 거절한다. `Edit` 은 `cwd` 를 선언하고 경로에 붙인다 (`lib/keeper/keeper_tool_descriptor.ml:486-516`). `Write` 에도 선언할지는 따로 정한다. 31일 44건이다.
+3. `Write` 의 `cwd`: 선언하기로 정했다(12-06). `Edit` 과 같은 `join_cwd_into_path` 로 경로에 붙인다 (`lib/keeper/keeper_tool_descriptor.ml:458-487`). 31일 44건이다.
 
 ## 14. 고르지 않은 길
 

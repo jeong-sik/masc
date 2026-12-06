@@ -142,7 +142,9 @@ def tool_schema(name: str) -> dict:
     schema: dict[str, object] = {"type": "object", "properties": properties}
     if required:
         schema["required"] = required
-    if projection.get("additional_properties", spec.get("additional_properties")) is False:
+    # Closed unless the table the Keeper reads says true; a projection does
+    # not take the tool's value (lib/tool_surface/tool_definition_toml.mli).
+    if projection.get("additional_properties") is not True:
         schema["additionalProperties"] = False
     return {"name": name, "description": projection.get("description", spec["description"]),
             "inputSchema": schema}

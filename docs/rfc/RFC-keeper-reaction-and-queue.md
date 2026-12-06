@@ -159,7 +159,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 
 - `Keeper_event_queue` 머리 주석: enqueue 는 Event Layer 동작이고, dedup·urgency 는 enqueue 를 늦추지 않는다. Keeper 마다의 wakeup atomic 이 heartbeat sleep 을 끊는다.
 - `Keeper_keepalive_signal.wakeup_keeper ?stimulus` 는 입력을 먼저 durable 하게 적고 깨운다.
-- `specs/keeper-state-machine/KeeperEventQueue.tla` 의 SafetyInvariant 가 이 계약을 모델링한다.
+- `specs/keeper-state-machine/KeeperReactionQueue.tla` 의 SafetyInvariant 가 이 계약을 모델링한다.
 - urgency(`Immediate | Normal | Low`)는 큐 안 순서만 정한다.
 - 예외가 하나 있다. Board 읽기가 잠깐 실패하면 `retain_unavailable_board_routing`(`keeper_keepalive_signal.ml`)이 `Board_routing_pending` 행을 깨우지 않고 넣는다. `board_routing_pending_stimulus` 의 문서 주석이 「This creates no wake or model input」이라고 적는다. 사이클이 읽을 때 경로를 다시 정한다. `Carry` 의 선례다.
 
@@ -324,7 +324,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 
 ## 5. 불변식과 TLA+
 
-spec 은 `specs/keeper-state-machine/KeeperReactionQueue.tla` 와 cfg 열한 개다. 구현 1단계에서 `KeeperEventQueue.tla` 를 이것으로 바꾼다(§8).
+spec 은 `specs/keeper-state-machine/KeeperReactionQueue.tla` 와 cfg 열한 개다(§8).
 
 ### 5.1 모델
 
@@ -453,7 +453,7 @@ TLC 1.8.0 으로 2026-11-22 에 돌렸다. 상수는 `MaxStimuli = 3`, `MaxTime 
 ## 8. 켜는 순서와 판정 기준
 
 **순서.**
-1. 깨우기 표를 `match` 로 바꾸고 `Now | At_tick | Carry` 를 넣는다. 그 값을 큐 행에 적는다(저장 형식 hard cut, 배포 안내에 Fresh state 항목을 둔다). 기본은 모두 `Now` 다(동작 변화 없음). 같은 단계에서 §5.5 의 1~5 를 코드에 넣는다. `pending_stimulus_remains` 는 깨우기를 올린 행만 세고, 주기 경계가 된 사이클은 `Carry` 가 있으면 gate 와 상관없이 턴을 연다. `KeeperEventQueue.tla` 는 `KeeperReactionQueue.tla` 로 바꾼다(hard cut, §5).
+1. 깨우기 표를 `match` 로 바꾸고 `Now | At_tick | Carry` 를 넣는다. 그 값을 큐 행에 적는다(저장 형식 hard cut, 배포 안내에 Fresh state 항목을 둔다). 기본은 모두 `Now` 다(동작 변화 없음). 같은 단계에서 §5.5 의 1~5 를 코드에 넣는다. `pending_stimulus_remains` 는 깨우기를 올린 행만 세고, 주기 경계가 된 사이클은 `Carry` 가 있으면 gate 와 상관없이 턴을 연다. spec 은 `KeeperReactionQueue.tla` 를 따른다(§5).
 2. Board 글·댓글과 작업 취소의 보낸 사람 종류를 만드는 쪽에서 등록부 일치로 읽는다(§3.4).
 3. 묶음 RFC §4.2·§4.3(봉투 묶음)을 구현한다.
 4. Librarian 컷을 설치하고 `librarian_memory` lane 을 켠다.

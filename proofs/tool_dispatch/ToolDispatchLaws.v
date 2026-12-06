@@ -1,8 +1,5 @@
-(** Formally verified laws for MASC [Tool_dispatch] / [Dispatch_outcome] and
-    the boundary / hook specifications:
-    - [specs/bug-models/DispatchHookChain.tla]
-    - [specs/boundary/ContinuationCorrelation.tla]
-    - [specs/boundary/TurnEvidenceChain.tla]
+(** Formally verified laws for MASC [Tool_dispatch] / [Dispatch_outcome] and its
+    pre-hook chain, continuation correlation, and turn-evidence chain models.
 
     Scope of extracted OCaml code:
     - [dispatch_outcome], [all_dispatch_outcomes], and [outcome_of_option]
@@ -11,9 +8,9 @@
       and [execute_dispatch_core]
 
     Proof-only models (not extracted):
-    - Unbounded-hook mechanization of [DispatchHookChain.tla] plus refinement
-      to [run_pre_hook_chain] and short-circuit bypass refutation.
-      Scope boundary: [DispatchHookChain.tla] models the historical
+    - Unbounded-hook mechanization of the pre-hook dispatch chain plus
+      refinement to [run_pre_hook_chain] and short-circuit bypass refutation.
+      Scope boundary: the proof-only chain model captures the
       [dispatch_structured] contract where pre-hook short-circuit skips
       observers ([ObserversAfterHandler]) and a handler is always present.
       Current production [Tool_dispatch.dispatch_with_handler] is governed by
@@ -21,10 +18,9 @@
       [notify_dispatch_observers] unconditionally after completion for both
       [Handled] (including pre-hook [Reject]) and [No_handler]
       ([handler = None]).
-    - Unbounded lane/channel/operation mechanization of
-      [ContinuationCorrelation.tla] plus correlation-drift and
-      provenance-as-authorization refutations.
-    - Unbounded-turn mechanization of [TurnEvidenceChain.tla] plus missing-leg
+    - Unbounded lane/channel/operation mechanization of continuation correlation
+      plus correlation-drift and provenance-as-authorization refutations.
+    - Unbounded-turn mechanization of the turn-evidence chain plus missing-leg
       ([TerminalWithoutReceipt] / [TerminalWithoutCheckpoint]) refutations. *)
 
 From Coq Require Import Bool List Arith.
@@ -286,11 +282,10 @@ Proof.
     rewrite Hpass; simpl; reflexivity.
 Qed.
 
-(** * 3. Proof-only [DispatchHookChain.tla] (unbounded hook chains, Theorems 8-10)
+(** * 3. Proof-only pre-hook dispatch chain (unbounded hook chains, Theorems 8-10)
 
-    Scope boundary: [tla_dhc_step] preserves the retired
-    [specs/bug-models/DispatchHookChain.tla] ([dispatch_structured]) state
-    machine verbatim, where [PreHooksDone] jumps straight to [Dhc_done] on
+    Scope boundary: [tla_dhc_step] models the [dispatch_structured] state
+    machine where [PreHooksDone] jumps straight to [Dhc_done] on
     [short_circuited = true] (skipping [Dhc_observers]) and assumes a handler
     is registered. It does NOT claim that production
     [Tool_dispatch.dispatch_with_handler] skips observers on [Reject] or lacks
@@ -370,7 +365,7 @@ Inductive tla_dhc_reachable : dhc_state -> dhc_state -> Prop :=
     tla_dhc_reachable s2 s3 ->
     tla_dhc_reachable s1 s3.
 
-(** Buggy relation from [DispatchHookChain.tla]: [BuggyPreHooksDone] always
+(** Buggy relation for the pre-hook dispatch chain: [BuggyPreHooksDone] always
     transitions to [Dhc_handler] even when [short_circuited = true]. *)
 Inductive tla_dhc_step_buggy : dhc_state -> dhc_state -> Prop :=
 | Dhc_buggy_lift : forall s1 s2,
@@ -650,7 +645,7 @@ Proof.
     exact Hmw.
 Qed.
 
-(** * 4. Proof-only [ContinuationCorrelation.tla] (unbounded IDs, Theorems 11-13) *)
+(** * 4. Proof-only continuation correlation model (unbounded IDs, Theorems 11-13) *)
 
 Inductive cc_phase : Type :=
 | Cc_idle
@@ -894,7 +889,7 @@ Proof.
     apply Cc_reach_refl.
 Qed.
 
-(** * 5. Proof-only [TurnEvidenceChain.tla] (unbounded turns, Theorems 14-15) *)
+(** * 5. Proof-only turn-evidence chain model (unbounded turns, Theorems 14-15) *)
 
 Definition tec_set_true (f : nat -> bool) (t : nat) (x : nat) : bool :=
   if Nat.eqb x t then true else f x.

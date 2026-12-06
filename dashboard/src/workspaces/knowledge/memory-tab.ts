@@ -213,7 +213,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const returnButton = useRef<HTMLButtonElement>(null)
   const route = currentRoute.value
   const memoryQuery = route.workspace === 'knowledge' && route.subroute === 'memory' ? route.query : undefined
-  const linkClaim = memoryQuery?.claim
+  const linkClaim = memoryQuery?.keeper ? undefined : memoryQuery?.claim
   const linkRevision = memoryQuery?.claim_revision
   const linkSeq = memoryQuery?.claim_seq
   const routeLink = useMemo(() => readWorldMemoryReplyLink(linkClaim, linkRevision, linkSeq), [linkClaim, linkRevision, linkSeq])
@@ -290,8 +290,8 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     if (canReadMember) void loadMemoryDiff(activeWin, 'mount')
   }, [activeWin, epoch, canReadMember])
   useEffect(() => {
-    if (canReadMember && routeLink) void loadWorld('mount')
-  }, [canReadMember, routeLink, epoch])
+    if (canReadMember && (routeLink || linkedId)) void loadWorld('mount')
+  }, [canReadMember, routeLink, linkedKind, linkedId, epoch])
   // The observer says when reads may be behind: on a stream that may have
   // missed frames (the first, one after a session change, one after a gap),
   // and when the server asks for a resync inside a live stream. A dropped
@@ -459,7 +459,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     const previous = consumedLink.current
     if (previous && (previous.link !== routeLink || previous.epoch !== epoch || !canReadMember)) {
       consumedLink.current = null
-      setFocusClaimReq(null)
+      if (!lastLinkedLocation.current) setFocusClaimReq(null)
       setReplyContext(null)
       setVerifiedReply(null)
       setMemorySelection((selection) => selection.replyLink === previous.link ? EMPTY_MEMORY_SELECTION : selection)
@@ -476,11 +476,11 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     else setFocusClaimReq(null)
   }, [routeLink, canReadMember, hasFreshWorld, world, epoch, focusGraphClaim])
   const linkedTargetAvailable = useMemo(() => {
-    if (!canReadMember || !linkedId || !linkedKind || world?.ledgerState !== 'available') return null
+    if (!canReadMember || !hasFreshWorld || !linkedId || !linkedKind || world?.ledgerState !== 'available') return null
     return linkedKind === 'claim'
       ? world.claims.some(({ claimId }) => claimId === linkedId)
       : worldParticipation?.byKeeper.has(linkedId) ?? false
-  }, [canReadMember, linkedKind, linkedId, world, worldParticipation])
+  }, [canReadMember, hasFreshWorld, linkedKind, linkedId, world, worldParticipation])
   useLayoutEffect(() => {
     const previous = lastLinkedLocation.current
     if (previous && previous.id === linkedId && previous.kind === linkedKind && previous.epoch === epoch
@@ -488,8 +488,8 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     lastLinkedLocation.current = null
     if (previous?.epoch === epoch) {
       if (previous.kind === 'claim') {
-        setMemorySelection((current) => current.claimId === previous.id ? EMPTY_MEMORY_SELECTION : current)
-        setFocusClaimReq(null)
+        setMemorySelection((current) => current.claimId === previous.id && !current.replyLink ? EMPTY_MEMORY_SELECTION : current)
+        if (!routeLink) setFocusClaimReq(null)
       } else {
         setGraphScope((current) => current.keepers.size === 1 && current.keepers.has(previous.id)
           ? { ...current, keepers: emptyWorldMemoryScope.keepers, commonOnly: false }
@@ -507,7 +507,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       setGraphScope((current) => ({ ...emptyWorldMemoryScope, pinned: current.pinned, keepers: new Set([linkedId]) }))
       setFocusClaimReq({ rawId: null, seq: ++graphFocusSequence.current })
     }
-  }, [epoch, linkedId, linkedKind, linkedTargetAvailable, openGraphClaim])
+  }, [epoch, linkedId, linkedKind, linkedTargetAvailable, openGraphClaim, routeLink])
   const linkedKeeperScope = linkedKind === 'keeper' && linkedId !== undefined && graphScope.keepers.size === 1
     && graphScope.keepers.has(linkedId) && graphScope.categories.size === 0 && graphScope.bundles.size === 0
     && !graphScope.pinnedOnly

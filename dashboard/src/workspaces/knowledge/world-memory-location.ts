@@ -11,8 +11,11 @@ export function worldMemoryHash(location: WorldMemoryLocation): string {
 
 export function readWorldMemoryLocation(route: ResolvedRoute): WorldMemoryLocation | null {
   if (route.workspace !== 'knowledge' || route.subroute !== 'memory') return null
-  const { claim, keeper } = route.query
-  if (claim && !keeper) return { kind: 'claim', id: claim }
-  if (keeper && !claim) return { kind: 'keeper', id: keeper }
+  const { claim, claim_revision, claim_seq, keeper } = route.query
+  if (claim_revision !== undefined || claim_seq !== undefined) return null
+  const claimId = claim?.trim()
+  const keeperId = keeper?.trim()
+  if (claimId && !keeperId) return { kind: 'claim', id: claimId }
+  if (keeperId && !claimId) return { kind: 'keeper', id: keeperId }
   return null
 }

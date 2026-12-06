@@ -16,7 +16,7 @@ function coordinate(value: string | undefined): number | null {
 
 export function readWorldMemoryReplyLink(claim: string | undefined, revision: string | undefined, seq: string | undefined): WorldMemoryReplyLink | null {
   const claimId = claim?.trim()
-  if (!claimId) return null
+  if (!claimId || (revision === undefined && seq === undefined)) return null
   const version = coordinate(revision)
   const updatedSeq = coordinate(seq)
   return { claimId, version: version !== null && updatedSeq !== null ? { revision: version, seq: updatedSeq } : null }

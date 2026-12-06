@@ -1709,6 +1709,7 @@ let run_turn
                               retain their last actual observation. *)
                            request_evidence_ref := Request_evidence.empty;
                            reply_request_ref := None;
+                           acc.issued_ordinary_digest <- None;
                            s.Keeper_run_tools_hooks.on_runtime_attempt attempt)
                       ~on_runtime_attempt_error:
                         (fun ~runtime_id ~attempt ~dispatch error ->
@@ -1836,6 +1837,19 @@ let run_turn
                               in
                               request_evidence_ref :=
                                 Request_evidence.observe_attribution attribution !request_evidence_ref);
+                           let retained_messages =
+                             if Option.exists Keeper_context_assembly.has_connector_personal_memory
+                                  acc.extra_system_context_assembly
+                             then None
+                             else projected_messages
+                           in
+                           let wire_ordinary_digest =
+                             match acc.issued_ordinary_digest, retained_messages with
+                             | Some (outside_text, proof), Some messages ->
+                               Keeper_provider_input_snapshot.bind_ordinary_digest
+                                 ~outside_text proof messages
+                             | None, _ | Some _, None -> None
+                           in
                            let wire_evidence : Request_evidence.wire_evidence =
                              { wire_observation =
                                  { Turn_record.runtime_profile = runtime_id
@@ -1843,10 +1857,8 @@ let run_turn
                                  }
                              ; wire_schema_observation_scope = Schema_observation.current_scope ()
                              ; serialized_observation = serialized
-                             ; wire_projected_messages =
-                                 (if Option.exists Keeper_context_assembly.has_connector_personal_memory
-                                       acc.extra_system_context_assembly
-                                  then None else projected_messages)
+                             ; wire_projected_messages = retained_messages
+                             ; wire_ordinary_digest
                              ; wire_system_prompt = Option.bind acc.extra_system_context_assembly
                                  (fun assembly -> Option.map (fun (issued : Keeper_context_assembly.system_prompt) ->
                                      issued.text) assembly.Keeper_context_assembly.system_prompt)
@@ -2462,6 +2474,7 @@ let run_turn
          | Some
              { serialized_observation = Some wire
              ; wire_projected_messages = Some messages
+             ; wire_ordinary_digest
              ; wire_system_prompt = Some system_prompt
              ; wire_tools = tools
              ; wire_schema_observation_scope
@@ -2494,6 +2507,7 @@ let run_turn
              ~runtime_profile:wire_runtime_profile
              ~wire
              ~reply_request_node_id
+             ~automatic_memory_digest:wire_ordinary_digest
              ~system_prompt
              ~messages
              ~tools

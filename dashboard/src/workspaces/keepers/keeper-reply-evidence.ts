@@ -107,7 +107,7 @@ export function KeeperReplyEvidence({
             <${KeeperProviderInputParts}
               key=${evidence.snapshot.wire.bodySha256}
               snapshot=${evidence.snapshot}
-              showMemoryFormation=${true}
+              showReplyEvidence=${true}
               onOpenSourceTurn=${onOpenSourceTurn}
             />
           </section>

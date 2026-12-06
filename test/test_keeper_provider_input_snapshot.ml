@@ -75,6 +75,7 @@ let write_for ?reply_request_node_id config keeper absolute_turn =
     ~absolute_turn
     ~runtime_profile:"local"
     ~reply_request_node_id
+    ~automatic_memory_digest:None
     ~wire
     ~system_prompt:"exact system prompt"
     ~messages:[ message ]
@@ -265,6 +266,7 @@ let test_shared_pool_and_nested_worker_round_trip () =
           ~absolute_turn:8
           ~runtime_profile:"local"
           ~reply_request_node_id:None
+          ~automatic_memory_digest:None
           ~wire
           ~system_prompt:"new prompt from the worker"
           ~messages:[ message ]
@@ -470,6 +472,66 @@ let test_reply_link_stays_with_its_turn () =
     | Error error -> failf "could not read an older provider-input snapshot: %s" error)
 ;;
 
+let test_automatic_digest_requires_the_fresh_carrier_and_bound_reply () =
+  with_workspace (fun config ->
+    let outside_text = "remember exact fact" in
+    let digest = Agent_core.Checkpoint_objects.digest_of_bytes "ordinary snapshot" in
+    let fact : Keeper_memory_os_recall.ordinary_fact =
+      { memory_id = "sha256:" ^ String.make 64 'a'
+      ; fact_version = "sha256:" ^ String.make 64 'b'
+      }
+    in
+    let source : Keeper_memory_os_recall.ordinary_digest_proof =
+      { snapshot_revision = 4; snapshot_digest = (fun () -> digest); facts = [ fact ] }
+    in
+    let bind = Snapshot.bind_ordinary_digest ~outside_text source in
+    let outside = { message with origin = Outside_context } in
+    let historical = { outside with origin = Historical_system_context } in
+    let anchor = { outside with metadata = [ "masc.compaction_anchor.v2", `Bool true ] } in
+    let changed = { outside with content = [ Text (outside_text ^ "\nmore") ] } in
+    check bool "same user content, history and anchors cannot prove fresh inclusion" true
+      (Option.is_none (bind [ message; historical; anchor ])
+       && Option.is_none (bind [ outside; message ]));
+    check bool "changed or duplicated fresh carriers are ambiguous" true
+      (Option.is_none (bind [ changed ]) && Option.is_none (bind [ outside; outside ]));
+    let messages = [ message; historical; outside ] in
+    let carrier = bind messages in
+    check bool "the exact, unique fresh carrier binds" true (Option.is_some carrier);
+    let write absolute_turn reply_request_node_id =
+      Snapshot.write_best_effort ~config ~keeper ~trace_id:"trace-provider-input"
+        ~absolute_turn ~runtime_profile:"local" ~reply_request_node_id ~wire
+        ~automatic_memory_digest:carrier ~system_prompt:"fixture system prompt"
+        ~messages ~tools:[]
+    in
+    write 1 None;
+    write 2 (Some "native-reply");
+    check bool "serialization observation alone publishes no digest" true
+      (Option.is_none (read config 1).mf_snapshot.automatic_memory_digest);
+    let manifest = read config 2 in
+    let evidence =
+      match manifest.mf_snapshot.automatic_memory_digest with
+      | None -> fail "bound digest missing"
+      | Some evidence -> evidence
+    in
+    check int "third projected message carried the digest" 2 evidence.captured_message_index;
+    check bool "authoritative snapshot identity and facts round trip" true
+      (evidence.snapshot_sha256 = digest && evidence.facts = [ fact ]);
+    let summary include_reply_evidence =
+      match Snapshot.manifest_to_json ~include_reply_evidence manifest with
+      | `Assoc fields -> List.assoc_opt "automatic_memory_digest" fields
+      | _ -> fail "expected provider-input manifest object"
+    in
+    check bool "default manifest keeps its original response shape" true
+      (Option.is_none (summary false));
+    check bool "the public digest links to the exact retained part" true
+      (summary true = Some (`Assoc
+        [ "part_index", `Int 3
+        ; "snapshot_revision", `Int 4
+        ; "facts", `List [ `Assoc
+            [ "memory_id", `String fact.memory_id; "fact_version", `String fact.fact_version ] ]
+        ])))
+;;
+
 let test_wrong_turn_is_not_substituted () =
   with_workspace (fun config ->
     write config 7;
@@ -523,6 +585,7 @@ let test_another_trace_does_not_end_the_scan () =
       ~absolute_turn:1
       ~runtime_profile:"local"
       ~reply_request_node_id:None
+      ~automatic_memory_digest:None
       ~wire
       ~system_prompt:"exact system prompt"
       ~messages:[ message ]
@@ -559,6 +622,7 @@ let test_a_snapshot_keeps_its_history_media_live () =
     in
     Snapshot.write_best_effort ~config ~keeper ~trace_id:"trace-provider-input"
       ~absolute_turn:1 ~runtime_profile:"local" ~reply_request_node_id:None
+      ~automatic_memory_digest:None
       ~wire ~system_prompt:"" ~messages:[ image_message ] ~tools:[];
     let manifest = read_for config keeper 1 in
     (match manifest.Snapshot.mf_snapshot.messages with
@@ -606,6 +670,8 @@ let () =
             test_shared_pool_and_nested_worker_round_trip
         ; test_case "a snapshot keeps its history media live" `Quick
           test_a_snapshot_keeps_its_history_media_live
+        ; test_case "automatic digest belongs to an exact fresh reply carrier" `Quick
+            test_automatic_digest_requires_the_fresh_carrier_and_bound_reply
         ; test_case "the list reads no blob" `Quick test_the_list_reads_no_blob
         ; test_case
             "a part the row does not list is refused"

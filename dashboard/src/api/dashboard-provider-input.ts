@@ -20,6 +20,12 @@ export type ProviderInputPart =
   | { kind: 'message'; role: string; index: number; bytes: number; sha256: string }
   | { kind: 'tool_schema'; name: string; index: number; bytes: number; sha256: string }
 
+type AutomaticMemoryDigest = {
+  readonly partIndex: number
+  readonly snapshotRevision: number
+  readonly facts: readonly { readonly memoryId: string; readonly factVersion: string }[]
+}
+
 // The parts list carries no text. A part's text is read with
 // fetchKeeperProviderInputPart when a reader opens it.
 export type ProviderInputSnapshot = {
@@ -33,6 +39,8 @@ export type ProviderInputSnapshot = {
   parts: ProviderInputPart[]
   // The server supplies this only when the prepared request is bound to the delivered answer.
   replyRequest: { nodeId: string } | null
+  // Null means the capture did not prove which automatic memories were used.
+  automaticMemoryDigest: AutomaticMemoryDigest | null
 }
 
 function hasExactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
@@ -61,6 +69,31 @@ function finiteNonNegative(value: unknown): number | null {
 
 function sha256(value: unknown): string | null {
   return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) ? value : null
+}
+
+function memoryDigestToken(value: unknown): value is string {
+  return typeof value === 'string' && /^sha256:[0-9a-f]{64}$/.test(value)
+}
+
+function decodeAutomaticMemoryDigest(raw: unknown, parts: readonly ProviderInputPart[]): AutomaticMemoryDigest | null {
+  if (
+    !isRecord(raw)
+    || !hasExactKeys(raw, ['part_index', 'snapshot_revision', 'facts'])
+    || !Array.isArray(raw.facts)
+    || raw.facts.length === 0
+  ) return null
+  const partIndex = nonNegativeInteger(raw.part_index)
+  const snapshotRevision = nonNegativeInteger(raw.snapshot_revision)
+  if (partIndex === null || snapshotRevision === null) return null
+  const part = parts[partIndex]
+  if (part?.kind !== 'message' || part.role !== 'user') return null
+  const facts: { memoryId: string; factVersion: string }[] = []
+  for (const fact of raw.facts) {
+    if (!isRecord(fact) || !hasExactKeys(fact, ['memory_id', 'fact_version'])
+      || !memoryDigestToken(fact.memory_id) || !memoryDigestToken(fact.fact_version)) return null
+    facts.push({ memoryId: fact.memory_id, factVersion: fact.fact_version })
+  }
+  return { partIndex, snapshotRevision, facts }
 }
 
 function decodeWire(raw: unknown): ProviderInputWire | null {
@@ -155,6 +188,7 @@ function samePart(left: ProviderInputPart, right: ProviderInputPart): boolean {
 export function decodeProviderInputSnapshot(raw: unknown): ProviderInputSnapshot | null {
   if (!isRecord(raw)) return null
   const hasReplyRequest = Object.hasOwn(raw, 'reply_request')
+  const hasAutomaticMemoryDigest = Object.hasOwn(raw, 'automatic_memory_digest')
   if (!hasExactKeys(raw, [
     'dashboard_surface',
     'schema',
@@ -167,6 +201,7 @@ export function decodeProviderInputSnapshot(raw: unknown): ProviderInputSnapshot
     'wire',
     'parts',
     ...(hasReplyRequest ? ['reply_request'] : []),
+    ...(hasAutomaticMemoryDigest ? ['automatic_memory_digest'] : []),
   ])) return null
   const request = raw.reply_request
   const nodeId = isRecord(request) && hasExactKeys(request, ['node_id']) ? nonEmptyString(request.node_id) : null
@@ -178,6 +213,7 @@ export function decodeProviderInputSnapshot(raw: unknown): ProviderInputSnapshot
   const capturedAt = finiteNonNegative(raw.captured_at)
   const wire = decodeWire(raw.wire)
   const parts = decodeParts(raw.parts)
+  const automaticMemoryDigest = parts === null ? null : decodeAutomaticMemoryDigest(raw.automatic_memory_digest, parts)
   if (
     raw.dashboard_surface !== '/api/v1/keepers/:name/provider-input'
     || raw.schema !== 'masc.provider-input-manifest.v1'
@@ -191,6 +227,8 @@ export function decodeProviderInputSnapshot(raw: unknown): ProviderInputSnapshot
     || wire === null
     || parts === null
     || (hasReplyRequest && nodeId === null)
+    || (hasAutomaticMemoryDigest && raw.automatic_memory_digest !== null
+      && (nodeId === null || automaticMemoryDigest === null))
   ) return null
   return {
     keeper,
@@ -202,6 +240,7 @@ export function decodeProviderInputSnapshot(raw: unknown): ProviderInputSnapshot
     wire,
     parts,
     replyRequest: nodeId === null ? null : { nodeId },
+    automaticMemoryDigest,
   }
 }
 

@@ -3544,6 +3544,27 @@ let test_current_search_pages_all_matching_memory () =
     ["decision-00.txt"] (List.map (string_field "source_path") changes)
 ;;
 
+let personal_memory_fixture_basis () =
+  let module Types = Masc.Keeper_memory_os_types in
+  let scope_json =
+    `Assoc
+      [ "account", `Assoc
+          [ "kind", `String "discord_user"; "version", `Int 1
+          ; "user_id", `String "900000000000000001" ]
+      ; "destination", `Assoc
+          [ "kind", `String "discord"; "channel_id", `String "900000000000000002"
+          ; "guild_id", `String "900000000000000003" ] ]
+  in
+  let scope =
+    match Masc.Connector_memory_scope.of_json scope_json with
+    | Ok scope -> scope
+    | Error error -> Alcotest.fail error
+  in
+  match Types.personal_observation ~scope ~message_ids:[ "900000000000000004" ] with
+  | Some personal -> Types.Observed (Types.Personal personal)
+  | None -> Alcotest.fail "could not create a personal observation"
+;;
+
 let test_search_versions_the_ordinary_fact_observed_by_each_call () =
   with_temp_dir @@ fun base_path ->
   let module Types = Masc.Keeper_memory_os_types in
@@ -3657,25 +3678,7 @@ let test_search_versions_the_ordinary_fact_observed_by_each_call () =
     prior_version (fact_version all_match);
   Alcotest.(check bool) "repeated searches each name their own exact read" true
     (not (String.equal retrieval_id (check_receipt all all_match captured_snapshot)));
-  let personal_basis =
-    let scope_json =
-      `Assoc
-        [ "account", `Assoc
-            [ "kind", `String "discord_user"; "version", `Int 1
-            ; "user_id", `String "900000000000000001" ]
-        ; "destination", `Assoc
-            [ "kind", `String "discord"; "channel_id", `String "900000000000000002"
-            ; "guild_id", `String "900000000000000003" ] ]
-    in
-    let scope =
-      match Masc.Connector_memory_scope.of_json scope_json with
-      | Ok scope -> scope
-      | Error error -> Alcotest.fail error
-    in
-    match Types.personal_observation ~scope ~message_ids:[ "900000000000000004" ] with
-    | Some personal -> Types.Observed (Types.Personal personal)
-    | None -> Alcotest.fail "could not create a personal observation"
-  in
+  let personal_basis = personal_memory_fixture_basis () in
   let store = remember store ~at:100.5 ~basis:personal_basis "deployment private note" in
   let after_private = search "current" in
   let private_match = sole_match after_private in
@@ -3699,6 +3702,79 @@ let test_search_versions_the_ordinary_fact_observed_by_each_call () =
     "stale_memory_search_cursor" (string_field "error_kind" rejected);
   Alcotest.(check string) "the captured pre-touch input still opens its original receipt"
     retrieval_id (check_receipt captured (sole_match captured) captured_snapshot)
+;;
+
+let test_automatic_recall_versions_only_the_ordinary_facts_that_fit () =
+  with_temp_dir @@ fun base_path ->
+  let module Types = Masc.Keeper_memory_os_types in
+  let module Recall = Masc.Keeper_memory_os_recall in
+  let module Digest = Masc.Keeper_memory_digest in
+  let module Bytes_digest = Agent_core.Checkpoint_objects in
+  let config = Masc.Workspace.default_config base_path in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let keeper_id = "automatic-recall-proof" in
+  let first =
+    { (fact "deployment requires an amber database") with
+      category = Code_change; first_seen = 100.125; last_seen = 100.125 }
+  in
+  let second = { (fact "rollout requires an overnight hold") with category = Constraint } in
+  let overflow = fact ("oversized claim " ^ String.make Digest.default_max_rendered_bytes 'x') in
+  let personal =
+    { (fact "personal deployment note") with basis = personal_memory_fixture_basis () }
+  in
+  let revision = 7 in
+  let write facts =
+    ignore
+      (write_current_snapshot ~keepers_dir ~keeper_id ~revision ~now:101.0
+         ~source:{ Current.kind = Current.Librarian; trace_id = "seed" } ~facts ()
+        : Current.t);
+    let path = Current.path_for_keepers_dir ~keepers_dir ~keeper_id in
+    Bytes_digest.digest_of_bytes (Fs_compat.load_file path)
+  in
+  let render () =
+    let observed = Masc.Keeper_recall_artifact.observe_current ~config ~keeper_id ~kind:Memory_os in
+    Recall.render_demand_notice ~memory_select_route:Unavailable ~memory_search_available:true
+      ~config ~keepers_dir ~keeper_id ~observed
+  in
+  let proof_for (rendered : Recall.rendered_recall) =
+    match rendered.ordinary_digest with
+    | Some proof -> proof
+    | None -> Alcotest.fail "expected proof for the rendered ordinary facts"
+  in
+  let version fact =
+    match Runtime.ordinary_fact_version fact with
+    | Some version -> version
+    | None -> Alcotest.fail "expected an ordinary fixture fact"
+  in
+  let initial_digest = write [ personal; overflow; second; first ] in
+  let initial = render () in
+  Alcotest.(check bool) "both short ordinary claims appear with the overflow notice" true
+    (contains ~needle:first.claim initial.text
+     && contains ~needle:second.claim initial.text
+     && contains ~needle:"+1 more fact(s)" initial.text);
+  Alcotest.(check bool) "the oversized and personal claims are absent" false
+    (contains ~needle:"oversized claim" initial.text || contains ~needle:personal.claim initial.text);
+  let touched = { first with last_seen = 100.875 } in
+  let touched_digest = write [ personal; overflow; second; touched ] in
+  let next = render () in
+  Alcotest.(check string) "the same epoch still renders identical text" initial.text next.text;
+  Alcotest.(check bool) "the subsecond touch changes the ordinary fact version" true
+    (not (String.equal (version first) (version touched)));
+  let check_proof rendered (digest : Bytes_digest.digest) first_at_read =
+    let proof = proof_for rendered in
+    Alcotest.(check int) "snapshot revision" revision proof.snapshot_revision;
+    Alcotest.(check string) "deferred digest hashes the bytes of this read"
+      (digest :> string) (proof.snapshot_digest () :> string);
+    Alcotest.(check (list (pair string string))) "only emitted ordinary facts in render order"
+      [ Types.memory_id first_at_read, version first_at_read; Types.memory_id second, version second ]
+      (List.map (fun (row : Recall.ordinary_fact) -> row.memory_id, row.fact_version) proof.facts)
+  in
+  check_proof initial initial_digest first;
+  check_proof next touched_digest touched;
+  ignore (write [ personal; overflow ] : Bytes_digest.digest);
+  let only_omitted = render () in
+  Alcotest.(check bool) "an overflow notice without fact lines gives no proof" true
+    (Option.is_none only_omitted.ordinary_digest)
 ;;
 
 let test_search_records_a_retrieval_per_ordinary_match () =
@@ -4637,6 +4713,8 @@ let () =
             test_current_search_pages_all_matching_memory
         ; tool_case "search preserves the ordinary fact version each call observed" `Quick
             test_search_versions_the_ordinary_fact_observed_by_each_call
+        ; tool_case "automatic recall versions only the ordinary facts that fit" `Quick
+            test_automatic_recall_versions_only_the_ordinary_facts_that_fit
         ; tool_case "history search limits distinct matches" `Quick
             test_history_search_limits_distinct_matches
         ; tool_case "history search orders selected messages" `Quick

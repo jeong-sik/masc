@@ -2750,8 +2750,8 @@ let test_v25_runtime_quotas_aliases_and_collapsed_unreported () =
     (contains_sub ~needle:"▾ 사용 불가 (4개)" ~haystack:txt_e);
   Alcotest.(check bool) "expanded shows human alias Claude Code (alice)" true
     (contains_sub ~needle:"Claude Code (alice)" ~haystack:txt_e);
-  Alcotest.(check bool) "expanded shows human alias Antigravity CLI" true
-    (contains_sub ~needle:"Antigravity CLI" ~haystack:txt_e);
+  Alcotest.(check bool) "expanded shows human alias Antigravity #e5f6" true
+    (contains_sub ~needle:"Antigravity #e5f6" ~haystack:txt_e);
   Alcotest.(check bool) "expanded shows human alias Custom Cli #9f8e" true
     (contains_sub ~needle:"Custom Cli #9f8e" ~haystack:txt_e)
 

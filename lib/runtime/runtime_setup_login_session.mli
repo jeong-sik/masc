@@ -5,7 +5,6 @@ type key = Enter | Up | Down | Tab | Eof
 type input = Text of string | Key of key
 type error = Already_running | Not_found | Not_running | Input_pending | Invalid_input
   | Cancelled | Transport_failed | Process_failed of int | Interpreter_missing
-  | Completion_failed of string
 type pipe = Stdout | Stderr
 (** What the login shows, as the process writes it. *)
 type output =
@@ -67,7 +66,7 @@ type terminal_size
 val terminal_size : rows:int -> columns:int -> terminal_size option
 (** Accept positive PTY dimensions with a total of at most 65,536 cells. *)
 
-val run : ?saved_login:(unit -> (bool, string) result) ->
+val run :
   ?on_auth_hint:(auth_hint -> unit) -> ?terminal_size:terminal_size ->
   t -> env:Eio_unix.Stdenv.base -> child_env:string array ->
   cwd:string -> argv:string list -> terminal:bool ->
@@ -80,7 +79,4 @@ val run : ?saved_login:(unit -> (bool, string) result) ->
     {!Piped}; with [~terminal:true] the PTY and screen both use [terminal_size]
     (80 x 24 by default), and [on_output] gets {!Screen}. When [on_auth_hint] is provided, validated [https://] URLs and
     device codes are extracted cleanly and delivered once per unique value for
-    the session. [saved_login] is a read-only observation for clients without a
-    login-only command. A saved login closes input and ends/reaps the child
-    before returning [Ok ()]; a failed observation returns [Completion_failed].
-    It is checked while waiting and before forwarding input. *)
+    the session. *)

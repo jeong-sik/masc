@@ -1,12 +1,12 @@
-(** Persistent, operator-owned HOME layout for the official Antigravity CLI.
+(** Private HOME layout the Antigravity usage read runs the official [agy]
+    client under ({!Runtime_antigravity_usage}).
 
     The account a CLI login file names (see {!Runtime_antigravity_oauth_credential})
     reuses a private account generation, keeping native OAuth refreshes even
     when source credentials rotate or the CLI rewrites the file's shape. A changed
     selected principal publishes a fresh opaque generation so another account
     cannot reuse the prior account's HOME or session.
-    Old in-flight generations remain intact. Turn-scoped MCP configuration is
-    owned by the caller.
+    Old in-flight generations remain intact.
 
     Every preparation takes a {!Runtime_account_access.host_account}: a HOME
     holds a copy of a credential of the host, so a multi-account process
@@ -47,18 +47,6 @@ type error =
       { path : string
       ; detail : string
       }
-  | Mcp_config_write_failed of
-      { path : string
-      ; detail : string
-      }
-  | Mcp_config_cleanup_failed of
-      { path : string
-      ; detail : string
-      }
-  | Native_tools_refused of Runtime_account_access.native_refusal
-      (** {!prepare_native_tools} was asked for a posture this process runs no
-          model turn with. No native rule was written, and the settings of an
-          earlier turn stay as they were. *)
 
 type keychain_state =
   | Present
@@ -69,10 +57,6 @@ type keychain_state =
 type t
 
 val error_to_string : error -> string
-
-val keeper_owner_leaf : keeper_name:string -> oauth_source:string -> string
-(** Stable account boundary for a Keeper. Identity uses the configured source
-    path, never token bytes, so refresh preserves the account's managed state. *)
 
 val keeper_home_dir : runtime_root:string -> owner_leaf:string -> string
 (** The owner HOME root below
@@ -128,95 +112,13 @@ val prepare_account
   -> owner_leaf:string
   -> oauth_source:string
   -> (t, error) result
-(** Validate and select the account generation without changing its permissions.
-    Keeper uses this before comparing session identity: a losing concurrent
-    planner must not reset an active client's policy. Before launching a client,
-    its admitted owner must publish the intended policy with [prepare_native_tools]. *)
+(** Validate and select the account generation without writing settings.
+    {!prepare} does this and then writes the settings. *)
 
-val prepare_for_login
-  : host:Runtime_account_access.host_account -> runtime_root:string -> owner_leaf:string -> (t, error) result
-(** Prepare the private official-client HOME without fabricating an OAuth seed.
-    Only an explicit sign-in action may use it to launch the interactive CLI. *)
 val oauth_path : t -> string
-(** Private native reference for setup import; never include in HTTP receipts. *)
+(** The managed copy of the login file. Never include it in HTTP receipts. *)
 
 val home_dir : t -> string
-
-val mcp_server_name : string
-(** The MCP server name every Antigravity caller starts its bridge under. The
-    policy opens [<appDataDir>/mcp/<this name>], where agy keeps the lazily
-    loaded tools' arguments, and grants every tool of this server. *)
-
-val path_is_within : root:string -> string -> bool
-(** Whole-component canonical path containment: [true] when [path] lies at or
-    below [root] ([/a/b] does not contain [/a/bc]). *)
-
-val acp_settings_json
-  :  ?mcp_server_name:string
-  -> gemini_dir:string
-  -> unit
-  -> (Yojson.Safe.t, error) result
-(** Build declarative Antigravity [settings.json] permissions for a managed
-    ACP [--gemini-dir]: always denies reading [<gemini_dir>/config],
-    [<gemini_dir>/antigravity-cli/antigravity-oauth-token], and wildcard
-    native URL tools ([read_url] and [execute_url]). When [mcp_server_name] is
-    provided, grants MCP tool calls on that server and recursive schema reads
-    under [<gemini_dir>/antigravity-cli/mcp/<server>]. Rejects relative,
-    NUL-bearing, or pattern-syntax paths and unsafe server names. *)
-
-type native_workspace = Shared_workspace of string | Private_workspace
-
-val canonical_workspace : string -> (string, error) result
-(** Absolute directory without symbolic links or permission-pattern syntax. *)
-
-val prepare_native_workspace : t -> workspace:native_workspace -> (string, error) result
-(** Validate the shared cwd or prepare its private directory without publishing
-    any permission rules. Safe for a candidate that has not claimed its turn. *)
-
-val prepare_native_tools
-  : t -> posture:Runtime_native_tools.posture -> workspace:native_workspace
-  -> additional_workspaces:string list -> (string, error) result
-(** Apply native permissions to the selected workspace and return its cwd.
-    Endpoint-owned trees use [Private_workspace], an isolated host directory;
-    this does not claim native access to the endpoint's actual files.
-    In every posture a root that holds the runtime root this HOME was
-    prepared under is refused, and so is an additional root inside it. For a
-    Keeper that root is the masc state directory, which holds every Keeper's
-    credentials. A refusal leaves the published settings unchanged.
-    Every posture names the masc tool schema folder and denies the config
-    folder and the token file by exact path. [Native_none]
-    opens the schema folder without an all-files [read_file] deny while
-    explicitly denying its workspace roots, writes, commands and network; a
-    root that holds the HOME is refused. Callers pair [Native_none] with
-    {!prepare_read_hook} so unmatched outside reads return tool errors rather
-    than reaching headless Ask.
-    Read posture denies commands and writes; full permits sandboxed effects.
-    Both deny native network tools. The caller must enable the CLI sandbox;
-    no command allow rule is emitted because it would grant sandbox escapes
-    too. Unsandboxed requests retain the vendor's interactive approval gate. *)
-
-val prepare_read_hook
-  : t -> posture:Runtime_native_tools.posture -> cwd:string -> additional_workspaces:string list -> (unit, error) result
-(** Publish a native read guard before launching the admitted Antigravity client.
-    The guard must be installed beside the running executable; PATH is not
-    searched. It returns out-of-scope reads as tool errors before headless Ask
-    can end the turn, delegating permitted reads to the existing settings.
-    [Native_none] permits only the masc tool schema folder (and current-turn
-    generated artifacts); [Native_read] and [Native_full] also permit [cwd] and
-    [additional_workspaces]. The caller supplies the canonical roots returned
-    by native policy preparation. Missing/unusable helper binaries refuse
-    preparation. *)
-
-val prepare_native
-  : host:Runtime_account_access.host_account
-  -> runtime_root:string -> owner_leaf:string -> oauth_source:string
-  -> posture:Runtime_native_tools.posture -> workspace:native_workspace
-  -> additional_workspaces:string list -> (t * string, error) result
-(** Prepare persistent account storage and atomically publish the intended
-    native policy once, returning the managed HOME and native cwd. Unlike
-    [prepare] followed by [prepare_native_tools], this never temporarily resets
-    overlapping native readers to the default permissions. Existing native
-    credential refresh survives repeated preparation. *)
 
 val keychain_state : t -> keychain_state
 (** Outcome of ensuring [<home>/Library/Keychains/login.keychain-db], the only
@@ -227,12 +129,6 @@ val keychain_state : t -> keychain_state
     this, and the caller reports the state rather than acting on it. *)
 
 val keychain_state_to_string : keychain_state -> string
-
-val publish_mcp_config : t -> Yojson.Safe.t -> (unit, error) result
-(** Atomically publish one turn capability as an exact 0600 MCP config. *)
-
-val clear_mcp_config : t -> (unit, error) result
-(** Remove the turn capability after the listener has stopped. *)
 
 val forget_prepared_below : runtime_root:string -> unit
 (** Forget the first-preparation claims of the homes below [runtime_root]. A
@@ -265,9 +161,8 @@ module For_testing : sig
 
   val paths : t -> paths
   val settings_json : t -> (Yojson.Safe.t, error) result
-  (** The default non-native policy this HOME is prepared with (keeps the
-      all-files read deny because neither an MCP bridge nor {!prepare_read_hook}
-      is installed). *)
+  (** The policy this HOME is prepared with. It keeps the all-files read deny,
+      since no MCP bridge is published. *)
 
   val prepared_count_below : runtime_root:string -> int
   (** How many homes below [runtime_root] hold a first-preparation claim. *)

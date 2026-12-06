@@ -3889,8 +3889,8 @@ let test_v25_data_pipeline_and_settings_2pane () =
   Alcotest.(check (option string)) "raw slug display-name -> Claude Code #b2c3"
     (Some "Claude Code #b2c3")
     (List.assoc_opt "provider:claude_code_b2c3d4e5" hashed_titles);
-  Alcotest.(check (option string)) "antigravity hex8 -> Antigravity CLI"
-    (Some "Antigravity CLI")
+  Alcotest.(check (option string)) "antigravity hex8 -> title case + short4"
+    (Some "Antigravity #e5f6")
     (List.assoc_opt "provider:antigravity_e5f60718" hashed_titles);
   Alcotest.(check (option string)) "explicit custom display-name preserved"
     (Some "Anthropic Work")

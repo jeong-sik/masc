@@ -3905,8 +3905,8 @@ let test_typed_tool_call_classification_and_schema_boundary () =
     check bool "denies Vibe mcp_masc.masc_probe_ping cross-driver under Antigravity" false
       (allowed vibe_meta_payload);
     (* Declarative acp_settings_json SSOT *)
-    (match Runtime_antigravity_home.acp_settings_json ~mcp_server_name:"masc" ~gemini_dir:canonical_tmp () with
-     | Error err -> failf "acp_settings_json failed: %s" (Runtime_antigravity_home.error_to_string err)
+    (match Runtime_antigravity_policy.acp_settings_json ~mcp_server_name:"masc" ~gemini_dir:canonical_tmp () with
+     | Error err -> failf "acp_settings_json failed: %s" (Runtime_antigravity_policy.error_to_string err)
      | Ok json ->
        let open Yojson.Safe.Util in
        let allow_list = json |> member "permissions" |> member "allow" |> to_list |> List.map to_string in
@@ -3922,13 +3922,13 @@ let test_typed_tool_call_classification_and_schema_boundary () =
        check bool "settings deny includes execute_url(*)" true (List.mem "execute_url(*)" deny_list));
     check bool "acp_settings_json rejects pattern syntax in gemini_dir" true
       (Result.is_error
-         (Runtime_antigravity_home.acp_settings_json ~mcp_server_name:"masc" ~gemini_dir:"/tmp/bad*dir" ()));
+         (Runtime_antigravity_policy.acp_settings_json ~mcp_server_name:"masc" ~gemini_dir:"/tmp/bad*dir" ()));
     check bool "acp_settings_json rejects relative gemini_dir" true
       (Result.is_error
-         (Runtime_antigravity_home.acp_settings_json ~mcp_server_name:"masc" ~gemini_dir:"relative/dir" ()));
+         (Runtime_antigravity_policy.acp_settings_json ~mcp_server_name:"masc" ~gemini_dir:"relative/dir" ()));
     check bool "acp_settings_json rejects traversal mcp_server_name" true
       (Result.is_error
-         (Runtime_antigravity_home.acp_settings_json ~mcp_server_name:"../evil" ~gemini_dir:canonical_tmp ()));
+         (Runtime_antigravity_policy.acp_settings_json ~mcp_server_name:"../evil" ~gemini_dir:canonical_tmp ()));
     (* Kimi & Vibe effort config_option discovery *)
     let vibe_thinking_opt : Runtime_acp_client.config_option =
       { id = "thinking"

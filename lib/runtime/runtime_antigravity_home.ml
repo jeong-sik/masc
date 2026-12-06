@@ -29,15 +29,6 @@ type error =
       { path : string
       ; detail : string
       }
-  | Mcp_config_write_failed of
-      { path : string
-      ; detail : string
-      }
-  | Mcp_config_cleanup_failed of
-      { path : string
-      ; detail : string
-      }
-  | Native_tools_refused of Runtime_account_access.native_refusal
 
 (* macOS finds a HOME's login keychain by path convention —
    [$HOME/Library/Keychains/login.keychain-db] — and nothing else. The HOME
@@ -81,7 +72,6 @@ type keychain_state =
 
 type t =
   { home_dir : string
-  ; runtime_root : string
   ; settings_path : string
   ; mcp_config_path : string
   ; oauth_path : string
@@ -109,11 +99,6 @@ let error_to_string = function
       (Runtime_antigravity_oauth_credential.keychain_rejection_to_string rejection)
   | Settings_write_failed { path; detail } ->
     Printf.sprintf "failed to write Antigravity settings %s: %s" path detail
-  | Mcp_config_write_failed { path; detail } ->
-    Printf.sprintf "failed to write Antigravity MCP config %s: %s" path detail
-  | Mcp_config_cleanup_failed { path; detail } ->
-    Printf.sprintf "failed to clear Antigravity MCP config %s: %s" path detail
-  | Native_tools_refused refusal -> Runtime_account_access.native_refusal_to_string refusal
 ;;
 
 let unix_error_detail error fn arg =
@@ -279,60 +264,24 @@ let policy_paths (t : t) =
   | None -> Ok paths
 ;;
 
-let path_is_within = Runtime_antigravity_policy.path_is_within
-
-(* This table is the antigravity lane's permission
-   boundary. Plan mode merely adds an instruction.
+(* The permission table of a prepared HOME.
    Directory arguments (without glob suffixes) are recursive CLI grants:
    https://antigravity.google/docs/permissions?tab=cli .
-   - Deny beats allow. Every posture names the schema folder and the two
-     secret paths. [Native_none] omits the broad all-files read deny so the
-     model can read lazily loaded masc tool schemas under [policy.schema_dir],
-     while explicitly denying every workspace root and pairing with
-     [prepare_read_hook] so unmatched outside reads fail only that tool call
-     instead of becoming a headless Ask that ends the run.
-   - agy allows reads inside the workspace (cwd and --add-dir) when no rule
-     matches, so [Native_none] denies each workspace root explicitly.
+   - Deny beats allow. The table names the schema folder and the two secret
+     paths, and denies every other read, write and command.
    - agy's own appDataDir boundary already refuses the token file. That rule
      is undocumented and agy updates itself, so the token keeps its own deny;
      login still works with it.
    - Do not emit a wildcard command grant: agy 1.2.11 uses it for both
-     sandboxed and unsandboxed execution, and rejects the former [unsandboxed]
-     action. With --sandbox, the vendor's implicit grant covers sandboxed
-     commands; an escape remains Ask, which print mode cannot approve. Read
-     posture denies both. *)
-let settings_permissions_json ~policy ~allow ~deny =
+     sandboxed and unsandboxed execution. *)
+let settings_json policy =
   let strings values = `List (List.map (fun value -> `String value) values) in
   `Assoc ["permissions", `Assoc
     ["allow", strings
-       (("mcp(" ^ mcp_server_name ^ "/*)") :: ("read_file(" ^ policy.schema_dir ^ ")") :: allow);
+       [ "mcp(" ^ mcp_server_name ^ "/*)"; "read_file(" ^ policy.schema_dir ^ ")" ];
      "deny", strings
-       (("read_file(" ^ policy.config_dir ^ ")") :: ("read_file(" ^ policy.token_path ^ ")")
-        :: deny @ ["read_url(*)"; "execute_url(*)"])]]
-;;
-
-let native_settings_json ~policy ~posture ~workspaces =
-  let read = List.map (fun path -> "read_file(" ^ path ^ ")") workspaces in
-  let write = List.map (fun path -> "write_file(" ^ path ^ ")") workspaces in
-  let allow, deny = match (posture : Runtime_native_tools.posture) with
-    | Native_none -> [], read @ ["write_file(*)"; "command(*)"]
-    | Native_read -> read, ["write_file(*)"; "command(*)"]
-    | Native_full -> read @ write, [] in
-  settings_permissions_json ~policy ~allow ~deny
-;;
-
-(* Default settings for non-native HOME preparation ([prepare] and
-   [prepare_for_login]): neither publishes an MCP bridge nor installs
-   [prepare_read_hook], so the broad all-files read deny stays in force
-   alongside the named secret paths. *)
-let settings_json policy =
-  settings_permissions_json ~policy ~allow:[] ~deny:["read_file(*)"; "write_file(*)"; "command(*)"]
-;;
-
-let acp_settings_json ?mcp_server_name ~gemini_dir () =
-  Runtime_antigravity_policy.acp_settings_json ?mcp_server_name ~gemini_dir ()
-  |> Result.map_error (fun { Runtime_antigravity_policy.path; detail } ->
-    Unsafe_directory { path; detail })
+       [ "read_file(" ^ policy.config_dir ^ ")"; "read_file(" ^ policy.token_path ^ ")"
+       ; "read_file(*)"; "write_file(*)"; "command(*)"; "read_url(*)"; "execute_url(*)" ]]]
 ;;
 
 let write_private_file ~make_error path contents =
@@ -457,8 +406,8 @@ let verify_owned_directory path =
 (* The keychain has to be created by [security]; the format is not something
    to write by hand. Spawning goes through the Eio process manager whenever a
    runtime is up: a raw [Unix.waitpid] inside a fiber is interrupted by Eio's
-   own signal handling, which took down every Keeper lifecycle case of the
-   CLI lane with EINTR. The direct path stays for
+   own signal handling, which once took down every lifecycle test of a
+   Keeper lane with EINTR. The direct path stays for
    callers with no Eio runtime, which is how preparation is exercised in
    test_runtime_antigravity_home, and retries EINTR for the same reason. *)
 let env_key entry =
@@ -704,12 +653,6 @@ let ensure_login_keychain home_dir =
       else Present)
 ;;
 
-let keeper_owner_leaf ~keeper_name ~oauth_source =
-  let identity = Yojson.Safe.to_string
-      (`List [`String keeper_name; `String oauth_source]) in
-  "keeper-" ^ (Agent_core_sha256.digest_string identity |> Agent_core_sha256.to_hex)
-;;
-
 let keeper_home_dir ~runtime_root ~owner_leaf =
   List.fold_left
     Filename.concat
@@ -763,10 +706,10 @@ let prepare_home_storage ~home_dir ~oauth_seed =
   Ok (home_dir, settings_path, mcp_config_path, oauth_path)
 ;;
 
-let home_with_keychain ~runtime_root (home_dir, settings_path, mcp_config_path, oauth_path) =
+let home_with_keychain (home_dir, settings_path, mcp_config_path, oauth_path) =
   (* Keychain setup may use Eio.Process; keep it on the owning fiber. *)
   let keychain = ensure_login_keychain home_dir in
-  {home_dir; runtime_root; settings_path; mcp_config_path; oauth_path; keychain}
+  {home_dir; settings_path; mcp_config_path; oauth_path; keychain}
 ;;
 
 let generation_error path detail = Invalid_managed_oauth {path; detail}
@@ -1039,7 +982,7 @@ let with_prepared_account_using_sync ~sync_store ~publish_pointer ~read_keychain
       | Sys_error detail -> Error (generation_error runtime_root detail)
       | Unix.Unix_error (error, fn, arg) ->
         Error (generation_error runtime_root (unix_error_detail error fn arg))) in
-    let home = home_with_keychain ~runtime_root paths in
+    let home = home_with_keychain paths in
     publish_policy home) with
   | Ok result -> result
   | Error error -> Error (Invalid_runtime_root (File_lock_eio.durable_lock_error_to_string error))
@@ -1061,182 +1004,8 @@ let prepare ~host:(_ : Runtime_account_access.host_account) ~runtime_root ~owner
     Ok home)
 ;;
 
-let prepare_for_login ~host:(_ : Runtime_account_access.host_account) ~runtime_root ~owner_leaf =
-  let* () = Eio_guard.run_in_systhread ~label:"antigravity-login-root" (fun () ->
-    if not (Fs_compat.is_capability_leaf owner_leaf)
-    then Error (Invalid_owner_leaf owner_leaf)
-    else verify_runtime_root runtime_root) in
-  let lock_path = keeper_prepare_lock_path ~runtime_root ~owner_leaf in
-  match File_lock_eio.with_durable_lock ~lock_path (fun () ->
-    let* paths = Eio_guard.run_in_systhread ~label:"antigravity-login-storage" (fun () ->
-      let* home_dir = prepare_owner_directory ~runtime_root ~owner_leaf in
-      prepare_home_storage ~home_dir ~oauth_seed:None) in
-    let home = home_with_keychain ~runtime_root paths in
-    let* () = write_private_settings home in
-    Ok home) with
-  | Ok result -> result
-  | Error error -> Error (Invalid_runtime_root (File_lock_eio.durable_lock_error_to_string error))
-;;
-
 let oauth_path t = t.oauth_path
 let home_dir t = t.home_dir
-type native_workspace = Shared_workspace of string | Private_workspace
-
-let canonical_workspace path =
-  try
-    if Filename.is_relative path || (Unix.lstat path).Unix.st_kind <> Unix.S_DIR
-    then Error (Unsafe_directory {path; detail="native workspace must be an absolute real directory"})
-    else
-      let canonical = Unix.realpath path in
-      if not (String.equal path canonical || String.equal path (canonical ^ "/"))
-      then Error (Unsafe_directory {path; detail="native workspace must not traverse symbolic links"})
-      else if has_permission_pattern_syntax canonical
-      then Error (Unsafe_directory {path; detail="native workspace contains permission-pattern syntax"})
-      else Ok canonical
-  with Unix.Unix_error (error, fn, arg) ->
-    Error (Unsafe_directory {path; detail=unix_error_detail error fn arg})
-;;
-
-let prepare_native_workspace t ~workspace =
-  match workspace with
-  | Private_workspace -> ensure_private_child t.home_dir "native-workspace"
-  | Shared_workspace path -> canonical_workspace path
-;;
-
-(* Device and inode, not spelling: realpath keeps a firmlink alias such as
-   [/System/Volumes/Data/Users/...] or a bind mount as its own canonical path,
-   so one directory can carry two canonical strings. *)
-let same_directory (left : Unix.stats) (right : Unix.stats) =
-  Int.equal left.Unix.st_dev right.Unix.st_dev && Int.equal left.Unix.st_ino right.Unix.st_ino
-;;
-
-(* [path] or one of its ancestors is [root]. Both are canonical absolute
-   directories, so [Filename.dirname] walks real ancestors up to [/]. *)
-let lies_within ~root path =
-  let root_stats = Unix.stat root in
-  let rec walk path =
-    same_directory (Unix.stat path) root_stats
-    || (let parent = Filename.dirname path in
-        (not (String.equal parent path)) && walk parent)
-  in
-  walk path
-;;
-
-(* A granted root is a recursive read grant. For a
-   Keeper the runtime root is the masc state directory, which holds every
-   Keeper's credentials and managed HOME. No root may hold it. The Keeper's
-   own cwd sits inside it by construction (the private workspace inside this
-   HOME, or the shared mount under the playground); an operator's extra root
-   has no such reason, so one inside it is refused too. *)
-let refuse_overlap ~holds root detail =
-  match holds () with
-  | false -> Ok ()
-  | true -> Error (Unsafe_directory {path = root; detail})
-  | exception Unix.Unix_error (error, fn, arg) ->
-    Error (Unsafe_directory {path = root; detail = unix_error_detail error fn arg})
-;;
-
-let refuse_runtime_root_holder t root =
-  refuse_overlap root "a native workspace holds the runtime root"
-    ~holds:(fun () -> lies_within ~root t.runtime_root)
-;;
-
-let refuse_root_inside_runtime_root t root =
-  refuse_overlap root "an additional native workspace lies inside the runtime root"
-    ~holds:(fun () -> lies_within ~root:t.runtime_root root)
-;;
-
-let prepare_native_tools t ~posture ~workspace ~additional_workspaces =
-  (* These settings are what gives a model turn of
-     Antigravity its native tools, so the posture is judged before a rule is
-     written (plans D3c and F3a-3). A refusal leaves the settings of an earlier
-     turn in place and starts nothing. *)
-  let* () =
-    Runtime_account_access.authorize_native_for Runtime_account_access.Operator_call posture
-    |> Result.map_error (fun refusal -> Native_tools_refused refusal)
-  in
-  let* cwd = prepare_native_workspace t ~workspace in
-  let* () = refuse_runtime_root_holder t cwd in
-  let rec validate = function
-    | [] -> Ok []
-    | path :: rest ->
-      let* path = canonical_workspace path in
-      let* () = refuse_runtime_root_holder t path in
-      let* () = refuse_root_inside_runtime_root t path in
-      let* rest = validate rest in
-      Ok (path :: rest) in
-  let* additional_workspaces = validate additional_workspaces in
-  (* A Native_none root that held the HOME would shadow the schema allow with
-     its own deny, and its auto-allowed reads would reach the HOME's other
-     files. *)
-  let* () = match (posture : Runtime_native_tools.posture) with
-    | Native_none ->
-      (match
-         List.find_opt (fun root -> path_is_within ~root t.home_dir) (cwd :: additional_workspaces)
-       with
-       | Some root ->
-         Error (Unsafe_directory { path = root; detail = "a Native_none workspace holds the managed HOME" })
-       | None -> Ok ())
-    | Native_read | Native_full -> Ok () in
-  let* policy = policy_paths t in
-  let* () = write_private_file
-    ~make_error:(fun path detail -> Settings_write_failed {path; detail})
-    t.settings_path
-    (native_settings_json ~policy ~posture ~workspaces:(cwd :: additional_workspaces)
-     |> Yojson.Safe.pretty_to_string) in
-  Ok cwd
-;;
-
-(* Read-guard hook publication.
-   [Native_none] opens only the masc schema folder; workspace roots stay
-   denied by both this hook and settings.json. *)
-let prepare_read_hook t ~posture ~cwd ~additional_workspaces =
-  let path = Filename.concat (Filename.dirname t.mcp_config_path) "hooks.json" in
-  let failure detail = Error (Settings_write_failed {path; detail}) in
-  let* executable =
-    try
-      let directory = Unix.realpath Sys.executable_name |> Filename.dirname in
-      let hook = Filename.concat directory "masc-antigravity-path-hook" in
-      if (Unix.lstat hook).Unix.st_kind <> Unix.S_REG then
-        failure "the Antigravity read hook must be a regular executable beside MASC"
-      else (Unix.access hook [Unix.X_OK]; Ok hook)
-    with Unix.Unix_error (error, fn, arg) ->
-      failure ("install masc-antigravity-path-hook beside MASC: " ^ unix_error_detail error fn arg)
-  in
-  let* policy = policy_paths t in
-  let read_roots =
-    match (posture : Runtime_native_tools.posture) with
-    | Runtime_native_tools.Native_none -> [ policy.schema_dir ]
-    | Runtime_native_tools.Native_read | Runtime_native_tools.Native_full ->
-      policy.schema_dir :: cwd :: additional_workspaces
-  in
-  let arguments =
-    [executable; "--cwd"; cwd; "--brain";
-     Filename.concat (Filename.dirname t.settings_path) "brain"]
-    @ List.concat_map (fun root -> ["--read-root"; root]) read_roots
-    @ List.concat_map (fun root -> ["--deny-root"; root])
-        [policy.config_dir; policy.token_path]
-  in
-  let command = String.concat " " (List.map Filename.quote arguments) in
-  let hooks = `Assoc ["masc-native-read", `Assoc ["PreToolUse", `List [
-    `Assoc ["matcher", `String "read_file"; "hooks", `List [
-      `Assoc ["type", `String "command"; "command", `String command]]]]]] in
-  write_private_file ~make_error:(fun path detail -> Settings_write_failed {path; detail})
-    path (Yojson.Safe.pretty_to_string hooks)
-;;
-
-(* Native callers publish their intended policy once. Resetting a shared
-   account to the default policy first would revoke an overlapping reader's
-   permissions between two atomic writes. The credential seed still only
-   initializes missing managed state, retaining vendor refreshes. *)
-let prepare_native ~host:(_ : Runtime_account_access.host_account) ~runtime_root ~owner_leaf ~oauth_source ~posture
-    ~workspace ~additional_workspaces =
-  with_prepared_account ~runtime_root ~owner_leaf ~oauth_source (fun home ->
-    let* cwd = Eio_guard.run_in_systhread ~label:"antigravity-native-policy" (fun () ->
-      prepare_native_tools home ~posture ~workspace ~additional_workspaces) in
-    Ok (home, cwd))
-;;
-
 let keychain_state t = t.keychain
 
 let keychain_state_to_string = function
@@ -1244,33 +1013,6 @@ let keychain_state_to_string = function
   | Provisioned -> "provisioned"
   | Unsupported -> "unsupported"
   | Failed detail -> "failed: " ^ detail
-;;
-
-let publish_mcp_config t config =
-  write_private_file
-    ~make_error:(fun path detail -> Mcp_config_write_failed { path; detail })
-    t.mcp_config_path
-    (Yojson.Safe.pretty_to_string config)
-;;
-
-let clear_mcp_config t =
-  let path = t.mcp_config_path in
-  try
-    let stat = Unix.lstat path in
-    if stat.Unix.st_kind <> Unix.S_REG || stat.Unix.st_uid <> effective_uid
-    then
-      Error
-        (Mcp_config_cleanup_failed
-           { path; detail = "refusing to remove a non-owned regular file" })
-    else (
-      Unix.unlink path;
-      Ok ())
-  with
-  | Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
-  | Unix.Unix_error (error, fn, arg) ->
-    Error
-      (Mcp_config_cleanup_failed
-         { path; detail = unix_error_detail error fn arg })
 ;;
 
 module For_testing = struct

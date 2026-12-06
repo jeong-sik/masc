@@ -3152,7 +3152,7 @@ let test_v25_data_pipeline_decoders () =
   Alcotest.(check string) "carol alias" "Claude Code (carol)" (lbl a_carol);
   Alcotest.(check string) "fallback short hash" "Claude Code #1c05" (lbl a_hash);
   Alcotest.(check string) "unknown hashed provider uses title case + short4" "Custom Cli #9f8e" (lbl a_custom);
-  Alcotest.(check string) "antigravity stripped" "Antigravity CLI" (lbl a_agy);
+  Alcotest.(check string) "antigravity hex stripped to short4" "Antigravity #e5f6" (lbl a_agy);
   Alcotest.(check string) "codex 3 accounts ko" "Codex CLI (3계정)" (lbl ~lang:Say.Lang_ko a_codex3);
   Alcotest.(check string) "codex 3 accounts en" "Codex CLI (3 accounts)" (lbl ~lang:Say.Lang_en a_codex3);
   Alcotest.(check string) "glm-coding" "Z.AI Coding" (lbl a_glm);

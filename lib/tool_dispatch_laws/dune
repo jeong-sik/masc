@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted laws for Tool_dispatch / Dispatch_outcome
+;; (proofs/tool_dispatch/ToolDispatchLaws.v).
+
+(library
+ (name masc_tool_dispatch_laws)
+ (public_name masc.tool_dispatch_laws)
+ (wrapped false))

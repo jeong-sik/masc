@@ -1,0 +1,33 @@
+
+type dispatch_outcome =
+| Outcome_handled
+| Outcome_no_handler
+
+val all_dispatch_outcomes : dispatch_outcome list
+
+val outcome_of_option : 'a1 option -> dispatch_outcome
+
+type tool_surface =
+| Surface_mcp
+| Surface_keeper
+| Surface_internal
+
+val all_tool_surfaces : tool_surface list
+
+val classify_tool_surface : bool -> bool -> tool_surface
+
+type ('a, 'r) pre_hook_decision =
+| Hook_pass
+| Hook_proceed of 'a
+| Hook_reject of 'r
+
+val sample_pre_hook_decisions :
+  'a1 -> 'a2 -> ('a1, 'a2) pre_hook_decision list
+
+val run_pre_hook_chain :
+  ('a3 -> 'a1 -> ('a1, 'a2) pre_hook_decision) -> 'a1 -> 'a3 list -> 'a2
+  option * 'a1
+
+val execute_dispatch_core :
+  ('a3 -> 'a1 -> ('a1, 'a2) pre_hook_decision) -> 'a3 list -> 'a1 -> ('a1 ->
+  'a2) option -> 'a2 option * dispatch_outcome

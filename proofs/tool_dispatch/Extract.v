@@ -1,0 +1,19 @@
+(** ExtrOcamlBasic maps bool, list, option, and prod to OCaml's own types with
+    the same constructors. Disabling Extraction Optimize preserves explicit
+    constructor branches so the extracted module compiles without fragile-match
+    warnings under MASC's [-w +4+32+69 -w +33+37 -warn-error +a] policy. *)
+
+From Coq Require Import ExtrOcamlBasic.
+From MascToolDispatch Require Import ToolDispatchLaws.
+
+Unset Extraction Optimize.
+Set Extraction Output Directory ".".
+Extraction Language OCaml.
+Extraction "tool_dispatch_laws.ml"
+  all_dispatch_outcomes
+  outcome_of_option
+  all_tool_surfaces
+  classify_tool_surface
+  sample_pre_hook_decisions
+  run_pre_hook_chain
+  execute_dispatch_core.

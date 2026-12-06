@@ -1,0 +1,71 @@
+
+type dispatch_outcome =
+| Outcome_handled
+| Outcome_no_handler
+
+(** val all_dispatch_outcomes : dispatch_outcome list **)
+
+let all_dispatch_outcomes =
+  Outcome_handled :: (Outcome_no_handler :: [])
+
+(** val outcome_of_option : 'a1 option -> dispatch_outcome **)
+
+let outcome_of_option = function
+| Some _ -> Outcome_handled
+| None -> Outcome_no_handler
+
+type tool_surface =
+| Surface_mcp
+| Surface_keeper
+| Surface_internal
+
+(** val all_tool_surfaces : tool_surface list **)
+
+let all_tool_surfaces =
+  Surface_mcp :: (Surface_keeper :: (Surface_internal :: []))
+
+(** val classify_tool_surface : bool -> bool -> tool_surface **)
+
+let classify_tool_surface has_masc_or_transport_prefix has_keeper_prefix =
+  if has_masc_or_transport_prefix
+  then if has_keeper_prefix then Surface_mcp else Surface_mcp
+  else if has_keeper_prefix then Surface_keeper else Surface_internal
+
+type ('a, 'r) pre_hook_decision =
+| Hook_pass
+| Hook_proceed of 'a
+| Hook_reject of 'r
+
+(** val sample_pre_hook_decisions :
+    'a1 -> 'a2 -> ('a1, 'a2) pre_hook_decision list **)
+
+let sample_pre_hook_decisions sample_arg sample_err =
+  Hook_pass :: ((Hook_proceed sample_arg) :: ((Hook_reject sample_err) :: []))
+
+(** val run_pre_hook_chain :
+    ('a3 -> 'a1 -> ('a1, 'a2) pre_hook_decision) -> 'a1 -> 'a3 list -> 'a2
+    option * 'a1 **)
+
+let rec run_pre_hook_chain eval_hook current_args = function
+| [] -> (None, current_args)
+| hook :: rest ->
+  (match eval_hook hook current_args with
+   | Hook_pass -> run_pre_hook_chain eval_hook current_args rest
+   | Hook_proceed next_args -> run_pre_hook_chain eval_hook next_args rest
+   | Hook_reject err -> ((Some err), current_args))
+
+(** val execute_dispatch_core :
+    ('a3 -> 'a1 -> ('a1, 'a2) pre_hook_decision) -> 'a3 list -> 'a1 -> ('a1
+    -> 'a2) option -> 'a2 option * dispatch_outcome **)
+
+let execute_dispatch_core eval_hook hooks initial_args run_handler =
+  let res =
+    let (o, coerced_args) = run_pre_hook_chain eval_hook initial_args hooks in
+    (match o with
+     | Some err -> Some err
+     | None ->
+       (match run_handler with
+        | Some f -> Some (f coerced_args)
+        | None -> None))
+  in
+  (res, (outcome_of_option res))

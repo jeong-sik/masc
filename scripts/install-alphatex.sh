@@ -4,11 +4,18 @@ set -eu
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 prefix=${HOME}/.local/bin
 python=python3
+base_paths=''
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --prefix) [ "$#" -ge 2 ] || exit 2; prefix=$2; shift 2 ;;
     --python) [ "$#" -ge 2 ] || exit 2; python=$2; shift 2 ;;
-    *) printf '%s\n' 'usage: scripts/install-alphatex.sh [--prefix /path/to/bin] [--python python3]' >&2; exit 2 ;;
+    --base-path)
+      [ "$#" -ge 2 ] || exit 2
+      base_paths=${base_paths:+"$base_paths
+"}$2
+      shift 2
+      ;;
+    *) printf '%s\n' 'usage: scripts/install-alphatex.sh [--prefix /path/to/bin] [--python python3] [--base-path /path/to/workspace]' >&2; exit 2 ;;
   esac
 done
 command -v node >/dev/null 2>&1 || { printf '%s\n' 'Node.js 22 or newer is required' >&2; exit 1; }
@@ -230,3 +237,27 @@ mv -f "$launcher_dir/masc-alphatex" "$prefix/masc-alphatex"
 rmdir "$launcher_dir"
 trap - EXIT HUP INT TERM
 "$prefix/masc-alphatex" --help
+sync_workspace_lane() {
+  ws=$1
+  strict=$2
+  case "$ws" in
+    "~") ws=$HOME ;;
+    "~/"*) ws="$HOME/${ws#"~/"}" ;;
+  esac
+  if [ "$strict" = yes ]; then
+    "$python" "$repo_root/scripts/install-music-studio-lane.py" \
+      --base-path "$ws" --companion "$prefix/masc-alphatex" --update-existing
+  elif [ -d "$ws/.masc" ] && "$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    "$python" "$repo_root/scripts/install-music-studio-lane.py" \
+      --base-path "$ws" --companion "$prefix/masc-alphatex" --update-existing \
+      || printf '%s\n' "Warning: could not refresh Music Studio declaration in $ws; run scripts/install-music-studio-lane.py --base-path \"$ws\" --update-existing" >&2
+  fi
+}
+if [ -n "$base_paths" ]; then
+  printf '%s\n' "$base_paths" | while IFS= read -r ws; do
+    [ -n "$ws" ] || continue
+    sync_workspace_lane "$ws" yes
+  done
+elif [ -n "${MASC_BASE_PATH:-}" ]; then
+  sync_workspace_lane "$MASC_BASE_PATH" no
+fi

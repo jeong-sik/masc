@@ -477,7 +477,7 @@ export function TopBar(): VNode {
     : route.workspace === 'account' && session.kind !== 'signed_in'
       ? []
       : navDef.subtabs
-        .filter((tab) => tab.id !== 'music' || music === 'active')
+        .filter((tab) => tab.id !== 'music' || music === 'active' || music === 'inactive')
         .map((tab) => ({
           id: tab.id,
           label: tab.label,

@@ -62,7 +62,7 @@ import {
   type SubscriptionConfig,
 } from './addon-subscriptions'
 import { actionSchemaOf, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
-import { isActiveMusicLane, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
+import { isActiveMusicLane, musicCapability, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
 import { MachineSpectator, machineStreamSources, type MachineStreamSource } from './machine-spectator'
 import type {
   BrowserClientRow,
@@ -195,6 +195,7 @@ const declaredRunKey = (epoch: number, sourcePath: string): string => `${epoch}:
 
 export function AddonsTab(props: WorkspaceViewProps) {
   const music = useMusicInstallation()
+  const musicCap = musicCapability()
   const session = authSession.value
   const epoch = sessionEpoch.value
   const canUseAddons = canAccessMemberWorkspace(session)
@@ -516,6 +517,28 @@ export function AddonsTab(props: WorkspaceViewProps) {
     : selectedModule?.instance ?? null
   const selectedAttached = selectedInstance?.runtime_presence === 'live'
   const selectedSchema = selectedAttached ? actionSchemaOf(selectedInstance?.action_schema) : null
+  const selectedLiveMusicStudio = selectedInstance !== null
+    && selectedInstance.addon_id === 'music-studio'
+    && selectedInstance.runtime_presence === 'live'
+    && (selectedInstance.phase?.kind === 'attached' || selectedInstance.phase?.kind === 'observing')
+  const selectedActiveMusicLane = selectedLiveMusicStudio
+    && selectedInstance !== null
+    && music === 'active'
+    && isActiveMusicLane(selectedInstance)
+  const musicDiagnostic = (() => {
+    if (!selectedLiveMusicStudio || selectedActiveMusicLane || !selectedInstance || !musicCap) return null
+    if (musicCap.state === 'absent') {
+      return '서버 PATH에 masc-alphatex 동반 프로그램이 없어 Music Studio를 열 수 없습니다. scripts/install-alphatex.sh 를 실행한 뒤 다시 확인하세요.'
+    }
+    if (selectedInstance.revision !== musicCap.revision) {
+      const workspacePath = musicCap.workspace?.base_path ?? '<workspace>'
+      return `설치된 동반 프로그램(${musicCap.revision.slice(0, 12)})과 실행 중인 Lane 패키지(${selectedInstance.revision.slice(0, 12)}) 리비전이 달라 Music Studio가 비활성화되었습니다. scripts/install-music-studio-lane.py --base-path ${workspacePath} --update-existing 를 실행해 선언을 갱신하세요.`
+    }
+    if (musicCap.state === 'inactive') {
+      return '이 인스턴스는 현재 워크스페이스의 활성 Music Studio Lane 조건(선언 ID·run_id "music-studio" 및 워크스페이스 매니페스트)과 일치하지 않습니다.'
+    }
+    return null
+  })()
   const rows = addonsObs.kind === 'value' ? addonsObs.data.rows ?? [] : []
   // The engine's answer about each pinned image arrived with the catalog: a
   // package it could not confirm is not an installed package the Admin can
@@ -987,10 +1010,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           <div class="wka-h" style=${{ flexWrap: 'wrap' }}>
             <h3>${selectedInstance.title} 제어</h3>
             <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
-              ${music === 'active' && selectedInstance.addon_id === 'music-studio'
-                && selectedInstance.runtime_presence === 'live'
-                && (selectedInstance.phase?.kind === 'attached' || selectedInstance.phase?.kind === 'observing')
-                && isActiveMusicLane(selectedInstance) && html`
+              ${selectedActiveMusicLane && html`
                 <button type="button" class="btn-primary" onClick=${() => props.onNavigate(ROUTE.workMusic)}>Music Studio 열기</button>
               `}
               ${selectedSource && html`
@@ -1002,6 +1022,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
               `}
             </div>
           </div>
+          ${musicDiagnostic && html`
+            <p role="status" data-testid="music-lane-diagnostic" style=${{ margin: 0, color: 'var(--warn-fg, var(--err-fg))', fontSize: 'var(--fs-xs)', overflowWrap: 'anywhere' }}>
+              ${musicDiagnostic}
+            </p>
+          `}
           ${detachConfirm !== null && detachConfirm.instanceId === selectedInstance.instance_id && html`
             <div role="alertdialog" aria-label="Detach 확인" data-testid="addon-detach-confirm" class="wka-card"
               style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--err-fg)' }}>

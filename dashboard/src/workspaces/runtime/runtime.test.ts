@@ -1564,6 +1564,39 @@ describe('workspaces/runtime', () => {
     expect(detached).toBe(true)
   })
 
+  it('explains companion revision mismatch on a live Music Studio Lane when Studio is inactive', async () => {
+    const oldRev = 'a'.repeat(64)
+    const newRev = 'b'.repeat(64)
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/music/capabilities') return jsonResponse({
+        protocol: 1, installed: true, revision: newRev, lanes: [],
+        workspace: { base_path: '/tmp/ws', masc_root: '/tmp/ws/.masc' },
+      })
+      if (url === '/api/v1/lane-addons') return jsonResponse({
+        configuration: null, rows: [], coverage: [], instances: [{
+          instance_id: 'music-worker', incarnation: 'music-worker', addon_id: 'music-studio', run_id: 'music-studio',
+          title: 'Music Studio', revision: oldRev, observation_seq: 1, rows_count: 1, action_schema: null,
+          runtime_presence: 'live', phase: { kind: 'attached' },
+        }],
+      })
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const diagnostic = await vi.waitFor(() => {
+      const node = container.querySelector('[data-testid="music-lane-diagnostic"]')
+      expect(node).not.toBeNull()
+      return node!
+    })
+    const openBtn = Array.from(container.querySelectorAll('button')).find(
+      (entry) => entry.textContent?.trim() === 'Music Studio 열기',
+    )
+    expect(openBtn).toBeUndefined()
+    expect(diagnostic.textContent).toContain(newRev.slice(0, 12))
+    expect(diagnostic.textContent).toContain(oldRev.slice(0, 12))
+    expect(diagnostic.textContent).toContain('--base-path /tmp/ws --update-existing')
+  })
+
   it('keeps the public action control on a live Add-on that declares a schema', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input) === '/api/v1/lane-addons') return jsonResponse({

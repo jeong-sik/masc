@@ -8,10 +8,10 @@ Install the companion on the MASC host. Music Studio requires Node.js 22 or newe
 
 ```sh
 scripts/install-alphatex.sh
-scripts/install-music-studio-lane.py --base-path ~/me
+scripts/install-music-studio-lane.py --base-path ~/me --write
 ```
 
-The second command installs a revisioned worker package under the selected workspace's `.masc/packages/music-studio` and prints its installation TOML. In **Runtime → Add-ons**, create a declaration named `music-studio.toml`, paste the output and save as the operator. The manifest pins the companion and the workspace's `.masc/music/projects` directory. After a companion update, run the second command again and use **Edit TOML** to update the manifest path. Keep any activity setting you selected. The workspace's Lane manager owns startup, shutdown and the applied revision.
+The second command installs a revisioned worker package under the selected workspace's `.masc/packages/music-studio`, writes `.masc/config/lane-addons/music-studio.toml` atomically (omit `--write` to print the TOML and paste it into **Runtime → Add-ons** instead), and prints the declaration. The manifest pins the companion and the workspace's `.masc/music/projects` directory. After a companion update, `scripts/install-alphatex.sh` automatically refreshes any existing workspace-managed `music-studio` declaration in `$MASC_BASE_PATH` (or each `--base-path` you pass) while preserving your `enabled` and binding settings; you can also run `scripts/install-music-studio-lane.py --base-path ~/me --update-existing` directly. The workspace's Lane manager owns startup, shutdown and the applied revision.
 
 ## Use the Lane
 

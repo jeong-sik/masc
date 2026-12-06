@@ -2,12 +2,14 @@
 from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import json
+import os
 import runpy
 from pathlib import Path
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 
@@ -86,6 +88,78 @@ class DiagnosticsTest(unittest.TestCase):
             package_files(launcher, self.root)
         module.write_bytes(MODULE.read_bytes())
         self.assertEqual(package_files(launcher, self.root)[MODULE.name], module.read_bytes())
+
+    def test_installer_write_and_update_existing_declarations(self):
+        installer = MODULE.parents[2] / "scripts/install-music-studio-lane.py"
+        base = self.root.parent.parent / "ws"
+        masc_dir = base / ".masc"
+        masc_dir.mkdir(parents=True)
+
+        def make_companion(rev):
+            runtime = self.root.parent / rev
+            runtime.mkdir(parents=True, exist_ok=True)
+            launcher = runtime / "viewer.mjs"
+            for path in (launcher, runtime / ".installed", runtime / "studio-command.mjs"):
+                path.touch()
+            (runtime / MODULE.name).write_bytes(MODULE.read_bytes())
+            return launcher
+
+        rev_a = make_companion("a" * 64)
+        rev_b = make_companion("b" * 64)
+        env = {k: v for k, v in os.environ.items() if k != "MASC_CONFIG_DIR"}
+
+        def run_installer(*extra):
+            return subprocess.run(
+                [sys.executable, str(installer), "--base-path", str(base), *extra],
+                text=True, capture_output=True, env=env, timeout=15,
+            )
+
+        # --update-existing is a silent no-op when no declaration exists yet.
+        noop = run_installer("--companion", str(rev_a), "--update-existing")
+        self.assertEqual(noop.returncode, 0, noop.stderr)
+        self.assertEqual(noop.stdout, "")
+        self.assertEqual(noop.stderr, "")
+        self.assertFalse((masc_dir / "packages" / "music-studio").exists())
+        self.assertFalse((masc_dir / "config" / "lane-addons").exists())
+
+        # --write publishes the package and creates music-studio.toml atomically.
+        created = run_installer("--companion", str(rev_a), "--write")
+        self.assertEqual(created.returncode, 0, created.stderr)
+        decl_path = masc_dir / "config" / "lane-addons" / "music-studio.toml"
+        self.assertTrue(decl_path.is_file())
+        parsed_a = tomllib.loads(decl_path.read_text(encoding="utf-8"))
+        self.assertEqual(parsed_a["id"], "music-studio")
+        self.assertEqual(parsed_a["run_id"], "music-studio")
+        self.assertTrue(parsed_a["operator_authority"])
+        self.assertEqual(tomllib.loads(Path(parsed_a["manifest_path"]).read_text(encoding="utf-8"))["revision"], "a" * 64)
+
+        # --update-existing refreshes manifest_path while preserving enabled and comments.
+        customized = "# operator note\nenabled = false\n" + decl_path.read_text(encoding="utf-8")
+        decl_path.write_text(customized, encoding="utf-8")
+        updated = run_installer("--companion", str(rev_b), "--update-existing")
+        self.assertEqual(updated.returncode, 0, updated.stderr)
+        self.assertIn("Updated Music Studio declaration", updated.stderr)
+        new_text = decl_path.read_text(encoding="utf-8")
+        self.assertIn("# operator note", new_text)
+        parsed_b = tomllib.loads(new_text)
+        self.assertIs(parsed_b["enabled"], False)
+        self.assertEqual(parsed_b["binding"], {"sources": []})
+        self.assertNotEqual(parsed_b["manifest_path"], parsed_a["manifest_path"])
+        self.assertEqual(tomllib.loads(Path(parsed_b["manifest_path"]).read_text(encoding="utf-8"))["revision"], "b" * 64)
+
+        # Custom manifest_path outside .masc/packages/music-studio/<sha256>/lane.toml is refused.
+        custom_toml = (
+            'id = "music-studio"\n'
+            'run_id = "music-studio"\n'
+            'operator_authority = true\n'
+            'manifest_path = "/outside/custom/lane.toml"\n'
+            '\n[binding]\nsources = []\n'
+        )
+        decl_path.write_text(custom_toml, encoding="utf-8")
+        refused = run_installer("--companion", str(rev_b), "--update-existing")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("custom Music Studio declaration", refused.stderr)
+        self.assertEqual(decl_path.read_text(encoding="utf-8"), custom_toml)
 
     def test_refuses_symlinked_root_directory_or_database(self):
         self.root.parent.mkdir(parents=True)

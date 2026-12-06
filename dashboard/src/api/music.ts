@@ -16,26 +16,29 @@ import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconn
 type Installation = 'loading' | 'active' | 'inactive' | 'absent' | 'unavailable'
 type MusicLane = { instance_id: string; incarnation: string }
 type ActiveMusic = { state: 'active'; revision: string; lane: MusicLane; workspace?: ExpectedWorkspace }
-type Capability = { state: 'absent' | 'inactive' } | ActiveMusic
+export type MusicCapability =
+  | { readonly state: 'absent'; readonly workspace?: ExpectedWorkspace }
+  | { readonly state: 'inactive'; readonly revision: string; readonly workspace?: ExpectedWorkspace }
+  | ActiveMusic
 const capabilityKey = 'music:capabilities'
 const laneTopics = ['lanes', 'lane_addon', 'lane_addon_exports_changed']
 
-function decodeCapability(raw: unknown): Capability {
+function decodeCapability(raw: unknown): MusicCapability {
   if (!raw || typeof raw !== 'object') throw new Error('Music capability is unreadable')
   const wire = raw as Record<string, unknown>
   if (wire.protocol !== 1 || !Array.isArray(wire.lanes)) throw new Error('Music Lane capability is unreadable')
-  if (wire.installed === false && wire.lanes.length === 0) return { state: 'absent' }
+  const scope = wire.workspace
+  const workspace = isRecord(scope) && typeof scope.base_path === 'string' && typeof scope.masc_root === 'string'
+    ? { base_path: scope.base_path, masc_root: scope.masc_root } : undefined
+  if (wire.installed === false && wire.lanes.length === 0) return { state: 'absent', workspace }
   if (wire.installed !== true || typeof wire.revision !== 'string' || !/^[0-9a-f]{64}$/.test(wire.revision))
     throw new Error('Music companion revision is unreadable')
-  if (wire.lanes.length === 0) return { state: 'inactive' }
+  if (wire.lanes.length === 0) return { state: 'inactive', revision: wire.revision, workspace }
   const lane: unknown = wire.lanes[0]
   if (wire.lanes.length !== 1 || !lane || typeof lane !== 'object'
       || !('instance_id' in lane) || typeof lane.instance_id !== 'string' || !lane.instance_id
       || !('incarnation' in lane) || typeof lane.incarnation !== 'string' || !lane.incarnation)
     throw new Error('Music Lane identity is unreadable')
-  const scope = wire.workspace
-  const workspace = isRecord(scope) && typeof scope.base_path === 'string' && typeof scope.masc_root === 'string'
-    ? { base_path: scope.base_path, masc_root: scope.masc_root } : undefined
   return { state: 'active', workspace, revision: wire.revision, lane: { instance_id: lane.instance_id, incarnation: lane.incarnation } }
 }
 
@@ -51,7 +54,7 @@ function isLocalMusicOrigin(): boolean {
 
 export async function refreshMusicInstallation(epoch: number, reason: FetchReason = 'manual'): Promise<void> {
   if (epoch !== currentSessionEpoch() || !canAccessAdmin(authSession.peek()) || !isLocalMusicOrigin()) return
-  await resourceCache.fetch<Capability>(capabilityKey, (signal) => apiGet('/api/v1/music/capabilities', {
+  await resourceCache.fetch<MusicCapability>(capabilityKey, (signal) => apiGet('/api/v1/music/capabilities', {
     signal, decode: decodeCapability,
   }), { topics: laneTopics, reason })
 }
@@ -72,15 +75,20 @@ export function useMusicInstallation(observeLifecycle = false): Installation {
     const resync = subscribeObserverResync(refresh)
     return () => { unsubscribe(); reconnect(); resync() }
   }, [epoch, local, observeLifecycle])
-  const seen = resourceCache.observe<Capability>(capabilityKey).value
+  const seen = resourceCache.observe<MusicCapability>(capabilityKey).value
   if (!local) return 'unavailable'
   if (seen.kind === 'loading') return 'loading'
   return seen.kind === 'value' ? seen.data.state : 'unavailable'
 }
 
+export function musicCapability(): MusicCapability | undefined {
+  const current = resourceCache.observe<MusicCapability>(capabilityKey).value
+  return current.kind === 'value' ? current.data : undefined
+}
+
 export function activeMusicCapability() {
-  const current = resourceCache.observe<Capability>(capabilityKey).value
-  return current.kind === 'value' && current.data.state === 'active' ? current.data : undefined
+  const current = musicCapability()
+  return current?.state === 'active' ? current : undefined
 }
 
 export function isActiveMusicLane(row: MusicLane): boolean {

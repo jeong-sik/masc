@@ -403,10 +403,12 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     <div class="kp-scroll-pane" data-keeper-tab="config">
       <section class="kp-card" aria-label="Schema-Driven Keeper TOML 설정 편집기">
         <div class="kp-card-head">
-          <h3>Keeper Config Schema (CAS)</h3>
+          <h3>Keeper 설정 (TOML)</h3>
           ${!adminLocked && html`
             <div class="kp-pill-row">
-              <span class="kp-pill">sha256: ${schema?.file_sha256.slice(0, 12) || '없음'}</span>
+              <span class="kp-pill" title=${schema?.file_sha256 ? `sha256: ${schema.file_sha256}` : undefined}>
+                리비전 ${schema?.file_sha256.slice(0, 8) || '없음'}
+              </span>
               <span class="kp-pill" data-tone=${pendingChanges.length > 0 ? 'brass' : 'default'}>
                 변경 ${pendingChanges.length}건
               </span>
@@ -517,7 +519,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               disabled=${busy || pendingChanges.length === 0}
               onClick=${() => void runPatch(true)}
             >
-              Dry-Run Unified Diff 미리보기
+              변경분 Diff 미리보기
             </button>
             <button
               type="button"
@@ -525,7 +527,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               disabled=${busy || pendingChanges.length === 0}
               onClick=${() => void runPatch(false)}
             >
-              CAS 설정 적용 (expected_sha256)
+              설정 적용
             </button>
           </div>
         `}

@@ -187,6 +187,17 @@ function readingText(patch: SubscriptionPatch): string {
   return `${reading.newObservations ? '안 읽은 관측 있음' : '다 읽음'} ${reading.afterSequence}/${reading.latestSequence}${reading.replaced ? ' · worker 가 바뀜' : ''}`
 }
 
+const OPAQUE_ID_RE = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24,64})$/i
+
+export function shortIdentifier(value: string): string {
+  return OPAQUE_ID_RE.test(value) ? `${value.slice(0, 8)}…` : value
+}
+
+function shortDirectoryTail(path: string): string {
+  const parts = path.split('/').filter(Boolean)
+  return parts.length > 2 ? parts.slice(-2).join('/') : path
+}
+
 function fileName(path: string): string {
   const slash = path.lastIndexOf('/')
   return slash < 0 ? path : path.slice(slash + 1)
@@ -364,7 +375,7 @@ export function AddonRackView(props: AddonRackViewProps) {
         </div>
       `)}
       ${moduleCount === 0 && rack.refusedFiles.length === 0 && html`<div class="dtable-absent">선언된 Add-on 이 없습니다.</div>`}
-      ${configuration !== null && html`<div class="rack-directory mono">${configuration.directory}</div>`}
+      ${configuration !== null && html`<div class="rack-directory mono" title=${configuration.directory}>${shortDirectoryTail(configuration.directory)}</div>`}
     </div>
   `
 }
@@ -459,9 +470,9 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
         </dd>
         ${worker !== null && html`
           <dt>worker</dt>
-          <dd>
-            <span class="mono">${worker.instance_id}</span>
-            ${` · ${module.live ? '도는 중' : '지난 기록'} · ${worker.phase.kind} · seq ${worker.observation_seq} · ${worker.rows_count}행`}
+          <dd title=${`${worker.instance_id} · ${worker.phase.kind} · seq ${worker.observation_seq}`}>
+            <span class="mono">${shortIdentifier(worker.instance_id)}</span>
+            ${` · ${module.live ? '실행 중' : '보관됨'} · 관측 ${worker.rows_count}건`}
           </dd>
         `}
         ${module.workerHidden && html`<dt>worker</dt><dd>도는 중 · 이 세션은 기록을 읽지 못함</dd>`}

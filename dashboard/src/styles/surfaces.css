@@ -1193,6 +1193,7 @@ body[data-resizing="row"] {
 }
 .rack-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: var(--sp-2); padding: var(--sp-2); }
 .rack-module {
+  position: relative; z-index: 1;
   display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; min-height: 104px; padding: var(--sp-2);
   text-align: left; color: inherit; background: var(--bg-2); cursor: pointer;
   border: 1px solid var(--line-1); border-top: 3px solid var(--rack-lamp, var(--line-2)); border-radius: var(--radius-sm);
@@ -1224,14 +1225,15 @@ body[data-resizing="row"] {
 .rack-effects-note { margin: 0 0 var(--sp-1); color: var(--fg-3); }
 .rack-effects ul { display: flex; flex-direction: column; gap: var(--sp-0); margin: 0; padding-left: var(--sp-3); }
 /* Module-to-module cables: solid when the output is served, dashed when it is not. The facts card says the same in words. */
-.rack-cables { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.rack-cables { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.rack-cables:has(.rack-cable[data-lit="true"]) { z-index: 2; }
 .rack-cable { color: var(--fg-3); }
 .rack-cable[data-join="connected"] { color: var(--ok-fg); }
 .rack-cable[data-join="other_run"], .rack-cable[data-join="producer_ambiguous"], .rack-cable[data-join="visibility_refused"] { color: var(--warn-fg); }
 .rack-cable[data-subscription="read"], .rack-cable[data-subscription="unread"] { color: var(--info-fg); }
 .rack-cable[data-subscription="unavailable"], .rack-cable[data-subscription="keeper_cannot_read"] { color: var(--warn-fg); }
-/* A cable to a Keeper runs across other panels: only those of the picked module are drawn at full strength. */
-.rack-cable[data-subscription][data-lit="false"] { opacity: 0.35; }
+/* A cable to a Keeper runs across other panels: only show cables for the selected module. */
+.rack-cable[data-subscription][data-lit="false"] { opacity: 0; }
 .rack-cable path { fill: none; stroke: currentColor; stroke-width: 2; stroke-dasharray: 4 3; }
 .rack-cable[data-join="connected"] path, .rack-cable[data-subscription="read"] path, .rack-cable[data-subscription="unread"] path { stroke-dasharray: none; }
 .rack-cable[data-lit="true"] path { stroke-width: 3; }
@@ -1247,6 +1249,7 @@ body[data-resizing="row"] {
 }
 .rack-keeper-row { display: flex; flex-wrap: wrap; gap: var(--sp-2); padding: var(--sp-2); }
 .rack-keeper {
+  position: relative; z-index: 1;
   display: inline-flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) var(--sp-2);
   border: 1px solid var(--line-1); border-radius: var(--radius-sm); border-top: 2px solid var(--info-fg); font-size: var(--fs-12);
 }

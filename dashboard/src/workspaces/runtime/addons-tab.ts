@@ -48,7 +48,7 @@ import {
 } from './addon-detach'
 import { inputCandidatesOf } from './addon-inputs'
 import { configurationOf, rackOf, runMoveOf } from './addon-rack'
-import { AddonModuleFacts, AddonRackView, type SubscriptionEditing } from './addon-rack-view'
+import { AddonModuleFacts, AddonRackView, shortIdentifier, type SubscriptionEditing } from './addon-rack-view'
 import {
   decodeSubscriptionConfig,
   saveRequest,
@@ -849,12 +849,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
                   >
                     <div style=${{ minWidth: 0 }}>
                       <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${inst.title}</div>
-                      <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                        ${inst.instance_id} · seq ${inst.observation_seq} · ${inst.rows_count}행
+                      <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }} title=${`${inst.instance_id} · seq ${inst.observation_seq}`}>
+                        ${shortIdentifier(inst.instance_id)} · 관측 ${inst.rows_count}건
                       </div>
                     </div>
-                    <span class="mono" style=${{ fontSize: 'var(--fs-11)', color: inst.runtime_presence === 'live' ? 'var(--ok-fg)' : 'var(--fg-3)' }}>
-                      ${inst.runtime_presence ?? 'retained'} / ${inst.phase?.kind ?? 'unknown'}
+                    <span class="mono" style=${{ fontSize: 'var(--fs-11)', color: inst.runtime_presence === 'live' ? 'var(--ok-fg)' : 'var(--fg-3)' }} title=${`${inst.runtime_presence ?? 'retained'} / ${inst.phase?.kind ?? 'unknown'}`}>
+                      ${inst.runtime_presence === 'live' ? '실행 중' : '보관됨'}
                     </span>
                   </button>
                 `
@@ -876,9 +876,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
             ${readyPackages.map((entry) => html`
               <div key=${entry.manifest_path} style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
                 <span style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                  <span class="mono">${entry.id} @ ${entry.revision}</span>
+                  <span class="mono" title=${entry.revision}>${entry.id} @ ${/^[0-9a-f]{24,64}$/i.test(entry.revision) ? `${entry.revision.slice(0, 12)}…` : entry.revision}</span>
                   <span style=${{ color: 'var(--fg-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${entry.title}</span>
-                  <span class="mono" style=${{ color: 'var(--fg-2)', overflowWrap: 'anywhere' }}>${entry.manifest_path}</span>
+                  <span class="mono" title=${entry.manifest_path} style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${entry.manifest_path}</span>
                   ${preview?.manifest_path === entry.manifest_path && preview.execution.imageIssue && html`
                     <span role="status" style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>
                       이미지 확인 실패 · ${preview.execution.imageIssue}

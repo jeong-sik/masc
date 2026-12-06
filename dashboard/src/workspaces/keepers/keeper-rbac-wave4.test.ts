@@ -758,7 +758,7 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
     await flushUi()
 
     const dryRunBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('Dry-Run'),
+      b.textContent?.includes('Diff 미리보기'),
     )
     expect(dryRunBtn?.disabled).toBe(false)
 

@@ -109,23 +109,19 @@ let request_tools ~tools ~eager_tools ~deferred_tools ~defer_loading messages =
    signed Anthropic turn that carries context retains one [Historical]
    carrier in history; the context window trims them as ordinary history.
    A caller that attaches per round must accept per-round history growth. *)
+let make_system_context_message ctx : Types.message =
+  { origin = System_context; role = User
+  ; content = [ Text ("[system context] " ^ ctx) ]
+  ; name = None
+  ; tool_call_id = None
+  ; metadata = []
+  }
+;;
+
 let context_message turn_params =
-  match turn_params.Hooks.extra_system_context with
-  | None -> None
-  | Some ctx ->
-    (* The request puts fresh context at the tail. Anthropic collection retains
-       this exact carrier before its response so the next tool round keeps
-       the signed thinking prefix; other providers retain their existing
-       request-only context behavior. *)
-    let system_msg =
-      { origin = System_context; role = User
-      ; content = [ Text ("[system context] " ^ ctx) ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    in
-    Some system_msg
+  (* Anthropic collection retains this exact fresh tail carrier before its
+     response so the next tool round keeps the signed thinking prefix. *)
+  Option.map make_system_context_message turn_params.Hooks.extra_system_context
 ;;
 
 let outside_context_message turn_params =

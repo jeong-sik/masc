@@ -1710,6 +1710,7 @@ let run_turn
                            request_evidence_ref := Request_evidence.empty;
                            reply_request_ref := None;
                            acc.issued_ordinary_digest <- None;
+                           acc.issued_world_recall <- None;
                            s.Keeper_run_tools_hooks.on_runtime_attempt attempt)
                       ~on_runtime_attempt_error:
                         (fun ~runtime_id ~attempt ~dispatch error ->
@@ -1850,6 +1851,12 @@ let run_turn
                                  ~outside_text proof messages
                              | None, _ | Some _, None -> None
                            in
+                           let wire_world_recall =
+                             match acc.issued_world_recall, retained_messages with
+                             | Some (system_text, facts), Some messages ->
+                               Keeper_provider_input_snapshot.bind_world_recall ~system_text facts messages
+                             | None, _ | Some _, None -> None
+                           in
                            let wire_evidence : Request_evidence.wire_evidence =
                              { wire_observation =
                                  { Turn_record.runtime_profile = runtime_id
@@ -1859,6 +1866,7 @@ let run_turn
                              ; serialized_observation = serialized
                              ; wire_projected_messages = retained_messages
                              ; wire_ordinary_digest
+                             ; wire_world_recall
                              ; wire_system_prompt = Option.bind acc.extra_system_context_assembly
                                  (fun assembly -> Option.map (fun (issued : Keeper_context_assembly.system_prompt) ->
                                      issued.text) assembly.Keeper_context_assembly.system_prompt)
@@ -2475,6 +2483,7 @@ let run_turn
              { serialized_observation = Some wire
              ; wire_projected_messages = Some messages
              ; wire_ordinary_digest
+             ; wire_world_recall
              ; wire_system_prompt = Some system_prompt
              ; wire_tools = tools
              ; wire_schema_observation_scope
@@ -2508,6 +2517,7 @@ let run_turn
              ~wire
              ~reply_request_node_id
              ~automatic_memory_digest:wire_ordinary_digest
+             ~automatic_world_recall:wire_world_recall
              ~system_prompt
              ~messages
              ~tools

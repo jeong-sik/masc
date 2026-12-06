@@ -54,6 +54,43 @@ type ordinary_digest =
   ; facts : Keeper_memory_os_recall.ordinary_fact list
   }
 
+type automatic_world_recall =
+  { world_message_index : int
+  ; world_facts : Keeper_workspace_memory_host_recall.delivered_fact list
+  }
+
+type pending_world_recall = automatic_world_recall
+
+let bind_world_recall ~system_text world_facts messages =
+  let expected = Agent_core.Agent_turn.make_system_context_message system_text in
+  let rec find index found = function
+    | [] -> found
+    | (message : Agent_core.Types.message) :: rest ->
+      let next = index + 1 in
+      (match message.origin with
+       | System_context when message = expected ->
+         (match found with None -> find next (Some index) rest | Some _ -> None)
+       | Outside_context | System_context | Recovery_instruction -> find next found rest
+       | Conversation | Historical_system_context | Tool_result_followup | Agent_instruction ->
+         find next None rest)
+  in
+  match world_facts with
+  | [] -> None
+  | _ :: _ when not (String.is_valid_utf_8 system_text)
+                || List.exists (fun (fact : Keeper_workspace_memory_host_recall.delivered_fact) ->
+                     not (String.is_valid_utf_8 fact.claim)) world_facts -> None
+  | _ :: _ ->
+    Option.bind (find 0 None messages) (fun world_message_index ->
+      (* The snapshot keeps the last canonical projection, before native
+         lowering. A trailing Recovery_instruction is another native user
+         span in turn-scoped mode and spends an earlier System context. *)
+      let module Lowering = Llm_provider.Message_origin_lowering in
+      let placed = Lowering.drop_expired_turn_scoped_contexts Lowering.Turn_scoped_system_context messages in
+      if List.mem world_message_index placed.source_indices
+      then Some { world_message_index; world_facts }
+      else None)
+;;
+
 type t =
   { keeper : string
   ; trace_id : string
@@ -64,6 +101,7 @@ type t =
   ; wire : Llm_provider.Request_wire_observer.observation
   ; reply_request_node_id : string option
   ; automatic_memory_digest : ordinary_digest option
+  ; automatic_world_recall : automatic_world_recall option
   ; system_prompt : artifact option
   ; messages : message list
   ; tool_schemas : tool_schema list
@@ -202,13 +240,38 @@ let ordinary_digest_to_json digest =
      @ ordinary_digest_summary digest)
 ;;
 
+let world_recall_fact_to_json ~include_claim
+      (fact : Keeper_workspace_memory_host_recall.delivered_fact) =
+  let claim = if include_claim then [ "claim", `String fact.claim ] else [] in
+  `Assoc
+    ([ "fact_id", `String fact.fact_id
+     ; "revision", `Int fact.revision
+     ; "updated_seq", `Int fact.updated_seq
+     ] @ claim)
+;;
+
+let world_recall_to_json ~index_key ~index ~include_claim recall =
+  `Assoc
+    [ index_key, `Int index
+    ; "facts", `List (List.map (world_recall_fact_to_json ~include_claim) recall.world_facts)
+    ]
+;;
+
 let to_json snapshot =
-  let schema, automatic =
+  let ordinary =
     match snapshot.automatic_memory_digest with
-    | None -> "masc.provider-input-snapshot.v2", []
-    | Some digest ->
-      "masc.provider-input-snapshot.v3",
-      [ "automatic_memory_digest", ordinary_digest_to_json digest ]
+    | None -> []
+    | Some digest -> [ "automatic_memory_digest", ordinary_digest_to_json digest ]
+  in
+  let schema, automatic =
+    match snapshot.automatic_world_recall, snapshot.automatic_memory_digest with
+    | Some recall, _ ->
+      "masc.provider-input-snapshot.v4",
+      ("automatic_world_recall",
+       world_recall_to_json ~index_key:"message_index" ~index:recall.world_message_index ~include_claim:true recall)
+      :: ordinary
+    | None, Some _ -> "masc.provider-input-snapshot.v3", ordinary
+    | None, None -> "masc.provider-input-snapshot.v2", []
   in
   `Assoc
     ([ "schema", `String schema
@@ -394,6 +457,38 @@ let ordinary_digest_of_json = function
   | _ -> Error "automatic digest fields are not exact"
 ;;
 
+let world_recall_of_json = function
+  | `Assoc fields when exact_fields [ "message_index"; "facts" ] fields ->
+    let* index = field "message_index" fields in
+    let* world_message_index = nonnegative_int "World recall message index" index in
+    let rec decode_facts parsed = function
+      | [] -> Ok (List.rev parsed)
+      | `Assoc fact :: rest when exact_fields [ "fact_id"; "claim"; "revision"; "updated_seq" ] fact ->
+        let* fact_id = field "fact_id" fact in
+        let* claim = field "claim" fact in
+        let* revision = field "revision" fact in
+        let* updated_seq = field "updated_seq" fact in
+        (match fact_id, claim, revision, updated_seq with
+         | `String fact_id, `String claim, `Int revision, `Int updated_seq
+           when World_memory_types.is_world_fact_id fact_id
+                && String.trim claim <> "" && revision > 0 && updated_seq > 0 ->
+           let fact : Keeper_workspace_memory_host_recall.delivered_fact = { fact_id; claim; revision; updated_seq } in
+           decode_facts (fact :: parsed) rest
+         | _, _, _, _ -> Error "invalid World recall fact")
+      | _ :: _ -> Error "World recall fact fields are not exact"
+    in
+    let* fact_values = field "facts" fields in
+    (match fact_values with
+     | `List (_ :: _ as values) ->
+       let* world_facts = decode_facts [] values in
+       let ids = List.map (fun (fact : Keeper_workspace_memory_host_recall.delivered_fact) -> fact.fact_id) world_facts in
+       if List.length (List.sort_uniq String.compare ids) <> List.length ids
+       then Error "World recall repeats a fact ID"
+       else Ok { world_message_index; world_facts }
+     | _ -> Error "World recall must carry at least one fact")
+  | _ -> Error "World recall fields are not exact"
+;;
+
 let of_json = function
   | `Assoc fields ->
     let* schema_json = field "schema" fields in
@@ -405,22 +500,39 @@ let of_json = function
       | `Null -> Ok None
       | value -> nonempty_string "reply_request_node_id" value |> Result.map Option.some
     in
-    let* reply_request_node_id, automatic_memory_digest =
+    let read_ordinary () =
+      let* digest = field "automatic_memory_digest" fields in
+      ordinary_digest_of_json digest
+    in
+    let* reply_request_node_id, automatic_memory_digest, automatic_world_recall =
       match schema with
       | "masc.provider-input-snapshot.v1" when exact_fields snapshot_fields fields ->
-        Ok (None, None)
+        Ok (None, None, None)
       | "masc.provider-input-snapshot.v2" when exact_fields bound_fields fields ->
         let* node = read_reply_node () in
-        Ok (node, None)
+        Ok (node, None, None)
       | "masc.provider-input-snapshot.v3"
         when exact_fields ("automatic_memory_digest" :: bound_fields) fields ->
         let* node = read_reply_node () in
         (match node with
          | None -> Error "automatic digest needs a bound reply request"
          | Some _ ->
-           let* digest = field "automatic_memory_digest" fields in
-           let* digest = ordinary_digest_of_json digest in
-           Ok (node, Some digest))
+           let* digest = read_ordinary () in
+           Ok (node, Some digest, None))
+      | "masc.provider-input-snapshot.v4" ->
+        let has_ordinary = List.mem_assoc "automatic_memory_digest" fields in
+        let required = "automatic_world_recall" :: bound_fields in
+        let required = if has_ordinary then "automatic_memory_digest" :: required else required in
+        if not (exact_fields required fields) then Error "snapshot fields are not exact"
+        else
+          let* node = read_reply_node () in
+          (match node with
+           | None -> Error "World recall needs a bound reply request"
+           | Some _ ->
+             let* recall = field "automatic_world_recall" fields in
+             let* recall = world_recall_of_json recall in
+             let* ordinary = if has_ordinary then Result.map Option.some (read_ordinary ()) else Ok None in
+             Ok (node, ordinary, Some recall))
       | "masc.provider-input-snapshot.v1"
       | "masc.provider-input-snapshot.v2"
       | "masc.provider-input-snapshot.v3" ->
@@ -475,6 +587,14 @@ let of_json = function
          | Some message when String.equal message.msg_role "user" -> Ok ()
          | Some _ | None -> Error "automatic digest must name a captured user message")
     in
+    let* () =
+      match automatic_world_recall with
+      | None -> Ok ()
+      | Some recall ->
+        (match List.nth_opt messages recall.world_message_index with
+         | Some message when String.equal message.msg_role "user" -> Ok ()
+         | Some _ | None -> Error "World recall must name a captured user message")
+    in
     let* tool_schemas = list_field "tool_schemas" tool_schema_of_json fields in
     Ok
       { keeper
@@ -486,6 +606,7 @@ let of_json = function
       ; wire
       ; reply_request_node_id
       ; automatic_memory_digest
+      ; automatic_world_recall
       ; system_prompt
       ; messages
       ; tool_schemas
@@ -597,11 +718,15 @@ let write_best_effort
       ~wire
       ~reply_request_node_id
       ~automatic_memory_digest
+      ~automatic_world_recall
       ~system_prompt
       ~messages
       ~tools
   =
   let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn in
+  let automatic_world_recall =
+    match reply_request_node_id with Some _ -> automatic_world_recall | None -> None
+  in
   let write () =
     (* Serialising and hashing every message and tool schema is pure, so the
        CPU pool does it. Reuse lookup, map updates and the append stay on
@@ -704,6 +829,7 @@ let write_best_effort
       ; wire
       ; reply_request_node_id
       ; automatic_memory_digest
+      ; automatic_world_recall
       ; system_prompt
       ; messages
       ; tool_schemas
@@ -922,6 +1048,7 @@ let public_wire_to_json
 
 let manifest_to_json ?(include_reply_evidence = false) manifest =
   let snapshot = manifest.mf_snapshot in
+  let prefix = if Option.is_some snapshot.system_prompt then 1 else 0 in
   let reply_request =
     match include_reply_evidence, snapshot.reply_request_node_id with
     | true, Some node_id -> [ "reply_request", `Assoc [ "node_id", `String node_id ] ]
@@ -929,11 +1056,18 @@ let manifest_to_json ?(include_reply_evidence = false) manifest =
   let automatic =
     match include_reply_evidence, snapshot.automatic_memory_digest with
     | true, Some digest ->
-      let prefix = if Option.is_some snapshot.system_prompt then 1 else 0 in
       [ "automatic_memory_digest",
         `Assoc (("part_index", `Int (prefix + digest.captured_message_index))
                 :: ordinary_digest_summary digest)
       ]
+    | false, _ | true, None -> []
+  in
+  let automatic_world =
+    match include_reply_evidence, snapshot.automatic_world_recall with
+    | true, Some recall ->
+      [ "automatic_world_recall",
+        world_recall_to_json ~index_key:"part_index" ~index:(prefix + recall.world_message_index)
+          ~include_claim:false recall ]
     | false, _ | true, None -> []
   in
   `Assoc
@@ -948,7 +1082,8 @@ let manifest_to_json ?(include_reply_evidence = false) manifest =
      ; "parts", `List (List.map part_to_json manifest.mf_parts)
      ]
      @ reply_request
-     @ automatic)
+     @ automatic
+     @ automatic_world)
 ;;
 
 let part_content_to_json content =

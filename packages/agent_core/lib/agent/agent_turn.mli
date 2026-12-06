@@ -76,6 +76,9 @@ val prepare_tools
 
     @since 0.162.0 third tuple element added (visible_tool_names) *)
 
+val make_system_context_message : string -> Types.message
+(** The canonical fresh System-context carrier, including its wire text marker. *)
+
 (** Preserve the complete transcript and inject optional turn context. *)
 
 val prepare_messages

@@ -894,6 +894,30 @@ class Blobs:
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
             raise LogError(f"{digest} is not JSON: {error}") from error
 
+    def peek_request(self, digest: str, limit: int = 8192) -> dict | None:
+        """The request of a kept body, from the head of its file alone, or
+        None when the head does not hold the whole request. A body is written
+        with its request first (json.dumps with sorted keys) and the request
+        is small beside the result, so looking at a request's kind does not
+        read the whole body (#57291)."""
+        try:
+            with open(self.path(digest), "rb") as handle:
+                head = handle.read(limit).decode("utf-8", "ignore")
+        except FileNotFoundError as error:
+            raise LogError(f"the log names {digest} and it is not kept") from error
+        start = head.find('"request"')
+        colon = head.find(":", start) if start >= 0 else -1
+        if colon < 0:
+            return None
+        pos = colon + 1
+        while pos < len(head) and head[pos] in " \t\r\n":
+            pos += 1
+        try:
+            request, _ = json.JSONDecoder().raw_decode(head, pos)
+        except json.JSONDecodeError:
+            return None
+        return request if isinstance(request, dict) else None
+
 
 class Pages:
     """The kept reads of a package as its listing uses them: each request
@@ -953,15 +977,18 @@ class Pages:
         keeps of its result. A piece belongs to the read in pieces it names.
 
         With [kinds], only the reads of those request kinds are made, and the
-        pieces of them. The others are looked at for their request alone and
-        never parsed or kept, so finding where reading stopped does not parse
-        a session's file reads (#57291)."""
+        pieces of them. The others are looked at for their request alone, read
+        from the head of their body only and never parsed or kept, so finding
+        where reading stopped does not open a session's file reads whole
+        (#57291)."""
         started: list[tuple[str, dict, Answer | Retained]] = []
         pieces: dict[str, list[tuple[str, Piece]]] = {}
         wanted: set[str] = set()
         for digest in digests:
             if kinds is not None:
-                request = self.blobs.read(digest)["request"]
+                request = self.blobs.peek_request(digest)
+                if request is None:
+                    request = self.blobs.read(digest)["request"]
                 if request["kind"] == "read_result":
                     if request["original_request_id"] not in wanted:
                         continue

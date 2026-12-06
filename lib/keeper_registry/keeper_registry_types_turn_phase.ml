@@ -11,18 +11,21 @@
     [set_failure_reason] before raising. *)
 exception Keeper_fiber_crash
 type turn_phase =
-  | Turn_idle [@tla.idle]
-  | Turn_prompting [@tla.active]
-  | Turn_routing [@tla.active]
-  | Turn_executing [@tla.active]
-  | Turn_finalizing [@tla.active]
-  | Turn_exhausted [@tla.terminal]
-[@@deriving tla]
+  | Turn_idle
+  | Turn_prompting
+  | Turn_routing
+  | Turn_executing
+  | Turn_finalizing
+  | Turn_exhausted
 
-let ppx_all_states = all_states
-let ppx_is_idle = is_idle
-let ppx_is_active = is_active
-let ppx_is_terminal = is_terminal
+let to_tla_symbol = function
+  | Turn_idle -> "turn_idle"
+  | Turn_prompting -> "turn_prompting"
+  | Turn_routing -> "turn_routing"
+  | Turn_executing -> "turn_executing"
+  | Turn_finalizing -> "turn_finalizing"
+  | Turn_exhausted -> "turn_exhausted"
+;;
 
 module Laws = Keeper_turn_phase_laws
 
@@ -49,18 +52,50 @@ let is_idle phase = Laws.is_turn_idle (phase_to_laws phase)
 let is_active phase = Laws.is_turn_active (phase_to_laws phase)
 let is_terminal phase = Laws.is_turn_terminal (phase_to_laws phase)
 
-(* Verify once at module load that [ppx_tla]'s generated [all_states] and
-   [@tla.idle]/[@tla.active]/[@tla.terminal] predicates match the proved
-   [Keeper_turn_phase_laws] classification across every constructor. *)
+let all_symbols = List.map to_tla_symbol all_states
+
+let terminal_symbols =
+  List.filter_map
+    (fun phase -> if is_terminal phase then Some (to_tla_symbol phase) else None)
+    all_states
+;;
+
+let active_symbols =
+  List.filter_map
+    (fun phase -> if is_active phase then Some (to_tla_symbol phase) else None)
+    all_states
+;;
+
+let idle_symbols =
+  List.filter_map
+    (fun phase -> if is_idle phase then Some (to_tla_symbol phase) else None)
+    all_states
+;;
+
+(* Verify once at module load that [phase_to_laws] / [phase_of_laws] form a
+   two-way bijection and that [Keeper_turn_phase_laws] partitions every
+   [turn_phase] into exactly one idle/active/terminal class with distinct
+   symbols. *)
 let () =
-  assert (all_states = ppx_all_states);
+  assert (List.length (List.sort_uniq String.compare all_symbols) = List.length all_states);
+  assert (
+    List.length idle_symbols
+    + List.length active_symbols
+    + List.length terminal_symbols
+    = List.length all_symbols);
   List.iter
     (fun phase ->
       assert (phase_of_laws (phase_to_laws phase) = phase);
-      assert (Bool.equal (is_idle phase) (ppx_is_idle phase));
-      assert (Bool.equal (is_active phase) (ppx_is_active phase));
-      assert (Bool.equal (is_terminal phase) (ppx_is_terminal phase)))
-    all_states
+      let count =
+        (if is_idle phase then 1 else 0)
+        + (if is_active phase then 1 else 0)
+        + (if is_terminal phase then 1 else 0)
+      in
+      assert (count = 1))
+    all_states;
+  List.iter
+    (fun lphase -> assert (phase_to_laws (phase_of_laws lphase) = lphase))
+    Laws.all_turn_phases
 ;;
 
 (* Phantom witness types for turn_phase GADT (Tier B5 pattern).

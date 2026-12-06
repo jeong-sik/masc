@@ -6,15 +6,15 @@
     @since Keeper 500-line decomposition *)
 
 type decision_stage =
-  | Decision_undecided [@tla.idle]
-  | Decision_guard_ok [@tla.active]
-  | Decision_tool_policy_selected [@tla.active]
-[@@deriving tla]
+  | Decision_undecided
+  | Decision_guard_ok
+  | Decision_tool_policy_selected
 
-let ppx_all_states = all_states
-let ppx_is_idle = is_idle
-let ppx_is_active = is_active
-let ppx_is_terminal = is_terminal
+let to_tla_symbol = function
+  | Decision_undecided -> "decision_undecided"
+  | Decision_guard_ok -> "decision_guard_ok"
+  | Decision_tool_policy_selected -> "decision_tool_policy_selected"
+;;
 
 module Laws = Keeper_turn_phase_laws
 
@@ -35,18 +35,50 @@ let is_idle stage = Laws.is_decision_idle (stage_to_laws stage)
 let is_active stage = Laws.is_decision_active (stage_to_laws stage)
 let is_terminal stage = Laws.is_decision_terminal (stage_to_laws stage)
 
-(* Verify once at module load that [ppx_tla]'s generated [all_states] and
-   [@tla.idle]/[@tla.active]/[@tla.terminal] predicates match the proved
-   [Keeper_turn_phase_laws] classification across every constructor. *)
+let all_symbols = List.map to_tla_symbol all_states
+
+let terminal_symbols =
+  List.filter_map
+    (fun stage -> if is_terminal stage then Some (to_tla_symbol stage) else None)
+    all_states
+;;
+
+let active_symbols =
+  List.filter_map
+    (fun stage -> if is_active stage then Some (to_tla_symbol stage) else None)
+    all_states
+;;
+
+let idle_symbols =
+  List.filter_map
+    (fun stage -> if is_idle stage then Some (to_tla_symbol stage) else None)
+    all_states
+;;
+
+(* Verify once at module load that [stage_to_laws] / [stage_of_laws] form a
+   two-way bijection and that [Keeper_turn_phase_laws] partitions every
+   [decision_stage] into exactly one idle/active/terminal class with distinct
+   symbols. *)
 let () =
-  assert (all_states = ppx_all_states);
+  assert (List.length (List.sort_uniq String.compare all_symbols) = List.length all_states);
+  assert (
+    List.length idle_symbols
+    + List.length active_symbols
+    + List.length terminal_symbols
+    = List.length all_symbols);
   List.iter
     (fun stage ->
       assert (stage_of_laws (stage_to_laws stage) = stage);
-      assert (Bool.equal (is_idle stage) (ppx_is_idle stage));
-      assert (Bool.equal (is_active stage) (ppx_is_active stage));
-      assert (Bool.equal (is_terminal stage) (ppx_is_terminal stage)))
-    all_states
+      let count =
+        (if is_idle stage then 1 else 0)
+        + (if is_active stage then 1 else 0)
+        + (if is_terminal stage then 1 else 0)
+      in
+      assert (count = 1))
+    all_states;
+  List.iter
+    (fun lstage -> assert (stage_to_laws (stage_of_laws lstage) = lstage))
+    Laws.all_decision_stages
 ;;
 
 type decision_undecided = |

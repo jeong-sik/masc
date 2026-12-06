@@ -3,13 +3,22 @@
 exception Keeper_fiber_crash
 
 type turn_phase =
-  | Turn_idle [@tla.idle]
-  | Turn_prompting [@tla.active]
-  | Turn_routing [@tla.active]
-  | Turn_executing [@tla.active]
-  | Turn_finalizing [@tla.active]
-  | Turn_exhausted [@tla.terminal]
-[@@deriving tla]
+  | Turn_idle
+  | Turn_prompting
+  | Turn_routing
+  | Turn_executing
+  | Turn_finalizing
+  | Turn_exhausted
+
+val to_tla_symbol : turn_phase -> string
+val all_symbols : string list
+val all_states : turn_phase list
+val terminal_symbols : string list
+val active_symbols : string list
+val idle_symbols : string list
+val is_terminal : turn_phase -> bool
+val is_active : turn_phase -> bool
+val is_idle : turn_phase -> bool
 
 type turn_idle
 type turn_prompting

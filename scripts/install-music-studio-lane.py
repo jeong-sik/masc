@@ -3,9 +3,11 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 import shutil
+import stat
 import sys
 import tempfile
 import tomllib
@@ -71,10 +73,156 @@ def publish(root, files):
     return target / "lane.toml"
 
 
+def lane_addons_directory(base_path, workspace):
+    base = base_path.expanduser().resolve()
+    raw_config_dir = os.environ.get("MASC_CONFIG_DIR", "").strip()
+    if raw_config_dir:
+        candidate = Path(raw_config_dir).expanduser()
+        config_root = candidate if candidate.is_absolute() else (base / candidate)
+    else:
+        config_root = workspace / "config"
+    return config_root / "lane-addons"
+
+
+def default_declaration_text(manifest):
+    return (
+        'id = "music-studio"\n'
+        'run_id = "music-studio"\n'
+        'operator_authority = true\n'
+        "manifest_path = " + json.dumps(str(manifest), ensure_ascii=False) + "\n"
+        "\n[binding]\nsources = []\n"
+    )
+
+
+def find_existing_declaration(directory):
+    if directory.is_symlink():
+        raise ValueError(f"Refusing symlinked declaration directory: {directory}")
+    if not directory.exists():
+        return None
+    if not directory.is_dir():
+        raise ValueError(f"Configuration path is not a directory: {directory}")
+    matches = []
+    for entry in sorted(directory.iterdir(), key=lambda path: path.name):
+        if not entry.name.endswith(".toml"):
+            continue
+        if entry.is_symlink() or not entry.is_file():
+            if entry.name == "music-studio.toml":
+                raise ValueError(f"Refusing non-regular declaration file: {entry}")
+            continue
+        text = entry.read_text(encoding="utf-8")
+        try:
+            parsed = tomllib.loads(text)
+        except tomllib.TOMLDecodeError as error:
+            if entry.name == "music-studio.toml":
+                raise ValueError(f"Cannot parse {entry}: {error}") from error
+            continue
+        if parsed.get("id") == "music-studio":
+            matches.append((entry, text, parsed))
+    if len(matches) > 1:
+        raise ValueError('Multiple Lane declarations claim id = "music-studio"')
+    return matches[0] if matches else None
+
+
+def is_workspace_managed_declaration(directory, workspace, parsed):
+    if (
+        parsed.get("id") != "music-studio"
+        or parsed.get("run_id") != "music-studio"
+        or parsed.get("operator_authority") is not True
+        or not isinstance(parsed.get("manifest_path"), str)
+    ):
+        return False
+    raw = Path(parsed["manifest_path"])
+    resolved = raw.resolve(strict=False) if raw.is_absolute() else (directory / raw).resolve(strict=False)
+    packages_root = workspace / "packages" / "music-studio"
+    return (
+        resolved.name == "lane.toml"
+        and resolved.parent.parent == packages_root
+        and bool(re.fullmatch(r"[0-9a-f]{64}", resolved.parent.name))
+    )
+
+
+def rewrite_manifest_path(source_text, parsed, manifest):
+    table_match = re.search(r"(?m)^[ \t]*\[", source_text)
+    head = source_text[: table_match.start()] if table_match else source_text
+    tail = source_text[table_match.start() :] if table_match else ""
+    replacement = json.dumps(str(manifest), ensure_ascii=False)
+    new_head, count = re.subn(
+        r"(?m)^([ \t]*manifest_path[ \t]*=[ \t]*).*$",
+        lambda match: match.group(1) + replacement,
+        head,
+    )
+    if count != 1:
+        raise ValueError("Music Studio declaration lacks a single top-level manifest_path line")
+    updated = new_head + tail
+    if not updated.endswith("\n"):
+        updated += "\n"
+    updated_parsed = tomllib.loads(updated)
+    if updated_parsed.get("manifest_path") != str(manifest) or {
+        key: value for key, value in updated_parsed.items() if key != "manifest_path"
+    } != {key: value for key, value in parsed.items() if key != "manifest_path"}:
+        raise ValueError("Updated Music Studio declaration altered fields other than manifest_path")
+    return updated
+
+
+def write_declaration_atomic(target, content):
+    parent = target.parent
+    if parent.is_symlink():
+        raise ValueError(f"Refusing symlinked declaration directory: {parent}")
+    if target.is_symlink():
+        raise ValueError(f"Refusing symlinked declaration file: {target}")
+    parent.mkdir(parents=True, exist_ok=True)
+    mode = None
+    if target.exists():
+        if not target.is_file():
+            raise ValueError(f"Refusing non-regular declaration file: {target}")
+        mode = stat.S_IMODE(target.stat().st_mode)
+        if target.read_text(encoding="utf-8") == content:
+            return False
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", prefix=".music-studio-", suffix=".tmp", dir=parent, delete=False
+        ) as handle:
+            tmp_path = Path(handle.name)
+            handle.write(content.encode("utf-8"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        if mode is not None:
+            os.chmod(tmp_path, mode)
+        os.replace(tmp_path, target)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+    dir_fd = os.open(parent, os.O_RDONLY)
+    try:
+        try:
+            os.fsync(dir_fd)
+        except OSError:
+            pass
+    finally:
+        os.close(dir_fd)
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-path", type=Path, required=True, help="workspace containing .masc")
     parser.add_argument("--companion", type=Path, help="installed masc-alphatex launcher (default: from PATH)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--write",
+        action="store_true",
+        help="write or update the workspace music-studio declaration TOML atomically",
+    )
+    mode.add_argument(
+        "--update-existing",
+        action="store_true",
+        help="refresh an existing workspace-managed music-studio declaration in place; no-op when absent",
+    )
     args = parser.parse_args()
     executable = args.companion or shutil.which("masc-alphatex")
     if not executable:
@@ -83,15 +231,41 @@ def main():
     if not workspace.is_dir():
         parser.error(f"No MASC workspace at {workspace}")
     try:
+        directory = lane_addons_directory(args.base_path, workspace)
+        if args.update_existing:
+            existing = find_existing_declaration(directory)
+            if existing is None:
+                return
+            decl_path, source_text, parsed = existing
+            if not is_workspace_managed_declaration(directory, workspace, parsed):
+                raise ValueError(f"Refusing to auto-update custom Music Studio declaration at {decl_path}")
+            files = package_files(Path(executable).expanduser(), workspace / "music" / "projects")
+            manifest = publish(workspace / "packages" / "music-studio", files)
+            updated = rewrite_manifest_path(source_text, parsed, manifest)
+            if write_declaration_atomic(decl_path, updated):
+                print(f"Updated Music Studio declaration: {decl_path}", file=sys.stderr)
+            return
+
         files = package_files(Path(executable).expanduser(), workspace / "music" / "projects")
         manifest = publish(workspace / "packages" / "music-studio", files)
+        if args.write:
+            existing = find_existing_declaration(directory)
+            if existing is not None:
+                decl_path, source_text, parsed = existing
+                if not is_workspace_managed_declaration(directory, workspace, parsed):
+                    raise ValueError(f"Refusing to overwrite custom Music Studio declaration at {decl_path}")
+                declaration_text = rewrite_manifest_path(source_text, parsed, manifest)
+            else:
+                decl_path = directory / "music-studio.toml"
+                if decl_path.exists() or decl_path.is_symlink():
+                    raise ValueError(f"Refusing to overwrite unrelated file at {decl_path}")
+                declaration_text = default_declaration_text(manifest)
+            write_declaration_atomic(decl_path, declaration_text)
+            sys.stdout.write(declaration_text)
+            return
     except (ValueError, OSError) as error:
         parser.exit(1, f"{error}\n")
-    print('id = "music-studio"')
-    print('run_id = "music-studio"')
-    print('operator_authority = true')
-    print("manifest_path = " + json.dumps(str(manifest), ensure_ascii=False))
-    print('\n[binding]\nsources = []')
+    sys.stdout.write(default_declaration_text(manifest))
 
 
 if __name__ == "__main__":

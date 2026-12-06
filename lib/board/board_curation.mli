@@ -5,7 +5,7 @@
 
     - A typed curation snapshot: AI-produced summary, ordering,
       highlighted post IDs, tag suggestions, question/answer matches,
-      health score, overall rationale, and operator-auditable provenance.
+      overall rationale, and operator-auditable provenance.
     - In-memory singleton store of the latest snapshot (single-writer;
       callers must serialise [submit_snapshot] if needed).
     - JSON projection used by the HTTP read endpoint.

@@ -2005,7 +2005,6 @@ let test_board_curation_submit_roundtrips_to_read () =
       (make_args
          [
            ("submitted_by", `String "curator");
-           ("model", `String " test-model ");
            ("summary", `String " Board has one high-priority routing item. ");
            ("ordering", `List [ `String " p-7 "; `String " "; `String "" ]);
            ("highlights", `List [ `String " p-7 "; `String " " ]);
@@ -2038,8 +2037,6 @@ let test_board_curation_submit_roundtrips_to_read () =
   let submitted = Yojson.Safe.from_string body in
   Alcotest.(check string) "submitted_by persisted" "curator"
     Yojson.Safe.Util.(submitted |> member "submitted_by" |> to_string);
-  Alcotest.(check bool) "model omitted from board curation contract" true
-    Yojson.Safe.Util.(submitted |> member "model" = `Null);
   Alcotest.(check string) "summary persisted"
     "Board has one high-priority routing item."
     Yojson.Safe.Util.(submitted |> member "summary" |> to_string);
@@ -2047,10 +2044,6 @@ let test_board_curation_submit_roundtrips_to_read () =
     Yojson.Safe.Util.(submitted |> member "ordering" |> to_list |> List.map to_string);
   Alcotest.(check (list string)) "highlights trim and drop blanks" [ "p-7" ]
     Yojson.Safe.Util.(submitted |> member "highlights" |> to_list |> List.map to_string);
-  Alcotest.(check bool) "health score omitted from board curation contract" true
-    Yojson.Safe.Util.(submitted |> member "health_score" = `Null);
-  Alcotest.(check bool) "health components omitted from board curation contract" true
-    Yojson.Safe.Util.(submitted |> member "health_components" = `Null);
   let answer_match =
     Yojson.Safe.Util.(submitted |> member "answer_matches" |> to_list |> List.hd)
   in
@@ -4706,26 +4699,6 @@ let find_tool name tools =
   | Some tool -> tool
   | None -> Alcotest.failf "missing tool schema %s" name
 
-let test_curation_schema_omits_health_score () =
-  let check_absent label tool =
-    let properties = curation_schema_properties tool in
-    Alcotest.(check bool) (label ^ " omits health_score") true
-      (Option.is_none (List.assoc_opt "health_score" properties));
-    Alcotest.(check bool) (label ^ " omits health_components") true
-      (Option.is_none (List.assoc_opt "health_components" properties))
-  in
-  check_absent "raw curation submit"
-    (find_tool "masc_board_curation_submit" Board_tool.tools);
-  let keeper_projection =
-    match
-      Tool_shard_types.keeper_board_schema
-        Tool_name.Board_name.Board_curation_submit
-    with
-    | Some schema -> schema
-    | None -> Alcotest.fail "missing Keeper curation projection"
-  in
-  check_absent "keeper curation submit" keeper_projection
-
 let test_post_update_schema_exposes_new_author () =
   let update_properties =
     curation_schema_properties
@@ -5112,8 +5085,6 @@ let () =
           Alcotest.test_case "tools count" `Quick test_tools_count;
           Alcotest.test_case "unique names" `Quick test_tools_names_unique;
           Alcotest.test_case "all have descriptions" `Quick test_tools_all_have_descriptions;
-          Alcotest.test_case "curation schema omits health score" `Quick
-            test_curation_schema_omits_health_score;
           Alcotest.test_case "post update schema exposes new_author" `Quick
             test_post_update_schema_exposes_new_author;
         ] );

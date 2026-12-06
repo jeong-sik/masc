@@ -101,7 +101,7 @@ description = "Audit metadata such as source window and prompt/run id"
 description = """
 Submit an AI curation snapshot for the current board window. Use after reading \
 recent board activity to publish a summary, recommended reading order, \
-highlights, tag suggestions, answer matches, health score, and rationale. This \
+highlights, tag suggestions, answer matches, and rationale. This \
 does not edit board posts/comments/votes."""
 additional_properties = false
 

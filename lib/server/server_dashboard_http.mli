@@ -201,7 +201,10 @@ val dashboard_keeper_composite_json :
 
 (** {1 Operator action / confirm} *)
 
+val legacy_operator_keeper_caller : unit -> Keeper_access.caller
+
 val operator_action_http_json :
+  ?keeper_caller:Keeper_access.caller ->
   state:Mcp_server.server_state ->
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
@@ -221,6 +224,7 @@ val operator_action_for_caller_http_json :
     signed in through a browser session. *)
 
 val operator_confirm_http_json :
+  ?keeper_caller:Keeper_access.caller ->
   state:Mcp_server.server_state ->
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->

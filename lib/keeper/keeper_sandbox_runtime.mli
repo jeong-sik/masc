@@ -284,6 +284,13 @@ val list_containers
 
 val live_container_to_yojson : live_container -> Yojson.Safe.t
 
+(** Remove an explicit list of already-discovered container ids (along with
+    their anonymous volumes via {!docker_remove_argv}). *)
+val remove_containers_by_ids
+  :  container_ids:string list
+  -> timeout_sec:float
+  -> stop_result
+
 (** Stop containers scoped to this base path and optional keeper/kind
     labels.  This never targets containers lacking MASC keeper labels. *)
 val stop_containers

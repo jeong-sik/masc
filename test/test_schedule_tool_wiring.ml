@@ -1962,24 +1962,11 @@ let test_an_id_nothing_begins_with_is_refused_without_a_candidate () =
     (fun id ->
        List.iter
          (fun (tool, result) ->
-            if not (String.equal tool "list_notes")
-            then begin
-              check bool (id ^ " " ^ tool ^ ": refused") false (Tool_result.is_success result);
-              check bool (id ^ " " ^ tool ^ ": no error_kind") true (refusal_kind result = None);
-              check bool (id ^ " " ^ tool ^ ": a workflow rejection") true
-                (Tool_result.failure_class result = Some Tool_result.Workflow_rejection)
-            end)
-         (each_schedule_id_tool config id);
-       (* A schedule whose row is gone keeps its notes, so an id nothing
-          begins with lists as an empty page. *)
-       let notes =
-         dispatch_exn config Tool_schemas_schedule.List_notes
-           (`Assoc [ "schedule_id", `String id ])
-       in
-       check bool (id ^ ": notes_list succeeds") true (Tool_result.is_success notes);
-       check int (id ^ ": and has no notes") 0
-         (Tool_result.data notes |> Yojson.Safe.Util.member "total_count"
-          |> Yojson.Safe.Util.to_int))
+            check bool (id ^ " " ^ tool ^ ": refused") false (Tool_result.is_success result);
+            check bool (id ^ " " ^ tool ^ ": no error_kind") true (refusal_kind result = None);
+            check bool (id ^ " " ^ tool ^ ": a workflow rejection") true
+              (Tool_result.failure_class result = Some Tool_result.Workflow_rejection))
+         (each_schedule_id_tool config id))
     [ "sched-00"; "sched-m"; "sched-zzzz" ];
   check_row_untouched config "sched-0f061d3a9c11aaaa";
   check_row_untouched config "sched-qqqq"
@@ -2038,10 +2025,10 @@ let test_an_absent_id_that_begins_another_id_never_reaches_that_row () =
   check_row_untouched config "sched-a-longer"
 ;;
 
-(* A schedule's row leaves the ledger when it is finished and pruned; its notes
-   stay. Its id then names no row, and may begin the id of a row that is there.
-   The notes are still its notes. *)
-let test_an_id_with_notes_and_no_row_still_lists_its_notes () =
+(* A schedule's row leaves the ledger when it is finished and pruned; notes do
+   not record the wake target, so masc_schedule_notes_list refuses once the row
+   is gone (RFC keeper-events-reach-their-readers D7). *)
+let test_an_id_with_notes_and_no_row_refuses_notes_list () =
   with_config
   @@ fun config ->
   List.iter
@@ -2072,10 +2059,11 @@ let test_an_id_with_notes_and_no_row_still_lists_its_notes () =
     dispatch_exn config Tool_schemas_schedule.List_notes
       (`Assoc [ "schedule_id", `String "sched-b" ])
   in
-  check bool "its notes still list" true (Tool_result.is_success listed);
-  check int "all of them" 1
-    (Tool_result.data listed |> Yojson.Safe.Util.member "total_count"
-     |> Yojson.Safe.Util.to_int);
+  check_refusal "notes_list refuses a pruned row and names the longer id"
+    Schedule_contract_values.Refusal_schedule_id_begins_another listed;
+  check string "notes_list names sched-b-longer" "sched-b-longer"
+    (Tool_result.data listed |> Yojson.Safe.Util.member "schedule_id"
+     |> Yojson.Safe.Util.to_string);
   check_refusal "get names the id that begins with it"
     Schedule_contract_values.Refusal_schedule_id_begins_another
     (dispatch_exn config Tool_schemas_schedule.Get_request
@@ -3665,8 +3653,8 @@ let () =
             test_a_whole_id_that_begins_another_id_reads_its_own_row
         ; test_case "an absent id that begins another id never reaches that row" `Quick
             test_an_absent_id_that_begins_another_id_never_reaches_that_row
-        ; test_case "an id with notes and no row still lists its notes" `Quick
-            test_an_id_with_notes_and_no_row_still_lists_its_notes
+        ; test_case "an id with notes and no row refuses notes list" `Quick
+            test_an_id_with_notes_and_no_row_refuses_notes_list
         ; test_case "the whole id reaches any caller that can read the row" `Quick
             test_the_whole_id_reaches_any_caller_that_can_read_the_row
         ; test_case "an update keeps the row's actors and its target rule" `Quick

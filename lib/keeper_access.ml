@@ -221,6 +221,15 @@ let caller_lacks_own_keeper_pat ~caller ~scope =
     , (Private_read | Private_mutate | Sandbox_or_stop | Operator_admin) ) -> false
 ;;
 
+let default_in_process_caller = function
+  | Some caller -> caller
+  | None ->
+    (match Runtime_account_access.keeper_access_environment () with
+     | Runtime_account_access.Test_operator_access -> Operator_keeper_turn
+     | Runtime_account_access.Multi_account_zone _
+     | Runtime_account_access.No_keeper_access -> Unresolved_turn)
+;;
+
 let judge_named_keeper ~caller ~scope ~allow_unregistered_for_admin ~keeper =
   match Runtime_account_access.keeper_access_environment () with
   | Runtime_account_access.No_keeper_access -> Denied_access

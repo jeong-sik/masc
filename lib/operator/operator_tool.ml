@@ -217,7 +217,7 @@ let task_recovery_result ~tool_name ~start_time (ctx : _ context) args =
 
 let judgment_write_schema = Operator_tool_toml.judgment_write
 
-let dispatch ?judged_keeper (ctx : 'a context) ~name ~args : Tool_result.result option =
+let dispatch ?judged_keeper ?keeper_caller (ctx : 'a context) ~name ~args : Tool_result.result option =
   let start = Tool_timing.start () in
   Log.Misc.debug "operator_dispatch: tool=%s agent=%s" name ctx.agent_name;
   let control_ctx : 'a Operator_control.context =
@@ -288,8 +288,22 @@ let dispatch ?judged_keeper (ctx : 'a context) ~name ~args : Tool_result.result 
       Some (task_recovery_result ~tool_name:name ~start_time:start ctx args)
   | Some `Confirm ->
       Some
-        (result_of_json ~tool_name:name ~start_time:start
-           (Operator_control.confirm_json control_ctx args))
+        (match Operator_control.confirm_json ?keeper_caller control_ctx args with
+         | Error message
+           when String.equal message "caller is not authorized for this Keeper"
+                || String.equal
+                     message
+                     (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper) ->
+           let data = Tool_args.error_assoc [ "message", `String message ] in
+           Tool_result.make_err
+             ~tool_name:name
+             ~class_:Tool_result.Policy_rejection
+             ~effect_disposition:Tool_result.Proven_pre_effect
+             ~start_time:start
+             ~data
+             (Yojson.Safe.to_string data)
+         | (Ok _ | Error _) as result ->
+           result_of_json ~tool_name:name ~start_time:start result)
   | Some `Judgment_write ->
       Some
         (result_of_json ~tool_name:name ~start_time:start

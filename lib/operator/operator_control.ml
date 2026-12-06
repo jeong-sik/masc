@@ -259,7 +259,7 @@ type confirm_decision =
   | Confirm
   | Deny
 
-let confirm_json ?actor (ctx : _ context) args :
+let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
     (Yojson.Safe.t, string) result =
   let actor, actor_source = resolved_actor ?actor ctx in
   let* decision =
@@ -363,6 +363,44 @@ let confirm_json ?actor (ctx : _ context) args :
           | Confirm ->
             let started_at = Unix.gettimeofday () in
             let* request = action_request_of_pending_confirm entry in
+            let* () =
+              let scope_opt =
+                match request.action with
+                | Operator_action_catalog.Broadcast
+                | Operator_action_catalog.Task_inject -> None
+                | Operator_action_catalog.Keeper_message ->
+                  Some Keeper_access_scope.Private_mutate
+                | Operator_action_catalog.Keeper_probe ->
+                  Some Keeper_access_scope.Private_read
+                | Operator_action_catalog.Keeper_recover ->
+                  Some Keeper_access_scope.Operator_admin
+              in
+              match scope_opt with
+              | None -> Ok ()
+              | Some scope ->
+                let* target_id = require_target_id request in
+                let* keeper_name =
+                  Keeper_id.Keeper_name.of_string target_id
+                  |> Result.map_error (fun detail ->
+                    Printf.sprintf "invalid keeper name %S: %s" target_id detail)
+                in
+                let effective_caller =
+                  Keeper_access.default_in_process_caller keeper_caller
+                in
+                (match
+                   Keeper_access.judge_named_keeper
+                     ~caller:effective_caller
+                     ~scope
+                     ~allow_unregistered_for_admin:false
+                     ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
+                 with
+                 | Keeper_access.Allowed -> Ok ()
+                 | Keeper_access.Denied_access ->
+                   Error "caller is not authorized for this Keeper"
+                 | Keeper_access.Denied_pat_lacks_own_keeper ->
+                   Error
+                     (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper))
+            in
             let* () = remove_pending_confirm ctx.config confirm_token in
             let () = invalidate_operator_snapshot_views ctx.config in
             let sender_origin =

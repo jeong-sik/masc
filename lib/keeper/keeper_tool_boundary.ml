@@ -44,10 +44,11 @@ let to_tool_keeper_context (ctx : _ context) : _ Keeper_tool_surface.context =
     publication_recovery_provider = ctx.publication_recovery_provider;
   }
 
-let dispatch ?judged_keeper ctx ~name ~args =
+let dispatch ?judged_keeper ?keeper_caller ctx ~name ~args =
   Keeper_tool_surface.dispatch
     ?invocation_ref:ctx.invocation_ref
     ?judged_keeper
+    ?keeper_caller
     (to_tool_keeper_context ctx)
     ~name
     ~args
@@ -55,6 +56,7 @@ let dispatch ?judged_keeper ctx ~name ~args =
 (* TEL-OK: this only closes over Keeper-owned context; dispatch remains observed downstream. *)
 let delegated_dispatch
       ?invocation_ref
+      ?keeper_caller
       ~config
       ~agent_name
       ~sw
@@ -76,5 +78,5 @@ let delegated_dispatch
       ~publication_recovery_provider
       ()
   in
-  fun ~name ~args -> dispatch ctx ~name ~args
+  fun ~name ~args -> dispatch ?keeper_caller ctx ~name ~args
 ;;

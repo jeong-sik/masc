@@ -44,6 +44,7 @@ val judgment_latest_json :
 
 val confirm_json :
   ?actor:actor ->
+  ?keeper_caller:Keeper_access.caller ->
   float Eio.Time.clock_ty context ->
   Yojson.Safe.t ->
   (Yojson.Safe.t, string) result

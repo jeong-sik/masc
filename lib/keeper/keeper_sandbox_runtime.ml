@@ -489,21 +489,24 @@ let live_container_to_yojson (c : live_container) =
     ]
 ;;
 
+let remove_containers_by_ids ~container_ids ~timeout_sec =
+  let removed, errors =
+    List.fold_left
+      (fun (removed, errors) container_id ->
+         match remove_cleanup_container ~container_id ~timeout_sec with
+         | Ok Cleanup_removed | Ok Cleanup_remove_already_absent ->
+           removed + 1, errors
+         | Error err -> removed, err :: errors)
+      (0, [])
+      container_ids
+  in
+  { matched = List.length container_ids; removed; errors = List.rev errors }
+;;
+
 let stop_containers ?keeper_name ?container_kind ~base_path ~timeout_sec () =
   match list_container_ids ?keeper_name ?container_kind ~base_path ~timeout_sec () with
   | Error err -> { matched = 0; removed = 0; errors = [ err ] }
-  | Ok ids ->
-    let removed, errors =
-      List.fold_left
-        (fun (removed, errors) container_id ->
-           match remove_cleanup_container ~container_id ~timeout_sec with
-           | Ok Cleanup_removed | Ok Cleanup_remove_already_absent ->
-             removed + 1, errors
-           | Error err -> removed, err :: errors)
-        (0, [])
-        ids
-    in
-    { matched = List.length ids; removed; errors = List.rev errors }
+  | Ok ids -> remove_containers_by_ids ~container_ids:ids ~timeout_sec
 ;;
 
 (* [last_cleanup_at] gates concurrent cleanup sweeps. Previous implementation

@@ -11,6 +11,7 @@ module Ctx = Server_auth_context
 
 (* The dashboard routes below answer only a server that finished starting. *)
 let () = Masc.Server_startup_state.mark_state_ready () |> Result.get_ok
+let () = ignore Operator_tool.force_link
 
 (* The route test registers a fusion run in the process-wide registry. The
    registry can be installed once per process and never swapped back, so this
@@ -1572,6 +1573,406 @@ let test_keeper_turn_caller_resolution_and_dispatch () =
             (call_ref ~caller:member_turn ~name:"masc_keeper_msg" ~args:(msg_args sibling_keeper))))
 ;;
 
+(* RFC keeper-events-reach-their-readers D7 layer 9d-1: Resolves_keeper core
+   tools (delegate_status_many, sandbox_stop, operator_confirm + HTTP,
+   schedule Keeper_wake get/notes_list/note_add/cancel/update + HTTP). *)
+let mcp_tool_payload resp =
+  let open Yojson.Safe.Util in
+  match resp |> member "result" |> member "content" with
+  | `List (first :: _) -> first |> member "text" |> to_string |> Yojson.Safe.from_string
+  | `List [] | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
+    failf "unexpected MCP tool response: %s" (Yojson.Safe.to_string resp)
+;;
+
+let test_delegate_status_many_per_element_auth () =
+  with_mcp_workspace (Published (keeper_readers "admins"))
+    (fun ~env:_ ~sw ~clock ~config:_ ~state ~router:_ ~member_keeper ~admin_keeper fx ->
+       let call = call_mcp ~clock ~sw ~state fx in
+       let member_session = Masc_test_rbac_fixture.worker_headers ~unsafe:true fx in
+       let admin_session = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+       let ref_json target =
+         `Assoc [ "target", `String target; "operation_id", `String "op-never-submitted" ]
+       in
+       let args =
+         `Assoc
+           [ ( "operations"
+             , `List [ ref_json member_keeper; ref_json admin_keeper; ref_json operator_keeper ] )
+           ]
+       in
+       let error_code entry =
+         Yojson.Safe.Util.(entry |> member "error" |> member "error" |> to_string_option)
+       in
+       let error_msg entry =
+         Yojson.Safe.Util.(entry |> member "error" |> member "message" |> to_string_option)
+       in
+       let member_resp = call member_session (jsonrpc_tool_call "masc_keeper_delegate_status_many" args) in
+       check bool "member delegate_status_many envelope succeeds" false (mcp_is_error member_resp);
+       (match Yojson.Safe.Util.(mcp_tool_payload member_resp |> member "results") with
+        | `List [ r_member; r_admin; r_op ] ->
+          check bool "member own element passes Keeper auth" true
+            (error_code r_member <> Some "operation_forbidden");
+          check (option string) "member refused on admin person keeper"
+            (Some "operation_forbidden") (error_code r_admin);
+          check (option string) "member refusal text on admin keeper"
+            (Some denied_keeper_text) (error_msg r_admin);
+          check (option string) "member refused on operator keeper under admins"
+            (Some "operation_forbidden") (error_code r_op)
+        | other -> failf "unexpected member results: %s" (Yojson.Safe.to_string other));
+       let admin_resp = call admin_session (jsonrpc_tool_call "masc_keeper_delegate_status_many" args) in
+       check bool "admin delegate_status_many envelope succeeds" false (mcp_is_error admin_resp);
+       (match Yojson.Safe.Util.(mcp_tool_payload admin_resp |> member "results") with
+        | `List [ r_member; r_admin; r_op ] ->
+          check (option string) "admin refused on unpooled member keeper"
+            (Some "operation_forbidden") (error_code r_member);
+          check bool "admin own person keeper passes Keeper auth" true
+            (error_code r_admin <> Some "operation_forbidden");
+          check bool "admin operator keeper passes Keeper auth" true
+            (error_code r_op <> Some "operation_forbidden")
+        | other -> failf "unexpected admin results: %s" (Yojson.Safe.to_string other));
+       check int "member shares own keeper into pool" 200
+         (fst (set_readers fx ~by:fx.worker_user_id "member-own" "shared_pool"));
+       let admin_pooled = call admin_session (jsonrpc_tool_call "masc_keeper_delegate_status_many" args) in
+       (match Yojson.Safe.Util.(mcp_tool_payload admin_pooled |> member "results") with
+        | `List [ r_member; _; _ ] ->
+          check bool "admin reads pooled member keeper element" true
+            (error_code r_member <> Some "operation_forbidden")
+        | other -> failf "unexpected pooled admin results: %s" (Yojson.Safe.to_string other)))
+;;
+
+let test_sandbox_stop_named_and_stop_all_auth () =
+  with_mcp_workspace (Published (keeper_readers "admins"))
+    (fun ~env:_ ~sw ~clock ~config ~state ~router:_ ~member_keeper ~admin_keeper fx ->
+       let module E = Authz_types.Effect in
+       let call = call_mcp ~clock ~sw ~state fx in
+       let member_session = Masc_test_rbac_fixture.worker_headers ~unsafe:true fx in
+       let admin_session = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+       let member_no_own_pat =
+         Masc_test_rbac_fixture.pat_headers
+           (issue_pat fx ~owner:fx.worker_user_id E.[ Read_state; Use_tool ])
+       in
+       let fake_dir = Filename.temp_dir "fake-docker-" "" in
+       let ps_log = Filename.concat fake_dir "ps.log" in
+       let rm_log = Filename.concat fake_dir "rm.log" in
+       let fake_docker = Filename.concat fake_dir "docker" in
+       let clear_logs () =
+         List.iter (fun p -> if Sys.file_exists p then Sys.remove p) [ ps_log; rm_log ]
+       in
+       let script =
+         Printf.sprintf
+           "#!/bin/sh\ncmd=\"$1\"\ncase \"$cmd\" in\n\
+           \  ps)\n    printf 'ps\\n' >> %s\n    printf 'cid-member\\ncid-op\\n'\n    ;;\n\
+           \  inspect)\n    printf 'cid-member\\t/c-member\\timg:1\\trunning\\ttrue\\t2026-01-01T00:00:00Z\\t%s\\tmanaged\\tnone\\t1\\t100.0\\t60.0\\n'\n\
+           \    printf 'cid-op\\t/c-op\\timg:1\\trunning\\ttrue\\t2026-01-01T00:00:00Z\\t%s\\tmanaged\\tnone\\t1\\t100.0\\t60.0\\n'\n\
+           \    ;;\n\
+           \  rm)\n    printf '%%s\\n' \"$*\" >> %s\n    ;;\n\
+           \  *) exit 1 ;;\nesac\n"
+           (Filename.quote ps_log)
+           member_keeper
+           operator_keeper
+           (Filename.quote rm_log)
+       in
+       write fake_docker script;
+       Unix.chmod fake_docker 0o755;
+       let orig_path = Option.value ~default:"/usr/bin:/bin" (Sys.getenv_opt "PATH") in
+       Fun.protect ~finally:(fun () -> remove_tree fake_dir) @@ fun () ->
+       Masc_test_deps.with_process_env Env_config_core.test_fake_docker_path_env (Some fake_docker) @@ fun () ->
+       Masc_test_deps.with_process_env "PATH" (Some (fake_dir ^ ":" ^ orig_path)) @@ fun () ->
+       let stop_named name =
+         `Assoc [ "name", `String name; "timeout_sec", `Float 5.0 ]
+       in
+       let stop_all = `Assoc [ "timeout_sec", `Float 5.0 ] in
+       (* Named checks: unauthorized / uncanonical / duplicate / PAT fail before docker. *)
+       clear_logs ();
+       let r_other = call member_session (jsonrpc_tool_call "masc_keeper_sandbox_stop" (stop_named admin_keeper)) in
+       check bool "member refused sandbox_stop on admin keeper" true
+         (mcp_is_error r_other && mcp_has_text r_other denied_keeper_text);
+       let r_pat = call member_no_own_pat (jsonrpc_tool_call "masc_keeper_sandbox_stop" (stop_named member_keeper)) in
+       check bool "owner PAT without Manage_own_keeper refused named sandbox_stop" true
+         (mcp_is_error r_pat && mcp_has_text r_pat lacks_own_keeper_text);
+       let r_bad = call member_session (jsonrpc_tool_call "masc_keeper_sandbox_stop" (stop_named (" " ^ member_keeper))) in
+       check bool "uncanonical name refused on sandbox_stop" true
+         (mcp_is_error r_bad && mcp_has_text r_bad "invalid keeper name");
+       let r_dup =
+         call member_session
+           (jsonrpc_tool_call
+              "masc_keeper_sandbox_stop"
+              (`Assoc [ "name", `String member_keeper; "name", `String operator_keeper; "timeout_sec", `Float 5.0 ]))
+       in
+       check bool "duplicate name refused on sandbox_stop" true
+         (mcp_is_error r_dup && mcp_has_text r_dup "duplicate argument");
+       let provider = Masc.Mcp_server.publication_recovery_availability_provider state in
+       let admin_person_turn =
+         Masc.Keeper_dispatch_ref.Turn_caller.of_running_turn (keeper_meta admin_keeper)
+       in
+       let r_admin_pt =
+         !Masc.Keeper_dispatch_ref.dispatch
+           ~config ~caller:admin_person_turn ~publication_recovery_provider:provider
+           ~sw ~clock ~name:"masc_keeper_sandbox_stop" ~args:(stop_named member_keeper) ()
+       in
+       check bool "admin person turn refused sandbox_stop on member keeper" true
+         (tool_result_denied r_admin_pt);
+       check bool "no docker ps invoked on pre-docker refusals" false (Sys.file_exists ps_log);
+       (* Owner and Operator_keeper_turn pass named Sandbox_or_stop. *)
+       let r_own = call member_session (jsonrpc_tool_call "masc_keeper_sandbox_stop" (stop_named member_keeper)) in
+       check bool "member owner allowed named sandbox_stop" false (mcp_is_error r_own);
+       let operator_turn =
+         Masc.Keeper_dispatch_ref.Turn_caller.of_running_turn (keeper_meta operator_keeper)
+       in
+       let r_op_turn =
+         !Masc.Keeper_dispatch_ref.dispatch
+           ~config ~caller:operator_turn ~publication_recovery_provider:provider
+           ~sw ~clock ~name:"masc_keeper_sandbox_stop" ~args:(stop_named member_keeper) ()
+       in
+       check bool "operator keeper turn allowed named sandbox_stop on member keeper" true
+         (tool_result_passed_auth r_op_turn);
+       (* Stop-all checks: PAT without Manage_own_keeper fails before docker;
+          member fails with 0 rm calls when operator_keeper container exists;
+          admin session succeeds and removes both. *)
+       clear_logs ();
+       let r_pat_all = call member_no_own_pat (jsonrpc_tool_call "masc_keeper_sandbox_stop" stop_all) in
+       check bool "owner PAT without Manage_own_keeper refused stop-all" true
+         (mcp_is_error r_pat_all && mcp_has_text r_pat_all lacks_own_keeper_text);
+       check bool "PAT stop-all refused before touching docker" false (Sys.file_exists ps_log);
+       clear_logs ();
+       let r_member_all = call member_session (jsonrpc_tool_call "masc_keeper_sandbox_stop" stop_all) in
+       check bool "member refused stop-all when foreign container exists" true
+         (mcp_is_error r_member_all && mcp_has_text r_member_all denied_keeper_text);
+       check bool "member stop-all removed zero containers" false (Sys.file_exists rm_log);
+       clear_logs ();
+       let r_admin_all = call admin_session (jsonrpc_tool_call "masc_keeper_sandbox_stop" stop_all) in
+       check bool "admin session allowed stop-all" false (mcp_is_error r_admin_all);
+       let rm_text = if Sys.file_exists rm_log then read rm_log else "" in
+       check bool "admin stop-all removed cid-member" true
+         (String_util.contains_substring rm_text "cid-member");
+       check bool "admin stop-all removed cid-op" true
+         (String_util.contains_substring rm_text "cid-op"))
+;;
+
+let test_operator_confirm_mcp_and_http_auth () =
+  with_mcp_workspace (Published (keeper_readers "admins"))
+    (fun ~env:_ ~sw ~clock ~config:_ ~state ~router ~member_keeper ~admin_keeper:_ fx ->
+       let call = call_mcp ~clock ~sw ~state fx in
+       let admin_session = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+       let post_admin path json =
+         send_json
+           ~router
+           ~headers:(("Content-Type", "application/json") :: admin_session)
+           ~meth:"POST"
+           ~body:(Yojson.Safe.to_string json)
+           path
+       in
+       let stage_http ~action_type ~target_id ~payload =
+         let status, body =
+           post_admin "/api/v1/operator/action"
+             (`Assoc
+                 [ "action_type", `String action_type
+                 ; "target_id", `String target_id
+                 ; "payload", payload
+                 ])
+         in
+         check int ("stage " ^ action_type ^ " returns 200") 200 status;
+         Yojson.Safe.Util.(body |> member "confirm_token" |> to_string)
+       in
+       let probe_tok = stage_http ~action_type:"keeper_probe" ~target_id:member_keeper ~payload:(`Assoc []) in
+       let msg_tok =
+         stage_http ~action_type:"keeper_message" ~target_id:member_keeper
+           ~payload:(`Assoc [ "message", `String "ping" ])
+       in
+       let recover_action = Masc.Operator_action_catalog.(to_string Keeper_recover) in
+       let recover_tok =
+         stage_http ~action_type:recover_action ~target_id:member_keeper ~payload:(`Assoc [])
+       in
+       (* Admin is refused 403 over HTTP for all three actions on unpooled member_keeper,
+          leaving each pending confirm unconsumed. *)
+       List.iter
+         (fun (label, token) ->
+            let status, body =
+              post_admin "/api/v1/operator/confirm" (`Assoc [ "confirm_token", `String token ])
+            in
+            check int ("HTTP unpooled " ^ label ^ " returns 403") 403 status;
+            check bool ("HTTP unpooled " ^ label ^ " carries denial text") true
+              (String_util.contains_substring (Yojson.Safe.to_string body) denied_keeper_text))
+         [ "probe", probe_tok; "message", msg_tok; "recover", recover_tok ];
+       (* Stage and refuse via MCP masc_operator_confirm as well. *)
+       let mcp_staged =
+         call admin_session
+           (jsonrpc_tool_call
+              "masc_operator_action"
+              (`Assoc
+                  [ "action_type", `String "keeper_message"
+                  ; "target_id", `String member_keeper
+                  ; "payload", `Assoc [ "message", `String "via-mcp" ]
+                  ]))
+       in
+       check bool "MCP stage succeeds" false (mcp_is_error mcp_staged);
+       let mcp_tok =
+         Yojson.Safe.Util.(mcp_tool_payload mcp_staged |> member "confirm_token" |> to_string)
+       in
+       let mcp_refused =
+         call admin_session
+           (jsonrpc_tool_call "masc_operator_confirm" (`Assoc [ "confirm_token", `String mcp_tok ]))
+       in
+       check bool "MCP confirm refuses unpooled member keeper message" true
+         (mcp_is_error mcp_refused && mcp_has_text mcp_refused denied_keeper_text);
+       (* Sharing member_keeper into shared_pool lets Admin reuse the UNCONSUMED
+          probe_tok (Private_read), while message (Private_mutate) and recover
+          (Operator_admin) remain 403. *)
+       check int "member shares own keeper into pool" 200
+         (fst (set_readers fx ~by:fx.worker_user_id "member-own" "shared_pool"));
+       let probe_status, probe_body =
+         post_admin "/api/v1/operator/confirm" (`Assoc [ "confirm_token", `String probe_tok ])
+       in
+       check bool "HTTP pooled probe passes Keeper auth with unconsumed token" true
+         (probe_status <> 403
+          && not (String_util.contains_substring (Yojson.Safe.to_string probe_body) denied_keeper_text));
+       let msg_status, _ =
+         post_admin "/api/v1/operator/confirm" (`Assoc [ "confirm_token", `String msg_tok ])
+       in
+       check int "HTTP pooled message stays 403" 403 msg_status;
+       let rec_status, _ =
+         post_admin "/api/v1/operator/confirm" (`Assoc [ "confirm_token", `String recover_tok ])
+       in
+       check int "HTTP pooled recover stays 403" 403 rec_status)
+;;
+
+let test_schedule_keeper_wake_resolves_keeper () =
+  with_mcp_workspace (Published (keeper_readers "admins"))
+    (fun ~env:_ ~sw ~clock ~config ~state ~router ~member_keeper ~admin_keeper:_ fx ->
+       let module E = Authz_types.Effect in
+       let router = router |> Server_routes_http_routes_activity.add_routes ~sw ~clock in
+       let call = call_mcp ~clock ~sw ~state fx in
+       let member_session = Masc_test_rbac_fixture.worker_headers ~unsafe:true fx in
+       let admin_session = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+       let member_no_own_pat =
+         Masc_test_rbac_fixture.pat_headers
+           (issue_pat fx ~owner:fx.worker_user_id E.[ Read_state; Use_tool ])
+       in
+       let post hdrs path json =
+         send_json
+           ~router
+           ~headers:(("Content-Type", "application/json") :: hdrs)
+           ~meth:"POST"
+           ~body:(Yojson.Safe.to_string json)
+           path
+       in
+       let sched_id = "sched-m-secret-1234" in
+       let created =
+         call member_session
+           (jsonrpc_tool_call
+              "masc_schedule_create"
+              (`Assoc
+                  [ "schedule_id", `String sched_id
+                  ; "keeper_name", `String member_keeper
+                  ; "message", `String "member wake"
+                  ; "due_in_sec", `Int 600
+                  ; "recurrence_kind", `String "one_shot"
+                  ]))
+       in
+       check bool "member creates own schedule" false (mcp_is_error created);
+       let noted =
+         call member_session
+           (jsonrpc_tool_call
+              "masc_schedule_note_add"
+              (`Assoc [ "schedule_id", `String sched_id; "body", `String "private-note" ]))
+       in
+       check bool "member adds note to own schedule" false (mcp_is_error noted);
+       let update_args target =
+         `Assoc
+           [ "schedule_id", `String sched_id
+           ; "keeper_name", `String target
+           ; "message", `String "updated wake"
+           ; "due_in_sec", `Int 900
+           ; "recurrence_kind", `String "one_shot"
+           ]
+       in
+       let cancel_args =
+         `Assoc [ "schedule_id", `String sched_id; "reason", `String "no longer needed" ]
+       in
+       (* Admin refused on all 5 Resolves_keeper schedule tools over MCP & HTTP. *)
+       List.iter
+         (fun (tool, args) ->
+            let r = call admin_session (jsonrpc_tool_call tool args) in
+            check bool ("admin refused MCP " ^ tool) true
+              (mcp_is_error r && mcp_has_text r denied_keeper_text))
+         [ "masc_schedule_get", `Assoc [ "schedule_id", `String sched_id ]
+         ; "masc_schedule_notes_list", `Assoc [ "schedule_id", `String sched_id ]
+         ; "masc_schedule_note_add", `Assoc [ "schedule_id", `String sched_id; "body", `String "intrude" ]
+         ; "masc_schedule_cancel", cancel_args
+         ; "masc_schedule_update", update_args member_keeper
+         ];
+       let upd_status, _ = post admin_session "/api/v1/tools/masc_schedule_update" (update_args member_keeper) in
+       check int "admin refused HTTP masc_schedule_update with 403" 403 upd_status;
+       let can_status, _ = post admin_session "/api/v1/tools/masc_schedule_cancel" cancel_args in
+       check int "admin refused HTTP masc_schedule_cancel with 403" 403 can_status;
+       (* Prefix probe: Admin must NOT learn sched-m-secret-1234; Member owner does. *)
+       let admin_probe =
+         call admin_session
+           (jsonrpc_tool_call "masc_schedule_get" (`Assoc [ "schedule_id", `String "sched-m" ]))
+       in
+       check bool "admin prefix probe does not leak unreadable schedule id" false
+         (mcp_has_text admin_probe sched_id);
+       let member_probe =
+         call member_session
+           (jsonrpc_tool_call "masc_schedule_get" (`Assoc [ "schedule_id", `String "sched-m" ]))
+       in
+       check bool "member owner prefix probe names own schedule id" true
+         (mcp_has_text member_probe sched_id);
+       (* Retargeting: Member cannot update own schedule to wake operator_keeper. *)
+       let retarget_mcp =
+         call member_session (jsonrpc_tool_call "masc_schedule_update" (update_args operator_keeper))
+       in
+       check bool "member refused retargeting to operator keeper over MCP" true
+         (mcp_is_error retarget_mcp && mcp_has_text retarget_mcp denied_keeper_text);
+       let retarget_status, _ =
+         post member_session "/api/v1/tools/masc_schedule_update" (update_args operator_keeper)
+       in
+       check int "member refused retargeting over HTTP with 403" 403 retarget_status;
+       (* Owner PAT without Manage_own_keeper reads get/notes_list, refused on mutations. *)
+       check bool "owner PAT without Manage_own_keeper reads schedule get" false
+         (mcp_is_error (call member_no_own_pat (jsonrpc_tool_call "masc_schedule_get" (`Assoc [ "schedule_id", `String sched_id ]))));
+       check bool "owner PAT without Manage_own_keeper reads schedule notes_list" false
+         (mcp_is_error (call member_no_own_pat (jsonrpc_tool_call "masc_schedule_notes_list" (`Assoc [ "schedule_id", `String sched_id ]))));
+       List.iter
+         (fun (tool, args) ->
+            let r = call member_no_own_pat (jsonrpc_tool_call tool args) in
+            check bool ("owner PAT without Manage_own_keeper refused " ^ tool) true
+              (mcp_is_error r && mcp_has_text r lacks_own_keeper_text))
+         [ "masc_schedule_note_add", `Assoc [ "schedule_id", `String sched_id; "body", `String "x" ]
+         ; "masc_schedule_update", update_args member_keeper
+         ; "masc_schedule_cancel", cancel_args
+         ];
+       (* Shared pool: Admin gets Private_read (get, notes_list), still refused Private_mutate. *)
+       check int "member shares own keeper into pool" 200
+         (fst (set_readers fx ~by:fx.worker_user_id "member-own" "shared_pool"));
+       check bool "admin reads pooled schedule get" false
+         (mcp_is_error (call admin_session (jsonrpc_tool_call "masc_schedule_get" (`Assoc [ "schedule_id", `String sched_id ]))));
+       let pooled_notes =
+         call admin_session
+           (jsonrpc_tool_call "masc_schedule_notes_list" (`Assoc [ "schedule_id", `String sched_id ]))
+       in
+       check bool "admin reads pooled schedule notes_list" false (mcp_is_error pooled_notes);
+       check bool "pooled notes_list carries private-note" true
+         (mcp_has_text pooled_notes "private-note");
+       check bool "admin still refused note_add on pooled schedule" true
+         (mcp_has_text
+            (call admin_session
+               (jsonrpc_tool_call "masc_schedule_note_add"
+                  (`Assoc [ "schedule_id", `String sched_id; "body", `String "nope" ])))
+            denied_keeper_text);
+       (* Pruned schedule row: notes_list MUST refuse even for the owner (RFC L499). *)
+       check bool "member cancels own schedule" false
+         (mcp_is_error (call member_session (jsonrpc_tool_call "masc_schedule_cancel" cancel_args)));
+       (match Schedule_store.prune_completed config with
+        | Ok (_, 1) -> ()
+        | Ok (_, n) -> failf "expected 1 pruned schedule, got %d" n
+        | Error err -> fail (Schedule_store.store_error_to_string err));
+       let pruned_notes =
+         call member_session
+           (jsonrpc_tool_call "masc_schedule_notes_list" (`Assoc [ "schedule_id", `String sched_id ]))
+       in
+       check bool "pruned schedule notes_list is refused" true (mcp_is_error pruned_notes))
+;;
+
 let () =
   run
     "keeper_readers_shared_pool"
@@ -1618,6 +2019,16 @@ let () =
     ; ( "keeper_turn_caller"
       , [ test_case "turn caller resolution and dispatch rules" `Quick
             test_keeper_turn_caller_resolution_and_dispatch
+        ] )
+    ; ( "resolves_keeper_core"
+      , [ test_case "delegate_status_many per-element Private_read" `Quick
+            test_delegate_status_many_per_element_auth
+        ; test_case "sandbox_stop named and stop-all Sandbox_or_stop" `Quick
+            test_sandbox_stop_named_and_stop_all_auth
+        ; test_case "operator_confirm MCP and HTTP per-action scope" `Quick
+            test_operator_confirm_mcp_and_http_auth
+        ; test_case "schedule Keeper_wake get/notes/cancel/update and prefix probing" `Quick
+            test_schedule_keeper_wake_resolves_keeper
         ] )
     ]
 ;;

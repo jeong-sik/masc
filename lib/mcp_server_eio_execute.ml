@@ -411,12 +411,14 @@ let execute_tool_eio
                       | Keeper_tool_access.Judged_keeper k_name ->
                         Keeper_tool_boundary.dispatch
                           ~judged_keeper:k_name
+                          ~keeper_caller
                           (make_keeper_tool_ctx ())
                           ~name:d_name
                           ~args:d_args
                       | Keeper_tool_access.No_keeper_named
                       | Keeper_tool_access.Judged_timeline _ ->
                         Keeper_tool_boundary.dispatch
+                          ~keeper_caller
                           (make_keeper_tool_ctx ())
                           ~name:d_name
                           ~args:d_args
@@ -432,7 +434,8 @@ let execute_tool_eio
                       ; mcp_session_id
                       }
                     in
-                    Tool_operator.dispatch ?judged_keeper ctx ~name ~args:coerced_args
+                    Tool_operator.dispatch
+                      ?judged_keeper ~keeper_caller ctx ~name ~args:coerced_args
                  | Mod_local_runtime ->
                    Tool_local_runtime.dispatch
                      ({ Tool_local_runtime_core.config
@@ -513,6 +516,7 @@ let execute_tool_eio
                  | Mod_schedule ->
                    Tool_schedule.dispatch
                      ?judged_keeper
+                     ~keeper_caller
                      { Tool_schedule.config
                      ; (* The endpoint's own typed origin decides whether it
                           knows the caller: a name it minted for a session
@@ -631,6 +635,7 @@ let execute_tool_eio
                    (match
                       Keeper_tool_boundary.dispatch
                         ?judged_keeper
+                        ~keeper_caller
                         (make_keeper_tool_ctx ())
                         ~name
                         ~args:coerced_args

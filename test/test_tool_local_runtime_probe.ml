@@ -605,6 +605,7 @@ let test_runtime_tool_authority_matches_effects () =
            ~agent_name:"runtime-probe-worker"
            ~pat_binding:Authz_types.Pat_binding.Not_pat
            ~role:Masc_domain.Worker
+           ~narrowing:Auth.Unnarrowed
            ~tool_name
        with
        | Error (Masc_domain.Auth (Masc_domain.Auth_error.Forbidden _)) -> ()
@@ -617,6 +618,7 @@ let test_runtime_tool_authority_matches_effects () =
           ~agent_name:"runtime-probe-admin"
           ~pat_binding:Authz_types.Pat_binding.Not_pat
           ~role:Masc_domain.Admin
+          ~narrowing:Auth.Unnarrowed
           ~tool_name
       with
       | Ok () -> ()

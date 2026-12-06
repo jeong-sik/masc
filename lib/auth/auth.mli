@@ -70,7 +70,7 @@ val check_permission :
 val authorize_permission_for_role :
   agent_name:string ->
   role:agent_role ->
-  ?narrowing:permission_narrowing ->
+  narrowing:permission_narrowing ->
   permission:permission ->
   (unit, masc_error) result
 (** [Ok ()] when [role] and [narrowing] hold [permission]; otherwise [Forbidden]. *)
@@ -96,7 +96,7 @@ val request_principal_of_auth_gate :
   agent_name:string ->
   role:agent_role ->
   pat_binding:Authz_types.Pat_binding.t ->
-  ?narrowing:permission_narrowing ->
+  narrowing:permission_narrowing ->
   binding_id:string ->
   request_principal
 (** Construct a verified {!request_principal} from an {!Auth_gate.decide}
@@ -125,7 +125,7 @@ type tool_access =
 
 val tool_access :
   role:agent_role ->
-  ?narrowing:permission_narrowing ->
+  narrowing:permission_narrowing ->
   tool_name:string ->
   tool_access
 (** The role and permission-set half of {!authorize_tool_for_principal},
@@ -137,7 +137,7 @@ val authorize_tool_for_principal :
   agent_name:string ->
   role:agent_role ->
   pat_binding:Authz_types.Pat_binding.t ->
-  ?narrowing:permission_narrowing ->
+  narrowing:permission_narrowing ->
   tool_name:string ->
   (unit, masc_error) result
 (** Pure role, permission-set, and scoped PAT check against the catalog-owned

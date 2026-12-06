@@ -213,7 +213,7 @@ let test_tool_presence_respects_observer_lease () = workspace (fun base ->
   let room_scope : Server_play_room_events.room_scope =
     { play_client = "tab1"; machine = Masc.Machine_lane.Dos } in
   (match Server_play_room_events.connect ~base_path:base ~agent_name:"real-keeper"
-    ~role:Masc_domain.Worker ~scope:room_scope ~sse_client_id:70 with
+    ~role:Masc_domain.Worker ~narrowing:Auth.Unnarrowed ~scope:room_scope ~sse_client_id:70 with
    | Ok Server_play_room_events.Connected -> ()
    | Ok Server_play_room_events.Stale -> fail "test Observer is already stale"
    | Error error -> fail (Room.error_message error));
@@ -238,7 +238,7 @@ let test_tool_presence_respects_observer_lease () = workspace (fun base ->
   check bool "tool Say keeps verified Keeper attribution" true
     ((List.hd after_say.messages).who = "real-keeper" && (List.hd after_say.messages).speaker = Room.Keeper);
   ignore (Server_play_room_events.disconnect ~base_path:base ~agent_name:"real-keeper"
-    ~role:Masc_domain.Worker ~scope:room_scope ~sse_client_id:70 |> ok);
+    ~role:Masc_domain.Worker ~narrowing:Auth.Unnarrowed ~scope:room_scope ~sse_client_id:70 |> ok);
   check (list string) "the exact Observer disconnect still cleans presence" [] (names (read base ())))
 
 let () = run "public play room" ["room", [

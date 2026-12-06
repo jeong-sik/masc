@@ -62,7 +62,7 @@ let check_permission ~role ~narrowing ~permission =
 let authorize_permission_for_role
     ~agent_name
     ~role
-    ?(narrowing = Unnarrowed)
+    ~narrowing
     ~permission
   : (unit, masc_error) result
   =
@@ -105,7 +105,7 @@ let request_principal_of_auth_gate
     ~agent_name
     ~role
     ~pat_binding
-    ?(narrowing = Unnarrowed)
+    ~narrowing
     ~binding_id =
   let credential =
     { id = None
@@ -184,7 +184,7 @@ type tool_access =
       }
   | Tool_unregistered
 
-let tool_access ~role ?(narrowing = Unnarrowed) ~tool_name =
+let tool_access ~role ~narrowing ~tool_name =
   match Tool_catalog.registered_metadata tool_name with
   | None -> Tool_unregistered
   | Some metadata ->
@@ -200,7 +200,7 @@ let authorize_tool_for_principal
     ~agent_name
     ~role
     ~pat_binding
-    ?(narrowing = Unnarrowed)
+    ~narrowing
     ~tool_name
   : (unit, masc_error) result
   =

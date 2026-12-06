@@ -106,7 +106,7 @@ let serve ~state ~name ~reqd ~sw ~clock ~machine ~presence (credential : sse_cre
       let role = credential.role in
       let narrowing = credential.narrowing in
       let presence_call f presence = f ~base_path:config.base_path ~agent_name:name ~role
-          ?narrowing:(Some narrowing) ~scope:presence ~sse_client_id:client_id in
+          ~narrowing ~scope:presence ~sse_client_id:client_id in
       let disconnect () = Option.iter (fun presence ->
         match presence_call Play_room_presence.disconnect presence with
         | Ok () -> ()

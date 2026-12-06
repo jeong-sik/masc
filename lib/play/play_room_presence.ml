@@ -69,7 +69,7 @@ let finish result =
     announce_change change;
     snapshot) result
 
-let connect ~base_path ~agent_name ~role ?(narrowing = Auth.Unnarrowed) ~scope ~sse_client_id =
+let connect ~base_path ~agent_name ~role ~narrowing ~scope ~sse_client_id =
   let* () = permitted ~role ~narrowing in
   let* action = presence_action Play_room.Join scope in
   let speaker = speaker_of_role role in
@@ -87,7 +87,7 @@ let connect ~base_path ~agent_name ~role ?(narrowing = Auth.Unnarrowed) ~scope ~
     announce_change change;
     outcome)
 
-let renew ~base_path ~agent_name ~role ?(narrowing = Auth.Unnarrowed) ~scope ~sse_client_id =
+let renew ~base_path ~agent_name ~role ~narrowing ~scope ~sse_client_id =
   let* () = permitted ~role ~narrowing in
   let speaker = speaker_of_role role in
   let key = key ~base_path ~agent_name ~play_client:scope.play_client in
@@ -105,7 +105,7 @@ let renew ~base_path ~agent_name ~role ?(narrowing = Auth.Unnarrowed) ~scope ~ss
     announce_change change;
     ())
 
-let disconnect ~base_path ~agent_name ~role ?(narrowing = Auth.Unnarrowed) ~scope ~sse_client_id =
+let disconnect ~base_path ~agent_name ~role ~narrowing ~scope ~sse_client_id =
   let* () = permitted ~role ~narrowing in
   let speaker = speaker_of_role role in
   let key = key ~base_path ~agent_name ~play_client:scope.play_client in

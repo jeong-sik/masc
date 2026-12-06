@@ -222,12 +222,16 @@ let stdio_admission ~zone ~auth_token ~now_ms request_str =
           | Authz_credential_token.Service_credential_token svc ->
             (match Authz_service_credential.authenticate trusted svc with
              | Ok { Authz_service_credential.service_id; credential_id } ->
+               let principal = Authz_types.Principal.Service service_id in
                Ok
                  (Auth.request_principal_of_auth_gate
-                    ~agent_name:
-                      (Auth_gate.actor_of_principal (Authz_types.Principal.Service service_id))
+                    ~agent_name:(Auth_gate.actor_of_principal principal)
                     ~role:Masc_domain.Worker
                     ~pat_binding:Authz_types.Pat_binding.Not_pat
+                    ~narrowing:
+                      (Auth.narrowing_of_principal
+                         (trusted :> Authz_zone.snapshot).Authz_zone.state
+                         principal)
                     ~binding_id:(Authz_types.Service_credential_id.to_string credential_id))
              | Error (_ : Authz_service_credential.refusal) ->
                Error (Mcp_error_code.Auth_error, "Unauthorized: invalid or expired bearer token"))

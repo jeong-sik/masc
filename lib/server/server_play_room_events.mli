@@ -11,20 +11,20 @@ type connection_outcome = Connected | Stale
 
 val connect :
   base_path:string -> agent_name:string -> role:Masc_domain.agent_role ->
-  ?narrowing:Auth.permission_narrowing ->
+  narrowing:Auth.permission_narrowing ->
   scope:room_scope -> sse_client_id:int -> (connection_outcome, Play_room.error) result
 (** Join, then install the lease for this exact Observer [sse_client_id].
     An older connect returns [Stale] and cannot replace its successor. *)
 
 val renew :
   base_path:string -> agent_name:string -> role:Masc_domain.agent_role ->
-  ?narrowing:Auth.permission_narrowing ->
+  narrowing:Auth.permission_narrowing ->
   scope:room_scope -> sse_client_id:int -> (unit, Play_room.error) result
 (** Renew only the exact current lease. A stale id is an inert success. *)
 
 val disconnect :
   base_path:string -> agent_name:string -> role:Masc_domain.agent_role ->
-  ?narrowing:Auth.permission_narrowing ->
+  narrowing:Auth.permission_narrowing ->
   scope:room_scope -> sse_client_id:int -> (unit, Play_room.error) result
 (** Remove only the exact current lease and finish Leave under cancellation
     protection. A stale id is an inert success. *)

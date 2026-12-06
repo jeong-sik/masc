@@ -35,6 +35,7 @@
   masc_types
   masc_core
   masc.tool_types
+  masc.tool_dispatch_laws
   masc.tool_schemas_specs
   masc.tool_catalog_surfaces
   masc.msx_tool

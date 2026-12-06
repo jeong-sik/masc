@@ -1,7 +1,7 @@
 (test
  (name test_keeper_working_context_prompt_gate)
  (modules test_keeper_working_context_prompt_gate)
- (deps masc-antigravity-path-hook (source_tree %{workspace_root}/config/prompts))
+ (deps (source_tree %{workspace_root}/config/prompts))
  (libraries goal_measure_fixture masc.goal_measure masc.prompt_registry
   exact_output_fixture masc_test_deps masc_schedule bigstringaf
   masc.keeper_checkpoint_ref masc.auth masc.keeper_operation_identity

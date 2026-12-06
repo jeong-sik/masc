@@ -1344,6 +1344,123 @@ let test_automatic_reply_memory_formation () =
   | [], _ | _, [] -> fail "automatic digest has no expected first fact"
 ;;
 
+let test_world_fact_reply_evidence () =
+  with_fixture @@ fun ~base_path ~router ~fx:_ ~admin ~worker ->
+  let module Message = Agent_core.Types in
+  let module Snapshot = Keeper_provider_input_snapshot in
+  let module World = World_memory_types in
+  let module Store = World_memory_store in
+  let config = Workspace.default_config base_path in
+  let scope = "workspace" and claim = "publish the new service at noon" in
+  let fact_id = World.fact_id_of_claim ~scope ~claim in
+  let fact =
+    require_ok Store.error_to_string
+      (Store.upsert_fact ~base_path ~now:100. ~actor:keeper_name ~fact_id ~claim ~scope
+         ~category:Types.Fact ~facets:[]
+         ~provenance:(World.Proposed_by { keeper_id = keeper_name; source_fact_ids = [] })
+         ~lifecycle:World.Working)
+  in
+  let input = `Assoc [ "id", `String fact_id ] in
+  let execution = Keeper_workspace_memory_read.handle ~base_path ~args:input in
+  let payload = Yojson.Safe.from_string execution.raw_output in
+  let tool_use_id = "world-memory-tool-call" in
+  let tool_name = "keeper_workspace_memory_read" in
+  let tool_call ?(name = tool_name) input = Message.ToolUse { id = tool_use_id; name; input } in
+  let make_result ?(outcome = Message.Tool_succeeded) ?(result_id = tool_use_id) ?json content =
+    Message.make_message ~role:Tool ~tool_call_id:result_id
+      [ ToolResult { tool_use_id; content; outcome; json; content_blocks = None } ]
+  in
+  let result = make_result ~json:payload execution.raw_output in
+  let trace_id = "world-fact-reply-fixture" in
+  let wire : Llm_provider.Request_wire_observer.observation =
+    { phase = Pre_dispatch_serialization
+    ; capture_id = Some "world-fact-reply-capture"
+    ; provider = "openai-compatible"
+    ; model = "fixture"
+    ; http_codec = "responses"
+    ; stream = true
+    ; body_bytes = 1024
+    ; body_sha256 = String.make 64 'a'
+    }
+  in
+  let store turn ?(bound = true) calls result =
+    let reply_request_node_id = if bound then Some "native-world-fact-reply-node" else None in
+    Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id ~absolute_turn:turn
+      ~runtime_profile:"local" ~wire ~reply_request_node_id ~automatic_memory_digest:None
+      ~system_prompt:"fixture system prompt"
+      ~messages:[ Message.make_message ~role:Assistant calls; result ] ~tools:[]
+  in
+  let calls = [ tool_call input ] in
+  store 1 calls result;
+  store 2 ~bound:false calls result;
+  store 3 [ tool_call ~name:"keeper_memory_search" input ] result;
+  let mismatched_id = World.fact_id_of_claim ~scope ~claim:"a different fact" in
+  store 4 [ tool_call (`Assoc [ "id", `String mismatched_id ]) ] result;
+  let mirror =
+    let open Yojson.Safe.Util in
+    let replace name value fields =
+      `Assoc (List.map (fun ((key, _) as field) ->
+        if key = name then key, value else field) fields)
+    in
+    let memory = to_assoc (member "workspace_memory" payload) in
+    let fact_next = World.world_fact_to_json { fact with revision = fact.revision + 1 } in
+    replace "workspace_memory" (replace "fact" fact_next memory) (to_assoc payload)
+  in
+  store 5 calls (make_result ~json:mirror execution.raw_output);
+  store 6 [ tool_call input; tool_call input ] result;
+  let duplicate = `Assoc (("ok", `Bool true) :: Yojson.Safe.Util.to_assoc payload) in
+  store 7 calls (make_result (Yojson.Safe.to_string duplicate));
+  store 8 calls (make_result execution.raw_output);
+  store 9 calls (make_result ~json:duplicate execution.raw_output);
+  let failed = Message.Tool_failed { failure_kind = Message.Reported_tool_error; error_class = None } in
+  store 10 calls (make_result ~outcome:failed ~json:payload execution.raw_output);
+  store 11 calls (make_result ~result_id:"another-tool-call" ~json:payload execution.raw_output);
+  let latest =
+    require_ok Store.error_to_string
+      (Store.transition_fact_lifecycle ~base_path ~now:101. ~actor:keeper_name ~fact_id
+         ~to_lifecycle:World.Molted ~reason:"retired after the reply")
+  in
+  check bool "the world fact advanced since the capture" true
+    (latest.revision > fact.revision && latest.updated_seq > fact.updated_seq);
+  let turn_ref turn = Ids.Turn_ref.make ~trace_id ~absolute_turn:turn in
+  let path ?(index = "2") turn =
+    Uri.with_query'
+      (Uri.of_string ("/api/v1/keepers/" ^ keeper_name ^ "/provider-input/memory-formation"))
+      [ "origin", "world_fact"; "turn_ref", Ids.Turn_ref.to_string (turn_ref turn); "index", index ]
+    |> Uri.to_string
+  in
+  let expect label headers path expected =
+    let status, raw = get ~router ~headers path in
+    check int label expected status;
+    raw
+  in
+  ignore (expect "anonymous" [] (path 1) 401 : string);
+  ignore (expect "ordinary worker" worker (path 1) 403 : string);
+  List.iter
+    (fun extra -> ignore (expect extra admin (path 1 ^ extra) 400 : string))
+    [ "&origin=world_fact"; "&index=2"; "&fact_id=" ^ fact_id; "&revision=1"; "&retrieval_id=anything" ];
+  ignore (expect "assistant rather than result" admin (path ~index:"1" 1) 404 : string);
+  List.iter (fun (turn, label) -> ignore (expect label admin (path turn) 404 : string))
+    [ 2, "request did not generate the reply"; 3, "different tool"; 4, "different by-ID argument"
+    ; 5, "raw and mirrored revisions differ"; 6, "ambiguous call ID"; 7, "duplicate payload field"
+    ; 10, "failed tool result"; 11, "different result envelope call ID" ];
+  ignore (expect "duplicate mirror field" admin (path 9) 503 : string);
+  let exact turn =
+    `Assoc
+      [ "schema", `String "masc.reply-world-fact.v1"
+      ; "turn_ref", Ids.Turn_ref.to_yojson (turn_ref turn)
+      ; "index", `Int 2
+      ; "fact", `Assoc
+          [ "fact_id", `String fact_id; "claim", `String claim
+          ; "revision", `Int fact.revision; "updated_seq", `Int fact.updated_seq ]
+      ]
+  in
+  List.iter (fun turn ->
+    let raw = expect "exact captured world fact" admin (path turn) 200 in
+    check bool "the historical world revision alone is returned" true
+      (Yojson.Safe.equal (exact turn) (json_body raw))) [ 1; 8 ]
+;;
+
 let () =
   run "Keeper personal memory read"
     [ ( "route"
@@ -1355,6 +1472,7 @@ let () =
             test_another_workspace_is_refused
         ; test_case "exact reply memory formation" `Quick test_reply_memory_formation
         ; test_case "exact automatic reply memory formation" `Quick test_automatic_reply_memory_formation
+        ; test_case "exact captured World fact" `Quick test_world_fact_reply_evidence
         ; test_case "a row carries account, destination and evidence" `Quick
             test_the_row_carries_account_destination_and_evidence
         ; test_case "private memory scene revisions and publication" `Quick test_memory_scenes

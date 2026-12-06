@@ -66,13 +66,14 @@ let board_attention_quarantine_failure_class = function
 ;;
 
 let board_attention_quarantine_requeue_result
+      ?judged_keeper
       ~tool_name
       ~start_time
       (ctx : _ context)
       args
   =
   let module Command = Keeper_board_attention_quarantine_command in
-  match Command.parse_tool_command ~requested_by:ctx.agent_name args with
+  match Command.parse_tool_command ?judged_keeper ~requested_by:ctx.agent_name args with
   | Error error ->
     let data = Command.input_error_to_json error in
     Tool_result.make_err
@@ -216,7 +217,7 @@ let task_recovery_result ~tool_name ~start_time (ctx : _ context) args =
 
 let judgment_write_schema = Operator_tool_toml.judgment_write
 
-let dispatch (ctx : 'a context) ~name ~args : Tool_result.result option =
+let dispatch ?judged_keeper (ctx : 'a context) ~name ~args : Tool_result.result option =
   let start = Tool_timing.start () in
   Log.Misc.debug "operator_dispatch: tool=%s agent=%s" name ctx.agent_name;
   let control_ctx : 'a Operator_control.context =
@@ -278,6 +279,7 @@ let dispatch (ctx : 'a context) ~name ~args : Tool_result.result option =
   | Some `Quarantine_requeue ->
       Some
         (board_attention_quarantine_requeue_result
+           ?judged_keeper
            ~tool_name:name
            ~start_time:start
            ctx

@@ -210,10 +210,15 @@ let with_keeper_startup_gate f =
     tool_result_error_data ~class_:Tool_result.Dependency_unavailable (startup_not_ready_error_data elapsed)
   end else
     f ()
-let execute_keeper_up ctx args : tool_result =
+let execute_keeper_up ?judged_keeper ctx args : tool_result =
   match
-    let* prepared_args = prepare_keeper_up_identity ctx args in
-    let result = Turn.handle_keeper_up ctx prepared_args in
+    let* prepared_args =
+      match judged_keeper with
+      | Some k ->
+        Ok (Keeper_tool_access.with_judged_keeper_arg ~argument:"name" ~keeper_name:k args)
+      | None -> prepare_keeper_up_identity ctx args
+    in
+    let result = Turn.handle_keeper_up ?judged_keeper ctx prepared_args in
     if not (tool_result_success result) then
       Ok result
     else
@@ -617,13 +622,14 @@ let prepare_passive_keeper_identity_config ~(config : Workspace.config) ~(agent_
     match resolved with
     | None -> Ok args
     | Some (_resolved_name, meta) -> Ok (with_keeper_name args meta.name)
-let handle_keeper_up ctx args : tool_result =
-  with_keeper_startup_gate (fun () -> execute_keeper_up ctx args)
+let handle_keeper_up ?judged_keeper ctx args : tool_result =
+  with_keeper_startup_gate (fun () -> execute_keeper_up ?judged_keeper ctx args)
 
 (* Ctx-free body for [masc_keeper_up]: construct a fresh keeper context
    from threaded Eio resources and delegate to the existing
    [Turn.handle_keeper_up] (via execute_keeper_up). *)
 let keeper_up_body
+      ?judged_keeper
       ~(config : Workspace.config)
       ~(agent_name : string)
       ~(sw : Eio.Switch.t)
@@ -643,7 +649,7 @@ let keeper_up_body
     ; publication_recovery_provider
     }
   in
-  with_keeper_startup_gate (fun () -> execute_keeper_up keeper_ctx args)
+  with_keeper_startup_gate (fun () -> execute_keeper_up ?judged_keeper keeper_ctx args)
 ;;
 (* ctx-free body for keeper_dispatch_ref path. *)
 let keeper_status_body ~(config : Workspace.config) ~(agent_name : string) args : tool_result =
@@ -696,10 +702,18 @@ let resolve_keeper_config ~(config : Workspace.config) name =
 let resolve_keeper_name_string_config ~(config : Workspace.config) name =
   Result.map fst (resolve_keeper_config ~config name)
 
-let resolve_keeper_name_config ~(config : Workspace.config) args =
-  resolve_keeper_name_string_config
-    ~config
-    (get_string args "name" "")
+let resolve_keeper_name_config ?judged_keeper ~(config : Workspace.config) args =
+  match judged_keeper with
+  | Some k ->
+    let name = Keeper_id.Keeper_name.to_string k in
+    let* resolved = read_effective_meta_resolved config name in
+    (match resolved with
+     | Some (resolved_name, _meta) -> Ok resolved_name
+     | None -> Error (Keeper_turn_setup.keeper_absent_detail ~config name))
+  | None ->
+    resolve_keeper_name_string_config
+      ~config
+      (get_string args "name" "")
 
 
 let resolve_keeper ctx message =
@@ -964,7 +978,12 @@ let handle_keeper_msg ?continuation_channel ~submitter ctx message : tool_result
   | Error error -> tool_result_of_handler_error error
 ;;
 
-let handle_keeper_delegate ?invocation_ref ~submitter ctx args =
+let handle_keeper_delegate ?invocation_ref ?judged_keeper ~submitter ctx args =
+  let args =
+    match judged_keeper with
+    | Some k -> Keeper_tool_access.with_judged_keeper_arg ~argument:"target" ~keeper_name:k args
+    | None -> args
+  in
   match
     let* request =
       Keeper_invocation_contract.request_of_json args
@@ -1028,11 +1047,16 @@ let handle_keeper_delegate ?invocation_ref ~submitter ctx args =
    args decode so both dispatch tables (Keeper_tool_surface.dispatch and
    Keeper_dispatch_ref.dispatch) can register it the same way. Target
    resolution, preflight, and submission stay inside [handle_keeper_msg]. *)
-let handle_keeper_msg_from_args ~submitter ctx args : tool_result =
+let handle_keeper_msg_from_args ?judged_keeper ~submitter ctx args : tool_result =
+  let keeper_name =
+    match judged_keeper with
+    | Some k -> Keeper_id.Keeper_name.to_string k
+    | None -> get_string args "name" ""
+  in
   match
     Keeper_invocation_contract.direct_message
       ~media_store:(Tool_blob_media_store.of_base_path ~base_path:ctx.config.Workspace.base_path)
-      ~keeper_name:(get_string args "name" "")
+      ~keeper_name
       ~prompt:(get_string args "message" "")
       ~direct_reply:true
       ~channel:""
@@ -1354,7 +1378,12 @@ let delegate_status_read ~(config : Workspace.config) ~caller (keeper_name, oper
        Ok data
 ;;
 
-let keeper_delegate_status_body ~(config : Workspace.config) ~caller args =
+let keeper_delegate_status_body ?judged_keeper ~(config : Workspace.config) ~caller args =
+  let args =
+    match judged_keeper with
+    | Some k -> Keeper_tool_access.with_judged_keeper_arg ~argument:"target" ~keeper_name:k args
+    | None -> args
+  in
   match operation_reference_arg args with
   | Error json -> tool_result_error_data ~class_:Tool_result.Policy_rejection json
   | Ok reference ->
@@ -1395,7 +1424,12 @@ let keeper_delegate_status_many_body ~(config : Workspace.config) ~caller args =
   | _ -> rejected "operations lookup requires exactly an operations list"
 ;;
 
-let keeper_delegate_cancel_body ~(config : Workspace.config) ~caller args =
+let keeper_delegate_cancel_body ?judged_keeper ~(config : Workspace.config) ~caller args =
+  let args =
+    match judged_keeper with
+    | Some k -> Keeper_tool_access.with_judged_keeper_arg ~argument:"target" ~keeper_name:k args
+    | None -> args
+  in
   match operation_reference_arg args with
   | Error json -> tool_result_error_data ~class_:Tool_result.Policy_rejection json
   | Ok (keeper_name, operation_id) ->
@@ -1429,7 +1463,12 @@ let keeper_delegate_cancel_body ~(config : Workspace.config) ~caller args =
 (* The list keeps each operation's input because it is how the caller tells its
    own queued operations apart. The status reply names one operation the caller
    already chose, so it leaves the input out. *)
-let keeper_delegate_list_body ~(config : Workspace.config) ~caller args =
+let keeper_delegate_list_body ?judged_keeper ~(config : Workspace.config) ~caller args =
+  let args =
+    match judged_keeper with
+    | Some k -> Keeper_tool_access.with_judged_keeper_arg ~argument:"target" ~keeper_name:k args
+    | None -> args
+  in
   match operation_target_arg args with
   | Error json -> tool_result_error_data ~class_:Tool_result.Policy_rejection json
   | Ok keeper_name ->
@@ -1526,8 +1565,12 @@ let handle_keeper_msg_stream_admitted
     |> complete_keeper_msg_stream_result
 
 (* ctx-free body for keeper_dispatch_ref path. *)
-let resolve_keeper_meta_config ~(config : Workspace.config) args =
-  let name = String.trim (get_string args "name" "") in
+let resolve_keeper_meta_config ?judged_keeper ~(config : Workspace.config) args =
+  let name =
+    match judged_keeper with
+    | Some k -> Keeper_id.Keeper_name.to_string k
+    | None -> String.trim (get_string args "name" "")
+  in
   let* resolved =
     read_effective_meta_resolved config name
     |> Result.map_error (fun err -> Printf.sprintf "%s" err)
@@ -1536,6 +1579,6 @@ let resolve_keeper_meta_config ~(config : Workspace.config) args =
   | Some (_resolved_name, meta) -> Ok meta
   | None -> Error (Printf.sprintf "keeper not found: %s" name)
 
-let handle_keeper_down ctx args : tool_result =
+let handle_keeper_down ?judged_keeper ctx args : tool_result =
   invalidate_keeper_list_cache ();
-  Turn.handle_keeper_down ctx args
+  Turn.handle_keeper_down ?judged_keeper ctx args

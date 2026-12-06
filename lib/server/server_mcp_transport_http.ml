@@ -16,6 +16,7 @@ type runtime = Server_mcp_transport_http_types.runtime = {
     ?otel_mcp_protocol_version:string ->
     ?otel_transport_context:Otel_dispatch_hook.transport_context ->
     principal:Auth.request_principal ->
+    ?keeper_caller:Keeper_access.caller ->
     ?auth_token:string ->
     string ->
     Yojson.Safe.t;
@@ -435,7 +436,9 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                                     body_with_canonical_http_actor ~principal body_str)
                                 in
                                 Server_timing.measure timing Mcp_dispatch (fun () ->
-                                  runtime.handle_request ~principal ?auth_token ~profile
+                                  runtime.handle_request ~principal
+                                    ?keeper_caller:deps.keeper_caller
+                                    ?auth_token ~profile
                                     ?mcp_session_id:
                                       (if stateless_request then None
                                        else Some session_id)

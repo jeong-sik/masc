@@ -29,6 +29,7 @@ val create :
   'a context
 
 val dispatch :
+  ?judged_keeper:Keeper_id.Keeper_name.t ->
   _ context -> name:string -> args:Yojson.Safe.t -> Keeper_types_profile.tool_result option
 
 val delegated_dispatch :

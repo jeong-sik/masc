@@ -158,15 +158,13 @@ let notify_world_memory_updated () =
     ]
 ;;
 
-let validate_keeper_name keeper =
-  if String.equal (String.trim keeper) ""
-     || String.contains keeper '/'
-     || String.contains keeper '\\'
-     || String.contains keeper '\000'
-     || String.equal keeper "."
-     || String.equal keeper ".."
-  then Error (Mcp_error_code.Invalid_params, Printf.sprintf "Invalid keeper name: %S" keeper)
-  else Ok ()
+let parse_keeper_name keeper =
+  match Keeper_id.Keeper_name.of_string keeper with
+  | Ok name -> Ok name
+  | Error msg ->
+    Error
+      ( Mcp_error_code.Invalid_params
+      , Printf.sprintf "Invalid keeper name: %S (%s)" keeper msg )
 ;;
 
 let briefing_to_json = function
@@ -621,18 +619,48 @@ let filter_ordinary_snapshot_for_reader
     { snap with facts = surviving_facts; change }, withheld_count)
 ;;
 
-let authorize_keeper_memory_caller ~resource_label ~caller ~keeper =
+let fallback_keeper_caller_of_resource_caller ~caller =
   match caller with
-  | Operator_admin -> Ok ()
-  | Anonymous_reader ->
-    Error (Mcp_error_code.Auth_error, resource_label ^ " requires authentication")
+  | Anonymous_reader -> None
+  | Operator_admin ->
+    Some
+      (Keeper_access.caller_of_request_principal
+         (Auth.request_principal_of_auth_gate
+            ~agent_name:"resource-operator"
+            ~role:Masc_domain.Admin
+            ~pat_binding:Authz_types.Pat_binding.Not_pat
+            ~narrowing:Auth.Unnarrowed
+            ~binding_id:"resource-operator"))
   | Authenticated_reader { agent_name; board_reader = _ } ->
-    if String.equal agent_name keeper
+    Some
+      (Keeper_access.caller_of_request_principal
+         (Auth.request_principal_of_auth_gate
+            ~agent_name
+            ~role:Masc_domain.Worker
+            ~pat_binding:Authz_types.Pat_binding.Not_pat
+            ~narrowing:Auth.Unnarrowed
+            ~binding_id:("resource-reader:" ^ agent_name)))
+;;
+
+let authorize_keeper_memory_caller ~resource_label ~caller ~keeper_caller ~keeper =
+  let effective_caller =
+    match keeper_caller with
+    | Some _ as kc -> kc
+    | None -> fallback_keeper_caller_of_resource_caller ~caller
+  in
+  match effective_caller with
+  | None ->
+    Error (Mcp_error_code.Auth_error, resource_label ^ " requires authentication")
+  | Some kc ->
+    if Keeper_access.check_in_process
+         ~caller:kc
+         ~scope:Keeper_access_scope.Private_read
+         ~keeper:(Keeper_id.Keeper_name.to_string keeper)
     then Ok ()
     else
       Error
         ( Mcp_error_code.Insufficient_scope
-        , resource_label ^ " requires admin permission or matching keeper identity" )
+        , resource_label ^ ": caller is not authorized for this Keeper" )
 ;;
 
 (* The board reader a keeper-memory read acts as: the one Keeper named in the
@@ -648,16 +676,23 @@ let keeper_memory_board_reader ~config ~keeper =
     Error (Mcp_error_code.Insufficient_scope, "Keeper readership metadata unavailable")
 ;;
 
-let read_keeper_memory_inputs_blocking ~config ~caller ~keeper =
+let read_keeper_memory_inputs_blocking ~config ~caller ~keeper_caller ~keeper =
+  let keeper_str = Keeper_id.Keeper_name.to_string keeper in
   let base_path = config.Workspace.base_path in
   let reader_res =
-    match authorize_keeper_memory_caller ~resource_label:"Keeper memory resource" ~caller ~keeper with
+    match
+      authorize_keeper_memory_caller
+        ~resource_label:"Keeper memory resource" ~caller ~keeper_caller ~keeper
+    with
     | Error _ as err -> err
     | Ok () ->
       (match caller with
-       | Operator_admin -> keeper_memory_board_reader ~config ~keeper
+       | Operator_admin -> keeper_memory_board_reader ~config ~keeper:keeper_str
        | Anonymous_reader ->
-         Error (Mcp_error_code.Auth_error, "Keeper memory resource requires authentication")
+         (match keeper_caller with
+          | Some _ -> keeper_memory_board_reader ~config ~keeper:keeper_str
+          | None ->
+            Error (Mcp_error_code.Auth_error, "Keeper memory resource requires authentication"))
        | Authenticated_reader { agent_name = _; board_reader } ->
          (* The readership metadata is resolved before the reader is chosen, so a
             Keeper whose metadata is missing or stale stays fail-closed even for
@@ -665,7 +700,7 @@ let read_keeper_memory_inputs_blocking ~config ~caller ~keeper =
             is unreachable from today's only producer ([resource_caller_for]
             always passes [named]); the order keeps that true if a second
             producer ever appears. *)
-         (match keeper_memory_board_reader ~config ~keeper with
+         (match keeper_memory_board_reader ~config ~keeper:keeper_str with
           | Error _ as err -> err
           | Ok reader ->
             (match board_reader with
@@ -679,38 +714,42 @@ let read_keeper_memory_inputs_blocking ~config ~caller ~keeper =
   | Error _ as err -> err
   | Ok reader ->
     let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-    let ordinary = Keeper_memory_os_current.read_classified ~keepers_dir ~keeper_id:keeper in
+    let ordinary = Keeper_memory_os_current.read_classified ~keepers_dir ~keeper_id:keeper_str in
     let source_bound =
-      Keeper_memory_source_current.read_for_keepers_dir ~keepers_dir ~keeper_id:keeper
+      Keeper_memory_source_current.read_for_keepers_dir ~keepers_dir ~keeper_id:keeper_str
     in
-    if not (keeper_exists_hint ~base_path ~keepers_dir ~keeper ~ordinary ~source_bound)
+    if not (keeper_exists_hint ~base_path ~keepers_dir ~keeper:keeper_str ~ordinary ~source_bound)
     then Ok None
     else (
       match ordinary with
       | Keeper_memory_os_current.Undecodable { rejection } ->
-        Log.Server.warn "keeper ordinary memory undecodable (%s): %s" keeper rejection;
+        Log.Server.warn "keeper ordinary memory undecodable (%s): %s" keeper_str rejection;
         Error (Mcp_error_code.Internal_error, "keeper ordinary memory snapshot undecodable")
       | Keeper_memory_os_current.Io_unreadable { detail } ->
-        Log.Server.warn "keeper ordinary memory unreadable (%s): %s" keeper detail;
+        Log.Server.warn "keeper ordinary memory unreadable (%s): %s" keeper_str detail;
         Error (Mcp_error_code.Internal_error, "keeper ordinary memory snapshot unreadable")
       | (No_snapshot | Readable _) as ordinary_ok ->
         (match source_bound with
          | Error detail ->
-           Log.Server.warn "keeper source memory unreadable (%s): %s" keeper detail;
+           Log.Server.warn "keeper source memory unreadable (%s): %s" keeper_str detail;
            Error (Mcp_error_code.Internal_error, "keeper source-bound memory snapshot unreadable")
          | Ok source_opt -> Ok (Some (reader, ordinary_ok, source_opt))))
 ;;
 
-let read_keeper_memory_json ~config ~caller ~keeper =
-  match validate_keeper_name keeper with
+let read_keeper_memory_json ~config ~caller ~keeper_caller ~keeper:raw_keeper =
+  match parse_keeper_name raw_keeper with
   | Error err -> Error err
-  | Ok () ->
-    (match authorize_keeper_memory_caller ~resource_label:"Keeper memory resource" ~caller ~keeper with
+  | Ok keeper ->
+    let keeper_str = Keeper_id.Keeper_name.to_string keeper in
+    (match
+       authorize_keeper_memory_caller
+         ~resource_label:"Keeper memory resource" ~caller ~keeper_caller ~keeper
+     with
      | Error err -> Error err
      | Ok () ->
        (match
           run_blocking_resource_result (fun () ->
-            read_keeper_memory_inputs_blocking ~config ~caller ~keeper)
+            read_keeper_memory_inputs_blocking ~config ~caller ~keeper_caller ~keeper)
         with
         | Error err -> Error err
         | Ok None -> Ok None
@@ -737,7 +776,7 @@ let read_keeper_memory_json ~config ~caller ~keeper =
           Ok
             (Some
                (`Assoc
-                  [ "keeper", `String keeper
+                  [ "keeper", `String keeper_str
                   ; "ordinary", ordinary_json
                   ; "source_bound", source_json
                   ; "withheld_fact_count", `Int withheld_fact_count
@@ -773,13 +812,17 @@ let commit_entry_summary ~retained (commit : Librarian_log.commit) =
     ]
 ;;
 
-let read_keeper_memory_health_json ~base_path ~caller ~keeper =
-  match validate_keeper_name keeper with
+let read_keeper_memory_health_json ~base_path ~caller ~keeper_caller ~keeper:raw_keeper =
+  match parse_keeper_name raw_keeper with
   | Error err -> Error err
-  | Ok () ->
+  | Ok parsed_keeper ->
+    let keeper = Keeper_id.Keeper_name.to_string parsed_keeper in
     (match
        authorize_keeper_memory_caller
-         ~resource_label:"Keeper memory health resource" ~caller ~keeper
+         ~resource_label:"Keeper memory health resource"
+         ~caller
+         ~keeper_caller
+         ~keeper:parsed_keeper
      with
      | Error err -> Error err
      | Ok () ->
@@ -1165,7 +1208,7 @@ let max_messages_resource_limit = 500
 let max_events_resource_limit = 500
 let clamp_resource_limit ~max_limit raw = min max_limit (max 0 raw)
 
-let handle_read_resource_eio ?(caller = Anonymous_reader) state id params =
+let handle_read_resource_eio ?(caller = Anonymous_reader) ?keeper_caller state id params =
   match params with
   | None -> make_error_typed ~id Mcp_error_code.Invalid_params "Missing params"
   | Some (`Assoc _ as p) ->
@@ -1604,13 +1647,16 @@ let handle_read_resource_eio ?(caller = Anonymous_reader) state id params =
                     | Ok json -> Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
                     | Error err -> Error err))
           | Keeper_memory keeper ->
-              (match read_keeper_memory_json ~config ~caller ~keeper with
+              (match read_keeper_memory_json ~config ~caller ~keeper_caller ~keeper with
                | Ok None -> Ok None
                | Ok (Some json) ->
                  Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
                | Error err -> Error err)
           | Keeper_memory_health keeper ->
-              (match read_keeper_memory_health_json ~base_path:config.base_path ~caller ~keeper with
+              (match
+                 read_keeper_memory_health_json
+                   ~base_path:config.base_path ~caller ~keeper_caller ~keeper
+               with
                | Ok None -> Ok None
                | Ok (Some json) ->
                  Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))

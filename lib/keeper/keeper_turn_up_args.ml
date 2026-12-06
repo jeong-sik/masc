@@ -386,10 +386,15 @@ let resolve_sandbox_profile ?requested ~fallback () =
 
 let parse
     ?(docker_preflight = docker_preflight_default)
+    ?judged_keeper
     (ctx : _ context)
     (args : Yojson.Safe.t) :
     (parsed_args, tool_result) result =
-  let name = get_string args "name" "" in
+  let name =
+    match judged_keeper with
+    | Some k -> Keeper_id.Keeper_name.to_string k
+    | None -> get_string args "name" ""
+  in
   if not (validate_name name) then
     Error (tool_result_error ~class_:Tool_result.Policy_rejection (invalid_name_error name))
   else

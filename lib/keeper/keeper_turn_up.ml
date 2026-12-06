@@ -42,7 +42,7 @@ let config_revision_conflict ~expected ~observed =
     (Keeper_turn_up_update.config_revision_conflict_data
        { Keeper_turn_up_config_persistence.expected; observed })
 
-let handle_keeper_up ctx args : tool_result =
+let handle_keeper_up ?judged_keeper ctx args : tool_result =
   let create_only =
     match Json_util.assoc_member_opt "create_only" args with
     | None | Some (`Bool false) -> Ok false
@@ -63,7 +63,7 @@ let handle_keeper_up ctx args : tool_result =
     tool_result_error ~class_:Tool_result.Runtime_failure
       (Runtime_startup_state.message reason)
   | Not_initialized | Available ->
-  match Keeper_turn_up_args.parse ctx configuration_args with
+  match Keeper_turn_up_args.parse ?judged_keeper ctx configuration_args with
   | Error result -> result
   | Ok p ->
     (match

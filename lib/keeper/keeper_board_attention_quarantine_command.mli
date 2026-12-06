@@ -61,7 +61,10 @@ val input_error_to_json : input_error -> Yojson.Safe.t
 val execution_error_label : execution_error -> string
 val parse_request : Yojson.Safe.t -> (request, input_error) result
 val parse_tool_command :
-  requested_by:string -> Yojson.Safe.t -> (t, input_error) result
+  ?judged_keeper:Keeper_id.Keeper_name.t ->
+  requested_by:string ->
+  Yojson.Safe.t ->
+  (t, input_error) result
 
 val make :
   keeper_name:string ->

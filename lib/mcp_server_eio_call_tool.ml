@@ -585,7 +585,7 @@ let resolve_managed_agent_call ?mcp_session_id request =
 let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications
     ~broadcast_tools_list_changed ?(wire_result = fun () -> None)
     ?(protocol = Mcp_transport_protocol.Legacy_protocol)
-    ~sw ~clock ?(profile = Full) ?mcp_session_id ~bearer state id request =
+    ~sw ~clock ?(profile = Full) ?mcp_session_id ~bearer ?keeper_caller state id request =
   (* The active workspace is an admission fact for this call.  In particular,
      [masc_start] may publish a new current scope while executing, but the
      initiating call and every post-execution observation remain attributed to
@@ -649,6 +649,7 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications
         ?mcp_session_id
         ?invocation_ref
         ~bearer
+        ?keeper_caller
         ?on_caller_resolved:(Some on_caller_resolved)
         state
         ~name

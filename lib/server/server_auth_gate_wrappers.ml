@@ -146,9 +146,15 @@ let with_keeper_access reqd ~scope ~keeper f =
   match Ctx.current () with
   | None -> respond_forbidden reqd "caller is not authorized for this Keeper"
   | Some { Ctx.caller; state } ->
-    if Ctx.check_keeper_access ~state ~caller ~scope ~keeper
-    then f ()
-    else respond_forbidden reqd "caller is not authorized for this Keeper"
+    if not (Ctx.check_keeper_access ~state ~caller ~scope ~keeper)
+    then respond_forbidden reqd "caller is not authorized for this Keeper"
+    else if
+      (match scope with
+       | Ctx.Private_read -> false
+       | Ctx.Private_mutate | Ctx.Sandbox_or_stop | Ctx.Operator_admin -> true)
+      && not (Keeper_access.pat_allows_keeper_mutation caller)
+    then Ctx.respond reqd (Ctx.gate_error_answer Auth_gate.Pat_scope_lacks_own_keeper)
+    else f ()
 ;;
 
 let run_authorized_state

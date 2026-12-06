@@ -138,6 +138,18 @@ let current_multi_account_zone () =
   | Unpublished | Published (Host_tool _) | Test_operator _ -> None
 ;;
 
+type keeper_access_environment =
+  | Multi_account_zone of Authz_zone.t
+  | Test_operator_access
+  | No_keeper_access
+
+let keeper_access_environment () =
+  match Atomic.get state with
+  | Published (Multi_account { zone; base_path = _; now = _ }) -> Multi_account_zone zone
+  | Test_operator _ -> Test_operator_access
+  | Unpublished | Published (Host_tool _) -> No_keeper_access
+;;
+
 let is_person_home path =
   match Atomic.get state with
   | Unpublished -> false

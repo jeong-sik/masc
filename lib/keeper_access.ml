@@ -92,14 +92,17 @@ let pat_operates_operator_keepers (caller : Auth_gate.authenticated) =
    reads its sandbox, so such a PAT also needs [Manage_own_keeper] there. The
    judgment asks it, not the route: a turn over chat/stream or an AG-UI run
    does not look at the method. *)
+let check_authenticated_operator ~(caller : Auth_gate.authenticated) ~scope =
+  let operates = is_admin_session caller || pat_operates_operator_keepers caller in
+  match scope with
+  | Private_read -> operates || (operator_keepers_shared () && holds_read_state caller)
+  | Private_mutate | Sandbox_or_stop | Operator_admin ->
+    operates && pat_allows_keeper_mutation caller
+;;
+
 let check_authenticated ~state ~(caller : Auth_gate.authenticated) ~scope ~keeper =
   match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
-  | Some Authz_keeper_state.Operator ->
-    let operates = is_admin_session caller || pat_operates_operator_keepers caller in
-    (match scope with
-     | Private_read -> operates || (operator_keepers_shared () && holds_read_state caller)
-     | Private_mutate | Sandbox_or_stop | Operator_admin ->
-       operates && pat_allows_keeper_mutation caller)
+  | Some Authz_keeper_state.Operator -> check_authenticated_operator ~caller ~scope
   | Some (Authz_keeper_state.Person (owner, keeper_id)) ->
     (match scope with
      | Private_read ->
@@ -160,4 +163,123 @@ let check ~state ~caller ~scope ~keeper =
   | Person_keeper_turn turn_keeper -> check_person_turn ~state ~turn_keeper ~scope ~keeper
   | Operator_keeper_turn -> true
   | Unresolved_turn -> false
+;;
+
+let holds_admin ~caller =
+  match caller with
+  | Caller authenticated -> is_admin_session authenticated
+  | Operator_keeper_turn -> true
+  | Person_keeper_turn (_ : Authz_types.Engine_name.t) | Unresolved_turn -> false
+;;
+
+let check_test_operator ~caller ~scope =
+  match caller with
+  | Caller authenticated -> check_authenticated_operator ~caller:authenticated ~scope
+  | Operator_keeper_turn -> true
+  | Person_keeper_turn (_ : Authz_types.Engine_name.t) | Unresolved_turn -> false
+;;
+
+let check_in_process ~caller ~scope ~keeper =
+  match Runtime_account_access.keeper_access_environment () with
+  | Runtime_account_access.No_keeper_access -> false
+  | Runtime_account_access.Test_operator_access -> check_test_operator ~caller ~scope
+  | Runtime_account_access.Multi_account_zone zone ->
+    (match Authz_zone.read zone with
+     | Error (_ : Authz_zone.uncertain) -> false
+     | Ok trusted ->
+       let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+       check ~state ~caller ~scope ~keeper)
+;;
+
+type keeper_judgment =
+  | Allowed
+  | Denied_access
+  | Denied_pat_lacks_own_keeper
+
+let caller_lacks_own_keeper_pat ~caller ~scope =
+  match caller, scope with
+  | Caller authenticated, (Private_mutate | Sandbox_or_stop | Operator_admin) ->
+    not (pat_allows_keeper_mutation authenticated)
+  | Caller (_ : Auth_gate.authenticated), Private_read
+  | ( (Person_keeper_turn (_ : Authz_types.Engine_name.t) | Operator_keeper_turn | Unresolved_turn)
+    , (Private_read | Private_mutate | Sandbox_or_stop | Operator_admin) ) -> false
+;;
+
+let judge_named_keeper ~caller ~scope ~allow_unregistered_for_admin ~keeper =
+  match Runtime_account_access.keeper_access_environment () with
+  | Runtime_account_access.No_keeper_access -> Denied_access
+  | Runtime_account_access.Test_operator_access ->
+    if not (check_test_operator ~caller ~scope)
+    then Denied_access
+    else if caller_lacks_own_keeper_pat ~caller ~scope
+    then Denied_pat_lacks_own_keeper
+    else Allowed
+  | Runtime_account_access.Multi_account_zone zone ->
+    (match Authz_zone.read zone with
+     | Error (_ : Authz_zone.uncertain) -> Denied_access
+     | Ok trusted ->
+       let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+       (match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
+        | None when allow_unregistered_for_admin ->
+          if not (holds_admin ~caller)
+          then Denied_access
+          else if caller_lacks_own_keeper_pat ~caller ~scope
+          then Denied_pat_lacks_own_keeper
+          else Allowed
+        | None | Some (Authz_keeper_state.Operator | Authz_keeper_state.Person _) ->
+          if not (check ~state ~caller ~scope ~keeper)
+          then Denied_access
+          else if caller_lacks_own_keeper_pat ~caller ~scope
+          then Denied_pat_lacks_own_keeper
+          else Allowed))
+;;
+
+let fallback_user_id =
+  match Authz_types.User_id.of_string "request-principal" with
+  | Ok id -> id
+  | Error (_ : Authz_id.error) -> assert false
+;;
+
+let fallback_session_id =
+  match Authz_types.Session_id.of_string "request-principal-session" with
+  | Ok id -> id
+  | Error (_ : Authz_id.error) -> assert false
+;;
+
+let fallback_pat_id =
+  match Authz_types.Pat_id.of_string "request-principal-pat" with
+  | Ok id -> id
+  | Error (_ : Authz_id.error) -> assert false
+;;
+
+let caller_of_request_principal (p : Auth.request_principal) =
+  let user_id =
+    match Authz_types.User_id.of_string p.Auth.agent_name with
+    | Ok id -> id
+    | Error (_ : Authz_id.error) -> fallback_user_id
+  in
+  let binding =
+    match p.Auth.pat_binding with
+    | Authz_types.Pat_binding.Not_pat ->
+      let sid =
+        match Authz_types.Session_id.of_string p.Auth.credential.Masc_domain.token with
+        | Ok id -> id
+        | Error (_ : Authz_id.error) -> fallback_session_id
+      in
+      Auth_gate.Session sid
+    | Authz_types.Pat_binding.Pat (_ : Authz_types.Pat_scope.t) ->
+      let pid =
+        match Authz_types.Pat_id.of_string p.Auth.credential.Masc_domain.token with
+        | Ok id -> id
+        | Error (_ : Authz_id.error) -> fallback_pat_id
+      in
+      Auth_gate.Pat pid
+  in
+  Caller
+    { Auth_gate.principal = Authz_types.Principal.Human user_id
+    ; binding
+    ; pat_binding = p.Auth.pat_binding
+    ; role = p.Auth.role
+    ; narrowing = p.Auth.narrowing
+    }
 ;;

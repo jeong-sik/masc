@@ -11,7 +11,10 @@ val already_absent_field : string
     metadata. *)
 
 val handle_keeper_down :
-  _ Keeper_types_profile.context -> Yojson.Safe.t -> tool_result
+  ?judged_keeper:Keeper_id.Keeper_name.t ->
+  _ Keeper_types_profile.context ->
+  Yojson.Safe.t ->
+  tool_result
 
 val register_remove_pending_confirms_by_target :
   (Workspace.config ->

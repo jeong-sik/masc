@@ -81,6 +81,7 @@ val register_fleet_backend : fleet_backend -> unit
 val recover_fleet : config:Workspace.config -> sw:Eio.Switch.t -> (unit,string) result
 val start_fleet_service : config:Workspace.config -> sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> unit
 val dispatch : ?caller:string -> ?access:Lane_addon_sources.access ->
+  ?judged_keeper:Keeper_id.Keeper_name.t ->
   config:Workspace.config -> operation:operation -> Yojson.Safe.t ->
   (Yojson.Safe.t, error) result
 (** [caller] is provenance. An omitted [access] is [Unauthenticated]. *)

@@ -12,4 +12,7 @@ type tool_result = Keeper_types_profile.tool_result
     creation retains config revision CAS and owner metadata create admission
     against concurrent publication. *)
 val handle_keeper_up :
-  _ Keeper_types_profile.context -> Yojson.Safe.t -> tool_result
+  ?judged_keeper:Keeper_id.Keeper_name.t ->
+  _ Keeper_types_profile.context ->
+  Yojson.Safe.t ->
+  tool_result

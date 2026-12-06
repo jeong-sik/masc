@@ -1464,13 +1464,15 @@ let keeper_delegate_list_body ~(config : Workspace.config) ~caller args =
 ;;
 let complete_keeper_msg_stream_result : Turn.dispatch -> Turn.dispatch = function
   | Turn.Turn_failed _ as dispatch -> dispatch
-  | Turn.Turn_settled result when not (tool_result_success result) ->
-    Turn.Turn_settled result
-  | Turn.Turn_settled result ->
+  | Turn.Turn_settled { result; _ } as dispatch when not (tool_result_success result) ->
+    dispatch
+  | Turn.Turn_settled { result; reply_capture } ->
     invalidate_keeper_list_cache ();
-    Turn.Turn_settled
-      (tool_result_ok_data
-         (annotate_keeper_json ~runtime_class:"keeper" (Tool_result.data result)))
+    let result =
+      tool_result_ok_data
+        (annotate_keeper_json ~runtime_class:"keeper" (Tool_result.data result))
+    in
+    Turn.Turn_settled { result; reply_capture }
 
 let handle_keeper_msg_stream_admitted
       ~operation_id

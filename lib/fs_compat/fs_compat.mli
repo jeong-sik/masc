@@ -1656,6 +1656,15 @@ module Private_jsonl_fold : sig
     | Snapshot_changed
 end
 
+val read_private_jsonl_rows_with_source_locked_result :
+  string ->
+  ( (Private_jsonl_rows.t * Unix.stats option)
+  , Private_jsonl_fold.error )
+  private_file_transaction_outcome
+(** The complete rows with the regular descriptor's stats from the same
+    locked read. Only a missing file has no stats. Replacing the binding or
+    changing the data while it is copied refuses the snapshot. *)
+
 val fold_private_jsonl_locked_result
   : string -> init:'a -> f:('a -> string -> 'a)
   -> ('a Private_jsonl_fold.t, Private_jsonl_fold.error)

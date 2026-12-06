@@ -895,6 +895,13 @@ let split_keeper_reply_chunks (text : string) : string list =
     Projects the typed keeper result into the local HTTP stream response pair.
     No external timeout — keeper internal limits control duration
     (aligned with MCP path, see mcp_server_eio_call_tool.ml:139-143). *)
+type stream_dispatch =
+  { body : string
+  ; disposition : (unit, unit, Tool_result.tool_failure_class) Tool_result.disposition
+  ; terminal_failure : (Keeper_request_failure.t * Ids.Turn_ref.t option) option
+  ; reply_capture : Keeper_reply_capture.t option
+  }
+
 let execute_keeper_stream_tool_streaming
       ~sw
       ~clock
@@ -914,14 +921,16 @@ let execute_keeper_stream_tool_streaming
   let workspace_scope = Mcp_server.workspace_scope state in
   let config = workspace_scope.config in
   let start_time = Eio.Time.now clock in
-  let body, disposition, terminal_failure =
+  let ({ body; disposition; _ } as dispatched) =
     (* Every failure here is a typed value first; its summary is what the
        string-shaped stream and row API still take. *)
     let failed failure_class cause =
       let failure = { Keeper_request_failure.cause } in
-      ( Keeper_request_failure.summary failure
-      , Tool_result.Failed failure_class
-      , Some (failure, None) )
+      { body = Keeper_request_failure.summary failure
+      ; disposition = Tool_result.Failed failure_class
+      ; terminal_failure = Some (failure, None)
+      ; reply_capture = None
+      }
     in
     try
       let keeper_ctx : _ Keeper_tool_surface.context =
@@ -951,17 +960,22 @@ let execute_keeper_stream_tool_streaming
           ~input_speaker
       in
       match dispatched with
-      | Some (Keeper_turn.Turn_settled result) ->
-          let body = Tool_result.message result in
-          body, keeper_stream_disposition_of_result result, None
+      | Some (Keeper_turn.Turn_settled { result; reply_capture }) ->
+          { body = Tool_result.message result
+          ; disposition = keeper_stream_disposition_of_result result
+          ; terminal_failure = None
+          ; reply_capture
+          }
       | Some (Keeper_turn.Turn_failed { result; failure; turn_ref }) ->
           (* The turn already decided why it failed, and the value crossed
              this boundary as a value. The stream renders it once here
              instead of each producer formatting its own sentence, while
              preserving the typed failure and turn_ref for row persistence. *)
-          ( Keeper_request_failure.summary failure
-          , keeper_stream_disposition_of_result result
-          , Some (failure, turn_ref) )
+          { body = Keeper_request_failure.summary failure
+          ; disposition = keeper_stream_disposition_of_result result
+          ; terminal_failure = Some (failure, turn_ref)
+          ; reply_capture = None
+          }
       | None -> failed Tool_result.Runtime_failure Keeper_request_failure.Dispatch_unavailable
     with
     | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -1038,7 +1052,7 @@ let execute_keeper_stream_tool_streaming
       (* Carry the full disposition, not a collapsed bool: the queued-outcome
          consumer needs the failure class to keep an operator interrupt from
          being written as a crash (#28868 review P0). *)
-      `Ran (disposition, body, terminal_failure)
+      dispatched
 
 type canonical_reply_payload_error =
   | Malformed_reply_json of { parser_detail : string }
@@ -1706,7 +1720,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
       | Some (Keeper_direct_gate_continuation.Input_wait _)
       | Some Keeper_direct_gate_continuation.Checkpoint_reconciliation | None -> None) in
   let persist_operation_attempt ~settlement ?(tool_calls=[]) ?blocks ?turn_ref
-      ?stream_lifecycle () =
+      ?reply_capture ?stream_lifecycle () =
     let open Result.Syntax in
     let* resumed_from = resumed_from in
     let* operation_id = match submission with
@@ -1716,7 +1730,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
     let conversation_id, _, _ = operation_delivery_coordinates in
     Server_keeper_operation_transcript.persist ~base_dir:base_path
       ~keeper_name:payload.name ~operation_id ~resumed_from ~settlement ~tool_calls
-      ~surface:chat_surface ?conversation_id ?blocks ?turn_ref ?stream_lifecycle ()
+      ~surface:chat_surface ?conversation_id ?blocks ?turn_ref ?reply_capture ?stream_lifecycle ()
   in
   let append_queued_user_row_once () =
     let open Result.Syntax in
@@ -1743,10 +1757,11 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
       |> Result.map (fun _ -> ())
     | Keeper_chat_store.Already_persisted_upstream -> Ok ()
   in
-  let append_queued_assistant_once ~content ?(tool_calls = []) ?blocks ?turn_ref () =
+  let append_queued_assistant_once ~content ?(tool_calls = []) ?blocks ?turn_ref
+      ?reply_capture () =
     persist_operation_attempt
       ~settlement:(Server_keeper_operation_transcript.Reply content)
-      ~tool_calls ?blocks ?turn_ref ~stream_lifecycle:completed_stream_lifecycle ()
+      ~tool_calls ?blocks ?turn_ref ?reply_capture ~stream_lifecycle:completed_stream_lifecycle ()
   in
   let append_queued_request_failure_once ?(tool_calls = []) ?blocks ?turn_ref
       ?failure_kind content =
@@ -2084,8 +2099,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                 ~continuation_channel ~on_text_delta:(fun _ -> ())
                 ~operation_id ~admission_token
             in
-            match result with `Ran (disposition, body, terminal_failure) ->
-              Ok (`Ran (disposition, body, terminal_failure))
+            Ok result
           with
           | Eio.Cancel.Cancelled _ as e -> raise e
           | exn ->
@@ -2108,7 +2122,8 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                 })
         in
         match dispatch_result with
-        | Ok (`Ran ((Tool_result.Completed () | Tool_result.Deferred ()), body, _)) ->
+        | Ok { disposition = (Tool_result.Completed () | Tool_result.Deferred ())
+             ; body; reply_capture; _ } ->
           (match canonical_reply_payload_of_body ~redact_text body with
            | Error error ->
              let detail = canonical_reply_payload_error_to_string error in
@@ -2181,12 +2196,13 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                  let tool_calls =
                    Keeper_stream_tool_accum.to_tool_calls worker_tool_accum
                  in
-                 let persist_assistant_reply ~assistant_content =
+                 let persist_assistant_reply ?reply_capture ~assistant_content () =
                    append_queued_assistant_once
                      ~content:assistant_content
                      ~tool_calls
                      ?blocks
                      ?turn_ref
+                     ?reply_capture
                      ()
                  in
                  let persist_tool_calls_only () =
@@ -2236,7 +2252,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                            ~spoken
                        with
                        | `Assistant_row assistant_content ->
-                           persist_assistant_reply ~assistant_content
+                           persist_assistant_reply ~assistant_content ()
                            |> delivered_after_persist
                        | `Tool_calls_only ->
                            Result.bind
@@ -2252,7 +2268,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                             ~has_tool_calls:(tool_calls <> [])
                         with
                         | `Visible_blocks ->
-                          persist_assistant_reply ~assistant_content:""
+                          persist_assistant_reply ~assistant_content:"" ()
                           |> delivered_after_persist
                         | `Tool_calls_only ->
                           Result.bind
@@ -2276,7 +2292,17 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                           |> Result.map (fun () ->
                                  Some (Failed { kind = No_visible_reply; detail })))
                    | Keeper_turn_outcome.Visible_reply, Some visible_reply ->
-                       persist_assistant_reply ~assistant_content:visible_reply
+                       let turn_ref = canonical_reply.turn_ref in
+                       let reply_capture =
+                         match reply_capture with
+                         | Some proof when Ids.Turn_ref.equal proof.turn_ref turn_ref -> proof
+                         | Some _ ->
+                           Log.Keeper.warn "Keeper reply capture turn differs from delivered turn";
+                           { Keeper_reply_capture.turn_ref; availability = Unobserved }
+                         | None ->
+                           { Keeper_reply_capture.turn_ref; availability = Unobserved }
+                       in
+                       persist_assistant_reply ~reply_capture ~assistant_content:visible_reply ()
                        |> delivered_after_persist
                  in
                  (match delivery_result with
@@ -2331,7 +2357,8 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                              ~tool_name:"masc_keeper_msg"
                              ~start_time
                              body)))))
-        | Ok (`Ran (Tool_result.Failed dispatch_failure_class, err, terminal_failure)) ->
+        | Ok { disposition = Tool_result.Failed dispatch_failure_class
+             ; body = err; terminal_failure; _ } ->
             let failure_kind, turn_ref =
               match terminal_failure with
               | Some (failure, turn_ref) ->

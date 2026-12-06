@@ -126,6 +126,7 @@ type run_result =
    caller's to assert. *)
 type turn_settlement =
   { result : (run_result, Agent_core.Error.t) result
+  ; reply_capture : Keeper_reply_capture.t option
   ; degraded_retry_applied : Keeper_error_classify.degraded_retry option
   ; degraded_retry_deferred : Keeper_error_classify.degraded_retry option
   ; spend : Keeper_turn_spend.attempt list
@@ -140,6 +141,7 @@ type turn_settlement =
    not be consumed. *)
 let not_dispatched error =
   { result = Error error
+  ; reply_capture = None
   ; degraded_retry_applied = None
   ; degraded_retry_deferred = None
   ; spend = []

@@ -222,6 +222,9 @@ type chat_message = {
           on inbound user lines (no turn yet) and rows written before this
           field.  A malformed persisted value is reported as a persistence
           read drop and reads as [None]; the row stays valid. *)
+  reply_capture : Keeper_reply_capture.availability option;
+      (** Producer receipt on a durable terminal assistant row. [None] means
+          no receipt was written or its metadata could not be trusted. *)
   failure_kind : Keeper_request_failure.Failure_kind.t option;
       (** Typed failure classification for [Request_failure] rows. [None] on
           non-failure rows, legacy failure rows without this field, or rows

@@ -9,6 +9,7 @@ import { decodeChronology, FormationChronology } from './keeper-reply-memory-for
 interface SourceRequest {
   readonly endpoint: string
   readonly turnRef: string
+  readonly replyId?: string
   readonly index: number
   readonly fact: CapturedWorldFactVersion
   readonly eventSeq: number
@@ -22,10 +23,10 @@ interface SourceFact {
   readonly pinnedTurns: readonly string[]
 }
 
-function decodeSource(raw: unknown, { turnRef, index, fact, eventSeq, keeper }: SourceRequest): readonly SourceFact[] {
+function decodeSource(raw: unknown, { turnRef, replyId, index, fact, eventSeq, keeper }: SourceRequest): readonly SourceFact[] {
   const received = decodeCapturedWorldFactVersion(raw)
   if (!isRecord(raw) || raw.schema !== 'masc.reply-world-promotion-source.v1'
-    || raw.turn_ref !== turnRef || raw.index !== index || raw.event_seq !== eventSeq || raw.keeper_id !== keeper
+    || raw.turn_ref !== turnRef || raw.reply_id !== replyId || raw.index !== index || raw.event_seq !== eventSeq || raw.keeper_id !== keeper
     || received === null || received.factId !== fact.factId || received.revision !== fact.revision
     || received.updatedSeq !== fact.updatedSeq || !Array.isArray(raw.facts) || raw.facts.length === 0) {
     throw new Error('world memory source does not match the selected version')
@@ -91,7 +92,7 @@ type SourceRead =
   | { readonly state: 'failed'; readonly retryable: boolean }
   | { readonly state: 'ready'; readonly facts: readonly SourceFact[] }
 
-function SourceDetails({ endpoint, turnRef, index, fact, eventSeq, keeper }: SourceRequest) {
+function SourceDetails({ endpoint, turnRef, replyId, index, fact, eventSeq, keeper }: SourceRequest) {
   const [read, setRead] = useState<SourceRead>({ state: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const [sourceTurn, setSourceTurn] = useState<string | null>(null)
@@ -112,14 +113,14 @@ function SourceDetails({ endpoint, turnRef, index, fact, eventSeq, keeper }: Sou
     })
     void apiGet(`${endpoint}&${params}`, {
       signal: controller.signal,
-      decode: raw => decodeSource(raw, { endpoint, turnRef, index, fact, eventSeq, keeper }),
+      decode: raw => decodeSource(raw, { endpoint, turnRef, replyId, index, fact, eventSeq, keeper }),
     }).then(result => {
       if (controller.signal.aborted) return
       setRead(result.ok ? { state: 'ready', facts: result.value }
         : { state: 'failed', retryable: result.error.retryable })
     })
     return () => controller.abort()
-  }, [endpoint, turnRef, index, fact, eventSeq, keeper, attempt])
+  }, [endpoint, turnRef, replyId, index, fact, eventSeq, keeper, attempt])
 
   if (read.state === 'loading') return html`<p class="kpt-formation-note" role="status">승격 근거를 불러오는 중…</p>`
   if (read.state === 'failed') return html`

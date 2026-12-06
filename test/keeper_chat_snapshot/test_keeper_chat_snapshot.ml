@@ -55,6 +55,7 @@ let row ~id ~role ?tool_call_name ?delivery_provenance ?approval_lifecycle conte
   ; blocks = None
   ; mentions = []
   ; turn_ref = None
+  ; reply_capture = None
   ; failure_kind = None
   ; stream_lifecycle = None
   ; approval_lifecycle

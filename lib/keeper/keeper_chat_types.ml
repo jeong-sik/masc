@@ -185,6 +185,7 @@ type chat_message = {
          inbound user lines (no turn yet) and rows written before this
          field.  A malformed persisted value is reported as a persistence
          read drop and reads as [None]; the row stays valid. *)
+  reply_capture : Keeper_reply_capture.availability option;
   failure_kind : Keeper_request_failure.Failure_kind.t option;
       (* Closed typed failure classification persisted on [Request_failure]
          rows. [None] on other rows, legacy rows, or rows whose persisted

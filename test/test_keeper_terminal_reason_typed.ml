@@ -1685,6 +1685,7 @@ max-concurrent = 1
       in
       let settlement : Masc.Keeper_agent_run.turn_settlement =
         { result = Ok result
+        ; reply_capture = None
         ; degraded_retry_applied = Some applied_lane
         ; degraded_retry_deferred = None
         ; spend = []

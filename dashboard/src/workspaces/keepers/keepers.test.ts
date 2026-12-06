@@ -6249,6 +6249,163 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }
   })
 
+  it.each(['streamed', 'recovered'] as const)('binds an already open %s reply to its unique stored answer', async (delivery) => {
+    const keeper = makeRosterKeeper()
+    const encoder = new TextEncoder()
+    const turnRef = 'live-evidence#2'
+    const batchOperationId = 'op-live-evidence-batch'
+    const storedId = 'stored-live-evidence-answer'
+    const answerText = 'The answer from this live request'
+    const savedAnswerText = 'The answer as recorded in the chat journal'
+    const baseline = { id: 'prior', role: 'assistant', content: 'Previous stored answer', ts: 1 }
+    const heldHistory: ((messages: object[]) => void)[] = []
+    const evidenceReads: { path: string; replyId: string | null }[] = []
+    let observer: ReadableStreamDefaultController<Uint8Array> | undefined
+    let holdHistory = false
+    let memberOperationId: string | undefined
+    const frame = (event: object) => encoder.encode(`data: ${JSON.stringify(event)}\n\n`)
+    const history = (messages: object[]) => Response.json({ messages: [baseline, ...messages] })
+    const settled = (id: string, operationId: string, turn: string, content = id) => ({
+      id, role: 'assistant', content, ts: 2, turn_ref: turn,
+      delivery_key: { kind: 'operation', operation_id: operationId },
+      transcript_slot: { kind: 'terminal_result' },
+    })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/api/v1/auth/events') {
+        return new Response(new ReadableStream({ start(controller) { observer = controller } }), { headers: observerHeaders })
+      }
+      if (url.pathname.endsWith('/chat/history/page')) {
+        if (!holdHistory) return history([])
+        return new Promise<Response>((resolve) => heldHistory.push((messages) => resolve(history(messages))))
+      }
+      if (url.pathname.endsWith('/chat/operations')) return Response.json(queuedOperations())
+      if (url.pathname.includes('/chat/operations/')) return Response.json({
+        schema: 'masc.keeper_chat_operation.v1', operation_id: memberOperationId,
+        state: 'Succeeded', outcome_ref: turnRef, batch_execution_id: batchOperationId,
+      })
+      if (url.pathname.endsWith('/chat/events')) return Response.json({
+        schema: 'masc.keeper_chat_events.v2', has_more: false,
+        events: [
+          { event: { type: 'TEXT_MESSAGE_CONTENT', delta: answerText, response: { content_generation: 0, stream_scope: 0 } } },
+          { event: { type: 'RUN_FINISHED' } },
+        ],
+      })
+      if (url.pathname === '/api/v1/keepers/chat/stream') {
+        const operationId: string = JSON.parse(String(init?.body)).request_id
+        memberOperationId = operationId
+        holdHistory = true
+        return new Response(new ReadableStream({
+          start(controller) {
+            if (delivery === 'recovered') {
+              controller.enqueue(frame({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Partial answer' }))
+            } else {
+              controller.enqueue(frame({
+                type: 'CUSTOM', name: 'masc.KEEPER_CHAT_BATCH_BOUND',
+                value: { operation_id: operationId, execution_id: batchOperationId },
+              }))
+              controller.enqueue(frame({
+                type: 'CUSTOM', name: 'masc.KEEPER_REPLY_DETAILS',
+                value: { reply: answerText, turn_outcome: 'visible_reply', turn_ref: turnRef },
+              }))
+              controller.enqueue(frame(runFinished()))
+            }
+            controller.close()
+          },
+        }), { headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url.pathname.endsWith('/reply-evidence') || url.pathname.endsWith('/provider-input')) {
+        const replyId = url.searchParams.get('reply_id')
+        evidenceReads.push({ path: url.pathname, replyId })
+        if (replyId !== storedId) return Response.json({}, { status: 404 })
+        return Response.json({
+          schema: 'masc.keeper-reply-evidence.v1', keeper: keeper.name, reply_id: storedId,
+          turn_ref: turnRef, status: 'captured',
+          manifest: {
+            dashboard_surface: '/api/v1/keepers/:name/provider-input',
+            schema: 'masc.provider-input-manifest.v1', keeper: keeper.name,
+            trace_id: 'live-evidence', absolute_turn: 2, turn_ref: turnRef,
+            runtime_profile: 'local', captured_at: 2, parts: [],
+            wire: { phase: 'Pre_dispatch_serialization', capture_id: 'capture-live', provider: 'ollama',
+              model: 'model-for-stored-answer', http_codec: 'chat', stream: false, body_bytes: 10,
+              body_sha256: 'a'.repeat(64) },
+            reply_request: { node_id: 'request-for-stored-answer' },
+          },
+        })
+      }
+      return Response.json({ rows: [] })
+    }))
+
+    const observerStream = startObserverStream()
+    const chat = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    try {
+      await chat.findByText(baseline.content)
+      await waitFor(() => expect(observerConnected.value).toBe(true))
+      const input = chat.getByLabelText('Keeper 채팅 입력')
+      fireEvent.input(input, { target: { value: 'Check the current answer' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await waitFor(() => expect(heldHistory).toHaveLength(1))
+      await chat.findByText(answerText, { selector: 'article .kp-msg-body p' })
+      const trigger = (text: string) => within(chat.getByText(text, { selector: 'article .kp-msg-body p' }).closest('article')!)
+        .getByTestId('chat-reply-evidence')
+      const transient = trigger(answerText)
+      fireEvent.click(transient)
+      const pane = await chat.findByTestId('keeper-reply-evidence')
+      await within(pane).findByText('저장된 답변을 확인하는 중…')
+      await waitFor(() => expect(document.activeElement).toBe(within(pane).getByRole('heading', { level: 2 })))
+      const close = within(pane).getByRole('button', { name: '닫기' })
+      close.focus()
+      expect(evidenceReads).toEqual([])
+
+      const member = settled('another-answer-on-this-turn', memberOperationId!, turnRef)
+      const previous = settled('answer-from-another-turn', batchOperationId, 'live-evidence#1')
+      const announceHistory = () => observer!.enqueue(frame({ type: 'keeper_chat_appended', name: keeper.name }))
+      await act(async () => heldHistory[0]!([member, previous]))
+      await chat.findByText(previous.content)
+      expect(evidenceReads).toEqual([])
+
+      const stored = settled(storedId, batchOperationId, turnRef, savedAnswerText)
+      announceHistory()
+      await waitFor(() => expect(heldHistory).toHaveLength(2))
+      const duplicate = settled('duplicate-terminal-answer', batchOperationId, turnRef)
+      await act(async () => heldHistory[1]!([member, previous, stored, duplicate]))
+      await chat.findByText(duplicate.content)
+      expect(evidenceReads).toEqual([])
+
+      announceHistory()
+      await waitFor(() => expect(heldHistory).toHaveLength(3))
+      await act(async () => heldHistory[2]!([member, previous, stored]))
+      await within(pane).findByText('model-for-stored-answer')
+      expect(chat.getByTestId('keeper-reply-evidence')).toBe(pane)
+      expect(document.activeElement).toBe(close)
+      expect(pane.querySelector('blockquote')?.textContent).toBe(savedAnswerText)
+      expect(evidenceReads).toEqual([{ path: `/api/v1/keepers/${keeper.name}/reply-evidence`, replyId: storedId }])
+      const canonical = trigger(savedAnswerText)
+      expect(canonical).not.toBe(transient)
+      expect(canonical.getAttribute('aria-expanded')).toBe('true')
+
+      announceHistory()
+      await waitFor(() => expect(heldHistory).toHaveLength(4))
+      await act(async () => heldHistory[3]!([member, previous]))
+      await waitFor(() => expect(canonical.isConnected).toBe(false))
+      expect(within(pane).getByText('model-for-stored-answer')).toBeTruthy()
+      announceHistory()
+      await waitFor(() => expect(heldHistory).toHaveLength(5))
+      await act(async () => heldHistory[4]!([member, previous, stored]))
+      await chat.findByText(savedAnswerText, { selector: 'article .kp-msg-body p' })
+      const replacement = trigger(savedAnswerText)
+      expect(replacement.getAttribute('aria-expanded')).toBe('true')
+      expect(evidenceReads).toHaveLength(1)
+      fireEvent.keyDown(close, { key: 'Escape' })
+      expect(chat.queryByTestId('keeper-reply-evidence')).toBeNull()
+      expect(document.activeElement).toBe(replacement)
+    } finally {
+      chat.unmount()
+      observer?.close()
+      await observerStream
+    }
+  })
+
   it('opens the selected answer’s bound model input and only shows confirmed automatic memory', async () => {
     const keeper = makeRosterKeeper()
     const sourceTurn = JSON.parse(readFileSync(
@@ -6286,8 +6443,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const requestBodyBytes = 123_456
     const requestBodySha256 = 'b'.repeat(64)
     const observedTurns: string[] = []
-    const readParts: { turnRef: string; index: number }[] = []
+    const observedReplyIds: string[] = []
+    const readParts: { replyId: string | null; turnRef: string; index: number }[] = []
     const readFormationOrigins: (string | null)[] = []
+    const readFormationReplyIds: (string | null)[] = []
     const exactTurnReads: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost')
@@ -6298,18 +6457,25 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
             { id: 'prior-bound', role: 'assistant', content: 'Prior bound reply', ts: 1_800_000_050, turn_ref: 'trace#0' },
             { id: 'old', role: 'assistant', content: 'Earlier reply', ts: 1_800_000_100, turn_ref: 'trace#1' },
             { id: 'middle', role: 'assistant', kind: 'tool_call', content: 'Tool-only row', ts: 1_800_000_150, turn_ref: 'trace#2' },
-            { id: 'new', role: 'assistant', content: '9121µs', ts: 1_800_000_200, turn_ref: 'trace#2' },
+            { id: 'same-turn', role: 'assistant', content: 'A different reply for the same turn',
+              ts: 1_800_000_180, turn_ref: 'trace#2',
+              delivery_key: { kind: 'operation', operation_id: 'op-older-reply' }, transcript_slot: { kind: 'terminal_result' } },
+            { id: 'new', role: 'assistant', content: '9121µs', ts: 1_800_000_200, turn_ref: 'trace#2',
+              delivery_key: { kind: 'operation', operation_id: 'op-new-reply' }, transcript_slot: { kind: 'terminal_result' } },
           ],
           has_more: false,
           next_cursor: null,
         })
       }
       if (url.pathname.endsWith('/chat/operations')) return reply(queuedOperations())
-      const turnRef = url.searchParams.get('turn_ref') ?? ''
-      if (url.pathname.endsWith('/provider-input')) {
-        observedTurns.push(turnRef)
-        const replyEvidence = url.searchParams.get('reply_evidence') === '1'
-        return reply({
+      const replyId = url.searchParams.get('reply_id')
+      const turnRef = url.searchParams.get('turn_ref') ?? (replyId === null ? '' : 'trace#2')
+      const exactManifest = url.pathname.endsWith('/reply-evidence')
+      if (exactManifest || url.pathname.endsWith('/provider-input')) {
+        if (exactManifest) observedReplyIds.push(replyId ?? '')
+        else observedTurns.push(turnRef)
+        const replyEvidence = exactManifest || url.searchParams.get('reply_evidence') === '1'
+        const manifest = {
           dashboard_surface: '/api/v1/keepers/:name/provider-input',
           schema: 'masc.provider-input-manifest.v1',
           keeper: keeper.name,
@@ -6335,25 +6501,34 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
               facts: [{ memory_id: automaticMemoryId, fact_version: automaticFactVersion }],
             },
           } : {}),
-        })
+        }
+        if (!exactManifest) return reply(manifest)
+        const base = { schema: 'masc.keeper-reply-evidence.v1', keeper: keeper.name, reply_id: replyId, turn_ref: turnRef }
+        return reply(replyId === 'new'
+          ? { ...base, status: 'captured', manifest }
+          : { ...base, status: 'storage_failed' })
       }
-      if (url.pathname.endsWith('/provider-input/part')) {
+      if (url.pathname.endsWith('/reply-evidence/part') || url.pathname.endsWith('/provider-input/part')) {
         const index = Number(url.searchParams.get('index'))
-        readParts.push({ turnRef, index })
-        return reply({
+        readParts.push({ replyId, turnRef, index })
+        const content = {
           dashboard_surface: '/api/v1/keepers/:name/provider-input/part',
           schema: 'masc.provider-input-part.v1',
           keeper: keeper.name, turn_ref: turnRef,
           ...(index === automaticContextPart.index
             ? { part: automaticContextPart, text: automaticContextText }
             : { part, text }),
-        })
+        }
+        if (!url.pathname.endsWith('/reply-evidence/part')) return reply(content)
+        return reply({ schema: 'masc.keeper-reply-evidence-part.v1', keeper: keeper.name, reply_id: replyId, turn_ref: turnRef, content })
       }
       if (url.pathname.endsWith('/provider-input/memory-formation')) {
         const origin = url.searchParams.get('origin')
         readFormationOrigins.push(origin)
+        readFormationReplyIds.push(replyId)
+        const binding = replyId === null ? {} : { reply_id: replyId }
         if (origin === 'automatic_digest') return reply({
-          schema: 'masc.reply-automatic-memory-formation.v1', turn_ref: turnRef,
+          ...binding, schema: 'masc.reply-automatic-memory-formation.v1', turn_ref: turnRef,
           part_index: Number(url.searchParams.get('index')), snapshot_revision: 23,
           facts: [{
             memory_id: automaticMemoryId, fact_version: automaticFactVersion,
@@ -6362,7 +6537,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           }],
         })
         return reply({
-          schema: 'masc.reply-memory-formation.v1', retrieval_id: retrievalId, memory_id: memoryId,
+          ...binding, schema: 'masc.reply-memory-formation.v1', retrieval_id: retrievalId, memory_id: memoryId,
           fact_version: factVersion, status: 'complete',
           events: [{ kind: 'recorded', at_unix: 1_800_000_100, turn_refs: ['trace#1'] }],
         })
@@ -6385,8 +6560,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
 
     const chat = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const [priorBound, old, latest] = await chat.findAllByTestId('chat-reply-evidence')
-    expect(chat.getAllByTestId('chat-reply-evidence')).toHaveLength(3)
+    const [priorBound, old, sameTurn, latest] = await chat.findAllByTestId('chat-reply-evidence')
+    expect(chat.getAllByTestId('chat-reply-evidence')).toHaveLength(4)
     expect(observedTurns).toEqual([])
 
     fireEvent.click(old!)
@@ -6399,10 +6574,15 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(prior.textContent).toContain('provider-request-prior')
     expect(prior.textContent).not.toContain('자동 기억')
 
+    fireEvent.click(sameTurn!)
+    expect(await chat.findByText('이 답변의 요청 입력을 보관하지 못했어요.')).toBeTruthy()
+    expect(observedReplyIds).toEqual(['same-turn'])
+    expect(observedTurns).toEqual(['trace#1', 'trace#0'])
+
     fireEvent.click(latest!)
     const confirmed = await chat.findByTestId('keeper-reply-evidence-confirmed')
     expect(confirmed.textContent).toContain('qwen3:8b')
-    const observedRequest = within(confirmed).getByRole('region', { name: '턴에서 관측한 생성 요청' })
+    const observedRequest = within(confirmed).getByRole('region', { name: '이 답변을 생성한 요청' })
     expect(within(observedRequest).getByText('기록 시각').querySelector('time')?.dateTime)
       .toBe(new Date(1_800_000_175 * 1000).toISOString())
     const requestSummary = within(observedRequest).getByText('요청 기록', { selector: 'summary' })
@@ -6423,7 +6603,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       new Date(1_800_000_200 * 1000).toISOString(),
       new Date(1_800_000_175 * 1000).toISOString(),
     ])
-    expect(observedTurns).toEqual(['trace#1', 'trace#0', 'trace#2'])
+    expect(observedTurns).toEqual(['trace#1', 'trace#0'])
+    expect(observedReplyIds).toEqual(['same-turn', 'new'])
     expect(readParts).toEqual([])
     expect(readFormationOrigins).toEqual([])
     expect(within(confirmed).queryByRole('list', { name: '저장된 입력 순서' })).toBeNull()
@@ -6444,7 +6625,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(userDetails?.querySelector('summary')?.textContent).toContain('사용자 메시지')
     await within(automaticDetails!).findByText(automaticContext)
     expect(document.activeElement).toBe(automaticDetails?.querySelector('summary'))
-    expect(readParts).toEqual([{ turnRef: 'trace#2', index: 1 }])
+    expect(readParts).toEqual([{ replyId: 'new', turnRef: 'trace#2', index: 1 }])
     expect(details?.open).toBe(false)
     expect(userDetails?.open).toBe(false)
     expect(within(automaticDetails!).queryByRole('button', { name: '근거 대화' })).toBeNull()
@@ -6456,7 +6637,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const raw = details!.querySelector<HTMLDetailsElement>('.kpt-input-original')
     expect(raw?.open).toBe(false)
     expect(raw?.querySelector('pre')?.textContent).toBe(text)
-    expect(readParts).toEqual([{ turnRef: 'trace#2', index: 1 }, { turnRef: 'trace#2', index: 0 }])
+    expect(readParts).toEqual([{ replyId: 'new', turnRef: 'trace#2', index: 1 }, { replyId: 'new', turnRef: 'trace#2', index: 0 }])
 
     fireEvent.keyDown(pane.querySelector('h2')!, { key: 'Escape' })
     expect(chat.queryByTestId('keeper-reply-evidence')).toBeNull()
@@ -6468,6 +6649,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.click(await within(reopenedPart!).findByRole('button', { name: '형성 기록' }))
     fireEvent.click(await within(reopenedPart!).findByRole('button', { name: '근거 대화' }))
     expect(readFormationOrigins).toEqual(['automatic_digest', null])
+    expect(readFormationReplyIds).toEqual(['new', 'new'])
     const context = await chat.findByRole('tab', { name: 'Context' })
     expect(context.getAttribute('aria-selected')).toBe('true')
     expect(chat.queryByTestId('keeper-reply-evidence')).toBeNull()

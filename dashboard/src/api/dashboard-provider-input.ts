@@ -53,12 +53,16 @@ export type ProviderInputSnapshot = {
   capturedAt: number
   wire: ProviderInputWire
   parts: ProviderInputPart[]
-  // The server supplies this only when the prepared request is bound to the delivered answer.
+  // The server supplies this when the captured request produced the turn's reply.
   replyRequest: { nodeId: string } | null
   // Null means the capture did not prove which automatic memories were used.
   automaticMemoryDigest: AutomaticMemoryDigest | null
   automaticWorldRecall: AutomaticWorldRecall | null
 }
+
+export type ReplyEvidence =
+  | { readonly status: 'captured'; readonly turnRef: string; readonly snapshot: ProviderInputSnapshot }
+  | { readonly status: 'unobserved' | 'storage_failed' | 'legacy' | 'capture_unavailable'; readonly turnRef: string | null }
 
 function hasExactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
   const actual = Object.keys(value).sort()
@@ -339,6 +343,39 @@ export function decodeProviderInputPart(raw: unknown, expected: ExpectedProvider
 
 export function decodeReplyProviderInputPart(raw: unknown, expected: ExpectedProviderInputPart): ReplyProviderInputPart | null {
   return decodePartResponse(raw, expected, true)
+}
+
+export function decodeKeeperReplyEvidence(raw: unknown, keeper: string, replyId: string): ReplyEvidence | null {
+  if (!isRecord(raw) || raw.schema !== 'masc.keeper-reply-evidence.v1'
+    || raw.keeper !== keeper || raw.reply_id !== replyId) return null
+  const turnRef = raw.turn_ref === null ? null : nonEmptyString(raw.turn_ref)
+  if (turnRef === null && raw.turn_ref !== null) return null
+  const keys = ['schema', 'keeper', 'reply_id', 'turn_ref', 'status']
+  switch (raw.status) {
+    case 'captured': {
+      if (turnRef === null || !hasExactKeys(raw, [...keys, 'manifest'])) return null
+      const snapshot = decodeProviderInputSnapshot(raw.manifest)
+      return snapshot?.keeper === keeper && snapshot.turnRef === turnRef && snapshot.replyRequest !== null
+        ? { status: 'captured', turnRef, snapshot } : null
+    }
+    case 'unobserved':
+    case 'storage_failed':
+    case 'legacy':
+    case 'capture_unavailable':
+      return hasExactKeys(raw, keys) ? { status: raw.status, turnRef } : null
+    default:
+      return null
+  }
+}
+
+export function decodeKeeperReplyEvidencePart(
+  raw: unknown,
+  expected: ExpectedProviderInputPart & { readonly replyId: string },
+): ReplyProviderInputPart | null {
+  if (!isRecord(raw) || !hasExactKeys(raw, ['schema', 'keeper', 'reply_id', 'turn_ref', 'content'])
+    || raw.schema !== 'masc.keeper-reply-evidence-part.v1' || raw.keeper !== expected.keeper
+    || raw.reply_id !== expected.replyId || raw.turn_ref !== expected.turnRef) return null
+  return decodeReplyProviderInputPart(raw.content, expected)
 }
 
 export function keeperProviderInputManifestPath(keeper: string, turnRef: string): string {

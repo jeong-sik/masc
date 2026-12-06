@@ -129,6 +129,16 @@ export function buildPaletteCommands(session: AuthSession, musicInstalled = fals
       run: () => navigate(ROUTE.accountMembers),
     },
     {
+      id: 'account:permission-sets',
+      label: 'Account: Permission Sets',
+      category: 'Account',
+      keywords: ['account', 'permission', 'permission set', 'boundary', 'rbac', '권한 묶음'],
+      group: 'Account',
+      subtitle: adminLocked ? `${ROUTE.accountPermissionSets} · Admin only` : ROUTE.accountPermissionSets,
+      locked: adminLocked,
+      run: () => navigate(ROUTE.accountPermissionSets),
+    },
+    {
       id: 'account:invites',
       label: 'Account: Invitations',
       category: 'Account',

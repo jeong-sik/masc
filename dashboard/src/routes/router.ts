@@ -224,6 +224,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
       { id: 'profile', label: 'Profile', path: ROUTE.accountProfile, access: 'public', defaultProvenance: 'SYNCED' },
       { id: 'pats', label: 'Tokens', path: ROUTE.accountPats, access: 'member', defaultProvenance: 'SYNCED' },
       { id: 'members', label: 'Members', path: ROUTE.accountMembers, access: 'admin', defaultProvenance: 'SYNCED' },
+      { id: 'permission-sets', label: 'Permission Sets', path: ROUTE.accountPermissionSets, access: 'admin', defaultProvenance: 'SYNCED' },
       { id: 'invites', label: 'Invites', path: ROUTE.accountInvites, access: 'admin', defaultProvenance: 'SYNCED' },
       { id: 'allowlist', label: 'Allowlist', path: ROUTE.accountAllowlist, access: 'admin', defaultProvenance: 'SYNCED' },
     ],
@@ -271,6 +272,7 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'account-profile', workspace: 'account', subroute: 'profile', path: ROUTE.accountProfile, label: 'Account: Profile, Sessions & Workspaces', keywords: ['account', 'profile', 'login', 'logout', 'workspace', 'bearer', '계정'], access: 'public', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'account-pats', workspace: 'account', subroute: 'pats', path: ROUTE.accountPats, label: 'Account: Personal Access Tokens (PATs)', keywords: ['account', 'pat', 'token', 'mcp', '토큰'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'account-members', workspace: 'account', subroute: 'members', path: ROUTE.accountMembers, label: 'Account: Members & Admin Lifecycle', keywords: ['account', 'member', 'admin', 'disable', 'revoke', '구성원'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+  { id: 'account-permission-sets', workspace: 'account', subroute: 'permission-sets', path: ROUTE.accountPermissionSets, label: 'Account: Permission Sets', keywords: ['account', 'permission', 'permission set', 'boundary', 'rbac', '권한 묶음'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'account-invites', workspace: 'account', subroute: 'invites', path: ROUTE.accountInvites, label: 'Account: Invitations', keywords: ['account', 'invite', '초대'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'account-allowlist', workspace: 'account', subroute: 'allowlist', path: ROUTE.accountAllowlist, label: 'Account: Sign-In Allowlist', keywords: ['account', 'allowlist', 'google', 'github', '허용 목록'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
 ])

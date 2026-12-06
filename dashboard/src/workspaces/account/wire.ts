@@ -557,3 +557,284 @@ export function registerAllowlist(
 export function removeAllowlist(id: string, fetchImpl?: typeof fetch): Promise<Result<null, ApiError>> {
   return apiMutate<null>('DELETE', `/api/v1/auth/allowlist/${encodeURIComponent(id)}`, undefined, { fetchImpl })
 }
+
+// ── Permission Sets & Member Attachments (Admin-only, RFC #57350 L2/L6) ─
+
+/** Canonical `Masc_domain.permission_to_string` labels in `all_of_permission` order. */
+export const ALL_PERMISSION_NAMES = [
+  'CanInit',
+  'CanReset',
+  'CanReadState',
+  'CanAddTask',
+  'CanClaimTask',
+  'CanCompleteTask',
+  'CanBroadcast',
+  'CanVote',
+  'CanAdmin',
+  'CanPlayMachine',
+] as const
+
+export type PermissionName = (typeof ALL_PERMISSION_NAMES)[number]
+
+/** Permissions held by the Member (`Worker`) role (`Types_auth.permissions_for_role`). */
+export const MEMBER_PERMISSION_NAMES: readonly PermissionName[] = [
+  'CanReadState',
+  'CanAddTask',
+  'CanClaimTask',
+  'CanCompleteTask',
+  'CanBroadcast',
+  'CanVote',
+  'CanPlayMachine',
+]
+
+/** Canonical `Authz_types.Effect.to_string` labels in strictly ascending byte order. */
+export const ALL_EFFECT_NAMES = [
+  'admin_disable_block',
+  'invoke_model',
+  'manage_machine_shared',
+  'manage_operator_keeper',
+  'manage_own_grant',
+  'manage_own_keeper',
+  'manage_own_provider',
+  'manage_own_runtime',
+  'read_audit_metadata',
+  'read_state',
+  'use_tool',
+] as const
+
+export type EffectName = (typeof ALL_EFFECT_NAMES)[number]
+
+const PERMISSION_ORDER: ReadonlyMap<string, number> = new Map(
+  ALL_PERMISSION_NAMES.map((name, index) => [name, index]),
+)
+
+const KNOWN_EFFECTS: ReadonlySet<string> = new Set(ALL_EFFECT_NAMES)
+
+export const SAFE_AUTHZ_ID_RE = /^[A-Za-z0-9._:-]{1,255}$/
+
+export interface PermissionSetScope {
+  readonly runtimes: PatReach
+  readonly allowedEffects: PatReach
+}
+
+export interface PermissionSetRecord {
+  readonly id: string
+  readonly name: string
+  readonly permissions: readonly string[]
+  readonly scope: PermissionSetScope
+  readonly holders: readonly string[]
+  readonly createdAtMs: number
+  readonly revisedAtMs: number
+}
+
+export interface PermissionSetDraft {
+  readonly name: string
+  readonly permissions: readonly string[]
+  readonly runtimes: PatReach
+  readonly allowedEffects: PatReach
+}
+
+export interface PermissionSetWirePayload {
+  readonly name: string
+  readonly permissions: readonly PermissionName[]
+  readonly scope: {
+    readonly runtimes: PatReach
+    readonly allowed_effects: PatReach
+  }
+}
+
+function hasAsciiControlChar(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i)
+    if (code < 0x20 || code === 0x7f) return true
+  }
+  return false
+}
+
+function sortUniqueAscii(items: readonly string[]): readonly string[] {
+  return [...new Set(items)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+}
+
+/**
+ * Validates and canonicalizes a draft into the exact key order expected by
+ * `lib/auth/login_permission_set_routes.mli`:
+ * `{"name": ..., "permissions": [...], "scope": {"runtimes": ..., "allowed_effects": ...}}`.
+ * Per RFC §8 Q4, `channels` is never emitted.
+ */
+export function serializePermissionSetDraft(draft: PermissionSetDraft): PermissionSetWirePayload {
+  const name = draft.name.trim()
+  if (name.length === 0) throw new Error('권한 묶음 이름을 입력해 주세요.')
+  if (hasAsciiControlChar(name)) throw new Error('권한 묶음 이름에는 제어 문자를 넣을 수 없어요.')
+
+  const seenPerms = new Set<PermissionName>()
+  for (const raw of draft.permissions) {
+    if (!PERMISSION_ORDER.has(raw)) throw new Error(`알 수 없는 권한 이름이에요: ${raw}`)
+    seenPerms.add(raw as PermissionName)
+  }
+  const permissions = [...seenPerms].sort(
+    (a, b) => (PERMISSION_ORDER.get(a) ?? 0) - (PERMISSION_ORDER.get(b) ?? 0),
+  )
+
+  let runtimes: PatReach
+  if (draft.runtimes === 'all') {
+    runtimes = 'all'
+  } else {
+    const cleaned = draft.runtimes.map((item) => item.trim()).filter((item) => item.length > 0)
+    for (const id of cleaned) {
+      if (id === '.' || id === '..' || !SAFE_AUTHZ_ID_RE.test(id)) {
+        throw new Error(`유효하지 않은 Runtime ID예요: ${id}`)
+      }
+    }
+    runtimes = sortUniqueAscii(cleaned)
+  }
+
+  let allowedEffects: PatReach
+  if (draft.allowedEffects === 'all') {
+    allowedEffects = 'all'
+  } else {
+    for (const effect of draft.allowedEffects) {
+      if (!KNOWN_EFFECTS.has(effect)) {
+        throw new Error(`알 수 없는 Effect예요: ${effect}`)
+      }
+    }
+    allowedEffects = sortUniqueAscii(draft.allowedEffects)
+  }
+
+  return {
+    name,
+    permissions,
+    scope: {
+      runtimes,
+      allowed_effects: allowedEffects,
+    },
+  }
+}
+
+function decodeStringList(raw: unknown, what: string): readonly string[] {
+  if (!Array.isArray(raw)) throw new Error(`Invalid permission set ${what}`)
+  const out: string[] = []
+  for (const item of raw) {
+    const text = nonEmptyString(item)
+    if (!text) throw new Error(`Invalid permission set ${what} entry`)
+    out.push(text)
+  }
+  return out
+}
+
+export function decodePermissionSetsList(raw: unknown): readonly PermissionSetRecord[] {
+  if (!isRecord(raw) || !Array.isArray(raw.permission_sets)) {
+    throw new Error('Invalid permission sets payload')
+  }
+  const seen = new Set<string>()
+  const out: PermissionSetRecord[] = []
+  for (const row of raw.permission_sets) {
+    if (!isRecord(row) || !isRecord(row.scope)) {
+      throw new Error('Invalid permission set row')
+    }
+    if ('channels' in row.scope) {
+      throw new Error('Unexpected channels field in permission set scope')
+    }
+    const id = nonEmptyString(row.permission_set_id)
+    const name = nonEmptyString(row.name)
+    const createdAtMs = safeTimestampMs(row.created_at_ms)
+    const revisedAtMs = safeTimestampMs(row.revised_at_ms)
+    if (!id || !name || createdAtMs === null || revisedAtMs === null) {
+      throw new Error('Invalid permission set metadata')
+    }
+    if (seen.has(id)) throw new Error(`Duplicate permission_set_id: ${id}`)
+    seen.add(id)
+    out.push({
+      id,
+      name,
+      permissions: decodeStringList(row.permissions, 'permissions'),
+      scope: {
+        runtimes: decodeReach(row.scope.runtimes),
+        allowedEffects: decodeReach(row.scope.allowed_effects),
+      },
+      holders: decodeStringList(row.holders, 'holders'),
+      createdAtMs,
+      revisedAtMs,
+    })
+  }
+  return out
+}
+
+export function decodeCreatedPermissionSet(raw: unknown): string {
+  if (!isRecord(raw)) throw new Error('Invalid created permission set payload')
+  const id = nonEmptyString(raw.permission_set_id)
+  if (!id) throw new Error('Created permission set missing permission_set_id')
+  return id
+}
+
+export function listPermissionSets(
+  fetchImpl?: typeof fetch,
+  signal?: AbortSignal,
+): Promise<Result<readonly PermissionSetRecord[], ApiError>> {
+  return apiGet<readonly PermissionSetRecord[]>('/api/v1/auth/permission-sets', {
+    fetchImpl,
+    signal,
+    decode: decodePermissionSetsList,
+  })
+}
+
+export function createPermissionSet(
+  draft: PermissionSetDraft,
+  fetchImpl?: typeof fetch,
+): Promise<Result<string, ApiError>> {
+  return apiMutate<string>(
+    'POST',
+    '/api/v1/auth/permission-sets',
+    serializePermissionSetDraft(draft),
+    { fetchImpl, decode: decodeCreatedPermissionSet },
+  )
+}
+
+export function revisePermissionSet(
+  id: string,
+  draft: PermissionSetDraft,
+  fetchImpl?: typeof fetch,
+): Promise<Result<null, ApiError>> {
+  return apiMutate<null>(
+    'PUT',
+    `/api/v1/auth/permission-sets/${encodeURIComponent(id)}`,
+    serializePermissionSetDraft(draft),
+    { fetchImpl },
+  )
+}
+
+export function deletePermissionSet(
+  id: string,
+  fetchImpl?: typeof fetch,
+): Promise<Result<null, ApiError>> {
+  return apiMutate<null>(
+    'DELETE',
+    `/api/v1/auth/permission-sets/${encodeURIComponent(id)}`,
+    undefined,
+    { fetchImpl },
+  )
+}
+
+export function attachMemberPermissionSet(
+  userId: string,
+  permissionSetId: string,
+  fetchImpl?: typeof fetch,
+): Promise<Result<null, ApiError>> {
+  return apiMutate<null>(
+    'POST',
+    `/api/v1/auth/members/${encodeURIComponent(userId)}/permission-set`,
+    { permission_set_id: permissionSetId },
+    { fetchImpl },
+  )
+}
+
+export function detachMemberPermissionSet(
+  userId: string,
+  fetchImpl?: typeof fetch,
+): Promise<Result<null, ApiError>> {
+  return apiMutate<null>(
+    'DELETE',
+    `/api/v1/auth/members/${encodeURIComponent(userId)}/permission-set`,
+    undefined,
+    { fetchImpl },
+  )
+}

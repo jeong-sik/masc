@@ -4520,6 +4520,23 @@
  (name runtest)
  (deps (alias runtest-test_install_local_build_pele)))
 
+; A local install refreshes the Music companion its prefix already holds, and
+; the workspace's music-studio declaration with it (#57537). The suite
+; borrows the build fixtures of test_install_local_build.py.
+(rule
+ (alias runtest-test_install_local_build_alphatex)
+ (deps
+  test_install_local_build_alphatex.py
+  test_install_local_build.py
+  ../scripts/install-local-build.sh
+  ../scripts/lib/install-dashboard-beside-binary.sh)
+ (action
+  (run python3 %{dep:test_install_local_build_alphatex.py})))
+
+(alias
+ (name runtest)
+ (deps (alias runtest-test_install_local_build_alphatex)))
+
 ; The dashboard step of a local install puts the bundle beside the binaries,
 ; so every workspace a prefix serves reads the bundle of the same install
 ; (#55405). The suite also runs the installer from a fixture checkout.

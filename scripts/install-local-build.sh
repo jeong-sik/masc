@@ -65,6 +65,13 @@
 # scripts/install-pele.sh. A prefix with none is given none, because Pele needs
 # Node.js 22 and pnpm. A failed Pele install is a warning, not a failed install.
 #
+# Music Studio's companion goes with masc the same way (#57537). A prefix that
+# holds masc-alphatex gets this checkout's tools/alphatex through
+# scripts/install-alphatex.sh, and the music-studio declaration of the
+# workspace it installs for is refreshed with it. A prefix with none is given
+# none. A failed companion install or declaration refresh is a warning, not a
+# failed install.
+#
 # Usage: scripts/install-local-build.sh [--prefix DIR]
 #                                       [--from REF]
 #                                       [--skip-build] [--build-dir DIR] [--base-path DIR]
@@ -842,6 +849,42 @@ else
   echo "install-local-build: no Pele in $prefix; none installed (scripts/install-pele.sh installs it)"
 fi
 step_done Pele
+
+# Music Studio runs the masc-alphatex that PATH finds, a bundle of
+# tools/alphatex that scripts/install-alphatex.sh builds apart from masc. An
+# install that replaced masc and kept an older bundle ran the old music code
+# with no sign of it (#57537). A link whose bundle is gone still names an
+# install to refresh. The step never fails the install: the binaries are in
+# place by now. A running server uses the new bundle from its next Music
+# request, before masc restart.
+#
+# The workspace's music-studio declaration names one bundle, and the server
+# hides Studio while it names another. So the declaration of the workspace
+# this install resolved follows whatever bundle the link names afterwards,
+# even when the bundle install stopped after it moved the link. A workspace
+# without a declaration is given none. The bundle install runs without
+# MASC_BASE_PATH: it would refresh that workspace's declaration, and when the
+# resolved workspace does not exist yet, that variable may name another one.
+if [ -L "$prefix/masc-alphatex" ] || [ -e "$prefix/masc-alphatex" ]; then
+  alphatex_status=0
+  env -u MASC_BASE_PATH sh "$repo/scripts/install-alphatex.sh" --prefix "$prefix" || alphatex_status=$?
+  if [ "$alphatex_status" -eq 0 ]; then
+    echo "install-local-build: refreshed masc-alphatex in $prefix from $repo/tools/alphatex"
+  else
+    echo "install-local-build: WARN the refresh of masc-alphatex in $prefix did not finish: scripts/install-alphatex.sh exited with status $alphatex_status; run it again once the cause above is fixed" >&2
+  fi
+  if [ "$workspace_kind" = directory ] && [ -d "$workspace_root/.masc" ]; then
+    lane_status=0
+    python3 "$repo/scripts/install-music-studio-lane.py" --base-path "$workspace_root" \
+      --companion "$prefix/masc-alphatex" --update-existing || lane_status=$?
+    if [ "$lane_status" -ne 0 ]; then
+      echo "install-local-build: WARN the music-studio declaration of $workspace_root was not refreshed: scripts/install-music-studio-lane.py exited with status $lane_status; Studio stays hidden until it names the bundle masc-alphatex links to" >&2
+    fi
+  fi
+else
+  echo "install-local-build: no masc-alphatex in $prefix; none installed (scripts/install-alphatex.sh installs it)"
+fi
+step_done "Music companion"
 
 # The masc just installed writes the browser Add-on package it carries into
 # the workspace and declares it when the workspace has none, so the server

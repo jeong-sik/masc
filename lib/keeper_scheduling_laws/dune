@@ -1,0 +1,10 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted laws for Keeper slot alternation and
+;; retained tool-result carrier switching
+;; (proofs/keeper_scheduling/KeeperSchedulingLaws.v).
+
+(library
+ (name masc_keeper_scheduling_laws)
+ (public_name masc.keeper_scheduling_laws)
+ (wrapped false))

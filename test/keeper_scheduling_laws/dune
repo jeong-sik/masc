@@ -1,0 +1,6 @@
+; Standalone alcotest for the Rocq-extracted Keeper slot alternation and
+; retained-result carrier switching laws ([Keeper_scheduling_laws]).
+
+(test
+ (name test_keeper_scheduling_laws)
+ (libraries alcotest masc.keeper_scheduling_laws))

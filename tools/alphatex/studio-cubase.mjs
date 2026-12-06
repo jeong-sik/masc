@@ -166,6 +166,9 @@ function eventSummary(doc, event, index, at = event.start) {
     return { ...base, end_tick: round(tickAtSeconds(doc.tempo, start + event.length * period)),
       name: event.name || event.clip.name, clip: event.clip.name, file: event.clip.file, offset_s: round(event.offset * period),
       ...(event.volume === undefined ? {} : { volume_db: decibels(event.volume), fade_in_s: fade(event.fadeIn), fade_out_s: fade(event.fadeOut) }),
+      // The earlier event of its list it crossfades from: both sound where
+      // they overlap.
+      ...(event.crossfadeFrom === undefined ? {} : { crossfade_from: event.crossfadeFrom }),
       color: color(doc, event.colorIndex) }
   }
   const end = { end_tick: round(at + event.length) }

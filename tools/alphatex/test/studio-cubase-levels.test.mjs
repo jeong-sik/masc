@@ -148,6 +148,33 @@ test('a part on top covers its whole window, also where no event of it plays, an
     [[[-18.1, null], []], [[-6, -6], []], [['unread', 'unread'], [{ part: 'Takes', status: 'details' }]]])
 })
 
+test('two events joined by a crossfade both sound where they overlap, added as if in phase', async t => {
+  // The loud take fades out over its second half while the quiet one, on
+  // top, fades in over the same half second.
+  const joined = crossfade => (w, clip) => {
+    let first
+    w.track('MAudioTrackEvent', 'Takes', [
+      () => { first = w.audio(0, second, 0, clip(w, 'loud.wav'), { fadeOut: [[0, 1], [half, 0]] }) },
+      () => w.audio(480, second, 0, clip(w, 'quiet.wav'), { fadeIn: [[0, 0], [half, 1]], ...(crossfade ? { previous: () => first } : {}) }),
+    ])
+  }
+  const { root, id } = await project(t, [joined(true), joined(false)])
+  const [both, top] = await Promise.all([0, 1].map(track => levels(root, id, track, 0, 1440, 3)))
+  // In the middle column the peaks add at the gains their blocks' peak
+  // frames get: 0.5 at 0.976 of the fade-out and 0.125 at 0.981 of the
+  // fade-in make 0.611, -4.3 dB. Without the crossfade the quiet take, on
+  // top, plays alone there: 0.125 at 0.981 is -18.2 dB.
+  assert.deepEqual(both.columns.map(c => [c.peak_db, c.crossfade]), [[-6, undefined], [-4.3, true], [-18.1, undefined]])
+  assert.deepEqual(peaks(top), [-6, -18.2, -18.1])
+  // Their RMS adds as amplitudes: 0.289 and 0.072 over a linear fade make
+  // -8.9 dB, where energies added would give -10.5.
+  assert.equal(both.columns[1].rms_db, -8.9)
+  // Read from where the loud take is never on top, it is still read for
+  // the crossfade.
+  const late = await levels(root, id, 0, 480, 1440, 2)
+  assert.deepEqual([peaks(late), late.unread], [[-4.3, -18.1], []])
+})
+
 test('an audio part plays its events only within its window, and a muted part or event in it plays none', async t => {
   const part = (w, clip, muted, innerMuted = false) => () => w.a.object('MAudioPartEvent', () => {
     w.place(960, 480, 0, muted ? 2 : 0)

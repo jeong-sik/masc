@@ -49,8 +49,14 @@ for (const width of [4, 8]) {
         () => w.a.ref(inner),
       ]
     }))
-    assert.deepEqual(result.tracks[0].events.map(e => [e.start, e.name]), [[0, 'First'], [960, 'Second']])
+    assert.deepEqual(result.tracks[0].events.map(e => [e.start, e.name, e.crossfadeFrom]), [[0, 'First', undefined], [960, 'Second', 0]])
     assert.equal(result.timelineComplete, true)
+    // A crossfade that names no earlier event of its list is not followed,
+    // and the list is read in part.
+    const self = song(width, {}, audioTrack(w => [
+      () => w.audio(0, second, 0, () => w.clip('A', 'a.wav'), { previous: () => w.a.open.at(-1) }),
+    ]))
+    assert.deepEqual([self.tracks[0].events.map(e => e.crossfadeFrom), self.timelineComplete], [[undefined], false])
   })
 
   test('places an audio event whose details cannot be read, and reports the timeline partial' + bits, () => {

@@ -20,6 +20,9 @@ const unreadable = message => { throw new UnreadableLayout(message) }
 const f64 = body => body.view.getFloat64(body.take(8))
 
 const colorTag = 'braF'
+// On the later of two events joined by a crossfade: a reference to the
+// earlier one.
+const crossfadeFromTag = 'vPFC'
 const eventColorsTag = 'oCvE'
 // Bit 1 of the flag word in front of an event's place marks it muted.
 export const mutedFlag = 0x2
@@ -72,7 +75,7 @@ function attributes(body, next, width, claim) {
       else if (writesObject(body, width)) {
         value = next(body)
         claim(token + width, value.body.pos)
-      } else body.take(width)
+      } else value = { reference: Number(body.number(width)) }
     }
     found.set(tag, value)
   }
@@ -136,7 +139,10 @@ export function audioEventDetails(object, next, width, claim) {
   if (body.pos !== body.end || !(volume >= 0) || !Number.isFinite(volume)) unreadable('Invalid Cubase audio event')
   const color = found.get(colorTag)
   if (color !== undefined && (typeof color !== 'bigint' || color < 0n || color > 0xffffn)) unreadable('Invalid Cubase event color')
-  return { name, volume, fadeIn, fadeOut, layer, ...(color === undefined ? {} : { colorIndex: Number(color) }) }
+  const from = found.get(crossfadeFromTag)
+  if (from !== undefined && typeof from?.reference !== 'number') unreadable('Invalid Cubase crossfade')
+  return { details: { name, volume, fadeIn, fadeOut, layer, ...(color === undefined ? {} : { colorIndex: Number(color) }) },
+    crossfadeFrom: from?.reference }
 }
 
 // A track's color: an attribute after the track's name-bearing node, as an

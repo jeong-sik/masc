@@ -169,7 +169,10 @@ export function readArrangement(archive, width) {
     return body.u32()
   }
 
-  // The events a list holds, and whether all of them were read.
+  // The events a list holds, and whether all of them were read. An audio
+  // event joined to an earlier one by a crossfade names it by its place in
+  // the list; one whose partner is not an earlier event of the list leaves
+  // the list read in part.
   function timedEvents(body, accept) {
     const count = listHead(body), events = []
     let whole = true
@@ -183,6 +186,12 @@ export function readArrangement(archive, width) {
       } catch (error) { partial(error); whole = false }
     }
     if (body.pos !== body.end) whole = false
+    events.forEach((event, i) => {
+      if (!crossfades.has(event)) return
+      const from = events.findIndex(other => positions.get(other) === crossfades.get(event))
+      if (from >= 0 && from < i) event.crossfadeFrom = from
+      else whole = false
+    })
     if (!whole) result.timelineComplete = false
     return { events, whole }
   }
@@ -212,11 +221,17 @@ export function readArrangement(archive, width) {
 
   // An event whose details after the clip cannot be read is still placed,
   // with its layer unknown.
+  // Where each audio event was read, as a reference names it, and the
+  // reference a crossfade's later event holds to the earlier one.
+  const positions = new Map(), crossfades = new Map()
   function audioEvent(object) {
     if (object.name !== 'MAudioEvent') return null
     const event = { type: 'audio', ...placement(object.body), clip: clip(next(object.body)), layer: null }
+    positions.set(event, object.at - origin)
     try {
-      Object.assign(event, audioEventDetails(object, next, width, claimDetails))
+      const { details, crossfadeFrom } = audioEventDetails(object, next, width, claimDetails)
+      Object.assign(event, details)
+      if (crossfadeFrom !== undefined) crossfades.set(event, crossfadeFrom)
       if (event.colorIndex !== undefined) highestColor = Math.max(highestColor, event.colorIndex)
     } catch (error) { partial(error) }
     return event

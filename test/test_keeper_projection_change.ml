@@ -434,7 +434,8 @@ let snapshot_parts ?(tools = fixture_tools) messages =
   in
   let message_part (message : Agent_core.Types.message) =
     let bytes, sha256 = sized (Snapshot.message_payload message) in
-    ( Snapshot.Message { role = Agent_core.Types.role_to_string message.role }
+    ( Snapshot.Message
+        { role = Agent_core.Types.role_to_string message.role; origin = Some message.origin }
     , bytes
     , sha256 )
   in
@@ -494,8 +495,8 @@ let test_snapshot_parts_digest_as_their_request () =
     List.map
       (fun (part : Snapshot.part) ->
          match part.part_kind with
-         | Snapshot.Message _ ->
-           { part with Snapshot.part_kind = Snapshot.Message { role = "narrator" } }
+         | Snapshot.Message { origin; role = _ } ->
+           { part with Snapshot.part_kind = Snapshot.Message { role = "narrator"; origin } }
          | Snapshot.System_prompt | Snapshot.Tool_schema _ -> part)
       (snapshot_parts previous)
   in

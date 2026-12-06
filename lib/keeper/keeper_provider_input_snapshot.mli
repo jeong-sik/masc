@@ -23,6 +23,8 @@ type artifact =
 type message =
   { msg_index : int
   ; msg_role : string
+  ; msg_origin : Agent_core.Types.message_origin option
+    (** [None] when the capture recorded only the role. *)
   ; msg_artifact : artifact
   ; msg_media : (string * Agent_core.History.stored) list
     (** The [Stored] media the message blob names, with their media types.
@@ -99,10 +101,14 @@ type t =
 
 (** One retained part of a request. Parts are listed in the order the request
     carries them: the system prompt, the messages, the tool schemas.
-    [part_index] is the position in that order. *)
+    [part_index] is the position in that order. A message has [origin = None]
+    when its capture recorded only the role. *)
 type part_kind =
   | System_prompt
-  | Message of { role : string }
+  | Message of
+      { role : string
+      ; origin : Agent_core.Types.message_origin option
+      }
   | Tool_schema of { name : string }
 
 type part =
@@ -218,10 +224,19 @@ val of_json : Yojson.Safe.t -> (t, string) result
 
 val manifest_schema : string
 val part_schema : string
-val manifest_to_json : ?include_reply_evidence:bool -> manifest -> Yojson.Safe.t
-(** The existing manifest shape is the default. Clients that understand exact
-    reply input may opt into the additional [reply_request] field. *)
-val part_content_to_json : ?memory_search_tool_use_id:string -> part_content -> Yojson.Safe.t
+val manifest_to_json
+  :  ?include_reply_evidence:bool
+  -> ?include_message_origin:bool
+  -> manifest
+  -> Yojson.Safe.t
+(** The existing manifest shape is the default. Clients may request reply
+    evidence and the recorded message origin explicitly. *)
+
+val part_content_to_json
+  :  ?memory_search_tool_use_id:string
+  -> ?include_message_origin:bool
+  -> part_content
+  -> Yojson.Safe.t
 
 (** {1 Payloads} *)
 

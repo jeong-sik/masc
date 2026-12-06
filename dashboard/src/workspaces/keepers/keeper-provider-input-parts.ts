@@ -1,6 +1,6 @@
 import { html } from 'htm/preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
-import type { ProviderInputPart, ProviderInputSnapshot, ReplyProviderInputPart } from '../../api/dashboard-provider-input'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import type { ProviderInputMessageOrigin, ProviderInputPart, ProviderInputSnapshot, ReplyProviderInputPart } from '../../api/dashboard-provider-input'
 import { fetchKeeperProviderInputPartApi, fetchKeeperReplyEvidencePartApi } from './keepers-api'
 import { KeeperInputPartContent } from './keeper-input-part-content'
 
@@ -8,6 +8,15 @@ type PartText =
   | { readonly kind: 'loading' }
   | ({ readonly kind: 'text' } & ReplyProviderInputPart)
   | { readonly kind: 'failed'; readonly why: string }
+
+export const RUNTIME_CONTEXT_LABELS: Record<Exclude<ProviderInputMessageOrigin, 'conversation'>, string> = {
+  system_context: '시스템 컨텍스트',
+  historical_system_context: '이전 시스템 컨텍스트',
+  recovery_instruction: '복구 지시',
+  tool_result_followup: '도구 실행 후속 지시',
+  agent_instruction: '에이전트 지시',
+  outside_context: '대화 외부 컨텍스트',
+}
 
 function PartReadStatus({ state, onRead }: { readonly state: PartText | undefined; readonly onRead: () => void }) {
   if (state?.kind === 'loading') return html`<p class="kpt-note" role="status">불러오는 중…</p>`
@@ -46,10 +55,11 @@ function partLabel(part: ProviderInputPart): string {
     case 'tool_schema':
       return `도구 정의 · ${part.name}`
     case 'message':
+      if (part.origin !== undefined && part.origin !== 'conversation') return RUNTIME_CONTEXT_LABELS[part.origin]
       switch (part.role) {
         case 'system': return '시스템 메시지'
         case 'developer': return '개발자 메시지'
-        case 'user': return '사용자 역할 메시지'
+        case 'user': return part.origin === 'conversation' ? '사용자 대화 입력' : '사용자 역할 메시지'
         case 'assistant': return '모델 메시지'
         case 'tool': return '도구 결과'
         default: return `메시지 · ${part.role}`
@@ -57,14 +67,16 @@ function partLabel(part: ProviderInputPart): string {
   }
 }
 
-export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, replyId, onOpenSourceTurn, onOpenMemory }: {
+export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, replyId, onOpenSourceTurn, onOpenMemory, focusedIndex }: {
   readonly snapshot: ProviderInputSnapshot
   readonly showReplyEvidence?: boolean
   readonly replyId?: string
   readonly onOpenSourceTurn?: (turnRef: string) => void
   readonly onOpenMemory?: (index: number) => void
+  readonly focusedIndex?: number
 }) {
   const inFlight = useRef(new Map<number, AbortController>())
+  const focusedSummary = useRef<HTMLElement>(null)
   const [texts, setTexts] = useState<ReadonlyMap<number, PartText>>(new Map())
   const [openPartIndices, setOpenPartIndices] = useState<ReadonlySet<number>>(new Set())
   const capturedReply = showReplyEvidence && snapshot.replyRequest !== null
@@ -75,6 +87,13 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
   useEffect(() => () => {
     for (const controller of inFlight.current.values()) controller.abort()
   }, [])
+  const focusedText = focusedIndex === undefined ? undefined : texts.get(focusedIndex)
+  useLayoutEffect(() => {
+    const summary = focusedSummary.current
+    if (focusedText?.kind === 'text' && summary !== null && summary === document.activeElement) {
+      summary.scrollIntoView?.({ block: 'start', behavior: 'instant' })
+    }
+  }, [focusedText])
 
   const loadPart = async (part: ProviderInputPart) => {
     if (inFlight.current.has(part.index) || texts.get(part.index)?.kind === 'text') return
@@ -122,7 +141,7 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
                 if (open && !includesAutomaticWorld) readPart()
               }}
             >
-              <summary class="kpt-provider-part-summary">
+              <summary ref=${part.index === focusedIndex ? focusedSummary : undefined} class="kpt-provider-part-summary">
                 <span class="tnum kpt-provider-part-index" aria-hidden="true">${String(part.index + 1).padStart(2, '0')}</span>
                 <span class="kpt-provider-part-label">
                   ${includesAutomaticWorld ? '월드 메모리가 포함된 시스템 컨텍스트'
@@ -133,6 +152,10 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
                   ${includesAutomaticMemory && html`
                     <span class="kpt-provider-part-memory tnum">${automaticMemory.facts.length}개 · 스냅샷 버전 ${automaticMemory.snapshotRevision}</span>
                   `}
+                  ${!includesAutomaticMemory && !includesAutomaticWorld && part.kind === 'message'
+                    && part.origin !== undefined && part.origin !== 'conversation' && html`
+                      <span class="kpt-provider-part-memory">보관 역할 ${part.role}</span>
+                    `}
                 </span>
                 <span class="tnum kpt-provider-part-size">${part.bytes.toLocaleString('en-US')} B</span>
               </summary>

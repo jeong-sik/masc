@@ -2921,6 +2921,10 @@ export function fetchKeeperProviderInputApi(
   )
 }
 
+const replyMessageOriginHeaders = {
+  accept: 'application/vnd.masc.reply-message-origin+json, application/json',
+}
+
 export function fetchKeeperReplyEvidenceApi(
   keeper: string,
   replyId: string,
@@ -2929,6 +2933,7 @@ export function fetchKeeperReplyEvidenceApi(
   const query = new URLSearchParams({ reply_id: replyId })
   return apiGet(`/api/v1/keepers/${encodeURIComponent(keeper)}/reply-evidence?${query}`, {
     signal,
+    headers: replyMessageOriginHeaders,
     decode: raw => {
       const evidence = decodeKeeperReplyEvidence(raw, keeper, replyId)
       if (evidence === null) throw new Error('the request evidence does not match the selected reply')
@@ -2947,6 +2952,7 @@ export function fetchKeeperReplyEvidencePartApi(
   const query = new URLSearchParams({ reply_id: replyId, index: String(part.index) })
   return apiGet(`/api/v1/keepers/${encodeURIComponent(keeper)}/reply-evidence/part?${query}`, {
     signal,
+    headers: replyMessageOriginHeaders,
     decode: raw => {
       const content = decodeKeeperReplyEvidencePart(raw, { keeper, replyId, turnRef, part })
       if (content === null) throw new Error('the saved input does not match the selected reply')

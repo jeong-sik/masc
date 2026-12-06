@@ -2950,7 +2950,9 @@ details[open] > .kp-sub-summary::before {
   --kp-input-instructions: var(--info);
   --kp-input-private-memory: var(--brass-1);
   --kp-input-world-memory: var(--brass-3);
+  --kp-input-runtime: var(--info-fg);
   --kp-input-user: var(--fg-1);
+  --kp-input-user-role: var(--fg-3);
   --kp-input-assistant: var(--fg-4);
   --kp-input-tool-result: var(--ok);
   --kp-input-tool-schema: var(--stalled);
@@ -3041,24 +3043,26 @@ details[open] > .kp-sub-summary::before {
 [data-kind="instructions"] > .kp-reply-input-mark { background: var(--kp-input-instructions); }
 [data-kind="private-memory"] > .kp-reply-input-mark { background: var(--kp-input-private-memory); }
 [data-kind="world-memory"] > .kp-reply-input-mark { background: var(--kp-input-world-memory); }
+[data-kind="runtime"] > .kp-reply-input-mark { background: var(--kp-input-runtime); }
 [data-kind="user"] > .kp-reply-input-mark { background: var(--kp-input-user); }
+[data-kind="user-role"] > .kp-reply-input-mark { background: var(--kp-input-user-role); }
 [data-kind="assistant"] > .kp-reply-input-mark { background: var(--kp-input-assistant); }
 [data-kind="tool-result"] > .kp-reply-input-mark { background: var(--kp-input-tool-result); }
 [data-kind="tool-schema"] > .kp-reply-input-mark { background: var(--kp-input-tool-schema); }
 
-.kp-reply-input-tool-results {
+.kp-reply-input-positions {
   color: var(--fg-2);
   font-size: var(--fs-12);
 }
 
-.kp-reply-input-tool-results summary {
+.kp-reply-input-positions summary {
   display: list-item;
   align-content: center;
   min-height: 2rem;
   cursor: pointer;
 }
 
-.kp-reply-input-tool-results ul {
+.kp-reply-input-positions ul {
   display: flex;
   flex-wrap: wrap;
   gap: 0 var(--sp-2);
@@ -3182,7 +3186,8 @@ details[open] > .kp-sub-summary::before {
   margin-top: 0;
 }
 
-.kp-reply-evidence-memory-entry .kpt-formation-trigger {
+.kp-reply-evidence-memory-entry .kpt-formation-trigger,
+.kp-reply-evidence-inputs .kpt-provider-part-summary {
   scroll-margin-block-start: var(--sp-2);
 }
 
@@ -3220,7 +3225,7 @@ details[open] > .kp-sub-summary::before {
   .kp-reply-evidence-trigger,
   .kp-reply-evidence-position,
   .kp-reply-input-legend button,
-  .kp-reply-input-tool-results summary,
+  .kp-reply-input-positions summary,
   .kp-reply-evidence-inputs > summary {
     min-height: 44px;
     touch-action: manipulation;

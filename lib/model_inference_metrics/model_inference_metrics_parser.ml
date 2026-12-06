@@ -170,7 +170,10 @@ let parse_telemetry_entry (json : Yojson.Safe.t) ~since_unix
            (* Error turns: attribute to the runtime that answered, or to the
               unobserved label when none did. No silent [__error__] marker —
               a row without the attribution field is refused so the caller
-              sees the gap typed. *)
+              sees the gap typed. A failed call can still be charged: the
+              cost its telemetry reports is kept, and the aggregate adds it
+              (one with none reported stays out). Its usage stays with its
+              readings, which add no cost, so nothing counts twice. *)
            let model_result : (string, parse_error) result =
              match runtime_model_attribution with
              | Ok (Some model) -> Ok model
@@ -212,7 +215,7 @@ let parse_telemetry_entry (json : Yojson.Safe.t) ~since_unix
              ; cache_read_tokens = None
              ; cache_creation_tokens = None
              ; reasoning_tokens = None
-             ; cost_usd = None
+             ; cost_usd = json_float_field_opt "cost_usd" tfields
              ; tool_call_count = outer_tool_call_count
              ; tools_used = outer_tools_used
              ; usage_reported = Some usage_reported

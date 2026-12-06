@@ -6822,11 +6822,6 @@ let antigravity_acp_runtime_toml ~credential =
    on a machine, and [Runtime_adapter]'s absolute-path rule sees the expanded
    value rather than the tilde. *)
 let test_file_credential_path_expands_home () =
-  let home =
-    match Sys.getenv_opt "HOME" with
-    | Some home when home <> "" -> home
-    | Some _ | None -> fail "HOME must be set for this case"
-  in
   with_temp_runtime_toml
     (antigravity_acp_runtime_toml
        ~credential:
@@ -6835,6 +6830,12 @@ let test_file_credential_path_expands_home () =
           path = \"~/.gemini/antigravity-cli/antigravity-oauth-token\"")
     (fun path ->
        without_an_installed_client @@ fun () ->
+       (* Read after the client is hidden: that step moves HOME. *)
+       let home =
+         match Sys.getenv_opt "HOME" with
+         | Some home when home <> "" -> home
+         | Some _ | None -> fail "HOME must be set for this case"
+       in
        match load_list_text ~config_path:path with
        | Error error -> failf "ACP Antigravity runtime should load: %s" error
        | Ok (_, default, _, _, _) ->

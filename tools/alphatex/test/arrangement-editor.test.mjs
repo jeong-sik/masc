@@ -166,8 +166,8 @@ async function controller(options={}){
       const completion=new Promise((yes,no)=>{resolve=yes;reject=no})
       const event=(kind,currentTime=0)=>{const value={kind,currentTime,duration:10,device:{id:'output',name:'Output',outputs:2},loop:false,
         clock:{kind:'mach-host-time',anchor:'9007199254740993123',position:0,numer:125,denom:3}};options.onEvent(value);return value}
-      const handle={recordingEpoch:async()=>({kind:'playing',duration:10,loop:false,device:{id:'output',outputs:2},clock:{kind:'mach-host-time',anchor:'9007199254740993123',position:0,numer:125,denom:3}}),completion,ready:heldPlaybackReady??Promise.resolve(),stop(){entry.commands.push('stop')},terminate(){entry.commands.push('terminate')},pause(){entry.commands.push('pause');event('paused')},resume(){entry.commands.push('resume');event('playing')},status(){entry.polls++},seek(seconds){entry.commands.push(['seek',seconds])}}
-      const entry={options,handle,commands:[],polls:0,finish(){resolve(event('stopped'))},reject,event}
+      const handle={recordingEpoch:async()=>({kind:'playing',duration:10,loop:false,device:{id:'output',outputs:2},clock:{kind:'mach-host-time',anchor:'9007199254740993123',position:0,numer:125,denom:3}}),completion,ready:heldPlaybackReady??Promise.resolve(),stop(){entry.commands.push('stop')},terminate(){entry.commands.push('terminate')},pause(){entry.commands.push('pause');event('paused')},resume(){entry.commands.push('resume');event('playing')},status(){},seek(seconds){entry.commands.push(['seek',seconds])}}
+      const entry={options,handle,commands:[],finish(){resolve(event('stopped'))},reject,event}
       observed.players.push(entry);queueMicrotask(()=>event('playing'));return handle
     },
     saveProject:async()=>{throw new Error('Unexpected unverified recovery')},
@@ -562,7 +562,6 @@ test('mixed controller pins paired outputs and owns one player through pause, se
     view.worker.emit('message',{id:job.id,ok:true,result});await flush()
     const player=view.observed.players[0]
     assert.equal(player.options.output,'explicit-audio');assert.equal(player.options.midiOutput,'42');assert.equal(player.options.format,'mixed-arrangement')
-    player.handle.status()
     view.key('space');await flush();view.command('seek .5');await flush();view.key('space');await flush()
     assert.deepEqual(player.commands,['pause',['seek',.3],'resume'])
     view.command('midi-output 43');await flush();assert.ok(player.commands.includes('stop'))

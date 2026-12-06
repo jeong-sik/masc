@@ -2771,6 +2771,46 @@ let test_every_keeper_descriptor_refuses_an_undeclared_key () =
           (Board_tool_registry.identity_fields_for_board_name board_name))
     descriptors
 
+(* The default closes a nested object that declares [params] when a call is
+   checked, not only in the published schema. [handoff_context] in
+   masc_transition sets no flag, so this refusal comes from the default. *)
+let test_a_nested_object_refuses_an_undeclared_key () =
+  let loaded =
+    match List.assoc_opt "masc_transition" (shipped_declarations ()) with
+    | Some loaded -> loaded
+    | None -> Alcotest.fail "masc_transition is not a shipped declaration"
+  in
+  match
+    Tool_input_contract.check_arguments
+      ~contract:Tool_input_contract.Host_tool
+      ~schema:(Some loaded.Tool_definition_toml.schema.input_schema)
+      ~name:"masc_transition"
+      ~args:
+        (`Assoc
+           [ "task_id", `String "task-1"
+           ; "action", `String "cancel"
+           ; ( "handoff_context"
+             , `Assoc [ "summary", `String "done"; "undeclared_nested", `Bool true ] )
+           ])
+  with
+  | Error
+      { Tool_input_contract.violation =
+          Tool_input_contract.Field_errors
+            [ { Agent_core.Tool_input_validation.path = "/handoff_context/undeclared_nested"
+              ; expected = Agent_core.Tool_input_validation.Expected_declared_field { declared }
+              ; _
+              }
+            ]
+      ; _
+      } ->
+    Alcotest.(check bool)
+      "the refusal lists the fields handoff_context declares"
+      true
+      (List.mem "summary" declared)
+  | Error { Tool_input_contract.message; _ } ->
+    Alcotest.failf "masc_transition refused for another rule: %s" message
+  | Ok _ -> Alcotest.fail "masc_transition accepted an undeclared key inside handoff_context"
+
 (* ================================================================ *)
 (* Runner                                                            *)
 (* ================================================================ *)
@@ -3065,6 +3105,8 @@ let () =
         test_every_declared_object_states_additional_properties;
       Alcotest.test_case "every keeper descriptor refuses an undeclared key" `Quick
         test_every_keeper_descriptor_refuses_an_undeclared_key;
+      Alcotest.test_case "a nested object refuses an undeclared key" `Quick
+        test_a_nested_object_refuses_an_undeclared_key;
     ]);
     ("oneof_const_discriminator", [
       Alcotest.test_case "alpha branch matches via const" `Quick

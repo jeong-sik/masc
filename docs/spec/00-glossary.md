@@ -1546,8 +1546,9 @@ status: reference
   `Tool_input_validation.validate`가 Agent-Core의 `Agent_core.Tool_input_validation.validate`를 부른다.
   Agent-Core 쪽은 도구 선언의 `required`·`type`·`enum`·`const`를 중첩 객체(`properties`)와 배열
   항목(`items`)까지 재귀적으로 검사하며, 위반된 모든 경로(`JSON path`)와 원인을 한 번에 보고한다(#38391).
-  MASC 쪽은 Agent-Core가 하지 않는 검사를 더한다. 맨 위 object의 선언 안 된 필드, `oneOf` 분기 선택,
-  범위·길이 한계다. `config/tools/*.toml` 선언에서 맨 위와 projection, 그리고 `params`를 적은
+  `additionalProperties: false`인 안쪽 object에 선언 안 된 필드가 있으면 그것도 거절한다.
+  MASC 쪽은 맨 위 object의 선언 안 된 필드를 먼저 검사하고, `oneOf` 분기 선택과 범위·길이 한계를
+  더한다. `config/tools/*.toml` 선언에서 맨 위와 projection, 그리고 `params`를 적은
   안쪽 object·배열 원소는 `additionalProperties: false`로 나가고 적지 않은 키는 거절된다.
   그 object에 `additional_properties = true`를 적으면 받는다. `params`가 없는 안쪽 object는
   닫지 않는다. `oneOf`는 루트 스키마에서만 검사한다.

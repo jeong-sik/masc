@@ -171,12 +171,10 @@ schema 밖 키는 그 경로가 검사에 쓰는 schema 로 가렸다. 선언의
 
 ### 5.1 Grep
 
-- `Grep` 은 번역 앞뒤로 같은 schema 에 두 번 검사받는다 (`lib/keeper/keeper_tool_descriptor.ml:788-792`, `lib/keeper/keeper_tool_descriptor_resolution.ml:110-116`).
-- 번역 `translate_search_files` (`keeper_tool_descriptor.ml:536-562`) 가 하는 일은 둘이다. `-i` 를 지운다. `-i` 가 참이면 `pattern` 앞에 `(?i)` 를 붙인다. 나머지 키는 이름 그대로 넘긴다.
+- 이 RFC 를 쓸 때 `Grep` 은 번역 앞뒤로 같은 schema 에 두 번 검사받았다. 두 번째 검사는 번역된 모양을 공개 schema 에 댔다. 번역이 이름 하나를 바꾸면 닫힌 schema 가 맞는 호출을 거절했을 것이다.
+- 2층(#57508)이 고쳤다. 이제 `Grep` 은 `Read`, `Edit`, `Write` 처럼 번역 앞에서 한 번만 검사받는다. 두 번 검사하던 생성자와 타입은 지웠다. 번역은 `Shape_changing { translate = translate_search_files }` 하나다 (`lib/keeper/keeper_tool_descriptor.ml:790-791`).
+- 번역 `translate_search_files` (`keeper_tool_descriptor.ml:538-563`) 가 하는 일은 둘이다. `-i` 를 지운다. `-i` 가 참이면 `pattern` 앞에 `(?i)` 를 붙인다. 나머지 키는 이름 그대로 넘긴다.
 - 번역 뒤 입력이 갖는 이름은 `pattern`, `path`, `cwd`, `glob`, `type`, `endpoint` 다. 모두 `config/tools/Grep.toml` 이 적은 이름이다. 내부 이름은 생기지 않는다.
-- 그래서 `Grep.toml` 을 닫아도 두 번째 검사는 맞는 호출을 거절하지 않는다.
-- 다만 두 번째 검사는 번역된 모양을 공개 schema 에 댄다. 번역이 이름 하나를 바꾸는 날 닫힌 schema 가 맞는 호출을 거절한다. `Read` 는 이미 `file_path` 를 `path` 로 바꾼다 (`:451-464`).
-- 고치는 방법: `Grep` 을 `Read`, `Edit`, `Write` 와 같은 `Validate_before_then_runtime_handler` 로 옮긴다. `Validate_before_and_after_translation` 은 쓰는 곳이 `Grep` 하나라 생성자째 지운다. `shape_changing_validation` 은 생성자가 하나 남으므로 타입을 지우고 `Shape_changing of { translate }` 로 줄인다.
 - 도구 이름 문자열로 가르는 코드는 없다.
 - handler 가 읽는 `op` 와 `limit` 은 선언에 없다. 닫으면 둘 다 닿지 않는다. `limit` 은 늘 40 이 된다. 6절에서 지운다. 31일 동안 `op` 를 보낸 호출은 0건, `limit` 은 1건이다.
 
@@ -233,6 +231,9 @@ schema 밖 키는 그 경로가 검사에 쓰는 schema 로 가렸다. 선언의
 | `lib/task/tool_task_args.ml:18-32` | `contract` 의 `reject_unknown_fields` | 지운다. `contract` 는 `masc_add_task` 에서 이미 닫혀 있고 `keeper_task_create` 에서 새로 닫힌다 |
 | `lib/keeper/keeper_workspace_ops.ml:26-65` | `Grep` 의 `op` 읽기와 `rg` 밖 값 거절 | 지운다 |
 | `lib/keeper/keeper_tool_shared_runtime.ml:321-323` | `Grep` 의 `limit` 읽기. 없으면 40, 있으면 1~200 으로 맞춘다 | 읽기를 지운다. 40 을 둘 곳은 13절 1번에서 정한다 |
+| `lib/board_tool_adapter/board_tool_post.ml:340-344` | `masc_board_list` 가 `sort_by` 가 없으면 선언에 없는 `sort` 를 읽는다 | 별칭 읽기를 지운다. 이 별칭으로 handler 를 바로 부르는 시험(`test/test_tool_board_coverage.ml:2487`)은 `sort_by` 로 옮긴다 |
+| `lib/board_tool_adapter/board_tool_format.ml:590-592` | `masc_board_post` 가 `judgment` 가 없으면 선언에 없는 `judgement` 를 읽는다 | 별칭 읽기를 지운다 |
+| `lib/board_tool_adapter/board_tool_handlers.ml:324` | `masc_board_reaction` 이 `user_id` 가 없으면 선언에 없는 `user` 를 읽는다 | 별칭 읽기를 지운다 |
 
 남기는 것도 적는다.
 
@@ -325,7 +326,7 @@ schema 밖 키는 그 경로가 검사에 쓰는 schema 로 가렸다. 선언의
 
 ## 12. 위험
 
-- handler 가 선언에 없는 키를 실제로 읽는 도구가 남아 있으면 그 호출이 거절된다. 찾은 것은 `Grep` 의 `op` 와 `limit` 둘이다. 73개 handler 를 줄 단위로 다 읽지는 않았다. 31일 ledger 에 나온 키 가운데 handler 가 읽는 것으로 확인된 키는 없다. `keeper_broadcast` 의 `mention` 4건은 확인하지 못했다.
+- handler 가 선언에 없는 키를 실제로 읽는 도구가 남아 있으면 그 호출이 거절된다. 찾은 것은 `Grep` 의 `op` 와 `limit`, Board 도구 셋의 별칭 `sort`·`judgement`·`user` 다(6절). 31일 Keeper 호출에서 별칭을 실은 것은 `masc_board_list` 의 `sort` 1건이다. 그 1건은 닫힌 Keeper projection 이 이미 거절했다. MCP client 가 별칭을 보내는지는 모른다. 73개 handler 를 줄 단위로 다 읽지는 않았다. 31일 ledger 에 나온 키 가운데 handler 가 읽는 것으로 확인된 키는 없다. `keeper_broadcast` 의 `mention` 4건은 확인하지 못했다.
 - `Grep` 거절이 늘어난다. 31일 평균은 하루 11건쯤이다. 11-28 뒤로는 9일에 5건이다(11절). 호출자는 `head_limit` 같은 다른 제품의 인자 이름을 쓴다. 지금은 그 이름이 무시되고 결과가 40줄로 잘린다. 닫으면 선언된 이름을 적은 거절이 온다. 한 번 더 부르는 비용이 생긴다.
 - 거절이 턴을 끝내는 vendor CLI 가 있으면 비용이 커진다. 5일 기준 거절 42건 중 39건은 같은 턴에 다음 호출이 있었다. 3건은 모른다.
 - 새로 닫히는 안쪽 object 15곳의 parser 가 선언 밖 키를 읽을 수 있다. `expected_workspace`, `contract`, `masc_batch_add_tasks` 원소는 선언과 같음을 확인했다. `handoff_context` 와 Board 의 네 원소는 3층에서 parser 를 읽고 확인한다. 31일 동안 이 15곳에 모르는 키는 0건이다.

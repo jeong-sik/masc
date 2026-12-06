@@ -11,9 +11,10 @@
     it sets [additional_properties = true]. Read's handler reads the declared
     keys only, so an undeclared one would be a silent no-op; the schema refuses
     it. Edit is patch-only: an undeclared 'content' key is refused instead of
-    escalating to a whole-file overwrite (masc#31573). Write and Grep refuse a
-    key their declaration does not name, where the handler would drop it and
-    answer as if it had applied. *)
+    escalating to a whole-file overwrite (masc#31573). Write refuses a key its
+    declaration does not name, where the handler would drop it and answer as if
+    it had applied. Grep's handler still reads two undeclared keys, op and
+    limit; the schema refuses both before the handler runs. *)
 
 let schema_of_name = Tool_definition_embedded.schema
 

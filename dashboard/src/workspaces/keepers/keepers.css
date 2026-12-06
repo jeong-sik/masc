@@ -850,6 +850,9 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) clamp(20%, calc(100% - 26rem), 45%);
   }
+  .kp-chat-shell[data-companion-open="true"][data-reply-evidence-open="true"] {
+    grid-template-rows: minmax(0, 1fr) minmax(0, 3fr);
+  }
   .kp-chat-shell[data-companion-open="true"] > .kp-companion-split-handle {
     display: none;
   }
@@ -2833,21 +2836,36 @@ details[open] > .kp-sub-summary::before {
 
 .kp-reply-evidence-quote {
   margin: 0;
-  padding: var(--sp-3) var(--sp-4);
-  background: var(--bg-2);
-  border-radius: var(--radius-sm);
+  padding: var(--sp-3) 0 var(--sp-4);
+  border-block-end: 1px solid var(--line-1);
   overflow-wrap: anywhere;
 }
 
-.kp-reply-evidence-quote figcaption {
-  margin-bottom: var(--sp-1);
-  color: var(--fg-3);
+.kp-reply-evidence-quote figcaption,
+.kp-reply-evidence-call-time {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--sp-1) var(--sp-3);
+  color: var(--fg-2);
   font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+}
+
+.kp-reply-evidence-quote figcaption {
+  margin-bottom: var(--sp-2);
+}
+
+.kp-reply-evidence-quote figcaption > span {
+  color: var(--fg-1);
+  font-weight: 650;
 }
 
 .kp-reply-evidence-quote blockquote {
   margin: 0;
   color: var(--fg-1);
+  font-size: var(--fs-16);
   line-height: 1.55;
 }
 
@@ -2861,9 +2879,15 @@ details[open] > .kp-sub-summary::before {
   align-self: flex-start;
 }
 
+.kp-reply-evidence-confirmed {
+  display: grid;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
 .kp-reply-evidence-call {
   display: grid;
-  gap: var(--sp-2);
+  gap: var(--sp-1);
   min-width: 0;
 }
 
@@ -2893,23 +2917,68 @@ details[open] > .kp-sub-summary::before {
   cursor: pointer;
 }
 
-.kp-reply-evidence-input-head {
+.kp-reply-evidence-memory.kpt-automatic-formation {
+  display: grid;
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  min-width: 0;
+  background: var(--bg-2);
+  border-radius: var(--radius-sm);
+}
+
+.kp-reply-evidence-memory > h3 {
+  margin-bottom: var(--sp-3);
+}
+
+.kp-reply-evidence-memory-entry {
+  min-width: 0;
+  padding-block: var(--sp-2);
+  border-top: 1px solid var(--line-1);
+}
+
+.kp-reply-evidence-memory-entry:last-child {
+  padding-bottom: 0;
+}
+
+.kp-reply-evidence-memory-entry > header {
   display: flex;
   align-items: baseline;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: var(--sp-2);
-  margin-top: var(--sp-3);
-  color: var(--fg-3);
+  gap: var(--sp-1) var(--sp-2);
+  color: var(--fg-2);
   font-size: var(--fs-11);
 }
 
+.kp-reply-evidence-memory-entry h4 {
+  margin: 0;
+  color: var(--fg-1);
+  font-size: var(--fs-13);
+  font-weight: 650;
+}
+
+.kp-reply-evidence-memory-entry > .kpt-formation {
+  margin-top: 0;
+}
+
+.kp-reply-evidence-inputs > summary {
+  padding-block: var(--sp-2);
+  color: var(--fg-1);
+  font-size: var(--fs-13);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.kp-reply-evidence-inputs > summary span {
+  margin-inline-start: var(--sp-1);
+  color: var(--fg-2);
+  font-weight: 400;
+}
+
 @media (max-width: 767px) {
-  .kp-reply-evidence-trigger {
+  .kp-reply-evidence-trigger,
+  .kp-reply-evidence-inputs > summary {
     min-height: 44px;
     touch-action: manipulation;
-  }
-
-  .kp-chat-shell[data-companion-open="true"][data-reply-evidence-open="true"] {
-    grid-template-rows: minmax(0, 1fr) 54%;
   }
 }

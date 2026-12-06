@@ -124,6 +124,7 @@ function WorldHistoryReadout({ source }: { readonly source: HistorySource }) {
         const dayChanged = day !== previousDay
         const time = TIME.format(instant)
         const isAnswerVersion = seq === fact.updatedSeq
+        const startsLaterVersions = previousEvent?.seq === fact.updatedSeq
         const consecutive = previousEvent?.revision === revision - 1
         const previousClaim = previousEvent?.claim
         const repeatsWording = consecutive && previousClaim === claim
@@ -133,6 +134,7 @@ function WorldHistoryReadout({ source }: { readonly source: HistorySource }) {
         previousEvent = event
         return html`
           <li key=${seq} class="kpt-formation-event" data-new-day=${dayChanged} aria-current=${isAnswerVersion || undefined}>
+            ${startsLaterVersions && html`<p class="kpt-world-history-later">입력에 포함된 버전 이후</p>`}
             <time datetime=${instant.toISOString()} aria-label=${`${day} ${time}`}>
               ${dayChanged && html`<span class="kpt-formation-day" aria-hidden="true">${day}</span>`}
               <span class="kpt-formation-time" aria-hidden="true">${time}</span>

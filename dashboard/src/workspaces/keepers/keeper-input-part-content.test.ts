@@ -639,6 +639,61 @@ describe('captured memory input evidence', () => {
     expect(view.queryByText('private/deferred.txt')).toBeNull()
   })
 
+  it('explains each current search result in its exact returned row and counts eligible results outside the page', () => {
+    const matches = [currentMemory(), currentMemory({ text: '초기 공차는 8397µs입니다.' })]
+    const capture = capturedSearch(matches, retrievalId, matches, { result: {
+      source: 'current', truncated: true,
+      source_verification: { status: 'incomplete', deferred_sources: [{ source_path: 'private/deferred.txt' }] },
+      selection_evidence: {
+        eligible_matches: 5, page_offset: 1, source_unverified: 1, source_changed: 2,
+        duplicate_matches_removed: 1, match_reasons: ['whole_query', 'query_terms'],
+      },
+    } })
+    const view = render(html`<${KeeperInputPartContent} ...${capture} capturedReply=${capturedReply}
+      memorySearchToolUseId=${searchToolUseId} />`)
+    expect(view.getByText('전체 일치 결과에서의 위치').nextElementSibling?.textContent).toBe('2–3 / 5건')
+    expect(view.getByText('앞 1건')).toBeTruthy()
+    expect(view.getByText('뒤 2건')).toBeTruthy()
+    expect(view.getByText('검증 보류').nextElementSibling?.textContent).toBe('1건')
+    expect(view.getByText('원자료 변경').nextElementSibling?.textContent).toBe('2건')
+    expect(view.getByText('중복 제외').nextElementSibling?.textContent).toBe('1건')
+    const [first, second] = within(view.getByRole('list', { name: '기억 검색 반환 순서' })).getAllByRole('listitem')
+    expect(within(first!).getByText('검색 문구 전체 포함')).toBeTruthy()
+    expect(within(first!).getByText(matches[0]!.text)).toBeTruthy()
+    expect(within(second!).getByText('검색어 일부 일치')).toBeTruthy()
+    expect(within(second!).getByText(matches[1]!.text)).toBeTruthy()
+    expect(view.queryByText('다음 페이지에 검색 결과가 더 있습니다.')).toBeNull()
+    expect(view.queryByText('private/deferred.txt')).toBeNull()
+  })
+
+  it('preserves the captured query and results when ranking evidence is missing, invalid or outside current scope', () => {
+    const matches = [currentMemory()]
+    const validSelection = {
+      eligible_matches: 3, page_offset: 1, source_unverified: 0, source_changed: 0,
+      duplicate_matches_removed: 0, match_reasons: ['whole_query'],
+    }
+    const validResult = { source: 'current', truncated: true, selection_evidence: validSelection }
+    const wrongSelection = [
+      { eligible_matches: 2 }, { page_offset: 3 }, { source_unverified: 1 }, { source_changed: -1 },
+      { duplicate_matches_removed: 0.3 }, { match_reasons: [] }, { match_reasons: ['unfiltered'] },
+      { match_reasons: ['unknown'] }, { extra: true },
+    ].map(override => ({ ...validResult, selection_evidence: { ...validSelection, ...override } }))
+    const invalidResults = [
+      ...wrongSelection, { ...validResult, selection_evidence: undefined }, { ...validResult, source: 'all' },
+    ]
+    const view = render(html`<div />`)
+    for (const result of invalidResults) {
+      const capture = capturedSearch(matches, retrievalId, matches, { result })
+      view.rerender(html`<${KeeperInputPartContent} ...${capture} capturedReply=${capturedReply}
+        memorySearchToolUseId=${searchToolUseId} />`)
+      expect(view.getByText('검색어').nextElementSibling?.textContent).toBe('공차')
+      expect(view.getByText('정정한 공차는 9121µs입니다.')).toBeTruthy()
+      expect(view.getByText('다음 페이지에 검색 결과가 더 있습니다.')).toBeTruthy()
+      expect(view.queryByText('전체 일치 결과에서의 위치')).toBeNull()
+      expect(view.queryByText('검색 문구 전체 포함')).toBeNull()
+    }
+  })
+
   it('shows a captured query that returned no hits', () => {
     const capture = capturedSearch([], undefined, [], { result: { source: 'history', no_match: true } })
     const view = render(html`<${KeeperInputPartContent} ...${capture} capturedReply=${capturedReply}

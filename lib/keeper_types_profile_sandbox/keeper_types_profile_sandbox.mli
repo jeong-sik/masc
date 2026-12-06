@@ -8,23 +8,41 @@ type sandbox_profile = Keeper_sandbox_config.sandbox_profile =
 
 module Sandbox_profile_tla : sig
   type t = sandbox_profile =
-    | Docker [@tla.symbol "Docker"]
-    | Micro_vm [@tla.symbol "Micro_vm"]
-    | Remote_ssh [@tla.symbol "Remote_ssh"]
-  [@@deriving tla]
+    | Docker
+    | Micro_vm
+    | Remote_ssh
+
+  val to_tla_symbol : t -> string
+  val all_symbols : string list
+  val all_states : t list
+  val terminal_symbols : string list
+  val active_symbols : string list
+  val idle_symbols : string list
+  val is_terminal : t -> bool
+  val is_active : t -> bool
+  val is_idle : t -> bool
 end
 
 type network_mode =
-  | Network_none [@tla.symbol "Network_none"]
-  | Network_inherit [@tla.symbol "Network_inherit"]
-  | Network_policy [@tla.symbol "Network_policy"]
+  | Network_none
+  | Network_inherit
+  | Network_policy
       (** Outbound traffic reaches a proxy the MASC server owns and nothing
           else; the proxy judges each destination against the keeper's
           allowlist. The enforcement point is the backend's own
           network boundary rather than an environment variable, because
           [HTTPS_PROXY] is advice and a subprocess carrying its own socket
           ignores advice. *)
-[@@deriving tla]
+
+val to_tla_symbol : network_mode -> string
+val all_symbols : string list
+val all_states : network_mode list
+val terminal_symbols : string list
+val active_symbols : string list
+val idle_symbols : string list
+val is_terminal : network_mode -> bool
+val is_active : network_mode -> bool
+val is_idle : network_mode -> bool
 
 (** Which box the executor builds around a [tool_execute] the observation
     tables did not answer, before the judge is asked.

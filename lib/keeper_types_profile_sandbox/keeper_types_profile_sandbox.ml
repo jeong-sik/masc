@@ -21,35 +21,6 @@ type sandbox_profile = Keeper_sandbox_config.sandbox_profile =
         run over the SSH runner; the Docker-shaped arms refuse this profile
         rather than falling back to a host route. *)
 
-module Sandbox_profile_tla = struct
-  type t = sandbox_profile =
-    | Docker [@tla.symbol "Docker"]
-    | Micro_vm [@tla.symbol "Micro_vm"]
-    | Remote_ssh [@tla.symbol "Remote_ssh"]
-  [@@deriving tla]
-end
-(** TLA+ dispatch symbols for {!sandbox_profile}. Kept in a submodule
-    so the generated [to_tla_symbol] / [all_symbols] / [all_states]
-    names cannot be shadowed by the separate [network_mode] deriver
-    below. Matches the 3-variant [sandbox_profile] domain in
-    [proofs/sandbox_profile/SandboxProfileLaws.v]. *)
-
-type network_mode =
-  | Network_none [@tla.symbol "Network_none"]
-  | Network_inherit [@tla.symbol "Network_inherit"]
-  | Network_policy [@tla.symbol "Network_policy"]
-      (** Outbound traffic reaches a proxy the MASC server owns and nothing
-          else, and the proxy judges each destination against the keeper's
-          allowlist.
-
-          The enforcement point is the backend's own network boundary, not an
-          environment variable: [HTTPS_PROXY] is advice, and a subprocess
-          carrying its own socket ignores advice. Measured 2026-09-04 on
-          Apple [container] 1.3.1, a guest on an [--internal] network cannot
-          reach 1.1.1.1:443 or a public address by raw TCP, and can reach a
-          listener on the host gateway. *)
-[@@deriving tla]
-
 module Laws = Keeper_sandbox_profile_laws
 
 let profile_to_laws = function
@@ -64,6 +35,57 @@ let profile_of_laws = function
   | Laws.Prof_remote_ssh -> Remote_ssh
 ;;
 
+module Sandbox_profile_tla = struct
+  type t = sandbox_profile =
+    | Docker
+    | Micro_vm
+    | Remote_ssh
+
+  let to_tla_symbol = function
+    | Docker -> "Docker"
+    | Micro_vm -> "Micro_vm"
+    | Remote_ssh -> "Remote_ssh"
+  ;;
+
+  let all_states = List.map profile_of_laws Laws.all_sandbox_profiles
+  let all_symbols = List.map to_tla_symbol all_states
+  let terminal_symbols = []
+  let active_symbols = []
+  let idle_symbols = []
+
+  let is_terminal = function
+    | Docker | Micro_vm | Remote_ssh -> false
+  ;;
+
+  let is_active = function
+    | Docker | Micro_vm | Remote_ssh -> false
+  ;;
+
+  let is_idle = function
+    | Docker | Micro_vm | Remote_ssh -> false
+  ;;
+end
+(** Dispatch symbols for {!sandbox_profile}. Kept in a submodule so the
+    [to_tla_symbol] / [all_symbols] / [all_states] names cannot be shadowed
+    by the [network_mode] helpers below. Matches the 3-variant
+    [sandbox_profile] domain in
+    [proofs/sandbox_profile/SandboxProfileLaws.v]. *)
+
+type network_mode =
+  | Network_none
+  | Network_inherit
+  | Network_policy
+      (** Outbound traffic reaches a proxy the MASC server owns and nothing
+          else, and the proxy judges each destination against the keeper's
+          allowlist.
+
+          The enforcement point is the backend's own network boundary, not an
+          environment variable: [HTTPS_PROXY] is advice, and a subprocess
+          carrying its own socket ignores advice. Measured 2026-09-04 on
+          Apple [container] 1.3.1, a guest on an [--internal] network cannot
+          reach 1.1.1.1:443 or a public address by raw TCP, and can reach a
+          listener on the host gateway. *)
+
 let network_mode_to_laws = function
   | Network_none -> Laws.Net_none
   | Network_inherit -> Laws.Net_inherit
@@ -76,6 +98,30 @@ let network_mode_of_laws = function
   | Laws.Net_policy -> Network_policy
 ;;
 
+let to_tla_symbol = function
+  | Network_none -> "Network_none"
+  | Network_inherit -> "Network_inherit"
+  | Network_policy -> "Network_policy"
+;;
+
+let all_states = List.map network_mode_of_laws Laws.all_network_modes
+let all_symbols = List.map to_tla_symbol all_states
+let terminal_symbols = []
+let active_symbols = []
+let idle_symbols = []
+
+let is_terminal = function
+  | Network_none | Network_inherit | Network_policy -> false
+;;
+
+let is_active = function
+  | Network_none | Network_inherit | Network_policy -> false
+;;
+
+let is_idle = function
+  | Network_none | Network_inherit | Network_policy -> false
+;;
+
 let sandbox_profile_to_string = Keeper_sandbox_config.sandbox_profile_to_string
 
 (** Parse a sandbox profile string. Canonical values are ["docker"],
@@ -86,7 +132,7 @@ let sandbox_profile_of_string = Keeper_sandbox_config.sandbox_profile_of_string
    [Keeper_sandbox_profile_laws.all_sandbox_profiles]; adding a constructor to
    [sandbox_profile] forces [profile_to_laws] and [sandbox_profile_to_string]
    exhaustiveness. *)
-let all_sandbox_profiles = List.map profile_of_laws Laws.all_sandbox_profiles
+let all_sandbox_profiles = Sandbox_profile_tla.all_states
 let valid_sandbox_profile_strings = Keeper_sandbox_config.valid_sandbox_profile_strings
 
 let network_mode_to_string = function
@@ -104,7 +150,7 @@ let network_mode_of_string raw =
 ;;
 
 (* Issue #8467: Variant SSOT for [network_mode], sourced from Rocq laws. *)
-let all_network_modes = List.map network_mode_of_laws Laws.all_network_modes
+let all_network_modes = all_states
 let valid_network_mode_strings = List.map network_mode_to_string all_network_modes
 
 let default_network_mode_for_profile profile =
@@ -225,10 +271,15 @@ let tree_location_of_profile profile =
 ;;
 
 (* Verify once at module load that every OCaml <-> Laws adapter is a true
-   two-way bijection and matches [ppx_tla]'s generated [all_states]. *)
+   two-way bijection and that dispatch symbols are unique across every
+   [sandbox_profile] and [network_mode] constructor. *)
 let () =
-  assert (Sandbox_profile_tla.all_states = all_sandbox_profiles);
-  assert (all_states = all_network_modes);
+  assert (
+    List.length (List.sort_uniq String.compare Sandbox_profile_tla.all_symbols)
+    = List.length all_sandbox_profiles);
+  assert (
+    List.length (List.sort_uniq String.compare all_symbols)
+    = List.length all_network_modes);
   List.iter
     (fun p -> assert (profile_of_laws (profile_to_laws p) = p))
     all_sandbox_profiles;

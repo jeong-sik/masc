@@ -156,7 +156,6 @@ hearth to target a topic channel (e.g. 'code-review', 'research', 'ops'); \
 when a SubBoard with that slug exists the post is bound to it. Use for \
 sharing findings, asking questions, or starting discussions that other \
 keepers should see."""
-additional_properties = false
 
 [[keeper_projection.params]]
 name = "title"

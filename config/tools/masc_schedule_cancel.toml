@@ -6,7 +6,6 @@ A one_shot request becomes succeeded once its wake, receipt or Lane action is
 handed over, not when the work is done, and does not fire again.
 You are recorded as the canceller. You may cancel a schedule you made or one
 that wakes you; any other is refused with error_kind not_schedule_owner."""
-additional_properties = false
 
 # Held back from the request until the model asks for it by name.
 # 2026-08-25..08-31 across the fleet: called 21 times in 9 turns, 614 bytes of

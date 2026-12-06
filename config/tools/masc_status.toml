@@ -5,7 +5,6 @@ Get current project status: active agents, task queue and recent \
 broadcasts. Use when you need a snapshot of who is online and what \
 tasks are available. Call after masc_start to orient yourself. Pair with \
 masc_tasks for detailed backlog."""
-additional_properties = false
 defer_loading = true
 
 [[params]]

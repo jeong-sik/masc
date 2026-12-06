@@ -7,7 +7,6 @@ measurable success condition: measure and procedure. A changed \
 effective criterion must keep title and procedure non-blank; \
 omitted fields retain their stored values. This checks input completeness, \
 not semantic feasibility. Use masc_goal_transition for lifecycle changes."""
-additional_properties = false
 
 # Held back from the request until the model asks for it by name. Not
 # called once on 2026-08-29 or 2026-08-30 across the fleet.
@@ -52,7 +51,6 @@ type = "integer"
 [[params]]
 name = "expected_workspace"
 type = "object"
-additional_properties = false
 description = "Optional canonical workspace paths observed by the caller. A mismatch refuses the upsert before changing the Goal."
 [[params.params]]
 name = "base_path"

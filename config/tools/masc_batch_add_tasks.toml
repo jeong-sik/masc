@@ -48,7 +48,6 @@ unscoped (goalless); pass goal_id explicitly to link it to a goal."""
 [[params.items.params]]
 name = "contract"
 type = "object"
-additional_properties = false
 
 [[params.items.params.params]]
 name = "completion_contract"
@@ -72,7 +71,6 @@ items = { type = "string" }
 
 [agent_core_projection]
 description = "Create multiple tasks at once for planner-driven decomposition."
-additional_properties = false
 
 [[agent_core_projection.params]]
 name = "tasks"
@@ -83,7 +81,6 @@ min_items = 1
 
 [agent_core_projection.params.items]
 type = "object"
-additional_properties = false
 
 [[agent_core_projection.params.items.params]]
 name = "title"

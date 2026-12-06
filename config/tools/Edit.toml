@@ -14,7 +14,6 @@ current text instead of retrying the same string."""
 # path, and forwards exactly these six keys. An undeclared 'content' key
 # used to flip the call into a whole-file overwrite through translator mode
 # inference — silent, and in the destructive direction (masc#31573).
-additional_properties = false
 
 [[params]]
 name = "file_path"

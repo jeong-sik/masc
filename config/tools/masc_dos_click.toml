@@ -8,7 +8,6 @@ clicks -- down, run, up, run, in one call, so the button is never left \
 held; 0 only moves. x and y are pixels inside the frame size masc_dos_screen \
 reports. A game that polls the mouse instead of asking for keys returns \
 settled false with the budget spent; that is normal. include_frame=true returns the screen after the click. Recorded in the ledger."""
-additional_properties = false
 
 defer_loading = true
 

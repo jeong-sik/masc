@@ -7,7 +7,6 @@ due_in_sec, due_at_iso or due_at_unix; a daily or cron recurrence may give \
 none and derive its first due time. A due time before the current second is \
 refused with error_kind due_already_past. You are recorded as the requester \
 and the scheduler. To wake a Keeper, use masc_schedule_create."""
-additional_properties = false
 defer_loading = true
 
 [[params]]

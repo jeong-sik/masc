@@ -2,7 +2,6 @@ name = "masc_tool_help"
 description = """
 Return canonical help text, parameters, and metadata for a specific MASC \
 tool by name."""
-additional_properties = false
 defer_loading = true
 
 [[params]]

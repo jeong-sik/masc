@@ -16,7 +16,6 @@ scoped to their case; a Skill does not override current authoritative state or \
 later explicit instructions. Pass the authored SKILL.md as source_text. \
 Where completion authority is relevant, distinguish \
 Task verdicts from Goal human confirmation and allow explicitly reopened work."""
-additional_properties = false
 
 [[params]]
 name = "package_id"

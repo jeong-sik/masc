@@ -6,7 +6,6 @@ an available image-generation backend (including auto-derived sibling provider \
 image endpoints). Persists every generated image to the unified attachment store, \
 returns attachment_id and url, and attaches the image pixels natively. Offered \
 only when at least one image-generation target is available."""
-additional_properties = false
 
 [[params]]
 name = "prompt"

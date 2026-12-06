@@ -18,7 +18,6 @@ were not searched.
 
 The runtime never re-inlines a stored artifact into model history; \
 this tool is the only way to read one."""
-additional_properties = false
 
 [[params]]
 name = "sha256"

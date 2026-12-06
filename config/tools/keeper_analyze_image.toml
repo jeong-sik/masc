@@ -1,7 +1,6 @@
 defer_loading = true
 name = "keeper_analyze_image"
 description = "Fallback image analysis tool for runtimes without native vision input. Delegates reading a stored attachment (att_<sha256> or 64-hex hash) or sandbox image path to an available vision-capable runtime and returns text or a typed failure. Hidden on runtimes that natively support vision (those inspect images directly with keeper_image_read). Provide exactly one of artifact or path."
-additional_properties = false
 
 [[params]]
 name = "artifact"

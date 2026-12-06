@@ -13,7 +13,6 @@ whether paging further is worth it. total_count and matched_count are the counts
 at that read. If either changes between reads, a note was appended. Its timestamp
 can be earlier than the newest note's, which puts it outside the newest page, so
 read the pages again."""
-additional_properties = false
 defer_loading = true
 
 [[params]]

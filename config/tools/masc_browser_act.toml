@@ -10,7 +10,6 @@ set_cookie sets one host-only cookie for the tab's http(s) top document; delete_
 stop_loading stops a managed tab stuck loading without reading the page; re-read it afterwards.
 finish_space completes a successful task once; never on an error or a hand_off.
 After any failure or lost receipt, list tabs or re-read before acting again; never repeat an effect blindly."""
-additional_properties = false
 # 2026-09-24 측정: agent-core 레인 요청 5,047건(09-23)이 이 정의
 # 1,981 B 를 매번 실었고, 09-17~23 7일간 이 도구를 부른 서로 다른
 # Keeper 턴은 5개다. 지연의 손익은 호출 수가 아니라 필요했던 턴 수로
@@ -145,7 +144,6 @@ description = "block_requests: exact lowercase host names or IPv4 addresses such
 [[params]]
 name = "controlOptions"
 type = "object"
-additional_properties = false
 description = "wait_for_control: SDK interval and timeout in milliseconds; an omitted one keeps its SDK default."
 
 [[params.params]]

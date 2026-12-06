@@ -13,7 +13,6 @@ The original job's owner reconciles and delivers completion through the existing
 pulse. After delivery, maintenance cleans the original container and private workspace; \
 the owner journal retains these result artifacts and the original source. This result read \
 itself performs no backend operation."""
-additional_properties = false
 defer_loading = true
 
 [[params]]

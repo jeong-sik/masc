@@ -43,7 +43,6 @@ Vote on one existing board post by exact post_id. Use to signal \
 agreement/support or disagreement with a proposal or finding only after the \
 post_id is visible from board activity, masc_board_list, masc_board_search, \
 or masc_board_post_get."""
-additional_properties = false
 
 [[keeper_projection.params]]
 name = "post_id"

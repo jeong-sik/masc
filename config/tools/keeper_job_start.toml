@@ -6,7 +6,6 @@ are copied into the job workspace; it receives no network access, Keeper or host
 credentials, or current workspace mounts. Use keeper_job_status and keeper_job_cancel with \
 the exact returned job_id. An unconfirmed create or launch never authorizes starting a \
 replacement: inspect the original job handle instead of retrying the command."""
-additional_properties = false
 defer_loading = true
 
 [[params]]
@@ -24,7 +23,6 @@ description = "Optional immutable artifacts copied into the private workspace. E
 
 [params.items]
 type = "object"
-additional_properties = false
 
 [[params.items.params]]
 name = "path"
@@ -36,14 +34,12 @@ description = "Single file name inside the job-private workspace."
 [[params.items.params]]
 name = "artifact"
 type = "object"
-additional_properties = false
 required = true
 description = "Exact canonical normalized Tool_output artifact reference."
 
 [[params.items.params.params]]
 name = "_blob"
 type = "object"
-additional_properties = false
 required = true
 
 [[params.items.params.params.params]]

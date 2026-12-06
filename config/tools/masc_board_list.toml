@@ -100,7 +100,6 @@ when you need board state, recent posts, or a post_id and do not already have \
 one. Filter by hearth (topic channel) to see specific topics. Returns post_id, \
 author, hearth, timestamp, vote_count, comment_count, and content preview for \
 each post."""
-additional_properties = false
 
 [[keeper_projection.params]]
 name = "hearth"

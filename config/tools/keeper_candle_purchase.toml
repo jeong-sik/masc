@@ -1,6 +1,5 @@
 name = "keeper_candle_purchase"
 description = "Buy one portrait accessory for yourself at its current configured milli-Candle price. Requires enough Candle and refuses an item you already own. Set equip=true to wear it in the same purchase. Your Keeper identity comes from this turn."
-additional_properties = false
 defer_loading = false
 
 [[params]]

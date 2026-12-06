@@ -1,0 +1,51 @@
+
+type slot_line =
+| Sl_chat
+| Sl_autonomous
+
+val all_slot_lines : slot_line list
+
+type contended_slot =
+| Cs_lines_alternate
+| Cs_operator_chose_chat
+
+val all_contended_slots : contended_slot list
+
+val pick_slot_line :
+  contended_slot -> slot_line option -> bool -> bool -> slot_line option
+
+type ('c, 'e) slot_selection =
+| Ss_none
+| Ss_chat of 'c
+| Ss_autonomous of 'e
+
+val all_slot_selections_unit : (unit, unit) slot_selection list
+
+val select_slot_winner :
+  contended_slot -> slot_line option -> 'a1 option -> 'a2 option -> ('a1,
+  'a2) slot_selection
+
+val line_of_selection : ('a1, 'a2) slot_selection -> slot_line option
+
+type carrier_form =
+| Cf_inline
+| Cf_by_address
+
+val all_carrier_forms : carrier_form list
+
+type initial_carrier_action =
+| Ica_keep_inline
+| Ica_switch_to_address
+
+val all_initial_carrier_actions : initial_carrier_action list
+
+val decide_initial_carrier_action : bool -> initial_carrier_action
+
+type carrier_switch_decision =
+| Csd_unchanged
+| Csd_reproject_to_address
+
+val all_carrier_switch_decisions : carrier_switch_decision list
+
+val decide_carrier_switch :
+  carrier_form -> bool -> bool -> carrier_switch_decision

@@ -1193,7 +1193,7 @@ let test_a_top_level_without_the_flag_is_closed () =
   in
   check bool "no flag closes the schema" true (top None = Some (`Bool false));
   check_rejects ~name:"t" ~contents:(minimal "t" ^ declared (Some false))
-    "additional_properties = false is refused";
+    "additional_properties = false is refused: the object is closed without it; remove the line";
   check bool "true opens the schema" true (top (Some true) = Some (`Bool true));
   (* A schema with no fields says so too: a tool that takes no arguments
      refuses any. *)
@@ -1280,7 +1280,8 @@ let test_a_nested_object_with_params_is_closed () =
        ^ "[[params]]\nname = \"contract\"\ntype = \"object\"\n\
           additional_properties = false\n\
           [[params.params]]\nname = \"strict\"\ntype = \"boolean\"\n")
-    "(contract).additional_properties = false is refused";
+    "(contract).additional_properties = false is refused: the object is closed without it; \
+     remove the line";
   check bool "true opens the nested object" true (nested (Some true) = Some (`Bool true));
   (* The nested object's flag is its own: the tool's [true] does not reach it. *)
   let schema =
@@ -1311,12 +1312,15 @@ let test_a_nested_object_without_params_stays_unconstrained () =
   check bool "no flag emits nothing" true (nested None = None);
   check bool "true is emitted" true (nested (Some true) = Some (`Bool true));
   (* With no [params] there is no field list to close around: [false] would
-     admit only an empty object, so it is refused like everywhere else. *)
+     admit only an empty object, so it is refused like everywhere else. The
+     refusal cannot say "remove the line" here, because removing it leaves the
+     object open; it says to declare the keys instead. *)
   check_rejects ~name:"t"
     ~contents:
       (minimal "t"
        ^ "[[params]]\nname = \"meta\"\ntype = \"object\"\nadditional_properties = false\n")
-    "(meta).additional_properties = false is refused"
+    "(meta).additional_properties = false is refused: on an object with no params it would \
+     admit only an empty object; to close the object, declare the keys it takes as params"
 ;;
 
 let test_an_array_element_follows_the_same_rule () =
@@ -1352,7 +1356,14 @@ let test_an_array_element_follows_the_same_rule () =
        ^ "[[params]]\nname = \"rows\"\ntype = \"array\"\n\
           [params.items]\ntype = \"object\"\nadditional_properties = false\n\
           [[params.items.params]]\nname = \"title\"\ntype = \"string\"\n")
-    "(rows).items.additional_properties = false is refused"
+    "(rows).items.additional_properties = false is refused: the object is closed without it; \
+     remove the line";
+  check_rejects ~name:"t"
+    ~contents:
+      (minimal "t"
+       ^ "[[params]]\nname = \"rows\"\ntype = \"array\"\n\
+          [params.items]\ntype = \"object\"\nadditional_properties = false\n")
+    "(rows).items.additional_properties = false is refused: on an object with no params"
 ;;
 
 (* [[one_of]] names the fields a call must carry and the ones it must not. One

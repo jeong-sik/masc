@@ -17,7 +17,18 @@ description = "Regular expression to search file contents for (ripgrep)."
 name = "path"
 type = "string"
 role = "path"
-description = "Directory or file to search in. Defaults to the keeper sandbox when omitted."
+description = """
+Directory or file to search in. A relative path resolves against cwd when cwd \
+is provided, otherwise against your workspace root. When omitted, cwd itself \
+is searched, or your workspace root when cwd is omitted too."""
+
+[[params]]
+name = "cwd"
+type = "string"
+role = "path"
+description = """
+Optional directory, relative to your workspace root, to resolve path from. \
+This is explicit only; Grep never inherits the previous Execute cwd."""
 
 [[params]]
 name = "glob"

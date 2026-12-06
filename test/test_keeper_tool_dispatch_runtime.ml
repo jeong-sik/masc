@@ -2804,6 +2804,43 @@ let test_model_visible_local_tools_dispatch_to_runtime_handlers () =
         ; Filename.concat observed_cwd "escape-link"
         ])
 
+let test_grep_resolves_relative_path_against_cwd () =
+  with_exec_fixture
+    ~require_sandbox:true
+    ~process:true
+    ~always_allow:true
+    "keeper_tool_dispatch_runtime_grep_cwd"
+    (fun ~config ~meta ~publication_recovery ~ctx_work ->
+      let playground = KES.keeper_default_write_root ~config ~meta in
+      let sub_dir = "grep-cwd-sub" in
+      let file_name = "grep-cwd-sample.txt" in
+      mkdir_p (Filename.concat playground sub_dir);
+      write_file (Filename.concat playground file_name) "root-token-alpha\n";
+      write_file
+        (Filename.concat (Filename.concat playground sub_dir) file_name)
+        "sub-token-beta\n";
+      let grep_result =
+        KET.execute_keeper_tool_call_with_outcome
+          ~config
+          ~meta
+          ~publication_recovery
+          ~ctx_work
+          ?turn_sandbox_factory:(Masc_test_deps.fixture_turn_sandbox_factory ~config ~meta)
+          ~name:"Grep"
+          ~input:
+            (`Assoc
+               [ "pattern", `String "token"
+               ; "path", `String file_name
+               ; "cwd", `String sub_dir
+               ])
+          ()
+      in
+      ignore (check_success_result "Grep with cwd" grep_result);
+      check bool "Grep finds the file under cwd" true
+        (String_util.contains_substring grep_result.raw_output "sub-token-beta");
+      check bool "Grep does not read the same name at the workspace root" false
+        (String_util.contains_substring grep_result.raw_output "root-token-alpha"))
+
 let test_keeper_task_claim_accepts_specific_task_id () =
   with_exec_fixture "keeper_tool_dispatch_specific_task_claim"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
@@ -8022,6 +8059,8 @@ let () =
         test_workspace_memory_read_dispatch;
       test_case "model-visible local tools dispatch to runtime handlers" `Quick
         test_model_visible_local_tools_dispatch_to_runtime_handlers;
+      test_case "Grep resolves a relative path against cwd" `Quick
+        test_grep_resolves_relative_path_against_cwd;
       test_case "constitution tools dispatch by name" `Quick
         test_constitution_tools_dispatch_by_name;
       test_case "constitution removal leaves a reasoned digest" `Quick

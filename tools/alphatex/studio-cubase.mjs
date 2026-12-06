@@ -156,7 +156,9 @@ function color(doc, index) {
   return index === null ? null : doc.eventColors?.[index] ?? null
 }
 
-function eventSummary(doc, event, index, at = event.start) {
+// `indexOf` gives the index this summary lists an event of the same list
+// at, which counts no markers.
+function eventSummary(doc, event, index, at = event.start, indexOf = i => i) {
   // Of overlapping audio, only the one on the highest layer sounds; null
   // where the layer could not be read.
   const base = { index, type: event.type, start_tick: round(at), muted: event.muted, layer: event.layer }
@@ -166,6 +168,9 @@ function eventSummary(doc, event, index, at = event.start) {
     return { ...base, end_tick: round(tickAtSeconds(doc.tempo, start + event.length * period)),
       name: event.name || event.clip.name, clip: event.clip.name, file: event.clip.file, offset_s: round(event.offset * period),
       ...(event.volume === undefined ? {} : { volume_db: decibels(event.volume), fade_in_s: fade(event.fadeIn), fade_out_s: fade(event.fadeOut) }),
+      // The index of the earlier event of its list it crossfades from: both
+      // sound where they overlap.
+      ...(event.crossfadeFrom === undefined ? {} : { crossfade_from: indexOf(event.crossfadeFrom) }),
       color: color(doc, event.colorIndex) }
   }
   const end = { end_tick: round(at + event.length) }
@@ -177,13 +182,15 @@ function eventSummary(doc, event, index, at = event.start) {
   return { ...base, ...end, name: event.name }
 }
 
+const listed = track => track.events.filter(e => e.type !== 'marker' && e.type !== 'range')
+
 // What the arrangement holds besides notes: tracks with their events,
 // markers, colors and how much of the project was read.
 export function cubaseArrangement(doc) {
   const tracks = doc.tracks.map((track, index) => ({
     index, name: track.name, kind: track.kind, depth: track.depth,
     color: track.colorIndex === undefined && doc.eventColors ? uncolored : color(doc, track.colorIndex),
-    events: track.events.filter(e => e.type !== 'marker' && e.type !== 'range').map((e, i) => eventSummary(doc, e, i)),
+    events: listed(track).map((e, i, events) => eventSummary(doc, e, i, e.start, from => events.indexOf(track.events[from]))),
   }))
   const markers = doc.tracks.flatMap(t => t.events.filter(e => e.type === 'marker' || e.type === 'range'))
     .map(m => ({ start_tick: round(m.start), ...(m.type === 'range' ? { end_tick: round(m.start + m.length) } : {}), name: m.name }))

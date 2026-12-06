@@ -389,8 +389,10 @@ let test_completion_denied_when_unclaimed () =
     | Some { task_status = Masc_domain.Todo; _ } -> ()
     | _ -> fail "task-001 must remain Todo after the rejected completion")
 
-(* Local note length and evidence shape never decide completion. *)
-let test_short_notes_without_evidence_follow_llm_approval () =
+(* Local note length never decides completion: a short note reaches the
+   LLM reviewer. The tool schema requires at least one evidence ref, so the
+   call carries the default one. *)
+let test_short_notes_follow_llm_approval () =
   with_ws "completion_llm_short_notes"
     (fun ~sw:_ ~net:_ ~clock ~config ~meta ~publication_recovery ~ctx_work ->
     reviewer_response := Reviewer_verdict (AR.Approve "");
@@ -412,7 +414,6 @@ let test_short_notes_without_evidence_follow_llm_approval () =
         ~ctx_work
         ~task_id:"task-001"
         ~result:"done"
-        ~evidence_refs:[]
         ()
     in
     check string "evidence submission succeeds" "success"
@@ -693,7 +694,6 @@ let test_unavailable_evaluator_keeps_task_active () =
         ~ctx_work
         ~task_id:"task-001"
         ~result:"Completed the deliverable."
-        ~evidence_refs:[]
         ()
     in
     check string "evidence submission succeeds without an inline verdict"
@@ -914,7 +914,7 @@ let () =
         ; test_case "completion of an unclaimed task is denied" `Quick
             test_completion_denied_when_unclaimed
         ; test_case "short notes reach committed controlled approval"
-            `Quick test_short_notes_without_evidence_follow_llm_approval
+            `Quick test_short_notes_follow_llm_approval
         ; test_case "rendered image submission reaches verifier HTTP request"
             `Quick test_rendered_image_reaches_verifier_http_request
         ; test_case "submitted evidence reaches committed controlled approval"

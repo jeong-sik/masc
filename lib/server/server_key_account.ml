@@ -166,8 +166,7 @@ let takes_no_key =
 
 let takes_key : Client.client -> bool = function
   | Client.Claude -> true
-  | Client.Codex | Client.Antigravity | Client.Mistral_vibe
-  | Client.Kimi_code | Client.Antigravity_acp -> false
+  | Client.Codex | Client.Mistral_vibe | Client.Kimi_code | Client.Antigravity_acp -> false
 ;;
 
 let http_takes_key = Runtime_account_runtime.http_provider_takes_key

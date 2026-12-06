@@ -360,6 +360,12 @@ val judge
 val report_port_announcement_refusal :
   Server_startup_takeover.base_path_lock_rejection -> unit
 
+(** Records a refused account-server boot in the authoritative server log
+    and flushes the [[FATAL]] line synchronously to [stderr] before the
+    caller raises [Env_config_core.Config_error] (routing
+    [Port_not_announced] through {!report_port_announcement_refusal}). *)
+val report_account_server_refusal : Server_accounts.refusal -> unit
+
 (** Runs the unified multi-account server ({!Server_accounts.run}) and starts
     its engine ({!start_engine}) on [address] and [port] under the lease of
     [judged]. Reads the auth settings ({!Server_auth_config.read_env}) and the

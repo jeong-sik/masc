@@ -543,7 +543,7 @@ drop_undefined_targets() {
     kept=""
     for candidate in $candidates; do
       case "$candidate" in
-        "@@test/$rejected"|"@*/$rejected") continue ;;
+        "@@test/$rejected") continue ;;
       esac
       kept="$kept $candidate"
     done
@@ -624,8 +624,9 @@ if [ "$shard_count" -gt 1 ]; then
     echo "[test-suite] WARN - ${alias_total} target(s) over ${shard_count} shards; empty shards are skipped"
   fi
   # Each shard writes its own trace. Its dune output goes into the uploaded log
-  # right after its `===== shard K/N =====` line (run_targets), so the log reads
-  # in shard order and a failure in shard 2 is still readable after shard 7 ran.
+  # right after its `===== shard K/N (S target(s)) =====` line (run_targets),
+  # so the log reads in shard order and a failure in shard 2 is still readable
+  # after shard 7 ran.
   : > "$log"
   kept_executables_file="$tmp/test-suite-kept-executables.txt"
   # grep finding no name or failing leaves the list empty; removing against an

@@ -5,7 +5,7 @@ Edit the generator, not this file. Re-run: scripts/gen-tla-index.sh > specs/INDE
 
 # TLA+ Spec Index
 
-Generated: 2026-12-06T09:54:49Z (HEAD: 1fabbf4c8d)
+Generated: 2026-12-06T09:55:06Z (HEAD: 550362b8c1)
 
 Source of truth: `specs/`. Run `scripts/gen-tla-index.sh > specs/INDEX.md` to refresh.
 
@@ -13,12 +13,12 @@ Source of truth: `specs/`. Run `scripts/gen-tla-index.sh > specs/INDEX.md` to re
 
 | Metric | Value |
 |--------|-------|
-| Total .tla files | 35 |
-| Manual specs | 35 |
+| Total .tla files | 32 |
+| Manual specs | 32 |
 | TTrace (auto-generated) | 0 |
 | Directories | 7 |
-| Total .cfg files | 228 |
-| Buggy .cfg (bug-model pair) | 170 |
+| Total .cfg files | 222 |
+| Buggy .cfg (bug-model pair) | 167 |
 
 `kind` column: **manual** = hand-authored spec; **ttrace** = TLC counterexample export (`*TTrace*` or trace marker in header). `cfg`/`buggy` columns count companion `.cfg` files. `invariants/properties` lists names per cfg label (`clean=...`, `buggy=...`). `source hash` is the tracked `.tla` blob fingerprint.
 
@@ -40,7 +40,7 @@ Source of truth: `specs/`. Run `scripts/gen-tla-index.sh > specs/INDEX.md` to re
 | ContinuationCorrelation.tla | ContinuationCorrelation | manual | 3 | 2 | clean={inv:TypeOK, inv:ContinuationPreservesCorrelation, inv:ContinuationNeverAuthorizesOperation} correlation-buggy={inv:ContinuationPreservesCorrelation} decision-buggy={inv:ContinuationNeverAuthorizesOperation} | 65c3b699244a |
 | TurnEvidenceChain.tla | TurnEvidenceChain | manual | 2 | 1 | clean={inv:TypeOK, inv:TerminalHasFullEvidence, inv:TerminalVisibleInRuntimeLens, inv:AgentCoreBoundaryGeneric} buggy={inv:TerminalHasFullEvidence} | ae0c4b3f330f |
 
-### specs/bug-models (20 specs)
+### specs/bug-models (18 specs)
 
 | File | Module | Kind | cfg | buggy | Invariants / Properties | Source Hash |
 |------|--------|------|-----|-------|-------------------------|---------------|
@@ -50,11 +50,9 @@ Source of truth: `specs/`. Run `scripts/gen-tla-index.sh > specs/INDEX.md` to re
 | DashboardCacheStampede.tla | DashboardCacheStampede | manual | 2 | 1 | clean={inv:TypeOK, inv:NoZombieSlot} buggy={inv:TypeOK, inv:NoZombieSlot} | 0419ec627911 |
 | DispatchHookChain.tla | DispatchHookChain | manual | 2 | 1 | clean={inv:ShortCircuitSkipsHandler, inv:ObserversAfterHandler, inv:HandlerRequiresNoReject} buggy={inv:ShortCircuitSkipsHandler} | a56f7e91e5c2 |
 | FileLockStarvation.tla | FileLockStarvation | manual | 2 | 1 | clean={inv:TypeOK, inv:FlockMutex, inv:SingleMutexPerPath} buggy={inv:TypeOK, inv:FlockMutex, inv:SingleMutexPerPath} | 60a4f68df073 |
-| KeeperOwnerOperation.tla | KeeperOwnerOperation | manual | 2 | 1 | clean={inv:TypeOK, inv:SingleRunning, inv:TerminalImmutable, inv:RestartNoRequeue, inv:FifoExceptMove, inv:ExecutionUsesLatestInput} buggy={inv:TypeOK, inv:SingleRunning, inv:TerminalImmutable, inv:RestartNoRequeue, inv:FifoExceptMove, inv:ExecutionUsesLatestInput} | 6c83a9ef70fd |
 | KeeperReceiptWait.tla | KeeperReceiptWait | manual | 14 | 13 | clean={inv:Safety, prop:WaiterResolves} buggy={inv:Safety} cancel-keeps-owner-buggy={inv:OwnerIsLive} claim-while-waiting-buggy={inv:ClaimedHasReceipt} duplicate-resolve-buggy={inv:SlotMatchesTask} duplicate-wait-buggy={inv:OneOwner} late-receipt-reachable-buggy={inv:LateReceiptAfterCancelUnreachable} orphan-wait-reachable-buggy={inv:WaitOnOrphanUnreachable} restart-loses-request-buggy={inv:WaitingHasSource} restart-requeue-reachable-buggy={inv:RestartRequeueThenSucceedUnreachable} resume-reachable-buggy={inv:WaitThenSucceedUnreachable} revive-cancelled-buggy={inv:TerminalIsFinal} unfiltered-load-buggy={inv:ReadyHasReceipt} wake-never-delivered-buggy={prop:WaiterResolves} | b9239696a4e5 |
 | KeeperRowFacts.tla | KeeperRowFacts | manual | 16 | 14 | clean={inv:TypeOK, inv:Agree} another-process-writes-buggy={inv:TypeOK, inv:Agree} cell-made-during-a-write-kept-buggy={inv:TypeOK, inv:Agree} failed-read-kept-buggy={inv:TypeOK, inv:Agree} failed-remover-keeps-buggy={inv:TypeOK, inv:Agree} failed-write-keeps-buggy={inv:TypeOK, inv:Agree} fill-overwrites-buggy={inv:TypeOK, inv:Agree} late-bytes-buggy={inv:TypeOK, inv:Agree} list-drops-broken-buggy={inv:TypeOK, inv:Agree} lost-settle-overwrites-buggy={inv:TypeOK, inv:Agree} no-mutex={inv:TypeOK, inv:Agree} no-newline-after-fragment-buggy={inv:TypeOK, inv:Agree} remover-keeps-buggy={inv:TypeOK, inv:Agree} seen-after-the-row-buggy={inv:TypeOK, inv:Agree} unchanged-value-keeps-generation-buggy={inv:TypeOK, inv:Agree} writer-fills-buggy={inv:TypeOK, inv:Agree} | a2d99ceb8458 |
 | KeeperSlotAlternation.tla | KeeperSlotAlternation | manual | 6 | 5 | clean={inv:TypeOK, inv:Alternation, inv:OperatorGetsNext, prop:EventProgress, prop:ChatProgress} buggy={inv:TypeOK, inv:Alternation} chat-first-starves-buggy={inv:TypeOK, prop:EventProgress} maintenance-clears-buggy={inv:TypeOK, inv:Alternation} operator-ignored-buggy={inv:TypeOK, inv:OperatorGetsNext} zero-admit-uncounted-buggy={inv:TypeOK, inv:Alternation} | a5888ab8c942 |
-| KeeperTurnSingleFlight.tla | KeeperTurnSingleFlight | manual | 2 | 1 | clean={inv:TypeOK, inv:SingleFlight} buggy={inv:TypeOK, inv:SingleFlight} | 3729df26b85a |
 | KeeperWorktreeContainment.tla | KeeperWorktreeContainment | manual | 3 | 2 | clean={inv:KeeperWorktreeKind, inv:KeeperWorktreeOwner, inv:TypeOK} other-playground-buggy={inv:KeeperWorktreeKind, inv:KeeperWorktreeOwner, inv:TypeOK} server-root-buggy={inv:KeeperWorktreeKind, inv:KeeperWorktreeOwner, inv:TypeOK} | fc57677b6dc2 |
 | LibrarianBottom.tla | LibrarianBottom | manual | 13 | 11 | clean={inv:TypeOK, inv:BottomOnlyWhenAllSized, inv:NoCallOnFact, inv:E4Exact} e4-asked-lane-buggy={inv:E4Exact} e4-reachable-buggy={inv:NeverE4} item-alone-reachable-buggy={inv:NeverItemAlone} one-item-w1-reachable-buggy={inv:NeverOneItemSilentRest} recall-on-fact-buggy={inv:NoCallOnFact} refused-at-bottom-reachable-buggy={inv:NeverRefusedAtBottom} remember-unsized-buggy={inv:BottomOnlyWhenAllSized} silent={inv:TypeOK, inv:BottomOnlyWhenAllSized, inv:NoCallOnFact, inv:E4Exact} size-skip-reachable-buggy={inv:NeverSizeSkip} | 57c325e67961 |
 | LibrarianTurnLog.tla | LibrarianTurnLog | manual | 24 | 18 | clean={inv:TypeOK, inv:NoSilentSkip, inv:NoSkipOfHeadMessage, inv:NoOpenLost, inv:EveryClosedInOneUnit, inv:OwnNotClosedBefore, inv:OnlyWrittenOrder, inv:UnreadReadable, inv:PurgeOnlyRewritesNamed, inv:MarksOnlyShrinkAtReset, inv:HeadHoldsEachOnce, inv:NoDoubleRead, inv:PassedAccounted, inv:UnknownRecorded, inv:SkipRecorded, inv:CutOrReplacedFound, inv:QuietMeansRead, inv:NeverStuckWithFile, inv:SkipLineOnlyUndecodable} covered-rests-reachable-buggy={inv:W_NoCoveredRestsAtAfter} file-replaced={inv:TypeOK, inv:UndeliveredReadable} held-owned-reachable-buggy={inv:W_NoHeldOwned} named-once={inv:TypeOK, inv:NoDoubleName, inv:NoDoubleRead} no-close-before-reset-buggy={inv:NoOpenLost} own-after-reset-buggy={inv:OwnNotClosedBefore} purge-above-mark-buggy={inv:UnreadReadable} purge-open-buggy={inv:UnreadReadable} purge={inv:TypeOK, inv:NoSilentSkip, inv:NoSkipOfHeadMessage, inv:NoOpenLost, inv:EveryClosedInOneUnit, inv:OwnNotClosedBefore, inv:OnlyWrittenOrder, inv:UnreadReadable, inv:PurgeOnlyRewritesNamed, inv:MarksOnlyShrinkAtReset, inv:HeadHoldsEachOnce, inv:NoDoubleRead, inv:PassedAccounted, inv:UnknownRecorded, inv:SkipRecorded, inv:CutOrReplacedFound, inv:QuietMeansRead, inv:NeverStuckWithFile, inv:SkipLineOnlyUndecodable} remove-session-no-line-buggy={inv:NoSilentSkip} reset-closed-open-reachable-buggy={inv:W_NoResetClosedOpen} second-reading-reachable-buggy={inv:W_NoSecondReading} start-step-closed-open-reachable-buggy={inv:W_NoStartStepClosedOpen} stop-line-deduped-buggy={inv:NoSilentSkip} stop-line-skip-reachable-buggy={inv:W_NoStopLineSkip} stop-removes-session={inv:TypeOK, inv:NoSilentSkip, inv:NoSkipOfHeadMessage, inv:NoOpenLost, inv:EveryClosedInOneUnit, inv:OwnNotClosedBefore, inv:OnlyWrittenOrder, inv:UnreadReadable, inv:PurgeOnlyRewritesNamed, inv:MarksOnlyShrinkAtReset, inv:HeadHoldsEachOnce, inv:NoDoubleRead, inv:PassedAccounted, inv:UnknownRecorded, inv:SkipRecorded, inv:CutOrReplacedFound, inv:QuietMeansRead, inv:NeverStuckWithFile, inv:SkipLineOnlyUndecodable} store-start-in-turn-reachable-buggy={inv:W_NoStoreStartInTurn} store-start={inv:TypeOK, inv:NoSilentSkip, inv:NoSkipOfHeadMessage, inv:NoOpenLost, inv:EveryClosedInOneUnit, inv:OwnNotClosedBefore, inv:OnlyWrittenOrder, inv:UnreadReadable, inv:PurgeOnlyRewritesNamed, inv:MarksOnlyShrinkAtReset, inv:HeadHoldsEachOnce, inv:NoDoubleRead, inv:PassedAccounted, inv:UnknownRecorded, inv:SkipRecorded, inv:CutOrReplacedFound, inv:QuietMeansRead, inv:NeverStuckWithFile, inv:SkipLineOnlyUndecodable} sweep-every-line-reachable-buggy={inv:W_NoSweepRootedEveryLine} sweep-head-only-buggy={inv:UnreadReadable} sweep-offset-unchecked-buggy={inv:UndeliveredReadable} sweep-stopped-reachable-buggy={inv:W_NoSweepStopped} withdrawn-by-count-buggy={inv:NoSilentSkip} | b4f229e3d803 |
@@ -65,12 +63,11 @@ Source of truth: `specs/`. Run `scripts/gen-tla-index.sh > specs/INDEX.md` to re
 | SSEBroadcastBlock.tla | SSEBroadcastBlock | manual | 2 | 1 | clean={inv:TypeOK, inv:NoPermanentBlock} buggy={inv:TypeOK, inv:NoPermanentBlock} | baa8b016ef40 |
 | SlotScheduler.tla | SlotScheduler | manual | 2 | 1 | clean={inv:TypeOK, inv:MutualExclusion, inv:NeverStuck} buggy={inv:TypeOK, inv:NeverStuck} | 71a2d144944a |
 
-### specs/keeper-state-machine (4 specs)
+### specs/keeper-state-machine (3 specs)
 
 | File | Module | Kind | cfg | buggy | Invariants / Properties | Source Hash |
 |------|--------|------|-----|-------|-------------------------|---------------|
 | KeeperBacklogPreemption.tla | KeeperBacklogPreemption | manual | 5 | 4 | clean={inv:TypeOK, inv:RowsFromCalls, inv:TurnsFollowOutsideCauses} buggy={inv:TypeOK, inv:RowsFromCalls, inv:TurnsFollowOutsideCauses} direct-buggy={inv:TypeOK, inv:RowsFromCalls, inv:TurnsFollowOutsideCauses} receipt-buggy={inv:TypeOK, inv:RowsFromCalls, inv:TurnsFollowOutsideCauses} successor-buggy={inv:TypeOK, inv:RowsFromCalls, inv:TurnsFollowOutsideCauses} | e82fbfd1a1ff |
-| KeeperEventQueue.tla | KeeperEventQueue | manual | 2 | 1 | clean={inv:TypeOK, inv:SafetyInvariant} buggy={inv:TypeOK, inv:SafetyInvariant} | cf9b1da37ed0 |
 | KeeperHitlDeferred.tla | KeeperHitlDeferred | manual | 6 | 5 | clean={inv:Safety, prop:UnrelatedLaneKeepsProgressing, prop:ResolutionEventuallyConsumed} blocking-buggy={inv:DeferredImmediately} consume-buggy={inv:ResolutionConsumedAtMostOnce} early-signal-buggy={inv:WakeAfterDurableEnqueue} restart-buggy={prop:ResolutionEventuallyConsumed} wake-buggy={inv:ResolutionWakesOriginOnly} | bfceede02283 |
 | KeeperReactionQueue.tla | KeeperReactionQueue | manual | 11 | 8 | clean={inv:TypeOK, inv:SafetyInvariant} buggy={inv:RaisedRoutable} claim-one-source-buggy={inv:AtTickAgeBound} fair={inv:TypeOK, inv:SafetyInvariant} interval-past-cap-buggy={inv:CarryAgeBound} long-turn={inv:TypeOK, inv:SafetyInvariant} now-waits-for-boundary-buggy={inv:NowRoutable} one-turn-per-tick-buggy={inv:RaisedRoutable} periodic-skips-carry-buggy={inv:CarryAgeBound} turn-for-unraised-input-buggy={inv:TurnHasCause} | fe943cf10867 |
 

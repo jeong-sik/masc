@@ -18,3 +18,7 @@ Print Assumptions tla_hb_safety_invariants_unbounded.
 Print Assumptions tla_hb_reachable_exact_4_states_iff.
 Print Assumptions tla_hb_wakeup_service_liveness.
 Print Assumptions bug_missed_wakeup_violates_both_invariants.
+Print Assumptions tla_keq_safety_invariants_unbounded.
+Print Assumptions bug_missed_directed_wake_violates_routable.
+Print Assumptions tla_ktsf_single_flight_and_conservation_unbounded.
+Print Assumptions bug_bypass_lane_violates_single_flight.

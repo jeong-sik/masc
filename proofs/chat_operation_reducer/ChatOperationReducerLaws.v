@@ -1,6 +1,7 @@
 (** Formally verified laws for MASC [Keeper_chat_operation] and
-    [Keeper_chat_operation_reducer], paired with a constructive single-Keeper
-    2-operation model of [specs/bug-models/KeeperOwnerOperation.tla].
+    [Keeper_chat_operation_reducer], paired with constructive single-Keeper
+    and 2-Keeper / 3-operation fleet mechanizations replacing the former
+    [KeeperOwnerOperation.tla].
 
     Scope of extracted OCaml code:
     - [failure_kind] (8 closed kinds) and [all_failure_kinds]
@@ -15,26 +16,22 @@
     Proof-only models (not extracted):
     - Symbolic operation record transition [sym_apply] proving immutable field
       preservation and terminal input scrubbing.
-    - Composite 2-operation single-Keeper [KeeperOwnerOperation.tla] transition
-      relation [tla_koo_step] driven directly by [decide_command Role_standalone]
-      and [effect_next_state], proving [SingleRunning], [TerminalImmutable],
-      [RestartNoRequeue], [FifoExceptMove], and [ExecutionUsesLatestInput], plus
-      non-vacuous refutations of [StartBuggy] (stale prepared input), FIFO
-      inversion (missing [IsHead]), and double-start (missing [NoRunning]).
-
-    Scope boundary relative to [specs/bug-models/KeeperOwnerOperation.tla]:
-    - [KeeperOwnerOperation.tla] defines [O1, O2] on [K1] and [O3] on an
-      independent Keeper [K2]. Because [NoRunning] and [IsHead] only relate
-      operations with the same owner, [O3] on [K2] does not interact with
-      [O1, O2] on [K1] except through the strictly increasing global
-      [nextSequence] counter. The 2-operation single-Keeper model captures all
-      intra-Keeper scheduling, reordering, edit/prepare race, cancellation, and
-      restart interactions over unbounded natural sequences and input versions
-      (strictly generalizing finite [MaxSequence] / [MaxVersion] TLC bounds).
+    - Composite 2-operation single-Keeper [tla_koo_step] driven directly by
+      [decide_command Role_standalone] and [effect_next_state], proving
+      [SingleRunning], [TerminalImmutable], [RestartNoRequeue],
+      [FifoExceptMove], and [ExecutionUsesLatestInput] over unbounded [nat]
+      sequence and version numbers, plus non-vacuous refutations of
+      [StartBuggy] (stale prepared input), FIFO inversion (missing [IsHead]),
+      and double-start (missing [NoRunning]).
+    - Full 2-Keeper / 3-operation fleet [tla_koo_fleet_step] ([O1, O2] on [K1]
+      and [O3] on [K2], synchronized unbounded [nextSequence], and exclusively
+      fleet-wide [Restart]), proving all 5 safety invariants across the fleet
+      plus concurrent cross-Keeper [Running] reachability and simultaneous
+      fleet-wide [Restart] failure.
     - [Cmd_requeue_continuation] is proved in the reducer decision laws (1-10)
       and symbolic record law (11) for multi-turn live continuation; it is
-      intentionally absent from [tla_koo_step] because [KeeperOwnerOperation.tla]
-      models crash [Restart] as terminal [Failed] ([RestartNoRequeue]). *)
+      intentionally absent from [tla_koo_step] / [tla_koo_fleet_step] because
+      crash [Restart] is modeled as terminal [Failed] ([RestartNoRequeue]). *)
 
 From Coq Require Import Bool List Arith Lia.
 Import ListNotations.
@@ -1705,4 +1702,239 @@ Proof.
     + reflexivity.
     + reflexivity.
     + reflexivity.
+Qed.
+
+(** * 6. Multi-Keeper 3-Operation [KeeperOwnerOperation.tla] Fleet Model (Theorems 16-17, proof-only) *)
+
+Record koo_fleet_state : Type := mk_koo_fleet {
+  kf_k1 : koo_state;
+  kf_k2 : koo_state
+}.
+
+Definition koo_fleet_init : koo_fleet_state :=
+  mk_koo_fleet koo_init koo_init.
+
+Definition koo_with_next_seq (s : koo_state) (n : nat) : koo_state :=
+  mk_koo_state (koo_a s) (koo_b s) n.
+
+Definition koo_restart_all (s : koo_state) : koo_state :=
+  mk_koo_state (koo_restart_slot (koo_a s)) (koo_restart_slot (koo_b s)) (koo_next_seq s).
+
+(** Per-operation step on one Keeper (excludes [Koo_restart], which is
+    exclusively fleet-wide via [Kf_global_restart_*] matching the retired
+    [KeeperOwnerOperation.tla]). *)
+Definition koo_is_local_op_step (s s' : koo_state) : Prop :=
+  tla_koo_step s s' /\
+  forall id, ks_interrupted (koo_get s id) = ks_interrupted (koo_get s' id).
+
+Inductive tla_koo_fleet_step : koo_fleet_state -> koo_fleet_state -> Prop :=
+| Kf_step_k1 : forall k1 k1' k2,
+    koo_is_local_op_step k1 k1' ->
+    tla_koo_fleet_step
+      (mk_koo_fleet k1 k2)
+      (mk_koo_fleet k1' (koo_with_next_seq k2 (koo_next_seq k1')))
+| Kf_step_k2 : forall k1 k2 k2',
+    koo_is_local_op_step k2 k2' ->
+    ks_status (koo_b k2') = Koo_absent ->
+    tla_koo_fleet_step
+      (mk_koo_fleet k1 k2)
+      (mk_koo_fleet (koo_with_next_seq k1 (koo_next_seq k2')) k2')
+| Kf_global_restart_k1 : forall k1 k2 id,
+    ks_status (koo_get k1 id) = Koo_op St_running ->
+    tla_koo_fleet_step
+      (mk_koo_fleet k1 k2)
+      (mk_koo_fleet (koo_restart_all k1) (koo_restart_all k2))
+| Kf_global_restart_k2 : forall k1 k2 id,
+    ks_status (koo_get k2 id) = Koo_op St_running ->
+    tla_koo_fleet_step
+      (mk_koo_fleet k1 k2)
+      (mk_koo_fleet (koo_restart_all k1) (koo_restart_all k2)).
+
+Inductive tla_koo_fleet_reachable : koo_fleet_state -> koo_fleet_state -> Prop :=
+| Kf_reach_refl : forall f, tla_koo_fleet_reachable f f
+| Kf_reach_step : forall f1 f2 f3,
+    tla_koo_fleet_reachable f1 f2 ->
+    tla_koo_fleet_step f2 f3 ->
+    tla_koo_fleet_reachable f1 f3.
+
+Lemma koo_step_next_seq_monotone :
+  forall s s', tla_koo_step s s' -> koo_next_seq s <= koo_next_seq s'.
+Proof.
+  intros s s' Hstep.
+  inversion Hstep; subst; destruct id; simpl; lia.
+Qed.
+
+Lemma koo_bump_seq_preserves_strong_inv :
+  forall s n,
+    koo_strong_inv s ->
+    koo_next_seq s <= n ->
+    koo_strong_inv (koo_with_next_seq s n).
+Proof.
+  intros [a b seq] n [H1 [H2 [H3 [H4 [H5 [H6 H7]]]]]] Hle.
+  unfold koo_with_next_seq; simpl in *.
+  unfold koo_strong_inv, koo_single_running, koo_terminal_immutable,
+         koo_restart_no_requeue, koo_fifo_except_move,
+         koo_execution_uses_latest_input, koo_seq_lt_next, koo_seq_distinct in *;
+    simpl in *.
+  repeat split; auto.
+  intros id Hne. specialize (H6 id Hne). destruct id; simpl in *; lia.
+Qed.
+
+Lemma koo_restart_slot_non_running_id :
+  forall sl,
+    ks_status sl <> Koo_op St_running ->
+    koo_restart_slot sl = sl.
+Proof.
+  intros [st seq iv pv ev ts tk intr] Hnr; simpl in *.
+  destruct st as [| cur]; [ reflexivity | ].
+  destruct cur; simpl; try reflexivity.
+  exfalso; apply Hnr; reflexivity.
+Qed.
+
+Lemma koo_restart_all_preserves_strong_inv :
+  forall s,
+    koo_strong_inv s ->
+    koo_strong_inv (koo_restart_all s).
+Proof.
+  intros s Hinv.
+  destruct (ks_status (koo_a s)) as [| cur_a] eqn:Ha.
+  - destruct (ks_status (koo_b s)) as [| cur_b] eqn:Hb.
+    + unfold koo_restart_all.
+      rewrite koo_restart_slot_non_running_id by (rewrite Ha; discriminate).
+      rewrite koo_restart_slot_non_running_id by (rewrite Hb; discriminate).
+      destruct s; exact Hinv.
+    + destruct cur_b;
+        try (unfold koo_restart_all;
+             rewrite koo_restart_slot_non_running_id by (rewrite Ha; discriminate);
+             rewrite koo_restart_slot_non_running_id by (rewrite Hb; discriminate);
+             destruct s; exact Hinv).
+      exact (koo_strong_inv_step s (koo_restart_all s) Hinv (Koo_restart s Slot_b Hb)).
+  - destruct cur_a;
+      try (destruct (ks_status (koo_b s)) as [| cur_b] eqn:Hb;
+           [ unfold koo_restart_all;
+             rewrite koo_restart_slot_non_running_id by (rewrite Ha; discriminate);
+             rewrite koo_restart_slot_non_running_id by (rewrite Hb; discriminate);
+             destruct s; exact Hinv
+           | destruct cur_b;
+               try (unfold koo_restart_all;
+                    rewrite koo_restart_slot_non_running_id by (rewrite Ha; discriminate);
+                    rewrite koo_restart_slot_non_running_id by (rewrite Hb; discriminate);
+                    destruct s; exact Hinv);
+               exact (koo_strong_inv_step s (koo_restart_all s) Hinv (Koo_restart s Slot_b Hb)) ]).
+    exact (koo_strong_inv_step s (koo_restart_all s) Hinv (Koo_restart s Slot_a Ha)).
+Qed.
+
+Definition koo_fleet_strong_inv (f : koo_fleet_state) : Prop :=
+  koo_strong_inv (kf_k1 f) /\
+  koo_strong_inv (kf_k2 f) /\
+  koo_next_seq (kf_k1 f) = koo_next_seq (kf_k2 f) /\
+  ks_status (koo_b (kf_k2 f)) = Koo_absent.
+
+Lemma koo_fleet_strong_inv_step :
+  forall f1 f2,
+    koo_fleet_strong_inv f1 ->
+    tla_koo_fleet_step f1 f2 ->
+    koo_fleet_strong_inv f2.
+Proof.
+  intros f1 f2 [Hk1 [Hk2 [Hseq Hb2]]] Hstep.
+  inversion Hstep; subst; unfold koo_fleet_strong_inv; simpl in *.
+  - destruct H as [Hs1 _].
+    pose proof (koo_strong_inv_step k1 k1' Hk1 Hs1) as Hk1'.
+    pose proof (koo_step_next_seq_monotone k1 k1' Hs1) as Hmono.
+    split; [ exact Hk1' | split; [ | split; [ reflexivity | exact Hb2 ] ] ].
+    apply koo_bump_seq_preserves_strong_inv; [ exact Hk2 | lia ].
+  - destruct H as [Hs2 _].
+    pose proof (koo_strong_inv_step k2 k2' Hk2 Hs2) as Hk2'.
+    pose proof (koo_step_next_seq_monotone k2 k2' Hs2) as Hmono.
+    split; [ | split; [ exact Hk2' | split; [ reflexivity | exact H0 ] ] ].
+    apply koo_bump_seq_preserves_strong_inv; [ exact Hk1 | lia ].
+  - split; [ apply koo_restart_all_preserves_strong_inv; exact Hk1 | ].
+    split; [ apply koo_restart_all_preserves_strong_inv; exact Hk2 | ].
+    split; [ exact Hseq | ].
+    rewrite koo_restart_slot_non_running_id by (rewrite Hb2; discriminate).
+    exact Hb2.
+  - split; [ apply koo_restart_all_preserves_strong_inv; exact Hk1 | ].
+    split; [ apply koo_restart_all_preserves_strong_inv; exact Hk2 | ].
+    split; [ exact Hseq | ].
+    rewrite koo_restart_slot_non_running_id by (rewrite Hb2; discriminate).
+    exact Hb2.
+Qed.
+
+Theorem tla_koo_fleet_safety_invariants :
+  forall f,
+    tla_koo_fleet_reachable koo_fleet_init f ->
+    (koo_single_running (kf_k1 f) /\
+     koo_terminal_immutable (kf_k1 f) /\
+     koo_restart_no_requeue (kf_k1 f) /\
+     koo_fifo_except_move (kf_k1 f) /\
+     koo_execution_uses_latest_input (kf_k1 f)) /\
+    (koo_single_running (kf_k2 f) /\
+     koo_terminal_immutable (kf_k2 f) /\
+     koo_restart_no_requeue (kf_k2 f) /\
+     koo_fifo_except_move (kf_k2 f) /\
+     koo_execution_uses_latest_input (kf_k2 f)) /\
+    ks_status (koo_b (kf_k2 f)) = Koo_absent.
+Proof.
+  intros f Hreach.
+  assert (Hinv : koo_fleet_strong_inv f).
+  { remember koo_fleet_init as f0 eqn:Hf0.
+    induction Hreach as [f_r | f1 f2 f3 Hreach IH Hstep]; subst.
+    - unfold koo_fleet_strong_inv, koo_fleet_init.
+      split; [ exact koo_strong_inv_init | ].
+      split; [ exact koo_strong_inv_init | ].
+      split; reflexivity.
+    - exact (koo_fleet_strong_inv_step f2 f3 (IH eq_refl) Hstep). }
+  destruct Hinv as [[A1 [A2 [A3 [A4 [A5 _]]]]] [[B1 [B2 [B3 [B4 [B5 _]]]]] [_ Hb2]]].
+  repeat split; assumption.
+Qed.
+
+Theorem tla_koo_fleet_cross_keeper_independence :
+  exists f_concurrent f_restarted,
+    tla_koo_fleet_reachable koo_fleet_init f_concurrent /\
+    ks_status (koo_a (kf_k1 f_concurrent)) = Koo_op St_running /\
+    ks_status (koo_a (kf_k2 f_concurrent)) = Koo_op St_running /\
+    tla_koo_fleet_step f_concurrent f_restarted /\
+    ks_status (koo_a (kf_k1 f_restarted)) = Koo_op St_failed /\
+    ks_status (koo_a (kf_k2 f_restarted)) = Koo_op St_failed.
+Proof.
+  eexists. eexists.
+  split.
+  - assert (H1 : exists f1,
+      tla_koo_fleet_reachable koo_fleet_init f1 /\
+      f1 = mk_koo_fleet
+             (koo_set koo_init Slot_a (mk_koo_slot (Koo_op St_queued) 0 1 0 0 false Koo_absent false) 1)
+             (koo_with_next_seq koo_init 1)).
+    { eexists. split.
+      - eapply Kf_reach_step; [ apply Kf_reach_refl | ].
+        eapply Kf_step_k1; split; [ eapply (Koo_submit _ Slot_a); reflexivity | intros []; reflexivity ].
+      - reflexivity. }
+    destruct H1 as [f1 [Hr1 Ef1]]; subst f1.
+    eapply Kf_reach_step.
+    + eapply Kf_reach_step.
+      * eapply Kf_reach_step.
+        -- exact Hr1.
+        -- eapply Kf_step_k1; split.
+           ++ eapply (Koo_start _ Slot_a St_queued Eff_start);
+                [ split; [ reflexivity | intros [] Hq; simpl in *; try lia; discriminate ]
+                | intros [] Hr; simpl in Hr; discriminate
+                | reflexivity
+                | reflexivity ].
+           ++ intros []; reflexivity.
+      * eapply Kf_step_k2.
+        -- split; [ eapply (Koo_submit _ Slot_a); reflexivity | intros []; reflexivity ].
+        -- reflexivity.
+    + eapply Kf_step_k2.
+      * split.
+        -- eapply (Koo_start _ Slot_a St_queued Eff_start);
+             [ split; [ reflexivity | intros [] Hq; simpl in *; try lia; discriminate ]
+             | intros [] Hr; simpl in Hr; discriminate
+             | reflexivity
+             | reflexivity ].
+        -- intros []; reflexivity.
+      * reflexivity.
+  - split; [ reflexivity | ].
+    split; [ reflexivity | ].
+    split.
+    + eapply (Kf_global_restart_k1 _ _ Slot_a); reflexivity.
+    + split; reflexivity.
 Qed.

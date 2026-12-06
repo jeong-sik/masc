@@ -1,5 +1,7 @@
 (** Formally verified laws for MASC Keeper wake timing, adaptive idle backoff,
-    and the heartbeat signal protocol ([specs/keeper-state-machine/KeeperHeartbeat.tla]).
+    and the heartbeat/event-queue/single-flight protocols (replacing the former
+    [KeeperHeartbeat.tla], [KeeperEventQueue.tla], and
+    [KeeperTurnSingleFlight.tla]).
 
     Scope of extracted OCaml code ([lib/keeper_heartbeat_laws/keeper_heartbeat_laws.{ml,mli}]):
     - [sender_kind] (5), [input_kind] (11), [stimulus_wake_policy] (3),
@@ -9,16 +11,20 @@
     - [idle_backoff_stage] (3), [idle_activity] (2), [effective_idle_stage],
       and [next_self_wake_stage] (wired into [Keeper_keepalive_signal]).
 
-    Proof-only mechanization (not extracted):
-    - Unbounded-[nat] mechanization of [KeeperHeartbeat.tla] ([hb_turn_state],
-      [hb_state], [tla_hb_step], [tla_hb_reachable]) removing TLC's finite
-      [MaxSignals] cap: proves exact signal accounting
-      ([hb_unserved = if hb_wakeup then 1 else 0]), [NoMissedSignals],
-      [QuiescentImpliesServed], exact 4-state reachability [<->], 2-step
-      service liveness, and constructive refutation of [MissedWakeup] violating
-      both invariants. *)
+    Proof-only mechanizations (not extracted):
+    - Unbounded-[nat] [KeeperHeartbeat] protocol ([hb_turn_state], [hb_state],
+      [tla_hb_step], [tla_hb_reachable]): exact signal accounting,
+      [NoMissedSignals], [QuiescentImpliesServed], exact 4-state reachability,
+      bounded 1..2-step serviceability, and [MissedWakeup] refutation.
+    - Unbounded-[nat] [KeeperEventQueue] protocol ([keq_state], [tla_keq_step]):
+      [Conservation], [QueueDepthMatchesLedger], [QueuedWorkRoutable], and
+      [MissedDirectedWake] refutation.
+    - Unbounded-fleet ([nat -> ktsf_lane]), unbounded-[nat]
+      [KeeperTurnSingleFlight] protocol ([tla_ktsf_step]): [SingleFlight],
+      arrival conservation, cross-Keeper concurrency reachability, and
+      [BypassLane] refutation. *)
 
-From Coq Require Import Bool List Arith.
+From Coq Require Import Bool List Arith Lia.
 Import ListNotations.
 
 (** * 1. Stimulus wake policy domain and 11x5 total matrix *)
@@ -516,4 +522,218 @@ Proof.
         -- exact (Hb_wakeup_signal false Hb_idle 1).
         -- unfold inv_no_missed_signals; simpl; intro H.
            inversion H as [| m Hle Heq]. inversion Hle.
+Qed.
+
+(** * 4. Proof-only unbounded-[nat] model of [KeeperEventQueue.tla] *)
+
+Record keq_state : Type := mk_keq_state {
+  keq_queue : nat;
+  keq_enqueued : nat;
+  keq_dequeued : nat;
+  keq_wakeup : bool;
+  keq_running : bool
+}.
+
+Definition init_keq_state : keq_state :=
+  mk_keq_state 0 0 0 false false.
+
+Inductive tla_keq_step : keq_state -> keq_state -> Prop :=
+| Keq_enqueue : forall q e d w r,
+    tla_keq_step
+      (mk_keq_state q e d w r)
+      (mk_keq_state (S q) (S e) d true r)
+| Keq_directed_wake : forall q e d,
+    tla_keq_step
+      (mk_keq_state q e d true false)
+      (mk_keq_state q e d false true)
+| Keq_cadence_cycle : forall q e d,
+    tla_keq_step
+      (mk_keq_state q e d false false)
+      (mk_keq_state q e d false true)
+| Keq_turn_dequeue : forall q' e d w,
+    tla_keq_step
+      (mk_keq_state (S q') e d w true)
+      (mk_keq_state q' e (S d) (orb w (Nat.ltb 0 q')) false)
+| Keq_turn_without_stimulus : forall e d w,
+    tla_keq_step
+      (mk_keq_state 0 e d w true)
+      (mk_keq_state 0 e d w false)
+| Keq_done : forall e d,
+    tla_keq_step
+      (mk_keq_state 0 e d false false)
+      (mk_keq_state 0 e d false false).
+
+Inductive tla_keq_reachable : keq_state -> keq_state -> Prop :=
+| Keq_reach_refl : forall s, tla_keq_reachable s s
+| Keq_reach_step : forall s1 s2 s3,
+    tla_keq_reachable s1 s2 ->
+    tla_keq_step s2 s3 ->
+    tla_keq_reachable s1 s3.
+
+Definition keq_safety_invariant (s : keq_state) : Prop :=
+  keq_enqueued s >= keq_dequeued s /\
+  keq_queue s = keq_enqueued s - keq_dequeued s /\
+  (keq_queue s > 0 -> keq_wakeup s = true \/ keq_running s = true).
+
+Definition bug_missed_directed_wake_step (s s_next : keq_state) : Prop :=
+  keq_running s = false /\
+  keq_wakeup s = true /\
+  keq_queue s > 0 /\
+  s_next = mk_keq_state (keq_queue s) (keq_enqueued s) (keq_dequeued s) false false.
+
+Lemma keq_strong_step :
+  forall s1 s2,
+    keq_enqueued s1 = keq_dequeued s1 + keq_queue s1 /\
+    (keq_queue s1 > 0 -> keq_wakeup s1 = true \/ keq_running s1 = true) ->
+    tla_keq_step s1 s2 ->
+    keq_enqueued s2 = keq_dequeued s2 + keq_queue s2 /\
+    (keq_queue s2 > 0 -> keq_wakeup s2 = true \/ keq_running s2 = true).
+Proof.
+  intros s1 s2 [Hsum Hrout] Hstep.
+  inversion Hstep; subst; simpl in *.
+  - split; [ lia | intro; left; reflexivity ].
+  - split; [ lia | intro; right; reflexivity ].
+  - split; [ lia | intro; right; reflexivity ].
+  - split; [ lia | ].
+    intro Hq'. left.
+    destruct w; [ reflexivity | simpl ].
+    apply Nat.ltb_lt; lia.
+  - split; [ lia | intro Hq; lia ].
+  - split; [ lia | intro Hq; lia ].
+Qed.
+
+Theorem tla_keq_safety_invariants_unbounded :
+  forall s,
+    tla_keq_reachable init_keq_state s ->
+    keq_safety_invariant s.
+Proof.
+  intros s Hreach.
+  assert (Hstrong :
+    keq_enqueued s = keq_dequeued s + keq_queue s /\
+    (keq_queue s > 0 -> keq_wakeup s = true \/ keq_running s = true)).
+  { remember init_keq_state as s0 eqn:Hs0.
+    induction Hreach as [s_r | s1 s2 s3 Hreach IH Hstep]; subst.
+    - simpl; split; [ lia | intro Hq; lia ].
+    - exact (keq_strong_step s2 s3 (IH eq_refl) Hstep). }
+  destruct Hstrong as [Hsum Hrout].
+  unfold keq_safety_invariant; repeat split; [ lia | lia | exact Hrout ].
+Qed.
+
+Theorem bug_missed_directed_wake_violates_routable :
+  exists s_ok s_bad,
+    tla_keq_reachable init_keq_state s_ok /\
+    bug_missed_directed_wake_step s_ok s_bad /\
+    ~ keq_safety_invariant s_bad.
+Proof.
+  exists (mk_keq_state 1 1 0 true false),
+         (mk_keq_state 1 1 0 false false).
+  split.
+  - apply Keq_reach_step with (s2 := init_keq_state); [ apply Keq_reach_refl | ].
+    exact (Keq_enqueue 0 0 0 false false).
+  - split.
+    + unfold bug_missed_directed_wake_step; simpl; repeat split; lia.
+    + intros [_ [_ Hrout]]; simpl in Hrout.
+      destruct (Hrout (Nat.lt_0_1)) as [Hw | Hr]; discriminate.
+Qed.
+
+(** * 5. Proof-only unbounded-fleet / unbounded-[nat] model of [KeeperTurnSingleFlight.tla] *)
+
+Record ktsf_lane : Type := mk_ktsf_lane {
+  kl_running : nat;
+  kl_waiting : nat;
+  kl_arrivals : nat
+}.
+
+Definition ktsf_fleet : Type := nat -> ktsf_lane.
+
+Definition init_ktsf_fleet : ktsf_fleet :=
+  fun _ => mk_ktsf_lane 0 0 0.
+
+Definition ktsf_update (f : ktsf_fleet) (k : nat) (ln : ktsf_lane) : ktsf_fleet :=
+  fun k2 => if Nat.eqb k k2 then ln else f k2.
+
+Inductive tla_ktsf_step : ktsf_fleet -> ktsf_fleet -> Prop :=
+| Ktsf_enqueue : forall f k,
+    tla_ktsf_step f
+      (ktsf_update f k
+         (mk_ktsf_lane
+            (kl_running (f k))
+            (S (kl_waiting (f k)))
+            (S (kl_arrivals (f k)))))
+| Ktsf_admit_head : forall f k w',
+    kl_running (f k) = 0 ->
+    kl_waiting (f k) = S w' ->
+    tla_ktsf_step f
+      (ktsf_update f k (mk_ktsf_lane 1 w' (kl_arrivals (f k))))
+| Ktsf_turn_complete : forall f k,
+    kl_running (f k) = 1 ->
+    tla_ktsf_step f
+      (ktsf_update f k (mk_ktsf_lane 0 (kl_waiting (f k)) (kl_arrivals (f k)))).
+
+Inductive tla_ktsf_reachable : ktsf_fleet -> ktsf_fleet -> Prop :=
+| Ktsf_reach_refl : forall f, tla_ktsf_reachable f f
+| Ktsf_reach_step : forall f1 f2 f3,
+    tla_ktsf_reachable f1 f2 ->
+    tla_ktsf_step f2 f3 ->
+    tla_ktsf_reachable f1 f3.
+
+Definition bug_bypass_lane_step (f f_next : ktsf_fleet) (k : nat) : Prop :=
+  kl_running (f k) = 1 /\
+  f_next = ktsf_update f k (mk_ktsf_lane 2 (kl_waiting (f k)) (kl_arrivals (f k))).
+
+Theorem tla_ktsf_single_flight_and_conservation_unbounded :
+  (forall f,
+     tla_ktsf_reachable init_ktsf_fleet f ->
+     forall k,
+       kl_running (f k) <= 1 /\
+       kl_running (f k) + kl_waiting (f k) <= kl_arrivals (f k)) /\
+  (exists f_both,
+     tla_ktsf_reachable init_ktsf_fleet f_both /\
+     kl_running (f_both 0) = 1 /\
+     kl_running (f_both 1) = 1).
+Proof.
+  split.
+  - intros f Hreach.
+    remember init_ktsf_fleet as f0 eqn:Hf0.
+    induction Hreach as [f_r | f1 f2 f3 Hreach IH Hstep]; subst.
+    + intro k; unfold init_ktsf_fleet; simpl; lia.
+    + specialize (IH eq_refl).
+      intro k2.
+      inversion Hstep; subst; unfold ktsf_update;
+        destruct (Nat.eqb k k2) eqn:Heq;
+        try (apply Nat.eqb_eq in Heq; subst k2; specialize (IH k); simpl in *; lia);
+        exact (IH k2).
+  - set (f1 := ktsf_update init_ktsf_fleet 0 (mk_ktsf_lane 0 1 1)).
+    set (f2 := ktsf_update f1 0 (mk_ktsf_lane 1 0 1)).
+    set (f3 := ktsf_update f2 1 (mk_ktsf_lane 0 1 1)).
+    set (f4 := ktsf_update f3 1 (mk_ktsf_lane 1 0 1)).
+    exists f4. repeat split.
+    apply Ktsf_reach_step with (f2 := f3).
+    + apply Ktsf_reach_step with (f2 := f2).
+      * apply Ktsf_reach_step with (f2 := f1).
+        -- apply Ktsf_reach_step with (f2 := init_ktsf_fleet); [ apply Ktsf_reach_refl | ].
+           exact (Ktsf_enqueue init_ktsf_fleet 0).
+        -- exact (Ktsf_admit_head f1 0 0 eq_refl eq_refl).
+      * exact (Ktsf_enqueue f2 1).
+    + exact (Ktsf_admit_head f3 1 0 eq_refl eq_refl).
+Qed.
+
+Theorem bug_bypass_lane_violates_single_flight :
+  exists f_ok f_bad,
+    tla_ktsf_reachable init_ktsf_fleet f_ok /\
+    bug_bypass_lane_step f_ok f_bad 0 /\
+    ~ (kl_running (f_bad 0) <= 1).
+Proof.
+  set (f1 := ktsf_update init_ktsf_fleet 0 (mk_ktsf_lane 0 1 1)).
+  set (f2 := ktsf_update f1 0 (mk_ktsf_lane 1 0 1)).
+  set (f_bad := ktsf_update f2 0 (mk_ktsf_lane 2 0 1)).
+  exists f2, f_bad.
+  split.
+  - apply Ktsf_reach_step with (f2 := f1).
+    + apply Ktsf_reach_step with (f2 := init_ktsf_fleet); [ apply Ktsf_reach_refl | ].
+      exact (Ktsf_enqueue init_ktsf_fleet 0).
+    + exact (Ktsf_admit_head f1 0 0 eq_refl eq_refl).
+  - split.
+    + unfold bug_bypass_lane_step; split; reflexivity.
+    + unfold f_bad, ktsf_update; simpl; lia.
 Qed.

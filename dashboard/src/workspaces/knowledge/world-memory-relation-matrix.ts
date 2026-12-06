@@ -54,7 +54,7 @@ function projectMatrix(layout: MatrixTopology, changedClaimIds: ReadonlySet<stri
   let maxCount = 0
 
   for (const edge of layout.edges) {
-    if (edge.kind !== 'refines' && edge.kind !== 'supersedes' && edge.kind !== 'synthesizes_from') continue
+    if (edge.kind !== 'refines' && edge.kind !== 'supersedes') continue
     const source = nodes.get(edge.fromId)
     const result = nodes.get(edge.toId)
     if (!source || !result) continue

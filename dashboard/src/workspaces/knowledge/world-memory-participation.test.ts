@@ -40,22 +40,30 @@ describe('indexWorldMemoryParticipation', () => {
     ])
   })
 
-  it('uses observed Keeper IDs only, including for synthesized claims', () => {
+  it('uses observed Keeper IDs only, including every proposal of a claim several Keepers proposed', () => {
     const result = indexWorldMemoryParticipation([
       claim('wf-known', {
         supportingKeepers: ['atlas'],
-        provenance: { kind: 'cross_keeper_synthesized', sourceWorldFactIds: ['wf-from-sentry'] },
+        provenance: {
+          kind: 'proposed_by_keepers',
+          proposals: [
+            { keeperId: 'atlas', sourceFactIds: [] },
+            { keeperId: 'sentry', sourceFactIds: [] },
+          ],
+        },
       }),
       claim('wf-unknown', {
         claim: 'A contribution from @forge',
         scope: 'keeper:forge',
         supportCount: 4,
-        provenance: { kind: 'cross_keeper_synthesized', sourceWorldFactIds: ['wf-from-forge'] },
       }),
     ])
 
-    expect(result.byClaim.get('wf-known')).toEqual(new Set(['atlas']))
+    expect(result.byClaim.get('wf-known')).toEqual(new Set(['atlas', 'sentry']))
     expect(result.byClaim.get('wf-unknown')).toEqual(new Set())
-    expect(result.keepers).toEqual([{ id: 'atlas', claimCount: 1 }])
+    expect(result.keepers).toEqual([
+      { id: 'atlas', claimCount: 1 },
+      { id: 'sentry', claimCount: 1 },
+    ])
   })
 })

@@ -17,7 +17,7 @@ describe('Atlas relationship overview', () => {
       edges: [
         edge('first', 'third', 'refines'),
         edge('second', 'fourth', 'refines'),
-        edge('first', 'fourth', 'synthesizes_from'),
+        edge('first', 'fourth', 'supersedes'),
         edge('fourth', 'second', 'refines'),
         edge('second', 'fourth', 'contradicts'),
       ],
@@ -30,7 +30,7 @@ describe('Atlas relationship overview', () => {
     const overview = atlasOverviewPaths({ nodes, edges: layout.edges }, 0.25, new Set(['first']))
     expect(overview.relationCount).toBe(5)
     expect(overview.edges.map(({ kind, count }) => [kind, count]).sort()).toEqual([
-      ['contradicts', 1], ['refines', 1], ['refines', 2], ['synthesizes_from', 1],
+      ['contradicts', 1], ['refines', 1], ['refines', 2], ['supersedes', 1],
     ])
     expect(new Set(overview.edges.map(({ path }) => path)).size).toBe(overview.edges.length)
     expect(overview.edges.find(({ kind }) => kind === 'contradicts')?.dashed).toBe(true)

@@ -93,7 +93,6 @@
   background: var(--bg-2);
 }
 
-.wk-comparison-record--synthesizes_from { --wk-link: var(--brass-1); }
 .wk-comparison-record--contradicts { --wk-link: var(--err-fg); }
 
 .wk-comparison-path {

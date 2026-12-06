@@ -390,6 +390,38 @@ let an_admin_attaches_detaches_and_respects_holders_and_roles () =
     let attached = Ps.attach_member t.routes (request admin) ~user_id:member_str ~body:(attach_body ps1) in
     Alcotest.(check int) ("attached: " ^ attached.body) 204 (code attached);
     check_no_store "attached" attached;
+    (* Audit trail: authz.jsonl records both kinds with the acting Admin as author. *)
+    let is_admin_author (record : Authz_record.t) =
+      match record.author with
+      | Author.Authenticated (Principal.Human uid) -> User_id.equal uid t.admin_id
+      | Author.Authenticated (Principal.Service (_ : Service_id.t))
+      | Author.Local_operator
+      | Author.System_cron
+      | Author.System_maintenance -> false
+    in
+    let log_records =
+      match
+        Authz_log.open_at_start
+          ~path:t.log_path
+          ~init:[]
+          ~step:(fun acc record -> Ok (record :: acc))
+      with
+      | Ok ((_ : Authz_log.t), records, (_ : Authz_log.recovered)) -> List.rev records
+      | Error error ->
+        Alcotest.failf "audit log not read: %s" (Authz_log.open_error_to_string Fun.id error)
+    in
+    let of_kind kind = List.filter (fun (r : Authz_record.t) -> r.kind = kind) log_records in
+    let set_records = of_kind Authz_record.Kind.Permission_set in
+    let attachment_records = of_kind Authz_record.Kind.Permission_set_attachment in
+    Alcotest.(check int) "two permission_set records written" 2 (List.length set_records);
+    Alcotest.(check int)
+      "one permission_set_attachment record written"
+      1
+      (List.length attachment_records);
+    Alcotest.(check bool)
+      "every permission_set record authored by acting Admin"
+      true
+      (List.for_all is_admin_author (set_records @ attachment_records));
     Alcotest.(check int)
       "a Member holds at most one set"
       409

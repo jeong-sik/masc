@@ -23,6 +23,13 @@
     Per RFC §8 Q4, a permission set always keeps every channel and the Admin
     API neither accepts nor returns a [channels] field in [scope].
 
+    When a write returns [503] because the writer zone could not confirm
+    durability (for instance [Record_not_appended] or [Answer_not_written]),
+    callers should re-read {!list} ([GET /api/v1/auth/permission-sets]) to
+    observe whether the record landed before retrying; retrying a {!create}
+    (with the same name) or {!attach_member} that already landed returns
+    [409].
+
     Like {!Login_routes}, this module holds no HTTP type, and the routes are
     registered at boot ({!Server_login_http.add_routes}). *)
 
@@ -52,8 +59,10 @@ val list : Login_routes.t -> Authz_browser_request.request -> Login_routes.answe
 val create : Login_routes.t -> Authz_browser_request.request -> body:string -> Login_routes.answer
 
 (** [PUT /api/v1/auth/permission-sets/<id>]. Takes the same JSON [body] as
-    {!create}. An invalid id or body is a 400, an unknown set is a 404, a
-    taken name is a 409, and success is a 204. *)
+    {!create}. No optimistic concurrency token is carried, so concurrent
+    revisions by Admins follow last-writer-wins semantics. An invalid id or
+    body is a 400, an unknown set is a 404, a taken name is a 409, and
+    success is a 204. *)
 val revise
   :  Login_routes.t
   -> Authz_browser_request.request

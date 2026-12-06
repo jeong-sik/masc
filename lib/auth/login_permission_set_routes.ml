@@ -220,7 +220,26 @@ let error_status = function
       | Authz_zone.Answer_not_written _ ) -> R.Service_unavailable_503
 ;;
 
-let failed error = refused (error_status error) (Authz_permission_set.error_to_string error)
+let failed error =
+  let status = error_status error in
+  let text =
+    match status with
+    | R.Internal_error_500 -> "an internal authorization error occurred"
+    | R.Ok_200
+    | R.No_content_204
+    | R.See_other_303
+    | R.Bad_request_400
+    | R.Unauthorized_401
+    | R.Forbidden_403
+    | R.Not_found_404
+    | R.Conflict_409
+    | R.Too_many_requests_429
+    | R.Bad_gateway_502
+    | R.Service_unavailable_503
+    | R.Gateway_timeout_504 -> Authz_permission_set.error_to_string error
+  in
+  refused status text
+;;
 
 let scope_to_yojson scope =
   match Authz_scope_body.to_body (E.authorization_scope scope) with

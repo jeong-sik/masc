@@ -199,7 +199,7 @@ module McpSessionStore : sig
 end
 
 (** Start a background fiber that cleans up stale MCP sessions once every
-    tenth of [Env_config.Session.max_age_seconds].  Call once at server
-    startup. *)
+    tenth of [session.max_age_sec], read before each pass.  Call once at
+    server startup. *)
 val start_mcp_session_cleanup_loop :
   sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> unit -> unit

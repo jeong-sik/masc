@@ -25,11 +25,6 @@ let session_registry : registry Atomic.t = Atomic.make empty_registry
    when a new initialize uses a previously supplied session ID. *)
 let lifecycle_mutex = Eio.Mutex.create ()
 
-(** Grace period: seconds to keep a session after SSE disconnect before reaping.
-    Prevents immediate reap on brief SSE interruptions or server restart.
-    Configurable via [MASC_SESSION_SSE_GRACE_PERIOD_SEC] env var (default 3600 = 1 hour). *)
-let grace_period_seconds = Env_config_runtime.Session.sse_grace_period_seconds
-
 let default_base_path () =
   (* Match the launcher guard: a direct binary launch from a checkout with its
      own .masc must not silently inherit a stale parent MASC_BASE_PATH.
@@ -613,17 +608,19 @@ let load_sessions_from_file ~base_path () =
 
     Grace period logic: when a session's SSE goes inactive, we record the
     timestamp in the registry's [timestamps] map. The session is kept for
-    [grace_period_seconds] after that point, giving the client time to
+    [session.sse_grace_period_sec] seconds after that point, giving the client time to
     reconnect without triggering "Unknown Mcp-Session-Id" errors.
 
     Call periodically from the cleanup loop. Returns number of reaped entries. *)
-let grace_expired ~now session_id state =
+let grace_expired ~grace ~now session_id state =
   match SMap.find_opt session_id state.timestamps with
-  | Some last_active when now -. last_active < grace_period_seconds -> false
+  | Some last_active when now -. last_active < grace -> false
   | Some _ | None -> true
 
 let reap_stale_sessions ~base_path ~is_active_session =
   let now = Unix.gettimeofday () in
+  (* Read once, so every test in one pass uses the same grace period. *)
+  let grace = Env_config_runtime.Session.sse_grace_period_seconds () in
   let stale, kept_by_grace =
     SMap.fold (fun sid _ (stale_acc, grace_acc) ->
       if is_active_session sid then begin
@@ -635,7 +632,7 @@ let reap_stale_sessions ~base_path ~is_active_session =
         (stale_acc, grace_acc)
       end else begin
         let state = Atomic.get session_registry in
-        if grace_expired ~now sid state then (sid :: stale_acc, grace_acc)
+        if grace_expired ~grace ~now sid state then (sid :: stale_acc, grace_acc)
         else (stale_acc, grace_acc + 1)
       end
     ) ((Atomic.get session_registry).versions) ([], 0)
@@ -645,11 +642,11 @@ let reap_stale_sessions ~base_path ~is_active_session =
   let reaped =
     remove_mcp_sessions (fun state ->
       List.filter
-        (fun sid -> SMap.mem sid state.versions && grace_expired ~now sid state)
+        (fun sid -> SMap.mem sid state.versions && grace_expired ~grace ~now sid state)
         stale)
   in
   (* Prune orphaned uninitialized profile entries that never reached initialize,
-     have no active transport connection, and have aged past [grace_period_seconds].
+     have no active transport connection, and have aged past the grace period.
      Evaluate [is_active_session] once outside the CAS loop so retries remain pure
      and newly arriving pre-initialize POST clients are not dropped mid-handshake. *)
   let stale_orphan_profiles =
@@ -659,7 +656,7 @@ let reap_stale_sessions ~base_path ~is_active_session =
         if SMap.mem sid snapshot.versions || is_active_session sid then acc
         else
           match SMap.find_opt sid snapshot.profile_seen_at with
-          | Some seen_at when now -. seen_at < grace_period_seconds -> acc
+          | Some seen_at when now -. seen_at < grace -> acc
           | Some _ | None -> sid :: acc)
       snapshot.profiles
       []
@@ -672,7 +669,7 @@ let reap_stale_sessions ~base_path ~is_active_session =
             if SMap.mem sid state.versions then (profiles, seen)
             else
               match SMap.find_opt sid state.profile_seen_at with
-              | Some seen_at when now -. seen_at < grace_period_seconds ->
+              | Some seen_at when now -. seen_at < grace ->
                   (profiles, seen)
               | Some _ | None ->
                   (SMap.remove sid profiles, SMap.remove sid seen))
@@ -682,7 +679,7 @@ let reap_stale_sessions ~base_path ~is_active_session =
       { state with profiles; profile_seen_at });
   if kept_by_grace > 0 then
     Log.Server.info "session grace: %d sessions kept (inactive but within %.0fs grace)"
-      kept_by_grace grace_period_seconds;
+      kept_by_grace grace;
   (* Persist session state after each reap cycle so file stays current. *)
   (match save_sessions_to_file ~base_path () with
    | Saved | Skipped _ | Save_failed _ -> ());

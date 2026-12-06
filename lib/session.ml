@@ -634,8 +634,6 @@ module McpSessionStore = struct
   let state_mutex = Mutex.create ()
   let loop_started = Atomic.make false
 
-  let max_age = Env_config.Session.max_age_seconds
-
   let process_msg state msg =
     match msg with
     | Generate_id p ->
@@ -809,7 +807,8 @@ module McpSessionStore = struct
 
   let cleanup_stale () =
     let p, r = Eio.Promise.create () in
-    dispatch (Cleanup_stale (Time_compat.now (), max_age, r));
+    dispatch
+      (Cleanup_stale (Time_compat.now (), Env_config.Session.max_age_seconds (), r));
     await_exn_if_needed p
 
   let to_json (s : mcp_session) : Yojson.Safe.t =
@@ -834,12 +833,11 @@ module McpSessionStore = struct
 end
 
 let start_mcp_session_cleanup_loop ~sw ~clock () =
-  let interval = Env_config.Session.max_age_seconds /. 10.0 in
   (* Also start the store loop since we refactored it to Actor *)
   McpSessionStore.start_loop ~sw;
   Eio.Fiber.fork ~sw (fun () ->
     let rec loop () =
-      Eio.Time.sleep clock interval;
+      Eio.Time.sleep clock (Env_config.Session.max_age_seconds () /. 10.0);
       (try
         let removed = McpSessionStore.cleanup_stale () in
         if removed > 0 then

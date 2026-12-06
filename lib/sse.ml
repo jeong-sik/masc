@@ -528,7 +528,7 @@ let validate_registration ~(credential : Masc_domain.agent_credential) session_i
   | None -> Error (Unknown_session { session_id })
   | Some session ->
     let now = Time_compat.now () in
-    if now -. session.last_activity > Env_config.Session.max_age_seconds then
+    if now -. session.last_activity > Env_config.Session.max_age_seconds () then
       Error (Session_expired { session_id })
     else
       match session.agent_name with

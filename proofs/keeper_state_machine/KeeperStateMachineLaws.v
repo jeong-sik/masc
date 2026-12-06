@@ -8,7 +8,7 @@
     The lifecycle carries only operator intent (pause, resume, stop, clear)
     and fiber life (started, terminated, restart). Turn and heartbeat failures
     are observations the registry keeps outside this machine; they never move
-    a phase (docs/rfc/RFC-keeper-health-is-computed-not-stored.md).
+    a phase.
 
     Outside the Rocq proof boundary (in
     [lib/keeper_registry/keeper_state_machine_types.ml] and

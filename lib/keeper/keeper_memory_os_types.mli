@@ -74,6 +74,7 @@ type wire_reason =
   | Unknown_token of string
   | Blank_string
   | Not_a_memory_id of string
+  | Not_a_sha256 of string
   | Not_a_board_post_id of string
   | Not_a_board_comment_id of string
   | Not_a_turn_ref of string

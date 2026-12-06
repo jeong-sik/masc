@@ -3904,6 +3904,7 @@ let test_world_diff_tracks_retrieval_changes () =
             ; fact_version = "sha256:" ^ String.make 64 'f'
             ; snapshot_revision = snapshot.revision
             ; snapshot_updated_at = now
+            ; snapshot_sha256 = Some (Agent_core.Checkpoint_objects.digest_of_bytes "private snapshot")
             }
       }
     in

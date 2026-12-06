@@ -18,6 +18,7 @@ export function KeeperReplyEvidence({
   replyPreview,
   replyTime,
   onClose,
+  onOpenSourceTurn,
 }: {
   readonly id: string
   readonly keeperName: string
@@ -25,6 +26,7 @@ export function KeeperReplyEvidence({
   readonly replyPreview: string
   readonly replyTime: string | null
   readonly onClose: () => void
+  readonly onOpenSourceTurn?: (turnRef: string) => void
 }) {
   const heading = useRef<HTMLHeadingElement>(null)
   const [retry, setRetry] = useState(0)
@@ -102,7 +104,12 @@ export function KeeperReplyEvidence({
               <h3>모델 입력 기록</h3>
               <span class="tnum">${evidence.snapshot.parts.length}개</span>
             </div>
-            <${KeeperProviderInputParts} snapshot=${evidence.snapshot} />
+            <${KeeperProviderInputParts}
+              key=${evidence.snapshot.wire.bodySha256}
+              snapshot=${evidence.snapshot}
+              showMemoryFormation=${true}
+              onOpenSourceTurn=${onOpenSourceTurn}
+            />
           </section>
         `}
       </div>

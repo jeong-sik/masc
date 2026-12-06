@@ -1065,6 +1065,150 @@ let test_the_terminal_client_reads_a_write_no_writer_got () =
   | Tui_wire.Unconfirmed _ -> fail "an unregistered Keeper does not read as not taken"
 ;;
 
+let test_reply_memory_formation () =
+  with_fixture @@ fun ~base_path ~router ~fx:_ ~admin ~worker ->
+  let module Events = Keeper_memory_os_events in
+  let module Message = Agent_core.Types in
+  let module Snapshot = Keeper_provider_input_snapshot in
+  let config = Workspace.default_config base_path in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let snapshot, digest =
+    match require_ok Fun.id
+          (Keeper_memory_os_current.read_with_deferred_snapshot_digest
+             ~keepers_dir ~keeper_id:keeper_name) with
+    | Some (snapshot, digest) -> snapshot, digest ()
+    | None -> fail "ordinary snapshot was not written"
+  in
+  let memory =
+    match List.find_opt (fun (fact : Types.fact) -> String.equal fact.claim ordinary_claim)
+            snapshot.facts with
+    | Some fact -> fact
+    | None -> fail "ordinary memory was not written"
+  in
+  let memory_id = Types.memory_id memory in
+  let fact_version =
+    match Keeper_tool_memory_runtime.ordinary_fact_version memory with
+    | Some version -> version
+    | None -> fail "ordinary memory has no version"
+  in
+  let retrieval_id = Random_id.uuid_v7 () in
+  let trace_id = "reply-memory-fixture" in
+  let tool_use_id = "memory-search-tool-call" in
+  let memory_tool_name = "keeper_memory_search" in
+  let wire : Llm_provider.Request_wire_observer.observation =
+    { phase = Pre_dispatch_serialization
+    ; capture_id = Some "reply-memory-capture"
+    ; provider = "openai-compatible"
+    ; model = "fixture"
+    ; http_codec = "responses"
+    ; stream = true
+    ; body_bytes = 1024
+    ; body_sha256 = String.make 64 'a'
+    }
+  in
+  let payload =
+    `Assoc
+      [ "retrieval_id", `String retrieval_id
+      ; "matches", `List
+          [ `Assoc
+              [ "store", `String "current_memory_snapshot"
+              ; "memory_id", `String memory_id
+              ; "fact_version", `String fact_version
+              ] ]
+      ]
+  in
+  let payload_text = Yojson.Safe.to_string payload in
+  let tool_result =
+    Message.tool_result_msg ~tool_use_id ~content:payload_text ~json:payload ()
+  in
+  let store_capture turn ~result ~name ~reply_request_node_id =
+    let assistant =
+      Message.make_message ~role:Assistant
+        [ ToolUse { id = tool_use_id; name; input = `Assoc [] } ]
+    in
+    Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id
+      ~absolute_turn:turn ~runtime_profile:"local" ~wire ~reply_request_node_id
+      ~system_prompt:"fixture system prompt" ~messages:[ assistant; result ] ~tools:[]
+  in
+  let exact_reply = Some "native-request-node" in
+  store_capture 1 ~result:tool_result ~name:memory_tool_name ~reply_request_node_id:exact_reply;
+  store_capture 2 ~result:tool_result ~name:memory_tool_name ~reply_request_node_id:None;
+  store_capture 3 ~result:tool_result ~name:"keeper_memory_select" ~reply_request_node_id:exact_reply;
+  store_capture 4 ~result:(Message.user_msg payload_text) ~name:memory_tool_name
+    ~reply_request_node_id:exact_reply;
+  let json_only =
+    Message.tool_result_msg ~tool_use_id ~content:"text on the wire" ~json:payload ()
+  in
+  store_capture 5 ~result:json_only ~name:memory_tool_name ~reply_request_node_id:exact_reply;
+  let path ?(index = "2") ?(version = fact_version) turn =
+    let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:turn in
+    Uri.with_query'
+      (Uri.of_string ("/api/v1/keepers/" ^ keeper_name ^ "/provider-input/memory-formation"))
+      [ "turn_ref", Ids.Turn_ref.to_string turn_ref
+      ; "index", index
+      ; "retrieval_id", retrieval_id
+      ; "memory_id", memory_id
+      ; "fact_version", version
+      ]
+    |> Uri.to_string
+  in
+  let expect label headers path expected =
+    let status, raw = get ~router ~headers path in
+    check int label expected status;
+    raw
+  in
+  ignore (expect "anonymous" [] (path 1) 401 : string);
+  ignore (expect "ordinary worker" worker (path 1) 403 : string);
+  ignore (expect "wrong workspace" admin
+            (path 1 ^ "&expected_base_path=%2Felsewhere&expected_masc_root=%2Felsewhere") 409 : string);
+  ignore (expect "duplicate input" admin (path 1 ^ "&index=2") 400 : string);
+  ignore (expect "invalid part" admin (path ~index:"-1" 1) 400 : string);
+  ignore (expect "captured result without receipt" admin (path 1) 404 : string);
+  let receipt : Events.event =
+    { recorded_at = snapshot.updated_at
+    ; memory_id
+    ; trace_id = "earlier-memory-search"
+    ; kind = Retrieved { query = "private lookup terms" }
+    ; observed_version = Some
+        { retrieval_id; fact_version; snapshot_revision = snapshot.revision
+        ; snapshot_updated_at = snapshot.updated_at; snapshot_sha256 = Some digest }
+    }
+  in
+  let append () =
+    require_ok Events.append_error_to_string (Events.append ~keepers_dir ~keeper_id:keeper_name receipt)
+  in
+  append ();
+  ignore (expect "serialization without finalized reply" admin (path 2) 404 : string);
+  ignore (expect "another tool echoed the receipt" admin (path 3) 404 : string);
+  ignore (expect "user text echoed the receipt" admin (path 4) 404 : string);
+  ignore (expect "structured mirror diverges from the wire content" admin (path 5) 404 : string);
+  ignore (expect "assistant is not the captured tool result" admin (path ~index:"1" 1) 404 : string);
+  ignore (expect "another version" admin (path ~version:("sha256:" ^ String.make 64 'b') 1) 404 : string);
+  let exact = expect "exact reply evidence" admin (path 1) 200 in
+  check bool "private response cannot be cached" true
+    (contains ~needle:"cache-control: no-store" (String.lowercase_ascii exact));
+  check bool "search text stays private" false (contains ~needle:"private lookup terms" exact);
+  let expected =
+    `Assoc
+      [ "schema", `String "masc.reply-memory-formation.v1"
+      ; "retrieval_id", `String retrieval_id
+      ; "memory_id", `String memory_id
+      ; "fact_version", `String fact_version
+      ; "status", `String "complete"
+      ; "events", `List
+          [ `Assoc
+              [ "kind", `String "recorded"
+              ; "at_unix", `Float memory.first_seen
+              ; "turn_refs", `List []
+              ] ]
+      ]
+  in
+  check bool "only the exact ordinary formation summary is returned" true
+    (Yojson.Safe.equal expected (json_body exact));
+  append ();
+  ignore (expect "ambiguous receipt" admin (path 1) 503 : string)
+;;
+
 let () =
   run "Keeper personal memory read"
     [ ( "route"
@@ -1074,6 +1218,7 @@ let () =
         ; test_case "only an admin token reads" `Quick test_only_an_admin_token_reads
         ; test_case "another workspace is refused" `Quick
             test_another_workspace_is_refused
+        ; test_case "exact reply memory formation" `Quick test_reply_memory_formation
         ; test_case "a row carries account, destination and evidence" `Quick
             test_the_row_carries_account_destination_and_evidence
         ; test_case "private memory scene revisions and publication" `Quick test_memory_scenes

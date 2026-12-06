@@ -5,9 +5,6 @@
     [Runtime_toml_providers] reads through it. ACP has no entry: none of
     its requests has a silence deadline. *)
 
-let antigravity_default_turn_timeout_s = 300.0
-let antigravity_default_admission_timeout_s = 300.0
-
 let claude_default_turn_timeout_s = 300.0
 let claude_default_admission_timeout_s = 300.0
 

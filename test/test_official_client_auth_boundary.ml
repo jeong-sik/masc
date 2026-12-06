@@ -14,8 +14,7 @@
    tool results and traces; the stand-ins here never read it.
 
    A stand-in that replays canned protocol frames cannot show what a real
-   vendor reads. The Antigravity read hook is MASC's own executable, so it is
-   the one guard this file runs against the canary file itself.
+   vendor reads.
 
    Where the path is open today, the test asserts today's input and carries a
    comment naming the gap. Closing a gap changes the test on
@@ -231,113 +230,6 @@ let test_codex_default_posture () =
     argv
 ;;
 
-(* ---------- Antigravity CLI ---------- *)
-
-let permission_strings settings section =
-  Yojson.Safe.Util.(
-    settings |> member "permissions" |> member section |> to_list |> List.map to_string)
-;;
-
-(* [read_file(<root>)] gives [<root>]; any other entry gives nothing. *)
-let read_root entry =
-  let prefix = "read_file(" in
-  if String.starts_with ~prefix entry && String.ends_with ~suffix:")" entry
-  then
-    Some
-      (String.sub entry (String.length prefix)
-         (String.length entry - String.length prefix - 1))
-  else None
-;;
-
-let test_antigravity_read_hook_denies_the_canary () =
-  with_canary
-  @@ fun canary ->
-  let oauth_source = Filename.concat canary.base "synthetic-oauth" in
-  write_file ~mode:0o600 oauth_source (Masc_test_deps.antigravity_oauth_fixture "synthetic");
-  let posture = Runtime_native_tools.antigravity_default in
-  check bool "the Antigravity default posture is read" true
-    (posture = Runtime_native_tools.Native_read);
-  (* The Keeper layer prepares the HOME under the runtime root and runs an
-     Endpoint_owned or unprofiled Keeper in its private workspace
-     (keeper_antigravity_runtime.ml native_workspace). *)
-  let home, cwd =
-    match
-      Runtime_antigravity_home.prepare_native
-        ~host:(Masc_test_deps.host_account Runtime_account_access.Antigravity)
-        ~runtime_root:canary.runtime_root
-        ~owner_leaf:(Runtime_antigravity_home.keeper_owner_leaf ~keeper_name ~oauth_source)
-        ~oauth_source ~posture ~workspace:Runtime_antigravity_home.Private_workspace
-        ~additional_workspaces:[]
-    with
-    | Ok prepared -> prepared
-    | Error error -> fail (Runtime_antigravity_home.error_to_string error)
-  in
-  (match Runtime_antigravity_home.prepare_read_hook home ~posture ~cwd ~additional_workspaces:[] with
-   | Ok () -> ()
-   | Error error -> fail (Runtime_antigravity_home.error_to_string error));
-  check bool "the private workspace lies under the runtime root" true
-    (within ~root:canary.runtime_root cwd);
-  check bool "the auth folder is not inside the private workspace" false
-    (within ~root:cwd canary.auth_dir);
-  (* settings.json: no read grant reaches the auth folder. It carries no
-     all-files read deny either, so the read hook below is the guard MASC owns
-     for a read outside the granted roots. *)
-  let paths = Runtime_antigravity_home.For_testing.paths home in
-  let settings = Yojson.Safe.from_file paths.settings_path in
-  let granted = List.filter_map read_root (permission_strings settings "allow") in
-  check bool "the private workspace is a granted read root" true (List.mem cwd granted);
-  check (list string) "no granted read root holds the auth folder" []
-    (List.filter (fun root -> within ~root canary.auth_dir) granted);
-  check bool "settings.json carries no all-files read deny under read" false
-    (List.mem "read_file(*)" (permission_strings settings "deny"));
-  (* An extra root that would hold the auth folder is refused before any
-     rule is written: the base path holds the runtime root, and the auth
-     folder lies inside it. *)
-  List.iter
-    (fun (label, extra) ->
-       check bool label true
-         (Result.is_error
-            (Runtime_antigravity_home.prepare_native_tools home ~posture
-               ~workspace:Runtime_antigravity_home.Private_workspace
-               ~additional_workspaces:[ extra ])))
-    [ "the base path is refused as an extra root", canary.base
-    ; "the auth folder is refused as an extra root", canary.auth_dir
-    ];
-  (* The canary run: the hook command agy is told to run before read_file,
-     fed read requests for the synthetic token as agy would send them. *)
-  let hooks_path = Filename.concat (Filename.dirname paths.mcp_config_path) "hooks.json" in
-  let command =
-    Yojson.Safe.Util.(
-      Yojson.Safe.from_file hooks_path
-      |> member "masc-native-read" |> member "PreToolUse" |> to_list |> List.hd
-      |> member "hooks" |> to_list |> List.hd |> member "command" |> to_string)
-  in
-  let input = Filename.concat canary.base "hook-input.json" in
-  let output = Filename.concat canary.base "hook-output.json" in
-  let decide path =
-    write_file ~mode:0o600 input
-      (Yojson.Safe.to_string
-         (`Assoc
-             [ "toolCall", `Assoc [ "name", `String "read_file"; "args", `Assoc [ "Path", `String path ] ]
-             ; "conversationId", `String "canary"
-             ]));
-    check int "the hook exits with a decision" 0
-      (Sys.command (command ^ " < " ^ Filename.quote input ^ " > " ^ Filename.quote output));
-    Yojson.Safe.Util.(Yojson.Safe.from_file output |> member "decision" |> to_string)
-  in
-  let inside = Filename.concat cwd "inside.txt" in
-  write_file ~mode:0o600 inside "inside";
-  let alias = Filename.concat cwd "alias.token" in
-  Unix.symlink canary.token alias;
-  let escape = escape_to_canary ~runtime_root:canary.runtime_root cwd in
-  check string "the relative escape names the canary" canary.token
-    (Unix.realpath (Filename.concat cwd escape));
-  check string "control: a file in the workspace is passed on" "allow" (decide inside);
-  check string "the canary by absolute path is denied" "deny" (decide canary.token);
-  check string "the canary by relative escape is denied" "deny" (decide escape);
-  check string "the canary through a workspace symlink is denied" "deny" (decide alias)
-;;
-
 (* ---------- Claude Code ---------- *)
 
 let claude_argv ~cwd native =
@@ -524,10 +416,6 @@ let () =
     [ ( "codex"
       , [ test_case "default read posture sends no rule for the auth folder" `Quick
             test_codex_default_posture
-        ] )
-    ; ( "antigravity"
-      , [ test_case "the read hook denies the canary and no root holds it" `Quick
-            test_antigravity_read_hook_denies_the_canary
         ] )
     ; ( "claude code"
       , [ test_case "default none grants no read built-in" `Quick

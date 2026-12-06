@@ -1238,7 +1238,7 @@ export interface RuntimeConfigPreview {
 
 export type RuntimeTomlEditorTransport = 'endpoint' | 'command'
 export type RuntimeTomlEditorSemantics = 'http_provider' | 'official_client'
-export type RuntimeTomlEditorCredentialPolicy = 'optional' | 'forbidden' | 'file_required'
+export type RuntimeTomlEditorCredentialPolicy = 'optional' | 'forbidden'
 
 export interface RuntimeTomlEditorProtocol {
   protocol: string
@@ -1306,9 +1306,7 @@ function parseRuntimeTomlEditorProtocols(raw: unknown): RuntimeTomlEditorProtoco
       || protocol.trim() !== protocol
       || (transport !== 'endpoint' && transport !== 'command')
       || (semantics !== 'http_provider' && semantics !== 'official_client')
-      || (credentialPolicy !== 'optional'
-        && credentialPolicy !== 'forbidden'
-        && credentialPolicy !== 'file_required')
+      || (credentialPolicy !== 'optional' && credentialPolicy !== 'forbidden')
       || !Array.isArray(providerFields)
       || providerFields.some(field => typeof field !== 'string' || field === '')
       || !Array.isArray(requiredProviderFields)

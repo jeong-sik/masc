@@ -39,7 +39,6 @@ type t =
 type client =
   | Claude_code
   | Codex
-  | Antigravity
 [@@deriving enumerate]
 
 type base =
@@ -130,7 +129,6 @@ let client_of_provider table =
     (match Runtime_toml.api_format_of_protocol protocol with
      | Ok Runtime_schema.Claude_code_runtime -> Some Claude_code
      | Ok Runtime_schema.Codex_app_server_runtime -> Some Codex
-     | Ok Runtime_schema.Antigravity_cli_runtime -> Some Antigravity
      | Ok
          ( Runtime_schema.Messages_api | Runtime_schema.Chat_completions_api
          | Runtime_schema.Ollama_api | Runtime_schema.Gemini_api
@@ -178,7 +176,6 @@ let suggest_id t base =
 
 let location_label = function
   | Claude_code | Codex -> "account-home"
-  | Antigravity -> "credentials.path"
 ;;
 
 let expand_home ?home_dir path =
@@ -198,12 +195,7 @@ let location_of ?home_dir client raw =
   | _, Ok path -> Ok path
   | _, Error reason ->
     (match client with
-     | Claude_code | Codex -> Error (Invalid_location reason)
-     | Antigravity ->
-       Error
-         (Invalid_location
-            "the Antigravity OAuth file must be a non-empty absolute path without \
-             surrounding whitespace"))
+     | Claude_code | Codex -> Error (Invalid_location reason))
 ;;
 
 (* Where a provider signs in. A Claude Code or Codex provider without
@@ -215,10 +207,6 @@ let login_store ?home_dir ~inherited_home client table =
     (match string_field "account-home" table with
      | Some home -> Some (expand_home ?home_dir home)
      | None -> inherited_home client)
-  | Antigravity ->
-    Option.map
-      (expand_home ?home_dir)
-      (Option.bind (field "credentials" table) (string_field "path"))
 ;;
 
 (* A file or directory that exists, told apart the way the filesystem does:
@@ -370,12 +358,7 @@ let provider_copy base ~display_name ~location table =
   let fields = set "display-name" (Toml.string display_name) (entries table) in
   Toml.table
     (match base.client with
-     | Claude_code | Codex -> set "account-home" (Toml.string location) fields
-     | Antigravity ->
-       set
-         "credentials"
-         (Toml.table [ "type", Toml.string "file"; "path", Toml.string location ])
-         fields)
+     | Claude_code | Codex -> set "account-home" (Toml.string location) fields)
 ;;
 
 (* What the appended text has to say once it is read back. Otoml accepts
@@ -390,8 +373,7 @@ let carries ~id ~display_name ~location base text =
     let store =
       Option.bind provider (fun table ->
         match base.client with
-        | Claude_code | Codex -> string_field "account-home" table
-        | Antigravity -> Option.bind (field "credentials" table) (string_field "path"))
+        | Claude_code | Codex -> string_field "account-home" table)
     in
     let name = Option.bind provider (string_field "display-name") in
     if store = Some location && name = Some display_name

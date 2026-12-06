@@ -286,9 +286,10 @@ let test_official_client_judge_reaches_its_client () =
     | None -> fail "an official-client judge did not publish Tool trace coverage")
 ;;
 
-(* Antigravity has no system-prompt channel, so the one-shot turn has to carry
-   the instructions in its input. The stub records exactly what it received on
-   stdin and answers with a valid judge synthesis, which also drives the
+(* An ACP host that does not offer the Antigravity system-prompt append has
+   no system-prompt channel, so the one-shot turn has to carry the
+   instructions in its input. The stub records exactly what it received in
+   session/prompt and answers with a valid judge synthesis, which also drives the
    official-client judge through a successful parse. *)
 let agy_runtime = "agy.gemini"
 
@@ -316,9 +317,10 @@ streaming = true
 [stub-http.stub-model]
 
 [providers.agy]
-protocol = "antigravity-cli"
+protocol = "acp"
+driver = "antigravity"
 command = %S
-timeout-s = 10.0
+args = ["acp"]
 credentials = { type = "file", path = %S }
 
 [models.gemini]
@@ -348,44 +350,49 @@ let judge_synthesis_json ~answer =
     ]
 ;;
 
+(* A stand-in for agy over ACP. It writes the text blocks of its one
+   session/prompt to [input_path] and answers with [response]. *)
 let recording_agy_script ~input_path ~response =
-  let init =
-    `Assoc
-      [ "event", `String "init"
-      ; "conversation_id", `String "fusion-agy"
-      ; ( "init"
-        , `Assoc
-            [ "model", `String "gemini-fixture"
-            ; "tools", `List []
-            ; "permission_mode", `String "always-proceed"
-            ] )
-      ]
-  in
-  let result =
-    `Assoc
-      [ "event", `String "result"
-      ; ( "result"
-        , `Assoc
-            [ "conversation_id", `String "fusion-agy"
-            ; "status", `String "SUCCESS"
-            ; "response", `String response
-            ; "num_turns", `Int 1
-            ; ( "usage"
-              , `Assoc
-                  [ "input_tokens", `Int 100
-                  ; "output_tokens", `Int 7
-                  ; "thinking_tokens", `Int 3
-                  ; "cache_read_tokens", `Int 50
-                  ; "total_tokens", `Int 107
-                  ] )
-            ] )
-      ]
-  in
-  Printf.sprintf "#!/bin/sh\nset -eu\ncat > %s\npython3 -c %s %s\nprintf '%%s\\n' %s\n"
-    (shell_quote input_path)
-    (shell_quote "import json,os,sys; frame=json.loads(sys.argv[1]); frame['init']['cwd']=os.getcwd(); print(json.dumps(frame))")
-    (shell_quote (Yojson.Safe.to_string init))
-    (shell_quote (Yojson.Safe.to_string result))
+  Printf.sprintf {|#!/usr/bin/env python3
+import json
+import sys
+
+INPUT_PATH = %s
+RESPONSE = %s
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    method = msg.get("method")
+    req_id = msg.get("id")
+    if method is None or req_id is None:
+        continue
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": req_id, "result": {
+            "protocolVersion": 1, "agentCapabilities": {}}})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": req_id, "result": {
+            "sessionId": "fusion-agy", "configOptions": []}})
+    elif method == "session/prompt":
+        blocks = msg.get("params", {}).get("prompt", [])
+        with open(INPUT_PATH, "w") as out:
+            out.write("".join(b.get("text", "") for b in blocks if b.get("type") == "text"))
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "fusion-agy",
+            "update": {"sessionUpdate": "agent_message_chunk",
+                       "content": {"type": "text", "text": RESPONSE}}}})
+        send({"jsonrpc": "2.0", "id": req_id, "result": {
+            "stopReason": "end_turn",
+            "usage": {"inputTokens": 150, "outputTokens": 7, "totalTokens": 157}}})
+    else:
+        send({"jsonrpc": "2.0", "id": req_id, "result": {}})
+|} (Yojson.Safe.to_string (`String input_path)) (Yojson.Safe.to_string (`String response))
 ;;
 
 let index_of ~needle haystack =
@@ -468,7 +475,7 @@ let test_antigravity_judge_receives_its_system_prompt () =
   in
   (match result with
    | Ok (synthesis, usage) ->
-     check int "cache-inclusive Antigravity judge input" 150 usage.Fusion_types.input_tokens;
+     check int "Antigravity judge input" 150 usage.Fusion_types.input_tokens;
      check int "Antigravity judge output" 7 usage.output_tokens;
      check string "the client's synthesis is parsed" "ship B"
        synthesis.Fusion_types.resolved_answer
@@ -608,10 +615,6 @@ let test_client_timeouts_project_to_timeout () =
        (Masc.Fusion_official_client.Codex_failure
           (Runtime_codex_app_server.Timeout
              (Runtime_timeout_payload.of_codex ~seconds:3.0 ~turn_accepted:false))));
-  check bool "Antigravity timeout" true
-    (is_timeout
-       (Masc.Fusion_official_client.Antigravity_failure
-          (Runtime_antigravity.Timeout (Runtime_timeout_payload.of_seconds 3.0))));
   let turn_failed =
     Masc.Fusion_official_client.Claude_failure (Runtime_claude_code.Turn_failed "boom")
   in
@@ -620,19 +623,6 @@ let test_client_timeouts_project_to_timeout () =
    | other ->
      failf "a non-timeout client failure must stay Provider_error, got %s"
        (Fusion_types.show_panel_failure other));
-  List.iter (fun status ->
-    let error = Runtime_antigravity.Result_not_completed
-        { status; conversation_id = Some "interrupted-conversation"
-        ; response = "partial reply"; error = None; num_turns = 1
-        ; usage = {input_tokens=1;output_tokens=1;thinking_tokens=0;cache_read_tokens=0;total_tokens=2}
-          ; denied = None } in
-    match project (Masc.Fusion_official_client.Antigravity_failure error) with
-    | Fusion_types.Provider_error detail ->
-      check string "noncompletion retains exact status diagnostic"
-        (official_client_runtime ^ ": " ^ Runtime_antigravity.error_to_string error) detail
-    | other -> failf "a non-completed result changed its panel failure kind: %s"
-        (Fusion_types.show_panel_failure other))
-    [ Runtime_antigravity.Canceled; Interrupted; Invalid; Waiting; Running ];
   let detail =
     Masc.Fusion_official_client.failure_detail ~runtime_id:official_client_runtime
       (Masc.Fusion_official_client.Claude_failure
@@ -713,12 +703,6 @@ if mode == "claude":
     send({"type":"result", "subtype":"error_during_execution", "is_error":True,
         "session_id":sid, "uuid":"turn-1", "errors":["paid failure"], "result":"paid failure",
         "usage":{"input_tokens":11,"output_tokens":7,"cache_creation_input_tokens":2,"cache_read_input_tokens":3}})
-elif mode == "agy":
-    sys.stdin.read()
-    send({"event":"init", "conversation_id":"paid", "init":{"model":"paid-fixture", "cwd":os.getcwd(),
-        "tools":[],"permission_mode":"always-proceed"}})
-    send({"event":"result", "result":{"conversation_id":"paid", "status":"ERROR", "error":"paid failure",
-        "response":"", "num_turns":1, "usage":{"input_tokens":11,"output_tokens":7,"cache_read_tokens":3,"thinking_tokens":0,"total_tokens":18}}})
 else:
     admitted_effort = False
     def counts(i,o): return {"inputTokens":i,"cachedInputTokens":0,"cacheWriteInputTokens":0,"outputTokens":o,"reasoningOutputTokens":0,"totalTokens":i+o}
@@ -771,14 +755,11 @@ let test_all_official_client_failed_usage () =
       (* Explicit fixture mode; no inherited environment controls the child. *)
       write_file ~path:host ~perm:0o600
         ("import sys\nsys.argv[0]=" ^ Printf.sprintf "%S" mode ^ "\n" ^ failed_usage_host_script);
-      let auth = Filename.concat root "auth.json" in
-      write_file ~path:auth ~perm:0o600 (Masc_test_deps.antigravity_oauth_fixture "paid-failure");
       let config_path = Filename.concat root "runtime.toml" in
       write_file ~path:config_path ~perm:0o600 (Printf.sprintf {|
 [providers.paid]
 protocol = %S
 command = %S
-%s
 [models.fixture]
 api-name = "paid-fixture"
 max-context = 200000
@@ -787,9 +768,7 @@ tools-support = true
 [paid.fixture]
 [runtime]
 default = "paid.fixture"
-|} protocol cli (if mode="agy" then
-    Printf.sprintf "timeout-s = 5.0\ncredentials = { type = \"file\", path = %S }" auth
-  else "") (if mode="codex-effort" then "reasoning-effort = \"ultra\"" else ""));
+|} protocol cli (if mode="codex-effort" then "reasoning-effort = \"ultra\"" else ""));
       (match Runtime.init_default ~config_path with Ok () -> () | Error detail -> fail detail);
       let check_usage usage =
         check int (mode ^ " failed input") input_tokens usage.Fusion_types.input_tokens;
@@ -810,8 +789,7 @@ default = "paid.fixture"
         check (list string) "panel and judge carry configured effort through live admission"
           ["high"; "high"] efforts)))
     ["claude", "claude-code", 16; "codex", "codex-app-server", 11;
-     "codex-fill", "codex-app-server", 11; "codex-effort", "codex-app-server", 11;
-     "agy", "antigravity-cli", 14]
+     "codex-fill", "codex-app-server", 11; "codex-effort", "codex-app-server", 11]
 ;;
 
 let run_single_judge ~base_dir ~route ~on_route =
@@ -1122,492 +1100,6 @@ let test_official_client_usage_preserves_vendor_cache_conventions () =
       (Usage.codex_usage Runtime_codex_app_server.Thread_count_replaced))
 ;;
 
-let selected_account_agy_script = {|#!/usr/bin/env python3
-import json
-import os
-from pathlib import Path
-import sys
-
-root = Path(__file__).parent
-account_dir = Path(os.environ["HOME"])
-# A one-shot call owns a HOME that lives with it: below a temporary root of its
-# own, never below the runtime state directory.
-assert not account_dir.is_relative_to((root / ".masc").resolve())
-assert any(part.startswith("masc-antigravity-panelist-") for part in account_dir.parts)
-assert account_dir.parent.name == "panelist"
-assert account_dir.stat().st_mode & 0o777 == 0o700
-workspace = Path.cwd()
-assert workspace == account_dir / "native-workspace"
-assert workspace.stat().st_mode & 0o777 == 0o700
-assert "--sandbox" in sys.argv and "--disable-slash-commands" in sys.argv
-assert sys.argv[sys.argv.index("--mode") + 1] == "plan"
-assert [sys.argv[i + 1] for i, value in enumerate(sys.argv) if value == "--add-dir"] == [str(workspace)]
-assert not (account_dir / ".gemini/config/mcp_config.json").exists()
-policy = json.loads((account_dir / ".gemini/antigravity-cli/settings.json").read_text())["permissions"]
-assert policy["allow"] == ["mcp(masc/*)", "read_file(" + str(account_dir / ".gemini/antigravity-cli/mcp/masc") + ")", "read_file(" + str(workspace) + ")"]
-assert policy["deny"] == ["read_file(" + str(account_dir / ".gemini/config") + ")", "read_file(" + str(account_dir / ".gemini/antigravity-cli/antigravity-oauth-token") + ")", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)"]
-assert "XDG_CONFIG_HOME" not in os.environ
-credential = account_dir / ".gemini/antigravity-cli/antigravity-oauth-token"
-assert credential.stat().st_mode & 0o777 == 0o600
-document = json.loads(credential.read_text())
-# The seed carries a revision after the colon; a call sees the seed it was given.
-before = document["token"]["access_token"].split(":")[0]
-assert before in ["SELECTED_A", "SELECTED_A_REFRESHED", "SELECTED_B", "SELECTED_C", "SELECTED_C_REFRESHED"]
-document["token"]["access_token"] = before if before.endswith("_REFRESHED") else before + "_REFRESHED"
-credential.write_text(json.dumps(document))
-assert sys.stdin.read()
-# Prompt EOF follows on_spawned publication. Observe the actual Fusion spawn
-# manager's group without creating or changing a process group in this CLI.
-panel_root = next(path for path in account_dir.parents
-                  if path.name.startswith("masc-antigravity-panelist-"))
-owner = json.loads((panel_root / "process-owner.json").read_text())
-pid, pgid = os.getpid(), os.getpgrp()
-assert pgid == pid
-assert owner["state"] == "process_group" and owner["pgid"] == pgid
-with (root / "selected-accounts.jsonl").open("a") as log:
-    log.write(json.dumps({"home": str(account_dir), "cwd": str(workspace),
-                         "pid": pid, "pgid": pgid}) + "\n")
-model = sys.argv[sys.argv.index("--model") + 1]
-print(json.dumps({"event": "init", "conversation_id": "panel-fixture", "init": {
-    "model": model, "cwd": str(workspace), "tools": [], "permission_mode": "request-review"}}), flush=True)
-print(json.dumps({"event": "result", "result": {"conversation_id": "panel-fixture", "status": "SUCCESS",
-    "response": before, "num_turns": 1, "usage": {"input_tokens": 1, "output_tokens": 1,
-    "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 2}}}), flush=True)
-|}
-
-let test_antigravity_panel_selected_account_and_refresh () =
-  let snapshot = Runtime.For_testing.snapshot () in
-  let base_dir = Filename.temp_dir "fusion-agy-account" "" |> Unix.realpath in
-  let saved_env = List.map (fun key -> key, Sys.getenv_opt key) ["HOME"; "XDG_CONFIG_HOME"] in
-  Fun.protect ~finally:(fun () ->
-    List.iter (fun (key, value) -> Unix.putenv key (match value with Some value -> value | None -> "")) saved_env;
-    Runtime.For_testing.restore snapshot;
-    remove_tree base_dir) (fun () ->
-    let panel_tmp = Filename.concat base_dir "panel-tmp" in
-    Unix.mkdir panel_tmp 0o700;
-    let saved_tmp = Filename.get_temp_dir_name () in
-    Filename.set_temp_dir_name panel_tmp;
-    Fun.protect ~finally:(fun () -> Filename.set_temp_dir_name saved_tmp) @@ fun () ->
-    let ambient = Filename.concat base_dir "ambient" in
-    Fs_compat.mkdir_p (Filename.concat ambient ".gemini/antigravity-cli");
-    let ambient_oauth = Filename.concat ambient ".gemini/antigravity-cli/antigravity-oauth-token" in
-    write_file ~path:ambient_oauth ~perm:0o600 "AMBIENT_MUST_NOT_BE_USED";
-    Unix.putenv "HOME" ambient;
-    Unix.putenv "XDG_CONFIG_HOME" (Filename.concat ambient ".config");
-    let agy_cli = Filename.concat base_dir "agy" in
-    write_file ~path:agy_cli ~perm:0o700 selected_account_agy_script;
-    let account_a = Filename.concat base_dir "account-a.oauth" in
-    let account_b = Filename.concat base_dir "account-b.oauth" in
-    write_file ~path:account_a ~perm:0o600 (Masc_test_deps.antigravity_oauth_fixture "SELECTED_A");
-    write_file ~path:account_b ~perm:0o600 (Masc_test_deps.antigravity_oauth_fixture "SELECTED_B");
-    let config_path = Filename.concat base_dir "runtime.toml" in
-    let select oauth_source =
-      write_file ~path:config_path ~perm:0o600 (agy_fixture ~agy_cli ~oauth_source);
-      match Runtime.init_default ~config_path with
-      | Ok () -> () | Error detail -> fail detail in
-    with_eio (fun ~sw:_ ~net:_ ->
-      List.iter (fun (source, expected) ->
-        select source;
-        let runtime = Runtime.get_runtime_by_id agy_runtime |> Option.get in
-        match Masc.Fusion_official_client.run_with_images ~images:[] ~base_dir ~runtime
-            ~system_prompt:"Return the fixture answer." ~prompt:"Selected account." () with
-        | Ok response -> check string "selected account and native refresh observed" expected response.text
-        | Error error -> fail (Masc.Fusion_official_client.failure_detail ~runtime_id:agy_runtime error))
-        [account_a, "SELECTED_A"; account_b, "SELECTED_B"; account_a, "SELECTED_A"];
-      check string "selected source A untouched" (Masc_test_deps.antigravity_oauth_fixture "SELECTED_A") (Fs_compat.load_file account_a);
-      write_file ~path:account_a ~perm:0o600
-        (Masc_test_deps.antigravity_oauth_fixture ~revision:"source-refresh" "SELECTED_A");
-      let runtime = Runtime.get_runtime_by_id agy_runtime |> Option.get in
-      (match Masc.Fusion_official_client.run_with_images ~images:[] ~base_dir ~runtime
-          ~system_prompt:"" ~prompt:"Retain this account across source refresh." () with
-       | Ok response -> check string "a call starts from the selected source, not from an earlier call's refresh"
-           "SELECTED_A" response.text
-       | Error error -> fail (Masc.Fusion_official_client.failure_detail ~runtime_id:agy_runtime error));
-      write_file ~path:account_a ~perm:0o600 (Masc_test_deps.antigravity_oauth_fixture "SELECTED_C");
-      List.iter (fun expected ->
-        let runtime = Runtime.get_runtime_by_id agy_runtime |> Option.get in
-        match Masc.Fusion_official_client.run_with_images ~images:[] ~base_dir ~runtime
-            ~system_prompt:"" ~prompt:"Externally re-logged account." () with
-        | Ok response -> check string "same-path re-login is selected" expected response.text
-        | Error error -> fail (Masc.Fusion_official_client.failure_detail ~runtime_id:agy_runtime error))
-        ["SELECTED_C"; "SELECTED_C"];
-      Unix.unlink account_a;
-      check bool "missing selected source refuses instead of ambient fallback" true
-        (Result.is_error (Masc.Fusion_official_client.run_panelist ~base_dir ~runtime_id:agy_runtime
-           ~system_prompt:"" ~prompt:"Must refuse." ())));
-    check string "ambient account untouched" "AMBIENT_MUST_NOT_BE_USED" (Fs_compat.load_file ambient_oauth);
-    check string "selected source B untouched" (Masc_test_deps.antigravity_oauth_fixture "SELECTED_B") (Fs_compat.load_file account_b);
-    let rows = Fs_compat.load_file (Filename.concat base_dir "selected-accounts.jsonl")
-      |> String.split_on_char '\n' |> List.filter (fun row -> row <> "")
-      |> List.map Yojson.Safe.from_string in
-    List.iter
-      (fun row ->
-         let pid = Yojson.Safe.Util.(row |> member "pid" |> to_int) in
-         let pgid = Yojson.Safe.Util.(row |> member "pgid" |> to_int) in
-         check int "actual Fusion CLI leads its published foreground process group" pid pgid)
-      rows;
-    let homes = List.map (fun row -> Yojson.Safe.Util.(row |> member "home" |> to_string)) rows in
-    match homes with
-    | [_; _; _; _; _; _] ->
-      check int "every call has a HOME of its own" 6
-        (List.length (List.sort_uniq String.compare homes));
-      List.iter
-        (fun home ->
-           let root_name =
-             home |> Filename.dirname |> Filename.dirname |> Filename.dirname |> Filename.dirname |> Filename.basename
-           in
-           check (option int) "panelist root stamps this process's pid"
-             (Some (Unix.getpid ()))
-             (Masc.Fusion_official_client.For_testing.antigravity_panel_root_owner_pid root_name);
-           check bool "the HOME is removed with its call" false (Sys.file_exists home))
-        homes;
-      check bool "no per-account state is kept under the runtime state directory" false
-        (Sys.file_exists (Filename.concat base_dir ".masc/official-clients"));
-      check (list string) "no temporary root outlives its call, refused ones included" []
-        (Array.to_list (Sys.readdir panel_tmp))
-    | _ -> fail "only six admitted model turns should spawn")
-;;
-
-(* One past the largest pid any supported platform allocates (Linux caps
-   pid_max at 4194304; macOS at 99999), so no process can hold it and
-   [Unix.kill] answers ESRCH. *)
-let dead_pid = 4194305
-
-let test_sweep_stale_antigravity_panel_roots () =
-  let parse = Masc.Fusion_official_client.For_testing.antigravity_panel_root_owner_pid in
-  check (option int) "decimal pid with nonce parsed"
-    (Some dead_pid)
-    (parse "masc-antigravity-panelist-4194305-a1b2c3");
-  List.iter
-    (fun name ->
-       check (option int) (name ^ " rejected") None (parse name))
-    [ "masc-antigravity-panelist-a1b2c3"
-    ; "masc-antigravity-panelist-0x10-a1b2c3"
-    ; "masc-antigravity-panelist-+123-a1b2c3"
-    ; "masc-antigravity-panelist-1_000-a1b2c3"
-    ; "masc-antigravity-panelist--5-a1b2c3"
-    ; "masc-antigravity-panelist-0-a1b2c3"
-    ; "masc-antigravity-panelist-4242-"
-    ; "masc-antigravity-panelist--a1b2c3"
-    ; "masc-muse-panelist-4194305-a1b2c3"
-    ];
-  let temp_dir = Filename.temp_dir "fusion-agy-sweep" "" |> Unix.realpath in
-  Fun.protect ~finally:(fun () -> remove_tree temp_dir) @@ fun () ->
-  let plant_root ?(perm = 0o700) name =
-    let root = Filename.concat temp_dir name in
-    Unix.mkdir root perm;
-    let oauth_dir =
-      List.fold_left Filename.concat root [ "official-clients"; "antigravity"; "panelist"; "rev"; ".gemini"; "antigravity-cli" ]
-    in
-    Fs_compat.mkdir_p oauth_dir;
-    write_file
-      ~path:(Filename.concat oauth_dir "antigravity-oauth-token")
-      ~perm:0o600
-      (Masc_test_deps.antigravity_oauth_fixture "ORPHAN_SECRET");
-    root
-  in
-  let initialized_root name =
-    let root = plant_root name in
-    (match Masc.Antigravity_panel_root_owner.initialize ~root with
-     | Ok () -> ()
-     | Error detail -> fail detail);
-    root
-  in
-  let dead_root = initialized_root (Printf.sprintf "masc-antigravity-panelist-%d-dead01" dead_pid) in
-  let live_self_root =
-    initialized_root (Printf.sprintf "masc-antigravity-panelist-%d-live01" (Unix.getpid ()))
-  in
-  let live_init_root = initialized_root "masc-antigravity-panelist-1-init01" in
-  let legacy_root = plant_root "masc-antigravity-panelist-legacy01" in
-  let non_private_dead_root =
-    let root = initialized_root (Printf.sprintf "masc-antigravity-panelist-%d-open01" dead_pid) in
-    Unix.chmod root 0o755;
-    root
-  in
-  let absent_owner = plant_root (Printf.sprintf "masc-antigravity-panelist-%d-absent01" dead_pid) in
-  let pending_owner = initialized_root (Printf.sprintf "masc-antigravity-panelist-%d-pending01" dead_pid) in
-  (match Masc.Antigravity_panel_root_owner.before_spawn ~root:pending_owner with
-   | Ok () -> ()
-   | Error detail -> fail detail);
-  let corrupt_owner = initialized_root (Printf.sprintf "masc-antigravity-panelist-%d-corrupt01" dead_pid) in
-  (* Corrupt the persisted ownership record without coupling the fixture to
-     its file name. This root contains only the record and the OAuth tree. *)
-  Array.iter
-    (fun name ->
-       let path = Filename.concat corrupt_owner name in
-       if (Unix.lstat path).Unix.st_kind = Unix.S_REG then
-         write_file ~path ~perm:0o600 "not a valid process ownership record")
-    (Sys.readdir corrupt_owner);
-  let symlink_target = Filename.concat temp_dir "outside-target" in
-  Unix.mkdir symlink_target 0o700;
-  let symlink_path =
-    Filename.concat temp_dir (Printf.sprintf "masc-antigravity-panelist-%d-link01" dead_pid)
-  in
-  Unix.symlink symlink_target symlink_path;
-  Masc.Fusion_official_client.sweep_stale_antigravity_panel_roots ~temp_dir ();
-  check bool "dead-process 0700 panelist root and OAuth copy removed" false
-    (Sys.file_exists dead_root);
-  List.iter
-    (fun (label, root) -> check bool label true (Sys.file_exists root))
-    [ "absent ownership is retained", absent_owner
-    ; "spawn pending ownership is retained", pending_owner
-    ; "malformed ownership is retained", corrupt_owner
-    ];
-  check bool "live self-process panelist root kept" true
-    (Sys.file_exists (Filename.concat live_self_root "official-clients/antigravity/panelist/rev/.gemini/antigravity-cli/antigravity-oauth-token"));
-  check bool "live other-user (pid 1 / EPERM) panelist root kept" true
-    (Sys.file_exists live_init_root);
-  check bool "unattributed legacy panelist root kept" true
-    (Sys.file_exists legacy_root);
-  check bool "non-0700 directory is not removed" true
-    (Sys.file_exists non_private_dead_root);
-  check bool "symlink target is untouched" true
-    (Sys.file_exists symlink_target);
-  check bool "symlink entry itself is untouched" true
-    (try ignore (Unix.lstat symlink_path : Unix.stats); true with Unix.Unix_error _ -> false)
-;;
-
-(* The supervisor outlives the simulated MASC creator. On Linux it adopts
-   orphaned descendants so a container's pid 1 cannot leave fixture zombies;
-   launchd performs that reaping on macOS. Commands acknowledge exact process
-   transitions rather than relying on a delay before running the sweep. *)
-let orphaned_antigravity_fixture = {|import ctypes, errno, json, os, select, signal, sys, time
-
-if sys.platform.startswith("linux"):
-    if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:
-        raise OSError(ctypes.get_errno(), "PR_SET_CHILD_SUBREAPER")
-
-# Reserve descriptor 3, then explicitly close it in the CLI. Retention must
-# survive clients that do not preserve an inherited descriptor lease.
-reserved = os.open(os.devnull, os.O_RDONLY)
-if reserved != 3:
-    os.dup2(reserved, 3)
-    os.close(reserved)
-ready_read, ready_write = os.pipe()
-start_read, start_write = os.pipe()
-leader_read, leader_write = os.pipe()
-descendant_read, descendant_write = os.pipe()
-creator = os.fork()
-if creator == 0:
-    os.setpgid(0, 0)
-    root = os.path.join(sys.argv[1], "masc-antigravity-panelist-%d-orphan" % os.getpid())
-    os.mkdir(root, 0o700)
-    home = os.path.join(root, "home")
-    os.mkdir(home, 0o700)
-    credential = os.path.join(home, "antigravity-oauth-token")
-    with open(credential, "w") as handle:
-        handle.write("ORPHAN_OAUTH_COPY")
-    os.chmod(credential, 0o600)
-    leader = os.fork()
-    if leader == 0:
-        # Until the supervisor knows our PID, remain in the creator's group
-        # so startup cleanup can terminate us even without a ready message.
-        assert os.read(start_read, 1) == b"x"
-        os.setpgid(0, 0)
-        os.close(3)
-        if len(sys.argv) > 2 and sys.argv[2] == "fail-startup":
-            os._exit(71)
-        try:
-            os.fstat(3)
-            raise AssertionError("descriptor 3 stayed open")
-        except OSError as error:
-            assert error.errno == errno.EBADF
-        os.environ["HOME"] = home
-        descendant = os.fork()
-        if descendant == 0:
-            assert os.read(descendant_read, 1) == b"x"
-            assert os.path.isdir(os.environ["HOME"])
-            with open(credential) as handle:
-                assert handle.read() == "ORPHAN_OAUTH_COPY"
-            os._exit(0)
-        os.write(ready_write, (json.dumps({"descendant": descendant, "fd3_closed": True}) + "\n").encode())
-        assert os.read(leader_read, 1) == b"x"
-        assert os.path.isdir(os.environ["HOME"])
-        with open(credential) as handle:
-            assert handle.read() == "ORPHAN_OAUTH_COPY"
-        os._exit(0)
-    os.write(ready_write, (json.dumps({"creator": os.getpid(), "leader": leader,
-        "root": root, "home": home, "credential": credential}) + "\n").encode())
-    os.close(ready_write)
-    while True:
-        signal.pause()
-
-# Establish the cleanup group before any startup wait. The CLI cannot leave
-# it until its PID is published and acknowledged over start_write.
-os.setpgid(creator, creator)
-os.close(ready_write)
-creator_alive = True
-leader = None
-group_alive = True
-
-def read_line(fd):
-    deadline = time.monotonic() + 10
-    contents = bytearray()
-    while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
-            raise TimeoutError("fixture handshake did not arrive")
-        value = os.read(fd, 1)
-        if not value:
-            raise EOFError("fixture handshake closed before readiness")
-        if value == b"\n":
-            return contents.decode()
-        contents.extend(value)
-
-def emit(value):
-    print(value, flush=True)
-
-def wait_child(pid):
-    deadline = time.monotonic() + 10
-    while True:
-        if sys.platform.startswith("linux"):
-            waited, status = os.waitpid(pid, os.WNOHANG)
-            if waited:
-                assert os.waitstatus_to_exitcode(status) == 0
-                return
-        else:
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                return
-        if time.monotonic() >= deadline:
-            raise TimeoutError("fixture child was not reaped")
-        time.sleep(0.01)
-
-def group_exists():
-    try:
-        os.killpg(leader, 0)
-        return True
-    except ProcessLookupError:
-        return False
-
-def terminate_supervisor(_signal, _frame):
-    raise InterruptedError("fixture supervisor terminated")
-
-signal.signal(signal.SIGTERM, terminate_supervisor)
-try:
-    info = json.loads(read_line(ready_read))
-    leader = info["leader"]
-    if len(sys.argv) > 2:
-        print(json.dumps(info), file=sys.stderr, flush=True)
-    os.write(start_write, b"x")
-    info.update(json.loads(read_line(ready_read)))
-    emit(json.dumps(info))
-    assert read_line(0) == "kill-creator"
-    os.kill(creator, signal.SIGKILL)
-    _, status = os.waitpid(creator, 0)
-    creator_alive = False
-    assert os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGKILL
-    emit("creator-reaped")
-    assert read_line(0) == "exit-leader"
-    os.write(leader_write, b"x")
-    wait_child(leader)
-    assert group_exists()
-    emit("descendant-retained")
-    assert read_line(0) == "exit-descendant"
-    os.write(descendant_write, b"x")
-    wait_child(info["descendant"])
-    assert not group_exists()
-    group_alive = False
-    emit("group-reaped")
-finally:
-    # EOF/timeout and the OCaml finalizer's SIGTERM can arrive together.
-    # Once cleanup starts, termination must not interrupt group reaping.
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    # These are only groups and PIDs created by this fixture. Killing both
-    # groups also covers a CLI failure before it establishes its own PGID.
-    for pgid in ([creator] if creator_alive else []) + ([leader] if leader and group_alive else []):
-        try:
-            os.killpg(pgid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-    deadline = time.monotonic() + 10
-    while True:
-        try:
-            waited, _ = os.waitpid(-1, os.WNOHANG)
-        except ChildProcessError:
-            break
-        if not waited:
-            if time.monotonic() >= deadline:
-                raise TimeoutError("fixture cleanup did not reap its children")
-            time.sleep(0.01)
-|}
-
-let test_sweep_retains_orphaned_antigravity_process_group () =
-  let temp_dir = Filename.temp_dir "fusion-agy-orphan" "" |> Unix.realpath in
-  Fun.protect ~finally:(fun () -> remove_tree temp_dir) @@ fun () ->
-  let script = Filename.concat temp_dir "orphan-fixture.py" in
-  write_file ~path:script ~perm:0o600 orphaned_antigravity_fixture;
-  let output, input, errors =
-    Unix.open_process_args_full "python3" [| "python3"; script; temp_dir |] (Unix.environment ())
-  in
-  let status = ref None in
-  Fun.protect
-    ~finally:(fun () ->
-      match !status with
-      | Some _ -> ()
-      | None ->
-        (* SIGTERM interrupts startup as well as command waits; the helper's
-           finally block kills and reaps only its own fixture processes. *)
-        close_out_noerr input;
-        (try Unix.kill (Unix.process_full_pid (output, input, errors)) Sys.sigterm
-         with Unix.Unix_error (Unix.ESRCH, _, _) -> ());
-        ignore (Unix.close_process_full (output, input, errors)))
-    (fun () ->
-       let receive () =
-         let readable, _, _ = Unix.select [ Unix.descr_of_in_channel output ] [] [] 15.0 in
-         if readable = [] then fail "orphan fixture did not acknowledge its transition";
-         match input_line output with
-         | line -> line
-         | exception End_of_file ->
-           failf "orphan fixture exited: %s" (In_channel.input_all errors)
-       in
-       let info = Yojson.Safe.from_string (receive ()) in
-       let string_field key = Yojson.Safe.Util.(info |> member key |> to_string) in
-       let int_field key = Yojson.Safe.Util.(info |> member key |> to_int) in
-       let root = string_field "root" in
-       let home = string_field "home" in
-       let credential = string_field "credential" in
-       check bool "CLI explicitly closed descriptor 3" true
-         Yojson.Safe.Util.(info |> member "fd3_closed" |> to_bool);
-       let publish = function Ok () -> () | Error detail -> fail detail in
-       publish (Masc.Antigravity_panel_root_owner.initialize ~root);
-       publish (Masc.Antigravity_panel_root_owner.before_spawn ~root);
-       publish (Masc.Antigravity_panel_root_owner.spawned ~root ~pid:(int_field "leader"));
-       let command command expected =
-         output_string input (command ^ "\n");
-         flush input;
-         check string "fixture transition" expected (receive ())
-       in
-       let sweep () =
-         Masc.Fusion_official_client.sweep_stale_antigravity_panel_roots ~temp_dir ()
-       in
-       let retained label =
-         sweep ();
-         check bool (label ^ ": HOME retained") true (Sys.file_exists home);
-         check string (label ^ ": OAuth copy retained") "ORPHAN_OAUTH_COPY"
-           (Fs_compat.load_file credential)
-       in
-       command "kill-creator" "creator-reaped";
-       check (option int) "root names the killed creator" (Some (int_field "creator"))
-         (Masc.Fusion_official_client.For_testing.antigravity_panel_root_owner_pid
-            (Filename.basename root));
-       check bool "creator PID is absent before the sweep" true
-         (match Unix.kill (int_field "creator") 0 with
-          | () -> false
-          | exception Unix.Unix_error (Unix.ESRCH, _, _) -> true);
-       retained "creator SIGKILL with live CLI";
-       command "exit-leader" "descendant-retained";
-       retained "CLI leader exited with same-group descendant";
-       command "exit-descendant" "group-reaped";
-       sweep ();
-       check bool "root removed after the final process-group member exits" false
-         (Sys.file_exists root);
-       let result = Unix.close_process_full (output, input, errors) in
-       status := Some result;
-       check bool "fixture completed successfully" true (result = Unix.WEXITED 0))
-;;
-
 (* Fusion takes an ACP host's tool list and its permission policy from one
    function. The image test in test_runtime_acp_client starts its host with
    [Image_generation] given directly, so only this pins what Fusion picks. It
@@ -1747,12 +1239,6 @@ let () =
             `Quick
             test_antigravity_judge_receives_its_system_prompt
         ; test_case "all official clients retain failed-turn spend" `Quick test_all_official_client_failed_usage
-        ; test_case "Antigravity selected account and native refresh" `Quick
-            test_antigravity_panel_selected_account_and_refresh
-        ; test_case "Antigravity orphan CLI and descendant retain HOME after creator SIGKILL" `Quick
-            test_sweep_retains_orphaned_antigravity_process_group
-        ; test_case "stale Antigravity panelist roots of dead processes are swept" `Quick
-            test_sweep_stale_antigravity_panel_roots
         ] )
     ; ( "seat routes"
       , [ test_case

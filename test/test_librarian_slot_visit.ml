@@ -17,7 +17,6 @@ module Client = Masc.Fusion_official_client
 module Codex = Runtime_codex_app_server
 module Info = Runtime_codex_app_server.Codex_error_info
 module Claude = Runtime_claude_code
-module Antigravity = Runtime_antigravity
 module Visit = Masc.Librarian_slot_visit
 
 let folder = "test/fixtures/librarian_slot_outcome"
@@ -189,14 +188,7 @@ let claude_admission =
   below client "Claude_admission_failure" ~file:claude_file ~type_:"error" (fun e ->
     Client.Claude_admission_failure e)
 
-let antigravity =
-  below client "Antigravity_failure" ~file:"runtime_antigravity.mli" ~type_:"error" (fun e ->
-    Client.Antigravity_failure e)
-
 let host_stop = Codex.Terminal_tool_boundary { tool_name = ""; outcome = Terminal_completed }
-
-let antigravity_usage : Antigravity.usage =
-  { input_tokens = 0; output_tokens = 0; thinking_tokens = 0; cache_read_tokens = 0; total_tokens = 0 }
 
 let claude_overflow ~tool_effect_attempted ~response_emitted =
   Claude.Context_window_exceeded { message = ""; tool_effect_attempted; response_emitted }
@@ -419,51 +411,6 @@ let samples =
   ; at claude "Process_exited" (Claude.Process_exited { detail = ""; turn_admitted = false })
   ; at claude "Unhandled_exception" (Claude.Unhandled_exception "")
   ; at claude "Timeout" (Claude.Timeout (Runtime_timeout_payload.of_seconds 0.))
-  ; at antigravity "Invalid_config" (Antigravity.Invalid_config "")
-  ; at antigravity "Spawn_refused" (Antigravity.Spawn_refused Process_eio.Empty_argv)
-  ; at antigravity "Spawn_capacity_busy" (Antigravity.Spawn_capacity_busy { waited_s = 0.; limit_s = 0. })
-  ; at antigravity "Protocol_error" (Antigravity.Protocol_error { stage = ""; detail = "" })
-  ; at antigravity "State_callback_failed" (Antigravity.State_callback_failed "")
-  ; at antigravity "Context_window_exceeded"
-      ~case:"tool_effect_attempted = false and response_emitted = false"
-      (Antigravity.Context_window_exceeded
-         { message = ""; tool_effect_attempted = false; response_emitted = false })
-  ; at antigravity "Context_window_exceeded"
-      ~case:"tool_effect_attempted = true or response_emitted = true"
-      (Antigravity.Context_window_exceeded
-         { message = ""; tool_effect_attempted = true; response_emitted = false })
-  ; at antigravity "Context_window_exceeded"
-      ~case:"tool_effect_attempted = true or response_emitted = true"
-      (Antigravity.Context_window_exceeded
-         { message = ""; tool_effect_attempted = false; response_emitted = true })
-  ; at antigravity "Turn_failed" (Antigravity.Turn_failed "")
-  ; at antigravity "Result_not_completed"
-      (Antigravity.Result_not_completed
-         { status = Canceled
-         ; conversation_id = None
-         ; response = ""
-         ; error = None
-         ; num_turns = 0
-         ; usage = antigravity_usage
-         ; denied = None
-         })
-  ; at antigravity "Actions_denied"
-      (Antigravity.Actions_denied
-         { conversation_id = ""
-         ; model = ""
-         ; denied = { first = ""; rest = [] }
-         ; response = ""
-         ; num_turns = 0
-         ; usage = antigravity_usage
-         ; tool_steps = 0
-         ; stderr_tail = ""
-         })
-  ; at antigravity "Process_exited" (Antigravity.Process_exited "")
-  ; at antigravity "Unhandled_exception" (Antigravity.Unhandled_exception "")
-  ; at antigravity "Child_fd_ceiling_exceeded" (Antigravity.Child_fd_ceiling_exceeded { count = None; ceiling = 0 })
-  ; at antigravity "Timeout" (Antigravity.Timeout (Runtime_timeout_payload.of_seconds 0.))
-  ; at antigravity "Message_over_client_limit"
-      (Antigravity.Message_over_client_limit { message_bytes = 1; max_bytes = 0 })
   ; plain "the ask's own fold" "a declared slot with no visit" (Visit.Unanswered Not_visited)
   ; plain "Exact_lane_walk.walk" "an HTTP slot passed as Held" (Visit.Unanswered (Http Held))
   ; plain "Exact_lane_walk.walk" "a CLI slot passed as Seats_full" (Visit.Unanswered (Cli Cli_seats_full))

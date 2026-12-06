@@ -13,7 +13,7 @@ let receipt_route (meta : Keeper_meta_contract.keeper_meta) =
     | Some runtime ->
       match runtime.Runtime_instance.execution with
       | Runtime_execution.Codex_app_server _ | Runtime_execution.Claude_code _
-      | Runtime_execution.Antigravity_cli _ | Runtime_execution.Acp _ -> true
+      | Runtime_execution.Acp _ -> true
       | Runtime_execution.Agent_core _ -> true
   in
   match Keeper_meta_contract.runtime_route_of_keeper_name meta.name with

@@ -14,7 +14,6 @@ type choice =
   | Vertex_gemini
   | Claude_code
   | Codex
-  | Antigravity
   | Mistral_vibe
   | Kimi_acp
   | Antigravity_acp

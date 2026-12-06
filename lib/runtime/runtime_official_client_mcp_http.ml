@@ -129,12 +129,11 @@ let endpoint t =
   { url = t.endpoint; headers = [ "Authorization", bearer_authorization t ] }
 ;;
 
-let mcp_config_json t =
-  let { url; headers } = endpoint t in
+let mcp_config_json ~server_name { url; headers } =
   `Assoc
     [ ( "mcpServers"
       , `Assoc
-          [ ( t.server_name
+          [ ( server_name
             , `Assoc
                 [ "url", `String url
                 ; ( "headers"

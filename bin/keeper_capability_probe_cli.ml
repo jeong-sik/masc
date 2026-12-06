@@ -114,7 +114,6 @@ let is_agent_core runtime_id =
     (match rt.Runtime_instance.execution with
      | Runtime_execution.Agent_core _ -> true
      | Runtime_execution.Codex_app_server _
-     | Runtime_execution.Antigravity_cli _
      | Runtime_execution.Claude_code _
      | Runtime_execution.Acp _ -> false)
 ;;
@@ -182,10 +181,6 @@ let invocation_error_json (err : Probe.invocation_error) =
     `Assoc [ "kind", `String "no_tool_channel"; "lane", `String lane ]
   | Probe.Account_not_authorized detail ->
     `Assoc [ "kind", `String "account_not_authorized"; "detail", `String detail ]
-  | Probe.Not_antigravity_lane lane ->
-    `Assoc [ "kind", `String "not_antigravity_lane"; "lane", `String lane ]
-  | Probe.Antigravity_home_unavailable detail ->
-    `Assoc [ "kind", `String "antigravity_home_unavailable"; "detail", `String detail ]
   | Probe.Tool_schema_rejected detail ->
     `Assoc [ "kind", `String "tool_schema_rejected"; "detail", `String detail ]
 ;;
@@ -209,40 +204,18 @@ let run_surface_pass ~tools =
     tools
 ;;
 
-(* Route by lane rather than making the operator pick an entry point: the two
-   probes answer the same question and only differ in how the turn is carried.
-   A wrong choice would come back as a lane-guard error, which is a worse
-   answer than the one the runtime can actually give. *)
-let is_antigravity runtime_id =
-  match Runtime.get_runtime_by_id runtime_id with
-  | Some { execution = Runtime_execution.Antigravity_cli _; _ } -> true
-  | Some
-      { execution =
-          ( Runtime_execution.Agent_core _
-          | Runtime_execution.Codex_app_server _
-          | Runtime_execution.Claude_code _
-          | Runtime_execution.Acp _ )
-      ; _
-      }
-  | None -> false
-;;
-
-let probe_for_lane ~sw ~net ~secure_random ~clock ~mgr ~fs ~base_path ~runtime_id ~tool
+let probe_for_lane ~sw ~net ~clock ~mgr ~fs ~base_path ~runtime_id ~tool
     ~prompt =
   if is_agent_core runtime_id
   then
     Probe.probe_invocation ~sw ~net ~clock ~now:Unix.gettimeofday ~runtime_id ~tool
       ~prompt ()
-  else if is_antigravity runtime_id
-  then
-    Probe.probe_antigravity_invocation ~sw ~net ~secure_random ~mgr ~clock ~fs
-      ~base_path ~now:Unix.gettimeofday ~runtime_id ~tool ~prompt ()
   else
     Probe.probe_official_client_invocation ~mgr ~clock ~fs ~base_path
       ~now:Unix.gettimeofday ~runtime_id ~tool ~prompt ()
 ;;
 
-let run_invocation_pass ~sw ~net ~secure_random ~clock ~mgr ~fs ~base_path ~cfg
+let run_invocation_pass ~sw ~net ~clock ~mgr ~fs ~base_path ~cfg
     ~surface =
   List.iter
     (fun runtime_id ->
@@ -254,7 +227,7 @@ let run_invocation_pass ~sw ~net ~secure_random ~clock ~mgr ~fs ~base_path ~cfg
               let prompt = render_prompt cfg.prompt ~tool:model_facing_name in
               let started = Unix.gettimeofday () in
               let outcome =
-                probe_for_lane ~sw ~net ~secure_random ~clock ~mgr ~fs ~base_path
+                probe_for_lane ~sw ~net ~clock ~mgr ~fs ~base_path
                   ~runtime_id ~tool ~prompt
               in
               let wall_s = Unix.gettimeofday () -. started in
@@ -462,7 +435,7 @@ let () =
       (List.length cfg.runtimes)
       projected
       cfg.repeat;
-    run_invocation_pass ~sw ~net ~secure_random:(Eio.Stdenv.secure_random env)
+    run_invocation_pass ~sw ~net
       ~clock ~mgr:(Posix_spawn_process_mgr.foreground_mgr ~clock
         ~grace_seconds:Process_eio.child_exit_grace_seconds) ~fs:(Eio.Stdenv.fs env) ~base_path
       ~cfg ~surface)

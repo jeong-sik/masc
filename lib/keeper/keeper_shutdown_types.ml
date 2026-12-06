@@ -66,8 +66,6 @@ type dashboard_purge_artifact =
   | Keeper_board_attention_candidates_artifact
   | Keeper_board_attention_partitions_artifact
   | Agent_artifact_bundle of string list
-  | Keeper_antigravity_home_artifact of string
-  | Keeper_antigravity_prepare_lock_artifact of string
 
 type completion_receipt =
   | Completion_not_requested

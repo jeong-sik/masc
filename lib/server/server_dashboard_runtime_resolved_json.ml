@@ -79,7 +79,6 @@ let runtime_credential_state (rt : Runtime_instance.t) : credential_state =
       | Some (Runtime_schema.Inline raw) ->
         if String.trim raw <> "" then Credential_configured else Credential_missing
       | None -> Credential_client_managed)
-  | Runtime_execution.Antigravity_cli _
   | Runtime_execution.Acp _ ->
     if Runtime_execution.is_person_execution rt.execution
     then Credential_person_scoped
@@ -244,7 +243,7 @@ let runtime_resolution_json ~now (rt : Runtime_instance.t) : Yojson.Safe.t =
       , Json_util.int_opt_to_json
           (match rt.execution with
            | Runtime_execution.Agent_core _ -> rt.binding.max_concurrent
-           | Codex_app_server _ | Claude_code _ | Antigravity_cli _ | Acp _ -> None) )
+           | Codex_app_server _ | Claude_code _ | Acp _ -> None) )
     ; "exact_slot_group", string_opt_json exact_slot_group
       (* An exact HTTP slot on this runtime would be refused on save: its
          provider declares no exact-body-timeout-s (rule 3, #38779). The

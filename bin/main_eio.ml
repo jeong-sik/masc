@@ -652,8 +652,6 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
           (Llm_provider.Complete_stream_diagnostic.append_refused_frame_to_path
              ~path:(String.trim path)))
    | Some _ | None -> ());
-  Masc.Fusion_official_client.sweep_stale_antigravity_panel_roots ();
-
   (* Signal handlers do the minimum async-signal-safe work: mark the sticky
      global flag so any fiber that observes [Eio.Cancel.Cancelled] before the
      watcher fiber wakes up can still classify itself as a graceful drop
@@ -1755,7 +1753,7 @@ let runtime_wizard_catalog_cmd =
 
    Output contract (stdout first word, then exit code) so a shell caller can
    read either: authenticated (0) / not-authenticated (1) / not-a-subscription
-   (2, an HTTP provider) / unsupported (3, antigravity has no login probe) /
+   (2, an HTTP provider) / unsupported (3, an ACP host has no login probe) /
    the runtime id is not configured (4) / account-not-authorized (5, the
    account access of the workspace refused the probe). *)
 let runtime_probe_subscription_timeout_s = 20.0
@@ -2245,11 +2243,6 @@ let runtime_probe_cmd_exit base_path runtime_id =
                 "runtime %S is an HTTP provider; probe its endpoint instead\n"
                 runtime_id;
               2
-          | Runtime_execution.Antigravity_cli _ ->
-              print_string "unsupported\n";
-              Printf.eprintf "runtime %S (antigravity) exposes no login probe\n"
-                runtime_id;
-              3
           | Runtime_execution.Acp exec ->
               print_string "unsupported\n";
               Printf.eprintf "runtime %S (acp:%s) exposes no login probe\n"
@@ -3224,36 +3217,6 @@ let runtime_resume_cmd =
   Cmd.v (Cmd.info "runtime-resume" ~doc:"Apply saved model settings to this running workspace after sign-in.")
     Term.(const run $ base_path $ port)
 
-let antigravity_account_cmd =
-  let cli_path = Arg.(value & opt string "agy" & info ["cli-path"] ~docv:"EXECUTABLE") in
-  let sign_in = Arg.(value & flag & info ["sign-in"] ~doc:"Open official sign-in in a private account directory.") in
-  let credential = Arg.(value & opt (some string) None & info ["credential-file"] ~docv:"PRIVATE_REFERENCE") in
-  let run base_path cli_path sign_in credential =
-    let action = match sign_in, credential with
-      | true, Some _ -> None
-      | true, None -> Some Masc_cli_antigravity.Sign_in
-      | false, Some path -> Some (Use_reference path)
-      | false, None -> Some Import_current in
-    match action with
-    | None -> prerr_endline "Choose sign-in or an existing account reference."; 1
-    | Some action ->
-      with_official_cli_path Antigravity ~command:cli_path (fun cli_path ->
-        Masc_cli_antigravity.account ~base_path ~cli_path
-          ~timeout_s:runtime_probe_subscription_timeout_s ~action) in
-  Cmd.v (Cmd.info "runtime-antigravity-account" ~doc:"Select an Antigravity account and list its actual models without a model turn.")
-    Term.(const run $ base_path $ cli_path $ sign_in $ credential)
-
-let antigravity_models_cmd =
-  let cli_path = Arg.(value & opt string "agy" & info ["cli-path"] ~docv:"EXECUTABLE") in
-  let credential = Arg.(required & opt (some string) None & info ["credential-file"] ~docv:"PRIVATE_REFERENCE") in
-  let run base_path cli_path oauth_source =
-    with_official_cli_path Antigravity ~command:cli_path (fun cli_path ->
-      Masc_cli_antigravity.models ~base_path ~cli_path
-        ~oauth_source ~timeout_s:runtime_probe_subscription_timeout_s)
-  in
-  Cmd.v (Cmd.info "runtime-antigravity-models" ~doc:"Refresh the selected Antigravity account's models without a model turn. The workspace decides whether the host account may start.")
-    Term.(const run $ base_path $ cli_path $ credential)
-
 let setup_server_cmd =
   let inspect base_path port = Masc_cli_owner_upgrade.inspect ~base_path ~port in
   Cmd.v (Cmd.info "setup-server" ~doc:"Inspect this setup port and offer an unused port without changing any server.")
@@ -3599,8 +3562,6 @@ let cmd =
     ; setup_cmd
     ; setup_preflight_cmd
     ; runtime_resume_cmd
-    ; antigravity_account_cmd
-    ; antigravity_models_cmd
     ; setup_server_cmd
     ; setup_stop_owner_cmd
     ; restart_cmd

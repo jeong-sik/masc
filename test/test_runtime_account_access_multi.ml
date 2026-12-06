@@ -834,8 +834,7 @@ let test_multi_account () =
                     (Access.refusal_to_string refusal))
               [ "registered Operator Keeper", op_turn; "Operator_call", Access.Operator_call ])
           Access.
-            [ Antigravity
-            ; Acp_client Runtime_acp_client.Antigravity
+            [ Acp_client Runtime_acp_client.Antigravity
             ; Acp_client Runtime_acp_client.Kimi_code
             ; Acp_client Runtime_acp_client.Mistral_vibe
             ; Acp_client Runtime_acp_client.Muse_code
@@ -898,7 +897,6 @@ let test_multi_account () =
             | Runtime_execution.Agent_core sealed -> sealed
             | Runtime_execution.Codex_app_server _
             | Runtime_execution.Claude_code _
-            | Runtime_execution.Antigravity_cli _
             | Runtime_execution.Acp _ -> Alcotest.fail "the API runtime fixture is not Agent Core"
           in
           (match Access.authorize_api_for (turn alice ()) sealed with
@@ -1659,16 +1657,9 @@ display-name = "Local HTTP"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
 
-[providers.agy]
-display-name = "Antigravity"
-protocol = "antigravity-cli"
-command = "/bin/echo"
-timeout-s = 180.0
-
 [claude_code.sonnet]
 [codex.codex]
 [local.sonnet]
-[agy.sonnet]
 
 [runtime]
 default = "claude_code.sonnet"
@@ -1710,7 +1701,6 @@ default = "claude_code.sonnet"
           | Runtime_execution.Claude_code exec -> exec.account_home
           | Runtime_execution.Agent_core _
           | Runtime_execution.Codex_app_server _
-          | Runtime_execution.Antigravity_cli _
           | Runtime_execution.Acp _ ->
             Alcotest.fail "expected Claude_code execution from of_person_template"
         in
@@ -2054,7 +2044,6 @@ default = "claude_code.sonnet"
              | Runtime_execution.Codex_app_server exec -> exec.account_home
              | Runtime_execution.Agent_core _
              | Runtime_execution.Claude_code _
-             | Runtime_execution.Antigravity_cli _
              | Runtime_execution.Acp _ ->
                Alcotest.fail "expected Codex_app_server execution")
           | Error error -> Alcotest.fail (Runtime_account_runtime.error_to_string error)

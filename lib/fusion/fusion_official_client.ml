@@ -71,9 +71,8 @@ let eio_context () =
 
 (* [Runtime_execution.*] carries admission-time config; each adapter has its own
    config record. The conversions below mirror the keeper path exactly
-   (keeper_claude_code_runtime.ml:224, keeper_antigravity_runtime.ml:241) so a
-   panelist runs the same client the keeper would, minus the parts a panelist
-   has no business using. *)
+   (keeper_claude_code_runtime.ml:224) so a panelist runs the same client the
+   keeper would, minus the parts a panelist has no business using. *)
 
 (* The preset's explicit declaration wins over the selected model default.
    Otherwise use that model's captured declaration, including absence and an
@@ -131,33 +130,9 @@ let codex_config ~runtime ~system_prompt ~override_s ~output_schema
   }
 ;;
 
-let antigravity_config ~base_dir ~turn_timeout_s ~override_s ~output_schema
-  (execution : Runtime_execution.antigravity_cli)
-  : Runtime_antigravity.config
-  =
-  { cli_path = execution.cli_path
-  ; cwd = base_dir
-  ; add_dirs = []
-  ; model = execution.model
-  ; agent = execution.agent
-  ; effort = execution.effort
-  ; (* A panelist answers a question in a private workspace. The managed read
-       permission policy denies native commands and writes; Plan mode is an
-       instruction posture and the official client's sandbox stays enabled. *)
-    execution_mode = Runtime_antigravity.Plan
-  ; sandbox = true
-  ; disable_slash_commands = true
-  ; admission_timeout_s = execution.timeout_s
-  ; timeout_s =
-      resolved_timeout_s ~turn_timeout_s ~override_s ~default_timeout_s:execution.timeout_s
-  ; output_schema
-  ; git_author_environment = []
-  }
-;;
-
-(* Antigravity has no system-prompt channel.
-   These one-shot turns keep instructions at the head of the input in the
-   frame a keeper turn uses ({!Antigravity_input_frame}). Without this frame
+(* An ACP host without a system-prompt channel for one-shot turns gets the
+   instructions at the head of the input in the frame a keeper turn uses
+   ({!Antigravity_input_frame}). Without this frame
    the panel or judge system prompt — for a judge-of-judges first judge, its
    whole lens — can be lost. *)
 let framed_prompt ~system_prompt ~prompt =
@@ -180,9 +155,6 @@ let codex_usage = function
   | Runtime_codex_app_server.Thread_count {thread_total; _} ->
     { Fusion_types.input_tokens = thread_total.input_tokens; output_tokens = thread_total.output_tokens }
   | Thread_count_replaced -> Fusion_types.zero_usage
-
-let antigravity_usage (usage : Runtime_antigravity.usage) : Fusion_types.usage =
-  { input_tokens = usage.input_tokens + usage.cache_read_tokens; output_tokens = usage.output_tokens }
 
 let acp_usage ~driver (usage : Runtime_acp_client.usage) : Fusion_types.usage =
   let normalized = Runtime_acp_client.normalize_usage driver usage in
@@ -252,7 +224,6 @@ type failure =
   | Codex_failure of Runtime_codex_app_server.error
   | Claude_failure of Runtime_claude_code.error
   | Claude_admission_failure of Runtime_claude_code.error
-  | Antigravity_failure of Runtime_antigravity.error
   | Acp_failure of Runtime_acp_client.error
 
 let failure_detail ~runtime_id = function
@@ -262,8 +233,6 @@ let failure_detail ~runtime_id = function
     Printf.sprintf "%s: %s" runtime_id (Runtime_codex_app_server.error_to_string error)
   | Claude_failure error | Claude_admission_failure error ->
     Printf.sprintf "%s: %s" runtime_id (Runtime_claude_code.error_to_string error)
-  | Antigravity_failure error ->
-    Printf.sprintf "%s: %s" runtime_id (Runtime_antigravity.error_to_string error)
   | Acp_failure error ->
     Printf.sprintf "%s: %s" runtime_id (Runtime_acp_client.error_to_string error)
 ;;
@@ -326,22 +295,6 @@ let panel_failure ~runtime_id = function
        | Runtime_claude_code.Process_exited _
        | Runtime_claude_code.Unhandled_exception _ ) as error) ->
     provider_error ~runtime_id (Runtime_claude_code.error_to_string error)
-  | Antigravity_failure (Runtime_antigravity.Timeout _) -> Fusion_types.Timeout
-  | Antigravity_failure
-      (( Runtime_antigravity.Invalid_config _
-       | Runtime_antigravity.Spawn_refused _
-       | Runtime_antigravity.Spawn_capacity_busy _
-       | Runtime_antigravity.Protocol_error _
-       | Runtime_antigravity.State_callback_failed _
-       | Runtime_antigravity.Context_window_exceeded _
-       | Runtime_antigravity.Turn_failed _
-       | Runtime_antigravity.Result_not_completed _
-       | Runtime_antigravity.Actions_denied _
-       | Runtime_antigravity.Process_exited _
-       | Runtime_antigravity.Child_fd_ceiling_exceeded _
-       | Runtime_antigravity.Unhandled_exception _
-       | Runtime_antigravity.Message_over_client_limit _ ) as error) ->
-    provider_error ~runtime_id (Runtime_antigravity.error_to_string error)
   | Acp_failure (Runtime_acp_client.Timeout _) -> Fusion_types.Timeout
   | Acp_failure
       (( Runtime_acp_client.Invalid_config _
@@ -356,162 +309,6 @@ let panel_failure ~runtime_id = function
     provider_error ~runtime_id (Runtime_acp_client.error_to_string error)
 
 
-(* An Antigravity one-shot call runs in a HOME of its own that is removed with
-   the call. A HOME kept per account also kept the project each call creates
-   ([--new-project]), and agy opens every project file when it starts: 23,987
-   files after nine days, tens of thousands of descriptors in one process
-   (#43256). The usage read and the context observation already work this way:
-   the account's OAuth file seeds a disposable HOME. A token the call refreshes
-   is not kept, so each call refreshes from the seed. *)
-let antigravity_panel_root_prefix = "masc-antigravity-panelist-"
-
-let is_decimal_digits s =
-  s <> "" && String.for_all (fun c -> c >= '0' && c <= '9') s
-;;
-
-(* Parse the decimal creator PID from [masc-antigravity-panelist-<pid>-<nonce>].
-   [int_of_string_opt] alone accepts OCaml literals such as [0x10], [+123], and
-   [1_000], so require plain decimal digits before parsing. Unattributed legacy
-   names without a [<pid>-] segment return [None] and are left alone. *)
-let antigravity_panel_root_owner_pid name =
-  let prefix_len = String.length antigravity_panel_root_prefix in
-  if not (String.starts_with ~prefix:antigravity_panel_root_prefix name)
-  then None
-  else (
-    let rest = String.sub name prefix_len (String.length name - prefix_len) in
-    match String.index_opt rest '-' with
-    | None -> None
-    | Some dash ->
-      let pid_str = String.sub rest 0 dash in
-      let suffix_len = String.length rest - dash - 1 in
-      if suffix_len <= 0 || not (is_decimal_digits pid_str)
-      then None
-      else (
-        match int_of_string_opt pid_str with
-        | Some pid when pid > 0 -> Some pid
-        | None | Some _ -> None))
-;;
-
-(* [Unix.kill pid 0] probes existence without signalling. [EPERM] means the
-   process exists under another user, and any non-[ESRCH] error fails closed by
-   treating the process as live so a sibling process's disposable HOME is never
-   removed while in use. *)
-let pid_is_live pid =
-  if pid <= 0
-  then false
-  else (
-    match Unix.kill pid 0 with
-    | () -> true
-    | exception Unix.Unix_error (Unix.ESRCH, _, _) -> false
-    | exception (Unix.Unix_error _ | Invalid_argument _) -> true)
-;;
-
-let sweep_stale_antigravity_panel_roots ?temp_dir () =
-  let raw_dir =
-    match temp_dir with
-    | Some dir -> dir
-    | None -> Filename.get_temp_dir_name ()
-  in
-  let dir = try Unix.realpath raw_dir with Unix.Unix_error _ -> raw_dir in
-  match Sys.readdir dir with
-  | exception Sys_error msg ->
-    Log.Runtime_agent.warn
-      "cannot scan %s for stale Antigravity panelist HOMEs: %s"
-      dir
-      msg
-  | entries ->
-    (* DET-OK: safety predicate on this process's own identity. *)
-    let self = Unix.getpid () in
-    let euid = Unix.geteuid () in
-    Array.sort String.compare entries;
-    Array.iter
-      (fun name ->
-         match antigravity_panel_root_owner_pid name with
-         | None -> ()
-         | Some pid when pid = self || pid_is_live pid -> ()
-         | Some pid ->
-           let path = Filename.concat dir name in
-           (match Unix.lstat path with
-            | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-            | exception Unix.Unix_error (error, _, _) ->
-              Log.Runtime_agent.warn
-                "cannot inspect stale Antigravity panelist HOME %s (pid %d): %s"
-                path
-                pid
-                (Unix.error_message error)
-            | stat
-              when stat.Unix.st_kind = Unix.S_DIR
-                   && stat.Unix.st_uid = euid
-                   && stat.Unix.st_perm land 0o7777 = 0o700
-                   && Antigravity_panel_root_owner.can_remove ~root:path ->
-              Runtime_antigravity_home.forget_prepared_below ~runtime_root:path;
-              (* try/with, not a match with an `exception` case: the handler
-                 binds the exception, and an `as` binding under an exception
-                 pattern is rejected by the compiler. *)
-              (try
-                 Fs_compat.remove_tree path;
-                 Log.Runtime_agent.info
-                   "removed stale Antigravity panelist HOME %s (creator %d and recorded users absent)"
-                   path
-                   pid
-               with
-               | (Sys_error _ | Unix.Unix_error _) as exn ->
-                 if Sys.file_exists path
-                 then
-                   Log.Runtime_agent.warn
-                     "cannot remove stale Antigravity panelist HOME %s (pid %d): %s"
-                     path
-                     pid
-                     (Printexc.to_string exn))
-            | _ -> ()))
-      entries
-;;
-
-(* DET-OK: process identity tags the disposable root so the next startup can
-   distinguish a dead creator from a live sibling process without an age
-   cutoff (#43405). *)
-let antigravity_panel_root_pid_prefix () =
-  Printf.sprintf "%s%d-" antigravity_panel_root_prefix (Unix.getpid ())
-;;
-
-let create_antigravity_panel_root () =
-  sweep_stale_antigravity_panel_roots ();
-  match
-    Filename.temp_dir ~perms:0o700 (antigravity_panel_root_pid_prefix ()) ""
-    |> Unix.realpath
-  with
-  | root ->
-    Antigravity_panel_root_owner.initialize ~root
-    |> Result.map (fun () -> root)
-    |> Result.map_error (fun detail -> Setup_failure
-         ("cannot record Antigravity panelist HOME ownership: " ^ detail))
-  | exception Sys_error detail ->
-    Error (Setup_failure ("cannot create the Antigravity panelist HOME: " ^ detail))
-  | exception Unix.Unix_error (error, _, path) ->
-    Error
-      (Setup_failure
-         (Printf.sprintf
-            "cannot resolve the Antigravity panelist HOME %s: %s"
-            path
-            (Unix.error_message error)))
-;;
-
-(* The root holds a copy of the account's OAuth file, so a removal that fails
-   is said out loud. *)
-let remove_antigravity_panel_root root =
-  if not (Antigravity_panel_root_owner.can_remove ~root) then
-    Log.Runtime_agent.warn
-      "Antigravity panelist retained HOME %s: process-group ownership is live or unconfirmed" root
-  else (
-  Runtime_antigravity_home.forget_prepared_below ~runtime_root:root;
-  try Fs_compat.remove_tree root with
-  | (Sys_error _ | Unix.Unix_error _) as exn ->
-    Log.Runtime_agent.warn
-      "Antigravity panelist left its disposable HOME %s behind: %s"
-      root
-      (Printexc.to_string exn))
-;;
-
 (* A host client starts on an account of the host, whoever asks for the
    panelist: only a single-user process shares it (plan D3b). A run of this
    client does not carry who started it, and the owner of a Keeper may start
@@ -520,22 +317,6 @@ let authorize_host client =
   Runtime_account_access.authorize_host_without_request client
   |> Result.map_error (fun refusal ->
     Setup_failure (Runtime_account_access.refusal_to_string refusal))
-;;
-
-let prepare_antigravity_panel_home ~host ~runtime_root ~oauth_source =
-  let open Result.Syntax in
-  let* home, cwd = Runtime_antigravity_home.prepare_native
-      ~host ~runtime_root ~owner_leaf:"panelist" ~oauth_source
-      ~posture:Runtime_native_tools.Native_read
-      ~workspace:Runtime_antigravity_home.Private_workspace
-      ~additional_workspaces:[]
-    |> Result.map_error (fun error -> Setup_failure
-         (Runtime_antigravity_home.error_to_string error)) in
-  let* () = Eio_guard.run_in_systhread ~label:"fusion-antigravity-mcp-cleanup" (fun () ->
-    Runtime_antigravity_home.clear_mcp_config home)
-    |> Result.map_error (fun error -> Setup_failure
-         (Runtime_antigravity_home.error_to_string error)) in
-  Ok (home, cwd)
 ;;
 
 (* A spent window is the account's, until the reset it states. A throttle
@@ -571,29 +352,6 @@ let standing_of_signal_refusal ~now = function
   | None -> None
 ;;
 
-let antigravity_standing_of_error ~now :
-  Runtime_antigravity.error -> Runtime_candidate_standing.observation option
-  = function
-  | Runtime_antigravity.Turn_failed detail ->
-    Runtime_antigravity.classify_turn_failure detail
-    |> standing_of_signal_refusal ~now
-  | Runtime_antigravity.Invalid_config _
-  | Runtime_antigravity.Spawn_refused _
-  | Runtime_antigravity.Spawn_capacity_busy _
-  | Runtime_antigravity.Protocol_error _
-  | Runtime_antigravity.State_callback_failed _
-  | Runtime_antigravity.Context_window_exceeded _
-  | Runtime_antigravity.Result_not_completed _
-  | Runtime_antigravity.Actions_denied _
-  | Runtime_antigravity.Process_exited _
-  | Runtime_antigravity.Child_fd_ceiling_exceeded _
-  | Runtime_antigravity.Unhandled_exception _
-  | Runtime_antigravity.Timeout _
-  (* The message's size, not the account's: nothing to remember about the
-     candidate (#41906). *)
-  | Runtime_antigravity.Message_over_client_limit _ -> None
-;;
-
 let acp_standing_of_error ~now :
   Runtime_acp_client.error -> Runtime_candidate_standing.observation option
   = function
@@ -612,7 +370,7 @@ let acp_standing_of_error ~now :
 let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~images ~base_dir ~(runtime : Runtime_instance.t) ~system_prompt ?timeout_s ?output_schema ~prompt () =
   let open Result.Syntax in
   (* The Codex and Claude adapters take the system prompt as an option and
-     treat [None] as "client default"; Antigravity, Muse Code and Vibe get it
+     treat [None] as "client default"; the ACP hosts get it
      framed into the input. An empty group prompt is not an instruction, so it becomes [None]
      rather than an empty instruction the client must obey. *)
   let system_prompt =
@@ -808,55 +566,6 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~imag
          | Some Runtime_codex_app_server.Thread_count_replaced -> !observed_usage
          | (Some (Runtime_codex_app_server.Thread_count _) | None) as usage -> optional_usage codex_usage usage); media_outputs }
      | Error error -> codex_failed error))
-  | Runtime_execution.Antigravity_cli _ when not (List.is_empty images) ->
-    Error (Setup_failure "Antigravity transport does not support image input")
-  | Runtime_execution.Antigravity_cli execution ->
-    (* A panelist starts the client on a credential of
-       the host, which a multi-account process shares with no person (plan
-       D3b). A refusal starts no process. *)
-    let* host = authorize_host Runtime_account_access.Antigravity in
-    let config =
-      antigravity_config ~base_dir ~turn_timeout_s:runtime.model.turn_timeout_s
-        ~override_s:timeout_s ~output_schema execution
-    in
-    let* prompt =
-      framed_prompt ~system_prompt ~prompt
-      |> Result.map_error (fun detail -> Setup_failure detail)
-    in
-    Eio.Switch.run
-    @@ fun sw ->
-    (* Enter the cancellation scope before acquiring the directory, then
-       register its cleanup before cancellation can discard the acquisition. *)
-    let* panel_root = Eio.Cancel.protect (fun () ->
-      let* root = create_antigravity_panel_root () in
-      Eio.Switch.on_release sw (fun () -> remove_antigravity_panel_root root);
-      Ok root) in
-    (* Wait for the preparation to finish before cancellation can run the
-       registered cleanup; the worker must not outlive the tree it fills. *)
-    let* home, native_cwd = Eio.Cancel.protect (fun () ->
-      prepare_antigravity_panel_home
-        ~host ~runtime_root:panel_root ~oauth_source:execution.oauth_source) in
-    let config = { config with Runtime_antigravity.cwd = native_cwd } in
-    let antigravity_failed error =
-      Option.iter observe (antigravity_standing_of_error ~now:(Time_compat.now ()) error);
-      Error (Antigravity_failure error)
-    in
-    (match Runtime_antigravity.run_turn
-       ~host
-       ~before_spawn:(fun () -> Antigravity_panel_root_owner.before_spawn ~root:panel_root)
-       ~on_spawned:(fun ~pid ->
-         match Antigravity_panel_root_owner.spawned ~root:panel_root ~pid with
-         | Ok () -> ()
-         | Error detail -> raise (Sys_error detail))
-       ~on_stream_event:(function
-         | Runtime_antigravity.Usage_reported {usage; _} -> on_usage (antigravity_usage usage)
-         | Runtime_antigravity.Turn_started _ | Runtime_antigravity.Text_delta _
-         | Runtime_antigravity.Text_completed _ | Runtime_antigravity.Native_tool_started _
-         | Runtime_antigravity.Native_tool_finished _ | Runtime_antigravity.Turn_finished _ -> ())
-       ~home_dir:(Runtime_antigravity_home.home_dir home)
-       ~mgr ~clock ~cwd:Eio.Path.(Eio.Stdenv.fs env / native_cwd) config ~prompt with
-     | Ok (result : Runtime_antigravity.turn_result) -> succeeded { text = result.text; model = result.model; usage = antigravity_usage result.usage; media_outputs = [] }
-     | Error error -> antigravity_failed error)
   | Runtime_execution.Acp execution ->
     let acp_failed err =
       Option.iter observe (acp_standing_of_error ~now:(Time_compat.now ()) err);
@@ -1034,8 +743,6 @@ module For_testing = struct
   let bounded_claude_probe_config = bounded_claude_probe_config
   let claude_usage = claude_usage
   let codex_usage = codex_usage
-  let antigravity_panel_root_owner_pid = antigravity_panel_root_owner_pid
   let claude_quota_standing = claude_quota_standing
-  let antigravity_standing_of_error = antigravity_standing_of_error
   let acp_standing_of_error = acp_standing_of_error
 end

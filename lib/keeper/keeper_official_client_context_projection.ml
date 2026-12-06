@@ -84,8 +84,8 @@ let user_message text : Agent_core.Types.message =
    The Librarian's working state rides the same System path, so it reaches
    the client the way each adapter delivers System text: Claude Code joins it
    into [--system-prompt] on every turn, a resume included
-   ([Keeper_claude_code_runtime]); Antigravity renders it as a [SYSTEM:]
-   section ahead of the history ([Keeper_antigravity_runtime]). The Agent
+   ([Keeper_claude_code_runtime]); an ACP start renders it as a [SYSTEM:]
+   section ahead of the history ([Keeper_acp_runtime]). The Agent
    Core lane sends the same text as a [User] message, which only that lane's
    wire has. The text names itself a summary to use as context, not as new
    instructions ([Keeper_turn_driver_try_provider.working_state_text]).

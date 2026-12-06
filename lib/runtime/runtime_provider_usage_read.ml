@@ -59,7 +59,6 @@ let how_of_runtime (rt : Runtime_instance.t) =
      | None, (Ok (_ : Llm_provider.Provider_config.t) | Error (_ : Runtime_account_access.refusal))
      | Some (_ : Runtime_schema.usage_read), Error (_ : Runtime_account_access.refusal) -> None)
   | Runtime_execution.Codex_app_server codex -> Some (Codex codex)
-  | Runtime_execution.Antigravity_cli _ -> None
   | Runtime_execution.Acp acp ->
     (match acp.driver with
      | Runtime_acp_client.Muse_code -> Some (Muse acp)

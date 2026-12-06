@@ -1,9 +1,5 @@
 (* The dashboard Keeper purge removes every artifact a same-name successor
-   could read as its own. The official-client owner homes hash the Keeper name
-   with an OAuth source (Antigravity) or account home (Muse), so they were
-   never in the typed plan's name-only entries and survived the purge: the
-   Antigravity HOME keeps its managed OAuth token copy and the sibling prepare
-   lock, and the Muse identity directory keeps the managed workspace. *)
+   could read as its own, including the facts the stores keep in memory. *)
 
 open Alcotest
 
@@ -19,9 +15,10 @@ let runtime_toml ~oauth_source ~account_home:_ ~assignment =
 default = "agy.gemini"
 
 [providers.agy]
-protocol = "antigravity-cli"
+protocol = "acp"
+driver = "antigravity"
 command = "/fixture/agy"
-timeout-s = 10.0
+args = ["acp"]
 credentials = { type = "file", path = "%s" }
 
 [models.gemini]
@@ -70,42 +67,6 @@ let purge config =
   with
   | Ok () -> ()
   | Error detail -> failf "artifact purge: %s" detail
-;;
-
-let antigravity_paths base_path ~oauth_source =
-  let runtime_root = Common.masc_dir_from_base_path ~base_path in
-  let owner_leaf =
-    Runtime_antigravity_home.keeper_owner_leaf ~keeper_name ~oauth_source
-  in
-  ( Runtime_antigravity_home.keeper_home_dir ~runtime_root ~owner_leaf
-  , Runtime_antigravity_home.keeper_prepare_lock_path ~runtime_root ~owner_leaf
-  )
-;;
-
-let plant_file path bytes =
-  Fs_compat.mkdir_p (Filename.dirname path);
-  Out_channel.with_open_bin path (fun channel -> Out_channel.output_string channel bytes)
-;;
-
-let test_purge_removes_antigravity_home_and_lock () =
-  with_base_path @@ fun config base_path ->
-  let oauth_source = Filename.concat base_path "operator-oauth.json" in
-  plant_file oauth_source {|{"access_token":"fixture"}|};
-  let account_home = Filename.concat base_path "muse-account" in
-  write_runtime_toml
-    base_path
-    (runtime_toml ~oauth_source ~account_home
-       ~assignment:(Printf.sprintf "\n%s = %S" keeper_name "agy.gemini"));
-  let home, lock = antigravity_paths base_path ~oauth_source in
-  plant_file
-    (Filename.concat home ".gemini/antigravity-cli/antigravity-oauth-token")
-    "managed token copy";
-  plant_file lock "";
-  check bool "fixture home exists" true (Sys.file_exists home);
-  check bool "fixture lock exists" true (Sys.file_exists lock);
-  purge config;
-  check bool "purge removes the Antigravity owner HOME" false (Sys.file_exists home);
-  check bool "purge removes the sibling prepare lock" false (Sys.file_exists lock)
 ;;
 
 (* The purged Keeper's newest TurnRecord is also held in memory, by its store
@@ -243,115 +204,13 @@ let test_purge_forgets_the_kept_decision_row () =
   check (option string) "and the kept row with it" None (newest ())
 ;;
 
-(* A home whose derivation inputs are gone (the runtime configuration no
-   longer assigns this Keeper) cannot be named by the purge either. The purge
-   stays complete, the entry is omitted rather than failing, and the resolver
-   records a typed warning explaining why the home could not be derived. *)
-let test_purge_omits_home_it_cannot_derive () =
-  with_base_path @@ fun config base_path ->
-  let oauth_source = Filename.concat base_path "operator-oauth.json" in
-  let account_home = Filename.concat base_path "muse-account" in
-  write_runtime_toml
-    base_path
-    (runtime_toml ~oauth_source ~account_home ~assignment:"");
-  let artifacts, warnings =
-    Server_dashboard_http_delete_actions.For_testing
-    .resolve_official_client_purge_artifacts
-      config
-      ~keeper_name
-  in
-  check int "no official-client artifacts derived" 0 (List.length artifacts);
-  (match warnings with
-   | [ Server_dashboard_http_delete_actions.For_testing.Keeper_not_assigned ] -> ()
-   | other ->
-     failf
-       "expected [Keeper_not_assigned], got [%s]"
-       (String.concat
-          "; "
-          (List.map
-             Server_dashboard_http_delete_actions.For_testing
-             .official_client_purge_warning_to_string
-             other)));
-  let home, lock = antigravity_paths base_path ~oauth_source in
-  plant_file (Filename.concat home "generation/token") "managed token copy";
-  plant_file lock "";
-  purge config;
-  check bool "an underivable home is left in place" true (Sys.file_exists home);
-  check bool "an underivable lock is left in place" true (Sys.file_exists lock)
-;;
-
-let test_purge_removes_non_first_lane_candidate_homes () =
-  with_base_path @@ fun config base_path ->
-  let oauth_source = Filename.concat base_path "operator-oauth.json" in
-  plant_file oauth_source {|{"access_token":"fixture"}|};
-  let toml =
-    Printf.sprintf
-      {|
-[runtime]
-default = "fallback_lane"
-
-[providers.codex]
-protocol = "codex-app-server"
-command = "/fixture/codex"
-
-[models.gpt5]
-api-name = "gpt-5-codex"
-max-context = 128000
-
-[codex.gpt5]
-
-[providers.agy]
-protocol = "antigravity-cli"
-command = "/fixture/agy"
-timeout-s = 10.0
-credentials = { type = "file", path = "%s" }
-
-[models.gemini]
-api-name = "gemini-fixture"
-max-context = 128000
-
-[agy.gemini]
-
-[runtime.lanes.fallback_lane]
-candidates = ["codex.gpt5", "agy.gemini"]
-
-[runtime.assignments]
-%s = "fallback_lane"
-|}
-      oauth_source
-      keeper_name
-  in
-  write_runtime_toml base_path toml;
-  let home, lock = antigravity_paths base_path ~oauth_source in
-  plant_file
-    (Filename.concat home ".gemini/antigravity-cli/antigravity-oauth-token")
-    "managed token copy";
-  plant_file lock "";
-  let artifacts, warnings =
-    Server_dashboard_http_delete_actions.For_testing
-    .resolve_official_client_purge_artifacts
-      config
-      ~keeper_name
-  in
-  check int "two official-client artifacts derived from non-first candidates" 2
-    (List.length artifacts);
-  check int "no warnings on valid multi-candidate lane" 0 (List.length warnings);
-  purge config;
-  check bool "purge removes non-first Antigravity owner HOME" false
-    (Sys.file_exists home);
-  check bool "purge removes non-first Antigravity prepare lock" false
-    (Sys.file_exists lock)
-;;
-
 (* The purge runs in the server, the process that writes the stores and
    keeps their facts in memory. *)
 let () =
   Fact_cell.keep_in_this_process ();
   run "Keeper shutdown official-client purge"
-    [ ( "official-client homes"
-      , [ test_case "purge removes the Antigravity HOME and prepare lock" `Quick
-            test_purge_removes_antigravity_home_and_lock
-        ; test_case "purge forgets the kept TurnRecord" `Quick
+    [ ( "kept facts"
+      , [ test_case "purge forgets the kept TurnRecord" `Quick
             test_purge_forgets_the_kept_turn_record
         ; test_case "a same-name successor writes after the purge" `Quick
             test_a_same_name_successor_writes_after_the_purge
@@ -359,12 +218,6 @@ let () =
             test_purge_forgets_the_kept_decision_row
         ; test_case "purge forgets the kept tool audit" `Quick
             test_purge_forgets_the_kept_tool_audit
-        ; test_case "purge omits a home it can no longer derive" `Quick
-            test_purge_omits_home_it_cannot_derive
-        ; test_case
-            "purge removes official-client homes of non-first lane candidates"
-            `Quick
-            test_purge_removes_non_first_lane_candidate_homes
         ] )
     ]
 ;;

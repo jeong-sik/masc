@@ -111,13 +111,11 @@ type person_refusal =
   | Invalid_integration
   | Not_declared
   | No_login of Server_runtime_setup_actions.error
-  | Copy_without_owner
   | Host_keyring_without_owner of Runtime_setup_login_client.client
 
 let client_display_name = function
   | Client.Codex -> "Codex"
   | Client.Claude -> "Claude Code"
-  | Client.Antigravity -> "Antigravity"
   | Client.Mistral_vibe -> "Mistral Vibe"
   | Client.Kimi_code -> "Kimi Code"
   | Client.Antigravity_acp -> "Antigravity ACP"
@@ -129,9 +127,6 @@ let person_refusal_message = function
     "In multi-account mode a login is of a provider this workspace declares, and it \
      declares none of this id."
   | No_login error -> Server_runtime_setup_actions.error_message error
-  | Copy_without_owner ->
-    "Antigravity is not connected in multi-account mode: its credential is a copy in the \
-     setup registry, which has no owner."
   | Host_keyring_without_owner client ->
     Printf.sprintf
       "%s is not connected in multi-account mode: its credentials are stored in the shared \
@@ -149,7 +144,6 @@ let person_login_declaration config ~integration_id =
         | Error error -> Error (No_login error)
         | Ok ((client, _) as declaration) ->
           (match client with
-           | Client.Antigravity -> Error Copy_without_owner
            | (Client.Mistral_vibe | Client.Kimi_code | Client.Antigravity_acp) as client ->
              Error (Host_keyring_without_owner client)
            | Client.Codex | Client.Claude -> Ok declaration)))
@@ -170,14 +164,12 @@ let person_target config ~integration_id =
    it. *)
 let initial_account_for_login owner client reference ~base_path ~integration_id ~cli_path home =
   match owner, client, reference with
-  | Operator _, Client.Antigravity, Some reference -> Ok (Receipt.Published reference)
-  | Operator _, Client.Antigravity, None -> Ok Receipt.Unselected
   | Operator _, (Client.Mistral_vibe | Client.Kimi_code | Client.Antigravity_acp), (None | Some _) ->
     Ok Receipt.Keyring_host
   | Operator _, (Codex | Claude), (None | Some _) ->
     Client.publish ~workspace:base_path ~integration_id ~cli_path home
     |> Result.map (fun reference -> Receipt.Published reference)
-  | Person _, (Client.Antigravity | Codex | Claude | Mistral_vibe | Kimi_code | Antigravity_acp), (None | Some _) ->
+  | Person _, (Codex | Claude | Mistral_vibe | Kimi_code | Antigravity_acp), (None | Some _) ->
     Ok Receipt.Unselected
 ;;
 
@@ -185,12 +177,12 @@ let finish owner ~client ~base_path ~integration_id ~cli_path ~login_id home =
   match owner, client with
   | Operator _, (Client.Mistral_vibe | Client.Kimi_code | Client.Antigravity_acp) ->
     Ok Receipt.Keyring_host
-  | Operator _, (Client.Codex | Client.Claude | Client.Antigravity) ->
+  | Operator _, (Client.Codex | Client.Claude) ->
     Client.publish ~workspace:base_path ~integration_id ~cli_path home
     |> Result.map (fun reference -> Receipt.Published reference)
     |> Result.map_error (fun _ -> "The selected account could not be published. Retry account recovery.")
   | Person { zone; user_id; namespace = _ },
-    (Client.Codex | Client.Claude | Client.Antigravity | Client.Mistral_vibe
+    (Client.Codex | Client.Claude | Client.Mistral_vibe
      | Client.Kimi_code | Client.Antigravity_acp) ->
     let* provider_account_id =
       Authz_types.Provider_account_id.of_string login_id
@@ -242,7 +234,7 @@ let start ~owner ~base_path ~body request reqd =
         person_target config ~integration_id
         |> Result.map_error (function
           | No_login error -> target_error error
-          | (Invalid_integration | Not_declared | Copy_without_owner
+          | (Invalid_integration | Not_declared
             | Host_keyring_without_owner _) as refusal ->
             bad_request (person_refusal_message refusal))
       | Operator _ ->
@@ -263,8 +255,7 @@ let start ~owner ~base_path ~body request reqd =
   | Ok (integration_id, client, cli_path, spawn_path, reference, existing, terminal_size), Some env ->
     let account_key = match existing with
       | None -> Ok (Auth.generate_token ())
-      | Some (Runtime_setup_accounts.Native_home {account_home}) -> canonical_account_key account_home
-      | Some (Runtime_setup_accounts.Antigravity_account {credential_file; _}) -> canonical_account_key credential_file in
+      | Some (Runtime_setup_accounts.Native_home {account_home}) -> canonical_account_key account_home in
     let result = match account_key with
     | Error message -> respond ~status:`Service_unavailable ~request reqd message; Ok ()
     | Ok account_key -> Session.with_session ~workspace:base_path ~actor ~account_key (fun session ->
@@ -284,12 +275,10 @@ let start ~owner ~base_path ~body request reqd =
             |> Result.map_error (fun _ -> account_failure) in
         let* home = Client.prepare ~account_request ~browser ~runtime_root
           ~account_id:(Session.id session) ~client ~existing in
-        let* () = match client, existing with
-          | Client.Antigravity, Some _ -> Ok ()
-          | (Codex | Claude | Antigravity | Mistral_vibe | Kimi_code | Antigravity_acp), _ ->
-            let* account_key = canonical_account_key (Client.home_dir home) in
-            Session.bind_account session ~account_key
-            |> Result.map_error Session.error_message in
+        let* () =
+          let* account_key = canonical_account_key (Client.home_dir home) in
+          Session.bind_account session ~account_key
+          |> Result.map_error Session.error_message in
         let* child_env = Client.environment home in
         let* account =
           initial_account_for_login owner client reference ~base_path ~integration_id ~cli_path home
@@ -337,20 +326,9 @@ let start ~owner ~base_path ~body request reqd =
           Client.observe ~mgr ~clock
             ~cwd:Eio.Path.(Eio.Stdenv.fs env / Client.home_dir home) ~cli_path:spawn_path
             ~account_request home in
-        let recover status =
-          (* A cancelled CLI may already have saved its selected credential. Only
-             Antigravity needs capture: native homes were published before spawn.
-             Capturing here makes no successful-login or invocation claim. *)
-          let account = match client with
-            | Client.Codex | Claude | Mistral_vibe | Kimi_code | Antigravity_acp -> !receipt.account
-            | Antigravity ->
-              (match observe () with
-               | Error _ -> !receipt.account
-               | Ok _ ->
-                 match Client.publish ~workspace:base_path ~integration_id ~cli_path home with
-                 | Ok reference -> Receipt.Published reference
-                 | Error _ -> !receipt.account) in
-          save { !receipt with account; status } in
+        (* Native homes were published before spawn, and a keyring login
+           publishes none, so an ended login keeps the account it started with. *)
+        let recover status = save { !receipt with status } in
         (* The official client rewrites its credential file however the login
            ends, a cancelled one included, and the models panes draw the
            account emails those files hold. *)
@@ -369,8 +347,7 @@ let start ~owner ~base_path ~body request reqd =
           let completed =
             try
               Session.monitor session ~env ~is_closed (fun () ->
-                let* () = Session.run ?saved_login:(Client.saved_login_check home)
-                  ?on_auth_hint ?terminal_size
+                let* () = Session.run ?on_auth_hint ?terminal_size
                   session ~env ~child_env ~cwd:(Client.home_dir home)
                   ~argv:(Client.argv ~cli_path:spawn_path home) ~terminal:(Client.is_pty home)
                   ~is_closed ~on_ready ~on_output ~on_input_ready
@@ -582,7 +559,6 @@ let key_account_home_kind (config : Runtime_schema.config) ~integration_id =
           Runtime_schema.(
             Codex_app_server_runtime
             | Claude_code_runtime
-            | Antigravity_cli_runtime
             | Acp_runtime)
       ; _
       }
@@ -693,7 +669,6 @@ let person_runtime in_call person ~base_path ~binding =
               setup (Error Server_runtime_setup_actions.Unsupported_connection)
           | Runtime_schema.Codex_app_server_runtime
           | Runtime_schema.Claude_code_runtime
-          | Runtime_schema.Antigravity_cli_runtime
           | Runtime_schema.Acp_runtime -> official_key ~generation)) in
   (* Checked before the call, so a model that makes no Runtime id is not
      called for two minutes first. A [Runtime] binding makes the id it was

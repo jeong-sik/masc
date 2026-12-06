@@ -56,7 +56,6 @@ let same left right =
 let account authorized = authorized.account
 
 type host_client =
-  | Antigravity
   | Acp_client of Runtime_acp_client.driver
   | Api_provider
   | Files_api
@@ -68,7 +67,6 @@ type host_client =
 type host_account = Shared_by_host
 
 let host_client_name = function
-  | Antigravity -> "Antigravity"
   | Acp_client driver -> "ACP (" ^ Runtime_acp_client.driver_to_string driver ^ ")"
   | Api_provider -> "An API provider of the runtime table"
   | Files_api -> "The Files API of masc_file_*"
@@ -303,7 +301,7 @@ let refusal_to_string = function
       "%s sends with the credential its operator declared, which is an account of the \
        host, and the host shares it only with a call of its operator"
       (host_client_name client)
-  | Host_account ((Antigravity | Acp_client _) as client) ->
+  | Host_account (Acp_client _ as client) ->
     Printf.sprintf
       "%s starts on an account of the host, and the host shares it only with a call of \
        its operator"

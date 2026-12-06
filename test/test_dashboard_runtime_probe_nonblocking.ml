@@ -250,7 +250,6 @@ let fanout_provider ~id ~url =
   ; admission_account = None
   ; shared_dispatch = None
   ; admission_priority_run_limit = None
-  ; antigravity_cli = None
   ; acp = None
   ; usage_read = None
   ; store = None

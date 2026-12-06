@@ -1,10 +1,10 @@
 (** Runtime_official_client_json — JSON shape checks shared by the official
     client runtimes.
 
-    {!Runtime_antigravity}, {!Runtime_claude_code} and
-    {!Runtime_codex_app_server} each speak a line-delimited JSON protocol and
-    each carries its own [error] sum type. The shape checks were identical in
-    all three; only the constructor they fail with differed. {!Make} takes
+    {!Runtime_claude_code} and {!Runtime_codex_app_server} each speak a
+    line-delimited JSON protocol and each carries its own [error] sum type.
+    The shape checks were identical in both; only the constructor they fail
+    with differed. {!Make} takes
     that constructor so the checks live once and each runtime keeps its own
     error type. *)
 

@@ -130,7 +130,6 @@ type editor_semantics = Runtime_protocol.editor_semantics = Http_provider | Offi
 type editor_credential_policy = Runtime_protocol.editor_credential_policy =
   | Credentials_optional
   | Credentials_forbidden
-  | Credentials_file_required
 
 type editor_protocol = Runtime_protocol.editor_protocol =
   { protocol : string

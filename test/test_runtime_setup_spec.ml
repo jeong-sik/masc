@@ -38,27 +38,8 @@ let test_rejects_invalid_transport_claims () =
   let invalid = {|{"choice":"messages","model":"m","max_context":1024,"tools":true,"streaming":true,"endpoint":"https://fixture.invalid","provider_kind":"openai_compat"}|} in
   Alcotest.check Alcotest.bool "messages cannot disguise OpenAI wire semantics" true
     (Result.is_error (Runtime_setup_spec.of_json (Yojson.Safe.from_string invalid)))
-let test_native_fractional_identity () =
-  (* The native renderer is the identity authority. Equivalent JSON decimal
-     spellings must join even when Python's shortest printer spells them
-     differently from Yojson. Callers consume this runtime_id before selection. *)
-  let render timeout =
-    let input = Printf.sprintf
-      {|{"choice":"antigravity","model":"selected-model","max_context":1024,"tools":true,"streaming":false,"credential_file":"/owned/oauth","timeout_s":%s}|} timeout in
-    match Runtime_setup_spec.of_json (Yojson.Safe.from_string input) with
-    | Ok spec -> Runtime_setup_spec.render spec
-    | Error error -> Alcotest.fail (Runtime_setup_spec.error_message error) in
-  let shortest = render "824.844977148233" in
-  let roundtrip = render "824.8449771482331" in
-  Alcotest.check Alcotest.string "equivalent IEEE number has one native identity"
-    shortest.runtime_id roundtrip.runtime_id;
-  Alcotest.check Alcotest.string "equivalent number renders the same configuration"
-    shortest.runtime_toml roundtrip.runtime_toml;
-  let whole = "[runtime]\ndefault = " ^ Yojson.Safe.to_string (`String shortest.runtime_id) ^ "\n" ^ shortest.runtime_toml in
-  Alcotest.check Alcotest.bool "native fractional output parses as configuration"
-    true (Result.is_ok (Runtime_toml.parse_string whole))
-(* The sibling of the fractional case above: an answer left out and the same
-   answer written with its default are one answer, so they are one connection.
+(* An answer left out and the same answer written with its default are one
+   answer, so they are one connection.
    The inventory fills [provider_kind] on every round trip, so before identity
    came from the parsed value, adding an endpoint and reconfiguring it produced
    two ids for one endpoint — the second arriving as a duplicate row beside a
@@ -501,7 +482,6 @@ let test_cli_generated_provider_is_executable () =
       (Option.is_some (Runtime_setup_spec.for_provider spec provider)))
     ["codex", ["account_home", `String "/fixture/codex"];
      "claude_code", ["account_home", `String "/fixture/claude"];
-     "antigravity", ["credential_file", `String "/fixture/oauth.json"; "timeout_s", `Int 60];
      "mistral_vibe", []]
 
 let test_inline_credentials_are_not_reused () =
@@ -516,28 +496,6 @@ let test_inline_credentials_are_not_reused () =
   Alcotest.(check bool) "an ordinary anonymous spec cannot reuse inline credentials" true
     (Option.is_none (Runtime_setup_spec.for_provider spec
        {provider with credentials=Some (Runtime_schema.Inline "fixture-inline-secret")}))
-
-let test_antigravity_inventory_keeps_declared_timeout () =
-  let config = Runtime_toml.parse_string {|
-[providers.saved]
-protocol = "antigravity-cli"
-command = "agy"
-timeout-s = 824.5
-[providers.saved.credentials]
-type = "file"
-path = "/fixture/oauth"
-[models.existing]
-api-name = "existing"
-max-context = 8192
-[saved.existing]
-|} |> Result.get_ok in
-  let open Yojson.Safe.Util in
-  let inventory = Runtime_wizard_inventory.to_json ~include_credential_references:true config in
-  let provider = inventory |> member "integrations" |> to_list
-    |> List.find (fun row -> (row |> member "id") = `String "saved") in
-  let runtime = inventory |> member "runtimes" |> to_list |> List.hd in
-  List.iter (fun row -> Alcotest.(check (float 0.)) "declared transport timeout is projected" 824.5
-    (row |> member "provider_timeout_s" |> to_float)) [provider; runtime]
 
 let named_catalog_spec ?(declared=false) ?(provider="glm-coding") ?endpoint ?image ?(model_key="glm-5-3-flash") ?(model="glm-5.3-flash") ?(context=1000000) () =
   let connection = Agent_core.Provider_runtime_binding.find "glm-coding" |> Option.get in
@@ -741,7 +699,6 @@ let () = Alcotest.run "native runtime setup spec" ["contract",[
   Alcotest.test_case "named selection inherits catalog image input" `Quick test_named_catalog_selection_inherits_image_input;
   Alcotest.test_case "named provider cannot claim an unrelated endpoint" `Quick test_named_provider_identity_cannot_claim_an_unrelated_endpoint;
   Alcotest.test_case "a spec never reuses a provider's inline credential" `Quick test_inline_credentials_are_not_reused;
-  Alcotest.test_case "Antigravity inventory preserves declared timeout" `Quick test_antigravity_inventory_keeps_declared_timeout;
   Alcotest.test_case "generated CLI provider is executable and reused" `Quick test_cli_generated_provider_is_executable;
   Alcotest.test_case "HTTP request surface survives setup" `Quick test_http_request_surface;
   Alcotest.test_case "existing and disabled account identity" `Quick test_configured_account_resolution;
@@ -749,7 +706,6 @@ let () = Alcotest.run "native runtime setup spec" ["contract",[
   Alcotest.test_case "image declaration survives native save" `Quick test_image_declaration_survives_native_save;
   Alcotest.test_case "catalog image declaration provenance survives discovery and save" `Quick test_catalog_image_declarations_survive_discovery_and_save;
   Alcotest.test_case "installer declarations survive rendering" `Quick test_installer_declarations;
-  Alcotest.test_case "native fractional number identity" `Quick test_native_fractional_identity;
   Alcotest.test_case "typed input rejects incompatible declarations" `Quick test_rejects_invalid_transport_claims;
   Alcotest.test_case "one answer is one connection" `Quick test_one_answer_is_one_connection;
   Alcotest.test_case "the id names the client and the model" `Quick test_id_names_the_client_and_the_model;

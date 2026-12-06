@@ -185,8 +185,8 @@ val materialize_execution
     {!Runtime_execution.Agent_core}. The exact [codex-app-server] protocol over
     a credential-free CLI transport becomes
     {!Runtime_execution.Codex_app_server}; [claude-code] becomes
-    {!Runtime_execution.Claude_code}; and [antigravity-cli] becomes
-    {!Runtime_execution.Antigravity_cli}. These clients have no supported
+    {!Runtime_execution.Claude_code}; and [acp] becomes
+    {!Runtime_execution.Acp}. These clients have no supported
     [disable_parallel_tool_use] or [cache_retention] control here, so bindings
     declaring either are refused. Other CLI protocols remain rejected.
 
@@ -214,5 +214,5 @@ val materialize_person_execution
       [Ollama_api], [Gemini_api]) require [account_home = None], drop any
       custom headers, and carry a credential-free person API seal
       ({!Runtime_account_access.seal_person_api}).
-    - Providers declaring [credentials], [Vertex_gemini_api], and
-      [Antigravity_cli] are refused. *)
+    - Providers declaring [credentials], [Vertex_gemini_api], and [Acp] are
+      refused. *)

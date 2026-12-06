@@ -55,13 +55,12 @@
     "streaming": true
   },
   {
-    "choice": "antigravity",
+    "choice": "antigravity_acp",
     "model": "fixture-model",
     "max_context": 8192,
     "tools": true,
     "streaming": true,
-    "credential_file": "/fixture/private/oauth",
-    "timeout_s": 45.0
+    "credential_file": "/fixture/private/oauth"
   },
   {
     "choice": "messages",
@@ -82,15 +81,6 @@
     "endpoint": "http://[::1]:8181/v1",
     "provider_kind": "glm",
     "credential_file": "/fixture/private/key"
-  },
-  {
-    "choice": "antigravity",
-    "model": "fixture-model",
-    "max_context": 8192,
-    "tools": true,
-    "streaming": true,
-    "credential_file": "/fixture/private/oauth",
-    "timeout_s": 1e-05
   },
   {
     "choice": "codex",

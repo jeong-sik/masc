@@ -129,13 +129,7 @@ let parse_headers (tbl : Otoml.t) (path : string) : (string * string) list =
     List.sort (fun (a, _) (b, _) -> String.compare a b) pairs
 ;;
 
-let antigravity_cli_option_keys = [ "agent"; "effort"; "timeout-s"; "add-dirs" ]
-
-let antigravity_forbidden_option_keys =
-  [ "execution-mode"; "sandbox"; "disable-slash-commands" ]
-;;
-
-let antigravity_optional_string ~(path : string) (tbl : Otoml.t) key =
+let optional_trimmed_string ~(path : string) (tbl : Otoml.t) key =
   match typed_find "a string" path tbl key Otoml.get_string with
   | Error _ as error -> error
   | Ok None -> Ok None
@@ -149,138 +143,12 @@ let antigravity_optional_string ~(path : string) (tbl : Otoml.t) key =
   | Ok (Some value) -> Ok (Some value)
 ;;
 
-let antigravity_cli_options ~(path : string) (tbl : Otoml.t)
-    (api_format : Runtime_schema.api_format)
-  : (Runtime_schema.antigravity_cli_options option, parse_error list) result
-  =
-  match api_format with
-  | Antigravity_cli_runtime ->
-    let authority_error =
-      List.find_opt
-        (fun key -> Option.is_some (Otoml.find_opt tbl Fun.id [ key ]))
-        antigravity_forbidden_option_keys
-      |> Option.map (fun key ->
-        error
-          (path ^ "." ^ key)
-          (Printf.sprintf "unsupported antigravity-cli provider field %S" key))
-    in
-    (match authority_error with
-     | Some error -> Error error
-     | None ->
-    let agent_result = antigravity_optional_string ~path tbl "agent" in
-    let effort_result = antigravity_optional_string ~path tbl "effort" in
-    (* [add-dirs] entries must be absolute: the CLI resolves a relative
-       [--add-dir] against its own cwd, which is the keeper base path, so a
-       relative entry silently names a path inside the base the operator did
-       not mean. Reject at load instead. *)
-    let add_dirs_result =
-      match Otoml.find_opt tbl Fun.id [ "add-dirs" ] with
-      | None -> Ok []
-      | Some (Otoml.TomlArray entries) ->
-        let dirs, errs =
-          List.fold_left
-            (fun (dirs, errs) entry ->
-               match entry with
-               | Otoml.TomlString value when String.trim value = "" ->
-                 dirs, errs @ error (path ^ ".add-dirs") "add-dirs entries must be non-empty"
-               | Otoml.TomlString value when Filename.is_relative value ->
-                 ( dirs
-                 , errs
-                   @ error
-                       (path ^ ".add-dirs")
-                       (Printf.sprintf
-                          "add-dirs entries must be absolute paths, got %S"
-                          value) )
-               | Otoml.TomlString value -> dirs @ [ value ], errs
-               | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
-               | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
-               | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTable _
-               | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _ -> dirs, errs @ error (path ^ ".add-dirs") "add-dirs entries must be strings")
-            ([], [])
-            entries
-        in
-        (match errs with
-         | [] -> Ok dirs
-         | errs -> Error errs)
-      | Some (Otoml.TomlString _) | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _)
-      | Some (Otoml.TomlBoolean _) | Some (Otoml.TomlOffsetDateTime _)
-      | Some (Otoml.TomlLocalDateTime _) | Some (Otoml.TomlLocalDate _)
-      | Some (Otoml.TomlLocalTime _) | Some (Otoml.TomlTable _) | Some (Otoml.TomlInlineTable _)
-      | Some (Otoml.TomlTableArray _) -> Error (error (path ^ ".add-dirs") "add-dirs must be an array of strings")
-    in
-    let timeout_result =
-      match
-        strict_float_find path tbl "timeout-s"
-        |> positive_finite_float_opt_field ~path ~key:"timeout-s"
-      with
-      | Error _ as error -> error
-      | Ok None ->
-        Error
-          (error
-             (path ^ ".timeout-s")
-             "timeout-s is required for protocol antigravity-cli")
-      | Ok (Some timeout_s) -> Ok timeout_s
-    in
-    (match agent_result, effort_result, add_dirs_result, timeout_result with
-     | Error errors, _, _, _
-     | _, Error errors, _, _
-     | _, _, Error errors, _
-     | _, _, _, Error errors -> Error errors
-     | Ok agent, Ok effort, Ok add_dirs, Ok timeout_s ->
-       let effort_result =
-         match effort with
-         | None -> Ok None
-         | Some "low" -> Ok (Some Runtime_schema.Antigravity_low)
-         | Some "medium" -> Ok (Some Runtime_schema.Antigravity_medium)
-         | Some "high" -> Ok (Some Runtime_schema.Antigravity_high)
-         | Some "xhigh" -> Ok (Some Runtime_schema.Antigravity_xhigh)
-         | Some value ->
-           Error
-             (error
-                (path ^ ".effort")
-                (Printf.sprintf "effort must be low, medium, high, or xhigh; got %S" value))
-       in
-       (match effort_result with
-        | Error errors -> Error errors
-        | Ok effort ->
-          Ok (Some { Runtime_schema.agent; effort; timeout_s; add_dirs }))))
-  | Messages_api
-  | Chat_completions_api
-  | Ollama_api
-  | Gemini_api
-  | Vertex_gemini_api
-  | Codex_app_server_runtime
-  | Claude_code_runtime ->
-    (match
-       List.find_opt
-         (fun key -> Option.is_some (Otoml.find_opt tbl Fun.id [ key ]))
-         (antigravity_cli_option_keys @ antigravity_forbidden_option_keys)
-     with
-     | None -> Ok None
-     | Some key ->
-       Error
-         (error
-            (path ^ "." ^ key)
-            (Printf.sprintf "%s is valid only for protocol antigravity-cli" key)))
-  | Acp_runtime ->
-    (match
-       List.find_opt
-         (fun key -> Option.is_some (Otoml.find_opt tbl Fun.id [ key ]))
-         ([ "agent"; "add-dirs"; "timeout-s" ] @ antigravity_forbidden_option_keys)
-     with
-     | None -> Ok None
-     | Some key ->
-       Error
-         (error
-            (path ^ "." ^ key)
-            (Printf.sprintf "%s is valid only for protocol antigravity-cli" key)))
-;;
-
 let acp_exclusive_option_keys =
   [ "driver"
   ; "args"
   ; "strip-env"
   ; "skills-dirs"
+  ; "effort"
   ; "mode"
   ; "contributor-mode"
   ]
@@ -361,7 +229,7 @@ let parse_acp_options ~home ~(path : string) (tbl : Otoml.t)
       match driver_result with
       | Error _ -> Ok None
       | Ok driver ->
-        (match antigravity_optional_string ~path tbl "effort" with
+        (match optional_trimmed_string ~path tbl "effort" with
          | Error _ as err -> err
          | Ok None -> Ok None
          | Ok (Some raw) ->
@@ -379,7 +247,7 @@ let parse_acp_options ~home ~(path : string) (tbl : Otoml.t)
                       (Runtime_acp_client.effort_values_for_log ~driver)
                       raw))))
     in
-    let mode_result = antigravity_optional_string ~path tbl "mode" in
+    let mode_result = optional_trimmed_string ~path tbl "mode" in
     let contributor_mode_result =
       match driver_result with
       | Error _ -> Ok Runtime_acp_client.default_contributor_mode
@@ -439,7 +307,6 @@ let parse_acp_options ~home ~(path : string) (tbl : Otoml.t)
   | Gemini_api
   | Vertex_gemini_api
   | Codex_app_server_runtime
-  | Antigravity_cli_runtime
   | Claude_code_runtime ->
     (match
        List.find_opt
@@ -618,11 +485,11 @@ let parse_credit_url ~path ~transport ~shape tbl =
 
 (* The read sends the API key the runtime's HTTP execution was built with,
    and its windows are recorded under the quota scope of that key.  An
-   official-client runtime (Codex, Claude Code, Antigravity, ACP) logs
-   in with the vendor's subscription, and its quota scope names no API key
-   (Antigravity's names the OAuth file of that login), so an API-key read
-   there would file one account's usage under another.  Codex and
-   Antigravity are read through their own client instead
+   official-client runtime (Codex, Claude Code, ACP) logs in with the
+   vendor's subscription, and its quota scope names no API key (an ACP
+   Antigravity binding's names the OAuth file of that login), so an API-key
+   read there would file one account's usage under another.  Codex,
+   Antigravity and Muse Code are read through their own client instead
    (Runtime_provider_usage_read). *)
 let usage_read_execution_errors ~path (api_format : Runtime_schema.api_format) =
   match api_format with
@@ -632,7 +499,6 @@ let usage_read_execution_errors ~path (api_format : Runtime_schema.api_format) =
   | Runtime_schema.Gemini_api
   | Runtime_schema.Vertex_gemini_api -> []
   | Runtime_schema.Codex_app_server_runtime
-  | Runtime_schema.Antigravity_cli_runtime
   | Runtime_schema.Claude_code_runtime
   | Runtime_schema.Acp_runtime ->
     error
@@ -755,7 +621,7 @@ let parse_shared_dispatch ~home ~path ~api_format ~request_path ~account tbl =
           Option.fold ~none:true ~some:Llm_provider.Provider_config.request_path_targets_responses_api
             request_path
         | Messages_api | Gemini_api | Vertex_gemini_api | Codex_app_server_runtime
-        | Antigravity_cli_runtime | Claude_code_runtime | Acp_runtime -> false
+        | Claude_code_runtime | Acp_runtime -> false
       in
       if supported && Option.is_some account then Ok ()
       else Error (error path "shared-dispatch requires an admission-account on native Ollama or OpenAI Responses") in
@@ -785,8 +651,7 @@ let provider_keys =
   ; Runtime_schema.admission_account_key; Runtime_schema.admission_priority_run_limit_key; shared_dispatch_key
   ; Runtime_schema.store_key; Runtime_schema.truncation_key
   ; Runtime_schema.explicit_context_cache_ttl_s_key
-  ] @ antigravity_cli_option_keys @ antigravity_forbidden_option_keys
-  @ acp_exclusive_option_keys
+  ] @ acp_exclusive_option_keys
 ;;
 
 let parse_provider ~home (id : string) (tbl : Otoml.t)
@@ -880,7 +745,7 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
               Error (error (path ^ ".account-home") "account-home must be a non-empty absolute path without surrounding whitespace"))
          | Runtime_schema.Messages_api | Runtime_schema.Chat_completions_api
          | Runtime_schema.Ollama_api | Runtime_schema.Gemini_api | Runtime_schema.Vertex_gemini_api
-         | Runtime_schema.Antigravity_cli_runtime | Runtime_schema.Acp_runtime -> Error (error (path ^ ".account-home") "account-home is valid only for Claude Code and Codex official clients"))
+         | Runtime_schema.Acp_runtime -> Error (error (path ^ ".account-home") "account-home is valid only for Claude Code and Codex official clients"))
     in
     let credentials_result =
       match Otoml.find_opt tbl Fun.id [ "credentials" ] with
@@ -888,11 +753,10 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
         Result.map Option.some (parse_credential ~home cred_tbl (path ^ ".credentials"))
       | None -> Ok None
     in
-    let antigravity_cli_result = antigravity_cli_options ~path tbl api_format in
     let acp_result = parse_acp_options ~home ~path tbl api_format in
-    (match credentials_result, antigravity_cli_result, acp_result with
-     | Error errs, _, _ | _, Error errs, _ | _, _, Error errs -> Error errs
-     | Ok credentials, Ok antigravity_cli, Ok acp ->
+    (match credentials_result, acp_result with
+     | Error errs, _ | _, Error errs -> Error errs
+     | Ok credentials, Ok acp ->
        let capabilities_result =
          match Otoml.find_opt tbl Fun.id [ "capabilities" ] with
          | None -> Ok None
@@ -1038,7 +902,6 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
             ; admission_account
             ; shared_dispatch
             ; admission_priority_run_limit
-            ; antigravity_cli
             ; acp
             ; usage_read
             ; store

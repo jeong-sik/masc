@@ -102,11 +102,6 @@ let resolve_runtime_providers ~runtime_id () =
         (Printf.sprintf
            "runtime %S is owned by an official client, not Agent Core"
            rt.Runtime_instance.id)
-    | Runtime_execution.Antigravity_cli _ ->
-      Error
-        (Printf.sprintf
-           "runtime %S is owned by antigravity-cli, not the Agent Core"
-           rt.Runtime_instance.id)
   in
   if String.equal runtime_id "" then
     match Runtime.get_default_runtime () with

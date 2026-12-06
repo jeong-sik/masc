@@ -67,12 +67,6 @@ let account_fields ~include_credential_references account_home =
      | Some home when include_credential_references -> ["account_home", `String home]
      | Some _ | None -> [])
 
-let provider_timeout_fields (provider : Runtime_schema.provider) =
-  match provider.antigravity_cli with
-  | Some options -> ["provider_timeout_s", `Float options.timeout_s]
-  | None -> []
-;;
-
 let integrations_json ~include_credential_references (config : Runtime_schema.config) =
   let catalog = Catalog_binding.all () in
   let configured =
@@ -90,7 +84,7 @@ let integrations_json ~include_credential_references (config : Runtime_schema.co
       integration_json config ~id:provider.id ~display_name:provider.display_name
         ~protocol:(Some provider.protocol) ~origin:"runtime_config" ~supported
         ~verification_supported:true
-        (fields @ provider_timeout_fields provider @ credential @ account_fields ~include_credential_references provider.account_home @ http_fields provider @ [ "enabled", `Bool provider.enabled ])) config.providers
+        (fields @ credential @ account_fields ~include_credential_references provider.account_home @ http_fields provider @ [ "enabled", `Bool provider.enabled ])) config.providers
   in
   let declared id =
     List.exists (fun (provider : Runtime_schema.provider) -> String.equal provider.id id)
@@ -124,7 +118,6 @@ let integrations_json ~include_credential_references (config : Runtime_schema.co
   let clients =
     [ "codex", "Codex", "codex-app-server", Some "codex", true
     ; "claude-code", "Claude Code", "claude-code", Some "claude", true
-    ; "antigravity", "Antigravity", "antigravity-cli", Some "agy", true
     ; "vibe_acp", "Mistral Vibe", "acp", Some "vibe-acp", true
     ; "kimi_acp", "Kimi Code ACP", "acp", Some "kimi", true
     ; "antigravity_acp", "Antigravity ACP", "acp", Some "agy", true
@@ -165,11 +158,6 @@ let account_scope (provider : Runtime_schema.provider) =
       native (Runtime_official_account.resolve_home ~client:Claude_code ~declaration:provider.account_home
         |> Result.to_option)
         (fun home -> Runtime_account_access.claude_quota_scope_of_location ~home ~key_file)
-  | Antigravity_cli_runtime ->
-      (match provider.credentials with
-       | Some (Runtime_schema.File _) ->
-           Some (Runtime_quota_window.scope_of_credential ~provider_id:provider.id provider.credentials)
-       | Some (Env _ | Inline _) | None -> None)
   | Acp_runtime ->
       (match provider.credentials with
        | Some (Runtime_schema.File _) ->
@@ -253,7 +241,6 @@ let to_json ?(include_credential_references=false) (config : Runtime_schema.conf
                     @ transport
                     @ account_fields ~include_credential_references provider.account_home
                     @ http_fields provider
-                    @ provider_timeout_fields provider
                     @ credential))
            | _ -> None))
       config.bindings

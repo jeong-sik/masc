@@ -36,7 +36,6 @@ let agent_core_provider_config (runtime : Runtime_instance.t) =
   | Runtime_execution.Agent_core sealed -> Masc_test_deps.api_config sealed
   | Runtime_execution.Codex_app_server _
   | Runtime_execution.Claude_code _
-  | Runtime_execution.Antigravity_cli _
   | Runtime_execution.Acp _ ->
     failf "runtime %s is not an agent_core provider" runtime.id
 ;;
@@ -674,7 +673,6 @@ let test_repo_runtime_bindings_resolve_through_agent_core_provider_config () =
            | Runtime_execution.Agent_core _ -> true
            | Runtime_execution.Codex_app_server _
            | Runtime_execution.Claude_code _
-           | Runtime_execution.Antigravity_cli _
            | Runtime_execution.Acp _ -> false)
         runtimes
     in
@@ -1291,7 +1289,7 @@ let test_exact_output_lane_cli_slots_parse_in_order () =
   let config =
     "[runtime.exact_output_lanes.hitl_auto_judge]\n\
      slots = [\"slot-a\"]\n\
-     cli_slots = [\"antigravity_subscription.gemini-3-7-flash-high\", \"claude_subscription.claude-opus-5-5\"]\n"
+     cli_slots = [\"antigravity_acp.acp-agy-gemini-3-8-flash-high\", \"claude_subscription.claude-opus-5-5\"]\n"
   in
   (match Runtime_toml.parse_string config with
    | Error _ -> fail "cli_slots must parse"
@@ -1299,7 +1297,7 @@ let test_exact_output_lane_cli_slots_parse_in_order () =
      (match config.Runtime_schema.exact_output_lane_decls with
       | [ lane ] ->
         check (list string) "cli declaration order is preserved"
-          [ "antigravity_subscription.gemini-3-7-flash-high"
+          [ "antigravity_acp.acp-agy-gemini-3-8-flash-high"
           ; "claude_subscription.claude-opus-5-5"
           ]
           lane.cli_slot_ids
@@ -1957,7 +1955,6 @@ let test_seed_catalog_decided_capability_keys_agree_with_the_catalog () =
        | Runtime_execution.Agent_core _, None
        | ( ( Runtime_execution.Codex_app_server _
            | Runtime_execution.Claude_code _
-           | Runtime_execution.Antigravity_cli _
            | Runtime_execution.Acp _ )
          , _ ) -> ()
        | Runtime_execution.Agent_core sealed, Some declared ->
@@ -2067,7 +2064,7 @@ let test_seed_codex_profiles_preserve_advertised_efforts () =
            | Runtime_execution.Codex_app_server cfg ->
              check (option string) (runtime_id ^ " selects the model") (Some api_name) cfg.model
            | Runtime_execution.Agent_core _ | Runtime_execution.Claude_code _
-           | Runtime_execution.Antigravity_cli _ | Runtime_execution.Acp _ ->
+           | Runtime_execution.Acp _ ->
              failf "seed profile %s is not a Codex app-server runtime" runtime_id)
       cases
 ;;
@@ -3190,7 +3187,6 @@ let test_repo_glm_coding_runtimes_carry_the_priority_run_limit () =
            | Runtime_execution.Agent_core _
            | Runtime_execution.Codex_app_server _
            | Runtime_execution.Claude_code _
-           | Runtime_execution.Antigravity_cli _
            | Runtime_execution.Acp _ -> None)
         runtimes
     in
@@ -6798,17 +6794,17 @@ let test_codex_app_server_materializes_as_turn_runtime () =
          check string "cli path, as configured when no client is installed" "codex"
            config.cli_path;
          check (option string) "model" (Some "gpt-5.6-sol") config.model
-       | Runtime_execution.Antigravity_cli _ | Runtime_execution.Acp _ ->
-         fail "codex-app-server was incorrectly materialized as antigravity-cli"))
+       | Runtime_execution.Acp _ ->
+         fail "codex-app-server was incorrectly materialized as acp"))
 ;;
 
-let antigravity_cli_runtime_toml ?credential ?(options = "") () =
-  let credential = Option.value credential ~default:"" in
+let antigravity_acp_runtime_toml ~credential =
   Printf.sprintf
     "[providers.antigravity]\n\
-     protocol = \"antigravity-cli\"\n\
+     protocol = \"acp\"\n\
+     driver = \"antigravity\"\n\
      command = \"agy\"\n\
-     %s\n\
+     args = [\"acp\"]\n\
      %s\n\
      [models.gemini]\n\
      api-name = \"gemini-3.6-flash-high\"\n\
@@ -6818,14 +6814,7 @@ let antigravity_cli_runtime_toml ?credential ?(options = "") () =
      \n\
      [runtime]\n\
      default = \"antigravity.gemini\"\n"
-    options
     credential
-;;
-
-let antigravity_file_credential =
-  "[providers.antigravity.credentials]\n\
-   type = \"file\"\n\
-   path = \"/tmp/antigravity-oauth-token\""
 ;;
 
 (* A "~/" credential path is the operator's home at read time. The seed
@@ -6833,211 +6822,49 @@ let antigravity_file_credential =
    on a machine, and [Runtime_adapter]'s absolute-path rule sees the expanded
    value rather than the tilde. *)
 let test_file_credential_path_expands_home () =
-  let home =
-    match Sys.getenv_opt "HOME" with
-    | Some home when home <> "" -> home
-    | Some _ | None -> fail "HOME must be set for this case"
-  in
   with_temp_runtime_toml
-    (antigravity_cli_runtime_toml
+    (antigravity_acp_runtime_toml
        ~credential:
          "[providers.antigravity.credentials]\n\
           type = \"file\"\n\
-          path = \"~/.gemini/antigravity-cli/antigravity-oauth-token\""
-       ~options:"timeout-s = 45.0"
-       ())
+          path = \"~/.gemini/antigravity-cli/antigravity-oauth-token\"")
     (fun path ->
+       without_an_installed_client @@ fun () ->
+       (* Read after the client is hidden: that step moves HOME. *)
+       let home =
+         match Sys.getenv_opt "HOME" with
+         | Some home when home <> "" -> home
+         | Some _ | None -> fail "HOME must be set for this case"
+       in
        match load_list_text ~config_path:path with
-       | Error error -> failf "antigravity-cli runtime should load: %s" error
+       | Error error -> failf "ACP Antigravity runtime should load: %s" error
        | Ok (_, default, _, _, _) ->
          (match default.execution with
-          | Runtime_execution.Antigravity_cli config ->
+          | Runtime_execution.Acp config ->
             check
-              string
+              (option string)
               "OAuth source is the home-expanded path"
-              (Filename.concat home ".gemini/antigravity-cli/antigravity-oauth-token")
+              (Some (Filename.concat home ".gemini/antigravity-cli/antigravity-oauth-token"))
               config.oauth_source
           | Runtime_execution.Agent_core _
           | Runtime_execution.Claude_code _
-          | Runtime_execution.Codex_app_server _
-          | Runtime_execution.Acp _ ->
-            fail "antigravity-cli runtime expected"))
+          | Runtime_execution.Codex_app_server _ ->
+            fail "ACP Antigravity runtime expected"))
 ;;
 
-let test_antigravity_cli_materializes_typed_process_options () =
-  let options =
-    "agent = \"fixture-agent\"\n\
-     effort = \"high\"\n\
-     timeout-s = 45.0"
-  in
-  with_temp_runtime_toml
-    (antigravity_cli_runtime_toml
-       ~credential:antigravity_file_credential
-       ~options
-       ())
-    (fun path ->
-       without_an_installed_client @@ fun () ->
-       match load_list_text ~config_path:path with
-       | Error error -> failf "antigravity-cli runtime should load: %s" error
-       | Ok (runtimes, default, _, _, _) ->
-         check int "one runtime" 1 (List.length runtimes);
-         check string "default id" "antigravity.gemini" default.id;
-         (match default.execution with
-          | Runtime_execution.Antigravity_cli config ->
-            check string "cli path, as configured when no client is installed" "agy"
-              config.cli_path;
-            check string "model" "gemini-3.6-flash-high" config.model;
-            check (option string) "agent" (Some "fixture-agent") config.agent;
-            check bool
-              "effort"
-              true
-              (config.effort = Some Runtime_antigravity.High);
-            check string
-              "OAuth source"
-              "/tmp/antigravity-oauth-token"
-              config.oauth_source;
-            check (float 0.0) "timeout" 45.0 config.timeout_s
-          | Runtime_execution.Agent_core _
-          | Runtime_execution.Codex_app_server _
-          | Runtime_execution.Claude_code _
-          | Runtime_execution.Acp _ ->
-            fail "antigravity-cli was materialized through the wrong execution owner"));
-  (* #173 / #210: xhigh effort must parse and materialize into Runtime_antigravity.Xhigh. *)
-  with_temp_runtime_toml
-    (antigravity_cli_runtime_toml
-       ~credential:antigravity_file_credential
-       ~options:"effort = \"xhigh\"\ntimeout-s = 45.0"
-       ())
-    (fun path ->
-       without_an_installed_client @@ fun () ->
-       match load_list_text ~config_path:path with
-       | Error error -> failf "antigravity-cli xhigh runtime should load: %s" error
-       | Ok (_, default, _, _, _) ->
-         (match default.execution with
-          | Runtime_execution.Antigravity_cli config ->
-            check bool
-              "xhigh effort materializes as Xhigh"
-              true
-              (config.effort = Some Runtime_antigravity.Xhigh)
-          | Runtime_execution.Agent_core _
-          | Runtime_execution.Codex_app_server _
-          | Runtime_execution.Claude_code _
-          | Runtime_execution.Acp _ ->
-            fail "antigravity-cli xhigh was materialized through the wrong execution owner"))
-;;
-
-let test_antigravity_cli_add_dirs_reach_the_execution_config () =
-  let options =
-    "timeout-s = 45.0\nadd-dirs = [\"/srv/repos\", \"/srv/shared\"]"
-  in
-  with_temp_runtime_toml
-    (antigravity_cli_runtime_toml
-       ~credential:antigravity_file_credential
-       ~options
-       ())
-    (fun path ->
-       match load_list_text ~config_path:path with
-       | Error error -> failf "antigravity-cli with add-dirs should load: %s" error
-       | Ok (_, default, _, _, _) ->
-         (match default.execution with
-          | Runtime_execution.Antigravity_cli config ->
-            check (list string) "add-dirs reach the execution config"
-              [ "/srv/repos"; "/srv/shared" ] config.add_dirs
-          | Runtime_execution.Agent_core _
-          | Runtime_execution.Codex_app_server _
-          | Runtime_execution.Claude_code _
-          | Runtime_execution.Acp _ ->
-            fail "antigravity-cli was materialized through the wrong execution owner"))
-;;
-
-(* A relative entry would resolve against the CLI's own cwd — the keeper base
-   path — and silently name a path inside the base the operator did not mean,
-   so it is rejected at load. *)
-let test_antigravity_cli_add_dirs_reject_relative_entries () =
-  with_temp_runtime_toml
-    (antigravity_cli_runtime_toml
-       ~credential:antigravity_file_credential
-       ~options:"timeout-s = 45.0\nadd-dirs = [\"repos\"]"
-       ())
-    (fun path ->
-       match load_list_text ~config_path:path with
-       | Ok _ -> fail "a relative add-dirs entry must be rejected at load"
-       | Error error ->
-         check bool "diagnostic names the absolute-path requirement" true
-           (String_util.contains_substring error "absolute paths"))
-;;
-
-let test_antigravity_cli_requires_explicit_timeout () =
-  with_temp_runtime_toml
-    (antigravity_cli_runtime_toml
-       ~credential:antigravity_file_credential
-       ())
-    (fun path ->
-    match load_list_text ~config_path:path with
-    | Ok _ -> fail "antigravity-cli silently defaulted timeout-s"
-    | Error error ->
-      check bool "diagnostic names required timeout" true
-        (String_util.contains_substring error "timeout-s is required"))
-;;
-
-let test_antigravity_cli_requires_file_credentials () =
-  let expect_rejected name ?credential () =
-    with_temp_runtime_toml
-      (antigravity_cli_runtime_toml
-         ?credential
-         ~options:"timeout-s = 45.0"
-         ())
-      (fun path ->
-         match load_list_text ~config_path:path with
-         | Ok _ -> failf "antigravity-cli admitted %s credentials" name
-         | Error error ->
-           check bool (name ^ " diagnostic") true
-             (String_util.contains_substring error "file credential"))
-  in
-  let env_credential =
-    "[providers.antigravity.credentials]\n\
-     type = \"env\"\n\
-     key = \"GEMINI_API_KEY\""
-  in
-  let inline_credential =
-    "[providers.antigravity.credentials]\n\
-     type = \"inline\"\n\
-     value = \"secret\""
-  in
-  expect_rejected "missing" ();
-  expect_rejected "environment" ~credential:env_credential ();
-  expect_rejected "inline" ~credential:inline_credential ()
-;;
-
-let test_antigravity_options_are_protocol_scoped () =
+let test_acp_options_are_protocol_scoped () =
   with_temp_runtime_toml
     (codex_app_server_runtime_toml
-       ~options:"agent = \"fixture-agent\""
+       ~options:"effort = \"high\""
        ())
     (fun path ->
        match load_list_text ~config_path:path with
-       | Ok _ -> fail "codex-app-server silently admitted an Antigravity option"
+       | Ok _ -> fail "codex-app-server silently admitted an ACP option"
        | Error error ->
          check bool "diagnostic names scoped option" true
            (String_util.contains_substring
               error
-              "agent is valid only for protocol antigravity-cli"))
-;;
-
-let test_antigravity_authority_fields_are_rejected () =
-  with_temp_runtime_toml
-    (antigravity_cli_runtime_toml
-       ~credential:antigravity_file_credential
-       ~options:"sandbox = false\ntimeout-s = 45.0"
-       ())
-    (fun path ->
-       match load_list_text ~config_path:path with
-       | Ok _ -> fail "antigravity-cli admitted an operator authority override"
-       | Error error ->
-         check bool "diagnostic names unsupported field" true
-           (String_util.contains_substring
-              error
-              "unsupported antigravity-cli provider field"))
+              "effort is valid only for protocol acp"))
 ;;
 
 let test_codex_app_server_rejects_declared_credentials () =
@@ -7090,8 +6917,7 @@ let test_acp_loads_without_timeout_keys () =
        | Runtime_execution.Acp _ -> ()
        | Runtime_execution.Agent_core _
        | Runtime_execution.Claude_code _
-       | Runtime_execution.Codex_app_server _
-       | Runtime_execution.Antigravity_cli _ ->
+       | Runtime_execution.Codex_app_server _ ->
          fail "acp was materialized through the wrong execution owner"));;
 
 let test_acp_refuses_timeout_keys () =
@@ -8093,22 +7919,10 @@ let () =
             test_codex_app_server_materializes_as_turn_runtime;
           test_case "codex app-server rejects declared credentials" `Quick
             test_codex_app_server_rejects_declared_credentials;
-          test_case "antigravity CLI options materialize" `Quick
-            test_antigravity_cli_materializes_typed_process_options;
           test_case "a file credential path expands a leading ~/" `Quick
             test_file_credential_path_expands_home;
-          test_case "antigravity add-dirs reach the execution config" `Quick
-            test_antigravity_cli_add_dirs_reach_the_execution_config;
-          test_case "antigravity add-dirs reject relative entries" `Quick
-            test_antigravity_cli_add_dirs_reject_relative_entries;
-          test_case "antigravity CLI requires explicit timeout" `Quick
-            test_antigravity_cli_requires_explicit_timeout;
-          test_case "antigravity CLI requires file credentials" `Quick
-            test_antigravity_cli_requires_file_credentials;
-          test_case "antigravity options are protocol-scoped" `Quick
-            test_antigravity_options_are_protocol_scoped;
-          test_case "antigravity authority fields are rejected" `Quick
-            test_antigravity_authority_fields_are_rejected;
+          test_case "acp options are protocol-scoped" `Quick
+            test_acp_options_are_protocol_scoped;
           test_case "acp loads without timeout keys" `Quick
             test_acp_loads_without_timeout_keys;
           test_case "acp refuses timeout keys" `Quick test_acp_refuses_timeout_keys;

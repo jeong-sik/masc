@@ -11,7 +11,6 @@ type editor_semantics =
 type editor_credential_policy =
   | Credentials_optional
   | Credentials_forbidden
-  | Credentials_file_required
 
 type editor_protocol =
   { protocol : string
@@ -47,17 +46,6 @@ let official_client_editor protocol =
     ; credential_policy = Credentials_forbidden
     ; provider_fields = [ "account-home" ]
     ; required_provider_fields = []
-    }
-;;
-
-let antigravity_editor =
-  Some
-    { protocol = "antigravity-cli"
-    ; transport = Command
-    ; semantics = Official_client
-    ; credential_policy = Credentials_file_required
-    ; provider_fields = [ "agent"; "effort"; "timeout-s" ]
-    ; required_provider_fields = [ "timeout-s" ]
     }
 ;;
 
@@ -106,10 +94,6 @@ let protocol_declarations =
       "codex-app-server"
       Runtime_schema.Codex_app_server_runtime
   ; official_client_protocol "claude-code" Runtime_schema.Claude_code_runtime
-  ; { protocol = "antigravity-cli"
-    ; api_format = Runtime_schema.Antigravity_cli_runtime
-    ; editor = antigravity_editor
-    }
   ; { protocol = "acp"
     ; api_format = Runtime_schema.Acp_runtime
     ; editor = acp_editor

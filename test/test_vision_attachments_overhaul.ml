@@ -67,11 +67,7 @@ let json_int key json = json_member key json |> Yojson.Safe.Util.to_int
 (* 1. Unified Capability Authority + Hard Cut of media_failover *)
 
 let test_unified_capability_derivation_and_acp_probe () =
-  with_temp_dir "vision-cap-" @@ fun dir ->
-  let agy_cred = Filename.concat dir "agy-oauth.json" in
-  let oc = open_out_bin agy_cred in
-  output_string oc "{}";
-  close_out oc;
+  with_temp_dir "vision-cap-" @@ fun _dir ->
   let toml =
     Printf.sprintf
       {|
@@ -93,14 +89,6 @@ command = "claude"
 [providers.codex]
 protocol = "codex-app-server"
 command = "codex"
-
-[providers.agy_legacy]
-protocol = "antigravity-cli"
-command = "agy"
-timeout-s = 30.0
-[providers.agy_legacy.credentials]
-type = "file"
-path = %S
 
 [providers.agy_acp]
 protocol = "acp"
@@ -145,11 +133,9 @@ supports-image-input = false
 [openai.img]
 [claude.cli_default]
 [codex.cli_default]
-[agy_legacy.cli_default]
 [agy_acp.cli_default]
 [acp_forced_off.cli_no_vision]
 |}
-      agy_cred
   in
   let cfg, runtimes = parse_and_materialize_all toml in
   check (option string) "media.vision_reader parsed" (Some "openai.gpt4o")
@@ -162,7 +148,6 @@ supports-image-input = false
   let rt_img = find_runtime runtimes "openai.img" in
   let rt_claude = find_runtime runtimes "claude.cli_default" in
   let rt_codex = find_runtime runtimes "codex.cli_default" in
-  let rt_agy_legacy = find_runtime runtimes "agy_legacy.cli_default" in
   let rt_agy_acp = find_runtime runtimes "agy_acp.cli_default" in
   let rt_acp_forced_off = find_runtime runtimes "acp_forced_off.cli_no_vision" in
 
@@ -183,10 +168,6 @@ supports-image-input = false
                        (Keeper_generate_image.private_image_target rt_img));
   check bool "an official client cannot draw private memories through host tools" true
     (Option.is_none (Keeper_generate_image.private_image_target rt_codex));
-  check bool "Antigravity CLI is strictly No_vision_input" false
-    (Runtime_agent.runtime_accepts_image_input ~runtime:rt_agy_legacy);
-  check bool "Antigravity CLI is strictly No_image_output" false
-    (Runtime_agent.runtime_supports_image_output ~runtime:rt_agy_legacy);
 
   (* Live ACP promptCapabilities.image probe refines effective_media_capabilities *)
   let parsed_caps_true =

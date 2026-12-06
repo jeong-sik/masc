@@ -1,8 +1,4 @@
-(* A start of Antigravity, by the access the suite publishes first. *)
-let antigravity_host () =
-  Masc_test_deps.host_account Runtime_account_access.Antigravity
-
-(* Uses the actual durable store and all four adapters, then the production
+(* Uses the actual durable store and all three adapters, then the production
    terminal, registry, heartbeat projection and public blocker projection.
    No client process/provider is called. This does not execute the full loop. *)
 open Masc
@@ -55,19 +51,8 @@ let run_adapter client_kind ~base_path ~keeper_name ~runtime_id ~cli_path =
         ~account:(Masc_test_deps.authorized_account config.account_home) ~config () in
     outcome.result, outcome.settled_session, outcome.effect_disposition
   | S.Antigravity ->
-    let config : Runtime_execution.antigravity_cli =
-      { cli_path; model = "synthetic-model"; agent = None; effort = None
-      ; oauth_source = Filename.concat base_path "absent-synthetic-oauth"
-      ; timeout_s = 1.; add_dirs = [] } in
-    let outcome = Keeper_antigravity_runtime.run ~read_retained_media:None ~outbox_viewer:Keeper_client_tool_outbox.Unowned_only ~host:(antigravity_host ()) ~configured_reasoning_effort:None ~turn_timeout_s:None ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = keeper_name })
-        ~turn_start:(Masc.Keeper_carried_front.Turn_boundary { end_atom = 0 }) ~accepts_image_input:false ~runtime_id ~keeper_name
-        ~pre_tool_rejects:(ref []) ~base_path ~goal:"synthetic claim probe"
-        ~goal_blocks:None ~system_prompt:"Synthetic claim probe."
-        ~tools:[] ~initial_messages:[] ~model_input_projection:None
-        ~on_transmitted_model_input:transmitted ~hooks:None
-        ~context_injector:None ~context:None ~event_bus:None
-        ~raw_trace:None ~on_event:None ~config () in
-    outcome.result, outcome.settled_session, outcome.effect_disposition
+    (* History rows keep this kind; no runtime runs the Antigravity CLI. *)
+    Alcotest.fail "no runtime produces an Antigravity CLI session"
   | S.Acp ->
     let config : Runtime_execution.acp_client =
       { driver = Runtime_acp_client.Antigravity
@@ -475,6 +460,5 @@ let () =
           ; S.Bootstrap_floor_exceeded, "bootstrap-floor" ])
         [ S.Codex, "codex"
         ; S.Claude_code, "claude"
-        ; S.Antigravity, "antigravity"
         ; S.Acp, "acp"
         ] ]

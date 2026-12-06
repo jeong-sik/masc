@@ -43,7 +43,6 @@ let isolated_native_login () = fixture (fun root _ ->
     check int "new login owns private directory" 0o700 ((Unix.stat home).st_perm land 0o777);
     check (list string) "official login command" argv (Login.argv ~cli_path:"fixture-cli" login);
     check bool "native device or code flow uses pipes" false (Login.is_pty login);
-    check bool "native login command exits itself" true (Option.is_none (Login.saved_login_check login));
     let env = Login.environment login |> ok in
     check (option string) "child selects new account" (Some home) (value env variable);
     check (option string) "ambient provider key omitted" None (value env "ANTHROPIC_API_KEY");
@@ -138,8 +137,7 @@ let login_email_reaches_the_saved_provider () = fixture (fun root _ ->
     let login = at_this_machine ~runtime_root:root ~account_id:integration_id ~client ~existing:None |> ok in
     let reference = Login.publish ~workspace ~integration_id ~cli_path login |> ok in
     let account_home = match Accounts.resolve ~workspace ~integration_id ~cli_path reference |> account_ok with
-      | Accounts.Native_home {account_home} -> account_home
-      | Accounts.Antigravity_account _ -> fail "expected a native home" in
+      | Accounts.Native_home {account_home} -> account_home in
     let provider = { (saved_provider account_home) with Runtime_schema.id = integration_id; api_format } in
     check bool "nothing is read before the client signs in" true
       (Runtime_account_email.of_provider provider = Some (Error Runtime_account_email.Source_unavailable));
@@ -194,81 +192,26 @@ let native_authentication_observation () = fixture (fun root env ->
       {|{"id":2,"result":{"account":{"type":"chatgpt","planType":"pro"},"requiresOpenaiAuth":true}}|} in
   (match observe Login.Codex "codex-auth" authenticated |> ok with
    | Login.Authenticated -> ()
-   | Login.Login_completed | Login.Credential_captured -> fail "native authentication lost");
+   | Login.Login_completed -> fail "native authentication lost");
   let claude = script "claude-authenticated"
       ("[ \"$#\" = 4 ]\n[ \"$1\" = --setting-sources= ]\n[ \"$2\" = auth ]\n[ \"$3\" = status ]\n[ \"$4\" = --json ]\n"
        ^ emit {|{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"team","apiProvider":"firstParty"}|}) in
   (match observe Login.Claude "claude-auth" claude |> ok with
    | Login.Authenticated -> ()
-   | Login.Login_completed | Login.Credential_captured -> fail "native authentication lost"))
+   | Login.Login_completed -> fail "native authentication lost"))
 
 (* Plan D1-6a: the home a new login made is found again by its id, and an id
-   with no home, or an Antigravity login, finds none. *)
+   with no home, or an ACP keyring login, finds none. *)
 let a_new_logins_home_is_found_again () = fixture (fun root _ ->
   let login = at_this_machine ~runtime_root:root ~account_id:"acct-1" ~client:Login.Claude ~existing:None |> ok in
   check (result string string) "the same home" (Ok (Login.home_dir login))
     (Login.account_home ~runtime_root:root ~account_id:"acct-1" ~client:Login.Claude);
   check bool "no home for another id" true
     (Result.is_error (Login.account_home ~runtime_root:root ~account_id:"acct-2" ~client:Login.Claude));
-  check bool "none for Antigravity" true
-    (Result.is_error (Login.account_home ~runtime_root:root ~account_id:"acct-1" ~client:Login.Antigravity)))
-
-let antigravity_reauthentication_starts_without_a_login () = fixture (fun root env ->
-  let (_ : Runtime_account_access.host_account) =
-    Masc_test_deps.host_account Runtime_account_access.Antigravity in
-  let contents = Masc_test_deps.antigravity_oauth_fixture "selected-account" in
-  let reference = Accounts.create ~workspace:root ~integration_id:"antigravity" ~cli_path:"agy"
-    ~import:(fun ~base_path ->
-      let credential_file = Filename.concat base_path "selected-oauth" in
-      Auth.save_private_text_file credential_file contents;
-      Ok { Accounts.credential_file; timeout_s = 123. })
-    |> account_ok in
-  let existing = Accounts.resolve ~workspace:root ~integration_id:"antigravity" ~cli_path:"agy" reference
-    |> account_ok in
-  let credential_file =
-    match existing with
-    | Accounts.Antigravity_account { credential_file; _ } -> credential_file
-    | Accounts.Native_home _ -> fail "expected an imported Antigravity account"
-  in
-  let login = at_this_machine ~runtime_root:root ~account_id:"reauthentication"
-    ~client:Login.Antigravity ~existing:(Some existing) |> ok in
-  check string "selected credential is unchanged" contents (Fs_compat.load_file credential_file);
-  let check_saved = match Login.saved_login_check login with
-    | Some check -> check | None -> fail "interactive login needs a completion observation" in
-  check (result bool string) "old credentials cannot skip authentication" (Ok false) (check_saved ());
-  let destination = Filename.concat (Login.home_dir login) ".gemini/antigravity-cli/antigravity-oauth-token" in
-  Auth.save_private_text_file destination "{";
-  check (result bool string) "an unfinished login does not kill its writer" (Ok false) (check_saved ());
-  let continued = ref false in
-  let module Session = Runtime_setup_login_session in
-  let session_result = Eio.Time.with_timeout (Eio.Stdenv.clock env) 10. (fun () ->
-    Ok (Session.with_session ~workspace:root ~actor:(Session.Agent "operator")
-    ~account_key:(Login.home_dir login) (fun session ->
-      Session.run ~saved_login:check_saved session ~env:(env :> Eio_unix.Stdenv.base)
-        ~child_env:(Login.environment login |> ok) ~cwd:(Login.home_dir login)
-        ~argv:["python3"; "-c";
-          "import os,sys,time\npath,login=sys.argv[1:]\n"
-          ^ "with open(path,'w') as f: f.write('{')\nprint('writing',flush=True)\n"
-          ^ "sys.stdin.readline()\nwith open(path,'w') as f: f.write(login)\n"
-          ^ "while True: time.sleep(1)\n";
-          destination; contents]
-        ~terminal:true ~is_closed:(fun () -> false) ~on_ready:(fun () -> ())
-        ~on_input_ready:(fun () -> ()) ~on_output:(fun _ ->
-          if not !continued then (
-            continued := true;
-            match Session.submit ~workspace:root ~actor:(Session.Agent "operator")
-              ~login_id:(Session.id session) (Session.Text "finish-sign-in") with
-            | Ok () -> () | Error error -> fail (Session.error_message error)))))) in
-  (match session_result with
-   | Ok (Ok ()) -> ()
-   | Ok (Error error) -> fail (Session.error_message error)
-   | Error `Timeout -> fail "saved login did not stop the interactive client");
-  check bool "the partial credential's producer continued" true !continued;
-  check (result bool string) "newly saved login ends authentication" (Ok true) (check_saved ());
-  check string "observation preserves the client's login" contents (Fs_compat.load_file destination))
+  check bool "none for an ACP keyring login" true
+    (Result.is_error (Login.account_home ~runtime_root:root ~account_id:"acct-1" ~client:Login.Antigravity_acp)))
 
 let () = run "official login adapters" ["selected accounts", [
-  test_case "Antigravity reauthentication has no prior login" `Quick antigravity_reauthentication_starts_without_a_login;
   test_case "native login isolation" `Quick isolated_native_login;
   test_case "a remote sign-in is handed no browser of this machine" `Quick
     a_remote_sign_in_is_handed_no_browser_of_this_machine;

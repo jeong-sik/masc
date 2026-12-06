@@ -38,16 +38,6 @@ protocol = "codex-app-server"
 command = "codex"
 account-home = "/home/op/.codex-account1"
 
-[providers.antigravity_subscription]
-display-name = "Antigravity"
-protocol = "antigravity-cli"
-command = "agy"
-timeout-s = 180.0
-
-[providers.antigravity_subscription.credentials]
-type = "file"
-path = "/home/op/.gemini/antigravity-oauth-token"
-
 [providers.ollama]
 display-name = "Local Ollama"
 protocol = "ollama-http"
@@ -73,8 +63,6 @@ max-concurrent = 2
 
 [codex_acct1."gpt-5.6"]
 max-concurrent = 1
-
-[antigravity_subscription.flash]
 
 [ollama.local-model]
 |}
@@ -181,45 +169,8 @@ let test_the_account_and_what_routes_to_it_go () =
       Alcotest.(check bool) ("kept verbatim: " ^ line) true (contains ~sub:line text))
     [ "# operator note kept verbatim"
     ; "[providers.codex_subscription]\ndisplay-name = \"Codex\""
-    ; "[providers.antigravity_subscription.credentials]"
     ; "[codex_subscription.\"gpt-5.6\"]\nmax-concurrent = 2"
     ; "by_lane = \"coding\""
-    ]
-
-(* The OAuth file is the Antigravity login store, and its credentials table
-   goes with the provider even when it is written apart from it. *)
-let test_an_antigravity_account_takes_its_credentials_table () =
-  let apart =
-    replace
-      ~sub:{|[providers.antigravity_subscription.credentials]
-type = "file"
-path = "/home/op/.gemini/antigravity-oauth-token"
-|}
-      ~by:"" fixture
-    ^ {|
-[providers.antigravity_subscription.credentials]
-type = "file"
-path = "/home/op/.gemini/antigravity-oauth-token"
-|}
-  in
-  List.iter
-    (fun (layout, text, tables) ->
-      let { R.text = without; changes; login_store } = removed ~text "antigravity_subscription" in
-      Alcotest.(check (list string)) ("tables removed: " ^ layout) tables
-        (List.map show_change changes);
-      Alcotest.(check (option string)) ("the OAuth file: " ^ layout)
-        (Some "/home/op/.gemini/antigravity-oauth-token") login_store;
-      Alcotest.(check bool) ("no credentials table is left: " ^ layout) false
-        (contains ~sub:"antigravity_subscription.credentials" without))
-    [ ( "beside its provider"
-      , fixture
-      , [ "table providers.antigravity_subscription"; "table antigravity_subscription.flash" ] )
-    ; ( "apart from its provider"
-      , apart
-      , [ "table providers.antigravity_subscription"
-        ; "table providers.antigravity_subscription.credentials"
-        ; "table antigravity_subscription.flash"
-        ] )
     ]
 
 let test_accounts_using_a_shared_model_set_are_removed () =
@@ -395,8 +346,6 @@ let () =
             test_disabled_exact_lane_can_lose_last_account
         ; Alcotest.test_case "the account and what routes to it go" `Quick
             test_the_account_and_what_routes_to_it_go
-        ; Alcotest.test_case "an antigravity account takes its credentials table" `Quick
-            test_an_antigravity_account_takes_its_credentials_table
         ; Alcotest.test_case "accounts using a shared model set are removed" `Quick
             test_accounts_using_a_shared_model_set_are_removed
         ; Alcotest.test_case "an add-on exact lane loses the account" `Quick

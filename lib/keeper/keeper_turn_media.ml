@@ -320,10 +320,10 @@ let admit ~input_source ?project_media ~media_store
     canonical ~goal_blocks ~initial_messages ~agent_core_checkpoint
   | Keeper_request_source.Completion_review,
       (Runtime_execution.Agent_core _ | Codex_app_server _ | Claude_code _
-       | Antigravity_cli _ | Acp _)
+       | Acp _)
   | Keeper_request_source.Keeper_history _,
       (Runtime_execution.Codex_app_server _ | Claude_code _
-       | Antigravity_cli _ | Acp _) ->
+       | Acp _) ->
     project_input_for_attempt ?project_media ~media_store ~project_images
       ~keeper_name ~emit_runtime_manifest ~goal_blocks ~goal_metadata
       ~initial_messages ~agent_core_checkpoint ~runtime_id runtime

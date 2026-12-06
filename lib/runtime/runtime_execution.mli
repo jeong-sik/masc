@@ -3,27 +3,15 @@
     [Agent_core] means MASC/AGENT_CORE owns the model/tool/checkpoint loop.
     [Codex_app_server] means the official Codex client owns the whole turn;
     [Claude_code] means the same for the official Claude Code client;
-    [Antigravity_cli] means the official Antigravity client owns its model and
-    built-in tool loop. MASC owns admission, process lifetime, durable session
-    identity, and result projection. *)
+    [Acp] means an official client reached over the Agent Client Protocol
+    owns its model and built-in tool loop. MASC owns admission, process
+    lifetime, durable session identity, and result projection. *)
 
 type codex_app_server =
   { cli_path : string
   ; account_home : Runtime_official_account.codex Runtime_account_access.sealed
   ; model : string option
   ; timeout_s : float
-  }
-
-type antigravity_cli =
-  { cli_path : string
-  ; model : string
-  ; agent : string option
-  ; effort : Runtime_antigravity.effort option
-  ; oauth_source : string
-  ; timeout_s : float
-  ; add_dirs : string list
-        (** Extra absolute [--add-dir] roots beside the keeper base path,
-            from the provider's [add-dirs]. *)
   }
 
 type claude_code =
@@ -52,7 +40,6 @@ type t =
           from {!Runtime_account_access.authorize_api}, and a reader from
           {!Runtime_account_access.api_declaration}. *)
   | Codex_app_server of codex_app_server
-  | Antigravity_cli of antigravity_cli
   | Claude_code of claude_code
   | Acp of acp_client
 

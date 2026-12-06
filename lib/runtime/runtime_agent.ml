@@ -838,15 +838,6 @@ let input_capabilities_with_runtime
     ; supports_document_input = false
     ; image_output = media.image_output
     }
-  | Runtime_execution.Antigravity_cli _ ->
-    { caps with
-      supports_multimodal_inputs = false
-    ; supports_image_input = false
-    ; supports_audio_input = false
-    ; supports_video_input = false
-    ; supports_document_input = false
-    ; image_output = Llm_provider.Capabilities.No_image_output
-    }
 
 let input_capabilities_for_config (config : config) =
   let caps = provider_caps_of_config config.provider_cfg in
@@ -866,7 +857,6 @@ let input_capabilities_of_runtime (rt : Runtime_instance.t) =
       provider_caps_of_config (Runtime_account_access.api_declaration sealed)
     | Runtime_execution.Codex_app_server _
     | Runtime_execution.Claude_code _
-    | Runtime_execution.Antigravity_cli _
     | Runtime_execution.Acp _ ->
       Llm_provider.Capabilities.default_capabilities
   in
@@ -904,7 +894,6 @@ let is_http_agent_core (rt : Runtime_instance.t) =
   | Runtime_execution.Agent_core _ -> true
   | Runtime_execution.Codex_app_server _
   | Runtime_execution.Claude_code _
-  | Runtime_execution.Antigravity_cli _
   | Runtime_execution.Acp _ -> false
 ;;
 
@@ -1092,7 +1081,6 @@ let derived_sibling_image_targets_of_runtime (rt : Runtime_instance.t)
          | Llm_provider.Provider_kind.Ollama -> [])
   | Runtime_execution.Codex_app_server _
   | Runtime_execution.Claude_code _
-  | Runtime_execution.Antigravity_cli _
   | Runtime_execution.Acp _ -> []
 ;;
 

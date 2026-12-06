@@ -38,7 +38,6 @@ CHOICES = {
     'vertex_gemini': ('vertex-gemini', None),
     'claude_code': ('claude-code', 'claude'),
     'codex': ('codex-app-server', 'codex'),
-    'antigravity': ('antigravity-cli', 'agy'),
     'mistral_vibe': ('acp', 'vibe-acp'),
     'kimi_acp': ('acp', 'kimi'),
     'antigravity_acp': ('acp', 'agy'),
@@ -729,7 +728,6 @@ PROTOCOL_CHOICES = {
     'vertex-gemini': 'vertex_gemini',
     'claude-code': 'claude_code',
     'codex-app-server': 'codex',
-    'antigravity-cli': 'antigravity',
 }
 
 # Official CLI clients, by the name `masc prerequisite-actions` and
@@ -737,7 +735,6 @@ PROTOCOL_CHOICES = {
 OFFICIAL_CLIENTS = {
     'claude_code': 'claude-code',
     'codex': 'codex',
-    'antigravity': 'antigravity',
     'mistral_vibe': 'mistral-vibe',
     'kimi_acp': 'kimi-code',
     'antigravity_acp': 'antigravity',
@@ -791,7 +788,7 @@ def connection_sources(binary, inventory):
                           endpoint=row.get('endpoint') or '',
                           command=row.get('command') or '', api_key_env=row.get('api_key_env') or '',
                           credential_kind=row.get('credential_kind', 'unknown'),
-                          credential_file=row.get('credential_file'), provider_timeout_s=row.get('provider_timeout_s'),
+                          credential_file=row.get('credential_file'),
                           account_home=row.get('account_home'), provider_kind=row.get('provider_kind'),
                           request_path=row.get('request_path'),
                           rows=[])
@@ -808,7 +805,7 @@ def connection_sources(binary, inventory):
                       api_key_env=integration.get('api_key_env') or '',
                       requires_api_key=bool(integration.get('requires_api_key')),
                       credential_kind=integration.get('credential_kind', 'env' if integration.get('api_key_env') else 'none'),
-                      credential_file=integration.get('credential_file'), provider_timeout_s=integration.get('provider_timeout_s'),
+                      credential_file=integration.get('credential_file'),
                       account_home=integration.get('account_home'),
                       provider_kind=integration.get('provider_kind'), request_path=integration.get('request_path'),
                       origin=integration['origin'], setup_support=integration['setup_support'], rows=[])
@@ -905,94 +902,6 @@ class PendingCredentials:
             raise SetupError('MASC did not return a valid private credential reference')
         self.pending[path] = (info.st_dev, info.st_ino)
         return path
-
-    def register_account_reference(self, path):
-        info = os.lstat(path)
-        if not os.path.isabs(path) or not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-            raise SetupError('Antigravity did not return a private account reference')
-        self.pending[path] = (info.st_dev, info.st_ino)
-
-
-def antigravity_catalog_rows(catalog):
-    if (catalog.get('source') != 'antigravity_cli_models'
-            or catalog.get('account_availability_verified') is not False
-            or not isinstance(catalog.get('models'), list)):
-        raise SetupError('Antigravity returned an unsupported model list')
-    result = []
-    for row in catalog['models']:
-        if not isinstance(row, dict) or not model_text(row.get('id')) or not model_text(row.get('label')):
-            raise SetupError('Antigravity returned an invalid model entry')
-        result.append(dict(id=row['id'], label=row['label'], context=None))
-    return result
-
-
-def prepare_antigravity_account(source, credentials):
-    if credentials is None or credentials.base_path is None:
-        raise SetupError('Open masc setup to select an Antigravity account')
-    actions = [('current', 'Use the account signed in to Antigravity on this computer'),
-               ('signin', 'Sign in with the official Antigravity client'), ('back', 'Back to connections')]
-    if source.get('credential_file'):
-        actions.insert(0, ('saved', 'Use this workspace’s saved Antigravity account'))
-    selected = actions[pick('Antigravity account', [label for _, label in actions])[0]][0]
-    if selected == 'back':
-        raise SetupError('returned to connection selection')
-    arguments = [str(credentials.binary), 'runtime-antigravity-account', '--base-path', str(credentials.base_path),
-                 '--cli-path', source['command']]
-    if selected == 'signin':
-        arguments.append('--sign-in')
-    elif selected == 'saved':
-        arguments += ['--credential-file', source['credential_file']]
-    response = subprocess.run(arguments, stdout=subprocess.PIPE, text=True, env=workspace_child_env())
-    try:
-        receipt = json.loads(response.stdout)
-        if response.returncode:
-            if receipt.get('schema') == 'masc.antigravity_setup_error.v1':
-                raise SetupError(terminal_text(receipt['error']))
-            raise ValueError('invalid failure')
-        if (receipt.get('schema') != 'masc.antigravity_account.v1' or receipt.get('invocation_verified') is not False
-                or not isinstance(receipt.get('provider_timeout_s'), (int, float))
-                or not math.isfinite(receipt['provider_timeout_s']) or receipt['provider_timeout_s'] <= 0):
-            raise ValueError('invalid account receipt')
-        credential = receipt['credential_file']
-        models = antigravity_catalog_rows(receipt['catalog'])
-        credentials.register_account_reference(credential)
-        if selected == 'saved':
-            # Native discovery returns an isolated copy even for saved accounts.
-            # Keep that copy pending for cleanup; the configured connection
-            # still owns its original reference and timeout.
-            credential = source['credential_file']
-            credentials.register_account_reference(credential)
-            if not source.get('credential_replaced'):
-                credentials.retain([dict(credential_file=credential)])
-    except (KeyError, TypeError, ValueError):
-        raise SetupError('Antigravity account selection did not return a readable result')
-    if selected != 'saved':
-        source['credential_replaced'] = True
-    timeout = (source.get('provider_timeout_s') if selected == 'saved' else None)
-    source.update(credential_file=credential, credential_kind='file', account_catalog=models,
-                  provider_timeout_s=receipt['provider_timeout_s'] if timeout is None else timeout)
-    if receipt.get('catalog_error'):
-        print(terminal_text(receipt['catalog_error']) + ' Choose Refresh model list to try again.', file=sys.stderr)
-    return source
-
-
-def antigravity_models(binary, source, base_path=None):
-    if 'account_catalog' in source:
-        return source.pop('account_catalog')
-    # The workspace decides whether the host account may start (masc
-    # runtime-antigravity-models publishes its access for it).
-    arguments = [str(binary), 'runtime-antigravity-models', '--cli-path', source['command']]
-    if base_path is not None:
-        arguments += ['--base-path', str(base_path)]
-    arguments += ['--credential-file', source['credential_file']]
-    response = subprocess.run(arguments, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                              env=workspace_child_env() if base_path is not None else None)
-    if response.returncode:
-        raise SetupError('Antigravity could not refresh models. Check sign-in and retry account selection.')
-    try:
-        return antigravity_catalog_rows(json.loads(response.stdout))
-    except (TypeError, ValueError):
-        raise SetupError('Antigravity did not return a readable model list')
 
 
 class SetupSessionFinished(Exception):
@@ -1439,8 +1348,6 @@ def prepare_connection(binary, source, credentials):
             path = official_client_path(binary, source['choice'], command)
         # Keep a configured command's spelling; runtime owns executable resolution.
         source['command'] = command if source.get('origin') == 'runtime_config' else path
-        if source['choice'] == 'antigravity':
-            return prepare_antigravity_account(source, credentials)
         if source['choice'] in ('mistral_vibe', 'kimi_acp', 'antigravity_acp'):
             source.pop('account_home', None)
             return source
@@ -1627,8 +1534,6 @@ def source_models(binary, source, timeout, refresh=False, base_path=None):
             fallback = ('Installed MASC model catalog (suggestions; model response is not yet verified)' if observed
                         else 'Model list unavailable. Check account access, API credit or the running server, then refresh.')
             origin = str(error) + ' ' + fallback
-    elif choice == 'antigravity' and source.get('credential_file'):
-        observed, origin = antigravity_models(binary, source, base_path), 'Models from the selected Antigravity account'
     elif choice in ('codex', 'claude_code'):
         # CLI clients answer through the binary's client catalog; the wizard
         # never drives the vendor CLI directly.
@@ -1788,7 +1693,7 @@ def resolve_model_spec(source, model, timeout, binary=None, base_path=None):
             answer = ask_text('Configured context tokens (for example, 8192 only if your server declares that limit)')
             context = int(answer) if answer.isascii() and answer.isdigit() else None
     spec = dict(choice=choice, model=model['id'], max_context=context, tools=True,
-                streaming=choice in ('claude_code', 'codex', 'antigravity',
+                streaming=choice in ('claude_code', 'codex',
                                      'mistral_vibe', 'kimi_acp', 'antigravity_acp'))
     if type(image_input) is bool:
         spec['supports_image_input'] = image_input
@@ -1806,8 +1711,6 @@ def resolve_model_spec(source, model, timeout, binary=None, base_path=None):
         spec['command'] = source['command']
     if source.get('account_home') and choice in ('claude_code', 'codex'):
         spec['account_home'] = source['account_home']
-    if choice == 'antigravity':
-        spec.update(credential_file=source['credential_file'], timeout_s=source['provider_timeout_s'])
     if source.get('origin') == 'runtime_config' and not source.get('credential_replaced'):
         spec['existing_provider_id'] = source['provider_id']
     return render(spec, binary, base_path=base_path)[0], spec

@@ -14,7 +14,6 @@ type api_format =
   | Gemini_api
   | Vertex_gemini_api
   | Codex_app_server_runtime
-  | Antigravity_cli_runtime
   | Claude_code_runtime
   | Acp_runtime
 [@@deriving show, eq]
@@ -87,24 +86,6 @@ type responses_truncation =
 
 val responses_truncation_to_string : responses_truncation -> string
 val responses_truncation_of_string : string -> responses_truncation option
-
-type antigravity_effort =
-  | Antigravity_low
-  | Antigravity_medium
-  | Antigravity_high
-  | Antigravity_xhigh
-[@@deriving show, eq]
-
-type antigravity_cli_options =
-  { agent : string option
-  ; effort : antigravity_effort option
-  ; timeout_s : float
-  ; add_dirs : string list
-        (** [add-dirs] — extra absolute directories the CLI may read beside
-            the keeper base path, each passed as its own [--add-dir]. Empty
-            means the base path stays the only workspace root. *)
-  }
-[@@deriving show, eq]
 
 type acp_driver = Runtime_acp_client.driver =
   | Antigravity
@@ -242,8 +223,6 @@ type provider =
         permits are counted per account. It reaches only the bindings that declare
         [max-concurrent]; a provider where no binding can use it, or an
         official-client provider, is refused at load. *)
-  ; antigravity_cli : antigravity_cli_options option
-    (** Present exactly when [protocol = "antigravity-cli"]. *)
   ; acp : acp_options option
     (** Present exactly when [protocol = "acp"]. *)
   ; usage_read : usage_read option

@@ -17,7 +17,6 @@ open Result.Syntax
 let observation_name = function
   | Runtime_setup_login_client.Authenticated -> "authenticated"
   | Login_completed -> "login_completed"
-  | Credential_captured -> "credential_captured"
 
 let linked_label = "linked"
 let keyring_host_label = "keyring_host"
@@ -105,7 +104,6 @@ let decode ~login_id = function
       | Some (`String "interrupted"), None -> Ok Interrupted
       | Some (`String "complete"), Some (`String "authenticated") -> Ok (Complete Authenticated)
       | Some (`String "complete"), Some (`String "login_completed") -> Ok (Complete Login_completed)
-      | Some (`String "complete"), Some (`String "credential_captured") -> Ok (Complete Credential_captured)
       | _ -> Error Unavailable in
     (match status, account with
      | Complete _, Unselected -> Error Unavailable

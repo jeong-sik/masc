@@ -48,7 +48,7 @@ operator choice. Configurability is not added speculatively.
 
 `.masc/config/runtime.toml` uses a five-table schema:
 
-1. `[providers.<id>]` — transport protocol (`openai`, `anthropic`, `gemini`, `codex-app-server`, `claude-code`, `antigravity-cli`, `acp`, etc.), endpoint/command, and account or credential reference;
+1. `[providers.<id>]` — transport protocol (`openai`, `anthropic`, `gemini`, `codex-app-server`, `claude-code`, `acp`, etc.), endpoint/command, and account or credential reference;
 2. `[models.<id>]` — `api-name`, `max-context`, and model capability declarations;
 3. `[<provider>.<model>]` — concrete runtime binding combining a provider and model (with optional binding-level overrides such as `max-context`);
 4. `[runtime.lanes]` and `[runtime.exact_output_lanes]` — ordered candidate lists of `<provider>.<model>` bindings for general turns and structured exact-output system tasks;
@@ -190,7 +190,6 @@ login on a separate machine does not select that account.
 |---|---|---|
 | Claude Code | `claude-code` | `account-home` selects `CLAUDE_CONFIG_DIR` |
 | Codex | `codex-app-server` | `account-home` selects `CODEX_HOME` |
-| Antigravity | `antigravity-cli` | A file credential selects the OAuth source; MASC seeds a separate managed HOME for persistent sessions and uses a disposable per-call HOME for one-shot exact/panel calls (`#43401`, `#43404`) |
 | ACP (`agy`, `kimi`, `vibe-acp`, `muse acp`, `grok agent stdio`) | `acp` | Driver-native login (e.g. host keyring / CLI config) or optional file credential (`oauth_source` for Antigravity) |
 
 `masc setup` and the web model picker offer the official clients. Declared

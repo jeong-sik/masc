@@ -392,9 +392,10 @@ endpoint = "http://127.0.0.1:1"
 protocol = "claude-code"
 command = "/bin/false"
 [providers.antigravity]
-protocol = "antigravity-cli"
-timeout-s = 60.0
+protocol = "acp"
+driver = "antigravity"
 command = "/bin/false"
+args = ["acp"]
 [providers.antigravity.credentials]
 type = "file"
 path = %S

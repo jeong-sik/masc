@@ -82,7 +82,6 @@ let client_kind (runtime : Runtime_instance.t) =
   | Runtime_execution.Agent_core _ -> "agent_core"
   | Runtime_execution.Codex_app_server _ -> "codex"
   | Runtime_execution.Claude_code _ -> "claude_code"
-  | Runtime_execution.Antigravity_cli _ -> "antigravity"
   | Runtime_execution.Acp _ -> "acp"
 ;;
 
@@ -363,15 +362,6 @@ let resolve_native_posture ~base_path ~keeper_name (runtime : Runtime_instance.t
       ~default:Runtime_native_tools.codex_default
       ~none_supported:false
     |> Result.map Option.some
-  | Runtime_execution.Antigravity_cli _ ->
-    Keeper_official_client_host.resolve_native_posture
-      ~posture_source:Runtime_native_tools.Declared_on_disk
-      ~base_path
-      ~keeper_name
-      ~client_label:"Antigravity"
-      ~default:Runtime_native_tools.antigravity_default
-      ~none_supported:false
-    |> Result.map Option.some
   | Runtime_execution.Acp config ->
     Keeper_official_client_host.resolve_native_posture
       ~posture_source:Runtime_native_tools.Declared_on_disk
@@ -385,8 +375,7 @@ let resolve_native_posture ~base_path ~keeper_name (runtime : Runtime_instance.t
 
 let runtime_tool_delivery (runtime : Runtime_instance.t) =
   match runtime.execution with
-  | Runtime_execution.Codex_app_server _
-  | Runtime_execution.Antigravity_cli _ -> Tools_delivered
+  | Runtime_execution.Codex_app_server _ -> Tools_delivered
   | Runtime_execution.Claude_code _
   | Runtime_execution.Acp _
   | Runtime_execution.Agent_core _ ->

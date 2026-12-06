@@ -26,7 +26,7 @@ let requests =
 ;;
 
 let hosts =
-  [ "Antigravity", Access.Antigravity
+  [ "Antigravity ACP", Access.Acp_client Runtime_acp_client.Antigravity
   ; "An API provider of the runtime table", Access.Api_provider
   ; "The Files API", Access.Files_api
   ; "The replacement catalog", Access.Replacement_catalog

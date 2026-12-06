@@ -1256,7 +1256,7 @@ val append_exact_output_lane_slot :
     [\[runtime.exact_output_lanes.<id>\]] it belongs in, as the file declares
     them, read under the runtime.toml write lock, and commit the result like
     {!set_exact_output_lane_slots}. A binding whose provider is an official
-    client (Codex app-server, Antigravity CLI, Claude Code) goes to
+    client (Codex app-server, Claude Code, ACP) goes to
     [cli_slots]; every other id goes to [slots], where the registry admits or
     reports it when it publishes the lane. A lane table this creates for a CLI
     slot declares

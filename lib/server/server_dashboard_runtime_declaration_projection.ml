@@ -135,27 +135,6 @@ let runtime_request_config_json (rt : Runtime_instance.t) =
       ; "timeout_s", `Float config.timeout_s
       ; "verified", `Bool false
       ]
-  | Runtime_execution.Antigravity_cli config ->
-    `Assoc
-      [ "source", `String "official-client-runtime"
-      ; "execution", `String "antigravity_cli"
-      ; "model", `String config.model
-      ; "agent", Json_util.string_opt_to_json config.agent
-      ; ( "effort"
-        , Json_util.string_opt_to_json
-            (Option.map
-               (function
-                 | Runtime_antigravity.Low -> "low"
-                 | Runtime_antigravity.Medium -> "medium"
-                 | Runtime_antigravity.High -> "high"
-                 | Runtime_antigravity.Xhigh -> "xhigh")
-               config.effort) )
-      ; "execution_mode", `String "plan"
-      ; "sandbox", `Bool true
-      ; "disable_slash_commands", `Bool true
-      ; "timeout_s", `Float config.timeout_s
-      ; "verified", `Bool false
-      ]
   | Runtime_execution.Claude_code config ->
     `Assoc
       [ "source", `String "official-client-runtime"
@@ -229,7 +208,6 @@ let runtime_api_format_wire : Runtime_schema.api_format -> string = function
   | Runtime_schema.Gemini_api -> "gemini"
   | Runtime_schema.Vertex_gemini_api -> "vertex-gemini"
   | Runtime_schema.Codex_app_server_runtime -> "codex-app-server"
-  | Runtime_schema.Antigravity_cli_runtime -> "antigravity-cli"
   | Runtime_schema.Claude_code_runtime -> "claude-code"
   | Runtime_schema.Acp_runtime -> "acp"
 ;;

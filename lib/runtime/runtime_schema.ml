@@ -15,7 +15,6 @@ type api_format =
   | Gemini_api
   | Vertex_gemini_api
   | Codex_app_server_runtime
-  | Antigravity_cli_runtime
   | Claude_code_runtime
   | Acp_runtime
 [@@deriving show, eq]
@@ -36,7 +35,6 @@ let api_format_output_schema_channel = function
   | Gemini_api
   | Vertex_gemini_api
   | Codex_app_server_runtime
-  | Antigravity_cli_runtime
   | Claude_code_runtime -> Holds_output_schema
   | Acp_runtime -> No_output_schema_channel
 ;;
@@ -110,24 +108,6 @@ let responses_truncation_to_string =
 let responses_truncation_of_string =
   Llm_provider.Provider_config.responses_truncation_of_string
 ;;
-
-type antigravity_effort =
-  | Antigravity_low
-  | Antigravity_medium
-  | Antigravity_high
-  | Antigravity_xhigh
-[@@deriving show, eq]
-
-type antigravity_cli_options =
-  { agent : string option
-  ; effort : antigravity_effort option
-  ; timeout_s : float
-  ; add_dirs : string list
-        (** [add-dirs] — extra absolute directories the CLI may read beside
-            the keeper base path, each passed as its own [--add-dir]. Empty
-            means the base path stays the only workspace root. *)
-  }
-[@@deriving show, eq]
 
 type acp_driver = Runtime_acp_client.driver =
   | Antigravity
@@ -294,9 +274,6 @@ type provider =
         permits are counted per account. It reaches only the bindings that declare
         [max-concurrent]; a provider where no binding can use it, or an
         official-client provider, is refused at load. *)
-  ; antigravity_cli : antigravity_cli_options option
-    (** Typed [antigravity-cli] process options. Present exactly for providers
-        using that protocol; absent for every other transport. *)
   ; acp : acp_options option
     (** Typed [acp] persistent client options. Present exactly for providers
         using [protocol = "acp"]; absent for every other transport. *)

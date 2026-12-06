@@ -32,7 +32,6 @@ let member (rt : Runtime_instance.t) =
   match rt.execution with
   | Runtime_execution.Agent_core sealed -> member_of_api ~runtime_id:rt.id sealed
   | Runtime_execution.Codex_app_server _
-  | Runtime_execution.Antigravity_cli _
   | Runtime_execution.Claude_code _
   | Runtime_execution.Acp _ -> None
 ;;

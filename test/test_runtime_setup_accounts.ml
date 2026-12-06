@@ -16,61 +16,6 @@ let fixture f =
       Unix.mkdir workspace 0o700;
       Eio_main.run (fun _ -> f directory workspace))
 
-let import ~base_path =
-  let runtime_root=Common.masc_dir_from_base_path ~base_path in
-  check int "native account requires private runtime root" 0o700 ((Unix.stat runtime_root).st_perm land 0o777);
-  let credential_file = Filename.concat base_path "account.json" in
-  write credential_file "fixture-selected-account";
-  Ok {Accounts.credential_file; timeout_s=123.5}
-let create workspace = Accounts.create ~workspace ~integration_id:"antigravity" ~cli_path:"agy" ~import |> get
-let credential_file = function
-  | Accounts.Antigravity_account account -> account.credential_file
-  | Native_home _ -> fail "expected Antigravity account"
-let resolve workspace reference = Accounts.resolve ~workspace ~integration_id:"antigravity" ~cli_path:"agy" reference
-
-let persisted_scope () = fixture (fun directory workspace ->
-  let reference = create workspace in
-  let serialized = Accounts.reference_to_string reference in
-  check bool "opaque reference has no path" true (Auth.is_generated_token_shape serialized);
-  let restored = Accounts.reference_of_string serialized |> get in
-  let binding = resolve workspace restored |> get in
-  check string "selected credential retained" "fixture-selected-account"
-    (In_channel.with_open_bin (credential_file binding) In_channel.input_all);
-  check int "private credential" 0o600 ((Unix.stat (credential_file binding)).st_perm land 0o777);
-  let other = Filename.concat directory "other" in Unix.mkdir other 0o700;
-  (match resolve other restored with Error Scope_mismatch -> () | _ -> fail "cross-workspace reference accepted");
-  (match Accounts.resolve ~workspace ~integration_id:"other" ~cli_path:"agy" restored with
-   | Error Scope_mismatch -> () | _ -> fail "cross-integration reference accepted");
-  (match Accounts.resolve ~workspace ~integration_id:"antigravity" ~cli_path:"different-cli" restored with
-   | Error Scope_mismatch -> () | _ -> fail "cross-CLI reference accepted");
-  Unix.rmdir workspace; Unix.mkdir workspace 0o700;
-  check bool "owner restart does not require in-memory account state" true (Result.is_ok (resolve workspace restored));
-  let relocated = Filename.concat directory "relocated" in Unix.rename workspace relocated;
-  (match resolve relocated restored with Error Scope_mismatch -> () | _ -> fail "relocation must request explicit import");
-  check bool "saved global credential survives relocation" true (Sys.file_exists (credential_file binding)))
-
-let private_manifest () = fixture (fun _ workspace ->
-  let reference = create workspace in
-  let binding = resolve workspace reference |> get in
-  let manifest = Filename.concat (Filename.dirname (credential_file binding)) "reference.json" in
-  Unix.chmod manifest 0o644;
-  (match resolve workspace reference with Error Private_storage_unavailable -> () | _ -> fail "public manifest accepted");
-  Unix.chmod manifest 0o600;
-  Unix.chmod (credential_file binding) 0o644;
-  (match resolve workspace reference with Error Private_storage_unavailable -> () | _ -> fail "public OAuth file accepted");
-  (match Accounts.reference_of_string "../account" with Error Invalid_reference -> () | _ -> fail "path reference accepted"))
-
-let failed_import_cleanup () = fixture (fun directory workspace ->
-  let source = Filename.concat directory "source-account.json" in write source "source-fixture";
-  let allocated = ref None in
-  let import ~base_path =
-    allocated := Some base_path;
-    Ok {Accounts.credential_file=source; timeout_s=30.} in
-  (match Accounts.create ~workspace ~integration_id:"antigravity" ~cli_path:"agy" ~import with
-   | Error Import_failed -> () | _ -> fail "source account outside managed home accepted");
-  check string "source account unchanged" "source-fixture" (In_channel.with_open_bin source In_channel.input_all);
-  check bool "failed import directory removed" false (Sys.file_exists (Option.get !allocated)))
-
 let native_home_scope () = fixture (fun directory workspace ->
   let account_home = Filename.concat directory "selected-home" in
   Unix.mkdir account_home 0o700;
@@ -81,8 +26,7 @@ let native_home_scope () = fixture (fun directory workspace ->
   check string "refresh and abandoned retry reuse one reference"
     (Accounts.reference_to_string reference) (Accounts.reference_to_string retried);
   (match Accounts.resolve ~workspace ~integration_id:"claude-code" ~cli_path:"claude" reference |> get with
-   | Native_home selected -> check string "explicit selected home retained" account_home selected.account_home
-   | Antigravity_account _ -> fail "native account changed transport");
+   | Native_home selected -> check string "explicit selected home retained" account_home selected.account_home);
   (match Accounts.resolve ~workspace ~integration_id:"codex" ~cli_path:"claude" reference with
    | Error Scope_mismatch -> () | _ -> fail "cross-client home reference accepted");
   check (list string) "reference does not write authentication or settings" []
@@ -226,9 +170,10 @@ turn-timeout-s = 0
 [claude-inherited."claude-sonnet-5"]
 
 [providers.agy]
-protocol = "antigravity-cli"
+protocol = "acp"
+driver = "antigravity"
 command = "/usr/bin/true"
-timeout-s = 10.0
+args = ["acp"]
 credentials = { type = "file", path = %S }
 
 [models.gemini]
@@ -463,7 +408,7 @@ let same_path_client_interpretations_remain_separate () = fixture (fun directory
     (id_token {|{"iss":"https://accounts.google.com","sub":"s","email":"google@example.com"}|}));
   let base = email_batch_provider ~home "codex" in
   let codex = {base with Runtime_schema.api_format=Codex_app_server_runtime} in
-  let google = {base with Runtime_schema.id="google"; api_format=Antigravity_cli_runtime;
+  let google = {base with Runtime_schema.id="google"; api_format=Acp_runtime;
     credentials=Some (File path); account_home=None} in
   let calls = ref 0 in
   let observations = Email.observe_providers ~read:(fun source -> incr calls; Email.read_source source) [codex;google] in
@@ -515,8 +460,5 @@ let () = run "setup account references" ["private account",[
   test_case "cancelled source observation never retries an alias" `Quick cancelled_login_observation_never_retries;
   test_case "native home revalidated on resolution" `Quick native_home_revalidated;
   test_case "native home scoped reference" `Quick native_home_scope;
-  test_case "persistent scoped reference" `Quick persisted_scope;
-  test_case "private manifest and credential required" `Quick private_manifest;
-  test_case "failed import preserves source and cleans destination" `Quick failed_import_cleanup;
   test_case "client login files report the account email" `Quick client_login_files;
   test_case "setup inventory reads every account's login file" `Quick live_login_emails]]

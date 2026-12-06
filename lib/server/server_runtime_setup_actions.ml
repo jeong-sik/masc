@@ -45,7 +45,6 @@ let choice_of_api_format : Runtime_schema.api_format -> (Runtime_setup_spec.choi
   | Runtime_schema.Vertex_gemini_api -> Ok Runtime_setup_spec.Vertex_gemini
   | Runtime_schema.Codex_app_server_runtime -> Ok Runtime_setup_spec.Codex
   | Runtime_schema.Claude_code_runtime -> Ok Runtime_setup_spec.Claude_code
-  | Runtime_schema.Antigravity_cli_runtime -> Ok Runtime_setup_spec.Antigravity
   | Runtime_schema.Acp_runtime -> Error Unsupported_connection
 let choice_of_provider (provider : Runtime_schema.provider) =
   match Runtime_setup_spec.choice_of_provider provider with
@@ -87,7 +86,6 @@ let login_declaration_of_config config ~integration_id =
   let* client = match selected_choice with
     | Runtime_setup_spec.Codex -> Ok Runtime_setup_login_client.Codex
     | Claude_code -> Ok Runtime_setup_login_client.Claude
-    | Antigravity -> Ok Runtime_setup_login_client.Antigravity
     | Mistral_vibe -> Ok Runtime_setup_login_client.Mistral_vibe
     | Kimi_acp -> Ok Runtime_setup_login_client.Kimi_code
     | Antigravity_acp -> Ok Runtime_setup_login_client.Antigravity_acp
@@ -100,7 +98,6 @@ let resolve_login_target client ~command =
   let install_client = match client with
     | Runtime_setup_login_client.Codex -> Runtime_official_cli_install.Codex
     | Runtime_setup_login_client.Claude -> Runtime_official_cli_install.Claude
-    | Runtime_setup_login_client.Antigravity -> Runtime_official_cli_install.Antigravity
     | Runtime_setup_login_client.Mistral_vibe -> Runtime_official_cli_install.Mistral_vibe
     | Runtime_setup_login_client.Kimi_code -> Runtime_official_cli_install.Kimi_code
     | Runtime_setup_login_client.Antigravity_acp -> Runtime_official_cli_install.Antigravity in

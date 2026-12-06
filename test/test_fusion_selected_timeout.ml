@@ -1,19 +1,16 @@
 open Alcotest
 
-type client = Claude | Codex | Antigravity
+type client = Claude | Codex
 type reload = Replace of float option | Remove
 
 let client_name = function
   | Claude -> "Claude" | Codex -> "Codex"
-  | Antigravity -> "Antigravity"
 
 let client_mode = function
   | Claude -> "claude" | Codex -> "codex"
-  | Antigravity -> "agy"
 
 let client_protocol = function
   | Claude -> "claude-code" | Codex -> "codex-app-server"
-  | Antigravity -> "antigravity-cli"
 
 let write_file ~path ~perm contents =
   let channel = open_out_gen [Open_creat; Open_trunc; Open_wronly] perm path in
@@ -95,15 +92,6 @@ elif MODE == "codex":
             send({"method": "turn/completed", "params": {"threadId": "thread-1", "turn": {
                 "id": "turn-1", "items": [item], "status": "completed"}}})
             break
-elif MODE == "agy":
-    assert sys.stdin.read(), "missing Antigravity prompt"
-    record("turn_received")
-    send({"event": "init", "conversation_id": "timeout-agy", "init": {
-        "model": "timeout-fixture", "cwd": os.getcwd(), "tools": [], "permission_mode": "always-proceed"}})
-    pause_after_input()
-    send({"event": "result", "result": {"conversation_id": "timeout-agy", "status": "SUCCESS",
-        "response": ANSWER, "num_turns": 1, "usage": {
-            "input_tokens": 1, "output_tokens": 1, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 2}}})
 else:
     raise AssertionError(MODE)
 for line in sys.stdin:
@@ -111,9 +99,8 @@ for line in sys.stdin:
 |}
 ;;
 
-let runtime_fixture ~client ~cli_path ~account_home ~oauth_source ~model_key ~declared =
+let runtime_fixture ~client ~cli_path ~account_home ~model_key ~declared =
   let credential = match client with
-    | Antigravity -> Printf.sprintf "timeout-s = 3.0\ncredentials = { type = \"file\", path = %S }" oauth_source
     | Claude | Codex -> Printf.sprintf "account-home = %S" account_home in
   let timeout = match declared with
     | None -> "" | Some seconds -> Printf.sprintf "turn-timeout-s = %.17g" seconds in
@@ -154,16 +141,14 @@ let test_selected_timeout ~client ~selected_timeout ~reload ~override_s ~expect_
   let host = Filename.concat root "host.py" in
   let cli_path = Filename.concat root "native-fixture" in
   let account_home = Filename.concat root "selected-account" in
-  let oauth_source = Filename.concat root "oauth.json" in
   let config_path = Filename.concat root "runtime.toml" in
   Fs_compat.mkdir_p account_home;
-  write_file ~path:oauth_source ~perm:0o600 (Masc_test_deps.antigravity_oauth_fixture "timeout-fixture");
   write_file ~path:host ~perm:0o600 host_script;
   write_file ~path:cli_path ~perm:0o700 (Printf.sprintf
     "#!/bin/sh\nexec python3 %s %s \"$@\"\n" (shell_quote host) (shell_quote (client_mode client)));
   let load ~model_key ~declared =
     write_file ~path:config_path ~perm:0o600
-      (runtime_fixture ~client ~cli_path ~account_home ~oauth_source ~model_key ~declared);
+      (runtime_fixture ~client ~cli_path ~account_home ~model_key ~declared);
     match Runtime.init_default ~config_path with
     | Ok () -> () | Error detail -> failf "native timeout fixture must initialize: %s" detail in
   load ~model_key:"fixture" ~declared:selected_timeout;
@@ -215,5 +200,5 @@ let () =
   Prompt_registry.set_markdown_dir (Masc_test_deps.source_path "config/prompts");
   Masc.Prompt_defaults.init ();
   run "Fusion selected model idle"
-    ["selected timeout", List.concat_map cases [Claude; Codex; Antigravity]]
+    ["selected timeout", List.concat_map cases [Claude; Codex]]
 ;;

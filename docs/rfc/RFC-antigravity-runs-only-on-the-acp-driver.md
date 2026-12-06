@@ -3,7 +3,7 @@ rfc: "antigravity-runs-only-on-the-acp-driver"
 title: "Antigravity Keepers run on the ACP driver alone, and the Antigravity CLI lane is removed"
 status: Draft
 created: 2026-11-25
-updated: 2026-11-27
+updated: 2026-12-06
 author: claude-main
 related: ["keeper-context-window-in-tokens"]
 ---
@@ -236,6 +236,7 @@ ACP 만의 크기 계산을 따로 두지 않는다. Agent Core 레인이 이미
 - Q2. Q1 의 `data` 에 구조가 없으면 `Runtime_antigravity_usage` 리더를 4 단계에서 지우지 않는다. 대신 ACP Antigravity 를 `Runtime_provider_usage_read.how_of_runtime` 에 잇는다. 순서는 거절 → `/usage` 읽기 → `rest_on_account_refusal_read` 다. `/usage` 는 턴 없이 버킷별 구조화된 답을 준다(#41425 본문).
 - Q3. 2 단계 확인에 더한다: 한 scope 가 리셋 전까지 받는 쿼터 거절은 1번을 넘지 않는다.
 - Q2 결과(운영자, 2026-12-06): Q1 의 거절 모양은 아직 재지 않았다. 사용량 reader(`Runtime_antigravity_usage`)는 운영에서 `antigravity.usage` 를 `reported` 로 남기고 있어 지우지 않는다. 그 reader 는 이제 OAuth 파일을 선언한 ACP Antigravity binding 을 읽는다(`Runtime_provider_usage_read.how_of_runtime`). CLI 레인은 읽지 않는다. 4 단계는 reader 와 그것이 쓰는 HOME·OAuth 조각을 남기고 나머지 CLI 코드를 지운다.
+- 4 단계 진행(2026-12-06): 세 PR 로 나눈다. 사용량 reader 를 ACP binding 에 잇는다(#57564). seed 설정에서 CLI provider 를 뺀다(#57570). CLI 실행 종류와 그것을 쓰는 Keeper 레인·로그인·검증·Fusion 갈래·시험을 지운다(#57578). 저장된 기록의 실행 종류 `Antigravity` 는 남긴다. 운영 기록 41개 파일의 3,018 줄이 그 이름을 쓴다. 남은 것은 다음 PR 이 지운다: 설치 스크립트의 PATH hook, `Runtime_antigravity_home` 의 CLI 전용 부분, TUI·Dashboard 의 CLI 표시 이름.
 
 ## 6. 정한 것과 남은 것
 

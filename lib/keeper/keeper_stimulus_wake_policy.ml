@@ -23,40 +23,97 @@ type stimulus_wake_policy =
   | At_tick
   | Carry
 
-(* Total exhaustive wake policy over (input_kind, sender_kind) (#54342):
+module Laws = Keeper_heartbeat_laws
+
+let sender_to_laws = function
+  | Human_sender -> Laws.Sk_human
+  | Connector_sender -> Laws.Sk_connector
+  | Keeper_sender -> Laws.Sk_keeper
+  | Own_async_sender -> Laws.Sk_own_async
+  | System_sender -> Laws.Sk_system
+;;
+
+let sender_of_laws = function
+  | Laws.Sk_human -> Human_sender
+  | Laws.Sk_connector -> Connector_sender
+  | Laws.Sk_keeper -> Keeper_sender
+  | Laws.Sk_own_async -> Own_async_sender
+  | Laws.Sk_system -> System_sender
+;;
+
+let input_to_laws = function
+  | Direct_message -> Laws.Ik_direct_message
+  | Board_mention_or_reply -> Laws.Ik_board_mention_or_reply
+  | Board_broadcast -> Laws.Ik_board_broadcast
+  | Board_reaction_or_vote -> Laws.Ik_board_reaction_or_vote
+  | Board_attention_ambient -> Laws.Ik_board_attention_ambient
+  | Delegate_completion -> Laws.Ik_delegate_completion
+  | Own_async_completion -> Laws.Ik_own_async_completion
+  | Task_cancelled_or_rejected -> Laws.Ik_task_cancelled_or_rejected
+  | Task_outcome_approved -> Laws.Ik_task_outcome_approved
+  | Scheduled_wake -> Laws.Ik_scheduled_wake
+  | Workspace_broadcast -> Laws.Ik_workspace_broadcast
+;;
+
+let input_of_laws = function
+  | Laws.Ik_direct_message -> Direct_message
+  | Laws.Ik_board_mention_or_reply -> Board_mention_or_reply
+  | Laws.Ik_board_broadcast -> Board_broadcast
+  | Laws.Ik_board_reaction_or_vote -> Board_reaction_or_vote
+  | Laws.Ik_board_attention_ambient -> Board_attention_ambient
+  | Laws.Ik_delegate_completion -> Delegate_completion
+  | Laws.Ik_own_async_completion -> Own_async_completion
+  | Laws.Ik_task_cancelled_or_rejected -> Task_cancelled_or_rejected
+  | Laws.Ik_task_outcome_approved -> Task_outcome_approved
+  | Laws.Ik_scheduled_wake -> Scheduled_wake
+  | Laws.Ik_workspace_broadcast -> Workspace_broadcast
+;;
+
+let policy_to_laws = function
+  | Now -> Laws.Wp_now
+  | At_tick -> Laws.Wp_at_tick
+  | Carry -> Laws.Wp_carry
+;;
+
+let policy_of_laws = function
+  | Laws.Wp_now -> Now
+  | Laws.Wp_at_tick -> At_tick
+  | Laws.Wp_carry -> Carry
+;;
+
+let authority_to_laws = function
+  | Masc_domain.Human_operator _ -> Laws.Auth_human_operator
+  | Masc_domain.System_llm_agent _ -> Laws.Auth_system_llm_agent
+;;
+
+(* Verify once at module load that every OCaml <-> [Keeper_heartbeat_laws]
+   adapter is a two-way bijection across all 5 senders, 11 inputs, and 3 wake
+   policies. *)
+let () =
+  List.iter
+    (fun s -> assert (sender_to_laws (sender_of_laws s) = s))
+    Laws.all_sender_kinds;
+  List.iter
+    (fun i -> assert (input_to_laws (input_of_laws i) = i))
+    Laws.all_input_kinds;
+  List.iter
+    (fun p -> assert (policy_to_laws (policy_of_laws p) = p))
+    Laws.all_stimulus_wake_policies
+;;
+
+(* Total exhaustive 11x5 wake policy delegated to the Rocq-proved matrix in
+   [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v] via [Keeper_heartbeat_laws]:
    human/connector direct attention and own-async completions wake Now;
    keeper-authored peer communication coalesces At_tick on a staggered grid;
    ambient reactions, votes, discoverable attention, and approved outcomes Carry. *)
 let stimulus_wake_policy_of ~input_kind ~sender_kind =
-  match input_kind, sender_kind with
-  | (Own_async_completion | Scheduled_wake),
-    (Human_sender | Connector_sender | Keeper_sender | Own_async_sender | System_sender) ->
-    Now
-  | Direct_message, (Human_sender | Connector_sender | Own_async_sender | System_sender) ->
-    Now
-  | Direct_message, Keeper_sender -> At_tick
-  | Board_mention_or_reply, (Human_sender | Connector_sender) -> Now
-  | Board_mention_or_reply, (Keeper_sender | Own_async_sender | System_sender) -> At_tick
-  | Board_broadcast, (Human_sender | Connector_sender) -> Now
-  | Board_broadcast, (Keeper_sender | Own_async_sender | System_sender) -> At_tick
-  | Workspace_broadcast, (Human_sender | Connector_sender) -> Now
-  | Workspace_broadcast, (Keeper_sender | Own_async_sender | System_sender) -> At_tick
-  | Delegate_completion, (Human_sender | Connector_sender | Own_async_sender) -> Now
-  | Delegate_completion, (Keeper_sender | System_sender) -> At_tick
-  | Task_cancelled_or_rejected, (Human_sender | Connector_sender) -> Now
-  | Task_cancelled_or_rejected, (Keeper_sender | Own_async_sender | System_sender) -> At_tick
-  | (Board_reaction_or_vote | Board_attention_ambient | Task_outcome_approved),
-    (Human_sender | Connector_sender | Keeper_sender | Own_async_sender | System_sender) ->
-    Carry
+  Laws.stimulus_wake_policy_of (input_to_laws input_kind) (sender_to_laws sender_kind)
+  |> policy_of_laws
 ;;
 
 let task_verdict_wake_policy ~input_kind authority =
-  let sender_kind =
-    match authority with
-    | Masc_domain.Human_operator _ -> Human_sender
-    | Masc_domain.System_llm_agent _ -> System_sender
-  in
-  stimulus_wake_policy_of ~input_kind ~sender_kind
+  Laws.task_verdict_wake_policy (input_to_laws input_kind) (authority_to_laws authority)
+  |> policy_of_laws
 ;;
 
 let urgency_of_stimulus_wake_policy = function

@@ -118,48 +118,59 @@ let format_since_last_scheduled_autonomous = function
   | Some s -> string_of_int s
   | None -> "-"
 
-(* ── KeeperHeartbeat.tla spec-action runtime guards (Cycle 43) ────────
+(* ── KeeperHeartbeatLaws.v runtime guards (Cycle 43) ──────────────────
 
-   Identity helpers carrying [@@fsm_guard] payloads that mirror the
-   honest actions of [specs/keeper-state-machine/KeeperHeartbeat.tla].
-   Each helper is wrapped at the call site by
-   [Keeper_fsm_guard_runtime.wrap_unit], so an [Assert_failure] from a
-   PPX-injected guard increments the Otel_metric_store violation counter and
-   re-raises. The bug-action [MissedWakeup] is
-   intentionally NOT instrumented — it is the failure mode these guards
-   are designed to detect, not to enforce. *)
+   Runtime guard helpers that mirror the honest actions of
+   [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v] ([tla_hb_step]).
+   Each helper routes its assertion through
+   [Keeper_fsm_guard_runtime.wrap_unit ~stage:"guard"], so an [Assert_failure]
+   increments the [Otel_metric_store] violation counter and re-raises. The
+   bug-action [bug_missed_wakeup_step] is intentionally NOT instrumented — it
+   is the failure mode these guards are designed to detect, not to enforce. *)
 
-(* Heartbeat turn lifecycle flag, mirroring KeeperHeartbeat.tla's
-   [turn_state] in the {"idle", "running"} alphabet. Read inside
-   identity helpers; written by the caller around [run_heartbeat_loop]
-   and the dispatch sites. Single-fiber by construction — only the
-   keeper's own heartbeat loop touches its [turn_running] ref. *)
-let pre_turn_complete_heartbeat ~(turn_running : bool ref) = ignore turn_running
-  [@@fsm_guard "!turn_running = true"]
+(* Heartbeat turn lifecycle flag, mirroring [KeeperHeartbeatLaws.v]'s
+   [hb_turn_state] ([Hb_idle | Hb_running]). Read inside guard helpers;
+   written by the caller around [run_heartbeat_loop] and the dispatch sites.
+   Single-fiber by construction — only the keeper's own heartbeat loop touches
+   its [turn_running] ref. *)
+let pre_turn_complete_heartbeat ~(turn_running : bool ref) =
+  Keeper_fsm_guard_runtime.wrap_unit
+    ~action:"pre_turn_complete_heartbeat"
+    ~stage:"guard"
+    (fun () -> assert (!turn_running = true))
 
-let post_turn_complete_heartbeat ~(turn_running : bool ref) = ignore turn_running
-  [@@fsm_guard "!turn_running = false"]
+let post_turn_complete_heartbeat ~(turn_running : bool ref) =
+  Keeper_fsm_guard_runtime.wrap_unit
+    ~action:"post_turn_complete_heartbeat"
+    ~stage:"guard"
+    (fun () -> assert (!turn_running = false))
 
-(* WakeupSignal: external code sets the wakeup atomic to TRUE. Spec
-   says the post-condition is [wakeup_signaled = TRUE]. The OCaml
+(* WakeupSignal: external code sets the wakeup atomic to TRUE. The formal
+   contract says the post-condition is [hb_wakeup = true]. The OCaml
    [Atomic.set] is idempotent so the assert is trivially true on the
    honest path; the guard catches a regression where someone replaces
    [Atomic.set ... true] with [Atomic.set ... false] or forgets the
    set entirely. *)
-let post_wakeup_signal ~(wakeup : bool Atomic.t) = ignore wakeup
-  [@@fsm_guard "Atomic.get wakeup = true"]
+let post_wakeup_signal ~(wakeup : bool Atomic.t) =
+  Keeper_fsm_guard_runtime.wrap_unit
+    ~action:"post_wakeup_signal"
+    ~stage:"guard"
+    (fun () -> assert (Atomic.get wakeup = true))
 
 (* HeartbeatTick: the [compare_and_set wakeup true false] in
    [interruptible_sleep] succeeded — wakeup transitioned TRUE -> FALSE
-   and the sleep returned so the loop can dispatch. Spec post-condition
-   is [wakeup_signaled = FALSE]. False-positive risk: a producer that
+   and the sleep returned so the loop can dispatch. The formal post-condition
+   is [hb_wakeup = false]. False-positive risk: a producer that
    re-sets the atomic to TRUE between the CAS and this read would make
    the guard fire. The [interruptible_sleep] body is single-fiber and
    the only producer is external, so the window is one tick and the
    counter signal is operationally meaningful — a non-zero count means
    producers are racing the consumer, which is itself a bug class. *)
-let post_heartbeat_tick ~(wakeup : bool Atomic.t) = ignore wakeup
-  [@@fsm_guard "Atomic.get wakeup = false"]
+let post_heartbeat_tick ~(wakeup : bool Atomic.t) =
+  Keeper_fsm_guard_runtime.wrap_unit
+    ~action:"post_heartbeat_tick"
+    ~stage:"guard"
+    (fun () -> assert (Atomic.get wakeup = false))
 
 (* Single loop-owned periodic boundary. Attention hints neither consume nor
    reset it. The supplied times are monotonic elapsed seconds in production. *)
@@ -279,10 +290,44 @@ let adaptive_idle_init ~now ~warmup_sec =
   }
 ;;
 
+module Heartbeat_laws = Keeper_heartbeat_laws
+
+let idle_stage_to_laws = function
+  | Idle_30m -> Heartbeat_laws.Stage_30m
+  | Idle_1h -> Heartbeat_laws.Stage_1h
+  | Idle_2h -> Heartbeat_laws.Stage_2h
+;;
+
+let idle_stage_of_laws = function
+  | Heartbeat_laws.Stage_30m -> Idle_30m
+  | Heartbeat_laws.Stage_1h -> Idle_1h
+  | Heartbeat_laws.Stage_2h -> Idle_2h
+;;
+
+let idle_activity_to_laws = function
+  | Quiet_since_self_wake -> Heartbeat_laws.Act_quiet_since_self_wake
+  | Reacted_since_self_wake -> Heartbeat_laws.Act_reacted_since_self_wake
+;;
+
+let idle_activity_of_laws = function
+  | Heartbeat_laws.Act_quiet_since_self_wake -> Quiet_since_self_wake
+  | Heartbeat_laws.Act_reacted_since_self_wake -> Reacted_since_self_wake
+;;
+
+let () =
+  List.iter
+    (fun s -> assert (idle_stage_to_laws (idle_stage_of_laws s) = s))
+    Heartbeat_laws.all_idle_backoff_stages;
+  List.iter
+    (fun a -> assert (idle_activity_to_laws (idle_activity_of_laws a) = a))
+    Heartbeat_laws.all_idle_activities
+;;
+
 let adaptive_idle_stage state =
-  match state.first_reaction_at with
-  | Some _ -> Idle_30m
-  | None -> state.boundary_stage
+  Heartbeat_laws.effective_idle_stage
+    (Option.is_some state.first_reaction_at)
+    (idle_stage_to_laws state.boundary_stage)
+  |> idle_stage_of_laws
 ;;
 
 let serve_idle_boundary ~now boundary_stage since_self_wake =
@@ -295,10 +340,10 @@ let adaptive_idle_hold_stage ~now state =
 
 let adaptive_idle_after_self_wake ~now state =
   let next_stage =
-    match state.since_self_wake, adaptive_idle_stage state with
-    | Reacted_since_self_wake, (Idle_30m | Idle_1h | Idle_2h) -> Idle_30m
-    | Quiet_since_self_wake, Idle_30m -> Idle_1h
-    | Quiet_since_self_wake, (Idle_1h | Idle_2h) -> Idle_2h
+    Heartbeat_laws.next_self_wake_stage
+      (idle_activity_to_laws state.since_self_wake)
+      (idle_stage_to_laws (adaptive_idle_stage state))
+    |> idle_stage_of_laws
   in
   serve_idle_boundary ~now next_stage Quiet_since_self_wake
 ;;
@@ -349,8 +394,8 @@ type sleep_outcome =
    minutes across seven keepers, median 30 s apart against a declared 600 s,
    2026-09-09, #34653). Under [Serve_wakeup_after_duration] the sleep runs to
    its end and a wakeup raised meanwhile is consumed then, so the
-   HeartbeatTick of KeeperHeartbeat.tla still happens once per signal, only
-   later. [stop] ends either policy at once. *)
+   [Hb_heartbeat_tick] step of [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v]
+   still happens once per signal, only later. [stop] ends either policy at once. *)
 type wake_policy =
   | Interrupt_on_wakeup
   | Serve_wakeup_after_duration
@@ -399,17 +444,16 @@ let interruptible_sleep
     then Stopped
     else
     let dependency_changed = interrupt_when () in
-    if (* Spec: KeeperHeartbeat.tla HeartbeatTick action — wakeup is
-              consumed (TRUE -> FALSE) and the caller's next loop iteration
-              dispatches the exact Keeper lane. Under
-              [Serve_wakeup_after_duration] the tick is taken only once the
-              duration has elapsed. *)
+    if (* Contract: [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v]
+          [Hb_heartbeat_tick] — wakeup is consumed (TRUE -> FALSE) and the
+          caller's next loop iteration dispatches the exact Keeper lane. Under
+          [Serve_wakeup_after_duration] the tick is taken only once the
+          duration has elapsed. *)
             (wakeup_may_interrupt || dependency_changed || remaining <= 0.0)
             && Atomic.compare_and_set wakeup true false
     then (
-      (* Cycle 43: post-action guard mirrors the spec's [wakeup_signaled =
-         FALSE] postcondition. The [@@fsm_guard] PPX routes the
-         assertion through [wrap_unit ~stage:"guard"] automatically. *)
+      (* Cycle 43: post-action guard mirrors [hb_wakeup = false] via
+         [Keeper_fsm_guard_runtime.wrap_unit ~stage:"guard"]. *)
       post_heartbeat_tick ~wakeup;
       Woken)
     else if dependency_changed

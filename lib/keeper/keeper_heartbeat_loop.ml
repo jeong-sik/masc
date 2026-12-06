@@ -1808,14 +1808,14 @@ let run_keepalive_unified_turn
 let refresh_work_as_heartbeat = Keeper_heartbeat_loop_refresh_work.refresh_work_as_heartbeat
 
 
-(* Spec navigation (OCaml -> TLA+) — plan §19 Cycle 27 anchor for
-   B1 (Heartbeat).  Authoritative spec mirror is
-   specs/keeper-state-machine/KeeperHeartbeat.tla (Cycle 7 / Tier B1,
-   PR #11408).
+(* Formal contract anchor (OCaml -> Rocq) — plan §19 Cycle 27 anchor for
+   B1 (Heartbeat).  Authoritative contract is
+   proofs/keeper_heartbeat/KeeperHeartbeatLaws.v (replacing the former
+   KeeperHeartbeat.tla).
 
-   The spec preamble cites [run_heartbeat_loop] by function name.
+   The proof suite models [run_heartbeat_loop]'s heartbeat signal protocol:
 
-   Action mapping (TLA+ -> OCaml):
+   Action mapping (Rocq -> OCaml):
      WakeupSignal     external code sets [wakeup] Atomic to true
                       (e.g., wakeup_keeper / operator_resume).
      HeartbeatTick    [Keeper_keepalive_signal.interruptible_sleep]
@@ -1851,8 +1851,9 @@ let run_heartbeat_loop
      a work-health refresh here clears it (see
      {!Keeper_heartbeat_chores_clock.tick}). *)
   let consecutive_failures = ref 0 in
-  (* Cycle 43: KeeperHeartbeat.tla [turn_state] mirror. Single-fiber by
-     construction — only this loop body reads/writes the ref. *)
+  (* Cycle 43: [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v] [hb_turn_state]
+     mirror. Single-fiber by construction — only this loop body reads/writes
+     the ref. *)
   let turn_running = ref false in
   (* Phase 0: per-stage timing rings, shared with the chores clock. The ring
      size is read once at lane start, so a changed size applies at the next
@@ -2010,10 +2011,10 @@ let run_heartbeat_loop
                          (Keeper_meta_contract.runtime_id_of_meta meta_current))
             })
           else (
-            (* Cycle 43: KeeperHeartbeat.tla TurnComplete bracket — the
-               [turn_running] flag toggles around the dispatch and the
-               pre/post guards mirror the spec's [turn_state] transition
-               "running" -> "idle". *)
+            (* Cycle 43: [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v]
+               [Hb_turn_complete] bracket — the [turn_running] flag toggles
+               around the dispatch and the pre/post guards mirror [hb_turn]
+               transition [Hb_running -> Hb_idle]. *)
             turn_running := true;
             (* [Woken] => this cycle was triggered by an external broadcast, not
                the keeper's own cadence. The distinction is recorded as the

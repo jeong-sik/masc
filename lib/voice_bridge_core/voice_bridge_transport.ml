@@ -113,7 +113,7 @@ let run_audio_http_request_to_file ~url ~headers ~body_json ~output_file =
        in
        let status, http_code_str =
          run_voice_status
-           ~timeout_sec:Env_config_runtime.Voice.http_request_timeout_sec
+           ~timeout_sec:(Env_config_runtime.Voice.http_request_timeout_sec ())
            argv
        in
        match status with
@@ -199,7 +199,7 @@ let run_audio_command_to_file (req : Voice_runtime_overlay.command_request) ~out
   let command = command_name req.Voice_runtime_overlay.argv in
   match
     run_voice_command
-      ~timeout_sec:Env_config_runtime.Voice.http_request_timeout_sec
+      ~timeout_sec:(Env_config_runtime.Voice.http_request_timeout_sec ())
       req.Voice_runtime_overlay.argv
   with
   | Error refusal -> Error (command_refusal_reason ~command refusal)
@@ -291,7 +291,7 @@ let transcribe_via_command endpoint ~audio_file ~model =
   in
   match
     run_voice_command
-      ~timeout_sec:Env_config_runtime.Voice.http_request_timeout_sec
+      ~timeout_sec:(Env_config_runtime.Voice.http_request_timeout_sec ())
       request.Voice_runtime_overlay.argv
   with
   | Error refusal -> Error (command_refusal_reason ~command refusal)
@@ -315,7 +315,7 @@ let list_voices_via_command endpoint =
   let command = command_name request.Voice_runtime_overlay.argv in
   match
     run_voice_command
-      ~timeout_sec:Env_config_runtime.Voice.http_request_timeout_sec
+      ~timeout_sec:(Env_config_runtime.Voice.http_request_timeout_sec ())
       request.Voice_runtime_overlay.argv
   with
   | Error refusal -> Error (command_refusal_reason ~command refusal)
@@ -352,7 +352,7 @@ let run_stt_multipart_request (req : Voice_runtime_overlay.stt_request) =
     @ file_arg
   in
   let status, body =
-    run_voice_status ~timeout_sec:Env_config_runtime.Voice.http_request_timeout_sec argv
+    run_voice_status ~timeout_sec:(Env_config_runtime.Voice.http_request_timeout_sec ()) argv
   in
   match status with
   | Unix.WEXITED 0 ->
@@ -485,7 +485,7 @@ let collect_voice_catalogue ~remaining_seconds ~fetch_page
 
 let list_voices_via_http endpoint ~api_key =
   let deadline =
-    Monotonic_deadline.after ~seconds:Env_config_runtime.Voice.http_request_timeout_sec
+    Monotonic_deadline.after ~seconds:(Env_config_runtime.Voice.http_request_timeout_sec ())
   in
   let* request = Voice_runtime_overlay.voice_listing_request_for_endpoint endpoint ~api_key in
   collect_voice_catalogue

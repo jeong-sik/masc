@@ -111,7 +111,7 @@ let play_tone freq =
   try
     ignore
       (run_voice_status
-         ~timeout_sec:Env_config_runtime.Voice.audio_test_tone_timeout_sec
+         ~timeout_sec:(Env_config_runtime.Voice.audio_test_tone_timeout_sec ())
          [ "play"; "-qn"; "synth"; "0.15"; "sine"; Printf.sprintf "%.0f" freq ])
   with
   | Eio.Cancel.Cancelled _ as e -> raise e

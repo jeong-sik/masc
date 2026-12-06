@@ -297,7 +297,9 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
     const periodPicker = within(view.getByRole('group', { name: '조회 기간' }))
     fireEvent.click(periodPicker.getByRole('button', { name: '7일' }))
-    const mismatchedRow = await view.findByText(differentWindowText)
+    // The reading list stays in the DOM while the dive is open; read the dive's chronology.
+    const mismatchedRow = await within(await view.findByRole('region', { name: '월드 메모리 연대기' }))
+      .findByText(differentWindowText)
     expect(mismatchedRow.closest('.wc-entry')?.getAttribute('aria-current')).toBeNull()
     expect(within(record).getByText(historical).closest('.wc-entry')?.getAttribute('aria-current')).toBe('true')
     expect(within(record).getByText(historical)).toBeDefined()
@@ -353,6 +355,94 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(view.queryByRole('region', { name: '연결된 변경 기록' })).toBeNull()
     fireEvent.click(link().getByRole('button', { name: '연결된 월드 메모리 닫기' }))
     expect(view.queryByRole('region', { name: '연결된 월드 메모리' })).toBeNull()
+  })
+
+  it('keeps the reply origin independent of the visited memory and its pending history', async () => {
+    stubWorldFlowCanvas()
+    resetRouterForTests('/knowledge/memory?claim=wf-origin&claim_revision=2&claim_seq=42')
+    const envelope = { schema_version: 1, instance_id: 'world', generated_at_unix: 1_796_200_000 }
+    const origin = { claim_id: 'wf-origin', claim: 'Current reply source', revision: 3, stage: 'canonical' }
+    const neighbor = { claim_id: 'wf-neighbor', claim: 'Related observation', revision: 1, stage: 'canonical' }
+    let currentRevision = origin.revision
+    let historyReads = 0
+    let releaseHistory = () => {}
+    let historyPending = new Promise<void>((resolve) => { releaseHistory = resolve })
+    globalThis.fetch = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input), window.location.origin)
+      if (url.pathname.endsWith('/world')) return jsonResponse({ ...envelope, data: {
+        source: 'world_memory_db', ledger_state: 'available', claims: [{ ...origin, revision: currentRevision }, neighbor],
+        edges: [{ from_fact_id: origin.claim_id, to_fact_id: neighbor.claim_id, kind: 'refines', created_seq: 50 }],
+      } })
+      const period = url.searchParams.get('window')
+      if (period) return jsonResponse({ ...envelope, data: { source: 'world_memory_db', range: { window: period } } })
+      historyReads += 1
+      await historyPending
+      return jsonResponse({ ...envelope, data: { source: 'world_memory_db', updated: [{ seq: 42,
+        fact_id: origin.claim_id, claim_id: origin.claim_id, claim_text: 'Reply source wording',
+        recorded_at: '2026-12-02T09:00:00Z', after: { seq: 42, target_id: origin.claim_id,
+          evidence: { kind: 'fact', current: { revision: 2, claim: 'Reply source wording', lifecycle: 'canonical' } } },
+      }] } })
+    })
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const view = within(container)
+    const rail = await view.findByRole('region', { name: '연결된 월드 메모리' })
+    const link = within(rail)
+    const inspector = () => within(view.getByTestId('mg-inspector'))
+    const followNeighbor = () => fireEvent.click(inspector().getByRole('button', { name: /Related observation/ }))
+    await view.findByTestId('mg-inspector')
+
+    fireEvent.click(link.getByRole('button', { name: '연결된 변경 열기' }))
+    await link.findByRole('button', { name: '변경 기록을 불러오는 중…' })
+    followNeighbor()
+    expect(await inspector().findByRole('heading', { name: neighbor.claim })).toBeDefined()
+    fireEvent.click(inspector().getByRole('button', { name: '답변에 쓰인 기억 보기' }))
+    expect(document.activeElement).toBe(rail)
+    fireEvent.click(view.getByRole('tab', { name: '카테고리' }))
+    releaseHistory()
+    await link.findByRole('button', { name: '연결된 변경 열기' })
+    expect(view.getByRole('tab', { name: '카테고리', selected: true })).toBeDefined()
+    expect(link.getByText('현재 지도 · 버전 3')).toBeDefined()
+    expect(link.getByText(origin.claim)).toBeDefined()
+    expect(link.queryByText(neighbor.claim)).toBeNull()
+    fireEvent.click(view.getByRole('tab', { name: '연대기' }))
+    const verified = within(await view.findByRole('region', { name: '연결된 변경 기록' })).getByText('Reply source wording')
+    expect(verified.closest('.wc-entry')?.getAttribute('aria-current')).toBeNull()
+    expect(within(view.getByRole('group', { name: '현재 선택' })).getByText(neighbor.claim)).toBeDefined()
+    fireEvent.click(link.getByRole('button', { name: '현재 지도 열기' }))
+    await view.findByTestId('mg-inspector')
+    await inspector().findByRole('heading', { name: origin.claim })
+    followNeighbor()
+    await inspector().findByRole('heading', { name: neighbor.claim })
+
+    historyPending = new Promise<void>((resolve) => { releaseHistory = resolve })
+    fireEvent.click(link.getByRole('button', { name: '연결된 변경 열기' }))
+    await vi.waitFor(() => expect(historyReads).toBe(2))
+    currentRevision = 4
+    container.querySelector<HTMLButtonElement>('[data-label="새로고침"]')!.click()
+    await link.findByText('현재 지도 · 버전 4')
+    const graphTab = view.getByRole('tab', { name: '관계도', selected: true })
+    graphTab.focus()
+    releaseHistory()
+    const retry = await link.findByRole('button', { name: '연결된 변경 다시 조회' })
+    expect(link.getByRole('status').textContent).toContain('지도가 갱신되었습니다')
+    expect(inspector().getByRole('heading', { name: neighbor.claim })).toBeDefined()
+    expect(document.activeElement).toBe(graphTab)
+    fireEvent.click(view.getByRole('tab', { name: '연대기' }))
+    expect(view.queryByRole('region', { name: '연결된 변경 기록' })).toBeNull()
+    fireEvent.click(retry)
+    expect(within(await view.findByRole('region', { name: '연결된 변경 기록' })).getByText('Reply source wording')).toBeDefined()
+    expect(historyReads).toBe(3)
+    fireEvent.click(link.getByRole('button', { name: '현재 지도 열기' }))
+    await inspector().findByRole('heading', { name: origin.claim })
+    followNeighbor()
+    await inspector().findByRole('heading', { name: neighbor.claim })
+
+    const dismiss = link.getByRole('button', { name: '연결된 월드 메모리 닫기' })
+    dismiss.focus()
+    fireEvent.click(dismiss)
+    expect(view.queryByRole('region', { name: '연결된 월드 메모리' })).toBeNull()
+    expect(inspector().getByRole('heading', { name: neighbor.claim })).toBeDefined()
+    expect(document.activeElement).toBe(view.getByRole('tab', { name: '관계도', selected: true }))
   })
 
   it('shows Librarian status without offering recovery on a shared-source server', async () => {

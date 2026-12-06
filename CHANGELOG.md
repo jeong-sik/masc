@@ -1,5 +1,22 @@
 ## [Unreleased]
 
+## [0.83.45] - 2026-12-06
+
+### Fixed
+
+- The Keeper descriptions of the Board curation submit and read tools no
+  longer list a health score, which the curation snapshot does not carry,
+  and the public tool sweep no longer sends one (#57513).
+- A failed call the provider still charged counts in the model and runtime cost totals. The aggregate adds a failed call's reported cost, but the decision parser built every failed turn without one, so the charge was dropped; a failed turn that reports no cost still stays out of the sum (#57515).
+- The Keeper `Read` tool returns the most whole lines whose serialized result fits the inline ceiling of the lane that runs the call, out of its 20,000 B page. On a 16,384 B lane every full page used to be stored as a blob with a 4 KB preview, so the model saw about a fifth of the lines it asked for; it now gets a shorter page with `truncated` and `next_offset` set. A page that already fits, and every page on a lane with a wider ceiling, is returned as before. A first line longer than the ceiling is still returned whole, as before, and is never cut. No argument or result field changes. The review judge's `Read` is held to the 200,000 B ceiling of the review surface (`Task.Anti_rationalization.lookup_result_projection`); its pages are at most 20,000 B of content, so no judge result changes (#57521).
+
+### Internal
+
+- Every MCP tool row in the tool catalog names how the tool touches Keepers (`Tool_catalog.keeper_column`): no Keeper, one Keeper named by an argument and the scope it is judged for, a Keeper another argument points at, several Keepers' rows, or the caller's own Keepers. Nothing reads the slot yet. The five HTTP route auth keys move to their own list without a slot, and four rows no code names are removed (#57495).
+- Drops the ppx_tla preprocessor dependency from lib/keeper_registry and lib/keeper/keeper_registry_types.mli in favor of Rocq-extracted Keeper_turn_phase_laws (#57516).
+- Drops the ppx_tla preprocessor dependency from lib/keeper_types_profile_sandbox in favor of Rocq-extracted Keeper_sandbox_profile_laws (#57518).
+- The Compatibility name entry of the Keeper tool dispatch, which only tests reach, now resolves a call name against the names the model is offered. A model name is checked once against its descriptor schema. A name registered for a descriptor but not offered to the model is refused with `tool_name_not_shown_to_model` before its handler runs. Before, any name other than the 13 public names reached its handler unchecked, so tests could not see a schema refusal. Keeper turns in production take the frozen entry and are unchanged (#57520).
+
 ## [0.83.44] - 2026-12-06
 
 ### Changed

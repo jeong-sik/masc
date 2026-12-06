@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted laws for Keeper stimulus wake timing and adaptive idle
+;; backoff stages (proofs/keeper_heartbeat/KeeperHeartbeatLaws.v).
+
+(library
+ (name masc_keeper_heartbeat_laws)
+ (public_name masc.keeper_heartbeat_laws)
+ (wrapped false))

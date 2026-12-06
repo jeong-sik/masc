@@ -1,0 +1,20 @@
+(** The proof verification script counts one "Closed under the global context"
+    line per theorem below: none of them may depend on any axiom. *)
+
+From MascKeeperHeartbeat Require Import KeeperHeartbeatLaws.
+
+Print Assumptions all_enumerations_complete_and_nodup.
+Print Assumptions ambient_and_approved_always_carry_iff.
+Print Assumptions own_async_and_scheduled_always_now.
+Print Assumptions human_and_connector_never_coalesce_at_tick.
+Print Assumptions keeper_peer_inputs_coalesce_at_tick_iff.
+Print Assumptions immediate_now_wake_exact_iff.
+Print Assumptions task_verdict_wake_policy_laws.
+Print Assumptions effective_idle_stage_reaction_override_iff.
+Print Assumptions self_wake_backoff_progression_and_fixed_point.
+Print Assumptions self_wake_reaction_resets_to_30m_iff.
+Print Assumptions tla_hb_exact_signal_accounting_invariant.
+Print Assumptions tla_hb_safety_invariants_unbounded.
+Print Assumptions tla_hb_reachable_exact_4_states_iff.
+Print Assumptions tla_hb_wakeup_service_liveness.
+Print Assumptions bug_missed_wakeup_violates_both_invariants.

@@ -67,6 +67,7 @@ SUITES=(
   "proofs/keeper_state_machine|MascKeeperStateMachine|KeeperStateMachineLaws.v|keeper_state_machine_laws|lib/keeper_registry|13"
   "proofs/turn_phase|MascTurnPhase|TurnPhaseLaws.v|keeper_turn_phase_laws|lib/keeper_registry|15"
   "proofs/chat_operation_reducer|MascChatOperationReducer|ChatOperationReducerLaws.v|keeper_chat_operation_reducer_laws|lib/keeper_chat_operations|15"
+  "proofs/keeper_heartbeat|MascKeeperHeartbeat|KeeperHeartbeatLaws.v|keeper_heartbeat_laws|lib/keeper_heartbeat_laws|15"
 )
 
 WORK="$(mktemp -d)"

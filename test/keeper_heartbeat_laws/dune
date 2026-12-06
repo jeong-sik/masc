@@ -1,0 +1,6 @@
+; Standalone alcotest for the Rocq-extracted Keeper heartbeat, wake policy,
+; and adaptive idle backoff laws ([Keeper_heartbeat_laws]).
+
+(test
+ (name test_keeper_heartbeat_laws)
+ (libraries alcotest masc.keeper_heartbeat_laws))

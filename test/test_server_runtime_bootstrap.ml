@@ -5699,18 +5699,24 @@ let test_startup_failure_disposition_requires_readiness_for_degraded_serving () 
      | Server_runtime_bootstrap.Degraded_after_ready -> true
      | Server_runtime_bootstrap.Fatal_pre_ready -> false)
 
-let test_stall_timeout_env () =
-  with_env "MASC_STARTUP_STALL_SEC" (Some "90") (fun () ->
-      Alcotest.(check (float 0.1)) "reads env" 90.0
+(* [bootstrap.startup_stall_sec] reaches the watchdog through the boot store,
+   where the loader leaves it. Once a case in this binary has loaded a
+   runtime.toml the name is file-owned, so the environment alone would not
+   move the reader; [with_config_input] sets the store too. *)
+let test_stall_timeout_setting () =
+  let name = Env_config_runtime.Transport.startup_stall_env in
+  with_config_input name (Some "90") (fun () ->
+      Alcotest.(check (float 0.1)) "reads the setting" 90.0
         (Server_startup_state.stall_timeout_sec ()));
-  with_env "MASC_STARTUP_STALL_SEC" (Some "10") (fun () ->
+  with_config_input name (Some "10") (fun () ->
       Alcotest.(check (float 0.1)) "clamps to 30 s min" 30.0
         (Server_startup_state.stall_timeout_sec ()));
-  with_env "MASC_STARTUP_STALL_SEC" (Some "999") (fun () ->
+  with_config_input name (Some "999") (fun () ->
       Alcotest.(check (float 0.1)) "clamps to 600 max" 600.0
         (Server_startup_state.stall_timeout_sec ()));
-  with_env "MASC_STARTUP_STALL_SEC" None (fun () ->
-      Alcotest.(check (float 0.1)) "default 240" 240.0
+  with_config_input name None (fun () ->
+      Alcotest.(check (float 0.1)) "the value this build's runtime.toml ships"
+        (Shipped_runtime_toml.float Env_config_runtime.Transport.startup_stall_toml_key)
         (Server_startup_state.stall_timeout_sec ()))
 
 let test_startup_state_json_includes_stall_limit () =
@@ -7574,8 +7580,8 @@ let () =
             "pre-ready init failure cannot degrade-continue"
             `Quick
             test_startup_failure_disposition_requires_readiness_for_degraded_serving;
-          Alcotest.test_case "stall timeout env parsing" `Quick
-            test_stall_timeout_env;
+          Alcotest.test_case "stall timeout setting" `Quick
+            test_stall_timeout_setting;
           Alcotest.test_case "startup json includes step and stall fields" `Quick
             test_startup_state_json_includes_stall_limit;
           Alcotest.test_case

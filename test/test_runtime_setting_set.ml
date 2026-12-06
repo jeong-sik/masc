@@ -473,6 +473,11 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "heartbeat.rate_limit_backoff_cap_sec", "900.1234567"
         ; "turn.crash_persist_drain_interval_sec", "2.1234567"
         ; "sandbox.microvm_remove_timeout_sec", "180.1234567"
+        ; "bootstrap.startup_stall_sec", "240.1234567"
+        ; "session.max_age_sec", "3600.1234567"
+        ; "session.sse_grace_period_sec", "3600.1234567"
+        ; "voice_bridge.http_request_timeout_sec", "35.1234567"
+        ; "voice_bridge.audio_test_tone_timeout_sec", "2.1234567"
         ]
       in
       let registered = R.toml_settings |> List.filter_map (fun row ->
@@ -520,7 +525,16 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
       exact "crash record drain" 2.1234567
         (Env_config_keeper.KeeperPollIntervals.crash_persistence_drain_sec ());
       exact "microVM removal timeout" 180.1234567
-        (Env_config_sandbox.Runtime.microvm_remove_timeout_sec ())))
+        (Env_config_sandbox.Runtime.microvm_remove_timeout_sec ());
+      exact "startup watchdog limit" 240.1234567
+        (Env_config_runtime.Transport.startup_stall_sec ());
+      exact "session age" 3600.1234567 (Env_config_runtime.Session.max_age_seconds ());
+      exact "SSE grace period" 3600.1234567
+        (Env_config_runtime.Session.sse_grace_period_seconds ());
+      exact "voice request timeout" 35.1234567
+        (Env_config_runtime.Voice.http_request_timeout_sec ());
+      exact "test tone timeout" 2.1234567
+        (Env_config_runtime.Voice.audio_test_tone_timeout_sec ())))
 ;;
 
 (* RFC-0482 §3.2: a command that saves through the running server edits the

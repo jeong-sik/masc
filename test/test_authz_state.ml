@@ -2894,7 +2894,7 @@ let test_key_replacements () =
 ;;
 
 module Ps = Authz_permission_set_event
-module Pa = Authz_permission_set_attachment_event
+module Psa = Authz_permission_set_attachment_event
 module Pss = Authz_permission_set_state
 
 let read_only = id_of_string Authz_types.Permission_set_id.of_string "ps-1"
@@ -2922,7 +2922,7 @@ let permission_set_record ~by event =
 ;;
 
 let attachment_record ~by event =
-  match Pa.to_body event with
+  match Psa.to_body event with
   | Error _ -> Alcotest.fail "fixture attachment refused"
   | Ok body -> record_by ~author:(human by) K.Permission_set_attachment body
 ;;
@@ -2967,7 +2967,7 @@ let test_permission_sets () =
        (Ps.Created { permission_set_id = other_set; definition = read_only_definition }))
     (S.Permission_set (Pss.Name_taken { name = read_only_definition.Ps.name; holder = read_only }));
   let attach user_id =
-    attachment_record ~by:user (Pa.Attached { user_id; permission_set_id = read_only })
+    attachment_record ~by:user (Psa.Attached { user_id; permission_set_id = read_only })
   in
   refused_as "an Admin holds no set" state (attach bob) (S.Permission_set (Pss.Holder_is_an_admin bob));
   let state = applied_change "a Member holds it" state (attach carol) None in

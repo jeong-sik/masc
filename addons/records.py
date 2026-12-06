@@ -670,6 +670,10 @@ def holds_quote(record: dict, quote: str) -> bool:
 
 # -- Where reading goes next. ------------------------------------------------
 
+CURSOR_READS = frozenset({"read_records"})
+"""The request kinds last_cursor looks at: record pages and their refusals."""
+
+
 def last_cursor(grant: Grant, earlier: list[tuple[bool, list[Read] | Callable[[], list[Read]]]]) -> str | None:
     """Where the last earlier session that moves the cursor stopped reading
     this grant. [earlier] holds each earlier session's reads, oldest first,
@@ -943,12 +947,28 @@ class Pages:
             self._wholes[key] = cached
         return cached
 
-    def summaries(self, digests: list[str], grants: tuple[Grant, ...]) -> list[Read]:
+    def summaries(self, digests: list[str], grants: tuple[Grant, ...],
+                  kinds: frozenset[str] | None = None) -> list[Read]:
         """A session's reads, in the order kept, each with what the listing
-        keeps of its result. A piece belongs to the read in pieces it names."""
+        keeps of its result. A piece belongs to the read in pieces it names.
+
+        With [kinds], only the reads of those request kinds are made, and the
+        pieces of them. The others are looked at for their request alone and
+        never parsed or kept, so finding where reading stopped does not parse
+        a session's file reads (#57291)."""
         started: list[tuple[str, dict, Answer | Retained]] = []
         pieces: dict[str, list[tuple[str, Piece]]] = {}
+        wanted: set[str] = set()
         for digest in digests:
+            if kinds is not None:
+                request = self.blobs.read(digest)["request"]
+                if request["kind"] == "read_result":
+                    if request["original_request_id"] not in wanted:
+                        continue
+                elif request["kind"] not in kinds:
+                    continue
+                else:
+                    wanted.add(request["request_id"])
             request, result = self._read(digest, grants)
             match result:
                 case Piece():

@@ -119,6 +119,12 @@ class Flow:
         """The session's reads, each with what the listing keeps of its result."""
         return self._reads.summaries([event.digest for event in session.material], session.grants)
 
+    def _cursor_reads(self, session: l.Session) -> list[records.Read]:
+        """The session's record-page reads alone, which is all the start of a
+        later session needs from it. Its file reads are not parsed."""
+        return self._reads.summaries([event.digest for event in session.material], session.grants,
+                                     records.CURSOR_READS)
+
     def _next_read(self, session: l.Session, sessions: list[l.Session]) -> dict | None:
         def start(grant: l.Grant) -> dict:
             # The cursor moves with a session that was outlined (RFC §4.8).
@@ -126,7 +132,7 @@ class Flow:
             # reading is read again.
             position = next(i for i, other in enumerate(sessions) if other.session_id == session.session_id)
             after = records.last_cursor(grant, [(other.outlined is not None,
-                                                  lambda other=other: self._session_reads(other))
+                                                  lambda other=other: self._cursor_reads(other))
                                                 for other in sessions[:position]])
             return {"after": after} if after is not None else {"after": None, "since": session.since}
 

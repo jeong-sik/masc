@@ -613,9 +613,25 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context
     | [] -> max_int
     | window :: windows -> List.fold_left max window windows
   in
+  (* Set when every slot a request walks rests on a time its provider stated
+     (RFC curator §4.4): the pass stops instead of preparing every later
+     request only to pass the same resting slots, and the tick asks again. *)
+  let lane_rests = ref false in
+  let resting slot =
+    Option.is_some
+      (Runtime_candidate_standing.stated_until ~now:(Time_compat.now ())
+         ~quota_scope_of:Slots.quota_scope_of ~candidate_backpressure_of:Slots.candidate_backpressure_of
+         slot)
+  in
   let rec ask ledger pass =
     match Stdlib.Mutex.protect owner.mutex (fun () -> Narrowing.next owner.memory pass) with
     | None -> Ok ()
+    | Some (request : Narrowing.request)
+      when (match List.filter (fun slot -> List.mem (Slots.id slot) request.slots) slots with
+            | [] -> false
+            | walked -> List.for_all resting walked) ->
+      lane_rests := true;
+      Ok ()
     | Some (request : Narrowing.request) ->
       let pending =
         List.filter_map (fun fact -> Ledger.Fact_map.find_opt fact pending_of) request.facts
@@ -663,20 +679,24 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context
                Mcp_server_eio_resource.notify_world_memory_updated ();
                let* pass = decide (fun memory -> Narrowing.answered memory pass ~sent) in
                ask ledger pass)
-          | Ok (Exhausted { passed; standing = _ }) ->
+          | Ok (Exhausted { passed; standing }) ->
             (match heard ~word passed with
              | Error stopped -> Error (Walking, flow_detail stopped)
              | Ok said ->
                let* pass =
                  decide (fun memory -> Narrowing.unanswered memory pass ~sent ~heard:said)
                in
-               ask ledger pass)
+               (match standing with
+                | Exact_lane_walk.Every_slot_resting ->
+                  lane_rests := true;
+                  Ok ()
+                | Exact_lane_walk.Not_every_slot_resting -> ask ledger pass))
           | Ok (Stopped { slot = _; stop; passed = _ }) -> Error (Walking, stop_detail stop)))
   in
   match ask reconciliation.ledger pass with
   | Error (step, detail) -> Host_failed (step, detail)
   | Ok () ->
-    if Stdlib.Mutex.protect owner.mutex (fun () -> Narrowing.waiting owner.memory)
+    if !lane_rests || Stdlib.Mutex.protect owner.mutex (fun () -> Narrowing.waiting owner.memory)
     then Lane_silent
     else Drained
 ;;

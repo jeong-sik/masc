@@ -578,8 +578,11 @@ let test_narrowed_halves_wait_as_they_are () =
     commit_facts ~base_path ~keeper_id:"writer"
       [ "Fact one"; "Fact two"; "Fact three"; "Fact four" ];
     run_scene ~sw ~clock ~base_path ~config (fun () ->
+      check string "a resting lane ends the pass" "lane silent" (classification_end base_path);
       tick ~clock base_path;
-      check (list int) "the batch, its halves, then the halves again" [ 4; 2; 2; 2; 2 ]
+      check (list int)
+        "the batch and its first half; the 503 rests the lane, so the pass and the tick ask nothing after it"
+        [ 4; 2; 2 ]
         (List.map List.length (asked ()));
       check int "nothing is set aside" 0 (set_aside base_path)))
 ;;

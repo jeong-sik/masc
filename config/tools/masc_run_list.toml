@@ -5,7 +5,6 @@ plan_bytes (0 when no plan was written), created_at and updated_at; the plan \
 text is not in it. count is every run, shown the rows returned (at most \
 limit). Use it when starting a session to find abandoned work. masc_run_get \
 reads one run's plan; masc_run_init starts a new run."""
-additional_properties = false
 
 
 # Held back from the request until the model asks for it by name.

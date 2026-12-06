@@ -55,7 +55,6 @@ instead of re-claiming the old one."""
 [[params]]
 name = "contract"
 type = "object"
-additional_properties = false
 description = """
 What counts as done for this task, and what evidence shows it. Recorded at \
 creation and never rewritten. Omit it and the task carries no criteria."""

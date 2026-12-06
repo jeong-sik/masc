@@ -9,7 +9,6 @@ result_ready and reconciliation state/reason. A held non-ready cancellation repo
 status=unconfirmed; inspect detail and check this same handle after the reported backend or \
 authority issue is resolved. result_ready means a settled result, including cancellation or explicitly \
 unavailable outputs; inspect the outcome and artifacts separately."""
-additional_properties = false
 defer_loading = true
 
 [[params]]

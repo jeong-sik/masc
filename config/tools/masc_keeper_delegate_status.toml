@@ -13,7 +13,6 @@ reply for its exact outcome_ref, or an explicit unavailable reason. Queue \
 completion previews may be shortened. Read the full reply here before acting \
 on a shortened review; do not delegate again or relay it through Board merely \
 to retrieve the existing answer."""
-additional_properties = false
 
 
 # Held back from the request until the model asks for it by name.

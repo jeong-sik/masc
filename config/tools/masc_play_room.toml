@@ -6,7 +6,6 @@ Use a stable client_id for your participation. Only join renews presence for 60 
 say requires a new message_id; retry an uncertain send with exactly the same id and text to avoid duplicates.
 read returns the latest 100 messages; before=<oldest id> reads the preceding page. The room works even without a loaded machine.
 """
-additional_properties = false
 defer_loading = true
 
 [[params]]

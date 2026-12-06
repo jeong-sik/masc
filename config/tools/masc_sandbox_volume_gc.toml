@@ -5,7 +5,6 @@ build-only volumes of the keepers named in keepers that are still reclaim \
 candidates. Work volumes with a missing or empty claims marker are kept \
 because unrecorded owners may exist. The inventory does not fence concurrent \
 boots. Default is report only."""
-additional_properties = false
 defer_loading = true
 
 [[params]]

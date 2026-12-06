@@ -346,7 +346,10 @@ schema 밖 키는 그 경로가 검사에 쓰는 schema 로 가렸다. 선언의
    - 11-28 뒤로는 9일에 `head_limit` 5건이다. `-n`, `-C` 는 0건이다.
    - 그래서 3층은 셋을 만들지 않고 닫는다. 만들지는 소유자에게 다시 묻는다.
    - 6절에서 `limit` 읽기를 지울 때 40 을 둘 곳이 필요하다. `head_limit` 하나만 선언하면 기본값 40 이 `Grep.toml` 로 간다.
-2. 남는 `additional_properties = false` 210줄(파일 167개)을 지울지. 기본값이 닫힘이면 이 줄은 뜻이 없다. 지우려면 파일 167개를 한 번에 고치는 PR 이 하나 필요하다. 지운 뒤에는 loader 가 `false` 를 거절하게 해서 쓰는 방법을 하나로 둘 수 있다. 권하는 쪽은 지우는 것이다. 파일 수 규칙의 예외라 묻는다.
+2. 남는 `additional_properties = false` 210줄(파일 167개)을 지울지. 지우기로 정했다(12-06). 3층 다음 PR 하나가 지우고, loader 가 `false` 를 거절하게 한다.
+   - 210줄은 모두 flag 가 없어도 닫히는 자리에 있다. 맨 위 157줄, projection 11줄, `params` 를 적은 안쪽 object 33줄과 배열 원소 9줄이다. 지운 뒤 schema 는 검사에서 같은 답을 낸다.
+   - `params` 를 적은 안쪽 object 와 원소 42곳(도구 14개)은 JSON 키 순서만 바뀐다. 42곳 모두 flag 가 `params` 앞에 있었다. 지우면 `additionalProperties` 가 `properties` 뒤로 간다. 맨 위와 projection 은 순서를 `assemble_input_schema` 가 정하므로 바뀌지 않는다.
+   - `false` 는 네 자리 모두에서 거절한다. `params` 없는 안쪽 object 에서 `false` 는 빈 object 만 받는다. 쓰는 곳이 없어서 같이 거절한다.
 3. `Write` 의 `cwd`: 선언하기로 정했다(12-06). `Edit` 과 같은 `join_cwd_into_path` 로 경로에 붙인다 (`lib/keeper/keeper_tool_descriptor.ml:458-487`). 31일 44건이다.
 
 ## 14. 고르지 않은 길

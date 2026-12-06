@@ -12,7 +12,6 @@ the call then advances frames per key. Keys: up down left right space esc \
 return backspace trigger_a trigger_b shift ctrl graph select f1-f5 or one character. Games read input edges, so \
 a short hold (5 frames) is a press. Every edge is recorded in the ledger with \
 your name and the frame number. Frames are 1/60 s; at most 300 per key."""
-additional_properties = false
 
 defer_loading = true
 

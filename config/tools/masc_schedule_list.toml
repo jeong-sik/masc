@@ -13,7 +13,6 @@ name = "masc_schedule_list"
 description = """
 List schedule summary rows; masc_schedule_get reads one in full. Rows follow \
 schedule_id order: pass next_cursor as cursor, same filters, for the next page."""
-additional_properties = false
 
 [[params]]
 name = "owner"

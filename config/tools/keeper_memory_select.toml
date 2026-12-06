@@ -9,7 +9,6 @@ explicitly unresolved; no selected result is not proof that no relevant memory e
 witnesses remain in the private evaluation journal; results contain current facts and provenance counts.
 Requires typesafeai.workspace_memory_selection_enabled plus the enabled lane and an armed destination;
 Keeper exclusions apply. This tool does not change current ordinary memory or inject results automatically."""
-additional_properties = false
 
 [[params]]
 name = "purpose"

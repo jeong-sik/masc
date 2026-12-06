@@ -4,7 +4,6 @@ Return a workspace dashboard summary for the current project.
 
 The full view lists attention items, agents, keepers, tasks and messages.
 Set compact to true for a four-line count summary instead."""
-additional_properties = false
 
 defer_loading = true
 

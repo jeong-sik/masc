@@ -5,7 +5,6 @@ Exchange files with the host or pass a sandbox file to another Keeper.
 host_list lists files the host placed in your private to-keeper folder. from_host copies a listed name to your sandbox path. to_host copies your sandbox file to your private from-keeper folder. name defaults to the last part of path. A different file with the same host output name is preserved.
 
 export reads the file at path and returns {"artifact": "<sha256>"}. Put that string in masc_keeper_delegate artifacts or keeper_skill_validate artifact. materialize writes the bytes of artifact to path, replacing a different file there. The bytes never pass through the model."""
-additional_properties = false
 
 defer_loading = true
 

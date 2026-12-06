@@ -13,7 +13,6 @@ Pass the ids to keeper_surface_post attachment_ids \
 to post them on Discord; one audio id with as_voice_message=true becomes a \
 playable voice message. Source that does not parse is refused with \
 alphaTab's diagnostics (line and column of each error)."""
-additional_properties = false
 
 [[params]]
 name = "source"

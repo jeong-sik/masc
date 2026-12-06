@@ -12,8 +12,6 @@ inside the final returned line and next_offset intentionally skips that \
 line's unseen remainder rather than continuing byte-for-byte. Before Edit, \
 Read the target region so old_string matches current bytes."""
 
-additional_properties = false
-
 [[params]]
 name = "file_path"
 type = "string"

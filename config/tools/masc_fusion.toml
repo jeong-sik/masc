@@ -14,7 +14,6 @@ your files, tasks, or conversation, so phrase the prompt self-contained. Set \
 web_tools=true to let the panel and judge ground their answers with \
 web_search / web_fetch. Gated by runtime.toml [fusion] (disabled by \
 default)."""
-additional_properties = false
 
 # Held back from the request until the model asks for it by name.
 # 2026-08-25..08-31 across the fleet: called 5 times in 5 turns, 2653 bytes of

@@ -10,7 +10,6 @@ running, so a retry may be refused. A missing or inconsistent proof is refused \
 because an earlier review may still be active. drop and reopen \
 also leave verifying. Verifier verdicts are not accepted by this MCP tool. \
 pause/block suspend Goal progression and new verification work, preserving the prior live phase. resume/unblock restore it. Linked Tasks remain independent of pause and block. drop needs a note saying why. Terminal Goals must be reopened first."""
-additional_properties = false
 
 # Held back from the request until the model asks for it by name. Not
 # called once on 2026-08-29 or 2026-08-30 across the fleet.
@@ -45,7 +44,6 @@ description = "For request_complete: explicit board:<post_id>, fusion:<run_id> o
 [[params]]
 name = "expected_verification"
 type = "object"
-additional_properties = false
 description = "Bind a completion request to the displayed Goal phase, criterion and proof request. Omit request_id only when an executing Goal's observed verification is idle. The server rejects a changed phase, criterion or request. Evidence may be submitted with an executing Goal."
 [[params.params]]
 name = "phase"
@@ -63,7 +61,6 @@ type = "string"
 [[params]]
 name = "expected_workspace"
 type = "object"
-additional_properties = false
 description = "Optional canonical workspace paths observed by the caller. A mismatch refuses the transition before changing the Goal."
 [[params.params]]
 name = "base_path"

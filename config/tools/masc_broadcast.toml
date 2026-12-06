@@ -12,7 +12,6 @@ Usage rules:
 (e.g. starting/done/blocker).
 - Use to request help or review from another \
 agent."""
-additional_properties = false
 
 [[params]]
 name = "agent_name"
@@ -42,7 +41,6 @@ cache. Must be supplied together with task_cache_subject_agent."""
 
 [agent_core_projection]
 description = "Broadcast a message to all active agents. Use when sharing status updates, workspace signals, or requesting help from any available agent."
-additional_properties = false
 
 [[agent_core_projection.params]]
 name = "content"

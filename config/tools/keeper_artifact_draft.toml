@@ -28,7 +28,6 @@ publish renders the requested draft_revision to Markdown, publishes the next
 artifact revision, and records the new base_publication in the draft. If
 base_uncertain is returned, retrying the same publish call records the draft
 base idempotently without publishing a duplicate revision."""
-additional_properties = false
 
 [[params]]
 name = "action"
@@ -44,7 +43,6 @@ description = "find: whitespace-separated search terms; an empty string lists al
 [[params]]
 name = "cursor"
 type = "object"
-additional_properties = false
 description = "find: copy next_cursor from the previous result with the same query."
 [[params.params]]
 name = "after_id"
@@ -69,7 +67,6 @@ description = "open: publication revision used to seed the shared block draft."
 [[params]]
 name = "target"
 type = "object"
-additional_properties = false
 description = "read/edit/discuss/publish: exact target returned by open."
 [[params.params]]
 name = "artifact_id"
@@ -110,7 +107,6 @@ type = "array"
 description = "edit: non-empty list of typed block operations ({op: insert|update|move|delete, id, at?, body?})."
 [params.items]
 type = "object"
-additional_properties = false
 [[params.items.params]]
 name = "op"
 type = "string"
@@ -123,7 +119,6 @@ required = true
 [[params.items.params]]
 name = "at"
 type = "object"
-additional_properties = false
 description = "insert/move: placement {parent: block_id|null, after: block_id|null}."
 [[params.items.params.params]]
 name = "parent"
@@ -144,7 +139,6 @@ description = "edit: optional discussion thread UUIDv7 marked answered when this
 [[params]]
 name = "discussion_request"
 type = "object"
-additional_properties = false
 description = "discuss: stable UUIDv7 id plus a typed discussion command."
 [[params.params]]
 name = "id"
@@ -154,7 +148,6 @@ required = true
 name = "command"
 type = "object"
 required = true
-additional_properties = false
 [[params.params.params]]
 name = "kind"
 type = "string"
@@ -175,7 +168,6 @@ description = "comment: optional replacement Markdown text for the quoted span."
 [[params.params.params]]
 name = "anchor"
 type = "object"
-additional_properties = false
 description = "comment: block-local quote anchor {block, quote, prefix?, suffix?}."
 [[params.params.params.params]]
 name = "block"

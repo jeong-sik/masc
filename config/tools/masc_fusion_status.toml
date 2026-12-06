@@ -12,7 +12,6 @@ Wait for the completion wake instead of polling. Once it arrives, use this tool
 to inspect the full evidence before attributing panel positions or recording your
 own choice with masc_fusion_decision. Unavailable evidence is reported explicitly;
 it is not a finding that the post expired. Read-only."""
-additional_properties = false
 
 # Held back from the request until the model asks for it by name.
 # 2026-08-25..08-31 across the fleet: called 16 times in 11 turns, 907 bytes of

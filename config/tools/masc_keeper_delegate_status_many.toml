@@ -7,7 +7,6 @@ lists one entry per element in the order given: data holds what \
 masc_keeper_delegate_status returns for that operation, error holds the error \
 it would return. An operation that cannot be read does not stop the others. \
 A malformed element rejects the whole call and names its index."""
-additional_properties = false
 
 # Held back from the request until the model asks for it by name, as
 # masc_keeper_delegate_status is. A Keeper reads several operations at once
@@ -27,7 +26,6 @@ description = "The operations to read, each as a target and an operation_id."
 
 [params.items]
 type = "object"
-additional_properties = false
 
 [[params.items.params]]
 name = "target"

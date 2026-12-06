@@ -391,10 +391,10 @@ let keeper_arguments fixture (schema : Masc_domain.tool_schema) =
           ("text", `String "tool matrix memo");
         ]
   | "masc_board_post" ->
-      (* The keeper projection in config/tools/masc_board_post.toml sets
-         additional_properties = false and does not list visibility, so a
-         keeper caller sending it is rejected before the handler runs. The
-         general projection has the field; this matrix calls as a keeper. *)
+      (* The keeper projection in config/tools/masc_board_post.toml is
+         closed and does not list visibility, so a keeper caller sending it
+         is rejected before the handler runs. The general projection has the
+         field; this matrix calls as a keeper. *)
       `Assoc
         [
           ("title", `String "Keeper Tool Matrix");

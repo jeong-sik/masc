@@ -3,7 +3,6 @@ description = """
 Statically validate the proposed SKILL.md bytes in an exported artifact. Pass \
 its artifact sha256 and the proposed package directory name. The verdict \
 includes the digest of the bytes it checked."""
-additional_properties = false
 # 2026-09-24 측정: agent-core 레인 요청 5,047건(09-23)이 이 정의
 # 707 B 를 매번 실었고, 09-17~23 7일간 이 도구를 부른 서로 다른
 # Keeper 턴은 7개다. 지연의 손익은 호출 수가 아니라 필요했던 턴 수로

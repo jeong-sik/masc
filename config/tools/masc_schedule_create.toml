@@ -18,7 +18,6 @@ no-delivery policy. A due time before the current second is refused with \
 error_kind due_already_past. You are recorded as the requester and the \
 scheduler.
 A Lane action is scheduled with masc_schedule_lane_act_create."""
-additional_properties = false
 
 # Held back from the request until the model asks for it by name.
 # 2026-08-25..08-31 across the fleet: called 244 times in 43 turns, 4093 bytes of

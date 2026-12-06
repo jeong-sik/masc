@@ -9,7 +9,6 @@ masc_msx_meta (include_inventory=true) and pass one of its names as cart. Runs \
 the boot ahead 45 frames so the first screen is the BIOS logo; a cartridge game \
 reaches its own title after roughly 300 more frames (masc_msx_step). Returns the \
 same observation as masc_msx_screen."""
-additional_properties = false
 
 # Called once per game session; the schema would otherwise ride every request.
 defer_loading = true

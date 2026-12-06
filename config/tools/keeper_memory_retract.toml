@@ -7,7 +7,6 @@ memory write or source='current' search and give the concrete reason. The \
 atomic commit also removes unsupported derived facts and journals the reason \
 and support invalidations. This Keeper tool removes one fact; operator batch \
 cleanup is a separate Admin HTTP boundary with snapshot revision+SHA-256 CAS."""
-additional_properties = false
 
 
 # Held back from the request until the model asks for it by name.

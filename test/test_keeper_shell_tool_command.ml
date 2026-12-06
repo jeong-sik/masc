@@ -198,7 +198,7 @@ let () =
   let toml ~name ~shell =
     Printf.sprintf
       "name = %S\ndescription = \"A tool with a shell form.\"\n\
-       additional_properties = false\nshell_command = %S\n"
+       shell_command = %S\n"
       name shell
   in
   let contains haystack needle =

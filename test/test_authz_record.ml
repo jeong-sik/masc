@@ -50,6 +50,8 @@ let writers_of =
     ; Operator_keeper, [ "local operator"; "authenticated human" ]
     ; Player_credential, [ "local operator"; "authenticated human" ]
     ; Purge, authenticated @ [ "system maintenance" ]
+    ; Permission_set, [ "authenticated human" ]
+    ; Permission_set_attachment, [ "authenticated human" ]
     ]
 ;;
 
@@ -90,6 +92,8 @@ let ordinal = function
   | R.Kind.Purge -> 20
   | R.Kind.Operator_keeper -> 21
   | R.Kind.Player_credential -> 22
+  | R.Kind.Permission_set -> 23
+  | R.Kind.Permission_set_attachment -> 24
 ;;
 
 let kinds_are_all_listed () =
@@ -423,6 +427,8 @@ let kind_labels_are_the_names_on_disk () =
     ; "keeper"
     ; "operator_keeper"
     ; "purge"
+    ; "permission_set"
+    ; "permission_set_attachment"
     ]
     (List.map R.Kind.to_string R.Kind.all)
 ;;

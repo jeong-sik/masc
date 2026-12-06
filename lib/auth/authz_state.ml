@@ -30,6 +30,7 @@ type t =
   ; runtimes : Authz_runtime_state.t
   ; keepers : Authz_keeper_state.t
   ; purges : Authz_purge_state.t
+  ; permission_sets : Authz_permission_set_state.t
   ; revocation_pending : held list
   ; latest_at_ms : int option
   }
@@ -47,6 +48,7 @@ let empty =
   ; runtimes = Authz_runtime_state.empty
   ; keepers = Authz_keeper_state.empty
   ; purges = Authz_purge_state.empty
+  ; permission_sets = Authz_permission_set_state.empty
   ; revocation_pending = []
   ; latest_at_ms = None
   }
@@ -197,6 +199,9 @@ type refusal =
   | Keeper of Authz_keeper_state.refusal
   | Purge_unreadable of Authz_purge_event.error
   | Purge of Authz_purge_state.refusal
+  | Permission_set_unreadable of Authz_permission_set_event.error
+  | Permission_set_attachment_unreadable of Authz_permission_set_attachment_event.error
+  | Permission_set of Authz_permission_set_state.refusal
 
 let refusal_to_string = function
   | Before_bootstrap kind ->
@@ -290,6 +295,12 @@ let refusal_to_string = function
   | Purge_unreadable error ->
     "the purge record cannot be read: " ^ Authz_purge_event.error_to_string error
   | Purge refusal -> Authz_purge_state.refusal_to_string refusal
+  | Permission_set_unreadable error ->
+    "the permission set record cannot be read: " ^ Authz_permission_set_event.error_to_string error
+  | Permission_set_attachment_unreadable error ->
+    "the permission set attachment record cannot be read: "
+    ^ Authz_permission_set_attachment_event.error_to_string error
+  | Permission_set refusal -> Authz_permission_set_state.refusal_to_string refusal
 ;;
 
 type applied =
@@ -491,10 +502,18 @@ let principal_event state (record : R.t) =
      with
      | Error refusal -> Error (Principal_event refusal)
      | Ok principals ->
-       let subject =
-         Authz_records.Subject.Principal
-           (Authz_types.Principal.Human (Authz_principal_event.user_id event))
+       let user_id = Authz_principal_event.user_id event in
+       (* A deleted principal holds no permission set any more (RFC
+          a-person-is-narrowed-inside-their-role 2.4): no detachment is
+          written, and the same id never joins again. *)
+       let permission_sets =
+         match event with
+         | Authz_principal_event.Deleted _ ->
+           Authz_permission_set_state.forget_holder state.permission_sets user_id
+         | Authz_principal_event.Disabled _ | Authz_principal_event.Enabled _ ->
+           state.permission_sets
        in
+       let subject = Authz_records.Subject.Principal (Authz_types.Principal.Human user_id) in
        let change authz_event = Some (Authz_external_store.Change.Authz { event = authz_event; subject }) in
        let high_water =
          match event with
@@ -502,7 +521,7 @@ let principal_event state (record : R.t) =
          | Authz_principal_event.Deleted _ -> change Authz_external_store.Change.Delete
          | Authz_principal_event.Enabled _ -> None
        in
-       Ok { state = { state with principals }; high_water })
+       Ok { state = { state with principals; permission_sets }; high_water })
 ;;
 
 (* Who let in what a subject is about: the local operator, which is not an
@@ -854,6 +873,56 @@ let purge state (record : R.t) =
        Ok { state = { state with purges }; high_water })
 ;;
 
+(* What the principal records say of a person who would hold a permission
+   set. A deleted principal is not found. *)
+let candidate state user_id : Authz_permission_set_state.candidate =
+  let principals = state.principals in
+  match Authz_principal_state.find principals user_id with
+  | None -> Authz_permission_set_state.Absent
+  | Some (_ : Authz_principal_state.principal) ->
+    if Authz_principal_state.has_admin_assignment principals user_id
+    then Authz_permission_set_state.Admin
+    else if Authz_principal_state.has_player_assignment principals user_id
+    then Authz_permission_set_state.Player
+    else Authz_permission_set_state.Member
+;;
+
+(* A permission set and its attachments decide no request yet (RFC
+   a-person-is-narrowed-inside-their-role, L2), so neither record takes an
+   intent. The layer that narrows a person by their set decides whether an
+   attachment or a narrower revision is a reduction (design 8.1). *)
+let permission_set state (record : R.t) =
+  match Authz_permission_set_event.of_body record.R.body with
+  | Error error -> Error (Permission_set_unreadable error)
+  | Ok event ->
+    (match
+       Authz_permission_set_state.apply_set
+         state.permission_sets
+         ~author:record.R.author
+         ~at_ms:record.R.at_ms
+         ~is_admin:(Authz_principal_state.is_admin state.principals)
+         event
+     with
+     | Error refusal -> Error (Permission_set refusal)
+     | Ok permission_sets -> Ok { state = { state with permission_sets }; high_water = None })
+;;
+
+let permission_set_attachment state (record : R.t) =
+  match Authz_permission_set_attachment_event.of_body record.R.body with
+  | Error error -> Error (Permission_set_attachment_unreadable error)
+  | Ok event ->
+    (match
+       Authz_permission_set_state.apply_attachment
+         state.permission_sets
+         ~author:record.R.author
+         ~is_admin:(Authz_principal_state.is_admin state.principals)
+         ~candidate:(candidate state)
+         event
+     with
+     | Error refusal -> Error (Permission_set refusal)
+     | Ok permission_sets -> Ok { state = { state with permission_sets }; high_water = None })
+;;
+
 (* Every kind but a mode event is matched with the mode, so the branch of a
    kind says what a record of it means before the bootstrap, and a layer gets
    the workspace of the bootstrap only from a branch that has one. *)
@@ -890,6 +959,11 @@ let read state (record : R.t) =
   | ((K.Keeper | K.Operator_keeper) as kind), Authz_mode_state.Off _ -> Error (Accounts_off kind)
   | K.Purge, Authz_mode_state.Multi_account _ -> purge state record
   | K.Purge, Authz_mode_state.Off _ -> Error (Accounts_off K.Purge)
+  | K.Permission_set, Authz_mode_state.Multi_account _ -> permission_set state record
+  | K.Permission_set_attachment, Authz_mode_state.Multi_account _ ->
+    permission_set_attachment state record
+  | ((K.Permission_set | K.Permission_set_attachment) as kind), Authz_mode_state.Off _ ->
+    Error (Accounts_off kind)
   | ( ( K.Runtime_grant
       | K.Delegate_policy
       | K.Principal
@@ -911,7 +985,9 @@ let read state (record : R.t) =
       | K.Runtime
       | K.Keeper
       | K.Operator_keeper
-      | K.Purge ) as kind )
+      | K.Purge
+      | K.Permission_set
+      | K.Permission_set_attachment ) as kind )
     , Authz_mode_state.Not_bootstrapped -> Error (Before_bootstrap kind)
   | ( ( K.Runtime_grant
       | K.Delegate_policy
@@ -1018,5 +1094,7 @@ let closed_by (record : R.t) =
   | K.Runtime
   | K.Keeper
   | K.Operator_keeper
-  | K.Purge -> record.R.closes
+  | K.Purge
+  | K.Permission_set
+  | K.Permission_set_attachment -> record.R.closes
 ;;

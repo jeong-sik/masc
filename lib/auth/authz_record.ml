@@ -51,6 +51,8 @@ module Kind = struct
     | Keeper
     | Operator_keeper
     | Purge
+    | Permission_set
+    | Permission_set_attachment
 
   let all =
     [ Runtime_grant
@@ -76,6 +78,8 @@ module Kind = struct
     ; Keeper
     ; Operator_keeper
     ; Purge
+    ; Permission_set
+    ; Permission_set_attachment
     ]
   ;;
 
@@ -103,6 +107,8 @@ module Kind = struct
     | Keeper -> "keeper"
     | Operator_keeper -> "operator_keeper"
     | Purge -> "purge"
+    | Permission_set -> "permission_set"
+    | Permission_set_attachment -> "permission_set_attachment"
   ;;
 
   let of_string label = List.find_opt (fun kind -> String.equal (to_string kind) label) all
@@ -153,10 +159,11 @@ let writers : Kind.t -> writer list = function
     [ Host_operator; Authenticated_principal ]
   | Kind.Invite -> [ Host_operator; Authenticated_principal ]
   | Kind.Purge -> [ Authenticated_principal; Maintenance ]
+  | Kind.Permission_set | Kind.Permission_set_attachment -> [ Authenticated_principal ]
 ;;
 
-(* A Service principal never writes an operator Keeper or guest Player
-   credential record. [writers] names kinds of author and cannot
+(* A Service principal never writes an operator Keeper, a guest Player
+   credential, or a permission set record. [writers] names kinds of author and cannot
    tell a Human from a Service, so those exclusions are listed here. *)
 let service_author = function
   | Author.Authenticated (Principal.Human _) -> false
@@ -167,7 +174,11 @@ let service_author = function
 ;;
 
 let human_only_kinds =
-  [ Kind.Operator_keeper; Kind.Player_credential ]
+  [ Kind.Operator_keeper
+  ; Kind.Player_credential
+  ; Kind.Permission_set
+  ; Kind.Permission_set_attachment
+  ]
 ;;
 
 let admits kind author =

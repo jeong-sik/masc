@@ -5451,6 +5451,7 @@
 (include stanzas/test_authz_credential_token.inc)
 (include stanzas/test_authz_scope_body.inc)
 (include stanzas/test_authz_pat_event.inc)
+(include stanzas/test_authz_permission_set_event.inc)
 (include stanzas/test_authz_service_credential_event.inc)
 (include stanzas/test_authz_credential_auth.inc)
 (include stanzas/test_auth_gate.inc)

@@ -2429,6 +2429,23 @@ let native_cwd_of_posture ~base_path ~keeper_name ~required_native_posture nativ
     |> Result.map_error (config_error ~field:"acp.native_workspace")
 ;;
 
+(* Antigravity advertises built-in host tools whose calls MASC rejects under
+   [Native_none] isolation. Carry operator-managed posture guidance through
+   [Prompt_registry] (matching [keeper.codex.native_read]) so the model routes
+   commands and workspace access through MASC MCP tools instead of treating
+   host policy refusals as operator denial. *)
+let native_posture_note ~driver = function
+  | Runtime_native_tools.Native_none when Acp.equal_driver driver Acp.Antigravity ->
+    Prompt_registry.render_prompt_template Prompt_names.keeper_antigravity_native_none []
+    |> Result.map (fun note ->
+      match String.trim note with
+      | "" -> []
+      | trimmed -> [ trimmed ])
+  | Runtime_native_tools.Native_none
+  | Runtime_native_tools.Native_read
+  | Runtime_native_tools.Native_full -> Ok []
+;;
+
 let run_without_lifecycle
       ~continuation_channel
       ~on_guidance_prepared
@@ -2551,6 +2568,12 @@ let run_without_lifecycle
   let* native_cwd =
     native_cwd_of_posture ~base_path ~keeper_name ~required_native_posture native_posture
   in
+  let* posture_notes =
+    native_posture_note ~driver:config.driver native_posture
+    |> Result.map_error
+         (Keeper_internal_error.guidance_preparation_unavailable
+            ~field:Prompt_names.keeper_antigravity_native_none)
+  in
   let* () = on_guidance_prepared () in
   let* () =
     match official_client_continuation with
@@ -2626,7 +2649,7 @@ let run_without_lifecycle
   let system_guard =
     Host.canonical_system_guard
       ~raw_system_prompt:prepared.system_prompt
-      ~static_notes:[]
+      ~static_notes:posture_notes
       ~composed_context:prepared.composed_context
   in
   let snapshot_sha256 =
@@ -2634,6 +2657,18 @@ let run_without_lifecycle
       ~system_prompt:system_guard.guard_system_prompt
       ~messages:snapshot_messages
       ~rest:system_guard.guard_rest
+  in
+  let prepared =
+    match posture_notes with
+    | [] -> prepared
+    | notes ->
+      let system_prompt =
+        (prepared.Host.system_prompt :: notes)
+        |> List.filter (fun piece -> String.trim piece <> "")
+        |> String.concat "\n\n"
+        |> String.trim
+      in
+      { prepared with Host.system_prompt }
   in
   let* claim_plan =
     match official_client_continuation with
@@ -4552,6 +4587,8 @@ module For_testing = struct
     let turn_slot_mutex = Stdlib.Mutex.create () in
     start_mcp_bridge ~driver ~keeper_name ~sw ~env ~pinned_tool_specs ~turn_slot ~turn_slot_mutex
   ;;
+
+  let native_posture_note = native_posture_note
 
   let run_serialized_turn = run_serialized_turn
 

@@ -173,6 +173,7 @@ val keeper_context_librarian_unavailable : string
 val keeper_context_librarian_recall : string
 val keeper_context_librarian_preview : string
 val keeper_codex_native_read : string
+val keeper_antigravity_native_none : string
 val keeper_official_client_resume : string
 val eval_calibration_few_shot : string
 val eval_calibration_few_shot_example : string

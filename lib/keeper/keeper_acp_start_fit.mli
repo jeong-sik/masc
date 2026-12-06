@@ -35,7 +35,11 @@ val fit
   -> compose_within:(history_budget:int -> ('a * measure, 'e within_error) result)
   -> ('a, 'e failure) result
 (** [compose_whole] composes the message with the range the window rule
-    chose. When it is over [max_bytes] by [n] bytes, [compose_within] composes
-    it again with a history budget [n] bytes below the history it carried,
-    and so on from each message composed. The budget falls with every step
-    and stops at zero, so the walk ends. *)
+    chose. When it is over [max_bytes], [fit] searches budgets in an open
+    integer bracket [(low, high)] starting at [(-1, max 1 history_bytes)]:
+    it tries the linear step [n] bytes below the history carried when that
+    falls inside [(low, high)], and bisects the bracket otherwise so framing
+    overshoot or [Budget_refused] at small budgets still probes intermediate
+    budgets. Each [Budget_refused] raises [low] and each over-limit message
+    lowers [high], so the bracket strictly narrows until a message fits or
+    [low + 1 >= high]. *)

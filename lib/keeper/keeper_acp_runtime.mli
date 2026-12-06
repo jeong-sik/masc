@@ -373,6 +373,11 @@ module For_testing : sig
     -> pinned_tool_specs:Yojson.Safe.t list
     -> Runtime_official_client_mcp_http.t
 
+  val native_posture_note
+    :  driver:Runtime_acp_client.driver
+    -> Runtime_native_tools.posture
+    -> (string list, string) result
+
   val run_serialized_turn
     :  mutex:Eio.Mutex.t
     -> on_holder_exception:(unit -> unit)

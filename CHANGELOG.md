@@ -1,5 +1,46 @@
 ## [Unreleased]
 
+## [0.83.48] - 2026-12-06
+
+### Added
+
+- Enforce attached permission-set narrowing across HTTP Gate, MCP tool dispatch (HTTP and stdio), multi-account bindings, Operator/Person Keeper access, and Play Room, and surface permission-set status and `outside_permission_set` tool answers in `/api/v1/auth/members/<id>/access` and the Account Members panel (#57547).
+- Enforce attached permission-set runtime and effect scope narrowing inside `Authz_decision` and `Authz_keeper_turn`, and attribute scope denials (`Runtime_out_of_scope`, `Channel_out_of_scope`, `Effects_out_of_scope`) to the cutting sources (#57548).
+
+### Changed
+
+- A tool declaration under `config/tools` now refuses arguments it does not name unless it sets `additional_properties = true`. The default closes the top level (also a declaration with no `params`), each of `[keeper_projection]` and `[agent_core_projection]`, and every nested object or array element that declares `params`; a nested object or element without `params` stays unconstrained. A caller that sends an undeclared key, such as a `Write` call with `mode`, now gets a refusal instead of a call that succeeds with the key ignored: at the top level the refusal names the accepted fields, inside a nested object it names the fields that object declares, and a declaration with no `params` refuses any argument. The undeclared aliases `sort` (`masc_board_list`), `judgement` (`masc_board_post`) and `user` (`masc_board_reaction`) are refused the same way; send `sort_by`, `judgment` and `user_id`. A Keeper that sends a Board identity field the server fills in is refused the same way (#57546).
+
+### Fixed
+
+- Keeper `Write` declares `cwd` and joins a relative `file_path` onto it, so it writes the file `Read` and `Edit` resolve for the same arguments; before, `cwd` was ignored and the file was written under the workspace root (#57529).
+- Keeper Identity OAuth now uses the admitted request authority for local loopback requests instead of forcing `MASC_HTTP_BASE_URL`, adds `callback = "https"` for HTTPS-only providers (`slack`, `calendly`), and displays per-provider callback URLs and problems in the Dashboard app-setup drawers (#57539).
+- Two audio events of a Cubase project joined by a crossfade both sound
+  where they overlap. `music_read_waveform` adds their peaks and RMS
+  there as if the two moved together, the most a mixdown gives, and
+  marks the column `crossfade`; a crossfade Cubase has not been checked
+  for (a muted event in it, a third crossfaded event, or another event
+  between the two) is unread. `music_read_events` gives
+  `crossfade_from` (#57541).
+- A workspace memory curator pass ends as silent once every slot it walks rests, instead of preparing every later batch of the backlog only to pass the same resting slots, and it does not prepare a request whose slots all rest on a time their provider stated; the tick asks again (#57542).
+- `scripts/install-alphatex.sh` and `scripts/install-music-studio-lane.py` now refresh existing workspace-managed `music-studio` declarations automatically on companion updates (`--update-existing` / `--write`), and Dashboard keeps the **Work → Music** tab visible when the companion is installed while surfacing revision-mismatch diagnostics on the `music-studio` Add-ons card (#57545).
+- A fresh Antigravity ACP session now fits its opening message under the 191,579 bytes agy keeps whole. The start used to carry the range another lane had sent, often over that size, so every fresh agy start was refused before dispatch and the next turn tried again; the candidate never served the Keepers that list it. The start now drops the oldest history until the message fits, and is refused, before `session/new`, only when it is over without that history (#57550).
+- Declutter the Dashboard TopBar by abbreviating opaque hex principal IDs, hiding redundant default workspace labels and healthy provenance text, unifying control heights to 30px, and moving the Lane Add-on bar below the header so Runtime subtabs never overflow (#57556).
+- Fold unmeasured Pulse runtime tiles behind a collapsed disclosure, prevent narrow digest card header wrapping, and tighten Runtime Quotas surface headers (#57557).
+- Restore hidden Keepers Config category tabs, align Keeper Chat toolbar controls and labels, layer Add-on rack SVG cables behind cards when unlit, and abbreviate raw UUIDs and host directory paths with full tooltips (#57558).
+- `Pages.summaries` 가 kinds 필터링을 하려고 모든 page 파일을 `Blobs.read` 로 통째로 읽던 것을, 파일 앞부분에서 request 만 꺼내는 `Blobs.peek_request` 로 바꿔서 커서를 찾을 때 file 읽기 page 의 본문을 열지 않아요. operator-quiz 0.2.6 / operator-lesson 0.1.6 이미지와 가이드 태그를 갱신해요 (#57560).
+
+### Documentation
+
+- RFC a-refused-request-commits-no-summary-until-its-resend-is-accepted: a compaction summary made while answering a refusal rides on the resend but is committed only when that resend is accepted or refused for size, and is dropped with the restored front otherwise (#57364, #57445). (#57445)
+
+### Internal
+
+- Full-mode test runs keep libraries, module objects and the test executables a dune file names between shards, and remove only the other test executables; dune 3.23 and later trust the digests in `_build/.db` over the disk, so removing `_build/default/test` made every shard after the first fail to compile (#57543).
+- 서버 상태 직교 합성 FSM(`Lifecycle × LazyTaskQueue × Readiness`)과 `ServerState` 안전성·유한 종료 도달 성질을 Rocq(`proofs/server_state_product/ServerStateProductLaws.v`, 닫힌 정리 15개)으로 증명하고, 제로-의존성 OCaml 모듈 `lib/server_state_product_laws/`로 추출합니다 (#57552).
+- `Server_state_product`의 전이·교차 차원 불변식·`derive_phase`를 Rocq 추출 `Server_state_product_laws`로 위임하고, 중복된 `specs/server-state/ServerState.{tla,cfg,-buggy.cfg}` 디렉터리 전체를 제거합니다 (#57553).
+- `ChatOperationReducerLaws.v`(2-Keeper / 3-연산 fleet, 15 → 17)와 `KeeperHeartbeatLaws.v`(무한 `nat` 이벤트 큐 및 무한 fleet 싱글 플라이트, 15 → 19)에 Rocq 증명을 추가하고, 중복된 TLA+ 명세 3종(`KeeperOwnerOperation`, `KeeperEventQueue`, `KeeperTurnSingleFlight`) 9개 파일을 제거합니다 (#57554).
+
 ## [0.83.47] - 2026-12-06
 
 ### Internal

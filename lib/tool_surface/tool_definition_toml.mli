@@ -125,7 +125,7 @@ val load
 
     Accepted top-level keys: [name], [description] (non-empty),
     [title] (non-empty when present), [identity_fields] (string list, [None] when absent),
-    [additional_properties] (bool),
+    [additional_properties] ([true] only),
     [[params]], [keeper_projection]
     (a table of [description] / [additional_properties] / [[params]]),
     [agent_core_projection] (the same table grammar), [defer_loading]
@@ -153,13 +153,15 @@ val load
     [additional_properties] defaults to closed: a declaration that omits it
     emits [additionalProperties: false], so a call that carries a key the
     declaration does not name is refused. [true] admits undeclared keys on
-    that one object and does not carry over to another. The default applies
+    that one object and does not carry over to another. [false] is an
+    [Error] wherever it appears: an object is closed by declaring [params]
+    and leaving the flag out. The default applies
     to the top level (also with no [[params]]), to each of [keeper_projection]
     and [agent_core_projection] (a projection does not inherit the top-level
     value), and to a nested object or an array element that declares
     [params]. A nested object or element with no [params] emits nothing unless
     [additional_properties] says so. At the top level and in a projection the
-    value must be a bool; a nested object or array element may also give a
+    value must be [true]; a nested object or array element may instead give a
     table naming the type an undeclared key's value must have.
 
     A parameter may declare [one_of] instead of [type], as a non-empty array

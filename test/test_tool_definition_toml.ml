@@ -220,7 +220,6 @@ let full_feature_toml =
 description = """
 Vote on one existing board post by exact post_id to signal agreement or \
 quality. Use after the post_id is visible."""
-additional_properties = false
 
 [[params]]
 name = "post_id"
@@ -461,7 +460,6 @@ description = "Exact board post ID."
 
 [keeper_projection]
 description = "Vote on one existing board post by exact post_id."
-additional_properties = false
 
 [[keeper_projection.params]]
 name = "post_id"
@@ -520,7 +518,7 @@ let test_keeper_projection_round_trip () =
 let test_keeper_projection_rejections () =
   check_rejects ~name:"t"
     ~contents:
-      (minimal "t" ^ "[keeper_projection]\nadditional_properties = false\n")
+      (minimal "t" ^ "[keeper_projection]\nadditional_properties = true\n")
     "keeper_projection is missing the required key \"description\"";
   check_rejects ~name:"t"
     ~contents:
@@ -541,7 +539,6 @@ description = "Batch canonical."
 
 [agent_core_projection]
 description = "Batch for agent core."
-additional_properties = false
 
 [[agent_core_projection.params]]
 name = "tasks"
@@ -552,7 +549,6 @@ min_items = 1
 
 [agent_core_projection.params.items]
 type = "object"
-additional_properties = false
 
 [[agent_core_projection.params.items.params]]
 name = "title"
@@ -595,7 +591,6 @@ let test_agent_core_projection_round_trip () =
                       ; ( "items"
                         , `Assoc
                             [ "type", `String "object"
-                            ; "additionalProperties", `Bool false
                             ; ( "properties"
                               , `Assoc
                                   [ ( "title"
@@ -604,6 +599,7 @@ let test_agent_core_projection_round_trip () =
                                         ; "description", `String "Task title"
                                         ] )
                                   ] )
+                            ; "additionalProperties", `Bool false
                             ; "required", `List [ `String "title" ]
                             ] )
                       ] )
@@ -617,7 +613,7 @@ let test_agent_core_projection_round_trip () =
 let test_agent_core_projection_rejections () =
   check_rejects
     ~name:"t"
-    ~contents:(minimal "t" ^ "[agent_core_projection]\nadditional_properties = false\n")
+    ~contents:(minimal "t" ^ "[agent_core_projection]\nadditional_properties = true\n")
     "agent_core_projection is missing the required key \"description\"";
   check_rejects
     ~name:"t"
@@ -1014,7 +1010,6 @@ let test_an_object_parameter_declares_its_own_params () =
       ~contents:
         (minimal "t"
          ^ "[[params]]\nname = \"contract\"\ntype = \"object\"\n\
-            additional_properties = false\n\
             [[params.params]]\nname = \"strict\"\ntype = \"boolean\"\n\
             [[params.params]]\nname = \"items_list\"\ntype = \"array\"\n\
             [params.params.items]\ntype = \"string\"\n")
@@ -1172,7 +1167,8 @@ let test_additional_properties_may_be_a_schema () =
 (* An object that declares [params] refuses a key it does not name, unless its
    declaration says [additional_properties = true]. The flag is read on each
    object by itself: a projection does not take the tool's value, and a nested
-   object does not take its parent's. *)
+   object does not take its parent's. [false] is refused wherever it appears,
+   so a closed object is written one way: without the flag. *)
 let additional_properties_of (json : Yojson.Safe.t) = member json "additionalProperties"
 
 let projection_of ~name ~contents pick =
@@ -1196,7 +1192,8 @@ let test_a_top_level_without_the_flag_is_closed () =
     additional_properties_of schema.Masc_domain.input_schema
   in
   check bool "no flag closes the schema" true (top None = Some (`Bool false));
-  check bool "false closes the schema" true (top (Some false) = Some (`Bool false));
+  check_rejects ~name:"t" ~contents:(minimal "t" ^ declared (Some false))
+    "additional_properties = false is refused";
   check bool "true opens the schema" true (top (Some true) = Some (`Bool true));
   (* A schema with no fields says so too: a tool that takes no arguments
      refuses any. *)
@@ -1253,7 +1250,13 @@ let test_a_projection_without_the_flag_is_closed () =
       (minimal "t"
        ^ "[keeper_projection]\ndescription = \"d.\"\n\
           additional_properties = { type = \"string\" }\n")
-    "keeper_projection.additional_properties must be a boolean"
+    "keeper_projection.additional_properties must be a boolean";
+  check_rejects ~name:"t"
+    ~contents:(contents ~top:None ~keeper:(Some false) ~agent_core:None)
+    "keeper_projection.additional_properties = false is refused";
+  check_rejects ~name:"t"
+    ~contents:(contents ~top:None ~keeper:None ~agent_core:(Some false))
+    "agent_core_projection.additional_properties = false is refused"
 ;;
 
 let test_a_nested_object_with_params_is_closed () =
@@ -1271,7 +1274,13 @@ let test_a_nested_object_with_params_is_closed () =
     additional_properties_of (property schema [ "contract" ])
   in
   check bool "no flag closes the nested object" true (nested None = Some (`Bool false));
-  check bool "false closes the nested object" true (nested (Some false) = Some (`Bool false));
+  check_rejects ~name:"t"
+    ~contents:
+      (minimal "t"
+       ^ "[[params]]\nname = \"contract\"\ntype = \"object\"\n\
+          additional_properties = false\n\
+          [[params.params]]\nname = \"strict\"\ntype = \"boolean\"\n")
+    "(contract).additional_properties = false is refused";
   check bool "true opens the nested object" true (nested (Some true) = Some (`Bool true));
   (* The nested object's flag is its own: the tool's [true] does not reach it. *)
   let schema =
@@ -1300,7 +1309,14 @@ let test_a_nested_object_without_params_stays_unconstrained () =
     additional_properties_of (property schema [ "meta" ])
   in
   check bool "no flag emits nothing" true (nested None = None);
-  check bool "true is emitted" true (nested (Some true) = Some (`Bool true))
+  check bool "true is emitted" true (nested (Some true) = Some (`Bool true));
+  (* With no [params] there is no field list to close around: [false] would
+     admit only an empty object, so it is refused like everywhere else. *)
+  check_rejects ~name:"t"
+    ~contents:
+      (minimal "t"
+       ^ "[[params]]\nname = \"meta\"\ntype = \"object\"\nadditional_properties = false\n")
+    "(meta).additional_properties = false is refused"
 ;;
 
 let test_an_array_element_follows_the_same_rule () =
@@ -1329,7 +1345,14 @@ let test_an_array_element_follows_the_same_rule () =
   check bool "an element without params and no flag emits nothing" true
     (items ~with_params:false None = None);
   check bool "an element without params and true is open" true
-    (items ~with_params:false (Some true) = Some (`Bool true))
+    (items ~with_params:false (Some true) = Some (`Bool true));
+  check_rejects ~name:"t"
+    ~contents:
+      (minimal "t"
+       ^ "[[params]]\nname = \"rows\"\ntype = \"array\"\n\
+          [params.items]\ntype = \"object\"\nadditional_properties = false\n\
+          [[params.items.params]]\nname = \"title\"\ntype = \"string\"\n")
+    "(rows).items.additional_properties = false is refused"
 ;;
 
 (* [[one_of]] names the fields a call must carry and the ones it must not. One

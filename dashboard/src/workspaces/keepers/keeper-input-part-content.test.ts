@@ -27,7 +27,7 @@ const worldLabel = '답변 당시 월드 메모리'
 const currentWorldLink = '현재 월드 메모리에서 같은 기록 보기'
 const automaticWorldLabel = '답변에 자동 포함된 월드 메모리'
 const secondWorldFact = {
-  fact_id: 'wf_syn_' + 'c'.repeat(16), claim: '공용 검수는 두 번 진행합니다.', revision: 1, updated_seq: 156,
+  fact_id: 'wf-' + 'c'.repeat(24), claim: '공용 검수는 두 번 진행합니다.', revision: 1, updated_seq: 156,
 }
 const worldRecall: AutomaticWorldRecall = {
   partIndex: 1,

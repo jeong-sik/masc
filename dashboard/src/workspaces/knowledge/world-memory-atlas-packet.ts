@@ -11,7 +11,7 @@ import { indexWorldMemoryBundles, type WorldMemoryBundle, type WorldMemoryBundle
 const NODE_ROW_WIDTH = 7
 const RELATION_ROW_WIDTH = 3
 const RELATION_INPUT_WIDTH = 3
-const EDGE_KINDS = ['supersedes', 'refines', 'contradicts', 'synthesizes_from'] as const satisfies readonly WorldEdgeKind[]
+const EDGE_KINDS = ['supersedes', 'refines', 'contradicts'] as const satisfies readonly WorldEdgeKind[]
 const EDGE_KIND_ORDER = new Map<WorldEdgeKind, number>(EDGE_KINDS.map((kind, ordinal) => [kind, ordinal]))
 
 export interface WorldAtlasJob {

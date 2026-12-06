@@ -763,10 +763,8 @@ function FormationTreePane({
   `
 }
 
-function MemoryEvidence({ node, findClaim, onFollow }: {
+function MemoryEvidence({ node }: {
   readonly node: GraphNodeBox
-  readonly findClaim: (rawId: string) => GraphNodeBox | undefined
-  readonly onFollow: (node: GraphNodeBox) => void
 }) {
   const evidence = node.evidence
   if (!evidence) return null
@@ -804,18 +802,15 @@ function MemoryEvidence({ node, findClaim, onFollow }: {
     }
   } else {
     const { provenance } = evidence
-    const ids = provenance.kind === 'proposed_by' ? provenance.sourceFactIds : provenance.sourceWorldFactIds
-    sources = html`
-      ${provenance.kind === 'proposed_by'
-        ? html`<span>제안 · <${KeeperBadge} id=${provenance.keeperId} size="sm" /></span>`
-        : html`<span>Keeper 간 종합</span>`}
-      ${ids.length > 0 && html`<ul>${ids.map((id) => {
-        const target = provenance.kind === 'cross_keeper_synthesized' ? findClaim(id) : undefined
-        return html`<li key=${id}>${target
-          ? html`<button type="button" class="mg-link-btn" onClick=${() => onFollow(target)}>${target.fullClaim}</button>`
-          : html`<code>${id}</code>`}</li>`
-      })}</ul>`}
-    `
+    const proposals = provenance.kind === 'proposed_by' ? [provenance] : provenance.proposals
+    sources = proposals.map((proposal) => html`
+      <div key=${proposal.keeperId}>
+        <span>제안 · <${KeeperBadge} id=${proposal.keeperId} size="sm" /></span>
+        ${proposal.sourceFactIds.length > 0 && html`
+          <ul>${proposal.sourceFactIds.map((id) => html`<li key=${id}><code>${id}</code></li>`)}</ul>
+        `}
+      </div>
+    `)
   }
 
   return html`
@@ -2466,7 +2461,6 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                 <div class="mg-legend mg-atlas-legend" aria-label="지도 기호">
                   <span class="mg-legend-item"><i class="mg-atlas-line" /> 구체화</span>
                   <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--replacement" /> 대체</span>
-                  <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--gold" /> 종합</span>
                   <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--conflict" /> 충돌</span>
                   <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--people" /> 여러 Keeper 기여</span>
                   ${overviewPaths && activeGraphLayout.edges.length > 0 && html`
@@ -2484,7 +2478,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
               ` : html`<div class="mg-legend">
                 <span class="mg-legend-item"><i class="mg-dot mg-dot--ok" /> 정본 · 관측</span>
                 <span class="mg-legend-item"><i class="mg-dot mg-dot--info" /> 유도 · 구체화</span>
-                <span class="mg-legend-item"><i class="mg-dot mg-dot--brass" /> 병합 · 흡수 · 종합</span>
+                <span class="mg-legend-item"><i class="mg-dot mg-dot--brass" /> 병합 · 흡수</span>
                 <span class="mg-legend-item"><i class="mg-dot mg-dot--warn" /> 정리 대기 · 관계 미확인</span>
                 <span class="mg-legend-item"><i class="mg-dot mg-dot--err" /> 충돌 · 철회 · 근거 상실</span>
               </div>`}
@@ -2573,7 +2567,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
             `}
 
             ${atlasContext && props.worldSelection?.inspectorDates}
-            <${MemoryEvidence} node=${selectedNode} findClaim=${(id: string) => nodeById.get(`wc:${id}`)} onFollow=${followNode} />
+            <${MemoryEvidence} node=${selectedNode} />
           </${MemoryRelationshipFlow}>
         </aside>
       ` : atlasContext ? html`

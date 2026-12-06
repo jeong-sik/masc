@@ -21,7 +21,7 @@ describe('World Memory territory layout', () => {
   it('places independent linked territories on a shared shelf and unattached claims in a compact grid', () => {
     const isolatedIds = Array.from({ length: 12 }, (_, index) => `wf-unlinked-${index}`)
     const source = worldGraph(['wf-a', 'wf-b', 'wf-c', 'wf-d', ...isolatedIds], [
-      relation('wf-b', 'wf-a'), relation('wf-d', 'wf-c', 'synthesizes_from'),
+      relation('wf-b', 'wf-a'), relation('wf-d', 'wf-c', 'supersedes'),
     ])
     const layout = layoutMemoryDependencies(source)
     const [first, second, isolated] = layout.clusters

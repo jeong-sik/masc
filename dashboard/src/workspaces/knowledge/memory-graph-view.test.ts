@@ -137,8 +137,8 @@ describe('MemoryGraphView', () => {
         facets: [], revision: 1,
       })),
       edges: [{
-        fromFactId: 'destination', toFactId: 'anchor', kind: 'synthesizes_from',
-        reason: 'Recorded synthesis', createdSeq: 1, createdAt: null, actor: null,
+        fromFactId: 'destination', toFactId: 'anchor', kind: 'refines',
+        reason: 'Recorded refinement', createdSeq: 1, createdAt: null, actor: null,
       }],
       activeConflicts: [],
     })
@@ -218,8 +218,8 @@ describe('MemoryGraphView', () => {
       createdSeq: null, createdAt: null, actor: null,
     })
     const edges = [
-      ...prior.map((id) => edge(root, id, 'synthesizes_from')),
-      ...next.map((id) => edge(id, root, 'synthesizes_from')),
+      ...prior.map((id) => edge(root, id, 'refines')),
+      ...next.map((id) => edge(id, root, 'refines')),
       edge('counterclaim', root, 'contradicts'),
     ]
     const layout = buildWorldSynthesisGraphLayout({ claims, edges, activeConflicts: [] })
@@ -589,7 +589,7 @@ describe('MemoryGraphView', () => {
       edges: [
         relation('middle', 'first', 'refines'),
         relation('last', 'middle', 'refines'),
-        relation('last', 'first', 'synthesizes_from'),
+        relation('last', 'first', 'supersedes'),
       ],
       activeConflicts: [],
     })
@@ -605,7 +605,7 @@ describe('MemoryGraphView', () => {
         expect(canvas?.querySelectorAll('.mg-edge-path.is-active')).toHaveLength(2)
         expect(Array.from(canvas!.querySelectorAll('.mg-atlas-edge-label'), (label) => label.textContent?.trim()))
           .toEqual(['구체화'])
-        expect(container.querySelector('[data-testid="mg-inspector"] .mg-relations')?.textContent).toContain('종합')
+        expect(container.querySelector('[data-testid="mg-inspector"] .mg-relations')?.textContent).toContain('대체')
       })
     } finally {
       clientWidth.mockRestore()

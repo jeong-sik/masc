@@ -1365,7 +1365,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
               {
                 from_fact_id: 'wf-2',
                 to_fact_id: 'wf-1',
-                kind: 'synthesizes_from',
+                kind: 'refines',
                 reason: 'Derived UI spec from OKLCH policy',
                 created_seq: 12,
               },
@@ -1507,7 +1507,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       .find((button) => button.textContent?.includes('기억 관계'))!
     relations.click()
     await vi.waitFor(() => {
-      expect(comparison()!.querySelector('[aria-label="출처에서 결과로 종합"]')).not.toBeNull()
+      expect(comparison()!.querySelector('[aria-label="출처에서 결과로 구체화"]')).not.toBeNull()
       expect(comparison()!.querySelector('.wk-comparison-reason')?.textContent).toContain('Derived UI spec from OKLCH policy')
     })
     container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-chronology"]')!.click()
@@ -1564,8 +1564,11 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
         claim_id: 'wf-shared', claim: 'Shared integration', category: 'validated_approach',
         supporting_keepers: ['atlas', 'beta'], facets: ['architecture'],
         provenance: {
-          kind: 'cross_keeper_synthesized', keeper_ids: ['atlas', 'beta'],
-          source_world_fact_ids: ['wf-source'],
+          kind: 'proposed_by_keepers',
+          proposals: [
+            { keeper_id: 'atlas', source_fact_ids: [] },
+            { keeper_id: 'beta', source_fact_ids: [] },
+          ],
         },
       },
       {
@@ -1597,7 +1600,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
           data: {
             source: 'world_memory_db', ledger_state: 'available', claims: snapshotClaims,
             inventory: { claims_count: snapshotClaims.length, facts_count: snapshotClaims.length },
-            edges: [{ from_fact_id: 'wf-shared', to_fact_id: 'wf-source', kind: 'synthesizes_from' }],
+            edges: [{ from_fact_id: 'wf-shared', to_fact_id: 'wf-source', kind: 'refines' }],
             active_conflicts: [],
           },
         })

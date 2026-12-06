@@ -26,8 +26,14 @@ describe('World Memory Keeper evidence', () => {
         provenance: { kind: 'proposed_by', keeperId: 'beta', sourceFactIds: ['private-source'] },
         facets: ['same-facet'],
       }),
-      claim('wf-synthesis', ['atlas'], {
-        provenance: { kind: 'cross_keeper_synthesized', sourceWorldFactIds: ['wf-beta'] },
+      claim('wf-joined', ['atlas'], {
+        provenance: {
+          kind: 'proposed_by_keepers',
+          proposals: [
+            { keeperId: 'atlas', sourceFactIds: ['beta-note'] },
+            { keeperId: 'gamma', sourceFactIds: ['wf-beta'] },
+          ],
+        },
       }),
     ])
 
@@ -45,7 +51,6 @@ describe('World Memory Keeper evidence', () => {
     ])
     const edges = [
       edge('wf-result', 'wf-source', 'refines', 4),
-      edge('wf-result', 'wf-source', 'synthesizes_from', 8),
       edge('wf-source', 'wf-result', 'supersedes', 10),
       edge('wf-source', 'wf-result', 'contradicts', 11),
       edge('wf-result', 'wf-source', 'contradicts', 11),
@@ -57,7 +62,6 @@ describe('World Memory Keeper evidence', () => {
       sharedClaimIds: [],
       relations: [
         { kind: 'directed', relation: 'refines', sourceClaimId: 'wf-source', resultClaimId: 'wf-result', reason: 'Recorded reason', createdSeq: 4, recordedFactId: 'wf-result' },
-        { kind: 'directed', relation: 'synthesizes_from', sourceClaimId: 'wf-source', resultClaimId: 'wf-result', reason: 'Recorded reason', createdSeq: 8, recordedFactId: 'wf-result' },
         { kind: 'directed', relation: 'supersedes', sourceClaimId: 'wf-result', resultClaimId: 'wf-source', reason: 'Recorded reason', createdSeq: 10, recordedFactId: 'wf-source' },
         { kind: 'conflict', leftClaimId: 'wf-result', rightClaimId: 'wf-source', reason: 'Recorded reason', createdSeq: 11, recordedFactId: 'wf-source' },
         { kind: 'conflict', leftClaimId: 'wf-result', rightClaimId: 'wf-source', reason: 'A separate reason', createdSeq: 12, recordedFactId: 'wf-result' },

@@ -686,19 +686,40 @@ export function decodePublishedArtifactItem(raw: unknown): PublishedArtifactItem
 
 // ── 4. World Memory & Librarian Recovery Types (`#36`) ────────────────────
 
+export interface WorldClaimProposal {
+  readonly keeperId: string
+  readonly sourceFactIds: readonly string[]
+}
+
+/** Who proposed a World fact: one Keeper, or one proposal per Keeper when two or more did. */
 export type WorldClaimProvenance =
-  | { readonly kind: 'proposed_by'; readonly keeperId: string; readonly sourceFactIds: readonly string[] }
-  | { readonly kind: 'cross_keeper_synthesized'; readonly sourceWorldFactIds: readonly string[] }
+  | ({ readonly kind: 'proposed_by' } & WorldClaimProposal)
+  | { readonly kind: 'proposed_by_keepers'; readonly proposals: readonly WorldClaimProposal[] }
+
+function decodeWorldClaimProposal(raw: unknown): WorldClaimProposal | null {
+  if (!isRecord(raw)) return null
+  const keeperId = asNonEmptyString(raw.keeper_id)
+  return keeperId ? { keeperId, sourceFactIds: asStringArray(raw.source_fact_ids) } : null
+}
 
 function decodeWorldClaimProvenance(raw: unknown): WorldClaimProvenance | null {
   if (!isRecord(raw)) return null
   switch (raw.kind) {
     case 'proposed_by': {
-      const keeperId = asNonEmptyString(raw.keeper_id)
-      return keeperId ? { kind: raw.kind, keeperId, sourceFactIds: asStringArray(raw.source_fact_ids) } : null
+      const proposal = decodeWorldClaimProposal(raw)
+      return proposal ? { kind: raw.kind, ...proposal } : null
     }
-    case 'cross_keeper_synthesized':
-      return { kind: raw.kind, sourceWorldFactIds: asStringArray(raw.source_world_fact_ids) }
+    case 'proposed_by_keepers': {
+      if (!Array.isArray(raw.proposals)) return null
+      const proposals = raw.proposals.map(decodeWorldClaimProposal)
+      if (proposals.length < 2) return null
+      const decoded: WorldClaimProposal[] = []
+      for (const proposal of proposals) {
+        if (proposal === null) return null
+        decoded.push(proposal)
+      }
+      return { kind: raw.kind, proposals: decoded }
+    }
     default:
       return null
   }

@@ -54,7 +54,6 @@ export type WorldEdgeKind =
   | 'supersedes'
   | 'refines'
   | 'contradicts'
-  | 'synthesizes_from'
 
 export function parseWorldEdgeKind(raw: unknown): WorldEdgeKind | null {
   if (typeof raw !== 'string') return null
@@ -65,8 +64,6 @@ export function parseWorldEdgeKind(raw: unknown): WorldEdgeKind | null {
       return 'refines'
     case 'contradicts':
       return 'contradicts'
-    case 'synthesizes_from':
-      return 'synthesizes_from'
     default:
       return null
   }
@@ -92,7 +89,6 @@ export type GraphEdgeKind =
   | 'supersedes'
   | 'refines'
   | 'contradicts'
-  | 'synthesizes_from'
   | 'activity_in'
   | 'activity_out'
   | 'activity_conflict'
@@ -382,8 +378,6 @@ export function labelForWorldEdgeKind(kind: WorldEdgeKind): string {
       return '구체화'
     case 'contradicts':
       return '충돌'
-    case 'synthesizes_from':
-      return '종합'
   }
 }
 
@@ -1422,7 +1416,7 @@ function worldRecordedEdge(
       ? { replacementRevision: { seq: createdSeq, factId: relation.fromFactId } }
       : {}),
     dashed: kind === 'contradicts',
-    tone: kind === 'contradicts' ? 'err' : kind === 'synthesizes_from' ? 'brass' : 'info',
+    tone: kind === 'contradicts' ? 'err' : 'info',
   }
 }
 
@@ -1503,7 +1497,7 @@ function admitWorldRelationPlan<Relation>(
   for (const ordinal of sourceOrder) {
     const e = relations[ordinal]!
     const isConflict = e.kind === 'contradicts'
-    // World records which fact refines, supersedes or synthesizes another.
+    // World records which fact refines or supersedes another.
     // The map points from the earlier/source fact to the resulting fact.
     const from = claimsById.get(relationSourceId(e))
     const to = claimsById.get(relationTargetId(e))
@@ -1572,7 +1566,7 @@ function formatWorldTopology(
   const readGeometry = () => geometry ??= layoutWorldSynthesisClaims(readGroups())
   return {
     mode: 'world',
-    title: '월드 메모리 종합 · 충돌 그래프',
+    title: '월드 메모리 관계 · 충돌 그래프',
     get subtitle() {
       const { edges, conflictsCount } = readRelations()
       return worldAtlasSubtitle(claims.length, edges.length, conflictsCount)

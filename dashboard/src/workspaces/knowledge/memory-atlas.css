@@ -582,7 +582,6 @@ button.mg-replacement-endpoint:is(:hover, :focus-visible) { border-color: var(--
   border-block-start: 2px solid var(--atlas-blue);
 }
 
-.mg-atlas-line--gold { border-color: var(--atlas-gold); }
 .mg-atlas-line--replacement {
   block-size: 2px;
   border: 0;
@@ -768,7 +767,6 @@ button.mg-replacement-endpoint:is(:hover, :focus-visible) { border-color: var(--
 }
 
 .mg-atlas-record .mg-flow-current > .mg-evidence { margin-block-end: 0.35rem; }
-.mg-atlas-record .mg-evidence .mg-link-btn { color: var(--atlas-blue); text-decoration: underline; text-underline-offset: 0.24em; }
 .mg-atlas-record .mg-flow-incoming .mg-flow-arrow,
 .mg-atlas-record .mg-flow-outgoing .mg-flow-arrow { display: none; }
 

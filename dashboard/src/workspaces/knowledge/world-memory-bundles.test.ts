@@ -21,16 +21,16 @@ describe('indexWorldMemoryBundles', () => {
       claims: [
         claim('wf-a', 'Refined claim'), claim('wf-z', 'Earlier claim'),
         claim('wf-b', 'Independent claim'), claim('wf-c', 'Other independent claim'),
-        claim('wf-d', 'Synthesized claim'), claim('wf-e', 'Synthesis source'),
+        claim('wf-d', 'Replacing claim'), claim('wf-e', 'Replaced claim'),
       ],
-      edges: [edge('wf-a', 'wf-z'), edge('wf-d', 'wf-e', 'synthesizes_from')],
+      edges: [edge('wf-a', 'wf-z'), edge('wf-d', 'wf-e', 'supersedes')],
       activeConflicts: [],
     })
 
     const { bundles, bundleByClaim } = indexWorldMemoryBundles(layout)
     expect(bundles).toEqual([
       { id: 'wc:wf-a', label: 'Earlier claim', nodeCount: 2 },
-      { id: 'wc:wf-d', label: 'Synthesis source', nodeCount: 2 },
+      { id: 'wc:wf-d', label: 'Replaced claim', nodeCount: 2 },
       { id: 'wc:wf-b', label: 'Independent claim', nodeCount: 1 },
       { id: 'wc:wf-c', label: 'Other independent claim', nodeCount: 1 },
     ])

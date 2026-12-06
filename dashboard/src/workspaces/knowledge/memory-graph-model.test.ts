@@ -89,7 +89,7 @@ describe('memory-graph-model', () => {
     expect(parseActivityEventKind('absorbed')).toBe('absorbed')
     expect(parseActivityEventKind('relation_unavailable')).toBe('relation_unavailable')
     expect(parseActivityEventKind('invented_kind')).toBeNull()
-    expect(parseWorldEdgeKind('synthesizes_from')).toBe('synthesizes_from')
+    expect(parseWorldEdgeKind('refines')).toBe('refines')
     expect(parseWorldEdgeKind('contradicts')).toBe('contradicts')
     expect(parseWorldEdgeKind('similarity_guess')).toBeNull()
   })
@@ -165,17 +165,17 @@ describe('memory-graph-model', () => {
     expect(dist.find((b) => b.category === 'constraint')?.derived).toBe(1)
   })
 
-  it('decodes MVCC world edges, builds World synthesis/conflict graph, and structures diff entries', () => {
+  it('decodes MVCC world edges, builds the World relation/conflict graph, and structures diff entries', () => {
     const edges = decodeWorldMemoryEdges({
       data: {
         edges: [
-          { from_fact_id: 'wf-2', to_fact_id: 'wf-1', kind: 'synthesizes_from', reason: 'Combined' },
+          { from_fact_id: 'wf-2', to_fact_id: 'wf-1', kind: 'refines', reason: 'Narrowed' },
           { from_fact_id: 'wf-2', to_fact_id: 'wf-3', kind: 'unknown_edge', reason: 'Ignored' },
         ],
       },
     })
     expect(edges).toHaveLength(1)
-    expect(edges[0]!.kind).toBe('synthesizes_from')
+    expect(edges[0]!.kind).toBe('refines')
 
     const worldLayout = buildWorldSynthesisGraphLayout({
       claims: [
@@ -193,7 +193,7 @@ describe('memory-graph-model', () => {
         },
         {
           claimId: 'wf-2',
-          claim: 'Synthesized workflow',
+          claim: 'Refined workflow',
           stage: 'consolidated',
           supportingKeepers: ['atlas', 'ocaml-dev'],
           supportCount: 2,
@@ -209,7 +209,7 @@ describe('memory-graph-model', () => {
     })
     expect(worldLayout.nodes).toHaveLength(2)
     expect(worldLayout.edges).toMatchObject([
-      { fromId: 'wc:wf-1', toId: 'wc:wf-2', kind: 'synthesizes_from', reason: 'Combined' },
+      { fromId: 'wc:wf-1', toId: 'wc:wf-2', kind: 'refines', reason: 'Narrowed' },
     ])
     const dependencyMap = layoutMemoryDependencies(worldLayout)
     expect(dependencyMap.nodes.find((node) => node.rawId === 'wf-1')!.x)
@@ -254,9 +254,9 @@ describe('memory-graph-model', () => {
       provenance: { kind: 'proposed_by' as const, keeperId: 'atlas', sourceFactIds: [`source-${claimId}`] },
     }))
     const edges = decodeWorldMemoryEdges({ edges: [
-      { from_fact_id: 'b', to_fact_id: 'a', kind: 'synthesizes_from', created_seq: 22, reason: 'Later duplicate' },
+      { from_fact_id: 'b', to_fact_id: 'a', kind: 'refines', created_seq: 22, reason: 'Later duplicate' },
       { from_fact_id: quotedId, to_fact_id: 'a', kind: 'contradicts', created_seq: 7, reason: 'Recorded contradiction' },
-      { from_fact_id: 'b', to_fact_id: 'a', kind: 'synthesizes_from', created_seq: 3, reason: 'Original reason' },
+      { from_fact_id: 'b', to_fact_id: 'a', kind: 'refines', created_seq: 3, reason: 'Original reason' },
       { from_fact_id: 'hidden', to_fact_id: 'a', kind: 'refines', created_seq: 4, reason: 'Outside scope' },
     ] })
     const activeConflicts = [

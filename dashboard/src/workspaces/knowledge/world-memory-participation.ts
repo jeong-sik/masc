@@ -17,8 +17,10 @@ export function indexWorldMemoryParticipation(claims: readonly WorldClaimRow[]):
       const id = asNonEmptyString(rawId)
       if (id !== null) keepers.add(id)
     }
-    if (claim.provenance?.kind === 'proposed_by') {
-      const id = asNonEmptyString(claim.provenance.keeperId)
+    const provenance = claim.provenance
+    const proposals = !provenance ? [] : provenance.kind === 'proposed_by' ? [provenance] : provenance.proposals
+    for (const proposal of proposals) {
+      const id = asNonEmptyString(proposal.keeperId)
       if (id !== null) keepers.add(id)
     }
   }

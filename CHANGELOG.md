@@ -1,5 +1,22 @@
 ## [Unreleased]
 
+## [0.83.44] - 2026-12-06
+
+### Changed
+
+- `Grep` declares `cwd`, which its handler already read: a relative `path` resolves against it, and Grep searches it when `path` is omitted. Callers now see `cwd` in the schema, so refusing undeclared arguments (RFC #57504) will not refuse it. A Grep call's `observed_paths` now lists its `cwd`, as Read's does (#57511).
+
+### Fixed
+
+- Overlapping audio of a Cubase project stacks as Cubase stacks it: by
+  the layer Cubase keeps for each event and part, then by their order in
+  the track. Studio draws the one that plays on top, and
+  `music_read_waveform` reads it. As Cubase mixdowns show, a muted event
+  on top silences what lies under it, an audio part on top covers its
+  whole window, and a muted part covers nothing. `music_read_events`
+  gives each event and part its `layer`, read from the stored CPR on
+  each call, so projects imported earlier have it too (#57481).
+
 ## [0.83.43] - 2026-12-05
 
 ### Changed

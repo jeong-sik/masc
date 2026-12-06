@@ -796,7 +796,12 @@ let merge_tool_result_followup_user_messages_with_source_indices messages =
         ; metadata = tool_msg.metadata @ followup.metadata
         }
       in
-      aux acc ((merged, tool_indices @ followup_indices) :: rest)
+      let sources =
+        match followup.content with
+        | [] -> tool_indices
+        | _ :: _ -> tool_indices @ followup_indices
+      in
+      aux acc ((merged, sources) :: rest)
     | (({ role = System | User | Assistant | Tool; _ } as msg), indices) :: rest ->
       aux ((msg, indices) :: acc) rest
     | [] -> List.rev acc

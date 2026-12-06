@@ -21,6 +21,7 @@ let observation ~body_bytes : Wire.observation =
   ; stream = true
   ; body_bytes
   ; body_sha256 = String.make 64 '0'
+  ; message_rows = None
   }
 ;;
 

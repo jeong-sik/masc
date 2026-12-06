@@ -30,6 +30,9 @@ type reasoning_block_kind =
     kinds, roles and metadata, never media. *)
 type 'source projection =
   { messages : 'source Types.message_with list
+  ; source_indices : int list
+    (** Original input index for each projected row. For lowering policies that
+        consolidate controls, this names the first contributing source. *)
   ; reasoning_target : Types.Reasoning_source.t
   ; reasoning_replay_drops : reasoning_replay_drop list
   ; removed_empty_assistant_indices : int list

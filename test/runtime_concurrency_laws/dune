@@ -1,0 +1,6 @@
+; Standalone alcotest for the Rocq-extracted Eio_context and Dashboard_cache
+; concurrency laws ([Runtime_concurrency_laws]).
+
+(test
+ (name test_runtime_concurrency_laws)
+ (libraries alcotest masc.runtime_concurrency_laws))

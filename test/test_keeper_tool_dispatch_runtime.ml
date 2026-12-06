@@ -1197,6 +1197,23 @@ let test_initializing_recovery_isolates_only_publication_writes () =
            ~input
            ()
        in
+       (* [mode] belongs to the handler-shape Write input, which only the
+          descriptor entry accepts; a model-name call takes the Write schema. *)
+       let write_descriptor =
+         match KTD.find_public "Write" with
+         | Some descriptor -> descriptor
+         | None -> fail "Write descriptor missing"
+       in
+       let execute_write_handler_input ~input =
+         KET.Compatibility.execute_keeper_tool_descriptor_with_outcome
+           ~config
+           ~meta
+           ~publication_recovery
+           ~ctx_work
+           ~descriptor:write_descriptor
+           ~input
+           ()
+       in
        let lane_result = execute ~name:"keeper_lane_status" ~input:(`Assoc []) in
        check string
          "non-file tool continues"
@@ -1216,8 +1233,7 @@ let test_initializing_recovery_isolates_only_publication_writes () =
          0
          (Atomic.get provider_reads);
        let append_existing =
-         execute
-           ~name:"tool_write_file"
+         execute_write_handler_input
            ~input:
              (`Assoc
                 [ "path", `String existing_path
@@ -1237,8 +1253,7 @@ let test_initializing_recovery_isolates_only_publication_writes () =
          playground_file ~config ~meta "append-created.txt"
        in
        let append_created =
-         execute
-           ~name:"tool_write_file"
+         execute_write_handler_input
            ~input:
              (`Assoc
                 [ "path", `String append_created_path
@@ -4439,6 +4454,23 @@ let test_tool_result_does_not_infer_task_fsm_rejections_from_message () =
          (Tool_result.tool_failure_class_to_string cls))
   | None -> fail "expected failure_class"
 
+(* The parser tests below assert the Execute parser's own wording, which the
+   closed Execute schema would pre-empt on a model-name call. They enter at the
+   descriptor entry, which takes its input as given. *)
+let execute_descriptor () =
+  match KTD.find_public "Execute" with
+  | Some descriptor -> descriptor
+  | None -> fail "Execute descriptor missing"
+
+let execute_descriptor_raw
+      ~config ~meta ~publication_recovery ~ctx_work ~descriptor ~input
+  =
+  let result =
+    KET.Compatibility.execute_keeper_tool_descriptor_with_outcome
+      ~config ~meta ~publication_recovery ~ctx_work ~descriptor ~input ()
+  in
+  result.KTE.raw_output
+
 let test_manual_gate_defers_tool_execute_before_process () =
   with_exec_fixture
     ~require_sandbox:true
@@ -4460,7 +4492,7 @@ let test_manual_gate_defers_tool_execute_before_process () =
           ~publication_recovery
           ~ctx_work
           ?turn_sandbox_factory:(Masc_test_deps.fixture_turn_sandbox_factory ~config ~meta)
-          ~name:"tool_execute"
+          ~name:"Execute"
           ~input:
             (`Assoc
                [ "argv", `List [ `String "touch"; `String marker ]
@@ -4490,9 +4522,8 @@ let test_tool_execute_raw_cmd_requires_typed_shell_ir () =
           ]
       in
       let run () =
-        KET.Compatibility.execute_keeper_tool_call
-          ~config ~meta ~publication_recovery ~ctx_work
-          ~name:"tool_execute" ~input ()
+        execute_descriptor_raw ~config ~meta ~publication_recovery ~ctx_work
+          ~descriptor:(execute_descriptor ()) ~input
       in
       let outputs = List.init 4 (fun _ -> run ()) in
       List.iter
@@ -4527,7 +4558,7 @@ let test_tool_execute_command_form_is_admitted_and_runs () =
         KET.Compatibility.execute_keeper_tool_call
           ~config ~meta ~publication_recovery ~ctx_work
           ?turn_sandbox_factory:(Masc_test_deps.fixture_turn_sandbox_factory ~config ~meta)
-          ~name:"tool_execute" ~input ()
+          ~name:"Execute" ~input ()
       in
       let json = Yojson.Safe.from_string raw in
       check bool "command form executes" true
@@ -4539,24 +4570,18 @@ let test_tool_execute_empty_input_names_both_forms () =
   with_exec_fixture "tool_execute_empty_input_names_forms"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
       let raw =
-        KET.Compatibility.execute_keeper_tool_call
-          ~config ~meta ~publication_recovery ~ctx_work
-          ~name:"tool_execute" ~input:(`Assoc []) ()
+        execute_descriptor_raw ~config ~meta ~publication_recovery ~ctx_work
+          ~descriptor:(execute_descriptor ()) ~input:(`Assoc [])
       in
       let json = Yojson.Safe.from_string raw in
       check string "no-source refusal names every form"
         "$.argv or $.command is required"
         Yojson.Safe.Util.(member "error" json |> to_string))
 
-let keeper_delegate_input_schema () =
-  match
-    List.find_opt
-      (fun (schema : Masc_domain.tool_schema) ->
-        String.equal schema.name "masc_keeper_delegate")
-      Masc.Keeper_schema.schemas
-  with
-  | Some schema -> schema.input_schema
-  | None -> fail "masc_keeper_delegate schema missing"
+let keeper_delegate_descriptor () =
+  match KTD.descriptors_for_internal "masc_keeper_delegate" with
+  | [ descriptor ] -> descriptor
+  | _ -> fail "masc_keeper_delegate descriptor missing"
 
 let test_agent_core_handler_threads_eio_context_to_keeper_dispatch () =
   let dir = temp_dir "agent-core-handler-eio-context" in
@@ -4622,7 +4647,9 @@ let test_agent_core_handler_threads_eio_context_to_keeper_dispatch () =
           let handler =
             Masc.Keeper_tools_agent_core_handler.make_keeper_tool_handler_from_meta
               ~name:"masc_keeper_delegate"
-              ~input_schema:(keeper_delegate_input_schema ())
+              ~descriptor:(keeper_delegate_descriptor ())
+              ~model_name:"masc_keeper_delegate"
+              ~input_schema:(keeper_delegate_descriptor ()).KTD.input_schema
               ~config
               ~meta
               ~publication_recovery
@@ -6191,6 +6218,137 @@ let test_frozen_surface_rejection_names_the_inventory_reason () =
     (Option.is_some
        Yojson.Safe.Util.(refused_data |> member "sandbox_refusal" |> to_string_option))
 ;;
+
+(* The Compatibility name entry resolves a call name by the names the model is
+   offered, as the frozen entry does. A model-visible tool that is not one of
+   the public Execute/Read/Edit names is checked against its declared schema
+   before its handler can run. *)
+let test_compat_name_entry_checks_an_internal_model_name () =
+  with_exec_fixture ~always_allow:true "compat-name-entry-internal-name"
+    (fun ~config ~meta ~publication_recovery ~ctx_work ->
+       ignore (Workspace.init config ~agent_name:None);
+       let result =
+         KET.Compatibility.execute_keeper_tool_call_with_outcome
+           ~config
+           ~meta
+           ~publication_recovery
+           ~ctx_work
+           ~name:"keeper_tasks_list"
+           ~input:(`Assoc [ "task_ids", `String "task-1" ])
+           ()
+       in
+       check bool "the wrong-typed key is a policy rejection" true
+         (result.disposition = Tool_result.Failed Tool_result.Policy_rejection);
+       let data = execution_data_exn "keeper_tasks_list" result in
+       let open Yojson.Safe.Util in
+       check string "the refusal comes from input validation"
+         "agent_core_tool_middleware"
+         (data |> member "validation" |> to_string);
+       check string "the reason is the argument type" "invalid_args"
+         (data |> member "reason" |> to_string);
+       check bool "the handler did not run, so no task rows came back" true
+         (data |> member "snapshot" = `Null))
+
+(* A name that belongs to a descriptor but is not what the model sees: the
+   internal name behind a public one, an operator-only name and a transport
+   alias. The entry refuses each before any handler runs. *)
+let test_compat_name_entry_refuses_names_the_model_never_sees () =
+  with_exec_fixture ~always_allow:true "compat-name-entry-not-shown"
+    (fun ~config ~meta ~publication_recovery ~ctx_work ->
+       List.iter
+         (fun (name, expected_model_names) ->
+            let result =
+              KET.Compatibility.execute_keeper_tool_call_with_outcome
+                ~config
+                ~meta
+                ~publication_recovery
+                ~ctx_work
+                ~name
+                ~input:(`Assoc [])
+                ()
+            in
+            check bool (name ^ " is a policy rejection") true
+              (result.disposition = Tool_result.Failed Tool_result.Policy_rejection);
+            check bool (name ^ " is proven pre-effect") true
+              (result.failure_effect_disposition = Tool_result.Proven_pre_effect);
+            let data = execution_data_exn name result in
+            let open Yojson.Safe.Util in
+            check string (name ^ " typed error") "tool_name_not_shown_to_model"
+              (data |> member "error" |> to_string);
+            check string (name ^ " names the tool") name
+              (data |> member "tool" |> to_string);
+            check bool (name ^ " names its descriptor") true
+              (String.length (data |> member "descriptor_id" |> to_string) > 0);
+            check (list string) (name ^ " lists the names the model is offered")
+              expected_model_names
+              (data |> member "model_names" |> to_list |> List.map to_string))
+         [ "tool_read_file", [ "Read" ]; "masc_status", []; "masc_tasks", [] ])
+
+let validation_passes ~tool =
+  List.fold_left
+    (fun total reason ->
+       total
+       +. Masc.Otel_metric_store.metric_value_or_zero
+            Masc.Otel_metric_store.metric_tool_input_validation
+            ~labels:[ "tool", tool; "result", "pass"; "reason", reason ]
+            ())
+    0.0
+    [ "valid"; "normalized"; "empty_schema"; "external_schema_subset" ]
+
+let check_one_more_validation_pass ~tool ~before =
+  check (float 0.0001)
+    (tool ^ " input is checked once per call")
+    (before +. 1.0)
+    (validation_passes ~tool)
+
+let test_compat_name_entry_checks_a_call_once () =
+  with_exec_fixture ~always_allow:true "compat-name-entry-checks-once"
+    (fun ~config ~meta ~publication_recovery ~ctx_work ->
+       ignore (Workspace.init config ~agent_name:None);
+       let before = validation_passes ~tool:"keeper_tasks_list" in
+       ignore
+         (KET.Compatibility.execute_keeper_tool_call_with_outcome
+            ~config
+            ~meta
+            ~publication_recovery
+            ~ctx_work
+            ~name:"keeper_tasks_list"
+            ~input:(`Assoc [])
+            ());
+       check_one_more_validation_pass ~tool:"keeper_tasks_list" ~before)
+
+let test_compat_bundle_checks_a_call_once () =
+  with_exec_fixture
+    ~require_sandbox:true
+    ~always_allow:true
+    ~bind_eio_context:true
+    "compat-bundle-checks-once"
+    (fun ~config ~meta ~publication_recovery ~ctx_work ->
+       let path = playground_file ~config ~meta "checked-once.txt" in
+       let file_text = "one check" in
+       write_file path file_text;
+       let bundle =
+         Masc.Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+           ~config
+           ~meta
+           ~publication_recovery
+           ~ctx_snapshot:ctx_work
+           ()
+       in
+       Fun.protect ~finally:bundle.cleanup @@ fun () ->
+       let read =
+         match find_tool_by_name bundle.tools "Read" with
+         | Some tool -> tool
+         | None -> fail "Read missing from the Compatibility bundle"
+       in
+       let before = validation_passes ~tool:"tool_read_file" in
+       (match Agent_core.Tool.execute read (`Assoc [ "file_path", `String path ]) with
+        | Ok output ->
+          check bool "the Read call returns the file" true
+            (String_util.contains_substring output.Agent_core.Types.content file_text)
+        | Error error ->
+          failf "the Read call failed: %s" error.Agent_core.Types.message);
+       check_one_more_validation_pass ~tool:"tool_read_file" ~before)
 
 let test_frozen_surface_direct_dispatch_accepts_included_exact_descriptor () =
   with_exec_fixture "frozen-surface-direct-included"
@@ -8115,6 +8273,14 @@ let () =
         test_tool_execute_command_form_is_admitted_and_runs;
       test_case "tool_execute empty input names all three forms" `Quick
         test_tool_execute_empty_input_names_both_forms;
+      test_case "Compatibility name entry checks an internal model name" `Quick
+        test_compat_name_entry_checks_an_internal_model_name;
+      test_case "Compatibility name entry refuses names the model never sees" `Quick
+        test_compat_name_entry_refuses_names_the_model_never_sees;
+      test_case "Compatibility name entry checks a call once" `Quick
+        test_compat_name_entry_checks_a_call_once;
+      test_case "Compatibility bundle checks a call once" `Quick
+        test_compat_bundle_checks_a_call_once;
       test_case "Agent Core handler threads Eio context to keeper dispatch" `Quick
         test_agent_core_handler_threads_eio_context_to_keeper_dispatch;
       test_case "Agent Core handler broadcasts the keeper turn asked per call" `Quick

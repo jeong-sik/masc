@@ -14,6 +14,7 @@ type executed_tool_result = Keeper_tool_execution.t
 type descriptor_dispatch =
   | Descriptor_route of Keeper_tool_descriptor.t * Keeper_tool_execution.t option
   | Validation_rejected of Keeper_tool_execution.t
+  | Name_refused of Keeper_tool_execution.t
   | Undescribed_route
 
 type descriptor_dispatch_resolution =
@@ -79,6 +80,44 @@ let frozen_surface_admission_error_to_execution error =
     data
 ;;
 
+(* A name that belongs to a descriptor but that the model is not offered: the
+   internal name behind a public one, an operator-only name, a transport
+   alias, or a name of a descriptor whose model schema has errors. The
+   Compatibility name entry refuses it, as the frozen entry refuses a name
+   outside its surface. [model_names] are the names under which the model is
+   offered this descriptor; the list is empty when it is never offered. *)
+type model_name_refusal =
+  | Descriptor_name_not_shown_to_model of
+      { requested_tool : string
+      ; descriptor_id : string
+      ; model_names : string list
+      }
+
+let model_name_refusal_to_execution
+      (Descriptor_name_not_shown_to_model
+         { requested_tool; descriptor_id; model_names })
+  =
+  let data =
+    `Assoc
+      [ "ok", `Bool false
+      ; "error", `String "tool_name_not_shown_to_model"
+      ; "tool", `String requested_tool
+      ; "descriptor_id", `String descriptor_id
+      ; "model_names", `List (List.map (fun name -> `String name) model_names)
+      ; ( "detail"
+        , `String
+            "This name belongs to a Keeper tool descriptor, but the model is not \
+             offered the descriptor under this name. model_names lists the names \
+             it is offered under, and is empty when it is never offered." )
+      ]
+  in
+  Keeper_tool_execution.failure_data
+    ~class_:Tool_result.Policy_rejection
+    ~effect_disposition:Tool_result.Proven_pre_effect
+    ~message:(Yojson.Safe.to_string data)
+    data
+;;
+
 let admit_descriptor capability_authority ~requested_tool descriptor =
   match capability_authority with
   | Keeper_tool_runtime.Compatibility_meta -> Ok ()
@@ -123,8 +162,9 @@ let admit_tool_name capability_authority requested_tool =
 ;;
 
 let resolve_descriptor_dispatch = function
-  | Descriptor_route (_, Some raw_output) | Validation_rejected raw_output ->
-    Return_output raw_output
+  | Descriptor_route (_, Some raw_output)
+  | Validation_rejected raw_output
+  | Name_refused raw_output -> Return_output raw_output
   | Descriptor_route (descriptor, None) -> Return_descriptor_invariant descriptor
   | Undescribed_route -> Try_registered_only_route
 ;;
@@ -372,6 +412,46 @@ let execute_keeper_tool_descriptor_for_capability_surface_with_outcome
       (Keeper_tool_runtime.Frozen_surface capability_surface)
 ;;
 
+(* How a call name reaches a descriptor. Compatibility resolves it by the
+   names the model is offered, as the frozen surface does, and checks the
+   input once. *)
+type name_entry_call =
+  | Descriptor_call of
+      (Keeper_tool_descriptor.t * Yojson.Safe.t, Tool_result.result) result
+  | Name_not_shown_to_model of model_name_refusal
+  | No_descriptor_call
+
+let resolve_name_entry_call capability_authority ~name ~args =
+  match capability_authority with
+  | Keeper_tool_runtime.Compatibility_meta ->
+    (match Keeper_tool_descriptor_resolution.resolve_call_name ~tool_name:name with
+     | Keeper_tool_descriptor_resolution.Model_name descriptor ->
+       Descriptor_call
+         (Keeper_tool_descriptor_resolution.prepare_model_name_call
+            ~tool_name:name
+            descriptor
+            ~input:args)
+     | Keeper_tool_descriptor_resolution.Registered_name_not_shown_to_model
+         descriptor ->
+       Name_not_shown_to_model
+         (Descriptor_name_not_shown_to_model
+            { requested_tool = name
+            ; descriptor_id = descriptor.Keeper_tool_descriptor.id
+            ; model_names = Keeper_tool_descriptor.keeper_model_names descriptor
+            })
+     | Keeper_tool_descriptor_resolution.No_descriptor -> No_descriptor_call)
+  | Keeper_tool_runtime.Frozen_surface surface ->
+    (match Keeper_capability_surface.find_descriptor_by_name surface name with
+     | Some descriptor ->
+       Descriptor_call
+         (Keeper_tool_descriptor_resolution.prepare_model_input_for_descriptor
+            ~tool_name:name
+            descriptor
+            ~input:args
+          |> Result.map (fun input -> descriptor, input))
+     | None -> No_descriptor_call)
+;;
+
 let execute_keeper_tool_call_with_authority
       ~capability_authority
       ~(config : Workspace.config)
@@ -436,19 +516,8 @@ let execute_keeper_tool_call_with_authority
            ()
        in
        let descriptor_dispatch =
-         match
-           (match capability_authority with
-            | Keeper_tool_runtime.Compatibility_meta ->
-                Keeper_tool_descriptor_resolution.validated_descriptor_and_input_for_tool_call
-                  ~tool_name:name ~input:args
-            | Keeper_tool_runtime.Frozen_surface surface ->
-                Option.map (fun descriptor ->
-                  Keeper_tool_descriptor_resolution.prepare_model_input_for_descriptor
-                    ~tool_name:name descriptor ~input:args
-                  |> Result.map (fun input -> descriptor, input))
-                  (Keeper_capability_surface.find_descriptor_by_name surface name))
-         with
-         | Some (Ok (descriptor, translated_args)) ->
+         match resolve_name_entry_call capability_authority ~name ~args with
+         | Descriptor_call (Ok (descriptor, translated_args)) ->
            Descriptor_route
              ( descriptor
              , Keeper_tool_runtime.handle
@@ -457,9 +526,11 @@ let execute_keeper_tool_call_with_authority
                  keeper_tool_runtime_context
                  ~descriptor
                  ~args:translated_args )
-         | Some (Error validation_result) ->
+         | Descriptor_call (Error validation_result) ->
            Validation_rejected (Keeper_tool_execution.of_tool_result validation_result)
-         | None -> Undescribed_route
+         | Name_not_shown_to_model refusal ->
+           Name_refused (model_name_refusal_to_execution refusal)
+         | No_descriptor_call -> Undescribed_route
        in
        match resolve_descriptor_dispatch descriptor_dispatch with
        | Return_output execution -> execution

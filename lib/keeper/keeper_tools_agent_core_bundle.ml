@@ -596,6 +596,8 @@ let make_tool_bundle_for_descriptors_with_policy
                | None ->
                  Keeper_tools_agent_core_handler.make_keeper_tool_handler_from_meta
                    ~name:internal
+                   ~descriptor
+                   ~model_name
                    ~input_schema:descriptor.input_schema
                    ~config
                    ~meta
@@ -615,11 +617,6 @@ let make_tool_bundle_for_descriptors_with_policy
                    ~on_deferred:mark_deferred_tool_result
                    ~on_external_effect_deferred:mark_external_effect_deferred
                    ?on_failed
-                   ~prepare_input:(fun input ->
-                     Keeper_tool_descriptor_resolution.prepare_model_input_for_descriptor
-                       ~tool_name:model_name
-                       descriptor
-                       ~input)
                    ()
              in
              let bridge h =
@@ -1204,24 +1201,6 @@ module For_testing = struct
        ?clock
        ?turn_ctx_cell
        ())
-      .tools
-  ;;
-
-  let make_tools_for_descriptors
-        ~config
-        ~meta
-        ~publication_recovery
-        ~ctx_snapshot
-        ~descriptors
-        ()
-    =
-    (make_tool_bundle_for_descriptors_with_policy
-       ~config
-       ~meta
-       ~publication_recovery
-       ~ctx_snapshot
-       ~descriptors
-       () |> Result.get_ok)
       .tools
   ;;
 

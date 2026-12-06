@@ -1,7 +1,7 @@
-import { makeEdgePath, readWorldAtlasRelation, type GraphEdge, type GraphEdgePath, type GraphNodeBox, type WorldSynthesisSnapshot } from './memory-graph-model'
+import { makeEdgePath, readWorldAtlasRelation, type GraphEdge, type GraphEdgePath, type GraphNodeBox, type WorldRelationSnapshot } from './memory-graph-model'
 
 interface ArchivedRelation {
-  readonly snapshot: WorldSynthesisSnapshot
+  readonly snapshot: WorldRelationSnapshot
   readonly ordinal: number
 }
 

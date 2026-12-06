@@ -1,10 +1,10 @@
 import { expect, it } from 'vitest'
 import { buildAtlasTerritoryShapes } from './memory-atlas-contours'
 import { layoutMemoryDependencies } from './memory-dependency-layout'
-import { buildWorldSynthesisGraphLayout } from './memory-graph-model'
+import { buildWorldRelationGraphLayout } from './memory-graph-model'
 
 function atlasLayout() {
-  return layoutMemoryDependencies(buildWorldSynthesisGraphLayout({
+  return layoutMemoryDependencies(buildWorldRelationGraphLayout({
     claims: ['a', 'b', 'c', 'd', 'e', 'isolated'].map((claimId) => ({
       claimId, claim: claimId, category: 'fact', supportingKeepers: [], revision: 1,
       stage: 'canonical', supportCount: 1, hasSourceBound: false, scope: 'workspace', facets: [],

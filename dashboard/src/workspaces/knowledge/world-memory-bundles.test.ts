@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildWorldSynthesisGraphLayout, type WorldMemoryEdge } from './memory-graph-model'
+import { buildWorldRelationGraphLayout, type WorldMemoryEdge } from './memory-graph-model'
 import type { WorldClaimRow } from './types'
 import { indexWorldMemoryBundles } from './world-memory-bundles'
 
@@ -17,7 +17,7 @@ function edge(fromFactId: string, toFactId: string, kind: WorldMemoryEdge['kind'
 
 describe('indexWorldMemoryBundles', () => {
   it('keeps disconnected groups and isolated claims distinct and names a group after a root', () => {
-    const layout = buildWorldSynthesisGraphLayout({
+    const layout = buildWorldRelationGraphLayout({
       claims: [
         claim('wf-a', 'Refined claim'), claim('wf-z', 'Earlier claim'),
         claim('wf-b', 'Independent claim'), claim('wf-c', 'Other independent claim'),
@@ -41,7 +41,7 @@ describe('indexWorldMemoryBundles', () => {
   })
 
   it('uses the same identity and label for a cycle in either input order', () => {
-    const layout = buildWorldSynthesisGraphLayout({
+    const layout = buildWorldRelationGraphLayout({
       claims: [claim('wf-b', 'Claim B'), claim('wf-a', 'Claim A'), claim('wf-c', 'Claim C')],
       edges: [edge('wf-a', 'wf-b'), edge('wf-b', 'wf-c'), edge('wf-c', 'wf-a')],
       activeConflicts: [],
@@ -55,7 +55,7 @@ describe('indexWorldMemoryBundles', () => {
   })
 
   it('indexes visible conflicts without following edges through hidden claims', () => {
-    const layout = buildWorldSynthesisGraphLayout({
+    const layout = buildWorldRelationGraphLayout({
       claims: [claim('wf-a', 'Claim A'), claim('wf-b', 'Claim B'), claim('wf-c', 'Claim C')],
       edges: [edge('wf-b', 'wf-a', 'contradicts')],
       activeConflicts: [],

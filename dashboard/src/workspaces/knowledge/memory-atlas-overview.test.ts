@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { atlasOverviewPaths, singleTerritoryOverview } from './memory-atlas-overview'
 import { layoutMemoryDependencies } from './memory-dependency-layout'
-import { buildWorldSynthesisGraphLayout, type WorldMemoryEdge } from './memory-graph-model'
+import { buildWorldRelationGraphLayout, type WorldMemoryEdge } from './memory-graph-model'
 
 const edge = (fromFactId: string, toFactId: string, kind: WorldMemoryEdge['kind']): WorldMemoryEdge => ({
   fromFactId, toFactId, kind, reason: '', createdAt: null, createdSeq: null, actor: null,
@@ -9,7 +9,7 @@ const edge = (fromFactId: string, toFactId: string, kind: WorldMemoryEdge['kind'
 
 describe('Atlas relationship overview', () => {
   it('combines close directed endpoints by kind and retains each source record in the count', () => {
-    const layout = layoutMemoryDependencies(buildWorldSynthesisGraphLayout({
+    const layout = layoutMemoryDependencies(buildWorldRelationGraphLayout({
       claims: ['first', 'second', 'third', 'fourth'].map((claimId) => ({
         claimId, claim: claimId, category: 'fact', supportingKeepers: [], revision: 1,
         stage: 'canonical', supportCount: 1, hasSourceBound: false, scope: 'workspace', facets: [],

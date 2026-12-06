@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { buildWorldSynthesisGraphLayout, makeEdgePath, type GraphEdgePath } from './memory-graph-model'
+import { buildWorldRelationGraphLayout, makeEdgePath, type GraphEdgePath } from './memory-graph-model'
 import { indexMemoryGraphScene } from './memory-graph-scene'
 
-const worldLayout = buildWorldSynthesisGraphLayout({
+const worldLayout = buildWorldRelationGraphLayout({
   claims: [{
     claimId: 'root', claim: 'Shared claim', stage: 'canonical', supportingKeepers: ['atlas'],
     supportCount: 1, hasSourceBound: false, category: 'fact', scope: 'workspace', facets: [], revision: 1,

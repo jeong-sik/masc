@@ -46,7 +46,7 @@ import {
   matchesWorldFlowBrushRange,
   normalizeCategory,
   parseStructuredDiffEntry,
-  prepareWorldSynthesisGraph,
+  prepareWorldRelationGraph,
   type WorldMemoryEdge,
 } from './memory-graph-model'
 import { MemoryGraphView, type MemoryGraphFocusRequest } from './memory-graph-view'
@@ -396,7 +396,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   }), [world, worldEdges])
   // The map is drawn only in the dive view; the atlas snapshot can warm off the main thread before that.
   const worldGraphSnapshot = useMemo(
-    () => diving && worldAtlasSnapshot ? prepareWorldSynthesisGraph(worldAtlasSnapshot) : null,
+    () => diving && worldAtlasSnapshot ? prepareWorldRelationGraph(worldAtlasSnapshot) : null,
     [diving, worldAtlasSnapshot],
   )
   const fullWorldGraph = worldGraphSnapshot?.layout ?? null

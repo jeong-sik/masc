@@ -3,7 +3,7 @@
  * and World Memory MVCC (`MemoryGraphView`).
  *
  * Modes:
- * - Interactive SVG Category/Derivation or World Synthesis Graph (pan/zoom + minimap + inspector)
+ * - Interactive SVG Category/Derivation or World Relation Graph (pan/zoom + minimap + inspector)
  * - Interactive SVG Merge & Consolidation Process Pipeline (Keeper mode, chart-brushing aware)
  * - Pele / Mermaid lazy SVG renderer (reusing theme token injection + SVG download + source)
  * - Accessible collapsible Formation Tree with scroll-shadows and KeeperBadge attribution
@@ -49,7 +49,7 @@ import {
   type GraphNodeBox,
   type MemoryGraphLayout,
   type WorldMemoryTopology,
-  type WorldSynthesisSnapshot,
+  type WorldRelationSnapshot,
 } from './memory-graph-model'
 
 export type MemoryGraphTab = 'chronology' | 'browse' | 'matrix' | 'categories' | 'merge' | 'mermaid' | 'tree'
@@ -62,7 +62,7 @@ export interface MemoryGraphFocusRequest {
 }
 
 export interface MemoryGraphViewProps {
-  /** Primary graph layout: Keeper Category/Derivation graph OR World Synthesis graph */
+  /** Primary graph layout: Keeper Category/Derivation graph OR World Relation graph */
   readonly primaryLayout: MemoryGraphLayout | WorldMemoryTopology
   /** Optional Keeper Merge & Consolidation Pipeline layout (shown as dedicated tab when supplied) */
   readonly mergeLayout?: MemoryGraphLayout | null
@@ -79,7 +79,7 @@ export interface MemoryGraphViewProps {
   readonly chronologyPane?: ComponentChildren
   /** Optional first stage of idle preparation for the World snapshot. */
   readonly prewarmWorldBundles?: () => void
-  readonly worldAtlasSnapshot?: WorldSynthesisSnapshot | null
+  readonly worldAtlasSnapshot?: WorldRelationSnapshot | null
   readonly overviewSubtitle?: string
   readonly chronologyRequest?: number
   readonly focusChronologyRecord?: () => void
@@ -907,7 +907,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     const { primaryLayout } = props
     let map: MemoryGraphLayout | undefined
     let captured: {
-      readonly snapshot: WorldSynthesisSnapshot
+      readonly snapshot: WorldRelationSnapshot
       readonly packet: WorldAtlasPacket
       readonly hydration: ReturnType<typeof hydrateWorldAtlasLayout>
     } | undefined
@@ -943,7 +943,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         }
         return false
       },
-      accept: (snapshot: WorldSynthesisSnapshot, packet: unknown) => {
+      accept: (snapshot: WorldRelationSnapshot, packet: unknown) => {
         if (map === undefined && isWorldAtlasPacket(packet, snapshot)) {
           captured = { snapshot, packet, hydration: hydrateWorldAtlasLayout(snapshot, primaryLayout, packet) }
           return true

@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { layoutMemoryDependencies } from './memory-dependency-layout'
-import { buildWorldSynthesisGraphLayout, type WorldMemoryEdge } from './memory-graph-model'
+import { buildWorldRelationGraphLayout, type WorldMemoryEdge } from './memory-graph-model'
 
 function relation(result: string, source: string, kind: WorldMemoryEdge['kind'] = 'refines'): WorldMemoryEdge {
   return { fromFactId: result, toFactId: source, kind, reason: 'Recorded reason', createdAt: null, createdSeq: null, actor: null }
 }
 
 function worldGraph(ids: readonly string[], edges: readonly WorldMemoryEdge[]) {
-  return buildWorldSynthesisGraphLayout({
+  return buildWorldRelationGraphLayout({
     claims: ids.map((claimId) => ({
       claimId, claim: `Claim ${claimId}`, stage: 'canonical', supportingKeepers: ['atlas'],
       supportCount: 1, hasSourceBound: false, category: 'fact', scope: 'workspace', facets: [], revision: 1,

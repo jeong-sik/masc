@@ -1,5 +1,55 @@
 ## [Unreleased]
 
+## [0.83.49] - 2026-12-06
+
+### Upgrade notes
+
+- Releases no longer build or ship `masc-antigravity-path-hook`; nothing runs it since the Antigravity CLI lane was removed (#57578). An existing install prefix keeps the old file until it is deleted by hand, and `install.sh --uninstall` no longer removes it (#57587).
+
+### Fresh state required
+
+- World Memory no longer reads the `synthesizes_from` edges and `cross_keeper_synthesized` provenance that earlier builds wrote to `<base-path>/.masc/world_memory.db`: a read that meets such a row fails. A promotion no longer continues a fact stored under a v0.78.0 newline fact id; it writes a second fact. `validate-stores` now reads `world_memory.db` and names the first fact or edge this build does not decode. With the server stopped, delete `<base-path>/.masc/world_memory.db`, `world_memory.db-wal` and `world_memory.db-shm`, then install. World facts fill again as Librarians promote; each Keeper's own memory and the shared ledger `<base-path>/.masc/workspace-memory/ledger.json` are not touched (#57566).
+- A World fact id is `wf-` followed by hex. A Keeper provider-input snapshot row that recorded World recall of a facet-synthesis fact (a `wf_syn_` id) is no longer read, and `validate-stores` refuses that row. With the server stopped, delete the provider-input files it names, then install (#57566).
+- `authz.jsonl` logs written after issuing or revoking delegated Runtime grants contain `runtime_grant` and `permission_revocation` records that older builds refuse as unread record kinds; downgrading requires a fresh state or a backup from before those records were written (#57575).
+- The `antigravity-cli` provider protocol is removed. A `runtime.toml` that still declares a provider with `protocol = "antigravity-cli"` (or the CLI-only keys `timeout-s`, `agent` or `add-dirs` on a provider) is refused at load. Before restarting, delete those providers and their bindings, and point any lane candidate that named them at an `antigravity_acp` binding. Setup account references of schema `masc.setup_account_reference.v1` written for the Antigravity CLI are no longer read. Keeper HOMEs and prepare locks the CLI lane left under the runtime root stay on disk; masc no longer reads them (#57578).
+
+### Added
+
+- Add owner-only delegated Runtime grant creation, listing, and revocation (`GET`/`POST /api/v1/auth/runtimes/<id>/grants`, `DELETE /api/v1/auth/runtimes/<id>/grants/<grant_id>`) backed by `Authz_runtime_grant_event`, `Authz_revocation_event` (`Change.Revoke` high-water intent on `Subject.Grant`), `Authz_runtime_grant_state.revoke`, global `Grant_id` uniqueness, and end-to-end delegated Keeper assignment and turn execution resolving the Runtime owner's provider account namespace (RFC #57350 L5) (#57575).
+- Add the Admin `Account -> Permission Sets` CRUD screen (`/account/permission-sets`) with canonical wire validation and no `channels` field (RFC #57350 §8 Q4), holder-guarded deletion (RFC §8 Q6), and inline permission-set badges (including dormant Admin markers per RFC §2.2) and attach/detach controls on `Account -> Members` rows (RFC #57350 L6) (#57576).
+
+### Changed
+
+- The defaults of five Keeper settings (`turn.batch_limit`, `turn.temperature`, `turn.admission_max_events`, `sandbox.microvm_memory` and `sandbox.microvm_cpus`) come from the runtime.toml this build carries instead of values in code; a build whose file lacks one reports an error. The values are unchanged, and a workspace created by this build has the five keys in its runtime.toml. The settings surface shows the microVM memory default as 2048m instead of 2g, the same 2 GiB in the spelling it already used for the size in effect (#57493, #57307).
+- The Antigravity usage read now reads an ACP binding of the Antigravity driver that declares the account's OAuth file, and no longer reads runtimes of the Antigravity CLI lane. A binding without an OAuth file is not read (#57564).
+- A World fact two or more Keepers proposed records `"provenance": {"kind": "proposed_by_keepers", "proposals": [{"keeper_id", "source_fact_ids"}, ...]}`, one proposal per Keeper in Keeper id order, in place of one Keeper list and one merged source list. A Keeper reading `masc://world-memory/...` sees its own proposal's source ids and none of another Keeper's (#57566).
+- The TUI World Memory graph no longer has a "synthesizes" relation: the server stopped writing `synthesizes_from` edges, and the TUI now refuses an edge of that kind like any other unknown kind (#57567).
+- The Dashboard World Memory views list every Keeper that proposed a fact, each with its own source ids, from the `proposed_by_keepers` provenance, and count each of those Keepers as a participant. The "종합" (synthesis) relation, its map legend and the evidence link that only followed synthesis sources are gone; the graph title reads "월드 메모리 관계 · 충돌 그래프" (#57568).
+- The seed `config/runtime.toml` no longer declares the Antigravity CLI provider (`antigravity_subscription`, protocol `antigravity-cli`) or its bindings. The `reviewer-failover` example lane names the ACP binding of the same model, `antigravity_acp.acp-agy-gemini-3-8-flash-high` (#57570).
+- A tool declaration under `config/tools` that sets `additional_properties = false` is now refused when it loads, wherever the line appears. Closed is already the default at the top level, in both projections and in a nested object or array element that declares `params`, so the line only repeated it; the 210 such lines are removed from the bundled declarations. The refusal names where the line is and says to remove it; on a nested object or element with no `params`, where the line meant an empty object only and removing it leaves the object open, it says to declare the keys as `params` instead. `additional_properties = true` and a `{ type = ... }` table keep their meaning. In 14 tools the nested objects of the definitions sent to providers now list `additionalProperties` after `properties` (#57572).
+- World facts promoted before the workspace-memory curator classified their sources join their shared ledger claim's fact right after the curator records the classification, without waiting for the claim's next promotion. A claim's fact also rises to `consolidated` once the ledger counts two or more Keepers supporting the claim (#57574).
+- The TUI no longer labels an `antigravity_<hex>` provider "Antigravity CLI"; such a provider shows its title-cased name and short id like any other (#57586).
+
+### Removed
+
+- `Env_config_keeper.KeeperGeneratedMedia.dir_max_bytes` and `retention_seconds`, with the `MASC_KEEPER_GENERATED_MEDIA_DIR_MAX_BYTES` and `MASC_KEEPER_GENERATED_MEDIA_RETENTION_SEC` names they read. Nothing has called them since #55194 removed the media cleanup that used them (#57493, #57307).
+- World Memory no longer joins facts that share a facet tag into one concatenated "Cross-Keeper synthesis" fact, and no longer raises the joined facts to `consolidated`. Only promotions whose sources the shared ledger classified into one claim join one fact (#57566).
+- The Antigravity CLI lane: its execution kind, Keeper runtime, spawn gate, protocol reader, the `runtime-antigravity-account` and `runtime-antigravity-models` commands, its readiness verification, Fusion panel HOME sweep and the installer's `antigravity` choice. Antigravity runs on the ACP driver (`protocol = "acp"`, `driver = "antigravity"`). Recorded turns keep the execution kind name `Antigravity` (#57578).
+- The Antigravity HOME module keeps only what the usage read needs. Its native-tool permission builders, read-hook publisher, Keeper owner leaf, login preparation and MCP config publisher served the removed CLI lane only. The login session drops its saved-login observation and the `Completion_failed` error that only the Antigravity CLI login produced (#57586).
+
+### Fixed
+
+- A Cubase audio track whose events were not fully read no longer keeps its level unchanged; the level is lowered as intended (#57584).
+- 병합된 PR(#57177·#57554·#57580·#57581)의 비차단(P3) 리뷰 지적을 정리합니다: 상점 주인 영수증 서랍 버튼 접근성 이름 보강, 삭제된 TLA+ 경로 주석·RFC 참조 제거 (#57591).
+
+### Internal
+
+- Rocq 증명 스위트 #11(`proofs/tool_dispatch/`, 닫힌 정리 15개)과 zero-dep OCaml 추출 라이브러리 `masc.tool_dispatch_laws`, 단독 Alcotest(`test/tool_dispatch_laws/`)를 추가했습니다. (#57579)
+- `Dispatch_outcome` 및 `Tool_dispatch`의 핵심 분기·프리훅 체인·표면 분류를 Rocq 추출 `Tool_dispatch_laws`에 위임하고(`.mli` 변경 없음), 경계·훅 TLA+ 명세 3종(`DispatchHookChain`, `ContinuationCorrelation`, `TurnEvidenceChain`, 10파일)을 제거한 뒤 `specs/INDEX.md`를 갱신했습니다. (#57580)
+- `proofs/sandbox_profile/SandboxProfileLaws.v`에 `ShellIRFirstClass` 및 `KeeperWorktreeContainment` 비유계(unbounded) 정리 4개를 추가(15→19, OCaml 추출 0바이트 diff)하고 해당 TLA+ 명세 2종(7파일, `specs/shell-ir-first-class/` 디렉터리 전체 포함)을 제거한 뒤 `specs/INDEX.md`를 갱신했습니다. (#57581)
+- 레거시 TLA+ 런타임 트레이스 방출기(`Keeper_trace_emit`, `MASC_TLA_TRACE`)와 `Keeper_runtime_root_entry.Tla_trace_log` 생성자, `Keeper_registry` 전이 기록 훅, `Env_config_snapshot` 항목 및 `.tla-trace.jsonl` 문서/주석 잔재를 제거했습니다(`Agent_core.Raw_trace`용 `Keeper_metrics.TraceEmitFailures`는 유지). (#57588)
+- `proofs/server_state_product/ServerStateProductLaws.v`에 `AuditLog`·`AuditLogAppendOrder`·`AuditLogDurableBeforeAck`·`AuthIdentityFSM` 비유계(unbounded) 정리 8개를 추가(15→23, 전체 11개 스위트 175/175 closed, OCaml 추출 0바이트 diff)하고 `specs/boundary/`·`specs/auth/` 디렉터리 전체(13파일)를 제거한 뒤 `specs/INDEX.md`와 `proofs/README.md`를 갱신했습니다. (#57589)
+
 ## [0.83.48] - 2026-12-06
 
 ### Added

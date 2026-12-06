@@ -181,7 +181,7 @@ val encode_goal_upsert :
   unit ->
   Yojson.Safe.t
 (** Arguments object for MCP [masc_goal_upsert]. Strictly omits [status] and
-    [phase] ([additional_properties = false]). *)
+    [phase], because the tool's declaration refuses keys it does not name. *)
 
 type mcp_tool_ack = Accepted | Refused of string
 

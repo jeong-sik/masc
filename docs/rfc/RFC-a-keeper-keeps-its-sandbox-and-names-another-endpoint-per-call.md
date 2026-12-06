@@ -3,7 +3,7 @@ rfc: "a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call"
 title: "Keeper 는 자기 sandbox 를 그대로 두고, 호출마다 다른 기기를 골라 쓴다"
 status: Draft
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-06
 author: claude
 related: ["remote-ssh-readiness-is-checked-by-the-request-not-by-a-clock", "effect-mode-stays-inside-the-keeper-root", "host-and-shim-share-one-build-identity"]
 ---
@@ -31,7 +31,7 @@ related: ["remote-ssh-readiness-is-checked-by-the-request-not-by-a-clock", "effe
 | 기기는 `[exec.ssh.endpoints.<name>]` 표 하나로 선언한다. 모르는 키는 로드 에러다. 등록부에 없는 이름은 쓸 때 `remote_ssh_endpoint_unknown` 으로 거절한다 | `lib/runtime/runtime_toml_registries.ml`, `lib/keeper/keeper_sandbox_ssh.ml` 의 `resolve_endpoint_name` |
 | Keeper 의 기기는 Keeper TOML 의 `remote_endpoint` 하나다. Keeper 이름을 endpoint 로 바꾸는 `resolve_endpoint` 를 6파일 9곳에서 부른다. 도구 호출마다 도는 것은 5곳이다 | `lib/keeper/keeper_tool_execute_runtime.ml:385`, `lib/keeper/keeper_sandbox_remote_lane.ml:33,102,148,219`. 나머지 4곳은 lane 상태, 폴더 청소, GitHub 로그인, 검증 도구다 |
 | 턴 하나는 sandbox 종류 하나로 돈다. 경로 해석과 dispatch 가 턴을 시작할 때의 종류를 쓴다. 종류가 다르면 거절한다 | `lib/keeper/keeper_sandbox_factory.mli`, `keeper_tool_execute_runtime.ml` 의 `profile_contract_mismatch` |
-| `Execute`·`Read`·`Edit` 의 스키마는 모르는 인자를 거절한다. `Write`·`Grep` 의 스키마는 거절하지 않는다. `Edit` 의 인자 변환기는 아는 키만 넘기고 나머지를 버린다. `Execute` 는 인자를 읽기 전에 endpoint 와 cwd 를 먼저 정한다 | `config/tools/Execute.toml`·`Read.toml`·`Edit.toml` 의 `additional_properties = false`, `lib/keeper/keeper_tool_descriptor.ml:502-509`, `keeper_tool_execute_runtime.ml:384-426` |
+| `Execute`·`Read`·`Edit`·`Write`·`Grep` 의 스키마는 모르는 인자를 거절한다. 선언이 `additional_properties = true` 를 적지 않으면 닫힌다(RFC tool-arguments-are-closed-unless-declared-open). `Edit` 의 인자 변환기는 아는 키만 넘기고 나머지를 버린다. `Execute` 는 인자를 읽기 전에 endpoint 와 cwd 를 먼저 정한다 | `lib/tool_surface/tool_definition_toml.mli` 의 `load`, `lib/keeper/keeper_tool_descriptor.ml:502-509`, `keeper_tool_execute_runtime.ml:384-426` |
 | `Execute` 의 승인은 기기를 `ssh:<host>` 로만 적는다. 같은 host 의 다른 계정은 같은 대상이 된다. `Write` 의 승인은 endpoint 이름과 선언 전체를 싣는다. 승인받은 요청을 다시 돌릴 때 지문이 다르면 `approval_input_drifted` 로 거절한다. 원격 `Read` 에는 Keeper, sandbox 종류, endpoint, 선언을 함께 잡아 두는 타입이 있다 | `keeper_tool_execute_runtime.ml:172,725-733`, `lib/keeper/keeper_tool_filesystem_runtime_write_gate.ml:205-209`, `lib/keeper/keeper_sandbox_remote_lane.ml` 의 `read_authority` |
 | 파일을 서버 blob 으로 올리고 내려받는 `keeper_artifact_transfer`(`export`, `materialize`)와 task 제출은 경로만 받아 집에서 읽고 쓴다 | `config/tools/keeper_artifact_transfer.toml`, `lib/keeper/keeper_peer_artifact.ml:138`, `lib/keeper/keeper_tool_task_runtime.ml:317` |
 | Effect 명령은 Keeper 폴더 말고도 `/tmp` 와 운영자가 적은 `write_roots` 에 쓴다 | runbook 230-238줄 |

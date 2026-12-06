@@ -123,10 +123,23 @@ function formationPath(source: FormationSource): string {
   return `/api/v1/keepers/${encodeURIComponent(source.keeper)}/provider-input/memory-formation?${query}`
 }
 
-const DAY = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium' })
+export const formationDay = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium' }).format
 const TIME = new Intl.DateTimeFormat('ko-KR', {
   hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 })
+
+export function FormationEventTime({ instant, day, showDay }: {
+  readonly instant: Date
+  readonly day: string
+  readonly showDay: boolean
+}) {
+  const iso = instant.toISOString()
+  const time = TIME.format(instant)
+  return html`<time datetime=${iso} title=${iso} aria-label=${`${day} ${time}`}>
+    ${showDay && html`<span class="kpt-formation-day" aria-hidden="true">${day}</span>`}
+    <span class="kpt-formation-time" aria-hidden="true">${time}</span>
+  </time>`
+}
 
 export function FormationChronology({ formation, onOpenSourceTurn }: {
   readonly formation: Formation
@@ -141,16 +154,12 @@ export function FormationChronology({ formation, onOpenSourceTurn }: {
     ${formation.events.length > 0 && html`
       <ol class="kpt-formation-timeline" role="list" aria-label="기억 형성 연대기">
         ${formation.events.map(({ instant, kind, turnRefs }, index) => {
-          const day = DAY.format(instant)
+          const day = formationDay(instant)
           const dayChanged = day !== previousDay
           previousDay = day
-          const iso = instant.toISOString()
           return html`
-            <li key=${index} class="kpt-formation-event" data-new-day=${dayChanged}>
-              <time datetime=${iso} title=${iso} aria-label=${`${day} ${TIME.format(instant)}`}>
-                ${dayChanged && html`<span class="kpt-formation-day" aria-hidden="true">${day}</span>`}
-                <span class="kpt-formation-time" aria-hidden="true">${TIME.format(instant)}</span>
-              </time>
+            <li key=${index} class="kpt-formation-event" data-event-kind=${kind} data-new-day=${dayChanged}>
+              <${FormationEventTime} instant=${instant} day=${day} showDay=${dayChanged} />
               <div class="kpt-formation-event-body">
                 <span>${EVENT_LABELS[kind]}</span>
                 ${onOpenSourceTurn && turnRefs.length > 0 && html`

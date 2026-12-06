@@ -60,7 +60,7 @@ fi
 # Suite registry: "<proof_dir>|<coq_logical_name>|<main_v>|<extracted_base>|<target_dir>|<expected_theorems>"
 SUITES=(
   "proofs/goal_phase|MascGoalPhase|GoalPhaseLaws.v|goal_phase_laws|lib/goal|12"
-  "proofs/sandbox_profile|MascSandboxProfile|SandboxProfileLaws.v|keeper_sandbox_profile_laws|lib/keeper_types_profile_sandbox|15"
+  "proofs/sandbox_profile|MascSandboxProfile|SandboxProfileLaws.v|keeper_sandbox_profile_laws|lib/keeper_types_profile_sandbox|19"
   "proofs/task_lifecycle|MascTaskLifecycle|TaskLifecycleLaws.v|workspace_task_lifecycle_laws|lib/workspace|12"
   "proofs/turn_fsm|MascTurnFsm|TurnFsmLaws.v|turn_fsm_laws|lib/turn_fsm|15"
   "proofs/receipt_wait_state|MascReceiptWaitState|ReceiptWaitStateLaws.v|keeper_receipt_wait_state_laws|lib/keeper_chat_operations|15"

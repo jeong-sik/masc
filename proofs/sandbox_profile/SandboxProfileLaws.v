@@ -1,5 +1,8 @@
 (** Formally verified laws for MASC [Keeper_types_profile_sandbox] and the
-    routing boundary specification [specs/boundary/SandboxDispatch.tla].
+    routing / containment specifications:
+    - [specs/boundary/SandboxDispatch.tla]
+    - [specs/shell-ir-first-class/ShellIRFirstClass.tla]
+    - [specs/bug-models/KeeperWorktreeContainment.tla]
 
     Scope of extracted OCaml code:
     - [sandbox_profile] (3 profiles) and [all_sandbox_profiles]
@@ -22,7 +25,16 @@
       host-fallback exclusion, mid-flight [EffectiveResolve] blocking, exact
       11-of-30 reachable state characterization [<->], universal liveness and
       reconfiguration, and non-vacuous refutations of [ExecuteHostFallback]
-      (for all 3 profiles) and cross-lane dispatch swaps. *)
+      (for all 3 profiles) and cross-lane dispatch swaps.
+    - Unbounded-command mechanization of [ShellIRFirstClass.tla] proving
+      [SafetyInvariant] (dispatch requires validated structure and bound
+      sandbox) and refuting [DispatchWithoutSandbox].
+    - Unbounded-keeper mechanization of [KeeperWorktreeContainment.tla]
+      proving both independent invariants ([KeeperWorktreeKind] and
+      [KeeperWorktreeOwner]), refuting [CreateAtServerRoot] and
+      [CreateInOtherPlayground], and proving their independence (cross-keeper
+      playground leak satisfies [KeeperWorktreeKind] while violating
+      [KeeperWorktreeOwner]). *)
 
 From Coq Require Import Bool List Arith.
 Import ListNotations.
@@ -723,4 +735,237 @@ Proof.
       [ eapply (Sd_dispatch_clean _ Via_ssh); try reflexivity;
         right; split; reflexivity
       | apply Sd_reach_refl ].
+Qed.
+
+
+(** * 4. Proof-only unbounded [ShellIRFirstClass.tla] and [KeeperWorktreeContainment.tla] *)
+
+Inductive sir_cmd_state : Type :=
+| Sir_raw
+| Sir_parsed
+| Sir_structure_validated
+| Sir_sandbox_bound
+| Sir_dispatched.
+
+Definition sir_update {A : Type} (f : nat -> A) (c : nat) (v : A) (x : nat) : A :=
+  if Nat.eqb x c then v else f x.
+
+Record sir_state : Type := mk_sir_state {
+  sir_cmd : nat -> sir_cmd_state;
+  sir_structure_valid : nat -> bool;
+  sir_sandbox_bound : nat -> bool
+}.
+
+Definition sir_init : sir_state :=
+  mk_sir_state (fun _ => Sir_raw) (fun _ => false) (fun _ => false).
+
+Inductive tla_sir_step : sir_state -> sir_state -> Prop :=
+| Sir_parse : forall s c,
+    sir_cmd s c = Sir_raw ->
+    tla_sir_step s
+      (mk_sir_state (sir_update (sir_cmd s) c Sir_parsed)
+                    (sir_structure_valid s) (sir_sandbox_bound s))
+| Sir_validate_structure : forall s c,
+    sir_cmd s c = Sir_parsed ->
+    tla_sir_step s
+      (mk_sir_state (sir_update (sir_cmd s) c Sir_structure_validated)
+                    (sir_update (sir_structure_valid s) c true)
+                    (sir_sandbox_bound s))
+| Sir_bind_sandbox : forall s c,
+    sir_cmd s c = Sir_structure_validated ->
+    sir_structure_valid s c = true ->
+    tla_sir_step s
+      (mk_sir_state (sir_update (sir_cmd s) c Sir_sandbox_bound)
+                    (sir_structure_valid s)
+                    (sir_update (sir_sandbox_bound s) c true))
+| Sir_dispatch : forall s c,
+    sir_cmd s c = Sir_sandbox_bound ->
+    sir_structure_valid s c = true ->
+    sir_sandbox_bound s c = true ->
+    tla_sir_step s
+      (mk_sir_state (sir_update (sir_cmd s) c Sir_dispatched)
+                    (sir_structure_valid s) (sir_sandbox_bound s))
+| Sir_done : forall s,
+    tla_sir_step s s.
+
+Inductive tla_sir_reachable : sir_state -> sir_state -> Prop :=
+| Sir_reach_refl : forall s, tla_sir_reachable s s
+| Sir_reach_step : forall s1 s2 s3,
+    tla_sir_step s1 s2 ->
+    tla_sir_reachable s2 s3 ->
+    tla_sir_reachable s1 s3.
+
+Inductive tla_sir_buggy_step : sir_state -> sir_state -> Prop :=
+| Sir_dispatch_without_sandbox : forall s c,
+    sir_cmd s c = Sir_structure_validated ->
+    sir_structure_valid s c = true ->
+    sir_sandbox_bound s c = false ->
+    tla_sir_buggy_step s
+      (mk_sir_state (sir_update (sir_cmd s) c Sir_dispatched)
+                    (sir_structure_valid s) (sir_sandbox_bound s)).
+
+Definition sir_inv (s : sir_state) : Prop :=
+  forall c,
+    (sir_cmd s c = Sir_structure_validated -> sir_structure_valid s c = true) /\
+    (sir_cmd s c = Sir_sandbox_bound ->
+     sir_structure_valid s c = true /\ sir_sandbox_bound s c = true) /\
+    (sir_cmd s c = Sir_dispatched ->
+     sir_structure_valid s c = true /\ sir_sandbox_bound s c = true) /\
+    (sir_sandbox_bound s c = true -> sir_structure_valid s c = true).
+
+Lemma sir_inv_step : forall s1 s2,
+  sir_inv s1 ->
+  tla_sir_step s1 s2 ->
+  sir_inv s2.
+Proof.
+  intros s1 s2 Hinv Hstep c0.
+  destruct (Hinv c0) as [Hsv [Hsb [Hdisp Himp]]].
+  destruct Hstep; simpl in *;
+    try exact (conj Hsv (conj Hsb (conj Hdisp Himp)));
+    unfold sir_update in *;
+    destruct (Nat.eqb c0 c) eqn:Heq.
+  - apply Nat.eqb_eq in Heq; subst c0.
+    split; [intros Hbad; discriminate | split; [intros Hbad; discriminate | split; [intros Hbad; discriminate | exact Himp]]].
+  - exact (conj Hsv (conj Hsb (conj Hdisp Himp))).
+  - split; [intros _; reflexivity | split; [intros Hbad; discriminate | split; [intros Hbad; discriminate | intros _; reflexivity]]].
+  - exact (conj Hsv (conj Hsb (conj Hdisp Himp))).
+  - apply Nat.eqb_eq in Heq; subst c0.
+    split; [intros Hbad; discriminate | split; [intros _; split; [exact H0 | reflexivity] | split; [intros Hbad; discriminate | intros _; exact H0]]].
+  - exact (conj Hsv (conj Hsb (conj Hdisp Himp))).
+  - apply Nat.eqb_eq in Heq; subst c0.
+    split; [intros Hbad; discriminate | split; [intros Hbad; discriminate | split; [intros _; split; [exact H0 | exact H1] | intros _; exact H0]]].
+  - exact (conj Hsv (conj Hsb (conj Hdisp Himp))).
+Qed.
+
+Theorem tla_shell_ir_safety_invariant_unbounded :
+  forall s c,
+    tla_sir_reachable sir_init s ->
+    (sir_cmd s c = Sir_dispatched ->
+     sir_structure_valid s c = true /\ sir_sandbox_bound s c = true) /\
+    (sir_sandbox_bound s c = true -> sir_structure_valid s c = true).
+Proof.
+  intros s c Hreach.
+  assert (Hinv : sir_inv s).
+  { remember sir_init as s0 eqn:Hs0.
+    assert (Hinv0 : sir_inv s0).
+    { subst s0; intros u; unfold sir_init; simpl.
+      split; [intros Hbad; discriminate | split; [intros Hbad; discriminate | split; [intros Hbad; discriminate | intros Hbad; discriminate]]]. }
+    clear Hs0.
+    induction Hreach as [x | x y z Hst _ IH]; [exact Hinv0 | exact (IH (sir_inv_step _ _ Hinv0 Hst))]. }
+  destruct (Hinv c) as [_ [_ [Hdisp Himp]]].
+  exact (conj Hdisp Himp).
+Qed.
+
+Theorem bug_shell_ir_dispatch_without_sandbox_refuted :
+  exists s_pre s_bad,
+    tla_sir_reachable sir_init s_pre /\
+    tla_sir_buggy_step s_pre s_bad /\
+    sir_cmd s_bad 0 = Sir_dispatched /\
+    sir_sandbox_bound s_bad 0 = false.
+Proof.
+  set (s1 := mk_sir_state (sir_update (fun _ => Sir_raw) 0 Sir_parsed)
+                          (fun _ => false) (fun _ => false)).
+  set (s_pre := mk_sir_state (sir_update (sir_cmd s1) 0 Sir_structure_validated)
+                             (sir_update (fun _ => false) 0 true)
+                             (fun _ => false)).
+  set (s_bad := mk_sir_state (sir_update (sir_cmd s_pre) 0 Sir_dispatched)
+                             (sir_structure_valid s_pre)
+                             (fun _ => false)).
+  exists s_pre, s_bad.
+  split; [| split; [| split; reflexivity]].
+  - eapply Sir_reach_step; [apply (Sir_parse _ 0); reflexivity |].
+    eapply Sir_reach_step; [apply (Sir_validate_structure _ 0); reflexivity |].
+    apply Sir_reach_refl.
+  - apply (Sir_dispatch_without_sandbox s_pre 0); reflexivity.
+Qed.
+
+Inductive wt_kind : Type :=
+| Wt_playground
+| Wt_server.
+
+Record wt_entry : Type := mk_wt_entry {
+  wt_keeper : nat;
+  wt_loc_kind : wt_kind;
+  wt_loc_owner : option nat
+}.
+
+Inductive tla_wt_step : list wt_entry -> list wt_entry -> Prop :=
+| Wt_create_in_own_playground : forall wts k,
+    tla_wt_step wts (mk_wt_entry k Wt_playground (Some k) :: wts).
+
+Inductive tla_wt_reachable : list wt_entry -> list wt_entry -> Prop :=
+| Wt_reach_refl : forall wts, tla_wt_reachable wts wts
+| Wt_reach_step : forall w1 w2 w3,
+    tla_wt_step w1 w2 ->
+    tla_wt_reachable w2 w3 ->
+    tla_wt_reachable w1 w3.
+
+Inductive tla_wt_buggy_step : list wt_entry -> list wt_entry -> Prop :=
+| Wt_create_at_server_root : forall wts k,
+    tla_wt_buggy_step wts (mk_wt_entry k Wt_server None :: wts)
+| Wt_create_in_other_playground : forall wts k victim,
+    k <> victim ->
+    tla_wt_buggy_step wts (mk_wt_entry k Wt_playground (Some victim) :: wts).
+
+Definition wt_kind_inv (wts : list wt_entry) : Prop :=
+  forall wt, In wt wts -> wt_loc_kind wt = Wt_playground.
+
+Definition wt_owner_inv (wts : list wt_entry) : Prop :=
+  forall wt, In wt wts -> wt_loc_owner wt = Some (wt_keeper wt).
+
+Definition wt_containment_inv (wts : list wt_entry) : Prop :=
+  wt_kind_inv wts /\ wt_owner_inv wts.
+
+Theorem tla_worktree_containment_invariants_unbounded :
+  forall wts,
+    tla_wt_reachable [] wts ->
+    wt_containment_inv wts.
+Proof.
+  intros wts Hreach.
+  assert (Hstep_pres : forall w1 w2, wt_containment_inv w1 -> tla_wt_step w1 w2 -> wt_containment_inv w2).
+  { intros w1 w2 [Hk Ho] Hst.
+    destruct Hst as [w k]; split; intros wt [Heq | Hin]; subst.
+    - reflexivity.
+    - exact (Hk wt Hin).
+    - reflexivity.
+    - exact (Ho wt Hin). }
+  remember (@nil wt_entry) as w0 eqn:Hw0.
+  assert (Hinv0 : wt_containment_inv w0).
+  { subst w0; split; intros wt []. }
+  clear Hw0.
+  induction Hreach as [x | x y z Hst _ IH]; [exact Hinv0 | exact (IH (Hstep_pres _ _ Hinv0 Hst))].
+Qed.
+
+Theorem bug_worktree_server_root_and_other_playground_refuted :
+  (forall (k : nat),
+     exists w_bad,
+       tla_wt_buggy_step [] w_bad /\
+       ~ wt_kind_inv w_bad /\
+       ~ wt_containment_inv w_bad) /\
+  (forall (k victim : nat),
+     k <> victim ->
+     exists w_other,
+       tla_wt_buggy_step [] w_other /\
+       wt_kind_inv w_other /\
+       ~ wt_owner_inv w_other /\
+       ~ wt_containment_inv w_other).
+Proof.
+  split.
+  - intros k.
+    set (e := mk_wt_entry k Wt_server None).
+    exists [e].
+    split; [apply Wt_create_at_server_root |].
+    assert (Hnk : ~ wt_kind_inv [e]).
+    { intros Hk; specialize (Hk e (or_introl eq_refl)); simpl in Hk; discriminate. }
+    split; [exact Hnk | intros [Hk _]; exact (Hnk Hk)].
+  - intros k victim Hne.
+    set (e := mk_wt_entry k Wt_playground (Some victim)).
+    exists [e].
+    split; [apply Wt_create_in_other_playground; exact Hne |].
+    assert (Hk : wt_kind_inv [e]).
+    { intros wt [Heq | []]; subst wt; reflexivity. }
+    assert (Hno : ~ wt_owner_inv [e]).
+    { intros Ho; specialize (Ho e (or_introl eq_refl)); simpl in Ho.
+      injection Ho as Heq; apply Hne; symmetry; exact Heq. }
+    split; [exact Hk | split; [exact Hno | intros [_ Ho]; exact (Hno Ho)]].
 Qed.

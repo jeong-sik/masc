@@ -38,7 +38,7 @@ class Refusal(Protocol):
 
 
 TARGET = "bin/main_eio.exe"
-HOOK = "bin/masc_antigravity_path_hook.exe"
+SECOND_TARGET = "bin/masc_tui.exe"
 NO_COLOR = "--color=never"
 TLS_LICENSE = b"Copyright (c) 2014, David Kaloper and Hannes Mehnert\n"
 OCAML_LICENSE = b"the OCaml Core System is distributed under the LGPL\n"
@@ -271,9 +271,9 @@ class CollectNotices(unittest.TestCase):
         self.assertEqual({"ocaml-compiler", "tls"}, set(self.manifest()))
 
     def test_the_packages_of_every_target_are_shipped(self) -> None:
-        self.switch.linked = {TARGET: ["lib/tls/tls.cmxa"], HOOK: ["bin/ocamlopt.opt", "lib/ssl/ssl.cmxa"]}
-        self.assertNotIsInstance(self.produce(targets=(TARGET, HOOK)), notices.Refused)
-        self.assertEqual({"ocaml-compiler", "ssl", "tls"}, set(self.manifest((TARGET, HOOK))))
+        self.switch.linked = {TARGET: ["lib/tls/tls.cmxa"], SECOND_TARGET: ["bin/ocamlopt.opt", "lib/ssl/ssl.cmxa"]}
+        self.assertNotIsInstance(self.produce(targets=(TARGET, SECOND_TARGET)), notices.Refused)
+        self.assertEqual({"ocaml-compiler", "ssl", "tls"}, set(self.manifest((TARGET, SECOND_TARGET))))
 
     def test_a_pinned_package_records_the_commit_it_was_built_from(self) -> None:
         self.switch.packages["ssl"].source_hash = "d812d6fec4153efc11235661e0d4b4d0d789c45b"

@@ -54,7 +54,6 @@ INSTALL_BINARIES=(
     "$FIXTURE_DIR/repo/_build/default/bin/masc_native_addon_launcher.exe"
     "$FIXTURE_DIR/repo/_build/default/bin/masc_browser_addon_worker.exe"
     "$FIXTURE_DIR/repo/_build/default/bin/masc_exec_ssh_bootstrap.exe"
-    "$FIXTURE_DIR/repo/_build/default/bin/masc_antigravity_path_hook.exe"
 )
 touch "${INSTALL_BINARIES[@]}"
 chmod +x "${INSTALL_BINARIES[@]}"

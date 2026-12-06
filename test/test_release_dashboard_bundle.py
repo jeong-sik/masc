@@ -202,7 +202,6 @@ class Distribution(unittest.TestCase):
         for name in [self.asset, "masc-tui-" + self.arch, "masc-deployment-preflight-helper-" + self.arch,
                      "masc-check-runtime-deployment-preflight-" + self.arch,
                      "masc-exec-ssh-bootstrap-" + self.arch,
-                     "masc-antigravity-path-hook-" + self.arch,
                      "masc-native-addon-launcher-" + self.arch,
                      "masc-browser-addon-worker-" + self.arch]:
             shutil.copy2(self.binary, mirror / name)

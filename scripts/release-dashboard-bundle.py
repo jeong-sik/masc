@@ -25,7 +25,7 @@ RECEIPT = "release.json"
 TRANSACTION = ".masc-install-transaction"
 COMPANIONS = {"masc-tui", "masc-deployment-preflight-helper",
               "masc-check-runtime-deployment-preflight", "masc-exec-ssh-bootstrap",
-              "masc-antigravity-path-hook", "masc-native-addon-launcher",
+              "masc-native-addon-launcher",
               "masc-browser-addon-worker"}
 
 

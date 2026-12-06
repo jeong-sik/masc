@@ -6,7 +6,7 @@
     happens only at explicit guard points.
 
     Follows the UML orthogonal regions pattern and
-    [specs/server-state/ServerState.tla].
+    [proofs/server_state_product/ServerStateProductLaws.v].
 
     Current mode: enforcing — invariant violations return [Error].
 

@@ -910,8 +910,9 @@ let rec start_keepalive
         Option.is_some (Eio.Promise.peek entry.done_p)
         && Keeper_registry.lane_has_exited entry
       in
-      (* A Running entry with a failure observation is reclaimable once its
-         lane has finished (RFC keeper-health-is-computed-not-stored 3.4). *)
+      (* Turn and heartbeat failures are observations beside the phase, so a
+         failing Keeper stays Running. Such an entry is reclaimable once its
+         lane has finished. *)
       match entry.phase with
       | Keeper_state_machine.Stopped -> finished
       | Keeper_state_machine.Draining

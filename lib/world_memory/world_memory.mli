@@ -28,6 +28,12 @@ val promote_from_librarian
   -> Librarian_lifecycle.world_promotion list
   -> unit
 
+(** Fold World facts into the shared ledger claims their sources were just
+    classified into. Routes through the running async {!Curator.t} when
+    registered, or folds off-domain synchronously via
+    {!Curator.fold_shared_claims_sync} otherwise. *)
+val fold_shared_claims : base_path:string -> unit
+
 (** Read-only World Memory Index snapshot injected into per-Keeper Librarian
     context so sibling Keepers see shared canonical knowledge without blocking. *)
 val read_index_snapshot_for_librarian : base_path:string -> string option

@@ -2488,10 +2488,6 @@ let is_text_fact (f : world_fact) =
   String.equal f.fact_id (fact_id_of_claim ~scope:f.scope ~claim:f.claim)
 ;;
 
-let merge_fact_provenance provenance (f : world_fact) =
-  List.fold_left add_proposal provenance (proposals_of_provenance f.provenance)
-;;
-
 let lifecycle_rank = function
   | Working -> 0
   | Consolidated -> 1
@@ -2516,23 +2512,25 @@ let join_same_text_in_tx db ~now ~keeper_id ~receipt ~(target : world_fact) ~fac
     ~scope:target.scope ~provenance ~lifecycle
 ;;
 
-(* A promotion whose source facts the shared ledger classified into one claim
-   joins that claim's world fact (RFC world-promotion-joins-the-ledger-claim
-   §3.1). The fact shows the latest promotion's text and keeps every proposer
-   in its provenance. Active text facts in the scope fold into it, each
-   superseded by the claim's fact: those whose proposers' sources name this
-   claim and no other, and the one holding the promotion's own text unless
-   its sources name another claim. The fact is [Canonical] once two Keepers
-   proposed it and [Consolidated] while the ledger counts more than one
-   Keeper supporting the claim; it never stands below itself or a fact it
-   folds. [None] when the claim's fact is terminal. *)
-let join_shared_claim_in_tx db ~now ~keeper_id ~receipt ~scope ~claim ~facets ~category
-    ~source_fact_ids ~(shared : shared_claim) ~shared_claim =
+(* Text facts and a promotion whose sources the shared ledger classified into
+   one claim join that claim's world fact (RFC
+   world-promotion-joins-the-ledger-claim §3.1). The fact shows [claim], the
+   latest text, and keeps every proposer in its provenance: its own, the
+   promotion's [proposal] when there is one, and each folded fact's. Active
+   text facts in the scope fold into it, each superseded by the claim's fact:
+   those whose proposers' sources name this claim and no other, and the one
+   holding [claim] unless its sources name another claim. The fact is
+   [Canonical] once two Keepers proposed it and [Consolidated] while the
+   ledger counts more than one Keeper supporting the claim; it never stands
+   below itself or a fact it folds. [None] when the claim's fact is terminal
+   or nothing proposes it. *)
+let join_shared_claim_in_tx ?promotion db ~now ~actor ~scope ~claim ~facets ~category
+    ~(proposal : proposal option) ~(shared : shared_claim) ~shared_claim =
   let fact_id = fact_id_of_shared_claim ~scope ~claim_id:shared.claim_id in
   let* existing = get_fact_on_db db ~fact_id in
   match existing with
   | Some prev when not (is_active_lifecycle prev.lifecycle) ->
-    Log.Server.warn "world_memory promotion of shared claim %s dropped: its fact %s is %s"
+    Log.Server.warn "world_memory join of shared claim %s dropped: its fact %s is %s"
       shared.claim_id fact_id (lifecycle_to_string prev.lifecycle);
     Ok None
   | Some _ | None ->
@@ -2549,56 +2547,61 @@ let join_shared_claim_in_tx db ~now ~keeper_id ~receipt ~scope ~claim ~facets ~c
            && (named <> [] || String.equal f.claim claim))
         active
     in
-    let proposed =
-      match existing with
-      | Some prev -> merge_provenance ~existing:prev.provenance ~keeper_id ~source_fact_ids
-      | None -> Proposed_by { keeper_id; source_fact_ids }
+    let proposals =
+      List.concat
+        [ Option.fold ~none:[] ~some:(fun (prev : world_fact) -> proposals_of_provenance prev.provenance) existing
+        ; Option.to_list proposal
+        ; List.concat_map (fun (f : world_fact) -> proposals_of_provenance f.provenance) joining
+        ]
     in
-    let provenance = List.fold_left merge_fact_provenance proposed joining in
-    let reached =
-      if List.length (keepers_of_provenance provenance) >= 2 then Canonical
-      else if shared.corroborated then Consolidated
-      else Working
-    in
-    let lifecycle =
-      List.fold_left
-        (fun lifecycle (f : world_fact) -> higher_lifecycle lifecycle f.lifecycle)
-        reached
-        (Option.to_list existing @ joining)
-    in
-    let facets =
-      List.fold_left
-        (fun facets (f : world_fact) -> union_facets_preserving_existing ~existing:facets ~incoming:f.facets)
-        (match existing with
-         | Some prev -> union_facets_preserving_existing ~existing:prev.facets ~incoming:facets
-         | None -> facets)
-        joining
-    in
-    let category =
-      match existing with
-      | Some prev -> prev.category
-      | None -> category
-    in
-    let* fact =
-      upsert_fact_in_tx ~promotion:(keeper_id, receipt) db ~now ~actor:("librarian:" ^ keeper_id)
-        ~fact_id ~claim ~category ~facets ~scope ~provenance ~lifecycle
-    in
-    let reason = "joined shared ledger claim " ^ shared.claim_id in
-    let rec fold edges = function
-      | [] -> Ok (List.rev edges)
-      | (f : world_fact) :: rest ->
-        let* (_ : world_fact) =
-          transition_fact_lifecycle_in_tx db ~now ~actor:"world_curator" ~fact_id:f.fact_id
-            ~to_lifecycle:Superseded ~reason
-        in
-        let* edge =
-          add_edge_in_tx db ~now ~actor:"world_curator" ~from_fact_id:fact.fact_id
-            ~to_fact_id:f.fact_id ~kind:Supersedes ~reason
-        in
-        fold (edge :: edges) rest
-    in
-    let* edges = fold [] joining in
-    Ok (Some (fact, edges))
+    (match proposals with
+     | [] -> Ok None
+     | first :: rest ->
+       let provenance = List.fold_left add_proposal (Proposed_by first) rest in
+       let reached =
+         if List.length (keepers_of_provenance provenance) >= 2 then Canonical
+         else if shared.corroborated then Consolidated
+         else Working
+       in
+       let lifecycle =
+         List.fold_left
+           (fun lifecycle (f : world_fact) -> higher_lifecycle lifecycle f.lifecycle)
+           reached
+           (Option.to_list existing @ joining)
+       in
+       let facets =
+         List.fold_left
+           (fun facets (f : world_fact) -> union_facets_preserving_existing ~existing:facets ~incoming:f.facets)
+           (match existing with
+            | Some prev -> union_facets_preserving_existing ~existing:prev.facets ~incoming:facets
+            | None -> facets)
+           joining
+       in
+       let category =
+         match existing with
+         | Some prev -> prev.category
+         | None -> category
+       in
+       let* fact =
+         upsert_fact_in_tx ?promotion db ~now ~actor ~fact_id ~claim ~category ~facets ~scope
+           ~provenance ~lifecycle
+       in
+       let reason = "joined shared ledger claim " ^ shared.claim_id in
+       let rec fold edges = function
+         | [] -> Ok (List.rev edges)
+         | (f : world_fact) :: rest ->
+           let* (_ : world_fact) =
+             transition_fact_lifecycle_in_tx db ~now ~actor:"world_curator" ~fact_id:f.fact_id
+               ~to_lifecycle:Superseded ~reason
+           in
+           let* edge =
+             add_edge_in_tx db ~now ~actor:"world_curator" ~from_fact_id:fact.fact_id
+               ~to_fact_id:f.fact_id ~kind:Supersedes ~reason
+           in
+           fold (edge :: edges) rest
+       in
+       let* edges = fold [] joining in
+       Ok (Some (fact, edges)))
 ;;
 
 let promotion_receipt (promo : Librarian_lifecycle.world_promotion) =
@@ -2657,9 +2660,11 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
                 match shared with
                 | Some shared ->
                   let* joined =
-                    join_shared_claim_in_tx db ~now ~keeper_id ~receipt:(promotion_receipt promo)
-                      ~scope ~claim ~facets:promo_facets ~category:promo.category
-                      ~source_fact_ids ~shared ~shared_claim
+                    join_shared_claim_in_tx ~promotion:(keeper_id, promotion_receipt promo) db ~now
+                      ~actor:("librarian:" ^ keeper_id) ~scope ~claim ~facets:promo_facets
+                      ~category:promo.category
+                      ~proposal:(Some { keeper_id; source_fact_ids })
+                      ~shared ~shared_claim
                   in
                   (match joined with
                    | None -> apply_promos acc joined_edges rest
@@ -2786,4 +2791,63 @@ let validate_rows ~base_path =
       Ok (facts @ edges))
   in
   Ok (Option.value ~default:[] res)
+;;
+
+(* The shared claim a workspace fact names, when its proposers' sources name
+   exactly one: a text fact, or a claim's own fact whose sources still name
+   that claim. *)
+let claim_to_fold ~shared_claim (f : world_fact) =
+  if is_private_scope f.scope then None
+  else
+    match List.filter_map Fun.id (names_shared_claims ~shared_claim f) with
+    | [] -> None
+    | (named : shared_claim) :: others ->
+      if not (List.for_all (fun (other : shared_claim) -> String.equal other.claim_id named.claim_id) others)
+      then None
+      else if is_text_fact f
+              || String.equal f.fact_id (fact_id_of_shared_claim ~scope:f.scope ~claim_id:named.claim_id)
+      then Some named
+      else None
+;;
+
+let fold_shared_claims ~base_path ~now ~shared_claim =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    let* res =
+      open_db ~create_if_missing:true ~base_path (fun db ->
+        with_write_tx db (fun db ->
+          let* active = list_facts_on_db ~include_inactive:false db in
+          (* One entry per (scope, claim): the claim and its latest fact. *)
+          let latest = Hashtbl.create 16 in
+          List.iter
+            (fun (f : world_fact) ->
+               match claim_to_fold ~shared_claim f with
+               | None -> ()
+               | Some (named : shared_claim) ->
+                 let key = f.scope, named.claim_id in
+                 (match Hashtbl.find_opt latest key with
+                  | Some (_, (held : world_fact)) when held.updated_seq >= f.updated_seq -> ()
+                  | Some _ | None -> Hashtbl.replace latest key (named, f)))
+            active;
+          let claims =
+            Hashtbl.fold (fun key entry acc -> (key, entry) :: acc) latest []
+            |> List.sort (fun (a, _) (b, _) -> compare (a : string * string) b)
+          in
+          let rec fold_claims edges = function
+            | [] -> Ok (List.rev edges)
+            | (_, ((shared : shared_claim), (f : world_fact))) :: rest ->
+              let* joined =
+                join_shared_claim_in_tx db ~now ~actor:"world_curator" ~scope:f.scope ~claim:f.claim
+                  ~facets:f.facets ~category:f.category ~proposal:None ~shared ~shared_claim
+              in
+              (match joined with
+               | None -> fold_claims edges rest
+               | Some (_, added) -> fold_claims (List.rev_append added edges) rest)
+          in
+          let* edges = fold_claims [] claims in
+          let* digest, digest_changed = commit_digest_in_tx db ~now ~actor:"world_curator" in
+          Ok (edges, digest, digest_changed)))
+    in
+    match res with
+    | Some report -> Ok report
+    | None -> Error (Db_unavailable "failed to open world_memory.db"))
 ;;

@@ -312,6 +312,21 @@ val validate_rows
   :  base_path:string
   -> ((string * (unit, string) result) list, store_error) result
 
+(** Fold the World facts the shared ledger now classifies, in ONE off-domain
+    SQLite WAL transaction (RFC world-promotion-joins-the-ledger-claim §3.1).
+    For each workspace claim that an active text fact's sources name, or that
+    the claim's own fact still names, the claim's fact takes the latest of
+    those facts' text, every proposer and the ledger's corroboration, and
+    supersedes the text facts. Run after the ledger records a classification,
+    so a fact promoted before its source was classified joins its claim
+    without waiting for the claim's next promotion. Returns the supersede
+    edges added, the digest, and whether the digest changed. *)
+val fold_shared_claims
+  :  base_path:string
+  -> now:float
+  -> shared_claim:(keeper_id:string -> source_fact_ids:string list -> shared_claim option)
+  -> (world_edge list * world_digest * bool, store_error) result
+
 (** Deterministically compile and persist a new immutable {!world_digest}
     revision whenever the active fact set or unified index hash changed. *)
 val commit_digest

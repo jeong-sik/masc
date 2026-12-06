@@ -677,6 +677,7 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context
              | Error detail -> Error (Recording, detail)
              | Ok ledger ->
                Mcp_server_eio_resource.notify_world_memory_updated ();
+               World_memory.fold_shared_claims ~base_path;
                let* pass = decide (fun memory -> Narrowing.answered memory pass ~sent) in
                ask ledger pass)
           | Ok (Exhausted { passed; standing }) ->

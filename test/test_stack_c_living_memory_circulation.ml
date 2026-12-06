@@ -1334,6 +1334,106 @@ let test_world_promotions_join_their_ledger_claim () =
   check string "a corroborated claim one Keeper proposed is Consolidated" "consolidated"
     (WM_types.lifecycle_to_string (get reviews).lifecycle)
 
+(* After the ledger records a classification, the World facts promoted
+   before it fold into their claim's fact without a new promotion, and a
+   claim's fact follows the ledger's corroboration (RFC
+   world-promotion-joins-the-ledger-claim §3.1). *)
+let test_world_facts_fold_when_the_ledger_classifies () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let pool = Domain_pool.create ~sw ~domain_count:2 (Eio.Stdenv.domain_mgr env) in
+  Domain_pool_ref.set pool;
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  with_temp_dir @@ fun root ->
+  let module Ledger = Masc.Workspace_memory_ledger in
+  let scope = "workspace" in
+  let memory_id = Types.memory_id_of_claim in
+  let digest claim =
+    let id = memory_id claim in
+    String.sub id (String.length "sha256:") (String.length id - String.length "sha256:")
+  in
+  let pending keeper_id claim : Ledger.pending_fact =
+    { fact = Ledger.Ordinary { keeper_id; claim_sha256 = digest claim }; claim }
+  in
+  let gamma = pending "keeper-gamma" "The 03:00 KST nightly job is the only batch"
+  and beta = pending "keeper-beta" "Nightly batch starts at 03:00 KST"
+  and solo = pending "keeper-alpha" "Reviews name the head they read"
+  and echo = pending "keeper-beta" "A review names the head it read" in
+  let keeper_of (p : Ledger.pending_fact) =
+    match p.fact with Ledger.Ordinary { keeper_id; _ } | Ledger.Source_bound { keeper_id; _ } -> keeper_id
+  in
+  let promote ~now (p : Ledger.pending_fact) =
+    let promo : Masc.Librarian_lifecycle.world_promotion =
+      { source_fact_ids = [ memory_id p.claim ]; scope; claim = p.claim; category = Types.Fact; facets = [ "nightly" ]; receipt = None }
+    in
+    match WM_curator.process_promotions_sync ~base_path:root ~now ~keeper_id:(keeper_of p) [ promo ] with
+    | Ok _ -> ()
+    | Error err -> fail (WM_store.error_to_string err)
+  in
+  let fold ~now =
+    match WM_curator.fold_shared_claims_sync ~base_path:root ~now with
+    | Ok report -> report
+    | Error err -> fail (WM_store.error_to_string err)
+  in
+  let get fact_id =
+    match WM_store.get_fact ~base_path:root ~fact_id with
+    | Ok (Some fact) -> fact
+    | Ok None -> failf "no world fact %s" fact_id
+    | Error err -> fail (WM_store.error_to_string err)
+  in
+  let save ledger = match Ledger.save ~base_path:root ledger with Ok () -> () | Error detail -> fail detail in
+  let apply ledger ~selected assignments =
+    match Ledger.apply ledger ~selected assignments with
+    | Ok ledger -> ledger
+    | Error error -> fail (Ledger.apply_error_to_string error)
+  in
+  (* gamma and beta promote before the ledger classified their sources. *)
+  promote ~now:100.0 gamma;
+  promote ~now:110.0 beta;
+  let gamma_text = WM_types.fact_id_of_claim ~scope ~claim:gamma.claim
+  and beta_text = WM_types.fact_id_of_claim ~scope ~claim:beta.claim in
+  let ledger =
+    apply Ledger.empty ~selected:[ gamma; beta; solo ]
+      [ { Ledger.fact = gamma.fact; decision = Ledger.Create_claim "The nightly job runs at 03:00 KST" }
+      ; { Ledger.fact = beta.fact; decision = Ledger.Create_claim "The nightly job runs at 03:00 KST" }
+      ; { Ledger.fact = solo.fact; decision = Ledger.Create_claim "Reviews name the head they read" } ]
+  in
+  save ledger;
+  let claim_id text =
+    match List.find_opt (fun (_, t) -> String.equal t text) (Ledger.claims ledger) with
+    | Some (id, _) -> id
+    | None -> failf "no ledger claim %s" text
+  in
+  let nightly = WM_types.fact_id_of_shared_claim ~scope ~claim_id:(claim_id "The nightly job runs at 03:00 KST") in
+  let reviews_claim = claim_id "Reviews name the head they read" in
+  let reviews = WM_types.fact_id_of_shared_claim ~scope ~claim_id:reviews_claim in
+  promote ~now:150.0 solo;
+  check string "a claim one Keeper supports starts Working" "working"
+    (WM_types.lifecycle_to_string (get reviews).lifecycle);
+  let edges, _, changed = fold ~now:200.0 in
+  check bool "the fold changes the digest" true changed;
+  check int "the fold supersedes both earlier text facts" 2 (List.length edges);
+  let joined = get nightly in
+  check string "two Keepers' earlier facts fold into a Canonical claim fact" "canonical"
+    (WM_types.lifecycle_to_string joined.lifecycle);
+  check string "the claim fact shows the latest folded text" beta.claim joined.claim;
+  check (list string) "the claim fact keeps both proposers" [ "keeper-beta"; "keeper-gamma" ]
+    (WM_types.keepers_of_provenance joined.provenance);
+  List.iter
+    (fun fact_id ->
+       check string "an earlier text fact is superseded" "superseded"
+         (WM_types.lifecycle_to_string (get fact_id).lifecycle))
+    [ gamma_text; beta_text ];
+  let edges, _, changed = fold ~now:210.0 in
+  check bool "a second fold with the same ledger changes nothing" false changed;
+  check int "a second fold adds no edge" 0 (List.length edges);
+  (* echo joins the reviews claim: the ledger now counts two Keepers. *)
+  save (apply ledger ~selected:[ echo ] [ { Ledger.fact = echo.fact; decision = Ledger.Join_claim reviews_claim } ]);
+  let (_ : WM_types.world_edge list * WM_types.world_digest * bool) = fold ~now:300.0 in
+  check string "a claim fact follows the ledger's corroboration without a promotion" "consolidated"
+    (WM_types.lifecycle_to_string (get reviews).lifecycle)
+;;
+
 (* A fact several Keepers proposed keeps one proposal per Keeper, so each
    Keeper's source ids stay with that Keeper (RFC
    world-promotion-joins-the-ledger-claim §3.3.1). *)
@@ -1390,6 +1490,8 @@ let () =
             test_world_digest_lists_recent_facts_first
         ; test_case "world promotions join their shared ledger claim" `Quick
             test_world_promotions_join_their_ledger_claim
+        ; test_case "World facts fold when the ledger classifies" `Quick
+            test_world_facts_fold_when_the_ledger_classifies
         ; test_case "a World fact keeps one proposal per Keeper" `Quick
             test_world_provenance_keeps_one_proposal_per_keeper
         ] )

@@ -161,6 +161,16 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertIn("custom Music Studio declaration", refused.stderr)
         self.assertEqual(decl_path.read_text(encoding="utf-8"), custom_toml)
 
+        # --write rejects a custom declaration before publishing a new package revision.
+        rev_c = make_companion("c" * 64)
+        packages_root = masc_dir / "packages" / "music-studio"
+        before_packages = sorted(p.name for p in packages_root.iterdir())
+        refused_write = run_installer("--companion", str(rev_c), "--write")
+        self.assertNotEqual(refused_write.returncode, 0)
+        self.assertIn("custom Music Studio declaration", refused_write.stderr)
+        self.assertEqual(decl_path.read_text(encoding="utf-8"), custom_toml)
+        self.assertEqual(sorted(p.name for p in packages_root.iterdir()), before_packages)
+
     def test_refuses_symlinked_root_directory_or_database(self):
         self.root.parent.mkdir(parents=True)
         outside = self.root.parent / "outside"

@@ -4,7 +4,7 @@ import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { importMidiSource } from '../midi-source.mjs'
-import { cubaseProjectArrangement, importCubase } from '../studio-cubase.mjs'
+import { cubaseArrangement, cubaseProjectArrangement, importCubase } from '../studio-cubase.mjs'
 import { studioCommand } from '../studio-command.mjs'
 import { cubaseProject, uint } from './cubase-fixture.mjs'
 
@@ -132,6 +132,22 @@ test('the arrangement summary keeps what MIDI cannot hold, read from the stored 
     ])
   })
   assert.deepEqual(cubaseProjectArrangement(marked).tracks[0].events.map(e => [e.index, e.crossfade_from]), [[0, undefined], [1, 0]])
+  // A crossfadeFrom pointing to a filtered marker or out-of-list slot is omitted, never -1.
+  const unlisted = cubaseArrangement({
+    tempo: { points: [{ tick: 0, seconds: 0, bpm: 120 }] },
+    tracks: [{
+      name: 'Vox', kind: 'Audio', depth: 0,
+      events: [
+        { type: 'marker', start: 0, name: 'Intro' },
+        { type: 'audio', start: 480, length: second, offset: 0, muted: false, layer: 0,
+          clip: { name: 'B', file: 'b.wav', secondsPerSample: 1 / 48000 }, crossfadeFrom: 0 },
+        { type: 'audio', start: 960, length: second, offset: 0, muted: false, layer: 0,
+          clip: { name: 'C', file: 'c.wav', secondsPerSample: 1 / 48000 }, crossfadeFrom: 99 },
+      ],
+    }],
+    trackListComplete: true, timelineComplete: true,
+  })
+  assert.deepEqual(unlisted.tracks[0].events.map(e => 'crossfade_from' in e), [false, false])
   // The library serves it from the CPR, not from a file kept beside it, so a
   // project imported before a reader change reads as a new import does.
   const root = await library(t)

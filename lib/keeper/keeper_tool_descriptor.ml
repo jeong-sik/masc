@@ -462,7 +462,7 @@ let translate_read_file input =
    itself never leaves the translator. Edit and Write share this join, so
    both resolve the same arguments to the same file Read opens.
    Both parts are trimmed before the join, as Read trims each of them
-   (keeper_tool_filesystem_runtime.resolve_read_file_target). The runtime
+   (Keeper_tool_filesystem_runtime_read.resolve_read_file_target). The runtime
    trims only the whole path, so an untrimmed join would turn [cwd = "lib "]
    into "lib /src.ml" and [file_path = " /abs"] into a relative name under
    [cwd]: a different file than Read opens for the same arguments. A blank
@@ -513,10 +513,12 @@ let translate_edit_file input =
   | _ -> input
 ;;
 
-(* Write pins mode=overwrite and drops an incoming [mode]; every other key
-   passes through. [cwd] is consumed by {!join_cwd_into_path}: the write
-   runtime reads only [path], so a [cwd] left in the input would be ignored
-   and the file would land at the workspace root. *)
+(* Write is overwrite-only: mode is pinned here and translation is closed to
+   the declared fields in [Write.toml] ([file_path], [cwd], [content],
+   [endpoint]), so even a validation-bypassing caller cannot pass an undeclared
+   [mode], [path], or extra key through to the runtime. [endpoint] is forwarded
+   as written for {!Keeper_tool_call_endpoint.write_route}, and [cwd] is
+   consumed by {!join_cwd_into_path}. *)
 let translate_write_file input =
   match input with
   | `Assoc fields ->
@@ -525,9 +527,9 @@ let translate_write_file input =
       (fun (k, v) ->
          match k with
          | "file_path" -> out := ("path", join_cwd_into_path fields v) :: !out
-         | "content" -> out := ("content", v) :: !out
+         | "content" | "endpoint" -> out := (k, v) :: !out
          | "mode" | "cwd" -> ()
-         | _ -> out := (k, v) :: !out)
+         | _ -> ())
       fields;
     `Assoc (List.rev !out)
   | _ -> input

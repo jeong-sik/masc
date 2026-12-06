@@ -246,20 +246,26 @@ def main():
                 print(f"Updated Music Studio declaration: {decl_path}", file=sys.stderr)
             return
 
-        files = package_files(Path(executable).expanduser(), workspace / "music" / "projects")
-        manifest = publish(workspace / "packages" / "music-studio", files)
+        existing = None
         if args.write:
             existing = find_existing_declaration(directory)
             if existing is not None:
                 decl_path, source_text, parsed = existing
                 if not is_workspace_managed_declaration(directory, workspace, parsed):
                     raise ValueError(f"Refusing to overwrite custom Music Studio declaration at {decl_path}")
-                declaration_text = rewrite_manifest_path(source_text, parsed, manifest)
             else:
                 decl_path = directory / "music-studio.toml"
                 if decl_path.exists() or decl_path.is_symlink():
                     raise ValueError(f"Refusing to overwrite unrelated file at {decl_path}")
-                declaration_text = default_declaration_text(manifest)
+
+        files = package_files(Path(executable).expanduser(), workspace / "music" / "projects")
+        manifest = publish(workspace / "packages" / "music-studio", files)
+        if args.write:
+            declaration_text = (
+                rewrite_manifest_path(source_text, parsed, manifest)
+                if existing is not None
+                else default_declaration_text(manifest)
+            )
             write_declaration_atomic(decl_path, declaration_text)
             sys.stdout.write(declaration_text)
             return

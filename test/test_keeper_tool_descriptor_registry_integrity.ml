@@ -1131,8 +1131,7 @@ let test_edit_public_validation_translates_cwd () =
    with file_path "src.ml" and cwd "lib" wrote "src.ml" at the workspace
    root instead of "lib/src.ml". *)
 let test_write_public_validation_translates_cwd () =
-  (* Write's schema is still open, so the translation cases below would pass
-     without the declaration; pin the declared [cwd] itself. *)
+  (* Pin the declared [cwd] parameter directly as well as its translation. *)
   let descriptor = required_public_descriptor "Write" in
   Alcotest.(check bool)
     "Write declares cwd"
@@ -1259,6 +1258,59 @@ let test_edit_translation_consumes_cwd_without_validation () =
     "content still never reaches the runtime"
     true
     (List.assoc_opt "content" fields = None)
+;;
+
+(* Write translation stays closed for callers that bypass validation: a
+   non-string [cwd] is ignored, [endpoint] is forwarded, [mode] stays pinned
+   to overwrite, and undeclared keys such as [path] or [extra] are dropped. *)
+let test_write_translation_consumes_cwd_without_validation () =
+  let fields =
+    match
+      Descriptor.translate_input
+        ~public:"Write"
+        (`Assoc
+          [ "path", `String "wrong.ml"
+          ; "file_path", `String "src.ml"
+          ; "content", `String "let x = 1\n"
+          ; "endpoint", `String "apple-review-be"
+          ; "cwd", `Int 42
+          ; "mode", `String "append"
+          ; "extra", `Bool true
+          ])
+    with
+    | `Assoc fields -> fields
+    | other ->
+      Alcotest.failf "Write translated input is not an object: %s" (Yojson.Safe.to_string other)
+  in
+  let string_field key =
+    match List.assoc_opt key fields with
+    | Some (`String value) -> Some value
+    | Some _ | None -> None
+  in
+  Alcotest.(check (option string))
+    "file_path resolves path and ignores undeclared path and non-string cwd"
+    (Some "src.ml")
+    (string_field "path");
+  Alcotest.(check (option string))
+    "mode stays pinned to overwrite"
+    (Some "overwrite")
+    (string_field "mode");
+  Alcotest.(check (option string))
+    "content is forwarded"
+    (Some "let x = 1\n")
+    (string_field "content");
+  Alcotest.(check (option string))
+    "endpoint is forwarded"
+    (Some "apple-review-be")
+    (string_field "endpoint");
+  Alcotest.(check bool)
+    "cwd never reaches the runtime"
+    true
+    (List.assoc_opt "cwd" fields = None);
+  Alcotest.(check bool)
+    "extra undeclared key never reaches the runtime"
+    true
+    (List.assoc_opt "extra" fields = None)
 ;;
 
 let test_read_public_validation_translates_supported_fields () =
@@ -2489,6 +2541,10 @@ let () =
             "Edit translation consumes cwd without validation"
             `Quick
             test_edit_translation_consumes_cwd_without_validation
+        ; test_case
+            "Write translation consumes cwd without validation"
+            `Quick
+            test_write_translation_consumes_cwd_without_validation
         ; test_case
             "translation validation policy is typed for all descriptors"
             `Quick

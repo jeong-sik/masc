@@ -12,7 +12,7 @@
 
    Formal contract: proofs/turn_fsm/TurnFsmLaws.v, extracted to Turn_fsm_laws.
    State classification and the transition matrix delegate directly to the
-   proved Rocq definitions without ppx_tla preprocessing. *)
+   proved Rocq definitions. *)
 
 type cancel_reason =
   | Cancelled_supervisor_stop

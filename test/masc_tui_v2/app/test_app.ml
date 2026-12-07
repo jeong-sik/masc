@@ -4291,13 +4291,25 @@ let test_harness_followup_preserves_undrained_sample () =
     if !calls = 1 then (
       Eio.Promise.resolve first_started ();
       Eio.Promise.await first_release;
-      (200, `Assoc [
-         "generated_at", `Float 1.;
-         "overview", `Assoc ["evaluator_status", `String "healthy"];
-         "calibration", `Assoc [];
-         "recent_verdicts", `List [
-           `Assoc ["task_id", `String "first-verdict"; "verdict", `String "approve"] ];
-       ]))
+      (* The TUI reads harnessHealth over GraphQL (#57836), so the first
+         reply carries the GraphQL [data.harnessHealth] shape that
+         [Wire_work.decode_harness_health] accepts. *)
+      (200, Yojson.Safe.from_string
+         {|{"data":{"harnessHealth":{
+             "generatedAt":1.0,
+             "scopeNote":"",
+             "overview":{"evaluatorStatus":"HEALTHY","fallbackRatio":0.0,"lastSignalAt":null},
+             "calibration":{"totalVerdicts":1,"approveCount":1,"rejectCount":0,
+               "labeledCount":0,"falsePositiveCount":0,"falseNegativeCount":0,
+               "agreementRate":0.0,"fallbackCount":0,"distinctRuntimeCount":0,
+               "verdictsWithGeneratorRuntime":0,"distinctRuntimeRate":null,
+               "recentFallbackReasons":[],"unreadableRecordCount":0},
+             "recentVerdicts":[
+               {"timestamp":1.0,"taskId":"first-verdict","taskTitle":"",
+                "agentName":"","gate":"STRUCTURED_TOOL","decision":"APPROVE",
+                "reason":"","evaluatorRuntime":"","fallbackReason":null,
+                "notesHash":""}],
+             "recentVerdictsUnreadableCount":0}}}|}))
     else (
       Eio.Promise.resolve second_started ();
       Eio.Promise.await second_release;

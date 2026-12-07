@@ -6,7 +6,7 @@ import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests } from '../../shell/shell-state'
-import { SettingsWorkspace, type ConfigSchemaData } from './index'
+import { SettingsWorkspace } from './index'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -15,7 +15,8 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-const SCHEMA: ConfigSchemaData = {
+// The server's schema JSON, read through the dashboard decoder.
+const SCHEMA = {
   target: 'runtime',
   file_exists: true,
   file_sha256: 'sha256-primitives-test',
@@ -29,7 +30,7 @@ const SCHEMA: ConfigSchemaData = {
         key: 'port',
         full_key: 'server.port',
         label: 'Port',
-        type: 'int',
+        type: 'integer',
         current_value: 8935,
         default_value: 8935,
         provenance: 'project',

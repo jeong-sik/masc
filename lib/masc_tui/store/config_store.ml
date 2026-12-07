@@ -1789,7 +1789,9 @@ let step_field ~delta (f : Wire_config.schema_field) t =
               { table = f.table; key = f.key; value = next_val }
           in
           Ok (stage_patch ~full_key:f.full_key op t, true)
-    | Wire_config.Field_string | Wire_config.Field_string_list -> Ok (t, false)
+    | Wire_config.Field_string | Wire_config.Field_text
+    | Wire_config.Field_string_list ->
+        Ok (t, false)
 
 let step_selected_field ~delta t =
   match selected_field t with
@@ -1941,6 +1943,7 @@ let begin_edit_field ?(step_enum = true) (f : Wire_config.schema_field) t =
     | Wire_config.Field_int _
     | Wire_config.Field_float _
     | Wire_config.Field_string
+    | Wire_config.Field_text
     | Wire_config.Field_enum _
     | Wire_config.Field_string_list ->
         let initial_buf =
@@ -2217,7 +2220,7 @@ let commit_edit_field t =
                             Wire_config.Set_float
                               { table = f.table; key = f.key; value = v })
                           check_max))
-            | Wire_config.Field_string ->
+            | Wire_config.Field_string | Wire_config.Field_text ->
                 Ok
                   (Wire_config.Set_scalar
                      { table = f.table; key = f.key; value = t.editing_buffer })

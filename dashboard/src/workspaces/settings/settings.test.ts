@@ -13,7 +13,6 @@ import { activeContrast, activeTheme, initUserPrefs, resetUserPrefs } from '../.
 import {
   CANONICAL_SETTINGS_CATEGORIES,
   SettingsWorkspace,
-  type ConfigSchemaData,
   type WorkspaceInspectPayload,
 } from './index'
 import { matchCanonicalCategoryId } from './types'
@@ -29,7 +28,8 @@ async function flushUi(ms = 30): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-const SAMPLE_SCHEMA: ConfigSchemaData = {
+// The server's schema JSON, read through the dashboard decoder.
+const SAMPLE_SCHEMA = {
   target: 'runtime',
   file_exists: true,
   file_sha256: 'sha256-initial-11111111',
@@ -42,7 +42,7 @@ const SAMPLE_SCHEMA: ConfigSchemaData = {
         table: 'server',
         key: 'log_level',
         full_key: 'server.log_level',
-        type: 'string',
+        type: 'enum',
         current_value: 'info',
         default_value: 'info',
         provenance: 'project',
@@ -238,7 +238,7 @@ describe('workspaces/settings', () => {
       key: 'port',
       full_key: 'server.port',
       label: 'Port',
-      type: 'int',
+      type: 'integer',
       current_value: 8935,
       default_value: 8935,
       enum_values: undefined,

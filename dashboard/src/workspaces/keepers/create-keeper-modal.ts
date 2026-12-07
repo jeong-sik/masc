@@ -6,6 +6,7 @@ import {
   fetchConfigSchemaApi,
   patchOpForField,
   postConfigPatchApi,
+  type ConfigFieldSpec,
   type ConfigPatchChange,
   type ConfigPatchResult,
   type ConfigSchemaData,
@@ -15,6 +16,66 @@ import { err, ok, type Result } from '../../lib/result'
 export interface CreateKeeperModalProps {
   readonly onClose: () => void
   readonly onCreated: (name: string) => void
+}
+
+// The field kind alone picks the editor. A `text` value keeps its line breaks
+// only in a `<textarea>`; an `<input>` drops them.
+function renderCreateFieldEditor(
+  field: ConfigFieldSpec,
+  value: string,
+  disabled: boolean,
+  update: (value: string) => void,
+) {
+  const kind = field.kind
+  switch (kind.type) {
+    case 'enum':
+      return html`
+        <select
+          class="kp-input"
+          aria-label=${field.label ?? field.full_key}
+          disabled=${disabled}
+          value=${value}
+          onChange=${(e: Event) => update((e.currentTarget as HTMLSelectElement).value)}
+        >
+          <option value="">(기본값: ${String(field.default_value ?? '없음')})</option>
+          ${kind.values.map((v) => html`<option key=${v} value=${v}>${v}</option>`)}
+        </select>
+      `
+    case 'text':
+      return html`
+        <textarea
+          class="kp-textarea"
+          rows="6"
+          aria-label=${field.label ?? field.full_key}
+          placeholder=${String(field.default_value ?? '')}
+          disabled=${disabled}
+          value=${value}
+          onInput=${(e: Event) => update((e.currentTarget as HTMLTextAreaElement).value)}
+        />
+      `
+    case 'boolean':
+    case 'integer':
+    case 'float':
+    case 'string':
+    case 'string_list':
+    case 'structured':
+    case 'secret':
+      return html`
+        <input
+          type="text"
+          class="kp-input"
+          aria-label=${field.label ?? field.full_key}
+          placeholder=${String(field.default_value ?? '')}
+          disabled=${disabled}
+          value=${value}
+          onInput=${(e: Event) => update((e.currentTarget as HTMLInputElement).value)}
+        />
+      `
+    default: {
+      const unhandled: never = kind
+      return unhandled
+    }
+  }
 }
 
 export function CreateKeeperModal(props: CreateKeeperModalProps) {
@@ -103,7 +164,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
       const raw = draftValues[field.full_key]?.trim()
       if (!raw) continue
       const change = patchOpForField(field, raw, false, ',')
-      if (!change) return err(`${field.full_key} (${field.type})에 유효한 값을 입력하세요.`)
+      if (!change) return err(`${field.full_key} (${field.kind.type})에 유효한 값을 입력하세요.`)
       changes.push(change)
     }
     return ok(changes)
@@ -196,32 +257,14 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
                       <div class="kp-roster-name">${field.label ?? field.full_key}</div>
                       ${field.description
                         ? html`<${MarkdownContent} class="kp-roster-sub" text=${field.description} />`
-                        : html`<div class="kp-roster-sub">${field.type}</div>`}
+                        : html`<div class="kp-roster-sub">${field.kind.type}</div>`}
                     </div>
-                    ${field.enum_values && field.enum_values.length > 0
-                      ? html`
-                          <select
-                            class="kp-input"
-                            aria-label=${field.label ?? field.full_key}
-                            disabled=${busy}
-                            value=${draftValues[field.full_key] ?? ''}
-                            onChange=${(e: Event) => updateField(field.full_key, (e.currentTarget as HTMLSelectElement).value)}
-                          >
-                            <option value="">(기본값: ${String(field.default_value ?? '없음')})</option>
-                            ${field.enum_values.map((v) => html`<option key=${v} value=${v}>${v}</option>`)}
-                          </select>
-                        `
-                      : html`
-                          <input
-                            type="text"
-                            class="kp-input"
-                            aria-label=${field.label ?? field.full_key}
-                            placeholder=${String(field.default_value ?? '')}
-                            disabled=${busy}
-                            value=${draftValues[field.full_key] ?? ''}
-                            onInput=${(e: Event) => updateField(field.full_key, (e.currentTarget as HTMLInputElement).value)}
-                          />
-                        `}
+                    ${renderCreateFieldEditor(
+                      field,
+                      draftValues[field.full_key] ?? '',
+                      busy,
+                      (value) => updateField(field.full_key, value),
+                    )}
                   </div>
                 `)}
               </div>

@@ -162,6 +162,7 @@ type field_kind =
   | Field_int of { min : int option; max : int option }
   | Field_float of { min : float option; max : float option }
   | Field_string
+  | Field_text
   | Field_enum of string list
   | Field_string_list
   | Field_structured
@@ -270,28 +271,29 @@ let decode_float_range json =
 
 let decode_field_kind json =
   let* type_str = required_nonblank_string json "type" in
-  match String.lowercase_ascii type_str with
-  | "boolean" | "bool" -> Ok Field_bool
-  | "integer" | "int" ->
+  match type_str with
+  | "boolean" -> Ok Field_bool
+  | "integer" ->
       let* min, max = decode_int_range json in
       Ok (Field_int { min; max })
   | "float" ->
       let* min, max = decode_float_range json in
       Ok (Field_float { min; max })
   | "string" -> Ok Field_string
+  | "text" -> Ok Field_text
   | "enum" ->
       let* options = required_string_list json "enum_values" in
       if options = [] then Error "enum field must list at least one option"
       else Ok (Field_enum options)
   | "string_list" -> Ok Field_string_list
-  | "structured" | "table_array" -> Ok Field_structured
-  | "secret" | "secret_ref" -> Ok Field_secret
+  | "structured" -> Ok Field_structured
+  | "secret" -> Ok Field_secret
   | other -> Error (Printf.sprintf "unknown config field type %S" other)
 
 let is_secret_kind = function
   | Field_secret -> true
-  | Field_bool | Field_int _ | Field_float _ | Field_string | Field_enum _
-  | Field_string_list | Field_structured ->
+  | Field_bool | Field_int _ | Field_float _ | Field_string | Field_text
+  | Field_enum _ | Field_string_list | Field_structured ->
       false
 
 let parse_bool_string s =
@@ -338,7 +340,7 @@ let decode_field_value ~kind ~secret ~allow_display_string raw =
             if is_unset_display_string s then Ok Val_null
             else if allow_display_string then Ok (Val_string s)
             else Error (Printf.sprintf "invalid float display string %S" s))
-    | Field_string, `String s -> Ok (Val_string s)
+    | (Field_string | Field_text), `String s -> Ok (Val_string s)
     | Field_enum options, `String s ->
         if List.mem s options then Ok (Val_string s)
         else if is_unset_display_string s then Ok Val_null
@@ -359,8 +361,8 @@ let decode_field_value ~kind ~secret ~allow_display_string raw =
     | Field_structured, (`Assoc _ | `List _ | `String _ as v) ->
         Ok (Val_structured v)
     | Field_secret, _ -> decode_secret_state raw
-    | (Field_bool | Field_int _ | Field_float _ | Field_string | Field_enum _
-       | Field_string_list | Field_structured),
+    | (Field_bool | Field_int _ | Field_float _ | Field_string | Field_text
+       | Field_enum _ | Field_string_list | Field_structured),
       bad ->
         field_type_error "field value" "matching field type" bad
 

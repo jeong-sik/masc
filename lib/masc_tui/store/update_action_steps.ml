@@ -51,6 +51,7 @@ let find_writable_runtime_field (schema : Wire_config.config_schema) =
             | Wire_config.Field_bool
             | Wire_config.Field_int _
             | Wire_config.Field_float _
+            | Wire_config.Field_text
             | Wire_config.Field_string_list
             | Wire_config.Field_structured
             | Wire_config.Field_secret ->

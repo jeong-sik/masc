@@ -508,7 +508,7 @@ type cache_retention =
   | One_hour
   | In_memory
   | Twenty_four_hours
-[@@deriving show, eq]
+[@@deriving show, eq, enumerate]
 
 let cache_retention_to_string = function
   | Five_minutes -> "5m"

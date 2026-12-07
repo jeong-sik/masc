@@ -26,6 +26,7 @@ import {
   fetchConfigSchemaApi,
   patchOpForField,
   postConfigPatchApi,
+  type ConfigFieldSpec,
   type ConfigPatchChange,
   type ConfigPatchResult,
   type ConfigSchemaData,
@@ -87,6 +88,69 @@ function serializeValue(val: unknown): string {
   if (val === null || val === undefined) return ''
   if (Array.isArray(val)) return val.join(', ')
   return String(val)
+}
+
+const TEXT_FIELD_ROWS = 8
+
+// The field kind alone picks the editor. A `text` field opens in a
+// `<textarea>`: an `<input type="text">` drops line breaks from its value, so
+// a multi-line instruction saved from it lost every break (#55490).
+function renderFieldEditor(field: ConfigFieldSpec, currentText: string, setDraft: (value: string) => void) {
+  const kind = field.kind
+  switch (kind.type) {
+    case 'boolean':
+      return html`
+        <select
+          class="kp-input"
+          aria-label=${field.full_key}
+          value=${currentText || 'false'}
+          onChange=${(e: Event) => setDraft((e.currentTarget as HTMLSelectElement).value)}
+        >
+          <option value="true">true</option>
+          <option value="false">false</option>
+        </select>
+      `
+    case 'enum':
+      return html`
+        <select
+          class="kp-input"
+          aria-label=${field.full_key}
+          value=${currentText}
+          onChange=${(e: Event) => setDraft((e.currentTarget as HTMLSelectElement).value)}
+        >
+          ${kind.values.map((v) => html`<option key=${v} value=${v}>${v}</option>`)}
+        </select>
+      `
+    case 'text':
+      return html`
+        <textarea
+          class="kp-textarea"
+          rows=${TEXT_FIELD_ROWS}
+          aria-label=${field.full_key}
+          value=${currentText}
+          onInput=${(e: Event) => setDraft((e.currentTarget as HTMLTextAreaElement).value)}
+        />
+      `
+    case 'integer':
+    case 'float':
+    case 'string':
+    case 'string_list':
+    case 'structured':
+    case 'secret':
+      return html`
+        <input
+          type=${field.secret ? 'password' : 'text'}
+          class="kp-input"
+          aria-label=${field.full_key}
+          value=${currentText}
+          onInput=${(e: Event) => setDraft((e.currentTarget as HTMLInputElement).value)}
+        />
+      `
+    default: {
+      const unhandled: never = kind
+      return unhandled
+    }
+  }
 }
 
 export function KeeperConfigTab(props: KeeperConfigTabProps) {
@@ -474,7 +538,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                         const showProvenance = field.provenance !== 'default'
                         const meta = field.description
                           ? (showProvenance ? field.provenance : null)
-                          : (showProvenance ? `${field.type} · ${field.provenance}` : field.type)
+                          : (showProvenance ? `${field.kind.type} · ${field.provenance}` : field.kind.type)
                         return meta ? html`<div class="kp-roster-sub">${meta}</div>` : null
                       })()}
                     </div>
@@ -482,38 +546,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                       ? capBadge
                         ? html`<span class=${`mono rt-cap-chip${capBadge.gen ? ' rt-cap-chip--gen' : ''}`}>${capBadge.label}</span>`
                         : html`<span class="kp-pill">읽기 전용 (${serializeValue(field.current_value) || '없음'})</span>`
-                      : field.type === 'bool' || field.type === 'boolean'
-                        ? html`
-                            <select
-                              class="kp-input"
-                              aria-label=${field.full_key}
-                              value=${currentText || 'false'}
-                              onChange=${(e: Event) => setDrafts({ ...drafts, [field.full_key]: (e.currentTarget as HTMLSelectElement).value })}
-                            >
-                              <option value="true">true</option>
-                              <option value="false">false</option>
-                            </select>
-                          `
-                        : field.enum_values && field.enum_values.length > 0
-                          ? html`
-                              <select
-                                class="kp-input"
-                                aria-label=${field.full_key}
-                                value=${currentText}
-                                onChange=${(e: Event) => setDrafts({ ...drafts, [field.full_key]: (e.currentTarget as HTMLSelectElement).value })}
-                              >
-                                ${field.enum_values.map((v) => html`<option key=${v} value=${v}>${v}</option>`)}
-                              </select>
-                            `
-                          : html`
-                              <input
-                                type=${field.secret ? 'password' : 'text'}
-                                class="kp-input"
-                                aria-label=${field.full_key}
-                                value=${currentText}
-                                onInput=${(e: Event) => setDrafts({ ...drafts, [field.full_key]: (e.currentTarget as HTMLInputElement).value })}
-                              />
-                            `}
+                      : renderFieldEditor(field, currentText, (value) => setDrafts({ ...drafts, [field.full_key]: value }))}
                   </div>
                 `
               })}

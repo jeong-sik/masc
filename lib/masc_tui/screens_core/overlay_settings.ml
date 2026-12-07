@@ -127,6 +127,17 @@ let form_value_of_wire_field ~lang (f : Wire_config.schema_field) =
       | Wire_config.Val_structured _
       | Wire_config.Val_null ->
           Form.secret_val ~revealed:false "")
+  | Wire_config.Field_text -> (
+      match f.value with
+      | Wire_config.Val_string s -> Form.Multiline_val s
+      | Wire_config.Val_null -> Form.Multiline_val ""
+      | Wire_config.Val_bool b -> Form.Multiline_val (if b then "true" else "false")
+      | Wire_config.Val_int n -> Form.Multiline_val (Int.to_string n)
+      | Wire_config.Val_float x -> Form.Multiline_val (Printf.sprintf "%g" x)
+      | Wire_config.Val_string_list xs -> Form.Multiline_val (String.concat ", " xs)
+      | Wire_config.Val_structured j ->
+          Form.Multiline_val (summarize_structured_json ~lang j)
+      | Wire_config.Val_secret _ -> Form.secret_val ~revealed:false "redacted")
   | Wire_config.Field_string -> (
       match f.value with
       | Wire_config.Val_string s -> Form.Text_val s
@@ -243,6 +254,7 @@ let apply_staged_op_to_value ~lang ~full_key ~(kind : Wire_config.field_kind)
             in
             Form.enum_val ~selected
               (List.map (fun s -> (s, Say.literal s)) allowed)
+        | Wire_config.Field_text -> Form.Multiline_val value
         | Wire_config.Field_bool
         | Wire_config.Field_int _
         | Wire_config.Field_float _
@@ -277,6 +289,7 @@ let form_field_of_schema_field ~(m : Model.t) (f : Wire_config.schema_field) :
               Form.float_val_of_raw m.config.editing_buffer
           | Wire_config.Field_secret ->
               Form.secret_val ~revealed:false m.config.editing_buffer
+          | Wire_config.Field_text -> Form.Multiline_val m.config.editing_buffer
           | Wire_config.Field_bool
           | Wire_config.Field_string
           | Wire_config.Field_enum _
@@ -298,6 +311,7 @@ let form_field_of_schema_field ~(m : Model.t) (f : Wire_config.schema_field) :
     | Wire_config.Field_float { min; max } -> [ Form.Float_range { min; max } ]
     | Wire_config.Field_bool
     | Wire_config.Field_string
+    | Wire_config.Field_text
     | Wire_config.Field_enum _
     | Wire_config.Field_string_list
     | Wire_config.Field_structured

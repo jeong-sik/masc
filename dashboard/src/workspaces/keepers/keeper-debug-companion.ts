@@ -42,6 +42,7 @@ import {
   fetchConfigSchemaApi,
   patchOpForField,
   postConfigPatchApi,
+  type ConfigFieldKind,
   type ConfigPatchResult,
   type ConfigSchemaData,
 } from '../../api/config-schema'
@@ -221,6 +222,28 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
     `
   }
   return html`<${KeeperDebugCompanionView} key=${sessionEpoch.value} ...${props} />`
+}
+
+// A `text` value keeps its line breaks only in a `<textarea>`; an `<input>`
+// drops them. The field kind alone decides.
+function cfgValueIsMultiline(kind: ConfigFieldKind): boolean {
+  switch (kind.type) {
+    case 'text':
+      return true
+    case 'boolean':
+    case 'integer':
+    case 'float':
+    case 'string':
+    case 'enum':
+    case 'string_list':
+    case 'structured':
+    case 'secret':
+      return false
+    default: {
+      const unhandled: never = kind
+      return unhandled
+    }
+  }
 }
 
 function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
@@ -767,7 +790,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     if (!field) return
     const change = patchOpForField(field, cfgFieldValue, false, ',')
     if (!change) {
-      setCfgError(`${field.full_key} (${field.type})에 유효한 값을 입력하세요.`)
+      setCfgError(`${field.full_key} (${field.kind.type})에 유효한 값을 입력하세요.`)
       return
     }
     const targetKeeper = keeperName
@@ -1295,13 +1318,28 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                         <option key=${f.full_key} value=${f.full_key}>${f.full_key}</option>
                       `)}
                     </select>
-                    <input
-                      type="text"
-                      class="kp-input"
-                      aria-label="새 값"
-                      value=${cfgFieldValue}
-                      onInput=${(e: Event) => setCfgFieldValue((e.currentTarget as HTMLInputElement).value)}
-                    />
+                    ${(() => {
+                      const selected = cfgSchema.categories.flatMap((c) => c.fields).find((f) => f.full_key === cfgFieldKey)
+                      return selected && cfgValueIsMultiline(selected.kind)
+                        ? html`
+                            <textarea
+                              class="kp-textarea"
+                              rows="6"
+                              aria-label="새 값"
+                              value=${cfgFieldValue}
+                              onInput=${(e: Event) => setCfgFieldValue((e.currentTarget as HTMLTextAreaElement).value)}
+                            />
+                          `
+                        : html`
+                            <input
+                              type="text"
+                              class="kp-input"
+                              aria-label="새 값"
+                              value=${cfgFieldValue}
+                              onInput=${(e: Event) => setCfgFieldValue((e.currentTarget as HTMLInputElement).value)}
+                            />
+                          `
+                    })()}
                     <button type="button" class="btn-primary" onClick=${() => void handleDryRunConfigDiff()}>
                       Dry-Run Diff 계산
                     </button>

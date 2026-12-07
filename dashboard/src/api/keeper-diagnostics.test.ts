@@ -54,7 +54,7 @@ describe('keeper-diagnostics SSOT', () => {
   })
 
   it('builds typed ConfigPatchChange ops and rejects invalid numeric inputs', () => {
-    const intField = { table: 'keeper', key: 'max_turns', full_key: 'keeper.max_turns', type: 'int' }
+    const intField = { table: 'keeper', key: 'max_turns', full_key: 'keeper.max_turns', kind: { type: 'integer' } } as const
     expect(patchOpForField(intField, '42')).toEqual({
       op: 'set_int',
       table: 'keeper',
@@ -64,7 +64,7 @@ describe('keeper-diagnostics SSOT', () => {
     })
     expect(patchOpForField(intField, 'not-a-number')).toBeNull()
 
-    const listField = { table: 'keeper', key: 'tools', full_key: 'keeper.tools', type: 'string_array' }
+    const listField = { table: 'keeper', key: 'tools', full_key: 'keeper.tools', kind: { type: 'string_list' } } as const
     expect(patchOpForField(listField, 'a, b, ', false, ',')).toEqual({
       op: 'set_string_array',
       table: 'keeper',

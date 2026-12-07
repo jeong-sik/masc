@@ -11,12 +11,11 @@
     [POST .../memory/retractions].
 
     The route is mounted behind
-    [Server_auth.with_private_token_permission_auth] with {!permission}. An
+    [Server_auth_gate_wrappers.with_keeper_subpath_auth] with
+    [~scope:Server_auth_context.Private_read]. A
     read bound to another workspace answers 409, an invalid Keeper name 400
     and an unreadable snapshot 500. Every answer is [Cache-Control: no-store]
     and carries no [ETag]. *)
-
-val permission : Masc_domain.permission
 
 val route : string -> string option
 (** The Keeper name when the path is this route. *)

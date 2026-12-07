@@ -2,7 +2,6 @@ module Http = Http_server_eio
 module Item = Keeper_portrait_item
 
 let prefix = Server_dashboard_http_keeper_api_types.keeper_api_prefix
-let permission = Masc_domain.CanReadState
 
 let route path =
   if not (String.starts_with ~prefix path) then None

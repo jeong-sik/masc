@@ -7,8 +7,6 @@
 val route : string -> string option
 (** Exact [/api/v1/keepers/<name>/items] path. *)
 
-val permission : Masc_domain.permission
-
 val handle_get :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
 

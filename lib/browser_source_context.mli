@@ -5,4 +5,3 @@ type kind = Template | Element
 type location = { file : string; line : int; column : int; kind : kind; digest : string }
 type t = Unmapped | Located of location | Invalid of string
 val of_json : Yojson.Safe.t -> t
-val label : t -> string

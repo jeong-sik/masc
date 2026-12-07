@@ -37,7 +37,7 @@ let screen_png result =
   check string "the screen format stays in the observation JSON" "png"
     (screen |> member "format" |> to_string);
   let digest = screen |> member "png" |> member "sha256" |> to_string in
-  check string "the screen reference names its retained blob" ("lane-evidence:" ^ digest)
+  check string "the screen reference names its retained PNG blob" ("lane-png:" ^ digest)
     (screen |> member "png" |> member "uri" |> to_string);
   let bytes artifact = artifact |> member "data_base64" |> to_string |> Base64.decode_exn in
   let artifact = packet |> member "artifacts" |> to_list

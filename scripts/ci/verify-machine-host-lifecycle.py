@@ -362,6 +362,12 @@ def main():
                 assert (int.from_bytes(picture[16:20], 'big'), int.from_bytes(picture[20:24], 'big')) \
                     == (screen['width'], screen['height'])
                 assert hashlib.sha256(picture).hexdigest() == screen['png']['sha256']
+                # The blob is the PNG file itself, stored under a .png name.
+                sha = screen['png']['sha256']
+                assert screen['png']['uri'] == 'lane-png:' + sha, screen['png']
+                evidence = base / '.masc/lane-addons/evidence'
+                assert (evidence / (sha + '.png')).read_bytes() == picture
+                assert not (evidence / (sha + '.json')).exists()
                 receipt['instances'][machine]['live'] = {k: v for k, v in live.items() if k != 'screen'}
                 rows = host.api('/slice?' + urllib.parse.urlencode({'run_id': 'host-proof-' + machine}))['rows']
                 assert rows and any(r['lane_id'] == ident + '/' + machine + '/screen' for r in rows)

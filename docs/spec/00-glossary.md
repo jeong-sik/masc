@@ -2184,6 +2184,8 @@ status: reference
   이 라우트는 읽기 권한만 요구하고 Lane 저장소에 아무것도 쓰지 않는다(#38733).
   - 화면: `{"format":"png","width","height","png":{"uri","sha256"}}`. 응답에 픽셀은 없다.
     증거 blob 은 PNG 파일 바이트만 담고, 크기와 형식은 관측 행(JSON)에 둔다(#49804).
+    PNG blob 은 `evidence/<sha256>.png` 에 있고 `lane-png:<sha256>` 로 부른다.
+    `.json` 이름과 `lane-evidence:<sha256>` 는 JSON blob 에만 쓴다.
     관전자는 `GET /api/v1/lane-addons/live/screen.png?source_kind=msx_capture|dos_capture`
     에서 지금 화면을 `image/png` 로 받아 그린다. 이 그림은 JSON 보다 새 프레임일 수 있다.
   - `count`: 기계를 돌리거나 갈아 끼운 호출마다 오른다. 프레임을 돌린 호출은 도중에 실패해도

@@ -481,21 +481,21 @@ let string_member name json =
 let int_member name json =
   match member name json with Some (`Int n) -> n | _ -> failf "no int %s" name
 
-(* The frame JSON names the screen's PNG blob. That blob holds the PNG file,
-   and the screen route sends the same bytes as image/png (#49804). *)
+(* The frame JSON names the screen's PNG blob, evidence/<sha256>.png named
+   lane-png:<sha256>. That file holds only the PNG, and the screen route
+   sends the same bytes as image/png (#49804). *)
 let check_screen_png ~config ~get ~source_kind screen =
   check string "the screen is a PNG" "png" (string_member "format" screen);
   check bool "the frame JSON carries no pixels" true
     (member "png_base64" screen = None && member "rgb_base64" screen = None);
-  let reference = match member "png" screen with
-    | Some json ->
-        (match Masc.Lane_addon_types.evidence_of_json json with
-         | Ok reference -> reference
-         | Error detail -> fail detail)
-    | None -> fail "the screen names no PNG blob" in
-  let stored = match Masc.Lane_addon_store.read_blob (Masc.Lane_addon_store.of_config config) reference with
-    | Ok bytes -> bytes
-    | Error detail -> fail detail in
+  let png = match member "png" screen with Some json -> json | None -> fail "the screen names no PNG blob" in
+  let sha256 = string_member "sha256" png in
+  check string "the screen is named as a PNG blob" ("lane-png:" ^ sha256) (string_member "uri" png);
+  let evidence = Filename.concat (Masc.Lane_addon_store.root (Masc.Lane_addon_store.of_config config)) "evidence" in
+  check bool "the screen blob is stored as a .png file, not a .json one" true
+    (Sys.file_exists (Filename.concat evidence (sha256 ^ ".png"))
+     && not (Sys.file_exists (Filename.concat evidence (sha256 ^ ".json"))));
+  let stored = In_channel.with_open_bin (Filename.concat evidence (sha256 ^ ".png")) In_channel.input_all in
   check bool "the stored screen blob starts with the PNG signature" true
     (String.starts_with ~prefix:Rgb_png.signature stored);
   check (option (pair int int)) "the stored PNG holds the declared raster"

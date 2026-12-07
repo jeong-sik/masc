@@ -97,7 +97,7 @@ let turns case : (turn_context -> E.keeper_chat_event list) list =
     [ (fun ctx ->
         connected
         @ [ E.Agent_core_stream_message_start
-              { content_generation = Some ctx.generation
+              { content_generation = ctx.generation
               ; stream_scope = 1
               ; provider_message_id = provider_message_id 1
               ; model = "claude-fixture"
@@ -139,7 +139,7 @@ let turns case : (turn_context -> E.keeper_chat_event list) list =
     [ (fun ctx ->
         connected
         @ [ E.Agent_core_stream_message_start
-              { content_generation = Some ctx.generation
+              { content_generation = ctx.generation
               ; stream_scope = 1
               ; provider_message_id = provider_message_id 1
               ; model = "claude-fixture"

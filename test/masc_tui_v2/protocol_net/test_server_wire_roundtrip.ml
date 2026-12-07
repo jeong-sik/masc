@@ -2402,7 +2402,8 @@ let unread_events =
     Chat_events.Text_message_start
       { message_id = "msg-cut"; role = Chat_events.Assistant };
     Chat_events.Agent_core_thinking_delta
-      { index = 0; delta = "thinking"; response = None };
+      { index = 0; delta = "thinking"
+      ; response = { response_generation = 0; response_scope = 0 } };
     Chat_events.Text_message_end;
   ]
 

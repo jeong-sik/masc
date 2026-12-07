@@ -247,14 +247,13 @@ let keeper_chat_event_to_json event =
   | Agent_core_stream_message_start { content_generation; stream_scope; provider_message_id; model; usage } ->
     type_tag
       "agent_core_stream_message_start"
-      ([ "stream_scope", `Int stream_scope; "provider_message_id", `String provider_message_id; "model", `String model ]
-       @ json_opt "content_generation" (Option.map (fun value -> `Int value) content_generation)
+      ([ "stream_scope", `Int stream_scope; "provider_message_id", `String provider_message_id; "model", `String model
+       ; "content_generation", `Int content_generation ]
        @ json_opt "usage" (Option.map api_usage_to_json usage))
   | Agent_core_stream_message_delta { content_generation; stream_scope; stop_reason; usage } ->
     type_tag
       "agent_core_stream_message_delta"
-      (["stream_scope", `Int stream_scope]
-       @ json_opt "content_generation" (Option.map (fun value -> `Int value) content_generation)
+      (["stream_scope", `Int stream_scope; "content_generation", `Int content_generation]
        @ json_opt
          "stop_reason"
          (Option.map
@@ -262,7 +261,7 @@ let keeper_chat_event_to_json event =
             stop_reason)
        @ json_opt "usage" (Option.map delta_usage_to_json usage))
   | Agent_core_stream_message_stop owner -> type_tag "agent_core_stream_message_stop"
-      (json_opt "response" (Option.map response_identity_to_json owner))
+      ["response", response_identity_to_json owner]
   | Agent_core_stream_ping -> type_tag "agent_core_stream_ping" []
   | Agent_core_content_block_start { index; content_type; tool_call_id; tool_call_name }
     ->
@@ -281,8 +280,8 @@ let keeper_chat_event_to_json event =
     type_tag "agent_core_thinking_snapshot" (["index",`Int index;"snapshot",`String snapshot
        ;"response",response_identity_to_json response])
   | Agent_core_thinking_delta { index; delta; response } ->
-    type_tag "agent_core_thinking_delta" ([ "index", `Int index; "delta", `String delta ]
-      @ json_opt "response" (Option.map response_identity_to_json response))
+    type_tag "agent_core_thinking_delta"
+      [ "index", `Int index; "delta", `String delta; "response", response_identity_to_json response ]
   | Agent_core_thinking_signature_delta { index; signature_bytes } ->
     (* [signature_bytes] is a byte COUNT (int), not payload bytes. *)
     type_tag
@@ -504,11 +503,11 @@ let keeper_chat_event_of_json json =
     | "agent_core_stream_message_start" ->
       let* content_generation = match List.filter (fun (key,_) -> key="content_generation")
           (json |> to_assoc) with
-        | [] -> Ok None
+        | [] -> Error "missing content generation"
         | [_, value] ->
             let* generation = Shared_types.Json_safe_integer.of_json value in
             if generation < 0 then Error "content generation must be nonnegative"
-            else Ok (Some generation)
+            else Ok generation
         | _ -> Error "duplicate content generation" in
       let* usage = opt_member json "usage" api_usage_of_json in
       Ok
@@ -522,11 +521,11 @@ let keeper_chat_event_of_json json =
     | "agent_core_stream_message_delta" ->
       let* content_generation = match List.filter (fun (key,_) -> key="content_generation")
           (json |> to_assoc) with
-        | [] -> Ok None
+        | [] -> Error "missing content generation"
         | [_, value] ->
             let* generation = Shared_types.Json_safe_integer.of_json value in
             if generation < 0 then Error "content generation must be nonnegative"
-            else Ok (Some generation)
+            else Ok generation
         | _ -> Error "duplicate content generation" in
       let* stream_scope = match List.filter (fun (key,_) -> key="stream_scope") (json |> to_assoc) with
         | [(_, value)] ->
@@ -545,11 +544,7 @@ let keeper_chat_event_of_json json =
            })
     | "agent_core_stream_message_stop" ->
       let* owner = match json with
-        | `Assoc fields ->
-          (match List.filter (fun (key, _) -> key = "response") fields with
-           | [] -> Ok None
-           | [(_, value)] -> Result.map (fun owner -> Some owner) (response_identity_of_json value)
-           | _ -> Error "message stop has duplicate response identity")
+        | `Assoc fields -> response_identity_of_fields fields
         | _ -> Error "message stop must be an object" in
       Ok (Agent_core_stream_message_stop owner)
     | "agent_core_stream_ping" -> Ok Agent_core_stream_ping
@@ -567,12 +562,11 @@ let keeper_chat_event_of_json json =
     | "agent_core_content_block_stop" ->
       Ok (Agent_core_content_block_stop { index = json |> member "index" |> to_int })
     | "agent_core_thinking_snapshot" ->
-      let* response=optional_response_identity_of_fields(json |> to_assoc) in
-      let* response=match response with Some owner->Ok owner | None->Error "thinking snapshot requires response identity" in
+      let* response=response_identity_of_fields(json |> to_assoc) in
       Ok(Agent_core_thinking_snapshot {response;index=json |> member "index" |> to_int
         ;snapshot=json |> member "snapshot" |> to_string})
     | "agent_core_thinking_delta" ->
-      let* response = optional_response_identity_of_fields (json |> to_assoc) in
+      let* response = response_identity_of_fields (json |> to_assoc) in
       Ok
         (Agent_core_thinking_delta
            { response

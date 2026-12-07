@@ -1852,7 +1852,7 @@ let test_wire_observer_keeper_chat_operation_event () =
          {
            position = Some { Chat_frame_position.seq = 2; index = 0 };
            frame = Some "REASONING_MESSAGE_CONTENT";
-           chunk = Some (Wire_fleet.Chunk_thinking_delta { delta = "plan"; owner = Some _; _ });
+           chunk = Some (Wire_fleet.Chunk_thinking_delta { delta = "plan"; _ });
            _;
          }) ->
       ()
@@ -4222,7 +4222,7 @@ let test_agui_chat_stream_and_history_provenance () =
       (Wire_fleet.decode_chat_stream_chunk (parse_json (reasoning_frame "REASONING_MESSAGE_CONTENT")))
   in
   (match think_delta with
-  | Wire_fleet.Chunk_thinking_delta { operation_id = Some "tui-99-1"; delta = "checking logs"; owner = Some _ }
+  | Wire_fleet.Chunk_thinking_delta { operation_id = Some "tui-99-1"; delta = "checking logs"; owner = _ }
     ->
       ()
   | _ -> Alcotest.fail "expected Chunk_thinking_delta");
@@ -4255,7 +4255,8 @@ let test_agui_chat_stream_and_history_provenance () =
               "name": "masc.KEEPER_THINKING_SNAPSHOT",
               "value": {
                 "index": 0,
-                "snapshot": "full thought"
+                "snapshot": "full thought",
+                "response": {"content_generation": 4, "stream_scope": 2}
               },
               "metadata": {
                 "masc": {

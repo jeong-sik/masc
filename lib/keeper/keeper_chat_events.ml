@@ -128,19 +128,19 @@ type keeper_chat_event =
       ; attempt_index : int option
       }
   | Agent_core_stream_message_start of
-      { content_generation : int option
+      { content_generation : int
       ; stream_scope : int
       ; provider_message_id : string
       ; model : string
       ; usage : Agent_core.Types.api_usage option
       }
   | Agent_core_stream_message_delta of
-      { content_generation : int option
+      { content_generation : int
       ; stream_scope : int
       ; stop_reason : Agent_core.Types.stop_reason option
       ; usage : Agent_core.Types.delta_usage option
       }
-  | Agent_core_stream_message_stop of response_identity option
+  | Agent_core_stream_message_stop of response_identity
   | Agent_core_stream_ping
   | Agent_core_content_block_start of
       { index : int
@@ -150,7 +150,7 @@ type keeper_chat_event =
       }
   | Agent_core_content_block_stop of { index : int }
   | Model_content_activity of model_content_activity
-  | Agent_core_thinking_delta of { index : int; delta : string; response : response_identity option }
+  | Agent_core_thinking_delta of { index : int; delta : string; response : response_identity }
   | Agent_core_thinking_snapshot of { index : int; snapshot : string; response : response_identity }
   | Agent_core_thinking_signature_delta of { index : int; signature_bytes : int }
   | Agent_core_media_delta of generated_media
@@ -727,10 +727,10 @@ let generated_media_of_json = function
       Ok {index; media_type; source_type; media_ref; response}
   | _ -> Error "generated media must be an object"
 
-let optional_response_identity_of_fields fields =
+let response_identity_of_fields fields =
   match List.filter (fun (key, _) -> key = "response") fields with
-  | [] -> Ok None
-  | [(_, value)] -> Result.map (fun owner -> Some owner) (response_identity_of_json value)
+  | [] -> Error "missing response identity"
+  | [(_, value)] -> response_identity_of_json value
   | _ -> Error "duplicate response identity"
 
 let text_response_of_fields ~owner_field ~scope_field fields =

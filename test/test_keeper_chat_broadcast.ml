@@ -133,7 +133,7 @@ let test_projection_opens_a_message_per_response () =
 
 let thinking_response : Ag_ui.response_identity = { response_generation = 0; response_scope = 5 }
 
-let thinking ?(response = Some thinking_response) ?(index = 0) delta =
+let thinking ?(response = thinking_response) ?(index = 0) delta =
   E.Agent_core_thinking_delta { response; index; delta }
 
 (* One provider thinking block is one reasoning: its first delta opens it,
@@ -174,8 +174,6 @@ let test_projection_opens_a_reasoning_per_thinking_block () =
   let _, other_stop = project ~seq:3 state (E.Agent_core_content_block_stop { index = 1 }) in
   Alcotest.(check (list string)) "another block's stop leaves it open" [ "3:0 masc.KEEPER_CONTENT_BLOCK_STOP -" ]
     (frame_summary (state, other_stop));
-  Alcotest.(check (list string)) "a delta without a response has no frame" []
-    (frame_summary (project ~seq:3 state (thinking ~response:None "old line")));
   (* Text and thinking of one response share the stream scope: neither closes
      the other. *)
   let _, same_response =
@@ -439,7 +437,7 @@ let test_projection_redacts_content_without_rewriting_protocol () =
       match
         P.project ~seq:1 ~timestamp:12.0 ~redact_text started
           (E.Agent_core_thinking_delta
-             { response = Some { response_generation = 0; response_scope = 1 }; index = 3
+             { response = { response_generation = 0; response_scope = 1 }; index = 3
              ; delta = "private-note" })
       with
       | _, [ _; _; (_, content) ] -> Ag_ui.event_to_json content

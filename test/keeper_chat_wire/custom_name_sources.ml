@@ -90,7 +90,7 @@ let source ~base_path (name : W.custom_name) : (source, string) result =
     Ok
       (Journal
          [ E.Agent_core_stream_message_start
-             { content_generation = Some 1
+             { content_generation = 1
              ; stream_scope = 3
              ; provider_message_id = "msg_01"
              ; model = "claude-fixture"
@@ -101,13 +101,13 @@ let source ~base_path (name : W.custom_name) : (source, string) result =
     Ok
       (Journal
          [ E.Agent_core_stream_message_delta
-             { content_generation = Some 1
+             { content_generation = 1
              ; stream_scope = 3
              ; stop_reason = Some Agent_core.Types.EndTurn
              ; usage = None
              }
          ])
-  | Keeper_stream_message_stop -> Ok (Journal [ E.Agent_core_stream_message_stop (Some response) ])
+  | Keeper_stream_message_stop -> Ok (Journal [ E.Agent_core_stream_message_stop response ])
   | Keeper_stream_ping -> Ok (Journal [ E.Agent_core_stream_ping ])
   | Keeper_content_block_start ->
     Ok

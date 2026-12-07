@@ -376,8 +376,8 @@ let test_planning_snapshot_and_node_roundtrip () =
 (* 4. Corrupt goals.json surfaces GoalStoreUnavailable union cleanly. *)
 let test_goal_store_unavailable_union () =
   with_workspace @@ fun ~base_path ~config ->
-  let path = Goal_store.goals_path config in
-  write_raw path "{not valid json";
+  let goals_file = Goal_store.goals_path config in
+  write_raw goals_file "{not valid json";
   Graphql_api.invalidate_planning_cache ~base_path ();
   let json =
     exec_ok ~config
@@ -406,7 +406,7 @@ let test_goal_store_unavailable_union () =
     "unavailable field is null for NOT_JSON" true
     (planning |> member "field" = `Null);
   Alcotest.(check string)
-    "unavailable file" path
+    "unavailable file" goals_file
     (planning |> member "file" |> to_string);
   Alcotest.(check string)
     "unavailable mirror status" "MIRROR_ABSENT"

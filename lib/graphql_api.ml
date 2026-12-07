@@ -420,41 +420,58 @@ let ordered_seconds start finish =
 
 let timing_for_proven ~(goal : Goal_store.goal)
     (verdict : Goal_verification.verdict) =
-  match goal.phase, verdict.outcome with
-  | Goal_phase.Awaiting_confirmation, Goal_verification.Proven ->
-      let created = Masc_domain.parse_iso8601_opt goal.created_at in
-      let proven = Masc_domain.parse_iso8601_opt verdict.recorded_at in
-      let proven_at =
-        match created, proven with
-        | Some first, Some proof when proof < first -> None
-        | _, Some _ -> Some verdict.recorded_at
-        | _, None -> None
-      in
-      Some
-        {
-          stage = Cs_awaiting_operator;
-          creation_to_proof_seconds = ordered_seconds created proven;
-          proof_to_confirmation_seconds = None;
-          proven_at;
-        }
-  | _ -> None
+  match verdict.outcome with
+  | Goal_verification.Refuted -> None
+  | Goal_verification.Proven ->
+      (match goal.phase with
+       | Goal_phase.Awaiting_confirmation ->
+           let created = Masc_domain.parse_iso8601_opt goal.created_at in
+           let proven = Masc_domain.parse_iso8601_opt verdict.recorded_at in
+           let proven_at =
+             match created, proven with
+             | Some first, Some proof when proof < first -> None
+             | None, Some _ | Some _, Some _ -> Some verdict.recorded_at
+             | None, None | Some _, None -> None
+           in
+           Some
+             {
+               stage = Cs_awaiting_operator;
+               creation_to_proof_seconds = ordered_seconds created proven;
+               proof_to_confirmation_seconds = None;
+               proven_at;
+             }
+       | Goal_phase.Executing
+       | Goal_phase.Verifying
+       | Goal_phase.Completed
+       | Goal_phase.Dropped
+       | Goal_phase.Paused _
+       | Goal_phase.Blocked _ -> None)
 
 let timing_for_confirmed ~(goal : Goal_store.goal)
     (verdict : Goal_verification.verdict)
     (confirmation : Goal_verification.confirmation) =
-  match goal.phase, verdict.outcome with
-  | Goal_phase.Completed, Goal_verification.Proven ->
-      let times =
-        Goal_verification.confirmed_intervals ~goal verdict confirmation
-      in
-      Some
-        {
-          stage = Cs_confirmed;
-          creation_to_proof_seconds = times.creation_to_proof_seconds;
-          proof_to_confirmation_seconds = times.proof_to_confirmation_seconds;
-          proven_at = None;
-        }
-  | _ -> None
+  match verdict.outcome with
+  | Goal_verification.Refuted -> None
+  | Goal_verification.Proven ->
+      (match goal.phase with
+       | Goal_phase.Completed ->
+           let times =
+             Goal_verification.confirmed_intervals ~goal verdict confirmation
+           in
+           Some
+             {
+               stage = Cs_confirmed;
+               creation_to_proof_seconds = times.creation_to_proof_seconds;
+               proof_to_confirmation_seconds =
+                 times.proof_to_confirmation_seconds;
+               proven_at = None;
+             }
+       | Goal_phase.Executing
+       | Goal_phase.Verifying
+       | Goal_phase.Awaiting_confirmation
+       | Goal_phase.Dropped
+       | Goal_phase.Paused _
+       | Goal_phase.Blocked _ -> None)
 
 let authorize (ctx : ctx) (perm : Masc_domain.permission) =
   match ctx with
@@ -1619,8 +1636,9 @@ let validate_document ?(allow_mutations = true) ?operation_name
          | Some op -> Ok op
          | None -> Error (Printf.sprintf "Unknown operation %S" wanted))
   in
-  let rec validate_selection_set ~frag_map ~visiting ~depth ~(parent : type_meta)
-      (selections : Graphql_parser.selection list) =
+  let rec validate_selection_set
+      ~(frag_map : Graphql_parser.fragment StringMap.t) ~visiting ~depth
+      ~(parent : type_meta) (selections : Graphql_parser.selection list) =
     if depth > max_query_depth then
       Error (Printf.sprintf "Query depth exceeds maximum (%d)" max_query_depth)
     else
@@ -1631,7 +1649,8 @@ let validate_document ?(allow_mutations = true) ?operation_name
           | Ok () ->
               validate_selection ~frag_map ~visiting ~depth ~parent sel)
         (Ok ()) selections
-  and validate_selection ~frag_map ~visiting ~depth ~(parent : type_meta) =
+  and validate_selection ~(frag_map : Graphql_parser.fragment StringMap.t)
+      ~visiting ~depth ~(parent : type_meta) =
     function
     | Graphql_parser.Field f ->
         (match validate_directives f.directives with
@@ -1767,7 +1786,7 @@ let validate_document ?(allow_mutations = true) ?operation_name
                (match StringMap.find_opt spread.name frag_map with
                 | None ->
                     Error (Printf.sprintf "Unknown fragment %S" spread.name)
-                | Some frag ->
+                | Some (frag : Graphql_parser.fragment) ->
                     (match StringMap.find_opt frag.type_condition index with
                      | None ->
                          Error
@@ -1786,7 +1805,7 @@ let validate_document ?(allow_mutations = true) ?operation_name
   in
   match frag_map_res, select_op () with
   | Error _ as e, _ | _, (Error _ as e) -> e
-  | Ok frag_map, Ok op ->
+  | Ok frag_map, Ok (op : Graphql_parser.operation) ->
       (match op.optype with
        | Graphql_parser.Subscription ->
            Error "Subscriptions are not supported"

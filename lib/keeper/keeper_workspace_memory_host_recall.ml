@@ -355,10 +355,6 @@ let prepare ~config ~keeper_id ~purpose =
     then empty ""
     else prepare_available ~config ~keeper_id ~purpose ~initial ~read_phase
 
-
-let render ~config ~keeper_id ~purpose =
-  render_prepared (prepare ~config ~keeper_id ~purpose)
-
 module For_testing = struct
   let prepare_projection = make_prepared ~selected_world_facts:[]
 

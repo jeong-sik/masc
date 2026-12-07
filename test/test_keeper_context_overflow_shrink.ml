@@ -39,7 +39,7 @@ let always_admits_history ~capacity:_ = true
 
 let no_shrink_expected ~capacity:_ = fail "unexpected shrink retry"
 
-(* {1 context_overflow_shrink_sequence} *)
+(* {1 Keeper_context_overflow.retry} *)
 
 let test_halves_capacity_on_repeated_overflow_until_success () =
   let attempted_capacities = ref [] in

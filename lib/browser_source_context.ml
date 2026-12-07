@@ -31,8 +31,3 @@ let parse = function
 let of_json = function
   | `Null -> Unmapped
   | json -> match parse json with Ok source -> Located source | Error detail -> Invalid detail
-let label = function
-  | Unmapped -> "Source unavailable on this page"
-  | Invalid detail -> "Invalid source context: " ^ detail
-  | Located source -> Printf.sprintf "%s:%d:%d (%s; verify checkout hash)"
-      source.file source.line source.column (match source.kind with Template -> "template" | Element -> "element")

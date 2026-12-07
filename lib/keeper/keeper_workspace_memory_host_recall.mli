@@ -1,8 +1,6 @@
 (** Host retrieval when the current request cannot call or load the shared
-    reader. No memory mutation or broad briefing substitution occurs. *)
-val render : config:Workspace.config -> keeper_id:string ->
-  purpose:Yojson.Safe.t -> string
-(** Honors the TypeSafe lane switch, credentials and Keeper exclusion. Model
+    reader. No memory mutation or broad briefing substitution occurs.
+    Honors the TypeSafe lane switch, credentials and Keeper exclusion. Model
     calls persist their request and response. Changed ledger/source evidence
     prevents publishing that selection; failures remain explicit. *)
 

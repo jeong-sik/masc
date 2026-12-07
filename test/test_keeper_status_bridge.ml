@@ -89,13 +89,9 @@ let test_shutdown_phase_names_are_pinned () =
   check "joined_idle" Keeper_shutdown_types.Joined_idle
 ;;
 
-(* [quiet_reason] and [next_action_path] cross into the dashboard as bare
-   strings. There the union is checked by membership: an unlisted
-   [next_action_path] makes normalizeKeeperDiagnostic drop the whole
-   diagnostic, and an unlisted [quiet_reason] silently erases the reason. The
-   compiler cannot see a TypeScript union, so the match below pins each
-   constructor's wire form — adding one is a compile error here, and the list
-   it must be added to is the same list dashboard/src/types/core.ts mirrors. *)
+(* [quiet_reason] and [next_action_path] cross wire boundaries as bare
+   strings. The exhaustive matches below pin each constructor's canonical wire
+   form so adding, renaming, or removing a constructor is caught explicitly. *)
 let quiet_reason_wire =
   let open Keeper_status_runtime in
   [ Proactive_disabled; Keepalive_not_running; Starting_up; Never_started ]

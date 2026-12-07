@@ -15,9 +15,8 @@ val agent_staleness_threshold_s : float
     ([Dashboard_execution_builders]). *)
 
 val keeper_quiet_reason_to_string : keeper_quiet_reason -> string
-(** Wire form of the keeper diagnostic's [quiet_reason]. The dashboard's
-    [KeeperQuietReason] union must list exactly these strings; an unlisted one
-    is dropped when the diagnostic is normalised. *)
+(** Canonical wire form of the keeper diagnostic's [quiet_reason]. Pinned by
+    exhaustive match in [test_keeper_status_bridge.ml]. *)
 
 val keeper_quiet_reason_of_string_opt : string -> keeper_quiet_reason option
 (** Strict inverse of the diagnostic vocabulary. Unknown input has no
@@ -29,9 +28,8 @@ type keeper_next_action_path =
   | Direct_message
 
 val keeper_next_action_path_to_string : keeper_next_action_path -> string
-(** Wire form of the keeper diagnostic's [next_action_path]. The dashboard's
-    [KeeperNextActionPath] union must list exactly these strings; an unlisted
-    one makes it reject the whole diagnostic. *)
+(** Canonical wire form of the keeper diagnostic's [next_action_path]. Pinned by
+    exhaustive match in [test_keeper_status_bridge.ml]. *)
 
 val string_of_fiber_health : fiber_health -> string
 val keeper_turn_record_freshness_slo_s : keepalive_interval_s:float -> float

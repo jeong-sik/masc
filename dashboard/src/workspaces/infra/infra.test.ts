@@ -1541,4 +1541,113 @@ describe('workspaces/infra', () => {
       expect(logFetchCount).toBe(2)
     })
   })
+
+  it('renders SSH endpoint note on pool rows and supports Repos workspace scan and unregister', async () => {
+    const calls: string[] = []
+    let repos = [{
+      id: 'repo-1',
+      name: 'masc',
+      url: 'https://example.invalid/masc.git',
+      codebase: 'masc',
+      local_path: '/srv/masc',
+      default_branch: 'main',
+      status: 'active',
+      auto_sync: false,
+      sync_interval: 300,
+      created_at: 1700000000,
+      updated_at: 1700000000,
+    }]
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      calls.push(`${method} ${url}`)
+      if (url.startsWith('/api/v1/infra/sandboxes')) {
+        return jsonResponse({
+          schema_version: 1,
+          instance_id: 'inst-note',
+          generated_at_unix: 1700000000,
+          data: {
+            probe_state: { kind: 'fresh', measured_at_unix: 1700000000 },
+            summary: { microvm_running: 0, microvm_total: 0, docker_total: 0, ssh_pools: 1, ssh_keepers: 0, ssh_unbound_keepers: 0 },
+            shim_parity: { status: 'matched' },
+            microvm_guests: [],
+            docker_keepers: [],
+            ssh_pools: [{
+              pool_name: 'studio',
+              host: 'studio.local',
+              port: 22,
+              unix_user: 'masc',
+              remote_root: '/srv/studio',
+              note: 'macOS arm64 builder',
+              max_sessions: 4,
+              active_sessions: null,
+              reachability: { status: 'reachable', rtt_ms: 1.2 },
+              keeper_sessions: [],
+            }],
+            ssh_unbound_keepers: [],
+            volume_gc_report: null,
+            host_storage: null,
+            unobserved_reasons: [],
+          },
+        })
+      }
+      if (url === '/api/v1/repositories/discover' && method === 'POST') {
+        return jsonResponse({ repositories: repos })
+      }
+      if (url === '/api/v1/repositories/repo-1' && method === 'DELETE') {
+        repos = []
+        return jsonResponse({ ok: true })
+      }
+      if (url === '/api/v1/repositories') return jsonResponse({ repositories: repos })
+      if (url === '/api/v1/repositories/pulls') {
+        return jsonResponse({
+          reader: { state: 'ready', keeper: 'pr-updater' },
+          repositories_error: null,
+          keepers: { state: 'listed' },
+          repositories: [],
+        })
+      }
+      if (url.includes('/api/v1/repositories/repo-1/')) return jsonResponse({ state: 'unavailable', error: 'none', changes: [] })
+      return jsonResponse({})
+    }) as typeof fetch
+
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    render(null, container)
+    resourceCache.clearAll()
+    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="ssh-pool-note"]')?.textContent).toBe('macOS arm64 builder')
+    })
+
+    render(null, container)
+    resourceCache.clearAll()
+    render(html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const scanBtn = await vi.waitFor(() => {
+      const btn = [...container.querySelectorAll<HTMLButtonElement>('button')]
+        .find((b) => b.textContent?.trim() === '작업공간 스캔')
+      expect(btn).toBeTruthy()
+      return btn!
+    })
+    scanBtn.click()
+    await vi.waitFor(() => {
+      expect(calls).toContain('POST /api/v1/repositories/discover')
+    })
+    const unregisterBtn = await vi.waitFor(() => {
+      const btn = [...container.querySelectorAll<HTMLButtonElement>('button')]
+        .find((b) => b.textContent?.trim() === '등록 해제')
+      expect(btn).toBeTruthy()
+      return btn!
+    })
+    unregisterBtn.click()
+    const confirmBtn = await vi.waitFor(() => {
+      const btn = [...container.querySelectorAll<HTMLButtonElement>('button')]
+        .find((b) => b.textContent?.trim() === '해제 확인')
+      expect(btn).toBeTruthy()
+      return btn!
+    })
+    confirmBtn.click()
+    await vi.waitFor(() => {
+      expect(calls).toContain('DELETE /api/v1/repositories/repo-1')
+    })
+  })
 })

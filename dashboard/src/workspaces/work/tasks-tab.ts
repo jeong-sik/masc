@@ -31,10 +31,11 @@ import {
 import { WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use-workspace-media-composer'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
-  authSession, canAccessAdmin, canAccessMemberWorkspace, canManageWorkspaceContent, canWriteWorkspaceContent,
+  activeWorkspaceId, authSession, canAccessAdmin, canAccessMemberWorkspace, canManageWorkspaceContent, canWriteWorkspaceContent,
   isEpochCurrent, isSharedWorkspaceReadOnly, sessionEpoch,
 } from '../../core/auth'
 import { pruneSchedules } from '../../api/dashboard-schedule'
+import { fetchVerificationRuns, type VerificationRunRecord } from '../../api/dashboard-verification-runs'
 import {
   extractObserverTopics,
   markViewSynced,
@@ -54,6 +55,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { StructuredPayloadView } from '../../components/primitives/structured-payload'
+import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import { ShellIcon } from '../../shell/icons'
 import { pushShellToast } from '../../shell/shell-state'
@@ -331,6 +333,12 @@ export function TasksTab(props: TasksTabProps) {
   // Per-task verification history (surfaces verdicts even for unlinked/goalless tasks)
   const [taskVerificationRead, setTaskVerificationRead] = useState<TaskVerificationRead | null>(null)
   const [verifRefreshTick, setVerifRefreshTick] = useState(0)
+  const [verdictReasonByReq, setVerdictReasonByReq] = useState<Readonly<Record<string, string>>>({})
+  const [runsOpen, setRunsOpen] = useState(false)
+  const [runsLoading, setRunsLoading] = useState(false)
+  const [runsError, setRunsError] = useState<string | null>(null)
+  const [runsOwner, setRunsOwner] = useState<TaskReadOwner | null>(null)
+  const [taskRuns, setTaskRuns] = useState<readonly VerificationRunRecord[]>([])
 
   // Cursor-paginated Task History Timeline (`#36`) with AbortController race guard
   const [historyEvents, setHistoryEvents] = useState<TaskHistoryPageData['events']>([])
@@ -340,6 +348,8 @@ export function TasksTab(props: TasksTabProps) {
   const [historySourceChanged, setHistorySourceChanged] = useState(false)
   const [historyOwner, setHistoryOwner] = useState<TaskReadOwner | null>(null)
   const historyAbortRef = useRef<AbortController | null>(null)
+  const runsAbortRef = useRef<AbortController | null>(null)
+  const selectedTaskKeyRef = useRef<string | null>(null)
 
   const loadSchedules = useCallback((reason: FetchReason) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(undefined)
@@ -568,10 +578,23 @@ export function TasksTab(props: TasksTabProps) {
     }
   }
 
+  selectedTaskKeyRef.current = isSchedulesView ? null : selectedTaskKey
+
   useEffect(() => {
+    runsAbortRef.current?.abort()
+    runsAbortRef.current = null
     setCancelReason('')
     setLinkGoalId('')
-  }, [selectedTaskKey, selectedSchedule?.scheduleId, chip])
+    setVerdictReasonByReq({})
+    setRunsOpen(false)
+    setRunsLoading(false)
+    setRunsError(null)
+    setRunsOwner(null)
+    setTaskRuns([])
+    return () => {
+      runsAbortRef.current?.abort()
+    }
+  }, [selectedTaskKey, selectedSchedule?.scheduleId, chip, epoch])
 
   useEffect(() => {
     if (isSchedulesView || !selectedTaskKey || !canReadMember) return undefined
@@ -604,6 +627,83 @@ export function TasksTab(props: TasksTabProps) {
       controller.abort()
     }
   }, [isSchedulesView, selectedTaskKey, verifRefreshTick, canReadTaskVerifications, epoch])
+
+  const handleLoadVerificationRuns = async (taskId: string) => {
+    runsAbortRef.current?.abort()
+    const controller = new AbortController()
+    runsAbortRef.current = controller
+    setRunsOpen(true)
+    setRunsLoading(true)
+    setRunsError(null)
+    try {
+      const res = await fetchVerificationRuns({ signal: controller.signal })
+      if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(epoch) || selectedTaskKeyRef.current !== taskId) return
+      setTaskRuns(res.runs.filter((run) => run.taskId === taskId))
+      setRunsOwner({ taskId, epoch })
+    } catch (err) {
+      if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(epoch) || selectedTaskKeyRef.current !== taskId) return
+      setRunsError(err instanceof Error ? err.message : '검증기 실행 기록 조회 실패')
+      setRunsOwner({ taskId, epoch })
+    } finally {
+      if (!controller.signal.aborted && mountedRef.current && runsAbortRef.current === controller) {
+        setRunsLoading(false)
+      }
+    }
+  }
+
+  const handleInspectVerificationEvidence = async (req: VerificationRequestItem) => {
+    if (!canManageWorkspaceContent(authSession.peek()) || busyAction !== null) return
+    setBusyAction(`evidence:${req.requestId}`)
+    setFeedback(null)
+    const res = await apiGet<unknown>(
+      `/api/v1/verification/evidence?task_id=${encodeURIComponent(req.taskId)}&verification_id=${encodeURIComponent(req.requestId)}`,
+    )
+    if (!mountedRef.current || !isEpochCurrent(epoch)) return
+    setBusyAction(null)
+    if (selectedTaskKeyRef.current !== req.taskId) return
+    if (!res.ok) {
+      setFeedback({ kind: 'err', message: `검증 증거 조회 실패: ${res.error.message}` })
+      return
+    }
+    props.onInspect({
+      title: '검증 제출 증거',
+      subtitle: `${req.taskId} · ${req.requestId}`,
+      kind: 'verification_evidence',
+      data: isRecord(res.value) && 'result' in res.value ? res.value.result : res.value,
+    })
+  }
+
+  const handleTaskVerificationVerdict = async (
+    req: VerificationRequestItem,
+    verdict: 'approve' | 'reject',
+  ) => {
+    if (!canManageWorkspaceContent(authSession.peek()) || busyAction !== null) return
+    const reason = (verdictReasonByReq[req.requestId] ?? '').trim()
+    if (verdict === 'reject' && !reason) {
+      setFeedback({ kind: 'err', message: '반려(reject) 시 사유를 반드시 입력해야 합니다.' })
+      return
+    }
+    setBusyAction(`verif:${req.requestId}`)
+    setFeedback(null)
+    const body: Record<string, unknown> = {
+      task_id: req.taskId,
+      verification_id: req.requestId,
+      verdict,
+    }
+    if (verdict === 'reject') body.reason = reason
+    const res = await apiMutate<unknown>('POST', '/api/v1/verification/verdict', body)
+    if (!mountedRef.current || !isEpochCurrent(epoch)) return
+    setBusyAction(null)
+    if (!res.ok) {
+      setFeedback({ kind: 'err', message: `검증 판정 실패: ${res.error.message}` })
+      return
+    }
+    setVerdictReasonByReq(({ [req.requestId]: _done, ...rest }) => rest)
+    pushShellToast(`검증 ${req.requestId} (${req.taskId}) ${verdict === 'approve' ? '승인' : '반려'} 완료`, 'success')
+    resourceCache.invalidateTopic('verification')
+    setVerifRefreshTick((n) => n + 1)
+    void loadTaskSources('manual')
+  }
 
   const handleCreateTask = async (e: Event) => {
     e.preventDefault()
@@ -1446,8 +1546,100 @@ export function TasksTab(props: TasksTabProps) {
                         </div>
                         ${reviewDetail !== null && html`<div class="wk-body-pre">${reviewDetail}</div>`}
                         <${VerificationSubmission} request=${vr} />
+                        ${canAdminTask && !selectedTaskArchived && html`
+                          <div class="wk-actions wk-mt-1">
+                            <button
+                              type="button"
+                              class="btn-ghost"
+                              disabled=${busyAction !== null}
+                              onClick=${() => void handleInspectVerificationEvidence(vr)}
+                            >
+                              증거 조회
+                            </button>
+                          </div>
+                        `}
+                        ${canAdminTask
+                          && !selectedTaskArchived
+                          && selectedTask.status === 'AwaitingVerification'
+                          && (selectedTask.verificationId !== null
+                            ? vr.requestId === selectedTask.verificationId
+                            : (vr.review.kind !== 'approved' && vr.review.kind !== 'rejected' && vr.review.kind !== 'superseded'))
+                          && html`
+                          <div class="wk-mt-1" data-testid="task-verdict-controls">
+                            <input
+                              type="text"
+                              class="wk-input"
+                              placeholder="반려 사유 (반려 시 필수)"
+                              aria-label=${`${vr.requestId} 반려 사유`}
+                              value=${verdictReasonByReq[vr.requestId] ?? ''}
+                              onInput=${(e: Event) => {
+                                const val = (e.target as HTMLInputElement).value
+                                setVerdictReasonByReq((prev) => ({ ...prev, [vr.requestId]: val }))
+                              }}
+                            />
+                            <${TargetLockedAction}
+                              target=${{
+                                workspaceId: activeWorkspaceId.value,
+                                keeper: vr.submittedBy || 'worker',
+                                requestId: vr.requestId,
+                                revision: vr.requestId,
+                              }}
+                              currentRevision=${selectedTask.verificationId ?? vr.requestId}
+                              lockedEpoch=${epoch}
+                              onRefresh=${() => setVerifRefreshTick((n) => n + 1)}
+                            >
+                              <button
+                                type="button"
+                                class="wk-btn-ok"
+                                disabled=${busyAction !== null || visibleVerificationRead?.kind !== 'ready'}
+                                onClick=${() => void handleTaskVerificationVerdict(vr, 'approve')}
+                              >
+                                검증 승인
+                              </button>
+                              <button
+                                type="button"
+                                class="wk-btn-danger"
+                                disabled=${busyAction !== null || visibleVerificationRead?.kind !== 'ready'}
+                                onClick=${() => void handleTaskVerificationVerdict(vr, 'reject')}
+                              >
+                                검증 반려
+                              </button>
+                            <//>
+                          </div>
+                        `}
                       </div>
                     `})}
+                  </div>
+                  <div class="wk-mt-1" data-testid="task-verification-runs">
+                    <button
+                      type="button"
+                      class="btn-ghost"
+                      disabled=${runsLoading}
+                      onClick=${() => void handleLoadVerificationRuns(selectedTask.id)}
+                    >
+                      ${runsLoading ? '실행 기록 불러오는 중…' : (runsOpen ? '검증기 실행 기록 새로고침' : '검증기 실행 기록 조회')}
+                    </button>
+                    ${runsError !== null && runsOwner?.taskId === selectedTask.id && runsOwner.epoch === epoch && html`<div class="wk-notice wk-notice--err wk-mt-1" role="alert">${runsError}</div>`}
+                    ${runsOpen && !runsLoading && runsError === null && runsOwner?.taskId === selectedTask.id && runsOwner.epoch === epoch && (
+                      taskRuns.length === 0
+                        ? html`<p class="wk-muted-sm wk-mt-1">기록된 검증기 실행이 없습니다.</p>`
+                        : html`
+                            <div class="wk-stack-1 wk-mt-1">
+                              ${taskRuns.map((run) => html`
+                                <div key=${`${run.verificationId}:${run.startedAt}`} class="wk-kv">
+                                  <div class="wk-row-top">
+                                    <span class="mono wk-sub-id">${run.verificationId}</span>
+                                    <span class="wk-badge">${run.status}</span>
+                                  </div>
+                                  <div class="wk-muted-sm">
+                                    ${run.authorityActor}${run.evaluatorRuntime ? ` · ${run.evaluatorRuntime}` : ''}${run.gate ? ` · gate:${run.gate}` : ''}
+                                  </div>
+                                  ${run.cause && html`<div class="wk-body-pre">${run.cause}</div>`}
+                                </div>
+                              `)}
+                            </div>
+                          `
+                    )}
                   </div>
                 </section>
               `}

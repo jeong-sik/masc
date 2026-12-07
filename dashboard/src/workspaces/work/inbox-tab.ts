@@ -43,12 +43,29 @@ import {
   decodeToolApprovalsWire,
   readGateUnavailableReason,
 } from '../../api/hitl-decoders'
-import { decodeApprovalQueuePhase, normalizeKeeperSummaryAttemptDisposition } from '../../api/board'
-import { decodeGateJudgeLane, normalizeGateDecisionSource } from '../../api/dashboard-gate'
+import {
+  decodeApprovalQueuePhase,
+  normalizeKeeperExactAttempt,
+  normalizeKeeperSummaryAttemptDisposition,
+} from '../../api/board'
+import {
+  decodeGateJudgeLane,
+  deleteGateApprovalRule,
+  normalizeGateDecisionSource,
+  retryGateAutoJudge,
+  setExternalGateMode,
+  setGateMode,
+} from '../../api/dashboard-gate'
 import { approvalPhaseView, decisionSourceBadge, gateDecisionLabel, judgeLaneText } from '../../lib/gate-approval-labels'
 import { orderByWait, QueueWait, waitingSinceAskedAt, waitingSinceGateRead } from './inbox-queue'
 import { formatDuration, formatRelativeTime } from '../../lib/format-time'
-import type { ApprovalQueuePhase, GateJudgeLane } from '../../types/gate'
+import type {
+  ApprovalQueuePhase,
+  GateJudgeLane,
+  GateMode,
+  KeeperApprovalRule,
+  KeeperBlockedSummaryAttemptDisposition,
+} from '../../types/gate'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
@@ -189,9 +206,73 @@ function decodeResolvedAuditRow(row: unknown): GateResolvedAuditRow | null {
   }
 }
 
+function parseGateModeValue(raw: unknown): GateMode | null {
+  return raw === 'manual' || raw === 'auto_judge' || raw === 'always_allow' ? raw : null
+}
+
+function isBlockedDisposition(
+  disposition: GatePendingItem['disposition'],
+): disposition is KeeperBlockedSummaryAttemptDisposition {
+  return disposition !== null
+    && (disposition.code === 'identity_unbound'
+      || disposition.code === 'persistence_uncertain'
+      || disposition.code === 'pre_worker_unavailable')
+}
+
+function decodeApprovalRuleRow(raw: unknown): KeeperApprovalRule | null {
+  if (!isRecord(raw)) return null
+  const id = asNonEmptyString(raw.id)
+  const keeperName = asNonEmptyString(raw.keeper_name)
+  const toolName = asNonEmptyString(raw.tool_name)
+  const requestFingerprint = asNonEmptyString(raw.request_fingerprint)
+  const createdBy = raw.created_by === null ? '' : asNonEmptyString(raw.created_by)
+  const sourceApprovalId = raw.source_approval_id === null ? '' : asNonEmptyString(raw.source_approval_id)
+  const createdAt = asFiniteNumber(raw.created_at)
+  const expiresAt = raw.expires_at === null ? null : asFiniteNumber(raw.expires_at)
+  if (
+    !id
+    || !keeperName
+    || !toolName
+    || !requestFingerprint
+    || createdBy === null
+    || sourceApprovalId === null
+    || createdAt === null
+    || (raw.expires_at !== null && expiresAt === null)
+  ) {
+    return null
+  }
+  return {
+    id,
+    keeper_name: keeperName,
+    tool_name: toolName,
+    request_fingerprint: requestFingerprint,
+    created_at: createdAt,
+    created_by: createdBy,
+    source_approval_id: sourceApprovalId,
+    expires_at: expiresAt,
+  }
+}
+
+function decodeGateModeEntry(raw: unknown): { mode: GateMode | null; error: string | null } {
+  if (!isRecord(raw)) return { mode: null, error: null }
+  const mode = parseGateModeValue(raw.mode)
+  const state = typeof raw.state === 'string' ? raw.state : null
+  if (state !== null && state !== 'ready') {
+    const detail = asNonEmptyString(raw.read_error) ?? asNonEmptyString(raw.reason) ?? state
+    return { mode, error: `${state}: ${detail}` }
+  }
+  return { mode, error: null }
+}
+
 export function decodeGatePayload(raw: unknown): {
   pending: GatePendingItem[]
   resolved: GateResolvedAuditRow[]
+  approvalRules: KeeperApprovalRule[]
+  rulesError: string | null
+  gateMode: GateMode | null
+  gateModeError: string | null
+  externalGateMode: GateMode | null
+  externalGateModeError: string | null
   queueError: string | null
   auditError: string | null
   auditPartial: boolean
@@ -218,6 +299,8 @@ export function decodeGatePayload(raw: unknown): {
           requestedAt: item.requestedAt,
           phase: decodeApprovalQueuePhase(row.phase),
           disposition: normalizeKeeperSummaryAttemptDisposition(row.summary_attempt_disposition),
+          inputHash: asNonEmptyString(row.input_hash),
+          exactAttempt: normalizeKeeperExactAttempt(row.exact_attempt),
           sequence: item.sequence,
           taskId: asNonEmptyString(row.task_id),
           goalId: asNonEmptyString(row.goal_id),
@@ -243,9 +326,38 @@ export function decodeGatePayload(raw: unknown): {
   }
   const page = isRecord(raw.recent_resolved_page) ? raw.recent_resolved_page : null
   const auditPartial = page?.truncated === true || page?.scan_exhausted === true
-  const lane = isRecord(raw.hitl) ? decodeGateJudgeLane(raw.hitl.judge_lane) : null
+  const hitlRec = isRecord(raw.hitl) ? raw.hitl : null
+  const lane = hitlRec ? decodeGateJudgeLane(hitlRec.judge_lane) : null
   const judgeLane = lane?.ok ? lane.lane : null
-  return { pending, resolved, queueError, auditError, auditPartial, judgeLane }
+  const wsModeDecoded = decodeGateModeEntry(hitlRec?.gate_mode)
+  const extModeDecoded = decodeGateModeEntry(hitlRec?.external_gate_mode)
+  let rulesError = readGateUnavailableReason(raw.approval_rules_state)
+  let approvalRules: KeeperApprovalRule[] = []
+  if (rulesError === null && Array.isArray(raw.approval_rules)) {
+    for (const entry of raw.approval_rules) {
+      const decoded = decodeApprovalRuleRow(entry)
+      if (decoded === null) {
+        rulesError = '승인 규칙에 서버 계약과 다른 줄이 있어요(id·keeper_name·tool_name·request_fingerprint·created_by·source_approval_id·created_at·expires_at).'
+        approvalRules = []
+        break
+      }
+      approvalRules.push(decoded)
+    }
+  }
+  return {
+    pending,
+    resolved,
+    approvalRules,
+    rulesError,
+    gateMode: wsModeDecoded.mode,
+    gateModeError: wsModeDecoded.error,
+    externalGateMode: extModeDecoded.mode,
+    externalGateModeError: extModeDecoded.error,
+    queueError,
+    auditError,
+    auditPartial,
+    judgeLane,
+  }
 }
 
 function decodeAwaitingGoals(raw: unknown): GoalItem[] {
@@ -418,6 +530,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   const session = authSession.value
   const canReadMember = canAccessMemberWorkspace(session)
   const canDecideAdmin = canAccessAdmin(session)
+  const [pendingAlwaysAllow, setPendingAlwaysAllow] = useState<'workspace' | 'external' | null>(null)
   const availableSources = canReadMember ? allInboxSources : ([] as readonly InboxSource[])
   const approvalsObs = resourceCache.observe<ReturnType<typeof decodeToolApprovals>>(inboxReads.tool_approval.key).value
   const asksObs = resourceCache.observe<ReturnType<typeof decodeKeeperAsks>>(inboxReads.keeper_ask.key).value
@@ -817,6 +930,105 @@ export function InboxTab(props: WorkspaceViewProps) {
     resourceCache.invalidateTopic('gate')
     await loadInbox('manual', ['channel_gate'])
     void refreshPendingHitl()
+  }
+
+  const handleGateRetryAutoJudge = async (item: GatePendingItem) => {
+    if (!canDecide('channel_gate')) return
+    if (!isBlockedDisposition(item.disposition) || !item.inputHash || !item.exactAttempt) return
+    setBusy(true)
+    setFeedback(null)
+    try {
+      await retryGateAutoJudge(item.id, {
+        input_hash: item.inputHash,
+        sequence: item.sequence,
+        exact_attempt: item.exactAttempt,
+        summary_attempt_disposition: item.disposition,
+      })
+      if (!isEpochCurrent(epoch)) return
+      setFeedback({ kind: 'ok', message: `Gate ${item.id} Auto-Judge 재시도를 요청했습니다.` })
+      resourceCache.invalidateTopic('gate')
+      await loadInbox('manual', ['channel_gate'])
+    } catch (err) {
+      if (!isEpochCurrent(epoch)) return
+      setFeedback({
+        kind: 'err',
+        message: `Auto-Judge 재시도 실패: ${err instanceof Error ? err.message : String(err)}`,
+      })
+    } finally {
+      if (isEpochCurrent(epoch)) setBusy(false)
+    }
+  }
+
+  const handleDeleteApprovalRule = async (rule: KeeperApprovalRule) => {
+    if (!canAccessAdmin(authSession.peek()) || busy || !isEpochCurrent(epoch)) return
+    setBusy(true)
+    setFeedback(null)
+    try {
+      const res = await deleteGateApprovalRule(rule.id)
+      if (!isEpochCurrent(epoch)) return
+      const auditFailed = res.audit.recorded === false
+      setFeedback({
+        kind: auditFailed ? 'err' : 'ok',
+        message: auditFailed
+          ? `승인 규칙 ${rule.id} (${rule.tool_name}) 삭제됨 · 감사 기록 저장 실패`
+          : `승인 규칙 ${rule.id} (${rule.tool_name}) 삭제됨`,
+      })
+      resourceCache.invalidateTopic('gate')
+      await loadInbox('manual', ['channel_gate'])
+    } catch (err) {
+      if (!isEpochCurrent(epoch)) return
+      setFeedback({
+        kind: 'err',
+        message: `승인 규칙 삭제 실패: ${err instanceof Error ? err.message : String(err)}`,
+      })
+    } finally {
+      if (isEpochCurrent(epoch)) setBusy(false)
+    }
+  }
+
+  const handleSetGateMode = async (
+    scope: 'workspace' | 'external',
+    nextMode: GateMode,
+    prevMode: GateMode,
+    selectEl?: HTMLSelectElement,
+  ) => {
+    if (!canAccessAdmin(authSession.peek()) || busy || !isEpochCurrent(epoch)) {
+      if (selectEl) selectEl.value = prevMode
+      return
+    }
+    setPendingAlwaysAllow(null)
+    setBusy(true)
+    setFeedback(null)
+    try {
+      const res = scope === 'workspace'
+        ? await setGateMode(nextMode)
+        : await setExternalGateMode(nextMode)
+      if (!isEpochCurrent(epoch)) return
+      const label = scope === 'workspace' ? '워크스페이스' : '외부 서비스'
+      if (res.recovery_status === 'failed' || res.recovery_status === 'partial') {
+        const detail = res.recovery_error ? ` (${res.recovery_error})` : ''
+        setFeedback({
+          kind: 'err',
+          message: `${label} Gate 모드 → ${nextMode} · 대기 건 복구 ${res.recovery_status}${detail}`,
+        })
+      } else {
+        setFeedback({
+          kind: 'ok',
+          message: `${label} Gate 모드 → ${nextMode}`,
+        })
+      }
+      resourceCache.invalidateTopic('gate')
+      await loadInbox('manual', ['channel_gate'])
+    } catch (err) {
+      if (selectEl) selectEl.value = prevMode
+      if (!isEpochCurrent(epoch)) return
+      setFeedback({
+        kind: 'err',
+        message: `Gate 모드 변경 실패: ${err instanceof Error ? err.message : String(err)}`,
+      })
+    } finally {
+      if (isEpochCurrent(epoch)) setBusy(false)
+    }
   }
 
   const clearAskDraft = (askId: string) => {
@@ -1412,6 +1624,19 @@ export function InboxTab(props: WorkspaceViewProps) {
               <button type="button" class="wk-btn-danger" disabled=${actionDisabled} onClick=${() => void handleGateResolve(selectedEntry.item, 'reject')}>
                 거절 (Reject)
               </button>
+              ${isBlockedDisposition(selectedEntry.item.disposition)
+                && selectedEntry.item.inputHash
+                && selectedEntry.item.exactAttempt
+                && html`
+                  <button
+                    type="button"
+                    class="btn-ghost"
+                    disabled=${actionDisabled}
+                    onClick=${() => void handleGateRetryAutoJudge(selectedEntry.item)}
+                  >
+                    Auto-Judge 재시도
+                  </button>
+                `}
             <//>
           `}
 
@@ -1503,10 +1728,168 @@ export function InboxTab(props: WorkspaceViewProps) {
       `
     : null
 
+  const gateAdminControls = canDecideAdmin
+    && gate
+    && filter === 'channel_gate'
+    && (gate.gateMode !== null || gate.gateModeError !== null || gate.externalGateMode !== null || gate.externalGateModeError !== null || gate.approvalRules.length > 0 || gate.rulesError !== null)
+    ? html`
+        <details class="ap-disclosure wk-inset" data-testid="inbox-gate-controls">
+          <summary>
+            Gate 모드 & 저장된 승인 규칙 (${gate.approvalRules.length})
+          </summary>
+          <div class="wk-stack-1 wk-mt-1">
+            ${gate.gateModeError !== null && html`
+              <div class="wk-notice wk-notice--err" role="alert">워크스페이스 Gate 모드 상태 오류 · ${gate.gateModeError}</div>
+            `}
+            ${gate.gateMode !== null && html`
+              <div class="wk-row-wrap">
+                <span class="wk-muted-sm">워크스페이스 Gate:</span>
+                <select
+                  aria-label="워크스페이스 Gate 모드"
+                  class="wk-select"
+                  value=${gate.gateMode}
+                  disabled=${busy}
+                  onChange=${(e: Event) => {
+                    const sel = e.target as HTMLSelectElement
+                    const prev = gate.gateMode
+                    const next = parseGateModeValue(sel.value)
+                    if (!next || !prev || next === prev) return
+                    if (next === 'always_allow') {
+                      sel.value = prev
+                      setPendingAlwaysAllow('workspace')
+                      return
+                    }
+                    setPendingAlwaysAllow(null)
+                    void handleSetGateMode('workspace', next, prev, sel)
+                  }}
+                >
+                  <option value="manual">manual</option>
+                  <option value="auto_judge">auto_judge</option>
+                  <option value="always_allow">always_allow</option>
+                </select>
+                ${pendingAlwaysAllow === 'workspace' && html`
+                  <span class="wk-row-wrap" data-testid="confirm-always-allow-workspace">
+                    <span class="wk-muted-sm">모든 Gate 요청을 자동 허용할까요?</span>
+                    <button
+                      type="button"
+                      class="wk-btn-danger"
+                      disabled=${busy}
+                      onClick=${() => {
+                        if (gate.gateMode) void handleSetGateMode('workspace', 'always_allow', gate.gateMode)
+                      }}
+                    >
+                      자동 허용 확인
+                    </button>
+                    <button
+                      type="button"
+                      class="btn-ghost"
+                      disabled=${busy}
+                      onClick=${() => setPendingAlwaysAllow(null)}
+                    >
+                      취소
+                    </button>
+                  </span>
+                `}
+              </div>
+            `}
+            ${gate.externalGateModeError !== null && html`
+              <div class="wk-notice wk-notice--err" role="alert">외부 서비스 Gate 모드 상태 오류 · ${gate.externalGateModeError}</div>
+            `}
+            ${gate.externalGateMode !== null && html`
+              <div class="wk-row-wrap">
+                <span class="wk-muted-sm">외부 서비스 Gate:</span>
+                <select
+                  aria-label="외부 서비스 Gate 모드"
+                  class="wk-select"
+                  value=${gate.externalGateMode}
+                  disabled=${busy}
+                  onChange=${(e: Event) => {
+                    const sel = e.target as HTMLSelectElement
+                    const prev = gate.externalGateMode
+                    const next = parseGateModeValue(sel.value)
+                    if (!next || !prev || next === prev) return
+                    if (next === 'always_allow') {
+                      sel.value = prev
+                      setPendingAlwaysAllow('external')
+                      return
+                    }
+                    setPendingAlwaysAllow(null)
+                    void handleSetGateMode('external', next, prev, sel)
+                  }}
+                >
+                  <option value="manual">manual</option>
+                  <option value="auto_judge">auto_judge</option>
+                  <option value="always_allow">always_allow</option>
+                </select>
+                ${pendingAlwaysAllow === 'external' && html`
+                  <span class="wk-row-wrap" data-testid="confirm-always-allow-external">
+                    <span class="wk-muted-sm">외부 Gate 요청을 모두 자동 허용할까요?</span>
+                    <button
+                      type="button"
+                      class="wk-btn-danger"
+                      disabled=${busy}
+                      onClick=${() => {
+                        if (gate.externalGateMode) void handleSetGateMode('external', 'always_allow', gate.externalGateMode)
+                      }}
+                    >
+                      자동 허용 확인
+                    </button>
+                    <button
+                      type="button"
+                      class="btn-ghost"
+                      disabled=${busy}
+                      onClick=${() => setPendingAlwaysAllow(null)}
+                    >
+                      취소
+                    </button>
+                  </span>
+                `}
+              </div>
+            `}
+            ${gate.rulesError !== null && html`
+              <div class="wk-notice wk-notice--err" role="alert">승인 규칙 조회 불가 · ${gate.rulesError}</div>
+            `}
+            ${gate.approvalRules.length > 0 && html`
+              <div class="wk-stack-1" data-testid="inbox-gate-rules">
+                ${gate.approvalRules.map((rule) => html`
+                  <div key=${rule.id} class="wk-kv">
+                    <div class="wk-row-top">
+                      <span class="mono">${rule.keeper_name} · ${rule.tool_name}</span>
+                      <span class="mono wk-sub-id">${rule.id}</span>
+                    </div>
+                    <${TargetLockedAction}
+                      target=${{
+                        workspaceId: wsId,
+                        keeper: rule.keeper_name,
+                        requestId: rule.id,
+                        revision: rule.request_fingerprint.slice(0, 12),
+                      }}
+                      lockedEpoch=${epoch}
+                      onRefresh=${() => void loadInbox('manual', ['channel_gate'])}
+                    >
+                      <button
+                        type="button"
+                        class="wk-btn-danger"
+                        disabled=${busy}
+                        onClick=${() => void handleDeleteApprovalRule(rule)}
+                      >
+                        규칙 삭제
+                      </button>
+                    <//>
+                  </div>
+                `)}
+              </div>
+            `}
+          </div>
+        </details>
+      `
+    : null
+
   return html`
     <div class="wk-inbox-shell">
       ${chipsBar}
       ${accessNotice}
+      ${gateAdminControls}
       <div class="wk-pane-grow">
         <${MasterDetail}
           splitId="work-inbox"

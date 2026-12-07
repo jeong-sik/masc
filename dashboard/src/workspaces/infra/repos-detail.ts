@@ -95,14 +95,17 @@ export function RepoDetail(props: {
    *  record. Without it the record is not requested. */
   readonly canAdmin: boolean
   readonly syncing: boolean
+  readonly removing: boolean
   readonly unfinishedSync: UnfinishedSync | undefined
   readonly onSync: () => void
+  readonly onRemove: () => void
   readonly onInspect: WorkspaceViewProps['onInspect']
 }) {
   const { repo, pulls: pullsObs, unfinishedSync } = props
   const gitObs = resourceCache.observe<RepoGitState>(gitKey(repo.id)).value
   const activityObs = resourceCache.observe<RepoActivityData>(activityKey(repo.id)).value
   const [pullFilter, setPullFilter] = useState<PullFilter>('all')
+  const [confirmRemove, setConfirmRemove] = useState(false)
   const { card, head } = useHeadHeight()
 
   // `loadActivity` sends nothing for a session that may not read the record.
@@ -178,9 +181,32 @@ export function RepoDetail(props: {
           </div>
         </div>
         ${props.canAdmin && html`
-          <button type="button" class="btn-primary" data-wide-label=${SYNCING_LABEL} disabled=${props.syncing} onClick=${props.onSync}>
-            <span>${props.syncing ? SYNCING_LABEL : '동기화'}</span>
-          </button>
+          <div class="rp-head-actions">
+            <button type="button" class="btn-primary" data-wide-label=${SYNCING_LABEL} disabled=${props.syncing || props.removing} onClick=${props.onSync}>
+              <span>${props.syncing ? SYNCING_LABEL : '동기화'}</span>
+            </button>
+            ${confirmRemove
+              ? html`
+                  <button
+                    type="button"
+                    class="btn-danger"
+                    disabled=${props.removing}
+                    onClick=${() => {
+                      props.onRemove()
+                    }}
+                  >
+                    ${props.removing ? '해제 중…' : '해제 확인'}
+                  </button>
+                  <button type="button" class="btn-ghost" disabled=${props.removing} onClick=${() => setConfirmRemove(false)}>
+                    취소
+                  </button>
+                `
+              : html`
+                  <button type="button" class="btn-ghost" disabled=${props.removing} onClick=${() => setConfirmRemove(true)}>
+                    등록 해제
+                  </button>
+                `}
+          </div>
         `}
       </div>
 

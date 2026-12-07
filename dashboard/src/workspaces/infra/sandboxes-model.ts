@@ -103,6 +103,7 @@ export interface SshPool {
   readonly port: number | null
   readonly user: string | null
   readonly remoteRoot: string | null
+  readonly note: string | null
   readonly maxSessions: number | null
   /** The server does not count these yet and sends null. */
   readonly activeSessions: number | null
@@ -231,6 +232,7 @@ function decodePool(raw: Record<string, unknown>): SshPool {
     port: finite(raw.port),
     user: text(raw.unix_user),
     remoteRoot: text(raw.remote_root),
+    note: text(raw.note),
     maxSessions: finite(raw.max_sessions),
     activeSessions: finite(raw.active_sessions),
     reachability: reach === null

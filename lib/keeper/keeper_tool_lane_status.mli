@@ -12,7 +12,11 @@ val json_of_report : Keeper_sandbox_remote.lane_report -> Yojson.Safe.t
     [operator_action]: guidance from the latest probe or dispatch observation.
     An answered probe also reports a kernel boot comparison scoped to this
     process and endpoint declaration, with workspace continuity unknown.
-    A matching reported
+    A failed probe's guidance is dated by its [at_unix] and names a later
+    Execute on that endpoint as what asks it again; this read does not.
+    Execute never reads this observation; an OpenSSH Execute reuses only its
+    own Keeper's preflight refusal, for [ssh_preflight_ttl_sec]. A matching
+    reported
     release needs no action; an unequal reported release and an unreported
     release have distinct guidance. An unreported release means provenance
     cannot be compared, not that a mismatch was established. A local timeout

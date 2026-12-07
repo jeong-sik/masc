@@ -43,10 +43,17 @@ let action_of_failure = function
      another attempt."
 ;;
 
+(* A failed probe is what the endpoint answered at [at], not a hold on the
+   Keeper's next call. That call asks the endpoint again: an OpenSSH Execute
+   through its preflight (which reuses its own refusal only for
+   ssh_preflight_ttl_sec), any remote Execute through [wire_major] while no
+   probe has answered. Its own result is the newer observation (#52292). *)
 let probe_failed_action =
-  "The endpoint did not answer a probe: it is unreachable, or its shim speaks a \
-   protocol this server does not. Both are the operator's; nothing you run \
-   changes them."
+  "At at_unix the endpoint did not answer a probe: it was unreachable, or its \
+   shim spoke a protocol this server does not. This read does not ask again, \
+   so it does not say whether that is still true. A later Execute on this \
+   endpoint asks again and returns what it finds. If it fails the same way, \
+   reaching the endpoint or replacing its shim is the operator's."
 ;;
 
 (* The lane answered, so the keeper's own work is fine; this

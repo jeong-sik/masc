@@ -351,18 +351,6 @@ type memo = { mutable last : last option }
 
 let create_memo () = { last = None }
 
-let memo_encoded_bytes memo =
-  match memo.last with
-  | None -> 0
-  | Some last ->
-    Array.fold_left
-      (fun total entry ->
-         let len = String.length entry.bytes in
-         if len > max_int - total then max_int else total + len)
-      0
-      last.last_entries
-;;
-
 (* Only a save needs this comparison with the actual decode. Racing plans
    can compute the same result. The cache retains no source JSON. *)
 let check_readback entry source_json =

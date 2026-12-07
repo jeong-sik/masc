@@ -385,7 +385,7 @@
  (modules masc_browser_addon_worker)
  (public_name masc-browser-addon-worker)
  (package masc)
- (libraries masc masc.time_compat masc.browser_configuration masc.browser_lane mcp_protocol.eio eio eio.unix eio_main))
+ (libraries masc masc.time_compat masc.browser_configuration masc.browser_lane mcp_protocol.eio eio eio.unix eio_main yojson))
 
 (executable
  (name masc_acp_probe)

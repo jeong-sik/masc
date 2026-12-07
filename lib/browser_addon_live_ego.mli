@@ -6,7 +6,8 @@
     finishing the task space or undoing dispatched browser effects. This
     requires a responsive Node event loop. *)
 
-(** The worker's arguments that carry [configuration]. Ego owns the browser;
+(** The worker's arguments that carry [configuration], its Space declarations
+    as one JSON array. Ego owns the browser;
     the worker owns its SDK session through IPC lifetime. No separate browser
     process cleanup descriptor is used. *)
 val arguments : Browser_configuration.live_ego -> string list
@@ -50,12 +51,16 @@ val end_session : session -> unit
     Task completion requires explicit [finish_space]. Retained/uncertain Spaces
     preserve browser-backed files and report unconfirmed backend cleanup. The
     caller's work starts once that client is attached. A configured ego that
-    cannot start fails this worker's start, except when the space is configured by name and a read-only listing
-    confirms a user-owned space with that name. Then the space is untouched
-    and Ego is published as unavailable. A connection whose bound Space ego
-    no longer lists ends after that answer and is published as missing; a
-    clientId-less take_over then opens a Space configured by name again,
-    never one configured by number.
+    cannot start fails this worker's start, except when a read-only listing
+    confirms that the declared Space, by its name or by [operator_space_id], is
+    user-owned. Then the space is untouched and Ego is published as
+    unavailable, and a clientId-less take_over claims it. A declared
+    [agent_space_id] the operator owns fails the start. A connection whose
+    bound Space ego no longer lists ends after that answer and is published as
+    missing; a clientId-less take_over then opens a Space declared by name
+    again, never one declared by number. The worker serves one declared Space
+    until the supervisor is made per Space (RFC-browser-ego-spaces §6); no
+    declaration, or several, fails its start.
     Screenshots pass through a private directory this run creates and
     removes. Downloads its agent pages start are saved under [downloads],
     the worker's download folder, and published through [owner]. *)

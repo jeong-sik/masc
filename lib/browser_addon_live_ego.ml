@@ -4,9 +4,8 @@ module Live = Browser_live_peer
 open Result.Syntax
 
 let arguments (configuration : Browser_configuration.live_ego) =
-  ["--live-ego-command";configuration.command] @ match configuration.space with
-  | Browser_configuration.Named_space name -> ["--live-ego-space";name]
-  | Existing_space id -> ["--live-ego-space-id";string_of_int id]
+  ["--live-ego-command";configuration.command;
+   "--live-ego-spaces";Yojson.Safe.to_string (Browser_configuration.admissions_to_json configuration.spaces)]
 
 (* A stopped run gets TERM, then KILL after this long, with its process
    group. The foreground manager waits this long even when the run ends at
@@ -319,6 +318,12 @@ type connection_end = Connected | User_owned_name of user_owned_name
 
 let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (configuration : Browser_configuration.live_ego) work =
   let command = configuration.command in
+  (* WORKAROUND: the owner and this supervisor hold one connection per worker
+     until they are made per Space. 근본 해결: RFC-browser-ego-spaces §6, PRs 2 and 3. *)
+  let admission = match configuration.spaces with
+    | [admission] -> admission
+    | [] -> invalid_arg "ego connection: no Space is declared; add a [[browser.live.ego.spaces]] table to runtime.toml"
+    | _ :: _ :: _ -> invalid_arg "ego connection: this worker serves one declared Space until the supervisor serves several" in
   let downloads = {Peer.root = Filename.concat downloads downloads_folder;
     publish = (fun path -> Eio_unix.run_in_systhread (fun () -> Browser_addon_owner.publish_download owner path))} in
   let startup, started = Eio.Promise.create () in
@@ -329,12 +334,12 @@ let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (configuration : Br
     match Browser_addon_owner.mark_ego_space_missing owner ~space:space.name ~space_id:space.id ~observed_at with
     | Error detail -> Log.Server.warn "browser Add-on could not publish the missing ego task space: %s" detail
     | Ok () ->
-      (match configuration.space with
-       | Browser_configuration.Named_space _ ->
-         Log.Server.warn "browser Add-on ego connection ended: ego no longer lists task space %d (%S); take_over with lane=live and no clientId asks for the configured Space again"
+      (match admission with
+       | Browser_configuration.Profiled_space _ ->
+         Log.Server.warn "browser Add-on ego connection ended: ego no longer lists task space %d (%S); take_over with lane=live and no clientId asks for the declared Space again"
            space.id space.name
-       | Existing_space _ ->
-         Log.Server.warn "browser Add-on ego connection ended: ego no longer lists task space %d (%S); this worker names that Space by its number, so change the configured ego space"
+       | Agent_space _ | Claim_operator_space _ ->
+         Log.Server.warn "browser Add-on ego connection ended: ego no longer lists task space %d (%S); this worker names that Space by its number, so change the declared Space"
            space.id space.name) in
   (* One claim: a fresh session reclaims the Space whose task ended while the
      operator held it, then the supervisor cycle below reconnects. The claim
@@ -370,10 +375,10 @@ let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (configuration : Br
       claim ids |> Result.map (fun (space_id, space_name) ->
         Browser_addon_owner.Reclaimed {space_id; space_name})
     | Ego_space_missing _ ->
-      (match configuration.space with
-       | Browser_configuration.Named_space space -> Ok (Browser_addon_owner.Reopening {space})
-       | Existing_space id ->
-         Error (Printf.sprintf "ego task space %d is gone and this worker's configuration names that Space by its number, so it cannot be opened again; change the configured ego space" id)) in
+      (match admission with
+       | Browser_configuration.Profiled_space {name; _} -> Ok (Browser_addon_owner.Reopening {space=name})
+       | Agent_space id | Claim_operator_space id ->
+         Error (Printf.sprintf "ego task space %d is gone and this worker's declaration names that Space by its number, so it cannot be opened again; change the declared Space" id)) in
   (* Attach the recovery for the record about to be published and return
      its wake. The hook runs in the caller's fiber; a later record replaces
      it with its own wake. *)
@@ -394,21 +399,24 @@ let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (configuration : Br
   let serve_space directory ~version ~engine_version = Eio.Switch.run (fun sw ->
     let session = session ~sw ~env ~command ~directory in
     let ended outcome = Eio.Cancel.protect (fun () -> end_session session); outcome in
-    (* Only opening by name can meet a user-owned space of that name; an
-       existing Space ID is attached exactly or refused by open_space. *)
-    let observation = match configuration.space with
-      | Browser_configuration.Named_space space ->
-        Some (space, Peer.observe_space_name ~run:(runner session) ~space)
-      | Existing_space _ -> None in
+    (* The listing is read before anything opens: a Space the operator owns
+       is claimed back by the Keeper's take_over, never opened, since opening
+       one by its number ends the SDK process. *)
+    let label,by = match admission with
+      | Browser_configuration.Profiled_space {name; _} -> name,Peer.By_name name
+      | Agent_space id | Claim_operator_space id -> Printf.sprintf "id %d" id,Peer.By_id id in
+    let observation = Peer.observe_space ~run:(runner session) ~by in
     (match observation with
-     | Some (space, Peer.Space_names_unavailable detail) ->
-       Log.Server.warn "browser Add-on could not inspect ego task space %S: %s" space detail
-     | Some (_, (Peer.No_user_owned_match | Peer.User_owned_matches _)) | None -> ());
-    ended @@ match observation with
-    | Some (space, Peer.User_owned_matches ids) ->
-      Ok (User_owned_name {space; ids; observed_at=Eio.Time.now (Eio.Stdenv.clock env)})
-    | Some (_, (Peer.No_user_owned_match | Peer.Space_names_unavailable _)) | None ->
-    let* peer = Peer.open_space ~space:configuration.space ~version ~capture_directory:directory ~downloads
+     | Peer.Listing_unavailable detail ->
+       Log.Server.warn "browser Add-on could not inspect ego task space %s: %s" label detail
+     | Peer.No_user_owned_match | Peer.User_owned_matches _ -> ());
+    ended @@ match admission,observation with
+    | (Browser_configuration.Profiled_space _ | Claim_operator_space _),Peer.User_owned_matches ids ->
+      Ok (User_owned_name {space=label; ids; observed_at=Eio.Time.now (Eio.Stdenv.clock env)})
+    | Agent_space id,Peer.User_owned_matches _ ->
+      Error (Printf.sprintf "ego task space %d belongs to the operator; declare it with operator_space_id so the Keeper can claim it" id)
+    | _,(Peer.No_user_owned_match | Peer.Listing_unavailable _) ->
+    let* peer = Peer.open_space ~admission ~version ~capture_directory:directory ~downloads
         ~now:(fun () -> Eio.Time.now (Eio.Stdenv.clock env))
         ~run:(runner session) ~run_native:(native_runner session) in
     let client_id = Uuidm.v4_gen (Random.State.make_self_init ()) () in

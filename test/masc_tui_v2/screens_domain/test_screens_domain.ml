@@ -3731,7 +3731,7 @@ let test_layer3_repos_prs_git_drift_and_board_multiline_visibility () =
   let pulls_snap : Wire_infra.repository_pulls_snapshot =
     {
       reader_state = "ready";
-      reader_detail = Some "@pr-reader";
+      reader_detail = None;
       repositories_error = None;
       entries =
         [

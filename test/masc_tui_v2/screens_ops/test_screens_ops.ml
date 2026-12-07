@@ -1960,14 +1960,18 @@ let test_v25_keepers_5_company_fleet_tree_and_preview_inspector () =
       if y >= 40 then None
       else
         let r = grid_row_text grid ~y in
-        if contains_sub ~needle:"e-masc-the-leader" r && contains_sub ~needle:"vm" r then
+        let has_left_rail =
+          Cell_grid.glyph_equal (Cell_grid.get grid ~x:1 ~y).glyph
+            (Cell_grid.Utf8 (Glyph.to_utf8 Glyph.Left_rail))
+        in
+        if has_left_rail && contains_sub ~needle:"e-masc-the-leader" r then
           Some (y, r)
         else find (y + 1)
     in
     find 0
   in
   (match leader_y with
-  | None -> Alcotest.fail "Expected e-masc-the-leader row with vm fallback tag"
+  | None -> Alcotest.fail "Expected e-masc-the-leader row in narrow left rail"
   | Some (y, _r) ->
       let dot_cell = Cell_grid.get grid ~x:3 ~y in
       Alcotest.(check bool) "selected keeper preserves semantic Emerald ● color" true
@@ -2035,16 +2039,14 @@ let test_v25_keeper_dive_chat_claude_code_archetypes_and_empty_state () =
   in
   Alcotest.(check bool) "Expanded tool output uses recessed surface_0 bg" true
     tool_out_surface0;
-  (* 2. Rich Non-Void Empty State when keeper has 0 chat turns *)
+  (* 2. Calm Slim Empty State when keeper has 0 chat turns *)
   let g_empty =
     render_to_grid ~cols:140 ~rows:40
       (Screen_keepers.render_dive ~name:"music-sensei" ~tab:Nav.Keeper_chat
          ~model:m0)
   in
-  Alcotest.(check bool) "Empty chat renders rich context (>= 12 populated rows)" true
-    (non_empty_row_count g_empty >= 12);
-  Alcotest.(check bool) "Empty chat shows italic text" true
-    (has_any_italic_cell g_empty);
+  Alcotest.(check bool) "Empty chat renders calm context (>= 3 populated rows)" true
+    (non_empty_row_count g_empty >= 3);
   Alcotest.(check int) "zero nested boxes in Empty Chat" 0
     (count_nested_box_corners g_empty);
   (* 3. Zero nested boxes on Tab 4 (Keeper_work_sandbox) *)

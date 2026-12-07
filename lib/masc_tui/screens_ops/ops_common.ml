@@ -606,8 +606,15 @@ let keeper_turn_summary ~(model : Model.t) (k : Wire_fleet.keeper_summary) =
         (Say.concat ~sep:" · " ((turn_lane_label turn.lane :: activity) @ elapsed))
   | None -> (
       match k.current_task_id with
-      | Some tid -> tid
-      | None -> Say.resolve model.lang (activation_label k.activation_mode))
+      | Some tid -> (
+          match
+            List.find_opt
+              (fun (t : Wire_work.task) -> String.equal t.id tid)
+              (Work_store.tasks model.work)
+          with
+          | Some t when not (String.equal (String.trim t.title) "") -> t.title
+          | Some _ | None -> tid)
+      | None -> Say.resolve model.lang (Say.make ~ko:"대기 중" ~en:"Idle"))
 
 let goal_phase_badge = function
   | Wire_work.Executing ->

@@ -339,12 +339,19 @@ let keeper_tab_max_scroll ~embedded (m : Model.t) ~name ~tab =
                (fun (p : Wire_knowledge.board_post) -> String.equal p.author name)
                (Knowledge_store.filtered_posts m.knowledge))
         in
-        (* Fixed rows besides the cadence block: the Board recovery hint line,
+        let quarantine_count =
+          let e = Board_recovery.entry ~keeper:name m.knowledge.board_recovery in
+          match Observed.to_option e.inventory with
+          | Some inv -> List.length inv.items
+          | None -> 0
+        in
+        (* Fixed rows besides the cadence block: optional Board recovery hint line,
            three section hairlines (tasks, schedules, posts), and three blank
            spacers separating them. *)
         let total_rows =
           Keeper_cadence.block_rows (Fleet_store.turn_pulse m.fleet name)
-          + 7 + max 1 n_tasks + max 1 n_scheds + max 1 n_posts
+          + (if quarantine_count > 0 then 7 else 6)
+          + max 1 n_tasks + max 1 n_scheds + max 1 n_posts
         in
         max 0 (total_rows - max 1 left_h)
     | Nav.Keeper_chat
@@ -1312,18 +1319,7 @@ let apply_move (m : Model.t) dir =
                           let forecast_rows =
                             match ks.next_request with
                             | Observed.Value { data = fc; _ } ->
-                                1
-                                + List.fold_left
-                                    (fun acc
-                                         (c :
-                                           Wire_keeper_context.forecast_candidate) ->
-                                      let extra =
-                                        match c.assembly with
-                                        | Some (_ :: _) -> 1
-                                        | Some [] | None -> 0
-                                      in
-                                      acc + 1 + extra)
-                                    0 fc.candidates
+                                1 + List.length fc.candidates
                             | Observed.Loading _
                             | Observed.Absent
                             | Observed.Unreported

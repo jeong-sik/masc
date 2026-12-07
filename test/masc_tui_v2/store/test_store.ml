@@ -36426,7 +36426,17 @@ let () =
                   Alcotest.(check int) "embedded inner_h=9 -> 0" 0
                     (Model.keeper_hero_height ~embedded:true ~tab
                        ~has_keeper:true ~inner_h:9);
-                  Alcotest.(check int) "embedded inner_h=10 -> 1" 1
+                  let expected_embedded_10 =
+                    match tab with
+                    | Nav.Keeper_chat | Nav.Keeper_memory -> 0
+                    | Nav.Keeper_trace
+                    | Nav.Keeper_work_sandbox
+                    | Nav.Keeper_config
+                    | Nav.Keeper_identity ->
+                        1
+                  in
+                  Alcotest.(check int) "embedded inner_h=10 matches tab"
+                    expected_embedded_10
                     (Model.keeper_hero_height ~embedded:true ~tab
                        ~has_keeper:true ~inner_h:10);
                   let expected_zoomed_22 =

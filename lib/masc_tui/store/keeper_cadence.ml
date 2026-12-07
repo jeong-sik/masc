@@ -96,7 +96,7 @@ let next_due ~now_unix ~more_pages schedules =
       | Some due when due >= now_unix -> Due_in (due -. now_unix)
       | Some due -> Late_by (now_unix -. due))
 
-let rows_per_window = 2
+let rows_per_window = 1
 let hairline_rows = 1
 let next_due_rows = 1
 let missing_pulse_rows = 1

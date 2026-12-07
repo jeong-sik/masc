@@ -3,12 +3,13 @@ rfc: "tool-results-age-out-of-context"
 title: "도구 결과는 만든 턴에서만 원문이다 — 히스토리에 남은 누적을 닫는다"
 status: Draft
 created: 2026-09-03
-updated: 2026-11-24
+updated: 2026-12-07
 author: claude
 supersedes: []
 superseded_by: null
 related:
   - RFC-0363
+  - RFC-0510
 implementation_prs: ["#49185", "#51657"]
 ---
 
@@ -104,6 +105,7 @@ PY
 ### 열린 질문 추가
 
 4. 이 RFC 의 대상(도구 결과를 지난 턴에서 참조로 바꾸기)에 이미지 content block 이 들어가는지. 위 측정의 이미지는 `masc_dos_screen` 결과로 들어온 것으로 보이고(추정), 지난 턴에도 요청에 실려 가요.
+   - 답(2026-12-07): 들어가요. 끝난 턴의 이미지는 handle 로 가요. 아래 「끝난 턴의 이미지는 handle 로 간다」 절이에요.
 
 ## 측정 추가 (저장된 요청 재생)
 
@@ -218,7 +220,7 @@ PY
 
 구현은 PR #49185 에 있어요. GitHub 스택 #49240 의 맨 위 층이에요.
 
-- 규칙: 현재 턴(마지막 user 메시지)보다 앞이고, 이미지가 없고, 크기가 문턱 이상인 도구 결과를 마커로 바꿔요. 이 문턱은 늙은 결과를 바꾸는 문턱이고, 만들 때 blob 으로 넘기는 상한(64 KB)과 별개예요. 재생은 2 KB 로 했어요.
+- 규칙: 현재 턴(마지막 user 메시지)보다 앞이고, 크기가 문턱 이상인 도구 결과의 글을 마커로 바꿔요. 결과에 붙은 이미지 블록은 이 규칙에서 그대로 남아요(`keeper_model_input_demotion.mli` 의 `plan`). 이미지는 아래 「끝난 턴의 이미지는 handle 로 간다」 절이 다뤄요. 이 문턱은 늙은 결과를 바꾸는 문턱이고, 만들 때 blob 으로 넘기는 상한(64 KB)과 별개예요. 재생은 2 KB 로 했어요.
 - 한 번 바뀐 결과는 이후 요청에서도 같은 바이트여야 해요. 히스토리는 뒤로만 자라니 요청마다 같은 함수를 부르면 그렇게 돼요. 저장된 체크포인트는 원문 그대로 두고, 제공자로 가는 복사본에서만 바꿔요.
 - 자리: `current_turn_results` 에 변종을 더하지 않고 `compose_carried_model_input` 에 `?finished_turn_results`(`Finished_turns_verbatim` / `Finished_turns_as_markers`, 기본은 verbatim)를 더했어요. `Current_turn_verbatim` 일 때 `Keeper_carried_front` 의 턴 경계(끝난 턴의 끝 atom)를 `Keeper_model_input_demotion.plan` 의 `demote_before` 로 넘겨요. 크기 거절에 답하는 재전송(`Current_turn_demoted`)은 이 값과 상관없이 전과 같아요. 드라이버의 요청 조립은 `artifact_read` 를 쓸 수 있을 때만 켜요. 완료가 검증된 호출의 `completed_arguments` 도 함께 넘겨서 인자를 원본 저장소의 참조로 바꿔요.
 - 문턱: `plan` 에 `?min_result_bytes`(기본 0)를 더했고 드라이버가 2,048 을 넘겨요. 본문이 문턱보다 짧은 결과는 건너뛰어요. 호출 인자에는 이 문턱을 적용하지 않아요. 문턱을 더 낮추거나 없애는 것도 선택지예요(재생 값은 1 KB 35.7%, 2 KB 33.7%예요. 11-01 ~ 11-05 평균이고, 1 KB 아래는 재지 않았어요).
@@ -345,3 +347,118 @@ I. 턴 안에서 제공자가 센 입력이 그 레인의 선언 한도에 닿�
 | task-4043 | 숫자 지우기 | `rg` 로 해당 리터럴이 남지 않거나 판정 근거가 PR 에 있음 |
 
 Board 글: `p-ee5f3b1b3fc69cae391aed2b4ea722ae`.
+
+## 끝난 턴의 이미지는 handle 로 간다 (2026-12-07 결정)
+
+이미지를 받는 레인은 지난 턴의 이미지를 모두 다시 실어요(#48999). 위 11-01 ~ 11-04 이미지 측정 절의 상태가 지금 main 에서도 같아요. 이 절은 열린 질문 4 의 답이에요. handle 은 이미지 대신 보내는 짧은 글이고, 원본 바이트의 SHA-256 으로 이미지를 가리켜요.
+
+### 지금 코드에서 왜 그런가
+
+- Agent Core 레인의 Keeper 기록은 입장 단계에서 바꾸지 않아요(`keeper_turn_media.ml:319`).
+- 요청마다 도는 미디어 투영은 런타임이 이미지를 직접 받으면 이미지를 건드리지 않아요(`keeper_turn_media.ml:406`). 이미지를 못 받는 레인만 Store_only 투영으로 handle 을 만들어요.
+- 끝난 턴의 마커(`Keeper_model_input_demotion.plan`)는 글만 바꿔요. 이미지·문서·소리 블록은 마커 꼴이 없어서 제자리에 남아요(`keeper_model_input_demotion.mli:142-143`).
+
+### 측정 (11-30T06:17Z ~ 12-07T06:17Z)
+
+`<base-path>/.masc/keepers/<keeper>/provider-inputs/` 에 저장된 요청을 읽었어요. 턴마다 한 줄이고, 그 턴의 마지막 투영이에요. 이미지는 `messages[].media` 중 `image/*` 를 셌어요. 크기는 요청 본문의 바이트이고 토큰이 아니에요.
+
+- 요청 7,169개 중 462개가 이미지를 실었어요.
+- 이미지 8,985번 중 8,984번이 도구 결과 안에 있어요. 사용자 메시지의 이미지는 1번이에요.
+- 이미지가 많은 lane(DOS 화면 도구를 부르는 Keeper 하나)은 요청이 181개예요. 요청당 이미지는 중앙값 30장, p90 112장, 최대 214장이에요. 본문은 중앙값 3.21 MB, 최대 19.61 MB 예요. 도구 이름을 따로 본 두 요청(214장, 184장)의 이미지는 `masc_dos_press`·`masc_dos_step`·`masc_dos_screen` 결과예요.
+- 다른 Keeper 아홉의 요청은 281개예요. 이미지는 중앙값 2장, p90 7장, 최대 28장이에요. 본문은 중앙값 1.31 MB, 최대 4.79 MB 예요. 한 Keeper 는 요청 23개가 모두 끝난 턴의 이미지 한 장(최대 2.26 MB)을 실었어요. 서로 다른 이미지는 2장이에요.
+- 20장이 넘는 요청은 121개, 100장이 넘는 요청은 22개예요.
+- 제공자 종류별로는 `glm` 412개(최대 214장, 19.61 MB), `openai_compat` 44개(최대 101장, 8.0 MB), `anthropic` 6개(최대 51장, 4.5 MB)예요.
+
+### 재생
+
+같은 요청에 후보를 대어 봤어요. 바이트이고 토큰이 아니에요.
+
+- 턴 경계는 마지막 `user` 메시지(origin 이 없거나 `conversation`)로 어림했어요. 실제 규칙은 턴 기록을 읽어요(아래 A).
+- handle 은 170 B 로, 이미지는 base64 라서 원본의 4/3 로 쳤어요. 가장 큰 요청에서 이 어림과 실제 본문의 차이는 1.7% 예요.
+
+| 후보 | 이미지가 많은 lane 요청당 이미지(p50 / p90 / 최대) | 본문 최대 | 줄어드는 바이트 | 다른 Keeper 의 줄어드는 바이트 |
+|---|---|---|---|---|
+| 지금 | 30 / 112 / 214 | 19.61 MB | — | — |
+| A. 끝난 턴의 이미지는 handle | 1 / 27 / 78 | 6.75 MB | 68.8% | 46.8% |
+| C. 같은 SHA-256 이미지는 한 번만 | 26 / 96 / 177 | 재지 않음 | 17.8% | 0.0% |
+| A + C | 1 / 22 / 62 | 5.74 MB | 71.4% | 46.8% |
+| B. 새 화면이 앞 화면을 대신함 | 1 / 재지 않음 / 7 | 2.37 MB | 80.2% | 해당 없음 |
+
+- 20장이 넘는 요청은 A 에서 24개, A + C 에서 20개예요. 모두 이미지가 많은 lane 의 것이에요. 100장이 넘는 요청은 없어요.
+- C 만 적용하면 이미지 7,965번 중 1,701번이 같은 요청 안의 반복이에요. A 뒤에 남는 반복은 지금 턴 안의 250번이고, 모두 이미지가 많은 lane 의 것이에요.
+- B 는 한 요청에 실린 `masc_dos_*` 화면이 모두 한 DOS 세션의 것이라고 가정했어요.
+
+### 결정
+
+운영자가 2026-12-07 작업 세션에서 A 와 C 를 골랐어요. B 는 나중 후보로 둬요.
+
+**A. 끝난 턴의 이미지는 handle 로 보내요.**
+
+- 대상은 끝난 턴의 atom 에 든 `Image` 블록이에요. 도구 결과의 `content_blocks` 안과 메시지 본문을 모두 봐요. 지금 턴의 이미지는 그대로 보내요.
+- 턴 경계는 글 마커와 같은 값을 써요. 새 판정을 만들지 않아요.
+  - `turn_starts`(`keeper_turn_driver_try_provider.ml:96`)가 Keeper 턴 기록의 마지막 단위를 읽어요. 그 단위가 이 trace 의 것이고, 손에 든 history 가 그 단위가 닫은 메시지 수 이상이면 `Turn_boundary { end_atom }` 이에요. 기록이 비었으면 `end_atom` 이 0 이에요. 그 밖에는 `Turn_boundary_unknown` 이에요.
+  - `finished_turn_atoms`(`:804`)는 `end_atom` 을 쓰고, 경계를 모르면 0 을 써요. 0 이면 아무것도 바뀌지 않아요.
+  - 창이 붙잡혀 있으면 `finished_boundary`(`:1685`)가 앞 요청의 마커 경계와 견줘 뒤쪽을 써요.
+  - 그 값이 `Finished_turns_as_markers` 일 때 `plan` 의 `demote_before` 가 돼요(`:1801-1808`). 이미지도 이 값보다 앞 atom 에 있으면 handle 로 가요.
+- 켜는 조건은 둘이에요. 그 요청의 런타임이 이미지를 직접 받아야 해요(`keeper_turn_media.ml:406` 의 분기). 그리고 도구 목록에 `keeper_image_read` 가 있어야 해요. 글 마커가 읽는 도구가 있을 때만 켜지는 것(`finished_turn_results_for`, `keeper_turn_driver_try_provider.ml:766`)과 같은 모양이에요. 이미지를 못 받는 레인은 지금처럼 Store_only 투영이 맡아요.
+- 문턱이 없어요. 글 마커의 2,048 B 는 이미지에 쓰지 않아요. 끝난 턴의 이미지는 크기와 상관없이 handle 로 가요.
+- handle 은 블록의 `Stored` 값(원본 바이트의 SHA-256 과 길이, `history.mli:14`)에서만 만들어요. 같은 이미지는 어느 요청에서나 같은 글이 돼요. 그래서 한 번 바뀐 메시지는 뒤 요청에서도 같은 바이트예요.
+- 체크포인트와 장부는 원본 그대로예요. 제공자로 가는 사본만 바꿔요.
+
+**handle 글**
+
+- 사실만 적어요. 칸은 `sha256`, `media_type`, `bytes`, 바뀐 까닭(`ended_turn` 또는 `same_as`), 다시 여는 도구와 인자예요. 권하는 문장은 넣지 않아요(RFC-0510 D3).
+- 부르는 도구는 `keeper_image_read` 이고 인자는 64자 SHA-256 이에요. 이 도구는 픽셀을 지금 모델에 다시 넣어요. 지금 Store_only handle 글(`keeper_vision_ingest.ml:20`)은 `keeper_analyze_image` 를 불러요. 이미지를 받는 런타임에서는 admission hook 이 그 도구를 막아서(`keeper_image_read.ml:99`) 그 글을 그대로 쓰지 않아요.
+- 꼴의 예: `[image sha256=<64 hex> media_type=image/png bytes=56512 ended_turn; keeper_image_read artifact=<64 hex>]`. 정확한 꼴은 구현 PR 에서 정해요.
+
+**C. 같은 SHA-256 이미지는 한 번만 픽셀로 보내요.**
+
+- 같음은 `Stored` 의 `sha256` 과 `media_type` 이 같은 것이에요.
+- A 를 먼저 적용해요. 그 뒤 픽셀로 나가는 이미지를 앞에서부터 보고, 앞에 같은 이미지가 있으면 handle 로 보내요. 그래서 C 는 지금 턴 안에서만 일해요. 끝난 턴에 있던 이미지와 같은 바이트가 지금 턴에 처음 나오면 픽셀로 보내요.
+- handle 은 A 와 같은 꼴이고 까닭이 `same_as` 예요. 앞의 픽셀 이미지가 도구 결과 안에 있으면 그 결과의 `tool_use_id` 를 더 적어요. 모델은 이 이미지가 어느 결과와 같은지 알 수 있어요.
+- 앞 메시지만 보고 정해요(RFC-0510 D5 와 같은 모양). 뒤에 메시지가 붙어도 앞 블록은 바뀌지 않아요. 턴이 끝나면 그 턴의 픽셀과 `same_as` handle 은 모두 A 의 handle 이 돼요. 이 바뀜은 A 가 그 턴에 한 번 하는 다시 쓰기 안에 들어가요.
+- RFC-0510 은 같은 턴의 글 결과를 다루고 도구 TOML 로 켜요. C 는 이미지 블록을 다루고 도구마다 켜지 않아요. 바이트가 같으면 픽셀도 같아서 잃는 내용이 없어요. 켜는 조건은 A 와 같아요.
+
+### 열린 결정
+
+1. handle 이 가리킬 저장소. 두 저장소 모두 키가 원본 바이트의 SHA-256 이라서 handle 글은 같아요. 다른 점은 `keeper_image_read` 가 어디서 읽는지, 요청을 만들 때 디스크에 쓰는지예요.
+   - (가) Agent Core media store. 기록의 이미지는 이미 여기 있어요(`Tool_blob_media_store.create`, `tool_blob_media_store.ml:41`, 실체는 tool blob 저장소). 요청을 만들 때 쓰지 않고, `plan` 은 지금처럼 I/O 없는 함수로 남아요(`keeper_model_input_demotion.mli:135`). 대신 `keeper_image_read` 에 media store 를 SHA-256 으로 읽는 길을 더해야 해요. 지금은 attachment 저장소만 읽어요(`keeper_vision_tool.ml:191` `load_artifact`). 체크포인트가 가리키는 media blob 이 보존 정리에서 언제까지 남는지는 확인이 필요해요.
+   - (나) `Vision_artifact_store` 핸들. `store_kept`(`keeper_vision_tool.ml:168`)가 attachment 저장소에 Durable 로 써요. `keeper_image_read` 는 이것을 바로 읽어요. 이미지를 못 받는 레인의 Store_only 투영(`fallback_projector`)이 이 길이에요. 대가는 요청을 만들 때 디스크 I/O 가 드는 것이에요. 투영의 memo 는 lane walk 하나 안에서만 살아요(`keeper_turn_media.ml:342`, `docs/KEEPER-MEDIA-FALLBACK-H5.md` 「Readings and their identity」). 그래서 턴마다 끝난 턴의 이미지를 장마다 다시 해시하고 `Attachment_store.put` 을 불러요. `put` 은 같은 바이트를 두 번 저장하지 않지만, 해시와 메타 읽기는 장마다 해요. 이미지가 많은 lane 의 7일 최대 요청이면 214장, 원본 13.88 MB 예요. DOS 화면은 도구가 이미 attachment 저장소에 넣어요(`config/tools/masc_dos_screen.toml`). 다른 도구의 이미지도 넣는지는 확인하지 않았어요.
+   - 권하는 쪽은 (가)예요. 요청을 만들 때 쓰기가 없고, handle 이 요청마다 같은 바이트라는 것이 함수 모양에서 바로 나와요.
+2. handle 글이 부를 도구는 `keeper_image_read` 로 정했어요(위 「handle 글」).
+3. 제공자 한도.
+   - Anthropic: 2026-12-07 06~07시(UTC)에 [Vision 문서](https://platform.claude.com/docs/en/build-with-claude/vision)의 「Request limits」에서 확인했어요(신뢰도 High). 요청당 이미지는 600장이고, 200k 창 모델은 100장이에요. 장당 8000x8000 px, 장당 base64 10 MB 예요. 요청 본문은 128 MB 예요(1P API). 20장이 넘는 요청은 앞 턴과 도구 결과 안의 이미지까지 세어 모든 이미지에 더 엄한 크기 한도가 걸려요. 문서는 장마다 3,000 px 이하로 줄이거나 20장 이하로 보내라고 해요.
+   - 지난 7일 `anthropic` 종류로 간 이미지 요청은 6개, 최대 51장이었어요. 20장을 넘은 요청이 1개예요.
+   - GLM·Mistral·Ollama Cloud: 확인 필요. 지난 7일 이미지 요청 대부분이 이쪽(`glm` 412개, `openai_compat` 44개)이에요.
+
+### 비용 (추정)
+
+- 턴 첫 요청에서 캐시가 한 번 깨져요. 제공자가 앞 턴의 첫 이미지부터 뒤를 다시 읽어요. 앞 턴에 이미지가 없으면 0 이에요.
+- 재생으로 어림한 다시 읽는 몫은 그 턴 첫 요청의 크기 대비 이미지가 많은 lane 이 p50 0.4%, p90 26.6% 예요. 다른 Keeper 는 p90 이 6.6% 이하예요. 제공자가 앞 접두를 모두 캐시에 쥐었다고 친 상한이고, 바이트예요.
+- 지금은 그 바이트를 캐시에서 읽어요. 바꾼 뒤에는 턴 첫 요청이 작아지는 대신 다시 읽는 몫이 생겨요. 이미지 한 장의 토큰 수를 재지 못해서 둘의 손익은 셈하지 않았어요.
+- 모델이 끝난 턴의 이미지를 다시 보려면 `keeper_image_read` 를 한 번 불러야 해요. 그 빈도는 재지 않았어요. 글 마커를 다시 읽은 몫은 1.32% 였어요(위 「열린 질문 1」).
+- `anthropic` 종류에서는 끝난 턴의 이미지가 handle 로 바뀔 때 그 앞 턴의 서명된 thinking 블록이 빠질 수 있어요. 글 마커와 같은 손해이고 재지 않았어요(위 「RFC-0363 §3.4.1 개정과의 관계」 1번).
+
+### 남는 한계
+
+- 한 턴이 길면 그 턴의 이미지는 턴이 끝날 때까지 픽셀이에요. 재생에서 이미지가 많은 lane 의 지금 턴 이미지는 p90 27장, 최대 78장이에요. 턴 중간의 창 이동(#57685)도 지금 턴은 자르지 않아요.
+- B(도구가 "새 결과가 앞 결과를 대신한다"를 선언)는 위 「턴이 길 때」 절의 후보 2 예요. 나중 후보로 둬요. 재생에서는 긴 턴까지 덮어요(최대 7장, 80.2%). 대신 접두가 턴마다가 아니라 요청마다 바뀌고, `anthropic` 종류에서는 지금 턴의 thinking 블록이 빠질 수 있어요.
+- 이 측정은 직접 HTTP 레인의 저장된 요청만 봐요. 공식 클라이언트 새 세션 씨앗의 이미지는 이 결정 밖이에요.
+
+### 단계와 시험
+
+코드는 이 RFC 가 병합된 뒤 그 위에 쌓아요.
+
+| 단계 | 일 | 시험 |
+|---|---|---|
+| 1 | 저장소 결정에 맞춰 `keeper_image_read` 가 handle 을 읽어요. (가)면 media store 를 읽는 길을 더해요 | media store 에만 있는 이미지를 SHA-256 으로 읽으면 같은 바이트가 나와요. `test_keeper_vision_tool` |
+| 2 | A: `demote_before` 앞 atom 의 `Image` 블록을 handle 글로 바꿔요 | 끝난 턴 이미지 3장, 지금 턴 이미지 2장인 기록으로 만든 요청에 픽셀 2장과 handle 3개가 실려요. 요청의 이미지 수와 이미지 바이트를 봐요. 메시지를 하나 붙인 다음 요청에서 앞 메시지 바이트가 같아요. 경계를 모르거나 `keeper_image_read` 가 없으면 5장 모두 픽셀이에요. `test_keeper_model_input_demotion`, `test_keeper_carried_range_eviction`, `test_keeper_continuity_request_view` |
+| 3 | C: 픽셀로 나가는 같은 SHA-256 이미지는 두 번째부터 handle 로 바꿔요 | 지금 턴에 같은 이미지가 두 장이면 첫 장은 픽셀, 둘째는 첫 장의 `tool_use_id` 를 적은 handle 이에요. 끝난 턴에 있던 이미지가 지금 턴에 처음 나오면 픽셀이에요. 2단계와 같은 suite |
+| 4 | 배포 뒤 측정 | 같은 방법으로 7일 동안 요청당 이미지 수와 본문 바이트를 이 절의 값과 견줘요. 턴 첫 요청의 캐시 적중이 같은 간격 구간에서 내려가면 되돌려요 |
+
+### 남은 것
+
+- `Keeper_vision_ingest` 의 `evict_message`·`evict_blocks`·`delegates_media` 는 운영 코드에서 부르는 곳이 없고 시험만 불러요. `.mli` 머리말의 "세 입구" 설명도 지금 길(`Keeper_turn_media` 와 `fallback_projector`)과 달라요. 이 RFC 범위 밖이에요. 따로 PR 로 지워요.
+- GLM·Mistral·Ollama Cloud 의 요청당 이미지 수와 본문 한도.
+- 공식 클라이언트 새 세션 씨앗의 이미지.
+- B.

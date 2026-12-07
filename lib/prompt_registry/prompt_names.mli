@@ -157,6 +157,10 @@ val keeper_antigravity_system_instructions_label : string
 val keeper_antigravity_current_goal_label : string
 val keeper_vision_output : string
 val keeper_vision_request_header : string
+val keeper_vision_extraction_query : string
+val keeper_postcard_subject : string
+val keeper_postcard_memory : string
+val keeper_postcard_visit : string
 val keeper_fleet_diagnose : string
 val keeper_antigravity_workspace_shared : string
 val keeper_antigravity_workspace_private : string

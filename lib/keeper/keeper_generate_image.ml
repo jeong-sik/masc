@@ -1091,9 +1091,14 @@ let render_postcard ?scene ?check_inputs ?candidates ?generate_endpoint ?complet
           | None -> Ok ()
           | Some check -> check (target_identity target) equipment
               |> Result.map_error (fun reason -> Memory_read_refused reason) in
-        let aspect_ratio, prompt = match scene with
+        let aspect_ratio, rendered = match scene with
           | None -> "3:2", Keeper_postcard_art.prompt ~body ~equipment ~claim
           | Some scene -> "16:9", Keeper_postcard_art.scene_prompt scene ~body ~equipment ~claim in
+        (* A managed prompt the registry cannot render sends nothing to the
+           provider, so it ends as not dispatched; the cause is in the log. *)
+        let* prompt = rendered |> Result.map_error (fun detail ->
+          Log.Keeper.warn "keeper_generate_image postcard prompt unavailable keeper=%s: %s" keeper detail;
+          Provider_not_dispatched) in
         Ok (Llm_provider.Image_gen.make_request ~count:1 ~aspect_ratio ?output_format:(Option.map (fun _ -> "png") scene) prompt)
       in
       match run_single_target ~base_dir:base_path ~sw ~net ~clock ~account ?generate_endpoint

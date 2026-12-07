@@ -3429,6 +3429,47 @@ let retain_unconfirmed m args =
         | Some (Cleaning _ | Cleanup_request_failed _ | Cleanup_unconfirmed _ | Publishing_cleanup _) ->
             Error (Runtime_failed "retained, but the record's publication did not finish"))
 
+(* Non-admin Read_auth callers already admitted by [reads_declaration] see only
+   rack-wiring metadata: never host file paths, Fusion run IDs, browser session
+   details, record grant scopes, or custom [binding] keys. *)
+let declaration_binding_projection binding =
+  let source_json = function
+    | Lane_addon_sources.Fusion_run { id; _ } ->
+        `Assoc ["source_id", `String id;
+          "kind", `String (Lane_addon_sources.kind_to_string Lane_addon_sources.Fusion_run_kind)]
+    | Lane_addon_sources.Snapshot_file { id; _ } ->
+        `Assoc ["source_id", `String id;
+          "kind", `String (Lane_addon_sources.kind_to_string Lane_addon_sources.Snapshot_file_kind)]
+    | Lane_addon_sources.Msx_capture { id } ->
+        `Assoc ["source_id", `String id;
+          "kind", `String (Lane_addon_sources.kind_to_string Lane_addon_sources.Msx_capture_kind)]
+    | Lane_addon_sources.Dos_capture { id } ->
+        `Assoc ["source_id", `String id;
+          "kind", `String (Lane_addon_sources.kind_to_string Lane_addon_sources.Dos_capture_kind)]
+    | Lane_addon_sources.Lane_output { id; installation_id; output_id } ->
+        `Assoc (["source_id", `String id;
+          "kind", `String (Lane_addon_sources.kind_to_string Lane_addon_sources.Lane_output_kind);
+          "installation_id", `String installation_id]
+          @ (match output_id with None -> [] | Some out -> ["output_id", `String out]))
+    | Lane_addon_sources.Browser_document { id; installation_id; _ } ->
+        `Assoc ["source_id", `String id;
+          "kind", `String (Lane_addon_sources.kind_to_string Lane_addon_sources.Browser_document_kind);
+          "installation_id", `String installation_id] in
+  let record_json grant =
+    let kind = match grant with
+      | Lane_addon_records.Board _ -> "board"
+      | Lane_addon_records.Repository _ -> "repository"
+      | Lane_addon_records.Wiki _ -> "wiki"
+      | Lane_addon_records.Github_pulls _ -> "github_pulls" in
+    `Assoc ["source_id", `String (Lane_addon_records.source_id grant); "kind", `String kind] in
+  match Lane_addon_sources.parse binding, Lane_addon_records.grants_of_binding binding with
+  | Ok sources, Ok grants ->
+      let records_field = match grants with
+        | [] -> []
+        | _ :: _ -> ["records", `List (List.map record_json grants)] in
+      `Assoc (("sources", `List (List.map source_json sources)) :: records_field)
+  | Error _, (Ok _ | Error _) | Ok _, Error _ -> `Null
+
 let configuration_json m ~access =
   match m.configuration_status with
   | None -> `Null
@@ -3447,11 +3488,22 @@ let configuration_json m ~access =
           | Some owner -> owner.id = d.id | None -> false) in
         let active = match live with [e] -> Some e | [] | _ :: _ -> None in
         let application = configuration_application m ~reading ~inventory d in
+        let visibility = match List.assoc_opt d.id m.configuration_visibility with
+          | Some vis when can_read access vis -> visibility_to_json vis
+          | Some _ | None -> `Null in
+        let binding = match access with
+          | Lane_addon_sources.Operator_configuration -> d.binding
+          | Lane_addon_sources.Keeper _ | Lane_addon_sources.Unauthenticated ->
+              declaration_binding_projection d.binding in
         `Assoc (["id", `String d.id; "source_path", `String d.source_path; "enabled", `Bool d.enabled;
+          "title", `String d.package.title; "run_id", `String d.run_id;
           "source_revision", `String d.source_revision;
           "desired_revision", `String d.revision;
           "applied_revision", nullable (Option.bind active (fun e -> Option.map (fun owner -> owner.revision) e.configuration));
           "instance_id", nullable (Option.map (fun (e : entry) -> e.instance_id) active);
+          "package", package_to_json d.package;
+          "visibility", visibility;
+          "binding", binding;
           "application", Lane_addon_application.to_json application]
           @ (match d.package.ui_category with None -> []
              | Some category -> ["ui_category", Lane_addon_category.to_json category])) in

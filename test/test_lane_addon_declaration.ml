@@ -954,7 +954,210 @@ let test_unmarked_manifest_outside_the_workspace_is_not_opened () =
         (messages <> [] && List.for_all (String.equal "manifest_path must name a file inside the workspace") messages);
       check int "no second worker started" 1 (List.length !started)))
 
+let test_declaration_list_wiring_and_read_scope () =
+  with_fixture (fun _clock config directory root started ->
+    let register run_id keeper =
+      Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id
+        ~keeper ~preset:"default" ~roster:Fusion_types.preset_roster
+        ~topology:Fusion_types.Simple ~started_at:1. in
+    register "scope-run-a" "keeper-a";
+    register "scope-run-b" "keeper-b";
+    let secret_snap = Filename.concat root "secret-snap.json" in
+    let producer_toml = {|id = "producer"
+enabled = false
+run_id = "editor-world"
+manifest_path = "../../package.toml"
+[binding]
+sources = []
+secret_token = "producer-secret"
+|} in
+    let shared_toml = Printf.sprintf {|id = "shared-decl"
+enabled = false
+run_id = "editor-world"
+manifest_path = "../../package.toml"
+[binding]
+secret_token = "op-only-secret"
+[[binding.sources]]
+source_id = "snap"
+kind = "snapshot_file"
+path = %S
+[[binding.sources]]
+source_id = "pipe"
+kind = "lane_output"
+installation_id = "producer"
+output_id = "summary"
+selection = "latest_completed"
+[[binding.sources]]
+source_id = "pipe_all"
+kind = "lane_output"
+installation_id = "producer"
+selection = "latest_completed"
+[[binding.sources]]
+source_id = "msx"
+kind = "msx_capture"
+[[binding.sources]]
+source_id = "dos"
+kind = "dos_capture"
+[[binding.sources]]
+source_id = "web"
+kind = "browser_document"
+installation_id = "browser-addon"
+lane = "live"
+client_id = "0c000000-0000-4000-8000-000000000001"
+tab_id = 4
+target_id = "secret-target"
+environment = "secret-env"
+request_id = "secret-req"
+[[binding.records]]
+source_id = "notes"
+kind = "board"
+visibilities = ["public"]
+[[binding.records]]
+source_id = "repo"
+kind = "repository"
+repository_id = "masc-private"
+paths = ["lib/secret/"]
+[[binding.records]]
+source_id = "wiki"
+kind = "wiki"
+[[binding.records]]
+source_id = "prs"
+kind = "github_pulls"
+repository_id = "masc-private"
+|} secret_snap in
+    let missing_upstream_toml = {|id = "missing-upstream"
+enabled = false
+run_id = "editor-world"
+manifest_path = "../../package.toml"
+[binding]
+[[binding.sources]]
+source_id = "ghost"
+kind = "lane_output"
+installation_id = "ghost-producer"
+selection = "latest_completed"
+|} in
+    let keeper_a_toml = {|id = "keeper-a-only"
+enabled = false
+run_id = "editor-world"
+manifest_path = "../../package.toml"
+[binding]
+secret_token = "ka-secret"
+[[binding.sources]]
+source_id = "fusion"
+kind = "fusion_run"
+run_id = "scope-run-a"
+|} in
+    let operator_only_toml = {|id = "operator-only"
+enabled = false
+operator_authority = true
+run_id = "editor-world"
+manifest_path = "../../package.toml"
+[binding]
+secret_token = "both-secret"
+[[binding.sources]]
+source_id = "fa"
+kind = "fusion_run"
+run_id = "scope-run-a"
+[[binding.sources]]
+source_id = "fb"
+kind = "fusion_run"
+run_id = "scope-run-b"
+|} in
+    List.iter (fun (name, bytes) ->
+      ignore (save config (request ~mode:"create" ~file_name:name bytes)))
+      [ "producer.toml", producer_toml
+      ; "shared.toml", shared_toml
+      ; "missing.toml", missing_upstream_toml
+      ; "keeper-a.toml", keeper_a_toml
+      ; "operator.toml", operator_only_toml ];
+    ignore (reconcile config directory);
+    check int "disabled declarations start no workers" 0 (List.length !started);
+    let declarations_for ?caller ~access () =
+      Runtime.dispatch ?caller ~access ~config ~operation:Runtime.Inspect (`Assoc [])
+      |> runtime_result |> member "configuration" |> list "declarations" in
+    let find_decl id decls =
+      match List.find_opt (fun d -> text "id" d = id) decls with
+      | Some d -> d | None -> fail ("missing declaration " ^ id) in
+    let decl_ids decls = List.map (text "id") decls |> List.sort String.compare in
+    let check_json label expected actual =
+      check string label (Yojson.Safe.to_string (Yojson.Safe.sort expected))
+        (Yojson.Safe.to_string (Yojson.Safe.sort actual)) in
+    (* Operator receives all declarations, including full unprojected binding
+       and visibility = null when an upstream lane_output producer is absent. *)
+    let op_decls = declarations_for ~access:Lane_addon_sources.Operator_configuration () in
+    check (list string) "operator sees all 5 disabled declarations"
+      [ "keeper-a-only"; "missing-upstream"; "operator-only"; "producer"; "shared-decl" ]
+      (decl_ids op_decls);
+    let op_shared = find_decl "shared-decl" op_decls in
+    check string "operator title" "Editor fixture" (text "title" op_shared);
+    check string "operator run_id" "editor-world" (text "run_id" op_shared);
+    check string "operator package id" "editor-test" (text "id" (member "package" op_shared));
+    check string "operator package title" "Editor fixture" (text "title" (member "package" op_shared));
+    check_json "operator shared visibility" (`Assoc ["kind", `String "shared"]) (member "visibility" op_shared);
+    let op_binding = member "binding" op_shared in
+    check string "operator keeps custom binding field" "op-only-secret" (text "secret_token" op_binding);
+    let op_snap = list "sources" op_binding |> List.find (fun s -> text "source_id" s = "snap") in
+    check string "operator keeps snapshot_file path" secret_snap (text "path" op_snap);
+    let op_repo = list "records" op_binding |> List.find (fun r -> text "source_id" r = "repo") in
+    check_json "operator keeps repository paths" (`List [`String "lib/secret/"]) (member "paths" op_repo);
+    let op_missing = find_decl "missing-upstream" op_decls in
+    check string "missing upstream still has title" "Editor fixture" (text "title" op_missing);
+    check string "missing upstream still has run_id" "editor-world" (text "run_id" op_missing);
+    check bool "missing upstream visibility is null" true (member "visibility" op_missing = `Null);
+    let expected_shared_projection =
+      `Assoc
+        [ "sources", `List
+            [ `Assoc ["source_id", `String "snap"; "kind", `String "snapshot_file"]
+            ; `Assoc ["source_id", `String "pipe"; "kind", `String "lane_output";
+                      "installation_id", `String "producer"; "output_id", `String "summary"]
+            ; `Assoc ["source_id", `String "pipe_all"; "kind", `String "lane_output";
+                      "installation_id", `String "producer"]
+            ; `Assoc ["source_id", `String "msx"; "kind", `String "msx_capture"]
+            ; `Assoc ["source_id", `String "dos"; "kind", `String "dos_capture"]
+            ; `Assoc ["source_id", `String "web"; "kind", `String "browser_document";
+                      "installation_id", `String "browser-addon"] ]
+        ; "records", `List
+            [ `Assoc ["source_id", `String "notes"; "kind", `String "board"]
+            ; `Assoc ["source_id", `String "repo"; "kind", `String "repository"]
+            ; `Assoc ["source_id", `String "wiki"; "kind", `String "wiki"]
+            ; `Assoc ["source_id", `String "prs"; "kind", `String "github_pulls"] ] ] in
+    let assert_shared_projected label decls =
+      let shared = find_decl "shared-decl" decls in
+      check string (label ^ " title") "Editor fixture" (text "title" shared);
+      check string (label ^ " run_id") "editor-world" (text "run_id" shared);
+      check string (label ^ " package id") "editor-test" (text "id" (member "package" shared));
+      check_json (label ^ " shared visibility") (`Assoc ["kind", `String "shared"]) (member "visibility" shared);
+      check_json (label ^ " strips paths, browser details, grant scopes, and secrets")
+        expected_shared_projection (member "binding" shared);
+      let prod = find_decl "producer" decls in
+      check_json (label ^ " omits records key when empty and strips secrets")
+        (`Assoc ["sources", `List []]) (member "binding" prod) in
+    (* Unauthenticated sees only shared declarations with projected binding. *)
+    let anon_decls = declarations_for ~access:Lane_addon_sources.Unauthenticated () in
+    check (list string) "unauthenticated sees only shared declarations"
+      [ "producer"; "shared-decl" ] (decl_ids anon_decls);
+    assert_shared_projected "unauthenticated" anon_decls;
+    (* Foreign keeper sees only shared declarations. *)
+    let kb_decls = declarations_for ~caller:"keeper-b" ~access:(Lane_addon_sources.Keeper "keeper-b") () in
+    check (list string) "keeper-b excludes keeper-a, operator-only, and missing-upstream"
+      [ "producer"; "shared-decl" ] (decl_ids kb_decls);
+    assert_shared_projected "keeper-b" kb_decls;
+    (* Owning keeper sees shared + own Keeper_only declaration, both projected
+       (fusion_run.run_id and custom binding secrets stripped). *)
+    let ka_decls = declarations_for ~caller:"keeper-a" ~access:(Lane_addon_sources.Keeper "keeper-a") () in
+    check (list string) "keeper-a sees shared and own keeper-only declarations"
+      [ "keeper-a-only"; "producer"; "shared-decl" ] (decl_ids ka_decls);
+    assert_shared_projected "keeper-a" ka_decls;
+    let ka_own = find_decl "keeper-a-only" ka_decls in
+    check_json "keeper-a visibility"
+      (`Assoc ["kind", `String "keeper"; "keeper", `String "keeper-a"]) (member "visibility" ka_own);
+    check_json "keeper-a fusion_run.run_id and custom secret are stripped"
+      (`Assoc ["sources", `List [`Assoc ["source_id", `String "fusion"; "kind", `String "fusion_run"]]])
+      (member "binding" ka_own))
+
 let () = run "Lane declaration editing" ["shared TOML owner",[
+  test_case "declaration list exposes wiring and enforces read scope" `Quick
+      test_declaration_list_wiring_and_read_scope;
   test_case "unmarked manifest outside the workspace is not opened" `Quick
       test_unmarked_manifest_outside_the_workspace_is_not_opened;
   test_case "Keeper declaration cannot reach host_process after its save" `Quick

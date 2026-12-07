@@ -1,90 +1,176 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-
-const getMock = vi.hoisted(() => vi.fn())
-
-vi.mock('./core', () => ({ get: getMock }))
-
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { RelayTransportError, resetRelayEnvironmentForTest } from '../core/relay-environment'
+import type { DashboardGoalVerificationRunsQuery$data } from '../__generated__/DashboardGoalVerificationRunsQuery.graphql'
 import {
   fetchGoalVerificationRuns,
-  parseGoalVerificationRunsResponse,
+  mapRelayGoalVerificationRunsResponse,
 } from './dashboard-goal-verification-runs'
-import { countMeasure, goalCriterion } from './fixtures/goal-criterion'
 
-afterEach(() => {
-  getMock.mockReset()
-})
+type RelayRow = DashboardGoalVerificationRunsQuery$data['goalVerificationRuns']['rows'][number]
+type RelayReviewRow = Extract<RelayRow, { readonly __typename: 'GoalVerificationReviewRun' }>
+type RelayCompletedState = Extract<RelayReviewRow['state'], { readonly __typename: 'GoalVerificationRunCompleted' }>
+type RelayOutcome = RelayCompletedState['outcome']
+type RelayScanSkipped = Extract<RelayRow, { readonly __typename: 'GoalVerificationScanSkipped' }>
 
-function row(overrides: Record<string, unknown> = {}) {
+function makeReviewRow(
+  overrides: {
+    runId?: string
+    goalId?: string
+    requestId?: string
+    reviewKind?: RelayReviewRow['reviewKind']
+    criterion?: RelayReviewRow['criterion']
+    state?: RelayReviewRow['state']
+    outcome?: RelayOutcome
+    evaluatedVerdict?: RelayCompletedState['evaluatedVerdict']
+    evaluatorRuntime?: string | null
+    tools?: RelayCompletedState['tools']
+  } = {},
+): RelayReviewRow {
   return {
-    kind: 'review',
-    run_id: '019f-goal-run',
-    goal_id: 'goal-a',
-    request_id: 'request-a',
-    criterion: goalCriterion(),
-    evaluated_verdict: { decision: 'approved', reason: 'three services verified' },
-    review_kind: 'proof',
-    authority_actor: 'verifier_exact',
-    started_at: 1786000000,
-    status: 'committed',
-    elapsed_s: 1.25,
-    evaluator_runtime: 'reviewer-runtime',
-    tools: [{
-      tool_name: 'verification_read_file',
-      input: { producer: 'builder', file_path: 'artifacts/proof.txt' },
-      disposition: 'completed',
-      output_excerpt: 'proof bytes',
-      output_truncated: false,
-      duration_ms: 3,
-      finished_at: 1786000001,
-    }],
-    ...overrides,
+    __typename: 'GoalVerificationReviewRun',
+    runId: overrides.runId ?? '019f-goal-run',
+    goalId: overrides.goalId ?? 'goal-a',
+    requestId: overrides.requestId ?? 'request-a',
+    criterion: overrides.criterion ?? {
+      revision: 'rev-1',
+      title: 'Verify three services',
+      procedure: 'Check every service health endpoint.',
+      measure: { __typename: 'GoalCountMeasure', noun: 'services', total: 3 },
+    },
+    reviewKind: overrides.reviewKind ?? 'PROOF',
+    authorityActor: 'verifier_exact',
+    startedAt: 1_786_000_000,
+    state: overrides.state ?? {
+      __typename: 'GoalVerificationRunCompleted',
+      elapsedSeconds: 1.25,
+      evaluatorRuntime: overrides.evaluatorRuntime === undefined ? 'reviewer-runtime' : overrides.evaluatorRuntime,
+      evaluatedVerdict: overrides.evaluatedVerdict === undefined
+        ? { decision: 'APPROVED', reason: 'three services verified' }
+        : overrides.evaluatedVerdict,
+      tools: overrides.tools ?? [{
+        toolName: 'verification_read_file',
+        inputJson: JSON.stringify({ producer: 'builder', file_path: 'artifacts/proof.txt' }),
+        disposition: 'COMPLETED',
+        outputExcerpt: 'proof bytes',
+        outputTruncated: false,
+        durationMs: 3,
+        finishedAt: 1_786_000_001,
+      }],
+      outcome: overrides.outcome ?? { __typename: 'GoalVerificationOutcomeCommitted', committed: true },
+    },
   }
 }
 
-describe('parseGoalVerificationRunsResponse', () => {
+function makeScanSkippedRow(
+  overrides: Partial<RelayScanSkipped['unavailable']> = {},
+  runId = '019f-scan',
+): RelayScanSkipped {
+  return {
+    __typename: 'GoalVerificationScanSkipped',
+    runId,
+    startedAt: 1_786_000_002,
+    unavailable: {
+      reason: 'SCHEMA_REJECTED',
+      field: 'criterion_revision',
+      file: '/work/.masc/goals.json',
+      mirror: { status: 'MIRROR_DECODES', goalCount: 97 },
+      resetStep: 'REPAIR_FIELD',
+      ...overrides,
+    },
+  }
+}
+
+function snapshot(
+  rows: readonly RelayRow[],
+  generatedAt = '2026-08-21T00:00:00Z',
+): DashboardGoalVerificationRunsQuery$data {
+  return {
+    goalVerificationRuns: {
+      generatedAt,
+      rows,
+    },
+  }
+}
+
+beforeEach(() => {
+  resetRelayEnvironmentForTest()
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  resetRelayEnvironmentForTest()
+})
+
+describe('mapRelayGoalVerificationRunsResponse', () => {
   it('keeps a non-breaking-space Goal ID beside another run', () => {
-    const parsed = parseGoalVerificationRunsResponse({ generated_at: 'now', count: 2,
-      runs: [row({ goal_id: '\u00a0' }), row({ run_id: 'other-run', goal_id: 'goal-a' })] })
+    const parsed = mapRelayGoalVerificationRunsResponse(
+      snapshot([makeReviewRow({ goalId: '\u00a0' }), makeReviewRow({ runId: 'other-run', goalId: 'goal-a' })]),
+    )
     expect(parsed.runs.map(run => run.goalId)).toEqual(['\u00a0', 'goal-a'])
   })
 
-  it.each(['', ' \t', null, undefined])('rejects an empty Goal ID %s', goalId => {
-    expect(() => parseGoalVerificationRunsResponse({ generated_at: 'now', count: 1,
-      runs: [row({ goal_id: goalId })] })).toThrow('goal_id')
+  it.each(['', ' \t'])('rejects an empty Goal ID %s', goalId => {
+    expect(() =>
+      mapRelayGoalVerificationRunsResponse(snapshot([makeReviewRow({ goalId })])),
+    ).toThrow('goalId')
   })
 
   it('preserves a legacy padded nonblank Goal ID in the run record', () => {
-    const parsed = parseGoalVerificationRunsResponse({ generated_at: 'now', count: 1,
-      runs: [row({ goal_id: ' goal-a ' })] })
+    const parsed = mapRelayGoalVerificationRunsResponse(snapshot([makeReviewRow({ goalId: ' goal-a ' })]))
     expect(parsed.runs[0]?.goalId).toBe(' goal-a ')
   })
 
-  it('keeps the Goal identity, proof kind, runtime, and tool evidence', () => {
-    const parsed = parseGoalVerificationRunsResponse({
-      generated_at: '2026-08-21T00:00:00Z',
-      count: 1,
-      runs: [row()],
-    })
+  it('keeps the Goal identity, proof kind, runtime, and parsed tool evidence', () => {
+    const parsed = mapRelayGoalVerificationRunsResponse(snapshot([makeReviewRow()]))
     expect(parsed.runs[0]).toMatchObject({
       goalId: 'goal-a',
       reviewKind: 'proof',
       status: 'committed',
       evaluatorRuntime: 'reviewer-runtime',
-      tools: [{ toolName: 'verification_read_file' }],
+      tools: [{
+        toolName: 'verification_read_file',
+        input: { producer: 'builder', file_path: 'artifacts/proof.txt' },
+        disposition: 'completed',
+      }],
     })
   })
 
-  it('keeps a deferred run with its recorded explanation', () => {
-    const parsed = parseGoalVerificationRunsResponse({
-      generated_at: '2026-08-21T00:00:00Z',
-      count: 1,
-      runs: [row({
-        status: 'deferred',
-        evaluated_verdict: null,
-        detail: 'linked task has no performer tree',
-        tools: [],
-      })],
-    })
+  it('maps quantity and done_when GoalCriterion measures', () => {
+    const parsed = mapRelayGoalVerificationRunsResponse(snapshot([
+      makeReviewRow({
+        runId: 'q-run',
+        criterion: {
+          revision: 'r2',
+          title: 'Latency',
+          procedure: 'Measure p95',
+          measure: { __typename: 'GoalQuantityMeasure', unit: 'ms', direction: 'AT_MOST', target: 150 },
+        },
+      }),
+      makeReviewRow({
+        runId: 'd-run',
+        criterion: {
+          revision: 'r3',
+          title: 'Docs',
+          procedure: 'Inspect README',
+          measure: { __typename: 'GoalDoneWhenMeasure', condition: 'All examples run' },
+        },
+      }),
+    ]))
+    expect(parsed.runs[0]?.criterion.measure).toEqual({ kind: 'quantity', unit: 'ms', direction: 'at_most', target: 150 })
+    expect(parsed.runs[1]?.criterion.measure).toEqual({ kind: 'done_when', condition: 'All examples run' })
+  })
+
+  it('keeps a deferred run with null evaluatedVerdict and its recorded explanation', () => {
+    const parsed = mapRelayGoalVerificationRunsResponse(
+      snapshot([
+        makeReviewRow({
+          outcome: { __typename: 'GoalVerificationOutcomeDeferred', detail: 'linked task has no performer tree' },
+          evaluatedVerdict: null,
+          tools: [],
+        }),
+      ]),
+    )
     expect(parsed.runs[0]).toMatchObject({
       status: 'deferred',
       evaluatedVerdict: null,
@@ -92,49 +178,43 @@ describe('parseGoalVerificationRunsResponse', () => {
     })
   })
 
-  it.each(['superseded', 'review_cancelled'])('retains a %s run and its evaluated evidence', status => {
-    const parsed = parseGoalVerificationRunsResponse({ generated_at: 'now', count: 1,
-      runs: [row({ status, detail: 'new proof request replaced the old one' })] })
-    expect(parsed.runs[0]).toMatchObject({ status, requestId: 'request-a',
-      criterion: { measure: countMeasure }, evaluatedVerdict: { decision: 'approved', reason: 'three services verified' } })
-  })
-
-  it.each(['reviewed', 'committed'])('rejects %s without an evaluated verdict', status => {
-    expect(() => parseGoalVerificationRunsResponse({ generated_at: 'now', count: 1,
-      runs: [row({ status, evaluated_verdict: null })] })).toThrow('requires an evaluated verdict')
-  })
-
-  it('keeps a crash-replayable reviewed run with its tool evidence', () => {
-    const parsed = parseGoalVerificationRunsResponse({
-      generated_at: '2026-08-21T00:00:00Z',
-      count: 1,
-      runs: [row({ status: 'reviewed' })],
-    })
+  it.each([
+    ['superseded', 'GoalVerificationOutcomeSuperseded'],
+    ['review_cancelled', 'GoalVerificationOutcomeReviewCancelled'],
+    ['raised', 'GoalVerificationOutcomeRaised'],
+  ] as const)('retains a %s run and its evaluated evidence', (status, typename) => {
+    const parsed = mapRelayGoalVerificationRunsResponse(
+      snapshot([
+        makeReviewRow({
+          outcome: { __typename: typename, detail: 'new proof request replaced the old one' },
+        }),
+      ]),
+    )
     expect(parsed.runs[0]).toMatchObject({
-      status: 'reviewed',
-      tools: [{ toolName: 'verification_read_file' }],
+      status,
+      requestId: 'request-a',
+      criterion: { measure: { kind: 'count', noun: 'services', total: 3 } },
+      evaluatedVerdict: { decision: 'approved', reason: 'three services verified' },
     })
   })
 
-  it('keeps a skipped scan beside the reviews with the goal_store_unavailable members', () => {
-    const parsed = parseGoalVerificationRunsResponse({
-      generated_at: 'now',
-      count: 2,
-      runs: [row(), {
-        kind: 'scan_skipped',
-        run_id: '019f-scan',
-        started_at: 1786000002,
-        reason: 'schema_rejected',
-        field: 'criterion_revision',
-        file: '/work/.masc/goals.json',
-        mirror: { status: 'mirror_decodes', goal_count: 97 },
-        reset_step: 'repair_field',
-      }],
-    })
+  it.each([
+    { __typename: 'GoalVerificationOutcomeReviewed', reviewed: true },
+    { __typename: 'GoalVerificationOutcomeCommitted', committed: true },
+  ] as const)('rejects $outcome.__typename without an evaluated verdict', outcome => {
+    expect(() =>
+      mapRelayGoalVerificationRunsResponse(snapshot([makeReviewRow({ outcome, evaluatedVerdict: null })])),
+    ).toThrow('requires an evaluated verdict')
+  })
+
+  it('keeps a skipped scan beside the reviews with the GoalStoreUnavailable members', () => {
+    const parsed = mapRelayGoalVerificationRunsResponse(
+      snapshot([makeReviewRow(), makeScanSkippedRow()]),
+    )
     expect(parsed.runs).toHaveLength(1)
     expect(parsed.skippedScans).toEqual([{
       runId: '019f-scan',
-      startedAt: 1786000002,
+      startedAt: 1_786_000_002,
       reason: 'schema_rejected',
       field: 'criterion_revision',
       file: '/work/.masc/goals.json',
@@ -144,63 +224,79 @@ describe('parseGoalVerificationRunsResponse', () => {
     expect(parsed.count).toBe(2)
   })
 
-  it('keeps a skipped scan that asks the operator to inspect the store path', () => {
-    const parsed = parseGoalVerificationRunsResponse({ generated_at: 'now', count: 1,
-      runs: [{ kind: 'scan_skipped', run_id: 'scan-path', started_at: 1786000002,
-        reason: 'unreadable', field: null, file: '/work/.masc/goals.json',
-        mirror: { status: 'mirror_unreadable', goal_count: null }, reset_step: 'inspect_path' }] })
-    expect(parsed.skippedScans[0]?.resetStep).toBe('inspect_path')
-  })
-
   it('keeps observed nonregular primary and mirror statuses distinct from I/O errors', () => {
-    const parsed = parseGoalVerificationRunsResponse({ generated_at: 'now', count: 1,
-      runs: [{ kind: 'scan_skipped', run_id: 'scan-special', started_at: 1786000002,
-        reason: 'nonregular', field: null, file: '/work/.masc/goals.json',
-        mirror: { status: 'mirror_nonregular', goal_count: null }, reset_step: 'inspect_path' }] })
-    expect(parsed.skippedScans[0]).toMatchObject({ reason: 'nonregular',
-      mirror: { status: 'mirror_nonregular' }, resetStep: 'inspect_path' })
+    const parsed = mapRelayGoalVerificationRunsResponse(
+      snapshot([
+        makeScanSkippedRow({
+          reason: 'NONREGULAR',
+          field: null,
+          mirror: { status: 'MIRROR_NONREGULAR', goalCount: null },
+          resetStep: 'INSPECT_PATH',
+        }, 'scan-special'),
+      ]),
+    )
+    expect(parsed.skippedScans[0]).toMatchObject({
+      reason: 'nonregular',
+      mirror: { status: 'mirror_nonregular', goalCount: null },
+      resetStep: 'inspect_path',
+    })
   })
 
   it.each([
-    [{ reason: 'nonregular', field: 'unexpected' }, 'nonregular carries a field'],
-    [{ mirror: { status: 'mirror_nonregular', goal_count: 1 } }, 'mirror_nonregular carries a goal_count'],
+    [{ reason: 'NONREGULAR', field: 'unexpected', mirror: { status: 'MIRROR_NONREGULAR', goalCount: null }, resetStep: 'INSPECT_PATH' }, 'nonregular carries a field'],
+    [{ reason: 'NONREGULAR', field: null, mirror: { status: 'MIRROR_NONREGULAR', goalCount: 1 }, resetStep: 'INSPECT_PATH' }, 'mirror_nonregular carries a goalCount'],
   ] as const)('rejects inconsistent skipped-scan members', (patch, message) => {
-    expect(() => parseGoalVerificationRunsResponse({ generated_at: 'now', count: 1,
-      runs: [{ kind: 'scan_skipped', run_id: 'scan-special', started_at: 1786000002,
-        reason: 'nonregular', field: null, file: '/work/.masc/goals.json',
-        mirror: { status: 'mirror_nonregular', goal_count: null }, reset_step: 'inspect_path', ...patch }] }))
-      .toThrow(message)
+    expect(() =>
+      mapRelayGoalVerificationRunsResponse(snapshot([makeScanSkippedRow(patch)])),
+    ).toThrow(message)
   })
 
-  it('rejects a row without a known kind', () => {
-    expect(() => parseGoalVerificationRunsResponse({ generated_at: 'now', count: 1,
-      runs: [row({ kind: 'scan' })] })).toThrow('kind has unknown value')
-    const { kind: _kind, ...withoutKind } = row()
-    expect(() => parseGoalVerificationRunsResponse({ generated_at: 'now', count: 1,
-      runs: [withoutKind] })).toThrow('kind has unknown value')
-  })
+  it('rejects unknown row typenames and future enum values as non-retryable decode errors', () => {
+    const assertNonRetryableDecode = (fn: () => unknown, pattern: RegExp) => {
+      try {
+        fn()
+        throw new Error('expected RelayTransportError')
+      } catch (err) {
+        expect(err).toBeInstanceOf(RelayTransportError)
+        const relayErr = err as RelayTransportError
+        expect(relayErr.apiError.kind).toBe('decode')
+        expect(relayErr.apiError.retryable).toBe(false)
+        expect(relayErr.message).toMatch(pattern)
+      }
+    }
 
-  it('rejects an unknown review kind and outcome-specific field drift', () => {
-    expect(() => parseGoalVerificationRunsResponse({
-      generated_at: 'now',
-      count: 1,
-      runs: [row({ review_kind: 'maybe-proof' })],
-    })).toThrow('review_kind has unknown value')
-    expect(() => parseGoalVerificationRunsResponse({
-      generated_at: 'now',
-      count: 1,
-      runs: [row({ detail: 'not valid on committed' })],
-    })).toThrow('fields mismatch')
+    assertNonRetryableDecode(
+      () => mapRelayGoalVerificationRunsResponse(snapshot([{ __typename: '%other' } as RelayRow])),
+      /unknown typename/,
+    )
+    assertNonRetryableDecode(
+      () => mapRelayGoalVerificationRunsResponse(snapshot([makeReviewRow({ reviewKind: '%future added value' })])),
+      /reviewKind has unknown value/,
+    )
+    assertNonRetryableDecode(
+      () => mapRelayGoalVerificationRunsResponse(snapshot([
+        makeReviewRow({ evaluatedVerdict: { decision: '%future added value', reason: 'x' } }),
+      ])),
+      /decision has unknown value/,
+    )
   })
 })
 
 describe('fetchGoalVerificationRuns', () => {
-  it('reads the Goal verification runs route', async () => {
-    getMock.mockResolvedValue({ generated_at: 'now', count: 0, runs: [] })
-    await fetchGoalVerificationRuns()
-    expect(getMock).toHaveBeenCalledWith(
-      '/api/v1/dashboard/goal-verification-runs',
-      expect.objectContaining({ signal: undefined }),
+  it('queries Query.goalVerificationRuns via GET /graphql', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      new Response(
+        JSON.stringify({ data: snapshot([]) }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
     )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await fetchGoalVerificationRuns()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const calledUrl = String(fetchMock.mock.calls[0]?.[0] ?? '')
+    expect(calledUrl.startsWith('/graphql?query=')).toBe(true)
+    expect(calledUrl).toContain('operationName=DashboardGoalVerificationRunsQuery')
+    expect(result).toEqual({ runs: [], skippedScans: [], count: 0, generatedAt: '2026-08-21T00:00:00Z' })
   })
 })

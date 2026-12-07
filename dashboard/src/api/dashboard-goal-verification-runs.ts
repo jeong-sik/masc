@@ -1,27 +1,132 @@
-// Standalone Goal-verifier run projection.
-// Backend: lib/goal_verification_run_registry.ml
-// Route: GET /api/v1/dashboard/goal-verification-runs
+// Standalone Goal-verifier run projection (Relay GraphQL).
+// Backend: lib/goal_verification_run_registry.ml -> lib/graphql_api.ml (Query.goalVerificationRuns)
 
-import { isRecord } from '../components/common/normalize'
-import { get, type AbortableRequestOptions } from './core'
-import { decodeGoalProofCriterion } from './goal-proof'
+import { graphql } from 'relay-runtime'
+import { fetchRelayQuery, RelayTransportError } from '../core/relay-environment'
 import { nonblankGoalId } from '../lib/goal-identity'
 import type { GoalProofCriterion } from '../types/core'
-import {
-  GOAL_STORE_MIRROR_STATUSES,
-  GOAL_STORE_RESET_STEPS,
-  GOAL_STORE_UNAVAILABLE_REASONS,
-  type GoalStoreMirrorStatus,
-  type GoalStoreResetStep,
-  type GoalStoreUnavailableReason,
+import type {
+  GoalStoreMirrorStatus,
+  GoalStoreResetStep,
+  GoalStoreUnavailableReason,
 } from '../types/goal-store-unavailable'
+import type { AbortableRequestOptions } from './core'
+import { isServerBlank, type GoalMeasure } from './goal-measure'
 import {
-  parseVerificationToolObservation,
+  mapRelayVerificationToolObservation,
   type VerificationToolObservation,
 } from './dashboard-verification-runs'
+import type {
+  DashboardGoalVerificationRunsQuery,
+  DashboardGoalVerificationRunsQuery$data,
+} from '../__generated__/DashboardGoalVerificationRunsQuery.graphql'
+
+const dashboardGoalVerificationRunsQuery = graphql`
+  query DashboardGoalVerificationRunsQuery {
+    goalVerificationRuns {
+      generatedAt
+      rows {
+        __typename
+        ... on GoalVerificationReviewRun {
+          runId
+          goalId
+          requestId
+          criterion {
+            revision
+            title
+            procedure
+            measure {
+              __typename
+              ... on GoalCountMeasure {
+                noun
+                total
+              }
+              ... on GoalQuantityMeasure {
+                unit
+                direction
+                target
+              }
+              ... on GoalDoneWhenMeasure {
+                condition
+              }
+            }
+          }
+          reviewKind
+          authorityActor
+          startedAt
+          state {
+            __typename
+            ... on GoalVerificationRunRunning {
+              running
+            }
+            ... on GoalVerificationRunCompleted {
+              evaluatorRuntime
+              elapsedSeconds
+              evaluatedVerdict {
+                decision
+                reason
+              }
+              tools {
+                toolName
+                inputJson
+                disposition
+                outputExcerpt
+                outputTruncated
+                durationMs
+                finishedAt
+              }
+              outcome {
+                __typename
+                ... on GoalVerificationOutcomeReviewed {
+                  reviewed
+                }
+                ... on GoalVerificationOutcomeCommitted {
+                  committed
+                }
+                ... on GoalVerificationOutcomeSuperseded {
+                  detail
+                }
+                ... on GoalVerificationOutcomeDeferred {
+                  detail
+                }
+                ... on GoalVerificationOutcomeRaised {
+                  detail
+                }
+                ... on GoalVerificationOutcomeReviewCancelled {
+                  detail
+                }
+              }
+            }
+          }
+        }
+        ... on GoalVerificationScanSkipped {
+          runId
+          startedAt
+          unavailable {
+            reason
+            field
+            file
+            mirror {
+              status
+              goalCount
+            }
+            resetStep
+          }
+        }
+      }
+    }
+  }
+`
 
 export type GoalVerificationReviewKind = 'proof'
-export type GoalVerificationRunStatus = 'running' | 'reviewed' | 'committed' | 'deferred' | 'raised' | 'superseded' | 'review_cancelled'
+export type GoalVerificationRunStatus =
+  | 'running'
+  | 'reviewed'
+  | 'committed'
+  | 'deferred'
+  | 'raised'
+  | 'superseded'
+  | 'review_cancelled'
 
 // A verifier pass the goal store refused: it reviewed nothing and carries the
 // goal_store_unavailable envelope's members.
@@ -58,27 +163,31 @@ export interface DashboardGoalVerificationRunsResponse {
   generatedAt: string
 }
 
-function protocolError(message: string): never {
-  throw new Error(`Invalid Goal verification runs response: ${message}`)
-}
+type RelayGoalVerificationRow =
+  DashboardGoalVerificationRunsQuery$data['goalVerificationRuns']['rows'][number]
+type RelayReviewRun = Extract<RelayGoalVerificationRow, { readonly __typename: 'GoalVerificationReviewRun' }>
+type RelayScanSkipped = Extract<RelayGoalVerificationRow, { readonly __typename: 'GoalVerificationScanSkipped' }>
 
-function exactFields(
-  value: Record<string, unknown>,
-  required: readonly string[],
-  optional: readonly string[],
-  context: string,
-): void {
-  const expected = new Set([...required, ...optional])
-  const missing = required.filter(field => !(field in value))
-  const unknown = Object.keys(value).filter(field => !expected.has(field))
-  if (missing.length > 0 || unknown.length > 0) {
-    protocolError(`${context} fields mismatch (missing=[${missing.join(',')}], unknown=[${unknown.join(',')}])`)
-  }
+function protocolError(message: string): never {
+  throw new RelayTransportError({
+    kind: 'decode',
+    status: 200,
+    code: 'invalid_goal_verification_runs',
+    message: `Invalid Goal verification runs response: ${message}`,
+    retryable: false,
+  })
 }
 
 function nonEmptyString(value: unknown, context: string): string {
   if (typeof value !== 'string' || value.trim().length === 0) {
     protocolError(`${context} must be a non-empty string`)
+  }
+  return value
+}
+
+function serverNonBlank(value: unknown, context: string): string {
+  if (typeof value !== 'string' || isServerBlank(value)) {
+    protocolError(`${context} must be a non-blank string`)
   }
   return value
 }
@@ -96,149 +205,326 @@ function finiteNonNegative(value: unknown, context: string): number {
   return value
 }
 
-function parseScanSkipped(raw: Record<string, unknown>, context: string): GoalVerificationScanSkippedRecord {
-  exactFields(raw, ['kind', 'run_id', 'started_at', 'reason', 'field', 'file', 'mirror', 'reset_step'], [], context)
-  const reason = GOAL_STORE_UNAVAILABLE_REASONS.find(value => value === raw.reason)
-  if (reason === undefined) {
-    protocolError(`${context}.reason has unknown value ${JSON.stringify(raw.reason)}`)
+function mapUnavailableReason(
+  raw: RelayScanSkipped['unavailable']['reason'],
+  context: string,
+): GoalStoreUnavailableReason {
+  switch (raw) {
+    case 'MISSING_AFTER_INIT':
+      return 'missing_after_init'
+    case 'UNREADABLE':
+      return 'unreadable'
+    case 'NONREGULAR':
+      return 'nonregular'
+    case 'NOT_JSON':
+      return 'not_json'
+    case 'SCHEMA_REJECTED':
+      return 'schema_rejected'
+    default:
+      protocolError(`${context}.reason has unknown value ${JSON.stringify(raw)}`)
   }
-  const field = raw.field
-  if (field !== null && typeof field !== 'string') protocolError(`${context}.field must be a string or null`)
-  if (reason === 'nonregular' && field !== null) protocolError(`${context}.nonregular carries a field`)
-  if (!isRecord(raw.mirror)) protocolError(`${context}.mirror must be an object`)
-  const mirror = raw.mirror
-  exactFields(mirror, ['status', 'goal_count'], [], `${context}.mirror`)
-  const mirrorStatus = GOAL_STORE_MIRROR_STATUSES.find(value => value === mirror.status)
-  if (mirrorStatus === undefined) {
-    protocolError(`${context}.mirror.status has unknown value ${JSON.stringify(mirror.status)}`)
+}
+
+function mapMirrorStatus(
+  raw: RelayScanSkipped['unavailable']['mirror']['status'],
+  context: string,
+): GoalStoreMirrorStatus {
+  switch (raw) {
+    case 'MIRROR_ABSENT':
+      return 'mirror_absent'
+    case 'MIRROR_UNREADABLE':
+      return 'mirror_unreadable'
+    case 'MIRROR_NONREGULAR':
+      return 'mirror_nonregular'
+    case 'MIRROR_DECODES':
+      return 'mirror_decodes'
+    case 'MIRROR_REJECTED':
+      return 'mirror_rejected'
+    default:
+      protocolError(`${context}.mirror.status has unknown value ${JSON.stringify(raw)}`)
   }
-  const goalCount = mirror.goal_count
-  if (goalCount !== null && !Number.isSafeInteger(goalCount)) protocolError(`${context}.mirror.goal_count must be an integer or null`)
-  if (mirrorStatus === 'mirror_nonregular' && goalCount !== null) protocolError(`${context}.mirror_nonregular carries a goal_count`)
-  const resetStep = raw.reset_step
-  const resetStepToken = GOAL_STORE_RESET_STEPS.find(step => step === resetStep)
-  if (resetStepToken === undefined) {
-    protocolError(`${context}.reset_step has unknown value ${JSON.stringify(resetStep)}`)
+}
+
+function mapResetStep(
+  raw: RelayScanSkipped['unavailable']['resetStep'],
+  context: string,
+): GoalStoreResetStep {
+  switch (raw) {
+    case 'REPAIR_FIELD':
+      return 'repair_field'
+    case 'RESET_GOAL_STORE':
+      return 'reset_goal_store'
+    case 'RESTORE_PERMISSION':
+      return 'restore_permission'
+    case 'INSPECT_PATH':
+      return 'inspect_path'
+    default:
+      protocolError(`${context}.resetStep has unknown value ${JSON.stringify(raw)}`)
+  }
+}
+
+function mapMeasure(raw: RelayReviewRun['criterion']['measure'], context: string): GoalMeasure {
+  switch (raw.__typename) {
+    case 'GoalCountMeasure':
+      if (!Number.isSafeInteger(raw.total)) {
+        protocolError(`${context}.total must be a safe integer`)
+      }
+      return { kind: 'count', noun: serverNonBlank(raw.noun, `${context}.noun`), total: raw.total }
+    case 'GoalQuantityMeasure': {
+      let direction: 'at_least' | 'at_most'
+      switch (raw.direction) {
+        case 'AT_LEAST':
+          direction = 'at_least'
+          break
+        case 'AT_MOST':
+          direction = 'at_most'
+          break
+        default:
+          protocolError(`${context}.direction has unknown value ${JSON.stringify(raw.direction)}`)
+      }
+      if (typeof raw.target !== 'number' || !Number.isFinite(raw.target)) {
+        protocolError(`${context}.target must be a finite number`)
+      }
+      return {
+        kind: 'quantity',
+        unit: serverNonBlank(raw.unit, `${context}.unit`),
+        direction,
+        target: raw.target,
+      }
+    }
+    case 'GoalDoneWhenMeasure':
+      return { kind: 'done_when', condition: serverNonBlank(raw.condition, `${context}.condition`) }
+    default:
+      protocolError(`${context} has unknown typename ${JSON.stringify(raw.__typename)}`)
+  }
+}
+
+function mapCriterion(raw: RelayReviewRun['criterion'], context: string): GoalProofCriterion {
+  if (typeof raw.title !== 'string') {
+    protocolError(`${context}.title must be a string`)
   }
   return {
-    runId: nonEmptyString(raw.run_id, `${context}.run_id`),
-    startedAt: finiteNonNegative(raw.started_at, `${context}.started_at`),
+    revision: serverNonBlank(raw.revision, `${context}.revision`),
+    title: raw.title,
+    measure: mapMeasure(raw.measure, `${context}.measure`),
+    procedure: serverNonBlank(raw.procedure, `${context}.procedure`),
+  }
+}
+
+function mapReviewKind(
+  raw: RelayReviewRun['reviewKind'],
+  context: string,
+): GoalVerificationReviewKind {
+  switch (raw) {
+    case 'PROOF':
+      return 'proof'
+    default:
+      protocolError(`${context}.reviewKind has unknown value ${JSON.stringify(raw)}`)
+  }
+}
+
+function mapScanSkipped(raw: RelayScanSkipped, context: string): GoalVerificationScanSkippedRecord {
+  const unavailable = raw.unavailable
+  const reason = mapUnavailableReason(unavailable.reason, `${context}.unavailable`)
+  const field = unavailable.field ?? null
+  if (field !== null && typeof field !== 'string') {
+    protocolError(`${context}.unavailable.field must be a string or null`)
+  }
+  if (reason === 'schema_rejected' && field === null) {
+    protocolError(`${context}.schema_rejected requires a field`)
+  }
+  if (reason !== 'schema_rejected' && field !== null) {
+    protocolError(`${context}.${reason} carries a field`)
+  }
+  const mirrorStatus = mapMirrorStatus(unavailable.mirror.status, `${context}.unavailable`)
+  const goalCount = unavailable.mirror.goalCount ?? null
+  if (mirrorStatus === 'mirror_decodes') {
+    if (typeof goalCount !== 'number' || !Number.isSafeInteger(goalCount) || goalCount < 0) {
+      protocolError(`${context}.unavailable.mirror.goalCount must be a non-negative integer`)
+    }
+  } else if (goalCount !== null) {
+    protocolError(`${context}.${mirrorStatus} carries a goalCount`)
+  }
+  const resetStep = mapResetStep(unavailable.resetStep, `${context}.unavailable`)
+  return {
+    runId: nonEmptyString(raw.runId, `${context}.runId`),
+    startedAt: finiteNonNegative(raw.startedAt, `${context}.startedAt`),
     reason,
     field,
-    file: nonEmptyString(raw.file, `${context}.file`),
-    mirror: { status: mirrorStatus, goalCount: goalCount as number | null },
-    resetStep: resetStepToken,
+    file: nonEmptyString(unavailable.file, `${context}.unavailable.file`),
+    mirror: { status: mirrorStatus, goalCount },
+    resetStep,
   }
 }
 
-function parseRun(raw: Record<string, unknown>, context: string): GoalVerificationRunRecord {
-  const status = raw.status
-  if (status !== 'running' && status !== 'reviewed' && status !== 'committed' && status !== 'deferred' && status !== 'raised' && status !== 'superseded' && status !== 'review_cancelled') {
-    protocolError(`${context}.status has unknown value ${JSON.stringify(status)}`)
+function mapReviewRun(raw: RelayReviewRun, context: string): GoalVerificationRunRecord {
+  const base = {
+    runId: nonEmptyString(raw.runId, `${context}.runId`),
+    goalId: goalIdString(raw.goalId, `${context}.goalId`),
+    requestId: nonEmptyString(raw.requestId, `${context}.requestId`),
+    criterion: mapCriterion(raw.criterion, `${context}.criterion`),
+    reviewKind: mapReviewKind(raw.reviewKind, context),
+    authorityActor: nonEmptyString(raw.authorityActor, `${context}.authorityActor`),
+    startedAt: finiteNonNegative(raw.startedAt, `${context}.startedAt`),
   }
-  const reviewKind = raw.review_kind
-  if (reviewKind !== 'proof') {
-    protocolError(`${context}.review_kind has unknown value ${JSON.stringify(reviewKind)}`)
-  }
-  const baseFields = [
-    'kind',
-    'run_id',
-    'goal_id',
-    'request_id',
-    'criterion',
-    'review_kind',
-    'authority_actor',
-    'started_at',
-    'status',
-  ] as const
-  const outcomeFields = status === 'running'
-    ? []
-    : status === 'reviewed' || status === 'committed'
-      ? ['elapsed_s', 'tools', 'evaluated_verdict']
-      : ['elapsed_s', 'tools', 'evaluated_verdict', 'detail']
-  exactFields(raw, [...baseFields, ...outcomeFields], status === 'running' ? [] : ['evaluator_runtime'], context)
-  if (!isRecord(raw.criterion)) protocolError(`${context}.criterion must be an object`)
-  exactFields(raw.criterion, ['revision', 'title', 'measure', 'procedure'], [], `${context}.criterion`)
-  const criterion = decodeGoalProofCriterion(raw.criterion)
-  if (!criterion) protocolError(`${context}.criterion is invalid`)
-  let evaluatedVerdict: GoalVerificationRunRecord['evaluatedVerdict']
-  if (status !== 'running') {
-    const value = raw.evaluated_verdict
-    if (value === null) {
-      if (status === 'reviewed' || status === 'committed') protocolError(`${context} requires an evaluated verdict`)
-      evaluatedVerdict = null
-    } else {
-      if (!isRecord(value)) protocolError(`${context}.evaluated_verdict must be an object or null`)
-      exactFields(value, ['decision', 'reason'], [], `${context}.evaluated_verdict`)
-      if (value.decision !== 'approved' && value.decision !== 'rejected') protocolError(`${context}.evaluated_verdict.decision is unknown`)
-      evaluatedVerdict = { decision: value.decision, reason: nonEmptyString(value.reason, `${context}.evaluated_verdict.reason`) }
+  const state = raw.state
+  switch (state.__typename) {
+    case 'GoalVerificationRunRunning':
+      return {
+        ...base,
+        status: 'running',
+        evaluatedVerdict: undefined,
+        elapsedSeconds: undefined,
+        evaluatorRuntime: undefined,
+        detail: undefined,
+        tools: undefined,
+      }
+    case 'GoalVerificationRunCompleted': {
+      const elapsedSeconds = finiteNonNegative(state.elapsedSeconds, `${context}.state.elapsedSeconds`)
+      const evaluatorRuntime =
+        state.evaluatorRuntime == null
+          ? undefined
+          : nonEmptyString(state.evaluatorRuntime, `${context}.state.evaluatorRuntime`)
+      const tools = state.tools.map((tool, toolIndex) =>
+        mapRelayVerificationToolObservation(tool, `${context}.state.tools[${toolIndex}]`),
+      )
+      let evaluatedVerdict: { decision: 'approved' | 'rejected'; reason: string } | null = null
+      if (state.evaluatedVerdict != null) {
+        let decision: 'approved' | 'rejected'
+        switch (state.evaluatedVerdict.decision) {
+          case 'APPROVED':
+            decision = 'approved'
+            break
+          case 'REJECTED':
+            decision = 'rejected'
+            break
+          default:
+            protocolError(
+              `${context}.state.evaluatedVerdict.decision has unknown value ${JSON.stringify(state.evaluatedVerdict.decision)}`,
+            )
+        }
+        evaluatedVerdict = {
+          decision,
+          reason: nonEmptyString(
+            state.evaluatedVerdict.reason,
+            `${context}.state.evaluatedVerdict.reason`,
+          ),
+        }
+      }
+      const outcome = state.outcome
+      switch (outcome.__typename) {
+        case 'GoalVerificationOutcomeReviewed':
+          if (evaluatedVerdict === null) {
+            protocolError(`${context} requires an evaluated verdict`)
+          }
+          return {
+            ...base,
+            status: 'reviewed',
+            evaluatedVerdict,
+            elapsedSeconds,
+            evaluatorRuntime,
+            detail: undefined,
+            tools,
+          }
+        case 'GoalVerificationOutcomeCommitted':
+          if (evaluatedVerdict === null) {
+            protocolError(`${context} requires an evaluated verdict`)
+          }
+          return {
+            ...base,
+            status: 'committed',
+            evaluatedVerdict,
+            elapsedSeconds,
+            evaluatorRuntime,
+            detail: undefined,
+            tools,
+          }
+        case 'GoalVerificationOutcomeDeferred':
+          return {
+            ...base,
+            status: 'deferred',
+            evaluatedVerdict,
+            elapsedSeconds,
+            evaluatorRuntime,
+            detail: nonEmptyString(outcome.detail, `${context}.state.outcome.detail`),
+            tools,
+          }
+        case 'GoalVerificationOutcomeRaised':
+          return {
+            ...base,
+            status: 'raised',
+            evaluatedVerdict,
+            elapsedSeconds,
+            evaluatorRuntime,
+            detail: nonEmptyString(outcome.detail, `${context}.state.outcome.detail`),
+            tools,
+          }
+        case 'GoalVerificationOutcomeSuperseded':
+          return {
+            ...base,
+            status: 'superseded',
+            evaluatedVerdict,
+            elapsedSeconds,
+            evaluatorRuntime,
+            detail: nonEmptyString(outcome.detail, `${context}.state.outcome.detail`),
+            tools,
+          }
+        case 'GoalVerificationOutcomeReviewCancelled':
+          return {
+            ...base,
+            status: 'review_cancelled',
+            evaluatedVerdict,
+            elapsedSeconds,
+            evaluatorRuntime,
+            detail: nonEmptyString(outcome.detail, `${context}.state.outcome.detail`),
+            tools,
+          }
+        default:
+          protocolError(`${context}.state.outcome has unknown typename ${JSON.stringify(outcome.__typename)}`)
+      }
     }
-  }
-  const tools = status === 'running'
-    ? undefined
-    : Array.isArray(raw.tools)
-      ? raw.tools.map((tool, toolIndex) => parseVerificationToolObservation(tool, `${context}.tools[${toolIndex}]`))
-      : protocolError(`${context}.tools must be an array`)
-  return {
-    runId: nonEmptyString(raw.run_id, `${context}.run_id`),
-    goalId: goalIdString(raw.goal_id, `${context}.goal_id`),
-    requestId: nonEmptyString(raw.request_id, `${context}.request_id`),
-    criterion,
-    evaluatedVerdict,
-    reviewKind,
-    authorityActor: nonEmptyString(raw.authority_actor, `${context}.authority_actor`),
-    startedAt: finiteNonNegative(raw.started_at, `${context}.started_at`),
-    status,
-    elapsedSeconds: status === 'running'
-      ? undefined
-      : finiteNonNegative(raw.elapsed_s, `${context}.elapsed_s`),
-    evaluatorRuntime: raw.evaluator_runtime === undefined
-      ? undefined
-      : nonEmptyString(raw.evaluator_runtime, `${context}.evaluator_runtime`),
-    detail: status === 'deferred' || status === 'raised' || status === 'superseded' || status === 'review_cancelled'
-      ? nonEmptyString(raw.detail, `${context}.detail`)
-      : undefined,
-    tools,
+    default:
+      protocolError(`${context}.state has unknown typename ${JSON.stringify(state.__typename)}`)
   }
 }
 
-export function parseGoalVerificationRunsResponse(
-  raw: unknown,
+export function mapRelayGoalVerificationRunsResponse(
+  data: DashboardGoalVerificationRunsQuery$data,
 ): DashboardGoalVerificationRunsResponse {
-  if (!isRecord(raw)) protocolError('root must be an object')
-  exactFields(raw, ['runs', 'count', 'generated_at'], [], 'root')
-  if (!Array.isArray(raw.runs)) protocolError('root.runs must be an array')
-  if (!Number.isSafeInteger(raw.count) || (raw.count as number) < 0) {
-    protocolError('root.count must be a non-negative safe integer')
-  }
+  const snapshot = data.goalVerificationRuns
   const runs: GoalVerificationRunRecord[] = []
   const skippedScans: GoalVerificationScanSkippedRecord[] = []
-  raw.runs.forEach((row, index) => {
-    const context = `runs[${index}]`
-    if (!isRecord(row)) protocolError(`${context} must be an object`)
-    const kind = row.kind
-    if (kind === 'review') {
-      runs.push(parseRun(row, context))
-    } else if (kind === 'scan_skipped') {
-      skippedScans.push(parseScanSkipped(row, context))
-    } else {
-      protocolError(`${context}.kind has unknown value ${JSON.stringify(kind)}`)
+  snapshot.rows.forEach((row, index) => {
+    const context = `rows[${index}]`
+    switch (row.__typename) {
+      case 'GoalVerificationReviewRun':
+        runs.push(mapReviewRun(row, context))
+        break
+      case 'GoalVerificationScanSkipped':
+        skippedScans.push(mapScanSkipped(row, context))
+        break
+      default:
+        protocolError(`${context} has unknown typename ${JSON.stringify(row.__typename)}`)
     }
   })
-  if (runs.length + skippedScans.length !== raw.count) {
-    protocolError(`root.count=${String(raw.count)} does not match runs.length=${runs.length + skippedScans.length}`)
-  }
   return {
     runs,
     skippedScans,
-    count: raw.count as number,
-    generatedAt: nonEmptyString(raw.generated_at, 'root.generated_at'),
+    count: runs.length + skippedScans.length,
+    generatedAt: nonEmptyString(snapshot.generatedAt, 'goalVerificationRuns.generatedAt'),
   }
 }
 
 export async function fetchGoalVerificationRuns(
   opts?: AbortableRequestOptions,
 ): Promise<DashboardGoalVerificationRunsResponse> {
-  const raw = await get<unknown>('/api/v1/dashboard/goal-verification-runs', { signal: opts?.signal })
-  return parseGoalVerificationRunsResponse(raw)
+  const res = await fetchRelayQuery<DashboardGoalVerificationRunsQuery>(
+    dashboardGoalVerificationRunsQuery,
+    {},
+    opts?.signal ? { signal: opts.signal } : {},
+  )
+  if (!res.ok) {
+    throw new RelayTransportError(res.error)
+  }
+  return mapRelayGoalVerificationRunsResponse(res.value)
 }

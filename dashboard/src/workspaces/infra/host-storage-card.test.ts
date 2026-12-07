@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { RelayTransportError, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import type { ObserverFrame } from '../../core/observer'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
@@ -13,7 +14,7 @@ import {
   updateHostDiskObservation,
 } from '../../shell/shell-state'
 import { TopBar } from '../../shell/top-bar'
-import { HostStorageCard } from './host-storage-card'
+import { HostStorageCard, mapRelayRuntimeObservablesStores } from './host-storage-card'
 
 const GIB = 1024 * 1024 * 1024
 
@@ -58,26 +59,26 @@ function observation(topic: string): ObserverFrame {
 function makeObservablesPayload(storeCount: number) {
   const stores = Array.from({ length: storeCount }, (_, i) => ({
     store: `store-${i + 1}`,
-    status: 'complete',
-    observed_at: 1_700_000_000,
-    bytes: (i + 1) * 10 * 1024 * 1024,
-    files: (i + 1) * 3,
+    observedAt: 1_700_000_000,
+    read: {
+      __typename: 'RuntimeStoreComplete',
+      bytes: String((i + 1) * 10 * 1024 * 1024),
+      files: (i + 1) * 3,
+    },
   }))
   return {
-    last_write_unixtime: 1_700_000_000,
-    age_seconds: 5,
-    console_sink: { queue_depth: 0, dropped_total: 0 },
-    transition_audit: { queue_depth: 0 },
-    fd: { open: 10, limit: 1024, active_operations: [], resource_errors: [] },
-    stores,
-    event_bus: [],
-    pool: { idle: 0, inflight: 0, reuse_total: 0, evict_total: 0, evict_failure_total: 0, create_total: 0 },
+    data: {
+      runtimeObservables: {
+        stores,
+      },
+    },
   }
 }
 
 describe('HostStorageCard & TopBar disk pressure telemetry', () => {
   beforeEach(() => {
     resetAuthStateForTests()
+    resetRelayEnvironmentForTest()
     resetShellStateForTests()
     resetRouterForTests()
     frameListeners.clear()
@@ -87,7 +88,9 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
     resetAuthStateForTests()
+    resetRelayEnvironmentForTest()
     resetShellStateForTests()
     resetRouterForTests()
   })
@@ -142,14 +145,18 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
   })
 
   it('withdraws the total and percentages when a refresh observes incomplete stores', async () => {
-    const observed_at = 1_700_000_060
+    const observedAt = 1_700_000_060
     const next = {
-      stores: [
-        { store: 'tool_calls', status: 'complete', observed_at, bytes: 0, files: 0 },
-        { store: 'telemetry', status: 'partial', observed_at, observed_bytes: 128, observed_files: 1, reasons: ['depth_limit'] },
-        { store: 'logs', status: 'missing', observed_at },
-        { store: 'keepers', status: 'unavailable', observed_at, reason: 'root_read_failed' },
-      ],
+      data: {
+        runtimeObservables: {
+          stores: [
+            { store: 'tool_calls', observedAt, read: { __typename: 'RuntimeStoreComplete', bytes: '0', files: 0 } },
+            { store: 'telemetry', observedAt, read: { __typename: 'RuntimeStorePartial', observedBytes: '128', observedFiles: 1, reasons: ['DEPTH_LIMIT'] } },
+            { store: 'logs', observedAt, read: { __typename: 'RuntimeStoreMissing', missing: true } },
+            { store: 'keepers', observedAt, read: { __typename: 'RuntimeStoreUnavailable', reason: 'ROOT_READ_FAILED' } },
+          ],
+        },
+      },
     }
     const fetcher = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json(makeObservablesPayload(1)))
@@ -559,5 +566,34 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     updateHostDiskObservation({ filesystem: { capacity_percent: 95.0 } })
     expect(diskPressureSummary.value.level).toBe('unavailable')
     expect(diskPressureSummary.value.label).toBe('디스크 상태 미확인')
+  })
+
+  it('rejects non-decimal or unsafe-integer byte strings and unknown Relay store tags', () => {
+    const expectDecodeError = (fn: () => unknown) => {
+      try {
+        fn()
+        throw new Error('expected RelayTransportError')
+      } catch (err) {
+        expect(err).toBeInstanceOf(RelayTransportError)
+        expect((err as RelayTransportError).apiError.kind).toBe('decode')
+        expect((err as RelayTransportError).apiError.retryable).toBe(false)
+      }
+    }
+
+    expectDecodeError(() => mapRelayRuntimeObservablesStores([
+      { store: 'logs', observedAt: 1, read: { __typename: 'RuntimeStoreComplete', bytes: '-1', files: 0 } },
+    ]))
+    expectDecodeError(() => mapRelayRuntimeObservablesStores([
+      { store: 'logs', observedAt: 1, read: { __typename: 'RuntimeStoreComplete', bytes: '9007199254740992', files: 0 } },
+    ]))
+    expectDecodeError(() => mapRelayRuntimeObservablesStores([
+      { store: 'logs', observedAt: 1, read: { __typename: 'RuntimeStorePartial', observedBytes: '12', observedFiles: 1, reasons: ['%future added value'] } },
+    ]))
+    expectDecodeError(() => mapRelayRuntimeObservablesStores([
+      { store: 'logs', observedAt: 1, read: { __typename: 'RuntimeStoreUnavailable', reason: '%future added value' } },
+    ]))
+    expectDecodeError(() => mapRelayRuntimeObservablesStores([
+      { store: 'logs', observedAt: 1, read: { __typename: '%other' } },
+    ]))
   })
 })

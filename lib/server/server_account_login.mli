@@ -13,6 +13,13 @@
 type refusal =
   | Google_client_refused of Login_client.environment_error
   | Github_client_refused of Login_client.environment_error
+  | Client_secret_file_refused of
+      { provider : Login_routes.provider
+      ; path : string  (** The [client_secret_file] of the member. *)
+      ; error : Runtime_api_key_file.file_error
+      }
+      (** The file that the member names fails the check of every credential
+          file ({!Runtime_api_key_file.read_file}). *)
   | Redirect_not_the_callback of
       { provider : Login_routes.provider
       ; callback_path : string  (** The path this server answers the callback on. *)
@@ -45,6 +52,10 @@ val refusal_to_string : refusal -> string
 type disabled_reason =
   | Not_configured
   | Secret_env_missing of { env_var : string }
+  | Secret_file_unreadable of
+      { path : string
+      ; error : Runtime_api_key_file.file_error
+      }
   | Client_id_empty
   | Client_secret_empty of { env_var : string option }
   | Redirect_uri_not_https
@@ -59,7 +70,8 @@ type disabled_reason =
       }
 
 (** Stable snake_case code for structured diagnostics and logs:
-    ["not_configured"], ["secret_env_missing"], ["client_id_empty"],
+    ["not_configured"], ["secret_env_missing"], ["secret_file_unreadable"],
+    ["client_id_empty"],
     ["client_secret_empty"], ["redirect_uri_not_https"],
     ["redirect_uri_malformed"], ["redirect_uri_callback_mismatch"], or
     ["redirect_uri_origin_mismatch"]. *)
@@ -102,9 +114,11 @@ type clients =
   ; github : Login_client.t option
   }
 
-(** The clients that [config.json] names, each built by
-    {!Login_client.of_environment}: the secret is read through [getenv] from
-    the variable the member names, and the redirect has to be an [https]
+(** The clients that [config.json] names. The secret of a member is read at
+    this call: through [getenv] from the variable of a [client_secret_env]
+    ({!Login_client.of_environment}), or from the file of a
+    [client_secret_file] ({!Runtime_api_key_file.read_file}). The redirect
+    has to be an [https]
     URL whose path is the callback of its provider
     ({!Server_login_http.google_callback_path},
     {!Server_login_http.github_callback_path}). The origin of the redirect is

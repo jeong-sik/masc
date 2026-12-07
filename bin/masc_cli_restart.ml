@@ -113,7 +113,8 @@ let observe ~clock ~run_dir ~base_path ~port =
      | Error error -> Error (Owner_unverifiable (stop_error_message error)))
 
 (* What to change before restarting again. A secret variable comes from the
-   environment of this command; everything else is in config.json. *)
+   environment of this command and a secret file from the disk; everything
+   else is in config.json. *)
 let login_client_remedy : Server_account_login.refusal -> string = function
   | Server_account_login.Google_client_refused
       (Login_client.Secret_variable_unset (_ : string)
@@ -123,6 +124,9 @@ let login_client_remedy : Server_account_login.refusal -> string = function
       | Login_client.Client_refused Login_client.Client_secret_empty) ->
     "The replacement starts with the environment of this command. Export the secret \
      variable here and run restart again."
+  | Server_account_login.Client_secret_file_refused _ ->
+    "The replacement reads the file as this command did. Fix the file and run restart \
+     again."
   | Server_account_login.Google_client_refused
       (Login_client.Client_refused
         (Login_client.Client_id_empty | Login_client.Redirect_uri_not_https))

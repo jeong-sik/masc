@@ -36,11 +36,14 @@ const failureSchema = Schema.Struct({
   summary: Schema.String,
   api_candidate_fault: Schema.NullOr(faultSchema),
 })
+// A candidate the walk ended without calling, inside the time its provider
+// stated. `until` is that time in Unix seconds.
+const heldSchema = Schema.Struct({ runtime_id: Schema.String, until: Schema.Number.pipe(Schema.filter(Number.isFinite)) })
 const terminalSchema = Schema.Union(
   Schema.Struct({ kind: Schema.Literal('not_observed') }),
   Schema.Struct({
     kind: Schema.Literal('candidate'), runtime_id: Schema.String, attempt: ordinal,
-    failure: failurePayload, summary: Schema.String,
+    failure: failurePayload, summary: Schema.String, held: Schema.Array(heldSchema),
   }),
 )
 export const RuntimeLaneObservationSchema = Schema.Union(

@@ -2822,7 +2822,8 @@ let () =
       |> replace "runtime_id" (`String "second.runtime") |> replace "attempt" (`Int 1)
       |> replace "api_candidate_fault" `Null |> replace "failure" (request_failure detail) in
     let terminal = `Assoc ["kind", `String "candidate"; "runtime_id", `String "second.runtime";
-                           "attempt", `Int 1; "failure", request_failure detail] in
+                           "attempt", `Int 1; "failure", request_failure detail;
+                           "held", `List []] in
     let evidence = `Assoc ["failures", `List [sibling_row; failed_row]; "terminal", terminal] in
     let receipt = R.to_json {base_receipt with keeper_name} in
     let runtime = Yojson.Safe.Util.member "runtime" receipt |> replace "lane_evidence" evidence in

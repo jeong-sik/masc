@@ -185,6 +185,7 @@ type lane_terminal_error =
   ; lane_error : Agent_core.Error.t
   ; checkpoint_after : Agent_core.Checkpoint.t option
   ; last_composed_request : composed_request
+  ; held : Keeper_runtime_walk_evidence.held list
   }
 
 (* Quota demotion must never promote a candidate the runtime table cannot
@@ -1402,6 +1403,7 @@ let attempt_runtime_candidates
                ; lane_error = error
                ; checkpoint_after
                ; last_composed_request
+               ; held = []
                }
            else None
        in
@@ -1411,6 +1413,7 @@ let attempt_runtime_candidates
          ; lane_error
          ; checkpoint_after
          ; last_composed_request
+         ; held = []
          }
        in
        (* A chat operation that
@@ -1472,12 +1475,12 @@ let attempt_runtime_candidates
           in the rotation outranks this candidate's error so the failure
           route and blocker report the deterministic capacity bound. Cascade
           telemetry already published each candidate's own error. *)
-       let end_on_this_candidate () =
+       let end_on_this_candidate ~held =
          match observed_overflow with
-         | Some overflow -> lane_terminal overflow
+         | Some overflow -> lane_terminal { overflow with held }
          | None ->
            defer_to_the_failed_path ();
-           lane_terminal (this_candidate error)
+           lane_terminal { (this_candidate error) with held }
        in
        if not request_retry_admitted
        then lane_terminal (this_candidate error)
@@ -1509,9 +1512,16 @@ let attempt_runtime_candidates
              (String.concat
                 ","
                 (List.map (fun (candidate, _) -> runtime_id_of candidate) waiting));
-           end_on_this_candidate ())
+           end_on_this_candidate
+             ~held:
+               (List.map
+                  (fun (candidate, until) ->
+                     { Keeper_runtime_walk_evidence.runtime_id = runtime_id_of candidate
+                     ; until
+                     })
+                  waiting))
        else if is_last
-       then end_on_this_candidate ()
+       then end_on_this_candidate ~held:[]
        else (
          (* The walk stops before the end of its lane. It hands the input to
             the candidates its hint left untried that it has not reached, in

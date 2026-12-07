@@ -26,6 +26,7 @@ function observedWithFault(fault: unknown) {
         attempt: 0,
         failure: { cause: {} },
         summary: 'stopped at local admission',
+        held: [],
       },
     },
   }

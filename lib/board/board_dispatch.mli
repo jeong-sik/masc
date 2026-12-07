@@ -398,10 +398,11 @@ val set_closed :
 (** Records a typed close on a post (task-1758/#39356). A caller may
     supply a pure permission check against the current row. [summary] must
     be non-empty and [successor] must name a decision. Both are enforced
-    at the storage boundary shared with the dashboard route. *)
+    at the storage boundary. *)
 
 val reopen : post_id:string -> (unit, Board.board_error) Result.t
-(** Clears a post's [closed] state. Idempotent. The caller provides operator authority. *)
+(** Clears a post's [closed] state. Idempotent. It checks no permission; the
+    Board tool reopens through {!reopen_authorized}. *)
 
 val reopen_authorized :
   authorize:(Board.post -> (unit, Board.board_error) Result.t) ->

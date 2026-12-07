@@ -1,7 +1,7 @@
 name = "masc_board_reopen"
 description = """
 Reopen a Board post you authored.
-Operators use the dashboard. No-op when already open.
+No-op when already open.
 """
 
 defer_loading = true

@@ -90,8 +90,12 @@ let test_stdio_controller () =
               check bool "host admitted load" false (loaded.is_error = Some true);
               check bool "verified caller owns controller" true (snapshot () = `String "fixture");
               let observed = raw "lane_observe" (`Assoc ["binding", `Assoc []; "sources", `List []]) in
-              check bool "loaded observation retains screen pixels in its artifact" true
-                (Yojson.Safe.Util.(live_observation observed |> member "screen" |> member "rgb_base64" |> to_string |> String.length) > 0);
+              let retained = Yojson.Safe.Util.(live_observation observed |> member "screen") in
+              check string "loaded observation retains its screen as a PNG" "png"
+                Yojson.Safe.Util.(retained |> member "format" |> to_string);
+              check bool "the retained screen bytes start with the PNG signature" true
+                (String.starts_with ~prefix:"\137PNG\r\n\026\n"
+                  Yojson.Safe.Util.(retained |> member "png_base64" |> to_string |> Base64.decode_exn));
               let screen = call ~principal:Lane_addon_call_context.Anonymous "masc_dos_screen" (`Assoc []) in
               check bool "pad detail remains opt-in" true (member "pad" screen = `Null);
               check bool "seat saves name comes from worker observation" true

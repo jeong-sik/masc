@@ -149,8 +149,12 @@ let test_stdio_machine_lifecycle () =
               let digits = call "masc_msx_peek" (`Assoc ["address", `String "4096"; "length", `Int 4]) in
               check string "bare digits are a hex address, answered as four hex digits" "4096"
                 Yojson.Safe.Util.(data digits |> member "address" |> to_string);
-              check bool "loaded observation retains screen pixels in its artifact" true
-                (Yojson.Safe.Util.(live_observation (observe ()) |> member "screen" |> member "rgb_base64" |> to_string |> String.length) > 0);
+              let retained = Yojson.Safe.Util.(live_observation (observe ()) |> member "screen") in
+              check string "loaded observation retains its screen as a PNG" "png"
+                Yojson.Safe.Util.(retained |> member "format" |> to_string);
+              check bool "the retained screen bytes start with the PNG signature" true
+                (String.starts_with ~prefix:"\137PNG\r\n\026\n"
+                  Yojson.Safe.Util.(retained |> member "png_base64" |> to_string |> Base64.decode_exn));
               let invalid = call "masc_msx_step" (`Assoc ["frames", `Int 301]) in
               check bool "worker enforces the same declared frame bound" true (invalid.is_error = Some true);
               let screen = call "masc_msx_screen" (`Assoc ["sprites", `Bool true]) in

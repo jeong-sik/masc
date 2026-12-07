@@ -237,7 +237,7 @@ export interface MemoryOpenRequest {
 
 export function useMemoryDisclosure(request?: MemoryOpenRequest) {
   const trigger = useRef<HTMLButtonElement>(null)
-  const reached = useRef<MemoryOpenRequest>()
+  const reached = useRef<MemoryOpenRequest | undefined>(undefined)
   const [open, setOpen] = useState(false)
   useEffect(() => {
     if (request !== undefined) setOpen(true)

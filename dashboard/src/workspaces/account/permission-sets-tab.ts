@@ -193,7 +193,7 @@ export function PermissionSetsTab(): ReactElement {
     }))
   }
 
-  const handleSubmit = async (event: Event) => {
+  const handleSubmit = async (event: SyntheticEvent) => {
     event.preventDefault()
     if (saving) return
     const draft = {

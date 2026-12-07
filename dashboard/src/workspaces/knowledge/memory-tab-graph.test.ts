@@ -468,7 +468,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     })
     await renderDive(container)
     const view = within(container)
-    const openTab = async (name: string) => fireEvent.click(await view.findByRole('tab', { name, exact: true }))
+    const openTab = async (name: string) => fireEvent.click(await view.findByRole('tab', { name }))
     expect(await view.findByRole('tab', { name: '연대기', selected: true })).toBeDefined()
     await openTab('카테고리')
     await view.findByRole('button', { name: /Measured calibration · 관계도에서 보기/ })

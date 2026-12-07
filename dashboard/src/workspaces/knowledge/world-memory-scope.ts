@@ -8,6 +8,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type SyntheticEvent,
 } from 'react'
+import { isImeComposing } from '../../lib/keyboard'
 import { KeeperBadge } from '../../components/keeper-badge'
 import type { WorldMemoryTopology } from './memory-graph-model'
 import { GraphPageControls } from './memory-graph-relations'
@@ -172,7 +173,7 @@ function WorldMemoryScopeOptions({ group, id, label, options, selection, onToggl
 
   return html`
     <div id=${id} className="mg-world-scope-picker" onKeyDown=${(event: ReactKeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+      if (event.key !== 'Escape' || isImeComposing(event) || event.defaultPrevented) return
       event.preventDefault()
       event.stopPropagation()
       onClose()

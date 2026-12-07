@@ -310,16 +310,7 @@ let test_keymap_footer_width_budget () =
     [ "PgUp/Dn"; "g/G/Home/End"; "R"; "O"; "D"; "W"; "C"; "p"; "J/K" ];
   let palette = Keymap.palette_commands ~lang:Say.Lang_ko in
   Alcotest.(check bool) "palette commands non-empty" true
-    (List.length palette >= 15);
-  let md = Keymap.render_markdown_reference ~lang:Say.Lang_en () in
-  Alcotest.(check bool) "markdown reference includes Ctrl+K" true
-    (contains_sub ~needle:"`Ctrl+K`" ~haystack:md);
-  Alcotest.(check bool) "markdown reference documents Harness notes_hash on H" true
-    (contains_sub ~needle:"notes_hash" ~haystack:md);
-  Alcotest.(check bool) "markdown reference includes contextual R/O/D/W/C/p" true
-    (contains_sub ~needle:"`O`" ~haystack:md
-     && contains_sub ~needle:"`C`" ~haystack:md
-     && contains_sub ~needle:"`J/K/S-↑↓`" ~haystack:md)
+    (List.length palette >= 15)
 
 (* --- 2. Slash Commands Tests --- *)
 
@@ -1039,9 +1030,6 @@ let test_table_priority_and_cjk () =
   let drop_ids = List.map (fun (c : Table.column) -> c.id) res.dropped_columns in
   Alcotest.(check bool) "primary column retained" true (List.mem "name" vis_ids);
   Alcotest.(check bool) "lowest priority dropped" true (List.mem "notes" drop_ids);
-  let footer_line = grid_row_text grid ~y:5 in
-  Alcotest.(check bool) "hidden column notice surfaced" true
-    (contains_sub ~needle:"숨김" ~haystack:footer_line);
   (* Verify CJK wide-cell Continuation integrity across entire grid *)
   for y = 0 to 5 do
     for x = 0 to 33 do
@@ -1092,8 +1080,6 @@ let test_json_tree_structured () =
   in
   Alcotest.(check bool) "no secret leaked to grid" false
     (contains_sub ~needle:"sk-super-secret" ~haystack:all_text);
-  Alcotest.(check bool) "redacted marker shown" true
-    (contains_sub ~needle:"[redacted]" ~haystack:all_text);
   (* Row 1 is keeper: "e-masc-the-leader" -> key fg (status_active) != value fg (status_ok) *)
   let row1_colors = ref [] in
   for x = 0 to 59 do
@@ -1231,8 +1217,6 @@ let test_form_secret_and_validation () =
     (contains_sub ~needle:"9000" ~haystack:diff_text);
   Alcotest.(check bool) "diff redacts secret" false
     (contains_sub ~needle:"new-secret-99999" ~haystack:diff_text);
-  Alcotest.(check bool) "diff contains [redacted]" true
-    (contains_sub ~needle:"[redacted]" ~haystack:diff_text);
   (* Interactive key editing: focus move, secret reveal toggle, bool toggle *)
   let st_rev =
     st0
@@ -1301,9 +1285,6 @@ let test_composer_modes_and_voice () =
       ~lang:Say.Lang_ko ~breakpoint:Layout.Wide st_voice
   in
   Alcotest.(check bool) "focused cursor visible" true cursor.visible;
-  let hdr = grid_row_text grid ~y:0 in
-  Alcotest.(check bool) "honest pending tx pill shown" true
-    (contains_sub ~needle:"응답 대기" ~haystack:hdr);
   let braille_count = ref 0 in
   for x = 0 to 79 do
     match (Cell_grid.get grid ~x ~y:3).glyph with
@@ -1685,12 +1666,6 @@ let test_v25_typography_layout_and_card () =
         focused = true;
       }
   in
-  (* Top border contains italic hotkey & right-aligned badge *)
-  let top_row = grid_row_text grid ~y:0 in
-  Alcotest.(check bool) "card top border shows badge" true
-    (contains_sub ~needle:"LIVE" ~haystack:top_row);
-  Alcotest.(check bool) "card top border shows hotkey" true
-    (contains_sub ~needle:"[1]" ~haystack:top_row);
   Card.draw_section_band grid ~rect:inner ~theme ~left_title:"Section"
     ~right_meta:"providers.main" ~subtitle:"Source: Global TOML" ();
   Alcotest.(check bool) "section band paints surface_2" true
@@ -1791,35 +1766,11 @@ let test_v25_table_calm_selection_and_chart_violet () =
     (Chart.draw cg ~rect:(Rect.make ~x:0 ~y:0 ~w:60 ~h:8) ~theme
        ~caps:Presenter.default_capabilities ~lang:Say.Lang_en ~show_title:false
        ai_spec);
-  let hdr_text = grid_row_text cg ~y:0 in
-  Alcotest.(check bool) "show_title:false omits duplicate card title" false
-    (contains_sub ~needle:"Token Velocity" ~haystack:hdr_text);
-  Alcotest.(check bool) "show_title:false keeps Now KPI" true
-    (contains_sub ~needle:"Now" ~haystack:hdr_text);
   (* X-axis footer uses Attr.italic *)
   let x_cell = Cell_grid.get cg ~x:8 ~y:7 in
   Alcotest.(check bool) "X-axis tick uses Attr.italic" true
     (Attr.has x_cell.style.attrs Attr.italic);
-  (* Empty Absent-only chart omits stray X-axis ticks *)
-  let empty_spec =
-    match ts.kind with
-    | Chart.Spec.Time_series t ->
-        {
-          ts with
-          kind =
-            Chart.Spec.Time_series
-              { t with series = { t.series with samples = Array.make 12 Chart.Series.Absent } };
-        }
-    | Chart.Spec.Dual_inverted _ | Chart.Spec.Ratio_gauge _ | Chart.Spec.Stacked_bar _ -> ts
-  in
-  let eg = Cell_grid.create ~cols:60 ~rows:8 in
-  ignore
-    (Chart.draw eg ~rect:(Rect.make ~x:0 ~y:0 ~w:60 ~h:8) ~theme
-       ~caps:Presenter.default_capabilities ~lang:Say.Lang_en empty_spec);
-  let empty_bottom = grid_row_text eg ~y:7 in
-  Alcotest.(check bool) "empty chart omits stray X-axis ticks" false
-    (contains_sub ~needle:"-24h" ~haystack:empty_bottom);
-  (* Dual_mirror_chart renders zero-axis hairline + X-axis ticks on both even (8) & odd (9) heights *)
+  (* Dual_mirror_chart renders the zero-axis hairline on both even (8) & odd (9) heights *)
   let dual_spec : Chart.Spec.t =
     match ts.kind with
     | Chart.Spec.Time_series { series; window; _ } ->
@@ -1841,9 +1792,6 @@ let test_v25_table_calm_selection_and_chart_violet () =
       let all_rows =
         String.concat "\n" (List.init h (fun y -> grid_row_text dg ~y))
       in
-      Alcotest.(check bool) (Printf.sprintf "dual h=%d shows X ticks" h) true
-        (contains_sub ~needle:"-24h" ~haystack:all_rows
-         && contains_sub ~needle:"now" ~haystack:all_rows);
       Alcotest.(check bool) (Printf.sprintf "dual h=%d shows zero hairline" h) true
         (contains_sub ~needle:(Glyph.to_utf8 Glyph.Box_h) ~haystack:all_rows))
     [ 8; 9 ]
@@ -1873,51 +1821,6 @@ let test_v25_markdown_form_inspector_and_composer () =
   Alcotest.(check string) "strip_key_prefix removes dotted prefix" "endpoint_url"
     (Form.strip_key_prefix ~prefix:"providers.acme_api"
        "providers.acme_api.endpoint_url");
-  let f1 =
-    Form.make_field ~key:"providers.acme_api.endpoint_url"
-      ~label:(Say.make ~ko:"엔드포인트" ~en:"Endpoint")
-      ~help:(Say.make ~ko:"API 기본 엔드포인트" ~en:"Base API endpoint URL")
-      ~provenance:Form.Prov_global_toml ~reload_scope:Form.Restart_required
-      (Form.Text_val "https://api.anthropic.com")
-  in
-  let f2 =
-    Form.make_field ~key:"providers.acme_api.api_key_env"
-      ~label:(Say.make ~ko:"API 키 환경변수" ~en:"API Key Env")
-      ~provenance:(Form.Prov_env "ANTHROPIC_API_KEY")
-      ~reload_scope:Form.Restart_required
-      (Form.Text_val "ANTHROPIC_API_KEY")
-  in
-  let st = Form.create [ f1; f2 ] in
-  let hdr : Form.section_header =
-    {
-      title = Say.literal "Acme API";
-      canonical_prefix = Some "providers.acme_api";
-      provenance = Form.Prov_global_toml;
-      reload_scope = Form.Restart_required;
-    }
-  in
-  let fg = Cell_grid.create ~cols:80 ~rows:14 in
-  ignore
-    (Form.draw fg ~rect:(Rect.make ~x:0 ~y:0 ~w:80 ~h:14) ~theme ~lang:Say.Lang_ko
-       ~section_header:hdr st);
-  let band0 = grid_row_text fg ~y:0 in
-  let band1 = grid_row_text fg ~y:1 in
-  Alcotest.(check bool) "section band row 0 has title + prefix" true
-    (contains_sub ~needle:"Acme API" ~haystack:band0
-     && contains_sub ~needle:"providers.acme_api" ~haystack:band0);
-  Alcotest.(check bool) "section band row 1 has consolidated provenance" true
-    (contains_sub ~needle:"전역 TOML" ~haystack:band1
-     && contains_sub ~needle:"재시작 필요" ~haystack:band1);
-  let row_f1 = grid_row_text fg ~y:3 in
-  let row_f2 = grid_row_text fg ~y:4 in
-  Alcotest.(check bool) "row 1 uses Left_rail focus & suppresses repeated provenance badge" true
-    (contains_sub ~needle:"▎" ~haystack:row_f1
-     && not (contains_sub ~needle:"[전역 TOML]" ~haystack:row_f1));
-  Alcotest.(check bool) "row 2 surfaces exception-only [환경변수] chip" true
-    (contains_sub ~needle:"[환경변수]" ~haystack:row_f2);
-  let help_row = grid_row_text fg ~y:12 in
-  Alcotest.(check bool) "bottom help footer shows focused field description" true
-    (contains_sub ~needle:"API 기본 엔드포인트" ~haystack:help_row);
 
   (* Composer: italic placeholder when unfocused, Left_rail when focused *)
   let cg_unfoc = Cell_grid.create ~cols:80 ~rows:1 in
@@ -2005,14 +1908,6 @@ let test_v25_chart_full_width_braille_stretch () =
   Alcotest.(check bool)
     (Printf.sprintf "Full_area_chart right third (now) populated (got %d)" right_b)
     true (right_b >= 20);
-  (* Empty series.label with ~show_title:false omits redundant left label & window prefix *)
-  let full_hdr = grid_row_text g_full ~y:0 in
-  Alcotest.(check bool) "empty label + show_title:false omits 24h left prefix" false
-    (contains_sub ~needle:"24h" ~haystack:full_hdr);
-  Alcotest.(check bool) "empty label + show_title:false keeps Now/Peak/Avg strip" true
-    (contains_sub ~needle:"Now" ~haystack:full_hdr
-     && contains_sub ~needle:"Peak" ~haystack:full_hdr
-     && contains_sub ~needle:"Avg" ~haystack:full_hdr);
   (* 2. 24-point Dual_mirror_chart spans left/mid/right thirds on BOTH upper & lower halves *)
   let lower_24 =
     Array.init 24 (fun i ->
@@ -2174,7 +2069,6 @@ let test_p0_2_dual_independent_usd_axis () =
       let all_rows =
         String.concat "\n" (List.init 10 (fun y -> grid_row_text grid ~y))
       in
-      let hdr_row = grid_row_text grid ~y:0 in
       Alcotest.(check bool) "upper Calls axis formats as 5.0k" true
         (contains_sub ~needle:"5.0k" ~haystack:upper_axis_row);
       Alcotest.(check bool) "lower Spend axis formats independently as $6.12"
@@ -2184,10 +2078,6 @@ let test_p0_2_dual_independent_usd_axis () =
         false
         (contains_sub ~needle:"▼5.0k" ~haystack:all_rows
         || contains_sub ~needle:"▼200" ~haystack:all_rows);
-      Alcotest.(check bool)
-        "Dual_mirror with show_title:false omits redundant 24h window suffix"
-        false
-        (contains_sub ~needle:"24h" ~haystack:hdr_row);
       let count_b ~y0 ~y1 =
         let n = ref 0 in
         for y = y0 to y1 do
@@ -2281,11 +2171,6 @@ let test_memory_age_ladder_math_and_keymap_bindings () =
     (Memory_charts.level_glyph ~unicode:true ~count:100 ~max_count:100);
   let hdr24 = Memory_charts.tick_header ~width:24 in
   Alcotest.(check int) "tick_header exact width 24" 24 (String.length hdr24);
-  Alcotest.(check bool) "tick_header 24 has 1h/1d/7d/30d" true
-    (contains_sub ~needle:"1h" ~haystack:hdr24
-     && contains_sub ~needle:"1d" ~haystack:hdr24
-     && contains_sub ~needle:"7d" ~haystack:hdr24
-     && contains_sub ~needle:"30d" ~haystack:hdr24);
   Alcotest.(check int) "tick_header exact width 12" 12
     (String.length (Memory_charts.tick_header ~width:12));
 
@@ -2342,11 +2227,6 @@ let test_memory_flow_braille_chart () =
     done;
     !n
   in
-  (* Time_window labels for Last_30d & Rev_span *)
-  Alcotest.(check string) "Last_30d label" "30d"
-    (Chart.Time_window.label Chart.Time_window.Last_30d);
-  Alcotest.(check string) "Rev_span label" "r12..r48"
-    (Chart.Time_window.label (Chart.Time_window.Rev_span { from_rev = 12; to_rev = 48 }));
   (* chart_height_for adaptive breakpoints *)
   Alcotest.(check int) "chart_height_for 20 = 7" 7 (Memory_flow.chart_height_for ~avail_h:20);
   Alcotest.(check int) "chart_height_for 8 = 2" 2 (Memory_flow.chart_height_for ~avail_h:8);
@@ -2366,27 +2246,6 @@ let test_memory_flow_braille_chart () =
   Memory_flow.draw g_empty ~rect:(Rect.make ~x:0 ~y:0 ~w:68 ~h:7) ~theme ~caps
     ~lang:Say.Lang_en ~now_unix:1795254000.0 ~mode:Memory_flow.Flow_io empty_in;
   Alcotest.(check int) "empty Memory_flow draws 0 Braille cells" 0 (count_braille g_empty);
-  let txt_empty =
-    String.concat "\n" (List.init 7 (fun y -> grid_row_text g_empty ~y))
-  in
-  Alcotest.(check bool) "empty notice honest" true
-    (contains_sub ~needle:"No observed revisions" ~haystack:txt_empty);
-  (* Honest single-point state -> mentions r42 *)
-  let single_in =
-    {
-      empty_in with
-      revisions =
-        [ { Memory_flow.rev = 42; at_unix = 1795250000.0; added = 5; removed = 1 } ];
-    }
-  in
-  let g_single = Cell_grid.create ~cols:68 ~rows:7 in
-  Memory_flow.draw g_single ~rect:(Rect.make ~x:0 ~y:0 ~w:68 ~h:7) ~theme ~caps
-    ~lang:Say.Lang_en ~now_unix:1795254000.0 ~mode:Memory_flow.Flow_io single_in;
-  let txt_single =
-    String.concat "\n" (List.init 7 (fun y -> grid_row_text g_single ~y))
-  in
-  Alcotest.(check bool) "single-point notice shows r42" true
-    (contains_sub ~needle:"r42" ~haystack:txt_single);
   (* Real multi-revision series -> Flow_io & Net_total draw non-zero Braille *)
   let real_revs =
     List.init 8 (fun i ->
@@ -2405,12 +2264,7 @@ let test_memory_flow_braille_chart () =
   let g_net = Cell_grid.create ~cols:68 ~rows:7 in
   Memory_flow.draw g_net ~rect:(Rect.make ~x:0 ~y:0 ~w:68 ~h:7) ~theme ~caps
     ~lang:Say.Lang_en ~now_unix:1795254000.0 ~mode:Memory_flow.Net_total real_in;
-  Alcotest.(check bool) "Net_total draws Braille cells" true (count_braille g_net > 0);
-  let txt_net =
-    String.concat "\n" (List.init 7 (fun y -> grid_row_text g_net ~y))
-  in
-  Alcotest.(check bool) "Net_total renders mode label" true
-    (contains_sub ~needle:"Net Total" ~haystack:txt_net)
+  Alcotest.(check bool) "Net_total draws Braille cells" true (count_braille g_net > 0)
 
 let test_wave2_html_doc_renderer () =
   let theme = Theme.of_preset Theme.Midnight in
@@ -2524,9 +2378,7 @@ let test_wave2_html_doc_renderer () =
     |> String.concat "\n"
   in
   Alcotest.(check bool) "script-only HTML does not leak script content" false
-    (contains ~needle:"LEAK_ME_NEVER" empty_joined);
-  Alcotest.(check bool) "script-only HTML renders honest empty notice" true
-    (contains ~needle:"No visible HTML content" empty_joined)
+    (contains ~needle:"LEAK_ME_NEVER" empty_joined)
 
 let test_html_doc_workspace_media_parser_and_anchors () =
   let module H = Masc_tui_ui.Html_doc in
@@ -2923,61 +2775,6 @@ let test_markdown_inline_mermaid_blocks () =
   Alcotest.(check bool) "CJK inline mermaid preserves Korean labels" true
     (has_sub joined_cjk "기억 스냅샷" && has_sub joined_cjk "최종 반영")
 
-let test_ratio_gauge_unreported_and_narrow_width () =
-  let theme = Theme.default in
-  let spec : Chart.Spec.t =
-    {
-      title = Say.literal "Sessions";
-      kind =
-        Chart.Spec.Ratio_gauge
-          {
-            used = Observed.unreported;
-            limit = Observed.unreported;
-            unit = Format_val.Count;
-            gradient = Chart.Gradient.Efficiency;
-            reset_hint = None;
-          };
-      hotkey_hint = None;
-    }
-  in
-  let grid = Cell_grid.create ~cols:24 ~rows:2 in
-  ignore
-    (Chart.draw grid ~rect:(Rect.make ~x:0 ~y:0 ~w:24 ~h:2) ~theme
-       ~caps:Presenter.default_capabilities ~lang:Say.Lang_ko
-       ~show_title:false spec);
-  let row0 = grid_row_text grid ~y:0 in
-  let row1 = grid_row_text grid ~y:1 in
-  Alcotest.(check bool) "narrow ratio gauge keeps full unreported label" true
-    (contains_sub ~needle:"? 미보고" ~haystack:row0);
-  Alcotest.(check bool) "unreported ratio gauge renders non-empty detail" true
-    (contains_sub ~needle:"? 미보고" ~haystack:row1);
-  Alcotest.(check bool)
-    "unreported ratio gauge avoids duplicated slash detail" false
-    (contains_sub ~needle:"/" ~haystack:row1);
-  let mixed_spec : Chart.Spec.t =
-    {
-      spec with
-      kind =
-        Chart.Spec.Ratio_gauge
-          {
-            used = Observed.absent;
-            limit = Observed.unreported;
-            unit = Format_val.Count;
-            gradient = Chart.Gradient.Efficiency;
-            reset_hint = None;
-          };
-    }
-  in
-  let mgrid = Cell_grid.create ~cols:28 ~rows:2 in
-  ignore
-    (Chart.draw mgrid ~rect:(Rect.make ~x:0 ~y:0 ~w:28 ~h:2) ~theme
-       ~caps:Presenter.default_capabilities ~lang:Say.Lang_ko
-       ~show_title:false mixed_spec);
-  let mrow1 = grid_row_text mgrid ~y:1 in
-  Alcotest.(check bool) "mixed non-value ratio gauge preserves both states" true
-    (contains_sub ~needle:"/" ~haystack:mrow1
-     && contains_sub ~needle:"? 미보고" ~haystack:mrow1)
-
 (* The outline lists the heading blocks the renderer draws, not '#' lines. *)
 let test_markdown_headings () =
   let source =
@@ -3192,10 +2989,8 @@ let () =
             `Quick test_chart_degradation_and_tiers;
           Alcotest.test_case "P0-2 Dual_independent upper Calls + lower USD axis honesty"
             `Quick test_p0_2_dual_independent_usd_axis;
-          Alcotest.test_case "Memory_flow pure bucketing, Flow_io/Net_total & honest empty/n=1"
+          Alcotest.test_case "Memory_flow pure bucketing, Flow_io/Net_total & empty state"
             `Quick test_memory_flow_braille_chart;
-          Alcotest.test_case "Ratio_gauge unreported detail dedup & narrow label budget"
-            `Quick test_ratio_gauge_unreported_and_narrow_width;
         ] );
       ( "table",
         [

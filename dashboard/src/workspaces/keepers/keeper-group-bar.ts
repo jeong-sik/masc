@@ -115,7 +115,7 @@ export async function assignKeeperGroupApi(
   const field = schemaRes.value.categories
     .flatMap((category) => category.fields)
     .find((entry) => entry.full_key === 'keeper.group')
-  if (!field?.writable || field.type !== 'string') {
+  if (!field?.writable || field.kind.type !== 'string') {
     return { ok: false, message: '편집 가능한 keeper.group 설정을 확인할 수 없습니다.' }
   }
   const change = patchOpForField(field, group, group === null)

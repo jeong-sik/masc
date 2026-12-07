@@ -11,16 +11,16 @@ vi.mock('../../api/config-schema', async (importOriginal) => ({
   postConfigPatchApi: vi.fn(),
 }))
 
-function field(key: string, type: string, defaultValue: unknown): ConfigFieldSpec {
+function field(key: string, kind: ConfigFieldSpec['kind'], defaultValue: unknown): ConfigFieldSpec {
   return {
-    table: 'keeper', key, full_key: `keeper.${key}`, type, default_value: defaultValue,
+    table: 'keeper', key, full_key: `keeper.${key}`, kind, default_value: defaultValue,
     current_value: defaultValue, provenance: 'default', reload_scope: 'next_turn',
     secret: false, writable: true, description: '',
   }
 }
 
-const limit = field('max_context_override', 'int', 32768)
-const enabled = field('enabled', 'bool', true)
+const limit = field('max_context_override', { type: 'integer' }, 32768)
+const enabled = field('enabled', { type: 'boolean' }, true)
 
 function schema(fields: readonly ConfigFieldSpec[]) {
   vi.mocked(fetchConfigSchemaApi).mockResolvedValue(ok({
@@ -99,11 +99,11 @@ describe('schema-driven Keeper creation drafts', () => {
   })
 
   it('includes late writable fields from the schema and permits untouched defaults', async () => {
-    const inventory = Array.from({ length: 12 }, (_, i) => field(`option_${i}`, 'string', 'default'))
+    const inventory = Array.from({ length: 12 }, (_, i) => field(`option_${i}`, { type: 'string' }, 'default'))
     schema([
       ...inventory, limit,
-      { ...field('token', 'string', 'hidden'), secret: true },
-      { ...field('read_only', 'string', 'readonly'), writable: false },
+      { ...field('token', { type: 'string' }, 'hidden'), secret: true },
+      { ...field('read_only', { type: 'string' }, 'readonly'), writable: false },
     ])
     const { view, request } = form()
     const input = await view.findByPlaceholderText('32768')

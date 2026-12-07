@@ -4,11 +4,27 @@ import { isRecord, isStringArray } from '../lib/type-guards'
 
 export type ConfigReloadScope = 'hot_reload' | 'next_turn' | 'restart_required'
 
+/**
+ * What a settings field holds, as the server's `type` names it. A screen picks
+ * the editor from this alone. `string` is one line; `text` keeps line breaks,
+ * so it opens in a `<textarea>` (an `<input>` drops them).
+ */
+export type ConfigFieldKind =
+  | { readonly type: 'boolean' }
+  | { readonly type: 'integer' }
+  | { readonly type: 'float' }
+  | { readonly type: 'string' }
+  | { readonly type: 'text' }
+  | { readonly type: 'enum'; readonly values: readonly [string, ...string[]] }
+  | { readonly type: 'string_list' }
+  | { readonly type: 'structured' }
+  | { readonly type: 'secret' }
+
 export interface ConfigFieldSpec {
   readonly table: string
   readonly key: string
   readonly full_key: string
-  readonly type: string
+  readonly kind: ConfigFieldKind
   readonly current_value: unknown
   readonly default_value: unknown
   readonly provenance: string
@@ -16,7 +32,6 @@ export interface ConfigFieldSpec {
   readonly secret: boolean
   readonly writable: boolean
   readonly description: string
-  readonly enum_values?: readonly string[]
   readonly label?: string
   readonly entity_group?: string
   readonly entity_title?: string
@@ -51,7 +66,7 @@ export interface ConfigPatchChange {
  * Returns null when a numeric or Boolean input cannot be encoded for the field.
  */
 export function patchOpForField(
-  field: Pick<ConfigFieldSpec, 'table' | 'key' | 'full_key' | 'type'>,
+  field: Pick<ConfigFieldSpec, 'table' | 'key' | 'full_key' | 'kind'>,
   nextValue: unknown,
   remove = false,
   arrayDelimiter: '\n' | ',' = '\n',
@@ -59,30 +74,44 @@ export function patchOpForField(
   if (remove) {
     return { op: 'remove', table: field.table, key: field.key, full_key: field.full_key }
   }
-  const t = field.type.trim().toLowerCase()
-  if (t === 'bool' || t === 'boolean') {
-    const input = typeof nextValue === 'string' ? nextValue.trim().toLowerCase() : nextValue
-    if (input !== true && input !== false && input !== 'true' && input !== 'false') return null
-    const value = input === true || input === 'true'
-    return { op: 'set_bool', table: field.table, key: field.key, full_key: field.full_key, value }
+  const kind = field.kind
+  switch (kind.type) {
+    case 'boolean': {
+      const input = typeof nextValue === 'string' ? nextValue.trim().toLowerCase() : nextValue
+      if (input !== true && input !== false && input !== 'true' && input !== 'false') return null
+      const value = input === true || input === 'true'
+      return { op: 'set_bool', table: field.table, key: field.key, full_key: field.full_key, value }
+    }
+    case 'integer': {
+      const n = typeof nextValue === 'number' ? nextValue
+        : typeof nextValue === 'string' && nextValue.trim() ? Number(nextValue) : NaN
+      return Number.isSafeInteger(n) ? { op: 'set_int', table: field.table, key: field.key, full_key: field.full_key, value: n } : null
+    }
+    case 'float': {
+      const n = typeof nextValue === 'number' ? nextValue
+        : typeof nextValue === 'string' && nextValue.trim() ? Number(nextValue) : NaN
+      return Number.isFinite(n) ? { op: 'set_float', table: field.table, key: field.key, full_key: field.full_key, value: n } : null
+    }
+    case 'string_list': {
+      const arr = Array.isArray(nextValue)
+        ? nextValue.map((x) => String(x))
+        : String(nextValue).split(arrayDelimiter).map((s) => s.trim()).filter(Boolean)
+      return { op: 'set_string_array', table: field.table, key: field.key, full_key: field.full_key, value: arr }
+    }
+    case 'string':
+    case 'text':
+    case 'enum':
+    case 'secret':
+      return { op: 'set_string', table: field.table, key: field.key, full_key: field.full_key, value: String(nextValue ?? '') }
+    case 'structured':
+      // A table or an array of tables is edited in the file itself; the
+      // server reports these fields as not writable.
+      return null
+    default: {
+      const unhandled: never = kind
+      return unhandled
+    }
   }
-  if (t === 'int' || t === 'integer') {
-    const n = typeof nextValue === 'number' ? nextValue
-      : typeof nextValue === 'string' && nextValue.trim() ? Number(nextValue) : NaN
-    return Number.isSafeInteger(n) ? { op: 'set_int', table: field.table, key: field.key, full_key: field.full_key, value: n } : null
-  }
-  if (t === 'float' || t === 'number') {
-    const n = typeof nextValue === 'number' ? nextValue
-      : typeof nextValue === 'string' && nextValue.trim() ? Number(nextValue) : NaN
-    return Number.isFinite(n) ? { op: 'set_float', table: field.table, key: field.key, full_key: field.full_key, value: n } : null
-  }
-  if (t === 'string_array' || t === 'string_list' || Array.isArray(nextValue)) {
-    const arr = Array.isArray(nextValue)
-      ? nextValue.map((x) => String(x))
-      : String(nextValue).split(arrayDelimiter).map((s) => s.trim()).filter(Boolean)
-    return { op: 'set_string_array', table: field.table, key: field.key, full_key: field.full_key, value: arr }
-  }
-  return { op: 'set_string', table: field.table, key: field.key, full_key: field.full_key, value: String(nextValue ?? '') }
 }
 
 export interface ConfigPatchResult {
@@ -104,6 +133,33 @@ function isReloadScope(value: unknown): value is ConfigReloadScope {
   return value === 'hot_reload' || value === 'next_turn' || value === 'restart_required'
 }
 
+/**
+ * Reads the field kind the server names. An unknown name fails the whole
+ * schema, as the TUI does: a field opened in the wrong editor can change the
+ * value on save.
+ */
+function decodeFieldKind(fullKey: string, type: string, enumValues: unknown): ConfigFieldKind {
+  switch (type) {
+    case 'boolean':
+    case 'integer':
+    case 'float':
+    case 'string':
+    case 'text':
+    case 'string_list':
+    case 'structured':
+    case 'secret':
+      return { type }
+    case 'enum': {
+      if (!isStringArray(enumValues)) throw new Error(`Configuration field ${fullKey} is an enum without enum_values`)
+      const [first, ...rest] = enumValues
+      if (first === undefined) throw new Error(`Configuration field ${fullKey} is an enum with no values`)
+      return { type, values: [first, ...rest] }
+    }
+    default:
+      throw new Error(`Configuration field ${fullKey} has unknown type ${JSON.stringify(type)}`)
+  }
+}
+
 function decodeFields(raw: unknown): ConfigFieldSpec[] {
   if (!Array.isArray(raw)) return []
   const fields: ConfigFieldSpec[] = []
@@ -117,7 +173,7 @@ function decodeFields(raw: unknown): ConfigFieldSpec[] {
       table: field.table,
       key: field.key,
       full_key: field.full_key,
-      type: field.type,
+      kind: decodeFieldKind(field.full_key, field.type, field.enum_values),
       current_value: field.current_value,
       default_value: field.default_value,
       provenance: typeof field.provenance === 'string' ? field.provenance : 'default',
@@ -125,7 +181,6 @@ function decodeFields(raw: unknown): ConfigFieldSpec[] {
       secret: field.secret !== false,
       writable: field.writable === true,
       description: typeof field.description === 'string' ? field.description : '',
-      enum_values: isStringArray(field.enum_values) ? field.enum_values : undefined,
       label: typeof field.label === 'string' ? field.label : undefined,
       entity_group: typeof field.entity_group === 'string' ? field.entity_group : undefined,
       entity_title: typeof field.entity_title === 'string' ? field.entity_title : undefined,

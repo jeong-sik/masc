@@ -489,12 +489,80 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             : String(stagedOp.value ?? ''))
       : formatFieldDisplayValue(field)
 
-    const fieldType = field.type.toLowerCase()
-    const isBool = fieldType === 'bool' || fieldType === 'boolean'
-    const isInt = fieldType === 'int' || fieldType === 'integer'
-    const isNum = isInt || fieldType === 'float' || fieldType === 'number'
-    const isArray = fieldType === 'string_array' || fieldType === 'string_list'
-    const hasEnum = Array.isArray(field.enum_values) && field.enum_values.length > 0
+    const kind = field.kind
+    const isBool = kind.type === 'boolean'
+    const isInt = kind.type === 'integer'
+    const disabled = !field.writable || busy === 'apply'
+    const renderTextarea = () => html`
+      <textarea
+        rows=${compact ? 2 : 3}
+        aria-label=${field.full_key}
+        disabled=${disabled}
+        value=${currentDisplay}
+        onInput=${(e: Event) => stageFieldChange(field, (e.target as HTMLTextAreaElement).value)}
+        class="mono ap-textarea set-field-textarea"
+      />
+    `
+    const renderInput = (numberStep: 1 | 'any' | null) => html`
+      <input
+        type=${field.secret ? 'password' : numberStep !== null ? 'number' : 'text'}
+        aria-label=${field.full_key}
+        aria-invalid=${invalidNumber ? 'true' : undefined}
+        aria-describedby=${errId}
+        disabled=${disabled}
+        step=${numberStep ?? undefined}
+        placeholder=${field.secret ? '•••••••• (새 시크릿 입력 시 덮어씀)' : String(field.default_value ?? tCommon('empty'))}
+        value=${field.secret && !isModified ? '' : currentDisplay}
+        onInput=${(e: Event) => stageFieldChange(field, (e.target as HTMLInputElement).value)}
+        class="mono tnum ap-input set-field-input"
+      />
+    `
+    // The field kind alone picks the editor. A `text` value keeps its line
+    // breaks only in a `<textarea>`; an `<input>` drops them.
+    const renderEditor = () => {
+      switch (kind.type) {
+        case 'boolean':
+          return html`
+            <label class="ap-touch-label set-field-bool">
+              <input
+                type="checkbox"
+                aria-label=${field.full_key}
+                disabled=${disabled}
+                checked=${isModified ? Boolean(stagedOp.value) : Boolean(field.current_value)}
+                onChange=${(e: Event) => stageFieldChange(field, (e.target as HTMLInputElement).checked)}
+              />
+              <span class="mono">${(isModified ? Boolean(stagedOp.value) : Boolean(field.current_value)) ? 'true' : 'false'}</span>
+            </label>
+          `
+        case 'enum':
+          return html`
+            <select
+              class="ap-select"
+              aria-label=${field.full_key}
+              disabled=${disabled}
+              value=${currentDisplay}
+              onChange=${(e: Event) => stageFieldChange(field, (e.target as HTMLSelectElement).value)}
+            >
+              ${kind.values.map((opt) => html`<option key=${opt} value=${opt}>${opt}</option>`)}
+            </select>
+          `
+        case 'string_list':
+        case 'text':
+          return renderTextarea()
+        case 'integer':
+          return renderInput(1)
+        case 'float':
+          return renderInput('any')
+        case 'string':
+        case 'structured':
+        case 'secret':
+          return renderInput(null)
+        default: {
+          const unhandled: never = kind
+          return unhandled
+        }
+      }
+    }
 
     return html`
       <div class="set-field-controls">
@@ -514,56 +582,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
                   ${(field.full_key.toLowerCase().endsWith('supports_image_output') || field.full_key.toLowerCase().endsWith('image_output')) ? 'Image Gen' : 'Vision'}
                 </span>
               `
-          : isBool
-          ? html`
-              <label class="ap-touch-label set-field-bool">
-                <input
-                  type="checkbox"
-                  aria-label=${field.full_key}
-                  disabled=${!field.writable || busy === 'apply'}
-                  checked=${isModified ? Boolean(stagedOp.value) : Boolean(field.current_value)}
-                  onChange=${(e: Event) => stageFieldChange(field, (e.target as HTMLInputElement).checked)}
-                />
-                <span class="mono">${(isModified ? Boolean(stagedOp.value) : Boolean(field.current_value)) ? 'true' : 'false'}</span>
-              </label>
-            `
-          : hasEnum
-            ? html`
-                <select
-                  class="ap-select"
-                  aria-label=${field.full_key}
-                  disabled=${!field.writable || busy === 'apply'}
-                  value=${currentDisplay}
-                  onChange=${(e: Event) => stageFieldChange(field, (e.target as HTMLSelectElement).value)}
-                >
-                  ${field.enum_values!.map((opt) => html`<option key=${opt} value=${opt}>${opt}</option>`)}
-                </select>
-              `
-            : isArray
-              ? html`
-                  <textarea
-                    rows=${compact ? 2 : 3}
-                    aria-label=${field.full_key}
-                    disabled=${!field.writable || busy === 'apply'}
-                    value=${currentDisplay}
-                    onInput=${(e: Event) => stageFieldChange(field, (e.target as HTMLTextAreaElement).value)}
-                    class="mono ap-textarea set-field-textarea"
-                  />
-                `
-              : html`
-                  <input
-                    type=${field.secret ? 'password' : isNum ? 'number' : 'text'}
-                    aria-label=${field.full_key}
-                    aria-invalid=${invalidNumber ? 'true' : undefined}
-                    aria-describedby=${errId}
-                    disabled=${!field.writable || busy === 'apply'}
-                    step=${isNum ? (isInt ? 1 : 'any') : undefined}
-                    placeholder=${field.secret ? '•••••••• (새 시크릿 입력 시 덮어씀)' : String(field.default_value ?? tCommon('empty'))}
-                    value=${field.secret && !isModified ? '' : currentDisplay}
-                    onInput=${(e: Event) => stageFieldChange(field, (e.target as HTMLInputElement).value)}
-                    class="mono tnum ap-input set-field-input"
-                  />
-                `}
+          : renderEditor()}
 
         ${invalidNumber && html`
           <span id=${errId} class="ap-field-error" role="alert">

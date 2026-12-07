@@ -563,11 +563,16 @@ let test_sweep_stale_durable_locks_respects_held_and_targets () =
   Fs_compat.save_file held_trace_lock "";
   (* 4. Board attention candidate locks (Fs_compat private JSONL stable locks):
         declared keeper with TOML filename != internal name & sanitized segment,
-        plus one retired keeper. *)
+        plus one retired keeper. The dot keeps the name valid while its
+        segment gains a digest. A capital letter would make the name invalid
+        (#55074), and an invalid declaration leaves the roster unknown, so the
+        sweep would keep every board attention lock. *)
   let bac_dir = Filename.concat masc_root Masc.Keeper_board_attention_candidate.dirname in
   Fs_compat.mkdir_p bac_dir;
-  Fs_compat.save_file (Filename.concat keepers_cfg "alias.toml") "[keeper]\nname=\"Team.Alpha\"\n";
-  let sanitized_alpha = Workspace_utils_backend_setup.sanitize_namespace_segment "Team.Alpha" in
+  let declared_name = "team.alpha" in
+  Fs_compat.save_file (Filename.concat keepers_cfg "alias.toml")
+    (Printf.sprintf "[keeper]\nname=%S\n" declared_name);
+  let sanitized_alpha = Workspace_utils_backend_setup.sanitize_namespace_segment declared_name in
   let declared_bac_lock = Filename.concat bac_dir (sanitized_alpha ^ ".jsonl.lock") in
   let retired_bac_lock = Filename.concat bac_dir "retired.jsonl.lock" in
   Fs_compat.save_file declared_bac_lock "1";

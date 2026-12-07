@@ -1,7 +1,11 @@
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { WORK_PLANNING_PATH } from '../../config/constants'
+import { graphql, readInlineData } from 'relay-runtime'
+import goalsTabFallbackGoalFragment, {
+  type GoalsTabFallbackGoal_goal$key,
+} from '../../__generated__/GoalsTabFallbackGoal_goal.graphql'
+import type { WorkflowsTabPlanningGoalsQuery } from '../../__generated__/WorkflowsTabPlanningGoalsQuery.graphql'
 import {
   authSession,
   canAccessAdmin,
@@ -19,7 +23,9 @@ import {
   subscribeObserverResync,
 } from '../../core/observer'
 import { resourceCache, type FetchReason } from '../../core/resource-cache'
-import { apiGet, apiMutate } from '../../core/transport'
+import { fetchRelayQuery } from '../../core/relay-environment'
+import { apiGet, apiMutate, type ApiError } from '../../core/transport'
+import { err, ok, type Result } from '../../lib/result'
 import {
   expectOptionalArrayField,
   expectOptionalRecordArrayField,
@@ -65,13 +71,11 @@ import {
   type ScheduleProjection,
   type ScheduleRow,
 } from '../work/schedule-observation'
+import { mapRelayGoalToItem, relayGoalStoreUnavailableError } from '../work/planning-relay'
 import { executionKey, loadTaskSources, type ExecutionTasks } from '../work/task-sources'
 import {
-  asNonEmptyString,
-  decodeGoalItem,
   goalPhaseLabel,
   goalPhaseTone,
-  isRecord,
   type GoalItem,
   type TaskItem,
 } from '../work/types'
@@ -145,30 +149,69 @@ function decodeLaneAddonAsksPayload(raw: unknown): LaneAddonAsksResponse {
   return { ...(rec as unknown as LaneAddonAsksResponse), asks }
 }
 
-interface DecodedGoalsPayload {
-  readonly goals: readonly GoalItem[]
-  readonly rejectedCount: number
-}
+// The goal rows are the same full shape the Goals tab reads, so the query
+// spreads that fragment instead of declaring the 200-line field list again.
+const workflowsTabPlanningGoalsQuery = graphql`
+  query WorkflowsTabPlanningGoalsQuery {
+    planning {
+      __typename
+      ... on PlanningSnapshot {
+        goals {
+          ...GoalsTabFallbackGoal_goal
+        }
+      }
+      ... on GoalStoreUnavailable {
+        reason
+        field
+        file
+        mirror {
+          status
+          goalCount
+        }
+        resetStep
+      }
+    }
+  }
+`
 
-function decodeGoalsPayload(raw: unknown): DecodedGoalsPayload {
-  const ctx = `GET ${WORK_PLANNING_PATH}`
-  if (!isRecord(raw)) {
-    throw new Error(`${ctx}: 목표 응답은 JSON 객체여야 합니다.`)
+async function fetchWorkflowGoals(signal: AbortSignal): Promise<Result<readonly GoalItem[], ApiError>> {
+  const res = await fetchRelayQuery<WorkflowsTabPlanningGoalsQuery>(workflowsTabPlanningGoalsQuery, {}, { signal })
+  if (!res.ok) return res
+  const planning = res.value.planning
+  try {
+    if (planning.__typename === 'GoalStoreUnavailable') {
+      const cause = relayGoalStoreUnavailableError(planning)
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'goal_store_unavailable',
+        message: cause.message,
+        retryable: false,
+        cause,
+      })
+    }
+    if (planning.__typename !== 'PlanningSnapshot') {
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'invalid_planning_union',
+        message: '응답에서 목표 목록을 확인할 수 없습니다.',
+        retryable: false,
+      })
+    }
+    return ok(planning.goals.map((ref) =>
+      mapRelayGoalToItem(readInlineData<GoalsTabFallbackGoal_goal$key>(goalsTabFallbackGoalFragment, ref)),
+    ))
+  } catch (cause) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'decode_failed',
+      message: cause instanceof Error ? cause.message : '응답에서 목표 목록을 확인할 수 없습니다.',
+      retryable: false,
+      cause,
+    })
   }
-  if (raw.ok === false) {
-    throw new Error(asNonEmptyString(raw.reason) ?? asNonEmptyString(raw.message) ?? `${ctx}: 목표 목록을 읽지 못했습니다.`)
-  }
-  if (!Array.isArray(raw.goals)) {
-    throw new Error(`${ctx}: goals 배열 필드가 없습니다.`)
-  }
-  const goals: GoalItem[] = []
-  let rejectedCount = 0
-  for (const row of raw.goals) {
-    const decoded = decodeGoalItem(row)
-    if (decoded.ok) goals.push(decoded.value)
-    else rejectedCount += 1
-  }
-  return { goals, rejectedCount }
 }
 
 function scheduleTitle(row: ScheduleRow): string {
@@ -267,9 +310,9 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
           }),
         { ttlMs: 10_000, topics: ['schedules', 'scheduled_automation'], reason },
       ),
-      resourceCache.fetch<DecodedGoalsPayload>(
+      resourceCache.fetch<readonly GoalItem[]>(
         GOALS_CACHE_KEY,
-        (signal) => apiGet<DecodedGoalsPayload>(WORK_PLANNING_PATH, { signal, decode: decodeGoalsPayload }),
+        fetchWorkflowGoals,
         { ttlMs: 10_000, topics: ['goal', 'goals', 'goal_updated', 'goal_projection_changed', 'planning'], reason },
       ),
       loadTaskSources(reason),
@@ -339,7 +382,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
   const asksObs = resourceCache.observe<LaneAddonAsksResponse>(ASKS_CACHE_KEY).value
   const subsObs = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
   const schedObs = resourceCache.observe<ScheduleProjection>(SCHEDULES_CACHE_KEY).value
-  const goalsObs = resourceCache.observe<DecodedGoalsPayload>(GOALS_CACHE_KEY).value
+  const goalsObs = resourceCache.observe<readonly GoalItem[]>(GOALS_CACHE_KEY).value
   const execTasksObs = resourceCache.observe<ExecutionTasks>(executionKey).value
   const { roster: listingObs, turns: turnsObs } = readKeeperRosterSources()
 
@@ -366,8 +409,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
   )
   const subConfig = isAdmin && subsObs.kind === 'value' ? subsObs.data : null
   const schedules = schedObs.kind === 'value' && schedObs.data.state === 'available' ? schedObs.data.rows : EMPTY_SCHEDULES
-  const goals = goalsObs.kind === 'value' ? goalsObs.data.goals : EMPTY_GOALS
-  const rejectedGoalCount = goalsObs.kind === 'value' ? goalsObs.data.rejectedCount : 0
+  const goals = goalsObs.kind === 'value' ? goalsObs.data : EMPTY_GOALS
   const tasks: readonly TaskItem[] = execTasksObs.kind === 'value' ? execTasksObs.data.tasks : EMPTY_TASKS
 
   const anyInitialLoading =
@@ -376,7 +418,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     || goalsObs.kind === 'loading'
     || execTasksObs.kind === 'loading'
     || listingObs.kind === 'loading'
-  const goalsKnown = goalsObs.kind === 'value' && rejectedGoalCount === 0
+  const goalsKnown = goalsObs.kind === 'value'
 
   const sourceWarnings: string[] = []
   if (addonsObs.kind === 'failed') sourceWarnings.push(`Add-on 목록: ${addonsObs.error.message}`)
@@ -387,7 +429,6 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     sourceWarnings.push(`예약 원장: ${schedObs.data.reason}`)
   }
   if (goalsObs.kind === 'failed') sourceWarnings.push(`Goal 목록: ${goalsObs.error.message}`)
-  else if (rejectedGoalCount > 0) sourceWarnings.push(`Goal ${rejectedGoalCount}건을 형식 불일치로 제외했습니다.`)
   if (execTasksObs.kind === 'failed') sourceWarnings.push(`Task 목록: ${execTasksObs.error.message}`)
   if (listingObs.kind === 'failed') sourceWarnings.push(`Keeper 목록: ${listingObs.error.message}`)
 

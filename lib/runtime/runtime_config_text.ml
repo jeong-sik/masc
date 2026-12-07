@@ -86,25 +86,12 @@ let replace_or_append_runtime_scalar section_lines ~key ~runtime_id =
   replace_or_append_line section_lines ~key ~line
 ;;
 
-let replace_or_append_runtime_string_array section_lines ~key ~values =
-  let line = Toml_line_editor.string_array_line ~key ~values in
-  replace_or_append_line section_lines ~key ~line
-;;
-
 let remove_runtime_scalar section_lines ~key =
   remove_key_span section_lines ~key
 ;;
 
 let append_runtime_section lines ~key ~runtime_id =
   let section = [ "[" ^ runtime_table ^ "]"; Toml_line_editor.scalar_line ~key ~value:runtime_id ] in
-  match List.rev lines with
-  | [] -> section
-  | last :: _ when String.equal (String.trim last) "" -> lines @ section
-  | _ -> lines @ ("" :: section)
-;;
-
-let append_runtime_string_array_section lines ~key ~values =
-  let section = [ "[" ^ runtime_table ^ "]"; Toml_line_editor.string_array_line ~key ~values ] in
   match List.rev lines with
   | [] -> section
   | last :: _ when String.equal (String.trim last) "" -> lines @ section
@@ -255,28 +242,6 @@ let update_runtime_scalar_text content ~key ~runtime_id =
   Ok (Toml_line_editor.join_lines updated_lines ~trailing_newline:true)
 ;;
 
-let update_runtime_string_array_text content ~key ~values =
-  let* lines, _trailing_newline = closed_lines content in
-  let updated_lines =
-    match find_structural_index is_runtime_header lines with
-    | None -> append_runtime_string_array_section lines ~key ~values
-    | Some header_index ->
-      let before, from_header = Toml_line_editor.split_at header_index lines in
-      (match from_header with
-       | [] -> append_runtime_string_array_section lines ~key ~values
-       | header :: after_header ->
-         let section_lines, after_section =
-           match find_structural_index Toml_line_editor.is_table_header after_header with
-           | None -> after_header, []
-           | Some next_header_index -> Toml_line_editor.split_at next_header_index after_header
-         in
-         before
-         @ (header :: replace_or_append_runtime_string_array section_lines ~key ~values)
-         @ after_section)
-  in
-  Ok (Toml_line_editor.join_lines updated_lines ~trailing_newline:true)
-;;
-
 (* A place in runtime.toml that names a lane. [resolve_assignment] reads a lane
    before a runtime of the same id, and each of these is resolved that way: a
    keeper's route is its assignment or, without one, the default, and a Fusion
@@ -298,8 +263,8 @@ let route_reference_to_string = function
     Printf.sprintf "[%s.%s].%s" fusion_presets_table preset (Fusion_policy.seat_kind_key seat)
 ;;
 
-(* [\[runtime.lanes."<id>"\]] is written by table path, not by the [\[runtime\]]
-   array writer above: the candidates live in their own table, one per lane.
+(* [\[runtime.lanes."<id>"\]] is written by table path: the candidates live in
+   their own table, one per lane.
 
    The id is quoted exactly when TOML requires it: a bare key is
    [A-Za-z0-9_-] and every runtime id carries a dot, so in practice this

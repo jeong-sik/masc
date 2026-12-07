@@ -468,6 +468,17 @@ val agent_core_unknown_tool_not_bare_with_closest : string
 val agent_core_unknown_tool_not_bare : string
 val agent_core_handoff_description : string
 val agent_core_handoff_prompt_param_description : string
+val keeper_context_memory_os_recall_digest_header : string
+val keeper_context_memory_os_recall_digest_more : string
+val keeper_context_memory_os_recall_ordinary_empty : string
+val keeper_context_memory_os_recall_ordinary_absent : string
+val keeper_context_memory_os_recall_ordinary_unavailable : string
+val keeper_context_memory_os_recall_source_summary : string
+val keeper_context_memory_os_recall_source_absent : string
+val keeper_context_memory_os_recall_source_unavailable : string
+val keeper_context_memory_os_recall_retrieval_search : string
+val keeper_context_memory_os_recall_lookup_scope : string
+val keeper_context_memory_os_recall_disabled : string
 val keeper_context_workspace_memory_available : string
 val keeper_context_workspace_memory_retrieval_direct : string
 val keeper_context_workspace_memory_retrieval_discoverable : string

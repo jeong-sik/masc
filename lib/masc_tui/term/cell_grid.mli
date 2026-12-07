@@ -55,7 +55,6 @@ val clear : ?style:Style.t -> t -> unit
     the frame-local OSC 8 link table. *)
 
 val resize : cols:int -> rows:int -> t -> t
-val copy_into : src:t -> dst:t -> unit
 
 type pele_format =
   | Pele_mermaid

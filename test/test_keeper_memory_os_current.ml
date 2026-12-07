@@ -374,6 +374,98 @@ let test_recall_does_not_hide_current_truth_behind_a_size_threshold () =
     (String.length rendered > 0)
 ;;
 
+(* The digest's header and overflow pointer are prompt fragments. Without the
+   prompt files the fact rows and their ids still reach the keeper, and the
+   header line names the fragment that is missing. *)
+let test_digest_keeps_fact_rows_when_its_line_fragments_are_missing () =
+  with_temp_keepers @@ fun keepers_dir ->
+  let prompt_dir = Filename.concat keepers_dir "prompts" in
+  Unix.mkdir prompt_dir 0o755;
+  Prompt_registry.set_markdown_dir prompt_dir;
+  Prompt_registry.load_prompts_from_directory prompt_dir;
+  let kept = fact ~claim:"kept without prompt files" () in
+  let digest =
+    Masc.Keeper_memory_digest.compile ~keeper_id:"keeper" ~revision:1 ~facts:[ kept ]
+  in
+  check (list string) "fact stays inline" (fact_ids [ kept ]) digest.inline_memory_ids;
+  check bool "claim is rendered" true
+    (String_util.contains_substring digest.rendered "kept without prompt files");
+  check bool "header line names the missing fragment" true
+    (String_util.contains_substring
+       digest.rendered
+       Prompt_names.keeper_context_memory_os_recall_digest_header)
+;;
+
+(* The line a missing overflow fragment leaves is longer than the default
+   wording. The sweep moves the bound across every position relative to the
+   end of a fact row: the digest stays within it, and the count of facts left
+   out still reaches the keeper. *)
+let test_digest_bound_and_omitted_count_survive_missing_line_fragments () =
+  with_temp_keepers @@ fun keepers_dir ->
+  let prompt_dir = Filename.concat keepers_dir "prompts" in
+  Unix.mkdir prompt_dir 0o755;
+  Prompt_registry.set_markdown_dir prompt_dir;
+  Prompt_registry.load_prompts_from_directory prompt_dir;
+  let facts =
+    List.init 6 (fun index ->
+      fact ~claim:(Printf.sprintf "claim %d %s" index (String.make 60 'x')) ())
+  in
+  List.iter
+    (fun max_bytes ->
+       let digest =
+         Masc.Keeper_memory_digest.compile_bounded ~max_bytes ~keeper_id:"keeper" ~revision:1 ~facts
+       in
+       let omitted = List.length facts - List.length digest.inline_memory_ids in
+       if omitted <= 0 then failf "bound %d left no fact out" max_bytes;
+       if String.length digest.rendered > max_bytes
+       then failf "bound %d exceeded: %d bytes" max_bytes (String.length digest.rendered);
+       if not
+            (String_util.contains_substring
+               digest.rendered
+               (Printf.sprintf "omitted=%d" omitted))
+       then failf "bound %d lost the omitted count %d" max_bytes omitted)
+    (List.init 60 (fun step -> 400 + (step * 5)))
+;;
+
+(* The hash in the header covers the wording of the digest's own lines, so two
+   digests of one snapshot that differ in bytes never show the same hash. An
+   override that leaves the count placeholder out does not render, and the
+   count still reaches the keeper. *)
+let test_digest_hash_follows_the_wording_of_its_lines () =
+  let prompt_dir = Filename.concat repo_root "config/prompts" in
+  Prompt_registry.set_markdown_dir prompt_dir;
+  Prompt_registry.load_prompts_from_directory prompt_dir;
+  let key = Prompt_names.keeper_context_memory_os_recall_digest_more in
+  let facts =
+    List.init 6 (fun index ->
+      fact ~claim:(Printf.sprintf "claim %d %s" index (String.make 60 'x')) ())
+  in
+  let compile () =
+    Masc.Keeper_memory_digest.compile_bounded ~max_bytes:700 ~keeper_id:"keeper" ~revision:1 ~facts
+  in
+  Fun.protect ~finally:(fun () -> Prompt_registry.clear_prompt_override key)
+  @@ fun () ->
+  let shipped = compile () in
+  require_ok (Prompt_registry.set_override key "- ... ({{omitted}} more; search memory)");
+  let reworded = compile () in
+  check bool "the reworded line is in the digest" true
+    (String_util.contains_substring reworded.rendered "more; search memory)");
+  check bool "a reworded line gives the digest another hash" true
+    (not (String.equal shipped.digest_sha256 reworded.digest_sha256));
+  require_ok (Prompt_registry.set_override key "- ... (more; search memory)");
+  let without_count = compile () in
+  let omitted = List.length facts - List.length without_count.inline_memory_ids in
+  check bool "an override without the count placeholder keeps the count" true
+    (omitted > 0
+     && String_util.contains_substring
+          without_count.rendered
+          (Printf.sprintf "omitted=%d" omitted));
+  Prompt_registry.clear_prompt_override key;
+  check string "the shipped wording gives the shipped hash again"
+    shipped.digest_sha256
+    (compile ()).digest_sha256
+;;
+
 let test_explicit_keepers_dirs_do_not_cross_contaminate () =
   with_temp_keepers @@ fun first_dir ->
   with_temp_keepers @@ fun second_dir ->
@@ -580,9 +672,21 @@ let () =
         ; test_case "recall ignores unchanged snapshot recommits" `Quick
             test_recall_ignores_unchanged_snapshot_recommits
         ; test_case
+            "digest hash follows the wording of its lines"
+            `Quick
+            test_digest_hash_follows_the_wording_of_its_lines
+        ; test_case
             "recall has no size threshold"
             `Quick
             test_recall_does_not_hide_current_truth_behind_a_size_threshold
+        ; test_case
+            "digest keeps fact rows when its line fragments are missing"
+            `Quick
+            test_digest_keeps_fact_rows_when_its_line_fragments_are_missing
+        ; test_case
+            "digest bound and omitted count survive missing line fragments"
+            `Quick
+            test_digest_bound_and_omitted_count_survive_missing_line_fragments
         ; test_case
             "board provenance survives the wire"
             `Quick

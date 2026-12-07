@@ -14,14 +14,6 @@ module Attr = Masc_tui_term.Attr
 module Color = Masc_tui_term.Color
 module Style = Masc_tui_term.Style
 
-type surface =
-  | Canvas     (** [theme.surface_0] — terminal outer canvas, recessed fenced code *)
-  | Card       (** [theme.surface_1] — primary cards, top/composer chrome *)
-  | Elevated   (** [theme.surface_2] — table headers, active pills, keycaps, section bands *)
-  | Selection  (** [theme.selection_bg] — calm active row tint paired with [▎] left rail *)
-
-val surface_bg : Theme.t -> surface -> Color.t
-
 val anchor : ?bg:Color.t -> ?underline:bool -> Theme.t -> Style.t
 (** Tier 1: [text_bright] + [Attr.bold] (default [bg = surface_1]). *)
 
@@ -34,9 +26,6 @@ val structure : ?bg:Color.t -> ?bold:bool -> Theme.t -> Style.t
 val whisper : ?bg:Color.t -> ?italic:bool -> Theme.t -> Style.t
 (** Tier 4: [text_muted] + [Attr.italic] by default (set [~italic:false] only for
     tight punctuation like [·] or [─]; default [bg = surface_1]). Zero SGR dim. *)
-
-val style_of_tier : ?bg:Color.t -> Theme.t -> Theme.typography_tier -> Style.t
-(** Map {!Theme.typography_tier} directly to its canonical {!Style.t}. *)
 
 val status :
   ?bg:Color.t ->

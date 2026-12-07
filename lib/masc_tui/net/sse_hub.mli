@@ -66,14 +66,6 @@ val next_reconnect_attempt : prev_attempt:int -> reached_live:bool -> int
 (** Reset retry attempt counter to [1] after a connection reached healthy live
     state; otherwise increment [prev_attempt]. *)
 
-type handshake_outcome =
-  | Handshake_ok of Wire_observer.handshake_result
-  | Handshake_retry_without_cursor of {
-      stale_cursor : Sse_wire.observer_cursor;
-      reason : string;
-    }
-  | Handshake_invalid of string
-
 type hub_event =
   | Freshness of {
       stream : Stream_spec.kind;

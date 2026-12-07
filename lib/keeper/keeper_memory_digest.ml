@@ -49,7 +49,8 @@ let basis_rank = function
   | Types.Observed _ -> 1
 ;;
 
-let format_version = 2
+(* Versions what the cached fields mean, the inputs of the hash included. *)
+let format_version = 3
 
 let canonical_facts facts =
   facts
@@ -66,12 +67,44 @@ let canonical_facts facts =
       if by_category <> 0 then by_category else String.compare a_id b_id)
 ;;
 
-let content_sha256 ~max_bytes ~keeper_id ~revision facts =
+(* The digest's own lines -- the header, the overflow pointer and the empty
+   state -- are fragments under config/prompts. One compilation reads each of
+   them once. Their text decides the digest's bytes as the facts do, so it
+   enters the hash: a digest with other wording shows another hash. *)
+type line_fragments =
+  { header : Keeper_memory_os_render.resolved_fragment
+  ; more : Keeper_memory_os_render.resolved_fragment
+  ; empty : Keeper_memory_os_render.resolved_fragment
+  }
+
+let resolve_line_fragments () =
+  { header =
+      Keeper_memory_os_render.resolve_fragment
+        Prompt_names.keeper_context_memory_os_recall_digest_header
+  ; more =
+      Keeper_memory_os_render.resolve_fragment
+        Prompt_names.keeper_context_memory_os_recall_digest_more
+  ; empty =
+      Keeper_memory_os_render.resolve_fragment
+        Prompt_names.keeper_context_memory_os_recall_ordinary_empty
+  }
+;;
+
+let content_sha256 ~fragments ~max_bytes ~keeper_id ~revision facts =
   let ctx = Sha256.init () in
   let ctx =
     Sha256.feed_string ctx
       (Printf.sprintf "format=%d\n%s\nrev=%d\nmax=%d\n"
          format_version keeper_id revision max_bytes)
+  in
+  let ctx =
+    List.fold_left
+      (fun ctx line ->
+         let identity = Keeper_memory_os_render.fragment_identity line in
+         Sha256.feed_string ctx
+           (Printf.sprintf "line=%d\n%s\n" (String.length identity) identity))
+      ctx
+      [ fragments.header; fragments.more; fragments.empty ]
   in
   let ctx =
     List.fold_left
@@ -87,8 +120,36 @@ let content_sha256 ~max_bytes ~keeper_id ~revision facts =
   Sha256.get ctx |> Sha256.to_hex
 ;;
 
-let render_bounded_lines ~header ~max_bytes facts =
-  let footer_reserve = 96 in
+(* What the default overflow pointer and its newline have always been given.
+   Keeping it keeps the listed facts the same. *)
+let minimum_footer_reserve = 96
+
+let render_bounded_lines ~fragments ~header ~max_bytes facts =
+  (* The count is why the line exists: wording that leaves it out does not
+     render, and the line then carries the count itself. *)
+  let required_variables = [ "omitted" ] in
+  let overflow_values omitted = [ "omitted", string_of_int omitted ] in
+  let overflow_line omitted =
+    Keeper_memory_os_render.render_resolved_fragment
+      ~required_variables
+      fragments.more
+      (overflow_values omitted)
+  in
+  (* A longer wording, or the line a missing fragment leaves, reserves its own
+     length. An omitted count has no more digits than the number of facts.
+     This rendering only measures: the line may never be sent. *)
+  let longest_overflow_line =
+    match
+      Keeper_memory_os_render.resolved_fragment_line
+        ~required_variables
+        fragments.more
+        (overflow_values (List.length facts))
+    with
+    | Ok line | Error line -> line
+  in
+  let footer_reserve =
+    max minimum_footer_reserve (1 + String.length longest_overflow_line)
+  in
   let budget = max (String.length header + footer_reserve) max_bytes in
   let rec loop acc rows used remaining =
     match remaining with
@@ -107,18 +168,13 @@ let render_bounded_lines ~header ~max_bytes facts =
       then loop (line :: acc) (row :: rows) next_used rest
       else
         let omitted = 1 + List.length rest in
-        let overflow_line =
-          Printf.sprintf
-            "- ... (+%d more fact(s) in this epoch; query with keeper_memory_search)"
-            omitted
-        in
-        List.rev (overflow_line :: acc), List.rev rows
+        List.rev (overflow_line omitted :: acc), List.rev rows
   in
   let lines, rows = loop [] [] (String.length header) facts in
   header ^ "\n" ^ String.concat "\n" lines, rows
 ;;
 
-let compile_canonical ~max_bytes ~keeper_id ~revision ~digest_sha256 sorted =
+let compile_canonical ~fragments ~max_bytes ~keeper_id ~revision ~digest_sha256 sorted =
   let fact_count = List.length sorted in
   let derived_count =
     List.fold_left
@@ -133,16 +189,20 @@ let compile_canonical ~max_bytes ~keeper_id ~revision ~digest_sha256 sorted =
     if String.length digest_sha256 >= 12 then String.sub digest_sha256 0 12 else digest_sha256
   in
   let header =
-    Printf.sprintf
-      "Current ordinary memory digest (epoch revision=%d; %d stored facts; %d derived; sha256=%s; frozen until next Librarian commit):"
-      revision fact_count derived_count short_hash
+    Keeper_memory_os_render.render_resolved_fragment
+      ~required_variables:[ "revision"; "sha256" ]
+      fragments.header
+      [ "revision", string_of_int revision
+      ; "fact_count", string_of_int fact_count
+      ; "derived_count", string_of_int derived_count
+      ; "sha256", short_hash
+      ]
   in
   let rendered, emitted =
     match sorted with
     | [] ->
-      header
-      ^ "\nNo ordinary facts are current; earlier ordinary Recall facts are historical.", []
-    | facts -> render_bounded_lines ~header ~max_bytes facts
+      header ^ "\n" ^ Keeper_memory_os_render.render_resolved_fragment fragments.empty [], []
+    | facts -> render_bounded_lines ~fragments ~header ~max_bytes facts
   in
   ( { keeper_id
     ; revision
@@ -156,9 +216,10 @@ let compile_canonical ~max_bytes ~keeper_id ~revision ~digest_sha256 sorted =
 ;;
 
 let compile_bounded_with_emitted_facts ~max_bytes ~keeper_id ~revision ~facts =
+  let fragments = resolve_line_fragments () in
   let canonical = canonical_facts facts in
-  let digest_sha256 = content_sha256 ~max_bytes ~keeper_id ~revision canonical in
-  compile_canonical ~max_bytes ~keeper_id ~revision ~digest_sha256 canonical
+  let digest_sha256 = content_sha256 ~fragments ~max_bytes ~keeper_id ~revision canonical in
+  compile_canonical ~fragments ~max_bytes ~keeper_id ~revision ~digest_sha256 canonical
 ;;
 
 let compile_bounded ~max_bytes ~keeper_id ~revision ~facts =
@@ -247,7 +308,8 @@ let load_or_compile_with_emitted_facts ~keepers_dir ~keeper_id ~revision ~facts 
       compile_bounded_with_emitted_facts
         ~max_bytes:default_max_rendered_bytes ~keeper_id ~revision ~facts
     in
-    (* The epoch hash identifies the source snapshot. Inclusion depends on
+    (* The epoch hash identifies the source snapshot and the wording of the
+       digest's own lines. Inclusion depends on
        which formatted rows fit, so return both observations from that render.
        The rows are this read's facts, so their versions are the ones the
        prompt showed. *)

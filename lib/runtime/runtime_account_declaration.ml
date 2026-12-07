@@ -174,10 +174,6 @@ let suggest_id t base =
   from first_copy_number
 ;;
 
-let location_label = function
-  | Claude_code | Codex -> "account-home"
-;;
-
 let expand_home ?home_dir path =
   match home_dir with
   | Some home when String.equal path "~" -> home

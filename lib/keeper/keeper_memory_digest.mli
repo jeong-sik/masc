@@ -2,9 +2,18 @@
 
     Compiles a Keeper's current Memory OS snapshot into a deterministic,
     cache-stable Tier-1 digest block keyed by [(keeper_id, revision, sha256)].
-    The same snapshot and projection format produce byte-identical text.
-    Each rendered ordinary fact carries its exact [memory_id] for lookup or
-    revision.
+    The same snapshot, projection format and line fragments produce
+    byte-identical text. Each rendered ordinary fact carries its exact
+    [memory_id] for lookup or revision.
+
+    The header, the overflow pointer and the empty state are fragments under
+    [config/prompts] (the [context.memory_os_recall] slots of [keeper.md]).
+    One compilation reads each once; what it read enters [digest_sha256] with
+    the snapshot, so two digests with the same key have the same bytes and a
+    wording change gives a new [digest_sha256]. The header must carry the
+    revision and the hash, and the overflow pointer its count: a fragment that
+    cannot be read, does not render or leaves one of those out leaves the line
+    {!Keeper_memory_os_render.render_resolved_fragment} describes.
 
     Disk reads and writes of the epoch cache file
     ([<keeper_id>.memory-digest.json]) run off the main Eio domain via
@@ -30,9 +39,11 @@ val default_max_rendered_bytes : int
 
 val path_for_keepers_dir : keepers_dir:string -> keeper_id:string -> string
 
-(** Pure deterministic compilation of a Memory OS snapshot into a frozen-epoch
+(** Deterministic compilation of a Memory OS snapshot into a frozen-epoch
     digest bounded by {!default_max_rendered_bytes}. Derived facts are
-    prioritized first, followed by canonical category and [memory_id] order. *)
+    prioritized first, followed by canonical category and [memory_id] order.
+    The bound covers the header and the overflow pointer as rendered. When it
+    is smaller than those two lines, the digest is those two lines. *)
 val compile
   :  keeper_id:string
   -> revision:int

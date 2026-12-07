@@ -1,15 +1,8 @@
 open Masc_tui_core
-open Masc_tui_keymap
 open Masc_tui_term
 open Masc_tui_ui
 open Masc_tui_protocol
 open Masc_tui_store
-
-let layout_breakpoint_of_model = function
-  | Model.Wide -> Layout.Wide
-  | Model.Standard -> Layout.Standard
-  | Model.Compact -> Layout.Compact
-  | Model.Micro -> Layout.Micro
 
 let target_keeper_of_model (m : Model.t) =
   match Model.target_keeper m with
@@ -320,13 +313,6 @@ let format_milli_candles raw =
       if String.equal trimmed "" then Glyph.to_utf8 Glyph.Missing_absent
       else trimmed ^ " C"
 
-let box_h_glyph = Cell_grid.Utf8 (Glyph.to_utf8 Glyph.Box_h)
-
-let draw_hline ?clip grid ~x ~y ~w ~style =
-  if w > 0 then
-    Cell_grid.fill_rect ?clip grid ~rect:(Rect.make ~x ~y ~w ~h:1) ~style
-      ~glyph:box_h_glyph ()
-
 let draw_pill ?clip grid ~x ~y ~fg ~bg ?(bold = false) text =
   if String.length text = 0 then 0
   else
@@ -467,85 +453,4 @@ let draw_locked_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                    (Grapheme.truncate_to_width ~max_width:text_w txt)))
           lines
       end
-    end
-
-let draw_empty_state grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?bg ?hint
-    (message : Say.t) =
-  if Rect.is_empty rect then ()
-  else
-    let bg = match bg with Some c -> c | None -> Color.of_rgb theme.surface_1 in
-    let pad_x = if rect.w >= 36 then 2 else 1 in
-    let body = Card.pad_inner ~pad_x rect in
-    if not (Rect.is_empty body) then begin
-      let whisper_st = Typography.whisper ~bg theme in
-      let lines =
-        match hint with
-        | Some h ->
-            [ (whisper_st, Say.resolve lang message);
-              (Typography.structure ~bg theme, Say.resolve lang h) ]
-        | None -> [ (whisper_st, Say.resolve lang message) ]
-      in
-      let rail_h = Int.min (List.length lines) body.h in
-      if rail_h > 0 then
-        Card.draw_left_rail ~bg ~color:theme.border_inactive grid ~x:body.x
-          ~y:body.y ~h:rail_h ~theme;
-      let text_x = body.x + 2 in
-      let text_w = Int.max 0 (body.w - 2) in
-      List.iteri
-        (fun idx (st, txt) ->
-          let y = body.y + idx in
-          if y < Rect.bottom body && text_w > 0 then
-            let row_clip = Rect.make ~x:text_x ~y ~w:text_w ~h:1 in
-            ignore
-              (Cell_grid.put_text ~clip:row_clip grid ~x:text_x ~y ~style:st
-                 (Grapheme.truncate_to_width ~max_width:text_w txt)))
-        lines
-    end
-
-let draw_error_state grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?bg
-    ?retry_key ?detail (message : Say.t) =
-  if Rect.is_empty rect then ()
-  else
-    let bg = match bg with Some c -> c | None -> Color.of_rgb theme.surface_1 in
-    let pad_x = if rect.w >= 36 then 2 else 1 in
-    let body = Card.pad_inner ~pad_x rect in
-    if not (Rect.is_empty body) then begin
-      let err_st = Typography.status ~bg ~bold:true theme Theme.Status_critical in
-      let pri_st = Typography.primary ~bg theme in
-      let whisper_st = Typography.whisper ~bg theme in
-      let headline =
-        (err_st, Glyph.to_utf8 Glyph.Live_failing ^ " " ^ Say.resolve lang message)
-      in
-      let detail_line =
-        match detail with
-        | Some d -> [ (pri_st, Say.resolve lang d) ]
-        | None -> []
-      in
-      let retry_line =
-        match retry_key with
-        | Some key when String.length (String.trim key) > 0 ->
-            [
-              ( whisper_st,
-                Printf.sprintf "[%s] %s" key (Say.resolve lang Say.Common.retry)
-              );
-            ]
-        | Some _ | None -> []
-      in
-      let lines = headline :: (detail_line @ retry_line) in
-      let rail_h = Int.min (List.length lines) body.h in
-      if rail_h > 0 then
-        Card.draw_left_rail ~bg
-          ~color:(Theme.status_color theme Theme.Status_critical)
-          grid ~x:body.x ~y:body.y ~h:rail_h ~theme;
-      let text_x = body.x + 2 in
-      let text_w = Int.max 0 (body.w - 2) in
-      List.iteri
-        (fun idx (st, txt) ->
-          let y = body.y + idx in
-          if y < Rect.bottom body && text_w > 0 then
-            let row_clip = Rect.make ~x:text_x ~y ~w:text_w ~h:1 in
-            ignore
-              (Cell_grid.put_text ~clip:row_clip grid ~x:text_x ~y ~style:st
-                 (Grapheme.truncate_to_width ~max_width:text_w txt)))
-        lines
     end

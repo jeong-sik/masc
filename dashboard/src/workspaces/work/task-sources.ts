@@ -1,5 +1,6 @@
 import { useLayoutEffect } from 'react'
-import { WORK_PLANNING_PATH, WORK_READ_COALESCE_MS } from '../../config/constants'
+import { graphql, readInlineData } from 'relay-runtime'
+import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import {
   extractObserverTopics,
@@ -7,12 +8,50 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
 } from '../../core/observer'
+import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache, type FetchReason } from '../../core/resource-cache'
-import { apiGet } from '../../core/transport'
+import { apiGet, type ApiError } from '../../core/transport'
+import { err, ok, type Result } from '../../lib/result'
+import type { TaskSourcesGoal_goal$key } from '../../__generated__/TaskSourcesGoal_goal.graphql'
+import type { TaskSourcesPlanningQuery } from '../../__generated__/TaskSourcesPlanningQuery.graphql'
+import { mapRelayPhaseKind, relayGoalStoreUnavailableError } from './planning-relay'
 import {
-  asNonEmptyString, asSafeInt, decodeGoalItem, decodeTaskItem, isRecord,
+  asSafeInt, decodeTaskItem, isRecord,
   type GoalItem, type TaskItem,
 } from './types'
+
+const taskSourcesGoalFragment = graphql`
+  fragment TaskSourcesGoal_goal on Goal @inline {
+    goalId
+    title
+    phase {
+      kind
+    }
+  }
+`
+
+const taskSourcesPlanningQuery = graphql`
+  query TaskSourcesPlanningQuery {
+    planning {
+      __typename
+      ... on PlanningSnapshot {
+        goals {
+          ...TaskSourcesGoal_goal
+        }
+      }
+      ... on GoalStoreUnavailable {
+        reason
+        field
+        file
+        mirror {
+          status
+          goalCount
+        }
+        resetStep
+      }
+    }
+  }
+`
 
 export interface PlanningTasks {
   readonly tasks: readonly TaskItem[]
@@ -44,20 +83,51 @@ function decodeTasks(raw: unknown): TaskItem[] {
   return tasks
 }
 
-function decodePlanningTasks(raw: unknown): PlanningTasks {
-  if (!isRecord(raw) || (!Array.isArray(raw.goals) && !Array.isArray(raw.tasks))) {
-    const detail = isRecord(raw) && raw.ok === false ? asNonEmptyString(raw.reason) : null
-    throw new Error(detail ?? '계획 목록 응답 형식이 잘못되었습니다.')
-  }
-  const tasks = Array.isArray(raw.tasks) ? decodeTasks(raw) : []
-  const goals: GoalItem[] = []
-  if (Array.isArray(raw.goals)) {
-    for (const row of raw.goals) {
-      const goal = decodeGoalItem(row)
-      if (goal.ok) goals.push(goal.value)
+async function fetchPlanningTasks(signal: AbortSignal): Promise<Result<PlanningTasks, ApiError>> {
+  const res = await fetchRelayQuery<TaskSourcesPlanningQuery>(taskSourcesPlanningQuery, {}, { signal })
+  if (!res.ok) return res
+  const planning = res.value.planning
+  try {
+    if (planning.__typename === 'GoalStoreUnavailable') {
+      const cause = relayGoalStoreUnavailableError(planning)
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'goal_store_unavailable',
+        message: cause.message,
+        retryable: false,
+        cause,
+      })
     }
+    if (planning.__typename !== 'PlanningSnapshot') {
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'invalid_planning_union',
+        message: '계획 목록 응답 형식이 잘못되었습니다.',
+        retryable: false,
+      })
+    }
+    const goals: Pick<GoalItem, 'id' | 'title' | 'phase'>[] = planning.goals.map((ref) => {
+      const goal = readInlineData<TaskSourcesGoal_goal$key>(taskSourcesGoalFragment, ref)
+      return {
+        id: goal.goalId,
+        title: goal.title,
+        phase: mapRelayPhaseKind(goal.phase.kind),
+      }
+    })
+    return ok({ tasks: [], goals })
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : '계획 목록 응답 형식이 잘못되었습니다.'
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'decode_failed',
+      message,
+      retryable: false,
+      cause,
+    })
   }
-  return { tasks, goals }
 }
 
 function decodeExecutionTasks(raw: unknown): ExecutionTasks {
@@ -80,8 +150,15 @@ export function loadTaskSources(reason: FetchReason, selection: 'all' | 'retryab
     }
     return resourceCache.fetch(key, signal => apiGet(url, { signal, decode }), options)
   }
+  function readCustom<T>(key: string, loader: (signal: AbortSignal) => Promise<Result<T, ApiError>>) {
+    if (selection === 'retryable-failures') {
+      const previous = resourceCache.peek<T>(key)
+      if (previous?.kind !== 'failed' || !previous.retryable) return
+    }
+    return resourceCache.fetch(key, loader, options)
+  }
   return Promise.all([
-    read(planningKey, WORK_PLANNING_PATH, decodePlanningTasks),
+    readCustom(planningKey, fetchPlanningTasks),
     read(executionKey, '/api/v1/dashboard/execution?light=true&view=tasks', decodeExecutionTasks),
   ])
 }

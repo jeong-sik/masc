@@ -8,8 +8,6 @@ open Masc_tui_ui
 open Masc_tui_protocol
 open Masc_tui_store
 
-val layout_breakpoint_of_model : Model.breakpoint -> Layout.breakpoint
-
 val target_keeper_of_model : Model.t -> string
 (** Internal draft/store lookup key for the target keeper (may be
     {!Drafts.default_keeper_key} when no keeper is selected). *)
@@ -65,15 +63,6 @@ val format_milli_candles : string -> string
 val contains_ci : needle:string -> string -> bool
 (** Case-insensitive ASCII substring search (zero regex). *)
 
-val draw_hline :
-  ?clip:Rect.t ->
-  Cell_grid.t ->
-  x:int ->
-  y:int ->
-  w:int ->
-  style:Style.t ->
-  unit
-
 val draw_pill :
   ?clip:Rect.t ->
   Cell_grid.t ->
@@ -110,29 +99,3 @@ val draw_locked_panel :
 (** Render a truthful RBAC-locked card naming the required capability, current
     session mode/role/binding, and actionable guidance instead of empty tables
     or speculative 403 errors. *)
-
-val draw_empty_state :
-  Cell_grid.t ->
-  rect:Rect.t ->
-  theme:Theme.t ->
-  lang:Say.lang ->
-  ?bg:Color.t ->
-  ?hint:Say.t ->
-  Say.t ->
-  unit
-(** Render a structured empty-state block with a subtle left rail, Tier-4
-    whisper message, and optional hint line. *)
-
-val draw_error_state :
-  Cell_grid.t ->
-  rect:Rect.t ->
-  theme:Theme.t ->
-  lang:Say.lang ->
-  ?bg:Color.t ->
-  ?retry_key:string ->
-  ?detail:Say.t ->
-  Say.t ->
-  unit
-(** Render a structured error-state block with a critical left rail, width-1
-    {!Glyph.Live_failing} marker, headline, optional detail, and optional
-    localized retry keycap hint. *)

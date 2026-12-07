@@ -545,9 +545,6 @@ let sandbox_long_label = function
   | Sandbox_none ->
       (Glyph.to_utf8 Glyph.Missing_absent, Theme.Status_historical)
 
-let keeper_infra_tag (infra : Infra_store.t) name =
-  sandbox_short_tag (resolve_infra_sandbox infra name)
-
 let keeper_sandbox_tag ~(model : Model.t) name =
   sandbox_short_tag (resolve_keeper_sandbox ~model name)
 

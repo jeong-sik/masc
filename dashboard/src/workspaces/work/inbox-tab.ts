@@ -22,7 +22,13 @@ import {
 } from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { WORK_PLANNING_PATH } from '../../config/constants'
+import { graphql, readInlineData } from 'relay-runtime'
+import { fetchRelayQuery } from '../../core/relay-environment'
+import type { ApiError } from '../../core/transport'
+import { err, type Result } from '../../lib/result'
+import type { InboxGoalConfirmation_goal$key } from '../../__generated__/InboxGoalConfirmation_goal.graphql'
+import type { InboxGoalConfirmationsQuery } from '../../__generated__/InboxGoalConfirmationsQuery.graphql'
+import { mapRelayGoalToItem, relayGoalStoreUnavailableError } from './planning-relay'
 import {
   activeWorkspaceId,
   authSession,
@@ -87,7 +93,6 @@ import {
   asNonEmptyString,
   asSafeInt,
   decodeGoalConfirmation,
-  decodeGoalItem,
   isRecord,
   readWorkspacePrecondition,
   type GatePendingItem,
@@ -372,17 +377,298 @@ export function decodeGatePayload(raw: unknown): {
   }
 }
 
-function decodeAwaitingGoals(raw: unknown): GoalItem[] {
-  if (!isRecord(raw) || !Array.isArray(raw.goals)) {
-    const reason = isRecord(raw) && raw.ok === false ? asNonEmptyString(raw.reason) : null
-    throw new Error(reason ?? '계획 응답에서 Goal 목록을 확인할 수 없습니다.')
+const inboxGoalConfirmationFragment = graphql`
+  fragment InboxGoalConfirmation_goal on Goal @inline {
+    goalId
+    criterionRevision
+    title
+    measure {
+      __typename
+      ... on GoalCountMeasure {
+        noun
+        total
+      }
+      ... on GoalQuantityMeasure {
+        unit
+        direction
+        target
+      }
+      ... on GoalDoneWhenMeasure {
+        condition
+      }
+    }
+    procedure
+    dueDate
+    priority
+    phase {
+      kind
+      resumePhase
+    }
+    lastReviewNote
+    createdAt
+    updatedAt
+    criterionReview {
+      state
+      reason
+      detail
+    }
+    verification {
+      __typename
+      ... on GoalVerificationLedgerError {
+        detail
+      }
+      ... on GoalVerificationRecord {
+        goalId
+        completion {
+          __typename
+          ... on GoalCompletionIdle {
+            idle
+          }
+          ... on GoalProofPending {
+            requestId
+            requestedAt
+            criterion {
+              revision
+              title
+              procedure
+              measure {
+                __typename
+                ... on GoalCountMeasure { noun total }
+                ... on GoalQuantityMeasure { unit direction target }
+                ... on GoalDoneWhenMeasure { condition }
+              }
+            }
+          }
+          ... on GoalProofProven {
+            verdict {
+              requestId
+              verificationRunId
+              actor
+              evidence
+              recordedAt
+              criterion {
+                revision
+                title
+                procedure
+                measure {
+                  __typename
+                  ... on GoalCountMeasure { noun total }
+                  ... on GoalQuantityMeasure { unit direction target }
+                  ... on GoalDoneWhenMeasure { condition }
+                }
+              }
+            }
+            timing {
+              stage
+              creationToProofSeconds
+              proofToConfirmationSeconds
+              provenAt
+            }
+          }
+          ... on GoalProofRefuted {
+            reason
+            verdict {
+              requestId
+              verificationRunId
+              actor
+              evidence
+              recordedAt
+              criterion {
+                revision
+                title
+                procedure
+                measure {
+                  __typename
+                  ... on GoalCountMeasure { noun total }
+                  ... on GoalQuantityMeasure { unit direction target }
+                  ... on GoalDoneWhenMeasure { condition }
+                }
+              }
+            }
+          }
+          ... on GoalHumanConfirmed {
+            operatorId
+            confirmedAt
+            verdict {
+              requestId
+              verificationRunId
+              actor
+              evidence
+              recordedAt
+              criterion {
+                revision
+                title
+                procedure
+                measure {
+                  __typename
+                  ... on GoalCountMeasure { noun total }
+                  ... on GoalQuantityMeasure { unit direction target }
+                  ... on GoalDoneWhenMeasure { condition }
+                }
+              }
+            }
+            timing {
+              stage
+              creationToProofSeconds
+              proofToConfirmationSeconds
+              provenAt
+            }
+          }
+          ... on GoalStaleCriterion {
+            historicalCompletion {
+              __typename
+              ... on GoalProofPending {
+                requestId
+                requestedAt
+                criterion {
+                  revision
+                  title
+                  procedure
+                  measure {
+                    __typename
+                    ... on GoalCountMeasure { noun total }
+                    ... on GoalQuantityMeasure { unit direction target }
+                    ... on GoalDoneWhenMeasure { condition }
+                  }
+                }
+              }
+              ... on GoalProofProven {
+                verdict {
+                  requestId
+                  verificationRunId
+                  actor
+                  evidence
+                  recordedAt
+                  criterion {
+                    revision
+                    title
+                    procedure
+                    measure {
+                      __typename
+                      ... on GoalCountMeasure { noun total }
+                      ... on GoalQuantityMeasure { unit direction target }
+                      ... on GoalDoneWhenMeasure { condition }
+                    }
+                  }
+                }
+              }
+              ... on GoalProofRefuted {
+                reason
+                verdict {
+                  requestId
+                  verificationRunId
+                  actor
+                  evidence
+                  recordedAt
+                  criterion {
+                    revision
+                    title
+                    procedure
+                    measure {
+                      __typename
+                      ... on GoalCountMeasure { noun total }
+                      ... on GoalQuantityMeasure { unit direction target }
+                      ... on GoalDoneWhenMeasure { condition }
+                    }
+                  }
+                }
+              }
+              ... on GoalHumanConfirmed {
+                operatorId
+                confirmedAt
+                verdict {
+                  requestId
+                  verificationRunId
+                  actor
+                  evidence
+                  recordedAt
+                  criterion {
+                    revision
+                    title
+                    procedure
+                    measure {
+                      __typename
+                      ... on GoalCountMeasure { noun total }
+                      ... on GoalQuantityMeasure { unit direction target }
+                      ... on GoalDoneWhenMeasure { condition }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   }
-  const goals: GoalItem[] = []
-  for (const row of raw.goals) {
-    const goal = decodeGoalItem(row)
-    if (goal.ok && goal.value.phase === 'Awaiting_confirmation') goals.push(goal.value)
+`
+
+const inboxGoalConfirmationsQuery = graphql`
+  query InboxGoalConfirmationsQuery {
+    planning {
+      __typename
+      ... on PlanningSnapshot {
+        goals {
+          ...InboxGoalConfirmation_goal
+        }
+      }
+      ... on GoalStoreUnavailable {
+        reason
+        field
+        file
+        mirror {
+          status
+          goalCount
+        }
+        resetStep
+      }
+    }
   }
-  return goals
+`
+
+async function readAwaitingGoalsRelay(signal: AbortSignal): Promise<Result<GoalItem[], ApiError>> {
+  const res = await fetchRelayQuery<InboxGoalConfirmationsQuery>(inboxGoalConfirmationsQuery, {}, { signal })
+  if (!res.ok) return res
+  const planning = res.value.planning
+  try {
+    if (planning.__typename === 'GoalStoreUnavailable') {
+      const cause = relayGoalStoreUnavailableError(planning)
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'goal_store_unavailable',
+        message: cause.message,
+        retryable: false,
+        cause,
+      })
+    }
+    if (planning.__typename !== 'PlanningSnapshot') {
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'invalid_planning_union',
+        message: '계획 응답에서 Goal 목록을 확인할 수 없습니다.',
+        retryable: false,
+      })
+    }
+    const goals: GoalItem[] = []
+    for (const ref of planning.goals) {
+      const row = readInlineData<InboxGoalConfirmation_goal$key>(inboxGoalConfirmationFragment, ref)
+      const item = mapRelayGoalToItem(row)
+      if (item.phase === 'Awaiting_confirmation') goals.push(item)
+    }
+    return ok(goals)
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : '계획 응답에서 Goal 목록을 확인할 수 없습니다.'
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'decode_failed',
+      message,
+      retryable: false,
+      cause,
+    })
+  }
 }
 
 const inboxReads = {
@@ -410,9 +696,11 @@ const inboxReads = {
   goal_confirmation: {
     key: 'work:inbox:goal-confirmations',
     label: 'Goal 완료 확인',
-    path: WORK_PLANNING_PATH,
+    path: '/graphql',
     topics: ['goal', 'goals', 'planning', 'goal_projection_changed', 'pending_confirms_changed'],
-    decode: decodeAwaitingGoals,
+    decode: (): GoalItem[] => {
+      throw new Error('goal_confirmation reads via readAwaitingGoalsRelay')
+    },
   },
   schedule_failure: {
     key: 'work:inbox:schedule-failures',
@@ -487,6 +775,7 @@ function refreshInboxSource(source: InboxSource, reason: FetchReason) {
   const read = inboxReads[source]
   return resourceCache.fetch<unknown>(read.key, (signal) => {
     if (source === 'schedule_failure') return readAllScheduleFailures(signal)
+    if (source === 'goal_confirmation') return readAwaitingGoalsRelay(signal)
     return source === 'tool_approval' || source === 'channel_gate'
       ? apiGet<unknown>(read.path, { signal, bodyFormat: 'text',
           decode: (text) => read.decode(readApprovalPayloads(text, source)) })
@@ -547,7 +836,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   const approvalsObs = resourceCache.observe<ReturnType<typeof decodeToolApprovals>>(inboxReads.tool_approval.key).value
   const asksObs = resourceCache.observe<ReturnType<typeof decodeKeeperAsks>>(inboxReads.keeper_ask.key).value
   const gateObs = resourceCache.observe<ReturnType<typeof decodeGatePayload>>(inboxReads.channel_gate.key).value
-  const goalsObs = resourceCache.observe<ReturnType<typeof decodeAwaitingGoals>>(inboxReads.goal_confirmation.key).value
+  const goalsObs = resourceCache.observe<GoalItem[]>(inboxReads.goal_confirmation.key).value
   const scheduleFailuresObs = resourceCache.observe<ReturnType<typeof decodeScheduleFailures>>(inboxReads.schedule_failure.key).value
   const observations = { tool_approval: approvalsObs, keeper_ask: asksObs, channel_gate: gateObs, goal_confirmation: goalsObs, schedule_failure: scheduleFailuresObs }
   const lateReads = {

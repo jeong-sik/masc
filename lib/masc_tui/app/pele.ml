@@ -176,11 +176,6 @@ let resolve_executable ?(getenv = Sys.getenv_opt)
                 else executable
             | Some _ | None -> executable))
 
-let command_runner ?(executable = "masc-pele") ~run ~input ~output ~errors =
-  run
-    (Printf.sprintf "%s < %s > %s 2> %s" (Filename.quote executable)
-       (Filename.quote input) (Filename.quote output) (Filename.quote errors))
-
 let kill_and_reap pid =
   (match Unix.kill pid Sys.sigkill with
    | () -> ()

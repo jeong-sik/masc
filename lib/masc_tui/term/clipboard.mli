@@ -12,7 +12,6 @@ val default_timeout_s : float
 
 val readers : reader list
 val reader_name : reader -> string
-val reader_command : reader -> dest:string -> string
 val read_image :
   ?timeout_s:float ->
   ?cancelled:(unit -> bool) ->

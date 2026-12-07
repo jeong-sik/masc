@@ -84,10 +84,6 @@ val resolve_executable :
     [Sys.executable_name]), and (3) [$HOME/.local/bin/<name>]. Returns the
     original name unchanged if no candidate matches. *)
 
-val command_runner : ?executable:string -> run:(string -> ending) -> runner
-(** Run [executable] (default ["masc-pele"]) with its three temp files through
-    a supplied shell command runner. *)
-
 val process_runner :
   ?executable:string ->
   ?timeout_s:float ->

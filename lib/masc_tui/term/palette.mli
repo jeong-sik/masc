@@ -10,7 +10,6 @@ val red : rgb -> int
 val green : rgb -> int
 val blue : rgb -> int
 val to_packed_rgb : rgb -> Color.rgb
-val of_packed_rgb : Color.rgb -> rgb
 val equal_rgb : rgb -> rgb -> bool
 
 type stdout_color_level =
@@ -86,5 +85,4 @@ type snapshot
 val current : unit -> t option
 val set_current : t option -> unit
 val snapshot : unit -> snapshot
-val snapshot_palette : snapshot -> t option
 val snapshot_generation : snapshot -> int

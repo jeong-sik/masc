@@ -42,6 +42,4 @@ val available_list : t -> Skill_source_config.available_list option
 (** The row shape this snapshot's [[skills]] table chose. [None] when the
     table was rejected or unreadable; such a snapshot holds no Skill. *)
 val items : t -> skill_inventory_item list
-val exact_absence_proven : t -> Skill_reference.t -> bool
-val changed_reference_proven : t -> Skill_reference.t -> bool
 val invalid_error_to_yojson : invalid_error -> Yojson.Safe.t

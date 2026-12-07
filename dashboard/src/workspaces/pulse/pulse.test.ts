@@ -1144,7 +1144,7 @@ describe('PulseWorkspace DOM Integration', () => {
       }
       // The refresh button also asks the shell to read its three queues again.
       if (path.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
-      if (path.includes('/api/v1/dashboard/planning')) return json({ goals: [] })
+      if (path.startsWith('/graphql')) return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
       if (path.includes('/api/v1/verification/requests')) return json({ requests: [] })
       return json({})
     }))
@@ -1403,7 +1403,7 @@ describe('PulseWorkspace DOM Integration', () => {
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: own.asks ?? [] })
       if (url.includes('/api/v1/runtime/resolved')) return json(EMPTY_RESOLVED)
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
-      if (url.includes('/api/v1/dashboard/planning')) return json({ goals: [] })
+      if (url.includes('/graphql')) return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
       if (url.includes('/api/v1/verification/requests')) return json({ requests: [] })
       return json({ keepers: [], points: [], tree: [], posts: [], data: {} })
     })
@@ -1690,7 +1690,7 @@ describe('PulseWorkspace DOM Integration', () => {
     fireEvent.click(await view.findByRole('button', { name: '새로고침' }))
     await waitFor(() => expect(hitlSourceStatus.value.gate).toEqual({ kind: 'ok' }))
     expect(asked('/api/v1/dashboard/gate')).toBe(1)
-    expect(asked('/api/v1/dashboard/planning')).toBe(1)
+    expect(asked('/graphql')).toBe(1)
     expect(asked('/api/v1/verification/requests')).toBe(1)
     await waitFor(() => expect(alerts()).not.toContain('Channel Gate 조회 실패'))
   })

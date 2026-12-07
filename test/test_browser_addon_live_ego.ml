@@ -309,7 +309,7 @@ def run(script,answer):
     # A step bound by number answers that number: the claimed Space is 36.
     bound=re.search(r'taskSpace\((\d+)',script)
     space_id=int(bound.group(1)) if bound else (52 if (root/'reopened').exists() else 51)
-    if (root/'gone').exists() and step not in ['space.inspect','space.open','space.status','space.claim']:
+    if (root/'gone').exists() and step not in ['space.inspect','space.named','space.open','space.status','space.claim']:
         answer(error='task space not found: 51',unopened=True);return
     if step=='space.inspect':
         if mode in ['inspect-fails-in-use','inspect-fails-by-number','inspect-fails-operator']:answer(error='listing unavailable')
@@ -317,11 +317,16 @@ def run(script,answer):
         else:answer([])
     elif step=='space.claim':
         answer({'spaceId':args['spaceId'],'name':'masc','ownership':'agent'})
+    elif step=='space.named':
+        # The Profile of each Space ego lists under the declared name, before it is opened.
+        answer({'exists':['p0'],'exists-elsewhere':['other']}.get(mode,[]))
     elif step=='space.open':
         # What taskSpace was asked for: a name or a number, and the Profile.
         asked=re.search(r'taskSpace\((\d+|"[^"]*")(?:, \{profileId: ("[^"]*")\})?\)',script)
         with open(root/'opened','a') as log:log.write(asked.group(1)+'|'+str(asked.group(2))+'\n')
         if mode in ['in-use','inspect-fails-in-use']:answer(error='EGO_TASK_SPACE_NAME_IN_USE: masc')
+        # ego refuses a Profile for a Space that exists (ego 0.6.4.31).
+        elif mode=='exists' and asked.group(2):answer(error='taskSpace profileId only applies when creating a new task space; "masc" already exists')
         else:answer({'spaceId':int(asked.group(1)) if asked.group(1).isdigit() else space_id,'name':'masc','ownership':'agent'})
     elif step=='space.profile':
         answer(['other'] if mode=='wrong-profile' else ['p0'])
@@ -586,6 +591,10 @@ let scenario mode =
             (Yojson.Safe.to_string (answered (issue B.Tabs_list)));
           check bool "retirement reports retained backend" true (retirement_unconfirmed ());
           check bool "retirement preserves the task" false (finished ()))
+        else if mode = "exists" then (
+          (* Once it is open nothing differs from a Space ego just made; it is left as it was found. *)
+          check bool "retirement reports retained backend" true (retirement_unconfirmed ());
+          check bool "retirement preserves the task" false (finished ()))
         else if mode = "retire" then Eio.Switch.run (fun sw ->
           let reading = Eio.Fiber.fork_promise ~sw (fun () ->
             issue ~timeout_sec:5. (B.Page_read {tab_id=Some 1;max_chars=None})) in
@@ -725,14 +734,14 @@ let scenario mode =
       let failure = try Ego.run ~env ~owner ~downloads:(Broker.downloads_directory ~directory:root) {Browser_configuration.executable=command; admission=declared_space mode} work; None with
         | Invalid_argument detail | Sys_error detail -> Some detail in
       (match mode, failure with
-       | ("normal" | "retained" | "late" | "retire" | "recovery" | "operator-claim" | "missing"), None -> ()
-       | ("normal" | "retained" | "late" | "retire" | "recovery" | "operator-claim" | "missing"), Some detail -> failf "the connection failed: %s" detail
-       | ("no-version" | "in-use" | "inspect-fails-in-use" | "wrong-profile" | "user-owned" | "inspect-fails-by-number" | "inspect-fails-operator"), Some detail ->
+       | ("normal" | "retained" | "late" | "retire" | "recovery" | "operator-claim" | "missing" | "exists"), None -> ()
+       | ("normal" | "retained" | "late" | "retire" | "recovery" | "operator-claim" | "missing" | "exists"), Some detail -> failf "the connection failed: %s" detail
+       | ("no-version" | "in-use" | "inspect-fails-in-use" | "wrong-profile" | "exists-elsewhere" | "user-owned" | "inspect-fails-by-number" | "inspect-fails-operator"), Some detail ->
          check bool "says why" true
            (String_util.contains_substring detail
               (match mode with
                | "no-version" -> "not signed in"
-               | "wrong-profile" -> "declared Profile"
+               | "wrong-profile" | "exists-elsewhere" -> "declared Profile"
                | "user-owned" -> "operator_space_id"
                | "inspect-fails-by-number" | "inspect-fails-operator" -> "listing could not be read"
                | _ -> "EGO_TASK_SPACE_NAME_IN_USE"))
@@ -767,11 +776,11 @@ let scenario mode =
       check (list string) "taskSpace got the declared name and Profile" ["\"masc\"|\"p0\""] (lines (Filename.concat root "opened"))
     | "late" ->
       check bool "caller work ran" true !entered;
-      check (list string) "steps" ["space.inspect"; "space.open"; "space.profile"; "tabs.list"; "page.read"; "tabs.list"] steps;
+      check (list string) "steps" ["space.inspect"; "space.named"; "space.open"; "space.profile"; "tabs.list"; "page.read"; "tabs.list"] steps;
       check int "a late answer keeps the process" 1 processes
     | "retire" ->
       check bool "caller work ran" true !entered;
-      check (list string) "steps" ["space.inspect"; "space.open"; "space.profile"; "tabs.list"; "page.read"] steps;
+      check (list string) "steps" ["space.inspect"; "space.named"; "space.open"; "space.profile"; "tabs.list"; "page.read"] steps;
       check int "no process restarts merely to finish" 1 processes
     | "no-version" ->
       check bool "caller work never ran" false !entered;
@@ -788,17 +797,26 @@ let scenario mode =
       check int "each SDK session ran its own process" 3 processes
     | "wrong-profile" ->
       check bool "caller work never ran" false !entered;
-      check (list string) "the Profile is read once, after the open that did not apply it"
-        ["space.inspect";"space.open";"space.profile"] steps;
+      check (list string) "ego listed no Space of the name and made one; its Profile, read back, is another"
+        ["space.inspect";"space.named";"space.open";"space.profile"] steps;
       check (list string) "the declared Profile went to taskSpace" ["\"masc\"|\"p0\""] (lines (Filename.concat root "opened"))
+    | "exists" ->
+      check bool "caller work ran" true !entered;
+      check (list string) "a Space that is already there is looked up, opened and read back"
+        ["space.inspect"; "space.named"; "space.open"; "space.profile"; "tabs.list"] steps;
+      check (list string) "taskSpace got the name alone, because ego refuses a Profile for a Space that exists"
+        ["\"masc\"|None"] (lines (Filename.concat root "opened"))
+    | "exists-elsewhere" ->
+      check bool "caller work never ran" false !entered;
+      check (list string) "a Space that lives in another Profile is not opened" ["space.inspect";"space.named"] steps
     | "missing" ->
       check bool "caller work ran" true !entered;
       check (list string) "the failed step's lookup ends the connection; only take_over opens again"
-        ["space.inspect";"space.open";"space.profile";"tabs.list";"tabs.list";"space.status";"space.inspect";"space.open";"space.profile";"space.finish"] steps;
+        ["space.inspect";"space.named";"space.open";"space.profile";"tabs.list";"tabs.list";"space.status";"space.inspect";"space.named";"space.open";"space.profile";"space.finish"] steps;
       check int "the reopened connection runs its own process" 2 processes
     | _ ->
       check bool "caller work never ran" false !entered;
-      check (list string) "an inconclusive or stale listing preserves the open refusal" ["space.inspect";"space.open"] steps)
+      check (list string) "an inconclusive or stale listing preserves the open refusal" ["space.inspect";"space.named";"space.open"] steps)
 
 (* An earlier case's process manager leaves a SIGCHLD handler that interrupts this wait. *)
 let rec reaped pid = match Unix.waitpid [] pid with
@@ -828,6 +846,8 @@ let () =
       test_case "a named Space the operator owns is refused and never claimed" `Quick (child "user-owned");
       test_case "an operator Space declared by number is claimed by take_over and opened by number" `Quick (child "operator-claim");
       test_case "a Space in another Profile than declared fails the start" `Quick (child "wrong-profile");
+      test_case "a declared Space that is already there is opened by its name alone" `Quick (child "exists");
+      test_case "a declared Space that is there in another Profile is not opened" `Quick (child "exists-elsewhere");
       test_case "a missing Space ends its connection until take_over reopens the name" `Quick (child "missing");
       test_case "a stale listing preserves the SDK refusal" `Quick (child "in-use");
       test_case "an unreadable listing preserves the SDK refusal" `Quick (child "inspect-fails-in-use");

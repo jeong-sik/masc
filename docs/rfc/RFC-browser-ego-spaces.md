@@ -35,7 +35,7 @@ Keeper 는 ego lite 의 Space 하나를 다 같이 쓴다. 그 Space 가 운영�
 - 로그인은 Space 가 아니라 브라우저 Profile 을 따라간다. `listTaskSpaces()` 행에 `profileId` 가 있다.
 - 쿠키는 Profile 단위로 공유된다(E5). 같은 Profile 에 새로 만든 agent Space 는 운영자 Space 의 로그인을 읽는다.
 - masc 가 `taskSpace(name)` 으로 만든 Space 는 기본 Profile 에 만들어졌다. masc 는 `profileId` 를 넘긴 적이 없다.
-- `taskSpace(name, {profileId})` 는 새 Space 에만 `profileId` 를 받는다. 값은 `profiles()` 가 돌려주는 `id` 다(E8).
+- `taskSpace(name, {profileId})` 는 새 Space 를 만들 때만 `profileId` 를 받는다. 이미 있는 이름에 `profileId` 를 주면 무시하지 않고 오류를 던진다(E10). 값은 `profiles()` 가 돌려주는 `id` 다(R1).
 - 프로필 없이 만든 새 Space 는 그 시점의 `isDefault` Profile 에 들어간다(E8). `isDefault` 는 운영자가 바꾸는 상태다(R3).
 - user 소유 Space 를 agent 가 쓰는 길은 `claimTaskSpace` 하나다. 소유가 agent 로 바뀌고 열려 있던 탭이 남는다(E2).
   SDK 는 `claimTaskSpace`, `takeOverTaskSpace`, `handOff` 를 승인 대화상자로 막지 않는다(E2, E3).
@@ -86,7 +86,10 @@ type live_ego = { command : string; space : admission option }
 - worker CLI 는 `--live-ego-space <json>` 하나를 받는다. TOML, binding, CLI 가 같은 decoder 를 쓴다.
 - `default_space` 상수를 지운다. setup 은 `command` 만 쓴다.
 - 새 Space 는 항상 `Profiled_space` 로 만든다. `profileId` 를 생략하면 운영자가 `isDefault` 를 옮길 때 다른 Profile 에 생긴다(E8).
-- `Profiled_space` 는 같은 이름의 agent Space 가 있으면 이어 연다. 연 뒤 `profileId` 를 읽어 선언과 다르면 거절한다.
+- `Profiled_space` 는 열기 전에 `listTaskSpaces()` 에서 그 이름을 찾는다(E10).
+  이름이 있고 `profileId` 가 선언과 같으면 `profileId` 없이 이름만으로 이어 연다. `profileId` 가 다르면 열지 않고 거절한다.
+  이름이 없을 때만 `profileId` 를 줘서 만든다. 목록을 못 읽으면 열지 않는다. `profileId` 없이 열면 없는 Space 가 그 시점의 `isDefault` Profile 에 생기기 때문이다.
+  연 뒤에도 `profileId` 를 다시 읽어 선언과 다르면 거절한다.
 - Space 를 열기 전에 `listTaskSpaces()` 로 `ownership` 을 읽는다(E1). 번호로 선언한 Space 는 목록을 못 읽으면 열지 않는다.
 - `Claim_operator_space` 만 claim 한다. claim 은 Keeper 가 `take_over` 를 부를 때 한 번 실행한다. worker 를 시작할 때 claim 하지 않는다.
 - claim 한 Space 에는 `finish` 규칙을 따로 두지 않는다. `finish` 는 user 나 unknown 출처의 탭을 닫지 않는다(E4, E9).
@@ -119,13 +122,13 @@ type live_ego = { command : string; space : admission option }
 
 **같은 이름이 두 번 오면**
 
-- 중복을 가르는 키는 Space 이름이다. ego 가 이미 있는 Space 를 이름으로 찾고 Profile 은 보지 않기 때문이다(E8).
+- 중복을 가르는 키는 Space 이름이다. ego 가 이미 있는 Space 를 이름으로 찾기 때문이다(E7, E10).
 - `open_space` 는 runtime 의 Attach 와 Detach 가 잡는 잠금 안에서 "이 이름을 맡은 설치가 있는지 찾고, 없으면 붙인다"를 한 번에 한다.
   잠금은 worker 가 뜨기를 기다리기 전에 놓는다. 예약 표는 없다. 그래서 따로 풀 것도 없다.
   갈아 끼울 설치의 정리를 기다릴 때도 잠금을 놓는다. 정리가 끝나면 잠금을 다시 잡고 그 이름을 처음부터 다시 찾는다.
 - 두 호출이 같은 이름으로 동시에 오면 둘째는 첫째가 붙인 설치를 찾아 같은 시작을 기다린다.
   둘 다 같은 `clientId` 를 받고, 둘째의 답에는 `alreadyOpen: true` 가 붙는다.
-- 같은 이름을 다른 Profile 로 부르면 붙이기 전에 거절한다. Space 는 만든 Profile 에 남는다(E8).
+- 같은 이름을 다른 Profile 로 부르면 붙이기 전에 거절한다. Space 는 만든 Profile 에 남는다(E10).
 - 번호로 맡은 설치(`agent_space_id`, `operator_space_id`)는 runtime 이 그 이름을 모른다.
   그 Space 를 이름으로 열면 연결 둘이 같은 Space 번호를 올린다. host 가 이를 보고 새로 붙인 설치를 뗀 뒤 거절한다.
   번호로 맡은 설치를 이 호출자가 읽지 못하면 그 연결이 목록에 없다. 그래서 host 는 연결 목록과 따로,

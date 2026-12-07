@@ -3,7 +3,7 @@
 // Tests for headless-react/useFocusScope. Verifies the React-side
 // lifecycle wiring (mount → activate, unmount → deactivate, active
 // toggle → re-activate) on top of the unit-tested FocusScope core.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render } from '@testing-library/react'
 import { html } from '../../src/lib/html'
 import { useRef, useEffect } from 'react'

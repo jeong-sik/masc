@@ -298,7 +298,10 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
      call attached is detached by the server. *)
   match confirm () with
   | answer -> answer
-  | exception exn -> (if opened.attached then R.discard_ego_space ~config opened); raise exn in
+  | exception exn ->
+      let backtrace=Printexc.get_raw_backtrace () in
+      (if opened.attached then R.discard_ego_space ~config opened);
+      Printexc.raise_with_backtrace exn backtrace in
   (* Neither a worker's start nor another installation's has a time limit of
      its own. The call is answered within the window a take_over is, the
      control that has a worker open its Space; past it the wait is cancelled,

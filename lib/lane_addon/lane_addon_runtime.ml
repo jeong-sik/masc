@@ -2345,6 +2345,18 @@ let browser_observations ~config ~access = Eio_context.run_on_owner_domain (fun 
         {backend; observation=observation_of_entries (List.filter_map (fun (served,e) ->
           if served=backend && installation_name e=installation then Some e else None) browsers)}) installations)
 
+(* Ends a call that raised [exn]: runs [undo] shielded from the caller's
+   cancellation, then raises [exn] with the backtrace it had. What [undo]
+   raises is logged and goes no further, so it does not replace the exception
+   the caller is owed, a cancellation above all. It is called first in a
+   handler: the backtrace read is that of the last raise. *)
+let raise_after ~undo exn =
+  let backtrace = Printexc.get_raw_backtrace () in
+  (try Eio.Cancel.protect undo with undo_failure ->
+     Log.Misc.error "Lane Add-on: the undo of a call that ended in %s raised %s"
+       (Printexc.to_string exn) (Printexc.to_string undo_failure));
+  Printexc.raise_with_backtrace exn backtrace
+
 (* [abandoned] runs on the owner domain when the work ends in an exception,
    after it has stopped: its wait was cut short, or it returned and its
    caller's cancellation took the answer. A caller on another domain is
@@ -2362,7 +2374,7 @@ let with_tool_call_owner ?(abandoned = fun () -> ()) work =
     | None ->
         match Eio.Fiber.first work (fun () -> raise (Eio.Promise.await cancelled)) with
         | answer -> answer
-        | exception exn -> Eio.Cancel.protect abandoned; raise exn)
+        | exception exn -> raise_after ~undo:abandoned exn)
   with Eio.Cancel.Cancelled _ as exn ->
     ignore (Eio.Promise.try_resolve signal_cancelled exn);
     raise exn
@@ -4352,9 +4364,7 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
      nothing. A caller on another domain may have lost an answer the work
      returned, or be ahead of work that has not stopped yet: the first is
      undone here, the second where the work stops. *)
-  | exception exn ->
-      Eio.Cancel.protect (fun () -> Eio_context.run_on_owner_domain abandoned);
-      raise exn
+  | exception exn -> raise_after ~undo:(fun () -> Eio_context.run_on_owner_domain abandoned) exn
 
 (* Returns once no ego installation is coming up, observing again after a
    failure, or being detached. An
@@ -4420,13 +4430,17 @@ let abandon_ego_space ~config (opened : opened_ego_space) =
           detaches it. The installation is known before the work starts, so
           this does not wait for the work to stop. *)
        | exception exn ->
-           discard_caller_opened ~sw ~config opened.ego_service.instance_id;
-           raise exn)
+           raise_after ~undo:(fun () -> discard_caller_opened ~sw ~config opened.ego_service.instance_id) exn)
 
 let discard_ego_space ~config (opened : opened_ego_space) =
   match Eio_context.get_root_switch_opt () with
   | None -> ()
-  | Some sw -> discard_caller_opened ~sw ~config opened.ego_service.instance_id
+  | Some sw ->
+      (* The caller raises its own exception after this, so one raised here,
+         as when the server's switch is already off, is logged. *)
+      (try discard_caller_opened ~sw ~config opened.ego_service.instance_id with exn ->
+        Log.Misc.error "Lane Add-on instance %s, an ego Space a caller left: its detach was not begun: %s"
+          opened.ego_service.instance_id (Printexc.to_string exn))
 
 let configuration_directory config =
   let resolution = Config_dir_resolver.resolve_for_base_path ~base_path:config.Workspace.base_path in

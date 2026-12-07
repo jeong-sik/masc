@@ -105,8 +105,10 @@ already open answers that connection with `alreadyOpen`. A Space stays in the
 Profile it was made in and shares that Profile's sign-ins, so another Profile
 id does not open it. A name an operator-made Space holds does not open. The
 connection does not survive a server restart; `open_space` with the same name
-reaches the Space again. A name closed with `finish_space` opens again too, on
-a new connection.
+reaches the Space again. A name whose Space `finish_space` closed opens again
+too, on a new connection. A Space finished with Pages kept for the operator,
+or with tabs you did not open left in it, is not closed: it becomes the
+operator's and keeps its name, so that name no longer opens. Choose another.
 
 Ego tab inventory uses native `task.tabs()` without waiting for Page info.
 `dialogObservation = "unobserved"` means the inventory does not establish whether

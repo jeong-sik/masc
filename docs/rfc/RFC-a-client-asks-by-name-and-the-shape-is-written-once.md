@@ -3,7 +3,7 @@ rfc: "a-client-asks-by-name-and-the-shape-is-written-once"
 title: "A Client Asks by Name and the Shape Is Written Once"
 status: Draft
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-08
 author: vincent
 related: ["native-keeper-chat-clients", "agui-1-0-conformance"]
 ---
@@ -230,6 +230,75 @@ Relay 로 옮긴 화면이 지켜야 할 것은 둘이에요.
 - network 함수는 지금 transport 의 인증·CSRF·세션 epoch 처리를 그대로 불러요.
 - `Observed<T>` 의 없음·미보고·stale 구분과 `viewProvenance` 표시는 계약이에요. SSE 알림이 오면 해당 query 를 다시 가져오고, 끊긴 구간(`STREAM_GAP`)은 지금처럼 표시해요. 표현 방법은 3단계 설계에서 정해요.
 
+### 3.7 그래프와 Relay 를 쓰는 규칙
+
+운영자가 정했어요(2026-12-08). Relay 21 공식 문서대로 써요. 전역 id 를 지키고, 화면은 render-as-you-fetch 로 읽고, 스키마는 화면 응답이 아니라 그래프로 설계해요.
+
+**지금 main 이 있는 자리 (`ef80debef31`, 2026-12-08)**
+
+| 본 것 | 값 |
+|---|---|
+| 화면이 query 를 가져오는 곳 | `fetchRelayQuery` 13곳. `fetchQuery` 를 `network-only` 로 감싼 함수예요 |
+| `usePreloadedQuery`·`useQueryLoader`·`loadQuery`·`useFragment`·`usePaginationFragment`·`useMutation` | 0곳 |
+| fragment 를 읽는 방법 | `@inline` 과 `readInlineData`(5파일) |
+| 가져온 값을 드는 곳 | 옛 `resourceCache` 와 signal. Relay store 를 읽는 코드는 없어요 |
+| Relay 응답을 옛 화면 타입으로 옮기는 코드 | `planning-relay.ts` 622줄, `runtime-relay.ts` 175줄 |
+| 스키마 | 객체 타입 78, union 14, enum 20. `Node` 를 구현한 타입은 `Goal`, `McpClient` 둘 |
+| 루트 필드 | 9. `node` 를 뺀 여덟은 REST 응답 하나를 옮긴 snapshot 이에요 |
+| 인자를 받는 필드 | `node(id:)` 하나 |
+| 목록 필드 | 22. connection 은 0 |
+| 다른 객체를 문자열 id 로 가리키는 필드 | `VerificationRun.taskId`, `GoalVerificationReviewRun.goalId`, `McpClient.keeperName` 같은 것 |
+
+지금 방식이 주는 것은 둘이에요. query 가 스키마와 맞는지 `relay-compiler` 가 보고, 응답 타입이 생성돼요. 주지 않는 것도 둘이에요. Relay store 에 쓰인 값을 아무도 읽지 않아서, 전역 id 로 합쳐진 레코드가 화면에 닿지 않아요. 모양을 세 번 적어요. 스키마, query, 그리고 옛 화면 타입과 거기로 옮기는 코드예요.
+
+**그래프 (서버)**
+
+1. 실체는 `Node` 예요. 제 id 로 혼자 다시 찾을 수 있는 것은 `Node` 를 구현하고 `node(id:)` 가 돌려줘요. Task, 검증 실행, Keeper, Keeper 묶음이 여기에 들어요. 측정값·판정·집계처럼 주인 객체 없이는 뜻이 없는 값은 `Node` 가 아니에요.
+2. 같은 실체는 어느 길로 닿아도 같은 타입, 같은 `id` 예요. Goal 에서 닿는 Task 와 검증 실행에서 닿는 Task 가 같은 레코드여야 Relay store 가 하나로 합쳐요. 부모마다 따로 만든 투영 타입(`GoalLinkedTask`)은 그 실체의 타입으로 바꿔요.
+3. 다른 실체는 문자열 id 가 아니라 필드로 가리켜요. `taskId` 옆에 `task` 를 두고 화면은 `task` 를 골라요. 가리킨 것을 읽지 못할 수 있으면 그 필드를 nullable 로 두거나 union 으로 적어요(§3.2). 도메인 id 필드는 남겨요. TUI 와 로그가 써요.
+4. 루트 필드는 화면이 아니라 영역의 입구예요. 화면 하나에 루트 필드 하나를 더하지 않아요. 화면의 query 는 입구 몇 개에서 fragment 를 골라 만들어요. 걸러 읽을 것은 인자로 받아요.
+5. 끝없이 늘어나는 목록은 connection 이에요(`edges`, `node`, `cursor`, `pageInfo`, `first`·`after`). 검증 실행, 기록, 메시지가 그래요. 개수가 정해진 목록(Goal 의 기준, 능력 목록)은 그냥 목록이에요(§3.2).
+6. 쓰기는 mutation 이 바뀐 실체를 `id` 와 함께 돌려줘요. 화면이 다시 묻지 않아도 store 가 바뀌어요.
+
+치르는 값이 둘이에요.
+
+- snapshot 루트는 한 번 계산해 통째로 내주는데, 그래프는 필드마다 resolver 가 불려요. 같은 요청 안에서 같은 계산을 두 번 하지 않게 값을 요청 단위로 들어야 해요(§3.5 의 둘째 줄).
+- 타입을 바꾸면 그 필드를 읽는 query 를 모두 다시 생성해야 해요. Dashboard 는 `relay-compiler --validate` 와 `tsc` 가 빠진 곳을 알려 줘요. TUI 는 `.atd` 로 읽어서 대조 시험이 돌아야 알아요(§3.3). 그래서 새 필드를 먼저 더하고, 읽는 쪽을 옮긴 뒤 옛 필드를 지워요.
+
+**화면 (Dashboard)**
+
+1. 탭 하나에 query 하나예요. 탭을 여는 이벤트(클릭, 주소 변경)가 `loadQuery` 나 `useQueryLoader` 로 가져오기를 시작하고, 탭은 `usePreloadedQuery` 로 읽어요. 그리는 도중에 시작하는 `useLazyLoadQuery` 와 effect 안의 fetch 는 쓰지 않아요. `loadQuery` 는 그리는 중에 부르면 오류를 던져요.
+2. 컴포넌트는 자기가 읽는 필드를 제 fragment 에 적고 `useFragment` 로 읽어요. 부모는 자식의 fragment 를 펼쳐 넣기만 하고 그 필드를 읽지 않아요. `@inline` 과 `readInlineData` 는 그리기 밖의 함수에 값을 넘길 때만 써요.
+3. 가져온 값의 주인은 Relay store 하나예요. 같은 값을 `resourceCache` 나 signal 에 다시 담지 않아요. Relay 타입을 옛 화면 타입으로 옮기는 코드를 새로 쓰지 않아요.
+4. 다시 가져올 때는 `fetchQuery` 로 store 를 고쳐요. SSE 알림과 새로고침 버튼이 그렇게 해요. 보이던 화면을 Suspense 로 가리지 않아요.
+5. `fetchRelayQuery` 는 화면에 그리지 않는 읽기에만 남겨요. 지금의 13곳은 그 탭을 옮길 때 지워요.
+
+치르는 값이 셋이에요.
+
+- 캐시에 없는 탭을 처음 열면 Suspense fallback 이 보여요. 탭을 바꿀 때는 `useTransition` 으로 앞 화면을 남겨 둬요.
+- signal 과 Relay 가 한 화면에 같이 있게 돼요.
+- 화면 시험에 Relay 환경을 넣어 줘야 해요.
+
+**옮길 때 지킬 계약**
+
+§3.6 이 3단계 설계로 미룬 것이에요. 시범 화면에서 정해요.
+
+| 지금 | Relay 위에서 |
+|---|---|
+| 없음·미보고·읽기 실패의 구분(`Observed<T>`) | 스키마의 union 멤버로 갈라요(§3.2). 화면은 `__typename` 으로 갈라 그려요 |
+| 낡았다는 표시와 끊긴 구간(`STREAM_GAP`, `viewProvenance`) | 서버가 주는 값이 아니라 화면의 상태예요. 어디에 둘지 시범에서 정해요 |
+| ETag 재검증 | network 함수가 지금처럼 GET 으로 보내요 |
+| 계정·workspace 가 바뀌면 값을 버림 | 지금처럼 epoch 마다 환경을 새로 만들어요 |
+| 준비 전 503 | transport 가 지금처럼 다뤄요 |
+
+**순서**
+
+1. 이 절을 병합해요. 그 뒤에 여는 이전 PR 은 이 규칙을 따라요. 새 타입은 그래프 규칙 1~5 를, 새 화면 읽기는 화면 규칙 1~3 을 지켜요.
+2. Work 의 Goals 탭 하나를 화면 규칙대로 옮겨요. 위 표의 다섯이 지켜지는지 실제 화면으로 봐요.
+3. 시범에서 잰 것으로 나머지를 정해요. 지운 줄 수, 탭을 열 때 나가는 요청 수, 못 지킨 계약이에요. 스키마는 여러 타입이 가리키는 Task 부터 `Node` 로 바꿔요.
+
+얼마나 빨라지는지는 재지 않았어요. 시범에서 재요.
+
 ## 4. 대안
 
 | 대안 | 고르지 않은 이유 |
@@ -259,6 +328,8 @@ Relay 로 옮긴 화면이 지켜야 할 것은 둘이에요.
 
 2단계는 되돌리기 어려워요. 6단계의 판정이 「멈춤」이어도 Dashboard 는 React 19 에 남아요. 「멈춤」이면 planning 만 GraphQL 이고 나머지는 REST 인 상태도 남아요. planning 을 REST 로 되돌릴지도 6단계가 정해요.
 
+3단계는 `fetchQuery` 로 읽는 모양으로 병합됐어요. §3.7 은 그 뒤에 정한 규칙이에요. 시범 화면 하나로 확인한 뒤 나머지 화면과 스키마를 옮겨요.
+
 1~5단계의 stack 은 PR 본문에 더한 줄 수와 지운 줄 수를 적어요. 6단계가 그 값을 모아요.
 
 `goals` 경로의 pulse·work·tree 읽기와 쓰기(POST)는 그 뒤예요. 쓰기는 같은 도메인의 읽기가 옮겨진 뒤 mutation 으로 옮겨요.
@@ -274,6 +345,9 @@ Relay 로 옮긴 화면이 지켜야 할 것은 둘이에요.
 5. introspection 은 끌 수 없고 깊이·alias 제한이 없어요. 지금은 막지 않아요. 여러 사람이 쓰기 전에 정해요.
 6. TUI 가 query 를 어디에 적을지는 운영자가 보류했어요(2026-12-06). §3.4 는 `.atd` 읽기 타입에서 query 를 생성하는 안이에요. 다른 안은 TUI 도 GraphQL query 를 적고, `.atd` 를 그 query 와 스키마에서 생성하는 것이에요. 그러면 §3.3 의 TUI 대조 시험이 필요 없고, 생성기를 새로 써야 해요. 생성기의 크기는 재지 않았어요. 생성물을 빌드할 때 만들지 커밋할지도 같이 정해요(§3.4). 4단계를 시작하기 전에 정해요.
 7. OCaml 시험 둘(`schema.graphql`, TUI 대조)을 main 최소 빌드에서도 돌릴지 정해야 해요. PR 에서 도는 검사는 아니에요. 돌리면 낡은 `schema.graphql` 과 TUI 쪽 어긋남이 병합 뒤 main 에서 잡혀요. 최소 빌드에는 Node 가 없어서 Relay 생성물은 거기서 못 봐요. 최소 빌드가 그 시험을 링크할 수 있는지는 보지 않았어요. 안 돌리면 release candidate 검증이 첫 자동 검사예요. 1단계 설계에서 정해요.
+8. query 전문 대신 id 로 보낼지 정해야 해요(persisted query). `relay-compiler` 의 `persistConfig` 가 query 마다 id 를 만들고, 생성물에는 query 전문이 남지 않아요. 서버가 id 와 query 의 표를 들어야 해요. 지금은 전문을 GET URL 에 싣고, 7,500자를 넘으면 POST 로 보내요. POST 는 재검증을 타지 않아요.
+9. 알림을 SSE 로 둘지 GraphQL subscription 으로 옮길지 정해야 해요. §3.1 은 SSE 를 그대로 써요. subscription 이면 서버가 바뀐 실체를 실어 보내서 화면이 다시 묻지 않아요. 전송 길은 정하지 않았어요.
+10. `Node` 로 바꿀 실체의 목록과 순서를 정해야 해요. Task, 검증 실행, Keeper, Keeper 묶음이 후보예요. Keeper 는 아직 스키마에 타입이 없어요.
 
 ## 출처
 
@@ -289,3 +363,10 @@ Relay 로 옮긴 화면이 지켜야 할 것은 둘이에요.
 - GitHub API: `andreas/ocaml-graphql-server` 릴리스, `ahrefs/atd` 4.2.0, 이 저장소 ruleset 의 required check 설정
 - 설치된 소스: `graphql` 0.14.0 의 `graphql_schema.ml`, `atdgen-runtime` 4.2.0 의 `json_adapter.ml`
 - `masc.opam.locked` 의 `ppxlib` 0.38.0·`ppx_enumerate` v0.17.0, `opam install graphql_ppx --dry-run`
+
+2026-12-08 확인.
+
+- npm registry: `react-relay` 21.0.1(latest)
+- relay.dev guided-tour: rendering/queries(preloaded query, 그리는 중의 `loadQuery`), refetching/refreshing-queries(`fetchQuery` 로 store 를 고친 뒤 `store-only` 로 읽기), reusing-cached-data(fetch policy, 보존, 낡음), list-data/rendering-connections(`@connection`, `@refetchable` 을 붙일 수 있는 타입)
+- relay.dev tutorial: queries-2(preloaded query 를 권하는 문장), fragments-1(data masking), refetchable-fragments(`Node`, `node`, `useTransition`)
+- relay.dev glossary(`Node`, `@inline`), guides/graphql-server-specification, guides/persisted-queries, guides/client-schema-extensions

@@ -156,8 +156,8 @@ let standalone_lanes_path = "/api/v1/dashboard/standalone-lanes"
 let exact_lane_run_detail_path ~run_id =
   "/api/v1/dashboard/exact-lane-runs/" ^ percent_encode (String.trim run_id)
 
-let verification_runs_path = "/api/v1/dashboard/verification-runs"
-let goal_verification_runs_path = "/api/v1/dashboard/goal-verification-runs"
+let verification_runs_path = Verification_runs_graphql_query.get_path
+let goal_verification_runs_path = Goal_verification_runs_graphql_query.get_path
 
 let keeper_board_attention_quarantines_path ~keeper =
   Printf.sprintf "/api/v1/keepers/%s/board-attention/quarantines"
@@ -7636,91 +7636,66 @@ type verifier_runs_snapshot = {
   runs : verifier_run_row list;
 }
 
-let decode_verifier_run_row ~kind row =
-  let id_key, subj_key =
-    match kind with
-    | `Task -> ("verification_id", "task_id")
-    | `Goal -> ("run_id", "goal_id")
+let verifier_nonblank_opt s =
+  let trimmed = String.trim s in
+  if String.equal trimmed "" then None else Some trimmed
+
+let require_nonblank_verifier_id ~field value =
+  match verifier_nonblank_opt value with
+  | Some s -> Ok s
+  | None -> Error (Printf.sprintf "verifier run %s must not be blank" field)
+
+let first_some_opt primary fallback =
+  match primary with
+  | Some _ as hit -> hit
+  | None -> fallback
+
+let decode_verification_run_graphql
+    (row : Verification_runs_graphql_t.verification_run) =
+  let module T = Verification_runs_graphql_t in
+  let* run_id =
+    require_nonblank_verifier_id ~field:"verificationId" row.T.verification_id
   in
-  let run_id =
-    match optional_nonblank_string row id_key with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> (
-        match optional_nonblank_string row "run_id" with
-        | Ok (Some s) -> s
-        | Ok None | Error _ -> (
-            match optional_nonblank_string row "id" with
-            | Ok (Some s) -> s
-            | Ok None | Error _ -> "run"))
+  let* subject_id =
+    require_nonblank_verifier_id ~field:"taskId" row.T.task_id
   in
-  let subject_id =
-    match optional_nonblank_string row subj_key with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> (
-        match optional_nonblank_string row "subject_id" with
-        | Ok (Some s) -> s
-        | Ok None | Error _ -> "—")
-  in
-  let actor =
-    match optional_nonblank_string row "authority_actor" with
-    | Ok (Some s) -> Some s
-    | Ok None | Error _ -> (
-        match optional_nonblank_string row "actor" with
-        | Ok v -> v
-        | Error _ -> None)
-  in
-  let status =
-    match optional_nonblank_string row "status" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> (
-        match optional_nonblank_string row "kind" with
-        | Ok (Some s) -> s
-        | Ok None | Error _ -> "unknown")
-  in
-  let started_at =
-    match optional_float_field row "started_at" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let elapsed_s =
-    match optional_float_field row "elapsed_s" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let evaluator_runtime =
-    match optional_nonblank_string row "evaluator_runtime" with
-    | Ok (Some s) -> Some s
-    | Ok None | Error _ -> (
-        match optional_nonblank_string row "selected_slot" with
-        | Ok v -> v
-        | Error _ -> None)
-  in
-  let detail =
-    match optional_nonblank_string row "detail" with
-    | Ok (Some s) -> Some s
-    | Ok None | Error _ -> (
-        let eval_reason =
-          match optional_object_field row "evaluated_verdict" with
-          | Ok (Some ev) -> (
-              match optional_nonblank_string ev "reason" with
-              | Ok v -> v
-              | Error _ -> None)
-          | Ok None | Error _ -> None
+  let actor = verifier_nonblank_opt row.T.authority_actor in
+  let started_at = Some row.T.started_at in
+  let status, elapsed_s, evaluator_runtime, detail =
+    match row.T.state with
+    | T.VerificationRunRunning _ ->
+        ("running", None, None, None)
+    | T.VerificationRunCompleted c ->
+        let runtime = Option.bind c.T.evaluator_runtime verifier_nonblank_opt in
+        let status, detail =
+          match c.T.outcome with
+          | T.VerificationOutcomeApproved o ->
+              ("approved", verifier_nonblank_opt o.T.reason)
+          | T.VerificationOutcomeRejected o ->
+              ("rejected", verifier_nonblank_opt o.T.reason)
+          | T.VerificationOutcomeInfrastructureUnavailable o ->
+              ("infrastructure_unavailable", verifier_nonblank_opt o.T.detail)
+          | T.VerificationOutcomeNotReviewed o ->
+              ("not_reviewed", verifier_nonblank_opt o.T.detail)
+          | T.VerificationOutcomeCommitFailed o ->
+              ("commit_failed", verifier_nonblank_opt o.T.detail)
+          | T.VerificationOutcomeExecutionPending o ->
+              ("execution_pending", verifier_nonblank_opt o.T.detail)
+          | T.VerificationOutcomeExecutionRepairRequired o ->
+              ("execution_repair_required", verifier_nonblank_opt o.T.detail)
+          | T.VerificationOutcomeRaised o ->
+              ("raised", verifier_nonblank_opt o.T.detail)
+          | T.VerificationOutcomeReviewCancelled o ->
+              ("review_cancelled", verifier_nonblank_opt o.T.detail)
+          | T.VerificationOutcomeSuperseded o ->
+              ("superseded_by", verifier_nonblank_opt o.T.authority)
         in
-        match eval_reason with
-        | Some _ as v -> v
-        | None -> (
-            match optional_nonblank_string row "reason" with
-            | Ok (Some s) -> Some s
-            | Ok None | Error _ -> (
-                match optional_nonblank_string row "verdict" with
-                | Ok v -> v
-                | Error _ -> None)))
+        (status, Some c.T.elapsed_seconds, runtime, detail)
   in
   Ok
     {
       run_id;
-      kind;
+      kind = `Task;
       subject_id;
       actor;
       status;
@@ -7730,26 +7705,151 @@ let decode_verifier_run_row ~kind row =
       detail;
     }
 
-let decode_verifier_runs_common ~kind json =
-  let* _, body = unwrap_v2_or_raw json in
-  let generated_at =
-    match optional_string_field body "generated_at" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
+let decode_verification_runs json =
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Verification_runs_graphql_t.query_root) =
+    try
+      Ok
+        (Verification_runs_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string normalized))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("verificationRuns GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("verificationRuns GraphQL JSON error: " ^ msg)
   in
-  let* raw = required_list_field body "runs" in
-  let* runs = decode_list "runs" (decode_verifier_run_row ~kind) raw in
-  let count =
-    match optional_int_field body "count" with
-    | Ok (Some n) -> n
-    | Ok None | Error _ -> List.length runs
+  let snap = root.Verification_runs_graphql_t.verification_runs in
+  let* runs =
+    List.fold_left
+      (fun acc row ->
+        let* xs = acc in
+        let* decoded = decode_verification_run_graphql row in
+        Ok (decoded :: xs))
+      (Ok []) snap.Verification_runs_graphql_t.runs
+    |> Result.map List.rev
   in
-  Ok { generated_at; count; runs }
+  Ok
+    {
+      generated_at = snap.Verification_runs_graphql_t.generated_at;
+      count = List.length runs;
+      runs;
+    }
 
-let decode_verification_runs json = decode_verifier_runs_common ~kind:`Task json
+let goal_unavailable_reason_label = function
+  | Goal_verification_runs_graphql_t.MISSING_AFTER_INIT -> "missing_after_init"
+  | Goal_verification_runs_graphql_t.UNREADABLE -> "unreadable"
+  | Goal_verification_runs_graphql_t.NONREGULAR -> "nonregular"
+  | Goal_verification_runs_graphql_t.NOT_JSON -> "not_json"
+  | Goal_verification_runs_graphql_t.SCHEMA_REJECTED -> "schema_rejected"
+
+let decode_goal_verification_row_graphql row =
+  let module T = Goal_verification_runs_graphql_t in
+  match row with
+  | T.GoalVerificationScanSkipped s ->
+      let* run_id =
+        require_nonblank_verifier_id ~field:"runId" s.T.skipped_run_id
+      in
+      let detail =
+        Some (goal_unavailable_reason_label s.T.unavailable.T.unavailable_reason)
+      in
+      Ok
+        {
+          run_id;
+          kind = `Goal;
+          subject_id = "—";
+          actor = None;
+          status = "scan_skipped";
+          started_at = Some s.T.skipped_started_at;
+          elapsed_s = None;
+          evaluator_runtime = None;
+          detail;
+        }
+  | T.GoalVerificationReviewRun r ->
+      let* run_id = require_nonblank_verifier_id ~field:"runId" r.T.run_id in
+      let* subject_id =
+        require_nonblank_verifier_id ~field:"goalId" r.T.goal_id
+      in
+      let actor = verifier_nonblank_opt r.T.authority_actor in
+      let started_at = Some r.T.started_at in
+      let status, elapsed_s, evaluator_runtime, detail =
+        match r.T.state with
+        | T.GoalVerificationRunRunning _ ->
+            ("running", None, None, None)
+        | T.GoalVerificationRunCompleted c ->
+            let runtime =
+              Option.bind c.T.evaluator_runtime verifier_nonblank_opt
+            in
+            let eval_reason =
+              Option.bind c.T.evaluated_verdict (fun ev ->
+                  verifier_nonblank_opt ev.T.verdict_reason)
+            in
+            let status, detail =
+              match c.T.outcome with
+              | T.GoalVerificationOutcomeReviewed _ ->
+                  ("reviewed", eval_reason)
+              | T.GoalVerificationOutcomeCommitted _ ->
+                  ("committed", eval_reason)
+              | T.GoalVerificationOutcomeDeferred o ->
+                  ( "deferred"
+                  , first_some_opt (verifier_nonblank_opt o.T.detail) eval_reason
+                  )
+              | T.GoalVerificationOutcomeRaised o ->
+                  ( "raised"
+                  , first_some_opt (verifier_nonblank_opt o.T.detail) eval_reason
+                  )
+              | T.GoalVerificationOutcomeSuperseded o ->
+                  ( "superseded"
+                  , first_some_opt (verifier_nonblank_opt o.T.detail) eval_reason
+                  )
+              | T.GoalVerificationOutcomeReviewCancelled o ->
+                  ( "review_cancelled"
+                  , first_some_opt (verifier_nonblank_opt o.T.detail) eval_reason
+                  )
+            in
+            (status, Some c.T.elapsed_seconds, runtime, detail)
+      in
+      Ok
+        {
+          run_id;
+          kind = `Goal;
+          subject_id;
+          actor;
+          status;
+          started_at;
+          elapsed_s;
+          evaluator_runtime;
+          detail;
+        }
 
 let decode_goal_verification_runs json =
-  decode_verifier_runs_common ~kind:`Goal json
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Goal_verification_runs_graphql_t.query_root) =
+    try
+      Ok
+        (Goal_verification_runs_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string normalized))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("goalVerificationRuns GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("goalVerificationRuns GraphQL JSON error: " ^ msg)
+  in
+  let snap = root.Goal_verification_runs_graphql_t.goal_verification_runs in
+  let* runs =
+    List.fold_left
+      (fun acc row ->
+        let* xs = acc in
+        let* decoded = decode_goal_verification_row_graphql row in
+        Ok (decoded :: xs))
+      (Ok []) snap.Goal_verification_runs_graphql_t.rows
+    |> Result.map List.rev
+  in
+  Ok
+    {
+      generated_at = snap.Goal_verification_runs_graphql_t.generated_at;
+      count = List.length runs;
+      runs;
+    }
 
 type board_attention_quarantine_item = {
   keeper_name : string;

@@ -9358,12 +9358,42 @@ let test_wave4_layer4_wire_codecs () =
     expect_ok "decode_verification_runs"
       (Wire_runtime.decode_verification_runs
          (parse_json
-            {|{"generated_at":"2026-11-24T00:00:00Z","count":1,
-               "runs":[{"run_id":"vr-1","task_id":"t-1","status":"rejected","detail":"mismatch"}]}|}))
+            {|{"data":{"verificationRuns":{"generatedAt":"2026-11-24T00:00:00Z",
+               "runs":[{"verificationId":"vr-1","taskId":"t-1","authorityActor":"verifier-1",
+                        "startedAt":1700000000.0,
+                        "state":{"__typename":"VerificationRunCompleted",
+                                 "evaluatorRuntime":"judge-rt","elapsedSeconds":1.5,
+                                 "outcome":{"__typename":"VerificationOutcomeRejected","reason":"mismatch"}}}]}}}|}))
   in
   Alcotest.(check int) "verification runs count" 1 vr.count;
+  Alcotest.(check string) "verification run status" "rejected"
+    (List.hd vr.runs).status;
   Alcotest.(check (option string)) "verification run detail" (Some "mismatch")
     (List.hd vr.runs).detail;
+  let gvr =
+    expect_ok "decode_goal_verification_runs"
+      (Wire_runtime.decode_goal_verification_runs
+         (parse_json
+            {|{"data":{"goalVerificationRuns":{"generatedAt":"2026-11-24T00:00:00Z",
+               "rows":[{"__typename":"GoalVerificationReviewRun","runId":"gvr-1","goalId":"g-1",
+                        "authorityActor":"goal-verifier","startedAt":1700000001.0,
+                        "state":{"__typename":"GoalVerificationRunCompleted",
+                                 "evaluatorRuntime":"judge-rt","elapsedSeconds":2.0,
+                                 "evaluatedVerdict":{"reason":"proof verified"},
+                                 "outcome":{"__typename":"GoalVerificationOutcomeCommitted","committed":true}}},
+                       {"__typename":"GoalVerificationScanSkipped","runId":"gvr-skip",
+                        "startedAt":1700000002.0,
+                        "unavailable":{"reason":"SCHEMA_REJECTED"}}]}}}|}))
+  in
+  Alcotest.(check int) "goal verification runs count" 2 gvr.count;
+  Alcotest.(check string) "goal verification review status" "committed"
+    (List.hd gvr.runs).status;
+  Alcotest.(check (option string)) "goal verification review detail"
+    (Some "proof verified") (List.hd gvr.runs).detail;
+  Alcotest.(check string) "goal verification skipped status" "scan_skipped"
+    (List.nth gvr.runs 1).status;
+  Alcotest.(check (option string)) "goal verification skipped detail"
+    (Some "schema_rejected") (List.nth gvr.runs 1).detail;
   let q_snap =
     expect_ok "decode_board_attention_quarantines"
       (Wire_runtime.decode_board_attention_quarantines

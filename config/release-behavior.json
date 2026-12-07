@@ -10,6 +10,7 @@
     "test_goal_verification_agent",
     "test_graphql_api",
     "test_tui_graphql_planning",
+    "test_tui_graphql_verification_runs",
     "test_workspace_memory_ledger",
     "test_librarian_writer",
     "test_librarian_writers",

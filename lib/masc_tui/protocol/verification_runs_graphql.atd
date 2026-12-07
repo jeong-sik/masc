@@ -1,0 +1,70 @@
+(* TUI read model for GraphQL [Query.verificationRuns]
+   (RFC a-client-asks-by-name-and-the-shape-is-written-once §3.4).
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Omits [tools] to stay well within the GET /graphql URL budget.
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [verification_runs_graphql_query.ml] and
+   [verification_runs_graphql_query.mli].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC §3.4). *)
+
+type outcome_reason = {
+  reason : string;
+}
+
+type outcome_detail = {
+  detail : string;
+}
+
+type outcome_superseded = {
+  authority : string;
+}
+
+type verification_outcome = [
+  | VerificationOutcomeApproved <json name="VerificationOutcomeApproved"> of outcome_reason
+  | VerificationOutcomeCommitFailed <json name="VerificationOutcomeCommitFailed"> of outcome_detail
+  | VerificationOutcomeExecutionPending <json name="VerificationOutcomeExecutionPending"> of outcome_detail
+  | VerificationOutcomeExecutionRepairRequired <json name="VerificationOutcomeExecutionRepairRequired"> of outcome_detail
+  | VerificationOutcomeInfrastructureUnavailable <json name="VerificationOutcomeInfrastructureUnavailable"> of outcome_detail
+  | VerificationOutcomeNotReviewed <json name="VerificationOutcomeNotReviewed"> of outcome_detail
+  | VerificationOutcomeRaised <json name="VerificationOutcomeRaised"> of outcome_detail
+  | VerificationOutcomeRejected <json name="VerificationOutcomeRejected"> of outcome_reason
+  | VerificationOutcomeReviewCancelled <json name="VerificationOutcomeReviewCancelled"> of outcome_detail
+  | VerificationOutcomeSuperseded <json name="VerificationOutcomeSuperseded"> of outcome_superseded
+] <ocaml repr="classic">
+
+type verification_run_running = {
+  running : bool;
+}
+
+type verification_run_completed = {
+  outcome : verification_outcome;
+  evaluator_runtime <json name="evaluatorRuntime"> : string nullable;
+  elapsed_seconds <json name="elapsedSeconds"> : float;
+}
+
+type verification_run_state = [
+  | VerificationRunCompleted <json name="VerificationRunCompleted"> of verification_run_completed
+  | VerificationRunRunning <json name="VerificationRunRunning"> of verification_run_running
+] <ocaml repr="classic">
+
+type verification_run = {
+  verification_id <json name="verificationId"> : string;
+  task_id <json name="taskId"> : string;
+  authority_actor <json name="authorityActor"> : string;
+  started_at <json name="startedAt"> : float;
+  state : verification_run_state;
+}
+
+type verification_runs_snapshot = {
+  generated_at <json name="generatedAt"> : string;
+  runs : verification_run list;
+}
+
+type query_root = {
+  verification_runs <json name="verificationRuns"> : verification_runs_snapshot;
+}

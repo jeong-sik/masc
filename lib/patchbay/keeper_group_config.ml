@@ -431,8 +431,6 @@ let scan_dir ~config_root =
         dir_error = None;
       }
 
-let load_all ~config_root = (scan_dir ~config_root).groups
-
 let save_atomic ~config_root (group : t) =
   let trimmed_name = String.trim group.name in
   if String.equal trimmed_name "" then

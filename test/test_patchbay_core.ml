@@ -185,9 +185,6 @@ let test_group_store_and_delete_guard () =
       Alcotest.(check (option string)) "no dir error" None scan.dir_error;
       Alcotest.(check int) "1 valid group" 1 (List.length scan.groups);
       Alcotest.(check int) "1 invalid filename" 1 (List.length scan.invalid_files);
-      Alcotest.(check int)
-        "load_all matches scan" 1
-        (List.length (Keeper_group_config.load_all ~config_root));
       (match
          Keeper_group_config.delete_group ~config_root
            ~referenced_by:[ "bob"; "alice"; "bob" ]
@@ -482,6 +479,17 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
     (Patchbay_signal.out_port_matches_fact
        (Patchbay_signal.Out_addon_action_completed "other")
        f_act);
+  Alcotest.(check bool)
+    "Out_trigger_all rejects Patch_stalled" false
+    (Patchbay_signal.out_port_matches_fact Patchbay_signal.Out_trigger_all
+       Patchbay_signal.Patch_stalled);
+  Alcotest.(check bool)
+    "Out_stalled matches Patch_stalled" true
+    (Patchbay_signal.out_port_matches_fact Patchbay_signal.Out_stalled
+       Patchbay_signal.Patch_stalled);
+  Alcotest.(check bool)
+    "Out_trigger_all matches non-stall fact" true
+    (Patchbay_signal.out_port_matches_fact Patchbay_signal.Out_trigger_all f_ok);
   let tool_filter = Patchbay_signal.Filter_tool_name "masc_transition" in
   Alcotest.(check bool)
     "Filter_tool_name matches Tool_called" true
@@ -500,21 +508,51 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
     (Patchbay_signal.filter_matches_envelope
        (Patchbay_signal.Filter_tool_name "other_tool")
        (mk_env tool f_ok));
-  (* Valid graph including feedback cycle passing through async Mod_addon boundary *)
+  (* Turnless addon -> gate -> addon cycle is statically rejected *)
   let utilities : (string * Patchbay_signal.utility_spec) list =
     [ ("g1", `Gate Patchbay_signal.Gate_approval_clear) ]
   in
+  let turnless_addon_cables =
+    [
+      make_cable ~id:"addon-to-gate" ~from_owner:pub
+        ~from_port:(Patchbay_signal.Out_addon_action_completed "publish_card")
+        ~to_target:(Patchbay_signal.Mod_utility "g1")
+        ~to_port:Patchbay_signal.In_utility_trigger ();
+      make_cable ~id:"gate-back-to-addon"
+        ~from_owner:(Patchbay_signal.Mod_utility "g1")
+        ~from_port:Patchbay_signal.Out_utility_fire ~to_target:pub
+        ~to_port:(Patchbay_signal.In_addon_act "publish_card") ();
+    ]
+  in
+  (match
+     Patchbay_signal.validate_graph ~utilities ~cables:turnless_addon_cables
+   with
+  | Ok () -> Alcotest.fail "expected turnless addon -> gate -> addon cycle to fail"
+  | Error errs ->
+      Alcotest.(check bool)
+        "reports Turnless_addon_cycle" true
+        (List.exists
+           (function
+             | Patchbay_signal.Turnless_addon_cycle _ -> true
+             | _ -> false)
+           errs));
+  (* Valid graph: addon -> group -> gate -> addon traverses turn-bearing group *)
   let valid_cables =
     [
       make_cable ~id:"tool-refresh" ~from_owner:tool
         ~from_port:Patchbay_signal.Out_tool_succeeded ~to_target:wkbl
-        ~to_port:Patchbay_signal.In_addon_refresh ();
+        ~to_port:Patchbay_signal.In_addon_refresh ~filter:tool_filter ();
       make_cable ~id:"tool-failed-all" ~from_owner:tool
         ~from_port:Patchbay_signal.Out_tool_failed
         ~to_target:(Patchbay_signal.Mod_group reviewers)
         ~to_port:Patchbay_signal.In_group_dispatch_one ();
-      make_cable ~id:"addon-to-gate" ~from_owner:pub
+      make_cable ~id:"addon-to-group" ~from_owner:pub
         ~from_port:(Patchbay_signal.Out_addon_action_completed "publish_card")
+        ~to_target:(Patchbay_signal.Mod_group reviewers)
+        ~to_port:Patchbay_signal.In_group_dispatch_one ();
+      make_cable ~id:"group-to-gate"
+        ~from_owner:(Patchbay_signal.Mod_group reviewers)
+        ~from_port:Patchbay_signal.Out_turn_closed
         ~to_target:(Patchbay_signal.Mod_utility "g1")
         ~to_port:Patchbay_signal.In_utility_trigger ();
       make_cable ~id:"gate-back-to-addon"
@@ -530,7 +568,7 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
         errs |> List.map Patchbay_signal.validation_error_to_string
         |> String.concat "; "
       in
-      Alcotest.failf "expected tool + addon async cycle valid, got: %s" msg);
+      Alcotest.failf "expected addon -> group -> gate -> addon cycle valid, got: %s" msg);
   (* Invalid cases: blank tool, bad tool out port, tool as target, blank addon action_id, bad addon in port *)
   let invalid_cables =
     [
@@ -568,6 +606,10 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
         ~from_port:Patchbay_signal.Out_verdict_approved
         ~to_target:(Patchbay_signal.Mod_keeper "alice")
         ~to_port:Patchbay_signal.In_keeper_inbox ();
+      make_cable ~id:"conflicting-tool-filter" ~from_owner:tool
+        ~from_port:Patchbay_signal.Out_tool_succeeded ~to_target:wkbl
+        ~to_port:Patchbay_signal.In_addon_refresh
+        ~filter:(Patchbay_signal.Filter_tool_name "other_tool") ();
     ]
   in
   (match Patchbay_signal.validate_graph ~utilities:[] ~cables:invalid_cables with
@@ -635,6 +677,17 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
         (has (function
           | Patchbay_signal.Incompatible_module_port
               { cable_id = "bad-domain-port"; _ } ->
+              true
+          | _ -> false));
+      Alcotest.(check bool)
+        "conflicting tool filter rejected" true
+        (has (function
+          | Patchbay_signal.Conflicting_tool_filter
+              {
+                cable_id = "conflicting-tool-filter";
+                source_tool = "masc_transition";
+                filter_tool = "other_tool";
+              } ->
               true
           | _ -> false)));
   (* Goal-scoped filter allowed on Out_task_submitted and Out_artifact_published *)

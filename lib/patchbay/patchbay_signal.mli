@@ -201,8 +201,10 @@ val produced_ref_kinds : out_port -> payload_ref_kind list
 val required_ref_kinds : in_port -> payload_ref_kind list
 
 val out_port_matches_fact : out_port -> trigger_fact -> bool
-(** Match an incoming [trigger_fact] against an [out_port]. [Out_utility_fire]
-    matches [Barrier_released]; [Gate] utilities are forwarded internally by
+(** Match an incoming [trigger_fact] against an [out_port]. [Out_trigger_all]
+    matches every non-stall fact and returns [false] for [Patch_stalled], which
+    matches [Out_stalled] exclusively. [Out_utility_fire] matches
+    [Barrier_released]; [Gate] utilities are forwarded internally by
     [Patchbay_engine] via {!equal_out_port} without rewriting [fact]. *)
 val filter_matches_envelope : cable_filter -> trigger_envelope -> bool
 val envelope_revision_digest : trigger_envelope -> string
@@ -237,6 +239,12 @@ type validation_error =
       produced : payload_ref_kind list;
     }
   | Combinational_utility_cycle of string list
+  | Turnless_addon_cycle of string list
+  | Conflicting_tool_filter of {
+      cable_id : string;
+      source_tool : string;
+      filter_tool : string;
+    }
 
 val validation_error_to_string : validation_error -> string
 
@@ -245,7 +253,9 @@ val validate_graph :
   cables:cable list ->
   (unit, validation_error list) result
 (** Validate utility declarations, jack/module compatibility, quorum bounds,
-    slot/branch references, guaranteed-disjoint payload ref requirements, and
-    absence of 0-delay combinational [Utility -> ... -> Utility] cycles.
-    Feedback cycles passing through [Mod_keeper], [Mod_group], or [Mod_addon]
-    are allowed. *)
+    slot/branch references, guaranteed-disjoint payload ref requirements,
+    [Mod_tool] vs [Filter_tool_name] consistency, absence of 0-delay
+    combinational [Utility -> ... -> Utility] cycles, and absence of turnless
+    cycles composed solely of [Mod_addon] and/or [Mod_utility]. Every feedback
+    cycle must traverse at least one turn-bearing actor ([Mod_keeper] or
+    [Mod_group]). *)

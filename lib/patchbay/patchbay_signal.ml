@@ -498,7 +498,15 @@ let required_ref_kinds = function
 
 let out_port_matches_fact port fact =
   match port with
-  | Out_trigger_all -> true
+  | Out_trigger_all -> (
+      match fact with
+      | Patch_stalled -> false
+      | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
+      | Turn_closed | Task_submitted | Task_transitioned _
+      | Goal_phase_changed _ | Verification_verdict _ | Artifact_published
+      | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle
+      | Barrier_released | Quorum_settled ->
+          true)
   | Out_switch_branch _ -> false
   | Out_task_submitted -> (
       match fact with
@@ -697,6 +705,12 @@ type validation_error =
       produced : payload_ref_kind list;
     }
   | Combinational_utility_cycle of string list
+  | Turnless_addon_cycle of string list
+  | Conflicting_tool_filter of {
+      cable_id : string;
+      source_tool : string;
+      filter_tool : string;
+    }
 
 let validation_error_to_string = function
   | Empty_cable_id -> "cable id must not be empty"
@@ -739,6 +753,14 @@ let validation_error_to_string = function
   | Combinational_utility_cycle path ->
       Printf.sprintf "0-delay combinational utility cycle detected: %s"
         (String.concat " -> " path)
+  | Turnless_addon_cycle path ->
+      Printf.sprintf
+        "turnless add-on cycle detected (must traverse a keeper or group): %s"
+        (String.concat " -> " path)
+  | Conflicting_tool_filter { cable_id; source_tool; filter_tool } ->
+      Printf.sprintf
+        "cable '%s' originates at tool '%s' but filters for tool '%s'"
+        cable_id source_tool filter_tool
 
 let is_blank s = String.equal (String.trim s) ""
 
@@ -763,26 +785,71 @@ type visit_color =
   | Gray
   | Black
 
-let detect_utility_cycles ~utility_ids ~edges =
-  let color : (string, visit_color) Hashtbl.t =
-    Hashtbl.create (List.length utility_ids + 1)
+type cycle_node =
+  | Utility_node of string
+  | Addon_node of { run_id : string; installation_id : string }
+
+let compare_cycle_node a b =
+  match (a, b) with
+  | Utility_node x, Utility_node y -> String.compare x y
+  | Utility_node _, Addon_node _ -> -1
+  | Addon_node _, Utility_node _ -> 1
+  | ( Addon_node { run_id = r1; installation_id = i1 },
+      Addon_node { run_id = r2; installation_id = i2 } ) ->
+      let c = String.compare r1 r2 in
+      if c <> 0 then c else String.compare i1 i2
+
+let equal_cycle_node a b = compare_cycle_node a b = 0
+
+let cycle_node_label ~with_utility_prefix = function
+  | Utility_node id -> if with_utility_prefix then "utility:" ^ id else id
+  | Addon_node { run_id; installation_id } ->
+      Printf.sprintf "addon:%s/%s" run_id installation_id
+
+let cycle_node_of_addr ~util_tbl = function
+  | Mod_utility uid ->
+      if Hashtbl.mem util_tbl uid then Some (Utility_node uid) else None
+  | Mod_addon { run_id; installation_id } ->
+      if (not (is_blank run_id)) && not (is_blank installation_id) then
+        Some (Addon_node { run_id; installation_id })
+      else
+        None
+  | Mod_keeper _ | Mod_group _ | Mod_tool _ | Mod_domain _ -> None
+
+let detect_turnless_cycles ~nodes ~edges =
+  let sorted_nodes = List.sort_uniq compare_cycle_node nodes in
+  let color : (cycle_node, visit_color) Hashtbl.t =
+    Hashtbl.create (List.length sorted_nodes + 1)
   in
-  List.iter (fun id -> Hashtbl.replace color id White) utility_ids;
-  let sorted_ids = List.sort String.compare utility_ids in
+  List.iter (fun node -> Hashtbl.replace color node White) sorted_nodes;
   let rec extract_cycle target acc = function
     | [] -> List.rev (target :: acc)
     | node :: rest ->
-        if String.equal node target then
+        if equal_cycle_node node target then
           target :: acc
         else
           extract_cycle target (node :: acc) rest
+  in
+  let classify_cycle cycle =
+    let has_addon =
+      List.exists
+        (function Addon_node _ -> true | Utility_node _ -> false)
+        cycle
+    in
+    let labels =
+      List.map (cycle_node_label ~with_utility_prefix:has_addon) cycle
+    in
+    if has_addon then
+      Turnless_addon_cycle labels
+    else
+      Combinational_utility_cycle labels
   in
   let rec dfs stack node =
     Hashtbl.replace color node Gray;
     let neighbors =
       match Hashtbl.find_opt edges node with
       | None -> []
-      | Some ns -> List.sort_uniq String.compare ns
+      | Some ns -> List.sort_uniq compare_cycle_node ns
     in
     let rec check_neighbors = function
       | [] ->
@@ -793,25 +860,28 @@ let detect_utility_cycles ~utility_ids ~edges =
           | None | Some Black -> check_neighbors rest
           | Some Gray ->
               let cycle = extract_cycle next [ next ] stack in
-              [ Combinational_utility_cycle cycle ]
+              Hashtbl.replace color node Black;
+              [ classify_cycle cycle ]
           | Some White -> (
               match dfs (next :: stack) next with
               | [] -> check_neighbors rest
-              | found -> found))
+              | found ->
+                  Hashtbl.replace color node Black;
+                  found))
     in
     check_neighbors neighbors
   in
   let rec scan = function
     | [] -> []
-    | id :: rest -> (
-        match Hashtbl.find_opt color id with
+    | node :: rest -> (
+        match Hashtbl.find_opt color node with
         | Some White -> (
-            match dfs [ id ] id with
+            match dfs [ node ] node with
             | [] -> scan rest
             | found -> found)
         | Some Gray | Some Black | None -> scan rest)
   in
-  scan sorted_ids
+  scan sorted_nodes
 
 let validate_module_addr ~cable_id ~side addr =
   match addr with
@@ -1203,13 +1273,33 @@ let validate_payload_refs (cable : cable) =
              { cable_id = cable.id; required = req; produced }))
     required
 
+let validate_tool_filter (cable : cable) =
+  match (cable.from_jack.owner, cable.filter) with
+  | Mod_tool source_tool, Filter_tool_name filter_tool ->
+      if
+        (not (is_blank source_tool))
+        && not (String.equal source_tool filter_tool)
+      then
+        [
+          Conflicting_tool_filter
+            { cable_id = cable.id; source_tool; filter_tool };
+        ]
+      else
+        []
+  | ( Mod_tool _,
+      (Filter_any | Filter_verdict _ | Filter_goal_id _ | Filter_has_ref _) )
+  | ( ( Mod_keeper _ | Mod_group _ | Mod_addon _ | Mod_domain _ | Mod_utility _
+      ),
+      ( Filter_any | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _
+      | Filter_has_ref _ ) ) ->
+      []
+
 let validate_graph ~utilities ~cables =
   let errors = ref [] in
   let add_errs es = errors := List.rev_append es !errors in
   let util_tbl : (string, utility_spec) Hashtbl.t =
     Hashtbl.create (List.length utilities + 1)
   in
-  let util_ids = ref [] in
   List.iter
     (fun (uid, spec) ->
       if is_blank uid then
@@ -1218,7 +1308,6 @@ let validate_graph ~utilities ~cables =
         add_errs [ Duplicate_utility_id uid ]
       else (
         Hashtbl.replace util_tbl uid spec;
-        util_ids := uid :: !util_ids;
         match spec with
         | `Join slots -> (
             match check_unique_non_blank slots with
@@ -1237,8 +1326,9 @@ let validate_graph ~utilities ~cables =
   let seen_cables : (string, unit) Hashtbl.t =
     Hashtbl.create (List.length cables + 1)
   in
-  let util_edges : (string, string list) Hashtbl.t =
-    Hashtbl.create (List.length utilities + 1)
+  let cycle_nodes = ref [] in
+  let cycle_edges : (cycle_node, cycle_node list) Hashtbl.t =
+    Hashtbl.create (List.length utilities + List.length cables + 1)
   in
   List.iter
     (fun (cable : cable) ->
@@ -1251,23 +1341,20 @@ let validate_graph ~utilities ~cables =
       add_errs (validate_out_jack ~cable_id:cable.id ~util_tbl cable.from_jack);
       add_errs (validate_in_jack ~cable_id:cable.id ~util_tbl cable.to_jack);
       add_errs (validate_payload_refs cable);
-      match (cable.from_jack.owner, cable.to_jack.target) with
-      | Mod_utility src, Mod_utility dst ->
-          if Hashtbl.mem util_tbl src && Hashtbl.mem util_tbl dst then
-            let prev =
-              Option.value (Hashtbl.find_opt util_edges src) ~default:[]
-            in
-            Hashtbl.replace util_edges src (dst :: prev)
-      | ( Mod_utility _,
-          (Mod_keeper _ | Mod_group _ | Mod_addon _ | Mod_tool _ | Mod_domain _)
-        )
-      | ( ( Mod_keeper _ | Mod_group _ | Mod_addon _ | Mod_tool _
-          | Mod_domain _ ),
-          ( Mod_keeper _ | Mod_group _ | Mod_addon _ | Mod_tool _ | Mod_domain _
-          | Mod_utility _ ) ) ->
-          ())
+      add_errs (validate_tool_filter cable);
+      match
+        ( cycle_node_of_addr ~util_tbl cable.from_jack.owner,
+          cycle_node_of_addr ~util_tbl cable.to_jack.target )
+      with
+      | Some src, Some dst ->
+          cycle_nodes := src :: dst :: !cycle_nodes;
+          let prev =
+            Option.value (Hashtbl.find_opt cycle_edges src) ~default:[]
+          in
+          Hashtbl.replace cycle_edges src (dst :: prev)
+      | Some _, None | None, Some _ | None, None -> ())
     cables;
-  add_errs (detect_utility_cycles ~utility_ids:!util_ids ~edges:util_edges);
+  add_errs (detect_turnless_cycles ~nodes:!cycle_nodes ~edges:cycle_edges);
   match List.rev !errors with
   | [] -> Ok ()
   | errs -> Error errs

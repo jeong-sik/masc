@@ -75,9 +75,6 @@ val scan_dir : config_root:string -> directory_scan
     lexicographically). A missing directory reports empty lists and
     [dir_error = None]. *)
 
-val load_all : config_root:string -> (id * (t, read_error) result) list
-(** Convenience projection returning [(scan_dir ~config_root).groups]. *)
-
 val save_atomic : config_root:string -> t -> (unit, string) result
 (** Validate non-blank [name] and unique non-blank [goals], ensure
     [<config_root>/groups] exists, and write via [Fs_compat.save_file_atomic]. *)

@@ -10,8 +10,8 @@
  * - Density (`compact | normal | comfortable`), Chat Layout (`cozy | compact`), Chat Measure (`standard | wide`)
  */
 
-import { html } from 'htm/preact'
-import type { VNode } from 'preact'
+import { html } from '../../lib/html'
+import type { ReactElement, SyntheticEvent } from 'react'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
 import {
   CHAT_MEASURE_MAP,
@@ -105,7 +105,7 @@ const ACCENT_SWATCHES: readonly {
   { id: 'iris', label: 'Iris', color: 'oklch(0.735 0.140 292)' },
 ]
 
-export function AppearancePanel(): VNode {
+export function AppearancePanel(): ReactElement {
   const prefs = userPrefs.value
   const effectivePreset = concreteTheme.value
 
@@ -115,14 +115,14 @@ export function AppearancePanel(): VNode {
 
   return html`
     <section
-      class="wka-card up-panel"
+      className="wka-card up-panel"
       data-testid="settings-appearance-panel"
       aria-label="화면 테마, 타이포그래피 및 밀도 설정"
     >
-      <div class="up-header">
-        <div class="up-header-meta">
-          <h3 class="up-title">화면 테마 · 타이포그래피 · 밀도 (OKLCH SSOT)</h3>
-          <p class="up-subtitle mono">
+      <div className="up-header">
+        <div className="up-header-meta">
+          <h3 className="up-title">화면 테마 · 타이포그래피 · 밀도 (OKLCH SSOT)</h3>
+          <p className="up-subtitle mono">
             preset=${prefs.theme === 'system' ? `system→${effectivePreset}` : prefs.theme}
             · accent=${prefs.accent}
             · contrast=${prefs.contrast}
@@ -133,7 +133,7 @@ export function AppearancePanel(): VNode {
         </div>
         <button
           type="button"
-          class="btn-ghost"
+          className="btn-ghost"
           data-testid="appearance-reset-btn"
           onClick=${handleReset}
         >
@@ -143,7 +143,7 @@ export function AppearancePanel(): VNode {
 
       <!-- Live Interactive Preview Card -->
       <div
-        class="up-preview-card"
+        className="up-preview-card"
         data-testid="appearance-live-preview"
         aria-label="실시간 화면 미리보기"
         style=${{
@@ -154,54 +154,54 @@ export function AppearancePanel(): VNode {
           '--chat-measure': CHAT_MEASURE_MAP[prefs.chatMeasure],
         }}
       >
-        <div class="up-preview-head">
+        <div className="up-preview-head">
           <span>실시간 미리보기 (Live Preview)</span>
-          <span class="mono">
+          <span className="mono">
             chat ${prefs.chatFontSize}px · code ${prefs.codeFontSize}px · ${prefs.chatLayout} · ${CHAT_MEASURE_MAP[prefs.chatMeasure]}
           </span>
         </div>
-        <div class="up-preview-stream" data-layout=${prefs.chatLayout}>
-          <div class="up-preview-msg">
-            <div class="up-preview-avatar" aria-hidden="true">K</div>
-            <div class="up-preview-body">
-              <div class="up-preview-author">
+        <div className="up-preview-stream" data-layout=${prefs.chatLayout}>
+          <div className="up-preview-msg">
+            <div className="up-preview-avatar" aria-hidden="true">K</div>
+            <div className="up-preview-body">
+              <div className="up-preview-author">
                 <span>keeper-atlas</span>
-                <span class="mono up-preview-ts">방금 전</span>
+                <span className="mono up-preview-ts">방금 전</span>
               </div>
-              <p class="up-preview-text">
+              <p className="up-preview-text">
                 테마 팔레트·글꼴 크기·밀도 변경이 채팅과 코드 블록에 즉시 반영됩니다.
               </p>
-              <span class="up-preview-chip mono">tool: git_diff · 12ms</span>
-              <pre class="up-preview-code"><code>const scale = userPrefs.value.uiScale // ${prefs.uiScale.toFixed(2)}x</code></pre>
+              <span className="up-preview-chip mono">tool: git_diff · 12ms</span>
+              <pre className="up-preview-code"><code>const scale = userPrefs.value.uiScale // ${prefs.uiScale.toFixed(2)}x</code></pre>
             </div>
           </div>
         </div>
       </div>
 
       <!-- Theme Palettes -->
-      <div class="up-section">
-        <div class="up-section-title">
+      <div className="up-section">
+        <div className="up-section-title">
           <span>색상 테마 팔레트</span>
-          <span class="mono up-section-meta">5 OKLCH + System</span>
+          <span className="mono up-section-meta">5 OKLCH + System</span>
         </div>
-        <div class="up-theme-grid" role="group" aria-label="색상 테마 선택">
+        <div className="up-theme-grid" role="group" aria-label="색상 테마 선택">
           ${THEME_SWATCHES.map((swatch) => {
             const active = prefs.theme === swatch.id
             return html`
               <button
                 key=${swatch.id}
                 type="button"
-                class=${`up-theme-swatch${active ? ' is-active' : ''}`}
+                className=${`up-theme-swatch${active ? ' is-active' : ''}`}
                 data-theme-option=${swatch.id}
                 aria-pressed=${active}
                 onClick=${() => handleSelectTheme(swatch.id)}
               >
-                <span class="up-swatch-preview" style=${{ background: swatch.bg }} aria-hidden="true">
-                  <span class="up-swatch-bar" style=${{ background: swatch.bar }} />
-                  <span class="up-swatch-bar up-swatch-bar--short" style=${{ background: swatch.accent }} />
+                <span className="up-swatch-preview" style=${{ background: swatch.bg }} aria-hidden="true">
+                  <span className="up-swatch-bar" style=${{ background: swatch.bar }} />
+                  <span className="up-swatch-bar up-swatch-bar--short" style=${{ background: swatch.accent }} />
                 </span>
-                <span class="up-swatch-label">${swatch.label}</span>
-                <span class="up-swatch-desc">${swatch.desc}</span>
+                <span className="up-swatch-label">${swatch.label}</span>
+                <span className="up-swatch-desc">${swatch.desc}</span>
               </button>
             `
           })}
@@ -209,23 +209,23 @@ export function AppearancePanel(): VNode {
       </div>
 
       <!-- Accent Colors -->
-      <div class="up-section">
-        <div class="up-section-title">
+      <div className="up-section">
+        <div className="up-section-title">
           <span>강조색 (Accent)</span>
         </div>
-        <div class="up-accent-row" role="group" aria-label="강조색 선택">
+        <div className="up-accent-row" role="group" aria-label="강조색 선택">
           ${ACCENT_SWATCHES.map((accent) => {
             const active = prefs.accent === accent.id
             return html`
               <button
                 key=${accent.id}
                 type="button"
-                class=${`up-accent-chip${active ? ' is-active' : ''}`}
+                className=${`up-accent-chip${active ? ' is-active' : ''}`}
                 data-accent-option=${accent.id}
                 aria-pressed=${active}
                 onClick=${() => updateUserPrefs({ accent: accent.id })}
               >
-                <span class="up-accent-dot" style=${{ background: accent.color }} aria-hidden="true" />
+                <span className="up-accent-dot" style=${{ background: accent.color }} aria-hidden="true" />
                 <span>${accent.label}</span>
               </button>
             `
@@ -234,63 +234,63 @@ export function AppearancePanel(): VNode {
       </div>
 
       <!-- Typography & Scale Sliders -->
-      <div class="up-section">
-        <div class="up-section-title">
+      <div className="up-section">
+        <div className="up-section-title">
           <span>글꼴 크기 및 UI 배율</span>
         </div>
-        <div class="up-slider-list">
-          <label class="up-slider-row">
-            <div class="up-slider-head">
+        <div className="up-slider-list">
+          <label className="up-slider-row">
+            <div className="up-slider-head">
               <span>전체 UI 배율 (UI Scale)</span>
-              <span class="up-slider-value" data-testid="ui-scale-value">${Math.round(prefs.uiScale * 100)}%</span>
+              <span className="up-slider-value" data-testid="ui-scale-value">${Math.round(prefs.uiScale * 100)}%</span>
             </div>
             <input
               type="range"
-              class="up-range"
+              className="up-range"
               aria-label="전체 UI 배율"
               min=${USER_PREFS_LIMITS.uiScale.min}
               max=${USER_PREFS_LIMITS.uiScale.max}
               step=${USER_PREFS_LIMITS.uiScale.step}
               value=${prefs.uiScale}
-              onInput=${(e: Event) => {
+              onInput=${(e: SyntheticEvent) => {
                 updateUserPrefs({ uiScale: Number((e.currentTarget as HTMLInputElement).value) })
               }}
             />
           </label>
 
-          <label class="up-slider-row">
-            <div class="up-slider-head">
+          <label className="up-slider-row">
+            <div className="up-slider-head">
               <span>채팅 본문 글꼴 크기 (Chat Font)</span>
-              <span class="up-slider-value" data-testid="chat-font-value">${prefs.chatFontSize}px</span>
+              <span className="up-slider-value" data-testid="chat-font-value">${prefs.chatFontSize}px</span>
             </div>
             <input
               type="range"
-              class="up-range"
+              className="up-range"
               aria-label="채팅 본문 글꼴 크기"
               min=${USER_PREFS_LIMITS.chatFontSize.min}
               max=${USER_PREFS_LIMITS.chatFontSize.max}
               step=${USER_PREFS_LIMITS.chatFontSize.step}
               value=${prefs.chatFontSize}
-              onInput=${(e: Event) => {
+              onInput=${(e: SyntheticEvent) => {
                 updateUserPrefs({ chatFontSize: Number((e.currentTarget as HTMLInputElement).value) })
               }}
             />
           </label>
 
-          <label class="up-slider-row">
-            <div class="up-slider-head">
+          <label className="up-slider-row">
+            <div className="up-slider-head">
               <span>코드 블록 글꼴 크기 (Code Font)</span>
-              <span class="up-slider-value" data-testid="code-font-value">${prefs.codeFontSize}px</span>
+              <span className="up-slider-value" data-testid="code-font-value">${prefs.codeFontSize}px</span>
             </div>
             <input
               type="range"
-              class="up-range"
+              className="up-range"
               aria-label="코드 블록 글꼴 크기"
               min=${USER_PREFS_LIMITS.codeFontSize.min}
               max=${USER_PREFS_LIMITS.codeFontSize.max}
               step=${USER_PREFS_LIMITS.codeFontSize.step}
               value=${prefs.codeFontSize}
-              onInput=${(e: Event) => {
+              onInput=${(e: SyntheticEvent) => {
                 updateUserPrefs({ codeFontSize: Number((e.currentTarget as HTMLInputElement).value) })
               }}
             />
@@ -299,15 +299,15 @@ export function AppearancePanel(): VNode {
       </div>
 
       <!-- Font Family -->
-      <div class="up-grid-2">
-        <div class="up-section">
-          <div class="up-section-title"><span>UI 글꼴 (Font Family)</span></div>
-          <div class="ap-viewseg" role="group" aria-label="UI 글꼴 선택">
+      <div className="up-grid-2">
+        <div className="up-section">
+          <div className="up-section-title"><span>UI 글꼴 (Font Family)</span></div>
+          <div className="ap-viewseg" role="group" aria-label="UI 글꼴 선택">
             ${(['system', 'mono', 'serif'] as readonly UiFontPref[]).map((f) => html`
               <button
                 key=${f}
                 type="button"
-                class=${`ap-viewbtn ${prefs.uiFont === f ? 'on' : ''}`}
+                className=${`ap-viewbtn ${prefs.uiFont === f ? 'on' : ''}`}
                 data-ui-font-option=${f}
                 aria-pressed=${prefs.uiFont === f}
                 onClick=${() => updateUserPrefs({ uiFont: f })}
@@ -318,14 +318,14 @@ export function AppearancePanel(): VNode {
           </div>
         </div>
 
-        <div class="up-section">
-          <div class="up-section-title"><span>코드 글꼴 (Code Font)</span></div>
-          <div class="ap-viewseg" role="group" aria-label="코드 글꼴 선택">
+        <div className="up-section">
+          <div className="up-section-title"><span>코드 글꼴 (Code Font)</span></div>
+          <div className="ap-viewseg" role="group" aria-label="코드 글꼴 선택">
             ${(['mono', 'sans'] as readonly CodeFontPref[]).map((f) => html`
               <button
                 key=${f}
                 type="button"
-                class=${`ap-viewbtn ${prefs.codeFont === f ? 'on' : ''}`}
+                className=${`ap-viewbtn ${prefs.codeFont === f ? 'on' : ''}`}
                 data-code-font-option=${f}
                 aria-pressed=${prefs.codeFont === f}
                 onClick=${() => updateUserPrefs({ codeFont: f })}
@@ -338,15 +338,15 @@ export function AppearancePanel(): VNode {
       </div>
 
       <!-- Density, Chat Layout, Measure, Contrast, Reduce Motion -->
-      <div class="up-grid-2">
-        <div class="up-section">
-          <div class="up-section-title"><span>UI 밀도 (Density)</span></div>
-          <div class="ap-viewseg" role="group" aria-label="UI 밀도 선택">
+      <div className="up-grid-2">
+        <div className="up-section">
+          <div className="up-section-title"><span>UI 밀도 (Density)</span></div>
+          <div className="ap-viewseg" role="group" aria-label="UI 밀도 선택">
             ${(['compact', 'normal', 'comfortable'] as readonly DensityPref[]).map((d) => html`
               <button
                 key=${d}
                 type="button"
-                class=${`ap-viewbtn ${prefs.density === d ? 'on' : ''}`}
+                className=${`ap-viewbtn ${prefs.density === d ? 'on' : ''}`}
                 data-density-option=${d}
                 aria-pressed=${prefs.density === d}
                 onClick=${() => updateUserPrefs({ density: d })}
@@ -357,15 +357,15 @@ export function AppearancePanel(): VNode {
           </div>
         </div>
 
-        <div class="up-section">
-          <div class="up-section-title"><span>채팅 레이아웃 & 읽기 폭</span></div>
-          <div class="up-inline-segs">
-            <div class="ap-viewseg" role="group" aria-label="채팅 레이아웃 선택">
+        <div className="up-section">
+          <div className="up-section-title"><span>채팅 레이아웃 & 읽기 폭</span></div>
+          <div className="up-inline-segs">
+            <div className="ap-viewseg" role="group" aria-label="채팅 레이아웃 선택">
               ${(['cozy', 'compact'] as readonly ChatLayoutPref[]).map((layout) => html`
                 <button
                   key=${layout}
                   type="button"
-                  class=${`ap-viewbtn ${prefs.chatLayout === layout ? 'on' : ''}`}
+                  className=${`ap-viewbtn ${prefs.chatLayout === layout ? 'on' : ''}`}
                   data-chat-layout-option=${layout}
                   aria-pressed=${prefs.chatLayout === layout}
                   onClick=${() => updateUserPrefs({ chatLayout: layout })}
@@ -374,12 +374,12 @@ export function AppearancePanel(): VNode {
                 </button>
               `)}
             </div>
-            <div class="ap-viewseg" role="group" aria-label="채팅 읽기 폭 선택">
+            <div className="ap-viewseg" role="group" aria-label="채팅 읽기 폭 선택">
               ${(['standard', 'wide'] as readonly ChatMeasurePref[]).map((m) => html`
                 <button
                   key=${m}
                   type="button"
-                  class=${`ap-viewbtn ${prefs.chatMeasure === m ? 'on' : ''}`}
+                  className=${`ap-viewbtn ${prefs.chatMeasure === m ? 'on' : ''}`}
                   data-chat-measure-option=${m}
                   aria-pressed=${prefs.chatMeasure === m}
                   onClick=${() => updateUserPrefs({ chatMeasure: m })}
@@ -391,12 +391,12 @@ export function AppearancePanel(): VNode {
           </div>
         </div>
 
-        <div class="up-section">
-          <div class="up-section-title"><span>고대비 모드 (APCA Lc ≥ 90)</span></div>
-          <div class="ap-viewseg" role="group" aria-label="대비 모드 선택">
+        <div className="up-section">
+          <div className="up-section-title"><span>고대비 모드 (APCA Lc ≥ 90)</span></div>
+          <div className="ap-viewseg" role="group" aria-label="대비 모드 선택">
             <button
               type="button"
-              class=${`ap-viewbtn ${prefs.contrast === 'auto' ? 'on' : ''}`}
+              className=${`ap-viewbtn ${prefs.contrast === 'auto' ? 'on' : ''}`}
               aria-pressed=${prefs.contrast === 'auto'}
               onClick=${() => handleSelectContrast('auto')}
             >
@@ -404,7 +404,7 @@ export function AppearancePanel(): VNode {
             </button>
             <button
               type="button"
-              class=${`ap-viewbtn ${prefs.contrast === 'normal' ? 'on' : ''}`}
+              className=${`ap-viewbtn ${prefs.contrast === 'normal' ? 'on' : ''}`}
               aria-pressed=${prefs.contrast === 'normal'}
               onClick=${() => handleSelectContrast('normal')}
             >
@@ -412,7 +412,7 @@ export function AppearancePanel(): VNode {
             </button>
             <button
               type="button"
-              class=${`ap-viewbtn ${prefs.contrast === 'high' ? 'on' : ''}`}
+              className=${`ap-viewbtn ${prefs.contrast === 'high' ? 'on' : ''}`}
               aria-pressed=${prefs.contrast === 'high'}
               onClick=${() => handleSelectContrast('high')}
             >
@@ -421,14 +421,14 @@ export function AppearancePanel(): VNode {
           </div>
         </div>
 
-        <div class="up-section">
-          <div class="up-section-title"><span>모션 감소 (Reduce Motion)</span></div>
-          <div class="ap-viewseg" role="group" aria-label="모션 감소 선택">
+        <div className="up-section">
+          <div className="up-section-title"><span>모션 감소 (Reduce Motion)</span></div>
+          <div className="ap-viewseg" role="group" aria-label="모션 감소 선택">
             ${(['system', 'on', 'off'] as readonly ReduceMotionPref[]).map((rm) => html`
               <button
                 key=${rm}
                 type="button"
-                class=${`ap-viewbtn ${prefs.reduceMotion === rm ? 'on' : ''}`}
+                className=${`ap-viewbtn ${prefs.reduceMotion === rm ? 'on' : ''}`}
                 data-reduce-motion-option=${rm}
                 aria-pressed=${prefs.reduceMotion === rm}
                 onClick=${() => updateUserPrefs({ reduceMotion: rm })}
@@ -439,8 +439,8 @@ export function AppearancePanel(): VNode {
           </div>
         </div>
 
-        <div class="up-section">
-          <div class="up-section-title"><span>UI 언어 (Language)</span></div>
+        <div className="up-section">
+          <div className="up-section-title"><span>UI 언어 (Language)</span></div>
           <${SegmentedControl}
             ariaLabel="UI 언어 선택"
             testId="appearance-language-control"

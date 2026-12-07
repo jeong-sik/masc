@@ -7,9 +7,9 @@
  * every opened row start over when another repository is selected.
  */
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createTwoFilesPatch } from 'diff'
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { resourceCache, type Observed } from '../../core'
 import { formatTimestampKo } from '../../lib/format-time'
@@ -85,7 +85,7 @@ function ClonePathButton(props: {
     kind: 'repo_clone_path',
     data: { local_path: props.path },
   })
-  return html`<button type="button" class="rp-textbtn" onClick=${open}>로컬 클론 경로</button>`
+  return html`<button type="button" className="rp-textbtn" onClick=${open}>로컬 클론 경로</button>`
 }
 
 export function RepoDetail(props: {
@@ -144,11 +144,11 @@ export function RepoDetail(props: {
       kind: 'repo_diff',
       data: change,
       render: () => html`
-        <div class="rp-section">
-          <div class="rp-chips">
+        <div className="rp-section">
+          <div className="rp-chips">
             <${KeeperBadge} id=${change.keeper} size="sm" />
             <${Chip} tone=${change.succeeded ? 'ok' : 'bad'}>${change.succeeded ? '적용 성공' : '실패'}<//>
-            ${change.turn !== null && html`<span class="rp-section-note">turn #${change.turn}</span>`}
+            ${change.turn !== null && html`<span className="rp-section-note">turn #${change.turn}</span>`}
           </div>
           <${DiffLines} patch=${patch} path=${extractChangePath(change.location)} maxLines=${INSPECT_DIFF_MAX_LINES} />
         </div>
@@ -164,16 +164,16 @@ export function RepoDetail(props: {
   const writeCount = activityObs.kind === 'value' ? activityObs.data.changes.length : 0
 
   return html`
-    <section class="rp-detail" ref=${card} aria-label=${`${repo.name} 상세`}>
-      <div class="rp-head" ref=${head}>
-        <div class="rp-head-main">
-          <div class="rp-head-title">
+    <section className="rp-detail" ref=${card} aria-label=${`${repo.name} 상세`}>
+      <div className="rp-head" ref=${head}>
+        <div className="rp-head-main">
+          <div className="rp-head-title">
             <h2>${repo.name}</h2>
             ${repo.status.kind !== 'active' && html`<${RepoStateWord} repo=${repo} />`}
           </div>
-          <div class="rp-head-sub">
+          <div className="rp-head-sub">
             ${entry?.slug && html`
-              <a class="rp-link" href=${`https://github.com/${entry.slug}`} target="_blank" rel="noreferrer">${entry.slug}</a>
+              <a className="rp-link" href=${`https://github.com/${entry.slug}`} target="_blank" rel="noreferrer">${entry.slug}</a>
             `}
             ${repo.local_path !== null && html`
               <${ClonePathButton} repoName=${repo.name} path=${repo.local_path} onInspect=${props.onInspect} />
@@ -181,15 +181,15 @@ export function RepoDetail(props: {
           </div>
         </div>
         ${props.canAdmin && html`
-          <div class="rp-head-actions">
-            <button type="button" class="btn-primary" data-wide-label=${SYNCING_LABEL} disabled=${props.syncing || props.removing} onClick=${props.onSync}>
+          <div className="rp-head-actions">
+            <button type="button" className="btn-primary" data-wide-label=${SYNCING_LABEL} disabled=${props.syncing || props.removing} onClick=${props.onSync}>
               <span>${props.syncing ? SYNCING_LABEL : '동기화'}</span>
             </button>
             ${confirmRemove
               ? html`
                   <button
                     type="button"
-                    class="btn-danger"
+                    className="btn-danger"
                     disabled=${props.removing}
                     onClick=${() => {
                       props.onRemove()
@@ -197,12 +197,12 @@ export function RepoDetail(props: {
                   >
                     ${props.removing ? '해제 중…' : '해제 확인'}
                   </button>
-                  <button type="button" class="btn-ghost" disabled=${props.removing} onClick=${() => setConfirmRemove(false)}>
+                  <button type="button" className="btn-ghost" disabled=${props.removing} onClick=${() => setConfirmRemove(false)}>
                     취소
                   </button>
                 `
               : html`
-                  <button type="button" class="btn-ghost" disabled=${props.removing} onClick=${() => setConfirmRemove(true)}>
+                  <button type="button" className="btn-ghost" disabled=${props.removing} onClick=${() => setConfirmRemove(true)}>
                     등록 해제
                   </button>
                 `}
@@ -210,9 +210,9 @@ export function RepoDetail(props: {
         `}
       </div>
 
-      <div class="rp-body">
+      <div className="rp-body">
         ${repo.status.kind === 'error' && html`
-          <div class="rp-notice" data-tone="bad" role="alert">
+          <div className="rp-notice" data-tone="bad" role="alert">
             ${repo.status.message !== null
               ? `마지막 동기화 실패: ${repo.status.message}`
               : '마지막 동기화가 실패했습니다. 서버가 이유를 남기지 않았습니다.'}
@@ -220,7 +220,7 @@ export function RepoDetail(props: {
         `}
         <${StalledNotice} repo=${repo} canSync=${props.canAdmin} />
         ${unfinishedSync && html`
-          <div class="rp-notice" data-tone=${unfinishedSync.fact.tone}>
+          <div className="rp-notice" data-tone=${unfinishedSync.fact.tone}>
             <span role=${unfinishedSync.fact.tone === 'bad' ? 'alert' : 'status'}>${unfinishedSync.fact.text}</span>
             <${Ago} atSec=${unfinishedSync.atSec} what="동기화" />
           </div>
@@ -234,9 +234,9 @@ export function RepoDetail(props: {
           onRetryActivity=${() => void loadActivity(repo.id, 'manual')}
         />
 
-        <section class="rp-section" aria-label="열린 GitHub PR">
-          <div class="rp-section-h">
-            <div class="rp-section-title">
+        <section className="rp-section" aria-label="열린 GitHub PR">
+          <div className="rp-section-h">
+            <div className="rp-section-title">
               <h3>열린 PR${entry?.pulls.kind === 'read' ? ` ${formatCount(openPulls.length)}` : ''}</h3>
               <${PullFilterChips} pulls=${openPulls} filter=${pullFilter} onFilter=${setPullFilter} />
             </div>
@@ -250,11 +250,11 @@ export function RepoDetail(props: {
           />
         </section>
 
-        <section class="rp-section" aria-label="Keeper가 쓴 파일">
-          <div class="rp-section-h">
+        <section className="rp-section" aria-label="Keeper가 쓴 파일">
+          <div className="rp-section-h">
             <h3>최근 24시간 Keeper가 쓴 파일${props.canAdmin && activityObs.kind === 'value' ? ` ${formatCount(files.length)}` : ''}</h3>
             ${props.canAdmin && files.length > 0 && html`
-              <span class="rp-section-note">쓰기 ${formatCount(writeCount)}회 · 최근에 쓴 순</span>
+              <span className="rp-section-note">쓰기 ${formatCount(writeCount)}회 · 최근에 쓴 순</span>
             `}
           </div>
           ${props.canAdmin
@@ -268,7 +268,7 @@ export function RepoDetail(props: {
                 />
               `
             : html`
-                <div class="rp-empty" data-testid="infra-repo-activity-admin-locked" role="status">
+                <div className="rp-empty" data-testid="infra-repo-activity-admin-locked" role="status">
                   Keeper가 쓴 파일 기록과 저장소 등록·동기화는 관리자 전용입니다.
                 </div>
               `}

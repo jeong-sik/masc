@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render } from 'preact'
-import { html } from 'htm/preact'
+import { render } from '@testing-library/react'
+import { html } from '../../lib/html'
 import { DataTable, type DataTableColumn } from './data-table'
 
 interface Row {
@@ -24,14 +24,14 @@ describe('DataTable polish & empty state', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
   })
 
   it('adds ap-scroll-shadow on scroll wrapper and renders EmptyState when data is empty', () => {
     render(
       html`<${DataTable} data=${[]} columns=${COLUMNS} emptyLabel="비어 있음" />`,
-      container,
+      { container },
     )
     expect(container.querySelector('.dtable-scroll')?.classList.contains('ap-scroll-shadow')).toBe(true)
     const empty = container.querySelector('[data-feedback-kind="empty"]')
@@ -46,7 +46,7 @@ describe('DataTable polish & empty state', () => {
         columns=${COLUMNS}
         getRowId=${(r: Row) => r.id}
       />`,
-      container,
+      { container },
     )
     expect(container.querySelector('.dtable-absent')?.textContent).toBe('없음')
   })
@@ -61,7 +61,7 @@ describe('DataTable order when its columns change', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     vi.restoreAllMocks()
   })
@@ -78,7 +78,7 @@ describe('DataTable order when its columns change', () => {
   ]
   const draw = (columns: readonly DataTableColumn<Row>[]) => render(
     html`<${DataTable} data=${ROWS} columns=${columns} getRowId=${(r: Row) => r.id} initialSort=${{ id: 'name' }} />`,
-    container,
+    { container },
   )
   const names = () => [...container.querySelectorAll('tbody tr')].map((tr) => tr.querySelector('td')?.textContent?.trim())
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -126,7 +126,7 @@ describe('DataTable order when its columns change', () => {
     ]
     const drawWith = (counts: ReadonlyMap<string, number>) => render(
       html`<${DataTable} data=${ROWS} columns=${columnsReading(counts)} getRowId=${(r: Row) => r.id} initialSort=${{ id: 'name' }} />`,
-      container,
+      { container },
     )
     drawWith(countsBefore)
     ;[...container.querySelectorAll<HTMLButtonElement>('.dtable-sort-btn')]

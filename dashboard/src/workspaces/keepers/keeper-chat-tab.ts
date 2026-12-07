@@ -12,7 +12,21 @@
 
 import { ok } from '../../lib/result'
 import type { WorkspaceInspectPayload } from '../types'
-import { html } from 'htm/preact'
+import { html, lazy } from '../../lib/html'
+import { useEagerState } from '../../lib/eager-state'
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
 import { ErrorBoundary } from '../../components/common/error-boundary'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { decodeSourcePayload } from '../../components/common/source-payload'
@@ -34,8 +48,6 @@ import { SplitHandle, useSplitSize } from '../../components/primitives/split-han
 import { shouldDefaultCollapse, StructuredPayloadView } from '../../components/primitives/structured-payload'
 
 const TOOL_UTF8_ENCODER = new TextEncoder()
-import { lazy, Suspense } from 'preact/compat'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { contextSeverityTone } from '../../api/keeper-diagnostics'
 import {
   decodeAttachmentRef,
@@ -97,6 +109,7 @@ import {
   type readKeeperRosterSources,
 } from './keepers-api'
 import { KeeperTurnElapsed, OpenWorkSince, useNowMs } from './turn-elapsed'
+import { isImeComposing } from '../../lib/keyboard'
 import {
   dedupeHistoryToolRows,
   extractDelegateCardInfo,
@@ -212,27 +225,27 @@ function OpenWorkRows({ activities, live }: {
     const reach = openActivityReachLabel(activity)
     const seconds = Math.max(0, (now - activity.since_unix * 1000) / 1000)
     return html`
-      <li class="kp-open-work-row" key=${key} data-tone=${openActivityTone(activity)}
+      <li className="kp-open-work-row" key=${key} data-tone=${openActivityTone(activity)}
         data-leaves-masc=${openActivityLeavesMasc(activity) ? 'true' : 'false'}>
-        <span class="kp-open-work-glyph" aria-hidden="true">${activity.kind === 'tool' ? '▪' : '✦'}</span>
-        <span class="kp-open-work-phrase">${openActivityPhrase(activity)}</span>
-        ${reach && html`<span class="kp-open-work-reach">${reach}</span>`}
-        ${live && html`<span class="kp-turn-elapsed kp-open-work-elapsed">${formatElapsedCompact(seconds)}</span>`}
+        <span className="kp-open-work-glyph" aria-hidden="true">${activity.kind === 'tool' ? '▪' : '✦'}</span>
+        <span className="kp-open-work-phrase">${openActivityPhrase(activity)}</span>
+        ${reach && html`<span className="kp-open-work-reach">${reach}</span>`}
+        ${live && html`<span className="kp-turn-elapsed kp-open-work-elapsed">${formatElapsedCompact(seconds)}</span>`}
       </li>
     `
   }
   return html`
-    <ul class="kp-open-work" data-testid="chat-open-work" aria-label="진행 중인 일">
+    <ul className="kp-open-work" data-testid="chat-open-work" aria-label="진행 중인 일">
       ${openWorkPieces(activities).map((piece, index) => piece.kind === 'single'
         ? row(piece.activity, `s${index}`)
         : html`
-          <li class="kp-open-work-batch" key=${`b${index}`}>
-            <span class="kp-open-work-batch-head">
+          <li className="kp-open-work-batch" key=${`b${index}`}>
+            <span className="kp-open-work-batch-head">
               ${piece.members.length < piece.batchSize
                 ? `동시 실행 ${piece.members.length}/${piece.batchSize}개 진행 중`
                 : `동시 실행 ${piece.members.length}개`}
             </span>
-            <ul class="kp-open-work">
+            <ul className="kp-open-work">
               ${piece.members.map((member, memberIndex) => row(member, `b${index}:${memberIndex}`))}
             </ul>
           </li>
@@ -541,10 +554,10 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     const person = isPersonKeeper(props.keeper.ownership)
     const unknownOwnership = !props.keeper.ownership || props.keeper.ownership.kind === 'unknown'
     return html`
-      <div class="kp-scroll-pane" data-keeper-tab="chat">
-        <div class="kp-card" data-testid=${person ? 'keeper-chat-owner-only' : 'keeper-chat-access-denied'} role="status">
+      <div className="kp-scroll-pane" data-keeper-tab="chat">
+        <div className="kp-card" data-testid=${person ? 'keeper-chat-owner-only' : 'keeper-chat-access-denied'} role="status">
           <h3>Chat · ${props.keeper.name}</h3>
-          <p class="kp-roster-sub">
+          <p className="kp-roster-sub">
             ${person
               ? '개인 Keeper의 대화·이력·승인·질문은 소유자 전용입니다.'
               : unknownOwnership
@@ -561,7 +574,9 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
 function KeeperChatView(props: KeeperChatTabProps) {
   const { keeper } = props
   const ownershipKey = keeperOwnershipKey(keeper.ownership)
-  const [messagesState, setMessagesState] = useState<KeeperMessagesState>(() => ({
+  // A stream marks its own record (entryCreated, terminal) inside the updaters below and reads
+  // the marks right after, so each updater runs when the setter is called.
+  const [messagesState, setMessagesState] = useEagerState<KeeperMessagesState>(() => ({
     keeperName: keeper.name,
     entries: [],
   }))
@@ -2932,9 +2947,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
     props.onMutated()
   }
 
-  const handleComposerKeyDown = (e: KeyboardEvent) => {
+  const handleComposerKeyDown = (e: ReactKeyboardEvent) => {
     // Guard Korean/CJK IME composition & brief follow-up enqueue handshake
-    if (e.isComposing || e.keyCode === 229) return
+    if (isImeComposing(e)) return
     if (e.key !== 'Enter') return
     if (e.shiftKey) return
     e.preventDefault()
@@ -2946,7 +2961,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
     }
   }
 
-  const handleVoiceFile = async (e: Event) => {
+  const handleVoiceFile = async (e: SyntheticEvent) => {
     const input = e.currentTarget as HTMLInputElement
     // The draft can outlive this Chat view, but this voice input belongs to the view.
     const ownsVoiceDraft = () => {
@@ -3173,7 +3188,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
     const sizeBadge = `${formatByteSize(byteCount)} · ${lineCount.toLocaleString()}줄`
     const markdown = opts && (cachedRes?.status !== 'loaded' || (cachedRes.eof && !cachedRes.isBinary))
       ? toolResultMarkdownPreview(text) : null
-    const raw = html`<pre class=${isExpandedPre ? 'kp-block-pre kp-block-pre--expanded' : 'kp-block-pre'}>${text}</pre>`
+    const raw = html`<pre className=${isExpandedPre ? 'kp-block-pre kp-block-pre--expanded' : 'kp-block-pre'}>${text}</pre>`
     // A payload carrying a file's text (a Read result, a Write or Edit input)
     // shows that text as code in the file's language, after its other fields.
     const sourcePayload = !isFolded && !isTreeView && markdown === null ? decodeSourcePayload(text) : null
@@ -3186,28 +3201,28 @@ function KeeperChatView(props: KeeperChatTabProps) {
       && !cachedRes.isBinary,
     )
     return html`
-      <div class="kp-block-subbar" data-testid="tool-section-bar" data-folded=${isFolded ? 'true' : 'false'}>
-        <div class="kp-pill-row">
-          <span class="kp-block-sublabel">
+      <div className="kp-block-subbar" data-testid="tool-section-bar" data-folded=${isFolded ? 'true' : 'false'}>
+        <div className="kp-pill-row">
+          <span className="kp-block-sublabel">
             ${label}${cachedRes?.status === 'loaded' && cachedRes.eof === false ? ' · 일부 표시' : ''}
           </span>
-          <span class="kp-pill mono tnum" data-testid="tool-section-meta">
+          <span className="kp-pill mono tnum" data-testid="tool-section-meta">
             ${sizeBadge}
           </span>
           ${progressText && html`
-            <span class="kp-pill" data-tone=${cachedRes?.eof === false ? 'warn' : 'default'}>
+            <span className="kp-pill" data-tone=${cachedRes?.eof === false ? 'warn' : 'default'}>
               ${progressText}
             </span>
           `}
           ${cachedRes?.status === 'loaded' && cachedRes.isBinary && html`
-            <span class="kp-pill">바이너리 · ${formatByteSize(cachedRes.totalBytes ?? cachedRes.recordedBytes ?? 0)}</span>
+            <span className="kp-pill">바이너리 · ${formatByteSize(cachedRes.totalBytes ?? cachedRes.recordedBytes ?? 0)}</span>
           `}
         </div>
-        <div class="kp-block-subactions">
+        <div className="kp-block-subactions">
           ${sourcePayload !== null && html`
             <button
               type="button"
-              class="btn-ghost kp-toggle-btn"
+              className="btn-ghost kp-toggle-btn"
               data-testid="tool-section-source-toggle"
               aria-pressed=${sourceView !== null ? 'true' : 'false'}
               onClick=${() => setRawSourcePreKeys((prev) => ({ ...prev, [preKey]: sourceView !== null }))}
@@ -3218,7 +3233,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           ${canTreeView && markdown === null && !isFolded && html`
             <button
               type="button"
-              class="btn-ghost kp-toggle-btn"
+              className="btn-ghost kp-toggle-btn"
               data-testid="tool-section-tree-toggle"
               aria-pressed=${isTreeView ? 'true' : 'false'}
               onClick=${() => setTreePreKeys((prev) => ({ ...prev, [preKey]: !isTreeView }))}
@@ -3228,7 +3243,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           `}
           <button
             type="button"
-            class="btn-ghost kp-toggle-btn"
+            className="btn-ghost kp-toggle-btn"
             onClick=${() => void handleCopyPre(preKey, text)}
           >
             ${copiedPreKey === preKey ? '복사됨' : '복사'}
@@ -3236,7 +3251,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           ${!isFolded && !isTreeView && sourceView === null && isLong && html`
             <button
               type="button"
-              class="btn-ghost kp-toggle-btn"
+              className="btn-ghost kp-toggle-btn"
               onClick=${() => setExpandedPreKeys((prev) => ({ ...prev, [preKey]: !prev[preKey] }))}
             >
               ${isExpandedPre ? '축소' : '전체 높이'}
@@ -3244,7 +3259,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           `}
           <button
             type="button"
-            class="btn-ghost kp-toggle-btn"
+            className="btn-ghost kp-toggle-btn"
             data-testid="tool-section-fold-toggle"
             aria-expanded=${!isFolded ? 'true' : 'false'}
             onClick=${() => setFoldedPreKeys((prev) => ({ ...prev, [preKey]: !isFolded }))}
@@ -3257,13 +3272,13 @@ function KeeperChatView(props: KeeperChatTabProps) {
         ? html`
             <button
               type="button"
-              class="spv-collapsed-preview mono"
+              className="spv-collapsed-preview mono"
               data-testid="tool-section-preview"
               onClick=${() => setFoldedPreKeys((prev) => ({ ...prev, [preKey]: false }))}
               title="클릭하여 전체 내용 펼치기"
             >
-              <span class="spv-preview-text">${summarizeCompact(text, 120)}</span>
-              <span class="spv-preview-hint">펼치기 ▾</span>
+              <span className="spv-preview-text">${summarizeCompact(text, 120)}</span>
+              <span className="spv-preview-hint">펼치기 ▾</span>
             </button>
           `
         : markdown !== null
@@ -3291,16 +3306,16 @@ function KeeperChatView(props: KeeperChatTabProps) {
                 />`
               : raw}
       ${showPager && html`
-        <div class="kp-tool-result-pager" data-testid="tool-result-pager">
-          <span class="kp-pill" data-tone="warn">
+        <div className="kp-tool-result-pager" data-testid="tool-result-pager">
+          <span className="kp-pill" data-tone="warn">
             ${cachedRes?.loadingMore
               ? `불러오는 중… (${progressText ?? ''})`
               : progressText ?? '일부 표시'}
           </span>
-          <div class="kp-block-subactions">
+          <div className="kp-block-subactions">
             <button
               type="button"
-              class="btn-ghost kp-toggle-btn"
+              className="btn-ghost kp-toggle-btn"
               disabled=${cachedRes?.loadingMore === true}
               onClick=${() => void loadMoreToolResult(executionId!, 1)}
             >
@@ -3308,7 +3323,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
             </button>
             <button
               type="button"
-              class="btn-ghost kp-toggle-btn"
+              className="btn-ghost kp-toggle-btn"
               disabled=${cachedRes?.loadingMore === true}
               onClick=${() => void loadMoreToolResult(executionId!, TOOL_RESULT_MAX_PAGES_PER_BURST)}
             >
@@ -3318,14 +3333,14 @@ function KeeperChatView(props: KeeperChatTabProps) {
         </div>
       `}
       ${canReadPrivateContent && executionId && cachedRes?.status === 'loaded' && cachedRes.loadMoreError && html`
-        <div class="kp-tool-result-error" role="alert" data-testid="tool-result-load-more-error">
+        <div className="kp-tool-result-error" role="alert" data-testid="tool-result-load-more-error">
           <span>${cachedRes.loadMoreError}</span>
-          <div class="kp-block-subactions">
+          <div className="kp-block-subactions">
             ${cachedRes.loadMoreConflict
               ? html`
                   <button
                     type="button"
-                    class="btn-ghost kp-toggle-btn"
+                    className="btn-ghost kp-toggle-btn"
                     onClick=${() => void requestToolResult(executionId, true)}
                   >
                     처음부터 다시 불러오기
@@ -3334,14 +3349,14 @@ function KeeperChatView(props: KeeperChatTabProps) {
               : html`
                   <button
                     type="button"
-                    class="btn-ghost kp-toggle-btn"
+                    className="btn-ghost kp-toggle-btn"
                     onClick=${() => void loadMoreToolResult(executionId, 1)}
                   >
                     다시 시도
                   </button>
                   <button
                     type="button"
-                    class="btn-ghost kp-toggle-btn"
+                    className="btn-ghost kp-toggle-btn"
                     onClick=${() => void requestToolResult(executionId, true)}
                   >
                     처음부터 다시 불러오기
@@ -3363,19 +3378,19 @@ function KeeperChatView(props: KeeperChatTabProps) {
     hasInlineSummary: boolean,
   ) => html`
     ${!displayResult && cachedRes?.status === 'loaded' && html`
-      <div class="kp-block-status">(빈 출력 · 0 B)</div>
+      <div className="kp-block-status">(빈 출력 · 0 B)</div>
     `}
     ${!displayResult && cachedRes?.status === 'loading' && html`
-      <div class="kp-block-status">${loadingLabel}</div>
+      <div className="kp-block-status">${loadingLabel}</div>
     `}
     ${!displayResult && cachedRes?.status === 'pending' && html`
-      <div class="kp-block-status">
+      <div className="kp-block-status">
         도구 실행 중 — 결과 준비 대기 중…
         ${canReadPrivateContent && tb.executionId && html`
           ${' '}
           <button
             type="button"
-            class="btn-ghost kp-toggle-btn"
+            className="btn-ghost kp-toggle-btn"
             onClick=${() => void requestToolResult(tb.executionId!, true)}
           >
             다시 확인
@@ -3384,16 +3399,16 @@ function KeeperChatView(props: KeeperChatTabProps) {
       </div>
     `}
     ${!displayResult && cachedRes?.status === 'unavailable' && html`
-      <div class="kp-block-status">저장된 결과 없음 (${cachedRes.detail ?? 'unavailable'})</div>
+      <div className="kp-block-status">저장된 결과 없음 (${cachedRes.detail ?? 'unavailable'})</div>
     `}
     ${!displayResult && cachedRes?.status === 'error' && html`
-      <div class="kp-block-status">
+      <div className="kp-block-status">
         결과 조회 실패 (${cachedRes.detail ?? 'error'})
         ${canReadPrivateContent && tb.executionId && html`
           ${' '}
           <button
             type="button"
-            class="btn-ghost kp-toggle-btn"
+            className="btn-ghost kp-toggle-btn"
             onClick=${() => void requestToolResult(tb.executionId!, true)}
           >
             ${cachedRes.sourceChanged ? '처음부터 다시 불러오기' : '다시 시도'}
@@ -3403,10 +3418,10 @@ function KeeperChatView(props: KeeperChatTabProps) {
     `}
     ${!displayResult && !cachedRes && tb.executionId && (canReadPrivateContent
       ? html`
-          <div class="kp-block-status">
+          <div className="kp-block-status">
             <button
               type="button"
-              class="btn-ghost kp-toggle-btn"
+              className="btn-ghost kp-toggle-btn"
               onClick=${() => void requestToolResult(tb.executionId!, true)}
             >
               실행 결과 불러오기
@@ -3414,12 +3429,12 @@ function KeeperChatView(props: KeeperChatTabProps) {
           </div>
         `
       : html`
-          <div class="kp-block-status" data-testid="chat-tool-result-admin-locked" role="status">
+          <div className="kp-block-status" data-testid="chat-tool-result-admin-locked" role="status">
             도구 실행 상세 결과 조회는 관리자 전용입니다.
           </div>
         `)}
     ${!hasInlineSummary && !displayArgs && !displayResult && !cachedRes && !tb.executionId && html`
-      <div class="kp-block-status">
+      <div className="kp-block-status">
         ${tb.progressLabel
           ?? (effectiveStatus === 'running'
             ? '도구 실행 중…'
@@ -3453,7 +3468,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
       result: displayResult ?? tb.result,
     })
 
-    const handleToggle = (e: Event) => {
+    const handleToggle = (e: SyntheticEvent) => {
       const el = e.currentTarget as HTMLDetailsElement
       // Ignore programmatic `open` attribute sync events (sync in happy-dom / async in browsers)
       // so switching `Tools: summary -> full` never triggers an unbounded fetch storm.
@@ -3503,56 +3518,56 @@ function KeeperChatView(props: KeeperChatTabProps) {
       return html`
         <div
           key=${cardKey}
-          class="kp-collapsible-shell kp-block-card kp-block-card--delegate"
+          className="kp-collapsible-shell kp-block-card kp-block-card--delegate"
           data-testid="chat-delegate-card"
         >
           <details
-            class="kp-collapsible-details"
+            className="kp-collapsible-details"
             open=${isExpanded}
             onToggle=${handleToggle}
           >
-            <summary class="kp-block-summary">
-              <span class="kp-pill" data-tone="brass">
+            <summary className="kp-block-summary">
+              <span className="kp-pill" data-tone="brass">
                 ${actionTitle}${targetSuffix}
               </span>
-              <span class="kp-pill" data-tone=${statusMeta.tone}>
+              <span className="kp-pill" data-tone=${statusMeta.tone}>
                 ${delStatus}${tb.duration ? ` · ${tb.duration}` : ''}
               </span>
-              <span class="kp-block-preview">${preview}</span>
+              <span className="kp-block-preview">${preview}</span>
             </summary>
-            <div class="kp-block-content">
+            <div className="kp-block-content">
               ${delegateInfo.prompt && html`
-                <div class="kp-block-sublabel">위임 요청 내용</div>
-                <div class="kp-delegate-prompt">${delegateInfo.prompt}</div>
+                <div className="kp-block-sublabel">위임 요청 내용</div>
+                <div className="kp-delegate-prompt">${delegateInfo.prompt}</div>
               `}
-              <div class="kp-pill-row">
+              <div className="kp-pill-row">
                 ${delegateInfo.operationCount > 1 && html`
-                  <span class="kp-pill">조회 대상 ${delegateInfo.operationCount}건</span>
+                  <span className="kp-pill">조회 대상 ${delegateInfo.operationCount}건</span>
                 `}
                 ${delegateInfo.operationId && html`
-                  <span class="kp-pill">op: ${delegateInfo.operationId}</span>
+                  <span className="kp-pill">op: ${delegateInfo.operationId}</span>
                 `}
                 ${delegateInfo.artifactCount > 0 && html`
-                  <span class="kp-pill">아티팩트 ${delegateInfo.artifactCount}개</span>
+                  <span className="kp-pill">아티팩트 ${delegateInfo.artifactCount}개</span>
                 `}
                 ${delegateInfo.targetTurnAgeSec !== null && html`
-                  <span class="kp-pill" data-tone="warn">상대 턴 경과 ${formatElapsedCompact(delegateInfo.targetTurnAgeSec)}</span>
+                  <span className="kp-pill" data-tone="warn">상대 턴 경과 ${formatElapsedCompact(delegateInfo.targetTurnAgeSec)}</span>
                 `}
               </div>
               ${(displayArgs || displayResult) && html`
                 <details
                   key=${rawKey}
-                  class="kp-sub-details"
+                  className="kp-sub-details"
                   open=${isRawExpanded}
-                  onToggle=${(e: Event) => {
+                  onToggle=${(e: SyntheticEvent) => {
                     const nextOpen = (e.currentTarget as HTMLDetailsElement).open
                     if (nextOpen === renderedOpenRef.current.get(rawKey)) return
                     renderedOpenRef.current.set(rawKey, nextOpen)
                     setCardExpanded(rawKey, nextOpen)
                   }}
                 >
-                  <summary class="kp-sub-summary">원본 입출력 (JSON)</summary>
-                  <div class="kp-block-content">
+                  <summary className="kp-sub-summary">원본 입출력 (JSON)</summary>
+                  <div className="kp-block-content">
                     ${displayArgs && renderToolPreSection('args', '입력 (Args)', displayArgs, `${cardKey}:args`)}
                     ${displayResult && renderToolPreSection('result', '결과 (Result)', displayResult, `${cardKey}:result`, {
                       cachedRes,
@@ -3573,12 +3588,12 @@ function KeeperChatView(props: KeeperChatTabProps) {
             </div>
           </details>
           ${delegateInfo.targetKeepers.length > 0 && props.onSelectKeeper && html`
-            <div class="kp-collapsible-actions">
+            <div className="kp-collapsible-actions">
               ${delegateInfo.targetKeepers.map((target) => html`
                 <button
                   key=${target}
                   type="button"
-                  class="btn-ghost kp-toggle-btn kp-delegate-jump"
+                  className="btn-ghost kp-toggle-btn kp-delegate-jump"
                   aria-label=${`${target} Keeper 대화로 이동`}
                   onClick=${() => props.onSelectKeeper?.(target)}
                 >
@@ -3601,19 +3616,19 @@ function KeeperChatView(props: KeeperChatTabProps) {
     return html`
       <details
         key=${cardKey}
-        class="kp-block-card kp-block-card--tool"
+        className="kp-block-card kp-block-card--tool"
         data-testid="chat-tool-card"
         open=${isExpanded}
         onToggle=${handleToggle}
       >
-        <summary class="kp-block-summary">
-          <span class="kp-pill" data-tone=${statusMeta.tone}>도구 · ${tb.name}</span>
-          <span class="kp-pill" data-tone=${statusMeta.tone}>
+        <summary className="kp-block-summary">
+          <span className="kp-pill" data-tone=${statusMeta.tone}>도구 · ${tb.name}</span>
+          <span className="kp-pill" data-tone=${statusMeta.tone}>
             ${tb.progressLabel ?? statusMeta.label}${tb.duration ? ` · ${tb.duration}` : ''}
           </span>
-          <span class="kp-block-preview">${previewText}</span>
+          <span className="kp-block-preview">${previewText}</span>
         </summary>
-        <div class="kp-block-content">
+        <div className="kp-block-content">
           ${displayArgs && renderToolPreSection('args', '입력 (Args)', displayArgs, `${cardKey}:args`)}
           ${displayResult && renderToolPreSection('result', '결과 (Result)', displayResult, `${cardKey}:result`, {
             cachedRes,
@@ -3689,15 +3704,15 @@ function KeeperChatView(props: KeeperChatTabProps) {
   return html`
     <div
       ref=${chatShellRef}
-      class="kp-chat-shell"
+      className="kp-chat-shell"
       data-companion-open=${sidePanelOpen ? 'true' : 'false'}
       data-reply-evidence-open=${activeReplyEvidence !== null ? 'true' : undefined}
       data-companion-resizable="true"
       style=${sidePanelOpen ? { '--kp-companion-w': `${companionWidth}px` } : undefined}
     >
-      <div class="kp-chat-main">
-        <div class="kp-chat-toolbar">
-          <div class="kp-pill-row">
+      <div className="kp-chat-main">
+        <div className="kp-chat-toolbar">
+          <div className="kp-pill-row">
             <${PopoverMenu}
               triggerLabel=${`표시 ▾`}
               triggerClassName="btn-ghost kp-toggle-btn"
@@ -3735,15 +3750,15 @@ function KeeperChatView(props: KeeperChatTabProps) {
               ]}
             />
             ${hasMore && html`
-              <button type="button" class="btn-ghost" disabled=${loadingHistory} onClick=${() => void handleLoadEarlier()}>
+              <button type="button" className="btn-ghost" disabled=${loadingHistory} onClick=${() => void handleLoadEarlier()}>
                 이전 대화 불러오기
               </button>
             `}
           </div>
-          <div class="kp-pill-row">
+          <div className="kp-pill-row">
             <button
               type="button"
-              class="btn-ghost"
+              className="btn-ghost"
               aria-pressed=${btwOpen ? 'true' : 'false'}
               onClick=${() => setBtwOpen((v) => !v)}
             >
@@ -3751,7 +3766,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
             </button>
             <button
               type="button"
-              class="btn-ghost"
+              className="btn-ghost"
               aria-pressed=${companionOpen ? 'true' : 'false'}
               onClick=${toggleCompanion}
             >
@@ -3760,27 +3775,27 @@ function KeeperChatView(props: KeeperChatTabProps) {
           </div>
         </div>
 
-        ${historyError && html`<div class="ap-error" role="alert">${historyError}</div>`}
+        ${historyError && html`<div className="ap-error" role="alert">${historyError}</div>`}
 
-        <div class="kp-chat-stage">
+        <div className="kp-chat-stage">
           <div
             ref=${chatListRef}
-            class="kp-chat-list"
+            className="kp-chat-list"
             role="log"
             aria-label="Keeper 대화 기록"
             onScroll=${handleChatScroll}
           >
-            <div class="kp-chat-feed" ref=${chatFeedRef}>
+            <div className="kp-chat-feed" ref=${chatFeedRef}>
             ${(loadingHistory || isSwitchingKeeper) && scopedMessages.length === 0
-              ? html`<div class="kp-empty">대화 기록 불러오는 중…</div>`
+              ? html`<div className="kp-empty">대화 기록 불러오는 중…</div>`
               : displayItems.length === 0 && !showLiveTurnCard
-                ? html`<div class="kp-empty">${scopedMessages.length > 0 ? '현재 블록 필터에 표시할 메시지가 없습니다.' : `${keeper.name}과(와) 대화를 시작하세요.`}</div>`
+                ? html`<div className="kp-empty">${scopedMessages.length > 0 ? '현재 블록 필터에 표시할 메시지가 없습니다.' : `${keeper.name}과(와) 대화를 시작하세요.`}</div>`
                 : displayItems.map((item) => {
                     if (item.kind === 'tool_group') {
                       if (item.toolBlocks.length === 1) {
                         const singleEntry = item.entries[0]!
                         return html`
-                          <div key=${item.id} class="kp-activity-single" data-testid="chat-tool-single">
+                          <div key=${item.id} className="kp-activity-single" data-testid="chat-tool-single">
                             ${renderToolCard(singleEntry.blocks.toolBlocks[0]!, 0, singleEntry.msg.id)}
                           </div>
                         `
@@ -3790,36 +3805,36 @@ function KeeperChatView(props: KeeperChatTabProps) {
                       return html`
                         <div
                           key=${item.id}
-                          class="kp-collapsible-shell kp-activity-group"
+                          className="kp-collapsible-shell kp-activity-group"
                           data-testid="chat-tool-group"
                         >
                           <details
-                            class="kp-collapsible-details"
+                            className="kp-collapsible-details"
                             open=${isGroupExpanded}
-                            onToggle=${(e: Event) => {
+                            onToggle=${(e: SyntheticEvent) => {
                               const nextOpen = (e.currentTarget as HTMLDetailsElement).open
                               if (nextOpen === renderedOpenRef.current.get(item.id)) return
                               renderedOpenRef.current.set(item.id, nextOpen)
                               setCardExpanded(item.id, nextOpen)
                             }}
                           >
-                            <summary class="kp-activity-group-summary">
-                              <span class="kp-pill" data-tone="info">도구 활동 · ${item.toolBlocks.length}건</span>
-                              <span class="kp-block-preview">${item.toolSummary}</span>
+                            <summary className="kp-activity-group-summary">
+                              <span className="kp-pill" data-tone="info">도구 활동 · ${item.toolBlocks.length}건</span>
+                              <span className="kp-block-preview">${item.toolSummary}</span>
                             </summary>
-                            <div class="kp-hierarchy-rail">
+                            <div className="kp-hierarchy-rail">
                               ${item.entries.flatMap((entry) =>
                                 entry.blocks.toolBlocks.map((tb, tbIdx) => renderToolCard(tb, tbIdx, entry.msg.id)),
                               )}
                             </div>
                           </details>
                           ${item.delegateTargets.length > 0 && props.onSelectKeeper && html`
-                            <div class="kp-collapsible-actions">
+                            <div className="kp-collapsible-actions">
                               ${item.delegateTargets.map((target) => html`
                                 <button
                                   key=${target}
                                   type="button"
-                                  class="btn-ghost kp-toggle-btn kp-delegate-jump"
+                                  className="btn-ghost kp-toggle-btn kp-delegate-jump"
                                   aria-label=${`${target} Keeper 대화로 이동`}
                                   onClick=${() => props.onSelectKeeper?.(target)}
                                 >
@@ -3861,8 +3876,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
 
                     const deliveryLabel = deliveryBadgeLabel(msg.deliveryState)
                     return html`
-                      <article key=${msg.id} class="kp-msg" data-role=${msg.role} data-delivery-state=${msg.deliveryState}>
-                        <div class="kp-msg-head">
+                      <article key=${msg.id} className="kp-msg" data-role=${msg.role} data-delivery-state=${msg.deliveryState}>
+                        <div className="kp-msg-head">
                           <span>
                             ${formatChatSpeakerLabel(
                               msg,
@@ -3871,12 +3886,12 @@ function KeeperChatView(props: KeeperChatTabProps) {
                               blocks.memoryItems.length > 0 && blocks.bodyText.length === 0,
                             )}
                           </span>
-                          <div class="kp-pill-row">
-                            ${timeLabel && html`<time class="kp-msg-time tnum">${timeLabel}</time>`}
+                          <div className="kp-pill-row">
+                            ${timeLabel && html`<time className="kp-msg-time tnum">${timeLabel}</time>`}
                             ${blockPrefs.cacheHit === 'shown' && turnCacheHit && html`
                               <button
                                 type="button"
-                                class="kp-pill kp-turn-cache-pill mono"
+                                className="kp-pill kp-turn-cache-pill mono"
                                 data-testid="chat-turn-cache-hit"
                                 data-tone=${turnCacheHitPillTone(turnCacheHit.hitPct)}
                                 title=${formatTurnCacheHitTooltip(turnCacheHit)}
@@ -3890,22 +3905,22 @@ function KeeperChatView(props: KeeperChatTabProps) {
                               </button>
                             `}
                             ${surfaceLabel && html`
-                              <span class="kp-pill" data-tone="info">${surfaceLabel}</span>
+                              <span className="kp-pill" data-tone="info">${surfaceLabel}</span>
                             `}
                             ${msg.runtimeAttempt && runtimeAttemptLabel(msg.runtimeAttempt) && html`
-                              <span class="kp-pill" data-tone="info" data-testid="chat-runtime-attempt">
+                              <span className="kp-pill" data-tone="info" data-testid="chat-runtime-attempt">
                                 ${runtimeAttemptLabel(msg.runtimeAttempt)}
                               </span>
                             `}
                             ${deliveryLabel && html`
-                              <span class="kp-pill" data-tone=${deliveryBadgeTone(msg.deliveryState)}>
+                              <span className="kp-pill" data-tone=${deliveryBadgeTone(msg.deliveryState)}>
                                 ${deliveryLabel}
                               </span>
                             `}
                             ${canOpenReplyEvidence && html`
                               <button
                                 type="button"
-                                class="kp-reply-evidence-trigger"
+                                className="kp-reply-evidence-trigger"
                                 data-testid="chat-reply-evidence"
                                 ref=${isEvidenceOpen ? replyEvidenceTrigger : undefined}
                                 aria-expanded=${isEvidenceOpen}
@@ -3938,9 +3953,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
                               </button>
                             `}
                             ${discordOperator && msg.discordReplyOrigin && html`
-                              <button type="button" class="btn-ghost"
+                              <button type="button" className="btn-ghost"
                                 aria-expanded=${discordReplyId === msg.id ? 'true' : 'false'}
-                                onClick=${(event: MouseEvent) => {
+                                onClick=${(event: ReactMouseEvent) => {
                                   discordReplyTrigger.current = event.currentTarget as HTMLButtonElement
                                   setDiscordReplyId(id => id === msg.id ? null : msg.id)
                                 }}>
@@ -3950,7 +3965,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                             ${canReadPrivateContent && msg.cutStream && msg.operationId && html`
                               <button
                                 type="button"
-                                class="btn-ghost"
+                                className="btn-ghost"
                                 onClick=${() => void handleRecoverCut(msg.id, msg.operationId!)}
                               >
                                 ${pendingStreamSubmissions.has(msg.operationId) ? '전송 상태 확인' : '저널 복구'}
@@ -3960,14 +3975,14 @@ function KeeperChatView(props: KeeperChatTabProps) {
                         </div>
 
                         ${hasTraceRail && html`
-                          <div class="kp-turn-trace" data-testid="chat-turn-trace">
+                          <div className="kp-turn-trace" data-testid="chat-turn-trace">
                             ${showThinking && html`
                               <details
                                 key=${thinkingKey}
-                                class="kp-block-card kp-msg-thinking"
+                                className="kp-block-card kp-msg-thinking"
                                 data-testid="chat-thinking-card"
                                 open=${isThinkingOpen}
-                                onToggle=${(e: Event) => {
+                                onToggle=${(e: SyntheticEvent) => {
                                   const nextOpen = (e.currentTarget as HTMLDetailsElement).open
                                   if (nextOpen === renderedOpenRef.current.get(thinkingKey)) return
                                   renderedOpenRef.current.set(thinkingKey, nextOpen)
@@ -3976,9 +3991,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
                                   )
                                 }}
                               >
-                                <summary class="kp-block-summary">
+                                <summary className="kp-block-summary">
                                   <span>추론 (Thinking)</span>
-                                  <span class="kp-block-preview">${summarizeCompact(blocks.thinkingText, 80)}</span>
+                                  <span className="kp-block-preview">${summarizeCompact(blocks.thinkingText, 80)}</span>
                                 </summary>
                                 <${MarkdownContent} class="kp-block-content" text=${blocks.thinkingText} streaming=${msg.deliveryState === 'Streaming'} />
                               </details>
@@ -3986,55 +4001,55 @@ function KeeperChatView(props: KeeperChatTabProps) {
 
                             ${showTools && (blocks.toolBlocks.length === 1
                               ? html`
-                                  <div class="kp-block-stack">
+                                  <div className="kp-block-stack">
                                     ${renderToolCard(blocks.toolBlocks[0]!, 0, msg.id)}
                                   </div>
                                 `
                               : html`
                                   <details
                                     key=${turnGroupKey}
-                                    class="kp-tool-subgroup"
+                                    className="kp-tool-subgroup"
                                     data-testid="chat-turn-tool-group"
                                     open=${isTurnGroupOpen}
-                                    onToggle=${(e: Event) => {
+                                    onToggle=${(e: SyntheticEvent) => {
                                       const nextOpen = (e.currentTarget as HTMLDetailsElement).open
                                       if (nextOpen === renderedOpenRef.current.get(turnGroupKey)) return
                                       renderedOpenRef.current.set(turnGroupKey, nextOpen)
                                       setCardExpanded(turnGroupKey, nextOpen)
                                     }}
                                   >
-                                    <summary class="kp-block-summary">
-                                      <span class="kp-pill" data-tone=${hasInFlightTool ? 'brass' : 'info'}>
+                                    <summary className="kp-block-summary">
+                                      <span className="kp-pill" data-tone=${hasInFlightTool ? 'brass' : 'info'}>
                                         도구 실행 · ${blocks.toolBlocks.length}건
                                       </span>
                                       ${hasInFlightTool && html`
-                                        <span class="kp-pill" data-tone="brass">진행 중</span>
+                                        <span className="kp-pill" data-tone="brass">진행 중</span>
                                       `}
-                                      <span class="kp-block-preview">${summarizeToolHistogram(blocks.toolBlocks)}</span>
+                                      <span className="kp-block-preview">${summarizeToolHistogram(blocks.toolBlocks)}</span>
                                     </summary>
-                                    <div class="kp-hierarchy-rail">
+                                    <div className="kp-hierarchy-rail">
                                       ${blocks.toolBlocks.map((tb, idx) => renderToolCard(tb, idx, msg.id))}
                                     </div>
                                   </details>
                                 `)}
 
                             ${showMemory && html`
-                              <details key=${`${msg.id}:memory`} class="kp-block-card kp-block-card--memory" data-testid="chat-memory-card">
-                                <summary class="kp-block-summary">
-                                  <span class="kp-pill" data-tone="brass">메모리 회상 (${blocks.memoryItems.length})</span>
-                                  <span class="kp-block-preview">${summarizeCompact(blocks.memoryItems[0], 90)}</span>
+                              <details key=${`${msg.id}:memory`} className="kp-block-card kp-block-card--memory" data-testid="chat-memory-card">
+                                <summary className="kp-block-summary">
+                                  <span className="kp-pill" data-tone="brass">메모리 회상 (${blocks.memoryItems.length})</span>
+                                  <span className="kp-block-preview">${summarizeCompact(blocks.memoryItems[0], 90)}</span>
                                 </summary>
-                                <ul class="kp-block-list">
+                                <ul className="kp-block-list">
                                   ${blocks.memoryItems.map((item, idx) => html`<li key=${idx}><${MarkdownContent} text=${item} /></li>`)}
                                 </ul>
                               </details>
                             `}
 
                             ${showAutonomous && html`
-                              <details key=${`${msg.id}:autonomous`} class="kp-block-card kp-block-card--auto" data-testid="chat-autonomous-card">
-                                <summary class="kp-block-summary">
-                                  <span class="kp-pill" data-tone="warn">자율 턴 (Autonomous)</span>
-                                  <span class="kp-block-preview">${blocks.autonomousSummary}</span>
+                              <details key=${`${msg.id}:autonomous`} className="kp-block-card kp-block-card--auto" data-testid="chat-autonomous-card">
+                                <summary className="kp-block-summary">
+                                  <span className="kp-pill" data-tone="warn">자율 턴 (Autonomous)</span>
+                                  <span className="kp-block-preview">${blocks.autonomousSummary}</span>
                                 </summary>
                                 ${blocks.autonomousDetails && html`
                                   <${StructuredPayloadView}
@@ -4053,7 +4068,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                             ? html`<${MarkdownContent} class="kp-msg-body" text=${blocks.bodyText} streaming=${msg.deliveryState === 'Streaming'} linkPreviews />`
                             : (!showLiveTurnCard && openWork !== null && openWork.length > 0)
                               ? null
-                              : html`<div class="kp-msg-body">${msg.deliveryState === 'Pending_processing' ? '요청 처리 준비 중…' : '응답 생성 중…'}</div>`}
+                              : html`<div className="kp-msg-body">${msg.deliveryState === 'Pending_processing' ? '요청 처리 준비 중…' : '응답 생성 중…'}</div>`}
                           ${!showLiveTurnCard && (msg.deliveryState === 'Streaming' || msg.deliveryState === 'Pending_processing') && openWork !== null && openWork.length > 0 && html`
                             <${OpenWorkRows} activities=${openWork} live=${turnAnimating} />
                           `}
@@ -4070,17 +4085,17 @@ function KeeperChatView(props: KeeperChatTabProps) {
                           `
                         })()}
                         ${msg.providerRetry && html`
-                          <div class="kp-stream-notice" data-kind="retry" role="status">
+                          <div className="kp-stream-notice" data-kind="retry" role="status">
                             ${providerRetryLabel(msg.providerRetry)}
                           </div>
                         `}
                         ${msg.streamNotices?.map((notice, index) => html`
-                          <div class="kp-stream-notice" data-kind=${notice.kind} key=${`notice:${index}`}
+                          <div className="kp-stream-notice" data-kind=${notice.kind} key=${`notice:${index}`}
                             role=${notice.kind === 'protocol_error' ? 'alert' : 'status'}>
                             <strong>${streamNoticePrefix(notice.kind)}</strong> ${notice.text}
                           </div>
                         `)}
-                        ${msg.errorDetail && html`<div class="ap-error">${msg.errorDetail}</div>`}
+                        ${msg.errorDetail && html`<div className="ap-error">${msg.errorDetail}</div>`}
                         ${discordOperator && msg.discordReplyOrigin && discordReplyId === msg.id && html`
                           <${DiscordReplyPanel}
                             key=${JSON.stringify([discordOperator, msg.id])}
@@ -4097,29 +4112,29 @@ function KeeperChatView(props: KeeperChatTabProps) {
                   })}
 
             ${showLiveTurnCard && html`
-              <section class="kp-live-turn-card" data-testid="chat-live-turn-card">
-                <div class="kp-msg-head">
-                  <div class="kp-pill-row">
-                    <span class="kp-pill" data-tone="brass" title=${effectivePreview?.status_text || undefined}>${liveTurnLaneLabel}</span>
+              <section className="kp-live-turn-card" data-testid="chat-live-turn-card">
+                <div className="kp-msg-head">
+                  <div className="kp-pill-row">
+                    <span className="kp-pill" data-tone="brass" title=${effectivePreview?.status_text || undefined}>${liveTurnLaneLabel}</span>
                   </div>
                 </div>
-                <div class="kp-hierarchy-rail">
+                <div className="kp-hierarchy-rail">
                   ${lastToolPill && html`
-                    <div class="kp-pill-row">
-                      <span class="kp-pill" data-tone="info">${lastToolPill}</span>
+                    <div className="kp-pill-row">
+                      <span className="kp-pill" data-tone="info">${lastToolPill}</span>
                     </div>
                   `}
                   ${cardDoing && html`
-                    <div class="kp-live-turn-status" data-testid="chat-turn-doing" data-tone=${cardDoing.tone}>${cardDoing.phrase}</div>
+                    <div className="kp-live-turn-status" data-testid="chat-turn-doing" data-tone=${cardDoing.tone}>${cardDoing.phrase}</div>
                   `}
                   ${openWork !== null && openWork.length > 0 && html`
                     <${OpenWorkRows} activities=${openWork} live=${turnAnimating} />
                   `}
                   ${failureLine && html`
-                    <div class="kp-live-turn-status" data-testid="chat-turn-failure" data-tone=${attemptFailed ? 'bad' : undefined}>${failureLine}</div>
+                    <div className="kp-live-turn-status" data-testid="chat-turn-failure" data-tone=${attemptFailed ? 'bad' : undefined}>${failureLine}</div>
                   `}
                   ${effectivePreview?.text_tail && html`
-                    <div class="kp-live-turn-tail">… ${effectivePreview.text_tail}</div>
+                    <div className="kp-live-turn-tail">… ${effectivePreview.text_tail}</div>
                   `}
                 </div>
               </section>
@@ -4129,7 +4144,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           ${!isNearBottom && (visibleEntries.length > 0 || showLiveTurnCard) && html`
             <button
               type="button"
-              class="kp-scroll-bottom-btn"
+              className="kp-scroll-bottom-btn"
               data-testid="chat-scroll-bottom"
               data-has-unseen=${unseenBelowCount > 0 ? 'true' : 'false'}
               onClick=${() => scrollToBottom('smooth')}
@@ -4165,20 +4180,20 @@ function KeeperChatView(props: KeeperChatTabProps) {
         `}
 
         ${btwOpen && html`
-          <section class="kp-btw-box" aria-label="/btw 사이드 질의">
-            <div class="kp-card-head">
+          <section className="kp-btw-box" aria-label="/btw 사이드 질의">
+            <div className="kp-card-head">
               <h3>/btw Ephemeral Side-Query</h3>
-              <button type="button" class="btn-ghost" onClick=${() => setBtwOpen(false)}>닫기</button>
+              <button type="button" className="btn-ghost" onClick=${() => setBtwOpen(false)}>닫기</button>
             </div>
-            <div class="kp-lifecycle-bar">
+            <div className="kp-lifecycle-bar">
               <input
                 type="text"
-                class="kp-input"
+                className="kp-input"
                 placeholder="임시 사이드 질문을 입력하세요…"
                 value=${btwInput}
-                onInput=${(e: Event) => setBtwInput((e.currentTarget as HTMLInputElement).value)}
-                onKeyDown=${(e: KeyboardEvent) => {
-                  if (e.isComposing || e.keyCode === 229) return
+                onInput=${(e: SyntheticEvent) => setBtwInput((e.currentTarget as HTMLInputElement).value)}
+                onKeyDown=${(e: ReactKeyboardEvent) => {
+                  if (isImeComposing(e)) return
                   if (e.key === 'Escape') {
                     e.preventDefault()
                     e.stopPropagation()
@@ -4196,7 +4211,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
               />
               <button
                 type="button"
-                class="btn-primary"
+                className="btn-primary"
                 disabled=${btw.status === 'streaming'}
                 onClick=${() => {
                   const q = btwInput
@@ -4208,13 +4223,13 @@ function KeeperChatView(props: KeeperChatTabProps) {
               </button>
             </div>
             ${btw.status !== 'idle' && html`
-              <div class="kp-msg-body">
+              <div className="kp-msg-body">
                 <strong>Q:</strong>
                 <${MarkdownContent} text=${btw.prompt} />
                 ${btw.reply
                   ? html`<${MarkdownContent} text=${btw.reply} streaming=${btw.status === 'streaming'} linkPreviews />`
                   : btw.status === 'streaming' && html`<div>응답 수신 중…</div>`}
-                ${btw.error && html`<div class="ap-error">${btw.error}</div>`}
+                ${btw.error && html`<div className="ap-error">${btw.error}</div>`}
               </div>
             `}
           </section>
@@ -4231,10 +4246,10 @@ function KeeperChatView(props: KeeperChatTabProps) {
           onError=${(message: string) => setHistoryError(message)}
         >
           ${hasTurnObservation && html`
-            <div class="kp-turn-progress">
-              <div class="kp-turn-progress-active" data-tone=${liveTurnTone} data-live=${turnLive ? 'true' : 'false'}>
-                ${turnAnimating && html`<span class="kp-live-dot" aria-hidden="true"></span>`}
-                <span class="kp-turn-progress-line">
+            <div className="kp-turn-progress">
+              <div className="kp-turn-progress-active" data-tone=${liveTurnTone} data-live=${turnLive ? 'true' : 'false'}>
+                ${turnAnimating && html`<span className="kp-live-dot" aria-hidden="true"></span>`}
+                <span className="kp-turn-progress-line">
                   <span role="status">
                     <strong>${progressLabel}</strong>
                     ${liveTurnDoing && (!turnLive || turnAnimating) && html`<span> · ${liveTurnDoing.phrase}</span>`}
@@ -4253,12 +4268,12 @@ function KeeperChatView(props: KeeperChatTabProps) {
 
           <textarea
             ref=${composerRef}
-            class="kp-textarea"
+            className="kp-textarea"
             rows=${3}
             placeholder=${`${keeper.name}에게 메시지 입력…`}
             aria-label="Keeper 채팅 입력"
             value=${draft}
-            onInput=${(e: Event) => setDraft((e.currentTarget as HTMLTextAreaElement).value)}
+            onInput=${(e: SyntheticEvent) => setDraft((e.currentTarget as HTMLTextAreaElement).value)}
             onKeyDown=${handleComposerKeyDown}
           />
 
@@ -4266,24 +4281,24 @@ function KeeperChatView(props: KeeperChatTabProps) {
             ref=${voiceInputRef}
             type="file"
             accept="audio/*"
-            class="kp-hidden-input"
-            onChange=${(e: Event) => void handleVoiceFile(e)}
+            className="kp-hidden-input"
+            onChange=${(e: SyntheticEvent) => void handleVoiceFile(e)}
           />
 
-          <div class="kp-composer-footer">
-            <div class="kp-composer-meta">
+          <div className="kp-composer-footer">
+            <div className="kp-composer-meta">
               <!-- Circular SVG Context Ring % (zero inline HTML style) -->
-              <span class="kp-ctx-ring" title=${formatContextDetail(keeper).tooltip}>
-                <svg class="kp-ring-svg" viewBox="0 0 22 22" aria-hidden="true">
-                  <circle class="kp-ring-track" cx="11" cy="11" r="8.5" />
+              <span className="kp-ctx-ring" title=${formatContextDetail(keeper).tooltip}>
+                <svg className="kp-ring-svg" viewBox="0 0 22 22" aria-hidden="true">
+                  <circle className="kp-ring-track" cx="11" cy="11" r="8.5" />
                   <circle
-                    class="kp-ring-fill"
+                    className="kp-ring-fill"
                     data-tone=${ringTone}
                     cx="11"
                     cy="11"
                     r="8.5"
-                    stroke-dasharray=${RING_CIRCUMFERENCE.toFixed(2)}
-                    stroke-dashoffset=${ringOffset.toFixed(2)}
+                    strokeDasharray=${RING_CIRCUMFERENCE.toFixed(2)}
+                    strokeDashoffset=${ringOffset.toFixed(2)}
                   />
                 </svg>
                 <span>Ctx ${ctxObs.kind === 'value' ? formatContextDetail(keeper).label : formatObserved(ctxObs, (v) => `${v}%`)}</span>
@@ -4292,7 +4307,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
               ${canAttach && html`
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   onClick=${() => openAttachmentPickerRef.current?.()}
                 >
                   첨부
@@ -4301,7 +4316,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
               ${canTranscribeVoice && html`
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   disabled=${voiceBusy}
                   onClick=${() => voiceInputRef.current?.click()}
                 >
@@ -4310,10 +4325,10 @@ function KeeperChatView(props: KeeperChatTabProps) {
               `}
             </div>
 
-            <div class="kp-composer-actions">
+            <div className="kp-composer-actions">
               <button
                 type="button"
-                class="btn-ghost"
+                className="btn-ghost"
                 disabled=${composerSubmitDisabled}
                 onClick=${() => void submitMessage('queue')}
               >
@@ -4321,7 +4336,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
               </button>
               <button
                 type="button"
-                class="btn-primary"
+                className="btn-primary"
                 disabled=${composerSubmitDisabled}
                 onClick=${() => void submitMessage('steer')}
               >
@@ -4351,16 +4366,16 @@ function KeeperChatView(props: KeeperChatTabProps) {
       `}
       ${activeReplyEvidence !== null && html`
         <${ErrorBoundary} label="답변의 근거" fallback=${() => html`
-          <aside class="kp-companion">
-            <div class="kp-companion-head">
+          <aside className="kp-companion">
+            <div className="kp-companion-head">
               <span role="alert">답변의 근거를 불러오지 못했어요.</span>
-              <button type="button" class="btn-ghost" onClick=${closeReplyEvidence}>닫기</button>
+              <button type="button" className="btn-ghost" onClick=${closeReplyEvidence}>닫기</button>
             </div>
           </aside>
         `}>
           <${Suspense} fallback=${html`
-            <aside class="kp-companion" role="status">
-              <div class="kp-companion-head">답변의 근거 불러오는 중…</div>
+            <aside className="kp-companion" role="status">
+              <div className="kp-companion-head">답변의 근거 불러오는 중…</div>
             </aside>
           `}>
             <${LazyKeeperReplyEvidence}
@@ -4378,16 +4393,16 @@ function KeeperChatView(props: KeeperChatTabProps) {
       `}
       ${companionOpen && html`
         <${ErrorBoundary} label="Keeper Debug" fallback=${() => html`
-          <aside class="kp-companion" aria-label="Debug Companion (⌘.)">
-            <div class="kp-companion-head">
+          <aside className="kp-companion" aria-label="Debug Companion (⌘.)">
+            <div className="kp-companion-head">
               <span role="alert">Debug 패널을 불러오지 못했습니다.</span>
-              <button type="button" class="btn-ghost" onClick=${closeCompanion}>닫기</button>
+              <button type="button" className="btn-ghost" onClick=${closeCompanion}>닫기</button>
             </div>
           </aside>
         `}>
           <${Suspense} fallback=${html`
-            <aside class="kp-companion" role="status">
-              <div class="kp-companion-head">Debug 불러오는 중…</div>
+            <aside className="kp-companion" role="status">
+              <div className="kp-companion-head">Debug 불러오는 중…</div>
             </aside>
           `}>
             <${LazyKeeperDebugCompanion}

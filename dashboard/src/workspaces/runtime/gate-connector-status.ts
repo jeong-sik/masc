@@ -1,6 +1,6 @@
 // Operator status of a connector with a gateway socket (Discord, Slack).
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
 import type {
   DirectoryState,
   GateConnectorGateway,
@@ -50,7 +50,7 @@ export function GateConnectorStatus({ gateway }: { readonly gateway: GateConnect
         ${' · '}READY ${formatIsoTime(gateway.last_ready_at)}
       </div>
       <div>
-        트리거 <span class="mono">${gateway.trigger_policy}</span>
+        트리거 <span className="mono">${gateway.trigger_policy}</span>
         ${directory && html`${' · '}봇 ${directory.bot_user_name ? `@${directory.bot_user_name}` : '미보고'} · 서버 ${directory.guild_count}`}
       </div>
       ${directory && html`<div>디렉터리 ${DIRECTORY_STATE_LABEL[directory.directory_state]}</div>`}

@@ -2,9 +2,8 @@
 // jsdom: DOMPurify fails its smoke test under happy-dom and the renderer then
 // escapes the whole body, so no heading would reach the DOM.
 
-import { html } from 'htm/preact'
-import { render } from 'preact'
-import { act } from 'preact/test-utils'
+import { html } from '../../lib/html'
+import { render, act } from '@testing-library/react'
 import { axe } from 'jest-axe'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
@@ -17,7 +16,7 @@ describe('WikiBodyWithToc a11y', () => {
     document.body.append(container)
   })
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
   })
 
@@ -32,7 +31,7 @@ describe('WikiBodyWithToc a11y', () => {
             <${MarkdownContent} text=${source} document />
           </${WikiBodyWithToc}>
         </main>
-      `, container)
+      `, { container })
     })
 
     const nav = container.querySelector('nav[aria-label="목차"]')

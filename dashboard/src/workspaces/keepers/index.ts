@@ -10,10 +10,18 @@
  *     `Portrait & Candle`, `Work & Sandbox`, `Files`, `Config`, `Prompt`.
  */
 
-import { html } from 'htm/preact'
-import { Suspense } from 'preact/compat'
-import { computed, useSignal, type ReadonlySignal } from '@preact/signals'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
+import { computed, useSignal, type ReadonlySignal } from '@preact/signals-react'
 import {
   authSession,
   canAccessAdmin,
@@ -401,7 +409,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
       ? roster.reason ?? 'Keeper 목록을 조회할 수 없습니다.'
       : roster.kind === 'value' ? roster.refreshError?.message : undefined
 
-  const retryDetailRoster = (event: MouseEvent) => {
+  const retryDetailRoster = (event: ReactMouseEvent) => {
     const button = event.currentTarget
     if (button instanceof HTMLElement && document.activeElement === button) {
       button.closest<HTMLElement>('.kp-stage')?.focus({ preventScroll: true })
@@ -464,12 +472,12 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
 
   if (!isMember) {
     return html`
-      <div class="kp-root" data-workspace="keepers">
-        <section class="kp-stage" aria-label="Keeper 워크스페이스">
-          <div class="kp-scroll-pane">
-            <div class="kp-card" data-testid="keepers-mode-notice" role="status">
+      <div className="kp-root" data-workspace="keepers">
+        <section className="kp-stage" aria-label="Keeper 워크스페이스">
+          <div className="kp-scroll-pane">
+            <div className="kp-card" data-testid="keepers-mode-notice" role="status">
               <h3>Keepers Workspace</h3>
-              <p class="kp-roster-sub">
+              <p className="kp-roster-sub">
                 현재 세션 상태에서는 Keeper 목록을 조회할 수 없습니다. 워크스페이스 멤버 계정으로 로그인 후 이용하세요.
               </p>
             </div>
@@ -481,11 +489,11 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
 
   const scopeSwitcher = signedInAccount !== null
     ? html`
-        <div class="kp-modes kp-scope-modes" role="tablist" aria-label="Keeper 소유 범위" data-testid="keepers-scope-switcher">
+        <div className="kp-modes kp-scope-modes" role="tablist" aria-label="Keeper 소유 범위" data-testid="keepers-scope-switcher">
           <button
             type="button"
             role="tab"
-            class="kp-mode-btn"
+            className="kp-mode-btn"
             data-testid="keepers-scope-operator"
             title="워크스페이스 공용 Operator Fleet"
             aria-selected=${scope === 'operator' ? 'true' : 'false'}
@@ -497,7 +505,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
           <button
             type="button"
             role="tab"
-            class="kp-mode-btn"
+            className="kp-mode-btn"
             data-testid="keepers-scope-personal"
             title="내 계정이 소유한 개인 Keeper"
             aria-selected=${scope === 'personal' ? 'true' : 'false'}
@@ -512,7 +520,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
 
   if (scope === 'personal' && signedInAccount !== null) {
     return html`
-      <div class="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="personal">
+      <div className="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="personal">
         <${PersonalKeepersWorkspace}
           key=${`ma:${epoch}:${signedInAccount.accountId}`}
           workspaceRef=${workspaceRef}
@@ -530,7 +538,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   }
 
   return html`
-    <div ref=${workspaceRef} class="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="operator" data-keeper-pane=${props.entityId ? 'detail' : 'list'}>
+    <div ref=${workspaceRef} className="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="operator" data-keeper-pane=${props.entityId ? 'detail' : 'list'}>
       <${KeeperGroupBar}
         keepers=${rosterItems}
         groupsRevision=${groupsRevision}
@@ -542,7 +550,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
       />
       <div
         ref=${kpRootRef}
-        class="kp-root"
+        className="kp-root"
         data-resizable="true"
         style=${{ '--kp-roster-w': `${rosterWidth}px` } as Record<string, string>}
       >
@@ -572,19 +580,19 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
           label="Keeper 로스터 너비 조절"
         />
 
-        <section class="kp-stage" aria-label="Keeper 워크스페이스" tabIndex="-1">
+        <section className="kp-stage" aria-label="Keeper 워크스페이스" tabIndex="-1">
         ${!activeKeeper
           ? html`
-              <div class="kp-scroll-pane">
+              <div className="kp-scroll-pane">
                 ${rosterReadError !== undefined
                   ? html`
-                      <div class="ap-error" role="alert">
+                      <div className="ap-error" role="alert">
                         ${rosterReadError}
                       </div>
-                      <button type="button" class="btn-ghost" onClick=${retryDetailRoster}>목록 다시 불러오기</button>
+                      <button type="button" className="btn-ghost" onClick=${retryDetailRoster}>목록 다시 불러오기</button>
                     `
                   : html`
-                      <div class="kp-empty" role="status">
+                      <div className="kp-empty" role="status">
                         ${roster.kind === 'loading'
                           ? 'Keeper 목록 불러오는 중…'
                           : props.entityId
@@ -592,7 +600,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                             : '표시할 Keeper를 선택하거나 "+ Create Keeper"로 새로 만드세요.'}
                       </div>
                     `}
-                ${props.entityId && html`<a class="btn-ghost" href="#/keepers">목록으로 돌아가기</a>`}
+                ${props.entityId && html`<a className="btn-ghost" href="#/keepers">목록으로 돌아가기</a>`}
               </div>
             `
           : html`
@@ -607,7 +615,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                 onDeleted=${handleDeletedKeeper}
               />
 
-              <div class="kp-body">
+              <div className="kp-body">
                 ${activeTab === 'chat' && html`
                   <${KeeperChatTab}
                     key=${draftScope ?? `chat:${epoch}:${activeKeeper.name}`}

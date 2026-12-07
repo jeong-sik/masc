@@ -1,4 +1,4 @@
-import type { ComponentChildren } from 'preact'
+import type { ReactNode } from 'react'
 import type { RepoStatus } from './repos-model'
 
 export interface WorkspaceInspectPayload {
@@ -6,7 +6,7 @@ export interface WorkspaceInspectPayload {
   subtitle?: string
   kind: string
   data?: unknown
-  render?: () => ComponentChildren
+  render?: () => ReactNode
 }
 
 export interface WorkspaceViewProps {

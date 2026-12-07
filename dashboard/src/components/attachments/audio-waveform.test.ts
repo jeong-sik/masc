@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 
-import { cleanup, fireEvent, render } from '@testing-library/preact'
-import { html } from 'htm/preact'
-import { createRef } from 'preact'
+import { cleanup, fireEvent, render } from '@testing-library/react'
+import { html } from '../../lib/html'
+import { createRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   AudioWaveform,

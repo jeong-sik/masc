@@ -16,7 +16,7 @@
  * - `pagehide` wipes transient in-memory secrets cleanly.
  */
 
-import { batch, computed, signal } from '@preact/signals'
+import { batch, computed, signal } from '@preact/signals-react'
 
 export type UserRole = 'admin' | 'worker' | 'player'
 

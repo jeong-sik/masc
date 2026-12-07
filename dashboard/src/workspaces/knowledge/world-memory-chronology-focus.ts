@@ -1,5 +1,4 @@
-import type { RefObject } from 'preact'
-import { useLayoutEffect, useRef } from 'preact/hooks'
+import { type RefObject, useLayoutEffect, useRef, type FocusEvent as ReactFocusEvent } from 'react'
 import { sameChronicleRecord, type WorldMemoryChronicleEvent } from './world-memory-chronology-model'
 import type { WorldDiffViewModel } from './types'
 
@@ -16,13 +15,13 @@ interface FocusedAction {
 
 export type ChronicleActionFocus = (event: WorldMemoryChronicleEvent) => {
   readonly ref: (button: HTMLButtonElement | null) => void
-  readonly onFocus: (event: FocusEvent) => void
-  readonly onBlur: (event: FocusEvent) => void
+  readonly onFocus: (event: ReactFocusEvent) => void
+  readonly onBlur: (event: ReactFocusEvent) => void
 }
 
 export function useChronicleActionFocus(
   snapshot: WorldDiffViewModel | null,
-  heading: RefObject<HTMLHeadingElement>,
+  heading: RefObject<HTMLHeadingElement | null>,
 ): ChronicleActionFocus {
   const focused = useRef<FocusedAction | null>(null)
 

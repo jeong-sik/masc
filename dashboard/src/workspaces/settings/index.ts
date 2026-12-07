@@ -16,8 +16,16 @@
  * - Export World Config (GET /api/v1/world/configuration/export).
  */
 
-import { html } from 'htm/preact'
-import { useEffect, useId, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import {
   apiGet,
   authSession,
@@ -356,11 +364,11 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       kind: 'world_config_export',
       data: payload,
       render: () => html`
-        <div class="set-export-wrap">
-          <div class="set-export-actions">
+        <div className="set-export-wrap">
+          <div className="set-export-actions">
             <button
               type="button"
-              class="btn-primary"
+              className="btn-primary"
               onClick=${() => {
                 try {
                   const blob = new Blob([jsonText], { type: 'application/json' })
@@ -499,8 +507,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         aria-label=${field.full_key}
         disabled=${disabled}
         value=${currentDisplay}
-        onInput=${(e: Event) => stageFieldChange(field, (e.target as HTMLTextAreaElement).value)}
-        class="mono ap-textarea set-field-textarea"
+        onInput=${(e: SyntheticEvent) => stageFieldChange(field, (e.target as HTMLTextAreaElement).value)}
+        className="mono ap-textarea set-field-textarea"
       />
     `
     const renderInput = (numberStep: 1 | 'any' | null) => html`
@@ -513,8 +521,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         step=${numberStep ?? undefined}
         placeholder=${field.secret ? '•••••••• (새 시크릿 입력 시 덮어씀)' : String(field.default_value ?? tCommon('empty'))}
         value=${field.secret && !isModified ? '' : currentDisplay}
-        onInput=${(e: Event) => stageFieldChange(field, (e.target as HTMLInputElement).value)}
-        class="mono tnum ap-input set-field-input"
+        onInput=${(e: SyntheticEvent) => stageFieldChange(field, (e.target as HTMLInputElement).value)}
+        className="mono tnum ap-input set-field-input"
       />
     `
     // The field kind alone picks the editor. A `text` value keeps its line
@@ -523,25 +531,25 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       switch (kind.type) {
         case 'boolean':
           return html`
-            <label class="ap-touch-label set-field-bool">
+            <label className="ap-touch-label set-field-bool">
               <input
                 type="checkbox"
                 aria-label=${field.full_key}
                 disabled=${disabled}
                 checked=${isModified ? Boolean(stagedOp.value) : Boolean(field.current_value)}
-                onChange=${(e: Event) => stageFieldChange(field, (e.target as HTMLInputElement).checked)}
+                onChange=${(e: SyntheticEvent) => stageFieldChange(field, (e.target as HTMLInputElement).checked)}
               />
-              <span class="mono">${(isModified ? Boolean(stagedOp.value) : Boolean(field.current_value)) ? 'true' : 'false'}</span>
+              <span className="mono">${(isModified ? Boolean(stagedOp.value) : Boolean(field.current_value)) ? 'true' : 'false'}</span>
             </label>
           `
         case 'enum':
           return html`
             <select
-              class="ap-select"
+              className="ap-select"
               aria-label=${field.full_key}
               disabled=${disabled}
               value=${currentDisplay}
-              onChange=${(e: Event) => stageFieldChange(field, (e.target as HTMLSelectElement).value)}
+              onChange=${(e: SyntheticEvent) => stageFieldChange(field, (e.target as HTMLSelectElement).value)}
             >
               ${kind.values.map((opt) => html`<option key=${opt} value=${opt}>${opt}</option>`)}
             </select>
@@ -565,9 +573,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     }
 
     return html`
-      <div class="set-field-controls">
+      <div className="set-field-controls">
         ${isRemoved
-          ? html`<span class="mono set-field-removed">기본값 복원 예정 (remove)</span>`
+          ? html`<span className="mono set-field-removed">기본값 복원 예정 (remove)</span>`
           : !field.writable && isBool && field.current_value === true && (
             field.full_key.toLowerCase().endsWith('supports_image_input')
             || field.full_key.toLowerCase().endsWith('vision_input')
@@ -576,7 +584,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           )
             ? html`
                 <span
-                  class=${`mono rt-cap-chip${(field.full_key.toLowerCase().endsWith('supports_image_output') || field.full_key.toLowerCase().endsWith('image_output')) ? ' rt-cap-chip--gen' : ''}`}
+                  className=${`mono rt-cap-chip${(field.full_key.toLowerCase().endsWith('supports_image_output') || field.full_key.toLowerCase().endsWith('image_output')) ? ' rt-cap-chip--gen' : ''}`}
                   data-testid=${`settings-cap-${field.full_key}`}
                 >
                   ${(field.full_key.toLowerCase().endsWith('supports_image_output') || field.full_key.toLowerCase().endsWith('image_output')) ? 'Image Gen' : 'Vision'}
@@ -585,14 +593,14 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           : renderEditor()}
 
         ${invalidNumber && html`
-          <span id=${errId} class="ap-field-error" role="alert">
+          <span id=${errId} className="ap-field-error" role="alert">
             ${isInt ? '정수를 입력하세요.' : '숫자를 입력하세요.'}
           </span>
         `}
         ${field.writable && field.table && html`
           <button
             type="button"
-            class="btn-ghost btn-sm set-field-btn"
+            className="btn-ghost btn-sm set-field-btn"
             disabled=${busy === 'apply'}
             onClick=${() => stageFieldChange(field, null, true)}
           >
@@ -602,7 +610,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         ${isModified && html`
           <button
             type="button"
-            class="btn-ghost btn-sm set-field-btn set-field-btn--revert"
+            className="btn-ghost btn-sm set-field-btn set-field-btn--revert"
             disabled=${busy === 'apply'}
             onClick=${() => unstageField(field.full_key)}
           >
@@ -620,28 +628,28 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       <article
         key=${field.full_key}
         data-field-key=${field.full_key}
-        class=${`set-field-card${isModified ? ' is-modified' : ''}`}
+        className=${`set-field-card${isModified ? ' is-modified' : ''}`}
       >
-        <div class="set-field-head">
-          <div class="set-field-identity">
-            <div class="set-field-title">${field.label || field.key}</div>
-            <div class="mono set-field-key">${field.full_key}</div>
+        <div className="set-field-head">
+          <div className="set-field-identity">
+            <div className="set-field-title">${field.label || field.key}</div>
+            <div className="mono set-field-key">${field.full_key}</div>
           </div>
 
-          <div class="set-field-badges">
-            <span class=${`mono ${provenanceClass(field.provenance)}`}>${field.provenance}</span>
+          <div className="set-field-badges">
+            <span className=${`mono ${provenanceClass(field.provenance)}`}>${field.provenance}</span>
             <span
-              class=${`mono set-pill ${field.reload_scope === 'restart_required' ? 'set-pill--restart' : 'set-pill--scope'}`}
+              className=${`mono set-pill ${field.reload_scope === 'restart_required' ? 'set-pill--restart' : 'set-pill--scope'}`}
             >
               ${field.reload_scope}
             </span>
-            ${field.secret && html`<span class="mono set-pill set-pill--secret">secret</span>`}
-            ${!field.writable && html`<span class="mono set-pill">read-only</span>`}
+            ${field.secret && html`<span className="mono set-pill set-pill--secret">secret</span>`}
+            ${!field.writable && html`<span className="mono set-pill">read-only</span>`}
           </div>
         </div>
 
         ${field.description && html`
-          <div class="set-field-desc">
+          <div className="set-field-desc">
             <${MarkdownContent} text=${field.description} />
           </div>
         `}
@@ -652,8 +660,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   }
 
   const renderFieldTable = () => html`
-    <div class="set-field-table-wrap ap-scroll-shadow" data-testid="settings-field-table">
-      <table class="set-field-table">
+    <div className="set-field-table-wrap ap-scroll-shadow" data-testid="settings-field-table">
+      <table className="set-field-table">
         <thead>
           <tr>
             <th scope="col">Key</th>
@@ -668,17 +676,17 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               <tr
                 key=${field.full_key}
                 data-field-key=${field.full_key}
-                class=${isModified ? 'is-modified' : undefined}
+                className=${isModified ? 'is-modified' : undefined}
               >
                 <td>
-                  <div class="set-field-title">${field.label || field.key}</div>
-                  <div class="mono set-field-key">${field.full_key}</div>
+                  <div className="set-field-title">${field.label || field.key}</div>
+                  <div className="mono set-field-key">${field.full_key}</div>
                 </td>
                 <td>
-                  <div class="set-field-badges">
-                    <span class=${`mono ${provenanceClass(field.provenance)}`}>${field.provenance}</span>
+                  <div className="set-field-badges">
+                    <span className=${`mono ${provenanceClass(field.provenance)}`}>${field.provenance}</span>
                     <span
-                      class=${`mono set-pill ${field.reload_scope === 'restart_required' ? 'set-pill--restart' : 'set-pill--scope'}`}
+                      className=${`mono set-pill ${field.reload_scope === 'restart_required' ? 'set-pill--restart' : 'set-pill--scope'}`}
                     >
                       ${field.reload_scope}
                     </span>
@@ -693,7 +701,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     </div>
   `
 
-  const onSearchKeyDown = (event: KeyboardEvent) => {
+  const onSearchKeyDown = (event: ReactKeyboardEvent) => {
     if (!slashOpen || isImeComposing(event)) return
     if (event.key === 'Escape') {
       event.preventDefault()
@@ -731,25 +739,25 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   return html`
     <div
       ref=${shellRef}
-      class="set-shell"
+      className="set-shell"
       data-testid="settings-workspace"
       data-resizable="true"
       style=${{ '--set-nav-w': `${navWidth}px` }}
     >
-      <header class="ov-head set-full">
+      <header className="ov-head set-full">
         <div>
-          <span class="ov-eyebrow">SYSTEM · SCHEMA-DRIVEN SETTINGS</span>
+          <span className="ov-eyebrow">SYSTEM · SCHEMA-DRIVEN SETTINGS</span>
           <h1>설정 트리 & CAS Dry-Run Diff 인스펙터</h1>
-          <p class="ov-sub">
-            대상: <span class="mono">${target}</span> · SHA-256: <span class="mono">${schemaData?.file_sha256 ? schemaData.file_sha256.slice(0, 12) : tCommon('empty')}</span>
+          <p className="ov-sub">
+            대상: <span className="mono">${target}</span> · SHA-256: <span className="mono">${schemaData?.file_sha256 ? schemaData.file_sha256.slice(0, 12) : tCommon('empty')}</span>
           </p>
         </div>
-        <div class="set-head-actions">
-          <div class="set-search-wrap">
+        <div className="set-head-actions">
+          <div className="set-search-wrap">
             <input
               type="search"
               role="combobox"
-              class="ap-input set-search"
+              className="ap-input set-search"
               aria-label="설정 키 검색"
               aria-autocomplete="list"
               aria-haspopup="listbox"
@@ -757,7 +765,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               aria-expanded=${slashOpen ? 'true' : 'false'}
               placeholder="설정 키 검색 또는 /명령…"
               value=${searchQuery}
-              onInput=${(e: Event) => {
+              onInput=${(e: SyntheticEvent) => {
                 setSearchQuery((e.target as HTMLInputElement).value)
                 setSlashIndex(0)
                 setSlashDismissed(false)
@@ -778,7 +786,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           ${canExportWorldConfig && html`
             <button
               type="button"
-              class="btn-ghost"
+              className="btn-ghost"
               disabled=${busy === 'export'}
               onClick=${() => void handleExportWorldConfig()}
             >
@@ -787,7 +795,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           `}
           <button
             type="button"
-            class="btn-primary"
+            className="btn-primary"
             disabled=${stagedCount === 0 || hasInvalidNumber || busy !== null || !schemaData}
             onClick=${() => void handlePreviewDiff()}
           >
@@ -800,11 +808,11 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
       <!-- 409 CAS Conflict Alert -->
       ${casConflict && html`
-        <section class="ap-error set-full set-conflict" data-testid="settings-cas-conflict" role="alert">
+        <section className="ap-error set-full set-conflict" data-testid="settings-cas-conflict" role="alert">
           <div>
             <strong>⚠ 409 CAS 충돌 (conflict_cas):</strong> ${casConflict}
           </div>
-          <button type="button" class="btn-primary" onClick=${handleReloadAfterConflict}>
+          <button type="button" className="btn-primary" onClick=${handleReloadAfterConflict}>
             최신 스키마 다시 불러오기
           </button>
         </section>
@@ -813,17 +821,17 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       <!-- Applied Patch Receipt -->
       ${applyResult && html`
         <section
-          class="wka-card set-full set-receipt"
+          className="wka-card set-full set-receipt"
           data-testid="settings-apply-receipt"
           role="status"
         >
-          <div class="set-receipt-title">
+          <div className="set-receipt-title">
             ✓ 설정 패치 적용 완료 (${reloadScopeNotice(applyResult.reload_scope).label})
           </div>
-          <div class="mono set-receipt-meta">
+          <div className="mono set-receipt-meta">
             snapshot_id: ${applyResult.snapshot_id ?? tCommon('empty')} · new_sha256: ${applyResult.new_sha256.slice(0, 16)}
           </div>
-          <div class="set-receipt-detail">
+          <div className="set-receipt-detail">
             ${reloadScopeNotice(applyResult.reload_scope).detail}
           </div>
         </section>
@@ -832,16 +840,16 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       <!-- Dry-Run Diff Preview & Explicit Apply Gate -->
       ${dryRunResult && html`
         <section
-          class="wka-card set-full set-dry-run"
+          className="wka-card set-full set-dry-run"
           data-testid="settings-dry-run-panel"
         >
-          <div class="wka-h set-inspector-head">
+          <div className="wka-h set-inspector-head">
             <h3>Dry-Run Unified Diff 미리보기 (${stagedCount}건 변경)</h3>
-            <div class="set-dry-run-actions">
-              <button type="button" class="btn-ghost" onClick=${() => setPreview(null)}>${tCommon('close')}</button>
+            <div className="set-dry-run-actions">
+              <button type="button" className="btn-ghost" onClick=${() => setPreview(null)}>${tCommon('close')}</button>
               <button
                 type="button"
-                class="btn-primary"
+                className="btn-primary"
                 disabled=${busy !== null || !dryRunResult.changed}
                 onClick=${() => void handleApplyPatch()}
               >
@@ -855,7 +863,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             return html`
               <div
                 data-testid="settings-reload-scope-notice"
-                class=${`set-reload-notice set-reload-notice--${notice.tone}`}
+                className=${`set-reload-notice set-reload-notice--${notice.tone}`}
               >
                 <strong>${notice.label}:</strong> ${notice.detail}
               </div>
@@ -863,7 +871,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           })()}
 
           ${dryRunResult.validation_warnings.length > 0 && html`
-            <div class="ap-error sev-warn">
+            <div className="ap-error sev-warn">
               ${dryRunResult.validation_warnings.map((w, i) => html`<div key=${i}>⚠ ${w}</div>`)}
             </div>
           `}
@@ -875,7 +883,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       `}
 
       <!-- Mobile Horizontal Overflow Category Strip -->
-      <div class="set-nav-mobile" data-testid="settings-mobile-nav">
+      <div className="set-nav-mobile" data-testid="settings-mobile-nav">
         <${OverflowTabs}
           ariaLabel="설정 카테고리 (모바일)"
           tabs=${mobileCategoryTabs}
@@ -888,7 +896,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       </div>
 
       <!-- 2-Pane Category Tree + Property Inspector -->
-      <nav class="set-card-b set-nav" aria-label="설정 카테고리 (7개)">
+      <nav className="set-card-b set-nav" aria-label="설정 카테고리 (7개)">
         ${categories.map((cat) => {
           const isSel = !effectiveSearchQuery && activeCategory?.id === cat.id
           const catStagedCount = cat.fields.filter((f) => f.full_key in staged).length
@@ -896,7 +904,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             <button
               key=${cat.id}
               type="button"
-              class=${`set-nav-btn${isSel ? ' is-active' : ''}`}
+              className=${`set-nav-btn${isSel ? ' is-active' : ''}`}
               title=${settingsCategoryLabel(cat.id, cat.title)}
               aria-current=${isSel ? 'page' : undefined}
               onClick=${() => {
@@ -905,7 +913,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               }}
             >
               <span>${cat.title}</span>
-              <span class=${`mono tnum set-nav-count${catStagedCount > 0 ? ' is-staged' : ''}`}>
+              <span className=${`mono tnum set-nav-count${catStagedCount > 0 ? ' is-staged' : ''}`}>
                 ${catStagedCount > 0 ? `*${catStagedCount} / ` : ''}${cat.field_count}
               </span>
             </button>
@@ -915,7 +923,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         ${stagedCount > 0 && html`
           <button
             type="button"
-            class="btn-ghost set-unstage-all"
+            className="btn-ghost set-unstage-all"
             onClick=${() => {
               setStaged({})
               setPreview(null)
@@ -941,22 +949,22 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         testId="settings-split-handle"
       />
 
-      <section class="set-card-b set-inspector" aria-label="속성 인스펙터">
+      <section className="set-card-b set-inspector" aria-label="속성 인스펙터">
         ${(activeCategory?.id === 'general' && !effectiveSearchQuery) && html`<${AppearancePanel} />`}
         ${(target === 'runtime' && activeCategory?.id === 'voice' && !effectiveSearchQuery) && html`
-          <nav class="flex flex-wrap gap-2" aria-label="연동 설정">
-            <a class="btn-ghost" href="#/runtime/tools?section=connectors">커넥터 및 바인딩</a>
-            <a class="btn-ghost" href="#/runtime/config?section=params">실시간 파라미터</a>
+          <nav className="flex flex-wrap gap-2" aria-label="연동 설정">
+            <a className="btn-ghost" href="#/runtime/tools?section=connectors">커넥터 및 바인딩</a>
+            <a className="btn-ghost" href="#/runtime/config?section=params">실시간 파라미터</a>
           </nav>
         `}
 
-        <div class="wka-h set-inspector-head">
+        <div className="wka-h set-inspector-head">
           <h3>
             ${effectiveSearchQuery
               ? `검색 결과: "${effectiveSearchQuery}" (${visibleFields.length})`
               : `${activeCategory?.title ?? 'Settings'} (${visibleFields.length})`}
           </h3>
-          <div class="set-inspector-actions">
+          <div className="set-inspector-actions">
             <${SegmentedControl}
               ariaLabel="설정 보기 방식"
               testId="settings-view-mode"
@@ -987,7 +995,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         ${visibleFields.length > 0 && (
           viewMode === 'table'
             ? renderFieldTable()
-            : html`<div class="set-field-list">${visibleFields.map(renderFieldRow)}</div>`
+            : html`<div className="set-field-list">${visibleFields.map(renderFieldRow)}</div>`
         )}
       </section>
     </div>

@@ -5,11 +5,10 @@
  * Strictly read-only — links to `/work/inbox` or `/keepers` for actions.
  */
 
-import { html } from 'htm/preact'
+import { html } from '../lib/html'
+import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
 import { InlineSpinner } from '../components/common/inline-spinner'
 import { MarkdownContent } from '../components/common/markdown-renderer'
-import type { VNode } from 'preact'
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../core/auth'
 import { extractObserverTopics, subscribeObserverFrames } from '../core/observer'
 import { formatObserved, resourceCache } from '../core/resource-cache'
@@ -163,7 +162,7 @@ function decodeQuickPeekSchedules(raw: unknown): QuickPeekSchedulesResult {
   }
 }
 
-export function QueueContextOverlayBody(): VNode {
+export function QueueContextOverlayBody(): ReactElement {
   const session = authSession.value
   const canAccess = canAccessMemberWorkspace(session)
   const epoch = sessionEpoch.value
@@ -306,102 +305,102 @@ export function QueueContextOverlayBody(): VNode {
   }
 
   return html`
-    <div class="ap-qpeek-stack" data-testid="queue-context-overlay">
+    <div className="ap-qpeek-stack" data-testid="queue-context-overlay">
       ${!canAccess
-        ? html`<p class="ap-muted">${session.kind === 'signed_in' && session.role === 'player'
+        ? html`<p className="ap-muted">${session.kind === 'signed_in' && session.role === 'player'
             ? '플레이어 세션에서는 작업 공간 큐와 컨텍스트 요약을 조회할 수 없습니다.'
             : '인증 후 활성 큐와 컨텍스트 요약을 표시합니다.'}</p>`
         : html`
-            <div class="ap-mini-kpis">
-              <div class="ap-mini-kpi">
-                <span class="ap-mini-kpi-k">Keepers</span>
-                <strong class="ap-mini-kpi-v tnum">${formatMetric(observed.kind === 'value' ? observed.data.keepers : null)}</strong>
+            <div className="ap-mini-kpis">
+              <div className="ap-mini-kpi">
+                <span className="ap-mini-kpi-k">Keepers</span>
+                <strong className="ap-mini-kpi-v tnum">${formatMetric(observed.kind === 'value' ? observed.data.keepers : null)}</strong>
               </div>
-              <div class="ap-mini-kpi">
-                <span class="ap-mini-kpi-k">Tasks</span>
-                <strong class="ap-mini-kpi-v tnum">${formatMetric(observed.kind === 'value' ? observed.data.tasks : null)}</strong>
+              <div className="ap-mini-kpi">
+                <span className="ap-mini-kpi-k">Tasks</span>
+                <strong className="ap-mini-kpi-v tnum">${formatMetric(observed.kind === 'value' ? observed.data.tasks : null)}</strong>
               </div>
-              <div class="ap-mini-kpi">
-                <span class="ap-mini-kpi-k">HITL Queue</span>
-                <strong class="ap-mini-kpi-v tnum">
+              <div className="ap-mini-kpi">
+                <span className="ap-mini-kpi-k">HITL Queue</span>
+                <strong className="ap-mini-kpi-v tnum">
                   ${formatInboxPendingCount(totalHitl, inboxUnchecked.length > 0)}
                 </strong>
                 ${verifications.length > 0 && html`
-                  <span class="ap-mini-kpi-sub tnum">+${verifications.length} verif</span>
+                  <span className="ap-mini-kpi-sub tnum">+${verifications.length} verif</span>
                 `}
                 ${sourceStatus.verification.kind !== 'ok' && html`
-                  <span class="ap-mini-kpi-sub">
+                  <span className="ap-mini-kpi-sub">
                     검증 ${uncheckedHitlStatusLabel(sourceStatus.verification)}
                   </span>
                 `}
               </div>
-              <div class="ap-mini-kpi">
-                <span class="ap-mini-kpi-k">Schedules</span>
-                <strong class="ap-mini-kpi-v tnum">
+              <div className="ap-mini-kpi">
+                <span className="ap-mini-kpi-k">Schedules</span>
+                <strong className="ap-mini-kpi-v tnum">
                   ${scheduleCount}
                 </strong>
               </div>
             </div>
 
-            <section class="ap-qpeek-section">
-              <header class="ap-qpeek-section-head">
+            <section className="ap-qpeek-section">
+              <header className="ap-qpeek-section-head">
                 <h3>Pending Tool Approvals (${sectionCountLabel(approvals.length, sourceStatus.approvals)})</h3>
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   onClick=${() => { closeActiveOverlay(); navigate(ROUTE.workInbox) }}
                 >
                   Open Inbox →
                 </button>
               </header>
               ${sourceStatus.approvals.kind === 'failed' && html`
-                <p class="ap-error" role="alert">도구 승인 조회 실패: ${sourceStatus.approvals.message}</p>
+                <p className="ap-error" role="alert">도구 승인 조회 실패: ${sourceStatus.approvals.message}</p>
               `}
               ${approvals.length === 0
                 ? (sourceStatus.approvals.kind === 'ok'
-                    ? html`<p class="ap-muted">대기 중인 도구 승인 요청이 없습니다.</p>`
+                    ? html`<p className="ap-muted">대기 중인 도구 승인 요청이 없습니다.</p>`
                     : null)
                 : html`
-                    <ul class="ap-qpeek-list">
+                    <ul className="ap-qpeek-list">
                       ${approvals.slice(0, MAX_QPEEK_PREVIEW).map((item) => html`
-                        <li key=${item.approvalId} class="ap-qpeek-card" title=${`req=${item.approvalId} · rev=${item.revision}`}>
-                          <div class="ap-qpeek-card-top">
+                        <li key=${item.approvalId} className="ap-qpeek-card" title=${`req=${item.approvalId} · rev=${item.revision}`}>
+                          <div className="ap-qpeek-card-top">
                             <strong>${item.keeper}</strong>
-                            <code class="mono">${item.tool || item.toolCallId}</code>
+                            <code className="mono">${item.tool || item.toolCallId}</code>
                           </div>
                           ${item.question && html`<${MarkdownContent} class="ap-qpeek-card-text" text=${item.question} />`}
                         </li>
                       `)}
                     </ul>
                     ${approvals.length > MAX_QPEEK_PREVIEW && html`
-                      <p class="ap-muted">상위 ${MAX_QPEEK_PREVIEW}건 표시 (전체 ${approvals.length}건)</p>
+                      <p className="ap-muted">상위 ${MAX_QPEEK_PREVIEW}건 표시 (전체 ${approvals.length}건)</p>
                     `}
                   `}
             </section>
 
-            <section class="ap-qpeek-section">
-              <header class="ap-qpeek-section-head">
+            <section className="ap-qpeek-section">
+              <header className="ap-qpeek-section-head">
                 <h3>Open Keeper Asks (${sectionCountLabel(asks.length, sourceStatus.asks)})</h3>
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   onClick=${() => { closeActiveOverlay(); navigate(ROUTE.keepers) }}
                 >
                   Open Keepers →
                 </button>
               </header>
               ${sourceStatus.asks.kind === 'failed' && html`
-                <p class="ap-error" role="alert">Keeper 질문 조회 실패: ${sourceStatus.asks.message}</p>
+                <p className="ap-error" role="alert">Keeper 질문 조회 실패: ${sourceStatus.asks.message}</p>
               `}
               ${asks.length === 0
                 ? (sourceStatus.asks.kind === 'ok'
-                    ? html`<p class="ap-muted">대기 중인 Keeper 질문이 없습니다.</p>`
+                    ? html`<p className="ap-muted">대기 중인 Keeper 질문이 없습니다.</p>`
                     : null)
                 : html`
-                    <ul class="ap-qpeek-list">
+                    <ul className="ap-qpeek-list">
                       ${asks.slice(0, MAX_QPEEK_PREVIEW).map((ask) => html`
-                        <li key=${ask.askId} class="ap-qpeek-card" title=${ask.askId}>
-                          <div class="ap-qpeek-card-top">
+                        <li key=${ask.askId} className="ap-qpeek-card" title=${ask.askId}>
+                          <div className="ap-qpeek-card-top">
                             <strong>${ask.keeper}</strong>
                           </div>
                           <${MarkdownContent} class="ap-qpeek-card-text" text=${ask.prompt} />
@@ -409,36 +408,36 @@ export function QueueContextOverlayBody(): VNode {
                       `)}
                     </ul>
                     ${asks.length > MAX_QPEEK_PREVIEW && html`
-                      <p class="ap-muted">상위 ${MAX_QPEEK_PREVIEW}건 표시 (전체 ${asks.length}건)</p>
+                      <p className="ap-muted">상위 ${MAX_QPEEK_PREVIEW}건 표시 (전체 ${asks.length}건)</p>
                     `}
                   `}
             </section>
 
             ${(gates.length > 0 || sourceStatus.gate.kind !== 'ok') && html`
-              <section class="ap-qpeek-section">
-                <header class="ap-qpeek-section-head">
+              <section className="ap-qpeek-section">
+                <header className="ap-qpeek-section-head">
                   <h3>Channel Gate Approvals (${sectionCountLabel(gates.length, sourceStatus.gate)})</h3>
                   <button
                     type="button"
-                    class="btn-ghost"
+                    className="btn-ghost"
                     onClick=${() => { closeActiveOverlay(); navigate(ROUTE.workInbox) }}
                   >
                     Open Inbox →
                   </button>
                 </header>
                 ${sourceStatus.gate.kind === 'failed' && html`
-                  <p class="ap-error" role="alert">Channel Gate 조회 실패: ${sourceStatus.gate.message}</p>
+                  <p className="ap-error" role="alert">Channel Gate 조회 실패: ${sourceStatus.gate.message}</p>
                 `}
                 ${gates.length > 0 && html`
-                  <ul class="ap-qpeek-list">
+                  <ul className="ap-qpeek-list">
                     ${gates.slice(0, MAX_QPEEK_PREVIEW).map((gate) => html`
-                      <li key=${gate.id} class="ap-qpeek-card" title=${`phase=${gate.phase}`}>
-                        <div class="ap-qpeek-card-top">
+                      <li key=${gate.id} className="ap-qpeek-card" title=${`phase=${gate.phase}`}>
+                        <div className="ap-qpeek-card-top">
                           <strong>${gate.keeper}</strong>
-                          <code class="mono">${gate.toolName}</code>
+                          <code className="mono">${gate.toolName}</code>
                         </div>
                         ${gate.waitingSec !== null && html`
-                          <div class="ap-qpeek-card-meta tnum">
+                          <div className="ap-qpeek-card-meta tnum">
                             대기 ${Math.round(gate.waitingSec)}s
                           </div>
                         `}
@@ -446,94 +445,94 @@ export function QueueContextOverlayBody(): VNode {
                     `)}
                   </ul>
                   ${gates.length > MAX_QPEEK_PREVIEW && html`
-                    <p class="ap-muted">상위 ${MAX_QPEEK_PREVIEW}건 표시 (전체 ${gates.length}건)</p>
+                    <p className="ap-muted">상위 ${MAX_QPEEK_PREVIEW}건 표시 (전체 ${gates.length}건)</p>
                   `}
                 `}
               </section>
             `}
 
             ${(goalConfirms.length > 0 || sourceStatus.planning.kind !== 'ok') && html`
-              <section class="ap-qpeek-section">
-                <header class="ap-qpeek-section-head">
+              <section className="ap-qpeek-section">
+                <header className="ap-qpeek-section-head">
                   <h3>Goal Confirmations (${sectionCountLabel(goalConfirms.length, sourceStatus.planning)})</h3>
                   <button
                     type="button"
-                    class="btn-ghost"
+                    className="btn-ghost"
                     onClick=${() => { closeActiveOverlay(); navigate(ROUTE.workInbox) }}
                   >
                     Open Inbox →
                   </button>
                 </header>
                 ${sourceStatus.planning.kind === 'failed' && html`
-                  <p class="ap-error" role="alert">Goal 확인 대기열 조회 실패: ${sourceStatus.planning.message}</p>
+                  <p className="ap-error" role="alert">Goal 확인 대기열 조회 실패: ${sourceStatus.planning.message}</p>
                 `}
                 ${goalConfirms.length > 0 && html`
-                  <ul class="ap-qpeek-list">
+                  <ul className="ap-qpeek-list">
                     ${goalConfirms.slice(0, MAX_QPEEK_PREVIEW).map((goal) => html`
-                      <li key=${goal.goalId} class="ap-qpeek-card">
-                        <div class="ap-qpeek-card-top">
+                      <li key=${goal.goalId} className="ap-qpeek-card">
+                        <div className="ap-qpeek-card-top">
                           <strong>${goal.title}</strong>
-                          <span class="mono ap-muted">${goal.goalId}</span>
+                          <span className="mono ap-muted">${goal.goalId}</span>
                         </div>
                       </li>
                     `)}
                   </ul>
                   ${goalConfirms.length > MAX_QPEEK_PREVIEW && html`
-                    <p class="ap-muted">상위 ${MAX_QPEEK_PREVIEW}건 표시 (전체 ${goalConfirms.length}건)</p>
+                    <p className="ap-muted">상위 ${MAX_QPEEK_PREVIEW}건 표시 (전체 ${goalConfirms.length}건)</p>
                   `}
                 `}
               </section>
             `}
 
             ${(verifications.length > 0 || sourceStatus.verification.kind !== 'ok') && html`
-              <section class="ap-qpeek-section">
-                <header class="ap-qpeek-section-head">
+              <section className="ap-qpeek-section">
+                <header className="ap-qpeek-section-head">
                   <h3>Awaiting Verifications (${sectionCountLabel(verifications.length, sourceStatus.verification)})</h3>
                   <button
                     type="button"
-                    class="btn-ghost"
+                    className="btn-ghost"
                     onClick=${() => { closeActiveOverlay(); navigate(ROUTE.workTasks) }}
                   >
                     Open Tasks →
                   </button>
                 </header>
                 ${sourceStatus.verification.kind === 'failed' && html`
-                  <p class="ap-error" role="alert">검증 대기열 조회 실패 · ${sourceStatus.verification.message}</p>
-                  ${verifications.length > 0 && html`<p class="ap-muted">마지막으로 읽은 검증 대기열을 표시합니다.</p>`}
+                  <p className="ap-error" role="alert">검증 대기열 조회 실패 · ${sourceStatus.verification.message}</p>
+                  ${verifications.length > 0 && html`<p className="ap-muted">마지막으로 읽은 검증 대기열을 표시합니다.</p>`}
                 `}
                 ${(sourceStatus.verification.kind === 'partial' || sourceStatus.verification.kind === 'recovered') && html`
-                  <p class="ap-muted" role="status">${sourceStatus.verification.message}</p>
+                  <p className="ap-muted" role="status">${sourceStatus.verification.message}</p>
                 `}
                 ${verifications.length > 0 && html`
-                  <ul class="ap-qpeek-list">
+                  <ul className="ap-qpeek-list">
                     ${verifications.slice(0, MAX_QPEEK_PREVIEW).map((v) => html`
-                      <li key=${v.requestId} class="ap-qpeek-card">
-                        <div class="ap-qpeek-card-top">
+                      <li key=${v.requestId} className="ap-qpeek-card">
+                        <div className="ap-qpeek-card-top">
                           <strong>${v.title}</strong>
-                          <span class="mono ap-muted">${v.taskId}</span>
+                          <span className="mono ap-muted">${v.taskId}</span>
                         </div>
                         <${VerificationMeta} item=${v} />
                       </li>
                     `)}
                   </ul>
                   ${verifications.length > MAX_QPEEK_PREVIEW && html`
-                    <p class="ap-muted">조회한 ${verifications.length}건 중 ${MAX_QPEEK_PREVIEW}건 표시</p>
+                    <p className="ap-muted">조회한 ${verifications.length}건 중 ${MAX_QPEEK_PREVIEW}건 표시</p>
                   `}
                 `}
               </section>
             `}
 
-            <section class="ap-qpeek-section">
-              <header class="ap-qpeek-section-head">
+            <section className="ap-qpeek-section">
+              <header className="ap-qpeek-section-head">
                 <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', minWidth: 0 }}>
-                  <h3>Upcoming Schedules (<span class="tnum">${scheduleCount}</span>)</h3>
+                  <h3>Upcoming Schedules (<span className="tnum">${scheduleCount}</span>)</h3>
                   ${schedulesLoading && schedules && html`
-                    <span class="ap-muted" role="status" style=${{ fontSize: 'var(--fs-11)', display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)' }}>
+                    <span className="ap-muted" role="status" style=${{ fontSize: 'var(--fs-11)', display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)' }}>
                       <${InlineSpinner} size="xs" /> 예약 갱신 중…
                     </span>
                   `}
                   ${!schedulesLoading && schedules && lastSchedules && html`
-                    <span class="ap-muted tnum" style=${{ fontSize: 'var(--fs-11)' }}>
+                    <span className="ap-muted tnum" style=${{ fontSize: 'var(--fs-11)' }}>
                       마지막 확인 · <time dateTime=${new Date(schedules.observedAt).toISOString()}>
                         ${formatTimestampKo(schedules.observedAt / 1000)}
                       </time>
@@ -542,42 +541,42 @@ export function QueueContextOverlayBody(): VNode {
                 </div>
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   onClick=${() => { closeActiveOverlay(); navigate(tasksRouteForFilter('schedules')) }}
                 >
                   Open Schedules →
                 </button>
               </header>
               ${schedulesLoading && !schedules && html`
-                <p class="ap-muted" role="status">
+                <p className="ap-muted" role="status">
                   <${InlineSpinner} /> 예약 불러오는 중…
                 </p>
               `}
-              ${schedulesError && html`<p class="ap-error" role="alert">예약 조회 실패 · ${schedulesError}</p>`}
+              ${schedulesError && html`<p className="ap-error" role="alert">예약 조회 실패 · ${schedulesError}</p>`}
               ${!schedules && !schedulesLoading && !schedulesError && html`
-                <p class="ap-muted">예약 조회 대기 중</p>
+                <p className="ap-muted">예약 조회 대기 중</p>
               `}
               ${schedules && schedules.totalCount === 0 && html`
-                <p class="ap-muted">${lastSchedules ? '마지막 조회에 활성 예약이 없었습니다.' : '활성 예약 자동화가 없습니다.'}</p>
+                <p className="ap-muted">${lastSchedules ? '마지막 조회에 활성 예약이 없었습니다.' : '활성 예약 자동화가 없습니다.'}</p>
               `}
               ${scheduleRows.length > 0 && html`
-                <ul class="ap-qpeek-list">
+                <ul className="ap-qpeek-list">
                   ${scheduleRows.map((s) => html`
-                    <li key=${s.id} class="ap-qpeek-card">
-                      <div class="ap-qpeek-card-top">
+                    <li key=${s.id} className="ap-qpeek-card">
+                      <div className="ap-qpeek-card-top">
                         <strong>${s.keeper ?? s.id}</strong>
-                        <span class="mono ap-muted">${s.status}</span>
+                        <span className="mono ap-muted">${s.status}</span>
                       </div>
                       ${s.summaryIsProse
                         ? html`<${MarkdownContent} class="ap-qpeek-card-text" text=${s.summary} />`
-                        : html`<p class="ap-qpeek-card-text">${s.summary}</p>`}
-                      ${s.dueAt && html`<div class="ap-qpeek-card-meta mono">due=${s.dueAt}</div>`}
+                        : html`<p className="ap-qpeek-card-text">${s.summary}</p>`}
+                      ${s.dueAt && html`<div className="ap-qpeek-card-meta mono">due=${s.dueAt}</div>`}
                     </li>
                   `)}
                 </ul>
               `}
               ${schedules && (schedules.truncated || scheduleRows.length < schedules.totalCount) && html`
-                <p class="ap-muted">표시 제한으로 일부 예약만 표시됩니다. 전체 목록은 Schedules에서 확인하세요.</p>
+                <p className="ap-muted">표시 제한으로 일부 예약만 표시됩니다. 전체 목록은 Schedules에서 확인하세요.</p>
               `}
             </section>
           `}

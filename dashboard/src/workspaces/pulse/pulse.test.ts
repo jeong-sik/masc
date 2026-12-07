@@ -1,8 +1,8 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { html } from 'htm/preact'
-import { render, fireEvent, waitFor, cleanup } from '@testing-library/preact'
+import { html } from '../../lib/html'
+import { render, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import {
   formatObserved,
   observedAbsent,

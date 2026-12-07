@@ -16,7 +16,7 @@
  * - A page reload drops it all.
  */
 
-import { signal, type ReadonlySignal } from '@preact/signals'
+import { signal, type ReadonlySignal } from '@preact/signals-react'
 import { sessionEpoch } from '../../core'
 import { pushShellToast } from '../../shell/shell-state'
 import type { CuratorRefresh, OverrideApplied, PromptOverrideRequest } from './prompts-wire'

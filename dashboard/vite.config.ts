@@ -3,7 +3,6 @@ import { lstatSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type HtmlTagDescriptor, type Plugin } from 'vite'
-import preact from '@preact/preset-vite'
 import tailwindcss from '@tailwindcss/vite'
 import { sourceContextPlugin } from './dev/source-context-plugin'
 import { visualizer } from 'rollup-plugin-visualizer'
@@ -205,7 +204,6 @@ export default defineConfig(({ command }) => {
     plugins: [
       sourceContextPlugin(),
       tailwindcss(),
-      preact(),
       ...reportPlugins,
       dashboardModulePreloadContractPlugin(),
       dashboardBuildStampPlugin(),
@@ -227,16 +225,16 @@ export default defineConfig(({ command }) => {
           onlyExplicitManualChunks: true,
           manualChunks(id) {
             const normalizedId = normalizeModuleId(id)
-            if (chunkByPackage(normalizedId, ['preact', 'htm', '@preact/signals', '@preact/signals-core'])) {
+            if (chunkByPackage(normalizedId, ['react', 'react-dom', 'scheduler', 'htm', '@preact/signals-react', '@preact/signals-core', 'use-sync-external-store'])) {
               return 'vendor'
             }
-            if (chunkByPackage(normalizedId, ['lucide-preact'])) {
+            if (chunkByPackage(normalizedId, ['lucide-react'])) {
               return 'icons'
             }
             if (chunkByPackage(normalizedId, ['uplot'])) {
               return 'charts'
             }
-            if (chunkByPackage(normalizedId, ['@tanstack/preact-table', '@tanstack/table-core', '@tanstack/virtual-core'])) {
+            if (chunkByPackage(normalizedId, ['@tanstack/react-table', '@tanstack/table-core', '@tanstack/virtual-core'])) {
               return 'table'
             }
             if (chunkByPackage(normalizedId, ['marked', 'dompurify', 'diff'])) {

@@ -17,8 +17,8 @@
  * `.refresh-btn` in primitives.css): the toolbar holds still when the label
  * changes.
  */
-import { html } from 'htm/preact'
-import { useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useRef, useState } from 'react'
 
 export interface RefreshButtonProps {
   /** Starts the read. Its promise ends when the read does, whatever the
@@ -63,7 +63,7 @@ export function RefreshButton(props: RefreshButtonProps) {
     try {
       await props.onRefresh()
     } finally {
-      // A read may end after the toolbar is gone: Preact drops a state set on
+      // A read may end after the toolbar is gone: React drops a state set on
       // a component that is no longer there.
       await shownLongEnough
       if (lastPress.current === thisPress) setBusy(false)
@@ -74,7 +74,7 @@ export function RefreshButton(props: RefreshButtonProps) {
   return html`
     <button
       type="button"
-      class="btn-ghost refresh-btn"
+      className="btn-ghost refresh-btn"
       aria-busy=${shownBusy}
       title=${shownBusy ? REFRESH_AGAIN_HINT : undefined}
       data-label=${label}

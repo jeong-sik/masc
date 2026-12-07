@@ -6,7 +6,7 @@
  * inspector payloads via `onInspect` to the single shell-hosted `QuickPeekDrawer`.
  */
 
-import type { ComponentChildren, ComponentType } from 'preact'
+import type { ReactNode, ComponentType } from 'react'
 
 export type WorkspaceId =
   | 'pulse'
@@ -23,7 +23,7 @@ export interface WorkspaceInspectPayload {
   subtitle?: string
   kind: string
   data?: unknown
-  render?: () => ComponentChildren
+  render?: () => ReactNode
 }
 
 export interface WorkspaceViewProps {

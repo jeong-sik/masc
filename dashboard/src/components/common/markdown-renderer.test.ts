@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act } from 'preact/test-utils'
-import { h, render } from 'preact'
-import { fireEvent, waitFor } from '@testing-library/preact'
+import { act, render, fireEvent, waitFor } from '@testing-library/react'
+import { h } from '../../lib/html'
 import {
   authSession,
   bumpSessionEpoch,
@@ -36,13 +35,13 @@ afterEach(() => {
 describe('MarkdownContent', () => {
   it('renders container', () => {
     const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '' }), container)
+    render(h(MarkdownContent, { text: '' }), { container })
     expect(container.querySelector('.markdown-content')).not.toBeNull()
   })
 
   it('renders plain text as paragraph', () => {
     const container = document.createElement('div')
-    render(h(MarkdownContent, { text: 'hello world' }), container)
+    render(h(MarkdownContent, { text: 'hello world' }), { container })
     expect(container.querySelector('p')).not.toBeNull()
     expect(container.textContent).toContain('hello world')
   })
@@ -51,7 +50,7 @@ describe('MarkdownContent', () => {
     const container = document.createElement('div')
     const text = '   <div>HTML block</div>\n\n   > Quote\n\nTitle\n=====\n\n[ref]: #part\n\n한글 **bold** [part][ref]'
     for (const documentMode of [false, true]) {
-      render(h(MarkdownContent, { text, document: documentMode }), container)
+      render(h(MarkdownContent, { text, document: documentMode }), { container })
       expect(container.querySelector('.markdown-content > div')?.textContent).toBe('HTML block')
       expect(container.querySelector('blockquote p')?.textContent).toBe('Quote')
       expect(container.querySelector('h1')?.textContent).toBe('Title')
@@ -62,56 +61,56 @@ describe('MarkdownContent', () => {
 
   it('renders bold text', () => {
     const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '**bold**' }), container)
+    render(h(MarkdownContent, { text: '**bold**' }), { container })
     expect(container.querySelector('strong')).not.toBeNull()
     expect(container.textContent).toContain('bold')
   })
 
   it('renders italic text', () => {
     const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '*italic*' }), container)
+    render(h(MarkdownContent, { text: '*italic*' }), { container })
     expect(container.querySelector('em')).not.toBeNull()
     expect(container.textContent).toContain('italic')
   })
 
   it('renders headings', () => {
     const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '# H1\n## H2' }), container)
+    render(h(MarkdownContent, { text: '# H1\n## H2' }), { container })
     expect(container.querySelector('h1')).not.toBeNull()
     expect(container.querySelector('h2')).not.toBeNull()
   })
 
   it('renders code block', () => {
     const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '```js\nconst x = 1;\n```' }), container)
+    render(h(MarkdownContent, { text: '```js\nconst x = 1;\n```' }), { container })
     expect(container.querySelector('pre')).not.toBeNull()
     expect(container.querySelector('code')).not.toBeNull()
   })
 
   it('renders inline code', () => {
     const container = document.createElement('div')
-    render(h(MarkdownContent, { text: 'use `code`' }), container)
+    render(h(MarkdownContent, { text: 'use `code`' }), { container })
     expect(container.querySelector('code')).not.toBeNull()
     expect(container.textContent).toContain('code')
   })
 
   it('renders unordered list', () => {
     const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '- a\n- b' }), container)
+    render(h(MarkdownContent, { text: '- a\n- b' }), { container })
     expect(container.querySelector('ul')).not.toBeNull()
     expect(container.querySelectorAll('li').length).toBe(2)
   })
 
   it('renders ordered list', () => {
     const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '1. first\n2. second' }), container)
+    render(h(MarkdownContent, { text: '1. first\n2. second' }), { container })
     expect(container.querySelector('ol')).not.toBeNull()
     expect(container.querySelectorAll('li').length).toBe(2)
   })
 
   it('renders link with target blank', () => {
     const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '[link](https://example.com)' }), container)
+    render(h(MarkdownContent, { text: '[link](https://example.com)' }), { container })
     const a = container.querySelector('a') as HTMLAnchorElement
     expect(a).not.toBeNull()
     expect(a?.getAttribute('target')).toBe('_blank')
@@ -120,7 +119,7 @@ describe('MarkdownContent', () => {
 
   it('keeps nested emphasis and code in link labels', () => {
     const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '[**검토** `head`](https://example.test/review)' }), container)
+    render(h(MarkdownContent, { text: '[**검토** `head`](https://example.test/review)' }), { container })
     expect(container.querySelector('a strong')?.textContent).toBe('검토')
     expect(container.querySelector('a code')?.textContent).toBe('head')
   })
@@ -131,24 +130,24 @@ describe('MarkdownContent', () => {
     Object.defineProperty(BrowserUrl, 'parse', { value: undefined })
     vi.stubGlobal('URL', BrowserUrl)
     try {
-      act(() => render(h(MarkdownContent, { text: '![diagram](https://example.test/diagram.png)' }), container))
+      act(() => render(h(MarkdownContent, { text: '![diagram](https://example.test/diagram.png)' }), { container }))
       container.querySelector('img')?.dispatchEvent(new Event('error'))
       expect(container.querySelector('a')?.getAttribute('href')).toBe('https://example.test/diagram.png')
     } finally {
-      render(null, container)
+      render(null, { container })
       vi.unstubAllGlobals()
     }
   })
 
   it('renders blockquote', () => {
     const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '> quote' }), container)
+    render(h(MarkdownContent, { text: '> quote' }), { container })
     expect(container.querySelector('blockquote')).not.toBeNull()
   })
 
   it('renders table', () => {
     const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '| a | b |\n|---|---|\n| 1 | 2 |' }), container)
+    render(h(MarkdownContent, { text: '| a | b |\n|---|---|\n| 1 | 2 |' }), { container })
     expect(container.querySelector('table')).not.toBeNull()
     expect(container.querySelectorAll('td').length).toBe(2)
   })
@@ -156,7 +155,7 @@ describe('MarkdownContent', () => {
   it('puts each table in a box that scrolls sideways, in chat and in documents', () => {
     for (const document of [false, true]) {
       const container = window.document.createElement('div')
-      render(h(MarkdownContent, { text: '| a | b |\n|---|---|\n| 1 | 2 |', document }), container)
+      render(h(MarkdownContent, { text: '| a | b |\n|---|---|\n| 1 | 2 |', document }), { container })
       const table = container.querySelector('table')
       expect(table?.parentElement?.classList.contains('markdown-table-scroll')).toBe(true)
     }
@@ -164,7 +163,7 @@ describe('MarkdownContent', () => {
 
   it('sanitizes script tags', () => {
     const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '<script>alert(1)</script>' }), container)
+    render(h(MarkdownContent, { text: '<script>alert(1)</script>' }), { container })
     expect(container.querySelector('script')).toBeNull()
   })
 
@@ -172,7 +171,7 @@ describe('MarkdownContent', () => {
     const container = document.createElement('div')
     render(h(MarkdownContent, {
       text: '<div class="idea-card" onclick="alert(1)"><span data-x="bad">HTML idea</span></div>',
-    }), container)
+    }), { container })
 
     const div = container.querySelector('.idea-card') as HTMLDivElement | null
     const span = container.querySelector('span') as HTMLSpanElement | null
@@ -185,7 +184,7 @@ describe('MarkdownContent', () => {
     render(h(MarkdownContent, {
       document: true,
       text: '<div data-evil="1"><iframe src="https://evil.test"></iframe><form></form><span data-masc-media-src="https://evil.test/x.png" class="masc-media-slot">raw</span><a class="masc-embed-card" href="https://evil.test" data-masc-embed-kind="wiki" data-masc-embed-target="design-doc">spoof</a></div>',
-    }), container)
+    }), { container })
     expect(container.querySelector('iframe')).toBeNull()
     expect(container.querySelector('form')).toBeNull()
     expect(container.querySelector('[data-evil]')).toBeNull()
@@ -197,11 +196,11 @@ describe('MarkdownContent', () => {
 
   it('renders think block as details', () => {
     const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '<think>hidden thought</think>' }), container)
+    render(h(MarkdownContent, { text: '<think>hidden thought</think>' }), { container })
     expect(container.querySelector('details')).not.toBeNull()
     expect(container.querySelector('summary')).not.toBeNull()
 
-    render(h(MarkdownContent, { text: '  <THINK>indented uppercase</THINK >' }), container)
+    render(h(MarkdownContent, { text: '  <THINK>indented uppercase</THINK >' }), { container })
     expect(container.querySelector('details.think-block')).not.toBeNull()
     expect(container.querySelector('details.think-block')?.textContent).toContain('indented uppercase')
   })
@@ -210,7 +209,7 @@ describe('MarkdownContent', () => {
     const container = document.createElement('div')
     render(h(MarkdownContent, {
       text: '[Jump](#sec) · [External](https://example.test/doc)',
-    }), container)
+    }), { container })
     const links = Array.from(container.querySelectorAll('a'))
     expect(links).toHaveLength(2)
     expect(links[0]?.getAttribute('href')).toBe('#sec')
@@ -221,14 +220,14 @@ describe('MarkdownContent', () => {
 
   it('keeps inline think tags and document fragment navigation intact', () => {
     const container = document.createElement('div')
-    render(h(MarkdownContent, { text: 'Use `<think>literal</think>`.' }), container)
+    render(h(MarkdownContent, { text: 'Use `<think>literal</think>`.' }), { container })
     expect(container.querySelector('code')?.textContent).toBe('<think>literal</think>')
     expect(container.querySelector('details')).toBeNull()
 
     render(h(MarkdownContent, {
       document: true,
       text: '[Appendix](#appendix) · [Spec](https://example.test/spec) · <a href="https://example.test/raw" target="_blank" rel="opener">RawExt</a> · <a href="#appendix" target="_blank">RawFrag</a>\n\n<h2 id="appendix">Appendix</h2>\n\n<details open><summary>Key</summary><kbd>Enter</kbd></details>',
-    }), container)
+    }), { container })
     const links = Array.from(container.querySelectorAll('a'))
     expect(links).toHaveLength(4)
     expect(links[0]?.getAttribute('href')).toBe('#appendix')
@@ -250,7 +249,7 @@ describe('MarkdownContent', () => {
     render(h(MarkdownContent, {
       document: true,
       text: '[Bad](javascript:alert(1)) · <a href="   " target="_blank">Blank</a> · <a href=" #sec" target="_blank">Padded</a>',
-    }), container)
+    }), { container })
     const links = Array.from(container.querySelectorAll('a'))
     expect(links).toHaveLength(3)
     expect(links[0]?.hasAttribute('href')).toBe(false)
@@ -269,7 +268,7 @@ describe('MarkdownContent', () => {
       render(h(MarkdownContent, {
         document: true,
         text: '[Appendix](#appendix)\n\n<h2 id="appendix">Appendix</h2>',
-      }), container)
+      }), { container })
       const scrollIntoView = vi.fn()
       container.querySelector('h2')!.scrollIntoView = scrollIntoView
 
@@ -284,21 +283,21 @@ describe('MarkdownContent', () => {
       stopRouter()
       window.history.replaceState(null, '', previousUrl)
       initAPlusRouter()()
-      render(null, container)
+      render(null, { container })
       container.remove()
     }
   })
 
   it('applies custom class', () => {
     const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '', class: 'extra-class' }), container)
+    render(h(MarkdownContent, { text: '', class: 'extra-class' }), { container })
     const el = container.querySelector('.markdown-content') as HTMLElement
     expect(el?.classList.contains('extra-class')).toBe(true)
   })
 
   it('renders horizontal rule', () => {
     const container = document.createElement('div')
-    render(h(MarkdownContent, { text: '---' }), container)
+    render(h(MarkdownContent, { text: '---' }), { container })
     expect(container.querySelector('hr')).not.toBeNull()
   })
 })
@@ -364,7 +363,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
         render(h(MarkdownContent, {
           document: true,
           text: `![[media:${sha}|Diagram caption]]`,
-        }), container)
+        }), { container })
       })
 
       // Before intersection: skeleton loading slot, ZERO network fetch yet!
@@ -407,12 +406,12 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       })
 
       // Unmount releases slot lease; epoch bump revokes object URL
-      act(() => render(null, container))
+      act(() => render(null, { container }))
       expect(getWorkspaceMediaCacheStats().activeLeases).toBe(0)
       bumpSessionEpoch()
       expect(revokeSpy).toHaveBeenCalledWith('blob:md-media-1')
     } finally {
-      render(null, container)
+      render(null, { container })
       container.remove()
     }
   })
@@ -444,7 +443,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
     document.body.append(container)
     try {
       act(() => {
-        render(h(MarkdownContent, { document: true, text: `![Screenshot](${path})` }), container)
+        render(h(MarkdownContent, { document: true, text: `![Screenshot](${path})` }), { container })
       })
       await waitFor(() => {
         expect(container.querySelector('.masc-media-img')?.getAttribute('src')).toBe('blob:md-att-1')
@@ -473,10 +472,10 @@ describe('MarkdownContent workspace media & rich embeds', () => {
 
       fireEvent.keyDown(document, { key: 'Escape' })
       await waitFor(() => expect(dialog()).toBeNull())
-      act(() => render(null, container))
+      act(() => render(null, { container }))
       expect(getWorkspaceMediaCacheStats().activeLeases).toBe(0)
     } finally {
-      render(null, container)
+      render(null, { container })
       container.remove()
     }
   })
@@ -502,7 +501,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
     document.body.append(container)
     try {
       act(() => {
-        render(h(MarkdownContent, { document: true, text: `![Screenshot](${base}${suffix})` }), container)
+        render(h(MarkdownContent, { document: true, text: `![Screenshot](${base}${suffix})` }), { container })
       })
       await waitFor(() => {
         expect(container.querySelector('.masc-media-img')?.getAttribute('src')).toBe('blob:md-att')
@@ -511,7 +510,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
         [`${window.location.origin}${base}${expectedSuffix}`],
       )
     } finally {
-      render(null, container)
+      render(null, { container })
       container.remove()
     }
   })
@@ -535,7 +534,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
             '`![[wiki:in-code]]`',
             '```\n![[wiki:in-fence]]\n```',
           ].join('\n\n'),
-        }), container)
+        }), { container })
       })
 
       const wikiCards = container.querySelectorAll<HTMLAnchorElement>('a.masc-embed-card--wiki')
@@ -563,7 +562,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       expect(click.defaultPrevented).toBe(true)
       expect(onNavigate).toHaveBeenCalledWith('/knowledge/wiki/system-arch')
     } finally {
-      render(null, container)
+      render(null, { container })
       container.remove()
     }
   })
@@ -611,7 +610,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
         render(h(MarkdownContent, {
           document: true,
           text: `![[ wiki : design-guide ]]\n\n![[wiki:ops-runbook]]\n\n![[wiki:ghost-page]]\n\n![[ artifact : ${artId} ]]`,
-        }), container)
+        }), { container })
       })
       expect(fetchMock).toHaveBeenCalledTimes(0)
 
@@ -638,7 +637,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       expect(wikiCalls).toHaveLength(1)
       expect(artCalls).toHaveLength(1)
     } finally {
-      render(null, container)
+      render(null, { container })
       container.remove()
     }
   })
@@ -666,13 +665,13 @@ describe('MarkdownContent workspace media & rich embeds', () => {
     document.body.append(container)
     try {
       act(() => {
-        render(h(MarkdownContent, { document: true, text: `![[artifact:${artId}]]` }), container)
+        render(h(MarkdownContent, { document: true, text: `![[artifact:${artId}]]` }), { container })
       })
       await waitFor(() => {
         expect(container.querySelector('a.masc-embed-card--artifact')?.textContent).toContain('Member Report')
       })
     } finally {
-      render(null, container)
+      render(null, { container })
       container.remove()
     }
   })
@@ -723,7 +722,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
         render(h(MarkdownContent, {
           document: true,
           text: `![[wiki:brand-new-doc]]\n\n![[artifact:${artId}]]`,
-        }), container)
+        }), { container })
       })
       await waitFor(() => {
         expect(container.querySelector('a.masc-embed-card--wiki')?.textContent).toContain('문서 없음')
@@ -736,12 +735,13 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       resourceCache.invalidateTopic('wiki')
       resourceCache.invalidateTopic('artifacts')
 
+      // Unmounted in a commit of its own: React merges two renders made in one act() into the last one.
+      render(null, { container })
       act(() => {
-        render(null, container)
         render(h(MarkdownContent, {
           document: true,
           text: `![[wiki:brand-new-doc]]\n\n![[artifact:${artId}]]`,
-        }), container)
+        }), { container })
       })
       await waitFor(() => {
         const wikiCard = container.querySelector('a.masc-embed-card--wiki')
@@ -756,18 +756,19 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       // 3. Even without explicit topic invalidation, TTL expiry (>15s) refreshes updated revision
       wikiRevision = 2
       nowMs += 16_000
+      // Unmounted in a commit of its own: React merges two renders made in one act() into the last one.
+      render(null, { container })
       act(() => {
-        render(null, container)
         render(h(MarkdownContent, {
           document: true,
           text: '![[wiki:brand-new-doc]]',
-        }), container)
+        }), { container })
       })
       await waitFor(() => {
         expect(container.querySelector('a.masc-embed-card--wiki')?.textContent).toContain('rev 2')
       })
     } finally {
-      render(null, container)
+      render(null, { container })
       container.remove()
     }
   })
@@ -807,7 +808,7 @@ describe('Markdown rich media extensions (callouts, math, YouTube, non-image emb
             '',
             '<blockquote class="masc-callout" data-masc-callout-kind="evil">forged</blockquote>',
           ].join('\n'),
-        }), container)
+        }), { container })
       })
       const imp = container.querySelector('blockquote.masc-callout--important')
       expect(imp?.getAttribute('data-masc-callout-kind')).toBe('important')
@@ -816,7 +817,7 @@ describe('Markdown rich media extensions (callouts, math, YouTube, non-image emb
       expect(container.querySelector('blockquote.masc-callout--caution')).not.toBeNull()
       expect(container.querySelector('[data-masc-callout-kind="evil"]')).toBeNull()
     } finally {
-      render(null, container)
+      render(null, { container })
       container.remove()
     }
   })
@@ -835,7 +836,7 @@ describe('Markdown rich media extensions (callouts, math, YouTube, non-image emb
             '',
             'Malformed: $\\badcmd{1}$',
           ].join('\n'),
-        }), container)
+        }), { container })
       })
       await waitFor(() => {
         expect(container.querySelectorAll('.masc-math-slot[data-masc-math-state="ready"] math').length).toBe(2)
@@ -843,7 +844,7 @@ describe('Markdown rich media extensions (callouts, math, YouTube, non-image emb
       })
       expect(container.textContent).toContain('$5 and $10')
     } finally {
-      render(null, container)
+      render(null, { container })
       container.remove()
     }
   })
@@ -866,7 +867,7 @@ describe('Markdown rich media extensions (callouts, math, YouTube, non-image emb
             '',
             '변수 $a$는 상수이고 함수 $f: A \\to B$이다.',
           ].join('\n'),
-        }), container)
+        }), { container })
       })
       await waitFor(() => {
         expect(container.querySelectorAll('.masc-math-slot[data-masc-math-state="ready"] math').length).toBe(2)
@@ -883,7 +884,7 @@ describe('Markdown rich media extensions (callouts, math, YouTube, non-image emb
       expect(container.textContent).toContain('는 상수이고')
       expect(maths[1]?.textContent).toContain('→')
     } finally {
-      render(null, container)
+      render(null, { container })
       container.remove()
     }
   })
@@ -897,13 +898,13 @@ describe('Markdown rich media extensions (callouts, math, YouTube, non-image emb
           document: true,
           streaming: true,
           text: 'https://youtu.be/dQw4w9WgXcQ?t=30',
-        }), container)
+        }), { container })
       })
       const link = container.querySelector('.masc-youtube-slot a')
       expect(link?.getAttribute('href')).toBe('https://youtu.be/dQw4w9WgXcQ?t=30')
       expect(link?.textContent).toBe('https://youtu.be/dQw4w9WgXcQ?t=30')
     } finally {
-      render(null, container)
+      render(null, { container })
       container.remove()
     }
   })
@@ -924,7 +925,7 @@ describe('Markdown rich media extensions (callouts, math, YouTube, non-image emb
             '',
             'See [inline video](https://youtu.be/dQw4w9WgXcQ) for context.',
           ].join('\n'),
-        }), container)
+        }), { container })
       })
 
       await waitFor(() => {
@@ -937,7 +938,7 @@ describe('Markdown rich media extensions (callouts, math, YouTube, non-image emb
       expect(anchors).toContain('https://youtu.be/dQw4w9WgXcQ?t=notanumber')
       expect(anchors).toContain('https://youtu.be/dQw4w9WgXcQ')
     } finally {
-      render(null, container)
+      render(null, { container })
       container.remove()
     }
   })
@@ -979,7 +980,7 @@ describe('Markdown rich media extensions (callouts, math, YouTube, non-image emb
     document.body.append(container)
     try {
       act(() => {
-        render(h(MarkdownContent, { document: true, text: `![Voice](${path})` }), container)
+        render(h(MarkdownContent, { document: true, text: `![Voice](${path})` }), { container })
       })
       await waitFor(() => {
         const audioCard = container.querySelector('[data-testid="attachment-audio-card"]')
@@ -987,7 +988,7 @@ describe('Markdown rich media extensions (callouts, math, YouTube, non-image emb
         expect(audioCard?.querySelector('audio')?.getAttribute('src')).toBe('blob:md-audio-1')
       })
     } finally {
-      render(null, container)
+      render(null, { container })
       container.remove()
     }
   })
@@ -1000,7 +1001,7 @@ describe('Markdown rich media extensions (callouts, math, YouTube, non-image emb
         render(h(MarkdownContent, {
           document: true,
           text: '```ocaml\nlet answer = 42\n```',
-        }), container)
+        }), { container })
       })
       await waitFor(() => {
         expect(container.querySelector('[data-testid="rich-code-block"] .tok-kw')?.textContent).toBe('let')
@@ -1010,7 +1011,7 @@ describe('Markdown rich media extensions (callouts, math, YouTube, non-image emb
       fireEvent.click(wrapBtn)
       expect(container.querySelector('.rich-code-block.is-wrapped')).not.toBeNull()
     } finally {
-      render(null, container)
+      render(null, { container })
       container.remove()
     }
   })
@@ -1025,8 +1026,9 @@ describe('MarkdownContent collapsible long code blocks', () => {
     const container = document.createElement('div')
     document.body.append(container)
     try {
-      act(() => {
-        render(h(MarkdownContent, { document: true, text: md }), container)
+      // Each code block is a tree of its own, drawn in the microtask after the render.
+      await act(async () => {
+        render(h(MarkdownContent, { document: true, text: md }), { container })
       })
 
       const folds = container.querySelectorAll<HTMLElement>('.rich-code-block[data-collapsed]')
@@ -1060,11 +1062,11 @@ describe('MarkdownContent collapsible long code blocks', () => {
 
       // Streaming mode leaves long code blocks unfolded until complete
       act(() => {
-        render(h(MarkdownContent, { document: false, streaming: true, text: md }), container)
+        render(h(MarkdownContent, { document: false, streaming: true, text: md }), { container })
       })
       expect(container.querySelector('.rich-code-block[data-collapsed]')).toBeNull()
     } finally {
-      render(null, container)
+      render(null, { container })
       container.remove()
     }
   })

@@ -3,8 +3,8 @@
  * model in `addon-rack.ts`. A lamp is always written out next to its colour.
  */
 
-import { html } from 'htm/preact'
-import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { formatTimeHms } from '../../lib/format-time'
 import { DECLARATION_STATE_LABEL } from './addon-configuration'
 import { effectsOf, modulesOf, type Rack, type RackCable, type RackContribution, type RackEffect, type RackLamp, type RackModule, type RackRecordKind, type RackSourceKind, type RackTrigger, type RackWiring } from './addon-rack'
@@ -150,9 +150,9 @@ function toolsLine(effect: Extract<RackEffect, { kind: 'tools_offered' }>): stri
 function effectLine(effect: RackEffect) {
   switch (effect.kind) {
     case 'runs_on':
-      return html`${TRIGGER_LABEL[effect.trigger]} <span class="mono">${effect.sourceId}</span> 를 다시 읽음`
+      return html`${TRIGGER_LABEL[effect.trigger]} <span className="mono">${effect.sourceId}</span> 를 다시 읽음`
     case 'follows':
-      return html`<span class="mono">${effect.installationId}</span> ${FOLLOW_LABEL[effect.join]}`
+      return html`<span className="mono">${effect.installationId}</span> ${FOLLOW_LABEL[effect.join]}`
     case 'equal_input':
       return effect.runs
         ? '다시 읽은 내용이 지난번과 같아도 worker 가 돎'
@@ -160,7 +160,7 @@ function effectLine(effect: RackEffect) {
     case 'records_read':
       return `운영자 권한으로 기록을 읽음${effect.mayReachModel ? ' · 읽은 글이 모델로 갈 수 있음' : ''}${effect.mayReachSearch ? ' · 웹 검색 질의로 나갈 수 있음' : ''}`
     case 'model_asked':
-      return html`모델에 답을 청함 <span class="mono">${effect.outputs.join(' ')}</span>`
+      return html`모델에 답을 청함 <span className="mono">${effect.outputs.join(' ')}</span>`
     case 'host_sampling':
       return 'worker 가 host 의 모델에 직접 물을 수 있음'
     case 'web_search':
@@ -169,9 +169,9 @@ function effectLine(effect: RackEffect) {
       return toolsLine(effect)
     case 'wakes': {
       const woken = effect.moduleIds.length === 0 ? null
-        : html`새 관측을 남길 때마다 <span class="mono">${effect.moduleIds.join(' ')}</span> 를 깨움`
+        : html`새 관측을 남길 때마다 <span className="mono">${effect.moduleIds.join(' ')}</span> 를 깨움`
       const failed = effect.failedModuleIds.length === 0 ? null
-        : html`실패한 채 붙어 있는 <span class="mono">${effect.failedModuleIds.join(' ')}</span> 는 worker 가 아직 돌고 있을 때만 깨움`
+        : html`실패한 채 붙어 있는 <span className="mono">${effect.failedModuleIds.join(' ')}</span> 는 worker 가 아직 돌고 있을 때만 깨움`
       return html`${woken}${woken !== null && failed !== null ? ' · ' : ''}${failed}`
     }
   }
@@ -211,16 +211,16 @@ function ModulePanel(props: { readonly module: RackModule; readonly selected: bo
   const { module } = props
   const wiring = readableWiring(module)
   return html`
-    <button type="button" class="rack-module" data-module-id=${module.id} data-instance-id=${module.instance?.instance_id}
+    <button type="button" className="rack-module" data-module-id=${module.id} data-instance-id=${module.instance?.instance_id}
       data-lamp=${module.lamp} aria-pressed=${props.selected} data-opens-detail onClick=${() => props.onSelect(module.id)}>
-      <span class="rack-module-top">
-        <span class="rack-lamp" aria-hidden="true"></span>
+      <span className="rack-module-top">
+        <span className="rack-lamp" aria-hidden="true"></span>
         <span>${LAMP_LABEL[module.lamp]}</span>
-        ${module.openAsks > 0 && html`<span class="rack-module-ask">질문 ${module.openAsks}</span>`}
+        ${module.openAsks > 0 && html`<span className="rack-module-ask">질문 ${module.openAsks}</span>`}
       </span>
-      <span class="rack-module-title">${module.title}</span>
-      ${module.title !== module.id && html`<span class="rack-module-id mono">${module.id}</span>`}
-      <span class="rack-module-jacks">
+      <span className="rack-module-title">${module.title}</span>
+      ${module.title !== module.id && html`<span className="rack-module-id mono">${module.id}</span>`}
+      <span className="rack-module-jacks">
         ${wiring !== null
           ? `받음 ${wiring.inputs.length + wiring.records.length} · 냄 ${wiring.outputs.length} · 도구 ${wiring.exportedTools.length}`
           : module.wiring === null ? '연결 모름' : '연결 읽기 실패'}
@@ -257,7 +257,7 @@ export interface SubscriptionEditing {
 function UnsubscribeButton(props: { readonly subscription: LaneSubscription; readonly editing: SubscriptionEditing }) {
   const { subscription, editing } = props
   return html`
-    <button type="button" class="btn-ghost rack-unsubscribe" disabled=${editing.busy}
+    <button type="button" className="btn-ghost rack-unsubscribe" disabled=${editing.busy}
       aria-label=${`Keeper ${subscription.keeperName} 의 ${subscription.outputId} 구독 삭제`}
       onClick=${() => editing.unsubscribe(subscription)}>삭제</button>
   `
@@ -274,8 +274,8 @@ function SubscribeForm(props: {
   const listId = useId()
   const keeperName = name.trim()
   return html`
-    <form class="rack-subscribe" data-subscribe-output=${props.output}
-      onSubmit=${(event: Event) => {
+    <form className="rack-subscribe" data-subscribe-output=${props.output}
+      onSubmit=${(event: SyntheticEvent) => {
         event.preventDefault()
         if (keeperName === '') return
         props.onSubscribe(keeperName)
@@ -283,9 +283,9 @@ function SubscribeForm(props: {
       }}>
       <input type="text" list=${listId} value=${name} placeholder="Keeper 이름" disabled=${props.busy}
         aria-label=${`${props.output} 를 구독할 Keeper`}
-        onInput=${(event: Event) => setName((event.currentTarget as HTMLInputElement).value)} />
+        onInput=${(event: SyntheticEvent) => setName((event.currentTarget as HTMLInputElement).value)} />
       <datalist id=${listId}>${props.knownKeepers.map((keeper) => html`<option key=${keeper} value=${keeper}></option>`)}</datalist>
-      <button type="submit" class="btn-ghost" disabled=${props.busy || keeperName === ''}>구독 추가</button>
+      <button type="submit" className="btn-ghost" disabled=${props.busy || keeperName === ''}>구독 추가</button>
     </form>
   `
 }
@@ -293,12 +293,12 @@ function SubscribeForm(props: {
 export function AddonRackView(props: AddonRackViewProps) {
   const { rack, configuration } = props
   const section = (label: string, name: string | null, modules: readonly RackModule[]) => html`
-    <section key=${name ?? label} class="rack-group" data-run-id=${name ?? undefined} aria-label=${name === null ? label : `${label} ${name}`}>
-      <header class="rack-group-h">
+    <section key=${name ?? label} className="rack-group" data-run-id=${name ?? undefined} aria-label=${name === null ? label : `${label} ${name}`}>
+      <header className="rack-group-h">
         <span>${label}</span>
-        ${name !== null && html`<span class="mono">${name}</span>`}
+        ${name !== null && html`<span className="mono">${name}</span>`}
       </header>
-      <div class="rack-row">
+      <div className="rack-row">
         ${modules.map((module) => html`
           <${ModulePanel} key=${module.id} module=${module} selected=${module.id === props.selectedModuleId} onSelect=${props.onSelect} />
         `)}
@@ -318,10 +318,10 @@ export function AddonRackView(props: AddonRackViewProps) {
     [...modules.map((module) => module.id), ...keepers].join('|'),
   )
   return html`
-    <div class="rack" data-testid="addon-rack" ref=${rackRef}>
-      <svg class="rack-cables" aria-hidden="true">
+    <div className="rack" data-testid="addon-rack" ref=${rackRef}>
+      <svg className="rack-cables" aria-hidden="true">
         ${drawn.map(({ key, kind, state, lit, from: [x1, y1], to: [x2, y2] }) => html`
-          <g key=${key} class="rack-cable" data-lit=${lit}
+          <g key=${key} className="rack-cable" data-lit=${lit}
             data-join=${kind === 'lane_output' ? state : undefined} data-subscription=${kind === 'subscription' ? state : undefined}>
             <path d=${kind === 'lane_output'
               ? `M ${x1} ${y1} C ${x1} ${y1 - CABLE_RISE}, ${x2} ${y2 - CABLE_RISE}, ${x2} ${y2}`
@@ -332,50 +332,50 @@ export function AddonRackView(props: AddonRackViewProps) {
         `)}
       </svg>
       ${configuration !== null && !configuration.complete && html`
-        <div class="ap-error" role="status">선언 폴더를 다 읽지 못했습니다. 랙에 빠진 모듈이 있습니다.</div>
+        <div className="ap-error" role="status">선언 폴더를 다 읽지 못했습니다. 랙에 빠진 모듈이 있습니다.</div>
       `}
       ${rack.shared.map((group) => section('묶음', group.runId, group.modules))}
       ${rack.solo.length > 0 && section('혼자 도는 모듈', null, rack.solo)}
       ${rack.unplaced.length > 0 && section('지금 선언으로 붙은 기록이 없는 모듈', null, rack.unplaced)}
       ${keepers.length > 0 && html`
-        <section class="rack-group rack-keepers" aria-label="Keeper 구독" data-testid="addon-rack-keepers">
-          <header class="rack-group-h">
+        <section className="rack-group rack-keepers" aria-label="Keeper 구독" data-testid="addon-rack-keepers">
+          <header className="rack-group-h">
             <span>Keeper</span>
             <span>구독한 출력의 새 관측 참조를 다음 턴에 봄</span>
             ${props.subscriptionsReadAt !== null && html`
               <span data-testid="addon-subscriptions-read-at">읽는 자리는 ${formatTimeHms(Math.floor(props.subscriptionsReadAt / 1000))} 에 읽은 것</span>
             `}
           </header>
-          <div class="rack-keeper-row">
+          <div className="rack-keeper-row">
             ${keepers.map((keeper) => html`
-              <span key=${keeper} class="rack-keeper" data-keeper-jack=${keeper}>
-                <span class="mono">${keeper}</span>
+              <span key=${keeper} className="rack-keeper" data-keeper-jack=${keeper}>
+                <span className="mono">${keeper}</span>
                 <span>구독 ${patches.filter((patch) => patch.subscription.keeperName === keeper).length}</span>
               </span>
             `)}
           </div>
           ${dangling.map(({ subscription, reading }) => html`
             <div key=${`${subscription.keeperName}:${subscription.runId}:${subscription.installationId}:${subscription.outputId}`}
-              class="rack-refused" data-testid="addon-rack-dangling-subscription">
+              className="rack-refused" data-testid="addon-rack-dangling-subscription">
               <span>
-                <span class="mono">${subscription.keeperName}</span> 의 구독
-                <span class="mono"> ${subscription.installationId}.${subscription.outputId}</span> · 묶음
-                <span class="mono"> ${subscription.runId}</span> · 랙에 그런 모듈이 없음
+                <span className="mono">${subscription.keeperName}</span> 의 구독
+                <span className="mono"> ${subscription.installationId}.${subscription.outputId}</span> · 묶음
+                <span className="mono"> ${subscription.runId}</span> · 랙에 그런 모듈이 없음
               </span>
-              ${reading !== null && reading.kind === 'unavailable' && html`<span class="rack-reason">${reading.reason}</span>`}
+              ${reading !== null && reading.kind === 'unavailable' && html`<span className="rack-reason">${reading.reason}</span>`}
               ${props.subscriptionEditing !== null && html`<${UnsubscribeButton} subscription=${subscription} editing=${props.subscriptionEditing} />`}
             </div>
           `)}
         </section>
       `}
       ${rack.refusedFiles.map((line) => html`
-        <div key=${line.sourcePath} class="rack-refused" data-testid="addon-rack-refused" title=${line.sourcePath}>
+        <div key=${line.sourcePath} className="rack-refused" data-testid="addon-rack-refused" title=${line.sourcePath}>
           <span>${fileName(line.sourcePath)} · 읽히지 않음</span>
-          ${line.reasons.map((reason) => html`<span key=${reason} class="rack-reason">${reason}</span>`)}
+          ${line.reasons.map((reason) => html`<span key=${reason} className="rack-reason">${reason}</span>`)}
         </div>
       `)}
-      ${moduleCount === 0 && rack.refusedFiles.length === 0 && html`<div class="dtable-absent">선언된 Add-on 이 없습니다.</div>`}
-      ${configuration !== null && html`<div class="rack-directory mono" title=${configuration.directory}>${shortDirectoryTail(configuration.directory)}</div>`}
+      ${moduleCount === 0 && rack.refusedFiles.length === 0 && html`<div className="dtable-absent">선언된 Add-on 이 없습니다.</div>`}
+      ${configuration !== null && html`<div className="rack-directory mono" title=${configuration.directory}>${shortDirectoryTail(configuration.directory)}</div>`}
     </div>
   `
 }
@@ -383,11 +383,11 @@ export function AddonRackView(props: AddonRackViewProps) {
 function incomingLine(cable: RackCable) {
   switch (cable.kind) {
     case 'lane_output':
-      return html`<span data-from=${cable.installationId} data-join=${cable.state}><span class="mono">${cable.installationId}${cable.outputId === null ? '' : `.${cable.outputId}`}</span> · ${JOIN_LABEL[cable.state]}</span>`
+      return html`<span data-from=${cable.installationId} data-join=${cable.state}><span className="mono">${cable.installationId}${cable.outputId === null ? '' : `.${cable.outputId}`}</span> · ${JOIN_LABEL[cable.state]}</span>`
     case 'source':
-      return html`${SOURCE_LABEL[cable.source]} <span class="mono">${cable.sourceId}</span>`
+      return html`${SOURCE_LABEL[cable.source]} <span className="mono">${cable.sourceId}</span>`
     case 'record':
-      return html`${RECORD_LABEL[cable.record]} <span class="mono">${cable.sourceId}</span> · 운영자만 읽음`
+      return html`${RECORD_LABEL[cable.record]} <span className="mono">${cable.sourceId}</span> · 운영자만 읽음`
   }
 }
 
@@ -442,50 +442,50 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
     ? { editing: subscriptionEditing, installationId: module.installationId, runId: module.runId }
     : null
   return html`
-    <section class="wka-card rack-facts" aria-label=${`${module.title} 모듈`} data-testid="addon-module-facts" data-lamp=${module.lamp}>
-      <div class="wka-h">
+    <section className="wka-card rack-facts" aria-label=${`${module.title} 모듈`} data-testid="addon-module-facts" data-lamp=${module.lamp}>
+      <div className="wka-h">
         <h3>${module.title}</h3>
-        <span class="rack-module-top"><span class="rack-lamp" aria-hidden="true"></span>${LAMP_LABEL[module.lamp]}</span>
+        <span className="rack-module-top"><span className="rack-lamp" aria-hidden="true"></span>${LAMP_LABEL[module.lamp]}</span>
       </div>
-      ${module.reasons.map((reason, idx) => html`<div key=${idx} class="rack-reason">${reason}</div>`)}
-      <dl class="rack-facts-list">
+      ${module.reasons.map((reason, idx) => html`<div key=${idx} className="rack-reason">${reason}</div>`)}
+      <dl className="rack-facts-list">
         <dt>선언</dt>
         <dd title=${module.sourcePath ?? undefined}>
           ${module.sourcePath === null
             ? module.installationId === null
               ? '없음 · 직접 붙인 worker'
-              : html`목록에 없음 · <span class="mono">${module.installationId}</span> 로 붙은 worker`
-            : html`<span class="mono">${fileName(module.sourcePath)}</span>${module.application !== null && ` · ${DECLARATION_STATE_LABEL[module.application]}`}${module.enabled === false && ' · enabled = false'}`}
+              : html`목록에 없음 · <span className="mono">${module.installationId}</span> 로 붙은 worker`
+            : html`<span className="mono">${fileName(module.sourcePath)}</span>${module.application !== null && ` · ${DECLARATION_STATE_LABEL[module.application]}`}${module.enabled === false && ' · enabled = false'}`}
         </dd>
         <dt>묶음</dt>
         <dd>
           ${module.runId === null
             ? '모름'
-            : html`<span class="mono">${module.runId}</span>${peers.length > 0 && html` · 같이 있는 모듈 ${peers.map((peer) => peer.id).join(', ')}`}`}
+            : html`<span className="mono">${module.runId}</span>${peers.length > 0 && html` · 같이 있는 모듈 ${peers.map((peer) => peer.id).join(', ')}`}`}
           ${pendingRun !== null && html`
-            <div class="rack-reason" data-testid="addon-module-pending-run">
-              선언 파일은 묶음 <span class="mono">${pendingRun}</span> 를 가리킴${module.runId !== null && ` · ${PENDING_RUN_REASON[module.application ?? 'unknown']}`}${module.runId !== null && subscriptionEditing !== null && ' · 그 묶음에서 뜬 뒤에 구독을 더하거나 옮길 수 있음'}
+            <div className="rack-reason" data-testid="addon-module-pending-run">
+              선언 파일은 묶음 <span className="mono">${pendingRun}</span> 를 가리킴${module.runId !== null && ` · ${PENDING_RUN_REASON[module.application ?? 'unknown']}`}${module.runId !== null && subscriptionEditing !== null && ' · 그 묶음에서 뜬 뒤에 구독을 더하거나 옮길 수 있음'}
             </div>
           `}
         </dd>
         ${worker !== null && html`
           <dt>worker</dt>
           <dd title=${`${worker.instance_id} · ${worker.phase.kind} · seq ${worker.observation_seq}`}>
-            <span class="mono">${shortIdentifier(worker.instance_id)}</span>
+            <span className="mono">${shortIdentifier(worker.instance_id)}</span>
             ${` · ${module.live ? '실행 중' : '보관됨'} · 관측 ${worker.rows_count}건`}
           </dd>
         `}
         ${module.workerHidden && html`<dt>worker</dt><dd>도는 중 · 이 세션은 기록을 읽지 못함</dd>`}
         ${module.wiring !== null && !module.wiring.ok && html`
-          <dt>연결</dt><dd class="rack-reason">읽지 못함 · ${module.wiring.error}</dd>
+          <dt>연결</dt><dd className="rack-reason">읽지 못함 · ${module.wiring.error}</dd>
         `}
         ${wiring === null && subscribers.length > 0 && html`
           <dt>구독</dt>
           <dd>${subscribers.map((patch) => html`
             <div key=${`${patch.subscription.keeperName}:${patch.subscription.runId}:${patch.subscription.outputId}`}
               data-subscriber=${patch.subscription.keeperName} data-subscription="run_unknown">
-              Keeper <span class="mono">${patch.subscription.keeperName}</span> 가 묶음 <span class="mono">${patch.subscription.runId}</span> 의
-              <span class="mono"> ${patch.subscription.outputId}</span> 를 구독함 ·
+              Keeper <span className="mono">${patch.subscription.keeperName}</span> 가 묶음 <span className="mono">${patch.subscription.runId}</span> 의
+              <span className="mono"> ${patch.subscription.outputId}</span> 를 구독함 ·
               ${module.wiring === null ? ' 이 모듈은 붙은 기록이 없어 묶음과 출력을 확인할 수 없음' : ' 이 모듈의 연결을 읽지 못해 출력을 확인할 수 없음'}
               ${subscriptionEditing !== null && html`<${UnsubscribeButton} subscription=${patch.subscription} editing=${subscriptionEditing} />`}
             </div>
@@ -499,11 +499,11 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
           <dd>
             ${wiring.outputs.length === 0 ? '없음' : wiring.outputs.map((output) => html`
               <div key=${output}>
-                <span class="mono">${output}</span>${readers(output).length > 0 && ` → ${readers(output).join(', ')}`}
+                <span className="mono">${output}</span>${readers(output).length > 0 && ` → ${readers(output).join(', ')}`}
                 ${subscribers.filter((patch) => patch.subscription.outputId === output).map((patch) => html`
-                  <div key=${patch.subscription.keeperName} class="rack-subscriber"
+                  <div key=${patch.subscription.keeperName} className="rack-subscriber"
                     data-subscriber=${patch.subscription.keeperName} data-subscription=${subscriptionState(patch)}>
-                    Keeper <span class="mono">${patch.subscription.keeperName}</span> 구독 · ${readingText(patch)}
+                    Keeper <span className="mono">${patch.subscription.keeperName}</span> 구독 · ${readingText(patch)}
                     ${subscriptionEditing !== null && html`<${UnsubscribeButton} subscription=${patch.subscription} editing=${subscriptionEditing} />`}
                   </div>
                 `)}
@@ -521,19 +521,19 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
             <dt>끊긴 구독</dt>
             <dd>
               ${subscribers.filter((patch) => !hasOutput(patch)).map((patch) => html`
-                <div key=${`${patch.subscription.keeperName}:${patch.subscription.outputId}`} class="rack-reason"
+                <div key=${`${patch.subscription.keeperName}:${patch.subscription.outputId}`} className="rack-reason"
                   data-subscriber=${patch.subscription.keeperName} data-subscription="no_output">
-                  Keeper <span class="mono">${patch.subscription.keeperName}</span> 가 <span class="mono">${patch.subscription.outputId}</span> 를 구독함
+                  Keeper <span className="mono">${patch.subscription.keeperName}</span> 가 <span className="mono">${patch.subscription.outputId}</span> 를 구독함
                   · 이 모듈에 그런 출력이 없음
                   ${subscriptionEditing !== null && html`<${UnsubscribeButton} subscription=${patch.subscription} editing=${subscriptionEditing} />`}
                 </div>
               `)}
               ${strays.map(({ subscription }) => html`
-                <div key=${`${subscription.keeperName}:${subscription.runId}:${subscription.outputId}`} class="rack-reason">
-                  Keeper <span class="mono">${subscription.keeperName}</span> 가 묶음 <span class="mono">${subscription.runId}</span> 의
-                  <span class="mono"> ${subscription.outputId}</span> 를 구독함 · 이 모듈은 그 묶음에 없음${subscribable !== null && ' · 옮긴 구독은 이 묶음의 관측을 처음부터 읽음'}
+                <div key=${`${subscription.keeperName}:${subscription.runId}:${subscription.outputId}`} className="rack-reason">
+                  Keeper <span className="mono">${subscription.keeperName}</span> 가 묶음 <span className="mono">${subscription.runId}</span> 의
+                  <span className="mono"> ${subscription.outputId}</span> 를 구독함 · 이 모듈은 그 묶음에 없음${subscribable !== null && ' · 옮긴 구독은 이 묶음의 관측을 처음부터 읽음'}
                   ${subscribable !== null && html`
-                    <button type="button" class="btn-ghost rack-unsubscribe" disabled=${subscribable.editing.busy}
+                    <button type="button" className="btn-ghost rack-unsubscribe" disabled=${subscribable.editing.busy}
                       data-move-subscription=${subscription.keeperName}
                       aria-label=${`Keeper ${subscription.keeperName} 의 ${subscription.outputId} 구독을 이 묶음으로 옮기기`}
                       onClick=${() => subscribable.editing.move(subscription, subscribable.runId)}>이 묶음으로 옮기기</button>
@@ -544,23 +544,23 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
             </dd>
           `}
           <dt>Keeper 도구</dt>
-          <dd>${wiring.exportedTools.length === 0 ? '없음' : html`<span class="mono">${wiring.exportedTools.join(' ')}</span>`}</dd>
+          <dd>${wiring.exportedTools.length === 0 ? '없음' : html`<span className="mono">${wiring.exportedTools.join(' ')}</span>`}</dd>
           <dt>모델에 묻는 것</dt>
-          <dd>${wiring.exactOutputs.length === 0 ? '없음' : html`<span class="mono">${wiring.exactOutputs.join(' ')}</span>`}</dd>
+          <dd>${wiring.exactOutputs.length === 0 ? '없음' : html`<span className="mono">${wiring.exactOutputs.join(' ')}</span>`}</dd>
           <dt>다시 읽는 때</dt><dd>${REFRESH_LABEL[wiring.refreshPolicy]}</dd>
-          <dt>읽을 수 있는 사람</dt><dd>${VISIBILITY_LABEL[wiring.visibility.kind]}${wiring.visibility.kind === 'keeper' ? html` <span class="mono">${wiring.visibility.keeper}</span>` : ''}</dd>
+          <dt>읽을 수 있는 사람</dt><dd>${VISIBILITY_LABEL[wiring.visibility.kind]}${wiring.visibility.kind === 'keeper' ? html` <span className="mono">${wiring.visibility.keeper}</span>` : ''}</dd>
         `}
         ${module.pastRecords > 0 && html`<dt>지난 기록</dt><dd>${module.pastRecords}건</dd>`}
       </dl>
       ${(effects.length > 0 || subscribingKeepers.length > 0) && html`
-        <div class="rack-effects" data-testid="addon-module-effects">
+        <div className="rack-effects" data-testid="addon-module-effects">
           <h4>이으면 생기는 일</h4>
-          ${module.lamp !== 'on' && html`<p class="rack-effects-note">지금은 켜져 있지 않음 · 아래는 켜져 있을 때 생기는 일</p>`}
+          ${module.lamp !== 'on' && html`<p className="rack-effects-note">지금은 켜져 있지 않음 · 아래는 켜져 있을 때 생기는 일</p>`}
           <ul>
             ${effects.map((effect, idx) => html`<li key=${idx} data-effect=${effect.kind}>${effectLine(effect)}</li>`)}
             ${subscribingKeepers.length > 0 && html`
               <li data-effect="keeper_reads">
-                Keeper <span class="mono">${subscribingKeepers.join(' ')}</span> 가 다음에 돌 때 새 관측의 참조를 봄 · Keeper 를 깨우지는 않음
+                Keeper <span className="mono">${subscribingKeepers.join(' ')}</span> 가 다음에 돌 때 새 관측의 참조를 봄 · Keeper 를 깨우지는 않음
               </li>
             `}
           </ul>

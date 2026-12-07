@@ -6,8 +6,8 @@
 // calls. The Quotas tab lists them under the person's connected accounts, so a
 // person with no account yet sees what to connect instead of an empty list.
 
-import { html } from 'htm/preact'
-import type { VNode } from 'preact'
+import { html } from '../../lib/html'
+import type { ReactElement } from 'react'
 import type { MultiAccountIntegration } from './types'
 
 export type ConnectWay = 'login' | 'key'
@@ -84,12 +84,12 @@ export function PersonConnectList({
   readonly busy: boolean
   readonly onLogin: (integrationId: string) => void
   readonly onKey: (integrationId: string) => void
-}): VNode {
+}): ReactElement {
   return html`
     <div data-testid="person-connect-list" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
       <div style=${{ fontWeight: 600, fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>연결할 수 있는 구독</div>
       ${rows.length === 0
-        ? html`<div class="dtable-absent">이 서버의 runtime.toml 에 사람이 연결할 수 있는 제공자가 없어요.</div>`
+        ? html`<div className="dtable-absent">이 서버의 runtime.toml 에 사람이 연결할 수 있는 제공자가 없어요.</div>`
         : rows.map((row) => html`
             <div
               key=${row.integrationId}
@@ -98,7 +98,7 @@ export function PersonConnectList({
             >
               <div>
                 <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${row.displayName}</div>
-                <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+                <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
                   ${row.integrationId}${row.connected ? ' · 연결됨' : ''}
                   ${row.calls.kind === 'refused' ? ` · 서버가 호출을 거절해요${row.calls.code ? ` (${row.calls.code})` : ''}` : ''}
                   ${row.unknownWays.length > 0 ? ` · 모르는 연결 방식: ${row.unknownWays.join(', ')}` : ''}
@@ -107,8 +107,8 @@ export function PersonConnectList({
               ${row.calls.kind === 'allowed' && html`
                 <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
                   ${row.ways.map((way) => way === 'login'
-                    ? html`<button key="login" type="button" class="btn-ghost" disabled=${busy} onClick=${() => onLogin(row.integrationId)}>로그인으로 연결</button>`
-                    : html`<button key="key" type="button" class="btn-ghost" disabled=${busy} onClick=${() => onKey(row.integrationId)}>API 키로 연결</button>`)}
+                    ? html`<button key="login" type="button" className="btn-ghost" disabled=${busy} onClick=${() => onLogin(row.integrationId)}>로그인으로 연결</button>`
+                    : html`<button key="key" type="button" className="btn-ghost" disabled=${busy} onClick=${() => onKey(row.integrationId)}>API 키로 연결</button>`)}
                 </div>
               `}
             </div>

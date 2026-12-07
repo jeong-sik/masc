@@ -11,8 +11,8 @@ import './styles/chat.css'
 import './styles/surfaces.css'
 import './styles/user-prefs.css'
 
-import { render } from 'preact'
-import { html } from 'htm/preact'
+import { createRoot } from 'react-dom/client'
+import { html } from './lib/html'
 import { App } from './app'
 import { initUserPrefs } from './lib/user-prefs'
 
@@ -20,5 +20,5 @@ initUserPrefs()
 
 const root = document.getElementById('app')
 if (root) {
-  render(html`<${App} />`, root)
+  createRoot(root).render(html`<${App} />`)
 }

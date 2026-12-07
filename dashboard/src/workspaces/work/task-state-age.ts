@@ -15,7 +15,7 @@
 //   counts from the rejection: that is when the Task came to wait on its
 //   producer again. So does its place in the order.
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
 import { earliestFirst } from '../../lib/earliest-first'
 import { formatDuration, readInstantMs } from '../../lib/format-time'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
@@ -101,7 +101,7 @@ export function TaskRejectionBadge({ task }: { readonly task: Pick<TaskItem, 'un
   const rejection = task.unansweredRejection
   if (rejection === null) return null
   const title = rejection.kind === 'unreadable' ? UNREADABLE_REJECTION_TITLE : undefined
-  return html`<span class="wk-badge wk-badge--err" data-testid="task-row-rejected" title=${title}>반려됨</span>`
+  return html`<span className="wk-badge wk-badge--err" data-testid="task-row-rejected" title=${title}>반려됨</span>`
 }
 
 /** A Task row's time in its state, kept current by the shared 5 s clock.
@@ -115,5 +115,5 @@ export function TaskStateAge({ task }: { readonly task: TimedTask }) {
   const nowMs = nowSecondsSignal.value * MS_PER_SECOND
   const elapsed = taskStateElapsed(task, nowMs)
   if (elapsed === null) return null
-  return html`<span class="wk-row-age tnum" data-testid="task-row-state-age" title=${taskStateAgeText(task, nowMs) ?? undefined}>${elapsed}</span>`
+  return html`<span className="wk-row-age tnum" data-testid="task-row-state-age" title=${taskStateAgeText(task, nowMs) ?? undefined}>${elapsed}</span>`
 }

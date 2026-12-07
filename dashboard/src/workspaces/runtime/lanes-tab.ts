@@ -13,8 +13,15 @@
  *   strictly closed topology union Simple | Refine | Conditional | Judge_of_judges | Staged_judge_of_judges).
  */
 
-import { html } from 'htm/preact'
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import {
   apiGet,
   apiMutate,
@@ -91,6 +98,7 @@ import {
 import { laneRunCompletionGap, persistenceStateLabel } from './lane-run-view'
 import { causeBadgeStyle } from './quota-rest-groups'
 import { runtimeStandingBadge } from './runtime-liveness'
+import { isImeComposing } from '../../lib/keyboard'
 
 type LanesMode = 'failover' | 'exact' | 'fusion'
 
@@ -129,12 +137,12 @@ function FusionRunSnapshot({ row, epoch }: { row: FusionRunRecord; epoch: number
 
   if (!current) return null
   if (read === null) {
-    return html`<p role="status" class="inline-flex items-center gap-2"><${InlineSpinner} size="xs" />실행 상세 불러오는 중…</p>`
+    return html`<p role="status" className="inline-flex items-center gap-2"><${InlineSpinner} size="xs" />실행 상세 불러오는 중…</p>`
   }
   return html`
     ${read.ok
-      ? html`<p class="ap-muted">상세를 열 때 읽은 스냅샷입니다.</p>`
-      : html`<div class="ap-error" role="alert">실행 상세 조회 실패. 아래는 목록에서 마지막으로 읽은 값입니다. ${read.error.message}</div>`}
+      ? html`<p className="ap-muted">상세를 열 때 읽은 스냅샷입니다.</p>`
+      : html`<div className="ap-error" role="alert">실행 상세 조회 실패. 아래는 목록에서 마지막으로 읽은 값입니다. ${read.error.message}</div>`}
     <${StructuredPayloadView}
       value=${read.ok ? read.value : row}
       defaultCollapsed=${false}
@@ -631,21 +639,21 @@ export function LanesTab(props: WorkspaceViewProps) {
     {
       id: 'run_id',
       header: 'Run ID',
-      cell: (r) => html`<span class="mono" style=${{ fontSize: 'var(--fs-11)' }}>${r.runId.slice(0, 14)}</span>`,
+      cell: (r) => html`<span className="mono" style=${{ fontSize: 'var(--fs-11)' }}>${r.runId.slice(0, 14)}</span>`,
     },
     {
       id: 'kind',
       header: '종류',
       sortable: true,
       sortValue: (r) => r.runKind,
-      cell: (r) => html`<span class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--info-fg)' }}>${r.runKind}</span>`,
+      cell: (r) => html`<span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--info-fg)' }}>${r.runKind}</span>`,
     },
     {
       id: 'lane',
       header: '레인',
       sortable: true,
       sortValue: (r) => r.lane,
-      cell: (r) => html`<span class="mono" style=${{ fontSize: 'var(--fs-12)' }}>${r.lane}</span>`,
+      cell: (r) => html`<span className="mono" style=${{ fontSize: 'var(--fs-12)' }}>${r.lane}</span>`,
     },
     {
       id: 'actor',
@@ -660,10 +668,10 @@ export function LanesTab(props: WorkspaceViewProps) {
       cell: (r) => {
         const gap = laneRunCompletionGap(r)
         return html`
-          <span class="mono" style=${{ ...statusPillStyle(r.status), padding: 'var(--sp-0) var(--sp-2)', borderRadius: 'var(--radius-pill)', fontSize: 'var(--fs-11)' }}>
+          <span className="mono" style=${{ ...statusPillStyle(r.status), padding: 'var(--sp-0) var(--sp-2)', borderRadius: 'var(--radius-pill)', fontSize: 'var(--fs-11)' }}>
             ${r.status}
           </span>
-          ${gap && html`<span class="mono" style=${{ marginLeft: 'var(--sp-1)', fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>실제 결과 ${gap.intendedStatus}</span>`}
+          ${gap && html`<span className="mono" style=${{ marginLeft: 'var(--sp-1)', fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>실제 결과 ${gap.intendedStatus}</span>`}
         `
       },
     },
@@ -680,7 +688,7 @@ export function LanesTab(props: WorkspaceViewProps) {
       numeric: true,
       sortable: true,
       sortValue: (r) => r.startedAt,
-      cell: (r) => html`<span class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${formatUnixTime(r.startedAt)}</span>`,
+      cell: (r) => html`<span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${formatUnixTime(r.startedAt)}</span>`,
     },
   ], [])
 
@@ -690,7 +698,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     {
       id: 'run_id',
       header: 'Run ID',
-      cell: (r) => html`<span class="mono" style=${{ fontSize: 'var(--fs-11)' }}>${r.runId.slice(0, 14)}</span>`,
+      cell: (r) => html`<span className="mono" style=${{ fontSize: 'var(--fs-11)' }}>${r.runId.slice(0, 14)}</span>`,
     },
     {
       id: 'keeper',
@@ -708,7 +716,7 @@ export function LanesTab(props: WorkspaceViewProps) {
       header: '토폴로지',
       sortable: true,
       sortValue: (r) => r.topology,
-      cell: (r) => html`<span class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--brass-1)' }}>${r.topology}</span>`,
+      cell: (r) => html`<span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--brass-1)' }}>${r.topology}</span>`,
     },
     {
       id: 'status',
@@ -719,11 +727,11 @@ export function LanesTab(props: WorkspaceViewProps) {
         const stage = r.stage && (fusionStageText.get(r.stage) ?? r.stage)
         const accepted = r.status === 'running' && r.stage === 'accepted'
         return html`
-          <span class="inline-flex items-center gap-1" style=${{ ...statusPillStyle(r.status), padding: 'var(--sp-0) var(--sp-2)', borderRadius: 'var(--radius-pill)', fontSize: 'var(--fs-12)', fontWeight: 600 }}>
+          <span className="inline-flex items-center gap-1" style=${{ ...statusPillStyle(r.status), padding: 'var(--sp-0) var(--sp-2)', borderRadius: 'var(--radius-pill)', fontSize: 'var(--fs-12)', fontWeight: 600 }}>
             ${r.status === 'running' && !accepted && fusionLive && html`<${InlineSpinner} size="xs" />`}
             ${accepted ? '접수됨' : fusionStatusText[r.status]}
           </span>
-          ${r.status === 'running' && !accepted && stage && html`<span class="ml-2">${stage}</span>`}
+          ${r.status === 'running' && !accepted && stage && html`<span className="ml-2">${stage}</span>`}
           ${r.status === 'failed' && r.error && html`<div style=${{ color: 'var(--err-fg)' }}>${r.error}</div>`}
         `
       },
@@ -734,7 +742,7 @@ export function LanesTab(props: WorkspaceViewProps) {
       numeric: true,
       sortable: true,
       sortValue: (r) => r.startedAt,
-      cell: (r) => html`<span class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${formatUnixTime(r.startedAt)}</span>`,
+      cell: (r) => html`<span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${formatUnixTime(r.startedAt)}</span>`,
     },
     {
       id: 'duration',
@@ -845,7 +853,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     })
   }
 
-  const handlePreviewLaneEditor = async (ev: Event) => {
+  const handlePreviewLaneEditor = async (ev: SyntheticEvent) => {
     ev.preventDefault()
     if (!laneEditor || !rawConfig) return
     const updateMaxTokens = laneEditor.kind === 'exact_output'
@@ -886,7 +894,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     await previewProposedLaneToml(deleted.value, `삭제: ${id} (${kind})`)
   }
 
-  const handlePreviewMediaOverrides = async (ev: Event) => {
+  const handlePreviewMediaOverrides = async (ev: SyntheticEvent) => {
     ev.preventDefault()
     if (!rawConfig) return
     const updated = upsertRuntimeMediaOverridesInToml(rawConfig.sourceText, {
@@ -988,7 +996,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     })
   }
 
-  const handleSaveDefaultRoute = async (ev: Event) => {
+  const handleSaveDefaultRoute = async (ev: SyntheticEvent) => {
     ev.preventDefault()
     const targetRoute = defaultRouteInput.trim()
     if (!targetRoute) return
@@ -996,7 +1004,7 @@ export function LanesTab(props: WorkspaceViewProps) {
       `기본 라우트 ${targetRoute}를 runtime.toml에 저장했어요.`)
   }
 
-  const handleSaveApiConcurrency = async (event: Event) => {
+  const handleSaveApiConcurrency = async (event: SyntheticEvent) => {
     event.preventDefault()
     const draft = concurrencyDraft
     if (!draft || !isCurrentLaneSource(draft.source)) return
@@ -1015,7 +1023,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     })
   }
 
-  const handleSaveAssignment = async (ev: Event) => {
+  const handleSaveAssignment = async (ev: SyntheticEvent) => {
     ev.preventDefault()
     const targetKeeper = assignKeeper.trim()
     if (!targetKeeper) return
@@ -1046,7 +1054,7 @@ export function LanesTab(props: WorkspaceViewProps) {
       subtitle: `${row.runId} (${row.status})`,
       kind: 'exact_lane_run',
       data: row,
-      render: () => html`<div class="dtable-absent">상세 페이로드 불러오는 중…</div>`,
+      render: () => html`<div className="dtable-absent">상세 페이로드 불러오는 중…</div>`,
     })
     const res = await loadLaneRun(row.runId, ctrl.signal)
     if (ctrl.signal.aborted || !canAccessAdmin(authSession.peek())) return
@@ -1065,30 +1073,30 @@ export function LanesTab(props: WorkspaceViewProps) {
       data: detail,
       render: () => html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
-          ${errMsg && html`<div class="ap-error">상세 API 조회 오류: ${errMsg}</div>`}
-          <div class="wka-card" style=${{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 'var(--sp-2)', fontSize: 'var(--fs-12)' }}>
-            <div><span style=${{ color: 'var(--fg-3)' }}>Status:</span> <span class="mono">${detail.status}</span></div>
-            <div><span style=${{ color: 'var(--fg-3)' }}>Slot:</span> <span class="mono">${detail.selectedSlot ?? '없음'}</span></div>
-            ${exact && html`<div><span style=${{ color: 'var(--fg-3)' }}>Origin:</span> <span class="mono">${exact.completionOrigin ?? '없음'}</span></div>`}
-            <div><span style=${{ color: 'var(--fg-3)' }}>Subject:</span> <span class="mono">${detail.subjectId ?? '없음'}</span></div>
+          ${errMsg && html`<div className="ap-error">상세 API 조회 오류: ${errMsg}</div>`}
+          <div className="wka-card" style=${{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 'var(--sp-2)', fontSize: 'var(--fs-12)' }}>
+            <div><span style=${{ color: 'var(--fg-3)' }}>Status:</span> <span className="mono">${detail.status}</span></div>
+            <div><span style=${{ color: 'var(--fg-3)' }}>Slot:</span> <span className="mono">${detail.selectedSlot ?? '없음'}</span></div>
+            ${exact && html`<div><span style=${{ color: 'var(--fg-3)' }}>Origin:</span> <span className="mono">${exact.completionOrigin ?? '없음'}</span></div>`}
+            <div><span style=${{ color: 'var(--fg-3)' }}>Subject:</span> <span className="mono">${detail.subjectId ?? '없음'}</span></div>
           </div>
 
           ${gap && html`
-            <div class="wka-card" role="alert" style=${{ borderColor: 'var(--err-border)' }}>
+            <div className="wka-card" role="alert" style=${{ borderColor: 'var(--err-border)' }}>
               <h4 style=${{ margin: '0 0 var(--sp-1)', fontSize: 'var(--fs-12)', color: 'var(--err-fg)' }}>${persistenceStateLabel(gap.persistenceState)}</h4>
               <div style=${{ fontSize: 'var(--fs-12)' }}>
-                <span style=${{ color: 'var(--fg-3)' }}>실제 결과:</span> <span class="mono">${gap.intendedStatus}</span>
-                ${gap.intendedCode !== null && html` · <span class="mono">${gap.intendedCode}</span>: ${gap.intendedDetail ?? ''}`}
+                <span style=${{ color: 'var(--fg-3)' }}>실제 결과:</span> <span className="mono">${gap.intendedStatus}</span>
+                ${gap.intendedCode !== null && html` · <span className="mono">${gap.intendedCode}</span>: ${gap.intendedDetail ?? ''}`}
               </div>
               <div style=${{ marginTop: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
-                <span style=${{ color: 'var(--fg-3)' }}>저장 실패 이유:</span> <span class="mono">${gap.persistenceError}</span>
+                <span style=${{ color: 'var(--fg-3)' }}>저장 실패 이유:</span> <span className="mono">${gap.persistenceError}</span>
               </div>
             </div>
           `}
 
-          <div class="wka-card">
+          <div className="wka-card">
             <h4 style=${{ margin: '0 0 var(--sp-1)', fontSize: 'var(--fs-12)' }}>스키마 / 페이로드 가용성</h4>
-            <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
+            <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
               Input: ${record?.payloadAvailability.input.state ?? 'unobserved'} ·
               Output: ${record === null ? 'unobserved' : (record.payloadAvailability.output?.state ?? 'running (null)')}
             </div>
@@ -1100,10 +1108,10 @@ export function LanesTab(props: WorkspaceViewProps) {
           </div>
 
           ${exact && html`
-            <div class="wka-card">
+            <div className="wka-card">
               <h4 style=${{ margin: '0 0 var(--sp-1)', fontSize: 'var(--fs-12)' }}>슬롯 관측 (Slot Observations)</h4>
               ${exactRunTokenLines(exact.slotObservations, exact.usage, exact.selectedSlot).map(line =>
-                html`<div key=${line} class="tnum" style=${{ fontSize: 'var(--fs-12)' }}>${line}</div>`)}
+                html`<div key=${line} className="tnum" style=${{ fontSize: 'var(--fs-12)' }}>${line}</div>`)}
               <${StructuredPayloadView}
                 value=${exact.slotObservations ?? { state: 'unobserved' }}
                 defaultCollapsed=${false}
@@ -1112,7 +1120,7 @@ export function LanesTab(props: WorkspaceViewProps) {
             </div>
           `}
 
-          <div class="wka-card">
+          <div className="wka-card">
             <h4 style=${{ margin: '0 0 var(--sp-1)', fontSize: 'var(--fs-12)' }}>Raw Output Payload</h4>
             <${StructuredPayloadView}
               value=${record?.output}
@@ -1137,7 +1145,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     })
   }
 
-  const handleLaunchFusion = async (ev: Event) => {
+  const handleLaunchFusion = async (ev: SyntheticEvent) => {
     ev.preventDefault()
     if (!canAccessMemberWorkspace(authSession.peek())) return
     if (!fusionKeeper.trim() || !fusionPrompt.trim()) return
@@ -1183,7 +1191,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     return html`
       ${caps.visionInput && html`
         <span
-          class="mono rt-cap-chip"
+          className="mono rt-cap-chip"
           data-testid=${`${keyPrefix}-cap-vision`}
           title="이 런타임/레인은 이미지 입력(Vision)을 기본 지원합니다"
         >
@@ -1192,7 +1200,7 @@ export function LanesTab(props: WorkspaceViewProps) {
       `}
       ${caps.imageOutput && html`
         <span
-          class="mono rt-cap-chip rt-cap-chip--gen"
+          className="mono rt-cap-chip rt-cap-chip--gen"
           data-testid=${`${keyPrefix}-cap-image-gen`}
           title="이 런타임/레인은 이미지 생성(Image Gen)을 기본 지원합니다"
         >
@@ -1210,7 +1218,7 @@ export function LanesTab(props: WorkspaceViewProps) {
       <span
         data-testid=${testId}
         data-liveness-kind=${badge.kind}
-        class="mono"
+        className="mono"
         style=${{
           ...causeBadgeStyle(badge.tone),
           padding: 'var(--sp-0) var(--sp-1)',
@@ -1231,19 +1239,19 @@ export function LanesTab(props: WorkspaceViewProps) {
       : renderRuntimeBadge(id, testId)
 
   return html`
-    <div class="ov" data-testid="runtime-lanes-tab">
-      <header class="ov-head">
+    <div className="ov" data-testid="runtime-lanes-tab">
+      <header className="ov-head">
         <div>
-          <span class="ov-eyebrow">5 RUNTIME · LANES & EXACT OUTPUT</span>
+          <span className="ov-eyebrow">5 RUNTIME · LANES & EXACT OUTPUT</span>
           <h1>페일오버 레인 · Exact Output · Fusion 패널</h1>
         </div>
         <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-          <div class="ap-viewseg" role="tablist" aria-label="레인 모드 선택">
+          <div className="ap-viewseg" role="tablist" aria-label="레인 모드 선택">
             <button
               type="button"
               role="tab"
               aria-selected=${mode === 'failover'}
-              class=${`ap-viewbtn ${mode === 'failover' ? 'on' : ''}`}
+              className=${`ap-viewbtn ${mode === 'failover' ? 'on' : ''}`}
               onClick=${() => setMode('failover')}
             >
               Failover
@@ -1252,7 +1260,7 @@ export function LanesTab(props: WorkspaceViewProps) {
               type="button"
               role="tab"
               aria-selected=${mode === 'exact'}
-              class=${`ap-viewbtn ${mode === 'exact' ? 'on' : ''}`}
+              className=${`ap-viewbtn ${mode === 'exact' ? 'on' : ''}`}
               onClick=${() => setMode('exact')}
             >
               Exact Output
@@ -1261,19 +1269,19 @@ export function LanesTab(props: WorkspaceViewProps) {
               type="button"
               role="tab"
               aria-selected=${mode === 'fusion'}
-              class=${`ap-viewbtn ${mode === 'fusion' ? 'on' : ''}`}
+              className=${`ap-viewbtn ${mode === 'fusion' ? 'on' : ''}`}
               onClick=${() => setMode('fusion')}
             >
               Fusion
             </button>
           </div>
           ${mode === 'failover' && canReadMember && html`
-            <button type="button" class="btn-ghost" onClick=${() => loadFailover(true, 'manual')}>
+            <button type="button" className="btn-ghost" onClick=${() => loadFailover(true, 'manual')}>
               강제 프로브
             </button>
           `}
           ${mode === 'fusion' && canLaunchFusion && html`
-            <button type="button" class="btn-primary" onClick=${() => setFusionModalOpen((v) => !v)}>
+            <button type="button" className="btn-primary" onClick=${() => setFusionModalOpen((v) => !v)}>
               + Fusion 실행
             </button>
           `}
@@ -1281,7 +1289,7 @@ export function LanesTab(props: WorkspaceViewProps) {
       </header>
 
       ${banner && html`
-        <div role=${banner.kind === 'write-warning' ? 'status' : 'alert'} class=${banner.kind === 'write-warning' ? 'ap-muted' : 'ap-error'}>
+        <div role=${banner.kind === 'write-warning' ? 'status' : 'alert'} className=${banner.kind === 'write-warning' ? 'ap-muted' : 'ap-error'}>
           ${banner.text}
         </div>
       `}
@@ -1289,22 +1297,22 @@ export function LanesTab(props: WorkspaceViewProps) {
       ${mode === 'failover' && html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)', minWidth: 0 }}>
           ${(resolvedObs.kind === 'failed' || (canReadMember && probeObs.kind === 'failed')) && html`
-            <div class="ap-error" role="alert">
+            <div className="ap-error" role="alert">
               ${resolvedObs.kind === 'failed' ? `런타임 레인 조회 실패: ${resolvedObs.error.message}` : ''}
               ${resolvedObs.kind === 'failed' && canReadMember && probeObs.kind === 'failed' ? ' · ' : ''}
               ${canReadMember && probeObs.kind === 'failed' ? `런타임 프로브 조회 실패: ${probeObs.error.message}` : ''}
             </div>
           `}
           ${resolvedData?.provider_admission && resolvedData.provider_admission.length > 0 && html`
-            <section class="wka-card" aria-label="제공자 동시 요청 슬롯">
+            <section className="wka-card" aria-label="제공자 동시 요청 슬롯">
               <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
                 <h2 style=${{ margin: 0 }}>제공자 동시 요청 슬롯</h2>
-                <button type="button" class="btn-ghost" onClick=${() => void loadResolved('manual')}>슬롯 새로 고침</button>
+                <button type="button" className="btn-ghost" onClick=${() => void loadResolved('manual')}>슬롯 새로 고침</button>
               </div>
-              <p class="ap-muted">
+              <p className="ap-muted">
                 이 서버 프로세스에서 제공자 종류, 엔드포인트, 자격 증명이 같은 런타임은 슬롯을 공유합니다.
                 ${resolvedObs.kind === 'value' && resolvedObs.stale ? '이전 조회 결과입니다.' : ''}
-                ${resolvedData.generated_at_iso && html` <time datetime=${resolvedData.generated_at_iso}>${resolvedData.generated_at_iso}</time>`}
+                ${resolvedData.generated_at_iso && html` <time dateTime=${resolvedData.generated_at_iso}>${resolvedData.generated_at_iso}</time>`}
               </p>
               <div style=${{ maxHeight: '16rem', overflow: 'auto' }}>
                 <table>
@@ -1312,11 +1320,11 @@ export function LanesTab(props: WorkspaceViewProps) {
                   <tbody>
                     ${resolvedData.provider_admission.map(({ runtime_id, admission }) => html`
                       <tr key=${runtime_id}>
-                        <td class="mono">${runtime_id}</td>
+                        <td className="mono">${runtime_id}</td>
                         <td>${admission.enforced_for_runtime ? admission.declared_max ?? '미관측' : '미적용'}</td>
                         ${admission.snapshot
                           ? html`<td>${admission.snapshot.active} / ${admission.snapshot.max_slots}</td><td>${admission.snapshot.available}</td><td>${admission.snapshot.queue_length}</td>`
-                          : html`<td colspan="3">미관측</td>`}
+                          : html`<td colSpan="3">미관측</td>`}
                       </tr>
                     `)}
                   </tbody>
@@ -1324,18 +1332,18 @@ export function LanesTab(props: WorkspaceViewProps) {
               </div>
             </section>
           `}
-          <section class="ov-kpis" aria-label="레인 프로브 요약">
-            <div class="ov-kpi">
-              <div class="ov-kpi-k">기본 라우트</div>
-              <div class="ov-kpi-v" style=${{ fontSize: 'var(--fs-14)' }}>
+          <section className="ov-kpis" aria-label="레인 프로브 요약">
+            <div className="ov-kpi">
+              <div className="ov-kpi-k">기본 라우트</div>
+              <div className="ov-kpi-v" style=${{ fontSize: 'var(--fs-14)' }}>
                 ${resolvedObs.kind === 'value'
                   ? (resolvedData?.default_route ?? '없음')
                   : formatObserved(resolvedObs)}
               </div>
             </div>
-            <div class="ov-kpi">
-              <div class="ov-kpi-k">활성 레인 프로브 (실패)</div>
-              <div class=${`ov-kpi-v ${probeObs.kind === 'failed' || resolvedObs.kind === 'failed' ? 'bad' : probeObs.kind === 'value' ? (activeFailed > 0 ? 'bad' : 'ok') : ''}`}>
+            <div className="ov-kpi">
+              <div className="ov-kpi-k">활성 레인 프로브 (실패)</div>
+              <div className=${`ov-kpi-v ${probeObs.kind === 'failed' || resolvedObs.kind === 'failed' ? 'bad' : probeObs.kind === 'value' ? (activeFailed > 0 ? 'bad' : 'ok') : ''}`}>
                 ${probeObs.kind === 'value'
                   ? `${probePartition.active.length} (${activeFailed})`
                   : canReadMember
@@ -1343,9 +1351,9 @@ export function LanesTab(props: WorkspaceViewProps) {
                     : '—'}
               </div>
             </div>
-            <div class="ov-kpi">
-              <div class="ov-kpi-k">외부 레인 프로브 (격리)</div>
-              <div class=${`ov-kpi-v ${probeObs.kind === 'failed' ? 'bad' : probeObs.kind === 'value' && outsideFailed > 0 ? 'warn' : ''}`}>
+            <div className="ov-kpi">
+              <div className="ov-kpi-k">외부 레인 프로브 (격리)</div>
+              <div className=${`ov-kpi-v ${probeObs.kind === 'failed' ? 'bad' : probeObs.kind === 'value' && outsideFailed > 0 ? 'warn' : ''}`}>
                 ${probeObs.kind === 'value'
                   ? `${probePartition.outside.length} (${outsideFailed})`
                   : canReadMember
@@ -1353,9 +1361,9 @@ export function LanesTab(props: WorkspaceViewProps) {
                     : '—'}
               </div>
             </div>
-            <div class="ov-kpi">
-              <div class="ov-kpi-k">선언된 페일오버 레인</div>
-              <div class=${`ov-kpi-v ${resolvedObs.kind === 'failed' ? 'bad' : ''}`}>
+            <div className="ov-kpi">
+              <div className="ov-kpi-k">선언된 페일오버 레인</div>
+              <div className=${`ov-kpi-v ${resolvedObs.kind === 'failed' ? 'bad' : ''}`}>
                 ${resolvedObs.kind === 'value'
                   ? (resolvedData?.lanes?.length ?? 0)
                   : formatObserved(resolvedObs)}
@@ -1364,10 +1372,10 @@ export function LanesTab(props: WorkspaceViewProps) {
           </section>
 
           <!-- Default-Collapsed Routing & Lane CRUD Configuration (keeps Virtualized Probes above the fold) -->
-          <section class="ap-disclosure" data-testid="lane-config-disclosure" aria-label="라우팅 및 레인 설정">
+          <section className="ap-disclosure" data-testid="lane-config-disclosure" aria-label="라우팅 및 레인 설정">
             <button
               type="button"
-              class="ap-disclosure-trigger"
+              className="ap-disclosure-trigger"
               data-testid="lane-config-toggle"
               aria-expanded=${effectiveLaneConfigOpen}
               onClick=${() => setLaneConfigOpen(!effectiveLaneConfigOpen)}
@@ -1375,22 +1383,22 @@ export function LanesTab(props: WorkspaceViewProps) {
               <span style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
                 <span>라우팅 · 레인 설정 (기본: ${resolvedData?.default_route ?? '없음'} · 레인 ${declaredTomlLanes.length}개)</span>
                 ${canAdminLocalConfig && laneCasConflict && html`
-                  <span class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)' }}>CAS 충돌</span>
+                  <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)' }}>CAS 충돌</span>
                 `}
               </span>
               <span aria-hidden="true">${effectiveLaneConfigOpen ? '▾' : '▸'}</span>
             </button>
 
             ${effectiveLaneConfigOpen && !canAdminLocalConfig && html`
-              <div class="ap-disclosure-body" data-testid="lane-config-body">
-                <div class="dtable-absent" data-testid="lane-config-admin-locked" role="status">
+              <div className="ap-disclosure-body" data-testid="lane-config-body">
+                <div className="dtable-absent" data-testid="lane-config-admin-locked" role="status">
                   라우팅 및 레인 설정 편집은 관리자 전용입니다.
                 </div>
               </div>
             `}
 
             ${effectiveLaneConfigOpen && canAdminLocalConfig && html`
-              <div class="ap-disclosure-body" data-testid="lane-config-body">
+              <div className="ap-disclosure-body" data-testid="lane-config-body">
                 <datalist id="lane-runtime-candidates">
                   ${availableRuntimeIds.map((rid) => {
                     const rt = runtimeById.get(rid)
@@ -1410,7 +1418,7 @@ export function LanesTab(props: WorkspaceViewProps) {
 
                 <!-- Inline Default Route & Keeper Assignment Controls -->
                 <section style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 'var(--sp-3)', minWidth: 0 }}>
-                  <form class="wka-card" onSubmit=${handleSaveDefaultRoute} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+                  <form className="wka-card" onSubmit=${handleSaveDefaultRoute} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
                     <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
                       <h3 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>기본 라우트 설정 (/runtime/config/routing)</h3>
                       ${renderRoutingTargetBadge(defaultRouteInput.trim(), 'default-route-liveness-badge')}
@@ -1421,23 +1429,23 @@ export function LanesTab(props: WorkspaceViewProps) {
                         list="lane-routing-target-candidates"
                         aria-label="기본 라우트 ID"
                         value=${defaultRouteInput}
-                        onInput=${(e: Event) => setDefaultRouteInput((e.target as HTMLInputElement).value)}
+                        onInput=${(e: SyntheticEvent) => setDefaultRouteInput((e.target as HTMLInputElement).value)}
                         placeholder="lane 또는 runtime ID"
                         style=${{ flex: 1, minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                       />
-                      <button type="submit" class="btn-primary" disabled=${busy === 'routing'}>적용</button>
+                      <button type="submit" className="btn-primary" disabled=${busy === 'routing'}>적용</button>
                     </div>
                   </form>
 
                   ${resolvedData?.runtimes.some(rt => rt.api_max_concurrent != null) && html`
-                    <form class="wka-card" onSubmit=${handleSaveApiConcurrency}
+                    <form className="wka-card" onSubmit=${handleSaveApiConcurrency}
                       style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
                       <label>
                         API 런타임 동시 실행 한도
                         <select aria-label="동시 실행 한도를 변경할 API 런타임"
                           value=${concurrencyDraft?.runtimeId ?? ''}
                           disabled=${!rawConfig || busy !== null}
-                          onInput=${(event: Event) => {
+                          onInput=${(event: SyntheticEvent) => {
                             const runtimeId = (event.target as HTMLSelectElement).value
                             const limit = runtimeById.get(runtimeId)?.api_max_concurrent
                             setConcurrencyDraft(rawConfig && limit != null
@@ -1457,18 +1465,18 @@ export function LanesTab(props: WorkspaceViewProps) {
                         <input type="number" min="1" step="1" required aria-label="동시 실행 한도"
                           disabled=${!concurrencyDraft || busy !== null}
                           value=${concurrencyDraft?.value ?? ''}
-                          onInput=${(event: Event) => {
+                          onInput=${(event: SyntheticEvent) => {
                             const value = (event.target as HTMLInputElement).value
                             setConcurrencyDraft(draft => draft ? { ...draft, value } : null)
                           }} />
-                        <button type="submit" class="btn-primary"
+                        <button type="submit" className="btn-primary"
                           disabled=${busy !== null || !concurrencyDraft || !isCurrentLaneSource(concurrencyDraft.source)}>적용</button>
-                        <button type="button" class="btn-ghost" disabled=${!concurrencyDraft || busy !== null}
+                        <button type="button" className="btn-ghost" disabled=${!concurrencyDraft || busy !== null}
                           onClick=${() => setConcurrencyDraft(null)}>취소</button>
                       </div>
                     </form>
                   `}
-                  <form class="wka-card" onSubmit=${handleSaveAssignment} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+                  <form className="wka-card" onSubmit=${handleSaveAssignment} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
                     <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
                       <h3 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>Keeper 런타임 할당 (/runtime/config/assignment)</h3>
                       ${renderRoutingTargetBadge(assignRuntime.trim(), 'assign-runtime-liveness-badge')}
@@ -1478,7 +1486,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                         type="text"
                         aria-label="Keeper 이름"
                         value=${assignKeeper}
-                        onInput=${(e: Event) => setAssignKeeper((e.target as HTMLInputElement).value)}
+                        onInput=${(e: SyntheticEvent) => setAssignKeeper((e.target as HTMLInputElement).value)}
                         placeholder="keeper"
                         style=${{ flex: '1 1 120px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                       />
@@ -1487,16 +1495,16 @@ export function LanesTab(props: WorkspaceViewProps) {
                         list="lane-routing-target-candidates"
                         aria-label="할당할 Runtime 또는 Lane ID"
                         value=${assignRuntime}
-                        onInput=${(e: Event) => setAssignRuntime((e.target as HTMLInputElement).value)}
+                        onInput=${(e: SyntheticEvent) => setAssignRuntime((e.target as HTMLInputElement).value)}
                         placeholder="runtime 또는 lane ID (비우면 기본값)"
                         style=${{ flex: '1 1 140px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                       />
-                      <button type="submit" class="btn-primary" disabled=${busy === 'assignment'}>할당</button>
+                      <button type="submit" className="btn-primary" disabled=${busy === 'assignment'}>할당</button>
                     </div>
                   </form>
 
                   <form
-                    class="wka-card"
+                    className="wka-card"
                     data-testid="runtime-media-overrides-form"
                     onSubmit=${handlePreviewMediaOverrides}
                     style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}
@@ -1513,12 +1521,12 @@ export function LanesTab(props: WorkspaceViewProps) {
                         list="lane-runtime-candidates"
                         aria-label="Vision Reader 오버라이드"
                         value=${mediaVisionReaderInput}
-                        onInput=${(e: Event) => {
+                        onInput=${(e: SyntheticEvent) => {
                           mediaInputsDirty.current = true
                           setMediaVisionReaderInput((e.target as HTMLInputElement).value)
                         }}
                         placeholder="vision_reader (비우면 자동)"
-                        class="mono"
+                        className="mono"
                         style=${{ flex: '1 1 160px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)', fontSize: 'var(--fs-12)' }}
                       />
                       <input
@@ -1526,15 +1534,15 @@ export function LanesTab(props: WorkspaceViewProps) {
                         list="lane-runtime-candidates"
                         aria-label="Image Generator 오버라이드"
                         value=${mediaImageGenInput}
-                        onInput=${(e: Event) => {
+                        onInput=${(e: SyntheticEvent) => {
                           mediaInputsDirty.current = true
                           setMediaImageGenInput((e.target as HTMLInputElement).value)
                         }}
                         placeholder="image_generator (비우면 자동)"
-                        class="mono"
+                        className="mono"
                         style=${{ flex: '1 1 160px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)', fontSize: 'var(--fs-12)' }}
                       />
-                      <button type="submit" class="btn-ghost" disabled=${!rawConfig || busy === 'lane-preview'}>
+                      <button type="submit" className="btn-ghost" disabled=${!rawConfig || busy === 'lane-preview'}>
                         미디어 미리보기
                       </button>
                     </div>
@@ -1542,11 +1550,11 @@ export function LanesTab(props: WorkspaceViewProps) {
                 </section>
 
                 <!-- Visual Runtime Lane CRUD (/api/v1/runtime/config/raw + /raw/preview, zero $EDITOR) -->
-                <section class="wka-card" data-testid="visual-lane-crud" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
-                  <div class="wka-h" style=${{ marginBottom: 0 }}>
+                <section className="wka-card" data-testid="visual-lane-crud" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
+                  <div className="wka-h" style=${{ marginBottom: 0 }}>
                     <div>
                       <h3 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>선언된 레인 CRUD (Failover · Exact Output · CAS Diff)</h3>
-                      <span class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+                      <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
                         ${rawConfig
                           ? `runtime.toml rev ${rawConfig.sourceRevision.slice(0, 12)} · ${declaredTomlLanes.length}개 레인`
                           : `${declaredTomlLanes.length}개 레인 (raw 스냅샷 대기 중)`}
@@ -1554,7 +1562,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                     </div>
                     <button
                       type="button"
-                      class="btn-primary"
+                      className="btn-primary"
                       disabled=${!rawConfig}
                       onClick=${() => {
                         setLaneDeleteConfirm(null)
@@ -1575,11 +1583,11 @@ export function LanesTab(props: WorkspaceViewProps) {
                   </div>
 
                   ${laneCasConflict && html`
-                    <div class="ap-error" role="alert" data-testid="lane-cas-conflict" style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+                    <div className="ap-error" role="alert" data-testid="lane-cas-conflict" style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
                       <span>⚠ 409 CAS 충돌: ${laneCasConflict}</span>
                       <button
                         type="button"
-                        class="btn-primary"
+                        className="btn-primary"
                         onClick=${() => {
                           setLaneCasConflict(null)
                           discardLanePreview()
@@ -1592,7 +1600,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                   `}
 
                   ${declaredTomlLanes.length === 0
-                    ? html`<div class="dtable-absent">선언된 레인이 없습니다. "+ 새 레인"을 눌러 첫 레인을 만드세요.</div>`
+                    ? html`<div className="dtable-absent">선언된 레인이 없습니다. "+ 새 레인"을 눌러 첫 레인을 만드세요.</div>`
                     : html`
                         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
                           ${declaredTomlLanes.map((lane) => html`
@@ -1613,16 +1621,16 @@ export function LanesTab(props: WorkspaceViewProps) {
                             >
                               <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', minWidth: 0 }}>
                                 <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-                                  <span class="mono" style=${{ fontWeight: 600, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>${lane.id}</span>
-                                  <span class="mono" style=${{ fontSize: 'var(--fs-10)', padding: 'var(--sp-0) var(--sp-1)', borderRadius: 'var(--radius-pill)', background: lane.kind === 'failover' ? 'var(--brass-soft)' : 'var(--info-soft)', color: lane.kind === 'failover' ? 'var(--brass-1)' : 'var(--info-fg)' }}>
+                                  <span className="mono" style=${{ fontWeight: 600, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>${lane.id}</span>
+                                  <span className="mono" style=${{ fontSize: 'var(--fs-10)', padding: 'var(--sp-0) var(--sp-1)', borderRadius: 'var(--radius-pill)', background: lane.kind === 'failover' ? 'var(--brass-soft)' : 'var(--info-soft)', color: lane.kind === 'failover' ? 'var(--brass-1)' : 'var(--info-fg)' }}>
                                     ${lane.kind}
                                   </span>
                                   ${renderCapabilityChips(resolveLaneMediaCapabilities(lane.candidates, runtimeById), `lane-${lane.id}`)}
                                   ${lane.maxOutputTokens !== undefined && html`
-                                    <span class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>max_tokens=${lane.maxOutputTokens}</span>
+                                    <span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>max_tokens=${lane.maxOutputTokens}</span>
                                   `}
                                 </div>
-                                <div class="mono" style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)', flexWrap: 'wrap', fontSize: 'var(--fs-11)', color: 'var(--fg-2)', overflowWrap: 'anywhere' }}>
+                                <div className="mono" style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)', flexWrap: 'wrap', fontSize: 'var(--fs-11)', color: 'var(--fg-2)', overflowWrap: 'anywhere' }}>
                                   ${lane.candidates.length === 0
                                     ? '(후보 없음)'
                                     : lane.candidates.map((cand, idx) => html`
@@ -1638,7 +1646,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                               <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexShrink: 0 }}>
                                 <button
                                   type="button"
-                                  class="btn-ghost"
+                                  className="btn-ghost"
                                   disabled=${!rawConfig}
                                   onClick=${() => {
                                     setLaneDeleteConfirm(null)
@@ -1658,7 +1666,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                                 </button>
                                 <button
                                   type="button"
-                                  class="btn-ghost"
+                                  className="btn-ghost"
                                   disabled=${!rawConfig}
                                   style=${{ color: 'var(--err-fg)' }}
                                   onClick=${() => {
@@ -1689,11 +1697,11 @@ export function LanesTab(props: WorkspaceViewProps) {
                         background: 'var(--bg-1)',
                       }}
                     >
-                      <div class="wka-h" style=${{ marginBottom: 0 }}>
+                      <div className="wka-h" style=${{ marginBottom: 0 }}>
                         <strong style=${{ fontSize: 'var(--fs-13)' }}>
                           ${laneEditor.mode === 'create' ? '새 레인 생성' : `레인 편집 · ${laneEditor.id}`}
                         </strong>
-                        <button type="button" class="btn-ghost" onClick=${() => { setLaneEditor(null); discardLanePreview() }}>닫기</button>
+                        <button type="button" className="btn-ghost" onClick=${() => { setLaneEditor(null); discardLanePreview() }}>닫기</button>
                       </div>
 
                       <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 'var(--sp-2)' }}>
@@ -1703,7 +1711,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                             aria-label="레인 종류"
                             disabled=${laneEditor.mode === 'edit'}
                             value=${laneEditor.kind}
-                            onChange=${(e: Event) => {
+                            onChange=${(e: SyntheticEvent) => {
                               const kind = (e.target as HTMLSelectElement).value as EditableLaneKind
                               setLaneEditor((cur) => (cur ? { ...cur, kind } : null))
                               discardLanePreview()
@@ -1724,12 +1732,12 @@ export function LanesTab(props: WorkspaceViewProps) {
                             disabled=${laneEditor.mode === 'edit'}
                             placeholder="예: coding-fast"
                             value=${laneEditor.id}
-                            onInput=${(e: Event) => {
+                            onInput=${(e: SyntheticEvent) => {
                               const id = (e.target as HTMLInputElement).value
                               setLaneEditor((cur) => (cur ? { ...cur, id } : null))
                               discardLanePreview()
                             }}
-                            class="mono"
+                            className="mono"
                             style=${{ minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                           />
                         </label>
@@ -1741,12 +1749,12 @@ export function LanesTab(props: WorkspaceViewProps) {
                               type="number"
                               aria-label="max_output_tokens"
                               value=${laneEditor.maxOutputTokens}
-                              onInput=${(e: Event) => {
+                              onInput=${(e: SyntheticEvent) => {
                                 const maxOutputTokens = (e.target as HTMLInputElement).value
                                 setLaneEditor((cur) => (cur ? { ...cur, maxOutputTokens, maxOutputTokensEdited: true } : null))
                                 discardLanePreview()
                               }}
-                              class="mono tnum"
+                              className="mono tnum"
                               style=${{ minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                             />
                           </label>
@@ -1759,14 +1767,14 @@ export function LanesTab(props: WorkspaceViewProps) {
                         </span>
                         ${laneEditor.candidates.map((cand, idx) => html`
                           <div key=${`${cand}-${idx}`} data-lane-candidate=${cand} style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', padding: 'var(--sp-1) var(--sp-2)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--line-1)', background: 'var(--bg-2)' }}>
-                            <span class="mono" style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', fontSize: 'var(--fs-12)' }}>
+                            <span className="mono" style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', fontSize: 'var(--fs-12)' }}>
                               <span>${idx + 1}. ${cand}</span>
                               ${renderRuntimeBadge(cand)}
                             </span>
                             <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
                               <button
                                 type="button"
-                                class="btn-ghost"
+                                className="btn-ghost"
                                 aria-label=${`${cand} 위로 이동`}
                                 disabled=${idx === 0}
                                 onClick=${() => {
@@ -1778,7 +1786,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                               </button>
                               <button
                                 type="button"
-                                class="btn-ghost"
+                                className="btn-ghost"
                                 aria-label=${`${cand} 아래로 이동`}
                                 disabled=${idx === laneEditor.candidates.length - 1}
                                 onClick=${() => {
@@ -1790,7 +1798,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                               </button>
                               <button
                                 type="button"
-                                class="btn-ghost"
+                                className="btn-ghost"
                                 aria-label=${`${cand} 후보 제거`}
                                 style=${{ color: 'var(--err-fg)' }}
                                 onClick=${() => {
@@ -1811,12 +1819,12 @@ export function LanesTab(props: WorkspaceViewProps) {
                             aria-label="추가할 후보 Runtime ID"
                             placeholder="provider.model-id"
                             value=${laneEditor.newCandidate}
-                            onInput=${(e: Event) => {
+                            onInput=${(e: SyntheticEvent) => {
                               const newCandidate = (e.target as HTMLInputElement).value
                               setLaneEditor((cur) => (cur ? { ...cur, newCandidate } : null))
                             }}
-                            onKeyDown=${(e: KeyboardEvent) => {
-                              if (e.isComposing || e.keyCode === 229) return
+                            onKeyDown=${(e: ReactKeyboardEvent) => {
+                              if (isImeComposing(e)) return
                               if (e.key === 'Enter') {
                                 e.preventDefault()
                                 const next = laneEditor.newCandidate.trim()
@@ -1829,13 +1837,13 @@ export function LanesTab(props: WorkspaceViewProps) {
                                 discardLanePreview()
                               }
                             }}
-                            class="mono"
+                            className="mono"
                             style=${{ flex: '1 1 200px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                           />
                           ${renderRuntimeBadge(laneEditor.newCandidate.trim())}
                           <button
                             type="button"
-                            class="btn-ghost"
+                            className="btn-ghost"
                             onClick=${() => {
                               const next = laneEditor.newCandidate.trim()
                               if (!next) return
@@ -1853,7 +1861,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                       </div>
 
                       <div style=${{ display: 'flex', gap: 'var(--sp-2)', justifyContent: 'flex-end' }}>
-                        <button type="submit" class="btn-primary" disabled=${busy === 'lane-preview'}>
+                        <button type="submit" className="btn-primary" disabled=${busy === 'lane-preview'}>
                           ${busy === 'lane-preview' ? '검증 중…' : 'Diff 미리보기 (Preview)'}
                         </button>
                       </div>
@@ -1880,10 +1888,10 @@ export function LanesTab(props: WorkspaceViewProps) {
                         <strong>${laneDeleteConfirm.id}</strong> (${laneDeleteConfirm.kind}) 레인을 <code>runtime.toml</code>에서 삭제할까요?
                       </span>
                       <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
-                        <button type="button" class="btn-ghost" onClick=${() => setLaneDeleteConfirm(null)}>취소</button>
+                        <button type="button" className="btn-ghost" onClick=${() => setLaneDeleteConfirm(null)}>취소</button>
                         <button
                           type="button"
-                          class="btn-primary"
+                          className="btn-primary"
                           disabled=${busy === 'lane-preview'}
                           onClick=${() => void handlePreviewLaneDelete(laneDeleteConfirm.kind, laneDeleteConfirm.id)}
                         >
@@ -1906,13 +1914,13 @@ export function LanesTab(props: WorkspaceViewProps) {
                         background: 'var(--bg-1)',
                       }}
                     >
-                      <div class="wka-h" style=${{ marginBottom: 0 }}>
+                      <div className="wka-h" style=${{ marginBottom: 0 }}>
                         <strong style=${{ fontSize: 'var(--fs-12)' }}>Unified Diff 미리보기 · ${lanePreview.label}</strong>
                         <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
-                          <button type="button" class="btn-ghost" onClick=${() => discardLanePreview()}>취소</button>
+                          <button type="button" className="btn-ghost" onClick=${() => discardLanePreview()}>취소</button>
                           <button
                             type="button"
-                            class="btn-primary"
+                            className="btn-primary"
                             disabled=${!lanePreview.canSave || busy === 'lane-apply'}
                             onClick=${() => void handleApplyLanePreview()}
                           >
@@ -1921,7 +1929,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                         </div>
                       </div>
                       ${lanePreview.runtimeValidation && html`
-                        <div class="ap-error" role="alert">런타임 검증 오류: ${lanePreview.runtimeValidation}</div>
+                        <div className="ap-error" role="alert">런타임 검증 오류: ${lanePreview.runtimeValidation}</div>
                       `}
                       ${lanePreview.exactOutputWarnings.length > 0 && html`
                         <div role="status">
@@ -1932,17 +1940,17 @@ export function LanesTab(props: WorkspaceViewProps) {
                         </div>
                       `}
                       ${lanePreview.validationIssues.length > 0 && html`
-                        <div class="ap-error" role="alert" data-testid="lane-validation-issues">
+                        <div className="ap-error" role="alert" data-testid="lane-validation-issues">
                           ${lanePreview.validationIssues.map((issue, idx) => html`
                             <div key=${idx}>스키마 검증 오류: ${issue}</div>
                           `)}
                         </div>
                       `}
                       ${!lanePreview.canSave && !lanePreview.runtimeValidation && lanePreview.validationIssues.length === 0 && html`
-                        <div class="ap-error" role="alert">서버 미리보기 검증(can_save=false)을 통과하지 못해 저장할 수 없습니다.</div>
+                        <div className="ap-error" role="alert">서버 미리보기 검증(can_save=false)을 통과하지 못해 저장할 수 없습니다.</div>
                       `}
                       <pre
-                        class="mono"
+                        className="mono"
                         style=${{
                           margin: 0,
                           padding: 'var(--sp-2)',
@@ -1966,18 +1974,18 @@ export function LanesTab(props: WorkspaceViewProps) {
           <!-- Virtualized Probes DataTable (<1,000 DOM even with 200+ probes!) -->
           <section style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
             <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-              <div class="ap-viewseg" role="group" aria-label="프로브 범위 필터">
-                <button type="button" class=${`ap-viewbtn ${probeFilter === 'all' ? 'on' : ''}`} onClick=${() => setProbeFilter('all')}>
+              <div className="ap-viewseg" role="group" aria-label="프로브 범위 필터">
+                <button type="button" className=${`ap-viewbtn ${probeFilter === 'all' ? 'on' : ''}`} onClick=${() => setProbeFilter('all')}>
                   전체 (${probePartition.all.length})
                 </button>
-                <button type="button" class=${`ap-viewbtn ${probeFilter === 'active_lane' ? 'on' : ''}`} onClick=${() => setProbeFilter('active_lane')}>
+                <button type="button" className=${`ap-viewbtn ${probeFilter === 'active_lane' ? 'on' : ''}`} onClick=${() => setProbeFilter('active_lane')}>
                   활성 레인 (${probePartition.active.length})
                 </button>
-                <button type="button" class=${`ap-viewbtn ${probeFilter === 'outside_lane' ? 'on' : ''}`} onClick=${() => setProbeFilter('outside_lane')}>
+                <button type="button" className=${`ap-viewbtn ${probeFilter === 'outside_lane' ? 'on' : ''}`} onClick=${() => setProbeFilter('outside_lane')}>
                   외부 레인 (${probePartition.outside.length})
                 </button>
               </div>
-              <span class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+              <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
                 ${probeData ? `상태: ${probeData.refresh_state} · 캐시 ${probeData.cache_hit ? 'HIT' : 'MISS'}` : '대기 중'}
               </span>
             </div>
@@ -1986,16 +1994,16 @@ export function LanesTab(props: WorkspaceViewProps) {
                  sideways. A focusable named region lets keyboard users scroll
                  to the right-hand columns; its rows hold no focusable controls. -->
             <div
-              class="wka-card v2-failover-probes-scroll"
+              className="wka-card v2-failover-probes-scroll"
               data-testid="failover-probes-list"
               tabIndex=${0}
               role="region"
               aria-label="런타임 프로브 표"
               style=${{ padding: 0, overflowX: 'auto', minWidth: 0 }}
             >
-              <div class="v2-failover-probes-track">
+              <div className="v2-failover-probes-track">
               <div
-                class="mono"
+                className="mono"
                 aria-hidden="true"
                 style=${{
                   display: 'grid',
@@ -2024,11 +2032,11 @@ export function LanesTab(props: WorkspaceViewProps) {
                 getItemKey=${(r: ProbePartitionRow) => `${r.scopeBand}:${r.runtime_id}`}
                 empty=${html`
                   ${!canReadMember
-                    ? html`<div class="dtable-absent" data-testid="failover-probes-mode-notice" style=${{ padding: 'var(--sp-4)' }}>워크스페이스 구성원(Admin/Worker)만 런타임 프로브를 조회할 수 있습니다.</div>`
+                    ? html`<div className="dtable-absent" data-testid="failover-probes-mode-notice" style=${{ padding: 'var(--sp-4)' }}>워크스페이스 구성원(Admin/Worker)만 런타임 프로브를 조회할 수 있습니다.</div>`
                     : probeObs.kind === 'failed'
-                    ? html`<div class="ap-error" role="alert" style=${{ margin: 'var(--sp-3)' }}>런타임 프로브 조회 실패: ${probeObs.error.message}</div>`
+                    ? html`<div className="ap-error" role="alert" style=${{ margin: 'var(--sp-3)' }}>런타임 프로브 조회 실패: ${probeObs.error.message}</div>`
                     : html`
-                        <div class="dtable-absent" style=${{ padding: 'var(--sp-4)' }}>
+                        <div className="dtable-absent" style=${{ padding: 'var(--sp-4)' }}>
                           ${probeObs.kind === 'loading' ? '프로브 불러오는 중…' : '표시할 런타임 프로브가 없습니다.'}
                         </div>
                       `}
@@ -2060,7 +2068,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                       }}
                     >
                       <span
-                        class="mono"
+                        className="mono"
                         style=${{
                           fontSize: 'var(--fs-10)',
                           padding: 'var(--sp-0) var(--sp-1)',
@@ -2072,22 +2080,22 @@ export function LanesTab(props: WorkspaceViewProps) {
                       >
                         ${r.scopeBand === 'active_lane' ? 'ACTIVE' : 'OUTSIDE'}
                       </span>
-                      <span class="mono" style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)', overflow: 'hidden', minWidth: 0 }}>
+                      <span className="mono" style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)', overflow: 'hidden', minWidth: 0 }}>
                         <span style=${{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${r.runtime_id}</span>
                         ${renderCapabilityChips(resolveRuntimeMediaCapabilities(rt), `probe-${r.runtime_id}`)}
                       </span>
                       <span style=${{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: providerAttention ? 'var(--warn-fg)' : 'var(--fg-2)' }}>
-                        ${r.provider_display_name} · <span class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${r.model_id}</span>
+                        ${r.provider_display_name} · <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${r.model_id}</span>
                       </span>
                       <span style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)', minWidth: 0, overflow: 'hidden' }}>
-                        <span class="mono" style=${{ ...statusPillStyle(r.status), padding: 'var(--sp-0) var(--sp-2)', borderRadius: 'var(--radius-pill)', fontSize: 'var(--fs-11)', whiteSpace: 'nowrap' }}>
+                        <span className="mono" style=${{ ...statusPillStyle(r.status), padding: 'var(--sp-0) var(--sp-2)', borderRadius: 'var(--radius-pill)', fontSize: 'var(--fs-11)', whiteSpace: 'nowrap' }}>
                           ${r.status}
                         </span>
                         ${liveness && html`
                           <span
                             data-testid=${`probe-liveness-${r.runtime_id}`}
                             data-liveness-kind=${liveness.kind}
-                            class="mono"
+                            className="mono"
                             style=${{
                               ...causeBadgeStyle(liveness.tone),
                               padding: 'var(--sp-0) var(--sp-1)',
@@ -2101,10 +2109,10 @@ export function LanesTab(props: WorkspaceViewProps) {
                           </span>
                         `}
                       </span>
-                      <span class="mono tnum" style=${{ textAlign: 'right', color: r.http_status === null ? 'var(--fg-3)' : 'var(--fg-1)' }}>
+                      <span className="mono tnum" style=${{ textAlign: 'right', color: r.http_status === null ? 'var(--fg-3)' : 'var(--fg-1)' }}>
                         ${r.http_status === null ? '미보고' : r.http_status}
                       </span>
-                      <span class="mono tnum" style=${{ textAlign: 'right', color: r.latency_ms === null ? 'var(--fg-3)' : 'var(--fg-1)' }}>
+                      <span className="mono tnum" style=${{ textAlign: 'right', color: r.latency_ms === null ? 'var(--fg-3)' : 'var(--fg-1)' }}>
                         ${r.latency_ms === null ? '미보고' : formatMs(r.latency_ms)}
                       </span>
                     </div>
@@ -2121,18 +2129,18 @@ export function LanesTab(props: WorkspaceViewProps) {
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
           ${adminLocked
             ? html`
-                <div class="wka-card" data-testid="exact-runs-admin-locked" role="status" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-                  Exact Output 실행 이력(<span class="mono">/api/v1/dashboard/exact-lane-runs</span>)은 관리자 전용입니다.
+                <div className="wka-card" data-testid="exact-runs-admin-locked" role="status" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
+                  Exact Output 실행 이력(<span className="mono">/api/v1/dashboard/exact-lane-runs</span>)은 관리자 전용입니다.
                 </div>
               `
             : html`
                 <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-                  <div class="ap-viewseg" role="group" aria-label="Exact 실행 종류 필터">
+                  <div className="ap-viewseg" role="group" aria-label="Exact 실행 종류 필터">
                     ${(['all', 'exact_output', 'task_verification', 'goal_verification'] as const).map((k) => html`
                       <button
                         key=${k}
                         type="button"
-                        class=${`ap-viewbtn ${runKindFilter === k ? 'on' : ''}`}
+                        className=${`ap-viewbtn ${runKindFilter === k ? 'on' : ''}`}
                         onClick=${() => {
                           setRunKindFilter(k)
                           setCursorStack([])
@@ -2143,12 +2151,12 @@ export function LanesTab(props: WorkspaceViewProps) {
                     `)}
                   </div>
                   <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)' }}>
-                    <span class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+                    <span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
                       총 ${formatObserved(exactObs, (d) => `${d.total}건`)} · 행 클릭으로 [⤢] 상세 열기
                     </span>
                     <button
                       type="button"
-                      class="btn-ghost"
+                      className="btn-ghost"
                       disabled=${cursorStack.length === 0}
                       onClick=${() => setCursorStack((s) => s.slice(0, -1))}
                     >
@@ -2156,7 +2164,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                     </button>
                     <button
                       type="button"
-                      class="btn-ghost"
+                      className="btn-ghost"
                       disabled=${!exactData?.hasMore || !exactData.runs.length}
                       onClick=${() => {
                         const last = exactData?.runs[exactData.runs.length - 1]
@@ -2169,11 +2177,11 @@ export function LanesTab(props: WorkspaceViewProps) {
                 </div>
 
                 ${exactObs.kind === 'failed' && html`
-                  <div class="ap-error" role="alert">Exact Output 실행 이력 조회 실패. ${exactObs.error.message}</div>
-                  <button type="button" class="btn-ghost self-start" onClick=${() => loadExact('manual')}>다시 조회</button>
+                  <div className="ap-error" role="alert">Exact Output 실행 이력 조회 실패. ${exactObs.error.message}</div>
+                  <button type="button" className="btn-ghost self-start" onClick=${() => loadExact('manual')}>다시 조회</button>
                 `}
                 ${exactObs.kind === 'loading' && html`
-                  <p role="status" class="inline-flex items-center gap-2"><${InlineSpinner} size="xs" />Exact Output 실행 이력 불러오는 중…</p>
+                  <p role="status" className="inline-flex items-center gap-2"><${InlineSpinner} size="xs" />Exact Output 실행 이력 불러오는 중…</p>
                 `}
                 ${(exactObs.kind === 'absent' || exactObs.kind === 'unreported') && html`
                   <p role="status">서버에서 Exact Output 실행 이력을 확인할 수 없습니다.</p>
@@ -2193,7 +2201,7 @@ export function LanesTab(props: WorkspaceViewProps) {
       `}
 
       ${mode === 'fusion' && !canReadMember && html`
-        <div class="wka-card" data-testid="fusion-mode-notice" role="status" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
+        <div className="wka-card" data-testid="fusion-mode-notice" role="status" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
           워크스페이스 구성원(Admin/Worker)만 Fusion 실행 이력 및 실행 요청을 사용할 수 있습니다.
         </div>
       `}
@@ -2202,14 +2210,14 @@ export function LanesTab(props: WorkspaceViewProps) {
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
           ${canLaunchFusion && fusionModalOpen && html`
             <form
-              class="wka-card"
+              className="wka-card"
               data-testid="fusion-launch-form"
               onSubmit=${handleLaunchFusion}
               style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', borderColor: 'var(--brass-border)' }}
             >
-              <div class="wka-h">
+              <div className="wka-h">
                 <h3>Fusion 패널 Fan-Out 실행 (POST /api/v1/keepers/:k/fusion)</h3>
-                <button type="button" class="btn-ghost" onClick=${() => setFusionModalOpen(false)}>닫기</button>
+                <button type="button" className="btn-ghost" onClick=${() => setFusionModalOpen(false)}>닫기</button>
               </div>
               <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 'var(--sp-2)' }}>
                 <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
@@ -2218,7 +2226,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                     type="text"
                     required
                     value=${fusionKeeper}
-                    onInput=${(e: Event) => setFusionKeeper((e.target as HTMLInputElement).value)}
+                    onInput=${(e: SyntheticEvent) => setFusionKeeper((e.target as HTMLInputElement).value)}
                     style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                   />
                 </label>
@@ -2226,7 +2234,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                   <span>토폴로지 (닫힌 합타입)</span>
                   <select
                     value=${fusionTopology}
-                    onChange=${(e: Event) => setFusionTopology((e.target as HTMLSelectElement).value as FusionTopology)}
+                    onChange=${(e: SyntheticEvent) => setFusionTopology((e.target as HTMLSelectElement).value as FusionTopology)}
                     style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                   >
                     ${FUSION_TOPOLOGIES.map((t) => html`<option key=${t.value} value=${t.value}>${t.label}</option>`)}
@@ -2238,7 +2246,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                     type="text"
                     placeholder="기본 프리셋"
                     value=${fusionPreset}
-                    onInput=${(e: Event) => setFusionPreset((e.target as HTMLInputElement).value)}
+                    onInput=${(e: SyntheticEvent) => setFusionPreset((e.target as HTMLInputElement).value)}
                     style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                   />
                 </label>
@@ -2249,7 +2257,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                   rows=${3}
                   required
                   value=${fusionPrompt}
-                  onInput=${(e: Event) => setFusionPrompt((e.target as HTMLTextAreaElement).value)}
+                  onInput=${(e: SyntheticEvent) => setFusionPrompt((e.target as HTMLTextAreaElement).value)}
                   style=${{ padding: 'var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)', resize: 'vertical' }}
                 />
               </label>
@@ -2258,55 +2266,55 @@ export function LanesTab(props: WorkspaceViewProps) {
                   <input
                     type="checkbox"
                     checked=${fusionWebTools}
-                    onChange=${(e: Event) => setFusionWebTools((e.target as HTMLInputElement).checked)}
+                    onChange=${(e: SyntheticEvent) => setFusionWebTools((e.target as HTMLInputElement).checked)}
                   />
                   <span>web_tools 허용</span>
                 </label>
-                <button type="submit" class="btn-primary" disabled=${busy === 'fusion'}>
+                <button type="submit" className="btn-primary" disabled=${busy === 'fusion'}>
                   ${busy === 'fusion' ? '실행 중…' : 'Fusion 실행'}
                 </button>
               </div>
             </form>
           `}
 
-          <div class="v2-sync-toolbar">
+          <div className="v2-sync-toolbar">
             <button
               type="button"
-              class="btn-ghost"
+              className="btn-ghost"
               disabled=${fusionObs.kind === 'loading'}
               onClick=${() => void loadFusion('manual')}
             >
               Fusion 이력 새로고침
             </button>
-            <div class="v2-sync-slot">
+            <div className="v2-sync-slot">
               ${fusionObs.kind === 'loading' && html`
-                <span class="v2-sync-pill v2-sync-pill--info" role="status" title="Fusion 실행 이력 불러오는 중…">
+                <span className="v2-sync-pill v2-sync-pill--info" role="status" title="Fusion 실행 이력 불러오는 중…">
                   <${InlineSpinner} size="xs" />
-                  <span class="v2-sync-pill-text">Fusion 실행 이력 불러오는 중…</span>
+                  <span className="v2-sync-pill-text">Fusion 실행 이력 불러오는 중…</span>
                 </span>
               `}
               ${fusionStale && html`
                 <span
-                  class="v2-sync-pill v2-sync-pill--warn"
+                  className="v2-sync-pill v2-sync-pill--warn"
                   role="status"
                   title="Fusion 실행 이력을 새로고침하고 있습니다. 목록은 마지막 관측입니다."
                 >
-                  <span class="v2-sync-pill-text">새로고침 중 · 마지막 관측</span>
+                  <span className="v2-sync-pill-text">새로고침 중 · 마지막 관측</span>
                 </span>
               `}
               ${fusionData && !fusionLive && !fusionStale && html`
                 <span
-                  class="v2-sync-pill"
+                  className="v2-sync-pill"
                   role="status"
                   title="실시간 연결을 기다리는 중입니다. 목록은 마지막 관측입니다."
                 >
-                  <span class="v2-sync-pill-text">실시간 연결 대기 · 마지막 관측</span>
+                  <span className="v2-sync-pill-text">실시간 연결 대기 · 마지막 관측</span>
                 </span>
               `}
             </div>
           </div>
           ${fusionObs.kind === 'failed' && html`
-            <div class="ap-error" role="alert">Fusion 실행 이력 조회 실패. ${fusionObs.error.message}</div>
+            <div className="ap-error" role="alert">Fusion 실행 이력 조회 실패. ${fusionObs.error.message}</div>
           `}
           ${(fusionObs.kind === 'absent' || fusionObs.kind === 'unreported') && html`
             <p role="status">서버에서 Fusion 실행 이력을 확인할 수 없습니다.</p>

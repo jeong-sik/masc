@@ -1,4 +1,4 @@
-import { useLayoutEffect } from 'preact/hooks'
+import { useLayoutEffect } from 'react'
 import { WORK_PLANNING_PATH, WORK_READ_COALESCE_MS } from '../../config/constants'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import {

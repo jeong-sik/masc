@@ -11,9 +11,16 @@
  * 100% SPEC.md OKLCH design tokens, 0 raw hex, 0 inline styles.
  */
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
 import type { RhwpEditor } from '@rhwp/editor'
-import { useCallback, useEffect, useId, useRef, useState } from 'preact/hooks'
 import './hwp-editor-modal.css'
 import {
   documentFormatOfFilename,
@@ -464,14 +471,14 @@ export function HwpEditorModal({
   if (!canEdit) return null
   return html`
     <div
-      class="hem-overlay"
+      className="hem-overlay"
       data-testid="hwp-editor-overlay"
-      onClick=${(event: MouseEvent) => {
+      onClick=${(event: ReactMouseEvent) => {
         if (event.target === event.currentTarget && !saving && !savingRef.current) onClose()
       }}
     >
       <div
-        class="hem-dialog"
+        className="hem-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby=${titleId}
@@ -479,18 +486,18 @@ export function HwpEditorModal({
         ref=${dialogRef}
         data-testid="hwp-editor-dialog"
       >
-        <header class="hem-header">
-          <div class="hem-title-group">
-            <span class="hem-format-badge">${badgeLabel}</span>
-            <h2 id=${titleId} class="hem-title" title=${displayName}>${displayName}</h2>
+        <header className="hem-header">
+          <div className="hem-title-group">
+            <span className="hem-format-badge">${badgeLabel}</span>
+            <h2 id=${titleId} className="hem-title" title=${displayName}>${displayName}</h2>
             ${loadState.kind === 'ready' && html`
-              <span class="hem-page-meta" data-testid="hwp-editor-page-count">${loadState.pageCount}쪽</span>
+              <span className="hem-page-meta" data-testid="hwp-editor-page-count">${loadState.pageCount}쪽</span>
             `}
           </div>
-          <div class="hem-controls">
+          <div className="hem-controls">
             <button
               type="button"
-              class="hem-btn hem-btn--primary"
+              className="hem-btn hem-btn--primary"
               disabled=${loadState.kind !== 'ready' || saving}
               data-testid="hwp-editor-save-btn"
               onClick=${() => void handleSave()}
@@ -499,7 +506,7 @@ export function HwpEditorModal({
             </button>
             <button
               type="button"
-              class="hem-btn"
+              className="hem-btn"
               aria-label="HWP 편집기 닫기"
               data-testid="hwp-editor-close-btn"
               disabled=${saving}
@@ -514,17 +521,17 @@ export function HwpEditorModal({
         </header>
 
         ${(saveError || savedAttachment) && html`
-          <div class="hem-status-bar">
+          <div className="hem-status-bar">
             ${saveError && html`
-              <div class="hem-banner hem-banner--err" role="alert" data-testid="hwp-editor-save-error">
-                <div class="hem-banner-copy">
-                  <div class="hem-banner-title">저장하지 못했습니다</div>
-                  <div class="hem-banner-detail">${saveError}</div>
+              <div className="hem-banner hem-banner--err" role="alert" data-testid="hwp-editor-save-error">
+                <div className="hem-banner-copy">
+                  <div className="hem-banner-title">저장하지 못했습니다</div>
+                  <div className="hem-banner-detail">${saveError}</div>
                 </div>
-                <div class="hem-banner-actions">
+                <div className="hem-banner-actions">
                   <button
                     type="button"
-                    class="hem-btn"
+                    className="hem-btn"
                     disabled=${loadState.kind !== 'ready' || saving}
                     onClick=${() => void handleSave()}
                   >
@@ -535,32 +542,32 @@ export function HwpEditorModal({
             `}
 
             ${savedAttachment && html`
-              <div class="hem-banner hem-banner--ok" role="status" data-testid="hwp-editor-saved-receipt">
-                <div class="hem-banner-copy">
-                  <div class="hem-banner-title">
+              <div className="hem-banner hem-banner--ok" role="status" data-testid="hwp-editor-saved-receipt">
+                <div className="hem-banner-copy">
+                  <div className="hem-banner-title">
                     새 첨부로 저장됨 (원본 유지) · ${savedAttachment.filename ?? buildEditedHwpFilename(attachment, editFormat)}
                   </div>
-                  <div class="hem-banner-detail hem-mono">
+                  <div className="hem-banner-detail hem-mono">
                     ${savedAttachment.attachment_id} · ${formatAttachmentBytes(savedAttachment.bytes)}
                   </div>
                   ${originPostState.kind === 'posting' && html`
-                    <div class="hem-banner-detail">원본 위치에 편집본 게시 중…</div>
+                    <div className="hem-banner-detail">원본 위치에 편집본 게시 중…</div>
                   `}
                   ${originPostState.kind === 'posted' && html`
-                    <div class="hem-banner-detail" data-testid="hwp-editor-origin-posted">
+                    <div className="hem-banner-detail" data-testid="hwp-editor-origin-posted">
                       원본 위치에 「${originPostState.caption}」으로 게시되었습니다.
                     </div>
                   `}
                   ${originPostState.kind === 'error' && html`
-                    <div class="hem-banner-detail" data-testid="hwp-editor-origin-post-error">
+                    <div className="hem-banner-detail" data-testid="hwp-editor-origin-post-error">
                       원본 위치 게시 실패: ${originPostState.message}
                     </div>
                   `}
                 </div>
-                <div class="hem-banner-actions">
+                <div className="hem-banner-actions">
                   <button
                     type="button"
-                    class="hem-btn"
+                    className="hem-btn"
                     disabled=${downloadingSaved}
                     data-testid="hwp-editor-download-saved-btn"
                     onClick=${handleDownloadSaved}
@@ -569,7 +576,7 @@ export function HwpEditorModal({
                   </button>
                   <button
                     type="button"
-                    class="hem-btn"
+                    className="hem-btn"
                     data-testid="hwp-editor-copy-saved-id-btn"
                     onClick=${handleCopySavedId}
                   >
@@ -578,7 +585,7 @@ export function HwpEditorModal({
                   ${originPostState.kind === 'error' && html`
                     <button
                       type="button"
-                      class="hem-btn"
+                      className="hem-btn"
                       data-testid="hwp-editor-retry-post-btn"
                       onClick=${() => void publishToOrigin(savedAttachment, originPostState.caption)}
                     >
@@ -591,14 +598,14 @@ export function HwpEditorModal({
           </div>
         `}
 
-        <div class="hem-workspace">
-          <div class="hem-canvas-host" ref=${hostRef} data-testid="hwp-editor-canvas-host" />
+        <div className="hem-workspace">
+          <div className="hem-canvas-host" ref=${hostRef} data-testid="hwp-editor-canvas-host" />
 
           ${loadState.kind === 'loading' && html`
-            <div class="hem-state-overlay" role="status" data-testid="hwp-editor-loading">
-              <div class="hem-state-card">
-                <div class="hem-banner-title">${loadingMessage}</div>
-                <div class="hem-banner-detail">
+            <div className="hem-state-overlay" role="status" data-testid="hwp-editor-loading">
+              <div className="hem-state-card">
+                <div className="hem-banner-title">${loadingMessage}</div>
+                <div className="hem-banner-detail">
                   저장 시 원본 첨부는 변경되지 않고 새 ${badgeLabel} 첨부로 업로드됩니다.
                 </div>
               </div>
@@ -606,14 +613,14 @@ export function HwpEditorModal({
           `}
 
           ${loadState.kind === 'error' && html`
-            <div class="hem-state-overlay" role="alert" data-testid="hwp-editor-error">
-              <div class="hem-state-card hem-state-card--err">
-                <div class="hem-banner-title">${loadState.title}</div>
-                <div class="hem-banner-detail">${loadState.detail}</div>
-                <div class="hem-banner-actions">
+            <div className="hem-state-overlay" role="alert" data-testid="hwp-editor-error">
+              <div className="hem-state-card hem-state-card--err">
+                <div className="hem-banner-title">${loadState.title}</div>
+                <div className="hem-banner-detail">${loadState.detail}</div>
+                <div className="hem-banner-actions">
                   <button
                     type="button"
-                    class="hem-btn hem-btn--primary"
+                    className="hem-btn hem-btn--primary"
                     data-testid="hwp-editor-retry-btn"
                     onClick=${() => setReloadSeq((n) => n + 1)}
                   >
@@ -621,7 +628,7 @@ export function HwpEditorModal({
                   </button>
                   <button
                     type="button"
-                    class="hem-btn"
+                    className="hem-btn"
                     disabled=${saving}
                     title=${saving ? '저장 완료 후 닫을 수 있습니다' : undefined}
                     onClick=${() => {
@@ -636,8 +643,8 @@ export function HwpEditorModal({
           `}
         </div>
 
-        <footer class="hem-footer">
-          <span>원본 파일(<span class="hem-mono">${attachment.attachment_id}</span>)은 수정되지 않습니다.</span>
+        <footer className="hem-footer">
+          <span>원본 파일(<span className="hem-mono">${attachment.attachment_id}</span>)은 수정되지 않습니다.</span>
           <span>저장마다 새 ${badgeLabel} 첨부가 생성됩니다.</span>
         </footer>
       </div>

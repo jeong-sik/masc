@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import {
   fetchRuntimeTomlConfig,
   previewRuntimeTomlConfig,
@@ -36,7 +36,7 @@ export function RuntimeConfigTab() {
   const epoch = sessionEpoch.value
   return canAccessAdmin(session)
     ? html`<${RuntimeConfiguration} key=${epoch} epoch=${epoch} />`
-    : html`<p class="ap-muted">워크스페이스 관리자 권한으로 런타임 설정을 열 수 있습니다.</p>`
+    : html`<p className="ap-muted">워크스페이스 관리자 권한으로 런타임 설정을 열 수 있습니다.</p>`
 }
 
 type ConfigSection = 'toml' | 'params'
@@ -55,7 +55,7 @@ function RuntimeConfiguration({ epoch }: { epoch: number }) {
   }, [configIsActive, openParams])
 
   return html`
-    <div class="px-4 pt-4 sm:px-6">
+    <div className="px-4 pt-4 sm:px-6">
       <${SegmentedControl}
         ariaLabel="런타임 설정"
         value=${section}
@@ -211,43 +211,43 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
   }
 
   return html`
-    <section class="flex min-w-0 flex-col gap-2 px-4 py-4 sm:px-6" aria-labelledby="runtime-config-title">
-      <h2 class="text-base font-semibold" id="runtime-config-title">런타임 추가 · 편집</h2>
-      <p class="ap-muted">runtime.toml에서 프로바이더와 모델을 선언하고 모델을 프로바이더에 연결합니다.</p>
-      <div class="flex flex-wrap items-center gap-2">
-        <button type="button" class="btn-ghost" disabled=${busy !== null} onClick=${() => void load()}>
+    <section className="flex min-w-0 flex-col gap-2 px-4 py-4 sm:px-6" aria-labelledby="runtime-config-title">
+      <h2 className="text-base font-semibold" id="runtime-config-title">런타임 추가 · 편집</h2>
+      <p className="ap-muted">runtime.toml에서 프로바이더와 모델을 선언하고 모델을 프로바이더에 연결합니다.</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className="btn-ghost" disabled=${busy !== null} onClick=${() => void load()}>
           최신 원문 읽기
         </button>
-        ${base && html`<code class="min-w-0 break-all">${base.source_path}</code>`}
+        ${base && html`<code className="min-w-0 break-all">${base.source_path}</code>`}
       </div>
       ${busy && html`<p role="status">${{ read: '원문 읽는 중…', preview: '변경 검증 중…', save: '설정 저장 중…' }[busy]}</p>`}
-      ${feedback && html`<div role=${feedback.kind === 'error' ? 'alert' : 'status'}>${feedback.lines.map(line => html`<p>${line}</p>`)}</div>`}
+      ${feedback && html`<div role=${feedback.kind === 'error' ? 'alert' : 'status'}>${feedback.lines.map((line, index) => html`<p key=${index}>${line}</p>`)}</div>`}
       ${base && !fresh && !incoming && html`<p role="status">최신 원문을 읽어 저장 기준을 다시 확인하세요.</p>`}
       ${base && incoming && html`
         <section aria-label="원문 변경 비교">
           <p>편집을 시작한 뒤 저장된 변경입니다. 초안에 반영한 뒤 최신 원문을 저장 기준으로 선택하세요.</p>
           <${UnifiedDiffView} diffText=${buildLaneUnifiedDiff(base.source_text, incoming.source_text, incoming.source_path)} language=${languageTagOfPath(incoming.source_path) ?? undefined} />
-          <button type="button" class="btn-ghost" disabled=${busy !== null || incoming.generation !== generation}
+          <button type="button" className="btn-ghost" disabled=${busy !== null || incoming.generation !== generation}
             onClick=${() => adoptSource(incoming)}>최신 원문을 저장 기준으로 사용</button>
         </section>
       `}
       ${base && html`
-        <label for="runtime-config-source">runtime.toml 원문</label>
-        <textarea id="runtime-config-source" class="ap-textarea mono w-full" rows="18" wrap="off" spellcheck=${false}
-          value=${draft} readOnly=${busy !== null} onInput=${(event: Event) => {
+        <label htmlFor="runtime-config-source">runtime.toml 원문</label>
+        <textarea id="runtime-config-source" className="ap-textarea mono w-full" rows="18" wrap="off" spellCheck=${false}
+          value=${draft} readOnly=${busy !== null} onInput=${(event: SyntheticEvent) => {
             setDraft((event.currentTarget as HTMLTextAreaElement).value)
             setPreview(null)
           }} />
-        <div class="flex flex-wrap gap-2">
-          <button type="button" class="btn-ghost" disabled=${busy !== null || !fresh || !dirty || incoming !== null} onClick=${validate}>변경 미리보기</button>
-          <button type="button" class="btn-primary" disabled=${busy !== null || !fresh || incoming !== null || !preview?.ok || !preview.can_save} onClick=${save}>런타임 설정 저장</button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn-ghost" disabled=${busy !== null || !fresh || !dirty || incoming !== null} onClick=${validate}>변경 미리보기</button>
+          <button type="button" className="btn-primary" disabled=${busy !== null || !fresh || incoming !== null || !preview?.ok || !preview.can_save} onClick=${save}>런타임 설정 저장</button>
         </div>
       `}
       ${base && fresh && preview && html`
         <section aria-label="저장 미리보기">
           ${preview.runtime_validation && html`<p role="alert">${preview.runtime_validation}</p>`}
-          ${preview.validation.issues.map(issue => html`<p><code>${issue.key}</code> ${issue.detail}</p>`)}
-          ${preview.exact_output_warnings.map(warning => html`<p>${warning}</p>`)}
+          ${preview.validation.issues.map((issue, index) => html`<p key=${index}><code>${issue.key}</code> ${issue.detail}</p>`)}
+          ${preview.exact_output_warnings.map((warning, index) => html`<p key=${index}>${warning}</p>`)}
           <${UnifiedDiffView} diffText=${buildLaneUnifiedDiff(base.source_text, draft, base.source_path)} language=${languageTagOfPath(base.source_path) ?? undefined} />
         </section>
       `}

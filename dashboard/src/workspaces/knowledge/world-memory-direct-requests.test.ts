@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { act, fireEvent, render, within } from '@testing-library/preact'
-import { html } from 'htm/preact'
+import { act, fireEvent, render, within } from '@testing-library/react'
+import { html } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'

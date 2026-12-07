@@ -2,7 +2,7 @@
  * Shared Time Window (`?win=24h|7d|30d`) & Synchronized Chart Crosshair Bus (`uPlot.sync('masc-telemetry')`).
  */
 
-import { signal, type ReadonlySignal } from '@preact/signals'
+import { signal, type ReadonlySignal } from '@preact/signals-react'
 import { SECONDS_PER_DAY } from '../lib/format-time'
 
 export type TimeWindow = '24h' | '7d' | '30d'

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
-import { html } from 'htm/preact'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { html } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BoardTypedMediaList, WAVEFORM_BAR_COUNT, WAVEFORM_MAX_FILE_BYTES, WAVEFORM_MAX_SECONDS, waveformPeaks } from '../../components/attachments/board-typed-media'
 import { authSession } from '../../core/auth'
@@ -478,7 +478,7 @@ describe('Board stored audio waveform', () => {
     expect(wave.hasAttribute('aria-valuemax')).toBe(false)
     expect(wave.hasAttribute('aria-valuenow')).toBe(false)
     expect(wave.hasAttribute('aria-valuetext')).toBe(false)
-    // Preact itself removes the listener once the prop turns undefined, and
+    // React stops calling the handler once the prop turns undefined, and
     // the handlers still guard on `duration > 0`; either way keys must not
     // move a picture.
     fireEvent.keyDown(wave, { key: 'ArrowRight' })

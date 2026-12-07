@@ -11,8 +11,8 @@
  *    optional `"악보 보기"` inline notation toggle.
  */
 
-import { html } from 'htm/preact'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type * as AlphaTabNs from '@coderline/alphatab'
 import soundFontUrl from '@coderline/alphatab/soundfont/sonivox.sf2?url'
 import { MusicOpenButton } from './music-open'
@@ -1102,7 +1102,7 @@ function ScoreSvgSurface({
 
   if (renderError) {
     return html`
-      <div class="rich-code-error" role="alert" data-testid="alphatex-render-error">
+      <div className="rich-code-error" role="alert" data-testid="alphatex-render-error">
         <strong>악보 렌더링 오류:</strong> ${renderError}
       </div>
     `
@@ -1111,7 +1111,7 @@ function ScoreSvgSurface({
   return html`
     <div
       ref=${hostRef}
-      class=${`rich-code-score${onClickZoom ? ' is-zoomable' : ''}`}
+      className=${`rich-code-score${onClickZoom ? ' is-zoomable' : ''}`}
       data-testid="alphatex-score-svg"
       onClick=${onClickZoom}
       title=${onClickZoom ? '클릭하여 악보 확대 보기' : undefined}
@@ -1131,10 +1131,10 @@ function SynthTransportBar({
   const hasSeek = player.endTimeMs > 0
 
   return html`
-    <div class="rich-synth-bar" data-testid="alphatab-synth-bar">
+    <div className="rich-synth-bar" data-testid="alphatab-synth-bar">
       <button
         type="button"
-        class="rich-code-btn is-primary"
+        className="rich-code-btn is-primary"
         disabled=${isLoading}
         onClick=${player.playPause}
         aria-label=${isPlaying ? '일시정지' : '악보 재생'}
@@ -1143,7 +1143,7 @@ function SynthTransportBar({
       </button>
       <button
         type="button"
-        class="rich-code-btn"
+        className="rich-code-btn"
         disabled=${player.status === 'idle' || isLoading}
         onClick=${player.stop}
         aria-label="정지"
@@ -1152,23 +1152,23 @@ function SynthTransportBar({
       </button>
       <input
         type="range"
-        class="rich-synth-seek"
+        className="rich-synth-seek"
         min=${0}
         max=${Math.max(player.endTimeMs, 1)}
         value=${Math.min(player.currentTimeMs, Math.max(player.endTimeMs, 1))}
         disabled=${!hasSeek}
         aria-label="재생 위치"
-        onInput=${(e: Event) => {
+        onInput=${(e: SyntheticEvent) => {
           const val = Number((e.currentTarget as HTMLInputElement).value)
           if (Number.isFinite(val)) player.seekToMs(val)
         }}
       />
-      <span class="rich-synth-time mono">
+      <span className="rich-synth-time mono">
         ${formatPlaybackTime(player.currentTimeMs)} / ${formatPlaybackTime(player.endTimeMs)}
       </span>
       <button
         type="button"
-        class="rich-code-btn mono"
+        className="rich-code-btn mono"
         data-testid="alphatab-speed-btn"
         aria-label=${`재생 속도 ${player.playbackSpeed}배속`}
         onClick=${() => {
@@ -1180,11 +1180,11 @@ function SynthTransportBar({
         ${player.playbackSpeed}x
       </button>
       ${player.tempo !== null && html`
-        <span class="rich-synth-badge mono">♩=${player.tempo}</span>
+        <span className="rich-synth-badge mono">♩=${player.tempo}</span>
       `}
-      ${label && html`<span class="rich-synth-badge mono">${label}</span>`}
+      ${label && html`<span className="rich-synth-badge mono">${label}</span>`}
       ${player.error && html`
-        <div class="rich-synth-error" role="alert" data-testid="alphatab-synth-error">
+        <div className="rich-synth-error" role="alert" data-testid="alphatab-synth-error">
           ${player.error}
         </div>
       `}
@@ -1259,47 +1259,47 @@ export function AlphaTexScoreView({ source, showSourceToggle = true }: AlphaTexS
 
   if (loading) {
     return html`
-      <div class="rich-code-card" data-kind="alphatex" data-testid="alphatex-card">
-        <div class="rich-code-loading">악보 렌더링 준비 중…</div>
+      <div className="rich-code-card" data-kind="alphatex" data-testid="alphatex-card">
+        <div className="rich-code-loading">악보 렌더링 준비 중…</div>
       </div>
     `
   }
 
   if (parseError || !score || !alphaTab) {
     return html`
-      <div class="rich-code-card is-error" data-kind="alphatex" data-testid="alphatex-error-card">
-        <div class="rich-code-toolbar">
-          <span class="rich-code-badge mono">ALPHATEX · 오류</span>
+      <div className="rich-code-card is-error" data-kind="alphatex" data-testid="alphatex-error-card">
+        <div className="rich-code-toolbar">
+          <span className="rich-code-badge mono">ALPHATEX · 오류</span>
         </div>
-        <div class="rich-code-error" role="alert">
+        <div className="rich-code-error" role="alert">
           <div><strong>AlphaTex 구문 오류:</strong> ${parseError?.message ?? '악보를 해석하지 못했습니다.'}</div>
           ${parseError && parseError.details.length > 0 && html`
-            <ul class="rich-code-error-list mono">
+            <ul className="rich-code-error-list mono">
               ${parseError.details.map((line, i) => html`<li key=${i}>${line}</li>`)}
             </ul>
           `}
         </div>
-        <pre class="rich-code-source-fallback"><code>${source}</code></pre>
+        <pre className="rich-code-source-fallback"><code>${source}</code></pre>
       </div>
     `
   }
 
   return html`
-    <div class="rich-code-card" data-kind="alphatex" data-testid="alphatex-card">
-      <div class="rich-code-toolbar">
-        <div class="rich-code-toolbar-left">
-          <span class="rich-code-badge mono">ALPHATEX</span>
-          ${score.title && html`<span class="rich-code-title">${score.title}</span>`}
+    <div className="rich-code-card" data-kind="alphatex" data-testid="alphatex-card">
+      <div className="rich-code-toolbar">
+        <div className="rich-code-toolbar-left">
+          <span className="rich-code-badge mono">ALPHATEX</span>
+          ${score.title && html`<span className="rich-code-title">${score.title}</span>`}
         </div>
-        <div class="rich-code-toolbar-right">
+        <div className="rich-code-toolbar-right">
           <${MusicOpenButton} label="편곡 사본 열기" name=${scoreTitle} fallbackExtension=".gp" epoch=${sessionEpoch.value}
             bytes=${() => new alphaTab.exporter.Gp7Exporter().export(score, new alphaTab.Settings())} />
-          <div class="rich-code-segmented" role="group" aria-label="악보 표시 형식">
+          <div className="rich-code-segmented" role="group" aria-label="악보 표시 형식">
             ${PROFILE_OPTIONS.map((opt) => html`
               <button
                 key=${opt.id}
                 type="button"
-                class=${`rich-code-seg-btn${profile === opt.id ? ' is-active' : ''}`}
+                className=${`rich-code-seg-btn${profile === opt.id ? ' is-active' : ''}`}
                 aria-pressed=${profile === opt.id ? 'true' : 'false'}
                 onClick=${() => setProfile(opt.id)}
               >
@@ -1309,7 +1309,7 @@ export function AlphaTexScoreView({ source, showSourceToggle = true }: AlphaTexS
           </div>
           <button
             type="button"
-            class="rich-code-btn"
+            className="rich-code-btn"
             data-testid="alphatex-copy-source"
             onClick=${async () => {
               if (await copyToClipboard(source)) {
@@ -1322,7 +1322,7 @@ export function AlphaTexScoreView({ source, showSourceToggle = true }: AlphaTexS
           </button>
           <button
             type="button"
-            class="rich-code-btn"
+            className="rich-code-btn"
             onClick=${() => setZoomOpen(true)}
             aria-label="악보 확대 보기"
           >
@@ -1341,7 +1341,7 @@ export function AlphaTexScoreView({ source, showSourceToggle = true }: AlphaTexS
       />
 
       ${showSourceToggle && html`
-        <details class="rich-code-source">
+        <details className="rich-code-source">
           <summary>원본 AlphaTex 보기</summary>
           <pre><code>${source}</code></pre>
         </details>
@@ -1353,7 +1353,7 @@ export function AlphaTexScoreView({ source, showSourceToggle = true }: AlphaTexS
           subtitle=${[trackCountLabel, player.tempo ? `♩=${player.tempo}` : null].filter(Boolean).join(' · ') || undefined}
           onClose=${() => setZoomOpen(false)}
         >
-          <div class="rich-code-modal-score">
+          <div className="rich-code-modal-score">
             <${ScoreSvgSurface} alphaTab=${alphaTab} score=${score} profile=${profile} />
           </div>
         <//>
@@ -1429,40 +1429,40 @@ export function MidiScorePlayer({ bytes, title = 'MIDI 오디오' }: MidiScorePl
   const trackCount = bundle?.trackCount ?? 0
 
   if (loading) {
-    return html`<div class="rich-code-loading" data-testid="midi-player-loading">MIDI 분석 중…</div>`
+    return html`<div className="rich-code-loading" data-testid="midi-player-loading">MIDI 분석 중…</div>`
   }
 
   if (parseError || !bundle || !alphaTab) {
     return html`
-      <div class="rich-code-error" role="alert" data-testid="midi-player-error">
+      <div className="rich-code-error" role="alert" data-testid="midi-player-error">
         MIDI 재생 불가 (${title}): ${parseError ?? '알 수 없는 오류'}
       </div>
     `
   }
 
   return html`
-    <div class="att-midi-player" data-testid="midi-player">
+    <div className="att-midi-player" data-testid="midi-player">
       <${SynthTransportBar}
         player=${player}
         label=${trackCount > 0 ? `${trackCount} 트랙` : undefined}
       />
       ${notationScore && html`
-        <div class="att-midi-actions">
+        <div className="att-midi-actions">
           <button
             type="button"
-            class="rich-code-btn"
+            className="rich-code-btn"
             aria-expanded=${showNotation ? 'true' : 'false'}
             onClick=${() => setShowNotation((v) => !v)}
           >
             ${showNotation ? '악보 숨기기' : '악보 보기'}
           </button>
           ${showNotation && html`
-            <div class="rich-code-segmented" role="group" aria-label="MIDI 악보 형식">
+            <div className="rich-code-segmented" role="group" aria-label="MIDI 악보 형식">
               ${PROFILE_OPTIONS.map((opt) => html`
                 <button
                   key=${opt.id}
                   type="button"
-                  class=${`rich-code-seg-btn${profile === opt.id ? ' is-active' : ''}`}
+                  className=${`rich-code-seg-btn${profile === opt.id ? ' is-active' : ''}`}
                   aria-pressed=${profile === opt.id ? 'true' : 'false'}
                   onClick=${() => setProfile(opt.id)}
                 >

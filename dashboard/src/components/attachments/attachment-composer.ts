@@ -8,9 +8,17 @@
  *   and thumbnail preview chip tray (`<img>` or format badge + dimensions + filename + size + remove `×`).
  */
 
-import { html } from 'htm/preact'
-import type { ComponentChildren } from 'preact'
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent as ReactClipboardEvent,
+  type DragEvent as ReactDragEvent,
+  type SyntheticEvent,
+} from 'react'
 import {
   uploadAttachment,
   type AttachmentKind,
@@ -84,7 +92,7 @@ export interface AttachmentComposerProps {
   readonly className?: string
   readonly onError?: (message: string) => void
   readonly uploadImpl?: typeof uploadAttachment
-  readonly children?: ComponentChildren
+  readonly children?: ReactNode
 }
 
 export function AttachmentComposer({
@@ -291,14 +299,14 @@ export function AttachmentComposer({
     startUpload(item)
   }, [disabled, onChange, startUpload])
 
-  const handleFileInputChange = (e: Event) => {
+  const handleFileInputChange = (e: SyntheticEvent) => {
     const input = e.currentTarget as HTMLInputElement
     const files = input.files ? Array.from(input.files) : []
     input.value = ''
     enqueueFiles(files)
   }
 
-  const handlePaste = (e: ClipboardEvent) => {
+  const handlePaste = (e: ReactClipboardEvent) => {
     if (disabled) return
     const files = extractTransferFiles(e.clipboardData)
     if (files.length === 0) return
@@ -307,12 +315,12 @@ export function AttachmentComposer({
     enqueueFiles(files)
   }
 
-  const isFileDrag = (e: DragEvent): boolean => {
+  const isFileDrag = (e: ReactDragEvent): boolean => {
     const types = Array.from(e.dataTransfer?.types ?? [])
     return types.length === 0 || types.includes('Files')
   }
 
-  const handleDragEnter = (e: DragEvent) => {
+  const handleDragEnter = (e: ReactDragEvent) => {
     if (!isFileDrag(e)) return
     e.preventDefault()
     if (disabled) {
@@ -323,7 +331,7 @@ export function AttachmentComposer({
     setDragOver(true)
   }
 
-  const handleDragOver = (e: DragEvent) => {
+  const handleDragOver = (e: ReactDragEvent) => {
     if (!isFileDrag(e)) return
     e.preventDefault()
     if (disabled) {
@@ -335,14 +343,14 @@ export function AttachmentComposer({
     if (!dragOver) setDragOver(true)
   }
 
-  const handleDragLeave = (e: DragEvent) => {
+  const handleDragLeave = (e: ReactDragEvent) => {
     if (!isFileDrag(e)) return
     e.preventDefault()
     dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
     if (dragDepthRef.current === 0) setDragOver(false)
   }
 
-  const handleDrop = (e: DragEvent) => {
+  const handleDrop = (e: ReactDragEvent) => {
     if (!isFileDrag(e)) return
     e.preventDefault()
     dragDepthRef.current = 0
@@ -356,7 +364,7 @@ export function AttachmentComposer({
 
   return html`
     <div
-      class=${wrapperClass}
+      className=${wrapperClass}
       data-testid="attachment-composer"
       data-drag-over=${dragOver ? 'true' : 'false'}
       onPaste=${handlePaste}
@@ -366,13 +374,13 @@ export function AttachmentComposer({
       onDrop=${handleDrop}
     >
       ${dragOver && html`
-        <div class="att-drop-overlay" role="status" data-testid="attachment-drop-overlay">
+        <div className="att-drop-overlay" role="status" data-testid="attachment-drop-overlay">
           여기에 이미지 · 비디오 · 오디오 · MIDI · 문서(PDF·HWP·Office) 파일을 놓아 첨부하세요
         </div>
       `}
 
       ${items.length > 0 && html`
-        <div class="att-chip-tray" role="list" aria-label="첨부 파일 목록" data-testid="attachment-chip-tray">
+        <div className="att-chip-tray" role="list" aria-label="첨부 파일 목록" data-testid="attachment-chip-tray">
           ${items.map((item) => {
             const dims = item.width && item.height ? `${item.width}×${item.height}` : null
             const size = formatAttachmentBytes(item.bytes)
@@ -388,17 +396,17 @@ export function AttachmentComposer({
               <div
                 key=${item.localId}
                 role="listitem"
-                class="att-chip"
+                className="att-chip"
                 data-status=${item.status}
                 data-kind=${item.kind}
                 data-testid="attachment-chip"
               >
                 ${item.kind === 'image' && item.previewUrl
-                  ? html`<img class="att-chip-thumb" src=${item.previewUrl} alt=${item.filename} />`
-                  : html`<span class="att-chip-icon mono" aria-hidden="true">${kindBadge}</span>`}
-                <div class="att-chip-body">
-                  <div class="att-chip-name" title=${item.filename}>${item.filename}</div>
-                  <div class="att-chip-meta mono">
+                  ? html`<img className="att-chip-thumb" src=${item.previewUrl} alt=${item.filename} />`
+                  : html`<span className="att-chip-icon mono" aria-hidden="true">${kindBadge}</span>`}
+                <div className="att-chip-body">
+                  <div className="att-chip-name" title=${item.filename}>${item.filename}</div>
+                  <div className="att-chip-meta mono">
                     ${item.status === 'uploading'
                       ? `업로드 중… ${item.progress}%`
                       : item.status === 'error'
@@ -409,7 +417,7 @@ export function AttachmentComposer({
                 ${item.status === 'error' && html`
                   <button
                     type="button"
-                    class="btn-ghost btn-compact"
+                    className="btn-ghost btn-compact"
                     aria-label=${`${item.filename} 재시도`}
                     onClick=${() => handleRetry(item)}
                   >
@@ -418,7 +426,7 @@ export function AttachmentComposer({
                 `}
                 <button
                   type="button"
-                  class="att-chip-remove"
+                  className="att-chip-remove"
                   aria-label=${`${item.filename} 첨부 제거`}
                   onClick=${() => handleRemove(item.localId)}
                 >
@@ -431,7 +439,7 @@ export function AttachmentComposer({
       `}
 
       ${hasFailedAttachments(items) && html`
-        <div class="ap-error" role="alert" data-testid="attachment-error-blocker">
+        <div className="ap-error" role="alert" data-testid="attachment-error-blocker">
           업로드에 실패한 첨부 파일을 재시도하거나 제거한 뒤 전송하세요.
         </div>
       `}
@@ -443,7 +451,7 @@ export function AttachmentComposer({
         type="file"
         multiple
         accept=${accept}
-        class="kp-hidden-input"
+        className="kp-hidden-input"
         aria-label="첨부 파일 선택"
         data-testid="attachment-file-input"
         disabled=${disabled}
@@ -451,16 +459,16 @@ export function AttachmentComposer({
       />
 
       ${showTrigger && html`
-        <div class="att-composer-bar">
+        <div className="att-composer-bar">
           <button
             type="button"
-            class="btn-ghost btn-compact"
+            className="btn-ghost btn-compact"
             disabled=${disabled || items.length >= maxItems}
             onClick=${openPicker}
           >
             📎 ${triggerLabel}
           </button>
-          <span class="att-composer-hint">이미지 붙여넣기(⌘V) · 드래그 앤 드롭 지원</span>
+          <span className="att-composer-hint">이미지 붙여넣기(⌘V) · 드래그 앤 드롭 지원</span>
         </div>
       `}
     </div>

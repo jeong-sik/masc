@@ -1,5 +1,5 @@
 /**
- * Unified Native-Preact Media Lightbox for Images & Videos across Markdown,
+ * Unified Media Lightbox for Images & Videos across Markdown,
  * Keeper Chat, Board, Wiki, and Published Artifacts.
  *
  * Replaces duplicate `MarkdownImageLightbox` + inline `WorkspaceChatImage`
@@ -10,9 +10,16 @@
  * - Download, Copy ID/URL, and metadata footer (`lightbox-meta-*`)
  */
 
-import { html } from 'htm/preact'
-import { render as preactRender, type ComponentChildren } from 'preact'
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type SyntheticEvent,
+} from 'react'
+import { createIsland, type Island } from '../../lib/island'
 import { isMobileViewport } from '../../shell/shell-state'
 import { DialogOverlay } from './dialog'
 import './rich-code-preview.css'
@@ -69,8 +76,8 @@ export interface MediaLightboxProps {
   readonly title: string
   readonly subtitle?: string
   readonly content: MediaLightboxContent
-  readonly actions?: ComponentChildren
-  readonly footer?: ComponentChildren
+  readonly actions?: ReactNode
+  readonly footer?: ReactNode
   readonly errorBanner?: string | null
   readonly onClose: () => void
 }
@@ -129,29 +136,29 @@ function LightboxBody({
       overlayClass="media-lightbox-overlay fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
       panelClass="media-lightbox-panel relative flex max-h-[92vh] max-w-[92vw] flex-col overflow-hidden rounded-[var(--r-2)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 shadow-[var(--shadow-3)]"
     >
-      <div class="media-lightbox-head">
-        <div class="media-lightbox-title-wrap">
-          <span id=${labelledBy} class="media-lightbox-title">${title}</span>
-          ${subtitle && html`<span class="media-lightbox-subtitle mono">${subtitle}</span>`}
+      <div className="media-lightbox-head">
+        <div className="media-lightbox-title-wrap">
+          <span id=${labelledBy} className="media-lightbox-title">${title}</span>
+          ${subtitle && html`<span className="media-lightbox-subtitle mono">${subtitle}</span>`}
         </div>
-        <div class="media-lightbox-actions">
+        <div className="media-lightbox-actions">
           ${isImage && html`
-            <div class="media-lightbox-zoom" role="group" aria-label="확대/축소">
+            <div className="media-lightbox-zoom" role="group" aria-label="확대/축소">
               <button
                 type="button"
-                class="btn-ghost btn-compact"
+                className="btn-ghost btn-compact"
                 aria-label="축소"
                 data-testid="lightbox-zoom-out"
                 onClick=${() => setZoom((cur) => stepLightboxZoom(cur, 'out'))}
               >
                 −
               </button>
-              <span class="media-lightbox-zoom-readout mono" data-testid="lightbox-zoom-level">
+              <span className="media-lightbox-zoom-readout mono" data-testid="lightbox-zoom-level">
                 ${zoomLabel}
               </span>
               <button
                 type="button"
-                class="btn-ghost btn-compact"
+                className="btn-ghost btn-compact"
                 aria-label="확대"
                 data-testid="lightbox-zoom-in"
                 onClick=${() => setZoom((cur) => stepLightboxZoom(cur, 'in'))}
@@ -160,7 +167,7 @@ function LightboxBody({
               </button>
               <button
                 type="button"
-                class="btn-ghost btn-compact"
+                className="btn-ghost btn-compact"
                 data-testid="lightbox-zoom-toggle"
                 onClick=${() => setZoom((cur) => (cur.kind === 'fit' ? { kind: 'percent', value: 100 } : { kind: 'fit' }))}
               >
@@ -171,7 +178,7 @@ function LightboxBody({
           ${actions}
           <button
             type="button"
-            class="btn-ghost btn-compact media-lightbox-close"
+            className="btn-ghost btn-compact media-lightbox-close"
             onClick=${onClose}
             aria-label="닫기"
           >
@@ -180,24 +187,26 @@ function LightboxBody({
         </div>
       </div>
 
-      <div class="media-lightbox-body chat-preview-modal-body">
+      <div className="media-lightbox-body chat-preview-modal-body">
         ${content.kind === 'image'
           ? html`
               <div
-                class=${zoom.kind === 'fit' ? 'media-lightbox-stage is-fit' : 'media-lightbox-stage is-zoomed'}
+                className=${zoom.kind === 'fit' ? 'media-lightbox-stage is-fit' : 'media-lightbox-stage is-zoomed'}
                 data-testid="lightbox-stage"
                 style=${zoom.kind === 'percent'
-                  ? (naturalSize
-                      ? `width: ${Math.max(1, Math.round((naturalSize.width * zoom.value) / 100))}px;`
-                      : `width: ${zoom.value}%;`)
+                  ? {
+                      width: naturalSize
+                        ? `${Math.max(1, Math.round((naturalSize.width * zoom.value) / 100))}px`
+                        : `${zoom.value}%`,
+                    }
                   : undefined}
               >
                 <img
                   src=${content.src}
                   alt=${content.alt}
                   decoding="async"
-                  class=${zoom.kind === 'fit' ? 'media-lightbox-img is-fit' : 'media-lightbox-img is-zoomed'}
-                  onLoad=${(event: Event) => {
+                  className=${zoom.kind === 'fit' ? 'media-lightbox-img is-fit' : 'media-lightbox-img is-zoomed'}
+                  onLoad=${(event: SyntheticEvent) => {
                     const el = event.currentTarget as HTMLImageElement
                     if (el.naturalWidth > 0 && el.naturalHeight > 0) {
                       setNaturalSize({ width: el.naturalWidth, height: el.naturalHeight })
@@ -210,12 +219,12 @@ function LightboxBody({
                     <button
                       key=${spot.id}
                       type="button"
-                      class=${selected ? 'media-hotspot-pin is-active' : 'media-hotspot-pin'}
-                      style=${`left: ${clampPercent(spot.xPercent)}%; top: ${clampPercent(spot.yPercent)}%;`}
+                      className=${selected ? 'media-hotspot-pin is-active' : 'media-hotspot-pin'}
+                      style=${{ left: `${clampPercent(spot.xPercent)}%`, top: `${clampPercent(spot.yPercent)}%` }}
                       aria-label=${spot.label}
                       aria-pressed=${selected ? 'true' : 'false'}
                       data-testid=${`lightbox-hotspot-${spot.id}`}
-                      onClick=${(event: Event) => {
+                      onClick=${(event: SyntheticEvent) => {
                         event.stopPropagation()
                         setActiveHotspotId((cur) => (cur === spot.id ? null : spot.id))
                       }}
@@ -226,7 +235,7 @@ function LightboxBody({
                 })}
               </div>
               ${activeHotspot && html`
-                <div class="media-hotspot-card" role="status" data-testid="lightbox-hotspot-detail">
+                <div className="media-hotspot-card" role="status" data-testid="lightbox-hotspot-detail">
                   <strong>${activeHotspot.label}</strong>
                   ${activeHotspot.detail && html`<span>${activeHotspot.detail}</span>`}
                 </div>
@@ -235,7 +244,7 @@ function LightboxBody({
           : content.kind === 'video'
             ? html`
                 <video
-                  class="att-video-modal-el"
+                  className="att-video-modal-el"
                   data-testid="lightbox-video"
                   controls
                   playsInline
@@ -247,7 +256,7 @@ function LightboxBody({
             : html`
                 <span
                   role="status"
-                  class="media-lightbox-status"
+                  className="media-lightbox-status"
                   data-testid=${content.kind === 'loading' ? 'lightbox-loading' : 'lightbox-error'}
                 >
                   ${content.kind === 'loading'
@@ -256,12 +265,12 @@ function LightboxBody({
                 </span>
               `}
         ${errorBanner && html`
-          <div class="ap-error mt-2" role="alert" data-testid="lightbox-download-error">${errorBanner}</div>
+          <div className="ap-error mt-2" role="alert" data-testid="lightbox-download-error">${errorBanner}</div>
         `}
       </div>
 
       ${footer && html`
-        <div class="media-lightbox-footer chat-preview-modal-footer">
+        <div className="media-lightbox-footer chat-preview-modal-footer">
           ${footer}
         </div>
       `}
@@ -277,24 +286,30 @@ export function MediaLightbox(props: MediaLightboxProps) {
     titleIdRef.current = `masc-media-lightbox-title-${lightboxIdSeq}`
   }
   const hostRef = useRef<HTMLDivElement | null>(null)
+  const islandRef = useRef<Island | null>(null)
   const onCloseRef = useRef(props.onClose)
   onCloseRef.current = props.onClose
   const stableOnClose = useCallback(() => {
     onCloseRef.current()
   }, [])
 
-  // Render into document.body with native Preact so fixed overlays escape
-  // content-visibility and paint/layout containment without preact/compat side effects.
+  // Render into document.body so fixed overlays escape content-visibility and
+  // paint/layout containment. A portal would escape them too, but React hands a
+  // portal's events to the component that rendered it. A tree of its own keeps
+  // clicks inside the lightbox away from whatever opened it.
   useEffect(() => {
     const host = document.createElement('div')
     host.className = 'masc-media-lightbox-portal'
     host.setAttribute('data-mobile', mobile ? 'true' : 'false')
     document.body.appendChild(host)
     hostRef.current = host
+    const island = createIsland(host)
+    islandRef.current = island
     return () => {
-      preactRender(null, host)
+      island.remove()
       host.remove()
       if (hostRef.current === host) hostRef.current = null
+      if (islandRef.current === island) islandRef.current = null
     }
   }, [])
 
@@ -305,9 +320,9 @@ export function MediaLightbox(props: MediaLightboxProps) {
   }, [mobile])
 
   useEffect(() => {
-    const host = hostRef.current
-    if (!host) return
-    preactRender(
+    const island = islandRef.current
+    if (!island) return
+    island.render(
       html`
         <${LightboxBody}
           title=${props.title}
@@ -320,7 +335,6 @@ export function MediaLightbox(props: MediaLightboxProps) {
           onClose=${stableOnClose}
         />
       `,
-      host,
     )
   }, [props.actions, props.content, props.errorBanner, props.footer, props.subtitle, props.title, stableOnClose])
 

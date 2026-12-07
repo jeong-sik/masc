@@ -10,9 +10,17 @@
  *         `[⌘T Queue&Ctx]`, `[I Incidents]`.
  */
 
-import { html } from 'htm/preact'
-import { Fragment, type VNode } from 'preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../lib/html'
+import {
+  Fragment,
+  type ReactElement,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type SyntheticEvent,
+} from 'react'
 import {
   activeWorkspaceId,
   authSession,
@@ -135,7 +143,7 @@ function provenanceMeta(prov: ViewProvenance): {
   }
 }
 
-function AccountWorkspaceSwitcher(): VNode {
+function AccountWorkspaceSwitcher(): ReactElement {
   const [open, setOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -198,11 +206,11 @@ function AccountWorkspaceSwitcher(): VNode {
     : `${principal.name} / ${activeWs?.label ?? activeWsId}`
 
   return html`
-    <div class="ap-switcher-wrap" ref=${wrapRef}>
+    <div className="ap-switcher-wrap" ref=${wrapRef}>
       <button
         ref=${triggerRef}
         type="button"
-        class="ap-switcher-trigger"
+        className="ap-switcher-trigger"
         aria-haspopup="menu"
         aria-expanded=${open ? 'true' : 'false'}
         aria-label="계정 및 워크스페이스 전환"
@@ -210,41 +218,41 @@ function AccountWorkspaceSwitcher(): VNode {
         data-testid="account-workspace-switcher"
         onClick=${() => setOpen((v) => !v)}
       >
-        <span class="ap-switcher-avatar" aria-hidden="true">${principal.avatar}</span>
-        <span class="ap-switcher-principal">${principal.name}</span>
+        <span className="ap-switcher-avatar" aria-hidden="true">${principal.avatar}</span>
+        <span className="ap-switcher-principal">${principal.name}</span>
         ${principal.roleBadge && html`
-          <span class="ap-switcher-role">${principal.roleBadge}</span>
+          <span className="ap-switcher-role">${principal.roleBadge}</span>
         `}
         ${showWorkspaceInTrigger && html`
-          <span class="ap-switcher-sep" aria-hidden="true">/</span>
-          <span class="ap-switcher-ws">${activeWs?.label ?? activeWsId}</span>
+          <span className="ap-switcher-sep" aria-hidden="true">/</span>
+          <span className="ap-switcher-ws">${activeWs?.label ?? activeWsId}</span>
         `}
         <${ShellIcon} name="chevron" size=${13} />
       </button>
 
       ${open && html`
-        <div class="ap-popover ap-switcher-menu" role="menu" aria-label="계정 및 워크스페이스">
-          <div class="ap-popover-section">
-            <div class="ap-popover-eyebrow">OPERATOR IDENTITY</div>
+        <div className="ap-popover ap-switcher-menu" role="menu" aria-label="계정 및 워크스페이스">
+          <div className="ap-popover-section">
+            <div className="ap-popover-eyebrow">OPERATOR IDENTITY</div>
             ${session.kind === 'signed_in' && html`
-              <div class="ap-switcher-identity-row">
+              <div className="ap-switcher-identity-row">
                 <div>
-                  <div class="ap-switcher-id-name">${session.displayName}</div>
-                  <div class="ap-switcher-id-sub mono">${session.accountId} · ${session.role}</div>
+                  <div className="ap-switcher-id-name">${session.displayName}</div>
+                  <div className="ap-switcher-id-sub mono">${session.accountId} · ${session.role}</div>
                 </div>
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   disabled=${signingOut}
                   onClick=${() => { void handleSignOut() }}
                 >
                   ${signingOut ? 'Signing out…' : 'Sign out'}
                 </button>
               </div>
-              <div class="ap-popover-links">
+              <div className="ap-popover-links">
                 <button
                   type="button"
-                  class="ap-popover-item"
+                  className="ap-popover-item"
                   role="menuitem"
                   onClick=${() => { setOpen(false); navigate(ROUTE.accountProfile) }}
                 >
@@ -253,7 +261,7 @@ function AccountWorkspaceSwitcher(): VNode {
                 ${canAccessMemberWorkspace(session) && html`
                   <button
                     type="button"
-                    class="ap-popover-item"
+                    className="ap-popover-item"
                     role="menuitem"
                     onClick=${() => { setOpen(false); navigate(ROUTE.accountPats) }}
                   >
@@ -264,8 +272,8 @@ function AccountWorkspaceSwitcher(): VNode {
             `}
 
             ${session.kind === 'signed_out' && (session.authMethods.google || session.authMethods.github) && html`
-              <div class="ap-switcher-oauth">
-                <a href="/" class="btn-primary ap-w-full" data-testid="switcher-signin-link">
+              <div className="ap-switcher-oauth">
+                <a href="/" className="btn-primary ap-w-full" data-testid="switcher-signin-link">
                   Sign In (${[
                     session.authMethods.google ? 'Google' : '',
                     session.authMethods.github ? 'GitHub' : '',
@@ -275,10 +283,10 @@ function AccountWorkspaceSwitcher(): VNode {
             `}
 
             ${session.kind === 'signed_out' && session.authMethods.local_operator && html`
-              <div class="ap-switcher-oauth">
+              <div className="ap-switcher-oauth">
                 <button
                   type="button"
-                  class="btn-ghost ap-w-full"
+                  className="btn-ghost ap-w-full"
                   data-testid="switcher-local-login-btn"
                   onClick=${() => { setOpen(false); navigate(ROUTE.account) }}
                 >
@@ -288,11 +296,11 @@ function AccountWorkspaceSwitcher(): VNode {
             `}
 
             ${session.kind === 'account_changed' && html`
-              <div class="ap-switcher-notice">
+              <div className="ap-switcher-notice">
                 다른 탭에서 계정이 변경되었습니다.
                 <button
                   type="button"
-                  class="btn-primary"
+                  className="btn-primary"
                   onClick=${() => {
                     setOpen(false)
                     void bootstrapAuthSession().then(() => startObserverStream())
@@ -304,9 +312,9 @@ function AccountWorkspaceSwitcher(): VNode {
             `}
           </div>
 
-          <div class="ap-popover-section">
-            <div class="ap-popover-eyebrow">WORKSPACE TARGET</div>
-            <div class="ap-popover-links">
+          <div className="ap-popover-section">
+            <div className="ap-popover-eyebrow">WORKSPACE TARGET</div>
+            <div className="ap-popover-links">
               ${targets.map((target) => {
                 const selected = target.id === activeWsId
                 return html`
@@ -315,7 +323,7 @@ function AccountWorkspaceSwitcher(): VNode {
                     type="button"
                     role="menuitemradio"
                     aria-checked=${selected ? 'true' : 'false'}
-                    class=${`ap-popover-item${selected ? ' is-selected' : ''}`}
+                    className=${`ap-popover-item${selected ? ' is-selected' : ''}`}
                     data-workspace-target=${target.id}
                     onClick=${() => {
                       const changed = selectWorkspace(target.id)
@@ -327,7 +335,7 @@ function AccountWorkspaceSwitcher(): VNode {
                     }}
                   >
                     <span>${target.label}</span>
-                    <span class="mono ap-muted">${target.baseUrl ?? target.id}</span>
+                    <span className="mono ap-muted">${target.baseUrl ?? target.id}</span>
                   </button>
                 `
               })}
@@ -335,7 +343,7 @@ function AccountWorkspaceSwitcher(): VNode {
             ${!(session.kind === 'signed_out' && session.authMethods.local_operator) && html`
               <button
                 type="button"
-                class="ap-popover-item ap-popover-foot-action"
+                className="ap-popover-item ap-popover-foot-action"
                 onClick=${() => { setOpen(false); navigate(ROUTE.account) }}
               >
                 ${session.kind === 'signed_out'
@@ -350,7 +358,7 @@ function AccountWorkspaceSwitcher(): VNode {
   `
 }
 
-function ProvenancePill(): VNode {
+function ProvenancePill(): ReactElement {
   const [open, setOpen] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -399,11 +407,11 @@ function ProvenancePill(): VNode {
   const bundleBuild = formatSourceIdentity(buildInfo.bundleSourceIdentity)
 
   return html`
-    <div class="ap-prov-wrap" ref=${wrapRef}>
+    <div className="ap-prov-wrap" ref=${wrapRef}>
       <button
         ref=${triggerRef}
         type="button"
-        class=${`ap-pill ap-pill--${meta.tone}`}
+        className=${`ap-pill ap-pill--${meta.tone}`}
         aria-haspopup="dialog"
         aria-expanded=${open ? 'true' : 'false'}
         aria-label=${provLabel}
@@ -417,19 +425,19 @@ function ProvenancePill(): VNode {
           if (next) void probeBuildConnectionInfo({ force: true })
         }}
       >
-        <span class=${`ap-prov-glyph${meta.tone === 'live' ? ' is-live' : ''}`} aria-hidden="true">
+        <span className=${`ap-prov-glyph${meta.tone === 'live' ? ' is-live' : ''}`} aria-hidden="true">
           ${meta.glyph}
         </span>
-        <span class=${`ap-prov-label${quiet ? ' sr-only' : ''}`}>${resolved}</span>
+        <span className=${`ap-prov-label${quiet ? ' sr-only' : ''}`}>${resolved}</span>
         ${buildInfo.mismatched && html`
-          <span class="ap-prov-drift-dot" title="서버와 대시보드 번들이 다른 소스에서 나왔어요" aria-hidden="true">•</span>
+          <span className="ap-prov-drift-dot" title="서버와 대시보드 번들이 다른 소스에서 나왔어요" aria-hidden="true">•</span>
         `}
       </button>
 
       ${open && html`
-        <div class="ap-popover ap-prov-popover" role="dialog" aria-label="연결 및 빌드 상태">
-          <div class="ap-popover-eyebrow">CONNECTION & PROVENANCE</div>
-          <dl class="ap-kv-list mono">
+        <div className="ap-popover ap-prov-popover" role="dialog" aria-label="연결 및 빌드 상태">
+          <div className="ap-popover-eyebrow">CONNECTION & PROVENANCE</div>
+          <dl className="ap-kv-list mono">
             <div><dt>Provenance</dt><dd>${resolved}</dd></div>
             <div><dt>Observer</dt><dd>${endpoint?.url ?? 'idle'}</dd></div>
             <div><dt>Last-Event-ID</dt><dd>${lastEventId ?? '없음'}</dd></div>
@@ -439,14 +447,14 @@ function ProvenancePill(): VNode {
             <div><dt>Bundle Build</dt><dd title=${buildInfo.bundleSourceIdentity ?? undefined}>${bundleBuild ?? '미보고'}</dd></div>
           </dl>
           ${buildInfo.mismatched && html`
-            <div class="ap-prov-mismatch" role="status">
+            <div className="ap-prov-mismatch" role="status">
               서버와 대시보드 번들이 다른 소스에서 나왔어요. 새로고침해도 같으면 scripts/install-local-build.sh 로 둘을 같은 커밋에서 다시 설치하세요.
             </div>
           `}
-          <div class="ap-prov-actions">
+          <div className="ap-prov-actions">
             <button
               type="button"
-              class="btn-ghost"
+              className="btn-ghost"
               onClick=${() => {
                 void startObserverStream()
                 void probeBuildConnectionInfo({ force: true })
@@ -464,7 +472,7 @@ function ProvenancePill(): VNode {
 
 import { ROUTE, entityPath, keeperPath } from '../routes/paths'
 
-export function TopBar(): VNode {
+export function TopBar(): ReactElement {
   const route = currentRoute.value
   const session = authSession.value
   const navDef = WORKSPACE_NAV_BY_ID[route.workspace]
@@ -516,7 +524,7 @@ export function TopBar(): VNode {
       <a
         key=${tab.id}
         href=${`#${tab.path}`}
-        class=${`ap-subtab${tab.active ? ' is-active' : ''}${tab.locked ? ' is-locked' : ''}`}
+        className=${`ap-subtab${tab.active ? ' is-active' : ''}${tab.locked ? ' is-locked' : ''}`}
         aria-current=${tab.active ? 'page' : undefined}
         aria-label=${subtabLabel}
         title=${subtabLabel}
@@ -528,7 +536,7 @@ export function TopBar(): VNode {
         onFocus=${() => {
           if (!tab.locked && canAccessMemberWorkspace(authSession.peek())) preloadWorkspaceSubroute(route.workspace, tab.id)
         }}
-        onClick=${(event: MouseEvent) => {
+        onClick=${(event: ReactMouseEvent) => {
           if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
           event.preventDefault()
           navigate(tab.path)
@@ -537,7 +545,7 @@ export function TopBar(): VNode {
         <span>${tab.label}</span>
         ${subtabBadge !== null && html`
           <span
-            class="ap-subtab-badge tnum"
+            className="ap-subtab-badge tnum"
             data-testid="subtab-inbox-badge"
             aria-hidden="true"
             title=${pendingLabel}
@@ -547,7 +555,7 @@ export function TopBar(): VNode {
       </a>
     `
   }
-  const onSubtabKeyDown = (event: KeyboardEvent) => focusNavigationControl(event, 'a[data-subtab]', 'horizontal')
+  const onSubtabKeyDown = (event: ReactKeyboardEvent) => focusNavigationControl(event, 'a[data-subtab]', 'horizontal')
 
   // Attached Lane Add-ons grouped by `ui_category` (#56660). Each entry is an
   // instance address, so the menu opens the Add-on directly instead of only
@@ -561,13 +569,13 @@ export function TopBar(): VNode {
 
   return html`
     <${Fragment}>
-      <header class="ap-topbar" role="banner">
-      <div class="ap-topbar-left">
+      <header className="ap-topbar" role="banner">
+      <div className="ap-topbar-left">
         <${AccountWorkspaceSwitcher} />
       </div>
 
       ${!mobile && subtabs.length > 0 && html`
-        <nav class="ap-subtabs" aria-label=${`${navDef.label} 하위 탭`}
+        <nav className="ap-subtabs" aria-label=${`${navDef.label} 하위 탭`}
           aria-keyshortcuts="ArrowLeft ArrowRight Home End"
           onKeyDown=${onSubtabKeyDown}
           data-keeper-detail-nav=${route.workspace === 'keepers' && route.entityId ? '' : undefined}>
@@ -575,11 +583,11 @@ export function TopBar(): VNode {
         </nav>
       `}
 
-      <div class="ap-topbar-right">
+      <div className="ap-topbar-right">
         ${route.supportsTimeWindow && (mobile
           ? html`
               <${PopoverMenu}
-                triggerLabel=${html`<span class="tnum">${win}</span>`}
+                triggerLabel=${html`<span className="tnum">${win}</span>`}
                 triggerIcon=${html`<${ShellIcon} name="chevron" size=${11} />`}
                 triggerClassName="ap-pill ap-win-compact-trigger"
                 triggerTestId="time-window-pill"
@@ -596,12 +604,12 @@ export function TopBar(): VNode {
               />
             `
           : html`
-              <div class="ap-win-group" role="group" aria-label="시간 창 선택" data-testid="time-window-pill">
+              <div className="ap-win-group" role="group" aria-label="시간 창 선택" data-testid="time-window-pill">
                 ${TIME_WINDOWS.map((w) => html`
                   <button
                     key=${w}
                     type="button"
-                    class=${`ap-win-btn tnum${win === w ? ' is-active' : ''}`}
+                    className=${`ap-win-btn tnum${win === w ? ' is-active' : ''}`}
                     aria-pressed=${win === w ? 'true' : 'false'}
                     onClick=${() => setTimeWindow(w)}
                   >
@@ -613,20 +621,20 @@ export function TopBar(): VNode {
 
         <button
           type="button"
-          class="ap-pill"
+          className="ap-pill"
           aria-label="명령 팔레트 열기 (⌘K)"
           title="명령 팔레트 열기 (⌘K)"
           data-testid="cmdk-trigger"
           onClick=${openCommandPalette}
         >
           <${ShellIcon} name="search" size=${13} />
-          <kbd class="ap-kbd">⌘K</kbd>
+          <kbd className="ap-kbd">⌘K</kbd>
         </button>
 
         ${diskPressure.level !== 'ok' && html`
           <button
             type="button"
-            class=${`ap-pill ${diskPressure.level === 'critical' || diskPressure.level === 'exhausted' ? 'ap-pill--err' : 'ap-pill--warn'}`}
+            className=${`ap-pill ${diskPressure.level === 'critical' || diskPressure.level === 'exhausted' ? 'ap-pill--err' : 'ap-pill--warn'}`}
             aria-label=${`${diskPressure.detail} — Infra 샌드박스 스토리지로 이동`}
             title=${`${diskPressure.detail} — 클릭하여 스토리지 상세 보기`}
             data-testid="topbar-disk-pressure-pill"
@@ -634,7 +642,7 @@ export function TopBar(): VNode {
             onClick=${() => navigate(ROUTE.infraSandboxes)}
           >
             <span aria-hidden="true">⚠</span>
-            <span class="ap-pill-label tnum">${diskPressure.label}</span>
+            <span className="ap-pill-label tnum">${diskPressure.label}</span>
           </button>
         `}
 
@@ -644,7 +652,7 @@ export function TopBar(): VNode {
         ${!mobile && html`
           <button
             type="button"
-            class=${`ap-pill${pending > 0 || pendingUnchecked ? ' ap-pill--warn' : ''}`}
+            className=${`ap-pill${pending > 0 || pendingUnchecked ? ' ap-pill--warn' : ''}`}
             aria-label=${`Inbox (${pendingLabel})`}
             title=${`Inbox (${pendingLabel})`}
             data-testid="inbox-pill"
@@ -652,13 +660,13 @@ export function TopBar(): VNode {
             onClick=${() => navigate(ROUTE.workInbox)}
           >
             <${ShellIcon} name="inbox" size=${13} />
-            <span class="ap-pill-label">Inbox</span>
-            <span class="ap-pill-count tnum" title=${pendingLabel}>${pendingBadge}</span>
+            <span className="ap-pill-label">Inbox</span>
+            <span className="ap-pill-count tnum" title=${pendingLabel}>${pendingBadge}</span>
           </button>
 
           <button
             type="button"
-            class=${`ap-pill${overlay?.kind === 'queue_context' ? ' is-active' : ''}`}
+            className=${`ap-pill${overlay?.kind === 'queue_context' ? ' is-active' : ''}`}
             aria-pressed=${overlay?.kind === 'queue_context' ? 'true' : 'false'}
             aria-label="Queue & Context 빠른 보기 (⌘T)"
             title="Queue & Context 빠른 보기 (⌘T)"
@@ -670,7 +678,7 @@ export function TopBar(): VNode {
 
           <button
             type="button"
-            class=${`ap-pill${overlay?.kind === 'incidents' ? ' is-active' : ''}${unreadInc > 0 ? ' ap-pill--err' : ''}`}
+            className=${`ap-pill${overlay?.kind === 'incidents' ? ' is-active' : ''}${unreadInc > 0 ? ' ap-pill--err' : ''}`}
             aria-pressed=${overlay?.kind === 'incidents' ? 'true' : 'false'}
             aria-label=${`Incidents 빠른 보기 [I] (읽지 않음 ${unreadInc}건)`}
             title=${`Incidents 빠른 보기 [I] (읽지 않음 ${unreadInc}건)`}
@@ -678,16 +686,16 @@ export function TopBar(): VNode {
             onClick=${toggleIncidentsOverlay}
           >
             <${ShellIcon} name="bell" size=${13} />
-            ${unreadInc > 0 && html`<span class="ap-pill-count tnum">${unreadInc}</span>`}
+            ${unreadInc > 0 && html`<span className="ap-pill-count tnum">${unreadInc}</span>`}
           </button>
         `}
       </div>
     </header>
       ${addonMenu.length > 0 && html`
-        <nav class="ap-subtabs ap-addon-menu" aria-label="붙은 Lane Add-on" data-testid="addon-instance-menu">
+        <nav className="ap-subtabs ap-addon-menu" aria-label="붙은 Lane Add-on" data-testid="addon-instance-menu">
           ${addonMenu.map((group) => html`
-            <div class="ap-addon-group" data-addon-category=${group.category} role="group" aria-label=${`Add-on 묶음: ${group.label}`}>
-              <span class="ap-addon-group-label" aria-hidden="true">${group.label}</span>
+            <div key=${group.category} className="ap-addon-group" data-addon-category=${group.category} role="group" aria-label=${`Add-on 묶음: ${group.label}`}>
+              <span className="ap-addon-group-label" aria-hidden="true">${group.label}</span>
               ${group.entries.map((entry) => {
                 const path = entityPath(ROUTE.runtimeAddons, entry.installationId)
                 const active = route.entityId === entry.installationId
@@ -695,12 +703,12 @@ export function TopBar(): VNode {
                   <a
                     key=${entry.installationId}
                     href=${`#${path}`}
-                    class=${`ap-subtab ap-addon-link${active ? ' is-active' : ''}`}
+                    className=${`ap-subtab ap-addon-link${active ? ' is-active' : ''}`}
                     aria-current=${active ? 'page' : undefined}
                     data-subtab=${`addon:${entry.installationId}`}
                     data-addon-instance=${entry.instanceId ?? undefined}
                     title=${`${entry.title} — ${entry.instanceId ?? '미부착'}`}
-                    onClick=${(event: MouseEvent) => {
+                    onClick=${(event: ReactMouseEvent) => {
                       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
                       event.preventDefault()
                       navigate(path)
@@ -708,8 +716,8 @@ export function TopBar(): VNode {
                   >
                     <span>${entry.title}</span>
                     ${entry.live
-                      ? html`<span class="ap-addon-presence is-live" title="live">●</span>`
-                      : html`<span class="ap-addon-presence" title="retained">○</span>`}
+                      ? html`<span className="ap-addon-presence is-live" title="live">●</span>`
+                      : html`<span className="ap-addon-presence" title="retained">○</span>`}
                   </a>
                 `
               })}
@@ -719,7 +727,7 @@ export function TopBar(): VNode {
       `}
       ${mobile && subtabs.length > 0 && html`
         <nav
-          class="ap-mobile-subtabs"
+          className="ap-mobile-subtabs"
           aria-label=${`${navDef.label} 하위 탭`}
           aria-keyshortcuts=${route.workspace === 'keepers' && route.entityId ? undefined : 'ArrowLeft ArrowRight Home End'}
           onKeyDown=${onSubtabKeyDown}
@@ -728,12 +736,12 @@ export function TopBar(): VNode {
         >
           ${route.workspace === 'keepers' && route.entityId
             ? html`
-                <a class="ap-subtab" href="#/keepers">‹ Keeper 목록</a>
+                <a className="ap-subtab" href="#/keepers">‹ Keeper 목록</a>
                 <select
-                  class="ap-select"
+                  className="ap-select"
                   aria-label="Keeper 상세 탭"
                   value=${subtabs.find(tab => tab.active)?.path ?? ''}
-                  onChange=${(event: Event) => navigate((event.currentTarget as HTMLSelectElement).value)}
+                  onChange=${(event: SyntheticEvent) => navigate((event.currentTarget as HTMLSelectElement).value)}
                 >
                   ${!subtabs.some(tab => tab.active) && html`<option value="" disabled>탭 선택</option>`}
                   ${subtabs.map(tab => html`<option key=${tab.id} value=${tab.path}>${tab.label}</option>`)}

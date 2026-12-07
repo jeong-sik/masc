@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, afterEach } from 'vitest'
-import { computed } from '@preact/signals'
+import { computed } from '@preact/signals-react'
 import {
   COMMON_COPY,
   DIFF_STATUS_COPY,

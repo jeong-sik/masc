@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useRef, useState } from 'react'
 import { readKeeperTrace, type TracePage, type TraceTurn } from '../../api/keeper-runtime-trace'
 import { isEpochCurrent } from '../../core/auth'
 import type { ApiError } from '../../core/transport'
@@ -38,29 +38,29 @@ function TraceHistory({ keeper, trace, turn, epoch }: Props) {
   }
 
   return html`
-    <section class="kp-card" aria-label="턴 실행 기록">
-      <div class="kp-card-head">
+    <section className="kp-card" aria-label="턴 실행 기록">
+      <div className="kp-card-head">
         <h3>실행 기록 · 턴 #${turn}</h3>
-        <div class="kp-pill-row">
-          <button type="button" class="btn-ghost" disabled=${!page?.older}
+        <div className="kp-pill-row">
+          <button type="button" className="btn-ghost" disabled=${!page?.older}
             onClick=${() => { if (page?.older) setTrail([...trail, page.older]) }}>이전 기록</button>
-          <button type="button" class="btn-ghost" disabled=${trail.length === 1 || error?.status === 409}
+          <button type="button" className="btn-ghost" disabled=${trail.length === 1 || error?.status === 409}
             onClick=${() => setTrail(trail.slice(0, -1))}>다음 기록</button>
         </div>
       </div>
-      ${error ? html`<div class="ap-error" role="alert">
+      ${error ? html`<div className="ap-error" role="alert">
         ${error.status === 409 ? '보관 파일이 바뀌어 이전 위치가 만료되었습니다.' : error.message}
-        <button type="button" class="btn-ghost" onClick=${error.status === 409 ? restart : () => {
+        <button type="button" className="btn-ghost" onClick=${error.status === 409 ? restart : () => {
           setSettled(null)
           setAttempt(n => n + 1)
         }}>${error.status === 409 ? '최신 기록 열기' : '다시 시도'}</button>
-      </div>` : !page ? html`<div class="kp-empty" role="status">실행 기록을 불러오는 중…</div>`
-        : page.events.length === 0 ? html`<div class="kp-empty" role="status">
+      </div>` : !page ? html`<div className="kp-empty" role="status">실행 기록을 불러오는 중…</div>`
+        : page.events.length === 0 ? html`<div className="kp-empty" role="status">
           ${page.older ? '이 구간에는 선택한 턴의 이벤트가 없습니다. 이전 기록을 확인할 수 있습니다.'
             : page.health === 'empty' ? '선택한 턴의 실행 이벤트가 없습니다.'
             : '이 구간에서 선택한 턴의 실행 이벤트를 확인할 수 없습니다.'}
-        </div>` : html`<ol>${page.events.map(row => html`
-          <li><time class="kp-roster-sub">${row.ts}</time> · ${row.event} · ${row.status}</li>`)}
+        </div>` : html`<ol>${page.events.map((row, index) => html`
+          <li key=${index}><time className="kp-roster-sub">${row.ts}</time> · ${row.event} · ${row.status}</li>`)}
         </ol>`}
     </section>`
 }

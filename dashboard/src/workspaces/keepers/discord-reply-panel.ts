@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import {
   AttachmentComposer,
   readyAttachmentsOf,
@@ -235,58 +235,58 @@ export function DiscordReplyPanel({ target, authority, originLabel, onClose }: {
   const canSend = body !== null && !tooLong && !pending
 
   return html`
-    <form class="kp-discord-reply" aria-label="Discord 답장"
-      onSubmit=${(event: Event) => {
+    <form className="kp-discord-reply" aria-label="Discord 답장"
+      onSubmit=${(event: SyntheticEvent) => {
         event.preventDefault()
         if (!canSend || body === null) return
         if (resumeDraft && attempt) void run(scope, { ...attempt, body }, 'send')
         else if (!attempt) void run(scope, { id: randomUuid(), fingerprint: null, body }, 'send', true)
       }}>
-      <div class="kp-msg-head">
-        <div class="kp-pill-row">
+      <div className="kp-msg-head">
+        <div className="kp-pill-row">
           <a href=${discordMessageUrl(target.origin, target.origin.messageId)} target="_blank" rel="noopener noreferrer">Discord 원본</a>
-          ${originLabel && html`<span class="kp-pill" data-tone="info">${originLabel}</span>`}
+          ${originLabel && html`<span className="kp-pill" data-tone="info">${originLabel}</span>`}
         </div>
-        <button type="button" class="btn-ghost" onClick=${onClose}>닫기</button>
+        <button type="button" className="btn-ghost" onClick=${onClose}>닫기</button>
       </div>
       ${(attempt === null || resumeDraft) && html`
         <${AttachmentComposer} items=${files} onChange=${setFiles} maxItems=${DISCORD_REPLY_FILE_LIMIT}
           triggerLabel="파일 첨부" disabled=${pending} onError=${setError}>
-          <textarea class="kp-textarea" aria-label="Discord 답장 내용" rows="3" ref=${inputRef}
-            value=${draft} onInput=${(event: Event) => setDraft((event.currentTarget as HTMLTextAreaElement).value)} />
+          <textarea className="kp-textarea" aria-label="Discord 답장 내용" rows="3" ref=${inputRef}
+            value=${draft} onInput=${(event: SyntheticEvent) => setDraft((event.currentTarget as HTMLTextAreaElement).value)} />
         <//>
         ${voiceOffered && html`
           <label><input type="checkbox" checked=${asVoice}
-            onChange=${(event: Event) => setAsVoice((event.currentTarget as HTMLInputElement).checked)} />
+            onChange=${(event: SyntheticEvent) => setAsVoice((event.currentTarget as HTMLInputElement).checked)} />
             음성 메시지로 보내기</label>
         `}
         ${voice && draft.trim() !== '' && html`<p role="alert">음성 메시지에는 글을 함께 보낼 수 없습니다.</p>`}
         ${repeatsAttachment(ready.map(file => file.id)) && html`<p role="alert">내용이 같은 파일이 두 번 들어 있습니다. 하나를 빼 주세요.</p>`}
         ${tooLong && html`<p role="alert">Discord 답장은 2,000자까지 보낼 수 있습니다.</p>`}
-        <button class="btn-primary" type="submit" disabled=${!canSend}>${resumeDraft ? '같은 작업으로 다시 보내기' : 'Discord로 보내기'}</button>
+        <button className="btn-primary" type="submit" disabled=${!canSend}>${resumeDraft ? '같은 작업으로 다시 보내기' : 'Discord로 보내기'}</button>
       `}
       ${attempt && html`
         <div role="status">${receipt ? receiptLabel(receipt) : pending ? 'Discord 전송 결과 확인 중…' : 'Discord 전송 결과를 확인할 수 없습니다.'}</div>
         ${receipt?.state === 'delivered' && html`
           <a href=${discordMessageUrl(target.origin, receipt.messageId)} target="_blank" rel="noopener noreferrer">전송한 메시지 열기</a>
         `}
-        <div class="kp-pill-row">
-          ${terminal && html`<button type="button" class="btn-ghost" disabled=${pending} onClick=${newReply}>새 답장</button>`}
-          ${!terminal && html`<button type="button" class="btn-ghost" disabled=${pending}
+        <div className="kp-pill-row">
+          ${terminal && html`<button type="button" className="btn-ghost" disabled=${pending} onClick=${newReply}>새 답장</button>`}
+          ${!terminal && html`<button type="button" className="btn-ghost" disabled=${pending}
             onClick=${() => { void run(scope, attempt, 'status') }}>결과 확인</button>`}
           ${!receipt && error && attempt.body !== undefined && html`
-            <button type="button" class="btn-ghost" disabled=${pending}
+            <button type="button" className="btn-ghost" disabled=${pending}
               onClick=${() => { void run(scope, attempt, 'send') }}>같은 요청 다시 보내기</button>
           `}
           ${!receipt && notObserved && html`
-            <button type="button" class="btn-ghost" disabled=${pending} onClick=${newReply}>버리고 새 답장</button>
+            <button type="button" className="btn-ghost" disabled=${pending} onClick=${newReply}>버리고 새 답장</button>
           `}
         </div>
         ${!receipt && notObserved && html`
           <p>앞서 보낸 요청이 서버에 늦게 도착하면 답장이 두 번 올라갈 수 있습니다. Discord 원본을 확인한 뒤 버리세요.</p>
         `}
       `}
-      ${error && html`<div class="ap-error" role="alert">${error}</div>`}
+      ${error && html`<div className="ap-error" role="alert">${error}</div>`}
     </form>
   `
 }

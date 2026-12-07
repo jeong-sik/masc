@@ -1,7 +1,7 @@
 # MASC Design System Specification
 
 **Status**: canonical (Single OKLCH SSOT)
-**Scope**: `dashboard/` (Preact + Tailwind v4) & cross-surface TUI parity (`lib/masc_tui/core/{theme,say,glyph}.ml*`)
+**Scope**: `dashboard/` (React + Tailwind v4) & cross-surface TUI parity (`lib/masc_tui/core/{theme,say,glyph}.ml*`)
 **Audience**: agents, contributors, reviewers adding tokens, primitives, or UI copy
 
 ---
@@ -12,7 +12,7 @@
 
 | Surface | 경로 | 스타일 시스템 | Active 테마 |
 |---------|------|----------------|------|
-| `dashboard/` | `/dashboard/*` | Preact + Tailwind v4 (`src/styles/tokens.generated.css`) + 7개 lean CSS (`base`, `primitives`, `shell`, `charts`, `chat`, `surfaces`, `user-prefs`) | `dark` (기본), `light`, `high-contrast-dark`, `high-contrast-light` (+ `userPrefs` 프리셋 `midnight` / `ash` / `paper-sepia`) |
+| `dashboard/` | `/dashboard/*` | React + Tailwind v4 (`src/styles/tokens.generated.css`) + 7개 lean CSS (`base`, `primitives`, `shell`, `charts`, `chat`, `surfaces`, `user-prefs`) | `dark` (기본), `light`, `high-contrast-dark`, `high-contrast-light` (+ `userPrefs` 프리셋 `midnight` / `ash` / `paper-sepia`) |
 | `lib/masc_tui/` | OCaml 5.5 + Eio TUI | `Theme.t` (Oklab 대비 보정 ≥ 4.5:1) + `Typography` 4-tier + `Say.t` | 14개 프리셋 (`config/themes/*.toml`) |
 
 디자인 시스템 토큰 정의는 `dashboard/design-system/tokens/source.ts` SSOT에서 codegen(`pnpm --dir dashboard tokens:build`)으로 2개 artifact를 emit한다 (§6.1). 대시보드는 생성된 토큰과 사용자 설정 스타일을 `src/main.ts`에서 읽는다. [CSS 구조](../CSS-ARCHITECTURE.md)를 참고한다.

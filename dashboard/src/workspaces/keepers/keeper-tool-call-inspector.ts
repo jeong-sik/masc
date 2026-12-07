@@ -6,8 +6,8 @@
  * `/api/v1/keepers/:name/tool-result` accumulator as `KeeperChatTab`.
  */
 
-import { html } from 'htm/preact'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
@@ -243,48 +243,48 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
   const hasSecondaryMeta = secondaryMetaSummary.length > 0
 
   return html`
-    <div class="kp-inspector" data-testid="tool-call-inspector">
-      <div class="kp-pill-row" data-testid="tool-call-inspector-meta">
-        <span class="kp-pill" data-tone="info">${entry.tool}</span>
-        <span class="kp-pill" data-tone=${outcomeTone}>
+    <div className="kp-inspector" data-testid="tool-call-inspector">
+      <div className="kp-pill-row" data-testid="tool-call-inspector-meta">
+        <span className="kp-pill" data-tone="info">${entry.tool}</span>
+        <span className="kp-pill" data-tone=${outcomeTone}>
           ${entry.disposition ?? entry.wire_outcome}
         </span>
-        <span class="kp-pill">${Math.round(entry.duration_ms)}ms</span>
+        <span className="kp-pill">${Math.round(entry.duration_ms)}ms</span>
         ${entry.failure_class && html`
-          <span class="kp-pill" data-tone="bad">${entry.failure_class}</span>
+          <span className="kp-pill" data-tone="bad">${entry.failure_class}</span>
         `}
         ${hydratedLoaded && progressText
           ? html`
-              <span class="kp-pill" data-tone=${resultState.eof === false ? 'warn' : 'ok'}>
+              <span className="kp-pill" data-tone=${resultState.eof === false ? 'warn' : 'ok'}>
                 ${progressText}${resultState.isBinary ? ' · 바이너리' : ''}${resultState.eof === false ? ' · 일부 표시' : ' · 전체'}
               </span>
             `
           : entry.result_bytes !== undefined && html`
-              <span class="kp-pill" data-tone=${previewTruncated ? 'warn' : 'default'}>
+              <span className="kp-pill" data-tone=${previewTruncated ? 'warn' : 'default'}>
                 ${formatByteSize(entry.result_bytes)}${previewTruncated ? ' · 잘림' : ''}
               </span>
             `}
       </div>
 
       ${hasSecondaryMeta && html`
-        <details class="ap-disclosure" data-testid="tool-call-inspector-secondary-meta">
-          <summary class="ap-disclosure-trigger">
+        <details className="ap-disclosure" data-testid="tool-call-inspector-secondary-meta">
+          <summary className="ap-disclosure-trigger">
             <span>실행 메타데이터 (${secondaryMetaSummary.join(' · ')})</span>
             <span aria-hidden="true">▸</span>
           </summary>
-          <div class="ap-disclosure-body">
-            <div class="kp-pill-row">
+          <div className="ap-disclosure-body">
+            <div className="kp-pill-row">
               ${entry.turn !== undefined && html`
-                <span class="kp-pill">Turn #${entry.turn}</span>
+                <span className="kp-pill">Turn #${entry.turn}</span>
               `}
               ${entry.record_kind !== 'tool_call' && html`
-                <span class="kp-pill">${entry.record_kind}</span>
+                <span className="kp-pill">${entry.record_kind}</span>
               `}
               ${entry.model && html`
-                <span class="kp-pill">${entry.model}</span>
+                <span className="kp-pill">${entry.model}</span>
               `}
               ${executionId && html`
-                <span class="kp-pill">exec: ${executionId}</span>
+                <span className="kp-pill">exec: ${executionId}</span>
               `}
             </div>
           </div>
@@ -292,7 +292,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
       `}
 
       <!-- Input (Args) -->
-      <section class="kp-inspector-section" aria-label="입력 (Args)">
+      <section className="kp-inspector-section" aria-label="입력 (Args)">
         ${formattedInput
           ? html`
               <${StructuredPayloadView}
@@ -307,30 +307,30 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
               />
             `
           : html`
-              <div class="kp-block-subbar">
-                <span class="kp-block-sublabel">Input (Args)</span>
+              <div className="kp-block-subbar">
+                <span className="kp-block-sublabel">Input (Args)</span>
               </div>
-              <div class="kp-block-status">입력 인자 없음</div>
+              <div className="kp-block-status">입력 인자 없음</div>
             `}
       </section>
 
       <!-- Output (Result) -->
-      <section class="kp-inspector-section" aria-label="출력 (Result)">
-        <div class="kp-block-subbar">
-          <div class="kp-pill-row">
-            <span class="kp-block-sublabel">Output (Result)</span>
+      <section className="kp-inspector-section" aria-label="출력 (Result)">
+        <div className="kp-block-subbar">
+          <div className="kp-pill-row">
+            <span className="kp-block-sublabel">Output (Result)</span>
             ${hydratedLoaded
-              ? html`<span class="kp-pill" data-tone="ok">원본 결과</span>`
+              ? html`<span className="kp-pill" data-tone="ok">원본 결과</span>`
               : executionId
-                ? html`<span class="kp-pill" data-tone="info">미리보기</span>`
+                ? html`<span className="kp-pill" data-tone="info">미리보기</span>`
                 : null}
-            ${progressText && html`<span class="kp-pill">${progressText}</span>`}
+            ${progressText && html`<span className="kp-pill">${progressText}</span>`}
           </div>
-          <div class="kp-block-subactions">
+          <div className="kp-block-subactions">
             ${effectiveOutput && html`
               <button
                 type="button"
-                class="btn-ghost kp-toggle-btn"
+                className="btn-ghost kp-toggle-btn"
                 onClick=${() => void triggerCopy('output', effectiveOutput)}
               >
                 ${copiedTarget === 'output' ? '복사됨' : '복사'}
@@ -340,18 +340,18 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
         </div>
 
         ${resultState?.status === 'loading' && html`
-          <div class="kp-block-status" data-testid="tool-call-inspector-loading">
+          <div className="kp-block-status" data-testid="tool-call-inspector-loading">
             원본 전체 결과 불러오는 중…
           </div>
         `}
 
         ${resultState?.status === 'pending' && html`
-          <div class="kp-block-status">
+          <div className="kp-block-status">
             도구 실행 중 — 결과 준비 대기 중…
             ${' '}
             <button
               type="button"
-              class="btn-ghost kp-toggle-btn"
+              className="btn-ghost kp-toggle-btn"
               onClick=${() => void loadInitialPage(true)}
             >
               다시 확인
@@ -360,17 +360,17 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
         `}
 
         ${resultState?.status === 'unavailable' && html`
-          <div class="kp-block-status">
+          <div className="kp-block-status">
             저장된 원본 결과 없음 (${resultState.detail ?? 'unavailable'}) — 로그 미리보기 표시
           </div>
         `}
 
         ${resultState?.status === 'error' && html`
-          <div class="kp-tool-result-error" role="alert">
+          <div className="kp-tool-result-error" role="alert">
             <span>원본 결과 조회 실패 (${resultState.detail ?? 'error'})</span>
             <button
               type="button"
-              class="btn-ghost kp-toggle-btn"
+              className="btn-ghost kp-toggle-btn"
               onClick=${() => void loadInitialPage(true)}
             >
               ${resultState.sourceChanged ? '처음부터 다시 불러오기' : '다시 시도'}
@@ -387,20 +387,20 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
               </details>
             `
           : hydratedLoaded
-            ? html`<div class="kp-block-status">(빈 출력 · 0 B)</div>`
-            : html`<div class="kp-block-status">출력 결과 없음</div>`}
+            ? html`<div className="kp-block-status">(빈 출력 · 0 B)</div>`
+            : html`<div className="kp-block-status">출력 결과 없음</div>`}
 
         ${canLoadMore && html`
-          <div class="kp-tool-result-pager" data-testid="tool-call-inspector-pager">
-            <span class="kp-pill" data-tone="warn">
+          <div className="kp-tool-result-pager" data-testid="tool-call-inspector-pager">
+            <span className="kp-pill" data-tone="warn">
               ${resultState?.loadingMore
                 ? `불러오는 중… (${progressText ?? ''})`
                 : `표시 중 ${progressText ?? ''}`}
             </span>
-            <div class="kp-block-subactions">
+            <div className="kp-block-subactions">
               <button
                 type="button"
-                class="btn-ghost kp-toggle-btn"
+                className="btn-ghost kp-toggle-btn"
                 disabled=${resultState?.loadingMore === true}
                 onClick=${() => void loadMorePages(1)}
               >
@@ -408,7 +408,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
               </button>
               <button
                 type="button"
-                class="btn-ghost kp-toggle-btn"
+                className="btn-ghost kp-toggle-btn"
                 disabled=${resultState?.loadingMore === true}
                 onClick=${() => void loadMorePages(TOOL_RESULT_MAX_PAGES_PER_BURST)}
               >
@@ -419,14 +419,14 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
         `}
 
         ${hydratedLoaded && resultState.loadMoreError && html`
-          <div class="kp-tool-result-error" role="alert" data-testid="tool-call-inspector-load-more-error">
+          <div className="kp-tool-result-error" role="alert" data-testid="tool-call-inspector-load-more-error">
             <span>${resultState.loadMoreError}</span>
-            <div class="kp-block-subactions">
+            <div className="kp-block-subactions">
               ${resultState.loadMoreConflict
                 ? html`
                     <button
                       type="button"
-                      class="btn-ghost kp-toggle-btn"
+                      className="btn-ghost kp-toggle-btn"
                       onClick=${() => void loadInitialPage(true)}
                     >
                       처음부터 다시 불러오기
@@ -435,14 +435,14 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
                 : html`
                     <button
                       type="button"
-                      class="btn-ghost kp-toggle-btn"
+                      className="btn-ghost kp-toggle-btn"
                       onClick=${() => void loadMorePages(1)}
                     >
                       다시 시도
                     </button>
                     <button
                       type="button"
-                      class="btn-ghost kp-toggle-btn"
+                      className="btn-ghost kp-toggle-btn"
                       onClick=${() => void loadInitialPage(true)}
                     >
                       처음부터 다시 불러오기
@@ -454,11 +454,11 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
       </section>
 
       <!-- Raw JSON Toggle -->
-      <div class="kp-inspector-section">
-        <div class="kp-block-subbar">
+      <div className="kp-inspector-section">
+        <div className="kp-block-subbar">
           <button
             type="button"
-            class="btn-ghost kp-toggle-btn"
+            className="btn-ghost kp-toggle-btn"
             data-testid="tool-call-raw-toggle"
             aria-pressed=${showRawJson ? 'true' : 'false'}
             onClick=${() => setShowRawJson((v) => !v)}
@@ -468,7 +468,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
           ${showRawJson && html`
             <button
               type="button"
-              class="btn-ghost kp-toggle-btn"
+              className="btn-ghost kp-toggle-btn"
               onClick=${() => void triggerCopy('raw', rawEntryJson)}
             >
               ${copiedTarget === 'raw' ? '복사됨' : 'JSON 복사'}

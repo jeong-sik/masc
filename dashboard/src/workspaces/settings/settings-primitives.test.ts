@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { html } from 'htm/preact'
-import { render } from 'preact'
+import { html } from '../../lib/html'
+import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -85,7 +85,7 @@ describe('workspaces/settings Pattern Atlas primitives', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     resourceCache.clearAll()
     globalThis.fetch = originalFetch
@@ -93,7 +93,7 @@ describe('workspaces/settings Pattern Atlas primitives', () => {
   })
 
   it('toggles Cards <-> Table via SegmentedControl, wires aria-describedby on invalid number, and supports / slash quick-jump + OverflowTabs', async () => {
-    render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
 
     const portInput = await vi.waitFor(() => {
       const el = container.querySelector<HTMLInputElement>('input[aria-label="server.port"]')
@@ -172,7 +172,7 @@ describe('workspaces/settings Pattern Atlas primitives', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
 
     const portInput = await vi.waitFor(() => {
       const el = container.querySelector<HTMLInputElement>('input[aria-label="server.port"]')

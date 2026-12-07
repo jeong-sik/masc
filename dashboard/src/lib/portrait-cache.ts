@@ -8,7 +8,7 @@
  * - aborts stale requests and revokes their epoch's cached `blob:` URLs when the session changes.
  */
 
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useState } from 'react'
 import {
   authSession,
   canAccessMemberWorkspace,

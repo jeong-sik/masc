@@ -2,9 +2,16 @@
  * Right Keeper Header Hero (48px portrait.png + Candle Brass 14% halo + lifecycle controls + 5 entity tabs).
  */
 
-import { html } from 'htm/preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
-import { useFocusScope } from '../../../design-system/headless-preact/use-focus-scope'
+import { html } from '../../lib/html'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type SyntheticEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
+import { useFocusScope } from '../../../design-system/headless-react/use-focus-scope'
 import {
   activeWorkspaceId,
   authSession,
@@ -51,6 +58,7 @@ import { turnDoing } from './turn-doing'
 import type { KeeperRosterItem, KeeperToolApprovalModesData } from './types'
 import { readSetupInventory, runtimeWithAccount } from '../runtime/setup-inventory-read'
 import { isWaitingUnavailable } from './turn-context'
+import { isImeComposing } from '../../lib/keyboard'
 
 export interface KeeperHeaderProps {
   readonly keeper: KeeperRosterItem
@@ -331,14 +339,14 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   }
 
   return html`
-    <header class="kp-hero">
-      <div class="kp-hero-top">
-        <div class="kp-hero-id">
-          <div class="kp-hero-portrait-ring">
+    <header className="kp-hero">
+      <div className="kp-hero-top">
+        <div className="kp-hero-id">
+          <div className="kp-hero-portrait-ring">
             ${authenticatedPortraitSrc !== null && failedSrc !== authenticatedPortraitSrc
               ? html`
                   <img
-                    class="kp-hero-portrait-img"
+                    className="kp-hero-portrait-img"
                     src=${authenticatedPortraitSrc}
                     data-portrait-url=${rawPortraitUrl}
                     alt=${`${keeper.name} portrait`}
@@ -346,27 +354,27 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                   />
                 `
               : html`
-                  <span class="kp-hero-portrait-sigil" aria-label=${keeper.name}>
+                  <span className="kp-hero-portrait-sigil" aria-label=${keeper.name}>
                     ${kSigil(keeper.name)}
                   </span>
                 `}
           </div>
 
-          <div class="kp-hero-text">
-            <h1 class="kp-hero-name">${keeper.name}</h1>
-            <div class="kp-pill-row">
+          <div className="kp-hero-text">
+            <h1 className="kp-hero-name">${keeper.name}</h1>
+            <div className="kp-pill-row">
               ${personOwned && html`
-                <span class="kp-pill" data-tone="info" data-testid="keeper-ownership-badge">
+                <span className="kp-pill" data-tone="info" data-testid="keeper-ownership-badge">
                   Person Keeper
                 </span>
               `}
               ${showHealth && html`
-                <span class="kp-pill" data-tone=${failing ? 'bad' : resting || keeper.paused ? 'warn' : 'ok'}>
+                <span className="kp-pill" data-tone=${failing ? 'bad' : resting || keeper.paused ? 'warn' : 'ok'}>
                   ${failing ? `⚠ ${healthLabel}` : resting ? '⏸ 휴식 중' : keeper.paused ? 'Paused' : healthLabel}
                 </span>
               `}
               <span
-                class="kp-pill"
+                className="kp-pill"
                 data-ctx="true"
                 data-tone=${contextPillTone(ctxObs)}
                 title=${ctxDetail.tooltip}
@@ -374,13 +382,13 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 Ctx ${ctxText}
               </span>
               ${keeper.active_turn && html`
-                <span class="kp-pill" data-turn-pill data-tone="brass" title=${turnPreview?.status_text || undefined}>
+                <span className="kp-pill" data-turn-pill data-tone="brass" title=${turnPreview?.status_text || undefined}>
                   ● ${formatTurnLaneLabel(keeper.active_turn.lane)}${turnIsDoing ? ` · ${turnIsDoing.phrase}` : ''}
                 </span>
               `}
               ${waitingSummary && waitingSummary.count > 0 && html`
                 <span
-                  class="kp-pill"
+                  className="kp-pill"
                   data-tone="warn"
                   title=${waitingSummary.primary_reason ?? undefined}
                 >
@@ -388,7 +396,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 </span>
               `}
               ${waitingUnavailable && html`
-                <span class="kp-pill" data-tone="bad" title=${waitingUnavailable.reason ?? undefined}>
+                <span className="kp-pill" data-tone="bad" title=${waitingUnavailable.reason ?? undefined}>
                   대기 목록 읽기 실패
                 </span>
               `}
@@ -407,60 +415,60 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                   statusWarning,
                 ].filter(Boolean).join(' · ')}
               >
-                <div class="kp-meta-row">
-                  <span class="kp-meta-key">Phase</span>
-                  <span class="kp-meta-val">${keeper.phase}</span>
+                <div className="kp-meta-row">
+                  <span className="kp-meta-key">Phase</span>
+                  <span className="kp-meta-val">${keeper.phase}</span>
                 </div>
-                <div class="kp-meta-row">
-                  <span class="kp-meta-key">Runtime</span>
-                  <span class="kp-meta-val">${runtimeWithAccount(setupInventory, keeper.runtime_id)}</span>
+                <div className="kp-meta-row">
+                  <span className="kp-meta-key">Runtime</span>
+                  <span className="kp-meta-val">${runtimeWithAccount(setupInventory, keeper.runtime_id)}</span>
                 </div>
-                <div class="kp-meta-row">
-                  <span class="kp-meta-key">턴 상태</span>
-                  <span class="kp-meta-val">${turnStatusLabel}</span>
+                <div className="kp-meta-row">
+                  <span className="kp-meta-key">턴 상태</span>
+                  <span className="kp-meta-val">${turnStatusLabel}</span>
                 </div>
                 ${approvalMode !== null && html`
-                  <div class="kp-meta-row">
-                    <span class="kp-meta-key">도구 승인</span>
-                    <span class="kp-meta-val">
+                  <div className="kp-meta-row">
+                    <span className="kp-meta-key">도구 승인</span>
+                    <span className="kp-meta-val">
                       ${approvalMode === 'yolo' ? '⚠ YOLO (자동 통과)' : approvalMode}
                     </span>
                   </div>
                 `}
                 ${hasDiagnostics && html`
-                  <section class="kp-diag-body" aria-label="Keeper 런타임 진단" tabindex="0">
+                  <section className="kp-diag-body" aria-label="Keeper 런타임 진단" tabIndex="0">
                     <strong>런타임 진단</strong>
                     ${keeper.directory_issue && html`
-                      <div class="kp-diag-row"><strong>설정 오류</strong>: ${keeper.directory_issue}</div>
+                      <div className="kp-diag-row"><strong>설정 오류</strong>: ${keeper.directory_issue}</div>
                     `}
                     ${keeper.runtime_blocker_summary && html`
-                      <div class="kp-diag-row">
+                      <div className="kp-diag-row">
                         <strong>차단 사유</strong>: ${keeper.runtime_blocker_summary}
-                        ${keeper.runtime_blocker_signature && html` <span class="kp-roster-sub">(${keeper.runtime_blocker_signature})</span>`}
-                        ${keeper.runtime_blocker_class && html` <span class="kp-roster-sub">[${keeper.runtime_blocker_class}]</span>`}
+                        ${keeper.runtime_blocker_signature && html` <span className="kp-roster-sub">(${keeper.runtime_blocker_signature})</span>`}
+                        ${keeper.runtime_blocker_class && html` <span className="kp-roster-sub">[${keeper.runtime_blocker_class}]</span>`}
                       </div>
                     `}
                     ${resting && keeper.runtime_path_rest && html`
-                      <div class="kp-diag-row">
+                      <div className="kp-diag-row">
                         <strong>경로 휴식</strong>: ${keeper.runtime_path_rest.runtime_id ?? keeper.runtime_id}
                         ${keeper.runtime_path_rest.release_at ? ` · 해제 ${keeper.runtime_path_rest.release_at}` : ''}
                         ${keeper.runtime_path_rest.release_basis ? ` (${keeper.runtime_path_rest.release_basis})` : ''}
                       </div>
                     `}
                     ${(keeper.last_failure || actionableDisposition || (keeper.next_action && (failing || resting || keeper.next_action !== 'direct_message'))) && html`
-                      <div class="kp-diag-row">
+                      <div className="kp-diag-row">
                         ${keeper.last_failure ? `최근 실패: ${keeper.last_failure.cause}` : ''}
                         ${actionableDisposition ? `${keeper.last_failure ? ' · ' : ''}조치: ${actionableDisposition}${keeper.operator_disposition_reason ? ` (${keeper.operator_disposition_reason})` : ''}` : ''}
                         ${keeper.next_action && (failing || resting || keeper.next_action !== 'direct_message') ? `${keeper.last_failure || actionableDisposition ? ' · ' : ''}다음 단계: ${keeper.next_action}` : ''}
                       </div>
                     `}
                     ${waitingSummary && waitingSummary.count > 0 && html`
-                      <div class="kp-diag-row">
+                      <div className="kp-diag-row">
                         <strong>대기 항목</strong>: ${waitingSummary.count}건
                         ${waitingSummary.due_at ? ` (가장 이른 예정 ${formatDueAt(waitingSummary.due_at)})` : ''}
                         ${waitingSummary.heads.map((head, place) => html`
                           <div
-                            class="kp-diag-lane-meta"
+                            className="kp-diag-lane-meta"
                             key=${place}
                             title=${head.next_action ? `서버 다음 단계: ${head.next_action}` : undefined}
                           >
@@ -471,21 +479,21 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                       </div>
                     `}
                     ${waitingUnavailable && html`
-                      <div class="kp-diag-row">
+                      <div className="kp-diag-row">
                         <strong>대기 항목</strong>: 대기 목록을 읽지 못했어요. 대기가 없다는 뜻이 아니에요.
                         ${waitingUnavailable.reason ? ` · ${waitingUnavailable.reason}` : ''}
                       </div>
                     `}
                     ${laneFailures.length > 0 && html`
-                      <div class="kp-diag-row">
+                      <div className="kp-diag-row">
                         <strong>폴백 시도</strong>: ${laneFailures.map((f) => `${f.runtime_id ?? 'lane'}${f.fault_kind ? `[${f.fault_kind}]` : ''}: ${f.summary}`).join(' → ')}
-                        <div class="kp-diag-lane-detail">
+                        <div className="kp-diag-lane-detail">
                           ${laneFailures.map((f, idx) => html`
-                            <div class="kp-diag-lane" key=${`${f.runtime_id ?? 'lane'}:${f.attempt ?? idx}:${f.summary}`}>
+                            <div className="kp-diag-lane" key=${`${f.runtime_id ?? 'lane'}:${f.attempt ?? idx}:${f.summary}`}>
                               <span>${f.runtime_id ?? 'lane'}${f.dispatch ? ` · ${f.dispatch}` : ''}${f.attempt != null ? ` · attempt ${f.attempt}` : ''}${f.fault_kind ? ` · ${f.fault_kind}` : ''}</span>
                               ${f.summary ? html`<div>${f.summary}</div>` : null}
                               ${(f.failure_kind || f.failure_detail || f.provider || f.network_kind)
-                                ? html`<div class="kp-diag-lane-meta">${f.failure_kind ? html`<span>kind:${f.failure_kind}</span>` : null}${f.provider ? html`<span>provider:${f.provider}</span>` : null}${f.network_kind ? html`<span>network:${f.network_kind}</span>` : null}${f.failure_detail ? html`<span>${f.failure_detail}</span>` : null}</div>`
+                                ? html`<div className="kp-diag-lane-meta">${f.failure_kind ? html`<span>kind:${f.failure_kind}</span>` : null}${f.provider ? html`<span>provider:${f.provider}</span>` : null}${f.network_kind ? html`<span>network:${f.network_kind}</span>` : null}${f.failure_detail ? html`<span>${f.failure_detail}</span>` : null}</div>`
                                 : null}
                             </div>
                           `)}
@@ -493,12 +501,12 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                       </div>
                     `}
                     ${approvalModeRestoreError && html`
-                      <div class="kp-diag-row"><strong>승인 모드 복구 오류</strong>: ${approvalModeRestoreError}</div>
+                      <div className="kp-diag-row"><strong>승인 모드 복구 오류</strong>: ${approvalModeRestoreError}</div>
                     `}
                     ${turnBreakdown && (turnBreakdown.failed > 0 || turnBreakdown.rested > 0) && html`
-                      <div class="kp-diag-row">
+                      <div className="kp-diag-row">
                         <strong>24h 턴 내역</strong>: 성공 ${turnBreakdown.ok} · 휴식 ${turnBreakdown.rested} · 실패 ${turnBreakdown.failed}
-                        <div class="kp-diag-lane-meta">시작 계기: 예약 ${turnBreakdown.causes.scheduled} · 반응 ${turnBreakdown.causes.reacted} · 채팅 ${turnBreakdown.causes.chat} · 스스로 ${turnBreakdown.causes.own} · 모름 ${turnBreakdown.causes.unknown}</div>
+                        <div className="kp-diag-lane-meta">시작 계기: 예약 ${turnBreakdown.causes.scheduled} · 반응 ${turnBreakdown.causes.reacted} · 채팅 ${turnBreakdown.causes.chat} · 스스로 ${turnBreakdown.causes.own} · 모름 ${turnBreakdown.causes.unknown}</div>
                       </div>
                     `}
                   </section>
@@ -510,11 +518,11 @@ export function KeeperHeader(props: KeeperHeaderProps) {
 
         ${canAdminLifecycle
           ? html`
-              <div class="kp-lifecycle-bar" role="group" aria-label="Keeper 수명주기 제어">
+              <div className="kp-lifecycle-bar" role="group" aria-label="Keeper 수명주기 제어">
                 ${!booted && html`
                   <button
                     type="button"
-                    class="btn-primary"
+                    className="btn-primary"
                     disabled=${busyAction !== null}
                     onClick=${() => void runLifecycle('Boot', () => bootKeeperAction(keeper.name))}
                   >
@@ -525,7 +533,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                   ? html`
                       <button
                         type="button"
-                        class="btn-primary"
+                        className="btn-primary"
                         disabled=${busyAction !== null}
                         onClick=${() => void runLifecycle('Resume', () => resumeKeeperAction(keeper.name))}
                       >
@@ -535,7 +543,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                   : html`
                       <button
                         type="button"
-                        class="btn-ghost"
+                        className="btn-ghost"
                         disabled=${busyAction !== null}
                         onClick=${() => void runLifecycle('Pause', () => pauseKeeperAction(keeper.name))}
                       >
@@ -545,7 +553,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 ${keeper.active_turn !== null && html`
                   <button
                     type="button"
-                    class="btn-ghost"
+                    className="btn-ghost"
                     disabled=${busyAction !== null}
                     onClick=${() => void runLifecycle('Interrupt Turn', () => interruptKeeperTurnAction(keeper.name), 'chat')}
                   >
@@ -565,11 +573,11 @@ export function KeeperHeader(props: KeeperHeaderProps) {
             `
           : personOwned
             ? html`
-                <div class="kp-lifecycle-bar" role="group" aria-label="개인 Keeper 긴급 제어">
+                <div className="kp-lifecycle-bar" role="group" aria-label="개인 Keeper 긴급 제어">
                   ${canInterruptTurn && keeper.active_turn !== null && html`
                     <button
                       type="button"
-                      class="btn-ghost"
+                      className="btn-ghost"
                       disabled=${busyAction !== null}
                       onClick=${() => void runLifecycle('Interrupt Turn', () => interruptKeeperTurnAction(keeper.name), 'chat')}
                     >
@@ -579,7 +587,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                   ${canEmergencyShutdown && html`
                     <button
                       type="button"
-                      class="kp-btn-danger"
+                      className="kp-btn-danger"
                       data-testid="keeper-emergency-shutdown-btn"
                       disabled=${busyAction !== null}
                       onClick=${() => void runLifecycle('Emergency Shutdown', () => shutdownKeeperAction(keeper.name), 'shutdown')}
@@ -587,15 +595,15 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                       Emergency Shutdown
                     </button>
                   `}
-                  <span class="kp-pill" data-testid="keeper-person-privacy-pill">개인 소유 Keeper</span>
+                  <span className="kp-pill" data-testid="keeper-person-privacy-pill">개인 소유 Keeper</span>
                 </div>
               `
             : html`
-                <div class="kp-lifecycle-bar" role="group" aria-label="Keeper 수명주기 제어">
+                <div className="kp-lifecycle-bar" role="group" aria-label="Keeper 수명주기 제어">
                   ${canInterruptTurn && keeper.active_turn !== null && html`
                     <button
                       type="button"
-                      class="btn-ghost"
+                      className="btn-ghost"
                       disabled=${busyAction !== null}
                       onClick=${() => void runLifecycle('Interrupt Turn', () => interruptKeeperTurnAction(keeper.name), 'chat')}
                     >
@@ -613,14 +621,14 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                       items=${overflowActionItems}
                     />
                   `}
-                  <span class="kp-pill" data-testid="keeper-lifecycle-admin-locked">수명주기 제어: 관리자 전용</span>
+                  <span className="kp-pill" data-testid="keeper-lifecycle-admin-locked">수명주기 제어: 관리자 전용</span>
                 </div>
               `}
       </div>
 
       ${statusMessage && html`
         <div
-          class="ap-error"
+          className="ap-error"
           data-tone=${statusMessage.tone}
           role="alert"
         >
@@ -628,13 +636,13 @@ export function KeeperHeader(props: KeeperHeaderProps) {
         </div>
       `}
 
-      <nav class="kp-tabs" role="tablist" aria-label="Keeper 상세 탭">
+      <nav className="kp-tabs" role="tablist" aria-label="Keeper 상세 탭">
         ${KEEPER_ENTITY_TABS.map((tab) => html`
           <button
             key=${tab}
             type="button"
             role="tab"
-            class="kp-tab"
+            className="kp-tab"
             aria-selected=${props.activeTab === tab ? 'true' : 'false'}
             onClick=${() => props.onSelectTab(tab)}
           >
@@ -646,21 +654,21 @@ export function KeeperHeader(props: KeeperHeaderProps) {
       ${deleteOpen && html`
         <div
           ref=${deleteModalRef}
-          class="kp-modal-backdrop"
+          className="kp-modal-backdrop"
           role="dialog"
           aria-modal="true"
           aria-label="Keeper 영구 삭제 확인"
-          onClick=${(e: MouseEvent) => {
+          onClick=${(e: ReactMouseEvent) => {
             if (e.target === e.currentTarget) closeDeleteModal()
           }}
         >
-          <div class="kp-modal">
-            <div class="kp-card-head">
+          <div className="kp-modal">
+            <div className="kp-card-head">
               <h3>Keeper 영구 삭제: ${keeper.name}</h3>
-              <button type="button" class="btn-ghost" onClick=${closeDeleteModal}>취소</button>
+              <button type="button" className="btn-ghost" onClick=${closeDeleteModal}>취소</button>
             </div>
-            ${deleteError && html`<div class="ap-error" role="alert">${deleteError}</div>`}
-            <p class="ov-sub">다음 아티팩트가 영구 제거됩니다:</p>
+            ${deleteError && html`<div className="ap-error" role="alert">${deleteError}</div>`}
+            <p className="ov-sub">다음 아티팩트가 영구 제거됩니다:</p>
             <ul>
               ${PURGE_ARTIFACTS.map((item) => html`<li key=${item}>${item}</li>`)}
             </ul>
@@ -677,13 +685,13 @@ export function KeeperHeader(props: KeeperHeaderProps) {
               <input
                 ref=${deleteInputRef}
                 type="text"
-                class="kp-input"
+                className="kp-input"
                 placeholder=${`확인하려면 "${keeper.name}" 입력`}
                 aria-label="삭제 확인 Keeper 이름"
                 value=${deleteConfirmName}
-                onInput=${(e: Event) => setDeleteConfirmName((e.currentTarget as HTMLInputElement).value)}
-                onKeyDown=${(e: KeyboardEvent) => {
-                  if (e.isComposing || e.keyCode === 229) return
+                onInput=${(e: SyntheticEvent) => setDeleteConfirmName((e.currentTarget as HTMLInputElement).value)}
+                onKeyDown=${(e: ReactKeyboardEvent) => {
+                  if (isImeComposing(e)) return
                   if (e.key === 'Enter' && deleteConfirmName.trim() === keeper.name && busyAction === null) {
                     e.preventDefault()
                     void handleConfirmDelete()
@@ -692,7 +700,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
               />
               <button
                 type="button"
-                class="kp-btn-danger"
+                className="kp-btn-danger"
                 disabled=${deleteConfirmName.trim() !== keeper.name || busyAction !== null}
                 onClick=${() => void handleConfirmDelete()}
               >

@@ -1,8 +1,8 @@
 import { observerHeaders } from '../../fixtures/observer/headers'
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { h, render } from 'preact'
-import { act, fireEvent, waitFor } from '@testing-library/preact'
+import { h } from '../lib/html'
+import { render, act, fireEvent, waitFor } from '@testing-library/react'
 import {
   activeWorkspaceId,
   authSession,
@@ -136,7 +136,7 @@ describe('Proposal A+ Shell components', () => {
 
   afterEach(() => {
     disposePrefs()
-    render(null, container)
+    render(null, { container })
     container.remove()
     vi.restoreAllMocks()
   })
@@ -168,7 +168,7 @@ describe('Proposal A+ Shell components', () => {
     viewportWidth.value = 1440
 
     await act(async () => {
-      render(h(NavRail, {}), container)
+      render(h(NavRail, {}), { container })
     })
 
     const rail = container.querySelector('.ap-rail')
@@ -207,7 +207,7 @@ describe('Proposal A+ Shell components', () => {
     ])
 
     await act(async () => {
-      render(h(TopBar, {}), container)
+      render(h(TopBar, {}), { container })
     })
 
     // On /pulse -> time window pill is visible
@@ -274,7 +274,7 @@ describe('Proposal A+ Shell components', () => {
     })
 
     await act(async () => {
-      render(h('div', {}, h(TopBar, {}), h(FastApprovalStrip, {}), h(QueueContextOverlayBody, {})), container)
+      render(h('div', {}, h(TopBar, {}), h(FastApprovalStrip, {}), h(QueueContextOverlayBody, {})), { container })
     })
     const askEmpty = '대기 중인 Keeper 질문이 없습니다.'
     const strip = () => container.querySelector('[data-testid="fast-approval-strip"]')
@@ -310,7 +310,7 @@ describe('Proposal A+ Shell components', () => {
     await act(async () => {
       pendingAsks.value = [ask, other]
       visibleInboxAsk.value = { epoch: sessionEpoch.peek(), askId: ask.askId }
-      render(h(FastApprovalStrip, {}), container)
+      render(h(FastApprovalStrip, {}), { container })
     })
     fireEvent.click(container.querySelector('.ap-fast-strip--ask button')!)
     expect(currentRoute.value.entityId).toBe(other.askId)
@@ -325,7 +325,7 @@ describe('Proposal A+ Shell components', () => {
     const ask = { askId: 'old-ask', keeper: 'writer', prompt: 'Review this?', askedAt: 1, workspaceId: 'default', revision: 'r1' }
     await act(async () => {
       pendingAsks.value = [ask]
-      render(h(FastApprovalStrip, {}), container)
+      render(h(FastApprovalStrip, {}), { container })
     })
     navigate('/pulse')
     const shortcut = new KeyboardEvent('keydown', { key: 'j', cancelable: true })
@@ -344,7 +344,7 @@ describe('Proposal A+ Shell components', () => {
     const fetchEmpty: typeof fetch = async (input) => hitlJson(EMPTY_HITL[new URL(String(input), location.href).pathname] ?? {})
     await refreshPendingHitl(fetchEmpty)
     await act(async () => {
-      render(h(FastApprovalStrip, {}), container)
+      render(h(FastApprovalStrip, {}), { container })
     })
     // 0px when clear
     expect(container.querySelector('[data-testid="fast-approval-strip"]')).toBeNull()
@@ -398,7 +398,7 @@ describe('Proposal A+ Shell components', () => {
 
     commandPaletteOpen.value = true
     await act(async () => {
-      render(h(CommandPalette, {}), container)
+      render(h(CommandPalette, {}), { container })
     })
 
     const input = container.querySelector('.ap-cmdk-input') as HTMLInputElement
@@ -428,7 +428,7 @@ describe('Proposal A+ Shell components', () => {
     expect(observerConnected.value).toBe(beforeConn)
 
     await act(async () => {
-      render(h(IncidentsOverlayBody, {}), container)
+      render(h(IncidentsOverlayBody, {}), { container })
     })
     expect(container.textContent).toContain('503 upstream timeout')
     const dismissBtn = container.querySelector('.ap-inc-actions button') as HTMLButtonElement
@@ -451,7 +451,7 @@ describe('Proposal A+ Shell components', () => {
 
   it('MobileNav renders 4 primary tabs + More sheet with 44px touch-target classes', async () => {
     await act(async () => {
-      render(h(MobileNav, {}), container)
+      render(h(MobileNav, {}), { container })
     })
     expect(container.querySelectorAll('.ap-mobile-tab')).toHaveLength(5)
     expect(container.querySelectorAll('.ap-mobile-tab.ap-touch-target')).toHaveLength(5)
@@ -482,7 +482,7 @@ describe('Proposal A+ Shell components', () => {
     HTMLElement.prototype.scrollIntoView = scrollSpy
 
     await act(async () => {
-      render(h('div', {}, h(FastApprovalStrip, {}), h(CommandPalette, {})), container)
+      render(h('div', {}, h(FastApprovalStrip, {}), h(CommandPalette, {})), { container })
     })
 
     const dialog = container.querySelector('.ap-cmdk-dialog') as HTMLElement
@@ -529,14 +529,14 @@ describe('Proposal A+ Shell components', () => {
     expect(inboxPendingCount.value).toBe(2)
 
     await act(async () => {
-      render(h(FastApprovalStrip, {}), container)
+      render(h(FastApprovalStrip, {}), { container })
     })
     expect(container.textContent).toContain('GATE · 2')
     expect(container.textContent).toContain('masc_git_push')
 
     pendingGateApprovals.value = []
     await act(async () => {
-      render(h(FastApprovalStrip, {}), container)
+      render(h(FastApprovalStrip, {}), { container })
     })
     expect(container.textContent).toContain('GOAL CONFIRM · 1')
     expect(container.textContent).toContain('Release v0.83')
@@ -575,7 +575,7 @@ describe('Proposal A+ Shell components', () => {
     }))
 
     await act(async () => {
-      render(h(QueueContextOverlayBody, {}), container)
+      render(h(QueueContextOverlayBody, {}), { container })
     })
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30))
@@ -792,7 +792,7 @@ describe('Proposal A+ Shell components', () => {
     expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(true)
 
     await act(async () => {
-      render(h('div', {}, h(FastApprovalStrip, {}), h(QueueContextOverlayBody, {})), container)
+      render(h('div', {}, h(FastApprovalStrip, {}), h(QueueContextOverlayBody, {})), { container })
     })
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30))
@@ -823,7 +823,7 @@ describe('Proposal A+ Shell components', () => {
     vi.stubGlobal('fetch', failFetch)
     await refreshPendingHitl(failFetch as unknown as typeof fetch)
     await act(async () => {
-      render(h('div', {}, h(FastApprovalStrip, {}), h(QueueContextOverlayBody, {})), container)
+      render(h('div', {}, h(FastApprovalStrip, {}), h(QueueContextOverlayBody, {})), { container })
     })
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30))
@@ -869,7 +869,7 @@ describe('Proposal A+ Shell components', () => {
     expect(historicalIncidents.value.some((i) => i.source === 'verification' && i.detail?.includes('2'))).toBe(true)
 
     await act(async () => {
-      render(h(QueueContextOverlayBody, {}), container)
+      render(h(QueueContextOverlayBody, {}), { container })
     })
     await act(async () => {
       await new Promise((r) => setTimeout(r, 20))
@@ -958,7 +958,7 @@ describe('Proposal A+ Shell components', () => {
         return hitlJson(Object.entries(EMPTY_HITL).find(([path]) => url.includes(path))?.[1] ?? {})
       }))
 
-      await act(async () => { render(h(QueueContextOverlayBody, {}), container) })
+      await act(async () => { render(h(QueueContextOverlayBody, {}), { container }) })
 
       await waitFor(() => expect(container.textContent).toContain('예약 조회 실패'))
       expect(container.textContent).not.toContain('Upcoming Schedules (0)')
@@ -990,7 +990,7 @@ describe('Proposal A+ Shell components', () => {
 
       void startObserverStream({ fetchImpl: observerFetch })
       try {
-        await act(async () => { render(h(QueueContextOverlayBody, {}), container) })
+        await act(async () => { render(h(QueueContextOverlayBody, {}), { container }) })
         await waitFor(() => expect(reads).toHaveLength(1))
         expect(container.textContent).toContain('예약 불러오는 중')
         await act(async () => reads[0]!(hitlJson({
@@ -1057,7 +1057,7 @@ describe('Proposal A+ Shell components', () => {
       })
       void startObserverStream({ fetchImpl: observerFetch })
       try {
-        await act(async () => { render(h(QueueContextOverlayBody, {}), container) })
+        await act(async () => { render(h(QueueContextOverlayBody, {}), { container }) })
         await waitFor(() => expect(reads).toHaveLength(1))
         expect(reads[0]?.url).toBe('/ws/alpha/api/v1/dashboard/scheduled-automation?active_only=true')
         await act(async () => reads[0]!.finish(page('Alpha patrol')))
@@ -1094,7 +1094,7 @@ describe('Proposal A+ Shell components', () => {
     expect(inboxPendingCount.value).toBe(2)
 
     await act(async () => {
-      render(h('div', {}, h(NavRail, {}), h(TopBar, {})), container)
+      render(h('div', {}, h(NavRail, {}), h(TopBar, {})), { container })
     })
 
     const inboxSubtabLink = container.querySelector('[data-subtab="inbox"]')
@@ -1111,19 +1111,19 @@ describe('Proposal A+ Shell components', () => {
     // Authenticated with unchecked sources preserves count alongside '?' instead of hiding '2'.
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     await act(async () => {
-      render(h('div', {}, h(NavRail, {}), h(TopBar, {})), container)
+      render(h('div', {}, h(NavRail, {}), h(TopBar, {})), { container })
     })
     expect(container.querySelector('[data-testid="subtab-inbox-badge"]')?.textContent?.trim()).toBe('2?')
 
     pendingGoalConfirmations.value = []
     await act(async () => {
-      render(h('div', {}, h(NavRail, {}), h(TopBar, {})), container)
+      render(h('div', {}, h(NavRail, {}), h(TopBar, {})), { container })
     })
     expect(container.querySelector('[data-testid="subtab-inbox-badge"]')?.textContent?.trim()).toBe('?')
 
     resetAuthStateForTests()
     await act(async () => {
-      render(h('div', {}, h(NavRail, {}), h(TopBar, {})), container)
+      render(h('div', {}, h(NavRail, {}), h(TopBar, {})), { container })
     })
     expect(container.querySelector('[data-testid="subtab-inbox-badge"]')).toBeNull()
   })
@@ -1149,7 +1149,7 @@ describe('Proposal A+ Shell components', () => {
 
     // Authenticated with unread HITL sources + 2 pending -> ALL 4 badges show "2?"
     await act(async () => {
-      render(h('div', {}, h(NavRail, {}), h(TopBar, {}), h(MobileNav, {})), container)
+      render(h('div', {}, h(NavRail, {}), h(TopBar, {}), h(MobileNav, {})), { container })
     })
     expect(container.querySelector('[data-testid="inbox-pill"] .ap-pill-count')?.textContent?.trim()).toBe('2?')
     expect(container.querySelector('[data-testid="subtab-inbox-badge"]')?.textContent?.trim()).toBe('2?')
@@ -1159,7 +1159,7 @@ describe('Proposal A+ Shell components', () => {
     // Authenticated with unread HITL sources + 0 pending -> ALL 4 badges show "?"
     pendingGoalConfirmations.value = []
     await act(async () => {
-      render(h('div', {}, h(NavRail, {}), h(TopBar, {}), h(MobileNav, {})), container)
+      render(h('div', {}, h(NavRail, {}), h(TopBar, {}), h(MobileNav, {})), { container })
     })
     expect(container.querySelector('[data-testid="inbox-pill"] .ap-pill-count')?.textContent?.trim()).toBe('?')
     expect(container.querySelector('[data-testid="subtab-inbox-badge"]')?.textContent?.trim()).toBe('?')
@@ -1204,7 +1204,7 @@ describe('Proposal A+ Shell components', () => {
     navigate('/runtime/addons')
 
     await act(async () => {
-      render(h(TopBar, {}), container)
+      render(h(TopBar, {}), { container })
     })
     // TopBar alone sends no Add-ons read; the Add-ons tab does.
     expect(laneAddonReads()).toBe(0)
@@ -1254,7 +1254,7 @@ describe('Proposal A+ Shell components', () => {
     }) as typeof fetch
     navigate('/runtime/addons')
     await act(async () => {
-      render(h(TopBar, {}), container)
+      render(h(TopBar, {}), { container })
     })
     await act(async () => {
       await readAsTheAddonsTab()
@@ -1281,7 +1281,7 @@ describe('Proposal A+ Shell components', () => {
     navigate('/runtime/addons')
     // The top bar first renders while the session check is still probing.
     await act(async () => {
-      render(h(TopBar, {}), container)
+      render(h(TopBar, {}), { container })
     })
     const epoch = sessionEpoch.value
     await act(async () => {
@@ -1310,7 +1310,7 @@ describe('Proposal A+ Shell components', () => {
     navigate('/runtime/quotas')
 
     await act(async () => {
-      render(h(TopBar, {}), container)
+      render(h(TopBar, {}), { container })
     })
 
     // Desktop .ap-subtabs hidden; mobile .ap-mobile-subtabs exposes every Runtime L1 sub-tab
@@ -1354,7 +1354,7 @@ describe('Proposal A+ Shell components', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(hitlJson({ version: '0.83.0' }))
     window.innerWidth = 1440
     await act(async () => {
-      render(h(App, {}), container)
+      render(h(App, {}), { container })
     })
 
     const shell = container.querySelector('.ap-shell') as HTMLElement
@@ -1386,7 +1386,7 @@ describe('Proposal A+ Shell components', () => {
     recordIncident({ source: 'system', severity: 'warn', summary: 'Test incident' })
 
     await act(async () => {
-      render(h('div', {}, h(TopBar, {}), h(MobileNav, {})), container)
+      render(h('div', {}, h(TopBar, {}), h(MobileNav, {})), { container })
     })
 
     const lockedMembers = container.querySelector('[data-subtab="members"]') as HTMLAnchorElement
@@ -1406,7 +1406,7 @@ describe('Proposal A+ Shell components', () => {
     viewportWidth.value = 1280
     navigate('/account/profile')
     await act(async () => {
-      render(h('div', {}, h(NavRail, {}), h(TopBar, {})), container)
+      render(h('div', {}, h(NavRail, {}), h(TopBar, {})), { container })
     })
     const playerPulse = container.querySelector('[data-nav-id="pulse"]') as HTMLAnchorElement
     const playerInfra = container.querySelector('[data-nav-id="infra"]') as HTMLAnchorElement
@@ -1427,13 +1427,13 @@ describe('Proposal A+ Shell components', () => {
     authSession.value = { kind: 'probing' }
     navigate('/account/profile')
     await act(async () => {
-      render(h(TopBar, {}), container)
+      render(h(TopBar, {}), { container })
     })
     expect(container.querySelectorAll('[data-subtab]').length).toBe(0)
 
     authSession.value = makeSignedOutSession(AUTH_METHODS)
     await act(async () => {
-      render(h(TopBar, {}), container)
+      render(h(TopBar, {}), { container })
     })
     expect(container.querySelectorAll('[data-subtab]').length).toBe(0)
 
@@ -1450,14 +1450,14 @@ describe('Proposal A+ Shell components', () => {
 
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     await act(async () => {
-      render(h(TopBar, {}), container)
+      render(h(TopBar, {}), { container })
     })
     expect(container.querySelectorAll('[data-subtab]').length).toBeGreaterThan(0)
   })
   it('CommandPalette exposes aria-activedescendant tracking the selected option id across ArrowDown', async () => {
     commandPaletteOpen.value = true
     await act(async () => {
-      render(h(CommandPalette, {}), container)
+      render(h(CommandPalette, {}), { container })
     })
     const input = container.querySelector('.ap-cmdk-input') as HTMLInputElement
     const dialog = container.querySelector('.ap-cmdk-dialog') as HTMLElement
@@ -1491,7 +1491,7 @@ describe('Proposal A+ Shell components', () => {
     pendingApprovals.value = [baseApproval]
 
     await act(async () => {
-      render(h(FastApprovalStrip, {}), container)
+      render(h(FastApprovalStrip, {}), { container })
     })
     expect(container.querySelector('.tla')?.getAttribute('data-locked')).toBe('false')
 
@@ -1518,7 +1518,7 @@ describe('Proposal A+ Shell components', () => {
     authSession.value = makeSignedOutSession({ google: false, github: false, local_operator: true })
 
     await act(async () => {
-      render(h(TopBar, {}), container)
+      render(h(TopBar, {}), { container })
     })
     const trigger = container.querySelector('[data-testid="account-workspace-switcher"]') as HTMLButtonElement
     await act(async () => {
@@ -1597,7 +1597,7 @@ describe('Proposal A+ Shell components', () => {
     resetShellStateForTests()
     navigate('/work/inbox')
     await act(async () => {
-      render(h(App, {}), container)
+      render(h(App, {}), { container })
     })
     authSession.value = makeSignedInSession({
       accountId: 'u-worker',
@@ -1646,11 +1646,11 @@ describe('Proposal A+ Shell components', () => {
     vi.useFakeTimers()
     try {
       await act(async () => {
-        render(h(ShellToastHost, {}), container)
+        render(h(ShellToastHost, {}), { container })
       })
       const toastId = pushShellToast('설정 저장 완료', 'success', 4000)
       await act(async () => {
-        render(h(ShellToastHost, {}), container)
+        render(h(ShellToastHost, {}), { container })
       })
 
       const toastEl = container.querySelector<HTMLElement>(`[data-toast-id="${toastId}"]`)
@@ -1700,7 +1700,7 @@ describe('Proposal A+ Shell components', () => {
       // Standalone hover pause/resume also holds past 4s and dismisses after mouseLeave
       const hoverId = pushShellToast('저장소 동기화 완료', 'success', 4000)
       await act(async () => {
-        render(h(ShellToastHost, {}), container)
+        render(h(ShellToastHost, {}), { container })
       })
       const hoverEl = container.querySelector<HTMLElement>(`[data-toast-id="${hoverId}"]`)!
       await act(async () => {
@@ -1733,7 +1733,7 @@ describe('Proposal A+ Shell components', () => {
       }
 
       await act(async () => {
-        render(h('div', {}, h(TopBar, {}), h(QueueContextOverlayBody, {})), container)
+        render(h('div', {}, h(TopBar, {}), h(QueueContextOverlayBody, {})), { container })
       })
       await new Promise((r) => setTimeout(r, 20))
       expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/shell'))).toBe(false)
@@ -1744,7 +1744,7 @@ describe('Proposal A+ Shell components', () => {
       // CommandPalette useMemo must recompute when signed_in role changes
       commandPaletteOpen.value = true
       await act(async () => {
-        render(h(CommandPalette, {}), container)
+        render(h(CommandPalette, {}), { container })
       })
       const input = container.querySelector<HTMLInputElement>('input')!
       await act(async () => {
@@ -1754,7 +1754,7 @@ describe('Proposal A+ Shell components', () => {
 
       authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
       await act(async () => {
-        render(h(CommandPalette, {}), container)
+        render(h(CommandPalette, {}), { container })
       })
       expect(container.textContent).toContain('Toggle Queue & Context Quick-Peek')
     } finally {
@@ -1840,7 +1840,7 @@ describe('Proposal A+ Shell components', () => {
 
     async function openProvenancePopover(): Promise<HTMLButtonElement> {
       await act(async () => {
-        render(h(TopBar, {}), container)
+        render(h(TopBar, {}), { container })
       })
       const provBtn = container.querySelector('[data-testid="provenance-pill"]') as HTMLButtonElement
       await act(async () => {
@@ -2159,7 +2159,7 @@ describe('Proposal A+ Shell components', () => {
         const session = await readUnavailableSession()
         expect(session.kind).toBe('unavailable')
 
-        await act(async () => { render(h(TopBar, {}), container) })
+        await act(async () => { render(h(TopBar, {}), { container }) })
         const provBtn = container.querySelector('[data-testid="provenance-pill"]') as HTMLButtonElement
         await act(async () => { fireEvent.click(provBtn) })
         await act(async () => {
@@ -2362,7 +2362,7 @@ describe('Proposal A+ Shell components', () => {
 
     try {
       await act(async () => {
-        render(h(TopBar, {}), container)
+        render(h(TopBar, {}), { container })
         void startObserverStream()
       })
       await waitFor(() => expect(observerConnected.value).toBe(true))

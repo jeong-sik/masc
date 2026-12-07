@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import type { ComponentChildren } from 'preact'
+import { html } from '../../lib/html'
+import type { ReactNode } from 'react'
 import type { PromptSource } from './prompts-wire'
 
 export type ChipTone = 'neutral' | 'info' | 'ok' | 'warn' | 'bad' | 'brass'
@@ -21,10 +21,10 @@ function toneStyle(tone: ChipTone): Record<string, string> {
   }
 }
 
-export function Chip(props: { readonly tone: ChipTone; readonly children: ComponentChildren; readonly title?: string }) {
+export function Chip(props: { readonly tone: ChipTone; readonly children: ReactNode; readonly title?: string }) {
   return html`
     <span
-      class="mono"
+      className="mono"
       title=${props.title}
       style=${{
         ...toneStyle(props.tone),

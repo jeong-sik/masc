@@ -18,7 +18,7 @@ import { isStringArray } from '../../lib/type-guards'
  *   all milli parsers distinguish absent (`"없음"`) from zero (`"0.000"`).
  */
 
-import type { ComponentChildren } from 'preact'
+import type { ReactNode } from 'react'
 import { decodeGoalProof } from '../../api/goal-proof'
 import { parseStoredHandoff, type StoredHandoff } from '../../store-normalizers'
 import type {
@@ -41,7 +41,7 @@ export interface WorkspaceInspectPayload {
   subtitle?: string
   kind: string
   data?: unknown
-  render?: () => ComponentChildren
+  render?: () => ReactNode
 }
 
 export interface WorkspaceViewProps {

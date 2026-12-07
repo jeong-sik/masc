@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
-import { html } from 'htm/preact'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { html } from '../../lib/html'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, currentSessionEpoch, registerWorkspaceTargets } from '../../core/auth'
 import { setObserverSseInstanceId } from '../../core/observer'
@@ -10,7 +10,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { MachineSpectator, machineKey, machineStreamSources, type MachineStreamSource } from './machine-spectator'
 
 vi.mock('../../core/observer', async () => {
-  const { signal } = await import('@preact/signals')
+  const { signal } = await import('@preact/signals-react')
   const observerSseInstanceId = signal<string | null>(null)
   return {
     observerSseInstanceId,

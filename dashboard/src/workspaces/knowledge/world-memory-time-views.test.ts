@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/preact'
-import { html } from 'htm/preact'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { html } from '../../lib/html'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WorldMemoryChronicleEvent, WorldMemoryChronology } from './world-memory-chronology-model'
 import { WorldMemoryKeeperLanes, WorldMemoryTimeSlices, type WorldMemoryKeeperLanePosition, type WorldMemoryTimeSlicePosition } from './world-memory-time-views'

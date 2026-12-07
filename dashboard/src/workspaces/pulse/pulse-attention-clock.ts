@@ -11,7 +11,7 @@
 // built is true only against that moment's clock, and Pulse has no single
 // such moment: one source's answer redraws the queue before the rest arrive.
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { formatApprovalExpiry, formatRelativeAge } from './pulse-model'
 import type { PulseAttentionItem } from './types'
@@ -60,13 +60,13 @@ export function AttentionClock({
   const { ageSec, expiresInSec } = attentionTimesAt(item, nowSecondsSignal.value)
   return html`
     <span
-      class="pulse-pill"
+      className="pulse-pill"
       data-testid="pulse-attn-age"
       title=${ageTitle}
       aria-label=${ageTitle ? `${formatRelativeAge(ageSec)} (${ageTitle})` : undefined}
     >${formatRelativeAge(ageSec)}</span>
     ${expiresInSec !== null && html`
-      <span class="pulse-pill" data-testid="pulse-attn-expiry" data-tone=${expiresInSec > 0 ? 'warn' : 'bad'}>
+      <span className="pulse-pill" data-testid="pulse-attn-expiry" data-tone=${expiresInSec > 0 ? 'warn' : 'bad'}>
         ${formatApprovalExpiry(expiresInSec)}
       </span>
     `}

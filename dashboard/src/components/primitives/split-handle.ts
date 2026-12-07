@@ -10,11 +10,18 @@
  *   `Enter` / double-click to reset to default.
  */
 
-import { html } from 'htm/preact'
-import type { Signal } from '@preact/signals'
-import { useCallback, useEffect, useRef } from 'preact/hooks'
+import { html } from '../../lib/html'
+import type { Signal } from '@preact/signals-react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  type PointerEvent as ReactPointerEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import { tCommon } from '../../lib/copy'
 import { persistentSignal } from '../../lib/persisted-ui-signal'
+import { isImeComposing } from '../../lib/keyboard'
 
 export type SplitOrientation = 'vertical' | 'horizontal'
 
@@ -144,7 +151,7 @@ export function SplitHandle(props: SplitHandleProps) {
     [min, max, defaultSize, targetRef, cssVar, onChange],
   )
 
-  const handlePointerDown = useCallback((event: PointerEvent) => {
+  const handlePointerDown = useCallback((event: ReactPointerEvent) => {
     if (event.button !== 0) return
     event.preventDefault()
 
@@ -208,8 +215,8 @@ export function SplitHandle(props: SplitHandleProps) {
   }, [])
 
   const handleKeyDown = useCallback(
-    (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+    (event: ReactKeyboardEvent) => {
+      if (event.defaultPrevented || isImeComposing(event)) return
       const step = event.shiftKey ? KEYBOARD_SHIFT_STEP_PX : KEYBOARD_STEP_PX
       const dir = reverse ? -1 : 1
 
@@ -274,13 +281,13 @@ export function SplitHandle(props: SplitHandleProps) {
       data-orientation=${orientation}
       data-split-id=${id}
       data-testid=${testId ?? `split-handle-${id}`}
-      class=${`split-handle ${className ?? ''}`.trim()}
+      className=${`split-handle ${className ?? ''}`.trim()}
       title=${`${label} (${tCommon('splitHandleHint')})`}
       onPointerDown=${handlePointerDown}
       onKeyDown=${handleKeyDown}
-      onDblClick=${handleDoubleClick}
+      onDoubleClick=${handleDoubleClick}
     >
-      <span class="split-handle-grip" aria-hidden="true" />
+      <span className="split-handle-grip" aria-hidden="true" />
     </div>
   `
 }

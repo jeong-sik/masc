@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { h, render } from 'preact'
-import { act, fireEvent, waitFor, within } from '@testing-library/preact'
+import { h } from './lib/html'
+import { render, act, fireEvent, waitFor, within } from '@testing-library/react'
 import { observerHeaders } from '../fixtures/observer/headers'
 import { App, RECONNECT_EVERY_MS, shouldBootstrapCommandPaletteShortcut } from './app'
 import { authSession, registerWorkspaceTargets, resetAuthStateForTests, selectWorkspace } from './core/auth'
@@ -40,7 +40,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     vi.restoreAllMocks()
   })
@@ -66,7 +66,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     })
 
     await act(async () => {
-      render(h(App, {}), container)
+      render(h(App, {}), { container })
     })
 
     await waitFor(() => {
@@ -114,10 +114,10 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
         })
       }
       if (url === '/api/v1/keepers/tool-approvals') return jsonResponse({ pending: [] })
-      if (url === '/api/v1/keepers/asks') return jsonResponse({ asks: [] })
+      if (url === '/api/v1/keepers/asks?include_resolved=false') return jsonResponse({ asks: [] })
       if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
-      if (url === '/api/v1/dashboard/planning') return jsonResponse({ goals: [] })
-      if (url === '/api/v1/verification/requests') return jsonResponse({ requests: [] })
+      if (url === '/api/v1/dashboard/planning?view=work') return jsonResponse({ goals: [] })
+      if (url === '/api/v1/verification/requests?view=awaiting') return jsonResponse({ requests: [] })
       return jsonResponse({ ok: true })
     })
 
@@ -125,7 +125,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     resetRouterForTests('/infra/sandboxes')
 
     await act(async () => {
-      render(h(App, {}), container)
+      render(h(App, {}), { container })
     })
 
     await waitFor(() => {
@@ -169,10 +169,10 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
           })
         }
         if (url === '/api/v1/keepers/tool-approvals') return jsonResponse({ pending: [] })
-        if (url === '/api/v1/keepers/asks') return jsonResponse({ asks: [] })
+        if (url === '/api/v1/keepers/asks?include_resolved=false') return jsonResponse({ asks: [] })
         if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
-        if (url === '/api/v1/dashboard/planning') return jsonResponse({ goals: [] })
-        if (url === '/api/v1/verification/requests') return jsonResponse({ requests: [] })
+        if (url === '/api/v1/dashboard/planning?view=work') return jsonResponse({ goals: [] })
+        if (url === '/api/v1/verification/requests?view=awaiting') return jsonResponse({ requests: [] })
         return jsonResponse({ ok: true })
       })
 
@@ -180,7 +180,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       resetRouterForTests('/runtime/prompts')
 
       await act(async () => {
-        render(h(App, {}), container)
+        render(h(App, {}), { container })
       })
 
       await waitFor(() => {
@@ -228,7 +228,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     resetRouterForTests('/pulse')
 
     await act(async () => {
-      render(h(App, {}), container)
+      render(h(App, {}), { container })
     })
 
     await waitFor(() => {
@@ -281,7 +281,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     window.innerWidth = 1440
 
     await act(async () => {
-      render(h(App, {}), container)
+      render(h(App, {}), { container })
     })
     await waitFor(() => {
       expect(authSession.value.kind).toBe('signed_in')
@@ -325,7 +325,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ version: '0.81.0' }))
     window.innerWidth = 375
     await act(async () => {
-      render(h(App, {}), container)
+      render(h(App, {}), { container })
     })
     expect(container.querySelector('.ap-shell')?.getAttribute('data-mobile')).toBe('true')
     expect(container.querySelector('[data-testid="mobile-nav-bar"]')).not.toBeNull()
@@ -362,7 +362,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     })
 
     await act(async () => {
-      render(h(App, {}), container)
+      render(h(App, {}), { container })
     })
     expect(currentRoute.value.workspace).toBe('pulse')
     navigate('/work/goals')
@@ -377,7 +377,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     resetRouterForTests('/account')
 
     await act(async () => {
-      render(h(App, {}), container)
+      render(h(App, {}), { container })
     })
 
     const alert = await within(container).findByRole('alert')
@@ -421,20 +421,20 @@ describe('workspaces/registry preloadWorkspace', () => {
     document.body.appendChild(container)
     try {
       const KnowledgeComp = getWorkspaceComponent('knowledge')
-      const { Suspense } = await import('preact/compat')
+      const { Suspense } = await import('react')
       await act(async () => {
         render(h(Suspense, { fallback: null }, h(KnowledgeComp, {
           subroute: '',
           onNavigate: () => {},
           onInspect: () => {},
-        })), container)
+        })), { container })
       })
       await waitFor(() => {
         expect(container.querySelector('[data-testid="dummy-knowledge"]')).not.toBeNull()
       })
       expect(load).toHaveBeenCalledTimes(2)
     } finally {
-      render(null, container)
+      render(null, { container })
       container.remove()
     }
   })
@@ -449,20 +449,20 @@ describe('workspaces/registry preloadWorkspace', () => {
     document.body.appendChild(container)
     try {
       const KeepersComp = getWorkspaceComponent('keepers')
-      const { Suspense } = await import('preact/compat')
+      const { Suspense } = await import('react')
       await act(async () => {
         render(h(Suspense, { fallback: null }, h(KeepersComp, {
           subroute: '',
           onNavigate: () => {},
           onInspect: () => {},
-        })), container)
+        })), { container })
       })
       await waitFor(() => {
         expect(container.querySelector('[data-testid="dummy-keepers"]')).not.toBeNull()
       })
       expect(load).toHaveBeenCalledTimes(1)
     } finally {
-      render(null, container)
+      render(null, { container })
       container.remove()
     }
   })
@@ -504,12 +504,12 @@ describe('the gate while the server cannot be reached', () => {
       if (url === '/api/v1/auth/session' || url === '/auth/session') return jsonResponse({ authenticated: false }, 401)
       return jsonResponse({ error: 'unexpected' }, 500)
     })
-    await act(async () => { render(h(App, {}), container) })
+    await act(async () => { render(h(App, {}), { container }) })
     await passTime(0)
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     vi.useRealTimers()
     vi.restoreAllMocks()
@@ -519,7 +519,8 @@ describe('the gate while the server cannot be reached', () => {
     let finishBeta!: (response: Response) => void
     const betaReadiness = new Promise<Response>((resolve) => { finishBeta = resolve })
     const readReadiness = vi.fn(async (url: string) => {
-      if (url === '/ws/beta/health/ready') return betaReadiness
+      // A copy for each read: the gate reads readiness again once the session is asked for, and a body is read once.
+      if (url === '/ws/beta/health/ready') return (await betaReadiness).clone()
       return jsonResponse({ ready: false, step: 'starting_executors' }, 503)
     })
     answerReadiness = readReadiness

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
-import { html } from 'htm/preact'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { html } from '../../lib/html'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { UnifiedDiffView, parseUnifiedDiffRows } from './unified-diff'
 

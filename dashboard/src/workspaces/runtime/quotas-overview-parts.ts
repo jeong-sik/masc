@@ -4,8 +4,8 @@
  * beside a chart.
  */
 
-import { html } from 'htm/preact'
-import type { ComponentChildren, VNode } from 'preact'
+import { html } from '../../lib/html'
+import type { ReactNode, ReactElement } from 'react'
 import { OPERATOR_ACCOUNTS_ADMIN_ONLY } from './operator-accounts-read'
 
 /** A read the overview shows, or why it cannot. */
@@ -16,16 +16,16 @@ export type OverviewRead<T> =
   | { readonly kind: 'failed'; readonly message: string }
   | { readonly kind: 'unread'; readonly text: string }
 
-export function readNotice<T>(read: Exclude<OverviewRead<T>, { kind: 'ready' }>): VNode {
+export function readNotice<T>(read: Exclude<OverviewRead<T>, { kind: 'ready' }>): ReactElement {
   switch (read.kind) {
     case 'admin_only':
-      return html`<p class="qo-note" role="status" data-testid="quota-accounts-admin-only">${OPERATOR_ACCOUNTS_ADMIN_ONLY}</p>`
+      return html`<p className="qo-note" role="status" data-testid="quota-accounts-admin-only">${OPERATOR_ACCOUNTS_ADMIN_ONLY}</p>`
     case 'loading':
-      return html`<p class="qo-note">불러오는 중…</p>`
+      return html`<p className="qo-note">불러오는 중…</p>`
     case 'failed':
-      return html`<p class="qo-note qo-note-failed" role="alert">${read.message}</p>`
+      return html`<p className="qo-note qo-note-failed" role="alert">${read.message}</p>`
     case 'unread':
-      return html`<p class="qo-note">${read.text}</p>`
+      return html`<p className="qo-note">${read.text}</p>`
   }
 }
 
@@ -34,7 +34,7 @@ export function TableToggle(props: { readonly open: boolean; readonly onToggle: 
   return html`
     <button
       type="button"
-      class="qo-table-toggle"
+      className="qo-table-toggle"
       aria-expanded=${props.open}
       data-testid=${props.testId}
       onClick=${props.onToggle}
@@ -44,15 +44,15 @@ export function TableToggle(props: { readonly open: boolean; readonly onToggle: 
 
 export function Section(props: {
   readonly title: string
-  readonly aside?: ComponentChildren
+  readonly aside?: ReactNode
   readonly testId: string
-  readonly children: ComponentChildren
+  readonly children: ReactNode
 }) {
   return html`
-    <section class="qo-section" data-testid=${props.testId} aria-label=${props.title}>
-      <header class="qo-head">
+    <section className="qo-section" data-testid=${props.testId} aria-label=${props.title}>
+      <header className="qo-head">
         <h4>${props.title}</h4>
-        ${props.aside !== undefined && props.aside !== false && html`<div class="qo-aside">${props.aside}</div>`}
+        ${props.aside !== undefined && props.aside !== false && html`<div className="qo-aside">${props.aside}</div>`}
       </header>
       ${props.children}
     </section>

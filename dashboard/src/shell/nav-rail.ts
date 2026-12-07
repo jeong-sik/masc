@@ -10,8 +10,12 @@
  *   (locked for `player`) without firing speculative 403 fetches.
  */
 
-import { html } from 'htm/preact'
-import type { VNode } from 'preact'
+import { html } from '../lib/html'
+import type {
+  ReactElement,
+  MouseEvent as ReactMouseEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import { authSession, canAccessMemberWorkspace } from '../core/auth'
 import { focusNavigationControl } from '../lib/keyboard'
 import {
@@ -45,7 +49,7 @@ function renderNavItem(
   badgeText: string | null,
   badgeLabel: string | null,
   locked: boolean,
-): VNode {
+): ReactElement {
   const isActive = activeWorkspace === item.id
   const badge = item.id === 'work' ? badgeText : null
   const lockReason = item.access === 'admin' ? '관리자 전용' : '멤버 전용'
@@ -62,7 +66,7 @@ function renderNavItem(
     <a
       key=${item.id}
       href=${`#${item.defaultPath}`}
-      class=${`ap-rail-item${isActive ? ' is-active' : ''}${locked ? ' is-locked' : ''}`}
+      className=${`ap-rail-item${isActive ? ' is-active' : ''}${locked ? ' is-locked' : ''}`}
       aria-current=${isActive ? 'page' : undefined}
       aria-label=${tooltip}
       title=${tooltip}
@@ -74,38 +78,38 @@ function renderNavItem(
       onFocus=${() => {
         if (!locked && canAccessMemberWorkspace(authSession.peek())) preloadWorkspace(item.id)
       }}
-      onClick=${(event: MouseEvent) => {
+      onClick=${(event: ReactMouseEvent) => {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
         event.preventDefault()
         navigate(item.defaultPath)
       }}
     >
-      <span class="ap-rail-icon">
+      <span className="ap-rail-icon">
         <${ShellIcon} name=${iconForWorkspace(item.id)} size=${16} />
       </span>
       ${expanded && html`
-        <span class="ap-rail-label">${item.label}</span>
+        <span className="ap-rail-label">${item.label}</span>
       `}
       ${locked && html`
-        <span class="ap-rail-lock" aria-label=${lockReason} title=${lockReason}>
+        <span className="ap-rail-lock" aria-label=${lockReason} title=${lockReason}>
           <${ShellIcon} name="lock" size=${12} />
         </span>
       `}
       ${!locked && badge !== null && html`
         <span
-          class="ap-rail-badge tnum"
+          className="ap-rail-badge tnum"
           aria-label=${badgeLabel ?? undefined}
           title=${badgeLabel ?? undefined}
         >${badge}</span>
       `}
       ${expanded && !locked && badge === null && item.shortcut && html`
-        <kbd class="ap-rail-kbd">${item.shortcut}</kbd>
+        <kbd className="ap-rail-kbd">${item.shortcut}</kbd>
       `}
     </a>
   `
 }
 
-export function NavRail(): VNode {
+export function NavRail(): ReactElement {
   const expanded = railExpanded.value
   const route = currentRoute.value
   const session = authSession.value
@@ -118,27 +122,27 @@ export function NavRail(): VNode {
 
   return html`
     <nav
-      class="ap-rail"
+      className="ap-rail"
       aria-label="주 탐색"
       data-expanded=${expanded ? 'true' : 'false'}
     >
-      <div class="ap-rail-brand">
+      <div className="ap-rail-brand">
         <a
           href="#/pulse"
-          class="ap-brand-link"
+          className="ap-brand-link"
           aria-label="MASC 홈 (Pulse)"
-          onClick=${(event: MouseEvent) => {
+          onClick=${(event: ReactMouseEvent) => {
             if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
             event.preventDefault()
             navigate(ROUTE.pulse)
           }}
         >
-          <span class="ap-brand-mark" aria-hidden="true">M</span>
-          ${expanded && html`<span class="ap-brand-name">MASC</span>`}
+          <span className="ap-brand-mark" aria-hidden="true">M</span>
+          ${expanded && html`<span className="ap-brand-name">MASC</span>`}
         </a>
         <button
           type="button"
-          class="ap-rail-toggle"
+          className="ap-rail-toggle"
           aria-label=${expanded ? '사이드바 접기 [b]' : '사이드바 펼치기 [b]'}
           aria-expanded=${expanded ? 'true' : 'false'}
           title=${expanded ? '사이드바 접기 [b]' : '사이드바 펼치기 [b]'}
@@ -149,11 +153,11 @@ export function NavRail(): VNode {
       </div>
 
       <div
-        class="ap-rail-trunks"
+        className="ap-rail-trunks"
         role="group"
         aria-label="워크스페이스"
         aria-keyshortcuts="ArrowUp ArrowDown Home End"
-        onKeyDown=${(event: KeyboardEvent) => focusNavigationControl(event, 'a[data-nav-id]', 'vertical')}
+        onKeyDown=${(event: ReactKeyboardEvent) => focusNavigationControl(event, 'a[data-nav-id]', 'vertical')}
       >
         ${TRUNK_NAV.map((item) =>
           renderNavItem(
@@ -167,7 +171,7 @@ export function NavRail(): VNode {
         )}
       </div>
 
-      <div class="ap-rail-footer" role="group" aria-label="시스템">
+      <div className="ap-rail-footer" role="group" aria-label="시스템">
         ${FOOTER_NAV.map((item) =>
           renderNavItem(
             item,

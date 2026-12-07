@@ -8,10 +8,15 @@
  * - Adapts cleanly to `<768px` mobile as a 1-line compact triage banner (`<=2` taps).
  */
 
-import { html } from 'htm/preact'
+import { html } from '../lib/html'
+import {
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import { isEditableTarget } from '../lib/keyboard'
-import type { VNode } from 'preact'
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 import {
   activeWorkspaceId,
   authSession,
@@ -42,7 +47,7 @@ import {
 } from './shell-state'
 import { ROUTE, entityPath } from '../routes/paths'
 
-export function FastApprovalStrip(): VNode | null {
+export function FastApprovalStrip(): ReactElement | null {
   const session = authSession.value
   const canApproveTools = canAccessAdmin(session)
   const approvals = pendingApprovals.value
@@ -62,7 +67,8 @@ export function FastApprovalStrip(): VNode | null {
   const displayed = visibleInboxAsk.value
   const headAsk = asks.find(ask => displayed?.epoch !== inboxEpoch || displayed.askId !== ask.askId) ?? null
   const inboxPath = !headApproval && headAsk ? entityPath(ROUTE.workInbox, headAsk.askId) : ROUTE.workInbox
-  const openInbox = useCallback((event: Event) => {
+  // Called for a click React hands over and for a key the window listener below hears.
+  const openInbox = useCallback((event: Pick<Event, 'preventDefault'>) => {
     if (sessionEpoch.peek() !== inboxEpoch) return
     event.preventDefault()
     navigate(inboxPath)
@@ -179,23 +185,23 @@ export function FastApprovalStrip(): VNode | null {
       .join(' · ')
     return html`
       <section
-        class=${`ap-fast-strip ap-fast-strip--ask${mobile ? ' is-mobile' : ''}`}
+        className=${`ap-fast-strip ap-fast-strip--ask${mobile ? ' is-mobile' : ''}`}
         role="status"
         aria-label="HITL 대기열 일부 미확인"
         data-testid="fast-approval-strip"
         data-hitl-unchecked="true"
       >
-        <div class="ap-fast-row">
-          <div class="ap-fast-summary">
-            <span class="ap-fast-pill">HITL · ${countTag}</span>
-            <span class="ap-fast-question">
+        <div className="ap-fast-row">
+          <div className="ap-fast-summary">
+            <span className="ap-fast-pill">HITL · ${countTag}</span>
+            <span className="ap-fast-question">
               미확인 소스: ${detailText}
             </span>
           </div>
-          <div class="ap-fast-actions">
+          <div className="ap-fast-actions">
             <button
               type="button"
-              class="btn-ghost ap-fast-btn"
+              className="btn-ghost ap-fast-btn"
               onClick=${() => toggleQueueContextOverlay()}
             >
               Quick-Peek
@@ -210,7 +216,7 @@ export function FastApprovalStrip(): VNode | null {
     const busy = submittingId === headApproval.approvalId
     return html`
       <section
-        class=${`ap-fast-strip${mobile ? ' is-mobile' : ''}`}
+        className=${`ap-fast-strip${mobile ? ' is-mobile' : ''}`}
         role="region"
         aria-label="긴급 도구 승인 대기"
         data-testid="fast-approval-strip"
@@ -232,42 +238,42 @@ export function FastApprovalStrip(): VNode | null {
           }}
         >
           ${(lockState: TargetLockState) => html`
-            <div class="ap-fast-row">
-              <div class="ap-fast-summary">
-                <span class="ap-fast-pill">APPROVAL · ${countTag}</span>
-                <strong class="ap-fast-keeper">${headApproval.keeper}</strong>
-                <code class="ap-fast-tool">${headApproval.tool || headApproval.toolCallId}</code>
+            <div className="ap-fast-row">
+              <div className="ap-fast-summary">
+                <span className="ap-fast-pill">APPROVAL · ${countTag}</span>
+                <strong className="ap-fast-keeper">${headApproval.keeper}</strong>
+                <code className="ap-fast-tool">${headApproval.tool || headApproval.toolCallId}</code>
                 ${!mobile && headApproval.question && html`
-                  <span class="ap-fast-question">${headApproval.question}</span>
+                  <span className="ap-fast-question">${headApproval.question}</span>
                 `}
               </div>
-              <div class="ap-fast-actions">
+              <div className="ap-fast-actions">
                 ${canApproveTools
                   ? html`
                       <button
                         type="button"
-                        class="btn-primary ap-fast-btn"
+                        className="btn-primary ap-fast-btn"
                         disabled=${lockState.locked || busy}
                         onClick=${() => submitDecision(headApproval, 'approve')}
                       >
-                        승인 <kbd class="ap-kbd">Y</kbd>
+                        승인 <kbd className="ap-kbd">Y</kbd>
                       </button>
                       <button
                         type="button"
-                        class="btn-ghost ap-fast-btn ap-fast-deny"
+                        className="btn-ghost ap-fast-btn ap-fast-deny"
                         disabled=${lockState.locked || busy}
                         onClick=${() => submitDecision(headApproval, 'deny')}
                       >
-                        거절 <kbd class="ap-kbd">N</kbd>
+                        거절 <kbd className="ap-kbd">N</kbd>
                       </button>
                     `
-                  : html`<span class="ap-fast-question" data-testid="fast-approval-admin-locked">관리자 전용</span>`}
+                  : html`<span className="ap-fast-question" data-testid="fast-approval-admin-locked">관리자 전용</span>`}
                 <button
                   type="button"
-                  class="btn-ghost ap-fast-btn"
+                  className="btn-ghost ap-fast-btn"
                   onClick=${() => navigate(ROUTE.workInbox)}
                 >
-                  Inbox <kbd class="ap-kbd">J</kbd>
+                  Inbox <kbd className="ap-kbd">J</kbd>
                 </button>
               </div>
             </div>
@@ -280,24 +286,24 @@ export function FastApprovalStrip(): VNode | null {
   if (headAsk) {
     return html`
       <section
-        class=${`ap-fast-strip ap-fast-strip--ask${mobile ? ' is-mobile' : ''}`}
+        className=${`ap-fast-strip ap-fast-strip--ask${mobile ? ' is-mobile' : ''}`}
         role="region"
         aria-label="Keeper 질문 대기"
         data-testid="fast-approval-strip"
       >
-        <div class="ap-fast-row">
-          <div class="ap-fast-summary">
-            <span class="ap-fast-pill">ASK · ${countTag}</span>
-            <strong class="ap-fast-keeper">${headAsk.keeper}</strong>
-            <span class="ap-fast-question">${headAsk.prompt}</span>
+        <div className="ap-fast-row">
+          <div className="ap-fast-summary">
+            <span className="ap-fast-pill">ASK · ${countTag}</span>
+            <strong className="ap-fast-keeper">${headAsk.keeper}</strong>
+            <span className="ap-fast-question">${headAsk.prompt}</span>
           </div>
-          <div class="ap-fast-actions">
+          <div className="ap-fast-actions">
             <button
               type="button"
-              class="btn-primary ap-fast-btn"
+              className="btn-primary ap-fast-btn"
               onClick=${openInbox}
             >
-              답변하기 <kbd class="ap-kbd">J</kbd>
+              답변하기 <kbd className="ap-kbd">J</kbd>
             </button>
           </div>
         </div>
@@ -308,24 +314,24 @@ export function FastApprovalStrip(): VNode | null {
   if (headGate) {
     return html`
       <section
-        class=${`ap-fast-strip${mobile ? ' is-mobile' : ''}`}
+        className=${`ap-fast-strip${mobile ? ' is-mobile' : ''}`}
         role="region"
         aria-label="Channel Gate 승인 대기"
         data-testid="fast-approval-strip"
       >
-        <div class="ap-fast-row">
-          <div class="ap-fast-summary">
-            <span class="ap-fast-pill">GATE · ${countTag}</span>
-            <strong class="ap-fast-keeper">${headGate.keeper}</strong>
-            <code class="ap-fast-tool">${headGate.toolName}</code>
+        <div className="ap-fast-row">
+          <div className="ap-fast-summary">
+            <span className="ap-fast-pill">GATE · ${countTag}</span>
+            <strong className="ap-fast-keeper">${headGate.keeper}</strong>
+            <code className="ap-fast-tool">${headGate.toolName}</code>
           </div>
-          <div class="ap-fast-actions">
+          <div className="ap-fast-actions">
             <button
               type="button"
-              class="btn-primary ap-fast-btn"
+              className="btn-primary ap-fast-btn"
               onClick=${() => navigate(ROUTE.workInbox)}
             >
-              Inbox <kbd class="ap-kbd">J</kbd>
+              Inbox <kbd className="ap-kbd">J</kbd>
             </button>
           </div>
         </div>
@@ -335,24 +341,24 @@ export function FastApprovalStrip(): VNode | null {
 
   return html`
     <section
-      class=${`ap-fast-strip ap-fast-strip--ask${mobile ? ' is-mobile' : ''}`}
+      className=${`ap-fast-strip ap-fast-strip--ask${mobile ? ' is-mobile' : ''}`}
       role="region"
       aria-label="Goal 완료 확인 대기"
       data-testid="fast-approval-strip"
     >
-      <div class="ap-fast-row">
-        <div class="ap-fast-summary">
-          <span class="ap-fast-pill">GOAL CONFIRM · ${countTag}</span>
-          <strong class="ap-fast-keeper">${headGoalConfirm!.goalId}</strong>
-          <span class="ap-fast-question">${headGoalConfirm!.title}</span>
+      <div className="ap-fast-row">
+        <div className="ap-fast-summary">
+          <span className="ap-fast-pill">GOAL CONFIRM · ${countTag}</span>
+          <strong className="ap-fast-keeper">${headGoalConfirm!.goalId}</strong>
+          <span className="ap-fast-question">${headGoalConfirm!.title}</span>
         </div>
-        <div class="ap-fast-actions">
+        <div className="ap-fast-actions">
           <button
             type="button"
-            class="btn-primary ap-fast-btn"
+            className="btn-primary ap-fast-btn"
             onClick=${() => navigate(ROUTE.workInbox)}
           >
-            Inbox <kbd class="ap-kbd">J</kbd>
+            Inbox <kbd className="ap-kbd">J</kbd>
           </button>
         </div>
       </div>

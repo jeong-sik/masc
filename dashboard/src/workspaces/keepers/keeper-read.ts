@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { useCallback, useEffect, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useState } from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import type { ApiError } from '../../core/transport'
 import { createManagedAsyncResource } from '../../lib/async-state'
@@ -59,22 +59,22 @@ export function KeeperReadNotice({ label, read }: {
   if (read.loading) {
     if (previous) {
       return html`
-        <div class="kp-pill" data-tone="info" role="status" style=${{ alignSelf: 'flex-start' }}>
+        <div className="kp-pill" data-tone="info" role="status" style=${{ alignSelf: 'flex-start' }}>
           <${InlineSpinner} size="xs" /> ${label} 불러오는 중… · 마지막 조회 표시 중
         </div>`
     }
     return html`
-      <div class="kp-empty" role="status">
+      <div className="kp-empty" role="status">
         <${InlineSpinner} size="xs" /> ${label} 불러오는 중…
       </div>`
   }
   if (read.error !== null) return html`
-    <div class="kp-lifecycle-bar">
-      <span class="ap-error" role="alert">
+    <div className="kp-lifecycle-bar">
+      <span className="ap-error" role="alert">
         ${label} 조회 실패 · ${read.error}${previous ? ' · 마지막 조회 표시 중' : ''}
       </span>
-      <button type="button" class="btn-ghost" onClick=${() => void read.refresh()}>${label} 다시 읽기</button>
+      <button type="button" className="btn-ghost" onClick=${() => void read.refresh()}>${label} 다시 읽기</button>
     </div>`
-  if (!read.received) return html`<div class="kp-empty">${label} 조회 대기</div>`
+  if (!read.received) return html`<div className="kp-empty">${label} 조회 대기</div>`
   return null
 }

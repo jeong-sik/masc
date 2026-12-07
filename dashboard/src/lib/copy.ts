@@ -9,7 +9,7 @@
  *   `Prompt_block_id` labels.
  */
 
-import { signal } from '@preact/signals'
+import { signal } from '@preact/signals-react'
 
 export type UiLang = 'ko' | 'en'
 

@@ -2,9 +2,9 @@
 // jsdom: DOMPurify fails its smoke test under happy-dom and the renderer then
 // escapes the whole body, so no link would reach the DOM.
 
-import { html } from 'htm/preact'
-import { render } from 'preact'
-import { act } from 'preact/test-utils'
+import { Fragment, useLayoutEffect } from 'react'
+import { html } from '../../lib/html'
+import { render, act } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -15,6 +15,12 @@ vi.mock('./rich-code-preview', () => ({ enhanceRichCode }))
 
 import { MarkdownContent, type LinkRewrite } from './markdown-renderer'
 
+/** Runs `read` in the layout phase of each commit. */
+function AtLayout({ read }: { read: () => void }): null {
+  useLayoutEffect(read)
+  return null
+}
+
 describe('MarkdownContent linkRewrites', () => {
   const text = 'See [B](page-b.md).\n\n```mermaid\ngraph TD; A-->B\n```'
   const rewrites = (): ReadonlyMap<string, LinkRewrite> =>
@@ -24,32 +30,38 @@ describe('MarkdownContent linkRewrites', () => {
     const container = document.createElement('div')
     const link = () => container.querySelector('a')
 
-    // Inside act, layout effects run with render and after-paint effects
-    // wait for the scope to end, so the href read there is the painted one.
+    // A layout effect placed after the content runs in the same commit as the
+    // content's own layout effects and before any after-paint effect, so what
+    // it reads is what the first paint shows.
     let paintedHref: string | null | undefined
-    act(() => {
-      render(html`<${MarkdownContent} text=${text} document linkRewrites=${rewrites()} />`, container)
+    let enhancedBeforePaint = -1
+    const beforePaint = () => {
       paintedHref = link()?.getAttribute('href')
-      expect(enhanceRichCode).not.toHaveBeenCalled()
-    })
+      enhancedBeforePaint = enhanceRichCode.mock.calls.length
+    }
+    const show = (linkRewrites?: ReadonlyMap<string, LinkRewrite>) => render(html`
+      <${Fragment}>
+        <${MarkdownContent} text=${text} document linkRewrites=${linkRewrites} />
+        <${AtLayout} read=${beforePaint} />
+      <//>
+    `, { container })
+
+    show(rewrites())
     expect(paintedHref).toBe('#/knowledge/wiki/page-b')
+    expect(enhancedBeforePaint).toBe(0)
     expect(link()?.hasAttribute('target')).toBe(false)
     expect(link()?.getAttribute('title')).toBe('The second page')
     expect(enhanceRichCode).toHaveBeenCalledTimes(1)
 
-    act(() => {
-      render(html`<${MarkdownContent} text=${text} document linkRewrites=${rewrites()} />`, container)
-    })
+    show(rewrites())
     expect(enhanceRichCode).toHaveBeenCalledTimes(1)
-    expect(link()?.getAttribute('href')).toBe('#/knowledge/wiki/page-b')
+    expect(paintedHref).toBe('#/knowledge/wiki/page-b')
 
-    act(() => {
-      render(html`<${MarkdownContent} text=${text} document />`, container)
-    })
-    expect(link()?.getAttribute('href')).toBe('page-b.md')
+    show()
+    expect(paintedHref).toBe('page-b.md')
     expect(link()?.getAttribute('target')).toBe('_blank')
     expect(link()?.hasAttribute('title')).toBe(false)
-    render(null, container)
+    render(null, { container })
   })
 })
 
@@ -68,7 +80,7 @@ it('hydrates standalone external links through the member session and restores t
   authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-preview' })
   const text = `[Guide](${source}#login)\n\nSome [inline context](https://example.org/inline).`
   try {
-    act(() => { render(html`<${MarkdownContent} text=${text} document />`, container) })
+    act(() => { render(html`<${MarkdownContent} text=${text} document />`, { container }) })
     const card = () => container.querySelector('a.masc-link-preview')
     await vi.waitFor(() => expect(card()).not.toBeNull())
     expect(card()?.getAttribute('href')).toBe(`${source}#login`)
@@ -83,7 +95,7 @@ it('hydrates standalone external links through the member session and restores t
     expect(container.querySelector('a')?.textContent).toBe('Guide')
     expect(fetchMock).toHaveBeenCalledTimes(1)
   } finally {
-    act(() => { render(null, container) })
+    act(() => { render(null, { container }) })
     resetAuthStateForTests()
     vi.unstubAllGlobals()
   }

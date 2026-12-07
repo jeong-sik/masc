@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import type { ProviderInputMessageOrigin, ProviderInputPart, ProviderInputSnapshot, ReplyProviderInputPart } from '../../api/dashboard-provider-input'
 import { fetchKeeperProviderInputPartApi, fetchKeeperReplyEvidencePartApi } from './keepers-api'
 import { KeeperInputPartContent } from './keeper-input-part-content'
@@ -19,12 +19,12 @@ export const RUNTIME_CONTEXT_LABELS: Record<Exclude<ProviderInputMessageOrigin, 
 }
 
 function PartReadStatus({ state, onRead }: { readonly state: PartText | undefined; readonly onRead: () => void }) {
-  if (state?.kind === 'loading') return html`<p class="kpt-note" role="status">불러오는 중…</p>`
+  if (state?.kind === 'loading') return html`<p className="kpt-note" role="status">불러오는 중…</p>`
   if (state?.kind !== 'failed') return null
   return html`
-    <div class="ap-error" role="alert">
+    <div className="ap-error" role="alert">
       읽지 못했어요: ${state.why}
-      <button class="btn-ghost" type="button" onClick=${onRead}>다시 시도</button>
+      <button className="btn-ghost" type="button" onClick=${onRead}>다시 시도</button>
     </div>
   `
 }
@@ -32,8 +32,8 @@ function PartReadStatus({ state, onRead }: { readonly state: PartText | undefine
 function RawSystemContext({ state, onRead }: { readonly state: PartText | undefined; readonly onRead: () => void }) {
   const [open, setOpen] = useState(false)
   return html`
-    <div class="kpt-input-readable">
-      <details class="kpt-input-original" onToggle=${(event: Event) => {
+    <div className="kpt-input-readable">
+      <details className="kpt-input-original" onToggle=${(event: SyntheticEvent) => {
         const isOpen = (event.currentTarget as HTMLDetailsElement).open
         setOpen(isOpen)
         if (isOpen) onRead()
@@ -41,7 +41,7 @@ function RawSystemContext({ state, onRead }: { readonly state: PartText | undefi
         <summary>전체 시스템 컨텍스트</summary>
         ${open && html`
           <${PartReadStatus} state=${state} onRead=${onRead} />
-          ${state?.kind === 'text' && html`<pre class="mono kpt-pre">${state.text}</pre>`}
+          ${state?.kind === 'text' && html`<pre className="mono kpt-pre">${state.text}</pre>`}
         `}
       </details>
     </div>
@@ -91,23 +91,23 @@ function WireMessagePlacement({ row, index, onOpenInput, onOpenRow }: {
   readonly onOpenRow?: (rowNumber: number, partIndex: number) => void
 }) {
   return html`
-    <div class="kpt-wire-placement">
+    <div className="kpt-wire-placement">
       <p>직렬화 위치</p>
       ${row === undefined ? html`<span>이 요청의 위치 기록 없음</span>`
         : row === null ? html`<span>요청 메시지에 포함되지 않음</span>`
         : html`
-          <div class="kpt-wire-row">
+          <div className="kpt-wire-row">
             ${onOpenRow ? html`
-              <button type="button" class="kp-reply-evidence-position tnum"
+              <button type="button" className="kp-reply-evidence-position tnum"
                 onClick=${() => onOpenRow(row.number, index)}>요청 메시지 ${String(row.number).padStart(2, '0')}에서 보기</button>
-            ` : html`<span class="kpt-wire-row-number tnum">요청 메시지 ${String(row.number).padStart(2, '0')}</span>`}
+            ` : html`<span className="kpt-wire-row-number tnum">요청 메시지 ${String(row.number).padStart(2, '0')}</span>`}
             ${row.parts.length === 1 ? html`<span>이 입력만 포함</span>` : html`
-              <span class="kpt-wire-row-sources">
+              <span className="kpt-wire-row-sources">
                 <span>다른 입력과 합쳐짐</span>
                 ${row.parts.filter((part) => part.index !== index).map((part) => {
                   const label = `입력 ${String(part.index + 1).padStart(2, '0')}`
                   return html`
-                    <button type="button" key=${part.index} class="kp-reply-evidence-position tnum"
+                    <button type="button" key=${part.index} className="kp-reply-evidence-position tnum"
                       aria-label=${`${label} · ${providerInputPartLabel(part)} 열기`}
                       onClick=${() => onOpenInput(part.index)}>${label}</button>
                   `
@@ -174,7 +174,7 @@ export function KeeperProviderInputParts({
   }
 
   return html`
-    <ol class="kpt-provider-parts" role="list" aria-label="저장된 입력 순서">
+    <ol className="kpt-provider-parts" role="list" aria-label="저장된 입력 순서">
       ${snapshot.parts.map((part) => {
         const state = texts.get(part.index)
         const includesAutomaticMemory = automaticMemory?.partIndex === part.index
@@ -187,7 +187,7 @@ export function KeeperProviderInputParts({
             <details
               data-testid="keeper-prompt-part"
               data-provider-part-index=${showReplyEvidence ? part.index : undefined}
-              onToggle=${(event: Event) => {
+              onToggle=${(event: SyntheticEvent) => {
                 const open = (event.currentTarget as HTMLDetailsElement).open
                 if (capturedReply) {
                   setOpenPartIndices((current) => {
@@ -201,30 +201,30 @@ export function KeeperProviderInputParts({
                 if (open && !includesAutomaticWorld) readPart()
               }}
             >
-              <summary ref=${part.index === focusedIndex ? focusedSummary : undefined} class="kpt-provider-part-summary">
-                <span class="tnum kpt-provider-part-index" aria-hidden="true">${String(part.index + 1).padStart(2, '0')}</span>
-                <span class="kpt-provider-part-label">
+              <summary ref=${part.index === focusedIndex ? focusedSummary : undefined} className="kpt-provider-part-summary">
+                <span className="tnum kpt-provider-part-index" aria-hidden="true">${String(part.index + 1).padStart(2, '0')}</span>
+                <span className="kpt-provider-part-label">
                   ${includesAutomaticWorld ? '월드 메모리가 포함된 시스템 컨텍스트'
                     : includesAutomaticMemory ? '자동 기억이 포함된 컨텍스트' : providerInputPartLabel(part)}
                   ${includesAutomaticWorld && html`
-                    <span class="kpt-provider-part-memory tnum">${automaticWorld.facts.length}개</span>
+                    <span className="kpt-provider-part-memory tnum">${automaticWorld.facts.length}개</span>
                   `}
                   ${includesAutomaticMemory && html`
-                    <span class="kpt-provider-part-memory tnum">${automaticMemory.facts.length}개 · 스냅샷 버전 ${automaticMemory.snapshotRevision}</span>
+                    <span className="kpt-provider-part-memory tnum">${automaticMemory.facts.length}개 · 스냅샷 버전 ${automaticMemory.snapshotRevision}</span>
                   `}
                   ${!includesAutomaticMemory && !includesAutomaticWorld && part.kind === 'message'
                     && part.origin !== undefined && part.origin !== 'conversation' && html`
-                      <span class="kpt-provider-part-memory">보관 역할 ${part.role}</span>
+                      <span className="kpt-provider-part-memory">보관 역할 ${part.role}</span>
                     `}
                 </span>
-                <span class="tnum kpt-provider-part-size">${part.bytes.toLocaleString('en-US')} B</span>
+                <span className="tnum kpt-provider-part-size">${part.bytes.toLocaleString('en-US')} B</span>
               </summary>
               ${openReply && replyId !== undefined && onOpenInput && part.kind === 'message' && html`
                 <${WireMessagePlacement} row=${wireRows === undefined ? undefined : wireRows.get(part.index) ?? null}
                   index=${part.index} onOpenInput=${onOpenInput} onOpenRow=${onOpenWireRow} />
               `}
               ${openReply && !messageOmitted && (includesAutomaticWorld || includesAutomaticMemory) && onOpenMemory && html`
-                <button type="button" class="kp-reply-evidence-position" onClick=${() => onOpenMemory(part.index)}>
+                <button type="button" className="kp-reply-evidence-position" onClick=${() => onOpenMemory(part.index)}>
                   <span aria-hidden="true">↖</span>
                   ${includesAutomaticWorld ? '답변 당시 월드 메모리 보기' : '자동 기억 형성 보기'}
                 </button>

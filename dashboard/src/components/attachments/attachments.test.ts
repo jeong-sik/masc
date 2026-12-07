@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
-import { html } from 'htm/preact'
-import { useState } from 'preact/hooks'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { html } from '../../lib/html'
+import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   decodeAttachmentRef,
@@ -76,6 +76,13 @@ afterEach(() => {
   clearWorkspaceMediaCache()
   vi.unstubAllGlobals()
   resetAuthStateForTests()
+})
+
+/** The lightbox is a tree of its own, drawn in the microtask after the click that opens it. */
+const lightboxDialog = (): Promise<HTMLElement> => waitFor(() => {
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')
+  expect(dialog).not.toBeNull()
+  return dialog!
 })
 
 describe('attachment validation & boundary decoders', () => {
@@ -442,8 +449,7 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
 
     // Open lightbox modal
     fireEvent.click(view.getByRole('button', { name: '브라우저 캡처 크게 보기' }))
-    const dialog = document.querySelector('[role="dialog"][aria-modal="true"]')
-    expect(dialog).not.toBeNull()
+    const dialog = await lightboxDialog()
     expect(dialog?.textContent).toContain('1280×720')
     expect(dialog?.textContent).toContain('image/png')
     expect(dialog?.textContent).toContain('도구 캡처')
@@ -609,8 +615,7 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     })
 
     fireEvent.click(view.getByRole('button', { name: 'capture.mp4 크게 보기' }))
-    const dialog = document.querySelector('[role="dialog"][aria-modal="true"]')
-    expect(dialog).not.toBeNull()
+    const dialog = await lightboxDialog()
     expect(dialog?.querySelector('video')).not.toBeNull()
   })
 
@@ -667,7 +672,7 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     // 1. Lightbox image download failure surfaces alert inside preview modal
     await view.findByRole('img', { name: 'screenshot.png' })
     fireEvent.click(view.getByRole('button', { name: 'screenshot.png 크게 보기' }))
-    const dialog = document.querySelector('[role="dialog"][aria-modal="true"]') as HTMLElement
+    const dialog = await lightboxDialog()
     expect(dialog).not.toBeNull()
     const lightboxDownloadBtn = Array.from(dialog.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === '다운로드',

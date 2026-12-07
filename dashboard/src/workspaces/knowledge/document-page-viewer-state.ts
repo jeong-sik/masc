@@ -6,11 +6,9 @@
  * The attachment gallery also loads that module to show preview cards.
  */
 
-import { signal } from '@preact/signals'
-import { html } from 'htm/preact'
-import type { VNode } from 'preact'
-import { lazy, Suspense } from 'preact/compat'
-import { useEffect } from 'preact/hooks'
+import { signal } from '@preact/signals-react'
+import { html, lazy } from '../../lib/html'
+import { type ReactElement, Suspense, useEffect } from 'react'
 import type { AttachmentRef } from '../../api/attachments'
 import { sessionEpoch } from '../../core/auth'
 
@@ -32,7 +30,7 @@ export function DocumentPageViewerHost({
   fetchImpl,
 }: {
   readonly fetchImpl?: typeof fetch
-} = {}): VNode | null {
+} = {}): ReactElement | null {
   const current = activeDocumentViewer.value
   useEffect(() => {
     let lastEpoch = sessionEpoch.peek()

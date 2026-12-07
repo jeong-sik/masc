@@ -1,10 +1,9 @@
-import { html } from 'htm/preact'
-import type { VNode } from 'preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type ReactElement, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { enumerateMicrophones, startMicLevelProbe } from '../../lib/microphone'
 import { resetMicrophonePrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 
-export function MicrophonePrefsPanel(): VNode {
+export function MicrophonePrefsPanel(): ReactElement {
   const prefs = userPrefs.value
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
   const [deviceError, setDeviceError] = useState<string | null>(null)
@@ -65,18 +64,18 @@ export function MicrophonePrefsPanel(): VNode {
 
   return html`
     <section
-      class="wka-card up-panel"
+      className="wka-card up-panel"
       data-testid="settings-microphone-prefs-panel"
       aria-label="마이크 설정"
     >
-      <div class="up-header">
-        <div class="up-header-meta">
-          <h3 class="up-title">마이크 설정</h3>
-          <p class="up-subtitle">입력 장치와 음성 처리를 선택하고 마이크 입력 레벨을 확인합니다.</p>
+      <div className="up-header">
+        <div className="up-header-meta">
+          <h3 className="up-title">마이크 설정</h3>
+          <p className="up-subtitle">입력 장치와 음성 처리를 선택하고 마이크 입력 레벨을 확인합니다.</p>
         </div>
         <button
           type="button"
-          class="btn-ghost"
+          className="btn-ghost"
           data-testid="mic-reset-btn"
           onClick=${() => resetMicrophonePrefs()}
         >
@@ -84,12 +83,12 @@ export function MicrophonePrefsPanel(): VNode {
         </button>
       </div>
 
-      <div class="up-section">
-        <div class="up-section-title">
+      <div className="up-section">
+        <div className="up-section-title">
           <span>입력 장치 및 테스트</span>
           <button
             type="button"
-            class="btn-ghost"
+            className="btn-ghost"
             disabled=${refreshingDevices}
             onClick=${() => { void refreshDevices() }}
           >
@@ -97,13 +96,13 @@ export function MicrophonePrefsPanel(): VNode {
           </button>
         </div>
 
-        <label class="up-device-row">
-          <span class="up-toggle-label">입력 장치 (Microphone)</span>
+        <label className="up-device-row">
+          <span className="up-toggle-label">입력 장치 (Microphone)</span>
           <select
-            class="up-select"
+            className="up-select"
             aria-label="마이크 입력 장치"
             value=${prefs.inputDeviceId}
-            onChange=${(e: Event) => {
+            onChange=${(e: SyntheticEvent) => {
               updateUserPrefs({ inputDeviceId: (e.currentTarget as HTMLSelectElement).value })
             }}
           >
@@ -118,84 +117,84 @@ export function MicrophonePrefsPanel(): VNode {
         </label>
 
         ${deviceError && html`
-          <div class="ap-inline-alert ap-inline-alert--warn" role="alert">
+          <div className="ap-inline-alert ap-inline-alert--warn" role="alert">
             장치 목록 조회 오류: ${deviceError}
           </div>
         `}
 
-        <div class="up-toggle-row">
-          <div class="up-vu-wrap">
+        <div className="up-toggle-row">
+          <div className="up-vu-wrap">
             <button
               type="button"
-              class=${micTesting ? 'btn-primary' : 'btn-ghost'}
+              className=${micTesting ? 'btn-primary' : 'btn-ghost'}
               data-testid="mic-test-btn"
               onClick=${() => { void handleToggleMicTest() }}
             >
               ${micTesting ? '마이크 테스트 중지' : '마이크 테스트 시작'}
             </button>
             <div
-              class="up-vu-meter"
+              className="up-vu-meter"
               role="meter"
               aria-label="마이크 입력 레벨"
               aria-valuemin="0"
               aria-valuemax="100"
               aria-valuenow=${Math.round(micLevel * 100)}
             >
-              <div class="up-vu-bar" style=${{ width: `${Math.round(micLevel * 100)}%` }} />
+              <div className="up-vu-bar" style=${{ width: `${Math.round(micLevel * 100)}%` }} />
             </div>
-            <span class="mono up-vu-pct">
+            <span className="mono up-vu-pct">
               ${Math.round(micLevel * 100)}%
             </span>
           </div>
         </div>
 
         ${micError && html`
-          <div class="ap-inline-alert ap-inline-alert--warn" role="alert">
+          <div className="ap-inline-alert ap-inline-alert--warn" role="alert">
             ${micError}
           </div>
         `}
 
-        <div class="up-toggle-list">
-          <label class="up-toggle-row">
-            <span class="up-toggle-info">
-              <span class="up-toggle-label">소음 억제 (Noise Suppression)</span>
-              <span class="up-toggle-hint">WebRTC 배경 잡음 필터링</span>
+        <div className="up-toggle-list">
+          <label className="up-toggle-row">
+            <span className="up-toggle-info">
+              <span className="up-toggle-label">소음 억제 (Noise Suppression)</span>
+              <span className="up-toggle-hint">WebRTC 배경 잡음 필터링</span>
             </span>
             <input
               type="checkbox"
               aria-label="소음 억제"
               checked=${prefs.noiseSuppression}
-              onChange=${(e: Event) => {
+              onChange=${(e: SyntheticEvent) => {
                 updateUserPrefs({ noiseSuppression: (e.currentTarget as HTMLInputElement).checked })
               }}
             />
           </label>
 
-          <label class="up-toggle-row">
-            <span class="up-toggle-info">
-              <span class="up-toggle-label">에코 제거 (Echo Cancellation)</span>
-              <span class="up-toggle-hint">스피커 출력이 마이크로 되돌아오는 현상 억제</span>
+          <label className="up-toggle-row">
+            <span className="up-toggle-info">
+              <span className="up-toggle-label">에코 제거 (Echo Cancellation)</span>
+              <span className="up-toggle-hint">스피커 출력이 마이크로 되돌아오는 현상 억제</span>
             </span>
             <input
               type="checkbox"
               aria-label="에코 제거"
               checked=${prefs.echoCancellation}
-              onChange=${(e: Event) => {
+              onChange=${(e: SyntheticEvent) => {
                 updateUserPrefs({ echoCancellation: (e.currentTarget as HTMLInputElement).checked })
               }}
             />
           </label>
 
-          <label class="up-toggle-row">
-            <span class="up-toggle-info">
-              <span class="up-toggle-label">자동 게인 제어 (Auto Gain Control)</span>
-              <span class="up-toggle-hint">마이크 입력 음량을 일정하게 자동 보정</span>
+          <label className="up-toggle-row">
+            <span className="up-toggle-info">
+              <span className="up-toggle-label">자동 게인 제어 (Auto Gain Control)</span>
+              <span className="up-toggle-hint">마이크 입력 음량을 일정하게 자동 보정</span>
             </span>
             <input
               type="checkbox"
               aria-label="자동 게인 제어"
               checked=${prefs.autoGainControl}
-              onChange=${(e: Event) => {
+              onChange=${(e: SyntheticEvent) => {
                 updateUserPrefs({ autoGainControl: (e.currentTarget as HTMLInputElement).checked })
               }}
             />

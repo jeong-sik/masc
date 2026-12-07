@@ -1,5 +1,5 @@
 /**
- * Shared Preact hook for authenticated inline Markdown image & document upload
+ * Shared hook for authenticated inline Markdown image & document upload
  * authoring across live Dashboard Markdown editors (`WikiTab`, `ArtifactsTab`, `TasksTab`).
  *
  * Delegates binary transport directly to `uploadAttachment` (`POST /api/v1/attachments`),
@@ -9,8 +9,17 @@
  * pre-validation, and synchronous `draftKey`/`disabled` abort fences.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import type { RefObject } from 'preact'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+  type DragEvent as ReactDragEvent,
+  type ClipboardEvent as ReactClipboardEvent,
+  type SyntheticEvent,
+} from 'react'
 import { uploadAttachment, type AttachmentRef } from '../api/attachments'
 import {
   DEFAULT_MAX_ATTACHMENT_BYTES,
@@ -78,12 +87,12 @@ export interface UseWorkspaceMediaComposerOptions {
   readonly disabled?: boolean
   readonly acceptDocuments?: boolean
   readonly onUploadedAttachment?: (att: AttachmentRef, file: File) => void | Promise<void>
-  readonly textareaRef?: RefObject<HTMLTextAreaElement>
+  readonly textareaRef?: RefObject<HTMLTextAreaElement | null>
 }
 
 export interface WorkspaceMediaComposerController {
-  readonly textareaRef: RefObject<HTMLTextAreaElement>
-  readonly fileInputRef: RefObject<HTMLInputElement>
+  readonly textareaRef: RefObject<HTMLTextAreaElement | null>
+  readonly fileInputRef: RefObject<HTMLInputElement | null>
   readonly dragActive: boolean
   readonly uploadProgress: WorkspaceMediaUploadProgress | null
   readonly uploadQueue: readonly UploadQueueItem[]
@@ -93,12 +102,12 @@ export interface WorkspaceMediaComposerController {
   readonly insertSnippet: (snippet: string) => void
   readonly replaceRange: (start: number, end: number, replacement: string) => void
   readonly handleUploadFiles: (files: readonly File[]) => Promise<void>
-  readonly handlePaste: (event: ClipboardEvent) => void
-  readonly handleDragEnter: (event: DragEvent) => void
-  readonly handleDragOver: (event: DragEvent) => void
+  readonly handlePaste: (event: ReactClipboardEvent) => void
+  readonly handleDragEnter: (event: ReactDragEvent) => void
+  readonly handleDragOver: (event: ReactDragEvent) => void
   readonly handleDragLeave: () => void
-  readonly handleDrop: (event: DragEvent) => void
-  readonly handleFileInputChange: (event: Event) => void
+  readonly handleDrop: (event: ReactDragEvent) => void
+  readonly handleFileInputChange: (event: SyntheticEvent) => void
   readonly openFilePicker: () => void
   readonly cancelUpload: () => void
   readonly retryFailedUploads: () => Promise<void>
@@ -325,10 +334,15 @@ export function useWorkspaceMediaComposer({
   const insertSnippet = useCallback((snippet: string) => {
     const el = textareaRef.current
     const currentText = valueRef.current
-    const start = el && typeof document !== 'undefined' && document.activeElement === el
+    // The textarea knows where the caret is while it has focus, except between an
+    // insert and the render that shows it: until then the textarea still holds the
+    // text and caret from before, and the place that insert left is the one to use.
+    const caretInTextarea = el && typeof document !== 'undefined' && document.activeElement === el
+      && pendingCursorRef.current === null
+    const start = caretInTextarea
       ? (el.selectionStart ?? currentText.length)
       : Math.min(selectionRef.current.start, currentText.length)
-    const end = el && typeof document !== 'undefined' && document.activeElement === el
+    const end = caretInTextarea
       ? (el.selectionEnd ?? currentText.length)
       : Math.min(selectionRef.current.end, currentText.length)
     const { value: nextText, cursor: nextCursor } = insertTextAtSelection(currentText, start, end, snippet)
@@ -481,7 +495,7 @@ export function useWorkspaceMediaComposer({
     setUploadError(null)
   }, [])
 
-  const handlePaste = useCallback((event: ClipboardEvent) => {
+  const handlePaste = useCallback((event: ReactClipboardEvent) => {
     if (disabledRef.current) return
     const files = extractInlineUploadFiles(event.clipboardData, { imagesOnly: !acceptDocumentsRef.current })
     if (files.length === 0) return
@@ -489,14 +503,14 @@ export function useWorkspaceMediaComposer({
     void handleUploadFiles(files)
   }, [handleUploadFiles])
 
-  const handleDragEnter = useCallback((event: DragEvent) => {
+  const handleDragEnter = useCallback((event: ReactDragEvent) => {
     if (disabledRef.current || !dataTransferHasFiles(event.dataTransfer)) return
     event.preventDefault()
     dragDepthRef.current += 1
     setDragActive(true)
   }, [])
 
-  const handleDragOver = useCallback((event: DragEvent) => {
+  const handleDragOver = useCallback((event: ReactDragEvent) => {
     if (disabledRef.current || !dataTransferHasFiles(event.dataTransfer)) return
     event.preventDefault()
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
@@ -510,7 +524,7 @@ export function useWorkspaceMediaComposer({
     }
   }, [])
 
-  const handleDrop = useCallback((event: DragEvent) => {
+  const handleDrop = useCallback((event: ReactDragEvent) => {
     dragDepthRef.current = 0
     setDragActive(false)
     if (disabledRef.current) return
@@ -520,7 +534,7 @@ export function useWorkspaceMediaComposer({
     void handleUploadFiles(files)
   }, [handleUploadFiles])
 
-  const handleFileInputChange = useCallback((event: Event) => {
+  const handleFileInputChange = useCallback((event: SyntheticEvent) => {
     const input = event.target as HTMLInputElement
     const picked = input.files ? Array.from(input.files) : []
     input.value = ''

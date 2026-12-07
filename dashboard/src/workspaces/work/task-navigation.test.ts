@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { act, cleanup, render, waitFor } from '@testing-library/preact'
-import { h } from 'preact'
+import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { h } from '../../lib/html'
 import { afterEach, expect, it, vi } from 'vitest'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'

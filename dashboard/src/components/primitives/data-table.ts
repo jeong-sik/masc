@@ -1,5 +1,5 @@
 /**
- * Virtualized `@tanstack/preact-table` v9 data grid primitive.
+ * Virtualized `@tanstack/react-table` v9 data grid primitive.
  *
  * - Right-aligned `tabular-nums slashed-zero` on numeric columns (`.is-num`).
  * - Honest `Observed<T>` formatting (`"없음"` for absent, `"미보고"` for unreported, `"0"` for zero).
@@ -9,9 +9,16 @@
  * - Columns with a declared `width` keep their place whichever rows are drawn.
  */
 
-import { html } from 'htm/preact'
-import type { ComponentChildren } from 'preact'
-import { useCallback, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import {
+  type ReactNode,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import {
   createColumnHelper,
   createSortedRowModel,
@@ -21,11 +28,12 @@ import {
   tableFeatures,
   useTable,
   type SortingState,
-} from '@tanstack/preact-table'
+} from '@tanstack/react-table'
 import { formatObserved, type Observed } from '../../core/resource-cache'
 import { tCommon } from '../../lib/copy'
 import { EmptyState } from '../common/feedback-state'
 import { useVirtualList } from './virtual-list'
+import { isImeComposing } from '../../lib/keyboard'
 
 export { formatObserved, type Observed }
 
@@ -39,7 +47,7 @@ export interface DataTableColumn<T> {
   readonly id: string
   readonly header: string
   readonly accessor?: (row: T) => unknown
-  readonly cell?: (row: T) => ComponentChildren
+  readonly cell?: (row: T) => ReactNode
   readonly observed?: (row: T) => Observed<unknown>
   readonly formatValue?: (value: unknown) => string
   readonly numeric?: boolean
@@ -115,19 +123,19 @@ function resolveCellTooltip<T>(col: DataTableColumn<T>, row: T): string | undefi
   return text.length > 24 ? text : undefined
 }
 
-function renderCellContent<T>(col: DataTableColumn<T>, row: T): ComponentChildren {
+function renderCellContent<T>(col: DataTableColumn<T>, row: T): ReactNode {
   if (col.cell) return col.cell(row)
   if (col.observed) {
     const obs = col.observed(row)
     const text = formatObserved(obs, col.formatValue)
     if (obs.kind === 'absent' || obs.kind === 'unreported') {
-      return html`<span class="dtable-absent">${text}</span>`
+      return html`<span className="dtable-absent">${text}</span>`
     }
     return text
   }
   const raw = col.accessor ? col.accessor(row) : undefined
   if (raw === undefined || raw === null) {
-    return html`<span class="dtable-absent">${tCommon('empty')}</span>`
+    return html`<span className="dtable-absent">${tCommon('empty')}</span>`
   }
   return col.formatValue ? col.formatValue(raw) : String(raw)
 }
@@ -249,10 +257,10 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     : undefined
 
   return html`
-    <div class=${`dtable-wrap ${props.className ?? ''}`.trim()}>
-      <div ref=${scrollRef} class="dtable-scroll ap-scroll-shadow" style=${scrollStyle}>
-        <table class="dtable" data-sized=${sized ? 'true' : undefined}>
-          ${props.caption && html`<caption class="sr-only">${props.caption}</caption>`}
+    <div className=${`dtable-wrap ${props.className ?? ''}`.trim()}>
+      <div ref=${scrollRef} className="dtable-scroll ap-scroll-shadow" style=${scrollStyle}>
+        <table className="dtable" data-sized=${sized ? 'true' : undefined}>
+          ${props.caption && html`<caption className="sr-only">${props.caption}</caption>`}
           ${sized && html`
             <colgroup>
               ${props.columns.map((col) => html`
@@ -277,7 +285,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
                     <th
                       key=${header.id}
                       scope="col"
-                      class=${meta?.numeric ? 'is-num' : ''}
+                      className=${meta?.numeric ? 'is-num' : ''}
                       aria-sort=${ariaSort}
                       title=${sized ? meta?.header : undefined}
                     >
@@ -285,10 +293,10 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
                         ? html`
                             <button
                               type="button"
-                              class="dtable-sort-btn"
+                              className="dtable-sort-btn"
                               onClick=${header.column.getToggleSortingHandler()}
                             >
-                              <span class="dtable-sort-label">${label}</span>
+                              <span className="dtable-sort-label">${label}</span>
                               <span aria-hidden="true">
                                 ${sorted === 'asc' ? '▲' : sorted === 'desc' ? '▼' : '↕'}
                               </span>
@@ -305,7 +313,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
             ${rows.length === 0
               ? html`
                   <tr>
-                    <td colspan=${Math.max(1, props.columns.length)}>
+                    <td colSpan=${Math.max(1, props.columns.length)}>
                       <${EmptyState} compact message=${props.emptyLabel ?? tCommon('noData')} />
                     </td>
                   </tr>
@@ -313,7 +321,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
               : html`
                   ${topPadding > 0 && html`
                     <tr aria-hidden="true">
-                      <td colspan=${props.columns.length} style=${{ height: `${topPadding}px`, padding: 0, border: 'none' }} />
+                      <td colSpan=${props.columns.length} style=${{ height: `${topPadding}px`, padding: 0, border: 'none' }} />
                     </tr>
                   `}
                   ${visibleRows.map(({ row, vi }) => {
@@ -329,13 +337,13 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
                         data-index=${vi ? vi.index : undefined}
                         data-selected=${isSelected ? 'true' : undefined}
                         tabIndex=${props.onRowClick ? 0 : undefined}
-                        onClick=${props.onRowClick ? (event: MouseEvent) => {
+                        onClick=${props.onRowClick ? (event: ReactMouseEvent) => {
                           if (event.defaultPrevented) return
                           if (isInteractiveDescendant(event.target, event.currentTarget)) return
                           props.onRowClick!(row.original)
                         } : undefined}
-                        onKeyDown=${props.onRowClick ? (event: KeyboardEvent) => {
-                          if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+                        onKeyDown=${props.onRowClick ? (event: ReactKeyboardEvent) => {
+                          if (event.defaultPrevented || isImeComposing(event)) return
                           if (event.key !== 'Enter' && event.key !== ' ') return
                           if (isInteractiveDescendant(event.target, event.currentTarget)) return
                           event.preventDefault()
@@ -348,7 +356,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
                           return html`
                             <td
                               key=${cell.id}
-                              class=${meta?.numeric ? 'is-num' : ''}
+                              className=${meta?.numeric ? 'is-num' : ''}
                               data-label=${meta?.header ?? cell.column.id}
                               title=${cellTitle}
                             >
@@ -363,7 +371,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
                   })}
                   ${bottomPadding > 0 && html`
                     <tr aria-hidden="true">
-                      <td colspan=${props.columns.length} style=${{ height: `${bottomPadding}px`, padding: 0, border: 'none' }} />
+                      <td colSpan=${props.columns.length} style=${{ height: `${bottomPadding}px`, padding: 0, border: 'none' }} />
                     </tr>
                   `}
                 `}

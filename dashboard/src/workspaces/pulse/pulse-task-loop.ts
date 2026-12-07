@@ -6,7 +6,7 @@
 // its own says how many; these rows say how long a submission waited, how
 // often it came back rejected, and what its producer did next.
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
 import { timeWindowDays, type TimeWindow } from '../../core/time-window'
 import { formatObserved, type Observed } from '../../core/resource-cache'
 import { formatDuration } from '../../lib/format-time'
@@ -167,26 +167,26 @@ export function PulseTaskLoopCard(props: {
   const { loop } = props
   const reading = loop.kind === 'value' ? loop.data : null
   return html`
-    <section class="pulse-card" aria-label="검증 루프" data-testid="pulse-task-loop">
-      <div class="pulse-card-head">
-        <h2>검증 루프 <span class="pulse-pill" data-tone="info">${props.win}</span></h2>
-        <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(tasksRouteForFilter('rejected'))}>
+    <section className="pulse-card" aria-label="검증 루프" data-testid="pulse-task-loop">
+      <div className="pulse-card-head">
+        <h2>검증 루프 <span className="pulse-pill" data-tone="info">${props.win}</span></h2>
+        <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(tasksRouteForFilter('rejected'))}>
           반려된 Task →
         </button>
       </div>
       ${loop.kind === 'failed'
-        ? html`<div class="ap-error" role="alert">검증 루프 조회 실패: ${loop.error.message}</div>`
+        ? html`<div className="ap-error" role="alert">검증 루프 조회 실패: ${loop.error.message}</div>`
         : reading === null
-          ? html`<div class="pulse-empty">${formatObserved(loop)}</div>`
+          ? html`<div className="pulse-empty">${formatObserved(loop)}</div>`
           : (() => {
               const unreadableNote = reading.unreadableRows > 0
                 ? `이벤트 ${reading.unreadableRows}줄을 읽지 못해 빠졌습니다.`
                 : null
               if (taskLoopIsEmpty(reading)) {
                 return html`
-                  <div class="pulse-empty" data-testid="pulse-task-loop-empty">판정 기록 없음</div>
+                  <div className="pulse-empty" data-testid="pulse-task-loop-empty">판정 기록 없음</div>
                   ${unreadableNote !== null && html`
-                    <div class="ap-error sev-warn" role="status" data-loop-note data-testid="pulse-task-loop-unreadable">
+                    <div className="ap-error sev-warn" role="status" data-loop-note data-testid="pulse-task-loop-unreadable">
                       ${unreadableNote}
                     </div>
                   `}
@@ -197,35 +197,35 @@ export function PulseTaskLoopCard(props: {
               const detailRows = rows.slice(2)
               const detailNotes = taskLoopNotes(reading).filter((note) => note !== unreadableNote)
               return html`
-                <div class="pulse-kv-grid">
+                <div className="pulse-kv-grid">
                   ${primaryRows.map((row) => html`
-                    <div class="pulse-kv" key=${row.id} data-loop-row=${row.id}>
-                      <span class="pulse-kv-k">${row.label}</span>
-                      <span class="pulse-kv-v">${row.value}</span>
+                    <div className="pulse-kv" key=${row.id} data-loop-row=${row.id}>
+                      <span className="pulse-kv-k">${row.label}</span>
+                      <span className="pulse-kv-v">${row.value}</span>
                     </div>
                   `)}
                 </div>
                 ${unreadableNote !== null && html`
-                  <div class="ap-error sev-warn" role="status" data-loop-note data-testid="pulse-task-loop-unreadable">
+                  <div className="ap-error sev-warn" role="status" data-loop-note data-testid="pulse-task-loop-unreadable">
                     ${unreadableNote}
                   </div>
                 `}
-                <details class="ap-disclosure" data-testid="pulse-task-loop-details">
-                  <summary class="ap-disclosure-trigger">
+                <details className="ap-disclosure" data-testid="pulse-task-loop-details">
+                  <summary className="ap-disclosure-trigger">
                     <span>반려·참고 상세${detailNotes.length > 0 ? ` (${detailNotes.length})` : ''}</span>
                     <span aria-hidden="true">▸</span>
                   </summary>
-                  <div class="ap-disclosure-body">
-                    <div class="pulse-kv-grid">
+                  <div className="ap-disclosure-body">
+                    <div className="pulse-kv-grid">
                       ${detailRows.map((row) => html`
-                        <div class="pulse-kv" key=${row.id} data-loop-row=${row.id}>
-                          <span class="pulse-kv-k">${row.label}</span>
-                          <span class="pulse-kv-v">${row.value}</span>
+                        <div className="pulse-kv" key=${row.id} data-loop-row=${row.id}>
+                          <span className="pulse-kv-k">${row.label}</span>
+                          <span className="pulse-kv-v">${row.value}</span>
                         </div>
                       `)}
                     </div>
                     ${detailNotes.map((note) => html`
-                      <div class="pulse-empty" data-loop-note key=${note}>${note}</div>
+                      <div className="pulse-empty" data-loop-note key=${note}>${note}</div>
                     `)}
                   </div>
                 </details>

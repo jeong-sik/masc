@@ -7,12 +7,12 @@
  * - Secrets (`POST /api/v1/keepers/:k/secrets`) & OAuth Identity Providers (`/api/v1/keepers/oauth/attached-tools`)
  */
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import {
   disconnectKeeperOAuth,
@@ -101,10 +101,10 @@ function renderFieldEditor(field: ConfigFieldSpec, currentText: string, setDraft
     case 'boolean':
       return html`
         <select
-          class="kp-input"
+          className="kp-input"
           aria-label=${field.full_key}
           value=${currentText || 'false'}
-          onChange=${(e: Event) => setDraft((e.currentTarget as HTMLSelectElement).value)}
+          onChange=${(e: SyntheticEvent) => setDraft((e.currentTarget as HTMLSelectElement).value)}
         >
           <option value="true">true</option>
           <option value="false">false</option>
@@ -113,10 +113,10 @@ function renderFieldEditor(field: ConfigFieldSpec, currentText: string, setDraft
     case 'enum':
       return html`
         <select
-          class="kp-input"
+          className="kp-input"
           aria-label=${field.full_key}
           value=${currentText}
-          onChange=${(e: Event) => setDraft((e.currentTarget as HTMLSelectElement).value)}
+          onChange=${(e: SyntheticEvent) => setDraft((e.currentTarget as HTMLSelectElement).value)}
         >
           ${kind.values.map((v) => html`<option key=${v} value=${v}>${v}</option>`)}
         </select>
@@ -124,11 +124,11 @@ function renderFieldEditor(field: ConfigFieldSpec, currentText: string, setDraft
     case 'text':
       return html`
         <textarea
-          class="kp-textarea"
+          className="kp-textarea"
           rows=${TEXT_FIELD_ROWS}
           aria-label=${field.full_key}
           value=${currentText}
-          onInput=${(e: Event) => setDraft((e.currentTarget as HTMLTextAreaElement).value)}
+          onInput=${(e: SyntheticEvent) => setDraft((e.currentTarget as HTMLTextAreaElement).value)}
         />
       `
     case 'integer':
@@ -140,10 +140,10 @@ function renderFieldEditor(field: ConfigFieldSpec, currentText: string, setDraft
       return html`
         <input
           type=${field.secret ? 'password' : 'text'}
-          class="kp-input"
+          className="kp-input"
           aria-label=${field.full_key}
           value=${currentText}
-          onInput=${(e: Event) => setDraft((e.currentTarget as HTMLInputElement).value)}
+          onInput=${(e: SyntheticEvent) => setDraft((e.currentTarget as HTMLInputElement).value)}
         />
       `
     default: {
@@ -156,12 +156,12 @@ function renderFieldEditor(field: ConfigFieldSpec, currentText: string, setDraft
 export function KeeperConfigTab(props: KeeperConfigTabProps) {
   if (isPersonKeeper(props.ownership)) {
     return html`
-      <div class="kp-scroll-pane" data-keeper-tab="config">
-        <section class="kp-card" data-testid="keeper-config-person-notice" role="status">
-          <div class="kp-card-head">
+      <div className="kp-scroll-pane" data-keeper-tab="config">
+        <section className="kp-card" data-testid="keeper-config-person-notice" role="status">
+          <div className="kp-card-head">
             <h3>Config · ${props.keeperName}</h3>
           </div>
-          <p class="kp-roster-sub kp-wrap-text">
+          <p className="kp-roster-sub kp-wrap-text">
             개인 Keeper의 런타임 설정은 소유자가 <strong>My Personal Keepers</strong> 범위에서 관리합니다.
           </p>
         </section>
@@ -170,12 +170,12 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
   }
   if (!isOperatorKeeper(props.ownership)) {
     return html`
-      <div class="kp-scroll-pane" data-keeper-tab="config">
-        <section class="kp-card" data-testid="keeper-config-ownership-unknown" role="status">
-          <div class="kp-card-head">
+      <div className="kp-scroll-pane" data-keeper-tab="config">
+        <section className="kp-card" data-testid="keeper-config-ownership-unknown" role="status">
+          <div className="kp-card-head">
             <h3>Config · ${props.keeperName}</h3>
           </div>
-          <p class="kp-roster-sub kp-wrap-text">
+          <p className="kp-roster-sub kp-wrap-text">
             Keeper 소유권을 확인할 수 없어 설정·시크릿·OAuth 조회 및 변경이 차단되었습니다.
           </p>
         </section>
@@ -464,9 +464,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     html`<${UnifiedDiffView} diffText=${diffText} inline=${true} />`
 
   return html`
-    <div class="kp-scroll-pane" data-keeper-tab="config">
-      <section class="kp-card" aria-label="Schema-Driven Keeper TOML 설정 편집기">
-        <div class="kp-card-head">
+    <div className="kp-scroll-pane" data-keeper-tab="config">
+      <section className="kp-card" aria-label="Schema-Driven Keeper TOML 설정 편집기">
+        <div className="kp-card-head">
           <h3
             title=${schema?.file_sha256 ? `리비전 ${schema.file_sha256.slice(0, 8)} (sha256: ${schema.file_sha256})` : undefined}
             data-revision=${schema?.file_sha256 ? schema.file_sha256.slice(0, 8) : undefined}
@@ -474,8 +474,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             Keeper 설정 (TOML)
           </h3>
           ${!adminLocked && html`
-            <div class="kp-pill-row">
-              <span class="kp-pill" data-tone=${pendingChanges.length > 0 ? 'brass' : 'default'}>
+            <div className="kp-pill-row">
+              <span className="kp-pill" data-tone=${pendingChanges.length > 0 ? 'brass' : 'default'}>
                 변경 ${pendingChanges.length}건
               </span>
               <${RefreshButton} label="스키마 새로고침" onRefresh=${() => loadSchema()} />
@@ -484,31 +484,31 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
         </div>
 
         ${adminLocked && html`
-          <div class="kp-empty" data-testid="keeper-config-admin-locked" role="status">
+          <div className="kp-empty" data-testid="keeper-config-admin-locked" role="status">
             Keeper TOML 설정 스키마 조회 및 변경은 관리자 전용입니다.
           </div>
         `}
 
         ${!adminLocked && casConflict && html`
-          <div class="ap-error" role="alert" data-cas-conflict="true">
+          <div className="ap-error" role="alert" data-cas-conflict="true">
             CAS 충돌 (409 conflict_cas): 다른 변경이 먼저 적용되었습니다. 스키마를 다시 불러온 뒤 적용하세요.
           </div>
         `}
         ${!adminLocked && invalidFieldKeys.length > 0 && html`
-          <div class="ap-error" role="alert">
+          <div className="ap-error" role="alert">
             유효하지 않은 입력 값: ${invalidFieldKeys.join(', ')}
           </div>
         `}
-        ${!adminLocked && configError && !casConflict && html`<div class="ap-error" role="alert">${configError}</div>`}
+        ${!adminLocked && configError && !casConflict && html`<div className="ap-error" role="alert">${configError}</div>`}
 
         ${!adminLocked && schema && html`
-          <div class="kp-tabs" role="tablist" aria-label="설정 카테고리">
+          <div className="kp-tabs" role="tablist" aria-label="설정 카테고리">
             ${schema.categories.map((cat) => html`
               <button
                 key=${cat.id}
                 type="button"
                 role="tab"
-                class="kp-tab"
+                className="kp-tab"
                 aria-selected=${activeCategory?.id === cat.id ? 'true' : 'false'}
                 onClick=${() => setActiveCategoryId(cat.id)}
               >
@@ -523,12 +523,12 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 const currentText = drafts[field.full_key] ?? serializeValue(field.current_value)
                 const capBadge = !field.writable ? derivedCapabilityBadge(field.full_key, field.current_value) : null
                 return html`
-                  <div key=${field.full_key} class="kp-field-row">
+                  <div key=${field.full_key} className="kp-field-row">
                     <div>
-                      <div class="kp-roster-name">
+                      <div className="kp-roster-name">
                         ${field.label ?? field.full_key}
                         ${field.reload_scope !== 'hot_reload' && html`
-                          <span class="kp-pill" data-tone=${field.reload_scope === 'restart_required' ? 'warn' : 'info'}>
+                          <span className="kp-pill" data-tone=${field.reload_scope === 'restart_required' ? 'warn' : 'info'}>
                             ${field.reload_scope}
                           </span>
                         `}
@@ -539,13 +539,13 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                         const meta = field.description
                           ? (showProvenance ? field.provenance : null)
                           : (showProvenance ? `${field.kind.type} · ${field.provenance}` : field.kind.type)
-                        return meta ? html`<div class="kp-roster-sub">${meta}</div>` : null
+                        return meta ? html`<div className="kp-roster-sub">${meta}</div>` : null
                       })()}
                     </div>
                     ${!field.writable
                       ? capBadge
-                        ? html`<span class=${`mono rt-cap-chip${capBadge.gen ? ' rt-cap-chip--gen' : ''}`}>${capBadge.label}</span>`
-                        : html`<span class="kp-pill">읽기 전용 (${serializeValue(field.current_value) || '없음'})</span>`
+                        ? html`<span className=${`mono rt-cap-chip${capBadge.gen ? ' rt-cap-chip--gen' : ''}`}>${capBadge.label}</span>`
+                        : html`<span className="kp-pill">읽기 전용 (${serializeValue(field.current_value) || '없음'})</span>`
                       : renderFieldEditor(field, currentText, (value) => setDrafts({ ...drafts, [field.full_key]: value }))}
                   </div>
                 `
@@ -555,10 +555,10 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
         `}
 
         ${!adminLocked && html`
-          <div class="kp-lifecycle-bar">
+          <div className="kp-lifecycle-bar">
             <button
               type="button"
-              class="btn-ghost"
+              className="btn-ghost"
               disabled=${busy || pendingChanges.length === 0}
               onClick=${() => void runPatch(true)}
             >
@@ -566,7 +566,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             </button>
             <button
               type="button"
-              class="btn-primary"
+              className="btn-primary"
               disabled=${busy || pendingChanges.length === 0}
               onClick=${() => void runPatch(false)}
             >
@@ -577,101 +577,101 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
 
         ${!adminLocked && patchResult && html`
           <div>
-            <div class="kp-pill-row">
+            <div className="kp-pill-row">
               <span
-                class="kp-pill"
+                className="kp-pill"
                 data-tone=${patchResult.applied ? 'ok' : 'info'}
                 data-snapshot-id=${patchResult.snapshot_id ?? undefined}
                 title=${patchResult.snapshot_id ? `snapshot: ${patchResult.snapshot_id}` : undefined}
               >
                 ${patchResult.applied ? '적용 완료' : 'Dry-Run 미리보기'}
               </span>
-              <span class="kp-pill" data-tone=${patchResult.reload_scope === 'restart_required' ? 'warn' : 'brass'}>
+              <span className="kp-pill" data-tone=${patchResult.reload_scope === 'restart_required' ? 'warn' : 'brass'}>
                 reload_scope: ${patchResult.reload_scope}
               </span>
             </div>
             ${patchResult.validation_warnings.map((w, i) => html`
-              <div key=${i} class="ap-error sev-warn">⚠ ${w}</div>
+              <div key=${i} className="ap-error sev-warn">⚠ ${w}</div>
             `)}
-            <pre class="kp-diff">${renderDiffLines(patchResult.unified_diff)}</pre>
+            <pre className="kp-diff">${renderDiffLines(patchResult.unified_diff)}</pre>
           </div>
         `}
       </section>
 
       <!-- Secrets & OAuth Identity Section -->
-      <div class="kp-grid-2">
-        <section class="kp-card" aria-label="Keeper 시크릿 환경변수">
-          <div class="kp-card-head">
+      <div className="kp-grid-2">
+        <section className="kp-card" aria-label="Keeper 시크릿 환경변수">
+          <div className="kp-card-head">
             <h3>Secrets (Write-Only Env)</h3>
           </div>
           ${!canMutateSecrets
             ? html`
-                <div class="kp-empty" data-testid="keeper-secrets-admin-locked" role="status">
+                <div className="kp-empty" data-testid="keeper-secrets-admin-locked" role="status">
                   Keeper 시크릿 환경변수 관리는 관리자 전용입니다.
                 </div>
               `
             : html`
                 <select
-                  class="kp-input"
+                  className="kp-input"
                   aria-label="시크릿 범위"
                   value=${secretScope}
-                  onChange=${(e: Event) => setSecretScope((e.currentTarget as HTMLSelectElement).value as 'keeper' | 'shared')}
+                  onChange=${(e: SyntheticEvent) => setSecretScope((e.currentTarget as HTMLSelectElement).value as 'keeper' | 'shared')}
                 >
                   <option value="keeper">keeper (${keeperName})</option>
                   <option value="shared">shared (workspace)</option>
                 </select>
                 <input
                   type="text"
-                  class="kp-input"
+                  className="kp-input"
                   placeholder="ENV_VAR_NAME"
                   aria-label="시크릿 이름"
                   value=${secretName}
-                  onInput=${(e: Event) => setSecretName((e.currentTarget as HTMLInputElement).value)}
+                  onInput=${(e: SyntheticEvent) => setSecretName((e.currentTarget as HTMLInputElement).value)}
                 />
                 <input
                   type="password"
-                  class="kp-input"
+                  className="kp-input"
                   placeholder="시크릿 값 (저장 후 재표시되지 않음)"
                   aria-label="시크릿 값"
                   value=${secretValue}
-                  onInput=${(e: Event) => setSecretValue((e.currentTarget as HTMLInputElement).value)}
+                  onInput=${(e: SyntheticEvent) => setSecretValue((e.currentTarget as HTMLInputElement).value)}
                 />
-                <div class="kp-lifecycle-bar">
-                  <button type="button" class="btn-primary" onClick=${() => void handleSaveSecret()}>
+                <div className="kp-lifecycle-bar">
+                  <button type="button" className="btn-primary" onClick=${() => void handleSaveSecret()}>
                     시크릿 저장
                   </button>
-                  <button type="button" class="kp-btn-danger" onClick=${() => void handleDeleteSecret()}>
+                  <button type="button" className="kp-btn-danger" onClick=${() => void handleDeleteSecret()}>
                     시크릿 삭제
                   </button>
                 </div>
-                ${secretError && html`<div class="ap-error" role="alert">${secretError}</div>`}
+                ${secretError && html`<div className="ap-error" role="alert">${secretError}</div>`}
               `}
         </section>
 
-        <section class="kp-card" aria-label="OAuth 연결 계정 및 도구">
-          <div class="kp-card-head">
+        <section className="kp-card" aria-label="OAuth 연결 계정 및 도구">
+          <div className="kp-card-head">
             <h3>OAuth Identity & Attached Tools</h3>
           </div>
           ${!canReadOAuth
             ? html`
-                <div class="kp-empty" data-testid="keeper-oauth-admin-locked" role="status">
+                <div className="kp-empty" data-testid="keeper-oauth-admin-locked" role="status">
                   OAuth 연결 계정 및 도구 조회는 워크스페이스 멤버 로그인 후 사용할 수 있습니다.
                 </div>
               `
             : html`
           ${!canMutateOAuth && html`
-            <div class="kp-roster-sub" data-testid="keeper-oauth-admin-locked" role="status">
+            <div className="kp-roster-sub" data-testid="keeper-oauth-admin-locked" role="status">
               OAuth 연결·해제·앱 등록 변경은 관리자 전용입니다 (읽기 전용 보기).
             </div>
           `}
-          ${oauthError && html`<div class="ap-error" role="alert">${oauthError}</div>`}
+          ${oauthError && html`<div className="ap-error" role="alert">${oauthError}</div>`}
           ${canMutateOAuth && activeOAuthFlow && html`
-            <div class="kp-block-card kp-block-card--tool" data-testid="keeper-config-oauth-flow" role="status">
-              <div class="kp-card-head">
+            <div className="kp-block-card kp-block-card--tool" data-testid="keeper-config-oauth-flow" role="status">
+              <div className="kp-card-head">
                 <strong>${activeOAuthFlow.providerLabel} · ${activeOAuthFlow.phase}</strong>
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   onClick=${() => {
                     oauthFlowRef.current?.cancel()
                     setActiveOAuthFlow(null)
@@ -680,11 +680,11 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                   닫기
                 </button>
               </div>
-              <div class="kp-roster-sub">${activeOAuthFlow.message}</div>
-              <div class="kp-pill-row">
+              <div className="kp-roster-sub">${activeOAuthFlow.message}</div>
+              <div className="kp-pill-row">
                 ${activeOAuthFlow.authorizeUrl && html`
                   <a
-                    class="btn-primary"
+                    className="btn-primary"
                     href=${activeOAuthFlow.authorizeUrl}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -693,16 +693,16 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                   </a>
                 `}
                 ${activeOAuthFlow.deviceCode && html`
-                  <span class="kp-pill" data-tone="brass">${activeOAuthFlow.deviceCode}</span>
+                  <span className="kp-pill" data-tone="brass">${activeOAuthFlow.deviceCode}</span>
                 `}
               </div>
             </div>
           `}
           ${canMutateOAuth && clientDrawer && html`
             <form
-              class="kp-block-card kp-block-card--memory"
+              className="kp-block-card kp-block-card--memory"
               data-testid="keeper-config-oauth-client-form"
-              onSubmit=${async (ev: Event) => {
+              onSubmit=${async (ev: SyntheticEvent) => {
                 ev.preventDefault()
                 const cur = authSession.peek()
                 if (!canAdminOperatorKeeper(ownership, cur) || !clientDrawer.clientId.trim()) return
@@ -728,17 +728,17 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 void loadProviders()
               }}
             >
-              <div class="kp-card-head">
+              <div className="kp-card-head">
                 <strong>내 OAuth 앱 등록 · ${clientDrawer.providerLabel}</strong>
-                <button type="button" class="btn-ghost" onClick=${() => setClientDrawer(null)}>닫기</button>
+                <button type="button" className="btn-ghost" onClick=${() => setClientDrawer(null)}>닫기</button>
               </div>
               ${clientDrawer.callbackUrl && html`
-                <div class="kp-pill-row" data-testid="keeper-oauth-callback-url" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
+                <div className="kp-pill-row" data-testid="keeper-oauth-callback-url" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
                   <span>Callback URL:</span>
-                  <code class="mono" style=${{ overflowWrap: 'anywhere' }}>${clientDrawer.callbackUrl}</code>
+                  <code className="mono" style=${{ overflowWrap: 'anywhere' }}>${clientDrawer.callbackUrl}</code>
                   <button
                     type="button"
-                    class="btn-ghost"
+                    className="btn-ghost"
                     onClick=${() => {
                       const targetUrl = clientDrawer.callbackUrl
                       if (!targetUrl) return
@@ -758,56 +758,56 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 </div>
               `}
               ${!clientDrawer.callbackUrl && clientDrawer.callbackProblem && html`
-                <div class="kp-err" data-testid="keeper-oauth-callback-problem" style=${{ fontSize: 'var(--fs-11)' }}>
+                <div className="kp-err" data-testid="keeper-oauth-callback-problem" style=${{ fontSize: 'var(--fs-11)' }}>
                   Callback 오류: ${clientDrawer.callbackProblem}
                 </div>
               `}
               <input
                 type="text"
-                class="kp-input"
+                className="kp-input"
                 aria-label="Keeper OAuth Client ID"
                 placeholder="Client ID (필수)"
                 required
                 value=${clientDrawer.clientId}
-                onInput=${(e: Event) => {
+                onInput=${(e: SyntheticEvent) => {
                   const clientId = (e.currentTarget as HTMLInputElement).value
                   setClientDrawer((cur) => (cur ? { ...cur, clientId } : null))
                 }}
               />
               <input
                 type="password"
-                class="kp-input"
+                className="kp-input"
                 aria-label="Keeper OAuth Client Secret"
                 placeholder="Client Secret (공개 PKCE 앱은 비워두세요)"
                 value=${clientDrawer.clientSecret}
-                onInput=${(e: Event) => {
+                onInput=${(e: SyntheticEvent) => {
                   const clientSecret = (e.currentTarget as HTMLInputElement).value
                   setClientDrawer((cur) => (cur ? { ...cur, clientSecret } : null))
                 }}
               />
               <input
                 type="text"
-                class="kp-input"
+                className="kp-input"
                 aria-label="Keeper OAuth Scopes"
                 placeholder="Scopes (선택)"
                 value=${clientDrawer.scopes}
-                onInput=${(e: Event) => {
+                onInput=${(e: SyntheticEvent) => {
                   const scopes = (e.currentTarget as HTMLInputElement).value
                   setClientDrawer((cur) => (cur ? { ...cur, scopes } : null))
                 }}
               />
-              <button type="submit" class="btn-primary" disabled=${clientBusy}>
+              <button type="submit" className="btn-primary" disabled=${clientBusy}>
                 ${clientBusy ? '저장 중…' : '앱 저장'}
               </button>
             </form>
           `}
           ${providers.length === 0
-            ? html`<div class="kp-empty">연결 가능한 OAuth 공급자 없음</div>`
+            ? html`<div className="kp-empty">연결 가능한 OAuth 공급자 없음</div>`
             : providers.map((prov) => html`
-                <div key=${prov.provider} class="kp-field-row">
+                <div key=${prov.provider} className="kp-field-row">
                   <div>
-                    <div class="kp-roster-name">${prov.provider_label}</div>
-                    <div class="kp-roster-sub">
+                    <div className="kp-roster-name">${prov.provider_label}</div>
+                    <div className="kp-roster-sub">
                       ${prov.problem
                         ? `⚠ ${prov.problem}`
                         : prov.attached
@@ -816,11 +816,11 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                     </div>
                   </div>
                   ${canMutateOAuth && html`
-                    <div class="kp-pill-row">
+                    <div className="kp-pill-row">
                       ${prov.provider !== 'github' && html`
                         <button
                           type="button"
-                          class="btn-ghost"
+                          className="btn-ghost"
                           onClick=${() => setClientDrawer({
                             provider: prov.provider,
                             providerLabel: prov.provider_label,
@@ -840,7 +840,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                         ? html`
                             <button
                               type="button"
-                              class="btn-ghost"
+                              className="btn-ghost"
                               disabled=${prov.switch_problem != null}
                               onClick=${async () => {
                                 const cur = authSession.peek()
@@ -863,7 +863,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                             </button>
                             <button
                               type="button"
-                              class="btn-ghost"
+                              className="btn-ghost"
                               onClick=${async () => {
                                 const cur = authSession.peek()
                                 if (!canAdminOperatorKeeper(ownership, cur)) return
@@ -884,7 +884,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                             </button>
                             <button
                               type="button"
-                              class="kp-btn-danger"
+                              className="kp-btn-danger"
                               onClick=${async () => {
                                 const cur = authSession.peek()
                                 if (!canAdminOperatorKeeper(ownership, cur)) return
@@ -907,7 +907,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                         : html`
                             <button
                               type="button"
-                              class="btn-primary"
+                              className="btn-primary"
                               onClick=${() => {
                                 const cur = authSession.peek()
                                 if (!canAdminOperatorKeeper(ownership, cur)) return

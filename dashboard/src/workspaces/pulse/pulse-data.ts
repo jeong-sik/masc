@@ -14,7 +14,7 @@ import { decodeDashboardShellGroups } from '../../api/dashboard-shell-groups'
  * sends neither request and reads them as absent.
  */
 
-import { batch } from '@preact/signals'
+import { batch } from '@preact/signals-react'
 import { ok, type Result } from '../../lib/result'
 import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../core/auth'
 import { apiGet, apiGetV2, type ApiError } from '../../core/transport'

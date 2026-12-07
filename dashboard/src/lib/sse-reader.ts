@@ -1,4 +1,4 @@
-import { batch } from '@preact/signals'
+import { batch } from '@preact/signals-react'
 import { createSseParser, type EventHandler, type SseParserOptions } from './sse-wire.mjs'
 
 export { createSseParser, isSseResponse } from './sse-wire.mjs'

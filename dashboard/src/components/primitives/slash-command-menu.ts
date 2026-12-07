@@ -8,9 +8,8 @@
  *   `activeIndex` + `onSelect` + `onActiveIndexChange`.
  */
 
-import { html } from 'htm/preact'
-import { Fragment, type ComponentChildren, type VNode } from 'preact'
-import { useMemo } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { Fragment, type ReactNode, type ReactElement, useMemo, type SyntheticEvent } from 'react'
 import { tCommon } from '../../lib/copy'
 import { EmptyState } from '../common/feedback-state'
 import { createCommandSearcher, type CommandSearchItem, type CommandSearchMatch } from './command-search'
@@ -18,7 +17,7 @@ import { createCommandSearcher, type CommandSearchItem, type CommandSearchMatch 
 export interface SlashCommandItem extends CommandSearchItem {
   readonly description?: string
   readonly shortcut?: string
-  readonly icon?: ComponentChildren
+  readonly icon?: ReactNode
   readonly disabled?: boolean
   readonly onSelect: () => void
 }
@@ -42,9 +41,9 @@ export interface SlashCommandMenuProps {
 export function renderHighlightedLabel(
   label: string,
   ranges: readonly [number, number][],
-): ComponentChildren {
+): ReactNode {
   if (ranges.length === 0) return label
-  const parts: ComponentChildren[] = []
+  const parts: ReactNode[] = []
   let cursor = 0
   for (let i = 0; i < ranges.length; i += 1) {
     const [rawStart, rawEnd] = ranges[i]!
@@ -52,7 +51,7 @@ export function renderHighlightedLabel(
     const end = Math.max(start, Math.min(label.length, rawEnd))
     if (start > cursor) parts.push(label.slice(cursor, start))
     if (end > start) {
-      parts.push(html`<mark key=${`m-${i}-${start}`} class="ap-cmdk-mark">${label.slice(start, end)}</mark>`)
+      parts.push(html`<mark key=${`m-${i}-${start}`} className="ap-cmdk-mark">${label.slice(start, end)}</mark>`)
     }
     cursor = end
   }
@@ -69,7 +68,7 @@ export function filterSlashCommands(
   return createCommandSearcher(items).search(query, limit)
 }
 
-export function SlashCommandMenu(props: SlashCommandMenuProps): VNode | null {
+export function SlashCommandMenu(props: SlashCommandMenuProps): ReactElement | null {
   const {
     id,
     items,
@@ -99,7 +98,7 @@ export function SlashCommandMenu(props: SlashCommandMenuProps): VNode | null {
   return html`
     <div
       id=${id}
-      class=${`ap-slash-menu ap-scroll-shadow ${className ?? ''}`.trim()}
+      className=${`ap-slash-menu ap-scroll-shadow ${className ?? ''}`.trim()}
       role="listbox"
       aria-label=${ariaLabel}
       data-testid=${testId}
@@ -113,16 +112,16 @@ export function SlashCommandMenu(props: SlashCommandMenuProps): VNode | null {
             const isActive = idx === clampedActive
             return html`
               <${Fragment} key=${item.id}>
-                ${showGroup && html`<div class="ap-slash-group" role="presentation">${item.category}</div>`}
+                ${showGroup && html`<div className="ap-slash-group" role="presentation">${item.category}</div>`}
                 <button
                   type="button"
                   role="option"
-                  class=${`ap-slash-item${isActive ? ' is-selected' : ''}`}
+                  className=${`ap-slash-item${isActive ? ' is-selected' : ''}`}
                   aria-selected=${isActive ? 'true' : 'false'}
                   data-active=${isActive ? 'true' : undefined}
                   disabled=${item.disabled}
                   onMouseEnter=${() => onActiveIndexChange?.(idx)}
-                  onMouseDown=${(e: Event) => {
+                  onMouseDown=${(e: SyntheticEvent) => {
                     // Prevent input blur before selection commits.
                     e.preventDefault()
                   }}
@@ -132,12 +131,12 @@ export function SlashCommandMenu(props: SlashCommandMenuProps): VNode | null {
                     onSelect?.(item)
                   }}
                 >
-                  <span class="ap-slash-main">
+                  <span className="ap-slash-main">
                     ${item.icon}
-                    <span class="ap-slash-title">${renderHighlightedLabel(item.label, labelRanges)}</span>
-                    ${item.description && html`<span class="ap-slash-desc">${item.description}</span>`}
+                    <span className="ap-slash-title">${renderHighlightedLabel(item.label, labelRanges)}</span>
+                    ${item.description && html`<span className="ap-slash-desc">${item.description}</span>`}
                   </span>
-                  ${item.shortcut && html`<kbd class="ap-kbd">${item.shortcut}</kbd>`}
+                  ${item.shortcut && html`<kbd className="ap-kbd">${item.shortcut}</kbd>`}
                 </button>
               <//>
             `

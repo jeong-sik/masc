@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
-import { h } from 'preact'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { h } from '../../lib/html'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MicrophonePrefsPanel } from './microphone-prefs-panel'
 

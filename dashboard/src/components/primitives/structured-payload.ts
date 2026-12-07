@@ -10,8 +10,8 @@
  *   (`> 8` lines or `> 600` chars), showing a compact 1-line preview.
  */
 
-import { html } from 'htm/preact'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type { CodeToken } from '../common/code-highlighter'
 import { copyToClipboard } from '../common/copyable-code'
 import '../common/rich-code-preview.css'
@@ -352,11 +352,11 @@ function JsonStringLeaf({
   )
   if (!preview.truncated || expanded) {
     return html`
-      <span class="spv-str">"${text}"</span>
+      <span className="spv-str">"${text}"</span>
       ${preview.truncated && html`
         <button
           type="button"
-          class="btn-ghost btn-compact spv-inline-btn"
+          className="btn-ghost btn-compact spv-inline-btn"
           onClick=${() => setExpanded(false)}
         >
           문자열 접기
@@ -365,14 +365,14 @@ function JsonStringLeaf({
     `
   }
   return html`
-    <span class="spv-str" data-testid="spv-truncated-string">
+    <span className="spv-str" data-testid="spv-truncated-string">
       "${preview.head}
-      <span class="spv-omitted"> … [${preview.omittedChars.toLocaleString()}자 생략] … </span>
+      <span className="spv-omitted"> … [${preview.omittedChars.toLocaleString()}자 생략] … </span>
       ${preview.tail}"
     </span>
     <button
       type="button"
-      class="btn-ghost btn-compact spv-inline-btn"
+      className="btn-ghost btn-compact spv-inline-btn"
       data-testid="spv-expand-string"
       onClick=${() => setExpanded(true)}
     >
@@ -399,14 +399,14 @@ function NodeCopyActions({
   const pathCopied = copiedTag === `path:${path}`
   const valueCopied = copiedTag === `value:${path}`
   return html`
-    <span class="spv-node-actions">
+    <span className="spv-node-actions">
       <button
         type="button"
-        class="spv-node-action-btn"
+        className="spv-node-action-btn"
         data-testid="spv-copy-path"
         data-json-path=${path}
         title=${`경로 복사: ${path}`}
-        onClick=${(e: Event) => {
+        onClick=${(e: SyntheticEvent) => {
           e.stopPropagation()
           onCopyNode('path', path, path)
         }}
@@ -415,11 +415,11 @@ function NodeCopyActions({
       </button>
       <button
         type="button"
-        class="spv-node-action-btn"
+        className="spv-node-action-btn"
         data-testid="spv-copy-value"
         data-json-path=${path}
         title="값 복사"
-        onClick=${(e: Event) => {
+        onClick=${(e: SyntheticEvent) => {
           e.stopPropagation()
           onCopyNode('value', serializeCopyValue(value, redacted, redactSecrets), path)
         }}
@@ -473,7 +473,7 @@ function JsonTreeNode({
 
   const effectiveOpen = queryLower ? true : open
   const keyPrefix = name !== undefined
-    ? html`<span class="spv-key">"${name}"</span><span class="spv-punct">: </span>`
+    ? html`<span className="spv-key">"${name}"</span><span className="spv-punct">: </span>`
     : null
 
   if (!isArray && !isObject) {
@@ -482,15 +482,15 @@ function JsonTreeNode({
       && (nextSecretContainer || (typeof value === 'string' && isSecretJsonValue(value)))
     if (isRedacted) {
       return html`
-        <div class="spv-leaf" data-json-path=${path}>
-          ${keyPrefix}<span class="spv-secret-mask" data-testid="spv-redacted-secret">[REDACTED]</span>
+        <div className="spv-leaf" data-json-path=${path}>
+          ${keyPrefix}<span className="spv-secret-mask" data-testid="spv-redacted-secret">[REDACTED]</span>
           <${NodeCopyActions} path=${path} value=${value} redacted=${true} redactSecrets=${redactSecrets} copiedTag=${copiedTag} onCopyNode=${onCopyNode} />
         </div>
       `
     }
     if (typeof value === 'string') {
       return html`
-        <div class="spv-leaf" data-json-path=${path}>
+        <div className="spv-leaf" data-json-path=${path}>
           ${keyPrefix}<${JsonStringLeaf} text=${value} maxStringPreviewChars=${maxStringPreviewChars} />
           <${NodeCopyActions} path=${path} value=${value} redacted=${false} redactSecrets=${redactSecrets} copiedTag=${copiedTag} onCopyNode=${onCopyNode} />
         </div>
@@ -498,23 +498,23 @@ function JsonTreeNode({
     }
     if (typeof value === 'number') {
       return html`
-        <div class="spv-leaf" data-json-path=${path}>
-          ${keyPrefix}<span class="spv-num">${String(value)}</span>
+        <div className="spv-leaf" data-json-path=${path}>
+          ${keyPrefix}<span className="spv-num">${String(value)}</span>
           <${NodeCopyActions} path=${path} value=${value} redacted=${false} redactSecrets=${redactSecrets} copiedTag=${copiedTag} onCopyNode=${onCopyNode} />
         </div>
       `
     }
     if (typeof value === 'boolean') {
       return html`
-        <div class="spv-leaf" data-json-path=${path}>
-          ${keyPrefix}<span class="spv-bool">${String(value)}</span>
+        <div className="spv-leaf" data-json-path=${path}>
+          ${keyPrefix}<span className="spv-bool">${String(value)}</span>
           <${NodeCopyActions} path=${path} value=${value} redacted=${false} redactSecrets=${redactSecrets} copiedTag=${copiedTag} onCopyNode=${onCopyNode} />
         </div>
       `
     }
     return html`
-      <div class="spv-leaf" data-json-path=${path}>
-        ${keyPrefix}<span class="spv-null">null</span>
+      <div className="spv-leaf" data-json-path=${path}>
+        ${keyPrefix}<span className="spv-null">null</span>
         <${NodeCopyActions} path=${path} value=${null} redacted=${false} redactSecrets=${redactSecrets} copiedTag=${copiedTag} onCopyNode=${onCopyNode} />
       </div>
     `
@@ -523,8 +523,8 @@ function JsonTreeNode({
   if (depth >= maxDepth) {
     const summary = isArray ? `[${value.length} items]` : `{${Object.keys(value as Record<string, unknown>).length} keys}`
     return html`
-      <div class="spv-leaf" data-testid="spv-depth-limit" data-json-path=${path}>
-        ${keyPrefix}<span class="spv-punct">${summary} (깊이 제한)</span>
+      <div className="spv-leaf" data-testid="spv-depth-limit" data-json-path=${path}>
+        ${keyPrefix}<span className="spv-punct">${summary} (깊이 제한)</span>
         <${NodeCopyActions} path=${path} value=${value} redacted=${nextSecretContainer} redactSecrets=${redactSecrets} copiedTag=${copiedTag} onCopyNode=${onCopyNode} />
       </div>
     `
@@ -534,8 +534,8 @@ function JsonTreeNode({
     const len = value.length
     if (len === 0) {
       return html`
-        <div class="spv-leaf" data-json-path=${path}>
-          ${keyPrefix}<span class="spv-punct">[]</span>
+        <div className="spv-leaf" data-json-path=${path}>
+          ${keyPrefix}<span className="spv-punct">[]</span>
           <${NodeCopyActions} path=${path} value=${value} redacted=${nextSecretContainer} redactSecrets=${redactSecrets} copiedTag=${copiedTag} onCopyNode=${onCopyNode} />
         </div>
       `
@@ -573,22 +573,22 @@ function JsonTreeNode({
       }
     }
     return html`
-      <div class="spv-branch" data-json-path=${path}>
-        <div class="spv-branch-head">
+      <div className="spv-branch" data-json-path=${path}>
+        <div className="spv-branch-head">
           <button
             type="button"
-            class="spv-toggle"
+            className="spv-toggle"
             aria-expanded=${effectiveOpen ? 'true' : 'false'}
             onClick=${() => setOpen((v) => !v)}
           >
-            <span class="spv-caret" aria-hidden="true">${effectiveOpen ? '▾' : '▸'}</span>
+            <span className="spv-caret" aria-hidden="true">${effectiveOpen ? '▾' : '▸'}</span>
             ${keyPrefix}
-            <span class="spv-punct">[${len} items]</span>
+            <span className="spv-punct">[${len} items]</span>
           </button>
           <${NodeCopyActions} path=${path} value=${value} redacted=${nextSecretContainer} redactSecrets=${redactSecrets} copiedTag=${copiedTag} onCopyNode=${onCopyNode} />
         </div>
         ${effectiveOpen && html`
-          <div class="spv-children">
+          <div className="spv-children">
             ${shownEntries.map(({ item, origIdx }) => html`
               <${JsonTreeNode}
                 key=${origIdx}
@@ -611,7 +611,7 @@ function JsonTreeNode({
             ${remaining > 0 && html`
               <button
                 type="button"
-                class="btn-ghost btn-compact spv-more-btn"
+                className="btn-ghost btn-compact spv-more-btn"
                 data-testid="spv-array-more"
                 onClick=${() => setVisibleCount((c) => c + arrayPageSize)}
               >
@@ -627,8 +627,8 @@ function JsonTreeNode({
   const entries = Object.entries(value as Record<string, unknown>)
   if (entries.length === 0) {
     return html`
-      <div class="spv-leaf" data-json-path=${path}>
-        ${keyPrefix}<span class="spv-punct">{}</span>
+      <div className="spv-leaf" data-json-path=${path}>
+        ${keyPrefix}<span className="spv-punct">{}</span>
         <${NodeCopyActions} path=${path} value=${value} redacted=${nextSecretContainer} redactSecrets=${redactSecrets} copiedTag=${copiedTag} onCopyNode=${onCopyNode} />
       </div>
     `
@@ -642,22 +642,22 @@ function JsonTreeNode({
   const remainingKeys = matchingEntries.length - shownEntries.length
 
   return html`
-    <div class="spv-branch" data-json-path=${path}>
-      <div class="spv-branch-head">
+    <div className="spv-branch" data-json-path=${path}>
+      <div className="spv-branch-head">
         <button
           type="button"
-          class="spv-toggle"
+          className="spv-toggle"
           aria-expanded=${effectiveOpen ? 'true' : 'false'}
           onClick=${() => setOpen((v) => !v)}
         >
-          <span class="spv-caret" aria-hidden="true">${effectiveOpen ? '▾' : '▸'}</span>
+          <span className="spv-caret" aria-hidden="true">${effectiveOpen ? '▾' : '▸'}</span>
           ${keyPrefix}
-          <span class="spv-punct">{${entries.length} keys}</span>
+          <span className="spv-punct">{${entries.length} keys}</span>
         </button>
         <${NodeCopyActions} path=${path} value=${value} redacted=${nextSecretContainer} redactSecrets=${redactSecrets} copiedTag=${copiedTag} onCopyNode=${onCopyNode} />
       </div>
       ${effectiveOpen && html`
-        <div class="spv-children">
+        <div className="spv-children">
           ${shownEntries.map(([k, v]) => html`
             <${JsonTreeNode}
               key=${k}
@@ -680,7 +680,7 @@ function JsonTreeNode({
           ${remainingKeys > 0 && html`
             <button
               type="button"
-              class="btn-ghost btn-compact spv-more-btn"
+              className="btn-ghost btn-compact spv-more-btn"
               data-testid="spv-object-more"
               onClick=${() => setVisibleKeys((c) => c + objectPageSize)}
             >
@@ -814,28 +814,28 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
   )
 
   if (!parsedPayload.formatted) {
-    return html`<div class="kp-block-status">${emptyText}</div>`
+    return html`<div className="kp-block-status">${emptyText}</div>`
   }
 
   const badgeText = `${formatPayloadBytes(parsedPayload.bytes)} · ${parsedPayload.lines}줄`
 
   return html`
     <div
-      class=${`spv-root ${className ?? ''}`.trim()}
+      className=${`spv-root ${className ?? ''}`.trim()}
       data-testid=${testId ?? 'structured-payload'}
       data-collapsed=${collapsed ? 'true' : 'false'}
     >
-      <div class="spv-bar">
-        <div class="spv-bar-left">
-          ${label && html`<span class="kp-block-sublabel">${label}</span>`}
-          <span class="kp-pill mono tnum" data-testid="spv-meta-badge">${badgeText}</span>
+      <div className="spv-bar">
+        <div className="spv-bar-left">
+          ${label && html`<span className="kp-block-sublabel">${label}</span>`}
+          <span className="kp-pill mono tnum" data-testid="spv-meta-badge">${badgeText}</span>
         </div>
-        <div class="spv-bar-actions">
+        <div className="spv-bar-actions">
           ${!collapsed && parsedPayload.isJson && html`
-            <div class="ap-viewseg spv-mode-seg" role="group" aria-label="표시 형식">
+            <div className="ap-viewseg spv-mode-seg" role="group" aria-label="표시 형식">
               <button
                 type="button"
-                class=${`ap-viewbtn spv-seg-btn ${effectiveMode === 'tree' ? 'on' : ''}`}
+                className=${`ap-viewbtn spv-seg-btn ${effectiveMode === 'tree' ? 'on' : ''}`}
                 aria-pressed=${effectiveMode === 'tree' ? 'true' : 'false'}
                 data-testid="spv-mode-tree"
                 onClick=${() => setMode('tree')}
@@ -844,7 +844,7 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
               </button>
               <button
                 type="button"
-                class=${`ap-viewbtn spv-seg-btn ${effectiveMode === 'raw' ? 'on' : ''}`}
+                className=${`ap-viewbtn spv-seg-btn ${effectiveMode === 'raw' ? 'on' : ''}`}
                 aria-pressed=${effectiveMode === 'raw' ? 'true' : 'false'}
                 data-testid="spv-mode-raw"
                 onClick=${() => setMode('raw')}
@@ -856,7 +856,7 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
           ${!collapsed && effectiveMode === 'tree' && html`
             <button
               type="button"
-              class="btn-ghost btn-compact"
+              className="btn-ghost btn-compact"
               data-testid="spv-expand-all"
               onClick=${() => setBulkCommand((cur) => ({ kind: 'expand', seq: (cur?.seq ?? 0) + 1 }))}
             >
@@ -864,7 +864,7 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
             </button>
             <button
               type="button"
-              class="btn-ghost btn-compact"
+              className="btn-ghost btn-compact"
               data-testid="spv-collapse-all"
               onClick=${() => setBulkCommand((cur) => ({ kind: 'collapse', seq: (cur?.seq ?? 0) + 1 }))}
             >
@@ -874,7 +874,7 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
           ${!collapsed && (parsedPayload.isJson || isSecretJsonValue(parsedPayload.formatted)) && html`
             <button
               type="button"
-              class="btn-ghost btn-compact"
+              className="btn-ghost btn-compact"
               aria-pressed=${redactSecrets ? 'true' : 'false'}
               data-testid="spv-redact-toggle"
               onClick=${() => setRedactSecrets((r) => !r)}
@@ -885,7 +885,7 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
           ${!collapsed && effectiveMode === 'raw' && html`
             <button
               type="button"
-              class="btn-ghost btn-compact"
+              className="btn-ghost btn-compact"
               aria-pressed=${wrap ? 'true' : 'false'}
               data-testid="spv-wrap-toggle"
               onClick=${() => setWrap((w) => !w)}
@@ -895,7 +895,7 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
           `}
           <button
             type="button"
-            class="btn-ghost btn-compact"
+            className="btn-ghost btn-compact"
             data-testid="spv-copy-btn"
             onClick=${() => void handleCopy()}
           >
@@ -903,7 +903,7 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
           </button>
           <button
             type="button"
-            class="btn-ghost btn-compact"
+            className="btn-ghost btn-compact"
             aria-expanded=${!collapsed ? 'true' : 'false'}
             data-testid="spv-collapse-toggle"
             onClick=${() => setCollapsed((c) => !c)}
@@ -914,20 +914,20 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
       </div>
 
       ${!collapsed && effectiveMode === 'tree' && html`
-        <div class="spv-tree-controls">
+        <div className="spv-tree-controls">
           <input
             type="search"
-            class="spv-search-input mono"
+            className="spv-search-input mono"
             data-testid="spv-search-input"
             value=${searchQuery}
             placeholder="키 또는 값 필터링…"
             aria-label="JSON 키 또는 값 검색"
-            onInput=${(e: Event) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
+            onInput=${(e: SyntheticEvent) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
           />
           ${searchQuery && html`
             <button
               type="button"
-              class="btn-ghost btn-compact"
+              className="btn-ghost btn-compact"
               onClick=${() => setSearchQuery('')}
             >
               지우기
@@ -940,19 +940,19 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
         ? html`
             <button
               type="button"
-              class="spv-collapsed-preview mono"
+              className="spv-collapsed-preview mono"
               data-testid=${bodyTestId ? `${bodyTestId}-preview` : 'spv-collapsed-preview'}
               onClick=${() => setCollapsed(false)}
               title="클릭하여 전체 내용 펼치기"
             >
-              <span class="spv-preview-text">${summary}</span>
-              <span class="spv-preview-hint">펼치기 ▾</span>
+              <span className="spv-preview-text">${summary}</span>
+              <span className="spv-preview-hint">펼치기 ▾</span>
             </button>
           `
         : effectiveMode === 'tree'
           ? html`
               <div
-                class="spv-tree mono"
+                className="spv-tree mono"
                 data-testid=${bodyTestId ?? 'spv-tree'}
               >
                 <${JsonTreeNode}
@@ -974,12 +974,12 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
             `
           : html`
               <pre
-                class=${`kp-block-pre spv-pre ${wrap ? 'spv-pre--wrap' : 'spv-pre--nowrap'}`}
+                className=${`kp-block-pre spv-pre ${wrap ? 'spv-pre--wrap' : 'spv-pre--nowrap'}`}
                 data-testid=${bodyTestId ?? 'spv-raw'}
               >${rawTokenRows && rawTokenClass
-                ? rawTokenRows.map((row, idx) => html`<span key=${idx} class="spv-raw-line">${row.map((tok, ti) => {
+                ? rawTokenRows.map((row, idx) => html`<span key=${idx} className="spv-raw-line">${row.map((tok, ti) => {
                     const cls = rawTokenClass(tok.kind)
-                    return cls ? html`<span key=${ti} class=${cls}>${tok.text}</span>` : tok.text
+                    return cls ? html`<span key=${ti} className=${cls}>${tok.text}</span>` : tok.text
                   })}${idx < rawTokenRows.length - 1 ? '\n' : ''}</span>`)
                 : displayedFormatted}</pre>
             `}

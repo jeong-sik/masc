@@ -1,6 +1,6 @@
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
+import { useMemo, useState } from 'react'
 import { findNodeAtLocation, getNodeValue, parseTree, visit, type ParseError } from 'jsonc-parser'
-import { useMemo, useState } from 'preact/hooks'
 import { isSecretJsonKey, isSecretJsonValue } from '../../components/primitives/structured-payload'
 
 /** Capture the raw input token before the ordinary row decoder reads numbers. */
@@ -196,14 +196,14 @@ export function ApprovalInputPreview({ source, label, testId }: {
   const revealed = revealedSource === source
   return html`
     <section aria-label=${label} data-testid=${testId}>
-      <span class="kp-block-sublabel">${label}</span>
+      <span className="kp-block-sublabel">${label}</span>
       ${masked !== source && html`
-        <button type="button" class="btn-ghost btn-compact" aria-pressed=${revealed}
+        <button type="button" className="btn-ghost btn-compact" aria-pressed=${revealed}
           onClick=${() => setRevealedSource(revealed ? null : source)}>
           ${revealed ? '민감값 숨기기' : '민감값 표시'}
         </button>
       `}
-      <pre class="wk-code-preview">${revealed ? source : masked}</pre>
+      <pre className="wk-code-preview">${revealed ? source : masked}</pre>
     </section>
   `
 }

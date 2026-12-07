@@ -13,10 +13,18 @@
  * - Direct Shell & Operator actions
  */
 
-import { html } from 'htm/preact'
-import type { VNode } from 'preact'
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { useFocusScope } from '../../design-system/headless-preact/use-focus-scope'
+import { html } from '../lib/html'
+import {
+  type ReactElement,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type SyntheticEvent,
+} from 'react'
+import { useFocusScope } from '../../design-system/headless-react/use-focus-scope'
 import {
   authSession,
   bootstrapAuthSession,
@@ -70,6 +78,7 @@ export interface PaletteCommand extends CommandSearchItem {
 }
 
 import { ROUTE } from '../routes/paths'
+import { isImeComposing } from '../lib/keyboard'
 
 export function buildPaletteCommands(session: AuthSession): readonly PaletteCommand[] {
   const cmds: PaletteCommand[] = []
@@ -563,14 +572,14 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
   return cmds
 }
 
-function renderHighlightedLabel(label: string, ranges: readonly [number, number][]): VNode {
+function renderHighlightedLabel(label: string, ranges: readonly [number, number][]): ReactElement {
   if (ranges.length === 0) return html`<span>${label}</span>`
-  const parts: (string | VNode)[] = []
+  const parts: (string | ReactElement)[] = []
   let cursor = 0
   for (const [start, end] of ranges) {
     if (start > cursor) parts.push(label.slice(cursor, start))
     if (end > start) {
-      parts.push(html`<mark class="ap-cmdk-mark">${label.slice(start, end)}</mark>`)
+      parts.push(html`<mark key=${start} className="ap-cmdk-mark">${label.slice(start, end)}</mark>`)
       cursor = end
     }
   }
@@ -578,7 +587,7 @@ function renderHighlightedLabel(label: string, ranges: readonly [number, number]
   return html`<span>${parts}</span>`
 }
 
-export function CommandPalette(): VNode | null {
+export function CommandPalette(): ReactElement | null {
   const open = commandPaletteOpen.value
   const session = authSession.value
   const [query, setQuery] = useState('')
@@ -638,8 +647,8 @@ export function CommandPalette(): VNode | null {
     void cmd.run()
   }
 
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.isComposing || event.keyCode === 229) return
+  const onKeyDown = (event: ReactKeyboardEvent) => {
+    if (isImeComposing(event)) return
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
@@ -664,27 +673,27 @@ export function CommandPalette(): VNode | null {
 
   return html`
     <div
-      class="cmdk-backdrop"
+      className="cmdk-backdrop"
       role="presentation"
       data-testid="command-palette-backdrop"
-      onClick=${(event: MouseEvent) => {
+      onClick=${(event: ReactMouseEvent) => {
         if (event.target === event.currentTarget) closeCommandPalette()
       }}
     >
       <div
         ref=${dialogRef}
-        class="ap-cmdk-dialog"
+        className="ap-cmdk-dialog"
         role="dialog"
         aria-modal="true"
         aria-label="명령 팔레트"
         onKeyDown=${onKeyDown}
       >
-        <div class="ap-cmdk-input-row">
+        <div className="ap-cmdk-input-row">
           <${ShellIcon} name="search" size=${16} className="ap-muted" />
           <input
             ref=${inputRef}
             type="text"
-            class="ap-cmdk-input"
+            className="ap-cmdk-input"
             role="combobox"
             aria-expanded="true"
             aria-controls="ap-cmdk-list"
@@ -692,14 +701,14 @@ export function CommandPalette(): VNode | null {
             aria-autocomplete="list"
             placeholder="Search routes, Account:, Provider:, Setting:, theme, or actions…"
             value=${query}
-            onInput=${(event: Event) => setQuery((event.currentTarget as HTMLInputElement).value)}
+            onInput=${(event: SyntheticEvent) => setQuery((event.currentTarget as HTMLInputElement).value)}
           />
-          <kbd class="ap-kbd">ESC</kbd>
+          <kbd className="ap-kbd">ESC</kbd>
         </div>
 
-        <div ref=${listRef} id="ap-cmdk-list" class="ap-cmdk-list" role="listbox" aria-label="명령 결과">
+        <div ref=${listRef} id="ap-cmdk-list" className="ap-cmdk-list" role="listbox" aria-label="명령 결과">
           ${results.length === 0
-            ? html`<div class="ap-cmdk-empty">일치하는 명령이 없습니다.</div>`
+            ? html`<div className="ap-cmdk-empty">일치하는 명령이 없습니다.</div>`
             : results.map((match, idx) => {
                 const { item, labelRanges } = match
                 const selected = idx === selectedIdx
@@ -710,30 +719,30 @@ export function CommandPalette(): VNode | null {
                     type="button"
                     role="option"
                     aria-selected=${selected ? 'true' : 'false'}
-                    class=${`ap-cmdk-item${selected ? ' is-selected' : ''}${item.locked ? ' is-locked' : ''}`}
+                    className=${`ap-cmdk-item${selected ? ' is-selected' : ''}${item.locked ? ' is-locked' : ''}`}
                     data-command-id=${item.id}
                     onMouseEnter=${() => setSelectedIdx(idx)}
                     onClick=${() => execute(item)}
                   >
-                    <div class="ap-cmdk-item-main">
-                      <span class="ap-cmdk-group">${item.group}</span>
-                      <span class="ap-cmdk-label">
+                    <div className="ap-cmdk-item-main">
+                      <span className="ap-cmdk-group">${item.group}</span>
+                      <span className="ap-cmdk-label">
                         ${renderHighlightedLabel(item.label, labelRanges)}
                       </span>
                       ${item.locked && html`<${ShellIcon} name="lock" size=${12} />`}
                     </div>
-                    <div class="ap-cmdk-item-meta">
-                      <span class="ap-cmdk-sub mono">${item.subtitle}</span>
-                      ${item.shortcut && html`<kbd class="ap-kbd">${item.shortcut}</kbd>`}
+                    <div className="ap-cmdk-item-meta">
+                      <span className="ap-cmdk-sub mono">${item.subtitle}</span>
+                      ${item.shortcut && html`<kbd className="ap-kbd">${item.shortcut}</kbd>`}
                     </div>
                   </button>
                 `
               })}
         </div>
 
-        <footer class="ap-cmdk-foot">
+        <footer className="ap-cmdk-foot">
           <span>↑↓ 이동 · ↵ 실행 · ESC 닫기</span>
-          <span class="mono">Account: ≠ Provider:</span>
+          <span className="mono">Account: ≠ Provider:</span>
         </footer>
       </div>
     </div>

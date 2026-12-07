@@ -29,8 +29,8 @@
  *   force.
  */
 
-import { html } from 'htm/preact'
-import { useEffect, useMemo, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useMemo, useState, type SyntheticEvent } from 'react'
 import { apiGet, apiMutate, authSession, canAccessAdmin, canAccessMemberWorkspace, resourceCache, sessionEpoch, type Observed } from '../../core'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives'
@@ -168,8 +168,8 @@ export function PromptsTab(_props: WorkspaceViewProps) {
   }
 
   const master = html`
-    <div class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', height: '100%', minHeight: 0 }}>
-      <div class="wka-h">
+    <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', height: '100%', minHeight: 0 }}>
+      <div className="wka-h">
         <h3>프롬프트 (${catalog === null ? '—' : `${rows.length} / ${catalog.prompts.length}`})</h3>
         <${RefreshButton} onRefresh=${() => loadPromptCatalog('manual')} />
       </div>
@@ -179,10 +179,10 @@ export function PromptsTab(_props: WorkspaceViewProps) {
           aria-label="프롬프트 검색"
           placeholder="키 / 설명 검색…"
           value=${search}
-          onInput=${(e: Event) => setSearch((e.currentTarget as HTMLInputElement).value)}
+          onInput=${(e: SyntheticEvent) => setSearch((e.currentTarget as HTMLInputElement).value)}
           style=${{ ...fieldStyle, flex: '1 1 12rem', minWidth: 0 }}
         />
-        <select aria-label="카테고리" value=${category} onChange=${(e: Event) => setCategory((e.currentTarget as HTMLSelectElement).value)} style=${fieldStyle}>
+        <select aria-label="카테고리" value=${category} onChange=${(e: SyntheticEvent) => setCategory((e.currentTarget as HTMLSelectElement).value)} style=${fieldStyle}>
           <option value="">모든 카테고리</option>
           ${categories.map(c => html`<option key=${c} value=${c}>${c}</option>`)}
         </select>
@@ -191,15 +191,15 @@ export function PromptsTab(_props: WorkspaceViewProps) {
         <label><input type="checkbox" checked=${withFragments} onChange=${() => setWithFragments(v => !v)} /> 조각까지 보기</label>
         <label><input type="checkbox" checked=${onlyOverrides} onChange=${() => setOnlyOverrides(v => !v)} /> override 만</label>
       </div>
-      ${catalogObs.kind === 'failed' && html`<div role="alert" class="ap-error">프롬프트 목록을 읽지 못했어요: ${catalogObs.error.message}</div>`}
+      ${catalogObs.kind === 'failed' && html`<div role="alert" className="ap-error">프롬프트 목록을 읽지 못했어요: ${catalogObs.error.message}</div>`}
       ${catalog !== null && catalog.held_back.length > 0 && html`
-        <div role="alert" class="ap-error" data-testid="prompts-held-back">
+        <div role="alert" className="ap-error" data-testid="prompts-held-back">
           <div>저장했지만 서버가 쓰지 않는 override ${catalog.held_back.length}건</div>
           ${catalog.held_back.map(h => html`
             <div key=${h.key} style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-              <span class="mono" style=${{ fontSize: 'var(--fs-11)', overflowWrap: 'anywhere' }}>${h.key} (${h.bytes} bytes): ${h.reason}</span>
+              <span className="mono" style=${{ fontSize: 'var(--fs-11)', overflowWrap: 'anywhere' }}>${h.key} (${h.bytes} bytes): ${h.reason}</span>
               ${canEdit && html`
-                <button type="button" class="btn-ghost btn-compact" data-testid="prompts-held-back-clear" disabled=${writes.get(h.key)?.kind === 'sending'} onClick=${() => void send({ action: 'clear', key: h.key })}>
+                <button type="button" className="btn-ghost btn-compact" data-testid="prompts-held-back-clear" disabled=${writes.get(h.key)?.kind === 'sending'} onClick=${() => void send({ action: 'clear', key: h.key })}>
                   지우기
                 </button>
               `}
@@ -209,14 +209,14 @@ export function PromptsTab(_props: WorkspaceViewProps) {
       `}
       <div role="list" aria-label="프롬프트 목록" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', overflowY: 'auto', minHeight: 0 }}>
         ${catalog === null
-          ? html`<div class="dtable-absent">${catalogObs.kind === 'loading' ? '프롬프트 불러오는 중…' : '프롬프트 목록이 없어요.'}</div>`
+          ? html`<div className="dtable-absent">${catalogObs.kind === 'loading' ? '프롬프트 불러오는 중…' : '프롬프트 목록이 없어요.'}</div>`
           : rows.length === 0
-            ? html`<div class="dtable-absent">조건에 맞는 프롬프트가 없어요.</div>`
+            ? html`<div className="dtable-absent">조건에 맞는 프롬프트가 없어요.</div>`
             : rows.map(p => html`
               <div key=${p.key} role="listitem">
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   aria-current=${p.key === selectedKey ? 'true' : undefined}
                   onClick=${() => setSelectedKey(p.key)}
                   style=${{
@@ -230,7 +230,7 @@ export function PromptsTab(_props: WorkspaceViewProps) {
                   }}
                 >
                   <span style=${{ display: 'flex', gap: 'var(--sp-1)', alignItems: 'center', flexWrap: 'wrap' }}>
-                    <span class="mono" style=${{ fontSize: 'var(--fs-12)', overflowWrap: 'anywhere' }}>${p.key}</span>
+                    <span className="mono" style=${{ fontSize: 'var(--fs-12)', overflowWrap: 'anywhere' }}>${p.key}</span>
                     ${p.source !== 'file' && html`<${SourceChip} source=${p.source} />`}
                     ${p.override_default_moved && html`<${Chip} tone="warn">기본 텍스트 바뀜</${Chip}>`}
                     ${p.authoring_issues.length > 0 && html`<${Chip} tone="bad">작성 오류</${Chip}>`}
@@ -258,37 +258,37 @@ export function PromptsTab(_props: WorkspaceViewProps) {
 
   if (!canReadPrompts) {
     return html`
-      <div class="ov ov--split" data-testid="runtime-prompts-tab">
-        <header class="ov-head" style=${{ flexShrink: 0 }}>
+      <div className="ov ov--split" data-testid="runtime-prompts-tab">
+        <header className="ov-head" style=${{ flexShrink: 0 }}>
           <div>
-            <span class="ov-eyebrow">5 RUNTIME · PROMPTS</span>
+            <span className="ov-eyebrow">5 RUNTIME · PROMPTS</span>
             <h1>공유 프롬프트 · World · 프리셋</h1>
           </div>
         </header>
-        <div class="wka-card" role="status" data-testid="prompts-mode-notice" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-          워크스페이스 구성원(Admin/Worker)만 공유 프롬프트 및 프리셋(<span class="mono">/api/v1/prompts</span>, <span class="mono">/api/v1/presets</span>)을 조회할 수 있습니다.
+        <div className="wka-card" role="status" data-testid="prompts-mode-notice" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
+          워크스페이스 구성원(Admin/Worker)만 공유 프롬프트 및 프리셋(<span className="mono">/api/v1/prompts</span>, <span className="mono">/api/v1/presets</span>)을 조회할 수 있습니다.
         </div>
       </div>
     `
   }
 
   return html`
-    <div class="ov ov--split" data-testid="runtime-prompts-tab">
-      <header class="ov-head" style=${{ flexShrink: 0 }}>
+    <div className="ov ov--split" data-testid="runtime-prompts-tab">
+      <header className="ov-head" style=${{ flexShrink: 0 }}>
         <div>
-          <span class="ov-eyebrow">5 RUNTIME · PROMPTS</span>
+          <span className="ov-eyebrow">5 RUNTIME · PROMPTS</span>
           <h1>공유 프롬프트 · World · 프리셋</h1>
         </div>
-        <div class="ap-viewseg" role="group" aria-label="프롬프트 화면 선택">
+        <div className="ap-viewseg" role="group" aria-label="프롬프트 화면 선택">
           ${SECTIONS.map(([id, label]) => html`
-            <button key=${id} type="button" data-section=${id} aria-pressed=${section === id} class=${`ap-viewbtn ${section === id ? 'on' : ''}`} onClick=${() => setSection(id)}>
+            <button key=${id} type="button" data-section=${id} aria-pressed=${section === id} className=${`ap-viewbtn ${section === id ? 'on' : ''}`} onClick=${() => setSection(id)}>
               ${label}
             </button>
           `)}
         </div>
       </header>
       ${!canEdit && html`
-        <div class="wka-card" role="status" data-testid="prompts-admin-locked" style=${{ flexShrink: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
+        <div className="wka-card" role="status" data-testid="prompts-admin-locked" style=${{ flexShrink: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
           프롬프트와 프리셋은 읽을 수만 있어요. override 저장·지우기와 프리셋 저장·복원·삭제는 관리자 세션에서 할 수 있어요.
         </div>
       `}
@@ -307,7 +307,7 @@ export function PromptsTab(_props: WorkspaceViewProps) {
               detail=${detail}
               hasSelection=${selected !== null}
               selectionKey=${selectedKey}
-              emptyDetail=${html`<div class="wka-card dtable-absent">목록에서 프롬프트를 고르면 지금 쓰는 텍스트와 편집기가 열려요.</div>`}
+              emptyDetail=${html`<div className="wka-card dtable-absent">목록에서 프롬프트를 고르면 지금 쓰는 텍스트와 편집기가 열려요.</div>`}
             />`}
       </div>
     </div>

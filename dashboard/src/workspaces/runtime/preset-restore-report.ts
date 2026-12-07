@@ -7,7 +7,7 @@
  * restore reads as partial.
  */
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
 import { Chip } from './prompt-chip'
 import type { DefaultPrompts, PartResult, RestoreReport, RuntimeOutcome } from './presets-wire'
 import { noteStyle } from './prompt-styles'
@@ -17,7 +17,7 @@ function Skipped({ rows }: { rows: readonly { readonly key: string; readonly rea
   if (rows.length === 0) return null
   return html`
     <ul style=${{ margin: 0, paddingLeft: 'var(--sp-4)', fontSize: 'var(--fs-12)', color: 'var(--warn-fg)' }}>
-      ${rows.map(r => html`<li key=${r.key}><span class="mono">${r.key}</span>: ${r.reason}</li>`)}
+      ${rows.map(r => html`<li key=${r.key}><span className="mono">${r.key}</span>: ${r.reason}</li>`)}
     </ul>
   `
 }
@@ -31,7 +31,7 @@ function Part({ title, when, part }: { title: string; when: string; part: PartRe
         ${part.skipped.length > 0 && html`<${Chip} tone="warn">건너뜀 ${part.skipped.length}</${Chip}>`}
         <span style=${noteStyle}>${when}</span>
       </div>
-      ${part.applied.length > 0 && html`<div class="mono" style=${{ ...noteStyle, overflowWrap: 'anywhere' }}>${part.applied.join(', ')}</div>`}
+      ${part.applied.length > 0 && html`<div className="mono" style=${{ ...noteStyle, overflowWrap: 'anywhere' }}>${part.applied.join(', ')}</div>`}
       <${Skipped} rows=${part.skipped} />
     </div>
   `
@@ -42,7 +42,7 @@ function RuntimeLine({ runtime }: { runtime: RuntimeOutcome }) {
     case 'unchanged':
       return html`<div style=${noteStyle}>runtime.toml 은 그대로예요.</div>`
     case 'failed':
-      return html`<div role="alert" class="ap-error">runtime.toml 을 바꾸지 못했어요: ${runtime.error}</div>`
+      return html`<div role="alert" className="ap-error">runtime.toml 을 바꾸지 못했어요: ${runtime.error}</div>`
     case 'committed': {
       const { commit, exact_output_registry: registry } = runtime
       return html`
@@ -93,13 +93,13 @@ export function RestoreReportView({ report, onDismiss }: { report: RestoreReport
     ...report.skipped_lanes.map(r => ({ key: `lane ${r.lane}`, reason: r.reason })),
   ]
   return html`
-    <div class="wka-card" role="status" data-testid="preset-restore-report" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: summary.border, flexShrink: 0, maxHeight: '40vh', overflowY: 'auto' }}>
-      <div class="wka-h">
-        <h3><span class="mono">${report.restored}</span> · ${summary.text}</h3>
-        <button type="button" class="btn-ghost btn-compact" onClick=${onDismiss}>닫기</button>
+    <div className="wka-card" role="status" data-testid="preset-restore-report" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: summary.border, flexShrink: 0, maxHeight: '40vh', overflowY: 'auto' }}>
+      <div className="wka-h">
+        <h3><span className="mono">${report.restored}</span> · ${summary.text}</h3>
+        <button type="button" className="btn-ghost btn-compact" onClick=${onDismiss}>닫기</button>
       </div>
       <div style=${noteStyle}>
-        복원 전 상태는 <span class="mono">${report.autosave}</span> 프리셋에 있어요. 그 프리셋을 복원하면 프롬프트 override 와 Runtime 배정은 되돌아가요.
+        복원 전 상태는 <span className="mono">${report.autosave}</span> 프리셋에 있어요. 그 프리셋을 복원하면 프롬프트 override 와 Runtime 배정은 되돌아가요.
         Keeper instructions 와 lane 은 그 프리셋에 있는 것만 다시 써요.
       </div>
       <${Part} title="프롬프트 override" when="바로 적용돼요." part=${report.prompt_overrides} />

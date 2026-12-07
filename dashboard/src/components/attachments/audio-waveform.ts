@@ -5,8 +5,12 @@
  * Keeps `board-typed-media.ts` untouched (owned by `task-4163`).
  */
 
-import { html } from 'htm/preact'
-import type { RefObject } from 'preact'
+import { html } from '../../lib/html'
+import type {
+  RefObject,
+  MouseEvent as ReactMouseEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 
 // Cap PCM decode memory by both compressed file size and decoded duration.
 export const WAVEFORM_MAX_FILE_BYTES = 20 * 1024 * 1024
@@ -121,12 +125,12 @@ export function AudioWaveform({
     audio.currentTime = Math.min(1, Math.max(0, ratio)) * safeDuration
   }
 
-  const onClick = (event: MouseEvent) => {
+  const onClick = (event: ReactMouseEvent) => {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
     seekToRatio(rect.width > 0 ? (event.clientX - rect.left) / rect.width : Number.NaN)
   }
 
-  const onKeyDown = (event: KeyboardEvent) => {
+  const onKeyDown = (event: ReactKeyboardEvent) => {
     const audio = audioRef.current
     if (!audio || !seekable) return
     const jump = event.key === 'Home' ? 0 : event.key === 'End' ? safeDuration : null
@@ -143,9 +147,9 @@ export function AudioWaveform({
   }
 
   return html`
-    <div class="att-wave-wrap">
+    <div className="att-wave-wrap">
       <div
-        class=${seekable ? 'att-wave' : 'att-wave is-inert'}
+        className=${seekable ? 'att-wave' : 'att-wave is-inert'}
         role=${seekable ? 'slider' : 'img'}
         tabIndex=${seekable ? 0 : undefined}
         aria-label=${seekable ? '재생 파형' : '재생 파형 (길이를 알 수 없어 파형으로 이동할 수 없음)'}
@@ -159,12 +163,12 @@ export function AudioWaveform({
       >
         ${peaks.map((peak, index) => html`<span
           key=${index}
-          class=${(index + 0.5) / peaks.length <= progress ? 'att-wave-bar is-played' : 'att-wave-bar'}
-          style=${`height: ${Math.max(MIN_BAR_HEIGHT_PCT, Math.round(peak * 100))}%`}
+          className=${(index + 0.5) / peaks.length <= progress ? 'att-wave-bar is-played' : 'att-wave-bar'}
+          style=${{ height: `${Math.max(MIN_BAR_HEIGHT_PCT, Math.round(peak * 100))}%` }}
         />`)}
       </div>
       ${seekable && html`
-        <div class="att-wave-time mono" data-testid=${`${testId}-time`}>
+        <div className="att-wave-time mono" data-testid=${`${testId}-time`}>
           ${formatAudioTime(safeCurrent)} / ${formatAudioTime(safeDuration)}
         </div>
       `}

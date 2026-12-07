@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useRef, useState } from 'react'
 import { activeMusicCapability, bindMusicCommands, musicBytesToBase64, useMusicInstallation } from '../../api/music'
 import { currentSessionEpoch } from '../../core/auth'
 import { navigate } from '../../routes/router'
@@ -114,7 +114,7 @@ export function MusicOpenButton({ name, bytes, epoch, fallbackExtension, label =
       }
     }
   }
-  return html`<button type="button" class="btn-ghost btn-compact" disabled=${opening} onClick=${open}>
+  return html`<button type="button" className="btn-ghost btn-compact" disabled=${opening} onClick=${open}>
       ${label}
     </button>
     ${error && html`<span role="alert">${error}</span>`}`

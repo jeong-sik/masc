@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { relative, resolve, sep } from 'node:path'
+import { dirname, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import type { Plugin } from 'vite'
 
@@ -10,13 +10,16 @@ export function instrumentSource(code: string, id: string, projectRoot: string) 
   if (file.startsWith('../') || file === '..') return undefined
   const source = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, true,
     id.endsWith('.tsx') || id.endsWith('.jsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+  // The dashboard's `html` comes from one module, imported by a relative path.
+  const htmlModule = resolve(projectRoot, 'dashboard/src/lib/html')
   const htmlImports = new Set<ts.Identifier>()
   const names = new Set<string>()
   const bindings = new Map<string, ts.Identifier[]>()
   function collect(node: ts.Node) {
     if (ts.isIdentifier(node)) names.add(node.text)
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)
-      && node.moduleSpecifier.text === 'htm/preact') {
+      && node.moduleSpecifier.text.startsWith('.')
+      && resolve(dirname(id), node.moduleSpecifier.text) === htmlModule) {
       const imports = node.importClause?.namedBindings
       if (imports && ts.isNamedImports(imports)) for (const spec of imports.elements) {
         if ((spec.propertyName?.text ?? spec.name.text) === 'html') htmlImports.add(spec.name)

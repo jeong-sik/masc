@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { html } from 'htm/preact'
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
+import { html } from '../../lib/html'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, type AuthSession } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
@@ -625,7 +625,9 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
         const url = String(input)
         const method = (init?.method ?? 'GET').toUpperCase()
         if (url.endsWith('/api/v1/published-artifacts')) {
-          return Promise.resolve(jsonResponse({ artifacts: [], diagnostics: [] }))
+          // The list holds the imported artifact once the import has been asked for, as the server's does.
+          const artifacts = importRequests.length > 0 ? [makeArtifactSummary(importedId, '가져온 설계서', 'markdown')] : []
+          return Promise.resolve(jsonResponse({ artifacts, diagnostics: [] }))
         }
         if (url.endsWith('/api/v1/published-artifact-checks')) {
           return Promise.resolve(jsonResponse({ checks: [], diagnostics: [] }))
@@ -1046,12 +1048,7 @@ describe('ArtifactsTab external sharing', () => {
     fireEvent.click(await waitFor(() => view.getByTestId('artifact-share-toggle')))
     await waitFor(() => expect(server.posts).toBe(1))
 
-    // Preact listens for `change` on a select; `fireEvent.change` sends `input` instead.
-    const select = view.getByLabelText('리비전 선택') as HTMLSelectElement
-    await act(() => {
-      select.value = '2'
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-    })
+    fireEvent.change(view.getByLabelText('리비전 선택'), { target: { value: '2' } })
     // The other revision is read before the change lands, so the page first says "off".
     await waitFor(() => expect(view.getByTestId('artifact-share-toggle').textContent).toContain('외부 공유 켜기'))
     expect(view.container.textContent).toContain('revision 2')

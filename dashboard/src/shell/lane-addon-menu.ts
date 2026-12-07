@@ -13,7 +13,7 @@
  * only — selection, authority and state stay on the Add-ons tab.
  */
 
-import { computed, type ReadonlySignal } from '@preact/signals'
+import { computed, type ReadonlySignal } from '@preact/signals-react'
 import { resourceCache } from '../core'
 import {
   LANE_ADDONS_CACHE_KEY,

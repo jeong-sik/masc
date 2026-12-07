@@ -14,8 +14,8 @@
 // clock before the browser paints, so the moment the last consumer left is
 // never on screen.
 
-import { batch, signal, type Signal } from '@preact/signals'
-import { useLayoutEffect } from 'preact/hooks'
+import { batch, signal, type Signal } from '@preact/signals-react'
+import { useLayoutEffect } from 'react'
 
 export interface SharedTicker {
   signal: Signal<number>

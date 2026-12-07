@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { AutomaticMemoryDigest } from '../../api/dashboard-provider-input'
 import { isRecord } from '../../components/common/normalize'
 import { apiGet } from '../../core/transport'
@@ -137,9 +137,9 @@ export function FormationEventTime({ instant, day, showDay }: {
 }) {
   const iso = instant.toISOString()
   const time = TIME.format(instant)
-  return html`<time datetime=${iso} title=${iso} aria-label=${`${day} ${time}`}>
-    ${showDay && html`<span class="kpt-formation-day" aria-hidden="true">${day}</span>`}
-    <span class="kpt-formation-time" aria-hidden="true">${time}</span>
+  return html`<time dateTime=${iso} title=${iso} aria-label=${`${day} ${time}`}>
+    ${showDay && html`<span className="kpt-formation-day" aria-hidden="true">${day}</span>`}
+    <span className="kpt-formation-time" aria-hidden="true">${time}</span>
   </time>`
 }
 
@@ -149,25 +149,25 @@ export function FormationChronology({ formation, onOpenSourceTurn }: {
 }) {
   let previousDay: string | null = null
   return html`
-    ${formation.status === 'partial' && html`<p class="kpt-formation-note" role="status">형성 기록을 모두 확인할 수 없어요.</p>`}
-    ${formation.status === 'unavailable' && html`<p class="kpt-formation-note" role="status">이 기억의 형성 기록을 확인할 수 없어요.</p>`}
+    ${formation.status === 'partial' && html`<p className="kpt-formation-note" role="status">형성 기록을 모두 확인할 수 없어요.</p>`}
+    ${formation.status === 'unavailable' && html`<p className="kpt-formation-note" role="status">이 기억의 형성 기록을 확인할 수 없어요.</p>`}
     ${formation.status === 'complete' && formation.events.length === 0
-      && html`<p class="kpt-formation-note" role="status">기록된 형성 사건이 없어요.</p>`}
+      && html`<p className="kpt-formation-note" role="status">기록된 형성 사건이 없어요.</p>`}
     ${formation.events.length > 0 && html`
-      <ol class="kpt-formation-timeline" role="list" aria-label="기억 형성 연대기">
+      <ol className="kpt-formation-timeline" role="list" aria-label="기억 형성 연대기">
         ${formation.events.map(({ instant, kind, turnRefs }, index) => {
           const day = formationDay(instant)
           const dayChanged = day !== previousDay
           previousDay = day
           return html`
-            <li key=${index} class="kpt-formation-event" data-event-kind=${kind} data-new-day=${dayChanged}>
+            <li key=${index} className="kpt-formation-event" data-event-kind=${kind} data-new-day=${dayChanged}>
               <${FormationEventTime} instant=${instant} day=${day} showDay=${dayChanged} />
-              <div class="kpt-formation-event-body">
+              <div className="kpt-formation-event-body">
                 <span>${EVENT_LABELS[kind]}</span>
                 ${onOpenSourceTurn && turnRefs.length > 0 && html`
-                  <div class="kpt-formation-sources">
+                  <div className="kpt-formation-sources">
                     ${turnRefs.map((turnRef, turnIndex) => html`
-                      <button key=${turnRef} type="button" class="btn-ghost kpt-formation-source"
+                      <button key=${turnRef} type="button" className="btn-ghost kpt-formation-source"
                         onClick=${() => onOpenSourceTurn(turnRef)}
                       >${turnRefs.length === 1 ? '근거 대화' : `근거 대화 ${turnIndex + 1}`}</button>
                     `)}
@@ -211,20 +211,20 @@ function FormationReadout({ source, onOpenSourceTurn }: {
       formation=${read.result.formation} onOpenSourceTurn=${onOpenSourceTurn}
     />`
     return html`
-      <ul class="kpt-formation-facts" role="list" aria-label="자동 기억의 형성 기록">
+      <ul className="kpt-formation-facts" role="list" aria-label="자동 기억의 형성 기록">
         ${read.result.facts.map(({ claim, formation }, index) => html`
           <li key=${index}>
-            <p class="kpt-formation-claim">${claim ?? '내용을 확인할 수 없는 기억'}</p>
+            <p className="kpt-formation-claim">${claim ?? '내용을 확인할 수 없는 기억'}</p>
             <${FormationChronology} formation=${formation} onOpenSourceTurn=${onOpenSourceTurn} />
           </li>
         `)}
       </ul>
     `
   }
-  if (read.kind === 'loading') return html`<p class="kpt-formation-note" role="status">형성 기록을 불러오는 중…</p>`
+  if (read.kind === 'loading') return html`<p className="kpt-formation-note" role="status">형성 기록을 불러오는 중…</p>`
   return html`
-    <p class="kpt-formation-note" role="alert">형성 기록을 읽지 못했어요.</p>
-    <button type="button" class="btn-ghost kpt-formation-trigger" onClick=${() => {
+    <p className="kpt-formation-note" role="alert">형성 기록을 읽지 못했어요.</p>
+    <button type="button" className="btn-ghost kpt-formation-trigger" onClick=${() => {
       setRead({ kind: 'loading' })
       setAttempt((value) => value + 1)
     }}>다시 시도</button>
@@ -237,7 +237,7 @@ export interface MemoryOpenRequest {
 
 export function useMemoryDisclosure(request?: MemoryOpenRequest) {
   const trigger = useRef<HTMLButtonElement>(null)
-  const reached = useRef<MemoryOpenRequest>()
+  const reached = useRef<MemoryOpenRequest | undefined>(undefined)
   const [open, setOpen] = useState(false)
   useEffect(() => {
     if (request !== undefined) setOpen(true)
@@ -259,16 +259,16 @@ function FormationDisclosure({ source, onOpenSourceTurn, openRequest }: {
   const regionId = useId()
   const { trigger, open, toggle } = useMemoryDisclosure(openRequest)
   return html`
-    <div class="kpt-formation">
+    <div className="kpt-formation">
       <button
         ref=${trigger}
         type="button"
-        class="btn-ghost kpt-formation-trigger"
+        className="btn-ghost kpt-formation-trigger"
         aria-expanded=${open}
         aria-controls=${regionId}
         onClick=${toggle}
       >형성 기록</button>
-      <div id=${regionId} hidden=${!open} class="kpt-formation-detail">
+      <div id=${regionId} hidden=${!open} className="kpt-formation-detail">
         ${open && html`<${FormationReadout} source=${source} onOpenSourceTurn=${onOpenSourceTurn} />`}
       </div>
     </div>

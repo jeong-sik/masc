@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { html } from 'htm/preact'
-import { render } from 'preact'
+import { html } from '../lib/html'
+import { render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SERVER_BOOT_STEPS, setServerBoot } from '../core/server-boot'
 import { ServerBootCard, ServerBootPill } from './server-boot-view'
@@ -8,7 +8,7 @@ import { ServerBootCard, ServerBootPill } from './server-boot-view'
 function mount(view: ReturnType<typeof html>): HTMLElement {
   const host = document.createElement('div')
   document.body.appendChild(host)
-  render(view, host)
+  render(view, { container: host })
   return host
 }
 

@@ -3,7 +3,7 @@
  *
  * Replaces the inline `useRef + useEffect + document.addEventListener
  * ("mousedown")` pattern that every Drawer/Popover/Dialog reimplements.
- * Adapters (headless-preact/use-focus-scope.ts)
+ * Adapters (headless-react/use-focus-scope.ts)
  * call activate() on mount and deactivate() on unmount.
  *
  * MVP scope:
@@ -43,8 +43,8 @@ export type InitialFocus =
 export interface FocusScopeOptions {
   /**
    * Returns the container element. Function form (not raw element) lets
-   * the caller defer until activate() time, mirroring Preact's nullable
-   * `ref.current` pattern.
+   * the caller defer until activate() time, mirroring a nullable
+   * `ref.current`.
    */
   containerRef: () => HTMLElement | null
   /** Tab cycles within the container. Default true. */

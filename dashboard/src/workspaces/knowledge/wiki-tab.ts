@@ -11,10 +11,21 @@
  *     with explicit **`409 conflict_cas` reload-and-diff recovery**!
  */
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+  type DragEvent as ReactDragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
 import './wiki-editor.css'
 import { MarkdownContent, type LinkRewrite } from '../../components/common/markdown-renderer'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   authSession,
   canAccessMemberWorkspace,
@@ -80,6 +91,7 @@ import {
 } from './types'
 import { WikiBodyWithToc } from './wiki-toc'
 import { ROUTE, entityPath } from '../../routes/paths'
+import { isImeComposing } from '../../lib/keyboard'
 
 function isWikiSource(value: string): value is WikiSource {
   return (WIKI_SOURCES as readonly string[]).includes(value)
@@ -463,13 +475,13 @@ export function WikiTab(props: WorkspaceViewProps) {
 
   const dropUploadAvailable = canUploadAttachments && editorViewMode !== 'preview' && !saving
 
-  const handleBlockedDragOver = useCallback((e: DragEvent) => {
+  const handleBlockedDragOver = useCallback((e: ReactDragEvent) => {
     if (!dataTransferHasFiles(e.dataTransfer)) return
     e.preventDefault()
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'
   }, [])
 
-  const handleBlockedDrop = useCallback((e: DragEvent) => {
+  const handleBlockedDrop = useCallback((e: ReactDragEvent) => {
     if (!dataTransferHasFiles(e.dataTransfer)) return
     e.preventDefault()
     e.stopPropagation()
@@ -986,62 +998,62 @@ export function WikiTab(props: WorkspaceViewProps) {
   const pageCount = wikiIndex?.pages_total ?? (loading ? '…' : '—')
 
   const masterPane = html`
-    <div class="kn-pane-col">
-      <div class="kn-pane-head kn-wiki-head">
-        <select class="ap-select" aria-label="Wiki 보기" value=${leftView}
-          onChange=${(event: Event) => setLeftView((event.currentTarget as HTMLSelectElement).value as WikiLeftView)}>
+    <div className="kn-pane-col">
+      <div className="kn-pane-head kn-wiki-head">
+        <select className="ap-select" aria-label="Wiki 보기" value=${leftView}
+          onChange=${(event: SyntheticEvent) => setLeftView((event.currentTarget as HTMLSelectElement).value as WikiLeftView)}>
           <option value="pages">Pages (${pageCount})</option>
           ${canReadDiagnostics && html`<option value="lint">Lint (${wikiIndex?.lint.total_findings ?? (loading ? '…' : '—')})</option>`}
           ${canReadDiagnostics && html`<option value="log">Log</option>`}
         </select>
-        <div class="kn-actions">
-          ${!editLocked && html`<button type="button" class="btn-primary" data-opens-detail onClick=${startNewPage}>+ 새 페이지</button>`}
+        <div className="kn-actions">
+          ${!editLocked && html`<button type="button" className="btn-primary" data-opens-detail onClick=${startNewPage}>+ 새 페이지</button>`}
           <${RefreshButton} onRefresh=${refreshByHand} />
         </div>
       </div>
 
       ${leftView === 'pages' && html`
-        <div class="kn-filter-bar kn-wiki-filter-bar">
+        <div className="kn-filter-bar kn-wiki-filter-bar">
           <form
-            class="kn-search-row"
-            onSubmit=${(e: Event) => {
+            className="kn-search-row"
+            onSubmit=${(e: SyntheticEvent) => {
               e.preventDefault()
               void runSearch(searchQuery)
             }}
           >
             <input
               type="search"
-              class="kn-input kn-search-input"
+              className="kn-input kn-search-input"
               placeholder="Wiki 전문 검색…"
               value=${searchQuery}
-              onInput=${(e: Event) => {
+              onInput=${(e: SyntheticEvent) => {
                 const val = (e.target as HTMLInputElement).value
                 setSearchQuery(val)
                 if (!val.trim()) setSearchResult(null)
               }}
               aria-label="Wiki 검색"
             />
-            <button type="submit" class="btn-ghost" disabled=${searching}>
+            <button type="submit" className="btn-ghost" disabled=${searching}>
               ${searching ? '검색 중…' : '검색'}
             </button>
           </form>
 
-          <details class="kn-wiki-filters">
-            <summary class="btn-ghost">필터${activeFilters > 0 ? ` (${activeFilters})` : ''}</summary>
-            <div class="kn-toolbar">
+          <details className="kn-wiki-filters">
+            <summary className="btn-ghost">필터${activeFilters > 0 ? ` (${activeFilters})` : ''}</summary>
+            <div className="kn-toolbar">
               <select
-                class="ap-select"
+                className="ap-select"
                 value=${sourceFilter}
-                onChange=${(e: Event) => setSourceFilter((e.target as HTMLSelectElement).value)}
+                onChange=${(e: SyntheticEvent) => setSourceFilter((e.target as HTMLSelectElement).value)}
                 aria-label="출처 필터"
               >
                 <option value="">전체 출처</option>
                 ${WIKI_SOURCES.map((s) => html`<option key=${s} value=${s}>${s}</option>`)}
               </select>
               <select
-                class="ap-select"
+                className="ap-select"
                 value=${sort}
-                onChange=${(e: Event) => setSort((e.target as HTMLSelectElement).value as 'updated' | 'title' | 'rank')}
+                onChange=${(e: SyntheticEvent) => setSort((e.target as HTMLSelectElement).value as 'updated' | 'title' | 'rank')}
                 aria-label="페이지 정렬"
               >
                 <option value="updated">최근 수정순</option>
@@ -1049,8 +1061,8 @@ export function WikiTab(props: WorkspaceViewProps) {
                 <option value="rank">연결 순위순</option>
               </select>
               ${(tags.length > 0 || tagFilter) && html`
-                <select class="ap-select" aria-label="태그 필터" data-testid="wiki-tag-filter" value=${tagFilter}
-                  onChange=${(event: Event) => setTagFilter((event.currentTarget as HTMLSelectElement).value)}>
+                <select className="ap-select" aria-label="태그 필터" data-testid="wiki-tag-filter" value=${tagFilter}
+                  onChange=${(event: SyntheticEvent) => setTagFilter((event.currentTarget as HTMLSelectElement).value)}>
                   <option value="">전체 태그 (${tags.length})</option>
                   ${tagFilter && !tags.some(t => t.tag === tagFilter) && html`<option value=${tagFilter}>#${tagFilter}</option>`}
                   ${tags.map(t => html`<option key=${t.tag} value=${t.tag}>#${t.tag} (${t.count})</option>`)}
@@ -1060,14 +1072,14 @@ export function WikiTab(props: WorkspaceViewProps) {
           </details>
         </div>
 
-        ${loadError && html`<div class="kn-notice kn-notice--err kn-inset" role="alert">${loadError}</div>`}
+        ${loadError && html`<div className="kn-notice kn-notice--err kn-inset" role="alert">${loadError}</div>`}
 
         ${searchResult
           ? html`
-              <div class="kn-search-results">
-                <div class="kn-row-meta">
+              <div className="kn-search-results">
+                <div className="kn-row-meta">
                   <span>검색 결과: <strong>${searchResult.count}</strong>건 ("${searchResult.query}")</span>
-                  <button type="button" class="btn-ghost kn-btn-compact" onClick=${() => { setSearchQuery(''); setSearchResult(null) }}>
+                  <button type="button" className="btn-ghost kn-btn-compact" onClick=${() => { setSearchQuery(''); setSearchResult(null) }}>
                     검색 닫기
                   </button>
                 </div>
@@ -1075,21 +1087,21 @@ export function WikiTab(props: WorkspaceViewProps) {
                   <button
                     key=${r.slug}
                     type="button"
-                    class="kn-row-btn"
+                    className="kn-row-btn"
                     data-selected=${selectedSlug === r.slug ? 'true' : 'false'}
                     data-opens-detail
                     onClick=${() => selectWikiTab(r.slug)}
                   >
-                    <div class="kn-row-top">
-                      <span class="kn-row-title">${r.title}</span>
-                      <span class="kn-badge kn-badge--info">${r.match_tier}</span>
+                    <div className="kn-row-top">
+                      <span className="kn-row-title">${r.title}</span>
+                      <span className="kn-badge kn-badge--info">${r.match_tier}</span>
                     </div>
-                    <div class="kn-row-meta">
-                      <span class="mono">${r.slug}</span>
+                    <div className="kn-row-meta">
+                      <span className="mono">${r.slug}</span>
                       <span>rev ${r.revision}</span>
                     </div>
                     ${r.snippets?.[0] && html`
-                      <div class="kn-sub-line">
+                      <div className="kn-sub-line">
                         L${r.snippets[0].line}: ${r.snippets[0].text}
                       </div>
                     `}
@@ -1098,7 +1110,7 @@ export function WikiTab(props: WorkspaceViewProps) {
               </div>
             `
           : loading && !wikiIndex
-            ? html`<div class="kn-detail-pad"><span class="dtable-absent">Wiki 인덱스 불러오는 중…</span></div>`
+            ? html`<div className="kn-detail-pad"><span className="dtable-absent">Wiki 인덱스 불러오는 중…</span></div>`
             : loadError && !wikiIndex
               ? null
               : html`
@@ -1109,22 +1121,22 @@ export function WikiTab(props: WorkspaceViewProps) {
                   ariaLabel="Wiki 페이지 목록"
                   keyboardNavigation=${true}
                   getItemKey=${(p: WikiPageSummary) => p.slug}
-                  empty=${html`<div class="kn-detail-pad"><span class="dtable-absent">등록된 Wiki 페이지가 없습니다.</span></div>`}
+                  empty=${html`<div className="kn-detail-pad"><span className="dtable-absent">등록된 Wiki 페이지가 없습니다.</span></div>`}
                   renderItem=${(p: WikiPageSummary) => html`
                     <button
                       type="button"
-                      class="kn-row-btn"
+                      className="kn-row-btn"
                       data-selected=${!creatingNew && selectedSlug === p.slug ? 'true' : 'false'}
                       onClick=${() => selectWikiTab(p.slug)}
                     >
-                      <div class="kn-row-top">
-                        <span class="kn-row-title">${p.title}</span>
-                        ${p.source !== null && html`<span class="kn-badge">${p.source}</span>`}
+                      <div className="kn-row-top">
+                        <span className="kn-row-title">${p.title}</span>
+                        ${p.source !== null && html`<span className="kn-badge">${p.source}</span>`}
                       </div>
-                      <div class="kn-row-meta">
-                        <span class="mono">${p.slug}</span>
-                        <span class="tnum">rev ${p.revision}</span>
-                        ${p.backlink_count !== null && html`<span class="tnum">← ${p.backlink_count}</span>`}
+                      <div className="kn-row-meta">
+                        <span className="mono">${p.slug}</span>
+                        <span className="tnum">rev ${p.revision}</span>
+                        ${p.backlink_count !== null && html`<span className="tnum">← ${p.backlink_count}</span>`}
                         ${p.updated !== null && html`<span>${formatRelativeTime(p.updated)}</span>`}
                       </div>
                     </button>
@@ -1134,46 +1146,46 @@ export function WikiTab(props: WorkspaceViewProps) {
       `}
 
       ${leftView === 'lint' && html`
-        <div class="kn-detail-pad kn-scroll-pad">
-          <div class="kn-section-head">
-            <h3 class="kn-section-title">Wiki Lint Findings</h3>
-            <button type="button" class="btn-ghost" onClick=${() => loadLint('manual')}>다시 검사</button>
+        <div className="kn-detail-pad kn-scroll-pad">
+          <div className="kn-section-head">
+            <h3 className="kn-section-title">Wiki Lint Findings</h3>
+            <button type="button" className="btn-ghost" onClick=${() => loadLint('manual')}>다시 검사</button>
           </div>
           ${(lintObs.kind === 'failed' || lintObs.kind === 'absent' || lintObs.kind === 'unreported')
-            ? html`<div class="kn-notice kn-notice--err" role="alert">Lint 보고서 조회 실패: ${lintObs.kind === 'failed' ? lintObs.error.message : lintObs.reason ?? '응답을 확인할 수 없습니다.'}</div>`
+            ? html`<div className="kn-notice kn-notice--err" role="alert">Lint 보고서 조회 실패: ${lintObs.kind === 'failed' ? lintObs.error.message : lintObs.reason ?? '응답을 확인할 수 없습니다.'}</div>`
             : !lintData
-            ? html`<span class="dtable-absent">Lint 보고서 불러오는 중…</span>`
+            ? html`<span className="dtable-absent">Lint 보고서 불러오는 중…</span>`
             : html`
-                <div class="kn-chips">
+                <div className="kn-chips">
                   ${Object.entries(lintData.counts ?? {}).map(([k, v]) => html`
-                    <span key=${k} class=${`kn-badge ${v > 0 ? 'kn-badge--warn' : 'kn-badge--ok'}`} title=${k}>
+                    <span key=${k} className=${`kn-badge ${v > 0 ? 'kn-badge--warn' : 'kn-badge--ok'}`} title=${k}>
                       ${wikiLintCountLabel(k)}: ${v}
                     </span>
                   `)}
                 </div>
                 ${(lintData.duplicate_title_candidates ?? []).length > 0 && html`
-                  <div class="kn-notice kn-notice--warn">
+                  <div className="kn-notice kn-notice--warn">
                     중복 제목 후보 ${(lintData.duplicate_title_candidates ?? []).length}쌍 감지됨
                   </div>
                 `}
                 ${(lintData.findings ?? []).length === 0
-                  ? html`<div class="kn-notice kn-notice--ok">Lint 경고가 없습니다 (0).</div>`
+                  ? html`<div className="kn-notice kn-notice--ok">Lint 경고가 없습니다 (0).</div>`
                   : (lintData.findings ?? []).map((f, idx) => html`
                       <button
                         key=${`${f.kind}-${f.subject}-${idx}`}
                         type="button"
-                        class="kn-row-btn kn-card-row"
+                        className="kn-row-btn kn-card-row"
                         data-opens-detail=${(f.page ?? f.subject) ? true : undefined}
                         onClick=${() => {
                           const target = f.page ?? f.subject
                           if (target) selectWikiTab(target)
                         }}
                       >
-                        <div class="kn-row-top">
-                          <span class="kn-badge kn-badge--warn" title=${f.kind}>${wikiLintKindLabel(f.kind)}</span>
-                          <span class="mono kn-sub-id">${f.page ?? f.subject}</span>
+                        <div className="kn-row-top">
+                          <span className="kn-badge kn-badge--warn" title=${f.kind}>${wikiLintKindLabel(f.kind)}</span>
+                          <span className="mono kn-sub-id">${f.page ?? f.subject}</span>
                         </div>
-                        <div class="kn-body-sm">
+                        <div className="kn-body-sm">
                           ${f.reason ?? f.target ?? f.subject} ${f.line ? `(L${f.line})` : ''}
                         </div>
                       </button>
@@ -1183,30 +1195,30 @@ export function WikiTab(props: WorkspaceViewProps) {
       `}
 
       ${leftView === 'log' && html`
-        <div class="kn-detail-pad kn-scroll-pad">
-          <div class="kn-section-head">
-            <h3 class="kn-section-title">Wiki Revision Log</h3>
+        <div className="kn-detail-pad kn-scroll-pad">
+          <div className="kn-section-head">
+            <h3 className="kn-section-title">Wiki Revision Log</h3>
             <${RefreshButton} onRefresh=${() => loadLog('manual')} />
           </div>
           ${(logObs.kind === 'failed' || logObs.kind === 'absent' || logObs.kind === 'unreported')
-            ? html`<div class="kn-notice kn-notice--err" role="alert">Wiki 로그 조회 실패: ${logObs.kind === 'failed' ? logObs.error.message : logObs.reason ?? '응답을 확인할 수 없습니다.'}</div>`
+            ? html`<div className="kn-notice kn-notice--err" role="alert">Wiki 로그 조회 실패: ${logObs.kind === 'failed' ? logObs.error.message : logObs.reason ?? '응답을 확인할 수 없습니다.'}</div>`
             : !logData
-            ? html`<span class="dtable-absent">로그 불러오는 중…</span>`
+            ? html`<span className="dtable-absent">로그 불러오는 중…</span>`
             : (logData.entries ?? []).length === 0
-              ? html`<span class="dtable-absent">기록된 Wiki 로그가 없습니다.</span>`
+              ? html`<span className="dtable-absent">기록된 Wiki 로그가 없습니다.</span>`
               : (logData.entries ?? []).map((entry) => html`
                   <button
                     key=${entry.idx}
                     type="button"
-                    class="kn-row-btn kn-card-row"
+                    className="kn-row-btn kn-card-row"
                     data-opens-detail
                     onClick=${() => selectWikiTab(entry.page)}
                   >
-                    <div class="kn-row-top">
-                      <span class="mono">${entry.page}</span>
-                      <span class="kn-badge kn-badge--info">${entry.action} · r${entry.revision}</span>
+                    <div className="kn-row-top">
+                      <span className="mono">${entry.page}</span>
+                      <span className="kn-badge kn-badge--info">${entry.action} · r${entry.revision}</span>
                     </div>
-                    <div class="kn-row-meta">
+                    <div className="kn-row-meta">
                       ${entry.author && html`<${KeeperBadge} id=${entry.author} size="sm" />`}
                       <span>${formatRelativeTime(entry.written_at_unix)}</span>
                       ${entry.note && html`<span>${entry.note}</span>`}
@@ -1241,7 +1253,7 @@ export function WikiTab(props: WorkspaceViewProps) {
   // entry being left may name no page or another page. A plain click first
   // makes that entry name the page on screen, then pushes the linked page, so
   // Back returns to the page the link was followed from.
-  const openBodyPageLink = (event: MouseEvent) => {
+  const openBodyPageLink = (event: ReactMouseEvent) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null
     const slug = anchor ? bodyPageLinks.slugByHref.get(anchor.getAttribute('href') ?? '') : undefined
@@ -1260,22 +1272,22 @@ export function WikiTab(props: WorkspaceViewProps) {
 
   const detailPane = editing && !editLocked
     ? html`
-        <div class="kn-detail-pad">
-          <div class="kn-section-head">
+        <div className="kn-detail-pad">
+          <div className="kn-section-head">
             <div>
-              <h2 class="kn-heading-tight">
+              <h2 className="kn-heading-tight">
                 ${creatingNew ? '새 Wiki 페이지 작성' : `편집: ${editSlug}`}
               </h2>
               ${!creatingNew && expectedSha && html`
-                <div class="mono kn-sub-id">
+                <div className="mono kn-sub-id">
                   CAS Lock: rev ${expectedRev ?? '없음'} · sha256 ${expectedSha.slice(0, 12)}…
                 </div>
               `}
             </div>
-            <div class="kn-actions">
+            <div className="kn-actions">
               <button
                 type="button"
-                class="btn-primary"
+                className="btn-primary"
                 disabled=${saving || mediaComposer.uploading}
                 onClick=${() => void submitSave()}
               >
@@ -1283,7 +1295,7 @@ export function WikiTab(props: WorkspaceViewProps) {
               </button>
               <button
                 type="button"
-                class="btn-ghost"
+                className="btn-ghost"
                 data-opens-master=${creatingNew ? true : undefined}
                 onClick=${cancelActiveEdit}
               >
@@ -1293,31 +1305,31 @@ export function WikiTab(props: WorkspaceViewProps) {
           </div>
 
           ${saveFeedback && html`
-            <div class="kn-notice kn-notice--err" role="alert">${saveFeedback.message}</div>
+            <div className="kn-notice kn-notice--err" role="alert">${saveFeedback.message}</div>
           `}
 
           ${casConflict && html`
-            <section class="kn-section kn-conflict-box" role="alert" aria-label="409 CAS 충돌 복구">
-              <div class="kn-section-head">
-                <strong class="kn-conflict-title">409 conflict_cas — 동시 편집 충돌 감지</strong>
-                <span class="mono kn-sub-id">
+            <section className="kn-section kn-conflict-box" role="alert" aria-label="409 CAS 충돌 복구">
+              <div className="kn-section-head">
+                <strong className="kn-conflict-title">409 conflict_cas — 동시 편집 충돌 감지</strong>
+                <span className="mono kn-sub-id">
                   서버 최신 rev ${casConflict.serverPage.frontmatter.revision} · ${casConflict.serverPage.sha256.slice(0, 10)}…
                 </span>
               </div>
-              <div class="kn-body-sm">${casConflict.message}</div>
-              <div class="kn-sub-id">
+              <div className="kn-body-sm">${casConflict.message}</div>
+              <div className="kn-sub-id">
                 Diff (- 서버 최신본 / + 내 로컬 초안):
               </div>
-              <pre class="kn-diff-box">${conflictDiff.map((chunk, idx) => html`
+              <pre className="kn-diff-box">${conflictDiff.map((chunk, idx) => html`
                 <span
                   key=${idx}
-                  class=${chunk.kind === 'added' ? 'kn-diff-added' : chunk.kind === 'removed' ? 'kn-diff-removed' : 'kn-diff-equal'}
+                  className=${chunk.kind === 'added' ? 'kn-diff-added' : chunk.kind === 'removed' ? 'kn-diff-removed' : 'kn-diff-equal'}
                 >${chunk.kind === 'added' ? '+ ' : chunk.kind === 'removed' ? '- ' : '  '}${chunk.text}</span>
               `)}</pre>
-              <div class="kn-actions">
+              <div className="kn-actions">
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   onClick=${() => {
                     startEdit(casConflict.serverPage)
                     pushShellToast('서버 최신 리비전으로 에디터를 다시 불러왔습니다.', 'info')
@@ -1327,7 +1339,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                 </button>
                 <button
                   type="button"
-                  class="kn-btn-warn"
+                  className="kn-btn-warn"
                   disabled=${saving || mediaComposer.uploading}
                   onClick=${() => {
                     updateActiveDraft({
@@ -1346,34 +1358,34 @@ export function WikiTab(props: WorkspaceViewProps) {
             </section>
           `}
 
-          <div class="kn-grid-auto">
-            <div class="kn-field">
-              <label for="wiki-slug" class="kn-field-label">Slug</label>
+          <div className="kn-grid-auto">
+            <div className="kn-field">
+              <label htmlFor="wiki-slug" className="kn-field-label">Slug</label>
               <input
                 id="wiki-slug"
-                class="kn-input mono"
+                className="kn-input mono"
                 disabled=${!creatingNew}
                 value=${editSlug}
-                onInput=${(e: Event) => updateActiveDraft({ slug: (e.target as HTMLInputElement).value })}
+                onInput=${(e: SyntheticEvent) => updateActiveDraft({ slug: (e.target as HTMLInputElement).value })}
                 placeholder="예: architecture-notes"
               />
             </div>
-            <div class="kn-field">
-              <label for="wiki-title" class="kn-field-label">제목</label>
+            <div className="kn-field">
+              <label htmlFor="wiki-title" className="kn-field-label">제목</label>
               <input
                 id="wiki-title"
-                class="kn-input"
+                className="kn-input"
                 value=${editTitle}
-                onInput=${(e: Event) => updateActiveDraft({ title: (e.target as HTMLInputElement).value })}
+                onInput=${(e: SyntheticEvent) => updateActiveDraft({ title: (e.target as HTMLInputElement).value })}
               />
             </div>
-            <div class="kn-field">
-              <label for="wiki-source" class="kn-field-label">출처 (source)</label>
+            <div className="kn-field">
+              <label htmlFor="wiki-source" className="kn-field-label">출처 (source)</label>
               <select
                 id="wiki-source"
-                class="kn-select"
+                className="kn-select"
                 value=${editSource}
-                onChange=${(e: Event) => updateActiveDraft({ source: (e.target as HTMLSelectElement).value as WikiSource })}
+                onChange=${(e: SyntheticEvent) => updateActiveDraft({ source: (e.target as HTMLSelectElement).value as WikiSource })}
               >
                 ${WIKI_SOURCES.map((s) => html`<option key=${s} value=${s}>${s}</option>`)}
               </select>
@@ -1382,37 +1394,37 @@ export function WikiTab(props: WorkspaceViewProps) {
 
           <input
             type="text"
-            class="kn-input"
+            className="kn-input"
             placeholder="요약 (summary)"
             value=${editSummary}
-            onInput=${(e: Event) => updateActiveDraft({ summary: (e.target as HTMLInputElement).value })}
+            onInput=${(e: SyntheticEvent) => updateActiveDraft({ summary: (e.target as HTMLInputElement).value })}
             aria-label="페이지 요약"
           />
-          <div class="kn-grid-2">
+          <div className="kn-grid-2">
             <input
               type="text"
-              class="kn-input"
+              className="kn-input"
               placeholder="태그 (쉼표 구분)"
               value=${editTags}
-              onInput=${(e: Event) => updateActiveDraft({ tags: (e.target as HTMLInputElement).value })}
+              onInput=${(e: SyntheticEvent) => updateActiveDraft({ tags: (e.target as HTMLInputElement).value })}
               aria-label="태그"
             />
             <input
               type="text"
-              class="kn-input"
+              className="kn-input"
               placeholder="변경 메모 (commit note)"
               value=${editNote}
-              onInput=${(e: Event) => updateActiveDraft({ note: (e.target as HTMLInputElement).value })}
+              onInput=${(e: SyntheticEvent) => updateActiveDraft({ note: (e.target as HTMLInputElement).value })}
               aria-label="변경 메모"
             />
           </div>
 
-          <div class="kn-editor-toolbar" data-testid="wiki-editor-toolbar">
-            <div class="kn-chips" role="tablist" aria-label="편집기 보기 모드">
+          <div className="kn-editor-toolbar" data-testid="wiki-editor-toolbar">
+            <div className="kn-chips" role="tablist" aria-label="편집기 보기 모드">
               <button
                 type="button"
                 role="tab"
-                class="kn-chip"
+                className="kn-chip"
                 aria-selected=${editorViewMode === 'write' ? 'true' : 'false'}
                 data-testid="wiki-editor-mode-write"
                 onClick=${() => setEditorViewMode('write')}
@@ -1422,7 +1434,7 @@ export function WikiTab(props: WorkspaceViewProps) {
               <button
                 type="button"
                 role="tab"
-                class="kn-chip"
+                className="kn-chip"
                 aria-selected=${editorViewMode === 'split' ? 'true' : 'false'}
                 data-testid="wiki-editor-mode-split"
                 onClick=${() => {
@@ -1435,7 +1447,7 @@ export function WikiTab(props: WorkspaceViewProps) {
               <button
                 type="button"
                 role="tab"
-                class="kn-chip"
+                className="kn-chip"
                 aria-selected=${editorViewMode === 'preview' ? 'true' : 'false'}
                 data-testid="wiki-editor-mode-preview"
                 onClick=${() => {
@@ -1446,14 +1458,14 @@ export function WikiTab(props: WorkspaceViewProps) {
                 미리보기
               </button>
             </div>
-            <div class="kn-editor-toolbar-group">
+            <div className="kn-editor-toolbar-group">
               ${canUploadAttachments && html`
                 <input
                   ref=${mediaComposer.fileInputRef}
                   type="file"
                   accept=${WORKSPACE_MEDIA_ACCEPT}
                   multiple
-                  class="kn-editor-file-input"
+                  className="kn-editor-file-input"
                   tabIndex=${-1}
                   aria-hidden="true"
                   data-testid="wiki-editor-file-input"
@@ -1461,7 +1473,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                 />
                 <button
                   type="button"
-                  class="btn-ghost kn-btn-compact"
+                  className="btn-ghost kn-btn-compact"
                   data-testid="wiki-editor-upload-btn"
                   disabled=${saving || mediaComposer.uploading}
                   onClick=${mediaComposer.openFilePicker}
@@ -1501,11 +1513,11 @@ export function WikiTab(props: WorkspaceViewProps) {
           `}
 
           ${canUploadAttachments && mediaComposer.uploadProgress && html`
-            <div class="kn-notice kn-notice--info kn-section-head" role="status" aria-live="polite" data-testid="wiki-editor-upload-status">
+            <div className="kn-notice kn-notice--info kn-section-head" role="status" aria-live="polite" data-testid="wiki-editor-upload-status">
               <span>이미지 업로드 중… (${mediaComposer.uploadProgress.current}/${mediaComposer.uploadProgress.total})</span>
               <button
                 type="button"
-                class="btn-ghost kn-btn-compact"
+                className="btn-ghost kn-btn-compact"
                 onClick=${mediaComposer.cancelUpload}
               >
                 업로드 취소
@@ -1514,39 +1526,39 @@ export function WikiTab(props: WorkspaceViewProps) {
           `}
 
           ${canUploadAttachments && mediaComposer.uploadError && html`
-            <div class="kn-notice kn-notice--err" role="alert" data-testid="wiki-editor-upload-error">
+            <div className="kn-notice kn-notice--err" role="alert" data-testid="wiki-editor-upload-error">
               ${mediaComposer.uploadError}
             </div>
           `}
 
           ${!dropUploadAvailable && blockedDropNotice && html`
-            <div class="kn-notice kn-notice--info" role="status" aria-live="polite" data-testid="wiki-editor-upload-blocked-notice">
+            <div className="kn-notice kn-notice--info" role="status" aria-live="polite" data-testid="wiki-editor-upload-blocked-notice">
               ${blockedDropNotice}
             </div>
           `}
 
           <div
-            class=${editorViewMode === 'split' ? 'kn-editor-workspace kn-editor-workspace--split' : 'kn-editor-workspace'}
+            className=${editorViewMode === 'split' ? 'kn-editor-workspace kn-editor-workspace--split' : 'kn-editor-workspace'}
             data-testid="wiki-editor-workspace"
             data-view-mode=${editorViewMode}
-            ondragover=${!dropUploadAvailable ? handleBlockedDragOver : undefined}
-            ondrop=${!dropUploadAvailable ? handleBlockedDrop : undefined}
+            onDragOver=${!dropUploadAvailable ? handleBlockedDragOver : undefined}
+            onDrop=${!dropUploadAvailable ? handleBlockedDrop : undefined}
           >
             ${editorViewMode !== 'preview' && html`
               <div
-                class="kn-editor-dropzone"
+                className="kn-editor-dropzone"
                 data-testid="wiki-editor-dropzone"
                 data-drag-active=${canUploadAttachments && mediaComposer.dragActive ? 'true' : 'false'}
-                ondragenter=${canUploadAttachments ? mediaComposer.handleDragEnter : undefined}
-                ondragover=${canUploadAttachments ? mediaComposer.handleDragOver : undefined}
-                ondragleave=${canUploadAttachments ? mediaComposer.handleDragLeave : undefined}
-                ondrop=${canUploadAttachments ? mediaComposer.handleDrop : undefined}
+                onDragEnter=${canUploadAttachments ? mediaComposer.handleDragEnter : undefined}
+                onDragOver=${canUploadAttachments ? mediaComposer.handleDragOver : undefined}
+                onDragLeave=${canUploadAttachments ? mediaComposer.handleDragLeave : undefined}
+                onDrop=${canUploadAttachments ? mediaComposer.handleDrop : undefined}
               >
                 <textarea
                   ref=${mediaComposer.textareaRef}
-                  class="kn-textarea kn-textarea--editor"
+                  className="kn-textarea kn-textarea--editor"
                   value=${editBody}
-                  onInput=${(e: Event) => {
+                  onInput=${(e: SyntheticEvent) => {
                     const target = e.target as HTMLTextAreaElement
                     mediaComposer.syncSelection()
                     updateActiveDraft({ body: target.value })
@@ -1565,12 +1577,12 @@ export function WikiTab(props: WorkspaceViewProps) {
                       setSlashQuery('')
                     }
                   }}
-                  onpaste=${canUploadAttachments ? mediaComposer.handlePaste : undefined}
+                  onPaste=${canUploadAttachments ? mediaComposer.handlePaste : undefined}
                   onSelect=${mediaComposer.syncSelection}
                   onKeyUp=${mediaComposer.syncSelection}
                   onClick=${mediaComposer.syncSelection}
-                  onKeyDown=${(e: KeyboardEvent) => {
-                    if (e.isComposing || e.keyCode === 229) return
+                  onKeyDown=${(e: ReactKeyboardEvent) => {
+                    if (isImeComposing(e)) return
                     if (slashMenuOpen) {
                       const matches = filterSlashCommands(slashQuery)
                       if (e.key === 'Escape') {
@@ -1616,7 +1628,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                   />
                 `}
                 ${mediaComposer.dragActive && html`
-                  <div class="kn-editor-drop-overlay" data-testid="wiki-editor-drop-overlay">
+                  <div className="kn-editor-drop-overlay" data-testid="wiki-editor-drop-overlay">
                     이미지를 놓아 업로드 (PNG, JPEG, GIF, WebP)
                   </div>
                 `}
@@ -1624,53 +1636,53 @@ export function WikiTab(props: WorkspaceViewProps) {
             `}
             ${editorViewMode !== 'write' && html`
               <article
-                class="kn-md-panel kn-editor-preview-pane"
+                className="kn-md-panel kn-editor-preview-pane"
                 data-testid="wiki-editor-live-preview"
                 aria-label="Markdown 실시간 미리보기"
               >
-                <div class="kn-editor-preview-head">
+                <div className="kn-editor-preview-head">
                   <span>실시간 미리보기</span>
-                  <span class="mono">${editBody.length}자</span>
+                  <span className="mono">${editBody.length}자</span>
                 </div>
                 ${previewBody.trim()
                   ? html`<${MarkdownContent} text=${previewBody} document />`
-                  : html`<span class="dtable-absent">미리볼 본문을 입력하세요.</span>`}
+                  : html`<span className="dtable-absent">미리볼 본문을 입력하세요.</span>`}
               </article>
             `}
           </div>
 
-          <div class="kn-editor-hint">
+          <div className="kn-editor-hint">
             이미지를 붙여넣거나 드래그해 업로드할 수 있습니다 (PNG, JPEG, GIF, WebP). ⌘/Ctrl+S 또는 ⌘/Ctrl+Enter로 저장합니다.
           </div>
         </div>
       `
     : pageDetail
       ? html`
-          <div class="kn-detail-pad">
-            ${saveFeedback && html`<div class="kn-notice kn-notice--err" role="alert">${saveFeedback.message}</div>`}
-            ${pageError && html`<div class="kn-notice kn-notice--err" role="alert">${pageError}</div>`}
-            <div class="kn-section-head">
-              <div class="kn-min-w-0">
-                <div class="kn-row-meta">
-                  <span class="mono">${pageDetail.slug}</span>
-                  ${pageDetail.frontmatter.source !== null && html`<span class="kn-badge">${pageDetail.frontmatter.source}</span>`}
-                  <span class="mono tnum">rev ${pageDetail.frontmatter.revision}</span>
-                  <span class="mono">sha256:${pageDetail.sha256.slice(0, 12)}</span>
+          <div className="kn-detail-pad">
+            ${saveFeedback && html`<div className="kn-notice kn-notice--err" role="alert">${saveFeedback.message}</div>`}
+            ${pageError && html`<div className="kn-notice kn-notice--err" role="alert">${pageError}</div>`}
+            <div className="kn-section-head">
+              <div className="kn-min-w-0">
+                <div className="kn-row-meta">
+                  <span className="mono">${pageDetail.slug}</span>
+                  ${pageDetail.frontmatter.source !== null && html`<span className="kn-badge">${pageDetail.frontmatter.source}</span>`}
+                  <span className="mono tnum">rev ${pageDetail.frontmatter.revision}</span>
+                  <span className="mono">sha256:${pageDetail.sha256.slice(0, 12)}</span>
                 </div>
-                <h2 class="kn-heading">${pageDetail.frontmatter.title}</h2>
+                <h2 className="kn-heading">${pageDetail.frontmatter.title}</h2>
                 ${pageDetail.frontmatter.summary && html`
                   <${MarkdownContent} class="kn-subcopy" text=${pageDetail.frontmatter.summary} />
                 `}
               </div>
-              <div class="kn-actions">
+              <div className="kn-actions">
                 ${!editLocked && html`
-                  <button type="button" class="btn-primary" onClick=${() => startEdit(pageDetail)}>
+                  <button type="button" className="btn-primary" onClick=${() => startEdit(pageDetail)}>
                     CAS 편집
                   </button>
                 `}
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   onClick=${() => props.onInspect({
                     title: `Wiki: ${pageDetail.frontmatter.title}`,
                     subtitle: `${pageDetail.slug} · rev ${pageDetail.frontmatter.revision}`,
@@ -1683,64 +1695,64 @@ export function WikiTab(props: WorkspaceViewProps) {
               </div>
             </div>
 
-            <div class="kn-row-meta">
+            <div className="kn-row-meta">
               ${pageDetail.frontmatter.author !== null && html`<${KeeperBadge} id=${pageDetail.frontmatter.author} size="sm" />`}
               ${pageDetail.frontmatter.updated !== null && html`<span>수정: ${formatRelativeTime(pageDetail.frontmatter.updated)}</span>`}
-              ${(pageDetail.frontmatter.tags ?? []).map((tag) => html`<span key=${tag} class="kn-badge">#${tag}</span>`)}
+              ${(pageDetail.frontmatter.tags ?? []).map((tag) => html`<span key=${tag} className="kn-badge">#${tag}</span>`)}
             </div>
 
             ${(pageDetail.lint_findings ?? []).length > 0 && html`
-              <div class="kn-notice kn-notice--warn">
+              <div className="kn-notice kn-notice--warn">
                 이 페이지에 Lint 경고 ${(pageDetail.lint_findings ?? []).length}건이 있습니다:${' '}
                 ${(pageDetail.lint_findings ?? []).map((f) => wikiLintKindLabel(f.kind)).join(', ')}
               </div>
             `}
 
             <${WikiBodyWithToc} source=${pageDetail.body_markdown}>
-              <article class="kn-md-panel" onClick=${openBodyPageLink}>
+              <article className="kn-md-panel" onClick=${openBodyPageLink}>
                 <${MarkdownContent} text=${pageDetail.body_markdown} document linkRewrites=${bodyPageLinks.rewrites} />
               </article>
             </${WikiBodyWithToc}>
 
             ${pageDetail.backlinks !== null && pageDetail.outgoing_links !== null && html`
-              <details class="ap-disclosure" data-testid="wiki-links-disclosure">
-                <summary class="ap-disclosure-trigger">
+              <details className="ap-disclosure" data-testid="wiki-links-disclosure">
+                <summary className="ap-disclosure-trigger">
                   <span>연결 문서: Backlinks ${(pageDetail.backlinks ?? []).length} · Outgoing ${(pageDetail.outgoing_links ?? []).length}</span>
                   <span aria-hidden="true">▸</span>
                 </summary>
-                <div class="ap-disclosure-body">
-                  <div class="kn-grid-links">
-                    <section class="kn-section">
-                      <h3 class="kn-section-title">Backlinks (${(pageDetail.backlinks ?? []).length})</h3>
+                <div className="ap-disclosure-body">
+                  <div className="kn-grid-links">
+                    <section className="kn-section">
+                      <h3 className="kn-section-title">Backlinks (${(pageDetail.backlinks ?? []).length})</h3>
                       ${(pageDetail.backlinks ?? []).length === 0
-                        ? html`<span class="dtable-absent">없음</span>`
+                        ? html`<span className="dtable-absent">없음</span>`
                         : html`
-                            <div class="kn-chips">
+                            <div className="kn-chips">
                               ${(pageDetail.backlinks ?? []).map((slug) => html`
-                                <button key=${slug} type="button" class="kn-chip mono" onClick=${() => selectWikiTab(slug)}>
+                                <button key=${slug} type="button" className="kn-chip mono" onClick=${() => selectWikiTab(slug)}>
                                   ${slug}
                                 </button>
                               `)}
                             </div>
                           `}
                     </section>
-                    <section class="kn-section">
-                      <h3 class="kn-section-title">Outgoing Links (${(pageDetail.outgoing_links ?? []).length})</h3>
+                    <section className="kn-section">
+                      <h3 className="kn-section-title">Outgoing Links (${(pageDetail.outgoing_links ?? []).length})</h3>
                       ${(pageDetail.outgoing_links ?? []).length === 0
-                        ? html`<span class="dtable-absent">없음</span>`
+                        ? html`<span className="dtable-absent">없음</span>`
                         : html`
-                            <div class="kn-chips">
+                            <div className="kn-chips">
                               ${(pageDetail.outgoing_links ?? []).map((link, idx) => html`
                                 <button
                                   key=${`${link.target}-${idx}`}
                                   type="button"
-                                  class="kn-chip"
+                                  className="kn-chip"
                                   onClick=${() => {
                                     if (link.kind === 'page' && link.exists) selectWikiTab(link.target)
                                   }}
                                 >
                                   ${link.text || link.target}
-                                  ${link.exists === false && html`<span class="kn-badge kn-badge--err">broken</span>`}
+                                  ${link.exists === false && html`<span className="kn-badge kn-badge--err">broken</span>`}
                                 </button>
                               `)}
                             </div>
@@ -1753,19 +1765,19 @@ export function WikiTab(props: WorkspaceViewProps) {
           </div>
         `
       : pageLoading
-        ? html`<div class="kn-detail-pad"><span class="dtable-absent">Wiki 페이지 불러오는 중…</span></div>`
+        ? html`<div className="kn-detail-pad"><span className="dtable-absent">Wiki 페이지 불러오는 중…</span></div>`
         : pageError
           ? html`
-              <div class="kn-detail-pad">
+              <div className="kn-detail-pad">
                 ${linkedPageAbsent && html`<${LinkedItemAbsent} kind="Wiki 페이지" id=${selectedSlug} class="kn-notice kn-notice--warn" />`}
-                <div class="kn-notice kn-notice--err" role="alert">${pageError}</div>
+                <div className="kn-notice kn-notice--err" role="alert">${pageError}</div>
               </div>
             `
           : null
 
   const detailWithTabs = detailPane
     ? html`
-        <div class="kn-detail-with-tabs">
+        <div className="kn-detail-with-tabs">
           <${DocumentTabs}
             tabs=${wikiTabItems}
             activeId=${creatingNew ? NEW_WIKI_TAB_ID : selectedSlug}
@@ -1793,7 +1805,7 @@ export function WikiTab(props: WorkspaceViewProps) {
       linkedKey=${props.entityId ?? null}
       masterLabel="Wiki 인덱스"
       detailLabel="Wiki 본문"
-      emptyDetail=${html`<div class="kn-detail-pad"><span class="dtable-absent">${editLocked ? 'Wiki 페이지를 선택하세요.' : 'Wiki 페이지를 선택하거나 "+ 새 페이지"를 눌러 문서를 작성하세요.'}</span></div>`}
+      emptyDetail=${html`<div className="kn-detail-pad"><span className="dtable-absent">${editLocked ? 'Wiki 페이지를 선택하세요.' : 'Wiki 페이지를 선택하거나 "+ 새 페이지"를 눌러 문서를 작성하세요.'}</span></div>`}
     />
   `
 }

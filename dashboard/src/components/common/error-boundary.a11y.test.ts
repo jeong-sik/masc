@@ -8,8 +8,8 @@
 //      fatal). axe verifies the banner's own a11y (heading hierarchy,
 //      button labels, alert role).
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render } from 'preact'
-import { html } from 'htm/preact'
+import { render } from '@testing-library/react'
+import { html } from '../../lib/html'
 import { axe } from 'jest-axe'
 import { ErrorBoundary } from './error-boundary'
 
@@ -24,12 +24,12 @@ describe('ErrorBoundary a11y', () => {
   beforeEach(() => {
     container = document.createElement('div')
     document.body.appendChild(container)
-    // Preact prints the caught error to console.error during render —
+    // React prints the caught error to console.error —
     // silence the noise so test output stays readable.
     errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
   })
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     document.body.removeChild(container)
     errorSpy.mockRestore()
   })
@@ -39,7 +39,7 @@ describe('ErrorBoundary a11y', () => {
       html`<${ErrorBoundary}>
         <button type="button" aria-label="ok">ok</button>
       <//>`,
-      container,
+      { container },
     )
     expect(await axe(container)).toHaveNoViolations()
   })
@@ -47,7 +47,7 @@ describe('ErrorBoundary a11y', () => {
   it('error path with default fatal severity passes axe', async () => {
     render(
       html`<${ErrorBoundary} label="Test"><${Boom} /><//>`,
-      container,
+      { container },
     )
     expect(await axe(container)).toHaveNoViolations()
   })
@@ -57,7 +57,7 @@ describe('ErrorBoundary a11y', () => {
       html`<${ErrorBoundary} label="Test" severity="recoverable">
         <${Boom} />
       <//>`,
-      container,
+      { container },
     )
     expect(await axe(container)).toHaveNoViolations()
   })
@@ -71,7 +71,7 @@ describe('ErrorBoundary a11y', () => {
       html`<${ErrorBoundary} fallback=${fallback}>
         <${Boom} />
       <//>`,
-      container,
+      { container },
     )
     expect(await axe(container)).toHaveNoViolations()
   })

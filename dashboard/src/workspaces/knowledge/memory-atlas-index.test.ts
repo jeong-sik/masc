@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render } from '@testing-library/preact'
-import { html } from 'htm/preact'
+import { cleanup, fireEvent, render } from '@testing-library/react'
+import { html } from '../../lib/html'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AtlasIndex } from './memory-atlas-index'
 import type { GraphClusterBox } from './memory-graph-model'

@@ -1,5 +1,12 @@
-import { html } from 'htm/preact'
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type SyntheticEvent,
+} from 'react'
 import {
   downloadAttachment,
   type AttachmentRef,
@@ -24,6 +31,7 @@ import {
   type MediaLightboxContent,
 } from '../common/media-lightbox'
 import { formatAttachmentBytes, formatAttachmentOrigin } from '../attachments/validation'
+import { isImeComposing } from '../../lib/keyboard'
 
 const DEFAULT_THUMBNAIL_MAX_PX = 640
 
@@ -238,10 +246,10 @@ export function WorkspaceChatImage({
     : null
 
   return html`
-    <figure class=${`img-out${compact ? ' img-out--compact' : ''}`} ref=${ref} data-attachment-id=${attachmentId}>
+    <figure className=${`img-out${compact ? ' img-out--compact' : ''}`} ref=${ref} data-attachment-id=${attachmentId}>
       ${current?.src ? html`
         <div
-          class="chat-block-media-frame img-frame cursor-zoom-in"
+          className="chat-block-media-frame img-frame cursor-zoom-in"
           role="button"
           tabIndex=${0}
           aria-label=${`${displayName} 크게 보기`}
@@ -249,8 +257,8 @@ export function WorkspaceChatImage({
             setDownloadError(null)
             setZoomed(true)
           }}
-          onKeyDown=${(e: KeyboardEvent) => {
-            if (e.isComposing || e.keyCode === 229) return
+          onKeyDown=${(e: ReactKeyboardEvent) => {
+            if (isImeComposing(e)) return
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault()
               setDownloadError(null)
@@ -261,8 +269,8 @@ export function WorkspaceChatImage({
           <img
             src=${current.src}
             alt=${displayName}
-            class=${compact ? 'max-h-48 w-full rounded-[var(--r-1)] object-contain' : 'max-h-96 w-full rounded-[var(--r-1)] object-contain'}
-            onLoad=${(e: Event) => {
+            className=${compact ? 'max-h-48 w-full rounded-[var(--r-1)] object-contain' : 'max-h-96 w-full rounded-[var(--r-1)] object-contain'}
+            onLoad=${(e: SyntheticEvent) => {
               const img = e.currentTarget as HTMLImageElement
               if (img.naturalWidth > 0 && img.naturalHeight > 0) {
                 setNaturalDims({ width: img.naturalWidth, height: img.naturalHeight })
@@ -277,10 +285,10 @@ export function WorkspaceChatImage({
           />
         </div>
       ` : html`
-        <div class="chat-block-media-ph img-ph">
+        <div className="chat-block-media-ph img-ph">
           <span role="status">${current ? '이미지를 불러올 수 없습니다' : displayName}</span>
           ${current && html`
-            <button type="button" class="btn-ghost" aria-label="이미지 다시 시도" onClick=${() => {
+            <button type="button" className="btn-ghost" aria-label="이미지 다시 시도" onClick=${() => {
               releaseThumbLease()
               invalidateWorkspaceMediaObjectUrl(thumbPath, epoch)
               setLoaded(null)
@@ -290,9 +298,9 @@ export function WorkspaceChatImage({
         </div>
       `}
       ${(caption || metaParts.length > 0) && html`
-        <figcaption class="att-figcaption">
+        <figcaption className="att-figcaption">
           ${caption && html`<span>${caption}</span>`}
-          ${metaParts.length > 0 && html`<span class="mono att-meta-inline">${metaParts.join(' · ')}</span>`}
+          ${metaParts.length > 0 && html`<span className="mono att-meta-inline">${metaParts.join(' · ')}</span>`}
         </figcaption>
       `}
       ${zoomed && lightboxContent && html`
@@ -305,7 +313,7 @@ export function WorkspaceChatImage({
           actions=${html`
             <button
               type="button"
-              class="btn-ghost btn-compact"
+              className="btn-ghost btn-compact"
               disabled=${downloading}
               onClick=${() => void handleDownload()}
             >
@@ -313,22 +321,22 @@ export function WorkspaceChatImage({
             </button>
             <button
               type="button"
-              class="btn-ghost btn-compact"
+              className="btn-ghost btn-compact"
               onClick=${() => void handleCopy('id')}
             >
               ${copiedKey === 'id' ? 'ID 복사됨' : 'ID 복사'}
             </button>
             <button
               type="button"
-              class="btn-ghost btn-compact"
+              className="btn-ghost btn-compact"
               onClick=${() => void handleCopy('url')}
             >
               ${copiedKey === 'url' ? 'URL 복사됨' : 'URL 복사'}
             </button>
           `}
           footer=${html`
-            <span class="mono" data-testid="lightbox-meta-id">${attachmentId}</span>
-            <span class="mono" data-testid="lightbox-meta-details">
+            <span className="mono" data-testid="lightbox-meta-id">${attachmentId}</span>
+            <span className="mono" data-testid="lightbox-meta-details">
               ${metaParts.join(' · ') || path}
             </span>
           `}

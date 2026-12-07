@@ -11,8 +11,16 @@
  * - Strictly <1,000 DOM even with 1,000+ log entries thanks to VirtualList.
  */
 
-import { html } from 'htm/preact'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import { fetchWithTimeout } from '../../api/core'
 import {
   acquireViewStream,
@@ -57,6 +65,7 @@ import {
   type TimelineLevel,
   type WorkspaceViewProps,
 } from './types'
+import { isImeComposing } from '../../lib/keyboard'
 
 type LevelFilter = 'ALL' | TimelineLevel
 type SnapshotState =
@@ -175,10 +184,10 @@ function InstallationRows({ epoch }: { epoch: number }) {
   }
 
   return html`
-    <section class="v2-logs-installation" aria-label="installation 로그" style=${{ display: 'grid', gap: 'var(--sp-2)', marginBottom: 'var(--sp-3)' }}>
+    <section className="v2-logs-installation" aria-label="installation 로그" style=${{ display: 'grid', gap: 'var(--sp-2)', marginBottom: 'var(--sp-3)' }}>
       <form
         style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center' }}
-        onSubmit=${(e: Event) => { e.preventDefault(); read(draft) }}
+        onSubmit=${(e: SyntheticEvent) => { e.preventDefault(); read(draft) }}
       >
         <input
           type="search"
@@ -187,30 +196,30 @@ function InstallationRows({ epoch }: { epoch: number }) {
           list="logs-installation-ids"
           onFocus=${loadInstallationIds}
           value=${draft}
-          onInput=${(e: Event) => setDraft((e.target as HTMLInputElement).value)}
+          onInput=${(e: SyntheticEvent) => setDraft((e.target as HTMLInputElement).value)}
           style=${{ flex: '1 1 220px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', fontSize: 'var(--fs-12)', padding: 'var(--sp-1) var(--sp-2)' }}
         />
         <datalist id="logs-installation-ids">
           ${installationIds.map((id) => html`<option key=${id} value=${id} />`)}
         </datalist>
-        <button type="submit" class="btn-ghost">읽기</button>
+        <button type="submit" className="btn-ghost">읽기</button>
         ${state.kind !== 'idle' && html`
-          <button type="button" class="btn-ghost" onClick=${() => { setDraft(''); read('') }}>닫기</button>
+          <button type="button" className="btn-ghost" onClick=${() => { setDraft(''); read('') }}>닫기</button>
         `}
       </form>
       ${state.kind === 'loading' && html`<span role="status"><${InlineSpinner} /> ${state.installation} 로그 읽는 중…</span>`}
-      ${state.kind === 'failed' && html`<div class="ap-error" role="alert">installation 로그 조회 실패: ${state.message}</div>`}
+      ${state.kind === 'failed' && html`<div className="ap-error" role="alert">installation 로그 조회 실패: ${state.message}</div>`}
       ${state.kind === 'ready' && html`
-        <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+        <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
           ${state.installation} · ${state.entries.length}줄 · 오늘·어제 system_log 파일
         </div>
         ${state.entries.length === 0
           ? html`<div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>이 installation 의 줄이 없습니다. 칸은 installation id 전체가 같은 줄만 찾아요. 목록에서 골라 주세요.</div>`
           : html`
-            <ol class="v2-logs-installation-rows" style=${{ margin: 0, paddingLeft: 0, listStyle: 'none', display: 'grid', gap: 'var(--sp-1)' }}>
+            <ol className="v2-logs-installation-rows" style=${{ margin: 0, paddingLeft: 0, listStyle: 'none', display: 'grid', gap: 'var(--sp-1)' }}>
               ${state.entries.map((entry) => html`
-                <li key=${entry.id} class="mono" style=${{ fontSize: 'var(--fs-12)', display: 'flex', gap: 'var(--sp-2)', alignItems: 'baseline' }}>
-                  <span class="tnum" style=${{ flex: 'none', whiteSpace: 'nowrap' }}>${formatUnixTs(entry.tsUnix)}</span>
+                <li key=${entry.id} className="mono" style=${{ fontSize: 'var(--fs-12)', display: 'flex', gap: 'var(--sp-2)', alignItems: 'baseline' }}>
+                  <span className="tnum" style=${{ flex: 'none', whiteSpace: 'nowrap' }}>${formatUnixTs(entry.tsUnix)}</span>
                   <span style=${{ flex: 'none', whiteSpace: 'nowrap' }}>${entry.level}</span>
                   <span style=${{ flex: 'none', whiteSpace: 'nowrap' }}>${entry.module}</span>
                   <span style=${{ flex: '1 1 auto', minWidth: 0, overflowWrap: 'anywhere' }}>${entry.message}</span>
@@ -495,13 +504,13 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
       data: entry,
       render: () => html`
         <div data-testid="logs-kv-inspector" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
-          <div class="wka-card" style=${{ fontSize: 'var(--fs-12)' }}>
+          <div className="wka-card" style=${{ fontSize: 'var(--fs-12)' }}>
             <div style=${{ fontWeight: 600, marginBottom: 'var(--sp-1)' }}>${entry.message}</div>
-            <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+            <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
               source=${entry.source} · module=${entry.module || '없음'} · keeper=${entry.keeper ?? '없음'}
             </div>
           </div>
-          <div class="wka-card">
+          <div className="wka-card">
             <h4 style=${{ margin: '0 0 var(--sp-1)', fontSize: 'var(--fs-12)' }}>Structured K/V Details</h4>
             <${StructuredPayloadView}
               value=${entry.details}
@@ -515,15 +524,15 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
   }
 
   return html`
-    <div class="v2-logs-surface" data-testid="infra-logs-tab">
-      <header class="ov-head">
+    <div className="v2-logs-surface" data-testid="infra-logs-tab">
+      <header className="ov-head">
         <div>
-          <span class="ov-eyebrow">6 INFRA · ACTIVITY & LOGS</span>
+          <span className="ov-eyebrow">6 INFRA · ACTIVITY & LOGS</span>
           <h1>통합 활동 · 로그 타임라인 (LOG + EVT)</h1>
         </div>
-        <div class="v2-logs-head-actions">
+        <div className="v2-logs-head-actions">
           <span
-            class="mono"
+            className="mono"
             data-testid="logs-stream-status"
             role="status"
             style=${{
@@ -546,7 +555,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
           ${disconnected && !pausedByVisibility && html`
             <button
               type="button"
-              class="btn-ghost"
+              className="btn-ghost"
               data-testid="logs-reconnect-btn"
               aria-label="실시간 로그 스트림 연결이 끊겼습니다. 다시 연결"
               title="실시간 로그 스트림 연결이 끊겼습니다. 클릭하여 다시 연결합니다."
@@ -558,12 +567,12 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
               다시 연결
             </button>
           `}
-          <span class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+          <span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
             ${filtered.length} / ${shown.length}
           </span>
           ${allCut !== null && html`
             <span
-              class="mono tnum"
+              className="mono tnum"
               data-testid="logs-all-floor"
               style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}
               title=${`한쪽 버퍼가 ${TIMELINE_KIND_LIMIT.toLocaleString('ko-KR')}개로 가득 차서, ALL 은 두 종류가 모두 남아 있는 ${formatUnixTs(allCut.floor)} 부터 보여요. 그 전 ${allCut.hidden}개는 LOGS·EVENTS 에서 보세요.`}
@@ -574,17 +583,17 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
         </div>
       </header>
 
-      ${snapshotError && html`<div class="ap-error" role="alert">로그 조회 실패: ${snapshotError}</div>`}
+      ${snapshotError && html`<div className="ap-error" role="alert">로그 조회 실패: ${snapshotError}</div>`}
 
       ${canReadLogs && html`<${InstallationRows} epoch=${epoch} />`}
 
-      <section class="v2-logs-panel" style=${{ overflow: 'visible' }}>
+      <section className="v2-logs-panel" style=${{ overflow: 'visible' }}>
         <div
-          class="v2-logs-toolbar"
+          className="v2-logs-toolbar"
           style=${{ borderTopLeftRadius: 'var(--radius-md)', borderTopRightRadius: 'var(--radius-md)' }}
         >
           <${PopoverMenu}
-            triggerLabel=${html`<span>종류: <strong class="mono">${kindFilter}</strong> ▾</span>`}
+            triggerLabel=${html`<span>종류: <strong className="mono">${kindFilter}</strong> ▾</span>`}
             triggerTestId="logs-kind-filter"
             popoverTestId="logs-kind-menu"
             ariaLabel=${`타임라인 종류 (${kindFilter})`}
@@ -599,7 +608,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
           />
 
           <${PopoverMenu}
-            triggerLabel=${html`<span>레벨: <strong class="mono">${levelFilter}</strong> ▾</span>`}
+            triggerLabel=${html`<span>레벨: <strong className="mono">${levelFilter}</strong> ▾</span>`}
             triggerTestId="logs-level-filter"
             popoverTestId="logs-level-menu"
             ariaLabel=${`로그 레벨 필터 (${levelFilter})`}
@@ -617,13 +626,13 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
             aria-label="로그 검색"
             placeholder="모듈 / Keeper / 메시지 검색…"
             value=${query}
-            onInput=${(e: Event) => setQuery((e.target as HTMLInputElement).value)}
+            onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
             style=${{ flex: '1 1 180px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', fontSize: 'var(--fs-12)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
           />
 
           <button
             type="button"
-            class="btn-ghost"
+            className="btn-ghost"
             data-testid="logs-wrap-toggle"
             aria-pressed=${wrapLines ? 'true' : 'false'}
             onClick=${() => setWrapLines((v) => !v)}
@@ -633,7 +642,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
 
           <button
             type="button"
-            class="btn-ghost tnum"
+            className="btn-ghost tnum"
             data-testid="logs-pause-toggle"
             aria-pressed=${pausedByUser ? 'true' : 'false'}
             style=${{ minWidth: '124px', justifyContent: 'center' }}
@@ -644,7 +653,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
 
           <button
             type="button"
-            class="btn-ghost"
+            className="btn-ghost"
             data-testid="logs-refresh-btn"
             disabled=${!canReadLogs}
             onClick=${() => loadSnapshot(true)}
@@ -654,7 +663,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
 
           <button
             type="button"
-            class="btn-ghost"
+            className="btn-ghost"
             onClick=${() => {
               pendingLiveRef.current = { buffers: EMPTY_TIMELINE, resetLogs: false }
               setBufferedCount(0)
@@ -667,7 +676,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
         </div>
 
         <div style=${{ overflowX: 'auto', minWidth: 0, borderBottomLeftRadius: 'var(--radius-md)', borderBottomRightRadius: 'var(--radius-md)' }}>
-          <div class="v2-logs-table-header mono" aria-hidden="true" style=${{ minWidth: '520px' }}>
+          <div className="v2-logs-table-header mono" aria-hidden="true" style=${{ minWidth: '520px' }}>
             <span>TIME</span>
             <span>KIND</span>
             <span>LEVEL</span>
@@ -682,7 +691,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
             ariaLabel="통합 로그 및 이벤트 타임라인"
             getItemKey=${(item: TimelineEntry) => item.id}
             empty=${snapshotError ? null : html`
-              <div style=${{ padding: 'var(--sp-4)' }} class="dtable-absent" data-testid=${!canReadLogs ? 'logs-admin-locked' : undefined}>
+              <div style=${{ padding: 'var(--sp-4)' }} className="dtable-absent" data-testid=${!canReadLogs ? 'logs-admin-locked' : undefined}>
                 ${!canReadLogs
                   ? '관리자(Admin) 권한이 필요한 활동·로그 뷰입니다.'
                   : snapshot.kind === 'loading'
@@ -696,7 +705,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
               const isLongMsg = item.message.length > 80 || item.message.includes('\n')
               return html`
                 <div
-                  class=${`v2-logs-row v2-logs-line mono ${isExpanded ? 'v2-logs-row--wrap' : ''}`.trim()}
+                  className=${`v2-logs-row v2-logs-line mono ${isExpanded ? 'v2-logs-row--wrap' : ''}`.trim()}
                   role="button"
                   tabIndex=${0}
                   onClick=${() => {
@@ -710,8 +719,8 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
                     }
                     openInspector(item)
                   }}
-                  onKeyDown=${(e: KeyboardEvent) => {
-                    if (e.isComposing || e.keyCode === 229) return
+                  onKeyDown=${(e: ReactKeyboardEvent) => {
+                    if (isImeComposing(e)) return
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault()
                       openInspector(item)
@@ -725,7 +734,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
                     overflow: isExpanded ? 'visible' : 'hidden',
                   }}
                 >
-                  <span class="tnum" title=${formatUnixTs(item.tsUnix)} style=${{ color: 'var(--fg-3)' }}>${formatTimeHms(item.tsUnix)}</span>
+                  <span className="tnum" title=${formatUnixTs(item.tsUnix)} style=${{ color: 'var(--fg-3)' }}>${formatTimeHms(item.tsUnix)}</span>
                   <span style=${{ color: item.kind === 'EVT' ? 'var(--brass-1)' : 'var(--fg-2)' }}>${item.kind}</span>
                   <span style=${{ color: levelColor(item.level), fontWeight: 600 }}>${item.level}</span>
                   <span
@@ -736,7 +745,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
                   </span>
                   <span
                     title=${item.message}
-                    class=${isExpanded ? 'v2-logs-msg-wrap' : ''}
+                    className=${isExpanded ? 'v2-logs-msg-wrap' : ''}
                     style=${{ color: 'var(--fg-1)', overflow: isExpanded ? 'visible' : 'hidden', textOverflow: isExpanded ? 'clip' : 'ellipsis', whiteSpace: isExpanded ? 'pre-wrap' : 'nowrap' }}
                   >
                     ${item.message}

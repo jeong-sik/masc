@@ -5,9 +5,8 @@
 // `<h2>` in a page, which the document renderer lets through, is listed, and a
 // `#` line in a fenced code block, drawn as text, is not.
 
-import { html } from 'htm/preact'
-import type { ComponentChildren } from 'preact'
-import { useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import './wiki-toc.css'
 
 export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6
@@ -72,7 +71,7 @@ function showHeading(target: HTMLElement): void {
  */
 export function WikiBodyWithToc({ source, children }: {
   readonly source: string
-  readonly children: ComponentChildren
+  readonly children: ReactNode
 }) {
   const bodyRef = useRef<HTMLDivElement>(null)
   const [items, setItems] = useState<readonly TocItem[]>([])
@@ -97,15 +96,15 @@ export function WikiBodyWithToc({ source, children }: {
 
   const shown = items.length >= TOC_MIN_HEADINGS
   return html`
-    <div class="kn-wiki-body">
-      <div class="kn-wiki-body-grid" data-toc=${shown ? 'shown' : 'none'}>
+    <div className="kn-wiki-body">
+      <div className="kn-wiki-body-grid" data-toc=${shown ? 'shown' : 'none'}>
         ${shown && html`
-          <nav class="kn-wiki-toc" aria-label="목차">
-            <h3 class="kn-section-title">목차</h3>
-            <ul class="kn-wiki-toc-list">
+          <nav className="kn-wiki-toc" aria-label="목차">
+            <h3 className="kn-section-title">목차</h3>
+            <ul className="kn-wiki-toc-list">
               ${items.map((item, index) => html`
                 <li key=${index} style=${{ '--kn-toc-depth': item.depth }}>
-                  <button type="button" class="kn-wiki-toc-entry" onClick=${() => showEntry(index)}>
+                  <button type="button" className="kn-wiki-toc-entry" onClick=${() => showEntry(index)}>
                     ${item.text}
                   </button>
                 </li>
@@ -113,7 +112,7 @@ export function WikiBodyWithToc({ source, children }: {
             </ul>
           </nav>
         `}
-        <div ref=${bodyRef} class="kn-wiki-body-main">${children}</div>
+        <div ref=${bodyRef} className="kn-wiki-body-main">${children}</div>
       </div>
     </div>
   `

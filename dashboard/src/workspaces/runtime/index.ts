@@ -1,6 +1,5 @@
-import { html } from 'htm/preact'
-import { Suspense } from 'preact/compat'
-import { useEffect, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { Suspense, useEffect, useState } from 'react'
 import { sessionEpoch } from '../../core'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { MUSIC_STUDIO_SEGMENT } from '../../routes/paths'

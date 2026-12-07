@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { render } from 'preact'
+import { html } from '../../lib/html'
+import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import lookup from '../../api/fixtures/scheduled-automation-lookup-found.json'
 import {
@@ -87,7 +87,7 @@ describe('schedule observations', () => {
       render(html`<div>
         <${ScheduleScopeSummary} page=${page} />
         <${ScheduleRunHistory} row=${detail.request} detail=${detail} />
-      </div>`, container)
+      </div>`, { container })
       const mixed = [...container.querySelectorAll('dt')].find(label => label.textContent === '보존된 실패·취소·정리')
       expect.soft(mixed?.parentElement?.querySelector('dd')?.textContent).toBe('3')
       const [cancelled, orphaned, interrupted, quarantined] = container.querySelectorAll('.wk-schedule-run')
@@ -97,7 +97,7 @@ describe('schedule observations', () => {
       expect.soft(quarantined?.querySelector('p.wk-notice--warn')?.textContent).toBe('reaction ledger row quarantined')
       expect(quarantined?.querySelector('.wk-schedule-timeline')?.textContent).not.toContain('턴 완료')
     } finally {
-      render(null, container)
+      render(null, { container })
     }
   })
 

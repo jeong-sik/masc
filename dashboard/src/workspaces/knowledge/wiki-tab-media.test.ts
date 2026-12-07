@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { html } from 'htm/preact'
-import { render } from 'preact'
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest'
+import { html } from '../../lib/html'
+import { render } from '@testing-library/react'
 import { authSession, wipeTransientSecrets } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { resourceCache } from '../../core/resource-cache'
@@ -184,7 +184,7 @@ describe('WikiTab authoring productivity UX', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     document.body.removeChild(container)
     resourceCache.clearAll()
     wipeTransientSecrets()
@@ -206,7 +206,7 @@ describe('WikiTab authoring productivity UX', () => {
   async function enterWikiEditor(): Promise<HTMLTextAreaElement> {
     render(
       html`<${WikiTab} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     const editBtn = await vi.waitFor(() => {
       const btn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
@@ -443,7 +443,7 @@ describe('WikiTab authoring productivity UX', () => {
     globalThis.fetch = makeWikiMocks()
     render(
       html`<${WikiTab} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
 
     // Filter sidebar to #core only (which hides media-guide from displayedPages)
@@ -483,7 +483,7 @@ describe('WikiTab authoring productivity UX', () => {
     globalThis.fetch = fetchMock
     render(
       html`<${WikiTab} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
 
     await chooseTag('core')
@@ -535,7 +535,7 @@ describe('WikiTab authoring productivity UX', () => {
     globalThis.fetch = fetchMock
     render(
       html`<${WikiTab} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
 
     await chooseTag('core')
@@ -585,7 +585,7 @@ describe('WikiTab authoring productivity UX', () => {
     globalThis.fetch = fetchMock
     render(
       html`<${WikiTab} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
 
     const newBtn = await vi.waitFor(() => {
@@ -639,8 +639,11 @@ describe('WikiTab authoring productivity UX', () => {
     expect(dragOver.defaultPrevented).toBe(true)
     expect(dragOverTransfer.dropEffect).toBe('none')
 
+    // Listens above the tree's root. React hears every event at the root itself,
+    // so a listener on the root is not above the handler that stops the drop.
     const parentDropSpy = vi.fn()
-    container.addEventListener('drop', parentDropSpy)
+    document.body.addEventListener('drop', parentDropSpy)
+    onTestFinished(() => document.body.removeEventListener('drop', parentDropSpy))
     const textOver = new Event('dragover', { bubbles: true, cancelable: true })
     Object.defineProperty(textOver, 'dataTransfer', { value: { types: ['text/plain'] } })
     preview.dispatchEvent(textOver)

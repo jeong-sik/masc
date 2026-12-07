@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
-import { html } from 'htm/preact'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact'
+import { html } from '../../lib/html'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import {

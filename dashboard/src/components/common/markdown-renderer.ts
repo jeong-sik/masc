@@ -3,9 +3,9 @@
 // workspace media hydration, YouTube click-to-play cards, and typed Obsidian embeds).
 
 import './markdown-embeds.css'
-import { html } from 'htm/preact'
-import type { JSX } from 'preact'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { MouseEvent as ReactMouseEvent } from 'react'
 import { decorateColorLiterals } from './color-swatch'
 import { Marked, Renderer, type TokenizerObject, type Tokens } from 'marked'
 import { enhanceRichCode } from './rich-code-preview'
@@ -620,7 +620,7 @@ const renderMarkdownDocument = memoizeLru(
 )
 
 function handleDocumentClick(
-  event: JSX.TargetedMouseEvent<HTMLDivElement>,
+  event: ReactMouseEvent<HTMLDivElement>,
   onNavigate?: (path: string) => void,
 ) {
   if (event.defaultPrevented || event.button !== 0
@@ -844,8 +844,8 @@ export function MarkdownContent({
   return html`
     <div
       ref=${root}
-      class=${classes}
-      onClick=${(event: JSX.TargetedMouseEvent<HTMLDivElement>) => handleDocumentClick(event, onNavigate)}
+      className=${classes}
+      onClick=${(event: ReactMouseEvent<HTMLDivElement>) => handleDocumentClick(event, onNavigate)}
       dangerouslySetInnerHTML=${{ __html: htmlStr }}
     ></div>
     ${lightbox && html`

@@ -1,6 +1,14 @@
-import { html } from 'htm/preact'
-import type { ComponentChildren } from 'preact'
-import { useId, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import {
+  type ReactNode,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type SyntheticEvent,
+} from 'react'
+import { isImeComposing } from '../../lib/keyboard'
 import { KeeperBadge } from '../../components/keeper-badge'
 import type { WorldMemoryTopology } from './memory-graph-model'
 import { GraphPageControls } from './memory-graph-relations'
@@ -114,7 +122,7 @@ interface ScopePanelProps {
   readonly projection: ReturnType<typeof projectWorldMemoryScope>
   readonly clearKeeperLink?: string
   readonly keeperComparison?: {
-    readonly content: ComponentChildren
+    readonly content: ReactNode
     readonly onToggle: () => void
   }
 }
@@ -164,24 +172,24 @@ function WorldMemoryScopeOptions({ group, id, label, options, selection, onToggl
   const showSelected = selectedOnly || (searchNeeded && selection.size > 0)
 
   return html`
-    <div id=${id} class="mg-world-scope-picker" onKeyDown=${(event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+    <div id=${id} className="mg-world-scope-picker" onKeyDown=${(event: ReactKeyboardEvent) => {
+      if (event.key !== 'Escape' || isImeComposing(event) || event.defaultPrevented) return
       event.preventDefault()
       event.stopPropagation()
       onClose()
     }}>
       ${(showSearch || showSelected) && html`
-        <div class="mg-world-scope-tools">
+        <div className="mg-world-scope-tools">
           ${showSearch && html`
-            <input ref=${searchInput} class="mg-search-input" type="search" aria-label=${`${label} 검색`}
+            <input ref=${searchInput} className="mg-search-input" type="search" aria-label=${`${label} 검색`}
               onFocus=${() => setSearchFocused(true)} onBlur=${() => setSearchFocused(false)}
-              placeholder=${`${label} 검색`} value=${query} onInput=${(event: Event) => {
+              placeholder=${`${label} 검색`} value=${query} onInput=${(event: SyntheticEvent) => {
                 setQuery((event.currentTarget as HTMLInputElement).value)
                 setPage(0)
               }} />
           `}
           ${showSelected && html`
-            <button ref=${selectedToggle} type="button" class="mg-cat-chip" aria-pressed=${selectedOnly} onClick=${() => {
+            <button ref=${selectedToggle} type="button" className="mg-cat-chip" aria-pressed=${selectedOnly} onClick=${() => {
               if (selectedOnly && (!hasMultiplePages || selection.size === 0)) {
                 if (hasMultiplePages) searchInput.current?.focus({ preventScroll: true })
                 else onFocusTrigger()
@@ -189,28 +197,28 @@ function WorldMemoryScopeOptions({ group, id, label, options, selection, onToggl
               setSelectedOnly(!selectedOnly)
               setQuery('')
               setPage(0)
-            }}>선택한 항목만 <span class="mg-seg-count">${selection.size}</span></button>
+            }}>선택한 항목만 <span className="mg-seg-count">${selection.size}</span></button>
           `}
         </div>
       `}
-      <div class="mg-world-scope-options" data-testid=${`world-scope-${group}-choices`}>
+      <div className="mg-world-scope-options" data-testid=${`world-scope-${group}-choices`}>
         ${matches.length === 0 && html`
-          <p class="mg-subtitle" role="status">${term ? '검색 결과가 없습니다.'
+          <p className="mg-subtitle" role="status">${term ? '검색 결과가 없습니다.'
             : selectedOnly ? '선택한 항목이 없습니다.' : '선택할 항목이 없습니다.'}</p>
         `}
         ${matches.slice(offset, offset + SCOPE_OPTIONS_PER_PAGE).map(({ id, label, count }) => html`
-          <button key=${id} type="button" class="mg-cat-chip" aria-pressed=${selection.has(id)}
+          <button key=${id} type="button" className="mg-cat-chip" aria-pressed=${selection.has(id)}
             onClick=${() => {
               if (selectedOnly) selectedToggle.current?.focus({ preventScroll: true })
               onToggle(id)
             }}>
             ${group === 'keepers' ? html`<${KeeperBadge} id=${id} size="sm" />` : label}
-            <span class="mg-seg-count">${count}</span>
+            <span className="mg-seg-count">${count}</span>
           </button>
         `)}
       </div>
       ${term && matches.length > 0 && matches.length <= SCOPE_OPTIONS_PER_PAGE && html`
-        <p class="mg-subtitle mg-world-scope-count" role="status">검색 결과 ${matches.length}건</p>
+        <p className="mg-subtitle mg-world-scope-count" role="status">검색 결과 ${matches.length}건</p>
       `}
       <${GraphPageControls} label=${`${label} 페이지`} count=${matches.length}
         page=${activePage} pageSize=${SCOPE_OPTIONS_PER_PAGE} onPage=${setPage} />
@@ -238,34 +246,34 @@ export function WorldMemoryScopePanel(props: ScopePanelProps) {
   }
 
   return html`
-    <section class="mg-world-scope" aria-label="월드 메모리 탐색 범위">
-      <div class="mg-controls-row">
-        <div class="mg-cat-chips">
+    <section className="mg-world-scope" aria-label="월드 메모리 탐색 범위">
+      <div className="mg-controls-row">
+        <div className="mg-cat-chips">
           ${GROUPS.map(({ id, label }) => html`
-            <button key=${id} type="button" class="mg-cat-chip"
+            <button key=${id} type="button" className="mg-cat-chip"
               data-testid=${`world-scope-${id}`} aria-expanded=${open === id}
               aria-controls=${open === id ? optionsId : undefined}
               ref=${(button: HTMLButtonElement | null) => { groupButtons.current[id] = button }}
               onClick=${() => setOpen(open === id ? null : id)}>
-              ${label}${scope[id].size > 0 && html`<span class="mg-seg-count">${scope[id].size}</span>`}
+              ${label}${scope[id].size > 0 && html`<span className="mg-seg-count">${scope[id].size}</span>`}
             </button>
           `)}
           ${scope.pinned.size > 0 && html`
-            <button type="button" class="mg-cat-chip" data-testid="world-scope-pins"
+            <button type="button" className="mg-cat-chip" data-testid="world-scope-pins"
               aria-pressed=${scope.pinnedOnly}
               onClick=${() => onChange({ ...scope, pinnedOnly: !scope.pinnedOnly })}>
-              고정 기억 <span class="mg-seg-count">${scope.pinned.size}</span>
+              고정 기억 <span className="mg-seg-count">${scope.pinned.size}</span>
             </button>
           `}
         </div>
         ${clearKeeperLink ? html`
-          <a class="mg-zoom-btn" href=${clearKeeperLink}>전체 보기</a>
+          <a className="mg-zoom-btn" href=${clearKeeperLink}>전체 보기</a>
         ` : hasSelection && html`
-          <button type="button" class="mg-zoom-btn" data-testid="world-scope-reset"
+          <button type="button" className="mg-zoom-btn" data-testid="world-scope-reset"
             onClick=${() => onChange(emptyWorldMemoryScope)}>선택 초기화</button>
         `}
         ${keeperComparison && html`
-          <button type="button" class="mg-cat-chip" aria-expanded=${keeperComparison.content != null}
+          <button type="button" className="mg-cat-chip" aria-expanded=${keeperComparison.content != null}
             onClick=${keeperComparison.onToggle}>두 Keeper 비교</button>
         `}
       </div>
@@ -284,16 +292,16 @@ export function WorldMemoryScopePanel(props: ScopePanelProps) {
           }} />
       `}
       ${scope.keepers.size > 1 && html`
-        <div class="mg-controls-row">
-          <span class="mg-subtitle">선택한 모든 Keeper의 공동 기여 기억 ${projection?.commonCount ?? 0}건</span>
-          <button type="button" class="mg-cat-chip" data-testid="world-scope-common"
+        <div className="mg-controls-row">
+          <span className="mg-subtitle">선택한 모든 Keeper의 공동 기여 기억 ${projection?.commonCount ?? 0}건</span>
+          <button type="button" className="mg-cat-chip" data-testid="world-scope-common"
             aria-pressed=${scope.commonOnly} onClick=${() => onChange({ ...scope, commonOnly: !scope.commonOnly })}>
             공동 기여만 보기
           </button>
         </div>
       `}
       ${projection && html`
-        <p class="mg-subtitle mg-world-scope-count" role="status" data-testid="world-scope-match-count">
+        <p className="mg-subtitle mg-world-scope-count" role="status" data-testid="world-scope-match-count">
           ${clearKeeperLink
             ? html`<span data-testid="world-memory-linked-keeper">공개 기여 ${projection.matched.size}건</span>`
             : `직접 일치 ${projection.matched.size}건`}

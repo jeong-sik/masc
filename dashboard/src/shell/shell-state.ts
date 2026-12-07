@@ -13,7 +13,7 @@
  * - Lightweight shell toast notifications
  */
 
-import { batch, computed, signal, type ReadonlySignal } from '@preact/signals'
+import { batch, computed, signal, type ReadonlySignal } from '@preact/signals-react'
 import { getPublic } from '../api/core'
 import {
   activeWorkspaceId,

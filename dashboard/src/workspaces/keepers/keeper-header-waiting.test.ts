@@ -1,11 +1,9 @@
 // @vitest-environment jsdom
 
-// `preact/debug` reports two children under one key. It is loaded for this
-// file alone: the dashboard's dev server loads it, a test run does not.
-import 'preact/debug'
+// React's development build reports two children under one key on console.error.
+import { html } from '../../lib/html'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { html } from 'htm/preact'
-import { cleanup, fireEvent, render } from '@testing-library/preact'
 import { KeeperHeader } from './keeper-header'
 import type { KeeperRosterItem, KeeperWaitingHead } from './types'
 

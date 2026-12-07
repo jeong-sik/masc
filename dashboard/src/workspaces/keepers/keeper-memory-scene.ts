@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { apiGet, apiMutate, type ApiError } from '../../core/transport'
@@ -69,11 +69,11 @@ function ScenePainting({ path, painting, keeper, scene, label, onLoad, onError }
     }
   }, [painting.moment, painting.revision])
   return html`
-    <div class="kp-memory-painting" data-scene=${scene} style=${phases}>
-      <img class="kp-portrait-preview" src=${url} alt=${`${keeper} · ${label}`} referrerpolicy="no-referrer"
+    <div className="kp-memory-painting" data-scene=${scene} style=${phases}>
+      <img className="kp-portrait-preview" src=${url} alt=${`${keeper} · ${label}`} referrerPolicy="no-referrer"
         onLoad=${() => onLoad(painting.revision)} onError=${() => onError(painting.revision)} />
     </div>
-    <a class="kp-scene-download" href=${url} download=${`${keeper}-${scene}`}>장면 저장</a>`
+    <a className="kp-scene-download" href=${url} download=${`${keeper}-${scene}`}>장면 저장</a>`
 }
 
 export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
@@ -352,8 +352,8 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
     case 'unavailable':
     case 'unknown':
     case 'error':
-      return html`<div class="kp-lifecycle-bar"><span role="alert">${'message' in view
+      return html`<div className="kp-lifecycle-bar"><span role="alert">${'message' in view
         ? view.message : '이미 요청한 그림의 생성 결과를 아직 확인할 수 없습니다.'}</span>
-        <button class="btn-ghost" type="button" onClick=${() => retry.current()}>다시 확인</button></div>`
+        <button className="btn-ghost" type="button" onClick=${() => retry.current()}>다시 확인</button></div>`
   }
 }

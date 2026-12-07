@@ -11,8 +11,8 @@
  *   with `sessionEpoch` + `AbortController`.
  */
 
-import { html } from 'htm/preact'
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { isEpochCurrent, sessionEpoch } from '../../core/auth'
 import {
   fetchDashboardExecutionPublication,
@@ -138,25 +138,25 @@ export function PulseObservabilityPanel(props: PulseObservabilityPanelProps) {
 
   return html`
     <details
-      class="ap-disclosure pulse-candle-disclosure"
+      className="ap-disclosure pulse-candle-disclosure"
       data-testid="pulse-observability-disclosure"
       aria-label="서버 관측 진단 (Bootstrap · Trust · Telemetry)"
       open=${open || undefined}
-      onToggle=${(e: Event) => {
+      onToggle=${(e: SyntheticEvent) => {
         const nextOpen = (e.currentTarget as HTMLDetailsElement).open
         setOpen(nextOpen)
       }}
     >
-      <summary class="ap-disclosure-trigger">
+      <summary className="ap-disclosure-trigger">
         <span>서버 관측 진단</span>
         <span aria-hidden="true">${open ? '▾' : '▸'}</span>
       </summary>
-      <div class="ap-disclosure-body">
+      <div className="ap-disclosure-body">
         ${open && html`
-          <div class="pulse-card-head">
+          <div className="pulse-card-head">
             ${isLoading || hasAnyError
               ? html`
-                  <span class="pulse-empty">
+                  <span className="pulse-empty">
                     ${isLoading
                       ? '관측 스냅샷 불러오는 중…'
                       : '일부 관측 소스 조회에 실패했습니다'}
@@ -165,10 +165,10 @@ export function PulseObservabilityPanel(props: PulseObservabilityPanelProps) {
               : html`<span aria-hidden="true"></span>`}
             <${RefreshButton} onRefresh=${() => void loadAll()} />
           </div>
-          <div class="pulse-kv-grid" data-testid="pulse-observability-grid">
-            <div class="pulse-kv">
-              <span class="pulse-kv-k">Bootstrap</span>
-              <span class="pulse-kv-v" data-testid="obs-bootstrap-value">
+          <div className="pulse-kv-grid" data-testid="pulse-observability-grid">
+            <div className="pulse-kv">
+              <span className="pulse-kv-k">Bootstrap</span>
+              <span className="pulse-kv-v" data-testid="obs-bootstrap-value">
                 ${slotSummaryText(snapshot.bootstrap, (b) => {
                   const rec = b as unknown as Record<string, unknown>
                   const status = typeof rec.status === 'string' ? rec.status : 'ok'
@@ -177,15 +177,15 @@ export function PulseObservabilityPanel(props: PulseObservabilityPanelProps) {
                 })}
               </span>
             </div>
-            <div class="pulse-kv">
-              <span class="pulse-kv-k">Execution Trust</span>
-              <span class="pulse-kv-v" data-testid="obs-trust-value">
+            <div className="pulse-kv">
+              <span className="pulse-kv-k">Execution Trust</span>
+              <span className="pulse-kv-v" data-testid="obs-trust-value">
                 ${slotSummaryText(snapshot.trust, (t) => `${t.keepers.length} / ${t.total} keepers`)}
               </span>
             </div>
-            <div class="pulse-kv">
-              <span class="pulse-kv-k">Execution Publication</span>
-              <span class="pulse-kv-v" data-testid="obs-publication-value">
+            <div className="pulse-kv">
+              <span className="pulse-kv-k">Execution Publication</span>
+              <span className="pulse-kv-v" data-testid="obs-publication-value">
                 ${slotSummaryText(snapshot.publication, (p) => {
                   const rec = p as unknown as Record<string, unknown>
                   const gen = typeof rec.generated_at === 'string' ? rec.generated_at : null
@@ -193,23 +193,23 @@ export function PulseObservabilityPanel(props: PulseObservabilityPanelProps) {
                 })}
               </span>
             </div>
-            <div class="pulse-kv">
-              <span class="pulse-kv-k">Telemetry Summary</span>
-              <span class="pulse-kv-v" data-testid="obs-telemetry-summary-value">
+            <div className="pulse-kv">
+              <span className="pulse-kv-k">Telemetry Summary</span>
+              <span className="pulse-kv-v" data-testid="obs-telemetry-summary-value">
                 ${slotSummaryText(snapshot.telemetrySummary, (s) => `${s.sources.length} sources · ${s.total_entries} entries`)}
               </span>
             </div>
-            <div class="pulse-kv">
-              <span class="pulse-kv-k">Telemetry Recent</span>
-              <span class="pulse-kv-v" data-testid="obs-telemetry-feed-value">
+            <div className="pulse-kv">
+              <span className="pulse-kv-k">Telemetry Recent</span>
+              <span className="pulse-kv-v" data-testid="obs-telemetry-feed-value">
                 ${slotSummaryText(snapshot.telemetryFeed, (f) => `${f.entries.length} / ${f.count} rows`)}
               </span>
             </div>
           </div>
-          <div class="pulse-card-head">
+          <div className="pulse-card-head">
             <button
               type="button"
-              class="btn-ghost"
+              className="btn-ghost"
               data-testid="obs-inspect-btn"
               disabled=${isLoading}
               onClick=${() => props.onInspect({

@@ -1,6 +1,14 @@
 import './keeper-prompt-tab.css'
-import { html } from 'htm/preact'
-import { useEffect, useId, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import type { ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import {
   KeeperProviderInputParts, recordedWireMessages, RUNTIME_CONTEXT_LABELS, type WireMessageRow,
@@ -101,18 +109,18 @@ function RecordedInputOverview({ snapshot, selectedIndex, wireRows, onOpenInput,
   const [showRuntimeInputs, setShowRuntimeInputs] = useState(false)
   if (groups.size === 0) return null
   return html`
-    <figure class="kp-reply-input-overview" aria-labelledby=${captionId}>
+    <figure className="kp-reply-input-overview" aria-labelledby=${captionId}>
       <figcaption id=${captionId}>
         <span>공급자 변환 전 입력</span>
-        <span class="tnum">${snapshot.parts.length}개 · 저장 순서</span>
+        <span className="tnum">${snapshot.parts.length}개 · 저장 순서</span>
       </figcaption>
-      <div class="kp-reply-input-band" aria-hidden="true" style=${bandStyle}>
-        ${selectedIndex !== undefined && html`<span class="kp-reply-input-cursor" style=${{
+      <div className="kp-reply-input-band" aria-hidden="true" style=${bandStyle}>
+        ${selectedIndex !== undefined && html`<span className="kp-reply-input-cursor" style=${{
           left: `${100 * selectedIndex / snapshot.parts.length}%`,
           width: `${100 / snapshot.parts.length}%`,
         }}></span>`}
       </div>
-      <ul class="kp-reply-input-legend" role="list" aria-label="입력 유형별 바로 열기">
+      <ul className="kp-reply-input-legend" role="list" aria-label="입력 유형별 바로 열기">
         ${Array.from(groups, ([kind, { firstIndex, count }]) => {
           const isMemory = kind === 'private-memory' || kind === 'world-memory'
           const omitted = isMemory && wireRows !== undefined && !wireRows.has(firstIndex)
@@ -127,16 +135,16 @@ function RecordedInputOverview({ snapshot, selectedIndex, wireRows, onOpenInput,
                 aria-current=${selectedIndex === firstIndex ? 'true' : undefined}
                 aria-label=${`${label} ${count}개 · 입력 ${String(firstIndex + 1).padStart(2, '0')} ${action}`}
                 onClick=${() => (opensMemory ? onOpenMemory : onOpenInput)(firstIndex)}>
-                <span aria-hidden="true" class="kp-reply-input-mark"></span>
+                <span aria-hidden="true" className="kp-reply-input-mark"></span>
                 <span>${label}</span>
-                <span class="tnum">${count}</span>
+                <span className="tnum">${count}</span>
               </button>
             </li>
           `
         })}
       </ul>
       ${toolResultIndices.length > 1 && html`
-        <details class="kp-reply-input-positions" onToggle=${(event: Event) => {
+        <details className="kp-reply-input-positions" onToggle=${(event: SyntheticEvent) => {
           setShowToolResults((event.currentTarget as HTMLDetailsElement).open)
         }}>
           <summary>개별 도구 결과</summary>
@@ -151,7 +159,7 @@ function RecordedInputOverview({ snapshot, selectedIndex, wireRows, onOpenInput,
         </details>
       `}
       ${runtimeInputs.length > 1 && html`
-        <details class="kp-reply-input-positions" onToggle=${(event: Event) => {
+        <details className="kp-reply-input-positions" onToggle=${(event: SyntheticEvent) => {
           setShowRuntimeInputs((event.currentTarget as HTMLDetailsElement).open)
         }}>
           <summary>개별 런타임 입력</summary>
@@ -171,7 +179,7 @@ function RecordedInputOverview({ snapshot, selectedIndex, wireRows, onOpenInput,
 
 function EvidenceTime({ instant }: { readonly instant: Date }) {
   if (!Number.isFinite(instant.getTime())) return null
-  return html`<time datetime=${instant.toISOString()}>${DATE_TIME.format(instant)}</time>`
+  return html`<time dateTime=${instant.toISOString()}>${DATE_TIME.format(instant)}</time>`
 }
 
 interface RecordedReplyProps {
@@ -188,7 +196,7 @@ function InputPosition({ index, context, current, onClick, caption }: {
   readonly caption?: string
 }) {
   const label = `입력 ${String(index + 1).padStart(2, '0')}`
-  return html`<button class="kp-reply-evidence-position tnum" type="button" onClick=${onClick}
+  return html`<button className="kp-reply-evidence-position tnum" type="button" onClick=${onClick}
     aria-label=${context === undefined ? undefined : `${context} · ${label}`}
     aria-current=${current ? 'true' : undefined}>
     ${caption === undefined ? label : `${caption} · ${label}`} <span aria-hidden="true">↘</span>
@@ -204,14 +212,14 @@ export function KeeperCapturedAutomaticMemory({ snapshot, replyId, onOpenSourceT
   if (replyRequest === null || (digest === null && recall === null)) return null
 
   return html`
-    <section class="kp-reply-evidence-memory kpt-automatic-formation" aria-labelledby=${headingId}>
+    <section className="kp-reply-evidence-memory kpt-automatic-formation" aria-labelledby=${headingId}>
       <h3 id=${headingId}>모델 입력에 포함된 기억</h3>
       ${digest && html`
-        <article class="kp-reply-evidence-memory-entry">
+        <article className="kp-reply-evidence-memory-entry">
           <header>
             <h4>자동 기억</h4>
-            <span class="kp-reply-evidence-entry-meta">
-              <span class="tnum">${digest.facts.length}개 · 버전 ${digest.snapshotRevision}</span>
+            <span className="kp-reply-evidence-entry-meta">
+              <span className="tnum">${digest.facts.length}개 · 버전 ${digest.snapshotRevision}</span>
               ${onOpenInput && html`<${InputPosition} index=${digest.partIndex} context="자동 기억"
                 onClick=${() => onOpenInput(digest.partIndex)} />`}
             </span>
@@ -221,11 +229,11 @@ export function KeeperCapturedAutomaticMemory({ snapshot, replyId, onOpenSourceT
         </article>
       `}
       ${recall && html`
-        <article class="kp-reply-evidence-memory-entry">
+        <article className="kp-reply-evidence-memory-entry">
           <header>
             <h4>월드 메모리</h4>
-            <span class="kp-reply-evidence-entry-meta">
-              <span class="tnum">${recall.facts.length}개</span>
+            <span className="kp-reply-evidence-entry-meta">
+              <span className="tnum">${recall.facts.length}개</span>
               ${onOpenInput && html`<${InputPosition} index=${recall.partIndex} context="월드 메모리"
                 onClick=${() => onOpenInput(recall.partIndex)} />`}
             </span>
@@ -267,7 +275,7 @@ function RecordedModelInputs({
   }, [jump, open])
 
   return html`
-    <details ref=${container} class="kp-reply-evidence-inputs" onToggle=${(event: Event) => {
+    <details ref=${container} className="kp-reply-evidence-inputs" onToggle=${(event: SyntheticEvent) => {
       setOpen((event.currentTarget as HTMLDetailsElement).open)
     }}>
       <summary>보관 입력 원문</summary>
@@ -294,27 +302,27 @@ function RecordedReplyPath({ snapshot, replyId, onOpenSourceTurn }: RecordedRepl
     ? automaticWorldRecall : null
 
   return html`
-    <section class="kp-reply-evidence-confirmed" aria-labelledby=${headingId} data-testid="keeper-reply-evidence-confirmed">
+    <section className="kp-reply-evidence-confirmed" aria-labelledby=${headingId} data-testid="keeper-reply-evidence-confirmed">
       <h3 id=${headingId}>${replyId === undefined ? '턴의 입력 기록' : '이 답변의 입력 기록'}</h3>
-      <ol class="kp-reply-evidence-path" role="list">
-        <li class="kp-reply-evidence-stop" data-stop="call">
-          <section class="kp-reply-evidence-call" aria-label=${replyId === undefined ? '턴에서 관측한 생성 요청' : '이 답변을 생성한 요청'}>
-            <div class="kp-reply-evidence-call-time">
+      <ol className="kp-reply-evidence-path" role="list">
+        <li className="kp-reply-evidence-stop" data-stop="call">
+          <section className="kp-reply-evidence-call" aria-label=${replyId === undefined ? '턴에서 관측한 생성 요청' : '이 답변을 생성한 요청'}>
+            <div className="kp-reply-evidence-call-time">
               <h4>생성 호출</h4>
               <span>기록 시각 <${EvidenceTime} instant=${new Date(snapshot.capturedAt * 1000)} /></span>
             </div>
-            <div class="kp-reply-evidence-model">
+            <div className="kp-reply-evidence-model">
               <strong>${snapshot.wire.model}</strong>
               <span>${snapshot.wire.provider}</span>
             </div>
-            <details class="kp-reply-evidence-reference">
+            <details className="kp-reply-evidence-reference">
               <summary>요청 기록</summary>
               <p>전송 직전에 직렬화된 요청 본문을 관측했습니다.</p>
               <dl>
                 <dt>요청 노드 ID</dt>
                 <dd><code>${snapshot.replyRequest?.nodeId}</code></dd>
                 <dt>본문 크기</dt>
-                <dd class="tnum">${snapshot.wire.bodyBytes.toLocaleString('ko-KR')} 바이트</dd>
+                <dd className="tnum">${snapshot.wire.bodyBytes.toLocaleString('ko-KR')} 바이트</dd>
                 <dt>본문 SHA-256</dt>
                 <dd><code>${snapshot.wire.bodySha256}</code></dd>
               </dl>
@@ -322,26 +330,26 @@ function RecordedReplyPath({ snapshot, replyId, onOpenSourceTurn }: RecordedRepl
           </section>
         </li>
         ${wire && html`
-          <li class="kp-reply-evidence-stop" data-stop="wire">
+          <li className="kp-reply-evidence-stop" data-stop="wire">
             <${KeeperReplyWireOrder} rows=${wire.rows} omitted=${wire.omitted} snapshot=${snapshot}
               target=${selection?.kind === 'wire' ? selection : undefined} selectedIndex=${selection?.index}
               onOpenInput=${openInput} onOpenRow=${openWireRow} />
           </li>
         `}
         ${snapshot.parts.length > 0 && html`
-          <li class="kp-reply-evidence-stop" data-stop="overview">
+          <li className="kp-reply-evidence-stop" data-stop="overview">
             <${RecordedInputOverview} snapshot=${snapshot} selectedIndex=${selection?.index} wireRows=${wire?.byPart}
               onOpenInput=${openInput} onOpenMemory=${openMemory} />
           </li>
         `}
         ${(includedDigest || includedRecall) && html`
-          <li class="kp-reply-evidence-stop" data-stop="memory">
+          <li className="kp-reply-evidence-stop" data-stop="memory">
             <${KeeperCapturedAutomaticMemory} snapshot=${{ ...snapshot, automaticMemoryDigest: includedDigest, automaticWorldRecall: includedRecall }}
               replyId=${replyId} onOpenSourceTurn=${onOpenSourceTurn}
               onOpenInput=${openInput} memoryRequest=${selection?.kind === 'memory' ? selection : undefined} />
           </li>
         `}
-        <li class="kp-reply-evidence-stop" data-stop="inputs">
+        <li className="kp-reply-evidence-stop" data-stop="inputs">
           <${RecordedModelInputs} snapshot=${snapshot} replyId=${replyId} onOpenSourceTurn=${onOpenSourceTurn}
             jump=${selection?.kind === 'input' ? selection : null} onOpenMemory=${openMemory} onOpenInput=${openInput}
             wireRows=${wire?.byPart} onOpenWireRow=${wire ? openWireRow : undefined} />
@@ -405,19 +413,19 @@ function RecordedReplyEvidence({
 
   switch (evidence.kind) {
     case 'loading':
-      return html`<p class="kp-reply-evidence-status" role="status">${journalReplyId === undefined ? '턴의 입력 기록을 확인하는 중…' : '이 답변의 요청 기록을 확인하는 중…'}</p>`
+      return html`<p className="kp-reply-evidence-status" role="status">${journalReplyId === undefined ? '턴의 입력 기록을 확인하는 중…' : '이 답변의 요청 기록을 확인하는 중…'}</p>`
     case 'unbound':
       return html`
-        <p class="kp-reply-evidence-status" role="status" data-testid="keeper-reply-evidence-unbound">
+        <p className="kp-reply-evidence-status" role="status" data-testid="keeper-reply-evidence-unbound">
           이 턴에서 확인할 수 있는 생성 요청 기록이 없어요.
         </p>
       `
     case 'unavailable':
-      return html`<p class="kp-reply-evidence-status" role="status">${UNAVAILABLE_LABELS[evidence.reason]}</p>`
+      return html`<p className="kp-reply-evidence-status" role="status">${UNAVAILABLE_LABELS[evidence.reason]}</p>`
     case 'failed':
       return html`
-        <p class="ap-error" role="alert">입력 기록을 읽지 못했어요. ${evidence.message}</p>
-        <button type="button" class="btn-ghost kp-reply-evidence-retry" onClick=${() => setRetry((n) => n + 1)}>다시 시도</button>
+        <p className="ap-error" role="alert">입력 기록을 읽지 못했어요. ${evidence.message}</p>
+        <button type="button" className="btn-ghost kp-reply-evidence-retry" onClick=${() => setRetry((n) => n + 1)}>다시 시도</button>
       `
     case 'confirmed':
       return html`<${RecordedReplyPath} snapshot=${evidence.snapshot} replyId=${evidence.replyId} onOpenSourceTurn=${onOpenSourceTurn} />`
@@ -450,22 +458,22 @@ export function KeeperReplyEvidence({
   return html`
     <aside
       id=${id}
-      class="kp-companion kp-reply-evidence"
+      className="kp-companion kp-reply-evidence"
       aria-labelledby=${`${id}-heading`}
       data-testid="keeper-reply-evidence"
-      onKeyDown=${(event: KeyboardEvent) => {
+      onKeyDown=${(event: ReactKeyboardEvent) => {
         if (event.key === 'Escape' && !event.defaultPrevented) {
           event.preventDefault()
           onClose()
         }
       }}
     >
-      <header class="kp-companion-head">
+      <header className="kp-companion-head">
         <h2 ref=${heading} id=${`${id}-heading`} tabIndex=${-1}>답변의 근거</h2>
-        <button type="button" class="btn-ghost" onClick=${onClose}>닫기</button>
+        <button type="button" className="btn-ghost" onClick=${onClose}>닫기</button>
       </header>
-      <div class="kp-companion-body">
-        <figure class="kp-reply-evidence-quote">
+      <div className="kp-companion-body">
+        <figure className="kp-reply-evidence-quote">
           <figcaption>
             <span>답변</span>
             ${replyTime && html`<${EvidenceTime} instant=${replyTime} />`}
@@ -473,7 +481,7 @@ export function KeeperReplyEvidence({
           <blockquote>${replyPreview}</blockquote>
         </figure>
         ${target.kind === 'pending'
-          ? html`<p class="kp-reply-evidence-status" role="status">저장된 답변을 확인하는 중…</p>`
+          ? html`<p className="kp-reply-evidence-status" role="status">저장된 답변을 확인하는 중…</p>`
           : html`<${RecordedReplyEvidence} keeperName=${keeperName} target=${target} onOpenSourceTurn=${onOpenSourceTurn} />`}
       </div>
     </aside>

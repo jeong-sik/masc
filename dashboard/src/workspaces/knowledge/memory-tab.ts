@@ -13,9 +13,17 @@
  *   (`POST /api/v1/keepers/:k/memory/act`: `resume | adopt | restart_reading | skip_item | skip_line`).
  */
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type uPlot from 'uplot'
 import {
   authSession,
@@ -788,15 +796,15 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       sortable: true,
       sortValue: (r) => r.claim,
       cell: (r) => html`
-        <div class="kn-stack-1">
+        <div className="kn-stack-1">
           <span>${r.claim}</span>
-          <div class="kn-chips">
-            <span class="mono kn-sub-id">
+          <div className="kn-chips">
+            <span className="mono kn-sub-id">
               ${r.claimId}${r.category ? ` · ${r.category}` : ''}${r.scope ? ` · ${r.scope}` : ''}
             </span>
             <button
               type="button"
-              class="btn-ghost kn-btn-compact"
+              className="btn-ghost kn-btn-compact"
               onClick=${() => openGraphClaim(r.claimId)}
             >
               그래프 보기
@@ -810,7 +818,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       header: 'Stage',
       sortable: true,
       accessor: (r) => r.stage,
-      cell: (r) => html`<span class="kn-badge">${r.stage}</span>`,
+      cell: (r) => html`<span className="kn-badge">${r.stage}</span>`,
     },
     {
       id: 'supportCount',
@@ -824,18 +832,18 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       id: 'sourceBound',
       header: '근거 유형',
       cell: (r) => r.hasSourceBound
-        ? html`<span class="kn-badge kn-badge--ok">Source-Bound</span>`
-        : html`<span class="kn-badge kn-badge--idle">Ordinary</span>`,
+        ? html`<span className="kn-badge kn-badge--ok">Source-Bound</span>`
+        : html`<span className="kn-badge kn-badge--idle">Ordinary</span>`,
     },
     {
       id: 'keepers',
       header: '지지 Keeper',
       cell: (r) => r.supportingKeepers.length === 0
-        ? html`<span class="dtable-absent">없음</span>`
+        ? html`<span className="dtable-absent">없음</span>`
         : html`
-            <div class="kn-chips">
+            <div className="kn-chips">
               ${r.supportingKeepers.slice(0, 4).map((k) => html`<${KeeperBadge} key=${k} id=${k} size="sm" />`)}
-              ${r.supportingKeepers.length > 4 && html`<span class="kn-chip-count">+${r.supportingKeepers.length - 4}</span>`}
+              ${r.supportingKeepers.length > 4 && html`<span className="kn-chip-count">+${r.supportingKeepers.length - 4}</span>`}
             </div>
           `,
     },
@@ -861,7 +869,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
             ? 'err'
             : 'warn'
         return html`
-          <span class=${`kn-badge kn-badge--${tone}`}>
+          <span className=${`kn-badge kn-badge--${tone}`}>
             ${r.state}${r.stopReason ? ` (${r.stopReason})` : ''}
           </span>
         `
@@ -871,20 +879,20 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       id: 'snapshot',
       header: 'Snapshot File',
       cell: (r) => r.snapshotFault
-        ? html`<span class="kn-badge kn-badge--err">Fault: ${r.snapshotFault}</span>`
+        ? html`<span className="kn-badge kn-badge--err">Fault: ${r.snapshotFault}</span>`
         : r.snapshotSha
-          ? html`<span class="mono kn-sub-id">${r.snapshotSha.slice(0, 12)}… (${formatBytes(r.snapshotBytes)})</span>`
-          : html`<span class="dtable-absent">없음</span>`,
+          ? html`<span className="mono kn-sub-id">${r.snapshotSha.slice(0, 12)}… (${formatBytes(r.snapshotBytes)})</span>`
+          : html`<span className="dtable-absent">없음</span>`,
     },
     {
       id: 'recovery',
       header: '메모리 복구',
       cell: (r) => canAdminRecovery
         ? html`
-            <div class="kn-actions">
+            <div className="kn-actions">
               <button
                 type="button"
-                class="btn-ghost kn-btn-compact"
+                className="btn-ghost kn-btn-compact"
                 disabled=${actBusy !== null}
                 onClick=${() => void executeRecoveryAct(r.keeper, 'resume')}
               >
@@ -893,7 +901,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
               ${r.snapshotSha && html`
                 <button
                   type="button"
-                  class="kn-btn-warn kn-btn-compact"
+                  className="kn-btn-warn kn-btn-compact"
                   disabled=${actBusy !== null}
                   onClick=${() => void executeRecoveryAct(r.keeper, 'adopt', { observed: r.snapshotSha! })}
                 >
@@ -902,7 +910,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
               `}
               <button
                 type="button"
-                class="btn-ghost kn-btn-compact"
+                className="btn-ghost kn-btn-compact"
                 onClick=${() => {
                   setActKeeper(r.keeper)
                   setActKind(r.snapshotSha ? 'adopt' : 'restart_reading')
@@ -918,7 +926,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
               </button>
             </div>
           `
-        : html`<span class="dtable-absent" data-testid="memory-recovery-admin-locked">
+        : html`<span className="dtable-absent" data-testid="memory-recovery-admin-locked">
             ${recoveryUnavailable ? '조회 전용' : '관리자 전용'}
           </span>`,
     },
@@ -968,42 +976,42 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   })()
 
   return html`
-    <div class="kn-scroll-body">
-      <div class="kn-toolbar wm-provenance">
-        <div class="kn-chips">
-          ${world && html`<span class="kn-badge kn-badge--info">
+    <div className="kn-scroll-body">
+      <div className="kn-toolbar wm-provenance">
+        <div className="kn-chips">
+          ${world && html`<span className="kn-badge kn-badge--info">
             ${world.sourceKind === 'world_memory_db' ? 'MVCC World DB' : 'Legacy Ledger'}
           </span>`}
           ${world?.ledgerSha256 && html`
-            <span class="mono kn-sub-id">
+            <span className="mono kn-sub-id">
               sha256:${world.ledgerSha256.slice(0, 12)}
             </span>
           `}
         </div>
-        <div class="kn-toolbar-status-slot">
+        <div className="kn-toolbar-status-slot">
           ${syncPill && html`
-            <span class=${`kn-status-pill kn-status-pill--${syncPill.tone}`} role="status" title=${syncPill.text}>
+            <span className=${`kn-status-pill kn-status-pill--${syncPill.tone}`} role="status" title=${syncPill.text}>
               ${syncPill.loading && html`<${InlineSpinner} size="xs" />`}
-              <span class="kn-status-pill-text">${syncPill.text}</span>
+              <span className="kn-status-pill-text">${syncPill.text}</span>
             </span>
           `}
         </div>
-        <div class="kn-actions">
+        <div className="kn-actions">
           <${RefreshButton} onRefresh=${refresh} />
         </div>
       </div>
 
-      ${worldObs.kind === 'failed' && html`<div class="kn-notice kn-notice--err" role="alert">World Memory 조회 실패. ${worldObs.error.message}</div>`}
+      ${worldObs.kind === 'failed' && html`<div className="kn-notice kn-notice--err" role="alert">World Memory 조회 실패. ${worldObs.error.message}</div>`}
       ${(worldObs.kind === 'absent' || worldObs.kind === 'unreported') && html`<p role="status">서버에서 World Memory를 확인할 수 없습니다.</p>`}
       ${linkedTargetAvailable === false && html`
-        <p class="kn-notice" role="status" data-testid="world-memory-link-unavailable">
+        <p className="kn-notice" role="status" data-testid="world-memory-link-unavailable">
           ${linkedKind === 'keeper'
             ? '이 Keeper의 공개 월드 메모리 기여가 없습니다.'
             : '현재 공개 월드 메모리에서 링크의 기억을 찾을 수 없어요.'}
         </p>
       `}
 
-      ${diffObs.kind === 'failed' && html`<div class="kn-notice kn-notice--err" role="alert">${activeWin} 메모리 Diff 조회 실패. ${diffObs.error.message}</div>`}
+      ${diffObs.kind === 'failed' && html`<div className="kn-notice kn-notice--err" role="alert">${activeWin} 메모리 Diff 조회 실패. ${diffObs.error.message}</div>`}
       ${(diffObs.kind === 'absent' || diffObs.kind === 'unreported') && html`<p role="status">서버에서 ${activeWin} 메모리 Diff를 확인할 수 없습니다.</p>`}
 
       <div ref=${readingRegion} hidden=${diving}>
@@ -1015,7 +1023,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
           onDive=${openReadingDive} />
       </div>
       ${diving && html`
-      <button type="button" class="btn-ghost" ref=${returnButton} onClick=${() => setDiveEpoch(null)}>← 기억 목록으로</button>
+      <button type="button" className="btn-ghost" ref=${returnButton} onClick=${() => setDiveEpoch(null)}>← 기억 목록으로</button>
       ${world && worldGraphLayout && fullWorldGraph && readWorldBundles && worldParticipation && html`
         <${MemoryGraphView}
           primaryLayout=${worldGraphLayout}
@@ -1036,7 +1044,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
               reveal: () => replyContextRef.current?.focus(),
             } : undefined }}
           matrixPane=${() => html`
-            <div class="wc-matrix-period">
+            <div className="wc-matrix-period">
               <${WorldMemoryHistoryCoverage} coverage=${diffData?.historyCoverage} />
               <${WorldMemoryPeriodPicker} window=${activeWin} onWindowChange=${setTimeWindow} />
             </div>
@@ -1044,7 +1052,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
               <${WorldMemoryRelationMatrix} key=${epoch} layout=${fullWorldGraph} changedClaimIds=${changedClaimIds}
                 window=${activeWin} position=${browsePosition.matrix}
                 selectedClaimId=${selectedClaimId} onSelectClaim=${selectWorldClaim} />
-            ` : html`<p class="wc-empty" role="status">${chronologyStatus === 'loading'
+            ` : html`<p className="wc-empty" role="status">${chronologyStatus === 'loading'
               ? '이 기간의 변경 기록을 불러오는 중입니다.' : '이 기간의 변경 기록을 확인할 수 없습니다.'}</p>`}
           `}
           categoryPane=${world && html`
@@ -1103,39 +1111,39 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       ${!worldGraphLayout && chronologyPane}
 
       ${(world || diffData) && html`
-        <div class="ov-kpis wm-totals">
+        <div className="ov-kpis wm-totals">
           ${world && html`
-            <div class="ov-kpi">
-              <div class="ov-kpi-k">Claims</div>
-              <div class="ov-kpi-v">${world.ledgerState === 'missing' ? '없음' : String(world.claimsCount)}</div>
+            <div className="ov-kpi">
+              <div className="ov-kpi-k">Claims</div>
+              <div className="ov-kpi-v">${world.ledgerState === 'missing' ? '없음' : String(world.claimsCount)}</div>
             </div>
-            <div class="ov-kpi">
-              <div class="ov-kpi-k">Facts</div>
-              <div class="ov-kpi-v">${world.ledgerState === 'missing' ? '없음' : String(world.factsCount)}</div>
+            <div className="ov-kpi">
+              <div className="ov-kpi-k">Facts</div>
+              <div className="ov-kpi-v">${world.ledgerState === 'missing' ? '없음' : String(world.factsCount)}</div>
             </div>
-            <div class="ov-kpi">
-              <div class="ov-kpi-k">Active Conflicts</div>
-              <div class=${`ov-kpi-v ${world.conflictsCount > 0 ? 'warn' : 'ok'}`}>${String(world.conflictsCount)}</div>
+            <div className="ov-kpi">
+              <div className="ov-kpi-k">Active Conflicts</div>
+              <div className=${`ov-kpi-v ${world.conflictsCount > 0 ? 'warn' : 'ok'}`}>${String(world.conflictsCount)}</div>
             </div>
           `}
-          <div class="ov-kpi">
-            <div class="ov-kpi-k">Window Diff (${activeWin})</div>
-            <div class="ov-kpi-v kn-kpi-compact">
+          <div className="ov-kpi">
+            <div className="ov-kpi-k">Window Diff (${activeWin})</div>
+            <div className="ov-kpi-v kn-kpi-compact">
               ${formatObserved(diffObs, diff => `+${diff.counts.added} / ~${diff.counts.updated} / -${diff.counts.retracted}`)}
             </div>
           </div>
-          <div class="ov-kpi">
-            <div class="ov-kpi-k">Retrieval Heat (H/W/C/0x)</div>
-            <div class="ov-kpi-v kn-kpi-compact">
+          <div className="ov-kpi">
+            <div className="ov-kpi-k">Retrieval Heat (H/W/C/0x)</div>
+            <div className="ov-kpi-v kn-kpi-compact">
               ${formatObserved(diffObs, ({ retrievalHeat }) => retrievalHeat
                 ? `${retrievalHeat.hot}/${retrievalHeat.warm}/${retrievalHeat.cold}/${retrievalHeat.neverRetrieved}`
                 : 'Retrieval history unavailable')}
             </div>
           </div>
           ${world?.worldMvcc && html`
-            <div class="ov-kpi">
-              <div class="ov-kpi-k">MVCC Rev / Edges</div>
-              <div class="ov-kpi-v kn-kpi-compact">
+            <div className="ov-kpi">
+              <div className="ov-kpi-k">MVCC Rev / Edges</div>
+              <div className="ov-kpi-v kn-kpi-compact">
                 r${world.worldMvcc.digestRevision ?? '없음'} · ${world.worldMvcc.edgesCount}
               </div>
             </div>
@@ -1146,7 +1154,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       ${diffData && html`<${UPlotChart}
           id="world-memory-flow"
           title=${`Memory Flow (Added ▲ / Retracted ▼ vs Net Total · ${activeWin})`}
-          subtitle=${html`<span class="mono kn-sub-id">scope=world · window=${activeWin}</span>`}
+          subtitle=${html`<span className="mono kn-sub-id">scope=world · window=${activeWin}</span>`}
           data=${flowChartData}
           series=${MEMORY_FLOW_SERIES}
           height=${210}
@@ -1157,16 +1165,16 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       />`}
 
       ${world && html`
-        <section class="kn-section" aria-label="World Briefing">
-          <div class="kn-section-head">
-            <h3 class="kn-section-title">World Briefing</h3>
-            <div class="kn-chips">
-              <span class=${`kn-badge ${world.briefing.status === 'current' ? 'kn-badge--ok' : world.briefing.status === 'stale' ? 'kn-badge--warn' : 'kn-badge--idle'}`}>
+        <section className="kn-section" aria-label="World Briefing">
+          <div className="kn-section-head">
+            <h3 className="kn-section-title">World Briefing</h3>
+            <div className="kn-chips">
+              <span className=${`kn-badge ${world.briefing.status === 'current' ? 'kn-badge--ok' : world.briefing.status === 'stale' ? 'kn-badge--warn' : 'kn-badge--idle'}`}>
                 ${world.briefing.status}
               </span>
-              <span class="kn-badge">Sources: ${world.briefing.sourceIdsCount}</span>
+              <span className="kn-badge">Sources: ${world.briefing.sourceIdsCount}</span>
               ${world.briefing.buildingTarget !== null && html`
-                <span class="kn-badge kn-badge--info">
+                <span className="kn-badge kn-badge--info">
                   ${world.briefing.buildingRemaining === null
                     ? '브리핑 생성 중'
                     : `브리핑 생성 중 · ${world.briefing.buildingTarget - world.briefing.buildingRemaining}/${world.briefing.buildingTarget}`}
@@ -1174,28 +1182,28 @@ export function MemoryTab(_props: WorkspaceViewProps) {
               `}
             </div>
           </div>
-          ${world.briefing.error && html`<div class="kn-notice kn-notice--err">${world.briefing.error}</div>`}
+          ${world.briefing.error && html`<div className="kn-notice kn-notice--err">${world.briefing.error}</div>`}
           ${world.briefing.text
             ? html`<${MarkdownContent} class="kn-body-md" text=${world.briefing.text} />`
-            : html`<span class="dtable-absent">World Briefing 본문이 아직 생성되지 않았습니다.</span>`}
+            : html`<span className="dtable-absent">World Briefing 본문이 아직 생성되지 않았습니다.</span>`}
         </section>
       `}
 
       ${(world || diffData) && html`
-        <div class="kn-chips" role="tablist" aria-label="World Memory 상세 섹션">
+        <div className="kn-chips" role="tablist" aria-label="World Memory 상세 섹션">
           ${world && html`
-            <button type="button" role="tab" class="kn-chip" aria-selected=${visibleSection === 'claims'} onClick=${() => setSection('claims')}>
-              Claims <span class="kn-chip-count">${world.claims.length}</span>
+            <button type="button" role="tab" className="kn-chip" aria-selected=${visibleSection === 'claims'} onClick=${() => setSection('claims')}>
+              Claims <span className="kn-chip-count">${world.claims.length}</span>
             </button>
-            <button type="button" role="tab" class="kn-chip" aria-selected=${visibleSection === 'conflicts'} onClick=${() => setSection('conflicts')}>
-              Active Conflicts <span class="kn-chip-count">${world.activeConflicts.length}</span>
+            <button type="button" role="tab" className="kn-chip" aria-selected=${visibleSection === 'conflicts'} onClick=${() => setSection('conflicts')}>
+              Active Conflicts <span className="kn-chip-count">${world.activeConflicts.length}</span>
             </button>
           `}
-          <button type="button" role="tab" class="kn-chip" aria-selected=${visibleSection === 'diff'} onClick=${() => setSection('diff')}>
+          <button type="button" role="tab" className="kn-chip" aria-selected=${visibleSection === 'diff'} onClick=${() => setSection('diff')}>
             Temporal Diff (${activeWin})
           </button>
-          ${world && html`<button type="button" role="tab" class="kn-chip" aria-selected=${visibleSection === 'writers'} onClick=${() => setSection('writers')}>
-            Librarian Writers <span class="kn-chip-count">${world.writers.length}</span>
+          ${world && html`<button type="button" role="tab" className="kn-chip" aria-selected=${visibleSection === 'writers'} onClick=${() => setSection('writers')}>
+            Librarian Writers <span className="kn-chip-count">${world.writers.length}</span>
           </button>`}
         </div>
 
@@ -1211,30 +1219,30 @@ export function MemoryTab(_props: WorkspaceViewProps) {
         `}
 
         ${world && visibleSection === 'conflicts' && html`
-          <div class="kn-stack-2" role="region" aria-label="Side-by-Side Active Conflicts Inspector">
-            <div class="kn-notice kn-notice--info" role="note">
+          <div className="kn-stack-2" role="region" aria-label="Side-by-Side Active Conflicts Inspector">
+            <div className="kn-notice kn-notice--info" role="note">
               읽기 전용 충돌 검사기 (Read-Only): 현재 서버에는 World Memory 충돌 해소 쓰기 API가 노출되어 있지 않습니다. 허위 해소 버튼을 제공하지 않으며, 각 Keeper의 원천 사실과 경합 주장을 나란히 비교할 수 있습니다.
             </div>
             ${world.activeConflicts.length === 0
-              ? html`<div class="kn-section"><span class="dtable-absent">활성 메모리 충돌이 없습니다 (0).</span></div>`
+              ? html`<div className="kn-section"><span className="dtable-absent">활성 메모리 충돌이 없습니다 (0).</span></div>`
               : world.activeConflicts.map((cf) => html`
-                  <section key=${cf.conflictId} class="kn-section">
-                    <div class="kn-section-head">
+                  <section key=${cf.conflictId} className="kn-section">
+                    <div className="kn-section-head">
                       <strong>${cf.description || cf.conflictId}</strong>
-                      <span class="kn-badge kn-badge--warn">경합 주장 ${cf.memberCount}건</span>
+                      <span className="kn-badge kn-badge--warn">경합 주장 ${cf.memberCount}건</span>
                     </div>
-                    <div class="kn-conflict-grid">
+                    <div className="kn-conflict-grid">
                       ${cf.competingClaims.map((cc, idx) => html`
-                        <article key=${`${cc.keeperId}-${cc.claimSha256}-${idx}`} class="kn-conflict-card">
-                          <div class="kn-row-top">
+                        <article key=${`${cc.keeperId}-${cc.claimSha256}-${idx}`} className="kn-conflict-card">
+                          <div className="kn-row-top">
                             <${KeeperBadge} id=${cc.keeperId} size="sm" />
-                            <span class="kn-badge">${cc.storeKind}</span>
+                            <span className="kn-badge">${cc.storeKind}</span>
                           </div>
                           <${MarkdownContent} class="kn-body-md" text=${cc.claim ?? '(원문 미해석)'} />
-                          <div class="kn-row-meta mono">
+                          <div className="kn-row-meta mono">
                             <span>sha:${cc.claimSha256.slice(0, 10)}</span>
                             ${cc.path && html`<span>${cc.path}</span>`}
-                            ${cc.resolved && html`<span class="kn-badge kn-badge--ok">resolved</span>`}
+                            ${cc.resolved && html`<span className="kn-badge kn-badge--ok">resolved</span>`}
                           </div>
                         </article>
                       `)}
@@ -1245,65 +1253,65 @@ export function MemoryTab(_props: WorkspaceViewProps) {
         `}
 
         ${visibleSection === 'diff' && html`
-          <section class="kn-section" aria-label="Temporal Memory Diff">
-            <div class="kn-toolbar">
-              <div class="kn-chips" role="group" aria-label="Diff 유형">
-                <button type="button" class="kn-chip" aria-pressed=${diffSubTab === 'added'} onClick=${() => setDiffSubTab('added')}>
-                  Added <span class="kn-chip-count">${diffData ? diffData.counts.added : '—'}</span>
+          <section className="kn-section" aria-label="Temporal Memory Diff">
+            <div className="kn-toolbar">
+              <div className="kn-chips" role="group" aria-label="Diff 유형">
+                <button type="button" className="kn-chip" aria-pressed=${diffSubTab === 'added'} onClick=${() => setDiffSubTab('added')}>
+                  Added <span className="kn-chip-count">${diffData ? diffData.counts.added : '—'}</span>
                 </button>
-                <button type="button" class="kn-chip" aria-pressed=${diffSubTab === 'updated'} onClick=${() => setDiffSubTab('updated')}>
-                  Updated <span class="kn-chip-count">${diffData ? diffData.counts.updated : '—'}</span>
+                <button type="button" className="kn-chip" aria-pressed=${diffSubTab === 'updated'} onClick=${() => setDiffSubTab('updated')}>
+                  Updated <span className="kn-chip-count">${diffData ? diffData.counts.updated : '—'}</span>
                 </button>
-                <button type="button" class="kn-chip" aria-pressed=${diffSubTab === 'retracted'} onClick=${() => setDiffSubTab('retracted')}>
-                  Retracted <span class="kn-chip-count">${diffData ? diffData.counts.retracted : '—'}</span>
+                <button type="button" className="kn-chip" aria-pressed=${diffSubTab === 'retracted'} onClick=${() => setDiffSubTab('retracted')}>
+                  Retracted <span className="kn-chip-count">${diffData ? diffData.counts.retracted : '—'}</span>
                 </button>
               </div>
               ${diffData && (diffData.counts.incompleteBatches > 0 || diffData.counts.abortedBatches > 0) && html`
-                <span class="kn-badge kn-badge--warn">
+                <span className="kn-badge kn-badge--warn">
                   Incomplete: ${diffData.counts.incompleteBatches} · Aborted: ${diffData.counts.abortedBatches}
                 </span>
               `}
             </div>
             ${brushRange && html`
-              <div class="mg-brush-banner" role="status">
-                <span>차트 선택 범위 필터: <strong class="mono">${formatBrushRangeLabel(brushRange)}</strong> (${activeDiffEntries.length}건)</span>
-                <button type="button" class="mg-zoom-btn" onClick=${() => setBrushRange(null)}>필터 해제</button>
+              <div className="mg-brush-banner" role="status">
+                <span>차트 선택 범위 필터: <strong className="mono">${formatBrushRangeLabel(brushRange)}</strong> (${activeDiffEntries.length}건)</span>
+                <button type="button" className="mg-zoom-btn" onClick=${() => setBrushRange(null)}>필터 해제</button>
               </div>
             `}
             ${diffData !== null && (activeDiffEntries.length === 0
-              ? html`<span class="dtable-absent">${activeWin} 기간 내 ${diffSubTab} 항목이 없습니다.</span>`
+              ? html`<span className="dtable-absent">${activeWin} 기간 내 ${diffSubTab} 항목이 없습니다.</span>`
               : activeDiffEntries.map((item) => html`
-                  <details key=${item.key} class="ap-disclosure" data-testid="memory-diff-entry">
-                    <summary class="ap-disclosure-trigger">
-                      <span class="kn-diff-summary-text">${item.summary}</span>
-                      <span class="kn-chips">
+                  <details key=${item.key} className="ap-disclosure" data-testid="memory-diff-entry">
+                    <summary className="ap-disclosure-trigger">
+                      <span className="kn-diff-summary-text">${item.summary}</span>
+                      <span className="kn-chips">
                         ${item.authorKeeper && html`<${KeeperBadge} id=${item.authorKeeper} size="sm" />`}
-                        ${item.seq !== null && html`<span class="mono kn-sub-id">#${item.seq}</span>`}
-                        <span class="mono kn-sub-id">Before/After ▸</span>
+                        ${item.seq !== null && html`<span className="mono kn-sub-id">#${item.seq}</span>`}
+                        <span className="mono kn-sub-id">Before/After ▸</span>
                       </span>
                     </summary>
-                    <div class="ap-disclosure-body mg-diff-card">
-                      <div class="mg-diff-head">
-                        <span class="mono">${item.factId ?? item.key}</span>
-                        ${item.recordedAt && html`<span class="mono">${item.recordedAt}</span>`}
+                    <div className="ap-disclosure-body mg-diff-card">
+                      <div className="mg-diff-head">
+                        <span className="mono">${item.factId ?? item.key}</span>
+                        ${item.recordedAt && html`<span className="mono">${item.recordedAt}</span>`}
                       </div>
-                      <div class="mg-diff-grid">
+                      <div className="mg-diff-grid">
                         ${item.beforeText && html`
-                          <div class="mg-diff-pane mg-diff-pane--before">
-                            <span class="mg-diff-label">Before</span>
-                            <p class="mg-diff-text">${item.beforeText}</p>
+                          <div className="mg-diff-pane mg-diff-pane--before">
+                            <span className="mg-diff-label">Before</span>
+                            <p className="mg-diff-text">${item.beforeText}</p>
                           </div>
                         `}
                         ${item.afterText && html`
-                          <div class="mg-diff-pane mg-diff-pane--after">
-                            <span class="mg-diff-label">After</span>
-                            <p class="mg-diff-text">${item.afterText}</p>
+                          <div className="mg-diff-pane mg-diff-pane--after">
+                            <span className="mg-diff-label">After</span>
+                            <p className="mg-diff-text">${item.afterText}</p>
                           </div>
                         `}
                       </div>
-                      <details class="ap-disclosure mg-diff-raw">
-                        <summary class="ap-disclosure-trigger">원본 JSON</summary>
-                        <div class="ap-disclosure-body">
+                      <details className="ap-disclosure mg-diff-raw">
+                        <summary className="ap-disclosure-trigger">원본 JSON</summary>
+                        <div className="ap-disclosure-body">
                           <${StructuredPayloadView} value=${item.rawJson} defaultCollapsed=${false} testId="memory-diff-payload" />
                         </div>
                       </details>
@@ -1314,20 +1322,20 @@ export function MemoryTab(_props: WorkspaceViewProps) {
         `}
 
         ${world && visibleSection === 'writers' && html`
-          <section class="kn-section" aria-label="Librarian Writers 상태 및 복구">
-            <div class="kn-section-head">
-              <h3 class="kn-section-title">Librarian Writer 상태 · 메모리 복구</h3>
-              <div class="kn-chips">
-                <span class=${`kn-badge ${world.writersMode === 'running' ? 'kn-badge--ok' : 'kn-badge--idle'}`}>
+          <section className="kn-section" aria-label="Librarian Writers 상태 및 복구">
+            <div className="kn-section-head">
+              <h3 className="kn-section-title">Librarian Writer 상태 · 메모리 복구</h3>
+              <div className="kn-chips">
+                <span className=${`kn-badge ${world.writersMode === 'running' ? 'kn-badge--ok' : 'kn-badge--idle'}`}>
                   ${world.writersMode}
                 </span>
-                <span class="kn-badge kn-badge--err">Errors: ${world.writersErrorCount}</span>
-                <span class="kn-badge kn-badge--warn">Warns: ${world.writersWarnCount}</span>
+                <span className="kn-badge kn-badge--err">Errors: ${world.writersErrorCount}</span>
+                <span className="kn-badge kn-badge--warn">Warns: ${world.writersWarnCount}</span>
               </div>
             </div>
 
             ${actFeedback && html`
-              <div class=${`kn-notice kn-notice--${actFeedback.kind}`} role="alert">${actFeedback.message}</div>
+              <div className=${`kn-notice kn-notice--${actFeedback.kind}`} role="alert">${actFeedback.message}</div>
             `}
 
             <${DataTable}
@@ -1340,21 +1348,21 @@ export function MemoryTab(_props: WorkspaceViewProps) {
 
             ${canAdminRecovery && actKeeper && html`
               <form
-                class="kn-section kn-recovery-box"
-                onSubmit=${(e: Event) => {
+                className="kn-section kn-recovery-box"
+                onSubmit=${(e: SyntheticEvent) => {
                   e.preventDefault()
                   void executeRecoveryAct(actKeeper, actKind)
                 }}
               >
-                <div class="kn-section-head">
+                <div className="kn-section-head">
                   <strong>Librarian 메모리 복구 — ${actKeeper}</strong>
-                  <button type="button" class="btn-ghost" onClick=${() => setActKeeper(null)}>닫기</button>
+                  <button type="button" className="btn-ghost" onClick=${() => setActKeeper(null)}>닫기</button>
                 </div>
-                <div class="kn-grid-auto">
+                <div className="kn-grid-auto">
                   <select
-                    class="kn-select"
+                    className="kn-select"
                     value=${actKind}
-                    onChange=${(e: Event) => setActKind((e.target as HTMLSelectElement).value as RecoveryActKind)}
+                    onChange=${(e: SyntheticEvent) => setActKind((e.target as HTMLSelectElement).value as RecoveryActKind)}
                     aria-label="메모리 복구 작업 선택"
                   >
                     <option value="resume">resume</option>
@@ -1367,10 +1375,10 @@ export function MemoryTab(_props: WorkspaceViewProps) {
                   ${(actKind === 'adopt' || actKind === 'restart_reading') && html`
                     <input
                       type="text"
-                      class="kn-input mono"
+                      className="kn-input mono"
                       placeholder=${actKind === 'adopt' ? 'snapshot SHA-256' : 'turn_log Log_started ID'}
                       value=${actObserved}
-                      onInput=${(e: Event) => setActObserved((e.target as HTMLInputElement).value)}
+                      onInput=${(e: SyntheticEvent) => setActObserved((e.target as HTMLInputElement).value)}
                       aria-label="observed 값"
                     />
                   `}
@@ -1378,36 +1386,36 @@ export function MemoryTab(_props: WorkspaceViewProps) {
                   ${actKind === 'skip_item' && html`
                     <input
                       type="text"
-                      class="kn-input mono"
+                      className="kn-input mono"
                       placeholder="turn_log ID"
                       value=${actTurnLog}
-                      onInput=${(e: Event) => setActTurnLog((e.target as HTMLInputElement).value)}
+                      onInput=${(e: SyntheticEvent) => setActTurnLog((e.target as HTMLInputElement).value)}
                       aria-label="turn_log ID"
                     />
                     <input
                       type="number"
                       min="0"
-                      class="kn-input tnum"
+                      className="kn-input tnum"
                       placeholder="line offset"
                       value=${actLine}
-                      onInput=${(e: Event) => setActLine((e.target as HTMLInputElement).value)}
+                      onInput=${(e: SyntheticEvent) => setActLine((e.target as HTMLInputElement).value)}
                       aria-label="line offset"
                     />
                     <input
                       type="text"
-                      class="kn-input mono"
+                      className="kn-input mono"
                       placeholder="store (head_item일 때만)"
                       value=${actStore}
-                      onInput=${(e: Event) => setActStore((e.target as HTMLInputElement).value)}
+                      onInput=${(e: SyntheticEvent) => setActStore((e.target as HTMLInputElement).value)}
                       aria-label="store"
                     />
                     <input
                       type="number"
                       min="0"
-                      class="kn-input tnum"
+                      className="kn-input tnum"
                       placeholder="at index (head_item일 때만)"
                       value=${actAt}
-                      onInput=${(e: Event) => setActAt((e.target as HTMLInputElement).value)}
+                      onInput=${(e: SyntheticEvent) => setActAt((e.target as HTMLInputElement).value)}
                       aria-label="at index"
                     />
                   `}
@@ -1416,16 +1424,16 @@ export function MemoryTab(_props: WorkspaceViewProps) {
                     <input
                       type="number"
                       min="0"
-                      class="kn-input tnum"
+                      className="kn-input tnum"
                       placeholder="byte offset"
                       value=${actOffset}
-                      onInput=${(e: Event) => setActOffset((e.target as HTMLInputElement).value)}
+                      onInput=${(e: SyntheticEvent) => setActOffset((e.target as HTMLInputElement).value)}
                       aria-label="byte offset"
                     />
                   `}
                 </div>
-                <div class="kn-actions">
-                  <button type="submit" class="kn-btn-warn" disabled=${actBusy !== null}>
+                <div className="kn-actions">
+                  <button type="submit" className="kn-btn-warn" disabled=${actBusy !== null}>
                     ${actBusy ? '실행 중…' : `${actKind} 실행`}
                   </button>
                 </div>

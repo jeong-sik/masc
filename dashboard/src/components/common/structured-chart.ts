@@ -6,8 +6,8 @@
  * for Markdown ```` ```chart ```` fences across Chat, Board, Wiki, and Artifacts.
  */
 
-import { html } from 'htm/preact'
-import { useMemo, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useMemo, useState } from 'react'
 import type { ChatChartBlock } from '../../types/core'
 
 export type StructuredChartType = 'line' | 'bar' | 'area' | 'pie'
@@ -148,7 +148,7 @@ function PieChartSvg({
 
   const total = slices.reduce((acc, s) => acc + s.value, 0)
   if (total <= 0) {
-    return html`<div class="chat-block-chart-empty">표시할 양수 데이터가 없습니다.</div>`
+    return html`<div className="chat-block-chart-empty">표시할 양수 데이터가 없습니다.</div>`
   }
 
   const cx = 110
@@ -157,10 +157,10 @@ function PieChartSvg({
   let cursorAngle = -Math.PI / 2
 
   return html`
-    <div class="chat-block-chart-pie-wrap">
+    <div className="chat-block-chart-pie-wrap">
       <svg
         viewBox="0 0 220 180"
-        class="chat-block-chart-svg is-pie"
+        className="chat-block-chart-svg is-pie"
         role="img"
         aria-label=${block.title}
         onMouseLeave=${() => onHover(null)}
@@ -206,7 +206,7 @@ function PieChartSvg({
               d=${d}
               fill=${slice.color}
               stroke="var(--bg-1, var(--color-bg-surface))"
-              stroke-width="1.5"
+              strokeWidth="1.5"
               onMouseEnter=${onEnter}
             >
               <title>${slice.label}: ${formatTickValue(slice.value)} (${pct}%)</title>
@@ -214,14 +214,14 @@ function PieChartSvg({
           `
         })}
       </svg>
-      <div class="chat-block-chart-pie-legend">
+      <div className="chat-block-chart-pie-legend">
         ${slices.map((slice, idx) => {
           const pct = Math.round((slice.value / total) * 1000) / 10
           return html`
-            <span key=${idx} class="chat-block-chart-legend-item">
-              <span class="chat-block-chart-dot" style=${{ background: slice.color }} />
+            <span key=${idx} className="chat-block-chart-legend-item">
+              <span className="chat-block-chart-dot" style=${{ background: slice.color }} />
               <span>${slice.label}</span>
-              <span class="mono">${formatTickValue(slice.value)} (${pct}%)</span>
+              <span className="mono">${formatTickValue(slice.value)} (${pct}%)</span>
             </span>
           `
         })}
@@ -236,13 +236,13 @@ export function StructuredChartView({ block }: { readonly block: ChatChartBlock 
 
   if (chartType === 'pie') {
     return html`
-      <div class="chat-block-chart" data-chart-type="pie" data-testid="structured-chart">
-        <div class="chat-block-chart-head">
-          <div class="chat-block-chart-title">${block.title}</div>
-          <span class="chat-block-chart-type mono">PIE</span>
+      <div className="chat-block-chart" data-chart-type="pie" data-testid="structured-chart">
+        <div className="chat-block-chart-head">
+          <div className="chat-block-chart-title">${block.title}</div>
+          <span className="chat-block-chart-type mono">PIE</span>
         </div>
         ${hover && html`
-          <div class="chat-block-chart-readout mono" data-testid="chart-hover-readout">
+          <div className="chat-block-chart-readout mono" data-testid="chart-hover-readout">
             ${hover.label}: ${hover.entries.map((e) => formatTickValue(e.value)).join(', ')}
           </div>
         `}
@@ -299,26 +299,26 @@ export function StructuredChartView({ block }: { readonly block: ChatChartBlock 
   const barSlotWidth = Math.max(4, (groupWidth * 0.72) / Math.max(block.series.length, 1))
 
   return html`
-    <div class="chat-block-chart" data-chart-type=${chartType} data-testid="structured-chart">
-      <div class="chat-block-chart-head">
-        <div class="chat-block-chart-title">${block.title}</div>
-        <div class="chat-block-chart-legend">
+    <div className="chat-block-chart" data-chart-type=${chartType} data-testid="structured-chart">
+      <div className="chat-block-chart-head">
+        <div className="chat-block-chart-title">${block.title}</div>
+        <div className="chat-block-chart-legend">
           ${block.series.map((s, si) => html`
-            <span key=${s.label} class="chat-block-chart-legend-item">
-              <span class="chat-block-chart-dot" style=${{ background: seriesColor(s, si) }} />
+            <span key=${s.label} className="chat-block-chart-legend-item">
+              <span className="chat-block-chart-dot" style=${{ background: seriesColor(s, si) }} />
               ${s.label}
             </span>
           `)}
-          <span class="chat-block-chart-type mono">${chartType.toUpperCase()}</span>
+          <span className="chat-block-chart-type mono">${chartType.toUpperCase()}</span>
         </div>
       </div>
 
       ${hover && html`
-        <div class="chat-block-chart-readout mono" data-testid="chart-hover-readout">
+        <div className="chat-block-chart-readout mono" data-testid="chart-hover-readout">
           <strong>${hover.label}</strong>
           ${hover.entries.map((e, i) => html`
-            <span key=${i} class="chat-block-chart-readout-item">
-              <span class="chat-block-chart-dot" style=${{ background: e.color }} />
+            <span key=${i} className="chat-block-chart-readout-item">
+              <span className="chat-block-chart-dot" style=${{ background: e.color }} />
               ${e.name}: ${formatTickValue(e.value)}
             </span>
           `)}
@@ -327,7 +327,7 @@ export function StructuredChartView({ block }: { readonly block: ChatChartBlock 
 
       <svg
         viewBox=${`0 0 ${w} ${h}`}
-        class="chat-block-chart-svg"
+        className="chat-block-chart-svg"
         role="img"
         aria-label=${block.title}
         onMouseLeave=${() => setHover(null)}
@@ -342,14 +342,14 @@ export function StructuredChartView({ block }: { readonly block: ChatChartBlock 
                 x2=${w - padR}
                 y2=${y}
                 stroke="var(--line-1, var(--color-border-subtle))"
-                stroke-dasharray=${ti === 0 ? undefined : '2 3'}
-                stroke-width="1"
+                strokeDasharray=${ti === 0 ? undefined : '2 3'}
+                strokeWidth="1"
               />
               <text
                 x=${padL - 6}
                 y=${y + 3}
-                text-anchor="end"
-                font-size="9.5"
+                textAnchor="end"
+                fontSize="9.5"
                 fill="var(--fg-3, var(--color-fg-muted))"
               >
                 ${formatTickValue(tick)}
@@ -365,7 +365,7 @@ export function StructuredChartView({ block }: { readonly block: ChatChartBlock 
             x2=${w - padR}
             y2=${baselineY}
             stroke="var(--line-2, var(--color-border-default))"
-            stroke-width="1"
+            strokeWidth="1"
           />
         `}
 
@@ -410,14 +410,14 @@ export function StructuredChartView({ block }: { readonly block: ChatChartBlock 
               return html`
                 <g key=${s.label}>
                   ${areaPath && html`
-                    <path d=${areaPath} fill=${color} fill-opacity="0.18" />
+                    <path d=${areaPath} fill=${color} fillOpacity="0.18" />
                   `}
                   <polyline
                     fill="none"
                     stroke=${color}
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
                     points=${linePts}
                   />
                   ${coords.map((p) => html`
@@ -446,8 +446,8 @@ export function StructuredChartView({ block }: { readonly block: ChatChartBlock 
               key=${idx}
               x=${x.toFixed(1)}
               y=${h - 12}
-              text-anchor="middle"
-              font-size="9.5"
+              textAnchor="middle"
+              fontSize="9.5"
               fill="var(--fg-3, var(--color-fg-muted))"
             >
               ${lbl.length > 10 ? `${lbl.slice(0, 9)}…` : lbl}
@@ -459,8 +459,8 @@ export function StructuredChartView({ block }: { readonly block: ChatChartBlock 
           <text
             x=${w / 2}
             y=${h - 2}
-            text-anchor="middle"
-            font-size="9"
+            textAnchor="middle"
+            fontSize="9"
             fill="var(--fg-3, var(--color-fg-muted))"
           >
             ${block.xLabel}
@@ -470,8 +470,8 @@ export function StructuredChartView({ block }: { readonly block: ChatChartBlock 
           <text
             x=${10}
             y=${padT + innerH / 2}
-            text-anchor="middle"
-            font-size="9"
+            textAnchor="middle"
+            fontSize="9"
             fill="var(--fg-3, var(--color-fg-muted))"
             transform=${`rotate(-90 10 ${padT + innerH / 2})`}
           >

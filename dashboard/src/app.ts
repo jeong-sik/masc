@@ -8,10 +8,21 @@
  * - Single Read-Only `QuickPeekDrawer` host (`inspect | queue_context | incidents`).
  */
 
-import { html } from 'htm/preact'
-import { Component, type ComponentChildren, type VNode } from 'preact'
-import { lazy, Suspense } from 'preact/compat'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { html, lazy } from './lib/html'
+import { loadFailureShown } from './lib/lazy-component'
+import {
+  Component,
+  type ReactNode,
+  type ReactElement,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type FocusEvent as ReactFocusEvent,
+} from 'react'
 import {
   authSession,
   bootstrapAuthSession,
@@ -107,7 +118,7 @@ export function shouldBootstrapCommandPaletteShortcut(
 
 interface BoundaryProps {
   readonly resetKey: string
-  readonly children: ComponentChildren
+  readonly children: ReactNode
 }
 
 interface BoundaryState {
@@ -128,6 +139,8 @@ class WorkspaceErrorBoundary extends Component<BoundaryProps, BoundaryState> {
   }
 
   override componentDidCatch(error: Error): void {
+    // From here on the failure is on screen: a chunk that failed to load may be asked for again.
+    loadFailureShown(error)
     recordIncident({
       severity: 'error',
       source: 'workspace',
@@ -141,24 +154,24 @@ class WorkspaceErrorBoundary extends Component<BoundaryProps, BoundaryState> {
       const loadFailed = this.state.error instanceof WorkspaceLoadError
         || /dynamically imported module|Loading chunk/i.test(this.state.error.message)
       return html`
-        <section class="ap-gate" role="alert">
-          <div class="ap-card">
-            <h1 class="ap-card-title">
+        <section className="ap-gate" role="alert">
+          <div className="ap-card">
+            <h1 className="ap-card-title">
               ${loadFailed ? '대시보드가 새 버전으로 업데이트되었습니다' : '화면을 표시하는 중 오류가 발생했습니다'}
             </h1>
-            <p class="ap-muted mono">
+            <p className="ap-muted mono">
               ${loadFailed
                 ? '이전 번들 청크가 교체되어 새로고침이 필요합니다. 아래 버튼을 눌러 최신 화면을 불러오세요.'
                 : this.state.error.message}
             </p>
-            <div class="ap-placeholder-actions">
-              <button type="button" class="btn-primary" onClick=${() => {
+            <div className="ap-placeholder-actions">
+              <button type="button" className="btn-primary" onClick=${() => {
                 if (loadFailed) window.location.reload()
                 else this.setState({ error: null })
               }}>
                 ${loadFailed ? '새로고침' : '다시 시도'}
               </button>
-              <button type="button" class="btn-ghost" onClick=${() => navigate(ROUTE.pulse)}>
+              <button type="button" className="btn-ghost" onClick=${() => navigate(ROUTE.pulse)}>
                 Pulse로 이동
               </button>
             </div>
@@ -170,12 +183,12 @@ class WorkspaceErrorBoundary extends Component<BoundaryProps, BoundaryState> {
   }
 }
 
-function SkipLink(): VNode {
+function SkipLink(): ReactElement {
   return html`
     <a
       href="#main-content"
-      class="sr-only"
-      onClick=${(event: MouseEvent) => {
+      className="sr-only"
+      onClick=${(event: ReactMouseEvent) => {
         const main = document.getElementById('main-content')
         if (!main) return
         event.preventDefault()
@@ -187,21 +200,21 @@ function SkipLink(): VNode {
   `
 }
 
-export function ShellToastHost(): VNode | null {
+export function ShellToastHost(): ReactElement | null {
   const items = shellToasts.value
   if (items.length === 0) return null
   return html`
-    <div class="ap-toast-host" aria-live="polite" aria-atomic="true">
+    <div className="ap-toast-host" aria-live="polite" aria-atomic="true">
       ${items.map((toast) => html`
         <div
           key=${toast.id}
           role=${toast.tone === 'error' ? 'alert' : 'status'}
-          class=${`ap-toast ap-toast--${toast.tone}`}
+          className=${`ap-toast ap-toast--${toast.tone}`}
           data-toast-id=${toast.id}
           onMouseEnter=${() => pauseShellToastTimer(toast.id, 'hover')}
           onMouseLeave=${() => resumeShellToastTimer(toast.id, 'hover')}
-          onFocusIn=${() => pauseShellToastTimer(toast.id, 'focus')}
-          onFocusOut=${(event: FocusEvent) => {
+          onFocus=${() => pauseShellToastTimer(toast.id, 'focus')}
+          onBlur=${(event: ReactFocusEvent) => {
             const host = event.currentTarget as HTMLElement | null
             const nextTarget = event.relatedTarget as Node | null
             if (host && nextTarget && host.contains(nextTarget)) return
@@ -211,7 +224,7 @@ export function ShellToastHost(): VNode | null {
           <span>${toast.message}</span>
           <button
             type="button"
-            class="ap-toast-close"
+            className="ap-toast-close"
             aria-label="닫기"
             onClick=${() => dismissShellToast(toast.id)}
           >
@@ -234,7 +247,7 @@ export const RECONNECT_EVERY_MS = 5_000
  * own change nothing on screen, so the gate does not flicker every few
  * seconds and a screen reader is not read the alert again each time.
  */
-function ServerUnreachableGate({ reason }: { readonly reason: string }): VNode {
+function ServerUnreachableGate({ reason }: { readonly reason: string }): ReactElement {
   const [pressed, setPressed] = useState(false)
   const attempt = useRef<Promise<void> | null>(null)
   const shown = useRef(true)
@@ -281,26 +294,26 @@ function ServerUnreachableGate({ reason }: { readonly reason: string }): VNode {
   }
 
   return html`
-    <section class="ap-gate" role="alert" data-testid="route-gate-unavailable">
-      <div class="ap-card">
-        <h1 class="ap-card-title">
+    <section className="ap-gate" role="alert" data-testid="route-gate-unavailable">
+      <div className="ap-card">
+        <h1 className="ap-card-title">
           ${boot?.kind === 'not_ready' ? 'MASC 서버가 아직 준비되지 않았습니다' : 'MASC 서버에 연결할 수 없습니다'}
         </h1>
-        <p class="ap-muted">${reason}</p>
-        <p class="ap-muted" data-testid="route-gate-unavailable-retry">
+        <p className="ap-muted">${reason}</p>
+        <p className="ap-muted" data-testid="route-gate-unavailable-retry">
           연결될 때까지 ${RECONNECT_EVERY_MS / 1000}초마다 다시 시도합니다.
         </p>
-        <div class="ap-placeholder-actions">
+        <div className="ap-placeholder-actions">
           <button
             type="button"
-            class="btn-primary"
+            className="btn-primary"
             disabled=${pressed}
             aria-busy=${pressed ? 'true' : undefined}
             onClick=${press}
           >
             ${pressed ? '연결 중…' : '다시 연결'}
           </button>
-          <button type="button" class="btn-ghost" onClick=${() => navigate(ROUTE.account)}>
+          <button type="button" className="btn-ghost" onClick=${() => navigate(ROUTE.account)}>
             Account / Targets
           </button>
         </div>
@@ -309,7 +322,7 @@ function ServerUnreachableGate({ reason }: { readonly reason: string }): VNode {
   `
 }
 
-function WorkspaceHost(): VNode {
+function WorkspaceHost(): ReactElement {
   const route = currentRoute.value
   const session = authSession.value
   const decision = evaluateRouteAccess(route.access, session)
@@ -324,25 +337,25 @@ function WorkspaceHost(): VNode {
         preloadWorkspace(route.workspace)
       }
       return html`
-        <section class="ap-gate" role="status" data-testid="route-gate-probing">
-          <div class="ap-card">
-            <p class="ap-muted">세션 및 권한을 확인하는 중…</p>
+        <section className="ap-gate" role="status" data-testid="route-gate-probing">
+          <div className="ap-card">
+            <p className="ap-muted">세션 및 권한을 확인하는 중…</p>
           </div>
         </section>
       `
     }
     if (decision.reason === 'role_restricted') {
       return html`
-        <section class="ap-gate" role="status" data-testid="route-gate-role-restricted">
-          <div class="ap-card">
-            <span class="ap-eyebrow">RBAC · ROLE RESTRICTED</span>
-            <h1 class="ap-card-title">대시보드 접근 권한이 없습니다</h1>
-            <p class="ap-muted">
-              현재 역할은 <code class="mono">${route.path}</code> 조회 권한이 없습니다.
+        <section className="ap-gate" role="status" data-testid="route-gate-role-restricted">
+          <div className="ap-card">
+            <span className="ap-eyebrow">RBAC · ROLE RESTRICTED</span>
+            <h1 className="ap-card-title">대시보드 접근 권한이 없습니다</h1>
+            <p className="ap-muted">
+              현재 역할은 <code className="mono">${route.path}</code> 조회 권한이 없습니다.
               권한 없는 API 요청은 전송하지 않습니다.
             </p>
-            <div class="ap-placeholder-actions">
-              <button type="button" class="btn-primary" onClick=${() => navigate(ROUTE.account)}>
+            <div className="ap-placeholder-actions">
+              <button type="button" className="btn-primary" onClick=${() => navigate(ROUTE.account)}>
                 Account 확인
               </button>
             </div>
@@ -352,19 +365,19 @@ function WorkspaceHost(): VNode {
     }
     if (decision.reason === 'admin_only') {
       return html`
-        <section class="ap-gate" role="status" data-testid="route-gate-admin-only">
-          <div class="ap-card">
-            <span class="ap-eyebrow">RBAC · ADMIN ONLY</span>
-            <h1 class="ap-card-title">관리자 전용 경로입니다</h1>
-            <p class="ap-muted">
-              현재 계정은 <code class="mono">${route.path}</code> 접근 권한이 없습니다.
+        <section className="ap-gate" role="status" data-testid="route-gate-admin-only">
+          <div className="ap-card">
+            <span className="ap-eyebrow">RBAC · ADMIN ONLY</span>
+            <h1 className="ap-card-title">관리자 전용 경로입니다</h1>
+            <p className="ap-muted">
+              현재 계정은 <code className="mono">${route.path}</code> 접근 권한이 없습니다.
               권한 없는 API 요청은 전송하지 않습니다.
             </p>
-            <div class="ap-placeholder-actions">
-              <button type="button" class="btn-primary" onClick=${() => navigate(ROUTE.pulse)}>
+            <div className="ap-placeholder-actions">
+              <button type="button" className="btn-primary" onClick=${() => navigate(ROUTE.pulse)}>
                 1 Pulse로 이동
               </button>
-              <button type="button" class="btn-ghost" onClick=${() => navigate(ROUTE.account)}>
+              <button type="button" className="btn-ghost" onClick=${() => navigate(ROUTE.account)}>
                 Account 확인
               </button>
             </div>
@@ -374,14 +387,14 @@ function WorkspaceHost(): VNode {
     }
     if (decision.reason === 'account_changed') {
       return html`
-        <section class="ap-gate" role="alert" data-testid="route-gate-account-changed">
-          <div class="ap-card ap-inline-panel--err">
-            <h1 class="ap-card-title">다른 탭에서 계정이 변경되었습니다</h1>
-            <p class="ap-muted">세션을 다시 불러온 뒤 계속 진행하세요.</p>
-            <div class="ap-placeholder-actions">
+        <section className="ap-gate" role="alert" data-testid="route-gate-account-changed">
+          <div className="ap-card ap-inline-panel--err">
+            <h1 className="ap-card-title">다른 탭에서 계정이 변경되었습니다</h1>
+            <p className="ap-muted">세션을 다시 불러온 뒤 계속 진행하세요.</p>
+            <div className="ap-placeholder-actions">
               <button
                 type="button"
-                class="btn-primary"
+                className="btn-primary"
                 onClick=${() => { void bootstrapAuthSession().then(() => startObserverStream()) }}
               >
                 세션 다시 불러오기
@@ -395,15 +408,15 @@ function WorkspaceHost(): VNode {
       return html`<${ServerUnreachableGate} reason=${session.kind === 'unavailable' ? session.reason : '서버 응답 없음'} />`
     }
     return html`
-      <section class="ap-gate" role="status" data-testid="route-gate-auth-required">
-        <div class="ap-card">
-          <span class="ap-eyebrow">AUTHENTICATION REQUIRED</span>
-          <h1 class="ap-card-title">로그인이 필요합니다</h1>
-          <p class="ap-muted">
+      <section className="ap-gate" role="status" data-testid="route-gate-auth-required">
+        <div className="ap-card">
+          <span className="ap-eyebrow">AUTHENTICATION REQUIRED</span>
+          <h1 className="ap-card-title">로그인이 필요합니다</h1>
+          <p className="ap-muted">
             인증되지 않은 상태에서는 보호된 데이터를 요청하지 않습니다. Account 화면에서 로그인하세요.
           </p>
-          <div class="ap-placeholder-actions">
-            <button type="button" class="btn-primary" onClick=${() => navigate(ROUTE.account)}>
+          <div className="ap-placeholder-actions">
+            <button type="button" className="btn-primary" onClick=${() => navigate(ROUTE.account)}>
               Account 로그인으로 이동
             </button>
           </div>
@@ -430,7 +443,7 @@ function WorkspaceHost(): VNode {
   `
 }
 
-function FastApprovalHost(): VNode | null {
+function FastApprovalHost(): ReactElement | null {
   if (!hasFastApprovalStripContent.value) return null
   return html`
     <${Suspense} fallback=${null}>
@@ -439,7 +452,7 @@ function FastApprovalHost(): VNode | null {
   `
 }
 
-function QuickPeekHost(): VNode | null {
+function QuickPeekHost(): ReactElement | null {
   const overlay = currentShellOverlay.value
   if (overlay === null) return null
 
@@ -500,7 +513,7 @@ function readWindowFocused(): boolean {
   return typeof document.hasFocus === 'function' ? document.hasFocus() : true
 }
 
-export function App(): VNode {
+export function App(): ReactElement {
   const mobile = isMobileViewport.value
   const route = currentRoute.value
   const paletteMounted = commandPaletteMounted.value
@@ -640,7 +653,7 @@ export function App(): VNode {
 
   return html`
     <div
-      class="ap-shell"
+      className="ap-shell"
       data-workspace=${route.workspace}
       data-mobile=${mobile ? 'true' : 'false'}
       data-authenticated=${isAuthenticated.value ? 'true' : 'false'}
@@ -650,9 +663,9 @@ export function App(): VNode {
       <${TopBar} />
       <${FastApprovalHost} />
 
-      <div class="ap-stage">
+      <div className="ap-stage">
         ${!mobile && html`<${NavRail} />`}
-        <main ref=${mainRef} id="main-content" tabindex=${-1} class="ap-main">
+        <main ref=${mainRef} id="main-content" tabIndex=${-1} className="ap-main">
           <${WorkspaceHost} />
         </main>
         <${QuickPeekHost} />

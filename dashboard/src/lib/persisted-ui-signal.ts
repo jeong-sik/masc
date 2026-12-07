@@ -1,4 +1,4 @@
-import { signal, effect, type Signal } from '@preact/signals'
+import { signal, effect, type Signal } from '@preact/signals-react'
 
 interface PersistentSignalOptions<T> {
   /** localStorage key. Choose something namespaced like \"dashboard:sidebar-collapsed\". */

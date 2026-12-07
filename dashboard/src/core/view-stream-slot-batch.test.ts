@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { effect, signal } from '@preact/signals'
+import { effect, signal } from '@preact/signals-react'
 import { resetAuthStateForTests } from './auth'
 import {
   acquireViewStream,

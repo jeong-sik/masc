@@ -64,8 +64,8 @@ dashboard/design-system/
 │  ├─ build.ts               ← codegen driver (`pnpm --dir dashboard tokens:build`)
 │  ├─ source.test.ts         ← hex-free, duplicate-free, and 4px grid enforcement tests
 │  └─ build/tokens.json      ← generated DTCG 2025.10 artifact
-├─ headless-core/            ← framework-agnostic FocusScope, KeyboardShortcutManager, LayeredOverlay, IdGenerator
-└─ headless-preact/          ← Preact hook adapters (`useFocusScope`, `useKeyboardShortcut`, `useLayeredOverlay`, `useId`)
+├─ headless-core/            ← framework-agnostic FocusScope, KeyboardShortcutManager, LayeredOverlay
+└─ headless-react/           ← React hook adapters (`useFocusScope`, `useKeyboardShortcut`, `useLayeredOverlay`)
 ```
 
 Consuming generated CSS artifact:

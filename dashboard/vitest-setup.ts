@@ -1,63 +1,7 @@
-import { afterAll, expect, vi } from 'vitest'
-import { options as preactOptions } from 'preact'
-import { html } from 'htm/preact'
-import { configure } from '@testing-library/preact'
+import { expect, vi } from 'vitest'
+import { html } from './src/lib/html'
+import { configure } from '@testing-library/react'
 import { toHaveNoViolations } from 'jest-axe'
-
-// Preact's built-in afterPaint scheduler caches `typeof requestAnimationFrame === 'function'`
-// at import time and schedules a 35ms fallback setTimeout that calls `cancelAnimationFrame`
-// unconditionally. When a test file ends while that timer is still queued, Vitest tears down
-// happy-dom and removes globalThis.cancelAnimationFrame before the timer fires, throwing an
-// uncaught ReferenceError. Install an equivalent scheduler that guards global rAF/cAF calls
-// and cancels pending timers during file teardown.
-const pendingAfterPaintCancels = new Set<() => void>()
-if (!preactOptions.requestAnimationFrame) {
-  preactOptions.requestAnimationFrame = (callback) => {
-    let runStarted = false
-    let cancelled = false
-    let rafId: number | undefined
-    let innerTimer: ReturnType<typeof setTimeout> | undefined
-    const cancel = () => {
-      cancelled = true
-      pendingAfterPaintCancels.delete(cancel)
-      clearTimeout(fallbackTimer)
-      if (innerTimer !== undefined) {
-        clearTimeout(innerTimer)
-        innerTimer = undefined
-      }
-      if (rafId !== undefined && typeof globalThis.cancelAnimationFrame === 'function') {
-        globalThis.cancelAnimationFrame(rafId)
-      }
-      rafId = undefined
-    }
-    const run = () => {
-      if (runStarted || cancelled) return
-      runStarted = true
-      clearTimeout(fallbackTimer)
-      if (rafId !== undefined && typeof globalThis.cancelAnimationFrame === 'function') {
-        globalThis.cancelAnimationFrame(rafId)
-      }
-      rafId = undefined
-      innerTimer = setTimeout(() => {
-        innerTimer = undefined
-        pendingAfterPaintCancels.delete(cancel)
-        if (!cancelled) callback()
-      })
-    }
-    const fallbackTimer = setTimeout(run, 35)
-    pendingAfterPaintCancels.add(cancel)
-    if (typeof globalThis.requestAnimationFrame === 'function') {
-      rafId = globalThis.requestAnimationFrame(run)
-    }
-  }
-}
-
-afterAll(() => {
-  for (const cancel of Array.from(pendingAfterPaintCancels)) {
-    cancel()
-  }
-  pendingAfterPaintCancels.clear()
-})
 
 // testing-library polls findBy*/waitFor for 1000ms by default, a budget that
 // assumes the render has the machine to itself. Bisecting keeper-detail's
@@ -65,7 +9,34 @@ afterAll(() => {
 // passed (taken from either end, so no file in the remainder is the cause) and
 // the 48-file set failed. Vitest's own per-test limit stays at its 5s default;
 // this raises only the poll budget.
-configure({ asyncUtilTimeout: 5000 })
+//
+// WORKAROUND: React Testing Library ends every waitFor and findBy* by waiting
+// for a zero-delay timer, so that promises still in flight settle before it
+// returns. It calls the global setTimeout and advances fake time itself only
+// for jest's fake timers. After vi.useFakeTimers() that timer never fires and
+// the wait never ends (testing-library/react-testing-library#1197). The same
+// wait is made here on the timer as it was before any test replaced it.
+// Remove asyncWrapper when the library recognises vitest's fake timers.
+const realSetTimeout = globalThis.setTimeout
+configure({
+  asyncUtilTimeout: 5000,
+  asyncWrapper: async (callback) => {
+    const actEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT
+    globalThis.IS_REACT_ACT_ENVIRONMENT = false
+    try {
+      const result = await callback()
+      await new Promise<void>((resolve) => { realSetTimeout(resolve, 0) })
+      return result
+    } finally {
+      globalThis.IS_REACT_ACT_ENVIRONMENT = actEnvironment
+    }
+  },
+})
+
+declare global {
+  // React reads this to tell a test from a page: in a test it warns about updates made outside act().
+  var IS_REACT_ACT_ENVIRONMENT: boolean | undefined
+}
 
 // Wire jest-axe's `toHaveNoViolations` matcher into Vitest's `expect`.
 // Lets `*.a11y.test.ts` files call `expect(await axe(node)).toHaveNoViolations()`.
@@ -126,15 +97,15 @@ function installStorageShim(name: 'localStorage' | 'sessionStorage'): void {
 installStorageShim('localStorage')
 installStorageShim('sessionStorage')
 
-// Mock all lucide-preact icons to a lightweight span to avoid happy-dom timeout issues.
+// Mock all lucide-react icons to a lightweight span to avoid happy-dom timeout issues.
 // Uses a Proxy to avoid ESM frozen descriptor collisions across parallel test workers.
-vi.mock('lucide-preact', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('lucide-preact')>()
+vi.mock('lucide-react', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('lucide-react')>()
   const iconCache = new Map<string, unknown>()
 
   const mockIcon = (key: string) =>
     ({ size, className, ...props }: any) =>
-      html`<span data-icon=${key} width=${size} height=${size} class=${className} ...${props}></span>`
+      html`<span data-icon=${key} width=${size} height=${size} className=${className} ...${props}></span>`
 
   return new Proxy(actual, {
     get(target, prop: string) {

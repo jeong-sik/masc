@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { render } from 'preact'
+import { html } from '../../lib/html'
+import { render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   actionSchemaOf,
@@ -43,12 +43,12 @@ let container: HTMLDivElement | null = null
 const mount = (vnode: ReturnType<typeof html>) => {
   container = document.createElement('div')
   document.body.appendChild(container)
-  render(vnode, container)
+  render(vnode, { container })
   return container
 }
 afterEach(() => {
   if (container) {
-    render(null, container)
+    render(null, { container })
     container.remove()
     container = null
   }

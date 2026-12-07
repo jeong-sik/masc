@@ -11,10 +11,10 @@
  *   5. MCP Clients (/api/v1/dashboard/clients)
  */
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
+import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type uPlot from 'uplot'
 import {
   acquireViewStream,
@@ -669,7 +669,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       width: '34%',
       sortable: true,
       sortValue: (r) => r.name,
-      cell: (r) => html`<span class="mono" title=${r.name} style=${{ fontSize: 'var(--fs-12)' }}>${r.name}</span>`,
+      cell: (r) => html`<span className="mono" title=${r.name} style=${{ fontSize: 'var(--fs-12)' }}>${r.name}</span>`,
     },
     {
       id: 'desc',
@@ -678,7 +678,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       cell: (r) => {
         const description = r.description
         return description ? html`
-          <button type="button" class="btn-ghost btn-compact" aria-label=${`${r.name} 설명 읽기`} onClick=${() => onInspect({
+          <button type="button" className="btn-ghost btn-compact" aria-label=${`${r.name} 설명 읽기`} onClick=${() => onInspect({
             title: r.name,
             kind: 'tool-description',
             render: () => html`<${MarkdownContent} text=${description} />`,
@@ -731,14 +731,14 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       header: '바인딩 Keeper',
       cell: (r) => r.keeper_name
         ? html`<${KeeperBadge} id=${r.keeper_name} size="sm" />`
-        : html`<span class="dtable-absent">없음</span>`,
+        : html`<span className="dtable-absent">없음</span>`,
     },
     { id: 'status', header: '상태', accessor: (r) => r.status },
     {
       id: 'lastSeen',
       header: '최근 관측',
       numeric: true,
-      cell: (r) => html`<span class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${formatIsoTime(r.last_seen)}</span>`,
+      cell: (r) => html`<span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${formatIsoTime(r.last_seen)}</span>`,
     },
   ], [])
 
@@ -842,7 +842,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   }
 
   // Gate connector bind / unbind (D4: Admin-only host-affecting mutations)
-  const handleConnectorBind = async (ev: Event) => {
+  const handleConnectorBind = async (ev: SyntheticEvent) => {
     ev.preventDefault()
     if (bindingRequest.current || !hasAdminToolsAccess() || !bindTarget || !canSubmitBind(bindTarget)) return
     const startEpoch = currentSessionEpoch()
@@ -932,7 +932,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       : startKeeperOAuthPopupFlow({ ...options, provider: providerRow.provider })
   }
 
-  const handleSaveOAuthClient = async (ev: Event) => {
+  const handleSaveOAuthClient = async (ev: SyntheticEvent) => {
     ev.preventDefault()
     if (!hasAdminToolsAccess() || !clientDrawer || !clientDrawer.clientId.trim()) return
     const target = selectedOAuthTarget.current
@@ -990,14 +990,14 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const clientsList = clientsObs.kind === 'value' ? (clientsObs.data.clients ?? []) : []
 
   return html`
-    <div class="ov" data-testid="runtime-tools-tab">
-      <header class="ov-head">
+    <div className="ov" data-testid="runtime-tools-tab">
+      <header className="ov-head">
         <div>
-          <span class="ov-eyebrow">5 RUNTIME · TOOLS, SKILLS & PLUG-INS</span>
+          <span className="ov-eyebrow">5 RUNTIME · TOOLS, SKILLS & PLUG-INS</span>
           <h1>도구 시계열 · 스킬(SKILL.md) · 커넥터 · OAuth · MCP</h1>
         </div>
         <span
-          class="mono"
+          className="mono"
           data-testid="tools-stream-badge"
           style=${{
             padding: 'var(--sp-0) var(--sp-2)',
@@ -1013,12 +1013,12 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       </header>
 
       ${banner && html`
-        <div role="alert" class="ap-error">
+        <div role="alert" className="ap-error">
           ${banner.text}
         </div>
       `}
       ${streamDecodeError && html`
-        <div role="alert" class="ap-error">
+        <div role="alert" className="ap-error">
           실시간 도구 시계열 디코드 오류: ${streamDecodeError}
         </div>
       `}
@@ -1028,7 +1028,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
         id="runtime-tools-series"
         title="도구 호출 & 실패 시계열"
         subtitle=${activeSeries?.total
-          ? html`<span class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+          ? html`<span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
               총 ${formatCompactNumber(activeSeries.total.call_count)}회 · 실패 ${activeSeries.total.failure_count} · p95 ${activeSeries.total.p95_ms !== null ? formatMs(activeSeries.total.p95_ms) : '미보고'}
             </span>`
           : undefined}
@@ -1043,7 +1043,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       />
 
       <!-- Plug-in Surface Switcher -->
-      <div class="ap-viewseg" role="tablist" aria-label="플러그인 서피스 선택" style=${{ alignSelf: 'flex-start', flexWrap: 'wrap' }}>
+      <div className="ap-viewseg" role="tablist" aria-label="플러그인 서피스 선택" style=${{ alignSelf: 'flex-start', flexWrap: 'wrap' }}>
         ${([
           ['catalog', 'Tools 카탈로그'],
           ['skills', 'Skills (SKILL.md)'],
@@ -1056,7 +1056,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             type="button"
             role="tab"
             aria-selected=${section === id}
-            class=${`ap-viewbtn ${section === id ? 'on' : ''}`}
+            className=${`ap-viewbtn ${section === id ? 'on' : ''}`}
             onClick=${() => setSection(id)}
           >
             ${label}
@@ -1071,24 +1071,24 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             aria-label="도구 검색"
             placeholder="도구 이름 / 설명 검색…"
             value=${search}
-            onInput=${(e: Event) => setSearch((e.target as HTMLInputElement).value)}
+            onInput=${(e: SyntheticEvent) => setSearch((e.target as HTMLInputElement).value)}
             style=${{ maxWidth: '320px', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
           />
           ${catalogFamilies.length > 0 && html`
-            <details class="ap-disclosure" data-testid="tools-catalog-secondary-details">
-              <summary class="ap-disclosure-trigger">
+            <details className="ap-disclosure" data-testid="tools-catalog-secondary-details">
+              <summary className="ap-disclosure-trigger">
                 <span>카탈로그 분류 요약 (총 ${decodedCatalog.rows.length}개 · ${catalogFamilies.length}개 분류)</span>
                 <span aria-hidden="true">▸</span>
               </summary>
-              <div class="ap-disclosure-body" style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
+              <div className="ap-disclosure-body" style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
                 ${catalogFamilies.map(([fam, count]) => html`
-                  <span key=${fam} class="kp-pill mono tnum">${fam} (${count})</span>
+                  <span key=${fam} className="kp-pill mono tnum">${fam} (${count})</span>
                 `)}
               </div>
             </details>
           `}
           ${toolsObs.kind === 'failed' && html`
-            <div class="ap-error" role="alert">도구 카탈로그 조회 실패: ${toolsObs.error.message}</div>
+            <div className="ap-error" role="alert">도구 카탈로그 조회 실패: ${toolsObs.error.message}</div>
           `}
           <${DataTable}
             data=${toolRows}
@@ -1109,7 +1109,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       `}
 
       ${section !== 'catalog' && !canReadMember && html`
-        <div class="wka-card" data-testid="tools-section-mode-notice" role="status" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
+        <div className="wka-card" data-testid="tools-section-mode-notice" role="status" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
           워크스페이스 구성원(Admin/Worker)만 플러그인 탭(Skills · Gate 커넥터 · Keeper OAuth · MCP 클라이언트)을 조회할 수 있습니다.
         </div>
       `}
@@ -1117,11 +1117,11 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       ${section === 'skills' && canReadMember && html`
         <div
           ref=${skillsSplitRef}
-          class="rt-skills-split"
+          className="rt-skills-split"
           style=${{ '--skills-list-w': `${skillsListWidth}px` } as Record<string, string>}
         >
-          <div class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
-            <div class="wka-h">
+          <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
+            <div className="wka-h">
               <h3>스킬 목록 (${skillsList.length})</h3>
               <${RefreshButton}
                 onRefresh=${() => resourceCache.fetch<SkillsApiPayload>(
@@ -1132,14 +1132,14 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
               />
             </div>
             ${skillsObs.kind === 'failed'
-              ? html`<div class="ap-error" role="alert">스킬 목록 조회 실패: ${skillsObs.error.message}</div>`
+              ? html`<div className="ap-error" role="alert">스킬 목록 조회 실패: ${skillsObs.error.message}</div>`
               : skillsList.length === 0
-                ? html`<div class="dtable-absent">${skillsObs.kind === 'loading' ? '스킬 불러오는 중…' : '발행된 스킬이 없습니다.'}</div>`
+                ? html`<div className="dtable-absent">${skillsObs.kind === 'loading' ? '스킬 불러오는 중…' : '발행된 스킬이 없습니다.'}</div>`
                 : skillsList.map((s) => html`
                   <button
                     key=${`${s.identity.source_id}:${s.identity.package_id}:${s.identity.name}`}
                     type="button"
-                    class="btn-ghost"
+                    className="btn-ghost"
                     disabled=${!canAdminTools}
                     style=${{
                       justifyContent: 'space-between',
@@ -1149,8 +1149,8 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                     }}
                     onClick=${() => void handleOpenSkill(s)}
                   >
-                    <span class="mono" title=${s.identity.name} style=${{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>${s.identity.name}</span>
-                    <span class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', flexShrink: 0 }}>${s.body_bytes}B</span>
+                    <span className="mono" title=${s.identity.name} style=${{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>${s.identity.name}</span>
+                    <span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', flexShrink: 0 }}>${s.body_bytes}B</span>
                   </button>
                 `)}
           </div>
@@ -1168,23 +1168,23 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             label="스킬 목록 너비 조절"
           />
 
-          <div class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
-            <div class="wka-h">
+          <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
+            <div className="wka-h">
               <h3>${selectedSkill ? `SKILL.md · ${selectedSkill.identity.name}` : 'SKILL.md 뷰어 / 편집기'}</h3>
               ${canAdminTools && selectedSkill && html`
                 <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-                  <button type="button" class="btn-ghost" aria-pressed=${!skillReading} onClick=${() => setSkillReading(value => !value)}>
+                  <button type="button" className="btn-ghost" aria-pressed=${!skillReading} onClick=${() => setSkillReading(value => !value)}>
                     ${skillReading ? '원문' : '읽기'}
                   </button>
-                  <button type="button" class="btn-ghost" disabled=${skillBusy} onClick=${handlePreviewSkill}>미리보기 검증</button>
-                  <button type="button" class="btn-primary" disabled=${skillBusy || skillAccess !== 'read_write'} onClick=${handleSaveSkill}>저장</button>
+                  <button type="button" className="btn-ghost" disabled=${skillBusy} onClick=${handlePreviewSkill}>미리보기 검증</button>
+                  <button type="button" className="btn-primary" disabled=${skillBusy || skillAccess !== 'read_write'} onClick=${handleSaveSkill}>저장</button>
                 </div>
               `}
             </div>
             ${!canAdminTools
-              ? html`<div class="dtable-absent" data-testid="tools-skills-admin-locked" role="status">SKILL.md 본문 조회 및 편집은 관리자 전용입니다.</div>`
+              ? html`<div className="dtable-absent" data-testid="tools-skills-admin-locked" role="status">SKILL.md 본문 조회 및 편집은 관리자 전용입니다.</div>`
               : html`
-                  ${skillPreviewNote && html`<div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--info-fg)' }}>${skillPreviewNote}</div>`}
+                  ${skillPreviewNote && html`<div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--info-fg)' }}>${skillPreviewNote}</div>`}
                   ${selectedSkill
                     ? skillReading
                       ? html`<${MarkdownContent} text=${skillSource} document />`
@@ -1193,12 +1193,12 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                           rows=${14}
                           readOnly=${skillAccess !== 'read_write'}
                           value=${skillSource}
-                          onInput=${(e: Event) => setSkillSource((e.target as HTMLTextAreaElement).value)}
-                          class="mono"
+                          onInput=${(e: SyntheticEvent) => setSkillSource((e.target as HTMLTextAreaElement).value)}
+                          className="mono"
                           style=${{ width: '100%', padding: 'var(--sp-2)', fontSize: 'var(--fs-12)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)' }}
                         />
                       `
-                    : html`<div class="dtable-absent">왼쪽에서 스킬을 선택하면 SKILL.md 본문을 불러옵니다.</div>`}
+                    : html`<div className="dtable-absent">왼쪽에서 스킬을 선택하면 SKILL.md 본문을 불러옵니다.</div>`}
                 `}
           </div>
         </div>
@@ -1218,16 +1218,16 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
           `}
 
           ${connectorsObs.kind === 'failed'
-            ? html`<div class="ap-error" role="alert">Gate 커넥터 조회 실패: ${connectorsObs.error.message}</div>`
+            ? html`<div className="ap-error" role="alert">Gate 커넥터 조회 실패: ${connectorsObs.error.message}</div>`
             : connectorsList.length === 0
-              ? html`<div class="wka-card dtable-absent">${connectorsObs.kind === 'loading' ? '커넥터 불러오는 중…' : '등록된 Gate 커넥터가 없습니다.'}</div>`
+              ? html`<div className="wka-card dtable-absent">${connectorsObs.kind === 'loading' ? '커넥터 불러오는 중…' : '등록된 Gate 커넥터가 없습니다.'}</div>`
               : html`
                 <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 'var(--sp-3)' }}>
                   ${connectorsList.map((c) => html`
-                    <article key=${c.connector_id} class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-                      <div class="wka-h">
+                    <article key=${c.connector_id} className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+                      <div className="wka-h">
                         <h3>${c.display_name} (${c.channel})</h3>
-                        <span class="mono" style=${{ fontSize: 'var(--fs-11)', color: c.connected ? 'var(--ok-fg)' : 'var(--warn-fg)' }}>
+                        <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: c.connected ? 'var(--ok-fg)' : 'var(--warn-fg)' }}>
                           ${c.connected ? 'connected' : c.status}
                         </span>
                       </div>
@@ -1243,7 +1243,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                       ${canAdminTools && html`
                         <button
                           type="button"
-                          class="btn-ghost"
+                          className="btn-ghost"
                           style=${{ alignSelf: 'flex-start' }}
                           onClick=${() => setBindTarget(emptyBindForm(c))}
                         >
@@ -1258,14 +1258,14 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       `}
 
       ${section === 'oauth' && canReadMember && html`
-        <div class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
+        <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
           ${!canAdminTools && html`
-            <div class="dtable-absent" data-testid="tools-oauth-admin-locked" role="status">
+            <div className="dtable-absent" data-testid="tools-oauth-admin-locked" role="status">
               OAuth 앱 설정·연결·스위치·해제는 관리자 전용입니다. 현재 연결 상태만 조회할 수 있습니다.
             </div>
           `}
           <form
-            onSubmit=${(e: Event) => {
+            onSubmit=${(e: SyntheticEvent) => {
               e.preventDefault()
               void loadKeeperOAuth(oauthKeeper)
             }}
@@ -1277,7 +1277,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                   <select
                     aria-label="OAuth 대상 Keeper"
                     value=${oauthKeeper}
-                    onChange=${(e: Event) => {
+                    onChange=${(e: SyntheticEvent) => {
                       const next = (e.target as HTMLSelectElement).value
                       selectOAuthKeeper(next)
                       void loadKeeperOAuth(next)
@@ -1293,11 +1293,11 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                     aria-label="OAuth 대상 Keeper"
                     placeholder="Keeper 이름 입력…"
                     value=${oauthKeeper}
-                    onInput=${(e: Event) => selectOAuthKeeper((e.target as HTMLInputElement).value)}
+                    onInput=${(e: SyntheticEvent) => selectOAuthKeeper((e.target as HTMLInputElement).value)}
                     style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                   />
                 `}
-            <button type="submit" class="btn-primary" disabled=${oauthLoading || !oauthKeeper.trim()}>조회</button>
+            <button type="submit" className="btn-primary" disabled=${oauthLoading || !oauthKeeper.trim()}>조회</button>
           </form>
 
           ${activeOAuthFlow && html`
@@ -1320,7 +1320,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                 </strong>
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   onClick=${() => {
                     oauthFlowRef.current?.cancel()
                     setActiveOAuthFlow(null)
@@ -1336,14 +1336,14 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                     href=${activeOAuthFlow.authorizeUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    class="btn-primary"
+                    className="btn-primary"
                     data-testid="tools-oauth-authorize-link"
                   >
                     OAuth 인증 페이지 열기 ↗
                   </a>
                 `}
                 ${activeOAuthFlow.deviceCode && html`
-                  <span class="mono" data-testid="tools-oauth-device-code" style=${{ padding: 'var(--sp-1) var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--brass-soft)', color: 'var(--brass-1)', fontWeight: 700 }}>
+                  <span className="mono" data-testid="tools-oauth-device-code" style=${{ padding: 'var(--sp-1) var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--brass-soft)', color: 'var(--brass-1)', fontWeight: 700 }}>
                     ${activeOAuthFlow.deviceCode}
                   </span>
                 `}
@@ -1357,17 +1357,17 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
               onSubmit=${handleSaveOAuthClient}
               style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-3)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--brass-border)', background: 'var(--bg-1)' }}
             >
-              <div class="wka-h">
+              <div className="wka-h">
                 <strong style=${{ fontSize: 'var(--fs-12)' }}>내 OAuth 앱 등록 · ${clientDrawer.providerLabel}</strong>
-                <button type="button" class="btn-ghost" onClick=${() => setClientDrawer(null)}>닫기</button>
+                <button type="button" className="btn-ghost" onClick=${() => setClientDrawer(null)}>닫기</button>
               </div>
               ${clientDrawer.callbackUrl && html`
-                <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)', overflowWrap: 'anywhere' }}>
+                <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)', overflowWrap: 'anywhere' }}>
                   Callback URL: ${clientDrawer.callbackUrl}
                 </div>
               `}
               ${!clientDrawer.callbackUrl && clientDrawer.callbackProblem && html`
-                <div class="mono" data-testid="tools-oauth-callback-problem" style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--err-soft)', borderRadius: 'var(--radius-sm)', overflowWrap: 'anywhere' }}>
+                <div className="mono" data-testid="tools-oauth-callback-problem" style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--err-soft)', borderRadius: 'var(--radius-sm)', overflowWrap: 'anywhere' }}>
                   Callback 오류: ${clientDrawer.callbackProblem}
                 </div>
               `}
@@ -1377,11 +1377,11 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                 placeholder="Client ID (필수)"
                 required
                 value=${clientDrawer.clientId}
-                onInput=${(e: Event) => {
+                onInput=${(e: SyntheticEvent) => {
                   const clientId = (e.target as HTMLInputElement).value
                   setClientDrawer((cur) => (cur ? { ...cur, clientId } : null))
                 }}
-                class="mono"
+                className="mono"
                 style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
               />
               <input
@@ -1389,11 +1389,11 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                 aria-label="OAuth Client Secret"
                 placeholder="Client Secret (공개 PKCE 앱이면 비워두세요)"
                 value=${clientDrawer.clientSecret}
-                onInput=${(e: Event) => {
+                onInput=${(e: SyntheticEvent) => {
                   const clientSecret = (e.target as HTMLInputElement).value
                   setClientDrawer((cur) => (cur ? { ...cur, clientSecret } : null))
                 }}
-                class="mono"
+                className="mono"
                 style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
               />
               <input
@@ -1401,15 +1401,15 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                 aria-label="OAuth Scopes"
                 placeholder="Scopes (선택, 공백 구분)"
                 value=${clientDrawer.scopes}
-                onInput=${(e: Event) => {
+                onInput=${(e: SyntheticEvent) => {
                   const scopes = (e.target as HTMLInputElement).value
                   setClientDrawer((cur) => (cur ? { ...cur, scopes } : null))
                 }}
-                class="mono"
+                className="mono"
                 style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
               />
               <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
-                <button type="submit" class="btn-primary" disabled=${clientBusy}>
+                <button type="submit" className="btn-primary" disabled=${clientBusy}>
                   ${clientBusy ? '저장 중…' : 'OAuth 앱 저장'}
                 </button>
               </div>
@@ -1417,12 +1417,12 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
           `}
 
           ${oauthProviders.length === 0
-            ? html`<div class="dtable-absent">${oauthLoading ? '불러오는 중…' : '연결 가능한 OAuth 제공자가 없습니다.'}</div>`
+            ? html`<div className="dtable-absent">${oauthLoading ? '불러오는 중…' : '연결 가능한 OAuth 제공자가 없습니다.'}</div>`
             : oauthProviders.map((p) => html`
                 <div key=${p.provider} style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-2)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)', flexWrap: 'wrap' }}>
                   <div>
                     <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${p.provider_label ?? p.provider}</div>
-                    <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+                    <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
                       ${p.problem
                         ? `오류: ${p.problem}`
                         : p.attached
@@ -1435,7 +1435,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                       ${p.provider !== 'github' && html`
                         <button
                           type="button"
-                          class="btn-ghost"
+                          className="btn-ghost"
                           onClick=${() => setClientDrawer({
                             provider: p.provider,
                             providerLabel: p.provider_label ?? p.provider,
@@ -1452,12 +1452,12 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                         </button>
                       `}
                       ${!p.problem && (!p.attached
-                        ? html`<button type="button" class="btn-primary" onClick=${() => handleOAuthAttach(p)}>OAuth 연결</button>`
+                        ? html`<button type="button" className="btn-primary" onClick=${() => handleOAuthAttach(p)}>OAuth 연결</button>`
                         : html`
-                            <button type="button" class="btn-ghost" onClick=${() => void handleOAuthSwitch(p.provider, p.enabled === false)}>
+                            <button type="button" className="btn-ghost" onClick=${() => void handleOAuthSwitch(p.provider, p.enabled === false)}>
                               ${p.enabled === false ? '켜기' : '끄기'}
                             </button>
-                            <button type="button" class="btn-ghost" style=${{ color: 'var(--err-fg)' }} onClick=${() => void handleOAuthDisconnect(p.provider)}>
+                            <button type="button" className="btn-ghost" style=${{ color: 'var(--err-fg)' }} onClick=${() => void handleOAuthDisconnect(p.provider)}>
                               연결 해제
                             </button>
                           `)}
@@ -1471,7 +1471,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       ${section === 'clients' && canReadMember && html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
           ${clientsObs.kind === 'failed' && html`
-            <div class="ap-error" role="alert">MCP 클라이언트 조회 실패: ${clientsObs.error.message}</div>
+            <div className="ap-error" role="alert">MCP 클라이언트 조회 실패: ${clientsObs.error.message}</div>
           `}
           <${DataTable}
             data=${clientsList}

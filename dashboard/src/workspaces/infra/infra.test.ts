@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { render } from 'preact'
+import { html } from '../../lib/html'
+import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   activeViewStreamKey,
@@ -76,7 +76,7 @@ describe('workspaces/infra', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     releaseAllViewStreams()
     resourceCache.clearAll()
@@ -102,7 +102,7 @@ describe('workspaces/infra', () => {
             shim_parity: { status: 'undeclared' } }
         : { observation: 'pending' },
     })) as typeof fetch
-    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     try {
       await vi.waitFor(() => {
         if (initial === 'failed') expect(container.querySelector('[role="alert"]')).not.toBeNull()
@@ -139,7 +139,7 @@ describe('workspaces/infra', () => {
           shim_parity: { status: 'undeclared' } },
       })
     }) as typeof fetch
-    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     try {
       await vi.waitFor(() => expect(sandboxReads).toHaveBeenCalledTimes(1))
       await flushUi(40)
@@ -223,7 +223,7 @@ describe('workspaces/infra', () => {
 
     render(
       html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="sandbox-probe-state"]')).not.toBeNull()
@@ -367,7 +367,7 @@ describe('workspaces/infra', () => {
 
     render(
       html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await vi.waitFor(() => {
       expect(container.textContent ?? '').toContain('e-masc-the-leader')
@@ -459,7 +459,7 @@ describe('workspaces/infra', () => {
       })
     }) as typeof fetch
 
-    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="sandbox-disk-warning"]')).not.toBeNull())
 
     // The disk warning is the first line of the tab's body, with a bar.
@@ -522,7 +522,7 @@ describe('workspaces/infra', () => {
       })
     }) as typeof fetch
 
-    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="sandbox-unobserved-uncounted"]')).not.toBeNull())
 
     expect(container.querySelector('[data-testid="sandbox-unobserved-reasons"]')).toBeNull()
@@ -563,7 +563,7 @@ describe('workspaces/infra', () => {
       })
     }) as typeof fetch
 
-    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="sandbox-ssh-pools"] th')).not.toBeNull())
 
     // Both read 연결 불가 at studio.local, but each failed for its own reason
@@ -599,7 +599,7 @@ describe('workspaces/infra', () => {
       })
     }) as typeof fetch
 
-    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="sandbox-kpi-ssh-pools"]')).not.toBeNull())
 
     expect(container.querySelector('[data-testid="sandbox-unobserved-reasons"]')?.textContent).toContain('endpoints file is not valid TOML')
@@ -662,7 +662,7 @@ describe('workspaces/infra', () => {
 
     render(
       html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${(p: string) => navCalls.push(p)} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi(40)
 
@@ -707,7 +707,7 @@ describe('workspaces/infra', () => {
       })
     }) as typeof fetch
 
-    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="sandbox-ssh-unbound"]')).not.toBeNull())
 
     const unbound = container.querySelector('[data-testid="sandbox-ssh-unbound"]')?.textContent ?? ''
@@ -771,7 +771,7 @@ describe('workspaces/infra', () => {
 
     render(
       html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${(p: string) => navCalls.push(p)} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi(40)
     expect(container.querySelector('[data-testid="sandbox-ssh-unbound"]')).toBeNull()
@@ -783,10 +783,10 @@ describe('workspaces/infra', () => {
     // Reload with malformed unbound rows -> blank row has no broken action button; trimmed valid row navigates cleanly
     payloadMode = 'malformed'
     resourceCache.clearAll()
-    render(null, container)
+    render(null, { container })
     render(
       html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${(p: string) => navCalls.push(p)} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi(40)
 
@@ -829,7 +829,7 @@ describe('workspaces/infra', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const syncBtn = () => [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.trim() === '동기화',
     )
@@ -849,7 +849,7 @@ describe('workspaces/infra', () => {
 
   it('reports repository access failure instead of an empty registration list', async () => {
     globalThis.fetch = vi.fn(async () => jsonResponse({ error: 'repository access denied' }, 403)) as typeof fetch
-    render(html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain('저장소 목록 조회 실패: repository access denied')
     })
@@ -903,7 +903,7 @@ describe('workspaces/infra', () => {
     const inspected: WorkspaceInspectPayload[] = []
     render(
       html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${(p: WorkspaceInspectPayload) => inspected.push(p)} />`,
-      container,
+      { container },
     )
     // The list, the selection and the activity read are three hops; wait for the last one.
     const fileLine = () => container.querySelector<HTMLButtonElement>('.rp-file-toggle')
@@ -950,7 +950,7 @@ describe('workspaces/infra', () => {
         : jsonResponse({ error: 'Log access refused' }, status)
     })
     globalThis.fetch = request as typeof fetch
-    render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="logs-stream-status"]')?.textContent).toContain(label)
     })
@@ -1003,7 +1003,7 @@ describe('workspaces/infra', () => {
     const onInspect = vi.fn()
     render(
       html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${onInspect} />`,
-      container,
+      { container },
     )
     await flushUi(50)
 
@@ -1025,7 +1025,7 @@ describe('workspaces/infra', () => {
     expect(onInspect).toHaveBeenCalledTimes(1)
     const inspectPayload = onInspect.mock.calls[0]?.[0] as { render?: () => unknown } | undefined
     const drawerHost = document.createElement('div')
-    render(html`${inspectPayload?.render?.()}`, drawerHost)
+    render(html`${inspectPayload?.render?.()}`, { container: drawerHost })
     expect(drawerHost.querySelector('[data-testid="logs-kv-inspector"]')).not.toBeNull()
     expect(drawerHost.textContent).toContain('Structured K/V Details')
 
@@ -1086,7 +1086,7 @@ describe('workspaces/infra', () => {
       }
       return jsonResponse({})
     }) as typeof fetch
-    render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     try {
       await vi.waitFor(() => expect(container.textContent).toContain('the only log line'))
       const burst = Array.from({ length: 1_200 }, (_, i) => `data: {"type":"keeper_turn","summary":"burst event ${i}"}\n\n`).join('')
@@ -1141,7 +1141,7 @@ describe('workspaces/infra', () => {
       if (url.includes('/api/v1/dashboard/logs')) return jsonResponse({ entries: [] })
       return jsonResponse({})
     }) as typeof fetch
-    render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     try {
       // The tab listens for events once its first read has been drawn.
       await vi.waitFor(() => expect(container.textContent).toContain('표시할 로그가 없습니다.'))
@@ -1176,7 +1176,7 @@ describe('workspaces/infra', () => {
         }
         return snapshot
       }) as typeof fetch
-      render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       return {
         streamRequests: () => streamRequests,
         send: (reset: boolean, entries: readonly object[]) => {
@@ -1219,7 +1219,7 @@ describe('workspaces/infra', () => {
         }
         return new Promise<Response>(resolve => { snapshots.push(resolve) })
       }) as typeof fetch
-      render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       const send = (reset: boolean, entries: readonly object[]) => {
         controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ reset, entries })}\n\n`))
       }
@@ -1307,16 +1307,16 @@ describe('workspaces/infra', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(25)
     const pauseBtn = container.querySelector<HTMLButtonElement>('[data-testid="logs-pause-toggle"]')!
     expect(pauseBtn).not.toBeNull()
     expect(pauseBtn.classList.contains('tnum')).toBe(true)
     expect(pauseBtn.style.minWidth).toBe('124px')
 
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
-    render(html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('Keeper가 이 저장소에 쓴 파일이 없습니다')
     })
@@ -1374,16 +1374,16 @@ describe('workspaces/infra', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('Keeper가 쓴 파일 조회 실패')
       expect(container.textContent).toContain('changes')
     })
     expect(container.textContent).not.toContain('쓴 파일이 없습니다')
 
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
-    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('샌드박스 조회 실패')
       expect(container.textContent).toContain('microvm_guests')
@@ -1418,9 +1418,9 @@ describe('workspaces/infra', () => {
         unobserved_reasons: [],
       },
     })) as typeof fetch
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
-    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('샌드박스 조회 실패')
       expect(container.textContent).toContain('microvm_guests[0]')
@@ -1435,9 +1435,9 @@ describe('workspaces/infra', () => {
         if (String(input) === '/api/v1/repositories') return jsonResponse(badRepos)
         return jsonResponse({})
       }) as typeof fetch
-      render(null, container)
+      render(null, { container })
       resourceCache.clearAll()
-      render(html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      render(html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await vi.waitFor(() => {
         const alert = container.querySelector('[role="alert"]')
         expect(alert?.textContent).toContain('저장소 목록 조회 실패')
@@ -1461,7 +1461,7 @@ describe('workspaces/infra', () => {
 
     // 1. Player on Repos: denied (0x fetches)
     authSession.value = makePlayerSession()
-    render(html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(25)
     expect(container.querySelector('[data-testid="infra-repos-mode-notice"]')).not.toBeNull()
     expect(seenUrls).toEqual([])
@@ -1475,9 +1475,9 @@ describe('workspaces/infra', () => {
       role: 'worker',
       csrfToken: 'csrf-worker',
     })
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
-    render(html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(seenUrls).toContain('/api/v1/git/status?repo_id=repo-1')
       expect(container.querySelector('[data-testid="infra-repo-activity-admin-locked"]')).not.toBeNull()
@@ -1492,18 +1492,18 @@ describe('workspaces/infra', () => {
 
     // 3. Worker makes zero Logs or Sandboxes fetches (Admin-only)
     seenUrls.length = 0
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
-    render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(25)
     expect(container.querySelector('[data-testid="logs-stream-status"]')?.textContent).toContain('ADMIN ONLY')
     expect(container.querySelector('[data-testid="logs-admin-locked"]')).not.toBeNull()
     expect(container.textContent).not.toContain('로그 불러오는 중…')
     expect(seenUrls).toEqual([])
 
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
-    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(25)
     expect(container.querySelector('[data-testid="sandboxes-admin-locked"]')).not.toBeNull()
     expect(seenUrls).toEqual([])
@@ -1527,9 +1527,9 @@ describe('workspaces/infra', () => {
       }
       return jsonResponse({})
     }) as typeof fetch
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
-    render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(logFetchCount).toBe(1)
     })
@@ -1612,16 +1612,16 @@ describe('workspaces/infra', () => {
     }) as typeof fetch
 
     authSession.value = makeSignedInSession({ role: 'admin' })
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
-    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="ssh-pool-note"]')?.textContent).toBe('macOS arm64 builder')
     })
 
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
-    render(html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const scanBtn = await vi.waitFor(() => {
       const btn = [...container.querySelectorAll<HTMLButtonElement>('button')]
         .find((b) => b.textContent?.trim() === '작업공간 스캔')

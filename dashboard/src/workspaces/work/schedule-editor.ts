@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useRef, useState, type SubmitEvent as ReactSubmitEvent, type SyntheticEvent } from 'react'
 import { DialogOverlay } from '../../components/common/dialog'
 import type { ScheduleRepeat, ScheduleRow } from './schedule-observation'
 import { isRecord } from './types'
@@ -131,7 +131,7 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
       ? '이 예약과 보존된 실행 기록을 삭제합니다.'
       : '현재 워크스페이스의 종료된 예약과 보존된 실행 기록을 정리합니다.'
 
-  const submit = (event: SubmitEvent) => {
+  const submit = (event: ReactSubmitEvent) => {
     event.preventDefault()
     if (busy || !(event.currentTarget instanceof HTMLFormElement)) return
     setValidation(null)
@@ -152,50 +152,50 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
     <${DialogOverlay} labelledBy="schedule-dialog-title" describedBy=${edit ? undefined : 'schedule-dialog-description'}
       overlayClass="wk-schedule-overlay" panelClass="wk-schedule-dialog"
       initialFocusRef=${edit ? undefined : closeRef} onClose=${() => { if (!busy) onClose() }}>
-      <form class="wk-schedule-form" onSubmit=${submit}>
+      <form className="wk-schedule-form" onSubmit=${submit}>
         <header>
           <h2 id="schedule-dialog-title">${titles[dialog.kind]}</h2>
           ${row && html`<p>${row.summary ?? row.scheduleId}</p>`}
         </header>
         ${edit ? html`
           ${definition?.kind === 'lane' ? html`
-            <div class="wk-field">
-              <label for="schedule-action">Lane 작업 · ${definition.installation}</label>
-              <textarea id="schedule-action" class="wk-textarea mono" name="action" required rows="6"
+            <div className="wk-field">
+              <label htmlFor="schedule-action">Lane 작업 · ${definition.installation}</label>
+              <textarea id="schedule-action" className="wk-textarea mono" name="action" required rows="6"
                 defaultValue=${JSON.stringify(definition.action, null, 2)} />
             </div>
           ` : html`
-            <div class="wk-form-grid">
-              <div class="wk-field">
-                <label for="schedule-keeper">대상 Keeper</label>
-                <input id="schedule-keeper" name="keeper" class="wk-input" list="schedule-keepers"
+            <div className="wk-form-grid">
+              <div className="wk-field">
+                <label htmlFor="schedule-keeper">대상 Keeper</label>
+                <input id="schedule-keeper" name="keeper" className="wk-input" list="schedule-keepers"
                   required defaultValue=${definition?.keeper ?? defaultKeeper} />
                 <datalist id="schedule-keepers">${keepers.map(name => html`<option key=${name} value=${name} />`)}</datalist>
               </div>
-              <div class="wk-field">
-                <label for="schedule-title">제목</label>
-                <input id="schedule-title" name="title" class="wk-input" defaultValue=${definition?.title ?? ''} />
+              <div className="wk-field">
+                <label htmlFor="schedule-title">제목</label>
+                <input id="schedule-title" name="title" className="wk-input" defaultValue=${definition?.title ?? ''} />
               </div>
             </div>
-            <div class="wk-field">
-              <label for="schedule-prompt">Keeper에게 전달할 프롬프트</label>
-              <textarea id="schedule-prompt" name="message" class="wk-textarea" required rows="4"
+            <div className="wk-field">
+              <label htmlFor="schedule-prompt">Keeper에게 전달할 프롬프트</label>
+              <textarea id="schedule-prompt" name="message" className="wk-textarea" required rows="4"
                 defaultValue=${definition?.message ?? ''} />
             </div>
           `}
           ${dialog.kind === 'edit' && html`
-            <label class="wk-schedule-timing-toggle">
+            <label className="wk-schedule-timing-toggle">
               <input type="checkbox" checked=${changeTiming} disabled=${initialRepeat === null}
-                onChange=${(e: Event) => setChangeTiming((e.currentTarget as HTMLInputElement).checked)} />
+                onChange=${(e: SyntheticEvent) => setChangeTiming((e.currentTarget as HTMLInputElement).checked)} />
               ${initialRepeat === null ? '저장된 반복 규칙을 읽지 못했습니다' : '시각과 반복 규칙 수정'}
             </label>
           `}
           ${changeTiming && html`
-            <div class="wk-form-grid">
-              <div class="wk-field">
-                <label for="schedule-repeat">반복</label>
-                <select id="schedule-repeat" class="wk-select" value=${repeat}
-                  onChange=${(e: Event) => setRepeat((e.currentTarget as HTMLSelectElement).value as ScheduleRepeat['kind'])}>
+            <div className="wk-form-grid">
+              <div className="wk-field">
+                <label htmlFor="schedule-repeat">반복</label>
+                <select id="schedule-repeat" className="wk-select" value=${repeat}
+                  onChange=${(e: SyntheticEvent) => setRepeat((e.currentTarget as HTMLSelectElement).value as ScheduleRepeat['kind'])}>
                   <option value="one_shot">한 번</option>
                   ${!oneShotOnly && html`
                     <option value="daily">매일</option>
@@ -204,48 +204,48 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
                   `}
                 </select>
               </div>
-              <div class="wk-field">
-                <label for="schedule-due">예정 시각 · ${timezone}</label>
-                <input id="schedule-due" name="first_due" class="wk-input tnum" type="datetime-local" step="1"
+              <div className="wk-field">
+                <label htmlFor="schedule-due">예정 시각 · ${timezone}</label>
+                <input id="schedule-due" name="first_due" className="wk-input tnum" type="datetime-local" step="1"
                   required=${!calendar} defaultValue=${dueAt ? localDateTime(dueAt) : ''} />
               </div>
             </div>
             ${calendar && html`
-              <div class="wk-form-grid">
+              <div className="wk-form-grid">
                 ${repeat === 'daily' ? html`
-                  <div class="wk-field"><label for="schedule-clock">매일 실행 시각</label>
-                    <input id="schedule-clock" name="daily" class="wk-input tnum" type="time" required step="1"
+                  <div className="wk-field"><label htmlFor="schedule-clock">매일 실행 시각</label>
+                    <input id="schedule-clock" name="daily" className="wk-input tnum" type="time" required step="1"
                       defaultValue=${initialRepeat?.kind === 'daily'
                         ? [initialRepeat.hour, initialRepeat.minute, initialRepeat.second].map(value => String(value).padStart(2, '0')).join(':')
                         : '09:00:00'} /></div>
                 ` : html`
-                  <div class="wk-field"><label for="schedule-cron">Cron 규칙</label>
-                    <input id="schedule-cron" name="cron" class="wk-input mono" required placeholder="0 9 * * 1-5"
+                  <div className="wk-field"><label htmlFor="schedule-cron">Cron 규칙</label>
+                    <input id="schedule-cron" name="cron" className="wk-input mono" required placeholder="0 9 * * 1-5"
                       defaultValue=${initialRepeat?.kind === 'cron' ? initialRepeat.expression : ''} /></div>
                 `}
-                <div class="wk-field"><label for="schedule-zone">반복 시간대</label>
-                  <input id="schedule-zone" name="zone" class="wk-input mono" required placeholder="Asia/Seoul 또는 +09:00"
+                <div className="wk-field"><label htmlFor="schedule-zone">반복 시간대</label>
+                  <input id="schedule-zone" name="zone" className="wk-input mono" required placeholder="Asia/Seoul 또는 +09:00"
                     defaultValue=${initialRepeat?.kind === 'daily' || initialRepeat?.kind === 'cron' ? initialRepeat.zone : localOffset()} /></div>
               </div>
               <small>예정 시각을 비워두면 반복 규칙으로 첫 회차를 계산합니다.</small>
             `}
             ${repeat === 'interval' && html`
-              <div class="wk-field"><label for="schedule-interval">반복 간격 (초)</label>
-                <input id="schedule-interval" name="interval" type="number" min="1" step="1" required class="wk-input tnum"
+              <div className="wk-field"><label htmlFor="schedule-interval">반복 간격 (초)</label>
+                <input id="schedule-interval" name="interval" type="number" min="1" step="1" required className="wk-input tnum"
                   defaultValue=${initialRepeat?.kind === 'interval' ? initialRepeat.seconds : 3600} /></div>
             `}
           `}
         ` : html`
           <p id="schedule-dialog-description">${labels}</p>
           ${dialog.kind === 'cancel' && html`
-            <div class="wk-field"><label for="schedule-reason">취소 이유</label>
-              <input id="schedule-reason" name="reason" class="wk-input" required /></div>
+            <div className="wk-field"><label htmlFor="schedule-reason">취소 이유</label>
+              <input id="schedule-reason" name="reason" className="wk-input" required /></div>
           `}
         `}
-        ${(validation ?? error) && html`<p class="wk-notice wk-notice--err" role="alert">${validation ?? error}</p>`}
-        <footer class="wk-actions">
-          <button ref=${closeRef} type="button" class="btn-ghost" disabled=${busy} onClick=${onClose}>닫기</button>
-          <button type="submit" disabled=${busy} class=${edit ? 'btn-primary' : 'wk-btn-danger'}>
+        ${(validation ?? error) && html`<p className="wk-notice wk-notice--err" role="alert">${validation ?? error}</p>`}
+        <footer className="wk-actions">
+          <button ref=${closeRef} type="button" className="btn-ghost" disabled=${busy} onClick=${onClose}>닫기</button>
+          <button type="submit" disabled=${busy} className=${edit ? 'btn-primary' : 'wk-btn-danger'}>
             ${busy ? '저장 중…' : dialog.kind === 'edit' ? '변경 저장' : dialog.kind === 'create' ? '예약 등록' : titles[dialog.kind]}
           </button>
         </footer>

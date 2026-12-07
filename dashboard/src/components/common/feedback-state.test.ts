@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { render } from 'preact'
-import { html } from 'htm/preact'
+import { render } from '@testing-library/react'
+import { html } from '../../lib/html'
 import {
   EmptyState,
   ErrorState,
@@ -34,7 +34,7 @@ describe('FeedbackState base primitives', () => {
     document.body.appendChild(container)
   })
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     document.body.removeChild(container)
   })
 
@@ -46,7 +46,7 @@ describe('FeedbackState base primitives', () => {
         compact=${true}
         action=${html`<button>act</button>`}
       />`,
-      container,
+      { container },
     )
     const state = container.querySelector('[data-feedback-state]')
     expect(state?.getAttribute('data-feedback-kind')).toBe('empty')
@@ -56,7 +56,7 @@ describe('FeedbackState base primitives', () => {
   })
 
   it('publishes loading metadata and mono glyph', () => {
-    render(html`<${LoadingState}>Loading<//>`, container)
+    render(html`<${LoadingState}>Loading<//>`, { container })
     const state = container.querySelector('[data-feedback-state]')
     expect(state?.getAttribute('data-feedback-kind')).toBe('loading')
     expect(state?.getAttribute('data-feedback-has-icon')).toBe('true')
@@ -64,7 +64,7 @@ describe('FeedbackState base primitives', () => {
   })
 
   it('publishes error metadata and mono glyph', () => {
-    render(html`<${ErrorState} message="bad" />`, container)
+    render(html`<${ErrorState} message="bad" />`, { container })
     const state = container.querySelector('[data-feedback-state]')
     expect(state?.getAttribute('data-feedback-kind')).toBe('error')
     expect(state?.getAttribute('data-feedback-has-icon')).toBe('true')

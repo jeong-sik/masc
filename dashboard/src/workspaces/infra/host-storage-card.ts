@@ -7,8 +7,8 @@
  * - Shows complete, partial, missing, and unavailable runtime store observations.
  */
 
-import { html } from 'htm/preact'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { decodeHostStorageObservables, type RuntimeObservablesStoreEntry } from '../../api/host-storage-observables'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { apiGet } from '../../core/transport'
@@ -171,19 +171,19 @@ export function HostStorageCard(props: HostStorageCardProps) {
   const storesExpanded = storesOpenPref ?? (storesList.length > 0 && storesList.length <= 5)
 
   return html`
-    <section class="hst-card" data-testid="sandbox-host-storage" aria-label="호스트 스토리지">
-      <div class="hst-head">
-        <div class="hst-head-title">
+    <section className="hst-card" data-testid="sandbox-host-storage" aria-label="호스트 스토리지">
+      <div className="hst-head">
+        <div className="hst-head-title">
           <h3>호스트 스토리지</h3>
-          <span class="hst-badge" data-tone=${tone} data-testid="host-storage-status-badge">
+          <span className="hst-badge" data-tone=${tone} data-testid="host-storage-status-badge">
             ${pressureBadgeLabel(pressure.level, decoded !== null)}
           </span>
         </div>
-        <div class="hst-head-actions">
+        <div className="hst-head-actions">
           ${fetchObservables && html`
             <button
               type="button"
-              class="btn-ghost hst-btn-sm"
+              className="btn-ghost hst-btn-sm"
               disabled=${storesState.kind === 'loading'}
               onClick=${() => void loadStores()}
             >
@@ -193,7 +193,7 @@ export function HostStorageCard(props: HostStorageCardProps) {
           ${onInspect && html`
             <button
               type="button"
-              class="btn-ghost hst-btn-sm"
+              className="btn-ghost hst-btn-sm"
               onClick=${() => onInspect({
                 title: 'Host Storage',
                 kind: 'host_storage',
@@ -215,52 +215,52 @@ export function HostStorageCard(props: HostStorageCardProps) {
       </div>
 
       ${exhaustionTotal > 0 && recentEnospc && html`
-        <div class="hst-enospc-alert" role="alert" data-testid="host-storage-enospc-alert">
-          <strong>ENOSPC 공간 부족 관측 (<span class="tnum">${exhaustionTotal}</span>건)</strong>
+        <div className="hst-enospc-alert" role="alert" data-testid="host-storage-enospc-alert">
+          <strong>ENOSPC 공간 부족 관측 (<span className="tnum">${exhaustionTotal}</span>건)</strong>
           ${decoded?.lastExhaustionTs != null && html`
-            <span class="mono"> · 마지막 관측: ${formatUnixTs(decoded.lastExhaustionTs)}</span>
+            <span className="mono"> · 마지막 관측: ${formatUnixTs(decoded.lastExhaustionTs)}</span>
           `}
         </div>
       `}
 
       ${exhaustionTotal > 0 && !recentEnospc && html`
-        <div class="hst-reasons" role="note" data-testid="host-storage-enospc-history">
-          과거 ENOSPC 관측 이력 (<span class="tnum">${exhaustionTotal}</span>건)
+        <div className="hst-reasons" role="note" data-testid="host-storage-enospc-history">
+          과거 ENOSPC 관측 이력 (<span className="tnum">${exhaustionTotal}</span>건)
           ${decoded?.lastExhaustionTs != null && html`
-            <span class="mono"> · 마지막 관측: ${formatUnixTs(decoded.lastExhaustionTs)}</span>
+            <span className="mono"> · 마지막 관측: ${formatUnixTs(decoded.lastExhaustionTs)}</span>
           `}
         </div>
       `}
 
       ${decoded && decoded.statusReasons.length > 0 && html`
-        <div class="hst-reasons" role="status" data-testid="host-storage-reasons" title=${diskReasonCodes(decoded.statusReasons)}>
+        <div className="hst-reasons" role="status" data-testid="host-storage-reasons" title=${diskReasonCodes(decoded.statusReasons)}>
           ${decoded.statusReasons.map(diskReasonText).join(' · ')}
         </div>
       `}
 
       ${fs?.error
         ? html`
-            <div class="hst-fs-error" role="status" data-testid="host-storage-fs-error">
-              파일시스템 프로브 오류: <span class="mono">${fs.error}</span>
+            <div className="hst-fs-error" role="status" data-testid="host-storage-fs-error">
+              파일시스템 프로브 오류: <span className="mono">${fs.error}</span>
             </div>
           `
         : hasStructuredFs && fs
           ? html`
               <div
-                class="hst-capacity-block"
+                className="hst-capacity-block"
                 data-testid="host-storage-capacity"
                 title=${filesystemTitle(fs, decoded?.mascRoot ?? null)}
               >
-                <div class="hst-capacity-top">
-                  <span class="hst-capacity-primary tnum">
+                <div className="hst-capacity-top">
+                  <span className="hst-capacity-primary tnum">
                     ${formatGiB(fs.availableBytes)} 사용 가능 / ${formatGiB(fs.totalBytes)} 전체
                   </span>
-                  <span class="hst-capacity-pct tnum" data-tone=${tone}>
+                  <span className="hst-capacity-pct tnum" data-tone=${tone}>
                     사용률 ${capacityPct !== null ? `${capacityPct.toFixed(1)}%` : '미보고'}
                   </span>
                 </div>
                 <div
-                  class="hst-bar-track"
+                  className="hst-bar-track"
                   role="progressbar"
                   aria-label="호스트 디스크 사용률"
                   aria-valuemin=${0}
@@ -268,7 +268,7 @@ export function HostStorageCard(props: HostStorageCardProps) {
                   aria-valuenow=${clampedPct !== null ? Math.round(clampedPct) : 0}
                 >
                   <div
-                    class="hst-bar-fill"
+                    className="hst-bar-fill"
                     data-tone=${tone}
                     style=${{ width: `${clampedPct ?? 0}%` }}
                   />
@@ -276,24 +276,24 @@ export function HostStorageCard(props: HostStorageCardProps) {
               </div>
             `
           : html`
-              <div class="hst-empty">
+              <div className="hst-empty">
                 ${hostStorage ? '파일시스템 측정값 미보고' : '호스트 스토리지 정보 미보고'}
               </div>
             `}
 
       <!-- Runtime store observations -->
       ${fetchObservables && html`
-        <div class="hst-stores" data-testid="host-storage-masc-stores">
+        <div className="hst-stores" data-testid="host-storage-masc-stores">
           <button
             type="button"
-            class="ap-disclosure-trigger hst-stores-trigger"
+            className="ap-disclosure-trigger hst-stores-trigger"
             data-testid="host-storage-stores-toggle"
             aria-expanded=${storesExpanded}
             onClick=${() => setStoresOpenPref(!storesExpanded)}
           >
-            <span class="hst-stores-summary">
+            <span className="hst-stores-summary">
               <span>런타임 저장소 관측</span>
-              <span class="mono tnum hst-meta">
+              <span className="mono tnum hst-meta">
                 ${storesState.kind === 'loading'
                   ? '불러오는 중…'
                   : storesState.kind === 'ready'
@@ -307,15 +307,15 @@ export function HostStorageCard(props: HostStorageCardProps) {
           </button>
 
           ${storesExpanded && html`
-            <div class="hst-stores-body" data-testid="host-storage-stores-body">
+            <div className="hst-stores-body" data-testid="host-storage-stores-body">
               ${storesState.kind === 'ready' && storesList.length > 0
                 ? html`
-                    <table class="hst-store-table">
+                    <table className="hst-store-table">
                       <thead>
                         <tr>
                           <th>스토어</th>
-                          <th class="hst-num">크기</th>
-                          <th class="hst-num">파일</th>
+                          <th className="hst-num">크기</th>
+                          <th className="hst-num">파일</th>
                           <th>비중</th>
                           <th>관측 시각</th>
                         </tr>
@@ -330,23 +330,23 @@ export function HostStorageCard(props: HostStorageCardProps) {
                             : entry.status === 'partial' ? entry.observed_files : null
                           return html`
                             <tr key=${entry.store}>
-                              <td class="mono hst-store-name" title=${entry.store}>${entry.store}</td>
-                              <td class="mono tnum hst-num">
+                              <td className="mono hst-store-name" title=${entry.store}>${entry.store}</td>
+                              <td className="mono tnum hst-num">
                                 ${storeSize(entry)}
                                 ${entry.status === 'partial' && html`
-                                  <div class="hst-meta">${entry.reasons.map((reason) => partialReasonLabels[reason]).join(' · ')}</div>
+                                  <div className="hst-meta">${entry.reasons.map((reason) => partialReasonLabels[reason]).join(' · ')}</div>
                                 `}
                               </td>
-                              <td class="mono tnum hst-num">${files !== null ? files.toLocaleString() : '—'}</td>
-                              <td class="hst-store-bar-cell">
+                              <td className="mono tnum hst-num">${files !== null ? files.toLocaleString() : '—'}</td>
+                              <td className="hst-store-bar-cell">
                                 ${share === null ? '—' : html`
-                                  <div class="hst-store-bar-track">
-                                    <div class="hst-store-bar-fill" style=${{ width: `${share.toFixed(1)}%` }} />
+                                  <div className="hst-store-bar-track">
+                                    <div className="hst-store-bar-fill" style=${{ width: `${share.toFixed(1)}%` }} />
                                   </div>
-                                  <span class="mono tnum hst-store-share">${share.toFixed(0)}%</span>
+                                  <span className="mono tnum hst-store-share">${share.toFixed(0)}%</span>
                                 `}
                               </td>
-                              <td class="mono tnum">${formatUnixTs(entry.observed_at)}</td>
+                              <td className="mono tnum">${formatUnixTs(entry.observed_at)}</td>
                             </tr>
                           `
                         })}
@@ -354,7 +354,7 @@ export function HostStorageCard(props: HostStorageCardProps) {
                     </table>
                   `
                 : html`
-                    <div class="hst-empty">
+                    <div className="hst-empty">
                       ${storesState.kind === 'loading'
                         ? '런타임 스토어 통계 수집 중…'
                         : storesState.kind === 'unavailable'
@@ -368,19 +368,19 @@ export function HostStorageCard(props: HostStorageCardProps) {
       `}
 
       <!-- Default-collapsed Raw JSON Disclosure -->
-      <div class="ap-disclosure hst-raw-disclosure">
+      <div className="ap-disclosure hst-raw-disclosure">
         <button
           type="button"
-          class="ap-disclosure-trigger"
+          className="ap-disclosure-trigger"
           data-testid="sandbox-host-storage-toggle"
           aria-expanded=${rawOpen}
           onClick=${() => setRawOpen((v) => !v)}
         >
-          <span class="hst-raw-summary">원시 JSON</span>
+          <span className="hst-raw-summary">원시 JSON</span>
           <span aria-hidden="true">${rawOpen ? '▾' : '▸'}</span>
         </button>
         ${rawOpen && html`
-          <div class="ap-disclosure-body" data-testid="sandbox-host-storage-body">
+          <div className="ap-disclosure-body" data-testid="sandbox-host-storage-body">
             <${StructuredPayloadView}
               value=${hostStorage}
               defaultCollapsed=${false}

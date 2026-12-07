@@ -10,8 +10,8 @@
  *   (`GET /api/v1/dashboard/goals/candle`, `POST /api/v1/dashboard/goals/candle/hold/release`).
  */
 
-import { html } from 'htm/preact'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type uPlot from 'uplot'
 import {
   activeWorkspaceId,
@@ -263,8 +263,8 @@ export function CandleTab(props: WorkspaceViewProps) {
           .filter(([, v]) => v !== null)
           .map(([k, v]) => `${k}:${v}`)
         return activeSlots.length > 0
-          ? html`<span class="mono wk-sub-id">${activeSlots.join(', ')}</span>`
-          : html`<span class="dtable-absent">없음</span>`
+          ? html`<span className="mono wk-sub-id">${activeSlots.join(', ')}</span>`
+          : html`<span className="dtable-absent">없음</span>`
       },
     },
     {
@@ -277,74 +277,74 @@ export function CandleTab(props: WorkspaceViewProps) {
   const isMissingLedger = ledger?.ledgerState === 'missing'
 
   return html`
-    <div class="wk-scroll-body">
-      <div class="wk-toolbar">
+    <div className="wk-scroll-body">
+      <div className="wk-toolbar">
         <div>
-          <span class="wk-badge wk-badge--brass">Candle Economy</span>
-          <span class="wk-caption-inline">
+          <span className="wk-badge wk-badge--brass">Candle Economy</span>
+          <span className="wk-caption-inline">
             Goal 완료 보상 화폐 · 초상화 장신구 전용
           </span>
         </div>
         <${RefreshButton} onRefresh=${() => loadLedger('manual')} />
       </div>
 
-      ${loadError && html`<div class="wk-notice wk-notice--err" role="alert">${loadError}</div>`}
-      ${ledger?.balanceError && html`<div class="wk-notice wk-notice--warn" role="alert">잔액 계산 오류: ${ledger.balanceError}</div>`}
-      ${loading && !ledger && html`<span class="dtable-absent">Candle 원장 불러오는 중…</span>`}
+      ${loadError && html`<div className="wk-notice wk-notice--err" role="alert">${loadError}</div>`}
+      ${ledger?.balanceError && html`<div className="wk-notice wk-notice--warn" role="alert">잔액 계산 오류: ${ledger.balanceError}</div>`}
+      ${loading && !ledger && html`<span className="dtable-absent">Candle 원장 불러오는 중…</span>`}
 
       ${ledger && html`
-        <div class="ov-kpis">
-          <div class="ov-kpi">
-            <div class="ov-kpi-k">유통량 (Circulating)</div>
-            <div class="ov-kpi-v volt">${isMissingLedger ? '없음' : formatMilliCandles(ledger.supply.circulatingMilli)}</div>
+        <div className="ov-kpis">
+          <div className="ov-kpi">
+            <div className="ov-kpi-k">유통량 (Circulating)</div>
+            <div className="ov-kpi-v volt">${isMissingLedger ? '없음' : formatMilliCandles(ledger.supply.circulatingMilli)}</div>
           </div>
-          <div class="ov-kpi">
-            <div class="ov-kpi-k">누적 발행 (Issued)</div>
-            <div class="ov-kpi-v">${isMissingLedger ? '없음' : formatMilliCandles(ledger.supply.issuedMilli)}</div>
+          <div className="ov-kpi">
+            <div className="ov-kpi-k">누적 발행 (Issued)</div>
+            <div className="ov-kpi-v">${isMissingLedger ? '없음' : formatMilliCandles(ledger.supply.issuedMilli)}</div>
           </div>
-          <div class="ov-kpi">
-            <div class="ov-kpi-k">소각량 (Burned)</div>
-            <div class="ov-kpi-v">${isMissingLedger ? '없음' : formatMilliCandles(ledger.supply.burnedMilli)}</div>
+          <div className="ov-kpi">
+            <div className="ov-kpi-k">소각량 (Burned)</div>
+            <div className="ov-kpi-v">${isMissingLedger ? '없음' : formatMilliCandles(ledger.supply.burnedMilli)}</div>
           </div>
-          <div class="ov-kpi">
-            <div class="ov-kpi-k">참여 Keeper</div>
-            <div class="ov-kpi-v">${isMissingLedger ? '없음' : String(ledger.supply.activeKeepers)}</div>
+          <div className="ov-kpi">
+            <div className="ov-kpi-k">참여 Keeper</div>
+            <div className="ov-kpi-v">${isMissingLedger ? '없음' : String(ledger.supply.activeKeepers)}</div>
           </div>
-          <div class="ov-kpi">
-            <div class="ov-kpi-k">원장 이벤트</div>
-            <div class="ov-kpi-v">${String(ledger.totalEvents)}</div>
+          <div className="ov-kpi">
+            <div className="ov-kpi-k">원장 이벤트</div>
+            <div className="ov-kpi-v">${String(ledger.totalEvents)}</div>
           </div>
         </div>
 
-        <div class="wk-2col">
+        <div className="wk-2col">
           <${UPlotChart}
             id="candle-supply-trend"
             title="Decayed Supply vs Cumulative Issuance"
-            subtitle=${html`<span class="mono wk-sub-id">events: ${ledger.recentEvents.length}</span>`}
+            subtitle=${html`<span className="mono wk-sub-id">events: ${ledger.recentEvents.length}</span>`}
             data=${chartData}
             series=${CANDLE_SERIES}
             height=${210}
             emptyLabel="발행/감쇠 추이 이벤트가 아직 없습니다."
           />
 
-          <section class="wk-section" aria-label="반감기 감쇠 정책">
-            <div class="wk-section-head">
-              <h3 class="wk-section-title">Half-Life Decay Policy</h3>
-              <span class=${`wk-badge ${ledger.policy.configuration === 'enabled' ? 'wk-badge--brass' : 'wk-badge--idle'}`}>
+          <section className="wk-section" aria-label="반감기 감쇠 정책">
+            <div className="wk-section-head">
+              <h3 className="wk-section-title">Half-Life Decay Policy</h3>
+              <span className=${`wk-badge ${ledger.policy.configuration === 'enabled' ? 'wk-badge--brass' : 'wk-badge--idle'}`}>
                 ${ledger.policy.configuration} · ${ledger.policy.pricingMode}
               </span>
             </div>
             ${ledger.policy.disabledReason && html`
-              <div class="wk-notice wk-notice--warn">비활성 사유: ${ledger.policy.disabledReason}</div>
+              <div className="wk-notice wk-notice--warn">비활성 사유: ${ledger.policy.disabledReason}</div>
             `}
-            <div class="wk-kv-grid">
-              <div class="wk-kv">
-                <span class="wk-kv-k">감쇠 모드</span>
-                <span class="wk-kv-v">${ledger.policy.halfLifeMode}</span>
+            <div className="wk-kv-grid">
+              <div className="wk-kv">
+                <span className="wk-kv-k">감쇠 모드</span>
+                <span className="wk-kv-v">${ledger.policy.halfLifeMode}</span>
               </div>
-              <div class="wk-kv">
-                <span class="wk-kv-k">반감기</span>
-                <span class="wk-kv-v tnum">
+              <div className="wk-kv">
+                <span className="wk-kv-k">반감기</span>
+                <span className="wk-kv-v tnum">
                   ${ledger.policy.halfLifeHours !== null
                     ? `${ledger.policy.halfLifeHours}h`
                     : ledger.policy.halfLifeSec !== null
@@ -352,13 +352,13 @@ export function CandleTab(props: WorkspaceViewProps) {
                       : '없음'}
                 </span>
               </div>
-              <div class="wk-kv">
-                <span class="wk-kv-k">잔존 비율 (Circulating / Issued)</span>
-                <span class="wk-kv-v tnum">${decayRatioPct === null ? '없음' : `${decayRatioPct}%`}</span>
+              <div className="wk-kv">
+                <span className="wk-kv-k">잔존 비율 (Circulating / Issued)</span>
+                <span className="wk-kv-v tnum">${decayRatioPct === null ? '없음' : `${decayRatioPct}%`}</span>
               </div>
             </div>
             <progress
-              class="wk-gauge"
+              className="wk-gauge"
               value=${decayRatioPct ?? 0}
               max="100"
               aria-label="유통 잔존 게이지"
@@ -366,9 +366,9 @@ export function CandleTab(props: WorkspaceViewProps) {
           </section>
         </div>
 
-        <section class="wk-section" aria-label="Keeper Candle 리더보드">
-          <div class="wk-section-head">
-            <h3 class="wk-section-title">Keeper Candle Leaderboard (<span class="tnum">${ledger.balances.length}</span>)</h3>
+        <section className="wk-section" aria-label="Keeper Candle 리더보드">
+          <div className="wk-section-head">
+            <h3 className="wk-section-title">Keeper Candle Leaderboard (<span className="tnum">${ledger.balances.length}</span>)</h3>
           </div>
           <${DataTable}
             data=${ledger.balances}
@@ -380,7 +380,7 @@ export function CandleTab(props: WorkspaceViewProps) {
         </section>
 
         <details
-          class="ap-disclosure"
+          className="ap-disclosure"
           data-testid="candle-diagnostics-disclosure"
           aria-label="지급 진단 및 보류 해제"
           open=${(
@@ -393,36 +393,36 @@ export function CandleTab(props: WorkspaceViewProps) {
             || Boolean(releaseFeedback)
           ) || undefined}
         >
-          <summary class="ap-disclosure-trigger">
+          <summary className="ap-disclosure-trigger">
             <span>Unattributed / Backlog-Fenced Diagnostics & Hold Release</span>
-            <span class="wk-sub-id tnum">
+            <span className="wk-sub-id tnum">
               Held ${ledger.diagnostics.heldWindowsCount} · Unattributed ${ledger.diagnostics.unattributedCount} ▸
             </span>
           </summary>
-          <div class="ap-disclosure-body">
-            <div class="wk-chips">
-              <span class="wk-badge wk-badge--warn tnum">Held Windows: ${ledger.diagnostics.heldWindowsCount}</span>
-              <span class="wk-badge wk-badge--err tnum">Unattributed: ${ledger.diagnostics.unattributedCount}</span>
-              <span class="wk-badge wk-badge--idle tnum">Backlog Fenced: ${ledger.diagnostics.backlogFencedCount}</span>
-              <span class="wk-badge wk-badge--idle tnum">0-Task Goals: ${ledger.diagnostics.zeroLinkedTasksGoals}</span>
+          <div className="ap-disclosure-body">
+            <div className="wk-chips">
+              <span className="wk-badge wk-badge--warn tnum">Held Windows: ${ledger.diagnostics.heldWindowsCount}</span>
+              <span className="wk-badge wk-badge--err tnum">Unattributed: ${ledger.diagnostics.unattributedCount}</span>
+              <span className="wk-badge wk-badge--idle tnum">Backlog Fenced: ${ledger.diagnostics.backlogFencedCount}</span>
+              <span className="wk-badge wk-badge--idle tnum">0-Task Goals: ${ledger.diagnostics.zeroLinkedTasksGoals}</span>
             </div>
 
             ${releaseFeedback && html`
-              <div class="wk-notice wk-notice--err" role="alert">
+              <div className="wk-notice wk-notice--err" role="alert">
                 ${releaseFeedback.message}
               </div>
             `}
 
             ${canInspectGoalCandle
               ? html`
-                  <div class="wk-row-wrap">
+                  <div className="wk-row-wrap">
                     <input
                       type="text"
-                      class="wk-input wk-flex-input"
+                      className="wk-input wk-flex-input"
                       placeholder="Goal ID로 지급 상태 조회…"
                       value=${inspectGoalId}
                       disabled=${releaseBusy !== null}
-                      onInput=${(e: Event) => {
+                      onInput=${(e: SyntheticEvent) => {
                         inspectAbortRef.current?.abort()
                         setInspectGoalId((e.target as HTMLInputElement).value)
                         setObservation(null)
@@ -433,7 +433,7 @@ export function CandleTab(props: WorkspaceViewProps) {
                     />
                     <button
                       type="button"
-                      class="btn-ghost"
+                      className="btn-ghost"
                       style=${{ minWidth: '112px' }}
                       disabled=${goalCandleLoading || releaseBusy !== null || !inspectGoalId.trim()}
                       onClick=${() => void inspectGoalCandle(inspectGoalId)}
@@ -443,12 +443,12 @@ export function CandleTab(props: WorkspaceViewProps) {
                   </div>
                 `
               : html`
-                  <div class="wk-notice wk-notice--info" data-testid="candle-goal-admin-locked" role="status">
+                  <div className="wk-notice wk-notice--info" data-testid="candle-goal-admin-locked" role="status">
                     Goal별 Candle 지급 진단 및 보류 해제는 관리자 세션 전용입니다.
                   </div>
                 `}
 
-            ${goalCandleError && html`<div class="wk-notice wk-notice--err" role="alert">${goalCandleError}</div>`}
+            ${goalCandleError && html`<div className="wk-notice wk-notice--err" role="alert">${goalCandleError}</div>`}
             ${currentObservation && html`
               <${StructuredPayloadView}
                 value=${currentObservation.data}
@@ -473,7 +473,7 @@ export function CandleTab(props: WorkspaceViewProps) {
                     <p>Goal <code>${currentObservation.goalId}</code> · Candle 지급 보류 중</p>
                     <button
                       type="button"
-                      class="wk-btn-warn"
+                      className="wk-btn-warn"
                       style=${{ minWidth: '108px' }}
                       disabled=${releaseBusy !== null}
                       onClick=${() => void handleReleaseHold(currentObservation, heldRequestId, heldVerificationId)}
@@ -483,34 +483,34 @@ export function CandleTab(props: WorkspaceViewProps) {
                   </${TargetLockedAction}>
                 `
               : html`
-                  <div class="wk-notice wk-notice--info" data-testid="candle-hold-admin-locked" role="status">
+                  <div className="wk-notice wk-notice--info" data-testid="candle-hold-admin-locked" role="status">
                     Candle 지급 보류 해제는 관리자 전용입니다.
                   </div>
                 `)}
 
             ${ledger.diagnostics.items.length === 0
-              ? html`<span class="dtable-absent">현재 진단 경고가 없습니다.</span>`
+              ? html`<span className="dtable-absent">현재 진단 경고가 없습니다.</span>`
               : html`
-                  <div class="wk-stack-2">
+                  <div className="wk-stack-2">
                     ${ledger.diagnostics.items.map((item) => html`
-                      <div key=${`${item.goalId}-${item.kind}-${item.atUnix}`} class="wk-diag-row">
-                        <div class="wk-diag-main">
-                          <div class="wk-diag-title">
-                            <span class=${`wk-badge ${item.kind === 'candidate_window_held' ? 'wk-badge--warn' : 'wk-badge--err'}`}>
+                      <div key=${`${item.goalId}-${item.kind}-${item.atUnix}`} className="wk-diag-row">
+                        <div className="wk-diag-main">
+                          <div className="wk-diag-title">
+                            <span className=${`wk-badge ${item.kind === 'candidate_window_held' ? 'wk-badge--warn' : 'wk-badge--err'}`}>
                               ${item.kind}
                             </span>
                             <strong>${item.title ?? item.goalId}</strong>
-                            <span class="mono wk-sub-id">${item.goalId}</span>
+                            <span className="mono wk-sub-id">${item.goalId}</span>
                           </div>
-                          <div class="wk-diag-hint">
+                          <div className="wk-diag-hint">
                             ${item.diagnosticHint || item.observation}
                           </div>
                         </div>
                         ${canInspectGoalCandle && html`
-                          <div class="wk-actions">
+                          <div className="wk-actions">
                             <button
                               type="button"
-                              class="btn-ghost"
+                              className="btn-ghost"
                               disabled=${releaseBusy !== null}
                               onClick=${() => {
                                 setInspectGoalId(item.goalId)

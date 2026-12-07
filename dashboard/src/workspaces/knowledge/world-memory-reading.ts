@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { useMemo, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import type { TimeWindow } from '../../core/time-window'
 import { currentUiLang } from '../../lib/copy'
 import { labelForWorldEdgeKind } from './memory-graph-model'
@@ -72,8 +72,8 @@ function latestFirst(a: Memory, b: Memory) {
 function RecordText({ event, heading }: { event: WorldMemoryChronicleEvent; heading: string }) {
   const when = event.timestampSec === null ? null : new Date(event.timestampSec * 1000)
   const statement = event.claimLabel ?? event.summary
-  return html`<div class="wm-reading-record">
-    <p class="wm-reading-meta">
+  return html`<div className="wm-reading-record">
+    <p className="wm-reading-meta">
       ${when ? html`<time dateTime=${when.toISOString()}>${recordDates[currentUiLang()].format(when)}</time>` : '시각 미상'}
       · ${event.relation ? labelForWorldEdgeKind(event.relation.kind) : WORLD_MEMORY_CHANGE_LABELS[event.kind]}
       ${event.authorKeeper && html` · ${event.authorKeeper}`}
@@ -125,57 +125,57 @@ export function WorldMemoryReading(props: {
     setPosition({ window: props.window, page: next })
     setExpanded(null)
   }
-  return html`<section class="kn-section wc-chronology wm-reading" aria-label="세계 기억 읽기">
-    <div class="wc-header">
-      <h3 class="wc-title">세계 기억</h3>
-      <button type="button" class="btn-ghost" onClick=${(e: MouseEvent) => props.onDive(e.currentTarget as HTMLButtonElement)}>Dive · 관계와 상세</button>
+  return html`<section className="kn-section wc-chronology wm-reading" aria-label="세계 기억 읽기">
+    <div className="wc-header">
+      <h3 className="wc-title">세계 기억</h3>
+      <button type="button" className="btn-ghost" onClick=${(e: ReactMouseEvent) => props.onDive(e.currentTarget as HTMLButtonElement)}>Dive · 관계와 상세</button>
     </div>
-    <div class="wc-controls">
-      <div class="kn-chips" role="group" aria-label="기억 정렬">
+    <div className="wc-controls">
+      <div className="kn-chips" role="group" aria-label="기억 정렬">
         ${LENSES.map(([id, label]) => html`
-          <button key=${id} type="button" class="kn-chip" aria-pressed=${lens === id}
+          <button key=${id} type="button" className="kn-chip" aria-pressed=${lens === id}
             onClick=${() => { setLens(id); setPage(0) }}>${label}</button>`)}
       </div>
       ${lens !== 'participants' && html`<${WorldMemoryPeriodPicker} window=${props.window} onWindowChange=${props.onWindowChange} />`}
     </div>
     ${lens !== 'participants' && status === 'ready' && html`<${WorldMemoryHistoryCoverage} coverage=${coverage} />`}
-    ${lens !== 'participants' && unresolvedRelations > 0 && html`<p class="wc-coverage">이 기간의 공개 관계 추가 ${unresolvedRelations}건은 연결된 기억의 원문을 확인할 수 없습니다.</p>`}
-    ${status !== 'ready' && html`<p class="wc-empty" role="status">${subject}${status === 'loading' ? '을 불러오는 중입니다.'
+    ${lens !== 'participants' && unresolvedRelations > 0 && html`<p className="wc-coverage">이 기간의 공개 관계 추가 ${unresolvedRelations}건은 연결된 기억의 원문을 확인할 수 없습니다.</p>`}
+    ${status !== 'ready' && html`<p className="wc-empty" role="status">${subject}${status === 'loading' ? '을 불러오는 중입니다.'
       : status === 'failed' ? '을 불러오지 못했습니다.' : '을 확인할 수 없습니다.'}</p>`}
     ${currentFallback && html`<h4>현재 공유된 기억 · 참여 키퍼순</h4>`}
-    ${status === 'ready' && (rows.length === 0 || currentFallback) && html`<p class="wc-empty" role="status">${lens === 'participants' ? '현재 조회된 공유 기억이 없습니다.'
+    ${status === 'ready' && (rows.length === 0 || currentFallback) && html`<p className="wc-empty" role="status">${lens === 'participants' ? '현재 조회된 공유 기억이 없습니다.'
         : partial ? '확인 가능한 변경 기록에서 이 조건에 맞는 기억을 찾지 못했습니다.'
         : lens === 'changed' ? '조회한 기간에 기억의 수정, 지지 변화, 철회 또는 공개 관계 추가가 없습니다.' : '조회한 기간의 기록에 공유 기억의 변화가 없습니다.'}</p>`}
-    ${rows.length > 0 && html`<ol class="wm-reading-list">
+    ${rows.length > 0 && html`<ol className="wm-reading-list">
         ${rows.slice(start, start + PAGE_SIZE).map(row => {
           const event = ranking === 'changed' ? row.changes.find(isRevision) : row.changes[0]
           const heading = (ranking === 'participants' || event?.kind === 'edge_added' ? row.claim?.claim : event?.claimLabel)
             || row.claim?.claim || event?.summary || '기억 본문 미기록'
           return html`<li key=${row.key}>
             <h4>${heading}</h4>
-            ${ranking === 'participants' ? html`<p class="wm-reading-meta">${row.participants.length
+            ${ranking === 'participants' ? html`<p className="wm-reading-meta">${row.participants.length
               ? '현재 참여 ' + row.participants.length + '명 · ' + row.participants.join(', ') : '참여 키퍼 미기록'}</p>`
               : event && html`<${RecordText} event=${event} heading=${heading} />`}
-            ${ranking === 'changed' && html`<p class="wm-reading-meta">이 기간에 기록된 변화 ${row.revisions}건</p>`}
-            <div class="wm-reading-actions">
-              ${event && ranking !== 'participants' && html`<button type="button" class="wc-link"
-                onClick=${(e: MouseEvent) => props.onDive(e.currentTarget as HTMLButtonElement, undefined, event)}>변경 원문</button>`}
-              ${row.changes.length > 0 && (ranking === 'participants' || row.changes.length > 1) && html`<button type="button" class="wc-link"
+            ${ranking === 'changed' && html`<p className="wm-reading-meta">이 기간에 기록된 변화 ${row.revisions}건</p>`}
+            <div className="wm-reading-actions">
+              ${event && ranking !== 'participants' && html`<button type="button" className="wc-link"
+                onClick=${(e: ReactMouseEvent) => props.onDive(e.currentTarget as HTMLButtonElement, undefined, event)}>변경 원문</button>`}
+              ${row.changes.length > 0 && (ranking === 'participants' || row.changes.length > 1) && html`<button type="button" className="wc-link"
                 aria-expanded=${expanded === row.key} onClick=${() => setExpanded(expanded === row.key ? null : row.key)}>
                 ${props.window} 기록 ${row.changes.length}건</button>`}
-              ${row.claim && html`<button type="button" class="wc-link"
-                onClick=${(e: MouseEvent) => props.onDive(e.currentTarget as HTMLButtonElement, row.claim, ranking === 'participants' ? undefined : event)}>이 기억의 관계</button>`}
+              ${row.claim && html`<button type="button" className="wc-link"
+                onClick=${(e: ReactMouseEvent) => props.onDive(e.currentTarget as HTMLButtonElement, row.claim, ranking === 'participants' ? undefined : event)}>이 기억의 관계</button>`}
             </div>
-            ${expanded === row.key && html`<ol class="wm-reading-history">
+            ${expanded === row.key && html`<ol className="wm-reading-history">
               ${row.changes.filter(change => ranking === 'participants' || change !== event).map(change => html`<li key=${change.key}>
                 <${RecordText} event=${change} heading="" />
-                <button type="button" class="wc-link" onClick=${(e: MouseEvent) =>
+                <button type="button" className="wc-link" onClick=${(e: ReactMouseEvent) =>
                   props.onDive(e.currentTarget as HTMLButtonElement, undefined, change)}>변경 원문</button></li>`)}
             </ol>`}
           </li>`
         })}
       </ol>`}
-    ${pages > 1 && html`<div class="wc-pagination" role="group" aria-label="기억 목록 페이지">
+    ${pages > 1 && html`<div className="wc-pagination" role="group" aria-label="기억 목록 페이지">
       <span>${start + 1}–${Math.min(start + PAGE_SIZE, rows.length)} / ${rows.length}</span>
       <button type="button" disabled=${page === 0} onClick=${() => setPage(page - 1)}>이전</button>
       <button type="button" disabled=${page + 1 >= pages} onClick=${() => setPage(page + 1)}>다음</button>

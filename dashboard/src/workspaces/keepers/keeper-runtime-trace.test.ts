@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
+import { html } from '../../lib/html'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { currentSessionEpoch } from '../../core/auth'
 import { KeeperRuntimeTrace } from './keeper-runtime-trace'

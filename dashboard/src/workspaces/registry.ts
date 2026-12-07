@@ -7,7 +7,8 @@
  *   bounded to the shell + vendor runtime.
  */
 
-import { lazy } from 'preact/compat'
+import { lazy } from '../lib/html'
+import { whenLoadFailureShown } from '../lib/lazy-component'
 import { preloadWorkSubroute } from './work/subroutes'
 import type {
   WorkspaceComponent,
@@ -155,8 +156,14 @@ export function getWorkspaceComponent(id: WorkspaceId): WorkspaceComponent {
       try {
         return await loadWorkspaceOnce(id)
       } catch (error) {
-        if (lazyCache.get(id) === component) lazyCache.delete(id)
-        throw new WorkspaceLoadError(error)
+        const failure = new WorkspaceLoadError(error)
+        // The failed entry is dropped once an error boundary shows the failure,
+        // not here: React renders once more after an error, and that render
+        // would find no entry, make a new one and load again.
+        whenLoadFailureShown(failure, () => {
+          if (lazyCache.get(id) === component) lazyCache.delete(id)
+        })
+        throw failure
       }
     }) as unknown as WorkspaceComponent
     cached = component

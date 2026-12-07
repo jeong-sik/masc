@@ -3,12 +3,20 @@ import { keeperGroupLabel } from '../../lib/keeper-group'
  * Left 260px Virtualized Keeper Roster + `+ Create Keeper` (`target=keeper_create`) Schema Drawer.
  */
 
-import { html } from 'htm/preact'
-import { Fragment, type ComponentChildren } from 'preact'
-import { lazy, Suspense } from 'preact/compat'
+import { html, lazy } from '../../lib/html'
+import {
+  Fragment,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from 'react'
 import { isWaitingUnavailable } from './turn-context'
 import { KeeperTurnElapsed } from './turn-elapsed'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { authSession, canAccessAdmin } from '../../core/auth'
 import { useLateRead } from '../../core/late-read'
 import { formatObserved, type Observed } from '../../core/resource-cache'
@@ -45,9 +53,9 @@ const LazyCreateKeeperModal = lazy(async () => ({
   default: (await import('./create-keeper-modal')).CreateKeeperModal,
 }))
 export interface KeeperRosterProps {
-  readonly scopeSlot?: ComponentChildren
+  readonly scopeSlot?: ReactNode
   /** Drawn under the list, inside the roster. */
-  readonly footerSlot?: ComponentChildren
+  readonly footerSlot?: ReactNode
   readonly roster: Observed<readonly KeeperRosterItem[]>
   readonly turnsObservation: KeeperTurnsObservation | null
   /** What each Keeper's turn has sent since the turns snapshot. A row lays it
@@ -146,16 +154,16 @@ export function KeeperRoster(props: KeeperRosterProps) {
 
   return html`
     <${Fragment}>
-    <aside class="kp-roster" aria-label="Keeper 로스터" tabIndex="-1">
-      <div class="kp-roster-head">
+    <aside className="kp-roster" aria-label="Keeper 로스터" tabIndex="-1">
+      <div className="kp-roster-head">
         ${props.scopeSlot}
-        <div class="kp-roster-top">
-          <h2 class="kp-roster-title">
-            <span class="kp-roster-title-text" title=${`Keepers (${items.length})`}>
-              Keepers (<span class="tnum">${items.length}</span>)
+        <div className="kp-roster-top">
+          <h2 className="kp-roster-title">
+            <span className="kp-roster-title-text" title=${`Keepers (${items.length})`}>
+              Keepers (<span className="tnum">${items.length}</span>)
             </span>
             ${lateHint !== null && html`
-              <span class="kp-roster-late" title=${lateHint}>
+              <span className="kp-roster-late" title=${lateHint}>
                 <${InlineSpinner} size="sm" tone="muted" ariaLabel=${lateHint} testId="keeper-roster-late" />
               </span>
             `}
@@ -164,7 +172,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
             <button
               ref=${createButtonRef}
               type="button"
-              class="btn-primary"
+              className="btn-primary"
               onClick=${() => setCreateOpen(true)}
             >
               + Create Keeper
@@ -174,17 +182,17 @@ export function KeeperRoster(props: KeeperRosterProps) {
 
         <input
           type="search"
-          class="kp-input"
+          className="kp-input"
           placeholder="Keeper, 회사, 런타임 검색…"
           aria-label="Keeper 검색"
           value=${query}
-          onInput=${(e: Event) => setQuery((e.currentTarget as HTMLInputElement).value)}
+          onInput=${(e: SyntheticEvent) => setQuery((e.currentTarget as HTMLInputElement).value)}
         />
 
-        <div class="kp-modes" role="group" aria-label="로스터 정렬 모드">
+        <div className="kp-modes" role="group" aria-label="로스터 정렬 모드">
           <button
             type="button"
-            class="kp-mode-btn"
+            className="kp-mode-btn"
             aria-pressed=${mode === 'companies' ? 'true' : 'false'}
             onClick=${() => setMode('companies')}
           >
@@ -192,7 +200,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
           </button>
           <button
             type="button"
-            class="kp-mode-btn"
+            className="kp-mode-btn"
             aria-pressed=${mode === 'attention' ? 'true' : 'false'}
             onClick=${() => setMode('attention')}
           >
@@ -200,7 +208,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
           </button>
           <button
             type="button"
-            class="kp-mode-btn"
+            className="kp-mode-btn"
             aria-pressed=${mode === 'wall24h' ? 'true' : 'false'}
             onClick=${() => setMode('wall24h')}
           >
@@ -210,12 +218,12 @@ export function KeeperRoster(props: KeeperRosterProps) {
       </div>
 
       ${props.roster.kind === 'value' && props.roster.refreshError && html`
-        <div class="kp-notice" role="status">마지막 목록 · 갱신 실패: ${props.roster.refreshError.message}</div>
+        <div className="kp-notice" role="status">마지막 목록 · 갱신 실패: ${props.roster.refreshError.message}</div>
       `}
       ${props.roster.kind === 'loading'
-        ? html`<div class="kp-empty">로스터 불러오는 중…</div>`
+        ? html`<div className="kp-empty">로스터 불러오는 중…</div>`
         : props.roster.kind === 'failed'
-          ? html`<div class="ap-error" role="alert">${props.roster.error.message}</div>`
+          ? html`<div className="ap-error" role="alert">${props.roster.error.message}</div>`
           : html`
               <${VirtualList}
                 className="kp-roster-list"
@@ -225,7 +233,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
                 ariaLabel="Keeper 목록"
                 keyboardNavigation=${true}
                 getItemKey=${getRosterKey}
-                empty=${html`<div class="kp-empty">일치하는 Keeper 없음</div>`}
+                empty=${html`<div className="kp-empty">일치하는 Keeper 없음</div>`}
                 renderItem=${(listed: KeeperRosterItem) => {
                   const k = withObservedTurn(listed, props.turnPreviews?.get(listed.name))
                   const declaration = k.declaration ?? null
@@ -265,7 +273,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
                   // out in the room that is left: inside the turn's line it would be
                   // a part that pushes words that do not fit beside it off the line.
                   const elapsed = turnsObservation && k.active_turn && k.active_turn.started_at_unix > 0
-                    ? html`<span class="kp-roster-sub kp-roster-elapsed" data-roster-elapsed><${KeeperTurnElapsed}
+                    ? html`<span className="kp-roster-sub kp-roster-elapsed" data-roster-elapsed><${KeeperTurnElapsed}
                         startedAt=${k.active_turn.started_at_unix * 1000}
                         observedAt=${turnsObservation.observedAt}
                         live=${turnsObservation.live}
@@ -291,13 +299,13 @@ export function KeeperRoster(props: KeeperRosterProps) {
                   return html`
                     <button
                       type="button"
-                      class="kp-roster-row"
+                      className="kp-roster-row"
                       data-keeper=${k.name}
                       data-selected=${selected ? 'true' : 'false'}
                       aria-current=${selected ? 'true' : undefined}
                       onClick=${() => props.onSelectKeeper(k.name)}
                     >
-                      <span class="kp-roster-avatar">
+                      <span className="kp-roster-avatar">
                         <${KeeperBadge}
                           id=${k.name}
                           size="md"
@@ -305,47 +313,47 @@ export function KeeperRoster(props: KeeperRosterProps) {
                           portrait=${true}
                           beat=${k.active_turn !== null}
                         />
-                        <span class="kp-status-dot" data-tone=${healthDotTone(k)} />
+                        <span className="kp-status-dot" data-tone=${healthDotTone(k)} />
                       </span>
-                      <span class="kp-roster-text">
-                        <span class="kp-roster-line">
-                          <span class="kp-roster-name" title=${k.name}>${k.name}</span>
+                      <span className="kp-roster-text">
+                        <span className="kp-roster-line">
+                          <span className="kp-roster-name" title=${k.name}>${k.name}</span>
                           ${declaration === null && html`
-                            <span class="kp-pill" data-ctx="true" data-tone=${contextPillTone(ctxObs)} title=${ctxDetail.tooltip}>
+                            <span className="kp-pill" data-ctx="true" data-tone=${contextPillTone(ctxObs)} title=${ctxDetail.tooltip}>
                               Ctx ${ctxLabel}
                             </span>
                           `}
                         </span>
-                        <span class="kp-roster-line">
-                          <span class="kp-roster-state" data-in-turn=${doing !== null ? 'true' : undefined}>
+                        <span className="kp-roster-line">
+                          <span className="kp-roster-state" data-in-turn=${doing !== null ? 'true' : undefined}>
                             ${elapsed}
                             ${doing === null
-                              ? html`<span class="kp-roster-sub" data-roster-state title=${subLine}>${subLine}</span>`
+                              ? html`<span className="kp-roster-sub" data-roster-state title=${subLine}>${subLine}</span>`
                               : html`
                                   <span
-                                    class="kp-roster-sub kp-roster-turn"
+                                    className="kp-roster-sub kp-roster-turn"
                                     data-roster-state
                                     data-waiting-unread=${waitingUnread ? 'true' : undefined}
                                     title=${subLine}
                                   >
-                                    ${waitingUnread && html`<span class="kp-roster-waiting-unread" title=${waitingUnreadTitle}>${`${WAITING_UNREAD_MARKER} · `}</span>`}
+                                    ${waitingUnread && html`<span className="kp-roster-waiting-unread" title=${waitingUnreadTitle}>${`${WAITING_UNREAD_MARKER} · `}</span>`}
                                     ${doing.kind === 'words'
-                                      ? html`<span class="kp-roster-words">${doing.words}</span>`
+                                      ? html`<span className="kp-roster-words">${doing.words}</span>`
                                       : (([front, keptEnd]) => html`
                                           <span
-                                            class="kp-roster-tool"
+                                            className="kp-roster-tool"
                                             style=${{ flexBasis: waitingUnread ? (doing.otherCalls > 0 ? '6ch' : '0') : TOOL_NAME_LEAST_ROOM }}
                                           >
-                                            <span class="kp-roster-tool-front">${front}</span>
+                                            <span className="kp-roster-tool-front">${front}</span>
                                             ${keptEnd !== '' && html`<span>${keptEnd}</span>`}
                                           </span>
                                           ${doing.otherCalls > 0 && html`<span>${` ${otherCallsLabel(doing.otherCalls)}`}</span>`}
                                         `)(frontAndKeptEnd(doing.name))}
-                                    ${waitingCount !== null && html`<span class="kp-roster-waiting">${` · ${waitingCount}`}</span>`}
+                                    ${waitingCount !== null && html`<span className="kp-roster-waiting">${` · ${waitingCount}`}</span>`}
                                   </span>
                                 `}
                           </span>
-                          <span class="kp-roster-sub kp-roster-side" title=${rightSub}>${rightSub}</span>
+                          <span className="kp-roster-sub kp-roster-side" title=${rightSub}>${rightSub}</span>
                         </span>
                       </span>
                     </button>

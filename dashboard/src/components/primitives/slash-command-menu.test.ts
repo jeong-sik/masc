@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render } from 'preact'
-import { html } from 'htm/preact'
+import { render } from '@testing-library/react'
+import { html } from '../../lib/html'
 import { extractCommandTrigger } from './command-search'
 import { SlashCommandMenu, type SlashCommandItem } from './slash-command-menu'
 
@@ -33,7 +33,7 @@ describe('SlashCommandMenu', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
   })
 
@@ -59,7 +59,7 @@ describe('SlashCommandMenu', () => {
   it('renders nothing when closed', () => {
     render(
       html`<${SlashCommandMenu} items=${items} query="" open=${false} activeIndex=${0} ariaLabel="Commands" />`,
-      container,
+      { container },
     )
     expect(container.querySelector('[role="listbox"]')).toBeNull()
   })
@@ -78,7 +78,7 @@ describe('SlashCommandMenu', () => {
         onSelect=${onSelect}
         ariaLabel="Slash commands"
       />`,
-      container,
+      { container },
     )
 
     const listbox = container.querySelector('[role="listbox"]')!
@@ -102,7 +102,7 @@ describe('SlashCommandMenu', () => {
         activeIndex=${0}
         ariaLabel="Slash commands"
       />`,
-      container,
+      { container },
     )
     expect(container.querySelector('[data-feedback-kind="empty"]')).not.toBeNull()
   })

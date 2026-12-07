@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { render } from 'preact'
-import { html } from 'htm/preact'
+import { render } from '@testing-library/react'
+import { html } from '../../lib/html'
 import {
   InlineSpinner,
   inlineSpinnerClasses,
@@ -65,12 +65,12 @@ describe('InlineSpinner component', () => {
     document.body.appendChild(container)
   })
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     document.body.removeChild(container)
   })
 
   it('renders a span with data-inline-spinner + annotation attributes', () => {
-    render(html`<${InlineSpinner} />`, container)
+    render(html`<${InlineSpinner} />`, { container })
     const el = container.querySelector('[data-inline-spinner]') as HTMLElement
     expect(el.tagName).toBe('SPAN')
     expect(el.getAttribute('data-inline-spinner-size')).toBe('sm')
@@ -80,7 +80,7 @@ describe('InlineSpinner component', () => {
   })
 
   it('size + tone reflect in data attributes', () => {
-    render(html`<${InlineSpinner} size="md" tone="muted" />`, container)
+    render(html`<${InlineSpinner} size="md" tone="muted" />`, { container })
     const el = container.querySelector('[data-inline-spinner]') as HTMLElement
     expect(el.getAttribute('data-inline-spinner-size')).toBe('md')
     expect(el.getAttribute('data-inline-spinner-tone')).toBe('muted')
@@ -91,14 +91,14 @@ describe('InlineSpinner component', () => {
     // text label (\"loading...\"). Announcing role=\"status\" here AND the
     // surrounding text is duplicative; operators rarely need the
     // spinner itself read out loud.
-    render(html`<${InlineSpinner} />`, container)
+    render(html`<${InlineSpinner} />`, { container })
     const el = container.querySelector('[data-inline-spinner]') as HTMLElement
     expect(el.getAttribute('aria-hidden')).toBe('true')
     expect(el.getAttribute('role')).toBeNull()
   })
 
   it('blank ariaLabel stays decorative', () => {
-    render(html`<${InlineSpinner} ariaLabel="   " />`, container)
+    render(html`<${InlineSpinner} ariaLabel="   " />`, { container })
     const el = container.querySelector('[data-inline-spinner]') as HTMLElement
     expect(el.getAttribute('aria-hidden')).toBe('true')
     expect(el.getAttribute('role')).toBeNull()
@@ -109,7 +109,7 @@ describe('InlineSpinner component', () => {
   it('ariaLabel promotes to semantic: role="status" + no aria-hidden', () => {
     render(
       html`<${InlineSpinner} ariaLabel="  Loading tool metrics  " />`,
-      container,
+      { container },
     )
     const el = container.querySelector('[data-inline-spinner]')!
     expect(el.getAttribute('role')).toBe('status')
@@ -121,7 +121,7 @@ describe('InlineSpinner component', () => {
   it('testId renders as data-testid', () => {
     render(
       html`<${InlineSpinner} class="mr-2" testId="refresh-spinner" />`,
-      container,
+      { container },
     )
     const el = container.querySelector('[data-testid="refresh-spinner"]')!
     expect(el).toBeTruthy()

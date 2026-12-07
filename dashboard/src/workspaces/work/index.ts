@@ -4,9 +4,8 @@
  * L1 subroutes: `goals | tasks | inbox | candle`.
  */
 
-import { html } from 'htm/preact'
-import { Suspense } from 'preact/compat'
-import { useMemo } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { Suspense, useMemo } from 'react'
 import './work.css'
 import { sessionEpoch } from '../../core/auth'
 import { observerConnected } from '../../core/observer'
@@ -48,8 +47,8 @@ export function WorkWorkspace(props: WorkspaceViewProps) {
   useWorkTaskSources(readsOwnedByWorkspace)
 
   return html`
-    <section class="wk-root" aria-label="Work workspace">
-      <div class="wk-body">
+    <section className="wk-root" aria-label="Work workspace">
+      <div className="wk-body">
         ${activeTab === 'goals' ? html`<${GoalsTab} key=${epoch} ...${props} />` : html`
           <${Suspense} fallback=${null}>
             ${activeTab === 'tasks' && html`<${workTabs.tasks.Component} ...${props} readsOwnedByWorkspace=${readsOwnedByWorkspace} />`}

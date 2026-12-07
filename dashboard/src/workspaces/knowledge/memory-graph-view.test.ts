@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 
-import { html } from 'htm/preact'
-import { render } from 'preact'
-import { act } from 'preact/test-utils'
+import { html } from '../../lib/html'
+import { render, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { layoutMemoryDependencies } from './memory-dependency-layout'
 import {
@@ -77,7 +76,7 @@ describe('MemoryGraphView', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
   })
 
@@ -98,7 +97,7 @@ describe('MemoryGraphView', () => {
     const chronologyPane = html`<p>Time record</p>`
     const mount = (claimId: string, prewarmWorldBundles: () => void) => render(html`
       <${MemoryGraphView} primaryLayout=${layout(claimId)} chronologyPane=${chronologyPane}
-        prewarmWorldBundles=${prewarmWorldBundles} />`, container)
+        prewarmWorldBundles=${prewarmWorldBundles} />`, { container })
     const runNextIdle = () => {
       const [id, run] = [...pending.entries()][0]!
       pending.delete(id)
@@ -124,7 +123,7 @@ describe('MemoryGraphView', () => {
       act(() => graphTab.click())
       expect(container.querySelector('[data-testid="mg-svg-canvas"]')).not.toBeNull()
     } finally {
-      render(null, container)
+      render(null, { container })
       vi.unstubAllGlobals()
     }
   })
@@ -145,7 +144,7 @@ describe('MemoryGraphView', () => {
     const chronologyPane = html`<p>Time record</p>`
     const mount = (focusRequest: { rawId: string; seq: number } | null, snapshot = layout) => render(html`
       <${MemoryGraphView} primaryLayout=${snapshot} defaultTab="categories"
-        chronologyPane=${chronologyPane} focusRequest=${focusRequest} />`, container)
+        chronologyPane=${chronologyPane} focusRequest=${focusRequest} />`, { container })
     const tab = (name: string) => container.querySelector<HTMLButtonElement>(`[data-testid="mg-tab-${name}"]`)!
     const canvas = () => container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')!
     const camera = () => canvas().querySelector('g[transform]')?.getAttribute('transform')
@@ -183,7 +182,7 @@ describe('MemoryGraphView', () => {
     const empty = buildWorldRelationGraphLayout({ claims: [], edges: [], activeConflicts: [] })
     const mount = (layout: typeof populated) => render(html`
       <${MemoryGraphView} primaryLayout=${layout} defaultTab="categories"
-        chronologyPane=${html`<p>Recorded time</p>`} />`, container)
+        chronologyPane=${html`<p>Recorded time</p>`} />`, { container })
     const canvas = () => container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')
     const mapTab = () => container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-categories"]')!
 
@@ -226,7 +225,7 @@ describe('MemoryGraphView', () => {
     const onChange = vi.fn()
     const mount = (claimId: string, snapshot = layout) => render(html`
       <${MemoryGraphView} primaryLayout=${snapshot} defaultTab="tree"
-        worldSelection=${{ claimId, onChange, onReveal: vi.fn() }} />`, container)
+        worldSelection=${{ claimId, onChange, onReveal: vi.fn() }} />`, { container })
     const lane = (name: string) => container.querySelector(`[data-testid="mg-inspector"] section[aria-label="${name}"]`)!
     const relation = (scope: Element, id: string) => [...scope.querySelectorAll<HTMLButtonElement>('.mg-relation')]
       .find((button) => button.textContent?.includes(`Claim ${id}`))
@@ -303,7 +302,7 @@ describe('MemoryGraphView', () => {
     const onReveal = vi.fn()
     const mount = (claimId: string | null, snapshot = layout) => {
       render(html`<${MemoryGraphView} primaryLayout=${snapshot} defaultTab="tree"
-        worldSelection=${{ claimId, onChange, onReveal }} />`, container)
+        worldSelection=${{ claimId, onChange, onReveal }} />`, { container })
     }
     const button = (region: Element, text: string) => {
       const control = [...region.querySelectorAll<HTMLButtonElement>('button')]
@@ -423,7 +422,7 @@ describe('MemoryGraphView', () => {
           onSelectForRetract=${onSelectForRetract}
         />
       `,
-      container,
+      { container },
     )
 
     expect(container.querySelector('[data-testid="mg-svg-canvas"]')).not.toBeNull()
@@ -495,7 +494,7 @@ describe('MemoryGraphView', () => {
           focusRequest=${{ rawId: 'sha256:2222bbbb', seq: 1 }}
         />
       `,
-      container,
+      { container },
     )
 
     // Focus request switches back to categories tab and opens inspector for requested fact
@@ -520,7 +519,7 @@ describe('MemoryGraphView', () => {
           focusRequest=${{ rawId: 'sha256:2222bbbb', seq: 2 }}
         />
       `,
-      container,
+      { container },
     )
     await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain('sha256:2222bbbb'))
   })
@@ -562,7 +561,7 @@ describe('MemoryGraphView', () => {
       const camera = /^translate\(([^,]+), [^)]+\) scale\(([^)]+)\)$/.exec(transform)
       return Number(camera?.[1]) + graphX * Number(camera?.[2])
     }
-    render(html`<${MemoryGraphView} primaryLayout=${initialLayout} focusRequest=${focusRequest} />`, container)
+    render(html`<${MemoryGraphView} primaryLayout=${initialLayout} focusRequest=${focusRequest} />`, { container })
     const viewBox = container.querySelector('[data-testid="mg-svg-canvas"]')?.getAttribute('viewBox')
     const viewportCenterX = Number(viewBox?.split(' ')[2]) / 2
     await vi.waitFor(() => {
@@ -570,7 +569,7 @@ describe('MemoryGraphView', () => {
       expect(screenX(beforeRoot.x + beforeRoot.w / 2)).toBeCloseTo(viewportCenterX)
     })
 
-    render(html`<${MemoryGraphView} primaryLayout=${filteredLayout} focusRequest=${focusRequest} />`, container)
+    render(html`<${MemoryGraphView} primaryLayout=${filteredLayout} focusRequest=${focusRequest} />`, { container })
     await vi.waitFor(() => {
       expect(selectedNode()?.getAttribute('aria-label')).toContain('Shared foundation')
       expect(screenX(afterRoot.x + afterRoot.w / 2)).toBeCloseTo(viewportCenterX)
@@ -597,7 +596,7 @@ describe('MemoryGraphView', () => {
     const clientWidth = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1600)
     const clientHeight = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(460)
     try {
-      render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} focusRequest=${{ rawId: 'last', seq: 1 }} />`, container)
+      render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} focusRequest=${{ rawId: 'last', seq: 1 }} />`, { container })
 
       // Keep both endpoint cards on screen so the label can only be hidden by the middle card.
       await vi.waitFor(() => {
@@ -627,7 +626,7 @@ describe('MemoryGraphView', () => {
       activeConflicts: [],
     })
     const worldParticipants = new Map([['wf-1-0', new Set(['atlas', 'support'])]])
-    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} worldParticipants=${worldParticipants} />`, container)
+    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} worldParticipants=${worldParticipants} />`, { container })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-atlas-overview"]')).not.toBeNull())
     const toolbar = [...container.querySelectorAll<HTMLButtonElement>('button')]
     const openDirectory = toolbar.find(({ textContent }) => textContent?.trim() === '묶음 목록')!
@@ -683,7 +682,7 @@ describe('MemoryGraphView', () => {
     })
     const canvas = () => container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')
     const searchbox = () => container.querySelector<HTMLInputElement>('input[type="search"]')
-    const show = () => render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, container)
+    const show = () => render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, { container })
 
     try {
       show()
@@ -696,7 +695,7 @@ describe('MemoryGraphView', () => {
       expect(document.activeElement).toBe(focusedMap)
       expect(searchbox()).toBeNull()
 
-      render(null, container)
+      render(null, { container })
       show()
       await vi.waitFor(() => expect(searchbox()).not.toBeNull())
       const focusedSearch = searchbox()!
@@ -739,7 +738,7 @@ describe('MemoryGraphView', () => {
       disconnect() {}
     })
     try {
-      render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, container)
+      render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, { container })
       const button = (text: string) => [...container.querySelectorAll<HTMLButtonElement>('button')]
         .find((candidate) => candidate.textContent?.trim() === text)!
       const canvas = () => container.querySelector('[data-testid="mg-svg-canvas"]')
@@ -759,7 +758,7 @@ describe('MemoryGraphView', () => {
       })
 
       render(html`<${MemoryGraphView} primaryLayout=${primaryLayout}
-        focusRequest=${{ rawId: 'third', seq: 1 }} />`, container)
+        focusRequest=${{ rawId: 'third', seq: 1 }} />`, { container })
       const pose = () => canvas()?.querySelector(':scope > g')?.getAttribute('transform')
       await vi.waitFor(() => expect(canvas()?.querySelector('[data-testid="mg-node"][aria-pressed="true"]')
         ?.getAttribute('aria-label')).toContain('third'))
@@ -790,7 +789,7 @@ describe('MemoryGraphView', () => {
       edges: [],
       activeConflicts: [],
     })
-    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, container)
+    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, { container })
     const canvas = container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')!
     act(() => {
       for (let step = 0; step < 2; step++)
@@ -828,7 +827,7 @@ describe('MemoryGraphView', () => {
       edges: [],
       activeConflicts: [],
     })
-    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, container)
+    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, { container })
     const canvas = container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')!
     const territory = canvas.querySelector('.mg-atlas-territory-hitbox')!
     const setPointerCapture = vi.fn()
@@ -864,7 +863,7 @@ describe('MemoryGraphView', () => {
       edges: [],
       activeConflicts: [],
     })
-    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, container)
+    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, { container })
     const canvas = container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')!
     const node = canvas.querySelector('[data-testid="mg-node"]')!
     const capture = vi.fn()
@@ -941,7 +940,7 @@ describe('MemoryGraphView', () => {
           onSelectForRetract=${onSelectForRetract}
         />
       `,
-      container,
+      { container },
     )
 
     // Primary Category graph is NOT time-filtered -> brush banner MUST NOT appear
@@ -980,7 +979,7 @@ describe('MemoryGraphView', () => {
           brushRange=${brushRange}
         />
       `,
-      container,
+      { container },
     )
     expect(container.querySelector('[data-testid="mg-brush-banner"]')).toBeNull()
   })
@@ -1019,7 +1018,7 @@ describe('MemoryGraphView', () => {
       revision: 48,
       facts: FACTS,
     })
-    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, container)
+    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, { container })
 
     const searchInput = container.querySelector<HTMLInputElement>('[data-testid="mg-node-search"]')!
     expect(searchInput).not.toBeNull()
@@ -1047,7 +1046,7 @@ describe('MemoryGraphView', () => {
     await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-search-count"]')?.textContent?.trim()).toBe('1건'))
     render(
       html`<${MemoryGraphView} primaryLayout=${primaryLayout} focusRequest=${{ rawId: 'sha256:1111aaaa', seq: 7 }} />`,
-      container,
+      { container },
     )
     await vi.waitFor(() => {
       expect(searchInput.value).toBe('')
@@ -1074,7 +1073,7 @@ describe('MemoryGraphView', () => {
     })
     const focus = { rawId: root, seq: 1 }
     render(html`<${MemoryGraphView} primaryLayout=${layout} defaultTab="categories" focusRequest=${focus}
-      chronologyPane=${html`<p>Chronology</p>`} />`, container)
+      chronologyPane=${html`<p>Chronology</p>`} />`, { container })
     const trigger = await vi.waitFor(() => {
       const button = container.querySelector<HTMLButtonElement>('.mg-atlas-offscreen-trigger')
       expect(button).not.toBeNull()
@@ -1107,7 +1106,7 @@ describe('MemoryGraphView', () => {
       revision: 48,
       facts: FACTS,
     })
-    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, container)
+    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, { container })
 
     const stage = container.querySelector<HTMLDivElement>('.mg-stage-wrap')!
     expect(stage).not.toBeNull()

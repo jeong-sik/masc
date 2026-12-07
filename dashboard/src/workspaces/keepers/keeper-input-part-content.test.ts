@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { fireEvent, render, waitFor, within } from '@testing-library/preact'
+import { html } from '../../lib/html'
+import { fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AutomaticMemoryDigest, AutomaticWorldRecall, ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import { KeeperInputPartContent } from './keeper-input-part-content'

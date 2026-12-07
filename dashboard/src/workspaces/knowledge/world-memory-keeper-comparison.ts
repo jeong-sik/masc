@@ -1,6 +1,6 @@
 import './world-memory-keeper-comparison.css'
-import { html } from 'htm/preact'
-import { useMemo, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useMemo, useState, type SyntheticEvent } from 'react'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { labelForWorldEdgeKind, type WorldMemoryEdge } from './memory-graph-model'
 import { asNonEmptyString, type WorldClaimRow } from './types'
@@ -46,21 +46,21 @@ function ClaimCard({ claim, pair, selectedClaimId, onOpenClaim }: {
   const proposers = new Set(proposals.map((proposal) => asNonEmptyString(proposal.keeperId)))
   const contributors = new Set(claim.supportingKeepers.map(asNonEmptyString))
   return html`
-    <button type="button" class="wk-comparison-claim" aria-current=${claim.claimId === selectedClaimId ? 'true' : undefined}
+    <button type="button" className="wk-comparison-claim" aria-current=${claim.claimId === selectedClaimId ? 'true' : undefined}
       onClick=${() => onOpenClaim(claim.claimId)}>
-      <span class="wk-comparison-claim-category">${claim.category ?? 'fact'}</span>
+      <span className="wk-comparison-claim-category">${claim.category ?? 'fact'}</span>
       <strong>${claim.claim}</strong>
-      <span class="wk-comparison-roles">
+      <span className="wk-comparison-roles">
         ${pair.map((keeper) => {
           const proposed = proposers.has(keeper)
           if (!proposed && !contributors.has(keeper)) return null
-          return html`<span key=${keeper} class="wk-comparison-role">
+          return html`<span key=${keeper} className="wk-comparison-role">
             <${KeeperBadge} id=${keeper} size="sm" />
             <span>${proposed ? '제안' : '기여'}</span>
           </span>`
         })}
       </span>
-      <span class="wk-comparison-open">지도에서 원본 보기 <span aria-hidden="true">↗</span></span>
+      <span className="wk-comparison-open">지도에서 원본 보기 <span aria-hidden="true">↗</span></span>
     </button>
   `
 }
@@ -79,17 +79,17 @@ function ClaimRelation({ record, claims, pair, selectedClaimId, onOpenClaim, onO
   const kind = directed ? record.relation : 'contradicts'
   const seq = record.createdSeq
   return html`
-    <li class=${`wk-comparison-record wk-comparison-record--${kind}`}>
-      <div class="wk-comparison-path">
+    <li className=${`wk-comparison-record wk-comparison-record--${kind}`}>
+      <div className="wk-comparison-path">
         <${ClaimCard} claim=${claims.get(leftId)} pair=${pair} selectedClaimId=${selectedClaimId} onOpenClaim=${onOpenClaim} />
-        <span class="wk-comparison-relation" aria-label=${directed ? `출처에서 결과로 ${labelForWorldEdgeKind(kind)}` : '두 주장 사이의 충돌'}>
+        <span className="wk-comparison-relation" aria-label=${directed ? `출처에서 결과로 ${labelForWorldEdgeKind(kind)}` : '두 주장 사이의 충돌'}>
           <b aria-hidden="true">${directed ? '→' : '↔'}</b> ${labelForWorldEdgeKind(kind)}
         </span>
         <${ClaimCard} claim=${claims.get(rightId)} pair=${pair} selectedClaimId=${selectedClaimId} onOpenClaim=${onOpenClaim} />
       </div>
-      ${record.reason && html`<p class="wk-comparison-reason">${record.reason}</p>`}
+      ${record.reason && html`<p className="wk-comparison-reason">${record.reason}</p>`}
       ${seq !== null && Number.isSafeInteger(seq) && seq > 0 && html`
-        <button class="wk-comparison-revision" type="button"
+        <button className="wk-comparison-revision" type="button"
           onClick=${() => onOpenRelation({ seq, factId: record.recordedFactId })}>
           관계 기록 r${seq} 보기 <span aria-hidden="true">↗</span>
         </button>
@@ -131,18 +131,18 @@ export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
   }
 
   return html`
-    <section class="wk-comparison" aria-label="두 Keeper 비교">
-      <div class="wk-comparison-head">
+    <section className="wk-comparison" aria-label="두 Keeper 비교">
+      <div className="wk-comparison-head">
         <div>
           <h3>두 Keeper 비교</h3>
           <p>${activeView === 'direct' ? '선택한 방향의 요청을 접수 시각순으로 봅니다.' :
             '현재 지도 범위에서 공동 기여와 기록된 기억 관계를 비교합니다.'}</p>
         </div>
-        ${activeView !== 'direct' && html`<div class="wk-comparison-pair">
+        ${activeView !== 'direct' && html`<div className="wk-comparison-pair">
           ${[firstAvailable, secondAvailable].map((value, index) => html`
             <label key=${index}>
               <span>${index === 0 ? '첫 번째 Keeper' : '두 번째 Keeper'}</span>
-              <select value=${value} onChange=${(event: Event) => chooseKeeper(index, (event.currentTarget as HTMLSelectElement).value)}>
+              <select value=${value} onChange=${(event: SyntheticEvent) => chooseKeeper(index, (event.currentTarget as HTMLSelectElement).value)}>
                 <option value="">Keeper 선택</option>
                 ${participation.keepers.map(({ id, claimCount }) => html`
                   <option key=${id} value=${id} disabled=${id === (index === 0 ? secondAvailable : firstAvailable)}>
@@ -153,31 +153,31 @@ export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
           `)}
         </div>`}
       </div>
-      <div class="wk-comparison-views" role="group" aria-label="관계 근거 종류">
-        <button type="button" class="mg-cat-chip" aria-pressed=${activeView === 'shared'} onClick=${() => chooseView('shared')}>
+      <div className="wk-comparison-views" role="group" aria-label="관계 근거 종류">
+        <button type="button" className="mg-cat-chip" aria-pressed=${activeView === 'shared'} onClick=${() => chooseView('shared')}>
           공동 기여 ${evidence && html`<strong>${evidence.sharedClaimIds.length.toLocaleString()}</strong>`}
         </button>
-        <button type="button" class="mg-cat-chip" aria-pressed=${activeView === 'relations'} onClick=${() => chooseView('relations')}>
+        <button type="button" className="mg-cat-chip" aria-pressed=${activeView === 'relations'} onClick=${() => chooseView('relations')}>
           기억 관계 ${evidence && html`<strong>${evidence.relations.length.toLocaleString()}</strong>`}
         </button>
-        <button type="button" class="mg-cat-chip" aria-pressed=${activeView === 'direct'} onClick=${() => chooseView('direct')}>직접 요청</button>
+        <button type="button" className="mg-cat-chip" aria-pressed=${activeView === 'direct'} onClick=${() => chooseView('direct')}>직접 요청</button>
       </div>
       ${activeView === 'direct' ? html`
         <${WorldMemoryDirectRequestComparison} pair=${directPair ?? pair} onChange=${setDirectPair}
           access=${props.directRequestAccess} refreshVersion=${props.directRequestRefreshVersion} />
       ` : !evidence ? html`
-        <p class="wk-comparison-empty" role="status">${participation.keepers.length < 2
+        <p className="wk-comparison-empty" role="status">${participation.keepers.length < 2
           ? '공개 기억을 비교할 Keeper가 두 명 이상 필요합니다.'
           : '공개 기억을 비교할 Keeper 두 명을 선택하세요.'}</p>
       ` : html`
-        ${records === 0 ? html`<p class="wk-comparison-empty" role="status">
+        ${records === 0 ? html`<p className="wk-comparison-empty" role="status">
           ${activeView === 'shared' ? '이 범위에서 두 Keeper가 함께 기여한 기억이 없습니다.' : '이 범위에서 두 Keeper의 기억 사이에 기록된 관계가 없습니다.'}
         </p>` : html`
           <ul key=${JSON.stringify([firstAvailable, secondAvailable, activeView, currentPage])}
-            class="wk-comparison-records" aria-label=${activeView === 'shared' ? '두 Keeper가 함께 기여한 기억' : '두 Keeper의 기억 사이에 기록된 관계'}>
+            className="wk-comparison-records" aria-label=${activeView === 'shared' ? '두 Keeper가 함께 기여한 기억' : '두 Keeper의 기억 사이에 기록된 관계'}>
             ${activeView === 'shared'
               ? evidence.sharedClaimIds.slice(start, end).map((claimId) => html`
-                  <li key=${claimId} class="wk-comparison-record">
+                  <li key=${claimId} className="wk-comparison-record">
                     <${ClaimCard} claim=${claimById.get(claimId)} pair=${pair}
                       selectedClaimId=${selectedClaimId} onOpenClaim=${onOpenClaim} />
                   </li>`)
@@ -187,11 +187,11 @@ export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
                     selectedClaimId=${selectedClaimId} onOpenClaim=${onOpenClaim} onOpenRelation=${onOpenRelation} />`)}
           </ul>
           ${records > PAGE_SIZE && html`
-            <div class="wk-comparison-pages" role="group" aria-label="관계 근거 페이지">
-              <button type="button" class="mg-zoom-btn" aria-disabled=${currentPage === 0}
+            <div className="wk-comparison-pages" role="group" aria-label="관계 근거 페이지">
+              <button type="button" className="mg-zoom-btn" aria-disabled=${currentPage === 0}
               onClick=${() => { if (currentPage > 0) onChange((current) => ({ ...current, page: currentPage - 1 })) }}>이전</button>
               <span aria-live="polite">${start + 1}–${Math.min(end, records)} / ${records.toLocaleString()}</span>
-              <button type="button" class="mg-zoom-btn" aria-disabled=${end >= records}
+              <button type="button" className="mg-zoom-btn" aria-disabled=${end >= records}
               onClick=${() => { if (end < records) onChange((current) => ({ ...current, page: currentPage + 1 })) }}>다음</button>
             </div>`}
         `}

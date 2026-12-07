@@ -3,9 +3,15 @@
  * Wired to `GET/POST/DELETE /api/v1/auth/allowlist`.
  */
 
-import { html } from 'htm/preact'
-import type { VNode } from 'preact'
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import {
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from 'react'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -22,7 +28,7 @@ function formatStatus(status: AllowlistEntry['status']): string {
   return status.kind === 'consumed' ? `consumed (${status.joined})` : status.kind
 }
 
-export function AllowlistTab(): VNode {
+export function AllowlistTab(): ReactElement {
   const epoch = sessionEpoch.value
   const [entries, setEntries] = useState<readonly AllowlistEntry[]>([])
   const [loading, setLoading] = useState(true)
@@ -66,7 +72,7 @@ export function AllowlistTab(): VNode {
     }
   }, [reload, epoch])
 
-  const handleRegister = async (event: Event) => {
+  const handleRegister = async (event: SyntheticEvent) => {
     event.preventDefault()
     if (submitting) return
     const trimmed = rawIdentifier.trim()
@@ -127,24 +133,24 @@ export function AllowlistTab(): VNode {
   }
 
   return html`
-    <div class="ap-acct-stack" data-testid="account-allowlist-tab">
-      <section class="ap-card">
-        <header class="ap-card-head">
+    <div className="ap-acct-stack" data-testid="account-allowlist-tab">
+      <section className="ap-card">
+        <header className="ap-card-head">
           <div>
-            <h2 class="ap-card-title">Register Sign-In Allowlist Entry</h2>
-            <p class="ap-card-sub">
+            <h2 className="ap-card-title">Register Sign-In Allowlist Entry</h2>
+            <p className="ap-card-sub">
               Pre-authorize a Google subject or GitHub numeric user ID to sign in directly as a Member.
             </p>
           </div>
         </header>
 
-        <form class="ap-form-row" onSubmit=${(e: Event) => { void handleRegister(e) }}>
-          <label class="ap-field">
+        <form className="ap-form-row" onSubmit=${(e: SyntheticEvent) => { void handleRegister(e) }}>
+          <label className="ap-field">
             <span>Identity Provider</span>
             <select
-              class="ap-input"
+              className="ap-input"
               value=${provider}
-              onChange=${(e: Event) => {
+              onChange=${(e: SyntheticEvent) => {
                 setProvider((e.currentTarget as HTMLSelectElement).value as 'google' | 'github')
                 setRawIdentifier('')
                 setError(null)
@@ -155,56 +161,56 @@ export function AllowlistTab(): VNode {
             </select>
           </label>
 
-          <label class="ap-field ap-field--grow">
+          <label className="ap-field ap-field--grow">
             <span>${provider === 'google' ? 'Google sub' : 'GitHub numeric user_id'}</span>
             <input
               type="text"
-              class="ap-input mono"
+              className="ap-input mono"
               required
               placeholder=${provider === 'google' ? '109876543210987654321' : '1234567'}
               value=${rawIdentifier}
-              onInput=${(e: Event) => setRawIdentifier((e.currentTarget as HTMLInputElement).value)}
+              onInput=${(e: SyntheticEvent) => setRawIdentifier((e.currentTarget as HTMLInputElement).value)}
             />
           </label>
 
-          <button type="submit" class="btn-primary" disabled=${submitting}>
+          <button type="submit" className="btn-primary" disabled=${submitting}>
             ${submitting ? 'Registering…' : 'Register'}
           </button>
         </form>
       </section>
 
-      <section class="ap-card">
-        <header class="ap-card-head">
-          <h2 class="ap-card-title">Allowlist Registrations (${entries.length})</h2>
-          <button type="button" class="btn-ghost" onClick=${() => { void reload() }}>Refresh</button>
+      <section className="ap-card">
+        <header className="ap-card-head">
+          <h2 className="ap-card-title">Allowlist Registrations (${entries.length})</h2>
+          <button type="button" className="btn-ghost" onClick=${() => { void reload() }}>Refresh</button>
         </header>
 
-        ${error && html`<div class="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
+        ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
         ${loading
-          ? html`<p class="ap-muted">허용 목록을 불러오는 중…</p>`
+          ? html`<p className="ap-muted">허용 목록을 불러오는 중…</p>`
           : entries.length === 0
-            ? (error || !loadedOnce ? null : html`<p class="ap-muted">등록된 허용 목록 항목이 없습니다.</p>`)
+            ? (error || !loadedOnce ? null : html`<p className="ap-muted">등록된 허용 목록 항목이 없습니다.</p>`)
             : html`
-                <ul class="ap-acct-list">
+                <ul className="ap-acct-list">
                   ${entries.map((entry) => {
                     const canRemove = entry.status.kind === 'open' || entry.status.kind === 'removal_pending'
                     return html`
-                      <li key=${entry.id} class="ap-acct-row" data-allowlist-id=${entry.id}>
+                      <li key=${entry.id} className="ap-acct-row" data-allowlist-id=${entry.id}>
                         <div>
-                          <div class="ap-acct-row-top">
+                          <div className="ap-acct-row-top">
                             <strong>${formatIdentity(entry.identity)}</strong>
-                            <span class=${`ap-badge ap-badge--${entry.status.kind === 'open' ? 'ok' : entry.status.kind === 'removal_pending' ? 'warn' : 'muted'}`}>
+                            <span className=${`ap-badge ap-badge--${entry.status.kind === 'open' ? 'ok' : entry.status.kind === 'removal_pending' ? 'warn' : 'muted'}`}>
                               ${formatStatus(entry.status)}
                             </span>
                           </div>
-                          <div class="ap-muted mono">
+                          <div className="ap-muted mono">
                             id=${entry.id} · registrar=${entry.registrar}
                           </div>
                         </div>
                         ${canRemove && html`
                           <button
                             type="button"
-                            class="btn-ghost"
+                            className="btn-ghost"
                             disabled=${removingId === entry.id}
                             onClick=${() => { void handleRemove(entry.id) }}
                           >

@@ -1,6 +1,5 @@
-import { html } from 'htm/preact'
-import { render } from 'preact'
-import { act } from 'preact/test-utils'
+import { html } from '../../lib/html'
+import { render, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { currentSessionEpoch } from '../../core/auth'
 import { observedAbsent, observedLoading, observedValue, type Observed } from '../../core/resource-cache'
@@ -64,11 +63,11 @@ describe('MusicOpenButton', () => {
     document.body.append(container)
     music.state.lane = { instance_id: worker, incarnation: worker }
     music.command.mockResolvedValue({ id: 'p1' })
-    render(html`<${MusicOpenButton} name="song" epoch=${currentSessionEpoch()} bytes=${bytes} fallbackExtension=".mid" />`, container)
+    render(html`<${MusicOpenButton} name="song" epoch=${currentSessionEpoch()} bytes=${bytes} fallbackExtension=".mid" />`, { container })
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     vi.clearAllMocks()
   })
@@ -120,7 +119,7 @@ describe('MusicOpenButton', () => {
     addons.read.mockReturnValue(new Promise<Observed<LaneAddonsPayload>>((resolve) => { answer = resolve }))
     await press()
     await vi.waitFor(() => expect(addons.read).toHaveBeenCalled())
-    await act(() => render(null, container))
+    await act(() => render(null, { container }))
     await act(async () => answer(observedValue(declared)))
     expect(bytes).not.toHaveBeenCalled()
     expect(music.command).not.toHaveBeenCalled()

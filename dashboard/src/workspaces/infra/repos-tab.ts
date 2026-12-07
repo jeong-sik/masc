@@ -9,8 +9,8 @@
  * - POST /api/v1/repositories/<id>/sync
  */
 
-import { html } from 'htm/preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useRef, useState } from 'react'
 import {
   decodeRepositoryAdvance,
   discoverRepositories,
@@ -219,34 +219,34 @@ export function ReposTab(props: WorkspaceViewProps) {
 
   const title = html`
     <div>
-      <span class="ov-eyebrow">6 INFRA · REPOS</span>
+      <span className="ov-eyebrow">6 INFRA · REPOS</span>
       <h1>저장소</h1>
     </div>
   `
 
   if (!readable) {
     return html`
-      <div class="ov" data-testid="infra-repos-tab">
-        <header class="ov-head">${title}</header>
-        <div class="rp-empty" data-testid="infra-repos-mode-notice" role="status">
-          저장소 목록(<span class="mono">/api/v1/repositories</span>)을 조회하려면 워크스페이스 멤버(Worker 또는 Admin) 권한이 필요합니다.
+      <div className="ov" data-testid="infra-repos-tab">
+        <header className="ov-head">${title}</header>
+        <div className="rp-empty" data-testid="infra-repos-mode-notice" role="status">
+          저장소 목록(<span className="mono">/api/v1/repositories</span>)을 조회하려면 워크스페이스 멤버(Worker 또는 Admin) 권한이 필요합니다.
         </div>
       </div>
     `
   }
 
   return html`
-    <div class="ov" data-testid="infra-repos-tab">
-      <header class="ov-head">
+    <div className="ov" data-testid="infra-repos-tab">
+      <header className="ov-head">
         ${title}
-        <div class="rp-head-actions">
+        <div className="rp-head-actions">
           <${OldestRead} keys=${readKeys} />
           <${RefreshButton} onRefresh=${refreshAll} />
           ${admin && html`
-            <button type="button" class="btn-ghost" disabled=${scanning} onClick=${() => void handleScan()}>
+            <button type="button" className="btn-ghost" disabled=${scanning} onClick=${() => void handleScan()}>
               ${scanning ? '스캔 중…' : '작업공간 스캔'}
             </button>
-            <button type="button" class="btn-ghost" aria-expanded=${showAddForm} onClick=${() => setShowAddForm((v) => !v)}>
+            <button type="button" className="btn-ghost" aria-expanded=${showAddForm} onClick=${() => setShowAddForm((v) => !v)}>
               ${showAddForm ? '추가 취소' : '저장소 추가'}
             </button>
           `}
@@ -260,10 +260,10 @@ export function ReposTab(props: WorkspaceViewProps) {
         <${FailLine} what="저장소 목록" message=${reposObs.error.message} onRetry=${() => void loadRepos('manual')} />
       `}
       ${(reposObs.kind === 'absent' || reposObs.kind === 'unreported') && html`
-        <div class="rp-empty">서버가 저장소 목록을 보내지 않았습니다.</div>
+        <div className="rp-empty">서버가 저장소 목록을 보내지 않았습니다.</div>
       `}
       ${reposObs.kind === 'value' && repos.length === 0 && html`
-        <div class="rp-empty">등록된 저장소가 없습니다.</div>
+        <div className="rp-empty">등록된 저장소가 없습니다.</div>
       `}
 
       ${repos.length > 0 && html`

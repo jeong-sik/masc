@@ -10,7 +10,7 @@
 // confirmation says neither, so it has no wait to show and keeps its place
 // after the rows that do.
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
 import { earliestFirst } from '../../lib/earliest-first'
 import { formatDuration } from '../../lib/format-time'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
@@ -64,5 +64,5 @@ export function QueueWait({ entry }: { readonly entry: InboxEntry }) {
   useNowSecondsTicker()
   const text = queueWaitText(entry, nowSecondsSignal.value * MS_PER_SECOND)
   if (text === null) return null
-  return html`<span class="wk-row-wait tnum" data-testid="inbox-row-wait" title=${text}>${text}</span>`
+  return html`<span className="wk-row-wait tnum" data-testid="inbox-row-wait" title=${text}>${text}</span>`
 }

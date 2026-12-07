@@ -1,6 +1,5 @@
-import { html } from 'htm/preact'
-import { render } from 'preact'
-import { act } from 'preact/test-utils'
+import { html } from '../../lib/html'
+import { render, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
@@ -112,7 +111,7 @@ describe('workspaces/infra repos tab', () => {
 
   const mount = (onInspect = vi.fn()) => render(
     html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${onInspect} />`,
-    container,
+    { container },
   )
   const buttonNamed = (name: string) => Array.from(container.querySelectorAll('button'))
     .find((button) => button.textContent?.trim() === name) as HTMLButtonElement | undefined
@@ -147,7 +146,7 @@ describe('workspaces/infra repos tab', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     resourceCache.clearAll()
     globalThis.fetch = originalFetch
@@ -317,12 +316,21 @@ describe('workspaces/infra repos tab', () => {
     // The status the sync left behind arrives with the result, so the notice
     // about the stalled sync is already gone.
     expect(container.querySelector('.rp-detail')?.textContent).not.toContain('째 가져오는 중입니다')
-    // The clone is read again, once, and the screen shows that answer.
+    // The clone is read again and the screen shows that answer.
     await vi.waitFor(() => {
       expect(container.querySelector('.rp-facts')?.textContent).toContain('같음')
     })
     await settled()
-    expect(seen.filter((line) => line === 'GET /api/v1/git/status?repo_id=alpha')).toHaveLength(2)
+    // Two things ask for that read: the row the sync rewrote, and the sync's own
+    // invalidation of what was read before it. When the first read is already
+    // under way as the invalidation arrives, its answer counts as out of date
+    // and the clone is read once more. Then reading stops.
+    const statusReads = () => seen.filter((line) => line === 'GET /api/v1/git/status?repo_id=alpha').length
+    const afterSync = statusReads()
+    expect(afterSync).toBeGreaterThanOrEqual(2)
+    expect(afterSync).toBeLessThanOrEqual(3)
+    await settled()
+    expect(statusReads()).toBe(afterSync)
   })
 
   it('says a sync that did what was asked in a toast, and takes away what the one before left', async () => {
@@ -687,7 +695,7 @@ describe('RepoTable when its status column folds', () => {
   })
 
   afterEach(() => {
-    render(null, host)
+    render(null, { container: host })
     host.remove()
   })
 
@@ -695,7 +703,7 @@ describe('RepoTable when its status column folds', () => {
     id, name: id, local_path: null, status: { kind }, auto_sync: true, sync_interval: 300, updated_at: NOW_SEC - 60,
   })
   const draw = (repos: readonly InfraRepository[]) => act(() => {
-    render(html`<${RepoTable} repos=${repos} pulls=${{ kind: 'loading' }} selectedId=${null} onSelect=${() => {}} />`, host)
+    render(html`<${RepoTable} repos=${repos} pulls=${{ kind: 'loading' }} selectedId=${null} onSelect=${() => {}} />`, { container: host })
   })
   const order = () => [...host.querySelectorAll('tbody tr')].map((tr) => tr.querySelector('.rp-repo-btn')?.textContent?.trim())
 

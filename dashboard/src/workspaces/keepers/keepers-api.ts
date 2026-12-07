@@ -1,4 +1,4 @@
-import { computed } from '@preact/signals'
+import { computed } from '@preact/signals-react'
 import { keeperGroupName } from '../../lib/keeper-group'
 import { isSseResponse, readSse } from '../../lib/sse-reader'
 /**

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { h, render } from 'preact'
-import { act, fireEvent, waitFor } from '@testing-library/preact'
+import { h } from '../../lib/html'
+import { render, act, fireEvent, waitFor } from '@testing-library/react'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import {
   activeWorkspaceId,
@@ -53,7 +53,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     vi.restoreAllMocks()
   })
@@ -161,7 +161,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
         subroute: 'profile',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
-      }), container)
+      }), { container })
     })
 
     const gate = container.querySelector('[data-testid="account-signin-gate"]')
@@ -224,7 +224,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
         subroute: 'profile',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
-      }), container)
+      }), { container })
     })
 
     const form = container.querySelector('[data-testid="local-operator-login-form"]') as HTMLFormElement | null
@@ -281,7 +281,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
         subroute: 'members',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
-      }), container)
+      }), { container })
     })
 
     expect(container.querySelector('[data-testid="account-admin-locked"]')).not.toBeNull()
@@ -307,7 +307,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
         subroute: 'pats',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
-      }), container)
+      }), { container })
     })
     expect(container.querySelector('[data-testid="account-role-restricted"]')).not.toBeNull()
     expect(fetchSpy).not.toHaveBeenCalled()
@@ -371,7 +371,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
         subroute: 'members',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
-      }), container)
+      }), { container })
     })
 
     await waitFor(() => {
@@ -452,7 +452,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
         subroute: 'members',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
-      }), container)
+      }), { container })
     })
 
     await waitFor(() => {
@@ -509,7 +509,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
         subroute: 'invites',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
-      }), container)
+      }), { container })
     })
 
     await waitFor(() => {
@@ -532,7 +532,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
         subroute: 'profile',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
-      }), container)
+      }), { container })
     })
 
     const banner = container.querySelector('[data-testid="account-changed-banner"]')
@@ -583,7 +583,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
         subroute: 'profile',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
-      }), container)
+      }), { container })
     })
 
     await waitFor(() => {
@@ -615,7 +615,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
         subroute: 'profile',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
-      }), container)
+      }), { container })
     })
 
     expect(container.querySelector('[data-testid="account-profile-tab"]')).not.toBeNull()
@@ -678,7 +678,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
       authMethods: AUTH_METHODS,
     })
     await act(async () => {
-      render(h(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), container)
+      render(h(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
 
     const labelInput = container.querySelector('input[placeholder="e.g. Staging MASC"]') as HTMLInputElement
@@ -711,7 +711,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
       }),
     ))
     await act(async () => {
-      render(h(AccountWorkspace, { subroute: 'pats', onNavigate: vi.fn(), onInspect: vi.fn() }), container)
+      render(h(AccountWorkspace, { subroute: 'pats', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
     await waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('pat store offline'))
     expect(container.textContent).not.toContain('발급된 Personal Access Token이 없습니다.')
@@ -721,13 +721,13 @@ describe('Unified /account wire parsers & workspace surface', () => {
       capturedSignal = init?.signal ?? undefined
       return new Promise<Response>(() => {})
     }))
-    await act(async () => { render(null, container) })
+    await act(async () => { render(null, { container }) })
     await act(async () => {
-      render(h(AccountWorkspace, { subroute: 'pats', onNavigate: vi.fn(), onInspect: vi.fn() }), container)
+      render(h(AccountWorkspace, { subroute: 'pats', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
     await waitFor(() => expect(capturedSignal).toBeDefined())
     expect(capturedSignal?.aborted).toBe(false)
-    await act(async () => { render(null, container) })
+    await act(async () => { render(null, { container }) })
     expect(capturedSignal?.aborted).toBe(true)
   })
 
@@ -752,7 +752,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
 
     await act(async () => {
-      render(h(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), container)
+      render(h(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
 
     await waitFor(() => {
@@ -782,7 +782,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResp({ error: 'unauthorized' }, 401))
 
     await act(async () => {
-      render(h(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), container)
+      render(h(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
 
     await waitFor(() => {
@@ -795,7 +795,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect(container.querySelector('[data-testid="account-changed-banner"]')).not.toBeNull()
 
     // Same-account demotion: updates role and bumps epoch without looping
-    await act(async () => { render(null, container) })
+    await act(async () => { render(null, { container }) })
     authSession.value = makeSignedInSession({
       accountId: 'admin-alice-0001',
       displayName: 'admin-alice-0001',
@@ -818,7 +818,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
 
     await act(async () => {
-      render(h(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), container)
+      render(h(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
 
     await waitFor(() => {

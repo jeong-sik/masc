@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { effect } from '@preact/signals'
-import { html } from 'htm/preact'
-import { cleanup, render } from '@testing-library/preact'
-import { render as renderWithoutAct } from 'preact'
+import { effect } from '@preact/signals-react'
+import { html } from './html'
+import { cleanup, render, render as renderWithoutAct } from '@testing-library/react'
 import { createSharedTicker, type SharedTicker } from './shared-ticker'
 
 const TICK_MS = 5_000
@@ -58,11 +57,11 @@ describe('createSharedTicker', () => {
     // No `act` and no timer advance: nothing that waits for a painted frame runs.
     const host = document.createElement('div')
     document.body.append(host)
-    renderWithoutAct(html`<${Clock} ticker=${ticker} />`, host)
+    renderWithoutAct(html`<${Clock} ticker=${ticker} />`, { container: host })
     await Promise.resolve()
 
     expect(host.querySelector('[data-now]')?.textContent).toBe(String(Date.now()))
-    renderWithoutAct(null, host)
+    renderWithoutAct(null, { container: host })
     host.remove()
   })
 

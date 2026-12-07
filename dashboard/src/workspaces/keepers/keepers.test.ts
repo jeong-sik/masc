@@ -5,9 +5,9 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { runFinished, runStarted, turnStarted } from '../../test-support/keeper-run-frames'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { html } from 'htm/preact'
-import { effect } from '@preact/signals'
-import { act, render, fireEvent, waitFor, cleanup, within } from '@testing-library/preact'
+import { html } from '../../lib/html'
+import { effect } from '@preact/signals-react'
+import { act, render, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
 import { formatObserved, observedFailed, observedValue, resourceCache } from '../../core/resource-cache'
 import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { keeperRosterSources, observerConnected, resetObserverStateForTests, startObserverStream, subscribeObserverFrames } from '../../core/observer'
@@ -3100,9 +3100,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => expect(cfg.getByLabelText('keeper.activation_mode')).toBeTruthy())
 
     const select = cfg.getByLabelText('keeper.activation_mode') as HTMLSelectElement
-    // The Preact test helper maps change to input in compat mode, even for selects.
-    select.value = 'autonomous'
-    fireEvent(select, new Event('change', { bubbles: true }))
+    fireEvent.change(select, { target: { value: 'autonomous' } })
 
     fireEvent.click(cfg.getByRole('button', { name: '변경분 Diff 미리보기' }))
     await waitFor(() => {

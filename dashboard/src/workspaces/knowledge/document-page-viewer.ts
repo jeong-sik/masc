@@ -10,9 +10,17 @@
  * Zero browser-side Office/HWP/PDF rendering libraries.
  */
 
-import { html } from 'htm/preact'
-import type { ComponentType, RefObject } from 'preact'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import {
+  type ComponentType,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
 import './document-page-viewer.css'
 import type { DraftImportResult, PublishedArtifactSummary } from '../../api/artifact-drafts'
 import {
@@ -70,7 +78,7 @@ const PAGE_CACHE_WINDOW_RADIUS = 6
 const PAGE_PREFETCH_ROOT_MARGIN = '320px 0px'
 const ACTIVE_PAGE_THRESHOLDS = [0, 0.05, 0.15, 0.25, 0.35, 0.5, 0.65, 0.75, 0.85, 0.95, 1]
 
-function useInViewOnce<T extends HTMLElement>(rootMargin = '200px'): [RefObject<T>, boolean] {
+function useInViewOnce<T extends HTMLElement>(rootMargin = '200px'): [RefObject<T | null>, boolean] {
   const ref = useRef<T>(null)
   const [inView, setInView] = useState(() => typeof IntersectionObserver === 'undefined')
 
@@ -315,9 +323,9 @@ function SetupCommandBox({ command }: SetupCommandBoxProps) {
   }, [command])
 
   return html`
-    <div class="dpv-command-row">
-      <code class="dpv-command-code">${command}</code>
-      <button type="button" class="dpv-btn" onClick=${handleCopy}>
+    <div className="dpv-command-row">
+      <code className="dpv-command-code">${command}</code>
+      <button type="button" className="dpv-btn" onClick=${handleCopy}>
         ${copied ? '복사됨' : '명령 복사'}
       </button>
     </div>
@@ -614,46 +622,46 @@ export function DocumentPreviewCard({
   return html`
     <article
       ref=${hostRef}
-      class="dpv-card"
+      className="dpv-card"
       data-testid="document-preview-card"
       data-attachment-id=${attachment.attachment_id}
     >
-      <div class="dpv-card-main">
+      <div className="dpv-card-main">
         <button
           type="button"
-          class="dpv-card-thumb-btn"
+          className="dpv-card-thumb-btn"
           aria-label=${canPreview ? `${displayName} 페이지 보기` : displayName}
           disabled=${!canOpenViewer}
           onClick=${handleOpen}
         >
           ${canPreview && thumbUrl
-            ? html`<img class="dpv-card-thumb-img" src=${thumbUrl} alt=${`${displayName} 1쪽 미리보기`} />`
+            ? html`<img className="dpv-card-thumb-img" src=${thumbUrl} alt=${`${displayName} 1쪽 미리보기`} />`
             : html`<span>${canPreview && state.kind === 'loading' ? '…' : badge}</span>`}
         </button>
 
-        <div class="dpv-card-body">
-          <div class="dpv-card-header">
-            <span class="dpv-format-badge">${badge}</span>
-            <span class="dpv-card-filename" title=${displayName}>${displayName}</span>
+        <div className="dpv-card-body">
+          <div className="dpv-card-header">
+            <span className="dpv-format-badge">${badge}</span>
+            <span className="dpv-card-filename" title=${displayName}>${displayName}</span>
           </div>
 
-          <div class="dpv-card-meta">
+          <div className="dpv-card-meta">
             <span>${documentAttachmentMeta(attachment)}</span>
             ${rendered && html`<span>${rendered.page_count}쪽</span>`}
             ${canPreview && state.kind === 'idle' && html`<span>화면에 보이면 미리보기 준비…</span>`}
             ${canPreview && state.kind === 'loading' && html`<span>문서 미리보기 준비 중…</span>`}
           </div>
 
-          <div class="dpv-card-actions">
+          <div className="dpv-card-actions">
             ${canOpenViewer && html`
-              <button type="button" class="dpv-btn dpv-btn--primary" onClick=${handleOpen}>
+              <button type="button" className="dpv-btn dpv-btn--primary" onClick=${handleOpen}>
                 페이지 보기
               </button>
             `}
             ${canImportToDraft && importNotice?.kind !== 'draft_open_failed' && html`
               <button
                 type="button"
-                class="dpv-btn"
+                className="dpv-btn"
                 data-testid="dpv-import-draft-btn"
                 disabled=${importingDraft}
                 onClick=${() => void handleImportToDraft()}
@@ -664,7 +672,7 @@ export function DocumentPreviewCard({
             ${isHwpEditable && html`
               <button
                 type="button"
-                class="dpv-btn"
+                className="dpv-btn"
                 data-testid="dpv-edit-hwp-btn"
                 disabled=${hwpEditorLoading}
                 onClick=${handleOpenHwpEditor}
@@ -674,7 +682,7 @@ export function DocumentPreviewCard({
             `}
             <button
               type="button"
-              class="dpv-btn"
+              className="dpv-btn"
               disabled=${downloadingOrig}
               onClick=${handleDownloadOriginal}
             >
@@ -684,7 +692,7 @@ export function DocumentPreviewCard({
             ${canPreview && (state.kind === 'error' || (unavailable && unavailable.kind !== 'image_missing')) && html`
               <button
                 type="button"
-                class="dpv-btn"
+                className="dpv-btn"
                 onClick=${() => setReloadSeq((n) => n + 1)}
               >
                 다시 시도
@@ -695,76 +703,76 @@ export function DocumentPreviewCard({
       </div>
 
       ${unavailable && unavailable.kind === 'image_missing' && html`
-        <div class="dpv-banner dpv-banner--warn" role="status" data-testid="document-renderer-missing">
-          <div class="dpv-banner-title">${DOCUMENT_RENDERER_MISSING_MESSAGE}</div>
-          <div class="dpv-banner-detail">설치 후 다시 열면 페이지 미리보기와 PDF 변환을 사용할 수 있습니다.</div>
+        <div className="dpv-banner dpv-banner--warn" role="status" data-testid="document-renderer-missing">
+          <div className="dpv-banner-title">${DOCUMENT_RENDERER_MISSING_MESSAGE}</div>
+          <div className="dpv-banner-detail">설치 후 다시 열면 페이지 미리보기와 PDF 변환을 사용할 수 있습니다.</div>
           <${SetupCommandBox} command=${unavailable.setup_command || DOCUMENT_RENDERER_SETUP_COMMAND} />
         </div>
       `}
 
       ${unavailable && unavailable.kind !== 'image_missing' && html`
-        <div class="dpv-banner dpv-banner--err" role="alert">
-          <div class="dpv-banner-title">${unavailableMessage(unavailable).title}</div>
-          <div class="dpv-banner-detail">${unavailableMessage(unavailable).detail}</div>
+        <div className="dpv-banner dpv-banner--err" role="alert">
+          <div className="dpv-banner-title">${unavailableMessage(unavailable).title}</div>
+          <div className="dpv-banner-detail">${unavailableMessage(unavailable).detail}</div>
         </div>
       `}
 
       ${refused && html`
-        <div class="dpv-banner dpv-banner--err" role="alert" data-testid="document-refused-banner">
-          <div class="dpv-banner-title">${refusalMessage(refused).title}</div>
-          <div class="dpv-banner-detail">${refusalMessage(refused).detail}</div>
+        <div className="dpv-banner dpv-banner--err" role="alert" data-testid="document-refused-banner">
+          <div className="dpv-banner-title">${refusalMessage(refused).title}</div>
+          <div className="dpv-banner-detail">${refusalMessage(refused).detail}</div>
         </div>
       `}
 
       ${canPreview && state.kind === 'error' && html`
-        <div class="dpv-banner dpv-banner--err" role="alert">
-          <div class="dpv-banner-title">문서 변환 상태를 불러오지 못했습니다</div>
-          <div class="dpv-banner-detail">${state.message}</div>
+        <div className="dpv-banner dpv-banner--err" role="alert">
+          <div className="dpv-banner-title">문서 변환 상태를 불러오지 못했습니다</div>
+          <div className="dpv-banner-detail">${state.message}</div>
         </div>
       `}
 
       ${canImportToDraft && importNotice?.kind === 'draft_open_failed' && html`
-        <div class="dpv-banner dpv-banner--warn" role="status">
-          <div class="dpv-banner-title">문서는 발행됐지만 초안을 열지 못했습니다</div>
-          <div class="dpv-banner-detail">${importNotice.message}</div>
+        <div className="dpv-banner dpv-banner--warn" role="status">
+          <div className="dpv-banner-title">문서는 발행됐지만 초안을 열지 못했습니다</div>
+          <div className="dpv-banner-detail">${importNotice.message}</div>
           <button
             type="button"
-            class="dpv-btn"
+            className="dpv-btn"
             onClick=${() => navigate(`${entityPath(ROUTE.knowledgeArtifacts, importNotice.artifact.id)}?open_draft=1`)}
           >발행된 문서에서 초안 열기</button>
         </div>
       `}
 
       ${canImportToDraft && importNotice?.kind === 'image_missing' && html`
-        <div class="dpv-banner dpv-banner--warn" role="status" data-testid="dpv-import-error">
-          <div class="dpv-banner-title">${importNotice.message}</div>
+        <div className="dpv-banner dpv-banner--warn" role="status" data-testid="dpv-import-error">
+          <div className="dpv-banner-title">${importNotice.message}</div>
           <${SetupCommandBox} command=${importNotice.setupCommand} />
         </div>
       `}
 
       ${canImportToDraft && importNotice?.kind === 'error' && html`
-        <div class="dpv-banner dpv-banner--err" role="alert" data-testid="dpv-import-error">
-          <div class="dpv-banner-title">초안으로 가져오지 못했습니다</div>
-          <div class="dpv-banner-detail">${importNotice.message}</div>
+        <div className="dpv-banner dpv-banner--err" role="alert" data-testid="dpv-import-error">
+          <div className="dpv-banner-title">초안으로 가져오지 못했습니다</div>
+          <div className="dpv-banner-detail">${importNotice.message}</div>
         </div>
       `}
 
       ${isHwpEditable && hwpStudioNotice && html`
-        <div class="dpv-banner dpv-banner--warn" role="status" data-testid="hwp-studio-unconfigured-notice">
-          <div class="dpv-banner-title">${hwpStudioNotice.title}</div>
-          <div class="dpv-banner-detail">${hwpStudioNotice.detail}</div>
+        <div className="dpv-banner dpv-banner--warn" role="status" data-testid="hwp-studio-unconfigured-notice">
+          <div className="dpv-banner-title">${hwpStudioNotice.title}</div>
+          <div className="dpv-banner-detail">${hwpStudioNotice.detail}</div>
         </div>
       `}
 
       ${isHwpEditable && hwpEditorError && html`
-        <div class="dpv-banner dpv-banner--err" role="alert" data-testid="dpv-hwp-editor-error">
-          <div class="dpv-banner-detail">${hwpEditorError}</div>
+        <div className="dpv-banner dpv-banner--err" role="alert" data-testid="dpv-hwp-editor-error">
+          <div className="dpv-banner-detail">${hwpEditorError}</div>
         </div>
       `}
 
       ${downloadError && html`
-        <div class="dpv-banner dpv-banner--err" role="alert">
-          <div class="dpv-banner-detail">${downloadError}</div>
+        <div className="dpv-banner dpv-banner--err" role="alert">
+          <div className="dpv-banner-detail">${downloadError}</div>
         </div>
       `}
 
@@ -867,30 +875,30 @@ function DocumentPageSlot({
 
   return html`
     <section
-      class="dpv-page-slot"
+      className="dpv-page-slot"
       data-page=${String(pageNumber)}
       data-testid=${`document-page-slot-${pageNumber}`}
       ref=${slotRef}
     >
-      <div class="dpv-page-label">${pageNumber} / ${rendition.page_count}쪽</div>
-      <div class=${frameClass}>
+      <div className="dpv-page-label">${pageNumber} / ${rendition.page_count}쪽</div>
+      <div className=${frameClass}>
         ${loadState.kind === 'ready' && html`
           <img
-            class="dpv-page-img"
+            className="dpv-page-img"
             src=${loadState.url}
             alt=${`${attachment.filename ?? '문서'} ${pageNumber}쪽`}
           />
         `}
         ${loadState.kind === 'loading' && html`
-          <div class="dpv-page-placeholder">${pageNumber}쪽 불러오는 중…</div>
+          <div className="dpv-page-placeholder">${pageNumber}쪽 불러오는 중…</div>
         `}
         ${loadState.kind === 'idle' && html`
-          <div class="dpv-page-placeholder">${pageNumber}쪽 대기 중</div>
+          <div className="dpv-page-placeholder">${pageNumber}쪽 대기 중</div>
         `}
         ${loadState.kind === 'error' && html`
-          <div class="dpv-page-placeholder" role="alert">
+          <div className="dpv-page-placeholder" role="alert">
             <span>${pageNumber}쪽을 불러오지 못했습니다: ${loadState.message}</span>
-            <button type="button" class="dpv-btn" onClick=${() => setRetrySeq((n) => n + 1)}>
+            <button type="button" className="dpv-btn" onClick=${() => setRetrySeq((n) => n + 1)}>
               다시 불러오기
             </button>
           </div>
@@ -1183,14 +1191,14 @@ export function DocumentPageViewerModal({
 
   return html`
     <div
-      class="dpv-overlay"
+      className="dpv-overlay"
       data-testid="document-page-viewer-overlay"
-      onClick=${(event: MouseEvent) => {
+      onClick=${(event: ReactMouseEvent) => {
         if (event.target === event.currentTarget) onClose()
       }}
     >
       <div
-        class="dpv-dialog"
+        className="dpv-dialog"
         role="dialog"
         aria-modal="true"
         aria-label=${`${displayName} 문서 페이지 보기`}
@@ -1198,29 +1206,29 @@ export function DocumentPageViewerModal({
         ref=${dialogRef}
         data-testid="document-page-viewer-dialog"
       >
-        <header class="dpv-modal-header">
-          <div class="dpv-modal-title-group">
-            <span class="dpv-format-badge">${badge}</span>
-            <h2 class="dpv-modal-title" title=${displayName}>${displayName}</h2>
+        <header className="dpv-modal-header">
+          <div className="dpv-modal-title-group">
+            <span className="dpv-format-badge">${badge}</span>
+            <h2 className="dpv-modal-title" title=${displayName}>${displayName}</h2>
           </div>
 
-          <div class="dpv-modal-controls">
+          <div className="dpv-modal-controls">
             ${rendered && html`
-              <div class="dpv-page-nav" aria-label="페이지 이동">
+              <div className="dpv-page-nav" aria-label="페이지 이동">
                 <button
                   type="button"
-                  class="dpv-btn"
+                  className="dpv-btn"
                   disabled=${currentPage <= 1}
                   onClick=${() => jumpToPage(currentPageRef.current - 1)}
                 >
                   이전
                 </button>
-                <span class="dpv-page-counter" data-testid="dpv-page-counter">
+                <span className="dpv-page-counter" data-testid="dpv-page-counter">
                   ${currentPage} / ${rendered.page_count}쪽
                 </span>
                 <button
                   type="button"
-                  class="dpv-btn"
+                  className="dpv-btn"
                   disabled=${currentPage >= rendered.page_count}
                   onClick=${() => jumpToPage(currentPageRef.current + 1)}
                 >
@@ -1232,7 +1240,7 @@ export function DocumentPageViewerModal({
             ${hasExtractedText && html`
               <button
                 type="button"
-                class=${showText ? 'dpv-btn dpv-btn--active' : 'dpv-btn'}
+                className=${showText ? 'dpv-btn dpv-btn--active' : 'dpv-btn'}
                 aria-pressed=${showText}
                 onClick=${() => setShowText((v) => !v)}
               >
@@ -1243,7 +1251,7 @@ export function DocumentPageViewerModal({
             ${rendered && html`
               <button
                 type="button"
-                class="dpv-btn"
+                className="dpv-btn"
                 disabled=${downloadingPdf}
                 onClick=${handleDownloadPdf}
               >
@@ -1253,7 +1261,7 @@ export function DocumentPageViewerModal({
 
             <button
               type="button"
-              class="dpv-btn"
+              className="dpv-btn"
               disabled=${downloadingOrig}
               onClick=${handleDownloadOriginal}
             >
@@ -1262,7 +1270,7 @@ export function DocumentPageViewerModal({
 
             <button
               type="button"
-              class="dpv-btn"
+              className="dpv-btn"
               aria-label="페이지 보기 닫기"
               onClick=${onClose}
             >
@@ -1272,42 +1280,42 @@ export function DocumentPageViewerModal({
         </header>
 
         ${actionError && html`
-          <div class="dpv-modal-status-bar">
-            <div class="dpv-banner dpv-banner--err" role="alert">
-              <div class="dpv-banner-detail">${actionError}</div>
+          <div className="dpv-modal-status-bar">
+            <div className="dpv-banner dpv-banner--err" role="alert">
+              <div className="dpv-banner-detail">${actionError}</div>
             </div>
           </div>
         `}
 
-        <div class="dpv-modal-workspace">
+        <div className="dpv-modal-workspace">
           ${!canPreview && html`
-            <div class="dpv-empty-center">
+            <div className="dpv-empty-center">
               <p>공유 문서는 원본을 내려받아 볼 수 있습니다.</p>
             </div>
           `}
           ${canPreview && state.kind === 'loading' && html`
-            <div class="dpv-empty-center">
-              <div class="dpv-page-placeholder">문서 페이지를 준비하는 중입니다…</div>
+            <div className="dpv-empty-center">
+              <div className="dpv-page-placeholder">문서 페이지를 준비하는 중입니다…</div>
             </div>
           `}
 
           ${unavailable && unavailable.kind === 'image_missing' && html`
-            <div class="dpv-empty-center">
-              <div class="dpv-banner dpv-banner--warn" role="status" data-testid="document-renderer-missing">
-                <div class="dpv-banner-title">${DOCUMENT_RENDERER_MISSING_MESSAGE}</div>
-                <div class="dpv-banner-detail">호스트에서 아래 명령으로 문서 변환기 이미지를 설치해 주세요.</div>
+            <div className="dpv-empty-center">
+              <div className="dpv-banner dpv-banner--warn" role="status" data-testid="document-renderer-missing">
+                <div className="dpv-banner-title">${DOCUMENT_RENDERER_MISSING_MESSAGE}</div>
+                <div className="dpv-banner-detail">호스트에서 아래 명령으로 문서 변환기 이미지를 설치해 주세요.</div>
                 <${SetupCommandBox} command=${unavailable.setup_command || DOCUMENT_RENDERER_SETUP_COMMAND} />
               </div>
             </div>
           `}
 
           ${unavailable && unavailable.kind !== 'image_missing' && html`
-            <div class="dpv-empty-center">
-              <div class="dpv-banner dpv-banner--err" role="alert">
-                <div class="dpv-banner-title">${unavailableMessage(unavailable).title}</div>
-                <div class="dpv-banner-detail">${unavailableMessage(unavailable).detail}</div>
+            <div className="dpv-empty-center">
+              <div className="dpv-banner dpv-banner--err" role="alert">
+                <div className="dpv-banner-title">${unavailableMessage(unavailable).title}</div>
+                <div className="dpv-banner-detail">${unavailableMessage(unavailable).detail}</div>
                 <div>
-                  <button type="button" class="dpv-btn" onClick=${() => setReloadSeq((n) => n + 1)}>
+                  <button type="button" className="dpv-btn" onClick=${() => setReloadSeq((n) => n + 1)}>
                     다시 시도
                   </button>
                 </div>
@@ -1316,21 +1324,21 @@ export function DocumentPageViewerModal({
           `}
 
           ${refused && html`
-            <div class="dpv-empty-center">
-              <div class="dpv-banner dpv-banner--err" role="alert">
-                <div class="dpv-banner-title">${refusalMessage(refused).title}</div>
-                <div class="dpv-banner-detail">${refusalMessage(refused).detail}</div>
+            <div className="dpv-empty-center">
+              <div className="dpv-banner dpv-banner--err" role="alert">
+                <div className="dpv-banner-title">${refusalMessage(refused).title}</div>
+                <div className="dpv-banner-detail">${refusalMessage(refused).detail}</div>
               </div>
             </div>
           `}
 
           ${canPreview && state.kind === 'error' && html`
-            <div class="dpv-empty-center">
-              <div class="dpv-banner dpv-banner--err" role="alert">
-                <div class="dpv-banner-title">문서를 열 수 없습니다</div>
-                <div class="dpv-banner-detail">${state.message}</div>
+            <div className="dpv-empty-center">
+              <div className="dpv-banner dpv-banner--err" role="alert">
+                <div className="dpv-banner-title">문서를 열 수 없습니다</div>
+                <div className="dpv-banner-detail">${state.message}</div>
                 <div>
-                  <button type="button" class="dpv-btn" onClick=${() => setReloadSeq((n) => n + 1)}>
+                  <button type="button" className="dpv-btn" onClick=${() => setReloadSeq((n) => n + 1)}>
                     다시 시도
                   </button>
                 </div>
@@ -1339,7 +1347,7 @@ export function DocumentPageViewerModal({
           `}
 
           ${rendered && html`
-            <div class="dpv-pages-viewport" ref=${viewportRef}>
+            <div className="dpv-pages-viewport" ref=${viewportRef}>
               ${pageNumbers.map(
                 (pageNum) => html`
                   <${DocumentPageSlot}
@@ -1362,21 +1370,21 @@ export function DocumentPageViewerModal({
           `}
 
           ${showText && hasExtractedText && html`
-            <aside class="dpv-text-drawer" aria-label="추출 텍스트" data-testid="dpv-text-drawer">
-              <div class="dpv-text-drawer-header">추출 텍스트 (Markdown)</div>
+            <aside className="dpv-text-drawer" aria-label="추출 텍스트" data-testid="dpv-text-drawer">
+              <div className="dpv-text-drawer-header">추출 텍스트 (Markdown)</div>
               ${textState.kind === 'loading' && html`
-                <div class="dpv-page-placeholder">추출 텍스트 불러오는 중…</div>
+                <div className="dpv-page-placeholder">추출 텍스트 불러오는 중…</div>
               `}
               ${textState.kind === 'error' && html`
-                <div class="dpv-page-placeholder" role="alert">
+                <div className="dpv-page-placeholder" role="alert">
                   <span>${textState.message}</span>
-                  <button type="button" class="dpv-btn" onClick=${() => setTextReloadSeq((n) => n + 1)}>
+                  <button type="button" className="dpv-btn" onClick=${() => setTextReloadSeq((n) => n + 1)}>
                     다시 불러오기
                   </button>
                 </div>
               `}
               ${textState.kind === 'ready' && html`
-                <pre class="dpv-text-drawer-body">${textState.markdown}</pre>
+                <pre className="dpv-text-drawer-body">${textState.markdown}</pre>
               `}
             </aside>
           `}

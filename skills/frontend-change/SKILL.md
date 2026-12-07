@@ -34,8 +34,9 @@ working interface.
 ## 2. Implement the observed change
 
 Read the target repository's package manifest, conventions and existing components.
-Use its actual framework and template syntax. MASC dashboard uses Preact, HTM and
-Vite; React/Next-specific recipes are not automatically applicable.
+Use its actual framework and template syntax. MASC dashboard uses React, HTM
+templates in place of JSX, and Vite; JSX and Next-specific recipes are not
+automatically applicable.
 
 A BrowserRead scene node may carry sourceContext with file, line, column, kind and
 digest. TUI copied context carries the same location under source with precision

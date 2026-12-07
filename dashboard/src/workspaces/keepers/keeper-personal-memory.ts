@@ -9,9 +9,9 @@
  * page load a remote image or link.
  */
 
-import { signal, type Signal } from '@preact/signals'
-import { html } from 'htm/preact'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { signal, type Signal } from '@preact/signals-react'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -138,10 +138,10 @@ export function KeeperPersonalMemory({ keeperName, ownership, initialPostcardId,
 
   return html`
     <details
-      class="ap-disclosure"
+      className="ap-disclosure"
       data-testid="personal-memory-disclosure"
       open=${open}
-      onToggle=${(e: Event) => {
+      onToggle=${(e: SyntheticEvent) => {
         const next = (e.currentTarget as HTMLDetailsElement).open
         if (!next) {
           link.current = undefined
@@ -152,11 +152,11 @@ export function KeeperPersonalMemory({ keeperName, ownership, initialPostcardId,
         setOpen(next)
       }}
     >
-      <summary class="ap-disclosure-trigger">
+      <summary className="ap-disclosure-trigger">
         <span>개인 기억 · Discord 계정별</span>
         <span aria-hidden="true">${open ? '▾' : '▸'}</span>
       </summary>
-      <div class="ap-disclosure-body">
+      <div className="ap-disclosure-body">
         ${open && canAccessKeeperPrivateContent(ownership, authSession.value) && html`<${PersonalMemoryList}
           key=${JSON.stringify([epoch, keeperName])}
           keeperName=${keeperName}
@@ -274,25 +274,25 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
       header: 'Account',
       width: '16%',
       accessor: (r) => r.account.user_id,
-      cell: (r) => html`<span class="kp-wrap-text">${accountLabel(r)}</span>`,
+      cell: (r) => html`<span className="kp-wrap-text">${accountLabel(r)}</span>`,
       sortable: true,
     },
     {
       id: 'conversation',
       header: 'Conversation',
       width: '18%',
-      cell: (r) => html`<span class="kp-wrap-text">${conversationLabel(r)}</span>`,
+      cell: (r) => html`<span className="kp-wrap-text">${conversationLabel(r)}</span>`,
     },
     {
       id: 'claim',
       header: 'Claim',
-      cell: (r) => html`<span class="kp-wrap-text">${r.claim}</span>`,
+      cell: (r) => html`<span className="kp-wrap-text">${r.claim}</span>`,
     },
     {
       id: 'evidence',
       header: 'Evidence messages',
       width: '12%',
-      cell: (r) => html`<span class="kp-wrap-text">${r.evidence_message_ids.join(', ')}</span>`,
+      cell: (r) => html`<span className="kp-wrap-text">${r.evidence_message_ids.join(', ')}</span>`,
     },
     {
       id: 'last_seen',
@@ -308,14 +308,14 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
       header: '작업',
       width: '7rem',
       cell: (r) => html`
-        <button type="button" class="btn-ghost btn-compact" disabled=${!canSelect}
+        <button type="button" className="btn-ghost btn-compact" disabled=${!canSelect}
           onClick=${() => {
             setTarget(null)
             postcardSelection.value = r.memory_id
           }}>엽서</button>
         <button
           type="button"
-          class="btn-ghost btn-compact"
+          className="btn-ghost btn-compact"
           disabled=${!canSelect || revision === null}
           onClick=${() => {
             if (!canSelect || revision === null) return
@@ -347,11 +347,11 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
     : refresh
 
   return html`
-    <section class="kp-card" aria-label="Personal Memory Facts">
-      <div class="kp-card-head">
+    <section className="kp-card" aria-label="Personal Memory Facts">
+      <div className="kp-card-head">
         <h3>Personal Facts</h3>
         ${read.received && data?.present && html`
-          <span class="kp-pill" data-tone="info">rev ${data.revision} · ${data.facts.length} facts</span>
+          <span className="kp-pill" data-tone="info">rev ${data.revision} · ${data.facts.length} facts</span>
         `}
         <${RefreshButton} onRefresh=${refreshList} />
       </div>
@@ -359,8 +359,8 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
         ? (read.error === null
           ? html`<p role="status">개인 기억 철회 결과를 다시 조회하는 중…</p>`
           : html`
-              <p class="ap-error" role="alert">개인 기억 철회 결과를 확인할 수 없습니다. ${read.error}</p>
-              <button type="button" class="btn-ghost" onClick=${() => void refreshList()}>
+              <p className="ap-error" role="alert">개인 기억 철회 결과를 확인할 수 없습니다. ${read.error}</p>
+              <button type="button" className="btn-ghost" onClick=${() => void refreshList()}>
                 철회 결과 다시 조회
               </button>
             `)
@@ -368,7 +368,7 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
       ${feedback?.kind === 'still_present' && html`
         <p role="status">최신 목록에 이 항목이 있습니다. 다시 철회하려면 목록에서 항목을 다시 선택하세요.</p>
       `}
-      ${feedback?.kind === 'error' && html`<div class="ap-error" role="alert">${feedback.text}</div>`}
+      ${feedback?.kind === 'error' && html`<div className="ap-error" role="alert">${feedback.text}</div>`}
       ${data && (data.present
         ? html`
             <${DataTable}
@@ -384,7 +384,7 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
               caption="Keeper Personal Memory Facts"
             />
           `
-        : html`<div class="kp-empty">Memory 스냅샷 없음 (present: false)</div>`)}
+        : html`<div className="kp-empty">Memory 스냅샷 없음 (present: false)</div>`)}
       ${read.received && postcardId && !facts.some(fact => fact.memory_id === postcardId) && html`
         <p role="status">이 엽서에 연결된 기억을 현재 목록에서 찾을 수 없습니다.</p>
       `}
@@ -396,10 +396,10 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
         onAccessLost=${onPostcardAccessLost}
       />`}
       ${target && html`
-        <section class="kp-card" aria-label="개인 기억 철회 확인">
-          <div class="kp-card-head"><h3>이 개인 기억을 철회합니다</h3></div>
-          <p class="kp-wrap-text">${target.fact.claim}</p>
-          <p class="kp-roster-sub kp-wrap-text">${accountLabel(target.fact)} · ${conversationLabel(target.fact)}</p>
+        <section className="kp-card" aria-label="개인 기억 철회 확인">
+          <div className="kp-card-head"><h3>이 개인 기억을 철회합니다</h3></div>
+          <p className="kp-wrap-text">${target.fact.claim}</p>
+          <p className="kp-roster-sub kp-wrap-text">${accountLabel(target.fact)} · ${conversationLabel(target.fact)}</p>
           <${TargetLockedAction}
             target=${{
               workspaceId: activeWorkspaceId.value,
@@ -411,15 +411,15 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
           >
             <input
               type="text"
-              class="kp-input"
+              className="kp-input"
               placeholder="철회 사유 (필수)"
               aria-label="개인 기억 철회 사유"
               value=${reason}
-              onInput=${(e: Event) => setReason((e.currentTarget as HTMLInputElement).value)}
+              onInput=${(e: SyntheticEvent) => setReason((e.currentTarget as HTMLInputElement).value)}
             />
             <button
               type="button"
-              class="kp-btn-danger"
+              className="kp-btn-danger"
               disabled=${!canSelect || revision !== target.revision}
               onClick=${confirmRetraction}
             >
@@ -427,7 +427,7 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
             </button>
             <button
               type="button"
-              class="btn-ghost"
+              className="btn-ghost"
               disabled=${locked}
               onClick=${() => {
                 setTarget(null)

@@ -1,10 +1,10 @@
 /**
  * Ultra-lean inline SVG stroke icons for the A+ Shell chrome.
- * Keeps `lucide-preact` out of the critical first-load JS chunk.
+ * Keeps `lucide-react` out of the critical first-load JS chunk.
  */
 
-import { html } from 'htm/preact'
-import type { VNode } from 'preact'
+import { html } from '../lib/html'
+import type { ReactElement } from 'react'
 
 export type ShellIconName =
   | 'pulse'
@@ -65,7 +65,7 @@ export function ShellIcon({
   readonly name: ShellIconName
   readonly size?: number
   readonly className?: string
-}): VNode {
+}): ReactElement {
   return html`
     <svg
       width=${size}
@@ -73,11 +73,11 @@ export function ShellIcon({
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      stroke-width="1.8"
-      stroke-linecap="round"
-      stroke-linejoin="round"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
       aria-hidden="true"
-      class=${`ap-icon ${className}`.trim()}
+      className=${`ap-icon ${className}`.trim()}
     >
       <path d=${ICON_PATHS[name]} />
     </svg>

@@ -9,11 +9,19 @@
  *   data-URI hydration for read-only HTML artifacts.
  */
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from 'react'
 import './wiki-editor.css'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   importDocumentToArtifactDraft,
   type DraftFullView,
@@ -521,7 +529,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const renderHtmlPreview = (current: ArtifactDocumentData) => {
     if (needsHtmlMediaHydration && activeHtmlHydration === null) {
       return html`
-        <div class="kn-notice kn-notice--info" role="status" data-testid="artifact-media-hydrating">
+        <div className="kn-notice kn-notice--info" role="status" data-testid="artifact-media-hydrating">
           아티팩트 이미지 불러오는 중…
         </div>
       `
@@ -542,12 +550,12 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     }
     return html`
       ${warningParts.length > 0 && html`
-        <div class="kn-notice kn-notice--warn" role="status" data-testid="artifact-media-warning">
+        <div className="kn-notice kn-notice--warn" role="status" data-testid="artifact-media-warning">
           ${warningParts.join(' ')}
         </div>
       `}
       <iframe
-        class="kn-artifact-frame"
+        className="kn-artifact-frame"
         sandbox=""
         srcDoc=${srcDoc}
         title=${`Sandboxed HTML Artifact: ${current.artifact.title}`}
@@ -631,7 +639,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   )
 
   const handleImportFileChange = useCallback(
-    async (event: Event) => {
+    async (event: SyntheticEvent) => {
       const input = event.target as HTMLInputElement
       const file = input.files?.[0]
       input.value = ''
@@ -658,14 +666,14 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   )
 
   const masterPane = html`
-    <div class="kn-pane-col">
-      <div class="kn-pane-head">
-        <h2 class="kn-pane-title">Artifacts <span class="kn-chip-count">(${filtered.length})</span></h2>
-        <div class="kn-actions">
+    <div className="kn-pane-col">
+      <div className="kn-pane-head">
+        <h2 className="kn-pane-title">Artifacts <span className="kn-chip-count">(${filtered.length})</span></h2>
+        <div className="kn-actions">
           ${canImportDraft && html`
             <button
               type="button"
-              class="btn-ghost kn-btn-compact"
+              className="btn-ghost kn-btn-compact"
               data-testid="artifacts-import-btn"
               aria-expanded=${showImportPanel ? 'true' : 'false'}
               onClick=${() => {
@@ -682,45 +690,45 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
 
       ${canImportDraft && showImportPanel && html`
         <section
-          class="kn-import-panel"
+          className="kn-import-panel"
           role="region"
           aria-label="문서를 초안으로 가져오기"
           data-testid="artifacts-import-panel"
         >
-          <div class="kn-import-panel-head">
-            <span class="kn-field-label">9종 문서(PDF·HWP·HWPX·Office) → Markdown 초안</span>
+          <div className="kn-import-panel-head">
+            <span className="kn-field-label">9종 문서(PDF·HWP·HWPX·Office) → Markdown 초안</span>
             <button
               type="button"
-              class="btn-ghost kn-btn-compact"
+              className="btn-ghost kn-btn-compact"
               onClick=${() => setShowImportPanel(false)}
             >
               닫기
             </button>
           </div>
-          <div class="kn-import-panel-row">
+          <div className="kn-import-panel-row">
             <input
               type="text"
-              class="kn-input kn-import-panel-input"
+              className="kn-input kn-import-panel-input"
               placeholder="선택: 새 아티팩트 제목"
               value=${importTitle}
               data-testid="artifacts-import-title-input"
-              onInput=${(e: Event) => setImportTitle((e.target as HTMLInputElement).value)}
+              onInput=${(e: SyntheticEvent) => setImportTitle((e.target as HTMLInputElement).value)}
               aria-label="가져올 초안 제목"
             />
           </div>
-          <div class="kn-import-panel-row">
+          <div className="kn-import-panel-row">
             <input
               type="text"
-              class="kn-input kn-import-panel-input mono"
+              className="kn-input kn-import-panel-input mono"
               placeholder="첨부 ID (att_...)"
               value=${importAttachmentId}
               data-testid="artifacts-import-attachment-input"
-              onInput=${(e: Event) => setImportAttachmentId((e.target as HTMLInputElement).value)}
+              onInput=${(e: SyntheticEvent) => setImportAttachmentId((e.target as HTMLInputElement).value)}
               aria-label="가져올 첨부 ID"
             />
             <button
               type="button"
-              class="btn-primary kn-btn-compact"
+              className="btn-primary kn-btn-compact"
               disabled=${importingDoc || !importAttachmentId.trim()}
               data-testid="artifacts-import-submit-btn"
               onClick=${() => void runImportByAttachmentId(importAttachmentId, importTitle)}
@@ -731,15 +739,15 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
               ref=${importFileInputRef}
               type="file"
               accept=${IMPORTABLE_DOCUMENT_ACCEPT}
-              class="kn-editor-file-input"
+              className="kn-editor-file-input"
               tabIndex=${-1}
               aria-hidden="true"
               data-testid="artifacts-import-file-input"
-              onChange=${(e: Event) => void handleImportFileChange(e)}
+              onChange=${(e: SyntheticEvent) => void handleImportFileChange(e)}
             />
             <button
               type="button"
-              class="btn-ghost kn-btn-compact"
+              className="btn-ghost kn-btn-compact"
               disabled=${importingDoc}
               data-testid="artifacts-import-upload-btn"
               onClick=${() => importFileInputRef.current?.click()}
@@ -749,18 +757,18 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
           </div>
           ${importNotice && html`
             <div
-              class=${`kn-notice ${importNotice.kind === 'image_missing' ? 'kn-notice--warn' : 'kn-notice--err'} kn-draft-export-notice`}
+              className=${`kn-notice ${importNotice.kind === 'image_missing' ? 'kn-notice--warn' : 'kn-notice--err'} kn-draft-export-notice`}
               role=${importNotice.kind === 'image_missing' ? 'status' : 'alert'}
               data-testid="artifacts-import-notice"
             >
-              <div class="kn-draft-export-notice-body">
+              <div className="kn-draft-export-notice-body">
                 <span>${importNotice.message}</span>
                 ${importNotice.kind === 'image_missing' && html`
-                  <div class="kn-draft-export-cmd-row">
-                    <code class="kn-draft-export-cmd">${importNotice.setupCommand}</code>
+                  <div className="kn-draft-export-cmd-row">
+                    <code className="kn-draft-export-cmd">${importNotice.setupCommand}</code>
                     <button
                       type="button"
-                      class="btn-ghost kn-btn-compact"
+                      className="btn-ghost kn-btn-compact"
                       onClick=${() => void copyText(importNotice.setupCommand, '설치 명령')}
                     >
                       명령 복사
@@ -773,42 +781,42 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         </section>
       `}
 
-      <div class="kn-filter-bar">
-        <div class="kn-chips" role="group" aria-label="아티팩트 형식 필터">
-          <button type="button" class="kn-chip" aria-pressed=${formatFilter === 'all'} onClick=${() => setFormatFilter('all')}>
-            All <span class="kn-chip-count">${bundle.artifacts.length}</span>
+      <div className="kn-filter-bar">
+        <div className="kn-chips" role="group" aria-label="아티팩트 형식 필터">
+          <button type="button" className="kn-chip" aria-pressed=${formatFilter === 'all'} onClick=${() => setFormatFilter('all')}>
+            All <span className="kn-chip-count">${bundle.artifacts.length}</span>
           </button>
-          <button type="button" class="kn-chip" aria-pressed=${formatFilter === 'html'} onClick=${() => setFormatFilter('html')}>
+          <button type="button" className="kn-chip" aria-pressed=${formatFilter === 'html'} onClick=${() => setFormatFilter('html')}>
             HTML
           </button>
-          <button type="button" class="kn-chip" aria-pressed=${formatFilter === 'markdown'} onClick=${() => setFormatFilter('markdown')}>
+          <button type="button" className="kn-chip" aria-pressed=${formatFilter === 'markdown'} onClick=${() => setFormatFilter('markdown')}>
             Markdown
           </button>
         </div>
         <input
           type="search"
-          class="kn-input"
+          className="kn-input"
           placeholder="아티팩트 제목, 요약, ID 검색…"
           value=${query}
-          onInput=${(e: Event) => setQuery((e.target as HTMLInputElement).value)}
+          onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
           aria-label="아티팩트 검색"
         />
       </div>
 
       ${!canListArtifacts && html`
-        <div class="kn-notice kn-notice--info kn-inset" data-testid="artifacts-admin-locked" role="status">
+        <div className="kn-notice kn-notice--info kn-inset" data-testid="artifacts-admin-locked" role="status">
           아티팩트 목록 조회(<code>/api/v1/published-artifacts</code>)는 워크스페이스 멤버(Worker 또는 Admin) 권한이 필요합니다.
         </div>
       `}
-      ${loadError && html`<div class="kn-notice kn-notice--err kn-inset" role="alert">${loadError}</div>`}
+      ${loadError && html`<div className="kn-notice kn-notice--err kn-inset" role="alert">${loadError}</div>`}
       ${bundle.diagnostics.length > 0 && html`
-        <div class="kn-notice kn-notice--warn kn-inset">
+        <div className="kn-notice kn-notice--warn kn-inset">
           읽기 진단 경고 ${bundle.diagnostics.length}건
         </div>
       `}
 
       ${loading && bundle.artifacts.length === 0
-        ? html`<div class="kn-detail-pad"><span class="dtable-absent">아티팩트 불러오는 중…</span></div>`
+        ? html`<div className="kn-detail-pad"><span className="dtable-absent">아티팩트 불러오는 중…</span></div>`
         : html`
             <${VirtualList}
               items=${filtered}
@@ -817,32 +825,32 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
               ariaLabel="발행된 아티팩트 목록"
               keyboardNavigation=${true}
               getItemKey=${(a: PublishedArtifactItem) => a.id}
-              empty=${html`<div class="kn-detail-pad"><span class="dtable-absent">발행된 HTML/Markdown 아티팩트가 없습니다.</span></div>`}
+              empty=${html`<div className="kn-detail-pad"><span className="dtable-absent">발행된 HTML/Markdown 아티팩트가 없습니다.</span></div>`}
               renderItem=${(a: PublishedArtifactItem) => {
                 const checkState = resolveCheckState(a)
                 const isChecked = checkState?.kind === 'known' && checkState.check?.checked === true
                 return html`
                   <button
                     type="button"
-                    class="kn-row-btn"
+                    className="kn-row-btn"
                     data-selected=${selectedId === a.id ? 'true' : 'false'}
                     onClick=${() => openArtifactTab(a.id)}
                   >
-                    <div class="kn-row-top">
-                      <span class="kn-row-title">${a.title}</span>
-                      <div class="kn-row-badges">
+                    <div className="kn-row-top">
+                      <span className="kn-row-title">${a.title}</span>
+                      <div className="kn-row-badges">
                         ${isChecked && html`
-                          <span class="kn-badge kn-badge--ok" data-testid=${`artifact-row-checked-${a.id}`} title="확인됨">✓</span>
+                          <span className="kn-badge kn-badge--ok" data-testid=${`artifact-row-checked-${a.id}`} title="확인됨">✓</span>
                         `}
-                        <span class=${`kn-badge ${a.format === 'html' ? 'kn-badge--info' : 'kn-badge--ok'}`}>
+                        <span className=${`kn-badge ${a.format === 'html' ? 'kn-badge--info' : 'kn-badge--ok'}`}>
                           ${a.format.toUpperCase()}
                         </span>
                       </div>
                     </div>
-                    <div class="kn-row-meta">
+                    <div className="kn-row-meta">
                       <${KeeperBadge} id=${a.author} size="sm" />
-                      <span class="mono tnum">r${a.revision}</span>
-                      <span class="tnum">${formatBytes(a.bytes)}</span>
+                      <span className="mono tnum">r${a.revision}</span>
+                      <span className="tnum">${formatBytes(a.bytes)}</span>
                       <span>${formatRelativeTime(a.createdAt)}</span>
                     </div>
                   </button>
@@ -928,9 +936,9 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
 
   const detailContent = activeEditorId && activeArtifact
     ? html`
-        <div class="kn-detail-pad">
+        <div className="kn-detail-pad">
           ${doc !== null && doc.share !== 'unknown' && doc.share.shared && html`
-            <div class="kn-notice kn-notice--warn" role="status" data-testid="artifact-editor-share-notice">
+            <div className="kn-notice kn-notice--warn" role="status" data-testid="artifact-editor-share-notice">
               외부 공유 중입니다. 발행하면 새 버전이 로그인 없이 바로 공개됩니다.
             </div>
           `}
@@ -951,24 +959,24 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       `
     : doc
       ? html`
-          <div class="kn-detail-pad">
-            ${docError && html`<div class="kn-notice kn-notice--err" role="alert">${docError}</div>`}
-            <div class="kn-section-head">
-              <div class="kn-min-w-0">
-                <div class="kn-row-meta">
-                  <span class="mono">${doc.artifact.id}</span>
-                  <span class=${`kn-badge ${doc.artifact.format === 'html' ? 'kn-badge--info' : 'kn-badge--ok'}`}>
+          <div className="kn-detail-pad">
+            ${docError && html`<div className="kn-notice kn-notice--err" role="alert">${docError}</div>`}
+            <div className="kn-section-head">
+              <div className="kn-min-w-0">
+                <div className="kn-row-meta">
+                  <span className="mono">${doc.artifact.id}</span>
+                  <span className=${`kn-badge ${doc.artifact.format === 'html' ? 'kn-badge--info' : 'kn-badge--ok'}`}>
                     ${doc.artifact.format.toUpperCase()}
                   </span>
-                  <span class="mono tnum">rev ${doc.artifact.revision}</span>
-                  <span class="tnum">${formatBytes(doc.artifact.bytes)}</span>
+                  <span className="mono tnum">rev ${doc.artifact.revision}</span>
+                  <span className="tnum">${formatBytes(doc.artifact.bytes)}</span>
                 </div>
-                <h2 class="kn-heading">${doc.artifact.title}</h2>
+                <h2 className="kn-heading">${doc.artifact.title}</h2>
                 ${doc.artifact.summary && html`
                   <${MarkdownContent} class="kn-subcopy" text=${doc.artifact.summary} onNavigate=${props.onNavigate} />
                 `}
               </div>
-              <div class="kn-actions">
+              <div className="kn-actions">
                 <${ArtifactShareControl}
                   key=${doc.artifact.id}
                   artifactId=${doc.artifact.id}
@@ -981,7 +989,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                 ${canManageArtifacts && activeCheckState && activeCheckState.kind === 'known' && html`
                   <button
                     type="button"
-                    class=${`kn-check-btn ${activeCheckState.check?.checked ? 'kn-check-btn--checked' : 'btn-ghost'}`}
+                    className=${`kn-check-btn ${activeCheckState.check?.checked ? 'kn-check-btn--checked' : 'btn-ghost'}`}
                     aria-pressed=${activeCheckState.check?.checked ? 'true' : 'false'}
                     disabled=${togglingCheckId === doc.artifact.id}
                     data-testid="artifact-check-toggle"
@@ -991,22 +999,22 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                   </button>
                 `}
                 ${canManageArtifacts && activeCheckState && activeCheckState.kind === 'unknown' && html`
-                  <span class="kn-badge kn-badge--warn" data-testid="artifact-check-unknown" title=${activeCheckState.message}>
+                  <span className="kn-badge kn-badge--warn" data-testid="artifact-check-unknown" title=${activeCheckState.message}>
                     확인 상태 불명
                   </span>
                 `}
                 ${doc.artifact.format === 'markdown' && canManageArtifacts && html`
                   <button
                     type="button"
-                    class="btn-primary"
+                    className="btn-primary"
                     data-testid="artifact-open-draft-btn"
                     onClick=${() => setEditingDraftIds((prev) => (prev[doc.artifact.id] ? prev : { ...prev, [doc.artifact.id]: true }))}
                   >
                     공동 편집 (Draft)
                   </button>
                 `}
-                <button type="button" class="btn-ghost" onClick=${() => void copyText(doc.content, '본문')}>본문 복사</button>
-                <button type="button" class="btn-primary" onClick=${() => downloadArtifact(doc)}>다운로드</button>
+                <button type="button" className="btn-ghost" onClick=${() => void copyText(doc.content, '본문')}>본문 복사</button>
+                <button type="button" className="btn-primary" onClick=${() => downloadArtifact(doc)}>다운로드</button>
                 <${PopoverMenu}
                   align="right"
                   triggerLabel="⋯"
@@ -1039,26 +1047,26 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
               </div>
             </div>
 
-            <div class="kn-row-meta">
+            <div className="kn-row-meta">
               <${KeeperBadge} id=${doc.artifact.author} size="sm" />
-              <span class="mono kn-sha256" data-testid="artifact-sha256" title=${doc.artifact.sha256 || undefined}>
+              <span className="mono kn-sha256" data-testid="artifact-sha256" title=${doc.artifact.sha256 || undefined}>
                 SHA-256: ${doc.artifact.sha256 || '없음'}
               </span>
               ${doc.artifact.goalId && html`
-                <button type="button" class="btn-ghost kn-btn-compact" onClick=${() => props.onNavigate(entityPath(ROUTE.workGoals, doc.artifact.goalId!))}>
+                <button type="button" className="btn-ghost kn-btn-compact" onClick=${() => props.onNavigate(entityPath(ROUTE.workGoals, doc.artifact.goalId!))}>
                   Goal: ${doc.artifact.goalId} →
                 </button>
               `}
               ${doc.artifact.taskId && html`
-                <button type="button" class="btn-ghost kn-btn-compact" onClick=${() => props.onNavigate(entityPath(ROUTE.workTasks, doc.artifact.taskId!))}>
+                <button type="button" className="btn-ghost kn-btn-compact" onClick=${() => props.onNavigate(entityPath(ROUTE.workTasks, doc.artifact.taskId!))}>
                   Task: ${doc.artifact.taskId} →
                 </button>
               `}
               ${doc.revisions.length > 1 && html`
                 <select
-                  class="kn-select"
+                  className="kn-select"
                   value=${String(doc.artifact.revision)}
-                  onChange=${(e: Event) => setSelectedRevision((e.target as HTMLSelectElement).value)}
+                  onChange=${(e: SyntheticEvent) => setSelectedRevision((e.target as HTMLSelectElement).value)}
                   aria-label="리비전 선택"
                 >
                   ${doc.revisions.map((r) => html`
@@ -1071,26 +1079,26 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
             ${doc.artifact.format === 'html'
               ? renderHtmlPreview(doc)
               : html`
-                  <article class="kn-md-panel">
+                  <article className="kn-md-panel">
                     <${MarkdownContent} text=${doc.content} document onNavigate=${props.onNavigate} />
                   </article>
                 `}
           </div>
         `
       : docLoading
-        ? html`<div class="kn-detail-pad"><span class="dtable-absent">아티팩트 본문 불러오는 중…</span></div>`
+        ? html`<div className="kn-detail-pad"><span className="dtable-absent">아티팩트 본문 불러오는 중…</span></div>`
         : docError
           ? html`
-              <div class="kn-detail-pad">
+              <div className="kn-detail-pad">
                 ${linkedArtifactAbsent && html`<${LinkedItemAbsent} kind="아티팩트" id=${selectedId} class="kn-notice kn-notice--warn" />`}
-                <div class="kn-notice kn-notice--err" role="alert">${docError}</div>
+                <div className="kn-notice kn-notice--err" role="alert">${docError}</div>
               </div>
             `
           : null
 
   const detailPane = detailContent
     ? html`
-        <div class="kn-detail-with-tabs">
+        <div className="kn-detail-with-tabs">
           <${DocumentTabs}
             tabs=${tabItems}
             activeId=${selectedId}
@@ -1119,7 +1127,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       linkedKey=${props.entityId ?? null}
       masterLabel="아티팩트 목록"
       detailLabel="아티팩트 미리보기"
-      emptyDetail=${html`<div class="kn-detail-pad"><span class="dtable-absent">HTML 또는 Markdown 아티팩트를 선택해 미리보세요.</span></div>`}
+      emptyDetail=${html`<div className="kn-detail-pad"><span className="dtable-absent">HTML 또는 Markdown 아티팩트를 선택해 미리보세요.</span></div>`}
     />
   `
 }

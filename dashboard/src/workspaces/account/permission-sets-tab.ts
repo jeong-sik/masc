@@ -12,9 +12,15 @@
  * or transmitted by this screen.
  */
 
-import { html } from 'htm/preact'
-import type { VNode } from 'preact'
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import {
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from 'react'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
 import { permissionWords } from './member-access'
@@ -98,7 +104,7 @@ function formatReach(reach: PatReach, allLabel: string): string {
   return reach.join(', ')
 }
 
-export function PermissionSetsTab(): VNode {
+export function PermissionSetsTab(): ReactElement {
   const epoch = sessionEpoch.value
   const [sets, setSets] = useState<readonly PermissionSetRecord[]>([])
   const [loading, setLoading] = useState(true)
@@ -187,7 +193,7 @@ export function PermissionSetsTab(): VNode {
     }))
   }
 
-  const handleSubmit = async (event: Event) => {
+  const handleSubmit = async (event: SyntheticEvent) => {
     event.preventDefault()
     if (saving) return
     const draft = {
@@ -266,66 +272,69 @@ export function PermissionSetsTab(): VNode {
   const existingAdminPerms = ADMIN_ONLY_PERMISSIONS.filter((name) => editor.permissions.has(name))
 
   return html`
-    <section class="ap-card" data-testid="account-permission-sets-tab">
-      <header class="ap-card-head">
+    <section className="ap-card" data-testid="account-permission-sets-tab">
+      <header className="ap-card-head">
         <div>
-          <h2 class="ap-card-title">권한 묶음 (${sets.length})</h2>
-          <p class="ap-card-sub">
+          <h2 className="ap-card-title">권한 묶음 (${sets.length})</h2>
+          <p className="ap-card-sub">
             구성원(Member)의 도구 권한과 Runtime·Effect 범위를 역할 안에서 좁히기만 해요.
             관리자(Admin)에게는 적용되지 않고, 붙이기는 Members 화면에서 해요.
           </p>
         </div>
-        <div class="ap-acct-actions">
+        <div className="ap-acct-actions">
           ${editor.editingId !== null && html`
             <button
               type="button"
-              class="btn-ghost"
+              className="btn-ghost"
               data-action="reset-permission-set-form"
               onClick=${() => { setEditor(emptyEditor()); setFormError(null) }}
             >
               새 묶음 만들기
             </button>
           `}
-          <button type="button" class="btn-ghost" onClick=${() => { void reload() }}>새로 읽기</button>
+          <button type="button" className="btn-ghost" onClick=${() => { void reload() }}>새로 읽기</button>
         </div>
       </header>
 
-      ${error && html`<div class="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
+      ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
 
       <form
-        class="ap-inline-panel"
+        className="ap-inline-panel"
         data-testid="permission-set-form"
         style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', marginBottom: 'var(--sp-4)' }}
-        onSubmit=${(e: Event) => { void handleSubmit(e) }}
+        onSubmit=${(e: SyntheticEvent) => { void handleSubmit(e) }}
       >
         <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
           <strong>
             ${editor.editingId === null
               ? '새 권한 묶음 만들기'
-              : html`묶음 수정: <code class="mono">${editor.editingId}</code>`}
+              : html`묶음 수정: <code className="mono">${editor.editingId}</code>`}
           </strong>
-          <div class="ap-acct-actions">
-            <button type="button" class="btn-ghost" data-action="preset-read-only" onClick=${applyPresetReadOnly}>
+          <div className="ap-acct-actions">
+            <button type="button" className="btn-ghost" data-action="preset-read-only" onClick=${applyPresetReadOnly}>
               프리셋: 읽기만
             </button>
-            <button type="button" class="btn-ghost" data-action="preset-member-default" onClick=${applyPresetMemberDefault}>
+            <button type="button" className="btn-ghost" data-action="preset-member-default" onClick=${applyPresetMemberDefault}>
               프리셋: 구성원 기본
             </button>
           </div>
         </div>
 
-        ${formError && html`<div class="ap-inline-alert ap-inline-alert--err" role="alert">${formError}</div>`}
+        ${formError && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${formError}</div>`}
 
-        <label class="ap-field">
+        <label className="ap-field">
           <span>묶음 이름</span>
           <input
             type="text"
-            class="ap-input"
+            className="ap-input"
             data-field="permission-set-name"
             required
             placeholder="예: 읽기만, Claude 계정만"
             value=${editor.name}
-            onInput=${(e: Event) => setEditor((prev) => ({ ...prev, name: (e.currentTarget as HTMLInputElement).value }))}
+            onInput=${(e: SyntheticEvent) => {
+              const name = (e.currentTarget as HTMLInputElement).value
+              setEditor((prev) => ({ ...prev, name }))
+            }}
           />
         </label>
 
@@ -341,13 +350,13 @@ export function PermissionSetsTab(): VNode {
                   onChange=${() => togglePermission(perm)}
                 />
                 <span>${permissionWords(perm)}</span>
-                <code class="mono ap-muted">${perm}</code>
+                <code className="mono ap-muted">${perm}</code>
               </label>
             `)}
           </div>
           ${existingAdminPerms.length > 0 && html`
             <div style=${{ marginTop: 'var(--sp-2)' }}>
-              <span class="ap-muted">이 묶음에 남아 있는 관리자 전용 권한 (구성원에게만 교집합으로 쓰여 실제 부여되지 않음):</span>
+              <span className="ap-muted">이 묶음에 남아 있는 관리자 전용 권한 (구성원에게만 교집합으로 쓰여 실제 부여되지 않음):</span>
               <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)', marginTop: 'var(--sp-1)' }}>
                 ${existingAdminPerms.map((perm) => html`
                   <label key=${perm} style=${{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
@@ -358,7 +367,7 @@ export function PermissionSetsTab(): VNode {
                       onChange=${() => togglePermission(perm)}
                     />
                     <span>${permissionWords(perm)}</span>
-                    <code class="mono ap-muted">${perm}</code>
+                    <code className="mono ap-muted">${perm}</code>
                   </label>
                 `)}
               </div>
@@ -393,11 +402,14 @@ export function PermissionSetsTab(): VNode {
           ${editor.runtimeMode === 'only' && html`
             <input
               type="text"
-              class="ap-input mono"
+              className="ap-input mono"
               data-field="permission-set-runtimes"
               placeholder="쉼표 또는 공백으로 구분 (예: rt-claude-1, rt-codex-2)"
               value=${editor.runtimeIdsText}
-              onInput=${(e: Event) => setEditor((prev) => ({ ...prev, runtimeIdsText: (e.currentTarget as HTMLInputElement).value }))}
+              onInput=${(e: SyntheticEvent) => {
+                const runtimeIdsText = (e.currentTarget as HTMLInputElement).value
+                setEditor((prev) => ({ ...prev, runtimeIdsText }))
+              }}
             />
           `}
         </fieldset>
@@ -437,21 +449,21 @@ export function PermissionSetsTab(): VNode {
                     onChange=${() => toggleEffect(effect)}
                   />
                   <span>${EFFECT_WORDS[effect] ?? effect}</span>
-                  <code class="mono ap-muted">${effect}</code>
+                  <code className="mono ap-muted">${effect}</code>
                 </label>
               `)}
             </div>
           `}
         </fieldset>
 
-        <div class="ap-acct-actions">
-          <button type="submit" class="btn-primary" disabled=${saving} data-action="save-permission-set">
+        <div className="ap-acct-actions">
+          <button type="submit" className="btn-primary" disabled=${saving} data-action="save-permission-set">
             ${saving ? '저장 중…' : editor.editingId === null ? '묶음 만들기' : '수정 저장'}
           </button>
           ${editor.editingId !== null && html`
             <button
               type="button"
-              class="btn-ghost"
+              className="btn-ghost"
               disabled=${saving}
               onClick=${() => { setEditor(emptyEditor()); setFormError(null) }}
             >
@@ -462,46 +474,46 @@ export function PermissionSetsTab(): VNode {
       </form>
 
       ${loading
-        ? html`<p class="ap-muted">권한 묶음 목록을 불러오는 중…</p>`
+        ? html`<p className="ap-muted">권한 묶음 목록을 불러오는 중…</p>`
         : sets.length === 0
-          ? (error || !loadedOnce ? null : html`<p class="ap-muted">만든 권한 묶음이 아직 없어요.</p>`)
+          ? (error || !loadedOnce ? null : html`<p className="ap-muted">만든 권한 묶음이 아직 없어요.</p>`)
           : html`
-              <ul class="ap-acct-list">
+              <ul className="ap-acct-list">
                 ${sets.map((record) => {
                   const busy = busyIds.has(record.id)
                   const heldCount = record.holders.length
                   const isConfirmingDelete = confirmDeleteId === record.id
                   return html`
-                    <li key=${record.id} class="ap-acct-row ap-acct-row--col" data-permission-set-id=${record.id}>
-                      <div class="ap-acct-row-split">
+                    <li key=${record.id} className="ap-acct-row ap-acct-row--col" data-permission-set-id=${record.id}>
+                      <div className="ap-acct-row-split">
                         <div>
-                          <div class="ap-acct-row-top">
+                          <div className="ap-acct-row-top">
                             <strong>${record.name}</strong>
-                            <code class="mono ap-muted">${record.id}</code>
-                            <span class=${`ap-badge ap-badge--${heldCount > 0 ? 'brass' : 'muted'}`} data-holder-count=${heldCount}>
+                            <code className="mono ap-muted">${record.id}</code>
+                            <span className=${`ap-badge ap-badge--${heldCount > 0 ? 'brass' : 'muted'}`} data-holder-count=${heldCount}>
                               붙은 사람 ${heldCount}명
                             </span>
                           </div>
-                          <div class="ap-muted">
+                          <div className="ap-muted">
                             권한: ${record.permissions.length === 0
                               ? '없음 (모두 차단)'
                               : record.permissions.map((p) => `${permissionWords(p)}(${p})`).join(', ')}
                           </div>
-                          <div class="ap-muted mono">
+                          <div className="ap-muted mono">
                             Runtime: ${formatReach(record.scope.runtimes, '모든 Runtime')} ·
                             Effect: ${formatReach(record.scope.allowedEffects, '모든 Effect')}
                           </div>
                           ${heldCount > 0 && html`
-                            <div class="ap-muted mono">
+                            <div className="ap-muted mono">
                               보유자: ${record.holders.join(', ')}
                             </div>
                           `}
                         </div>
 
-                        <div class="ap-acct-actions">
+                        <div className="ap-acct-actions">
                           <button
                             type="button"
-                            class="btn-ghost"
+                            className="btn-ghost"
                             disabled=${busy}
                             data-action="edit-permission-set"
                             onClick=${() => { setEditor(editorFromRecord(record)); setFormError(null); setConfirmDeleteId(null) }}
@@ -510,7 +522,7 @@ export function PermissionSetsTab(): VNode {
                           </button>
                           <button
                             type="button"
-                            class="btn-ghost ap-danger-btn"
+                            className="btn-ghost ap-danger-btn"
                             disabled=${busy || heldCount > 0}
                             title=${heldCount > 0 ? '붙은 사람을 먼저 떼야 지울 수 있어요' : '권한 묶음 삭제'}
                             data-action="open-delete-permission-set"
@@ -522,27 +534,27 @@ export function PermissionSetsTab(): VNode {
                       </div>
 
                       ${heldCount > 0 && html`
-                        <p class="ap-muted" style=${{ margin: 0, fontSize: 'var(--fs-12)' }}>
+                        <p className="ap-muted" style=${{ margin: 0, fontSize: 'var(--fs-12)' }}>
                           붙은 사람을 먼저 떼야 지울 수 있어요 (비활성 구성원 포함).
                         </p>
                       `}
 
                       ${isConfirmingDelete && heldCount === 0 && html`
-                        <div class="ap-inline-panel ap-inline-panel--err" data-testid="delete-permission-set-confirm">
+                        <div className="ap-inline-panel ap-inline-panel--err" data-testid="delete-permission-set-confirm">
                           <span>
-                            권한 묶음 <strong>${record.name}</strong> (<code class="mono">${record.id}</code>) 을(를) 지워요.
+                            권한 묶음 <strong>${record.name}</strong> (<code className="mono">${record.id}</code>) 을(를) 지워요.
                           </span>
-                          <div class="ap-acct-actions">
+                          <div className="ap-acct-actions">
                             <button
                               type="button"
-                              class="btn-primary ap-danger-solid"
+                              className="btn-primary ap-danger-solid"
                               disabled=${busy}
                               data-action="confirm-delete-permission-set"
                               onClick=${() => { void handleDelete(record) }}
                             >
                               삭제 확인
                             </button>
-                            <button type="button" class="btn-ghost" onClick=${() => setConfirmDeleteId(null)}>
+                            <button type="button" className="btn-ghost" onClick=${() => setConfirmDeleteId(null)}>
                               취소
                             </button>
                           </div>

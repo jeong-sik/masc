@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act } from 'preact/test-utils'
-import { h, render } from 'preact'
-import { waitFor } from '@testing-library/preact'
+import { act, render, waitFor } from '@testing-library/react'
+import { h } from '../../lib/html'
 import { post } from '../../api/core'
 import { clearLinkPreviewCache, loadLinkPreview, type LinkPreview } from '../../api/link-previews'
 import { hydrateLinkPreviewSlots } from './link-preview-runtime'
@@ -173,14 +172,14 @@ describe('MarkdownContent with link previews', () => {
     const container = document.createElement('div')
     document.body.append(container)
     await act(async () => {
-      render(h(MarkdownContent, { text: URL, linkPreviews: true, streaming: true }), container)
+      render(h(MarkdownContent, { text: URL, linkPreviews: true, streaming: true }), { container })
     })
     expect(container.querySelector('.masc-link-preview-slot')).not.toBeNull()
     expect(container.querySelector('.masc-link-preview')).toBeNull()
     expect(post).not.toHaveBeenCalled()
 
     await act(async () => {
-      render(h(MarkdownContent, { text: URL, linkPreviews: true, streaming: false }), container)
+      render(h(MarkdownContent, { text: URL, linkPreviews: true, streaming: false }), { container })
     })
     await waitFor(() => expect(container.querySelector('.masc-link-preview-title')?.textContent).toBe('제목'))
     expect(post).toHaveBeenCalledTimes(1)
@@ -190,7 +189,7 @@ describe('MarkdownContent with link previews', () => {
     const container = document.createElement('div')
     document.body.append(container)
     await act(async () => {
-      render(h(MarkdownContent, { text: URL }), container)
+      render(h(MarkdownContent, { text: URL }), { container })
     })
     expect(container.querySelector('.masc-link-preview-slot')).toBeNull()
     expect(post).not.toHaveBeenCalled()

@@ -31,7 +31,7 @@ HTTP / SSE / Storage unknown
   -> domain value or closed domain variant
   -> pure decision / projection
   -> ViewModel
-  -> Preact
+  -> React
 ```
 
 - Use `Schema.OptionFromNullOr` or `Schema.OptionFromNullishOr` when absence is
@@ -62,7 +62,7 @@ schemas describe the exact producer currently shipped by this repository.
 
 ## Async resource policy
 
-Preact controllers expose one discriminated `RemoteData<E, A>` signal:
+Controllers expose one discriminated `RemoteData<E, A>` signal:
 
 - `Initial`
 - `Loading { previous: Option<A> }`

@@ -4,9 +4,15 @@
  * Issued raw tokens are held strictly in ephemeral component memory and wiped on `pagehide` / unmount.
  */
 
-import { html } from 'htm/preact'
-import type { VNode } from 'preact'
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import {
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
@@ -36,7 +42,7 @@ function formatDate(ms: number | null): string {
   return new Date(ms).toISOString().slice(0, 16).replace('T', ' ')
 }
 
-export function PatsTab(): VNode {
+export function PatsTab(): ReactElement {
   const epoch = sessionEpoch.value
   const [pats, setPats] = useState<readonly PatRecord[]>([])
   const [loading, setLoading] = useState(true)
@@ -86,7 +92,7 @@ export function PatsTab(): VNode {
     }
   }, [reload, epoch])
 
-  const handleIssue = async (event: Event) => {
+  const handleIssue = async (event: SyntheticEvent) => {
     event.preventDefault()
     if (issuing) return
     const startEpoch = currentSessionEpoch()
@@ -125,36 +131,36 @@ export function PatsTab(): VNode {
   }
 
   return html`
-    <div class="ap-acct-stack" data-testid="account-pats-tab">
-      <section class="ap-card">
-        <header class="ap-card-head">
+    <div className="ap-acct-stack" data-testid="account-pats-tab">
+      <section className="ap-card">
+        <header className="ap-card-head">
           <div>
-            <h2 class="ap-card-title">Issue Personal Access Token</h2>
-            <p class="ap-card-sub">
+            <h2 className="ap-card-title">Issue Personal Access Token</h2>
+            <p className="ap-card-sub">
               Scoped bearer credentials for CLI / MCP clients. Raw secrets are shown once and never stored in browser storage.
             </p>
           </div>
         </header>
 
-        <form class="ap-form-row" onSubmit=${(e: Event) => { void handleIssue(e) }}>
-          <label class="ap-field">
+        <form className="ap-form-row" onSubmit=${(e: SyntheticEvent) => { void handleIssue(e) }}>
+          <label className="ap-field">
             <span>Scope Preset</span>
             <select
-              class="ap-input"
+              className="ap-input"
               value=${preset}
-              onChange=${(e: Event) => setPreset((e.currentTarget as HTMLSelectElement).value as PatUsePreset)}
+              onChange=${(e: SyntheticEvent) => setPreset((e.currentTarget as HTMLSelectElement).value as PatUsePreset)}
             >
               <option value="read_only">Read-Only (whoami & state)</option>
               <option value="mcp">MCP Full (Keeper turns, tools & own providers)</option>
             </select>
           </label>
 
-          <label class="ap-field">
+          <label className="ap-field">
             <span>Expiration</span>
             <select
-              class="ap-input"
+              className="ap-input"
               value=${expiry}
-              onChange=${(e: Event) => setExpiry((e.currentTarget as HTMLSelectElement).value as ExpiryChoice)}
+              onChange=${(e: SyntheticEvent) => setExpiry((e.currentTarget as HTMLSelectElement).value as ExpiryChoice)}
             >
               <option value="7d">7 days</option>
               <option value="30d">30 days</option>
@@ -163,22 +169,22 @@ export function PatsTab(): VNode {
             </select>
           </label>
 
-          <button type="submit" class="btn-primary" disabled=${issuing}>
+          <button type="submit" className="btn-primary" disabled=${issuing}>
             ${issuing ? 'Issuing…' : 'Issue Token'}
           </button>
         </form>
 
         ${issued && html`
-          <div class="ap-secret-box" role="status" data-testid="issued-pat-secret">
-            <div class="ap-secret-head">
+          <div className="ap-secret-box" role="status" data-testid="issued-pat-secret">
+            <div className="ap-secret-head">
               <strong>One-time token issued (${issued.id}) — copy now; it cannot be shown again.</strong>
-              <button type="button" class="btn-ghost" onClick=${() => setIssued(null)}>Dismiss</button>
+              <button type="button" className="btn-ghost" onClick=${() => setIssued(null)}>Dismiss</button>
             </div>
-            <div class="ap-secret-value">
-              <code class="mono">${issued.token}</code>
+            <div className="ap-secret-value">
+              <code className="mono">${issued.token}</code>
               <button
                 type="button"
-                class="btn-primary"
+                className="btn-primary"
                 onClick=${() => {
                   void copyToClipboard(issued.token).then((copied) => {
                     if (copied) {
@@ -196,39 +202,39 @@ export function PatsTab(): VNode {
         `}
       </section>
 
-      <section class="ap-card">
-        <header class="ap-card-head">
-          <h2 class="ap-card-title">Issued Tokens (${pats.length})</h2>
-          <button type="button" class="btn-ghost" onClick=${() => { void reload() }}>Refresh</button>
+      <section className="ap-card">
+        <header className="ap-card-head">
+          <h2 className="ap-card-title">Issued Tokens (${pats.length})</h2>
+          <button type="button" className="btn-ghost" onClick=${() => { void reload() }}>Refresh</button>
         </header>
 
-        ${error && html`<div class="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
+        ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
         ${loading
-          ? html`<p class="ap-muted">토큰 목록을 불러오는 중…</p>`
+          ? html`<p className="ap-muted">토큰 목록을 불러오는 중…</p>`
           : pats.length === 0
-            ? (error || !loadedOnce ? null : html`<p class="ap-muted">발급된 Personal Access Token이 없습니다.</p>`)
+            ? (error || !loadedOnce ? null : html`<p className="ap-muted">발급된 Personal Access Token이 없습니다.</p>`)
             : html`
-                <ul class="ap-acct-list">
+                <ul className="ap-acct-list">
                   ${pats.map((pat) => html`
-                    <li key=${pat.id} class="ap-acct-row" data-pat-id=${pat.id}>
+                    <li key=${pat.id} className="ap-acct-row" data-pat-id=${pat.id}>
                       <div>
-                        <div class="ap-acct-row-top">
-                          <code class="mono">${pat.id}</code>
-                          <span class=${`ap-badge ap-badge--${pat.status === 'open' ? 'ok' : pat.status === 'revoked' ? 'err' : 'muted'}`}>
+                        <div className="ap-acct-row-top">
+                          <code className="mono">${pat.id}</code>
+                          <span className=${`ap-badge ap-badge--${pat.status === 'open' ? 'ok' : pat.status === 'revoked' ? 'err' : 'muted'}`}>
                             ${pat.status}
                           </span>
                         </div>
-                        <div class="ap-muted mono">
+                        <div className="ap-muted mono">
                           issued ${formatDate(pat.issuedAtMs)} · expires ${formatDate(pat.expiresAtMs)}
                         </div>
-                        <div class="ap-muted mono">
+                        <div className="ap-muted mono">
                           effects: ${pat.scope.effects === 'all' ? 'all' : pat.scope.effects.join(', ')}
                         </div>
                       </div>
                       ${pat.status === 'open' && html`
                         <button
                           type="button"
-                          class="btn-ghost"
+                          className="btn-ghost"
                           disabled=${revokingId === pat.id}
                           onClick=${() => { void handleRevoke(pat.id) }}
                         >

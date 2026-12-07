@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { html } from 'htm/preact'
-import { render } from 'preact'
-import { useState } from 'preact/hooks'
+import { html } from './html'
+import { render } from '@testing-library/react'
+import { useState, type SyntheticEvent } from 'react'
 import { authSession, resetAuthStateForTests, wipeTransientSecrets } from '../core/auth'
 import { makeSignedInSession } from '../test-support/auth-session'
 import { resourceCache } from '../core/resource-cache'
@@ -53,20 +53,20 @@ function TestComposer({
   return html`
     <div
       data-testid="dropzone"
-      ondragenter=${media.handleDragEnter}
-      ondragover=${media.handleDragOver}
-      ondragleave=${media.handleDragLeave}
-      ondrop=${media.handleDrop}
+      onDragEnter=${media.handleDragEnter}
+      onDragOver=${media.handleDragOver}
+      onDragLeave=${media.handleDragLeave}
+      onDrop=${media.handleDrop}
     >
       <textarea
         ref=${media.textareaRef}
         data-testid="ta"
         value=${value}
-        onInput=${(e: Event) => {
+        onInput=${(e: SyntheticEvent) => {
           media.syncSelection()
           setValue((e.target as HTMLTextAreaElement).value)
         }}
-        onpaste=${media.handlePaste}
+        onPaste=${media.handlePaste}
         onSelect=${media.syncSelection}
       />
       ${media.uploading && html`<span data-testid="uploading">uploading</span>`}
@@ -86,7 +86,7 @@ describe('useWorkspaceMediaComposer', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     resourceCache.clearAll()
     wipeTransientSecrets()
@@ -103,7 +103,7 @@ describe('useWorkspaceMediaComposer', () => {
       })
     })
 
-    render(html`<${TestComposer} draftKey="wiki:edit:page-1" initialValue="Draft 1 " />`, container)
+    render(html`<${TestComposer} draftKey="wiki:edit:page-1" initialValue="Draft 1 " />`, { container })
     const ta = container.querySelector<HTMLTextAreaElement>('[data-testid="ta"]')!
     const file = new File([PNG_BYTES], 'late.png', { type: 'image/png' })
     const paste = new Event('paste', { bubbles: true, cancelable: true })
@@ -118,7 +118,7 @@ describe('useWorkspaceMediaComposer', () => {
     })
 
     // Switch draft target while upload is still in flight
-    render(html`<${TestComposer} draftKey="wiki:edit:page-2" initialValue="Draft 1 " />`, container)
+    render(html`<${TestComposer} draftKey="wiki:edit:page-2" initialValue="Draft 1 " />`, { container })
 
     await vi.waitFor(() => {
       expect(capturedSignal?.aborted).toBe(true)
@@ -151,7 +151,7 @@ describe('useWorkspaceMediaComposer', () => {
     })
     globalThis.fetch = fetchMock
 
-    render(html`<${TasksTab} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${TasksTab} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const openBtn = await vi.waitFor(() => {
       const btn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
         b.textContent?.includes('+ 새 태스크'),

@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { html } from 'htm/preact'
-import { render } from 'preact'
-import { act } from '@testing-library/preact'
+import { html } from '../../lib/html'
+import { render, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
@@ -125,7 +124,7 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     resourceCache.clearAll()
     globalThis.fetch = originalFetch
@@ -177,7 +176,7 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
       // 1. KeeperPromptTab
       calledUrls.length = 0
       await act(async () => {
-        render(html`<${KeeperPromptTab} keeperName="k-alpha" ownership=${{ kind: 'operator' }} />`, container)
+        render(html`<${KeeperPromptTab} keeperName="k-alpha" ownership=${{ kind: 'operator' }} />`, { container })
       })
       await flushUi()
       expect(container.textContent ?? '').not.toMatch(JARGON_RE)
@@ -200,7 +199,7 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
       // 2. KeeperMemoryTab
       calledUrls.length = 0
       await act(async () => {
-        render(html`<${KeeperMemoryTab} keeperName="k-alpha" ownership=${{ kind: 'operator' }} />`, container)
+        render(html`<${KeeperMemoryTab} keeperName="k-alpha" ownership=${{ kind: 'operator' }} />`, { container })
       })
       await flushUi()
       expect(container.textContent ?? '').not.toMatch(JARGON_RE)
@@ -223,7 +222,7 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
             onClose=${vi.fn()}
             onInspect=${vi.fn()}
           />`,
-          container,
+          { container },
         )
       })
       await flushUi()
@@ -279,7 +278,7 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
               onNavigate=${vi.fn()}
               onInspect=${vi.fn()}
             />`,
-            container,
+            { container },
           )
         })
         await vi.waitFor(() => {
@@ -294,7 +293,7 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
       // TopBar on /keepers/k-alpha/chat shows all unified entity tabs
       resetRouterForTests('/keepers/k-alpha/chat')
       await act(async () => {
-        render(html`<${TopBar} />`, container)
+        render(html`<${TopBar} />`, { container })
       })
       const keeperSubtabs = [...container.querySelectorAll('.ap-subtab')].map((el) => el.getAttribute('data-subtab'))
       expect(keeperSubtabs).toEqual(['chat', 'memory', 'portrait-candle', 'work-sandbox', 'files', 'config', 'prompt'])
@@ -302,7 +301,7 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
       // TopBar on /runtime/tools and CommandPalette expose unified /runtime/prompts route
       resetRouterForTests('/runtime/tools')
       await act(async () => {
-        render(html`<${TopBar} />`, container)
+        render(html`<${TopBar} />`, { container })
       })
       const runtimeSubtabs = [...container.querySelectorAll('.ap-subtab')].map((el) => el.getAttribute('data-subtab'))
       expect(runtimeSubtabs).toContain('prompts')
@@ -489,19 +488,19 @@ describe('Fail-closed Keeper ownership (strict_parse_no_default)', () => {
         if (!journalRes.ok) expect(journalRes.error.code).toBe('ownership_unknown')
 
         await act(async () => {
-          render(html`<${KeeperPromptTab} keeperName="unknown-owner-keeper" ownership=${ownership} />`, container)
+          render(html`<${KeeperPromptTab} keeperName="unknown-owner-keeper" ownership=${ownership} />`, { container })
         })
         await flushUi()
         expect(container.querySelector('[data-testid="keeper-prompt-ownership-unknown"]')).not.toBeNull()
 
         await act(async () => {
-          render(html`<${KeeperMemoryTab} keeperName="unknown-owner-keeper" ownership=${ownership} />`, container)
+          render(html`<${KeeperMemoryTab} keeperName="unknown-owner-keeper" ownership=${ownership} />`, { container })
         })
         await flushUi()
         expect(container.querySelector('[data-testid="keeper-memory-ownership-unknown"]')).not.toBeNull()
 
         await act(async () => {
-          render(html`<${KeeperConfigTab} keeperName="unknown-owner-keeper" ownership=${ownership} onMutated=${vi.fn()} />`, container)
+          render(html`<${KeeperConfigTab} keeperName="unknown-owner-keeper" ownership=${ownership} onMutated=${vi.fn()} />`, { container })
         })
         await flushUi()
         expect(container.querySelector('[data-testid="keeper-config-ownership-unknown"]')).not.toBeNull()
@@ -514,7 +513,7 @@ describe('Fail-closed Keeper ownership (strict_parse_no_default)', () => {
               onClose=${vi.fn()}
               onInspect=${vi.fn()}
             />`,
-            container,
+            { container },
           )
         })
         await flushUi()
@@ -527,7 +526,7 @@ describe('Fail-closed Keeper ownership (strict_parse_no_default)', () => {
               onInspect=${vi.fn()}
               onMutated=${vi.fn()}
             />`,
-            container,
+            { container },
           )
         })
         await flushUi()
@@ -541,7 +540,7 @@ describe('Fail-closed Keeper ownership (strict_parse_no_default)', () => {
               onNavigate=${vi.fn()}
               onInspect=${vi.fn()}
             />`,
-            container,
+            { container },
           )
         })
         await flushUi()
@@ -558,7 +557,7 @@ describe('Fail-closed Keeper ownership (strict_parse_no_default)', () => {
         ).toEqual([])
       }
     } finally {
-      render(null, container)
+      render(null, { container })
       container.remove()
       resourceCache.clearAll()
       globalThis.fetch = originalFetch
@@ -582,7 +581,7 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     resourceCache.clearAll()
     globalThis.fetch = originalFetch
@@ -732,7 +731,7 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
     await act(async () => {
       render(
         html`<${KeeperConfigTab} keeperName="k-alpha" ownership=${firstOwnership} onMutated=${onMutated} />`,
-        container,
+        { container },
       )
     })
     await vi.waitFor(() => {
@@ -768,7 +767,7 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
     await act(async () => {
       render(
         html`<${KeeperConfigTab} keeperName="k-alpha" ownership=${secondOwnership} onMutated=${onMutated} />`,
-        container,
+        { container },
       )
     })
     await flushUi()
@@ -820,7 +819,7 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
           onClose=${onClose}
           onInspect=${onInspect}
         />`,
-        container,
+        { container },
       )
     })
     await flushUi()
@@ -841,7 +840,7 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
           onClose=${onClose}
           onInspect=${onInspect}
         />`,
-        container,
+        { container },
       )
     })
     await flushUi()
@@ -877,7 +876,7 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
           onNavigate=${onNavigate}
           onInspect=${vi.fn()}
         />`,
-        container,
+        { container },
       )
     })
     await vi.waitFor(() => {

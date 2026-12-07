@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render } from 'preact'
-import { html } from 'htm/preact'
+import { render } from '@testing-library/react'
+import { html } from '../../lib/html'
 import {
   TimeAgo,
   toMs,
@@ -84,27 +84,27 @@ describe('TimeAgo component', () => {
     document.body.appendChild(container)
   })
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     document.body.removeChild(container)
   })
 
   it('renders a <time> element (HTML5 semantic, not <span>)', () => {
     // Regression guard — Reference pattern: Slack/GitHub/Linear all use
     // <time datetime="...">. <span> is not machine-readable.
-    render(html`<${TimeAgo} timestamp=${Date.now() - 60_000} />`, container)
+    render(html`<${TimeAgo} timestamp=${Date.now() - 60_000} />`, { container })
     const el = container.querySelector('time')
     expect(el).toBeTruthy()
     expect(container.querySelector('span.time-ago')).toBeNull()
   })
 
   it('datetime attr is a valid ISO 8601 string', () => {
-    render(html`<${TimeAgo} timestamp=${1_700_000_000_000} />`, container)
+    render(html`<${TimeAgo} timestamp=${1_700_000_000_000} />`, { container })
     const el = container.querySelector('time')!
     expect(el.getAttribute('datetime')).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
   })
 
   it('aria-label includes both relative and absolute portions (AT context)', () => {
-    render(html`<${TimeAgo} timestamp=${Date.now() - 60_000} />`, container)
+    render(html`<${TimeAgo} timestamp=${Date.now() - 60_000} />`, { container })
     const el = container.querySelector('time')!
     const label = el.getAttribute('aria-label') ?? ''
     expect(label).toMatch(/분 전|초 전/) // relative part
@@ -115,7 +115,7 @@ describe('TimeAgo component', () => {
     // ISO stays on `datetime` for crawlers/dev tools; title gets the
     // ko-KR form so mouse users can read the timestamp without
     // parsing \"2024-11-14T22:13:20.000Z\" in their head.
-    render(html`<${TimeAgo} timestamp=${1_700_000_000_000} />`, container)
+    render(html`<${TimeAgo} timestamp=${1_700_000_000_000} />`, { container })
     const el = container.querySelector('time')!
     const title = el.getAttribute('title')
     expect(title).not.toBeNull()
@@ -125,26 +125,26 @@ describe('TimeAgo component', () => {
   })
 
   it('mode="absolute" renders only the absolute fragment', () => {
-    render(html`<${TimeAgo} timestamp=${Date.now() - 60_000} mode="absolute" />`, container)
+    render(html`<${TimeAgo} timestamp=${Date.now() - 60_000} mode="absolute" />`, { container })
     const el = container.querySelector('time')!
     expect(el.textContent).not.toMatch(RELATIVE_SUFFIX_RE)
   })
 
   it('mode="both" renders both fragments joined by "·"', () => {
-    render(html`<${TimeAgo} timestamp=${Date.now() - 60_000} mode="both" />`, container)
+    render(html`<${TimeAgo} timestamp=${Date.now() - 60_000} mode="both" />`, { container })
     const el = container.querySelector('time')!
     expect(el.textContent).toContain('·')
   })
 
   it('default mode is "relative"', () => {
-    render(html`<${TimeAgo} timestamp=${Date.now() - 60_000} />`, container)
+    render(html`<${TimeAgo} timestamp=${Date.now() - 60_000} />`, { container })
     const el = container.querySelector('time')!
     // No absolute-part separator in relative-only mode.
     expect(el.textContent).not.toContain('·')
   })
 
   it('class prop is appended to the base "time-ago" class', () => {
-    render(html`<${TimeAgo} timestamp=${Date.now()} class="text-dim" />`, container)
+    render(html`<${TimeAgo} timestamp=${Date.now()} class="text-dim" />`, { container })
     const el = container.querySelector('time')!
     expect(el.className).toContain('time-ago')
     expect(el.className).toContain('text-dim')
@@ -154,7 +154,7 @@ describe('TimeAgo component', () => {
     // Backends returning `generated_at: 1_700_000_000` (seconds) shouldn't
     // get read as year 1970 — the < 1e12 branch re-scales to ms.
     const seconds = 1_700_000_000
-    render(html`<${TimeAgo} timestamp=${seconds} />`, container)
+    render(html`<${TimeAgo} timestamp=${seconds} />`, { container })
     const el = container.querySelector('time')!
     const dt = el.getAttribute('datetime')!
     // Should land in 2023-11 (the actual date of that epoch), not 1970.
@@ -169,11 +169,11 @@ describe('TimeAgo component', () => {
     try {
       const start = Date.now()
       // Render a "just now" time.
-      render(html`<${TimeAgo} timestamp=${start} />`, container)
+      render(html`<${TimeAgo} timestamp=${start} />`, { container })
       const before = container.querySelector('time')!.textContent
       // Advance clock by 5 minutes.
       vi.advanceTimersByTime(5 * 60_000)
-      // Let preact flush.
+      // Let the render flush.
       await flushUi()
       const after = container.querySelector('time')!.textContent
       // We don't assert equality on the exact label, just that something
@@ -219,7 +219,7 @@ describe('<TimeAgo/> title attribute (integration)', () => {
     document.body.appendChild(container)
   })
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     document.body.removeChild(container)
   })
 
@@ -228,7 +228,7 @@ describe('<TimeAgo/> title attribute (integration)', () => {
     // title from iso → toHumanTooltip. Hovering over any \"2분 전\"
     // in the dashboard must reveal a Korean-formatted timestamp.
     const timestamp = '2026-04-18T00:00:00.000Z'
-    render(html`<${TimeAgo} timestamp=${timestamp} />`, container)
+    render(html`<${TimeAgo} timestamp=${timestamp} />`, { container })
     await flushUi()
     const el = container.querySelector('time')
     expect(el).toBeTruthy()
@@ -247,7 +247,7 @@ describe('<TimeAgo/> title attribute (integration)', () => {
     expect(toIsoDatetime(Number.POSITIVE_INFINITY)).toBe('')
     expect(pickDisplayText('not-a-date', 'both')).toBe('—')
     expect(toAccessibleLabel('not-a-date')).toBe('—')
-    render(html`<${TimeAgo} timestamp=${'not-a-date'} />`, container)
+    render(html`<${TimeAgo} timestamp=${'not-a-date'} />`, { container })
     const el = container.querySelector('time')
     expect(el).toBeTruthy()
     expect(el!.textContent).toBe('—')

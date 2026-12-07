@@ -1,6 +1,5 @@
-import { html } from 'htm/preact'
-import { render } from 'preact'
-import { act } from 'preact/test-utils'
+import { html } from '../../lib/html'
+import { render, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import * as observer from '../../core/observer'
@@ -24,7 +23,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  render(null, container)
+  render(null, { container })
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   resourceCache.clearAll()
@@ -38,10 +37,10 @@ const installed = (revision: string, companion: Record<string, unknown>) => ({
 })
 
 async function show(wire: Record<string, unknown>) {
-  render(null, container)
+  render(null, { container })
   resourceCache.clearAll()
   capability = wire
-  await act(() => render(html`<${MusicStudio} installationId="music-studio" />`, container))
+  await act(() => render(html`<${MusicStudio} installationId="music-studio" />`, { container }))
   await vi.waitFor(() => expect(container.textContent).not.toContain('Music 설치 확인 중'))
   return container.querySelector('[data-testid="music-companion-revision"]')?.textContent ?? null
 }

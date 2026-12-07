@@ -24,19 +24,27 @@
  * Focus also follows when a pane is hidden or a focused control is removed.
  */
 
-import { html } from 'htm/preact'
-import type { ComponentChildren } from 'preact'
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type SyntheticEvent,
+} from 'react'
 import { tCommon } from '../../lib/copy'
 import { isEditableTarget, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { EmptyState } from '../common/feedback-state'
 import { SplitHandle, useSplitSize } from './split-handle'
 
 export interface MasterDetailProps {
-  readonly master: ComponentChildren
-  readonly detail: ComponentChildren
+  readonly master: ReactNode
+  readonly detail: ReactNode
   /** Shown in the detail pane while `hasSelection` is false. */
-  readonly emptyDetail?: ComponentChildren
+  readonly emptyDetail?: ReactNode
   /**
    * Whether `detail` has something to say of what is selected: the item, or
    * that it is loading, or why it cannot be read. A link waits for it.
@@ -75,9 +83,13 @@ const OPENER_SELECTOR = '[role="listitem"], [data-opens-detail]'
 /** In the detail pane: a control that says it goes back to the list. */
 const CLOSER_SELECTOR = '[data-opens-master]'
 
-/** Whether an event passed through a matching element inside the pane that hears it. */
-function eventIn(event: Event, selector: string): boolean {
-  for (const node of event.composedPath()) {
+/**
+ * Whether an event passed through a matching element inside the pane that hears it.
+ * The path is the DOM's: React's event carries the DOM event and has no path of its own.
+ */
+function eventIn(event: Event | SyntheticEvent, selector: string): boolean {
+  const path = 'nativeEvent' in event ? event.nativeEvent.composedPath() : event.composedPath()
+  for (const node of path) {
     if (node === event.currentTarget) return false
     if (node instanceof Element && node.matches(selector)) return true
   }
@@ -91,8 +103,8 @@ function eventIn(event: Event, selector: string): boolean {
  */
 export function LinkedItemAbsent(props: { readonly kind: string; readonly id: string; readonly class: string }) {
   return html`
-    <div class=${props.class} role="status" data-testid="linked-item-absent">
-      이 링크가 가리키는 ${props.kind}(<span class="mono">${props.id}</span>)가 목록에 없습니다.
+    <div className=${props.class} role="status" data-testid="linked-item-absent">
+      이 링크가 가리키는 ${props.kind}(<span className="mono">${props.id}</span>)가 목록에 없습니다.
     </div>
   `
 }
@@ -194,7 +206,7 @@ export function MasterDetail(props: MasterDetailProps) {
     if (shownPane === 'detail' && !awaitedIsThere) props.onReturnToList?.()
   }
 
-  const onMasterClick = (event: MouseEvent) => {
+  const onMasterClick = (event: ReactMouseEvent) => {
     if (!followsSelection) return
     if (!eventIn(event, OPENER_SELECTOR)) {
       useMasterWhileLinked()
@@ -202,7 +214,7 @@ export function MasterDetail(props: MasterDetailProps) {
     }
     const active = document.activeElement
     listOpener.current = active instanceof HTMLElement && active !== masterRef.current
-      && event.composedPath().includes(active) ? active : null
+      && event.nativeEvent.composedPath().includes(active) ? active : null
     take('detail')
     // Native keyboard activation produces a trusted click without a click count.
     // On a narrow pane the existing visibility change also moves focus.
@@ -214,7 +226,7 @@ export function MasterDetail(props: MasterDetailProps) {
     }
   }
 
-  const onMasterKeyDown = (event: KeyboardEvent) => {
+  const onMasterKeyDown = (event: ReactKeyboardEvent) => {
     // Let the row's native activation pick its target before releasing a link.
     if ((event.key === 'Enter' || event.key === ' ') && eventIn(event, OPENER_SELECTOR)) return
     useMasterWhileLinked()
@@ -227,7 +239,7 @@ export function MasterDetail(props: MasterDetailProps) {
     if (!master?.contains(document.activeElement)) master?.focus({ preventScroll: true })
   }
 
-  const onDetailKeyDown = (event: KeyboardEvent) => {
+  const onDetailKeyDown = (event: ReactKeyboardEvent) => {
     if (event.key !== 'Escape' && followsSelection && awaited !== null) take('detail')
   }
 
@@ -254,7 +266,7 @@ export function MasterDetail(props: MasterDetailProps) {
   // Heard on the way down, before the control's own handler: a control of the
   // detail that selects another item finds the detail already the reader's,
   // and the list is not shown for the render in between.
-  const onDetailClick = (event: MouseEvent) => {
+  const onDetailClick = (event: ReactMouseEvent) => {
     if (!followsSelection) return
     if (eventIn(event, CLOSER_SELECTOR)) take('master')
     else if (awaited !== null) take('detail')
@@ -359,24 +371,24 @@ export function MasterDetail(props: MasterDetailProps) {
   }, [shownPane, props.onDetailVisibilityChange])
 
   return html`
-    <div class="md-container" ref=${containerRef}>
+    <div className="md-container" ref=${containerRef}>
       <div
         ref=${splitRef}
-        class=${`md-split ${props.className ?? ''}`.trim()}
+        className=${`md-split ${props.className ?? ''}`.trim()}
         data-pane=${shownPane}
         data-resizable=${resizable ? 'true' : undefined}
         style=${resizable ? { '--md-master-w': `${masterWidth}px` } : undefined}
       >
-        <div class="md-switch" role="group" aria-label=${tCommon('viewRegion')}>
+        <div className="md-switch" role="group" aria-label=${tCommon('viewRegion')}>
           <button
             type="button"
-            class="md-switch-btn"
+            className="md-switch-btn"
             aria-pressed=${shownPane === 'master'}
             onClick=${() => take('master')}
           >${masterLabel}</button>
           <button
             type="button"
-            class="md-switch-btn"
+            className="md-switch-btn"
             aria-pressed=${shownPane === 'detail'}
             disabled=${nothingSelected}
             onClick=${() => take('detail')}
@@ -384,8 +396,8 @@ export function MasterDetail(props: MasterDetailProps) {
         </div>
         <section
           ref=${masterRef}
-          class="md-master ap-scroll-shadow"
-          tabindex="-1"
+          className="md-master ap-scroll-shadow"
+          tabIndex="-1"
           aria-label=${masterLabel}
           onClick=${onMasterClick}
           onKeyDown=${onMasterKeyDown}
@@ -410,8 +422,8 @@ export function MasterDetail(props: MasterDetailProps) {
         `}
         <section
           ref=${detailRef}
-          class="md-detail ap-scroll-shadow"
-          tabindex="-1"
+          className="md-detail ap-scroll-shadow"
+          tabIndex="-1"
           aria-label=${detailLabel}
           aria-keyshortcuts=${followsSelection && !nothingSelected ? 'Escape' : undefined}
           onClickCapture=${onDetailClick}

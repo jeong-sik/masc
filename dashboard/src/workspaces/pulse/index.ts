@@ -12,10 +12,10 @@ import { keeperGroupLabel } from '../../lib/keeper-group'
  * - Active Goals + World Memory / Candle Pulse Digest linking into `/work/*` and `/knowledge/*`.
  */
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { goalPhaseSemanticTone, parseCanonicalGoalPhase } from '../../lib/goal-phase-tone'
 import { contextSeverityTone } from '../../api/keeper-diagnostics'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   formatObserved,
   resourceCache,
@@ -110,7 +110,7 @@ function PulseReadWarning({ observation, late }: { observation: Observed<unknown
   const failedLabel = '갱신 실패'
   return html`
     <span
-      class="pulse-pill pulse-read-warning"
+      className="pulse-pill pulse-read-warning"
       data-tone="warn"
       data-stale=${visible ? 'true' : 'false'}
       data-width-label=${failedLabel}
@@ -142,68 +142,68 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
   const hasLast = row.last_failure != null
   const hasAny = hasBlocker || hasPathRest || hasIssue || hasLane || hasLast
   return html`
-    <div class="pulse-keeper-error">
-      <div class="pulse-kv-grid">
-        <div class="pulse-kv">
-          <span class="pulse-kv-k">Keeper</span>
-          <span class="pulse-kv-v">${row.name}</span>
+    <div className="pulse-keeper-error">
+      <div className="pulse-kv-grid">
+        <div className="pulse-kv">
+          <span className="pulse-kv-k">Keeper</span>
+          <span className="pulse-kv-v">${row.name}</span>
         </div>
-        <div class="pulse-kv">
-          <span class="pulse-kv-k">health / phase</span>
-          <span class="pulse-kv-v">${row.health} / ${row.phase}</span>
+        <div className="pulse-kv">
+          <span className="pulse-kv-k">health / phase</span>
+          <span className="pulse-kv-v">${row.health} / ${row.phase}</span>
         </div>
-        <div class="pulse-kv">
-          <span class="pulse-kv-k">status</span>
-          <span class="pulse-kv-v">${row.status}</span>
+        <div className="pulse-kv">
+          <span className="pulse-kv-k">status</span>
+          <span className="pulse-kv-v">${row.status}</span>
         </div>
-        <div class="pulse-kv">
-          <span class="pulse-kv-k">runtime</span>
-          <span class="pulse-kv-v">${row.runtime_id}</span>
+        <div className="pulse-kv">
+          <span className="pulse-kv-k">runtime</span>
+          <span className="pulse-kv-v">${row.runtime_id}</span>
         </div>
       </div>
       ${hasAny
         ? html`
-          <div class="pulse-keeper-error-body">
+          <div className="pulse-keeper-error-body">
             ${row.runtime_blocker_summary && html`
-              <div class="pulse-keeper-error-row">
+              <div className="pulse-keeper-error-row">
                 <strong>차단 사유</strong>: ${row.runtime_blocker_summary}
-                ${row.runtime_blocker_signature ? html` <span class="mono">(${row.runtime_blocker_signature})</span>` : null}
-                ${row.runtime_blocker_class ? html` <span class="mono">[${row.runtime_blocker_class}]</span>` : null}
+                ${row.runtime_blocker_signature ? html` <span className="mono">(${row.runtime_blocker_signature})</span>` : null}
+                ${row.runtime_blocker_class ? html` <span className="mono">[${row.runtime_blocker_class}]</span>` : null}
               </div>
             `}
             ${row.runtime_path_rest && html`
-              <div class="pulse-keeper-error-row">
+              <div className="pulse-keeper-error-row">
                 <strong>경로 휴식</strong>: ${row.runtime_path_rest.runtime_id ?? row.runtime_id}
                 ${row.runtime_path_rest.release_at ? ` · 해제 ${row.runtime_path_rest.release_at}` : ''}
                 ${row.runtime_path_rest.release_basis ? ` (${row.runtime_path_rest.release_basis})` : ''}
               </div>
             `}
             ${row.directory_issue && html`
-              <div class="pulse-keeper-error-row"><strong>설정 오류</strong>: ${row.directory_issue}</div>
+              <div className="pulse-keeper-error-row"><strong>설정 오류</strong>: ${row.directory_issue}</div>
             `}
             ${row.last_failure && html`
-              <div class="pulse-keeper-error-row">
+              <div className="pulse-keeper-error-row">
                 <strong>최근 실패</strong>: ${row.last_failure.cause}
-                ${row.last_failure.at_unix != null ? html` <span class="mono">(@${row.last_failure.at_unix})</span>` : null}
+                ${row.last_failure.at_unix != null ? html` <span className="mono">(@${row.last_failure.at_unix})</span>` : null}
               </div>
             `}
             ${hasLane && html`
-              <div class="pulse-keeper-error-row">
+              <div className="pulse-keeper-error-row">
                 <strong>폴백 시도</strong>:
-                <div class="pulse-keeper-lane-list">
+                <div className="pulse-keeper-lane-list">
                   ${laneFailures.map((f, idx) => html`
-                    <div class="pulse-keeper-lane" key=${`${f.runtime_id ?? 'lane'}:${f.attempt ?? idx}:${f.summary}`}>
+                    <div className="pulse-keeper-lane" key=${`${f.runtime_id ?? 'lane'}:${f.attempt ?? idx}:${f.summary}`}>
                       <div>
-                        <span class="mono">${f.runtime_id ?? 'lane'}${f.fault_kind ? `[${f.fault_kind}]` : ''}${f.dispatch ? ` · ${f.dispatch}` : ''}${f.attempt != null ? ` · attempt ${f.attempt}` : ''}</span>
+                        <span className="mono">${f.runtime_id ?? 'lane'}${f.fault_kind ? `[${f.fault_kind}]` : ''}${f.dispatch ? ` · ${f.dispatch}` : ''}${f.attempt != null ? ` · attempt ${f.attempt}` : ''}</span>
                       </div>
                       <div>${f.summary}</div>
                       ${f.failure_kind || f.failure_detail || f.provider || f.network_kind
                         ? html`
-                          <div class="pulse-keeper-lane-meta">
+                          <div className="pulse-keeper-lane-meta">
                             ${f.failure_kind ? html`<span>kind:${f.failure_kind}</span>` : null}
                             ${f.provider ? html`<span>provider:${f.provider}</span>` : null}
                             ${f.network_kind ? html`<span>network:${f.network_kind}</span>` : null}
-                            ${f.failure_detail ? html`<span class="mono">${f.failure_detail}</span>` : null}
+                            ${f.failure_detail ? html`<span className="mono">${f.failure_detail}</span>` : null}
                           </div>
                         `
                         : null}
@@ -214,7 +214,7 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
             `}
             ${(row.operator_disposition && row.operator_disposition !== 'pass') || row.next_action
               ? html`
-                <div class="pulse-keeper-error-row">
+                <div className="pulse-keeper-error-row">
                   ${(row.operator_disposition && row.operator_disposition !== 'pass')
                     ? html`<span><strong>조치</strong>: ${row.operator_disposition}${row.operator_disposition_reason ? ` (${row.operator_disposition_reason})` : ''}</span>`
                     : null}
@@ -224,7 +224,7 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
               : null}
           </div>
         `
-        : html`<div class="pulse-empty">표시할 오류 상세 없음 (summary/signature/lane/last_failure 모두 없음)</div>`}
+        : html`<div className="pulse-empty">표시할 오류 상세 없음 (summary/signature/lane/last_failure 모두 없음)</div>`}
     </div>
   `
 }
@@ -499,24 +499,24 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
 
   const renderRuntimeUsageBody = () => {
     if (accountsAdminOnly) {
-      return html`<div class="pulse-empty" data-testid="pulse-runtime-usage-admin-only">${OPERATOR_ACCOUNTS_ADMIN_ONLY}</div>`
+      return html`<div className="pulse-empty" data-testid="pulse-runtime-usage-admin-only">${OPERATOR_ACCOUNTS_ADMIN_ONLY}</div>`
     }
     if (bundle.runtimeResolved.kind === 'loading' || bundle.runtimeAccounts.kind === 'loading') {
-      return html`<div class="pulse-empty">사용 가능한 런타임 현황 불러오는 중…</div>`
+      return html`<div className="pulse-empty">사용 가능한 런타임 현황 불러오는 중…</div>`
     }
     if (bundle.runtimeResolved.kind === 'failed') {
-      return html`<div class="ap-error" role="alert">런타임 현황 조회 실패: ${bundle.runtimeResolved.error.message}</div>`
+      return html`<div className="ap-error" role="alert">런타임 현황 조회 실패: ${bundle.runtimeResolved.error.message}</div>`
     }
     if (bundle.runtimeAccounts.kind === 'failed') {
-      return html`<div class="ap-error" role="alert">운영자 계정 조회 실패: ${bundle.runtimeAccounts.error.message}</div>`
+      return html`<div className="ap-error" role="alert">운영자 계정 조회 실패: ${bundle.runtimeAccounts.error.message}</div>`
     }
     if (runtimeUsage === null) {
       const unread = bundle.runtimeAccounts.kind === 'value' ? bundle.runtimeResolved : bundle.runtimeAccounts
-      return html`<div class="pulse-empty">${formatObserved(unread)}</div>`
+      return html`<div className="pulse-empty">${formatObserved(unread)}</div>`
     }
     if (runtimeUsage.items.length === 0) {
       return html`
-        <div class="pulse-empty">
+        <div className="pulse-empty">
           ${runtimeUsage.hiddenUnusableCount > 0
             ? `현재 바로 사용할 수 있는 런타임이 없습니다 (사용 불가 ${runtimeUsage.hiddenUnusableCount}개 숨김 — Runtime Quotas에서 확인).`
             : '등록된 런타임 사용량 스코프가 없습니다.'}
@@ -527,39 +527,39 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
       <button
         key=${rt.key}
         type="button"
-        class="pulse-rt-tile"
+        className="pulse-rt-tile"
         data-testid=${`pulse-rt-tile-${rt.providerId}`}
         title=${`${rt.name} · ${rt.primaryBadge} · ${rt.detailText}`}
         onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}
       >
-        <div class="pulse-rt-head">
-          <span class="pulse-rt-name">${rt.name}</span>
-          <span class="pulse-pill" data-tone=${rt.tone}>${rt.primaryBadge}</span>
+        <div className="pulse-rt-head">
+          <span className="pulse-rt-name">${rt.name}</span>
+          <span className="pulse-pill" data-tone=${rt.tone}>${rt.primaryBadge}</span>
         </div>
         ${rt.usagePct !== null && html`
           <progress
-            class="pulse-rt-bar"
+            className="pulse-rt-bar"
             data-tone=${rt.barTone}
             max="100"
             value=${rt.usagePct}
           />
         `}
-        <span class="pulse-rt-meta">${rt.detailText}</span>
+        <span className="pulse-rt-meta">${rt.detailText}</span>
       </button>
     `
     const measuredItems = runtimeUsage.items.filter((rt) => rt.primaryBadge !== '잔액 미확인')
     const unmeasuredItems = runtimeUsage.items.filter((rt) => rt.primaryBadge === '잔액 미확인')
     if (measuredItems.length > 0 && unmeasuredItems.length > 2) {
       return html`
-        <div class="pulse-rt-grid">
+        <div className="pulse-rt-grid">
           ${measuredItems.map(renderRuntimeTile)}
         </div>
-        <details class="ap-disclosure pulse-rt-unmeasured" data-testid="pulse-rt-unmeasured-disclosure">
-          <summary class="ap-disclosure-trigger">
+        <details className="ap-disclosure pulse-rt-unmeasured" data-testid="pulse-rt-unmeasured-disclosure">
+          <summary className="ap-disclosure-trigger">
             <span>잔액 미확인 런타임 ${unmeasuredItems.length}개 보기</span>
           </summary>
-          <div class="ap-disclosure-body">
-            <div class="pulse-rt-grid">
+          <div className="ap-disclosure-body">
+            <div className="pulse-rt-grid">
               ${unmeasuredItems.map(renderRuntimeTile)}
             </div>
           </div>
@@ -567,7 +567,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
       `
     }
     return html`
-      <div class="pulse-rt-grid">
+      <div className="pulse-rt-grid">
         ${runtimeUsage.items.map(renderRuntimeTile)}
       </div>
     `
@@ -576,17 +576,17 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const worldMemory = bundle.worldMemory.kind === 'value' ? bundle.worldMemory.data : null
 
   return html`
-    <div class="pulse-root" data-workspace="pulse">
-      <header class="pulse-header">
+    <div className="pulse-root" data-workspace="pulse">
+      <header className="pulse-header">
         <h1>Fleet Pulse</h1>
-        <div class="pulse-header-meta">
+        <div className="pulse-header-meta">
           <${OperatorBroadcast} />
           <${RefreshButton} onRefresh=${refreshAll} />
         </div>
       </header>
 
       <!-- 4-KPI Hero Strip -->
-      <section class="pulse-kpis" aria-label="핵심 지표">
+      <section className="pulse-kpis" aria-label="핵심 지표">
         ${kpis.map((kpi) => {
           const text = formatObserved(kpi.value)
           const isAbsent = kpi.value.kind === 'absent' || kpi.value.kind === 'unreported'
@@ -594,52 +594,52 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
             <button
               key=${kpi.id}
               type="button"
-              class="pulse-kpi"
+              className="pulse-kpi"
               data-kpi-id=${kpi.id}
               title=${kpi.exactTooltip ?? text}
               onClick=${() => props.onNavigate(kpi.route)}
             >
-              <span class="pulse-kpi-top">
-                <span class="pulse-kpi-icon"><${ShellIcon} name=${KPI_ICONS[kpi.id]} /></span>
+              <span className="pulse-kpi-top">
+                <span className="pulse-kpi-icon"><${ShellIcon} name=${KPI_ICONS[kpi.id]} /></span>
                 <${ShellIcon} name="chevron" size=${14} className="pulse-kpi-chevron" />
               </span>
-              <span class="pulse-kpi-label">${kpi.label}</span>
+              <span className="pulse-kpi-label">${kpi.label}</span>
               <span
-                class="pulse-kpi-value tnum"
+                className="pulse-kpi-value tnum"
                 data-tone=${kpi.tone}
                 data-absent=${isAbsent ? 'true' : 'false'}
               >
                 ${text}
               </span>
-              ${kpi.secondary !== null && html`<span class="pulse-kpi-sub">${kpi.secondary}</span>`}
+              ${kpi.secondary !== null && html`<span className="pulse-kpi-sub">${kpi.secondary}</span>`}
             </button>
           `
         })}
       </section>
 
-      <div class="pulse-grid">
-        <div class="pulse-col">
+      <div className="pulse-grid">
+        <div className="pulse-col">
           <!-- Company Fleet 24h Sparklines -->
-          <section class="pulse-card" aria-label="회사별 Keeper 플릿">
-            <div class="pulse-card-head">
-              <div class="pulse-card-title-group">
+          <section className="pulse-card" aria-label="회사별 Keeper 플릿">
+            <div className="pulse-card-head">
+              <div className="pulse-card-title-group">
                 <h2>Company Fleet · 24h Activity</h2>
                 <${PulseReadWarning} observation=${bundle.keepers} late=${late.keepers} />
               </div>
-              <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.keepers)}>
+              <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.keepers)}>
                 전체 Keeper →
               </button>
             </div>
             ${bundle.keepers.kind === 'loading'
-              ? html`<div class="pulse-empty">플릿 상태 불러오는 중…</div>`
+              ? html`<div className="pulse-empty">플릿 상태 불러오는 중…</div>`
               : bundle.keepers.kind === 'failed'
-                ? html`<div class="ap-error" role="alert">플릿 조회 실패: ${bundle.keepers.error.message}</div>`
+                ? html`<div className="ap-error" role="alert">플릿 조회 실패: ${bundle.keepers.error.message}</div>`
                 : bundle.keepers.kind === 'absent' || bundle.keepers.kind === 'unreported'
-                  ? html`<div class="pulse-empty">${formatObserved(bundle.keepers)}</div>`
+                  ? html`<div className="pulse-empty">${formatObserved(bundle.keepers)}</div>`
                   : fleetGroups.length === 0
-                    ? html`<div class="pulse-empty">등록된 Keeper 없음</div>`
+                    ? html`<div className="pulse-empty">등록된 Keeper 없음</div>`
                     : html`
-                      <div class="pulse-fleet-groups">
+                      <div className="pulse-fleet-groups">
                         ${fleetGroups.map((group) => {
                           const turnFmt = formatCompactCount(group.turnsInWindow)
                           const okTurns = group.okTurnsInWindow ?? group.turnsInWindow
@@ -650,30 +650,30 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                           const groupKey = group.group === undefined ? 'unknown'
                             : group.group === null ? 'unassigned' : `named-${group.group}`
                           return html`
-                            <article key=${groupKey} class="pulse-fleet-group">
-                              <div class="pulse-fleet-group-head">
-                                <span class="pulse-fleet-group-name">${groupLabel}</span>
-                                <div class="pulse-header-meta">
-                                  <span class="pulse-pill" data-tone=${group.activeCount > 0 ? 'ok' : 'default'}>
+                            <article key=${groupKey} className="pulse-fleet-group">
+                              <div className="pulse-fleet-group-head">
+                                <span className="pulse-fleet-group-name">${groupLabel}</span>
+                                <div className="pulse-header-meta">
+                                  <span className="pulse-pill" data-tone=${group.activeCount > 0 ? 'ok' : 'default'}>
                                     ${group.activeCount}/${group.keepers.length} active
                                   </span>
                                   ${group.failingCount > 0 && html`
-                                    <span class="pulse-pill" data-tone="bad">
+                                    <span className="pulse-pill" data-tone="bad">
                                       ⚠ ${group.failingCount} fault
                                     </span>
                                   `}
                                   ${restingCount > 0 && html`
-                                    <span class="pulse-pill" data-tone="warn">
+                                    <span className="pulse-pill" data-tone="warn">
                                       ⏸ ${restingCount} rest
                                     </span>
                                   `}
                                   ${failedTurns > 0 && html`
-                                    <span class="pulse-pill" data-tone="bad" title=${`성공 ${okTurns} · 휴식 ${restedTurns} · 실패 ${failedTurns}`}>
+                                    <span className="pulse-pill" data-tone="bad" title=${`성공 ${okTurns} · 휴식 ${restedTurns} · 실패 ${failedTurns}`}>
                                       ✕ ${formatCompactCount(failedTurns).short} fail
                                     </span>
                                   `}
                                   <span
-                                    class="pulse-pill"
+                                    className="pulse-pill"
                                     data-tone="brass"
                                     title=${`24h 턴 총 ${turnFmt.exact} (성공 ${okTurns} · 휴식 ${restedTurns} · 실패 ${failedTurns})`}
                                   >
@@ -681,7 +681,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                   </span>
                                   <button
                                     type="button"
-                                    class="btn-ghost btn-compact"
+                                    className="btn-ghost btn-compact"
                                     data-testid="pulse-sparkline-disclosure"
                                     aria-label=${`${groupLabel} 24시간 턴 추이`}
                                     aria-expanded=${openSparklines.has(group.group) ? 'true' : 'false'}
@@ -699,7 +699,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                 </div>
                               </div>
 
-                              <div class="pulse-keeper-grid">
+                              <div className="pulse-keeper-grid">
                                 ${group.keepers.map((k) => {
                                   const ctxObs = observeKeeperContextPct(k)
                                   const isEstimated = k.context_ratio == null && k.context_provenance === 'estimated' && k.estimated_context_ratio != null
@@ -727,11 +727,11 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                     <button
                                       key=${k.name}
                                       type="button"
-                                      class="pulse-keeper-tile"
+                                      className="pulse-keeper-tile"
                                       title=${tileSub}
                                       onClick=${() => props.onNavigate(keeperPath(k.name, 'chat'))}
                                     >
-                                      <div class="pulse-keeper-tile-left">
+                                      <div className="pulse-keeper-tile-left">
                                         <${KeeperBadge}
                                           id=${k.name}
                                           size="md"
@@ -739,15 +739,15 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                           portrait=${true}
                                           beat=${active}
                                         />
-                                        <div class="pulse-keeper-tile-meta">
-                                          <span class="pulse-keeper-tile-name">${k.name}</span>
-                                          <span class="pulse-keeper-tile-sub">
+                                        <div className="pulse-keeper-tile-meta">
+                                          <span className="pulse-keeper-tile-name">${k.name}</span>
+                                          <span className="pulse-keeper-tile-sub">
                                             ${tileSub}
                                           </span>
                                         </div>
                                       </div>
                                       <span
-                                        class="pulse-pill"
+                                        className="pulse-pill"
                                         data-ctx="true"
                                         data-tone=${keeperCtxTone(ctxObs)}
                                         title=${ctxTitle}
@@ -760,7 +760,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                               </div>
 
                               ${openSparklines.has(group.group) && html`
-                                <div class="pulse-spark-wrap">
+                                <div className="pulse-spark-wrap">
                                   <${UPlotChart}
                                     id=${`pulse-spark-${groupKey}`}
                                     title=${`${groupLabel} · 24h 턴 추이`}
@@ -780,42 +780,42 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           </section>
 
           <!-- Multi-Keeper Team Handoff & Succession Strip (Zero Cytoscape) -->
-          <section class="pulse-card" aria-label="팀 핸드오프 및 협업 펄스">
-            <div class="pulse-card-head">
-              <div class="pulse-card-title-group">
+          <section className="pulse-card" aria-label="팀 핸드오프 및 협업 펄스">
+            <div className="pulse-card-head">
+              <div className="pulse-card-title-group">
                 <h2>Team Handoff & Succession Pulse</h2>
                 <${PulseReadWarning} observation=${bundle.board} late=${late.board} />
               </div>
-              <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.knowledgeBoard)}>
+              <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.knowledgeBoard)}>
                 Board 열기 →
               </button>
             </div>
             ${bundle.board.kind === 'loading'
-              ? html`<div class="pulse-empty">Board 신호 불러오는 중…</div>`
+              ? html`<div className="pulse-empty">Board 신호 불러오는 중…</div>`
               : bundle.board.kind === 'failed'
-                ? html`<div class="ap-error" role="alert">Board 조회 실패: ${bundle.board.error.message}</div>`
+                ? html`<div className="ap-error" role="alert">Board 조회 실패: ${bundle.board.error.message}</div>`
                 : handoffs.length === 0
-                  ? html`<div class="pulse-empty">최근 다중 Keeper 핸드오프/승계 신호 없음</div>`
+                  ? html`<div className="pulse-empty">최근 다중 Keeper 핸드오프/승계 신호 없음</div>`
                   : html`
-                  <div class="pulse-handoff-list">
+                  <div className="pulse-handoff-list">
                     ${handoffs.map((h) => html`
                       <button
                         key=${h.id}
                         type="button"
-                        class="pulse-handoff-row"
+                        className="pulse-handoff-row"
                         onClick=${() => props.onNavigate(h.route)}
                       >
                         <${KeeperBadge} id=${h.fromKeeper} size="sm" portrait=${knownKeeperSet.has(h.fromKeeper)} />
                         ${h.toKeepers.length > 0 && html`
-                          <span class="pulse-handoff-arrow" aria-hidden="true">
+                          <span className="pulse-handoff-arrow" aria-hidden="true">
                             ${h.kind === 'succession' ? '⇒' : '→'}
                           </span>
                           ${h.toKeepers.map((target) => html`
                             <${KeeperBadge} key=${target} id=${target} size="sm" portrait=${knownKeeperSet.has(target)} />
                           `)}
                         `}
-                        <span class="pulse-handoff-title">${h.title}</span>
-                        <span class="pulse-pill" data-tone=${h.kind === 'succession' ? 'brass' : 'info'}>
+                        <span className="pulse-handoff-title">${h.title}</span>
+                        <span className="pulse-pill" data-tone=${h.kind === 'succession' ? 'brass' : 'info'}>
                           ${h.kind === 'succession' ? 'Succession' : h.kind === 'handoff' ? 'Handoff' : `${h.replyCount} replies`}
                         </span>
                       </button>
@@ -825,18 +825,18 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           </section>
         </div>
 
-        <div class="pulse-col">
+        <div className="pulse-col">
           <!-- Attention Queue Card -->
-          <section class="pulse-card" aria-label="주의 필요 대기열">
-            <div class="pulse-card-head">
-              <div class="pulse-card-title-group">
+          <section className="pulse-card" aria-label="주의 필요 대기열">
+            <div className="pulse-card-head">
+              <div className="pulse-card-title-group">
                 <h2>Attention Queue</h2>
-                <span class="pulse-pill" data-tone="warn" data-stale=${attentionStale ? 'true' : 'false'} aria-hidden=${attentionStale ? undefined : 'true'}>지연됨</span>
+                <span className="pulse-pill" data-tone="warn" data-stale=${attentionStale ? 'true' : 'false'} aria-hidden=${attentionStale ? undefined : 'true'}>지연됨</span>
               </div>
-              <div class="pulse-header-meta">
+              <div className="pulse-header-meta">
                 ${attentionElsewhere !== null && html`
                   <span
-                    class="pulse-pill"
+                    className="pulse-pill"
                     data-attention-elsewhere="true"
                     title=${attentionElsewhere}
                     aria-label=${attentionElsewhere}
@@ -844,48 +844,48 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                     판정 대기 ${attentionElsewhereTotal}건
                   </span>
                 `}
-                <span class="pulse-pill" data-tone=${attentionPillTone}>
+                <span className="pulse-pill" data-tone=${attentionPillTone}>
                   ${attentionPillText}
                 </span>
-                <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workInbox)}>
+                <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workInbox)}>
                   Inbox →
                 </button>
               </div>
             </div>
             ${attentionErrors.length > 0 && html`
-              <div class="ap-error" role="alert">${attentionErrors.join(' · ')}</div>
+              <div className="ap-error" role="alert">${attentionErrors.join(' · ')}</div>
             `}
             ${attentionUnchecked.length > 0 && html`
-              <div class="pulse-empty" role="note" data-attention-unchecked="true">
+              <div className="pulse-empty" role="note" data-attention-unchecked="true">
                 미확인 소스: ${attentionUnchecked.join(' · ')}
               </div>
             `}
             ${attentionLoading && attentionItems.length === 0
-              ? html`<div class="pulse-empty">대기열 불러오는 중…</div>`
+              ? html`<div className="pulse-empty">대기열 불러오는 중…</div>`
               : attentionItems.length === 0
                 ? (attentionErrors.length > 0
-                    ? html`<div class="pulse-empty">일부 소스 조회 실패로 대기열을 확정할 수 없습니다.</div>`
+                    ? html`<div className="pulse-empty">일부 소스 조회 실패로 대기열을 확정할 수 없습니다.</div>`
                     : attentionUnchecked.length > 0
-                      ? html`<div class="pulse-empty">확인된 대기 항목 없음 (일부 소스 미확인).</div>`
-                      : html`<div class="pulse-empty" data-testid="pulse-attn-empty">처리가 필요한 대기 항목이 없습니다.</div>`)
+                      ? html`<div className="pulse-empty">확인된 대기 항목 없음 (일부 소스 미확인).</div>`
+                      : html`<div className="pulse-empty" data-testid="pulse-attn-empty">처리가 필요한 대기 항목이 없습니다.</div>`)
                 : html`
-                  <div class="pulse-attn-list">
+                  <div className="pulse-attn-list">
                     ${attentionRowsShown(attentionItems, attentionExpanded).map((item) => html`
-                      <div key=${item.id} class="pulse-attn-row" data-sev=${item.severity}>
-                        <div class="pulse-attn-main">
-                          <span class="pulse-attn-title" title=${item.title}>
+                      <div key=${item.id} className="pulse-attn-row" data-sev=${item.severity}>
+                        <div className="pulse-attn-main">
+                          <span className="pulse-attn-title" title=${item.title}>
                             ${item.severity === 'critical' ? '⚠ ' : ''}${item.title}
                           </span>
-                          <span class="pulse-attn-detail" title=${attentionDetailLine(item)}>${attentionDetailLine(item)}</span>
+                          <span className="pulse-attn-detail" title=${attentionDetailLine(item)}>${attentionDetailLine(item)}</span>
                         </div>
-                        <div class="pulse-attn-actions">
+                        <div className="pulse-attn-actions">
                           <${AttentionClock}
                             item=${item}
                             ageTitle=${item.kind === 'goal_confirmation' ? '시간은 마지막 변경부터' : undefined}
                           />
                           <button
                             type="button"
-                            class="btn-ghost"
+                            className="btn-ghost"
                             onClick=${() => {
                               const row = item.raw
                               if (item.kind === 'keeper_failure' && isPulseKeeperRow(row)) {
@@ -910,7 +910,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                           </button>
                           <button
                             type="button"
-                            class="btn-primary"
+                            className="btn-primary"
                             onClick=${() => props.onNavigate(item.route)}
                           >
                             이동
@@ -922,7 +922,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                   ${attentionRowsHidden(attentionItems.length) > 0 && html`
                     <button
                       type="button"
-                      class="btn-ghost"
+                      className="btn-ghost"
                       data-testid="pulse-attn-more"
                       aria-expanded=${attentionExpanded}
                       onClick=${() => setAttentionExpanded((open) => !open)}
@@ -936,60 +936,60 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           </section>
 
           <!-- Active Goals -->
-          <section class="pulse-card" aria-label="진행 중인 Goals">
-            <div class="pulse-card-head">
-              <div class="pulse-card-title-group">
+          <section className="pulse-card" aria-label="진행 중인 Goals">
+            <div className="pulse-card-head">
+              <div className="pulse-card-title-group">
                 <h2>Active Goals</h2>
                 <${PulseReadWarning} observation=${bundle.goals} late=${late.goals} />
               </div>
-              <div class="pulse-header-meta">
+              <div className="pulse-header-meta">
                 ${goalsSnapshot?.state === 'approval_queue_unavailable' && html`
-                  <span class="pulse-pill" data-tone="bad">승인 대기열 읽기 실패</span>
+                  <span className="pulse-pill" data-tone="bad">승인 대기열 읽기 실패</span>
                 `}
                 ${goalsSnapshot?.state === 'ready' && goalsSnapshot.pending_approval_total !== null && html`
-                  <span class="pulse-pill" data-tone=${goalsSnapshot.pending_approval_total > 0 ? 'warn' : 'default'}>
+                  <span className="pulse-pill" data-tone=${goalsSnapshot.pending_approval_total > 0 ? 'warn' : 'default'}>
                     승인 대기 ${goalsSnapshot.pending_approval_total}
                   </span>
                 `}
-                <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workGoals)}>
+                <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workGoals)}>
                   Goals →
                 </button>
               </div>
             </div>
             ${bundle.goals.kind === 'loading'
-              ? html`<div class="pulse-empty">Goal 목록 불러오는 중…</div>`
+              ? html`<div className="pulse-empty">Goal 목록 불러오는 중…</div>`
               : bundle.goals.kind === 'failed'
-                ? html`<div class="ap-error" role="alert">Goal 조회 실패: ${bundle.goals.error.message}</div>`
+                ? html`<div className="ap-error" role="alert">Goal 조회 실패: ${bundle.goals.error.message}</div>`
                 : goalsSnapshot?.state === 'approval_queue_unavailable'
-                  ? html`<div class="ap-error" role="alert">승인 대기열을 읽지 못해 Goal 목록과 승인 수를 확인할 수 없습니다: ${goalsSnapshot.title} (${goalsSnapshot.detail})</div>`
+                  ? html`<div className="ap-error" role="alert">승인 대기열을 읽지 못해 Goal 목록과 승인 수를 확인할 수 없습니다: ${goalsSnapshot.title} (${goalsSnapshot.detail})</div>`
                 : goalsSnapshot === null
-                  ? html`<div class="pulse-empty">${formatObserved(bundle.goals)}</div>`
+                  ? html`<div className="pulse-empty">${formatObserved(bundle.goals)}</div>`
                 : activeGoals.length === 0
-                  ? html`<div class="pulse-empty">활성 Goal 없음</div>`
+                  ? html`<div className="pulse-empty">활성 Goal 없음</div>`
                   : html`
-                    <div class="pulse-goal-list">
+                    <div className="pulse-goal-list">
                       ${activeGoals.map((g) => html`
                         <button
                           key=${g.id}
                           type="button"
-                          class="pulse-goal-row"
+                          className="pulse-goal-row"
                           onClick=${() => props.onNavigate(entityPath(ROUTE.workGoals, g.id))}
                         >
-                          <span class="pulse-goal-title" title=${g.title}>${g.title}</span>
-                          <div class="pulse-goal-badges">
-                            <span class="pulse-pill" data-tone=${g.phase === null ? 'default' : goalPhaseTone(g.phase)} title=${g.phase ?? '서버가 phase 를 보내지 않음'}>
+                          <span className="pulse-goal-title" title=${g.title}>${g.title}</span>
+                          <div className="pulse-goal-badges">
+                            <span className="pulse-pill" data-tone=${g.phase === null ? 'default' : goalPhaseTone(g.phase)} title=${g.phase ?? '서버가 phase 를 보내지 않음'}>
                               ${g.phase ?? 'phase 미확인'}
                             </span>
-                            <span class="pulse-pill">
+                            <span className="pulse-pill">
                               ${g.task_done_count}/${g.task_count}
                             </span>
                             ${g.pending_approval_count > 0 && html`
-                              <span class="pulse-pill" data-tone="warn" title=${g.sub_goal_count > 0 ? `하위 Goal ${g.sub_goal_count}개 포함` : '이 Goal 의 승인 대기'}>
+                              <span className="pulse-pill" data-tone="warn" title=${g.sub_goal_count > 0 ? `하위 Goal ${g.sub_goal_count}개 포함` : '이 Goal 의 승인 대기'}>
                                 승인 ${g.pending_approval_count}
                               </span>
                             `}
                             ${g.awaiting_verification_count > 0 && html`
-                              <span class="pulse-pill" data-tone="warn">
+                              <span className="pulse-pill" data-tone="warn">
                                 검증 ${g.awaiting_verification_count}
                               </span>
                             `}
@@ -1005,34 +1005,34 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           <!-- World Memory & Candle Pulse Digest (flat cards, no nested h2 or double padding) -->
           ${(() => {
             const worldMemoryCard = html`
-              <section class="pulse-card" aria-label="World Memory">
-                <div class="pulse-card-head">
+              <section className="pulse-card" aria-label="World Memory">
+                <div className="pulse-card-head">
                   <h2>World Memory</h2>
-                  <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.knowledgeMemory)}>
+                  <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.knowledgeMemory)}>
                     Memory →
                   </button>
                 </div>
                 ${bundle.worldMemory.kind === 'failed'
-                  ? html`<div class="ap-error" role="alert">World Memory 조회 실패: ${bundle.worldMemory.error.message}</div>`
+                  ? html`<div className="ap-error" role="alert">World Memory 조회 실패: ${bundle.worldMemory.error.message}</div>`
                   : worldMemory === null
-                    ? html`<div class="pulse-empty">${formatObserved(bundle.worldMemory)}</div>`
+                    ? html`<div className="pulse-empty">${formatObserved(bundle.worldMemory)}</div>`
                     : html`
-                      <div class="pulse-kv-grid">
-                        <div class="pulse-kv">
-                          <span class="pulse-kv-k">Claims</span>
-                          <span class="pulse-kv-v">${formatCompactCount(worldMemory.claims_count).short}</span>
+                      <div className="pulse-kv-grid">
+                        <div className="pulse-kv">
+                          <span className="pulse-kv-k">Claims</span>
+                          <span className="pulse-kv-v">${formatCompactCount(worldMemory.claims_count).short}</span>
                         </div>
-                        <div class="pulse-kv">
-                          <span class="pulse-kv-k">Facts</span>
-                          <span class="pulse-kv-v">${formatCompactCount(worldMemory.facts_count).short}</span>
+                        <div className="pulse-kv">
+                          <span className="pulse-kv-k">Facts</span>
+                          <span className="pulse-kv-v">${formatCompactCount(worldMemory.facts_count).short}</span>
                         </div>
-                        <div class="pulse-kv">
-                          <span class="pulse-kv-k">Conflicts</span>
-                          <span class="pulse-kv-v">${worldMemory.conflicts_count}</span>
+                        <div className="pulse-kv">
+                          <span className="pulse-kv-k">Conflicts</span>
+                          <span className="pulse-kv-v">${worldMemory.conflicts_count}</span>
                         </div>
-                        <div class="pulse-kv">
-                          <span class="pulse-kv-k">Wiki Pages</span>
-                          <span class="pulse-kv-v">
+                        <div className="pulse-kv">
+                          <span className="pulse-kv-k">Wiki Pages</span>
+                          <span className="pulse-kv-v">
                             ${worldMemory.wiki_count !== null ? worldMemory.wiki_count : '없음'}
                           </span>
                         </div>
@@ -1043,33 +1043,33 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
 
             if (showCandleBalance && candleDigest !== null) {
               return html`
-                <div class="pulse-digest-grid" aria-label="World Memory 및 Candle 요약">
+                <div className="pulse-digest-grid" aria-label="World Memory 및 Candle 요약">
                   ${worldMemoryCard}
-                  <section class="pulse-card" data-accent="brass" aria-label="Candle Economy">
-                    <div class="pulse-card-head">
+                  <section className="pulse-card" data-accent="brass" aria-label="Candle Economy">
+                    <div className="pulse-card-head">
                       <h2>Candle Economy</h2>
-                      <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workCandle)}>
+                      <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workCandle)}>
                         Candle →
                       </button>
                     </div>
-                    <div class="pulse-kv-grid">
-                      <div class="pulse-kv">
-                        <span class="pulse-kv-k">Circulating</span>
-                        <span class="pulse-kv-v">
+                    <div className="pulse-kv-grid">
+                      <div className="pulse-kv">
+                        <span className="pulse-kv-k">Circulating</span>
+                        <span className="pulse-kv-v">
                           ${formatObserved(formatMilliCandle(candleDigest.circulating_milli))} C
                         </span>
                       </div>
-                      <div class="pulse-kv">
-                        <span class="pulse-kv-k">Holders</span>
-                        <span class="pulse-kv-v">${candleDigest.active_keepers}</span>
+                      <div className="pulse-kv">
+                        <span className="pulse-kv-k">Holders</span>
+                        <span className="pulse-kv-v">${candleDigest.active_keepers}</span>
                       </div>
-                      <div class="pulse-kv">
-                        <span class="pulse-kv-k">Events</span>
-                        <span class="pulse-kv-v">${candleDigest.total_events}</span>
+                      <div className="pulse-kv">
+                        <span className="pulse-kv-k">Events</span>
+                        <span className="pulse-kv-v">${candleDigest.total_events}</span>
                       </div>
-                      <div class="pulse-kv">
-                        <span class="pulse-kv-k">Half-life</span>
-                        <span class="pulse-kv-v">
+                      <div className="pulse-kv">
+                        <span className="pulse-kv-k">Half-life</span>
+                        <span className="pulse-kv-v">
                           ${candleDigest.half_life_hours !== null ? `${candleDigest.half_life_hours}h` : '없음'}
                         </span>
                       </div>
@@ -1086,18 +1086,18 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
             return html`
               ${worldMemoryCard}
               <details
-                class="ap-disclosure pulse-candle-disclosure"
+                className="ap-disclosure pulse-candle-disclosure"
                 data-testid="pulse-candle-disclosure"
                 aria-label="Candle Economy"
               >
-                <summary class="ap-disclosure-trigger">
+                <summary className="ap-disclosure-trigger">
                   <span>Candle Economy · 조회 실패</span>
                   <span aria-hidden="true">▸</span>
                 </summary>
-                <div class="ap-disclosure-body">
-                  <div class="pulse-card-head">
-                    <div class="ap-error" role="alert">Candle 조회 실패: ${bundle.candle.error.message}</div>
-                    <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workCandle)}>
+                <div className="ap-disclosure-body">
+                  <div className="pulse-card-head">
+                    <div className="ap-error" role="alert">Candle 조회 실패: ${bundle.candle.error.message}</div>
+                    <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workCandle)}>
                       Candle →
                     </button>
                   </div>
@@ -1111,36 +1111,36 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
 
       <!-- Compact 1-line Available Runtimes disclosure placed below Fleet & Attention -->
       <details
-        class="ap-disclosure pulse-runtime-disclosure"
+        className="ap-disclosure pulse-runtime-disclosure"
         data-testid="pulse-runtime-usage"
         aria-label="사용 가능한 런타임 사용량 및 잔액"
         open=${(bundle.runtimeResolved.kind === 'failed' || (!accountsAdminOnly && bundle.runtimeAccounts.kind === 'failed')) || undefined}
       >
-        <summary class="ap-disclosure-trigger">
-          <span class="pulse-card-title-group">
+        <summary className="ap-disclosure-trigger">
+          <span className="pulse-card-title-group">
             <span>Available Runtimes</span>
             <${PulseReadWarning} observation=${bundle.runtimeResolved} late=${late.runtimeResolved} />
             ${!accountsAdminOnly && html`
               <${PulseReadWarning} observation=${bundle.runtimeAccounts} late=${late.runtimeAccounts} />
             `}
           </span>
-          <span class="pulse-header-meta">
+          <span className="pulse-header-meta">
             ${runtimeUsage !== null && html`
-              <span class="pulse-pill" data-tone=${runtimeUsage.usableCount > 0 ? 'ok' : 'warn'}>
+              <span className="pulse-pill" data-tone=${runtimeUsage.usableCount > 0 ? 'ok' : 'warn'}>
                 사용 가능 ${runtimeUsage.usableCount}
               </span>
               ${runtimeUsage.creditTotalEntries.map((entry) => html`
-                <span key=${entry.currency} class="pulse-pill" data-tone="info">
+                <span key=${entry.currency} className="pulse-pill" data-tone="info">
                   ${entry.formatted}
                 </span>
               `)}
               ${runtimeUsage.runtimeCalls24h !== null && html`
-                <span class="pulse-pill">
+                <span className="pulse-pill">
                   호출 ${runtimeUsage.runtimeCalls24h}${runtimeUsage.runtimeCostUsd24h === null ? '' : ` · ${formatUsd(runtimeUsage.runtimeCostUsd24h)}`}
                 </span>
               `}
               ${runtimeUsage.hiddenUnusableCount > 0 && html`
-                <span class="pulse-pill" data-testid="pulse-runtime-hidden-count">
+                <span className="pulse-pill" data-testid="pulse-runtime-hidden-count">
                   숨김 ${runtimeUsage.hiddenUnusableCount}
                 </span>
               `}
@@ -1148,10 +1148,10 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
             <span aria-hidden="true">▸</span>
           </span>
         </summary>
-        <div class="ap-disclosure-body">
-          <div class="pulse-card-head">
+        <div className="ap-disclosure-body">
+          <div className="pulse-card-head">
             <span aria-hidden="true"></span>
-            <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}>
+            <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}>
               Runtime Quotas →
             </button>
           </div>

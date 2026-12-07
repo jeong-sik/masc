@@ -7,16 +7,24 @@
  *   `Escape` dismissal returning focus to trigger, and outside-click dismissal.
  */
 
-import { html } from 'htm/preact'
-import { Fragment, type ComponentChildren, type VNode } from 'preact'
-import { useEffect, useId, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import {
+  Fragment,
+  type ReactNode,
+  type ReactElement,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import { isImeComposing } from '../../lib/keyboard'
 
 export interface PopoverMenuItem {
   readonly id: string
   readonly label: string
   readonly description?: string
-  readonly icon?: ComponentChildren
+  readonly icon?: ReactNode
   readonly shortcut?: string
   readonly active?: boolean
   readonly disabled?: boolean
@@ -31,8 +39,8 @@ export interface PopoverMenuControls {
 }
 
 export interface PopoverMenuProps {
-  readonly triggerLabel: ComponentChildren
-  readonly triggerIcon?: ComponentChildren
+  readonly triggerLabel: ReactNode
+  readonly triggerIcon?: ReactNode
   readonly triggerClassName?: string
   readonly triggerTestId?: string
   readonly triggerTitle?: string
@@ -42,7 +50,7 @@ export interface PopoverMenuProps {
   readonly ariaLabel: string
   readonly role?: 'menu' | 'dialog'
   readonly items?: readonly PopoverMenuItem[]
-  readonly children?: ComponentChildren | ((controls: PopoverMenuControls) => ComponentChildren)
+  readonly children?: ReactNode | ((controls: PopoverMenuControls) => ReactNode)
   readonly open?: boolean
   readonly defaultOpen?: boolean
   readonly onOpenChange?: (open: boolean) => void
@@ -61,7 +69,7 @@ function getFocusableMenuItems(root: HTMLElement | null): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(MENU_ITEM_SELECTOR))
 }
 
-export function PopoverMenu(props: PopoverMenuProps): VNode {
+export function PopoverMenu(props: PopoverMenuProps): ReactElement {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(props.defaultOpen ?? false)
   const isControlled = props.open !== undefined
   const isOpen = isControlled ? props.open! : uncontrolledOpen
@@ -131,7 +139,7 @@ export function PopoverMenu(props: PopoverMenuProps): VNode {
     }
   }, [isOpen])
 
-  const onTriggerKeyDown = (event: KeyboardEvent) => {
+  const onTriggerKeyDown = (event: ReactKeyboardEvent) => {
     if (event.defaultPrevented || isImeComposing(event)) return
     if (event.key === 'ArrowDown') {
       event.preventDefault()
@@ -156,12 +164,12 @@ export function PopoverMenu(props: PopoverMenuProps): VNode {
     }
   }
 
-  const onPopoverKeyDown = (event: KeyboardEvent) => {
+  const onPopoverKeyDown = (event: ReactKeyboardEvent) => {
     if (event.defaultPrevented || isImeComposing(event)) return
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
-      event.stopImmediatePropagation()
+      event.nativeEvent.stopImmediatePropagation()
       closeAndRestoreFocus()
       return
     }
@@ -222,11 +230,11 @@ export function PopoverMenu(props: PopoverMenuProps): VNode {
     : props.children
 
   return html`
-    <div class="pm-wrap" ref=${wrapRef}>
+    <div className="pm-wrap" ref=${wrapRef}>
       <button
         ref=${triggerRef}
         type="button"
-        class=${`pm-trigger ${props.triggerClassName ?? 'btn-ghost'}`.trim()}
+        className=${`pm-trigger ${props.triggerClassName ?? 'btn-ghost'}`.trim()}
         aria-haspopup=${menuRole === 'dialog' ? 'dialog' : 'menu'}
         aria-expanded=${isOpen ? 'true' : 'false'}
         aria-controls=${isOpen ? popoverId : undefined}
@@ -244,7 +252,7 @@ export function PopoverMenu(props: PopoverMenuProps): VNode {
         <div
           ref=${popoverRef}
           id=${popoverId}
-          class=${`pm-popover ap-scroll-shadow ${props.popoverClassName ?? ''}`.trim()}
+          className=${`pm-popover ap-scroll-shadow ${props.popoverClassName ?? ''}`.trim()}
           role=${menuRole}
           aria-label=${props.ariaLabel}
           data-align=${align}
@@ -255,11 +263,11 @@ export function PopoverMenu(props: PopoverMenuProps): VNode {
             const isRadio = item.active !== undefined
             return html`
               <${Fragment} key=${item.id}>
-                ${item.separatorBefore && html`<div class="pm-sep" role="separator" />`}
+                ${item.separatorBefore && html`<div className="pm-sep" role="separator" />`}
                 <button
                   type="button"
                   role=${isRadio ? 'menuitemradio' : 'menuitem'}
-                  class=${`pm-item${item.active ? ' is-active' : ''}${item.danger ? ' is-danger' : ''}`}
+                  className=${`pm-item${item.active ? ' is-active' : ''}${item.danger ? ' is-danger' : ''}`}
                   disabled=${item.disabled}
                   aria-checked=${isRadio ? (item.active ? 'true' : 'false') : undefined}
                   data-active=${item.active ? 'true' : undefined}
@@ -280,14 +288,14 @@ export function PopoverMenu(props: PopoverMenuProps): VNode {
                     }
                   }}
                 >
-                  <span class="pm-item-main">
+                  <span className="pm-item-main">
                     ${item.icon}
-                    <span class="pm-item-text">
-                      <span class="pm-item-label">${item.label}</span>
-                      ${item.description && html`<span class="pm-item-desc">${item.description}</span>`}
+                    <span className="pm-item-text">
+                      <span className="pm-item-label">${item.label}</span>
+                      ${item.description && html`<span className="pm-item-desc">${item.description}</span>`}
                     </span>
                   </span>
-                  ${item.shortcut && html`<kbd class="ap-kbd">${item.shortcut}</kbd>`}
+                  ${item.shortcut && html`<kbd className="ap-kbd">${item.shortcut}</kbd>`}
                 </button>
               <//>
             `

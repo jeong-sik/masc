@@ -1,5 +1,5 @@
 /**
- * useFocusScope — Preact adapter over headless-core/FocusScope.
+ * useFocusScope — React adapter over headless-core/FocusScope.
  *
  * Activates a focus trap + restore
  * scope around a container element while `active` is true. On
@@ -10,7 +10,7 @@
  * handler` patterns currently scattered across Drawer/Popover/Dialog
  * primitives — those will migrate to this hook in follow-up PRs.
  *
- * Caller controls the container via a Preact ref (matches the rest of
+ * Caller controls the container via a ref (matches the rest of
  * the dashboard's ref discipline) and toggles activation via the
  * `active` flag. The hook passes FocusScope's options through
  * 1:1: `loop`, `restoreFocus`, `initialFocus`.
@@ -21,8 +21,7 @@
  * only need lifecycle wiring can ignore the return value.
  */
 
-import type { RefObject } from 'preact'
-import { useEffect, useRef } from 'preact/hooks'
+import { type RefObject, useEffect, useRef } from 'react'
 import {
   createFocusScope,
   type FocusScope,

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { html } from 'htm/preact'
-import { render } from 'preact'
+import { html } from '../../lib/html'
+import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type uPlot from 'uplot'
 import { resetTimeWindowForTests } from '../../core/time-window'
@@ -87,7 +87,7 @@ describe('components/primitives uplot chart legend', () => {
         <${UPlotChart} id="whole" title="whole" data=${first} series=${wholeSeries} />
         <${UPlotChart} id="late" title="late" data=${lateData} series=${lateSeries} />
       `,
-      container,
+      { container },
     )
   }
 
@@ -105,7 +105,7 @@ describe('components/primitives uplot chart legend', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
@@ -249,7 +249,7 @@ describe('components/primitives uplot chart legend', () => {
             onBrushRange=${onBrushRange}
           />
         `,
-        container,
+        { container },
       )
     }
 

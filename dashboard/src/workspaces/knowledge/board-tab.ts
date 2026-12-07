@@ -12,7 +12,17 @@
  * - Admin moderation: pin, delete.
  */
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
+import { useEagerState } from '../../lib/eager-state'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import {
   AttachmentComposer,
   AttachmentGallery,
@@ -24,7 +34,6 @@ import {
 } from '../../components/attachments'
 import { BoardTypedMediaList } from '../../components/attachments/board-typed-media'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   authSession,
   canAccessMemberWorkspace,
@@ -70,6 +79,7 @@ import {
   type SubBoardItem,
   type WorkspaceViewProps,
 } from './types'
+import { isImeComposing } from '../../lib/keyboard'
 
 interface BoardBundle {
   readonly posts: readonly BoardPostItem[]
@@ -115,9 +125,9 @@ function decodeCommentPageInfo(raw: unknown): BoardCommentPageInfo | null {
 
 function renderPostOrigin(post: BoardPostItem) {
   if (post.originatingTurn) {
-    return html`<span class="kn-badge kn-badge--info" title=${post.originatingTurn}>Keeper 턴</span>`
+    return html`<span className="kn-badge kn-badge--info" title=${post.originatingTurn}>Keeper 턴</span>`
   }
-  return post.keeperAuthored ? html`<span class="kn-badge kn-badge--info">Keeper 작성</span>` : null
+  return post.keeperAuthored ? html`<span className="kn-badge kn-badge--info">Keeper 작성</span>` : null
 }
 
 function renderAudienceBadges(audience: BoardAudience | null | undefined, compact = false) {
@@ -126,7 +136,7 @@ function renderAudienceBadges(audience: BoardAudience | null | undefined, compac
     if (compact && audience.targets.length > 1) {
       return html`
         <span
-          class="kn-badge kn-badge--info"
+          className="kn-badge kn-badge--info"
           title=${audience.targets.map((t) => `@${t}`).join(', ')}
         >
           @${audience.targets[0]} +${audience.targets.length - 1}
@@ -135,12 +145,12 @@ function renderAudienceBadges(audience: BoardAudience | null | undefined, compac
     }
     return html`
       ${audience.targets.map((target) => html`
-        <span key=${target} class="kn-badge kn-badge--info">@${target}</span>
+        <span key=${target} className="kn-badge kn-badge--info">@${target}</span>
       `)}
     `
   }
   if (audience.kind === 'broadcast') {
-    return html`<span class="kn-badge kn-badge--info">@broadcast</span>`
+    return html`<span className="kn-badge kn-badge--info">@broadcast</span>`
   }
   return null
 }
@@ -190,24 +200,24 @@ function ReactionBar(props: {
   }, [pickerOpen])
 
   return html`
-    <div ref=${wrapRef} class="kn-reactions">
+    <div ref=${wrapRef} className="kn-reactions">
       ${active.map((r) => html`
         <button
           key=${r.emoji}
           type="button"
-          class="kn-react-pill"
+          className="kn-react-pill"
           aria-pressed=${r.reacted}
           disabled=${props.disabled}
           onClick=${() => props.onToggle(r.emoji)}
         >
           <span>${r.emoji}</span>
-          <span class="tnum">${r.count}</span>
+          <span className="tnum">${r.count}</span>
         </button>
       `)}
       ${canAdd && html`
         <button
           type="button"
-          class="kn-react-pill"
+          className="kn-react-pill"
           aria-expanded=${pickerOpen}
           aria-label="반응 추가"
           disabled=${props.disabled}
@@ -217,12 +227,12 @@ function ReactionBar(props: {
         </button>
       `}
       ${pickerOpen && canAdd && html`
-        <div class="kn-react-picker" role="group" aria-label="이모지 선택">
+        <div className="kn-react-picker" role="group" aria-label="이모지 선택">
           ${collapsedZero.map((emoji) => html`
             <button
               key=${emoji}
               type="button"
-              class="kn-react-pill"
+              className="kn-react-pill"
               disabled=${props.disabled}
               onClick=${() => {
                 setPickerOpen(false)
@@ -297,7 +307,8 @@ export function BoardTab(props: WorkspaceViewProps) {
   const routedCommentId = route.workspace === 'knowledge' && route.subroute === 'board' && route.entityId === selectedPostId
     ? route.query.comment?.trim() || null
     : null
-  const [detail, setDetail] = useState<BoardDetailData | null>(null)
+  // Loading more comments reads what its updater decided on the next line, so the updater runs at once.
+  const [detail, setDetail] = useEagerState<BoardDetailData | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailRefreshing, setDetailRefreshing] = useState(false)
   const [loadingMoreComments, setLoadingMoreComments] = useState(false)
@@ -871,7 +882,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     }
   }
 
-  const handleCreatePost = async (e: Event) => {
+  const handleCreatePost = async (e: SyntheticEvent) => {
     e.preventDefault()
     const cur = authSession.peek()
     if (!canWriteWorkspaceContent(cur)) return
@@ -918,7 +929,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     await loadBoard('manual')
   }
 
-  const handleReply = async (e: Event) => {
+  const handleReply = async (e: SyntheticEvent) => {
     e.preventDefault()
     const cur = authSession.peek()
     if (!canWriteWorkspaceContent(cur)) return
@@ -1106,26 +1117,26 @@ export function BoardTab(props: WorkspaceViewProps) {
     return html`
       <button
         type="button"
-        class="kn-row-btn kn-board-row"
+        className="kn-row-btn kn-board-row"
         data-selected=${selectedPostId === p.id ? 'true' : 'false'}
         onClick=${() => setSelectedPostId(p.id)}
       >
-        <div class="kn-row-top">
-          <span class="kn-row-title">
+        <div className="kn-row-top">
+          <span className="kn-row-title">
             ${p.pinned ? '📌 ' : ''}${p.title}
           </span>
-          ${p.hearth && html`<span class="kn-badge">#${p.hearth}</span>`}
+          ${p.hearth && html`<span className="kn-badge">#${p.hearth}</span>`}
         </div>
-        <div class="kn-row-meta">
+        <div className="kn-row-meta">
           <${KeeperBadge} id=${p.author} size="sm" />
           ${renderPostOrigin(p)}
-          <span class="tnum">▲ ${p.votes}</span>
-          <span class="tnum">💬 ${p.commentCount}</span>
-          ${p.attachments.length > 0 && html`<span class="tnum" aria-label=${`첨부 ${p.attachments.length}개`}>📎 ${p.attachments.length}</span>`}
+          <span className="tnum">▲ ${p.votes}</span>
+          <span className="tnum">💬 ${p.commentCount}</span>
+          ${p.attachments.length > 0 && html`<span className="tnum" aria-label=${`첨부 ${p.attachments.length}개`}>📎 ${p.attachments.length}</span>`}
           <span>${formatRelativeTime(p.updatedAt || p.createdAt, renderNowBucketMs)}</span>
           ${renderAudienceBadges(p.audience, true)}
           ${entry.predecessors.length > 0 && html`
-            <span class="kn-badge kn-badge--info">계승 체인 +${entry.predecessors.length}</span>
+            <span className="kn-badge kn-badge--info">계승 체인 +${entry.predecessors.length}</span>
           `}
         </div>
       </button>
@@ -1133,12 +1144,12 @@ export function BoardTab(props: WorkspaceViewProps) {
   }, [selectedPostId, renderNowBucketMs])
 
   const masterPane = useMemo(() => html`
-    <div class="kn-pane-col">
-      <div class="kn-pane-head">
-        <h2 class="kn-pane-title">Board <span class="kn-chip-count">(${foldedFeed.length})</span></h2>
-        <div class="kn-actions">
+    <div className="kn-pane-col">
+      <div className="kn-pane-head">
+        <h2 className="kn-pane-title">Board <span className="kn-chip-count">(${foldedFeed.length})</span></h2>
+        <div className="kn-actions">
           ${canWriteBoard && html`
-            <button type="button" class="btn-primary" onClick=${handleToggleCreatePost}>
+            <button type="button" className="btn-primary" onClick=${handleToggleCreatePost}>
               ${showCreate ? '닫기' : '+ 새 글'}
             </button>
           `}
@@ -1146,12 +1157,12 @@ export function BoardTab(props: WorkspaceViewProps) {
         </div>
       </div>
 
-      <div class="kn-filter-bar">
-        <div class="kn-toolbar">
-          <div class="kn-chips" role="group" aria-label="피드 신호 필터">
+      <div className="kn-filter-bar">
+        <div className="kn-toolbar">
+          <div className="kn-chips" role="group" aria-label="피드 신호 필터">
             <button
               type="button"
-              class="kn-chip"
+              className="kn-chip"
               aria-pressed=${signalOnly}
               onClick=${() => setSignalOnly(true)}
             >
@@ -1159,7 +1170,7 @@ export function BoardTab(props: WorkspaceViewProps) {
             </button>
             <button
               type="button"
-              class="kn-chip"
+              className="kn-chip"
               aria-pressed=${!signalOnly}
               onClick=${() => setSignalOnly(false)}
             >
@@ -1167,9 +1178,9 @@ export function BoardTab(props: WorkspaceViewProps) {
             </button>
           </div>
           <select
-            class="kn-select"
+            className="kn-select"
             value=${sortBy}
-            onChange=${(e: Event) => setSortBy((e.target as HTMLSelectElement).value as 'recent' | 'hot' | 'trending' | 'discussed')}
+            onChange=${(e: SyntheticEvent) => setSortBy((e.target as HTMLSelectElement).value as 'recent' | 'hot' | 'trending' | 'discussed')}
             aria-label="정렬 기준"
           >
             <option value="recent">최신순</option>
@@ -1181,19 +1192,19 @@ export function BoardTab(props: WorkspaceViewProps) {
 
         <input
           type="search"
-          class="kn-input"
+          className="kn-input"
           placeholder="제목, 본문, 작성자 검색…"
           value=${query}
-          onInput=${(e: Event) => setQuery((e.target as HTMLInputElement).value)}
+          onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
           aria-label="게시판 검색"
         />
 
         ${(allHearthOptions.length > 0 || selectedHearth !== '') && html`
-          <div class="kn-hearth-bar">
-            <div class="kn-hearth-strip" role="group" aria-label="Hearth 및 Sub-board 필터">
+          <div className="kn-hearth-bar">
+            <div className="kn-hearth-strip" role="group" aria-label="Hearth 및 Sub-board 필터">
               <button
                 type="button"
-                class="kn-chip"
+                className="kn-chip"
                 aria-pressed=${selectedHearth === ''}
                 onClick=${() => setSelectedHearth('')}
               >
@@ -1203,21 +1214,21 @@ export function BoardTab(props: WorkspaceViewProps) {
                 <button
                   key=${item.key}
                   type="button"
-                  class="kn-chip"
+                  className="kn-chip"
                   aria-pressed=${selectedHearth === item.value}
                   onClick=${() => setSelectedHearth(item.value)}
                   title=${item.title}
                 >
-                  ${item.label} <span class="kn-chip-count">${item.count}</span>
+                  ${item.label} <span className="kn-chip-count">${item.count}</span>
                 </button>
               `)}
             </div>
             ${overflowHearthCount > 0 && html`
               <select
-                class="kn-select kn-hearth-select"
+                className="kn-select kn-hearth-select"
                 aria-label="전체 Hearth 선택"
                 value=${selectedHearth}
-                onChange=${(e: Event) => setSelectedHearth((e.target as HTMLSelectElement).value)}
+                onChange=${(e: SyntheticEvent) => setSelectedHearth((e.target as HTMLSelectElement).value)}
               >
                 <option value="">더보기 (+${overflowHearthCount})</option>
                 ${allHearthOptions.map((item) => html`
@@ -1232,22 +1243,22 @@ export function BoardTab(props: WorkspaceViewProps) {
       </div>
 
       ${showCreate && canWriteBoard && html`
-        <form class="kn-section kn-inset" onSubmit=${handleCreatePost}>
-          <h3 class="kn-section-title">새 게시글 작성</h3>
+        <form className="kn-section kn-inset" onSubmit=${handleCreatePost}>
+          <h3 className="kn-section-title">새 게시글 작성</h3>
           <input
             type="text"
-            class="kn-input"
+            className="kn-input"
             required
             placeholder="제목"
             value=${newTitle}
-            onInput=${(e: Event) => setNewTitle((e.target as HTMLInputElement).value)}
+            onInput=${(e: SyntheticEvent) => setNewTitle((e.target as HTMLInputElement).value)}
           />
           <input
             type="text"
-            class="kn-input"
+            className="kn-input"
             placeholder="Hearth / Sub-board (선택, 예: engineering)"
             value=${newHearth}
-            onInput=${(e: Event) => setNewHearth((e.target as HTMLInputElement).value)}
+            onInput=${(e: SyntheticEvent) => setNewHearth((e.target as HTMLInputElement).value)}
           />
           <${AttachmentComposer}
             items=${postAttachments}
@@ -1257,13 +1268,13 @@ export function BoardTab(props: WorkspaceViewProps) {
             onError=${(message: string) => setFeedback({ kind: 'err', message })}
           >
             <textarea
-              class="kn-textarea"
+              className="kn-textarea"
               required
               placeholder="Markdown 본문 (필수 · 이미지 붙여넣기/드롭 지원 · ⌘↵ 게시)"
               value=${newBody}
-              onInput=${(e: Event) => setNewBody((e.target as HTMLTextAreaElement).value)}
-              onKeyDown=${(e: KeyboardEvent) => {
-                if (e.isComposing || e.keyCode === 229) return
+              onInput=${(e: SyntheticEvent) => setNewBody((e.target as HTMLTextAreaElement).value)}
+              onKeyDown=${(e: ReactKeyboardEvent) => {
+                if (isImeComposing(e)) return
                 if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !busy) {
                   e.preventDefault()
                   void handleCreatePost(e)
@@ -1271,17 +1282,17 @@ export function BoardTab(props: WorkspaceViewProps) {
               }}
             />
           <//>
-          <div class="kn-actions">
+          <div className="kn-actions">
             <button
               type="submit"
-              class="btn-primary"
+              className="btn-primary"
               disabled=${busy || !newTitle.trim() || !newBody.trim() || hasUploadingAttachments(postAttachments) || hasFailedAttachments(postAttachments)}
             >
               게시
             </button>
             <button
               type="button"
-              class="btn-ghost"
+              className="btn-ghost"
               onClick=${() => {
                 revokeComposerPreviews(postAttachmentsRef.current)
                 setPostAttachments([])
@@ -1294,11 +1305,11 @@ export function BoardTab(props: WorkspaceViewProps) {
         </form>
       `}
 
-      ${loadError && html`<div class="kn-notice kn-notice--err kn-inset" role="alert">${loadError}</div>`}
-      ${bundle.filterError && html`<div class="kn-notice kn-notice--err kn-inset" role="alert">${bundle.filterError}</div>`}
+      ${loadError && html`<div className="kn-notice kn-notice--err kn-inset" role="alert">${loadError}</div>`}
+      ${bundle.filterError && html`<div className="kn-notice kn-notice--err kn-inset" role="alert">${bundle.filterError}</div>`}
 
       ${(bundle.signalScanTruncated || bundle.hasMore || bundle.filteredOutCount > 0) && html`
-        <div class="kn-notice kn-notice--info kn-inset" role="note">
+        <div className="kn-notice kn-notice--info kn-inset" role="note">
           ${bundle.signalScanTruncated
             ? '신호 스캔 상한에 도달하여 일부 오래된 글이 생략되었을 수 있습니다.'
             : bundle.hasMore
@@ -1311,7 +1322,7 @@ export function BoardTab(props: WorkspaceViewProps) {
       `}
 
       ${loading && bundle.posts.length === 0
-        ? html`<div class="kn-detail-pad"><span class="dtable-absent">게시글 불러오는 중…</span></div>`
+        ? html`<div className="kn-detail-pad"><span className="dtable-absent">게시글 불러오는 중…</span></div>`
         : html`
             <${VirtualList}
               items=${foldedFeed}
@@ -1320,7 +1331,7 @@ export function BoardTab(props: WorkspaceViewProps) {
               ariaLabel="게시판 목록"
               keyboardNavigation=${true}
               getItemKey=${getBoardRowKey}
-              empty=${html`<div class="kn-detail-pad"><span class="dtable-absent">표시할 게시글이 없습니다.</span></div>`}
+              empty=${html`<div className="kn-detail-pad"><span className="dtable-absent">표시할 게시글이 없습니다.</span></div>`}
               renderItem=${renderBoardRow}
             />
           `}
@@ -1355,32 +1366,32 @@ export function BoardTab(props: WorkspaceViewProps) {
 
   const postMissing = missingPostId !== null && missingPostId === selectedPostId
   const detailPane = postMissing
-    ? html`<div class="kn-detail-pad"><span class="dtable-absent" role="status">게시글을 찾지 못했습니다.</span></div>`
+    ? html`<div className="kn-detail-pad"><span className="dtable-absent" role="status">게시글을 찾지 못했습니다.</span></div>`
     : activePost
     ? html`
-        <div class="kn-detail-pad">
-          ${feedback && html`<div class="kn-notice kn-notice--err" role="alert">${feedback.message}</div>`}
-          ${detailError && html`<div class="kn-notice kn-notice--err" role="alert">${detailError}</div>`}
-          <div class="kn-section-head">
-            <div class="kn-min-w-0">
-              <div class="kn-row-meta">
+        <div className="kn-detail-pad">
+          ${feedback && html`<div className="kn-notice kn-notice--err" role="alert">${feedback.message}</div>`}
+          ${detailError && html`<div className="kn-notice kn-notice--err" role="alert">${detailError}</div>`}
+          <div className="kn-section-head">
+            <div className="kn-min-w-0">
+              <div className="kn-row-meta">
                 <${KeeperBadge} id=${activePost.author} size="sm" />
                 ${renderPostOrigin(activePost)}
-                ${activePost.hearth && html`<span class="kn-badge">#${activePost.hearth}</span>`}
+                ${activePost.hearth && html`<span className="kn-badge">#${activePost.hearth}</span>`}
                 ${renderAudienceBadges(activePost.audience)}
-                ${activePost.pinned && html`<span class="kn-badge kn-badge--info">Pinned</span>`}
+                ${activePost.pinned && html`<span className="kn-badge kn-badge--info">Pinned</span>`}
                 <span>${formatRelativeTime(activePost.createdAt)}</span>
                 ${activePost.updatedAt && activePost.updatedAt !== activePost.createdAt && html`
                   <span>· 수정 ${formatRelativeTime(activePost.updatedAt)}</span>
                 `}
               </div>
-              <h2 class="kn-heading">${activePost.title}</h2>
+              <h2 className="kn-heading">${activePost.title}</h2>
             </div>
             ${canWriteBoard && html`
-              <div class="kn-actions">
+              <div className="kn-actions">
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   disabled=${busy}
                   onClick=${() => void handleVotePost(activePost.id, 'up')}
                 >
@@ -1388,7 +1399,7 @@ export function BoardTab(props: WorkspaceViewProps) {
                 </button>
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   disabled=${busy}
                   onClick=${() => void handleVotePost(activePost.id, 'down')}
                   aria-label="비추천"
@@ -1398,7 +1409,7 @@ export function BoardTab(props: WorkspaceViewProps) {
                 ${canAdminBoard && html`
                   <button
                     type="button"
-                    class="btn-ghost"
+                    className="btn-ghost"
                     disabled=${busy}
                     onClick=${() => void handlePinPost(activePost)}
                   >
@@ -1406,7 +1417,7 @@ export function BoardTab(props: WorkspaceViewProps) {
                   </button>
                   <button
                     type="button"
-                    class="kn-btn-danger"
+                    className="kn-btn-danger"
                     disabled=${busy}
                     onClick=${() => void handleDeletePost(activePost.id)}
                   >
@@ -1418,12 +1429,12 @@ export function BoardTab(props: WorkspaceViewProps) {
           </div>
 
           ${activeEntry && activeEntry.predecessors.length > 0 && html`
-            <section class="kn-section" aria-label="접힌 계승 체인">
-              <div class="kn-section-head">
-                <span class="kn-section-title">Succession Chain (${activeEntry.predecessors.length}개 이전 글 접힘)</span>
+            <section className="kn-section" aria-label="접힌 계승 체인">
+              <div className="kn-section-head">
+                <span className="kn-section-title">Succession Chain (${activeEntry.predecessors.length}개 이전 글 접힘)</span>
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   onClick=${() => setExpandedChainHeads((prev) => ({
                     ...prev,
                     [activePost.id]: !prev[activePost.id],
@@ -1433,15 +1444,15 @@ export function BoardTab(props: WorkspaceViewProps) {
                 </button>
               </div>
               ${expandedChainHeads[activePost.id] && html`
-                <div class="kn-stack-1">
+                <div className="kn-stack-1">
                   ${activeEntry.predecessors.map((pred) => html`
-                    <div key=${pred.id} class="kn-card-row">
-                      <button type="button" class="kn-row-btn" onClick=${() => setSelectedPostId(pred.id)}>
-                        <span class="kn-row-top">
-                          <span class="kn-row-title">${pred.title}</span>
-                          <span class="kn-badge kn-badge--idle">Superseded</span>
+                    <div key=${pred.id} className="kn-card-row">
+                      <button type="button" className="kn-row-btn" onClick=${() => setSelectedPostId(pred.id)}>
+                        <span className="kn-row-top">
+                          <span className="kn-row-title">${pred.title}</span>
+                          <span className="kn-badge kn-badge--idle">Superseded</span>
                         </span>
-                        <span class="kn-row-meta mono">${pred.id}</span>
+                        <span className="kn-row-meta mono">${pred.id}</span>
                       </button>
                       ${pred.closed?.summary && html`<${MarkdownContent} class="kn-body-sm" text=${pred.closed.summary} />`}
                     </div>
@@ -1475,17 +1486,17 @@ export function BoardTab(props: WorkspaceViewProps) {
             onToggle=${(emoji: string) => void handleToggleReaction('post', activePost.id, emoji)}
           />
 
-          <section class="kn-section" aria-label="댓글 스레드">
-            <h3 class="kn-section-title">
+          <section className="kn-section" aria-label="댓글 스레드">
+            <h3 className="kn-section-title">
               Comments (${activeDetail ? `${activeDetail.comments.length}${activeDetail.commentPage && activeDetail.commentPage.total > activeDetail.comments.length ? ` / ${activeDetail.commentPage.total}` : ''}` : activePost.commentCount})
             </h3>
-            ${detailLoading && !activeDetail && html`<span class="dtable-absent">댓글 불러오는 중…</span>`}
-            ${activeDetail && visibleComments.length === 0 && html`<span class="dtable-absent">아직 댓글이 없습니다.</span>`}
+            ${detailLoading && !activeDetail && html`<span className="dtable-absent">댓글 불러오는 중…</span>`}
+            ${activeDetail && visibleComments.length === 0 && html`<span className="dtable-absent">아직 댓글이 없습니다.</span>`}
             ${activeDetail && commentWindowStart > 0 && html`
-              <div class="kn-actions">
+              <div className="kn-actions">
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   onClick=${() => setCommentWindowStart((s) => Math.max(0, s - MAX_RENDERED_COMMENTS))}
                 >
                   이전 댓글 보기 (${commentWindowStart}건 접힘)
@@ -1495,23 +1506,23 @@ export function BoardTab(props: WorkspaceViewProps) {
             ${visibleComments.map((c) => html`
               <div key=${c.id} ref=${c.id === focusedComment?.id ? focusedCommentRef : undefined}
                 aria-current=${c.id === focusedComment?.id ? 'location' : undefined}
-                class=${`kn-comment ${c.parentId ? 'kn-comment--nested' : ''}`.trim()}>
-                <div class="kn-row-top">
-                  <div class="kn-row-meta">
+                className=${`kn-comment ${c.parentId ? 'kn-comment--nested' : ''}`.trim()}>
+                <div className="kn-row-top">
+                  <div className="kn-row-meta">
                     <${KeeperBadge} id=${c.author} size="sm" />
                     ${renderAudienceBadges(c.audience)}
                     <span>${formatRelativeTime(c.createdAt)}</span>
                   </div>
-                  ${!canWriteBoard ? html`<span class="tnum">▲ ${c.votes}</span>` : html`<div class="kn-actions">
-                    <button type="button" class="btn-ghost kn-btn-compact" disabled=${busy} onClick=${() => void handleVoteComment(c.id, 'up')}>
+                  ${!canWriteBoard ? html`<span className="tnum">▲ ${c.votes}</span>` : html`<div className="kn-actions">
+                    <button type="button" className="btn-ghost kn-btn-compact" disabled=${busy} onClick=${() => void handleVoteComment(c.id, 'up')}>
                       ▲ ${c.votes}
                     </button>
-                    <button type="button" class="btn-ghost kn-btn-compact" disabled=${busy} onClick=${() => void handleVoteComment(c.id, 'down')} aria-label="댓글 비추천">
+                    <button type="button" className="btn-ghost kn-btn-compact" disabled=${busy} onClick=${() => void handleVoteComment(c.id, 'down')} aria-label="댓글 비추천">
                       ▼
                     </button>
                     <button
                       type="button"
-                      class="btn-ghost kn-btn-compact"
+                      className="btn-ghost kn-btn-compact"
                       onClick=${() => {
                         setReplyParentId(c.id)
                         queueMicrotask(() => {
@@ -1548,10 +1559,10 @@ export function BoardTab(props: WorkspaceViewProps) {
               </div>
             `)}
             ${activeDetail && (commentWindowStart + MAX_RENDERED_COMMENTS < activeDetail.comments.length) && html`
-              <div class="kn-actions">
+              <div className="kn-actions">
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   onClick=${() => setCommentWindowStart((s) => Math.min(activeDetail.comments.length - MAX_RENDERED_COMMENTS, s + MAX_RENDERED_COMMENTS))}
                 >
                   다음 로드된 댓글 보기
@@ -1559,10 +1570,10 @@ export function BoardTab(props: WorkspaceViewProps) {
               </div>
             `}
             ${activeDetail && activeDetail.commentPage && activeDetail.commentPage.nextOffset !== null && html`
-              <div class="kn-actions">
+              <div className="kn-actions">
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   disabled=${loadingMoreComments || detailRefreshing}
                   onClick=${() => void handleLoadMoreComments()}
                 >
@@ -1575,11 +1586,11 @@ export function BoardTab(props: WorkspaceViewProps) {
 
             <div ref=${commentsEndRef} />
 
-            ${canWriteBoard && html`<form class="kn-reply-form" onSubmit=${handleReply}>
+            ${canWriteBoard && html`<form className="kn-reply-form" onSubmit=${handleReply}>
               ${replyParentId && html`
-                <div class="kn-notice kn-notice--info">
-                  댓글 <span class="mono">${replyParentId}</span>에 답글 작성 중
-                  <button type="button" class="btn-ghost kn-btn-ml" onClick=${() => setReplyParentId(null)}>
+                <div className="kn-notice kn-notice--info">
+                  댓글 <span className="mono">${replyParentId}</span>에 답글 작성 중
+                  <button type="button" className="btn-ghost kn-btn-ml" onClick=${() => setReplyParentId(null)}>
                     취소
                   </button>
                 </div>
@@ -1593,13 +1604,13 @@ export function BoardTab(props: WorkspaceViewProps) {
               >
                 <textarea
                   ref=${replyTextareaRef}
-                  class="kn-textarea kn-textarea--reply"
+                  className="kn-textarea kn-textarea--reply"
                   required
                   placeholder="댓글 내용을 입력하세요 (필수 · Markdown · 이미지 붙여넣기/드롭 · ⌘↵ 등록)…"
                   value=${replyText}
-                  onInput=${(e: Event) => setReplyText((e.target as HTMLTextAreaElement).value)}
-                  onKeyDown=${(e: KeyboardEvent) => {
-                    if (e.isComposing || e.keyCode === 229) return
+                  onInput=${(e: SyntheticEvent) => setReplyText((e.target as HTMLTextAreaElement).value)}
+                  onKeyDown=${(e: ReactKeyboardEvent) => {
+                    if (isImeComposing(e)) return
                     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !busy && replyText.trim()) {
                       e.preventDefault()
                       void handleReply(e)
@@ -1607,10 +1618,10 @@ export function BoardTab(props: WorkspaceViewProps) {
                   }}
                 />
               <//>
-              <div class="kn-actions">
+              <div className="kn-actions">
                 <button
                   type="submit"
-                  class="btn-primary"
+                  className="btn-primary"
                   disabled=${busy || !replyText.trim() || hasUploadingAttachments(replyAttachments) || hasFailedAttachments(replyAttachments)}
                 >
                   댓글 등록
@@ -1622,10 +1633,10 @@ export function BoardTab(props: WorkspaceViewProps) {
       `
     // A post is selected and is not there: the pane says whether it is on its way.
     : html`
-        <div class="kn-detail-pad">
+        <div className="kn-detail-pad">
           ${detailLoading || loading
-            ? html`<span class="dtable-absent">게시글 불러오는 중…</span>`
-            : html`<div class="kn-notice kn-notice--err" role="alert">${detailError ?? `게시글 ${selectedPostId}을 확인할 수 없습니다.`}</div>`}
+            ? html`<span className="dtable-absent">게시글 불러오는 중…</span>`
+            : html`<div className="kn-notice kn-notice--err" role="alert">${detailError ?? `게시글 ${selectedPostId}을 확인할 수 없습니다.`}</div>`}
         </div>
       `
 
@@ -1639,7 +1650,7 @@ export function BoardTab(props: WorkspaceViewProps) {
       linkedKey=${props.entityId ?? null}
       masterLabel="게시글 목록"
       detailLabel="게시글 상세"
-      emptyDetail=${html`<div class="kn-detail-pad"><span class="dtable-absent">게시글을 선택하세요.</span></div>`}
+      emptyDetail=${html`<div className="kn-detail-pad"><span className="dtable-absent">게시글을 선택하세요.</span></div>`}
     />
   `
 }

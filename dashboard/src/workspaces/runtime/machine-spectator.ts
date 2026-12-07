@@ -1,6 +1,6 @@
-import { useSignal } from '@preact/signals'
-import { html } from 'htm/preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useSignal } from '@preact/signals-react'
+import { html } from '../../lib/html'
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
 import { getObserverSseInstanceId, observerSseInstanceId } from '../../core/observer'
@@ -231,10 +231,10 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   const canPress = displayedFrame.value === 'live'
   return html`
     <div>
-      <div class="wka-h">
+      <div className="wka-h">
         <span role="status" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>${status}</span>
         ${hasFrame && typeof canvas.current?.requestFullscreen === 'function' && html`
-          <button type="button" class="btn-ghost" onClick=${() => {
+          <button type="button" className="btn-ghost" onClick=${() => {
             void canvas.current?.requestFullscreen().catch(() => {
               setStatus('전체 화면을 열지 못했습니다.')
             })
@@ -243,7 +243,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       </div>
       <canvas ref=${canvas} hidden=${!hasFrame} tabIndex=${0}
         aria-label=${source.label + ' 실시간 화면'}
-        onKeyDown=${(event: KeyboardEvent) => {
+        onKeyDown=${(event: ReactKeyboardEvent) => {
           if (displayedFrame.peek() !== 'live') return
           const key = machineKey(event)
           if (key === null) return
@@ -254,9 +254,9 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       ${hasFrame && html`
         <div role="group" aria-label=${source.label + ' 키 입력'} style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
           ${padKeys.map(([label, key]) => html`
-            <button key=${key} type="button" class="btn-ghost" disabled=${sending || !canPress} onClick=${() => press(key)}>${label}</button>
+            <button key=${key} type="button" className="btn-ghost" disabled=${sending || !canPress} onClick=${() => press(key)}>${label}</button>
           `)}
-          ${source.id === 'dos' && html`<button type="button" class="btn-ghost" disabled=${sending}
+          ${source.id === 'dos' && html`<button type="button" className="btn-ghost" disabled=${sending}
             onClick=${releaseController}>컨트롤러 놓기</button>`}
         </div>
         ${canPress && html`

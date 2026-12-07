@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { h, render } from 'preact'
-import { batch } from '@preact/signals'
-import { fireEvent, waitFor } from '@testing-library/preact'
+import { h } from '../lib/html'
+import { render, fireEvent, waitFor } from '@testing-library/react'
+import { batch } from '@preact/signals-react'
 import {
   authSession,
   bumpSessionEpoch,
@@ -81,7 +81,7 @@ describe('KeeperBadge & authenticated portrait cache', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     globalThis.fetch = origFetch
     vi.restoreAllMocks()
@@ -90,7 +90,7 @@ describe('KeeperBadge & authenticated portrait cache', () => {
   })
 
   it('renders a soft-tinted chip with collision-free sigil and slot class', () => {
-    render(h(KeeperBadge, { id: 'code-reviewer-sister' }), container)
+    render(h(KeeperBadge, { id: 'code-reviewer-sister' }), { container })
     const chip = container.querySelector('.kb-chip')
     expect(chip).not.toBeNull()
     expect(chip?.classList.contains(`kb-slot-${kSlot('code-reviewer-sister')}`)).toBe(true)
@@ -109,7 +109,7 @@ describe('KeeperBadge & authenticated portrait cache', () => {
     }))
     globalThis.fetch = fetchMock as unknown as typeof fetch
 
-    render(h(KeeperBadge, { id: 'e-masc-the-leader', portrait: true, size: 'lg' }), container)
+    render(h(KeeperBadge, { id: 'e-masc-the-leader', portrait: true, size: 'lg' }), { container })
 
     await waitFor(() => {
       const img = container.querySelector('img.kb-portrait') as HTMLImageElement | null
@@ -148,14 +148,14 @@ describe('KeeperBadge & authenticated portrait cache', () => {
     const { requests, fetch } = pendingTransport()
     globalThis.fetch = fetch
     const badge = (key: string) => h(KeeperBadge, { key, id: 'shared', portrait: true })
-    render(h('div', null, badge('first'), badge('second')), container)
+    render(h('div', null, badge('first'), badge('second')), { container })
     await waitFor(() => expect(requests).toHaveLength(1))
-    render(h('div', null, badge('second')), container)
+    render(h('div', null, badge('second')), { container })
     expect(requests[0]!.signal.aborted).toBe(false)
-    render(null, container)
+    render(null, { container })
     expect(requests[0]!.signal.aborted).toBe(true)
 
-    render(badge('returning'), container)
+    render(badge('returning'), { container })
     await waitFor(() => expect(requests).toHaveLength(2))
     // A transport can complete after cancellation, even after a new visit starts.
     requests[0]!.respond(new Response(new Blob(['old'], { type: 'image/png' })))

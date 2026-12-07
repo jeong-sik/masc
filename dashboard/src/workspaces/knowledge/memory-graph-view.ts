@@ -11,9 +11,21 @@
 
 import './memory-graph-view.css'
 import './memory-atlas.css'
-import { html } from 'htm/preact'
-import type { ComponentChildren } from 'preact'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type FocusEvent as ReactFocusEvent,
+  type SyntheticEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
 import { injectPeleThemeIntoSvg, isValidSvgDocument, resolvePeleThemeVars } from '../../components/common/rich-code-preview'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { formatBrushRangeLabel, type UPlotBrushRange } from '../../components/primitives/uplot-chart'
@@ -51,6 +63,7 @@ import {
   type WorldMemoryTopology,
   type WorldRelationSnapshot,
 } from './memory-graph-model'
+import { isImeComposing } from '../../lib/keyboard'
 
 export type MemoryGraphTab = 'chronology' | 'browse' | 'matrix' | 'categories' | 'merge' | 'mermaid' | 'tree'
 
@@ -75,8 +88,8 @@ export interface MemoryGraphViewProps {
   readonly highlightedClaimIds?: ReadonlySet<string>
   readonly worldParticipants?: ReadonlyMap<string, ReadonlySet<string>>
   readonly worldScope?: WorldMemoryScope
-  readonly scopeControls?: () => ComponentChildren
-  readonly chronologyPane?: ComponentChildren
+  readonly scopeControls?: () => ReactNode
+  readonly chronologyPane?: ReactNode
   /** Optional first stage of idle preparation for the World snapshot. */
   readonly prewarmWorldBundles?: () => void
   readonly worldAtlasSnapshot?: WorldRelationSnapshot | null
@@ -84,26 +97,26 @@ export interface MemoryGraphViewProps {
   readonly chronologyRequest?: number
   readonly focusChronologyRecord?: () => void
   readonly onSelectView?: () => void
-  readonly categoryPane?: ComponentChildren
-  readonly matrixPane?: () => ComponentChildren
+  readonly categoryPane?: ReactNode
+  readonly matrixPane?: () => ReactNode
   readonly worldSelection?: {
     readonly claimId: string | null
     readonly onChange: (claimId: string | null) => void
     readonly onReveal: (claimId: string) => void
     readonly onCopyClaim?: (claimId: string) => void
-    readonly inspectorDates?: ComponentChildren
+    readonly inspectorDates?: ReactNode
     readonly replacement?: ReplacementRecords
     readonly replacementRoute?: {
-      readonly content: ComponentChildren
+      readonly content: ReactNode
       readonly focus: () => void
     }
     readonly context?: {
-      readonly content: ComponentChildren
+      readonly content: ReactNode
       readonly onClear: () => void
     }
     readonly replyContext?: {
       readonly claimId: string
-      readonly renderRail: (onDismiss: () => void) => ComponentChildren
+      readonly renderRail: (onDismiss: () => void) => ReactNode
       readonly version?: number
       readonly reveal: () => void
     }
@@ -468,13 +481,13 @@ function PeleMermaidPane({ source, filename }: { readonly source: string; readon
     }
   }
 
-  const endMermaidDrag = (e: PointerEvent) => {
+  const endMermaidDrag = (e: ReactPointerEvent) => {
     dragRef.current = null
     setDragging(false)
     try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId) } catch { /* ignore */ }
   }
 
-  const handlePanKeyDown = (event: KeyboardEvent) => {
+  const handlePanKeyDown = (event: ReactKeyboardEvent) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     const { x, y } = panRef.current
     let next: { x: number; y: number }
@@ -499,58 +512,58 @@ function PeleMermaidPane({ source, filename }: { readonly source: string; readon
   }
 
   return html`
-    <div ref=${hostRef} class="mg-mermaid-panel" data-testid="mg-mermaid-pane">
-      <div class="mg-controls-row">
-        <span class="mg-subtitle">방향키·스와이프로 이동 · 핀치/⌘ 확대</span>
-        <div class="mg-zoom-bar">
+    <div ref=${hostRef} className="mg-mermaid-panel" data-testid="mg-mermaid-pane">
+      <div className="mg-controls-row">
+        <span className="mg-subtitle">방향키·스와이프로 이동 · 핀치/⌘ 확대</span>
+        <div className="mg-zoom-bar">
           <button
             type="button"
-            class="mg-zoom-btn"
+            className="mg-zoom-btn"
             aria-label="다이어그램 축소"
             onClick=${() => applyTransform(clamp(Number((zoomRef.current - ZOOM_STEP).toFixed(2)), MIN_ZOOM, 3.0), panRef.current)}
           >−</button>
-          <span class="mg-seg-count">${Math.round(zoom * 100)}%</span>
+          <span className="mg-seg-count">${Math.round(zoom * 100)}%</span>
           <button
             type="button"
-            class="mg-zoom-btn"
+            className="mg-zoom-btn"
             aria-label="다이어그램 확대"
             onClick=${() => applyTransform(clamp(Number((zoomRef.current + ZOOM_STEP).toFixed(2)), MIN_ZOOM, 3.0), panRef.current)}
           >+</button>
-          <button type="button" class="mg-zoom-btn" onClick=${() => applyTransform(1, { x: 0, y: 0 })}>맞춤</button>
-          <button type="button" class="mg-zoom-btn" onClick=${() => void handleCopy()}>
+          <button type="button" className="mg-zoom-btn" onClick=${() => applyTransform(1, { x: 0, y: 0 })}>맞춤</button>
+          <button type="button" className="mg-zoom-btn" onClick=${() => void handleCopy()}>
             ${copied ? '복사됨' : 'Mermaid 복사'}
           </button>
           ${svgMarkup && html`
-            <button type="button" class="mg-zoom-btn" onClick=${() => downloadSvg(svgMarkup, filename)}>
+            <button type="button" className="mg-zoom-btn" onClick=${() => downloadSvg(svgMarkup, filename)}>
               SVG 저장
             </button>
           `}
         </div>
       </div>
 
-      ${loading && html`<div class="mg-empty" role="status">Pele 다이어그램 렌더링 중…</div>`}
+      ${loading && html`<div className="mg-empty" role="status">Pele 다이어그램 렌더링 중…</div>`}
       ${!loading && error && html`
-        <div class="ap-error" role="alert" data-testid="mg-mermaid-error">
+        <div className="ap-error" role="alert" data-testid="mg-mermaid-error">
           다이어그램 렌더링 오류: ${error}
         </div>
       `}
       ${!loading && !error && dataUri && html`
         <div
           ref=${stageRef}
-          class=${`mg-mermaid-stage ${dragging ? 'is-panning' : ''}`}
+          className=${`mg-mermaid-stage ${dragging ? 'is-panning' : ''}`}
           role="region"
           tabIndex=${0}
           aria-label="Mermaid 다이어그램"
           aria-description="방향키로 이동"
           onKeyDown=${handlePanKeyDown}
-          onPointerDown=${(e: PointerEvent) => {
+          onPointerDown=${(e: ReactPointerEvent) => {
             if (e.button !== 0) return
             cancelWheelRaf()
             setDragging(true)
             dragRef.current = { x: e.clientX, y: e.clientY, panX: panRef.current.x, panY: panRef.current.y }
             try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId) } catch { /* ignore */ }
           }}
-          onPointerMove=${(e: PointerEvent) => {
+          onPointerMove=${(e: ReactPointerEvent) => {
             if (!dragRef.current) return
             const next = clampMermaidPan(
               {
@@ -566,18 +579,18 @@ function PeleMermaidPane({ source, filename }: { readonly source: string; readon
           onPointerCancel=${endMermaidDrag}
         >
           <div
-            class="mg-mermaid-transform"
+            className="mg-mermaid-transform"
             style=${{ transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})` }}
           >
-            <img ref=${imgRef} class="mg-mermaid-img" src=${dataUri} alt="Memory Mermaid Diagram" draggable=${false} />
+            <img ref=${imgRef} className="mg-mermaid-img" src=${dataUri} alt="Memory Mermaid Diagram" draggable=${false} />
           </div>
         </div>
       `}
 
-      <details class="ap-disclosure">
-        <summary class="ap-disclosure-trigger">Mermaid 원본 코드 보기</summary>
-        <div class="ap-disclosure-body">
-          <pre class="mg-mermaid-src"><code>${source}</code></pre>
+      <details className="ap-disclosure">
+        <summary className="ap-disclosure-trigger">Mermaid 원본 코드 보기</summary>
+        <div className="ap-disclosure-body">
+          <pre className="mg-mermaid-src"><code>${source}</code></pre>
         </div>
       </details>
     </div>
@@ -609,12 +622,12 @@ function FormationTreeRelations({ node, edges, nodeById, onFocusedPagerRemoved }
       const target = nodeById.get(edge.toId)
       const prefix = edge.dashed ? '└┄▶' : edge.kind === 'merges' ? '└─⊕' : '└─▶'
       return html`
-        <div key=${edge.id} class=${`mg-tree-edge ${edge.tone === 'err' ? 'mg-tree-edge--err' : ''}`}>
+        <div key=${edge.id} className=${`mg-tree-edge ${edge.tone === 'err' ? 'mg-tree-edge--err' : ''}`}>
           ${prefix} ${edge.label || edge.kind} → ${target ? `${target.tag} (${shortMemoryId(target.rawId)})` : edge.toId}
         </div>
       `
     })}
-    <div ref=${pagerHostRef} style="display: contents">
+    <div ref=${pagerHostRef} style=${{ display: 'contents' }}>
       <${GraphPageControls} label=${`기억 ${node.rawId}의 관계 페이지`} count=${edges.length}
         page=${page} pageSize=${TREE_RELATIONS_PER_PAGE} onPage=${setPage} />
     </div>
@@ -711,7 +724,7 @@ function FormationTreePane({
   })
 
   if (rows.length === 0) {
-    return html`<div class="mg-empty" role="status">표시할 포메이션 트리 항목이 없습니다.</div>`
+    return html`<div className="mg-empty" role="status">표시할 포메이션 트리 항목이 없습니다.</div>`
   }
 
   return html`
@@ -719,37 +732,37 @@ function FormationTreePane({
       <${GraphPageControls} label="포메이션 트리 페이지" count=${rows.length}
         page=${page} pageSize=${TREE_NODES_PER_PAGE}
         onPage=${(page: number) => setPageRequest({ scope, selectedId, page })} />
-      <div ref=${panelRef} class="mg-tree-panel" data-testid="mg-tree-pane" role="region" aria-label="Memory Formation Tree">
+      <div ref=${panelRef} className="mg-tree-panel" data-testid="mg-tree-pane" role="region" aria-label="Memory Formation Tree">
         ${[...groups].map(([cluster, nodes]) => html`
-          <details key=${cluster.id} class="mg-tree-cluster" open=${true}>
-            <summary class="mg-tree-summary">
+          <details key=${cluster.id} className="mg-tree-cluster" open=${true}>
+            <summary className="mg-tree-summary">
               <span>${cluster.label}</span>
-              <span class="mg-seg-count">${cluster.subtitle}</span>
+              <span className="mg-seg-count">${cluster.subtitle}</span>
             </summary>
-            <ul class="mg-tree-list">
+            <ul className="mg-tree-list">
               ${nodes.map((node) => {
                 const selected = selectedId === node.id
                 const edges = outgoing.get(node.id)
                 return html`
-                  <li key=${node.id} ref=${selected ? selectedRef : undefined} class="mg-tree-item" data-tree-node-id=${node.id}>
-                    <div class="mg-tree-item-head">
-                      <div class="mg-cat-chips">
-                        <span class="mono">${node.tag}</span>
-                        <span class="kn-badge">${node.badge}</span>
+                  <li key=${node.id} ref=${selected ? selectedRef : undefined} className="mg-tree-item" data-tree-node-id=${node.id}>
+                    <div className="mg-tree-item-head">
+                      <div className="mg-cat-chips">
+                        <span className="mono">${node.tag}</span>
+                        <span className="kn-badge">${node.badge}</span>
                         ${highlightedClaimIds && html`
-                          <span class="kn-badge">${highlightedClaimIds.has(node.rawId) ? '직접 일치' : '연결된 기억'}</span>
+                          <span className="kn-badge">${highlightedClaimIds.has(node.rawId) ? '직접 일치' : '연결된 기억'}</span>
                         `}
-                        ${node.hasSourceBound && html`<span class="kn-badge kn-badge--ok">Source-Bound</span>`}
+                        ${node.hasSourceBound && html`<span className="kn-badge kn-badge--ok">Source-Bound</span>`}
                         ${layout.mode === 'world' && node.keepers.slice(0, 3).map((k) => html`
                           <${KeeperBadge} key=${k} id=${k} size="sm" />
                         `)}
                       </div>
-                      <button type="button" class="mg-link-btn"
+                      <button type="button" className="mg-link-btn"
                         aria-pressed=${selected} onClick=${() => onSelectNode(node.id)}>
                         ${selected ? '선택됨' : '상세'}
                       </button>
                     </div>
-                    <p class="mg-inspector-claim">${node.fullClaim}</p>
+                    <p className="mg-inspector-claim">${node.fullClaim}</p>
                     ${edges && html`<${FormationTreeRelations} node=${node} edges=${edges} nodeById=${nodeById}
                       onFocusedPagerRemoved=${rememberRemovedPager} />`}
                   </li>
@@ -814,7 +827,7 @@ function MemoryEvidence({ node }: {
   }
 
   return html`
-    <section class="mg-evidence" aria-label="원본 근거">
+    <section className="mg-evidence" aria-label="원본 근거">
       <h4>원본 근거</h4>
       ${evidence.kind === 'keeper' && evidence.origin && html`<div>${evidence.origin}</div>`}
       ${sources}
@@ -1720,7 +1733,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     })
   }
 
-  const handlePointerDown = (e: PointerEvent) => {
+  const handlePointerDown = (e: ReactPointerEvent) => {
     if (e.button !== 0) return
     const point = { x: e.clientX, y: e.clientY }
     const touches = atlasTouchPoints
@@ -1747,7 +1760,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     startDrag(e.pointerId, point)
   }
 
-  const handlePointerMove = (e: PointerEvent) => {
+  const handlePointerMove = (e: ReactPointerEvent) => {
     if (atlasTouchPoints.has(e.pointerId)) {
       atlasTouchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY })
       const pinch = atlasPinch.current
@@ -1786,7 +1799,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     queueDragCamera({ zoom, pan: isAtlas ? nextPan : clampPanToLayout(nextPan, zoom, activeGraphLayout) })
   }
 
-  const handlePointerEnd = (e: PointerEvent) => {
+  const handlePointerEnd = (e: ReactPointerEvent) => {
     // Taking capture from the touched territory sends it a bubbling loss event.
     if (e.type === 'lostpointercapture' && e.target !== e.currentTarget) return
     const touches = atlasTouchPoints
@@ -1826,7 +1839,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     if (dragFrame.current !== null) cancelAnimationFrame(dragFrame.current)
   }, [])
 
-  const handleCanvasKey = (event: KeyboardEvent) => {
+  const handleCanvasKey = (event: ReactKeyboardEvent) => {
     if (event.key === 'Escape' && selectedNodeId !== null) {
       event.preventDefault()
       selectNode(null)
@@ -1882,7 +1895,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     })
   }
 
-  const handleMinimapClick = (e: MouseEvent) => {
+  const handleMinimapClick = (e: ReactMouseEvent) => {
     if (minimapDraggedRef.current) {
       minimapDraggedRef.current = false
       return
@@ -1890,7 +1903,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     scrubMinimap(e.currentTarget as SVGSVGElement, e.clientX, e.clientY)
   }
 
-  const endMinimapDrag = (e: PointerEvent) => {
+  const endMinimapDrag = (e: ReactPointerEvent) => {
     minimapDraggingRef.current = false
     try { (e.currentTarget as SVGSVGElement).releasePointerCapture(e.pointerId) } catch { /* ignore */ }
   }
@@ -1973,65 +1986,65 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const namedTerritory = focusedTerritory
     ?? (overviewTerritoriesInView.length === 1 ? overviewTerritoriesInView[0] : undefined)
   const rendererTabs = html`
-    <button type="button" role="tab" class="mg-seg-btn" data-testid="mg-tab-mermaid"
+    <button type="button" role="tab" className="mg-seg-btn" data-testid="mg-tab-mermaid"
       aria-selected=${tab === 'mermaid'} onClick=${() => selectView('mermaid')}>Pele / Mermaid</button>
-    <button type="button" role="tab" class="mg-seg-btn" data-testid="mg-tab-tree"
+    <button type="button" role="tab" className="mg-seg-btn" data-testid="mg-tab-tree"
       aria-selected=${tab === 'tree'} onClick=${() => selectView('tree')}>포메이션 트리</button>
   `
 
   return html`
     <section ref=${shellRef}
-      class=${`mg-shell${isAtlas ? ' mg-shell--atlas' : ''}${props.matrixPane ? ' mg-shell--world-explorer' : ''}`}
+      className=${`mg-shell${isAtlas ? ' mg-shell--atlas' : ''}${props.matrixPane ? ' mg-shell--world-explorer' : ''}`}
       data-testid=${`${prefix}-shell`} aria-label=${props.chronologyPane ? '월드 메모리' : activeGraphLayout.title}>
-      <header class="mg-header">
-        <div class="mg-heading">
-          <h3 class="mg-title">${isAtlas ? props.chronologyPane ? '월드 메모리' : '월드 메모리 지도' : activeGraphLayout.title}</h3>
+      <header className="mg-header">
+        <div className="mg-heading">
+          <h3 className="mg-title">${isAtlas ? props.chronologyPane ? '월드 메모리' : '월드 메모리 지도' : activeGraphLayout.title}</h3>
           ${selectionContext ? html`
-            <div class="mg-selection-context" role="group" aria-label="현재 선택">
+            <div className="mg-selection-context" role="group" aria-label="현재 선택">
               ${selectionContext.content}
               <button type="button" aria-label="선택한 기억 또는 변경 지우기"
                 onClick=${() => {
                   selectionContext.onClear()
                   focusSelectedView()
                 }}>×</button>
-            </div>` : html`<span class="mg-subtitle mono">${(overviewTab ? props.overviewSubtitle : undefined) ?? activeGraphLayout.subtitle}</span>`}
+            </div>` : html`<span className="mg-subtitle mono">${(overviewTab ? props.overviewSubtitle : undefined) ?? activeGraphLayout.subtitle}</span>`}
         </div>
 
-        <div class=${`mg-segmented${props.chronologyPane ? ' mg-segmented--world' : ''}${props.matrixPane ? ' mg-segmented--matrix' : ''}`} role="tablist" aria-label="메모리 시각화 모드">
+        <div className=${`mg-segmented${props.chronologyPane ? ' mg-segmented--world' : ''}${props.matrixPane ? ' mg-segmented--matrix' : ''}`} role="tablist" aria-label="메모리 시각화 모드">
           ${props.chronologyPane && html`
-            <button type="button" role="tab" class="mg-seg-btn" ref=${chronologyTabRef} data-testid="mg-tab-chronology"
+            <button type="button" role="tab" className="mg-seg-btn" ref=${chronologyTabRef} data-testid="mg-tab-chronology"
               aria-selected=${tab === 'chronology'} onClick=${() => selectView('chronology')}>연대기</button>
           `}
           ${props.categoryPane && html`
-            <button type="button" role="tab" class="mg-seg-btn" data-testid="mg-tab-browse"
+            <button type="button" role="tab" className="mg-seg-btn" data-testid="mg-tab-browse"
               aria-selected=${tab === 'browse'} onClick=${() => selectView('browse')}>카테고리</button>
           `}
           <button
             type="button"
             role="tab"
-            class="mg-seg-btn"
+            className="mg-seg-btn"
             ref=${atlasTabRef}
             data-testid="mg-tab-categories"
             aria-selected=${tab === 'categories' || Boolean(props.chronologyPane && (tab === 'mermaid' || tab === 'tree'))}
             onClick=${() => selectView('categories')}
           >
-            ${isAtlas ? '관계도' : html`의존 관계 지도 <span class="mg-seg-count">${props.primaryLayout.stats.nodes}</span>`}
+            ${isAtlas ? '관계도' : html`의존 관계 지도 <span className="mg-seg-count">${props.primaryLayout.stats.nodes}</span>`}
           </button>
           ${props.matrixPane && html`
-            <button type="button" role="tab" class="mg-seg-btn" data-testid="mg-tab-matrix"
+            <button type="button" role="tab" className="mg-seg-btn" data-testid="mg-tab-matrix"
               aria-selected=${tab === 'matrix'} onClick=${() => selectView('matrix')}>관계 행렬</button>
           `}
           ${hasMergeTab && html`
             <button
               type="button"
               role="tab"
-              class="mg-seg-btn"
+              className="mg-seg-btn"
               data-testid="mg-tab-merge"
               aria-selected=${tab === 'merge'}
               onClick=${() => selectView('merge')}
             >
               병합 · 변천
-              <span class="mg-seg-count">${props.mergeLayout!.stats.edges}</span>
+              <span className="mg-seg-count">${props.mergeLayout!.stats.edges}</span>
             </button>
           `}
           ${!props.chronologyPane && rendererTabs}
@@ -2047,14 +2060,14 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       ${tab === 'browse' && props.categoryPane}
       ${tab === 'matrix' && props.matrixPane?.()}
       ${graphVisible && sharedClaimId !== null && selectedNodeId === null && html`
-        <div class="mg-brush-banner" role="status">
+        <div className="mg-brush-banner" role="status">
           <span>선택한 기억이 현재 지도 범위 밖에 있습니다.</span>
-          <button type="button" class="mg-zoom-btn" onClick=${() => props.worldSelection?.onReveal(sharedClaimId)}>지도에 펼치기</button>
+          <button type="button" className="mg-zoom-btn" onClick=${() => props.worldSelection?.onReveal(sharedClaimId)}>지도에 펼치기</button>
         </div>
       `}
       ${props.chronologyPane && !overviewTab && html`
-        <div class="mg-segmented mg-world-renderers" role="tablist" aria-label="관계도 렌더링">
-          <button type="button" role="tab" class="mg-seg-btn" aria-selected=${tab === 'categories'}
+        <div className="mg-segmented mg-world-renderers" role="tablist" aria-label="관계도 렌더링">
+          <button type="button" role="tab" className="mg-seg-btn" aria-selected=${tab === 'categories'}
             onClick=${() => {
               selectView('categories')
               if (showAtlasIndex) {
@@ -2067,24 +2080,24 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       `}
 
       ${showBrushBanner && props.brushRange && html`
-        <div class="mg-brush-banner" data-testid="mg-brush-banner" role="status">
-          <span>차트 시간 범위 필터 적용 중: <strong class="mono">${formatBrushRangeLabel(props.brushRange)}</strong></span>
+        <div className="mg-brush-banner" data-testid="mg-brush-banner" role="status">
+          <span>차트 시간 범위 필터 적용 중: <strong className="mono">${formatBrushRangeLabel(props.brushRange)}</strong></span>
           ${props.onClearBrush && html`
-            <button type="button" class="mg-zoom-btn" onClick=${props.onClearBrush}>필터 해제</button>
+            <button type="button" className="mg-zoom-btn" onClick=${props.onClearBrush}>필터 해제</button>
           `}
         </div>
       `}
 
       ${!overviewTab && activeGraphLayout.notes.map((note, idx) => html`
-        <div key=${idx} class="mg-note-banner" role="note">${note}</div>
+        <div key=${idx} className="mg-note-banner" role="note">${note}</div>
       `)}
 
       ${replacementRoute && html`
         <div
-          onFocusIn=${(event: FocusEvent) => {
+          onFocus=${(event: ReactFocusEvent) => {
             if (event.target instanceof HTMLElement) lastReplacementFocus.current = event.target
           }}
-          onFocusOut=${(event: FocusEvent) => {
+          onBlur=${(event: ReactFocusEvent) => {
             const target = lastReplacementFocus.current
             if (target !== event.target) return
             if (event.relatedTarget !== null) lastReplacementFocus.current = null
@@ -2098,26 +2111,26 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       `}
 
       ${graphVisible && !showAtlasIndex && html`
-        <div class=${isAtlas ? 'mg-controls-row mg-atlas-controls' : 'mg-controls-row'}>
-          ${isAtlas ? html`<span class="mg-atlas-caption">
-            ${namedTerritory ? html`기억 묶음 <strong class="mg-atlas-caption-territory" title=${namedTerritory.label}>${namedTerritory.label}</strong>` : html`
+        <div className=${isAtlas ? 'mg-controls-row mg-atlas-controls' : 'mg-controls-row'}>
+          ${isAtlas ? html`<span className="mg-atlas-caption">
+            ${namedTerritory ? html`기억 묶음 <strong className="mg-atlas-caption-territory" title=${namedTerritory.label}>${namedTerritory.label}</strong>` : html`
               기억 묶음 <strong>${activeGraphLayout.clusters.length.toLocaleString()}</strong>`}
           </span>
-          <div class="mg-zoom-bar mg-atlas-selection-actions" role="group" aria-label="선택한 기억 탐색"
-            onFocusIn=${keepFocusedAtlasSurface}>
-            <button type="button" class="mg-zoom-btn" disabled=${!selectedNode || (!selectedOutsideView && !replacementRoute)} onClick=${() => {
+          <div className="mg-zoom-bar mg-atlas-selection-actions" role="group" aria-label="선택한 기억 탐색"
+            onFocus=${keepFocusedAtlasSurface}>
+            <button type="button" className="mg-zoom-btn" disabled=${!selectedNode || (!selectedOutsideView && !replacementRoute)} onClick=${() => {
               if (!selectedNode) return
               centerNode(selectedNode, Math.max(zoomRef.current, READABLE_ZOOM))
               canvasRef.current?.focus({ preventScroll: true })
               if (replacementRoute) canvasRef.current?.scrollIntoView?.({ block: 'center', behavior: 'instant' })
             }}>${replacementRoute ? '지도에서 선택 위치로' : '선택 위치로'}</button>
-            <button type="button" class="mg-zoom-btn" disabled=${!selectedNode} onClick=${revealInspector}>기억 상세</button>
+            <button type="button" className="mg-zoom-btn" disabled=${!selectedNode} onClick=${revealInspector}>기억 상세</button>
           </div>` : html`
-          <div class="mg-cat-chips" role="group" aria-label="카테고리 필터">
+          <div className="mg-cat-chips" role="group" aria-label="카테고리 필터">
             ${props.availableCategories && props.availableCategories.length > 0 && props.onCategoryFilterChange && tab === 'categories' && html`
               <button
                 type="button"
-                class="mg-cat-chip"
+                className="mg-cat-chip"
                 aria-pressed=${!props.activeCategoryFilter}
                 onClick=${() => props.onCategoryFilterChange?.(null)}
               >
@@ -2127,35 +2140,35 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                 <button
                   key=${c.category}
                   type="button"
-                  class=${`mg-cat-chip ${c.pendingMolt ? 'mg-cat-chip--molt' : ''}`}
+                  className=${`mg-cat-chip ${c.pendingMolt ? 'mg-cat-chip--molt' : ''}`}
                   aria-pressed=${props.activeCategoryFilter === c.category}
                   onClick=${() => props.onCategoryFilterChange?.(props.activeCategoryFilter === c.category ? null : c.category)}
                 >
                   <span>${c.category}</span>
-                  <span class="mg-seg-count">${c.count}${c.pendingMolt ? ' ⚠' : ''}</span>
+                  <span className="mg-seg-count">${c.count}${c.pendingMolt ? ' ⚠' : ''}</span>
                 </button>
               `)}
             `}
           </div>
           `}
 
-          <div class=${isAtlas ? 'mg-zoom-bar mg-atlas-viewport-controls' : 'mg-zoom-bar'} role="group" aria-label="그래프 탐색 및 확대/축소"
-            onFocusIn=${keepFocusedAtlasSurface}>
-            ${!isAtlas && html`<div class="mg-node-search">
+          <div className=${isAtlas ? 'mg-zoom-bar mg-atlas-viewport-controls' : 'mg-zoom-bar'} role="group" aria-label="그래프 탐색 및 확대/축소"
+            onFocus=${keepFocusedAtlasSurface}>
+            ${!isAtlas && html`<div className="mg-node-search">
               <input
                 type="search"
-                class="mg-search-input"
+                className="mg-search-input"
                 data-testid="mg-node-search"
                 placeholder="노드 찾기…"
                 aria-label="그래프 노드 찾기"
                 value=${nodeQuery}
-                onInput=${(e: Event) => {
+                onInput=${(e: SyntheticEvent) => {
                   const val = (e.currentTarget as HTMLInputElement).value
                   setNodeQuery(val)
                   setMatchCursor(null)
                 }}
-                onKeyDown=${(e: KeyboardEvent) => {
-                  if (e.isComposing || e.keyCode === 229) return
+                onKeyDown=${(e: ReactKeyboardEvent) => {
+                  if (isImeComposing(e)) return
                   if (e.key === 'Enter' && searchMatches.length > 0) {
                     e.preventDefault()
                     stepSearchMatch(e.shiftKey ? -1 : 1)
@@ -2167,39 +2180,39 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                 }}
               />
               ${nodeQuery.trim() !== '' && html`
-                <span class="mg-seg-count" data-testid="mg-search-count">
+                <span className="mg-seg-count" data-testid="mg-search-count">
                   ${searchMatches.length > 0
                     ? (matchCursor === null ? `${searchMatches.length}건` : `${Math.min(matchCursor + 1, searchMatches.length)}/${searchMatches.length}`)
                     : '0'}
                 </span>
                 ${searchMatches.length > 0 && html`
-                  <button type="button" class="mg-zoom-btn" aria-label="이전 일치 노드" onClick=${() => stepSearchMatch(-1)}>‹</button>
-                  <button type="button" class="mg-zoom-btn" aria-label="다음 일치 노드" onClick=${() => stepSearchMatch(1)}>›</button>
+                  <button type="button" className="mg-zoom-btn" aria-label="이전 일치 노드" onClick=${() => stepSearchMatch(-1)}>‹</button>
+                  <button type="button" className="mg-zoom-btn" aria-label="다음 일치 노드" onClick=${() => stepSearchMatch(1)}>›</button>
                 `}
               `}
             </div>`}
             ${isAtlas && html`
-              <button type="button" class="mg-zoom-btn" ref=${indexToggleRef} onClick=${() => {
+              <button type="button" className="mg-zoom-btn" ref=${indexToggleRef} onClick=${() => {
                 pendingAtlasFocus.current = 'search'
                 setAtlasSurface('index')
               }}>묶음 목록</button>
             `}
-            <button type="button" class="mg-zoom-btn" aria-label="축소" onClick=${() => changeZoom(-ZOOM_STEP)}>−</button>
-            <span class="mg-seg-count">${Math.round(zoom * 100)}%</span>
-            <button type="button" class="mg-zoom-btn" aria-label="확대" onClick=${() => changeZoom(ZOOM_STEP)}>+</button>
-            <button type="button" class="mg-zoom-btn" onClick=${resetCamera}>전체 맞춤</button>
+            <button type="button" className="mg-zoom-btn" aria-label="축소" onClick=${() => changeZoom(-ZOOM_STEP)}>−</button>
+            <span className="mg-seg-count">${Math.round(zoom * 100)}%</span>
+            <button type="button" className="mg-zoom-btn" aria-label="확대" onClick=${() => changeZoom(ZOOM_STEP)}>+</button>
+            <button type="button" className="mg-zoom-btn" onClick=${resetCamera}>전체 맞춤</button>
           </div>
         </div>
       `}
-      <div class=${`mg-content${twoColumns ? ' mg-content--interactive' : ''}${atlasContext ? ' mg-content--atlas-context' : ''}`}>
+      <div className=${`mg-content${twoColumns ? ' mg-content--interactive' : ''}${atlasContext ? ' mg-content--atlas-context' : ''}`}>
       ${graphVisible && html`
         ${activeGraphLayout.nodes.length === 0
-          ? html`<div class="mg-empty" role="status">현재 조건에 해당하는 메모리 노드나 병합 이벤트가 없습니다.</div>`
+          ? html`<div className="mg-empty" role="status">현재 조건에 해당하는 메모리 노드나 병합 이벤트가 없습니다.</div>`
           : html`
-              <div class=${showAtlasIndex ? 'mg-stage-wrap mg-stage-wrap--index' : 'mg-stage-wrap'} ref=${attachStage}
-                onFocusIn=${keepFocusedAtlasSurface}>
+              <div className=${showAtlasIndex ? 'mg-stage-wrap mg-stage-wrap--index' : 'mg-stage-wrap'} ref=${attachStage}
+                onFocus=${keepFocusedAtlasSurface}>
                 ${showAtlasIndex ? html`
-                  <div class="mg-atlas-index-wrap" onKeyDown=${(event: KeyboardEvent) => {
+                  <div className="mg-atlas-index-wrap" onKeyDown=${(event: ReactKeyboardEvent) => {
                     if (atlasSurface !== 'index' || event.key !== 'Escape') return
                     event.preventDefault()
                     pendingAtlasFocus.current = 'toggle'
@@ -2215,22 +2228,22 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                 `}
                 <svg
                   ref=${canvasRef}
-                  class=${`mg-stage-svg${isAtlas ? ' mg-world-map' : ''}${panning ? ' is-panning' : ''}`}
+                  className=${`mg-stage-svg${isAtlas ? ' mg-world-map' : ''}${panning ? ' is-panning' : ''}`}
                   viewBox=${`0 0 ${viewport.w} ${viewport.h}`}
                   data-testid="mg-svg-canvas"
                   role="group"
                   aria-label="기억 지도. 방향키로 이동, 더하기와 빼기로 확대 및 축소"
-                  tabindex="0"
+                  tabIndex="0"
                   onKeyDown=${handleCanvasKey}
                   onPointerDown=${handlePointerDown}
                   onPointerMove=${handlePointerMove}
                   onPointerUp=${handlePointerEnd}
                   onPointerCancel=${handlePointerEnd}
                   onLostPointerCapture=${handlePointerEnd}
-                  onPointerLeave=${(event: PointerEvent) => {
+                  onPointerLeave=${(event: ReactPointerEvent) => {
                     if (!atlasPinch.current && !dragOrigin.current?.moving) handlePointerEnd(event)
                   }}
-                  onClickCapture=${(event: MouseEvent) => {
+                  onClickCapture=${(event: ReactMouseEvent) => {
                     // Pointer capture can still produce a click when a gesture ends.
                     if (event.detail > 0 && draggedAtlasPointer.current) event.stopPropagation()
                   }}
@@ -2238,9 +2251,9 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   <defs>
                     ${isAtlas && html`
                       <radialGradient id=${`mg-context-light-${prefix}`}>
-                        <stop offset="0%" class="mg-atlas-light-core" />
-                        <stop offset="48%" class="mg-atlas-light-mid" />
-                        <stop offset="100%" class="mg-atlas-light-edge" />
+                        <stop offset="0%" className="mg-atlas-light-core" />
+                        <stop offset="48%" className="mg-atlas-light-mid" />
+                        <stop offset="100%" className="mg-atlas-light-edge" />
                       </radialGradient>
                     `}
                     ${(['ok', 'info', 'warn', 'err', 'brass', 'stalled'] as const).map((tone) => html`
@@ -2252,10 +2265,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                         refX="7"
                         refY="4"
                         orient="auto"
-                        class=${`mg-edge--${tone}`}
+                        className=${`mg-edge--${tone}`}
                       >
                         ${isAtlas
-                          ? html`<path d="M1 1.5 6.5 4 1 6.5" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round" />`
+                          ? html`<path d="M1 1.5 6.5 4 1 6.5" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" />`
                           : html`<path d="M 0 1 L 7 4 L 0 7 z" fill="currentColor" />`}
                       </marker>
                     `)}
@@ -2277,33 +2290,33 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                           width=${cluster.w}
                           height=${cluster.h}
                           rx="10"
-                          class=${`mg-cluster-box mg-cluster-box--${cluster.tone}`}
+                          className=${`mg-cluster-box mg-cluster-box--${cluster.tone}`}
                         />
-                        ${cluster.label && html`<text x=${cluster.x + 10} y=${cluster.y + 18} class="mg-cluster-title">${cluster.label}</text>`}
-                        ${cluster.subtitle && html`<text x=${cluster.x + cluster.w - 14} y=${cluster.y + 22} text-anchor="end" class="mg-cluster-sub">${cluster.subtitle}</text>`}
+                        ${cluster.label && html`<text x=${cluster.x + 10} y=${cluster.y + 18} className="mg-cluster-title">${cluster.label}</text>`}
+                        ${cluster.subtitle && html`<text x=${cluster.x + cluster.w - 14} y=${cluster.y + 22} textAnchor="end" className="mg-cluster-sub">${cluster.subtitle}</text>`}
                       </g>
                     `)}
 
                     ${isAtlas && !atlasOverview && selectedNode && boxIntersectsViewport(selectedNode, visibleBounds) && html`
-                      <ellipse aria-hidden="true" class="mg-atlas-context-light"
+                      <ellipse aria-hidden="true" className="mg-atlas-context-light"
                         cx=${selectedNode.x + selectedNode.w / 2} cy=${selectedNode.y + selectedNode.h / 2}
                         rx=${selectedNode.w * 0.85} ry=${selectedNode.h * 1.8} fill=${`url(#mg-context-light-${prefix})`} />
                     `}
                     ${overviewPaths && html`
-                      <g class="mg-atlas-overview" aria-hidden="true">
+                      <g className="mg-atlas-overview" aria-hidden="true">
                         ${overviewPaths.edges.map(({ key, kind, tone, path, dashed, count, width }) => html`
-                          <path key=${key} d=${path} class=${`mg-edge--${kind === 'supersedes' ? 'stalled' : tone} mg-atlas-overview-links`}
+                          <path key=${key} d=${path} className=${`mg-edge--${kind === 'supersedes' ? 'stalled' : tone} mg-atlas-overview-links`}
                             data-relations=${count} style=${{ strokeWidth: width }}
-                            stroke-dasharray=${kind === 'supersedes' ? ATLAS_REPLACEMENT_DASH : dashed ? '3 3' : undefined} />
+                            strokeDasharray=${kind === 'supersedes' ? ATLAS_REPLACEMENT_DASH : dashed ? '3 3' : undefined} />
                         `)}
                         ${overviewPaths.nodes.map(({ key, tone, path, context }) => html`
-                          <path key=${key} d=${path} class=${`mg-atlas-territory--${tone} mg-atlas-overview-marks ${context ? 'is-context' : ''}`} />
+                          <path key=${key} d=${path} className=${`mg-atlas-territory--${tone} mg-atlas-overview-marks ${context ? 'is-context' : ''}`} />
                         `)}
                         ${overviewSelection && html`
-                          <g class="mg-atlas-overview-selection" transform=${`translate(${overviewSelection.x} ${overviewSelection.y}) scale(${1 / zoom})`}>
+                          <g className="mg-atlas-overview-selection" transform=${`translate(${overviewSelection.x} ${overviewSelection.y}) scale(${1 / zoom})`}>
                             <circle r="14" fill=${`url(#mg-context-light-${prefix})`} />
-                            <circle r="5.5" class="mg-atlas-overview-selection-ring" />
-                            <circle r="2.4" class="mg-atlas-overview-selection-pin" />
+                            <circle r="5.5" className="mg-atlas-overview-selection-ring" />
+                            <circle r="2.4" className="mg-atlas-overview-selection-pin" />
                           </g>
                         `}
                       </g>
@@ -2319,19 +2332,19 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                       return html`
                         <g key=${edge.id} data-testid="mg-edge">
                           ${isAtlas && isActive && html`
-                            <path aria-hidden="true" d=${edge.pathD} class=${`mg-atlas-link-light mg-edge--${tone}`}
-                              stroke-dasharray=${dash} />
+                            <path aria-hidden="true" d=${edge.pathD} className=${`mg-atlas-link-light mg-edge--${tone}`}
+                              strokeDasharray=${dash} />
                           `}
                           <path
                             d=${edge.pathD}
-                            class=${`mg-edge-path mg-edge--${tone} ${isActive ? 'is-active' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
-                            stroke-dasharray=${dash}
-                            marker-end=${edge.kind === 'contradicts' ? undefined : `url(#mg-arrow-${prefix}-${tone})`}
+                            className=${`mg-edge-path mg-edge--${tone} ${isActive ? 'is-active' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
+                            strokeDasharray=${dash}
+                            markerEnd=${edge.kind === 'contradicts' ? undefined : `url(#mg-arrow-${prefix}-${tone})`}
                           />
                           ${!isAtlas && displayLabel && html`
                             <g transform=${`translate(${edge.labelX}, ${edge.labelY})`} opacity=${isDimmed ? 0.25 : 1}>
-                              <rect x="-42" y="-10" width="84" height="18" rx="9" class="mg-edge-pill-bg" />
-                              <text x="0" y="3" text-anchor="middle" class="mg-edge-pill-text">
+                              <rect x="-42" y="-10" width="84" height="18" rx="9" className="mg-edge-pill-bg" />
+                              <text x="0" y="3" textAnchor="middle" className="mg-edge-pill-text">
                                 ${displayLabel}
                               </text>
                             </g>
@@ -2344,7 +2357,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                       const label = atlasRelationships.labels.get(edge.id)
                       return label && html`
                         <text key=${edge.id} x=${edge.labelX} y=${edge.labelY + ATLAS_EDGE_LABEL_BASELINE}
-                          text-anchor="middle" class=${edge.kind === 'supersedes'
+                          textAnchor="middle" className=${edge.kind === 'supersedes'
                             ? 'mg-atlas-edge-label mg-atlas-edge-label--replacement' : 'mg-atlas-edge-label'}>${label}</text>
                       `
                     })}
@@ -2367,63 +2380,63 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                           data-testid="mg-node"
                           data-scope-match=${scopeMatch === undefined ? undefined : scopeMatch ? 'direct' : 'context'}
                           role="button"
-                          tabindex=${canTabToNode ? 0 : -1}
+                          tabIndex=${canTabToNode ? 0 : -1}
                           aria-label=${`${node.tag} ${node.category}: ${isAtlas ? node.fullClaim : node.title}${isAtlas && participantCount > 1 ? ` · Keeper ${participantCount}명 공동 기여` : ''}${scopeMatch === undefined ? '' : scopeMatch ? ' · 직접 일치' : ' · 연결된 기억'}`}
                           aria-pressed=${isSelected}
-                          class=${`mg-node ${isSelected ? 'is-selected' : ''} ${isSearchMatch ? 'is-matched' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
+                          className=${`mg-node ${isSelected ? 'is-selected' : ''} ${isSearchMatch ? 'is-matched' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
                           transform=${`translate(${node.x}, ${node.y})`}
                           onClick=${() => toggleNode(node)}
-                          onKeyDown=${(ev: KeyboardEvent) => {
+                          onKeyDown=${(ev: ReactKeyboardEvent) => {
                             if (ev.key === 'Enter' || ev.key === ' ') {
                               ev.preventDefault()
                               toggleNode(node)
                             }
                           }}
                         >
-                          <rect x="0" y="0" width=${node.w} height=${node.h} rx=${isAtlas ? 0 : 8} class="mg-node-rect" />
+                          <rect x="0" y="0" width=${node.w} height=${node.h} rx=${isAtlas ? 0 : 8} className="mg-node-rect" />
                           ${isAtlas ? html`
                             ${isSelected && html`
-                              <path aria-hidden="true" class="mg-atlas-selection-corners"
+                              <path aria-hidden="true" className="mg-atlas-selection-corners"
                                 d=${`M0 9V0H9 M${node.w - 9} 0h9v9 M0 ${node.h - 9}v9h9 M${node.w - 9} ${node.h}h9v-9`} />
-                              <circle cx="14" cy="11.5" r="5.7" class="mg-atlas-selection-ring" aria-hidden="true" />
+                              <circle cx="14" cy="11.5" r="5.7" className="mg-atlas-selection-ring" aria-hidden="true" />
                             `}
-                            <circle cx="14" cy="11.5" r="2.75" class=${`mg-atlas-category-mark mg-atlas-territory--${nodeTone}`} aria-hidden="true" />
+                            <circle cx="14" cy="11.5" r="2.75" className=${`mg-atlas-category-mark mg-atlas-territory--${nodeTone}`} aria-hidden="true" />
                             ${participantCount > 1 && html`
-                              <g class="mg-atlas-contributors" aria-hidden="true" transform=${`translate(${node.w - 25}, 14)`}>
+                              <g className="mg-atlas-contributors" aria-hidden="true" transform=${`translate(${node.w - 25}, 14)`}>
                                 <circle cx="-4" cy="0" r="3.5" /><circle cx="2" cy="0" r="3.5" />
                               </g>
                             `}
-                          ` : html`<rect x="0" y="0" width="5" height=${node.h} rx="2" class=${`mg-node-accent--${nodeTone}`} />`}
-                          <text x=${isAtlas ? 22 : 14} y=${isDependencyMap ? 15 : 20} class="mg-node-tag">
+                          ` : html`<rect x="0" y="0" width="5" height=${node.h} rx="2" className=${`mg-node-accent--${nodeTone}`} />`}
+                          <text x=${isAtlas ? 22 : 14} y=${isDependencyMap ? 15 : 20} className="mg-node-tag">
                             ${isAtlas ? node.category.replaceAll('_', ' ') : isDependencyMap ? node.category : `${node.tag} · ${node.category}`}
                           </text>
-                          ${!isDependencyMap && html`<text x=${node.w - 10} y="20" text-anchor="end" class="mg-node-badge">${node.badge}</text>`}
+                          ${!isDependencyMap && html`<text x=${node.w - 10} y="20" textAnchor="end" className="mg-node-badge">${node.badge}</text>`}
                           ${titleLines ? html`
-                            <text x="14" y=${isDependencyMap ? 33 : 44} class="mg-node-title">${titleLines[0]}</text>
-                            ${titleLines[1] && html`<text x="14" y=${isDependencyMap ? 49 : 62} class="mg-node-title">${titleLines[1]}</text>`}
+                            <text x="14" y=${isDependencyMap ? 33 : 44} className="mg-node-title">${titleLines[0]}</text>
+                            ${titleLines[1] && html`<text x="14" y=${isDependencyMap ? 49 : 62} className="mg-node-title">${titleLines[1]}</text>`}
                           ` : html`
                             <foreignObject x="14" y="21" width=${node.w - 28} height=${node.h - 22}
-                              class="mg-atlas-node-title-box" aria-hidden="true">
-                              <div dir="auto" class="mg-atlas-node-title">${node.fullClaim}</div>
+                              className="mg-atlas-node-title-box" aria-hidden="true">
+                              <div dir="auto" className="mg-atlas-node-title">${node.fullClaim}</div>
                             </foreignObject>
                           `}
-                          ${!isDependencyMap && html`<text x="14" y="80" class="mg-node-sub">${node.subtitle}</text>`}
-                          ${heatLabel && html`<text x=${node.w - 10} y=${isDependencyMap ? 15 : 80} text-anchor="end" class="mg-node-heat">${heatLabel}</text>`}
+                          ${!isDependencyMap && html`<text x="14" y="80" className="mg-node-sub">${node.subtitle}</text>`}
+                          ${heatLabel && html`<text x=${node.w - 10} y=${isDependencyMap ? 15 : 80} textAnchor="end" className="mg-node-heat">${heatLabel}</text>`}
                         </g>
                       `
                     })}
                   </g>
                 </svg>
 
-                <span class="mg-gesture-hint" aria-hidden="true">${isAtlas ? '드래그 이동 · 핀치 또는 +/− 확대' : '드래그 이동 · +/− 확대'}</span>
+                <span className="mg-gesture-hint" aria-hidden="true">${isAtlas ? '드래그 이동 · 핀치 또는 +/− 확대' : '드래그 이동 · +/− 확대'}</span>
 
                 ${!atlasOverview && viewportBox && html`<svg
-                  class="mg-minimap"
+                  className="mg-minimap"
                   viewBox=${`0 0 ${activeGraphLayout.width} ${activeGraphLayout.height}`}
                   data-testid="mg-minimap"
                   aria-label="그래프 미니맵"
                   onClick=${handleMinimapClick}
-                  onPointerDown=${(e: PointerEvent) => {
+                  onPointerDown=${(e: ReactPointerEvent) => {
                     if (e.button !== 0) return
                     minimapDraggingRef.current = true
                     minimapDraggedRef.current = true
@@ -2431,7 +2444,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                     try { svg.setPointerCapture(e.pointerId) } catch { /* ignore */ }
                     scrubMinimap(svg, e.clientX, e.clientY)
                   }}
-                  onPointerMove=${(e: PointerEvent) => {
+                  onPointerMove=${(e: ReactPointerEvent) => {
                     if (!minimapDraggingRef.current) return
                     scrubMinimap(e.currentTarget as SVGSVGElement, e.clientX, e.clientY)
                   }}
@@ -2439,48 +2452,48 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   onPointerCancel=${endMinimapDrag}
                 >
                   ${activeGraphLayout.clusters.map((c) => html`
-                    <rect key=${c.id} x=${c.x} y=${c.y} width=${c.w} height=${c.h} rx="6" class="mg-minimap-cluster" />
+                    <rect key=${c.id} x=${c.x} y=${c.y} width=${c.w} height=${c.h} rx="6" className="mg-minimap-cluster" />
                   `)}
-                  <path d=${minimapNodes} class="mg-minimap-node" />
+                  <path d=${minimapNodes} className="mg-minimap-node" />
                   ${selectedNode && html`<rect
                     x=${selectedNode.x} y=${selectedNode.y} width=${selectedNode.w} height=${selectedNode.h}
-                    class="mg-minimap-node--selected"
+                    className="mg-minimap-node--selected"
                   />`}
                   <rect
                     x=${viewportBox.x}
                     y=${viewportBox.y}
                     width=${viewportBox.w}
                     height=${viewportBox.h}
-                    class="mg-minimap-viewport"
+                    className="mg-minimap-viewport"
                   />
                 </svg>`}
                 `}
               </div>
 
               ${showAtlasIndex ? null : isAtlas ? html`
-                <div class="mg-legend mg-atlas-legend" aria-label="지도 기호">
-                  <span class="mg-legend-item"><i class="mg-atlas-line" /> 구체화</span>
-                  <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--replacement" /> 대체</span>
-                  <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--conflict" /> 충돌</span>
-                  <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--people" /> 여러 Keeper 기여</span>
+                <div className="mg-legend mg-atlas-legend" aria-label="지도 기호">
+                  <span className="mg-legend-item"><i className="mg-atlas-line" /> 구체화</span>
+                  <span className="mg-legend-item"><i className="mg-atlas-line mg-atlas-line--replacement" /> 대체</span>
+                  <span className="mg-legend-item"><i className="mg-atlas-line mg-atlas-line--conflict" /> 충돌</span>
+                  <span className="mg-legend-item"><i className="mg-atlas-line mg-atlas-line--people" /> 여러 Keeper 기여</span>
                   ${overviewPaths && activeGraphLayout.edges.length > 0 && html`
-                    <span class="mg-legend-item mg-atlas-visible-relations" data-testid="mg-overview-relations">
+                    <span className="mg-legend-item mg-atlas-visible-relations" data-testid="mg-overview-relations">
                       화면 안 관계 ${overviewPaths.relationCount.toLocaleString('ko-KR')} / ${activeGraphLayout.edges.length.toLocaleString('ko-KR')}개
                       ${overviewPaths.edges.length < overviewPaths.relationCount && ' · 여러 관계가 묶인 선은 굵게 표시'}
                     </span>
                   `}
                   ${atlasRelationships && selectedOutsideView && atlasRelationships.direct.length < relatedEdges.length && html`
-                    <span class="mg-legend-item mg-atlas-visible-relations" data-testid="mg-visible-relations">
+                    <span className="mg-legend-item mg-atlas-visible-relations" data-testid="mg-visible-relations">
                       선택 관계 화면에 ${atlasRelationships.direct.length.toLocaleString('ko-KR')} / ${relatedEdges.length.toLocaleString('ko-KR')}개
                     </span>
                   `}
                 </div>
-              ` : html`<div class="mg-legend">
-                <span class="mg-legend-item"><i class="mg-dot mg-dot--ok" /> 정본 · 관측</span>
-                <span class="mg-legend-item"><i class="mg-dot mg-dot--info" /> 유도 · 구체화</span>
-                <span class="mg-legend-item"><i class="mg-dot mg-dot--brass" /> 병합 · 흡수</span>
-                <span class="mg-legend-item"><i class="mg-dot mg-dot--warn" /> 정리 대기 · 관계 미확인</span>
-                <span class="mg-legend-item"><i class="mg-dot mg-dot--err" /> 충돌 · 철회 · 근거 상실</span>
+              ` : html`<div className="mg-legend">
+                <span className="mg-legend-item"><i className="mg-dot mg-dot--ok" /> 정본 · 관측</span>
+                <span className="mg-legend-item"><i className="mg-dot mg-dot--info" /> 유도 · 구체화</span>
+                <span className="mg-legend-item"><i className="mg-dot mg-dot--brass" /> 병합 · 흡수</span>
+                <span className="mg-legend-item"><i className="mg-dot mg-dot--warn" /> 정리 대기 · 관계 미확인</span>
+                <span className="mg-legend-item"><i className="mg-dot mg-dot--err" /> 충돌 · 철회 · 근거 상실</span>
               </div>`}
             `}
       `}
@@ -2506,39 +2519,39 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       `}
 
       ${selectedNode && !overviewTab && !showAtlasIndex ? html`
-        <aside ref=${inspectorRef} class=${atlasContext ? 'mg-inspector mg-atlas-record' : 'mg-inspector'}
+        <aside ref=${inspectorRef} className=${atlasContext ? 'mg-inspector mg-atlas-record' : 'mg-inspector'}
           data-testid="mg-inspector" aria-label="선택한 메모리 노드 상세">
-          <div class="mg-inspector-head">
-            <div class="mg-inspector-meta">
-              <strong class="mono">${selectedNode.tag}</strong>
-              <span class="kn-badge">${selectedNode.category}</span>
-              <span class="kn-badge">${selectedNode.badge}</span>
-              <span class="mono">${selectedNode.rawId}</span>
-              ${selectedNode.revision !== null && html`<span class="mono">r${selectedNode.revision}</span>`}
-              ${selectedNode.hasSourceBound && html`<span class="kn-badge kn-badge--ok">Source-Bound</span>`}
+          <div className="mg-inspector-head">
+            <div className="mg-inspector-meta">
+              <strong className="mono">${selectedNode.tag}</strong>
+              <span className="kn-badge">${selectedNode.category}</span>
+              <span className="kn-badge">${selectedNode.badge}</span>
+              <span className="mono">${selectedNode.rawId}</span>
+              ${selectedNode.revision !== null && html`<span className="mono">r${selectedNode.revision}</span>`}
+              ${selectedNode.hasSourceBound && html`<span className="kn-badge kn-badge--ok">Source-Bound</span>`}
             </div>
-            <div class="mg-zoom-bar">
+            <div className="mg-zoom-bar">
               ${props.onTogglePinnedClaim && selectedNode.kind === 'claim' && html`
-                <button type="button" class="mg-cat-chip" data-testid="world-scope-pin"
+                <button type="button" className="mg-cat-chip" data-testid="world-scope-pin"
                   aria-pressed=${props.pinnedClaimIds?.has(selectedNode.rawId) === true}
                   onClick=${() => props.onTogglePinnedClaim?.(selectedNode.rawId)}>
                   기억 고정
                 </button>
               `}
               ${selectedNode.kind === 'claim' && props.worldSelection?.onCopyClaim && html`
-                <button type="button" class="mg-cat-chip"
+                <button type="button" className="mg-cat-chip"
                   onClick=${() => props.worldSelection?.onCopyClaim?.(selectedNode.rawId)}>기억 링크 복사</button>
               `}
               ${props.onSelectForRetract && selectedNode.kind === 'fact' && selectedNode.status !== 'consumed' && html`
                 <button
                   type="button"
-                  class="mg-link-btn"
+                  className="mg-link-btn"
                   onClick=${() => props.onSelectForRetract?.(selectedNode.rawId)}
                 >
                   철회 대상 선택
                 </button>
               `}
-              <button type="button" class="mg-zoom-btn" onClick=${() => {
+              <button type="button" className="mg-zoom-btn" onClick=${() => {
                 if (atlasContext) canvasRef.current?.focus()
                 selectNode(null)
               }}>닫기</button>
@@ -2549,11 +2562,11 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
             nodeById=${nodeById} label=${relationLabel} onFollow=${followNode} readingOrder=${atlasContext}
             replacement=${atlasContext ? props.worldSelection?.replacement : undefined}>
             ${atlasContext
-              ? html`<h4 class="mg-inspector-claim" ref=${claimRef} tabindex="-1">${selectedNode.fullClaim}</h4>`
-              : html`<p class="mg-inspector-claim" ref=${claimRef} tabindex="-1">${selectedNode.fullClaim}</p>`}
+              ? html`<h4 className="mg-inspector-claim" ref=${claimRef} tabIndex="-1">${selectedNode.fullClaim}</h4>`
+              : html`<p className="mg-inspector-claim" ref=${claimRef} tabIndex="-1">${selectedNode.fullClaim}</p>`}
 
             ${atlasContext && replyContext && html`
-              <button type="button" class="mg-reply-context-link" onClick=${replyContext.reveal}
+              <button type="button" className="mg-reply-context-link" onClick=${replyContext.reveal}
                 aria-label=${isReplyClaim ? '답변에 쓰인 기억 보기' : undefined}>
                 <span>${isReplyClaim ? '답변에 쓰인 기억' : '답변의 원래 기억 보기'}</span>
                 ${isReplyClaim && replyContext.version !== undefined && html`<strong>버전 ${replyContext.version}</strong>`}
@@ -2561,7 +2574,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
               </button>
             `}
             ${selectedNode.keepers.length > 0 && html`
-              <div class="mg-cat-chips">
+              <div className="mg-cat-chips">
                 ${selectedNode.keepers.map((k) => html`<${KeeperBadge} key=${k} id=${k} size="sm" />`)}
               </div>
             `}
@@ -2571,12 +2584,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
           </${MemoryRelationshipFlow}>
         </aside>
       ` : atlasContext ? html`
-        <aside class="mg-inspector mg-atlas-record mg-atlas-record--empty" aria-label="기억 상세">
+        <aside className="mg-inspector mg-atlas-record mg-atlas-record--empty" aria-label="기억 상세">
           <h4>기억 상세</h4>
           <p>지도에서 기억을 선택하면 원본 근거와 연결을 볼 수 있습니다.</p>
         </aside>
       ` : interactive && !isAtlas && html`
-        <aside class="mg-inspector mg-inspector--empty">기억을 선택하면 연결과 원본 근거가 표시됩니다.</aside>
+        <aside className="mg-inspector mg-inspector--empty">기억을 선택하면 연결과 원본 근거가 표시됩니다.</aside>
       `}
       </div>
     </section>

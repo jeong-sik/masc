@@ -1,5 +1,12 @@
-import { html } from 'htm/preact'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from 'react'
 import { authSession, sessionEpoch } from '../../core/auth'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { PORTRAIT_ITEM_LABELS } from '../../lib/keeper-portrait'
@@ -16,7 +23,7 @@ interface Props {
 
 export function KeeperGiftWindows(props: Props) {
   if (!canAccessKeeperPrivateContent(props.keeper.ownership, authSession.value)) {
-    return props.linked ? html`<section class="kp-card" aria-label="이어지는 창문">
+    return props.linked ? html`<section className="kp-card" aria-label="이어지는 창문">
       <h3>이어지는 창문</h3><p role="status">이 Keeper의 선물 엽서를 열 권한이 없습니다.</p>
     </section>` : null
   }
@@ -57,10 +64,10 @@ function GiftShelf({ keeper, linked }: Props) {
   const gift = gifts?.find(row => row.seq === selection) ?? gifts?.[0]
   if (!linked && !gift && !read.error) return null
 
-  return html`<section class="kp-card" aria-label="이어지는 창문" tabindex="-1" ref=${gallery}>
-    <div class="kp-card-head"><h3>이어지는 창문</h3>
+  return html`<section className="kp-card" aria-label="이어지는 창문" tabIndex="-1" ref=${gallery}>
+    <div className="kp-card-head"><h3>이어지는 창문</h3>
       ${gifts && gifts.length > 1 && html`<label>선물 기록
-        <select class="kp-select" value=${String(gift?.seq ?? '')} onChange=${(e: Event) =>
+        <select className="kp-select" value=${String(gift?.seq ?? '')} onChange=${(e: SyntheticEvent) =>
           setSelection(Number((e.currentTarget as HTMLSelectElement).value))}>
           ${gifts.map(row => html`<option key=${row.seq} value=${String(row.seq)}>
             ${row.from_keeper} → ${row.to_keeper} · ${PORTRAIT_ITEM_LABELS[row.item]} · #${row.seq}
@@ -124,22 +131,22 @@ function GiftCard({ receipt, itemLabel, onChoose, refresh }: {
 
   const reveal = wantPair && checked?.receipt === receipt ? checked.result : null
   const loading = wantPair && reveal === null
-  if (reveal?.kind === 'source_lost') return html`<div class="kp-lifecycle-bar">
+  if (reveal?.kind === 'source_lost') return html`<div className="kp-lifecycle-bar">
     <span role="alert">${reveal.message}</span>
-    <button type="button" class="btn-ghost" onClick=${() => void refresh()}>선물 엽서 다시 읽기</button>
+    <button type="button" className="btn-ghost" onClick=${() => void refresh()}>선물 엽서 다시 읽기</button>
   </div>`
 
   const joined = reveal?.kind === 'joined'
   return html`<div>
     <${GiftWindowArt} receipt=${receipt} itemLabel=${itemLabel} view=${joined ? 'joined' : receipt.role} />
-    <div class="kp-lifecycle-bar">
+    <div className="kp-lifecycle-bar">
       <span>${receipt.from_keeper} → ${receipt.to_keeper} · ${itemLabel}</span>
       ${joined
-        ? html`<button type="button" class="btn-ghost" onClick=${() => {
+        ? html`<button type="button" className="btn-ghost" onClick=${() => {
           setWantPair(false)
           setChecked(null)
         }}>내 창문만 보기</button>`
-        : html`<button type="button" class="btn-ghost" disabled=${loading} onClick=${() => {
+        : html`<button type="button" className="btn-ghost" disabled=${loading} onClick=${() => {
             onChoose()
             setWantPair(true)
             if (reveal?.kind === 'failure') void refresh()

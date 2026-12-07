@@ -12,7 +12,7 @@
  * - Auto-releases when `sessionEpoch` advances (Account or Workspace switch).
  */
 
-import { batch, signal, type ReadonlySignal } from '@preact/signals'
+import { batch, signal, type ReadonlySignal } from '@preact/signals-react'
 import { currentSessionEpoch, sessionEpoch } from './auth'
 
 export type ViewStreamConnector = (signal: AbortSignal, generation: number) => void | (() => void)

@@ -9,9 +9,8 @@
  *   3. `currentWorkspaceId !== workspaceId` (active workspace diverged).
  */
 
-import { html } from 'htm/preact'
-import type { ComponentChildren } from 'preact'
-import { useRef } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type ReactNode, useRef } from 'react'
 import { activeWorkspaceId, sessionEpoch } from '../../core/auth'
 
 export interface TargetIdentity {
@@ -35,7 +34,7 @@ export interface TargetLockedActionProps {
   readonly lockedEpoch?: number
   /** Optional refresh callback offered when locked due to drift. */
   readonly onRefresh?: () => void
-  readonly children: ComponentChildren | ((state: TargetLockState) => ComponentChildren)
+  readonly children: ReactNode | ((state: TargetLockState) => ReactNode)
   readonly className?: string
 }
 
@@ -99,7 +98,7 @@ export function TargetLockedAction(props: TargetLockedActionProps) {
 
   return html`
     <div
-      class=${`tla ${props.className ?? ''}`.trim()}
+      className=${`tla ${props.className ?? ''}`.trim()}
       data-locked=${lockState.locked ? 'true' : 'false'}
       data-workspace-id=${props.target.workspaceId}
       data-keeper=${props.target.keeper}
@@ -108,35 +107,35 @@ export function TargetLockedAction(props: TargetLockedActionProps) {
       title=${targetSummary}
     >
       ${lockState.locked && html`
-        <dl class="tla-meta" aria-label="대상 식별 정보">
-          <span class="tla-kv">
-            <dt class="tla-k">workspace_id:</dt>
+        <dl className="tla-meta" aria-label="대상 식별 정보">
+          <span className="tla-kv">
+            <dt className="tla-k">workspace_id:</dt>
             <dd>${props.target.workspaceId}</dd>
           </span>
-          <span class="tla-kv">
-            <dt class="tla-k">keeper:</dt>
+          <span className="tla-kv">
+            <dt className="tla-k">keeper:</dt>
             <dd>${props.target.keeper}</dd>
           </span>
-          <span class="tla-kv">
-            <dt class="tla-k">request_id:</dt>
+          <span className="tla-kv">
+            <dt className="tla-k">request_id:</dt>
             <dd>${props.target.requestId}</dd>
           </span>
-          <span class="tla-kv">
-            <dt class="tla-k">revision:</dt>
+          <span className="tla-kv">
+            <dt className="tla-k">revision:</dt>
             <dd>${String(props.target.revision)}</dd>
           </span>
         </dl>
-        <div class="tla-lock-banner" role="alert">
+        <div className="tla-lock-banner" role="alert">
           <span>${lockState.reason}</span>
           ${props.onRefresh && html`
-            <button type="button" class="btn-ghost" onClick=${props.onRefresh}>
+            <button type="button" className="btn-ghost" onClick=${props.onRefresh}>
               대상 새로고침
             </button>
           `}
         </div>
       `}
 
-      <fieldset class="tla-actions" disabled=${lockState.locked}>
+      <fieldset className="tla-actions" disabled=${lockState.locked}>
         ${renderedChildren}
       </fieldset>
     </div>

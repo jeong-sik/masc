@@ -44,7 +44,6 @@ val prepare
 val approval_id : t -> string
 val input_hash : t -> string
 val sequence : t -> int
-val system_prompt_text : t -> string
 val output_contract : t -> string
 val context_bundle : t -> Yojson.Safe.t
 

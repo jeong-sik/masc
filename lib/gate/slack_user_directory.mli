@@ -56,9 +56,6 @@ val create_with_config :
 val config : t -> config
 (** Resolved cache configuration. *)
 
-val cache_size : t -> int
-(** Current number of entries retained in the directory cache. *)
-
 val display_label : t -> user_id:string -> string option
 (** The user's display label by Slack's documented precedence
     ([profile.display_name], then [profile.real_name], then the legacy

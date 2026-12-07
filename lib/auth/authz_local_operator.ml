@@ -14,7 +14,6 @@ let auth_dir ~base_path =
 
 let key_path ~base_path = Filename.concat (auth_dir ~base_path) "local-operator.key"
 let session_path ~base_path = Filename.concat (auth_dir ~base_path) "local-operator.session"
-let pat_path ~base_path = Filename.concat (auth_dir ~base_path) "local-operator.pat"
 
 let draw_key () = Random_id.hex ~bytes:key_bytes
 

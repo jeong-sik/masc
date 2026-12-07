@@ -100,5 +100,4 @@ let render_unavailable refusal_text = function
   | Refused refusal -> refusal_text refusal
   | Observation_unreadable detail -> "its observation is unreadable: " ^ detail
   | Declarations_incomplete -> "the Lane Add-on declarations could not all be read"
-let unavailable_message = render_unavailable Lane_addon_runtime.export_refusal_message
 let unavailable_operator_message = render_unavailable Lane_addon_runtime.export_refusal_operator_message

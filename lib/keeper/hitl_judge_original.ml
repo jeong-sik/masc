@@ -68,7 +68,6 @@ let prepare ~(entry : Keeper_approval_queue_rules_types.pending_approval) =
 let approval_id t = t.approval_id
 let input_hash t = t.input_hash
 let sequence t = t.sequence
-let system_prompt_text t = t.system_prompt
 let output_contract t = t.output_contract
 let context_bundle t = t.context_bundle
 

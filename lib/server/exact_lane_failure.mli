@@ -35,9 +35,6 @@ type t =
           answer this original attempt again. This is not an incomplete,
           malformed or oversized transport response. *)
 
-val is_transient : t -> bool
-(** Only [Transient]: the same request may be sent again unchanged. *)
-
 val ending_input_refusal : t list -> input_refusal option
 (** The input refusal a walk ends with, given its slots' failures. [None]
     when no slot refused the input. The answer does not depend on the order

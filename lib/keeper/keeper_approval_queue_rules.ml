@@ -69,11 +69,6 @@ let report_rules_read_drop ~reason ~path ~detail =
     ~detail
 ;;
 
-let nonempty_string_opt = function
-  | Some value when String.trim value <> "" -> Some (String.trim value)
-  | _ -> None
-;;
-
 module Application_store = Keeper_approval_rule_application_store
 
 let rule_identity_matches = Application_store.rule_identity_matches

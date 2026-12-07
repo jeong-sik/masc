@@ -473,12 +473,6 @@ type index_error = Index_unavailable of string
     rather than an empty list, so a caller can tell a ledger with no rows from
     a ledger it could not read. *)
 
-val read_after :
-  keeper_name:string -> after:Keeper_tool_call_index.frontier ->
-  project:(Yojson.Safe.t -> 'a option) ->
-  ('a Keeper_tool_call_index.batch, index_error) result
-(** Read authoritative tool-call rows after the per-file append frontier. *)
-
 val current_frontier :
   keeper_name:string -> (Keeper_tool_call_index.frontier, index_error) result
 (** Capture committed append positions. This does not flush queued rows. *)

@@ -87,9 +87,6 @@ let mark_dirty_for_base_path ~base_path name =
   Stdlib.Mutex.protect dirty_mu (fun () ->
     Hashtbl.replace dirty_keepers (base_path, name) ())
 
-let mark_dirty ~base_path name =
-  mark_dirty_for_base_path ~base_path:(Registry_base_path.of_input_exn base_path) name
-
 (** Flush all keepers in the dirty set. Called by the background fiber. *)
 let flush_all_dirty () =
   let snapshot =

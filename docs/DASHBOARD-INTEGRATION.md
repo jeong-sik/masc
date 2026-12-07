@@ -25,9 +25,10 @@ status: reference
   - Each `groups` row includes `group`, `keeper_count`, and `keepers`. A null `group`
     means no group is configured. All group names, including `General` and
     `ungrouped`, are kept as strings.
-- `GET /api/v1/dashboard/keeper-groups`
-  - Returns `groups` in the same format from the current Keeper declarations.
-    `configured_keeper_names` includes every discovered Keeper name, including
+- `GET /graphql?query=...` (`Query.keeperGroups`)
+  - Returns `groups` (`name` nullable string, `keepers`) from the current Keeper
+    declarations, sorted alphabetically with the null group last.
+    `configuredKeeperNames` includes every discovered Keeper name, including
     declarations whose group could not be read. A parsed group is shown even
     when the declaration still needs instructions before execution.
 - `GET /api/v1/dashboard/project-snapshot`

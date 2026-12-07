@@ -274,17 +274,6 @@ let keeper_groups_of_snapshot snapshot configured_names =
   |> keeper_groups_json
 ;;
 
-let configured_keeper_groups_json (config : Workspace.config) =
-  let snapshot =
-    Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path
-  in
-  let names = Keeper_types_profile.snapshot_configured_keeper_names snapshot in
-  `Assoc
-    [ "groups", keeper_groups_of_snapshot snapshot names
-    ; "configured_keeper_names", `List (List.map (fun name -> `String name) names)
-    ]
-;;
-
 let fleet_turns_24h_from_pulse ~now ~base_path (keeper_names : string list) : int option =
   let total = ref 0 in
   let seeded = ref 0 in

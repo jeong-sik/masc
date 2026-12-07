@@ -2681,7 +2681,18 @@ let test_configured_keeper_groups_read_past_stale_shell () =
     let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
     write_file_raw (Filename.concat keepers_dir "unreadable.toml") "[keeper\n";
     let read_groups () =
-      Server_dashboard_http_core.configured_keeper_groups_json config
+      let resp =
+        Graphql_api.handle_query ~config ~allow_mutations:false
+          ~query:"{ keeperGroups { groups { name keepers } configuredKeeperNames } }"
+          ()
+      in
+      (match resp.status with
+       | `OK -> ()
+       | `Bad_request ->
+         Alcotest.fail ("GraphQL keeperGroups failed: " ^ resp.body));
+      Yojson.Safe.from_string resp.body
+      |> json_member_exn "data"
+      |> json_member_exn "keeperGroups"
     in
     let before = read_groups () in
     let publisher = Dashboard_snapshot.activate ~config ~is_current:(fun () -> true) in
@@ -2719,12 +2730,18 @@ let test_configured_keeper_groups_read_past_stale_shell () =
            (Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
               ~base_path "new-keeper"));
       let current = read_groups () in
+      let graphql_group_name_exn row =
+        match json_member_exn "name" row with
+        | `Null -> None
+        | `String name -> Some name
+        | _ -> Alcotest.fail "expected group name or null"
+      in
       Alcotest.(check (list (option string))) "new configured group is immediately visible"
         [ Some "New" ]
-        (List.map keeper_group_name_exn (json_list_exn "groups" current));
+        (List.map graphql_group_name_exn (json_list_exn "groups" current));
       Alcotest.(check (list string)) "unreadable Keeper is listed without a group"
         [ "new-keeper"; "unreadable" ]
-        (List.map Yojson.Safe.Util.to_string (json_list_exn "configured_keeper_names" current));
+        (List.map Yojson.Safe.Util.to_string (json_list_exn "configuredKeeperNames" current));
       (match Dashboard_snapshot.shell_for_config config with
        | Some (shell, _) ->
          Alcotest.(check int) "the published Shell still predates creation" 0

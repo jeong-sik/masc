@@ -42,7 +42,17 @@ let decode_slice_query fields =
 
 let respond request reqd = function
   | Ok json -> respond_json_value_with_cors request reqd json
-  | Error detail -> respond_json_value_with_cors ~status:`Bad_request request reqd (error_json detail)
+  | Error detail ->
+      let status =
+        if
+          String.equal detail "caller is not authorized for this Keeper"
+          || String.equal
+               detail
+               (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)
+        then `Forbidden
+        else `Bad_request
+      in
+      respond_json_value_with_cors ~status request reqd (error_json detail)
 
 let dispatch ?caller ?access ?keeper_caller state operation args =
   Runtime.dispatch
@@ -232,7 +242,13 @@ let get_action = (fun state request reqd ->
               when String.trim instance_id <> "" && String.trim request_id <> "" ->
               Ok (`Assoc ["instance_id", `String instance_id; "request_id", `String request_id])
           | _ -> Error "action status requires exactly instance_id and request_id" in
-        dispatch ?caller ~access state Runtime.Action_status args in
+        dispatch
+          ?caller
+          ~access
+          ~keeper_caller:(http_keeper_caller ())
+          state
+          Runtime.Action_status
+          args in
       respond request reqd result)
 
 (* Use the source binding's kind table so a new kind must say whether it has a
@@ -906,11 +922,12 @@ let add_routes ~sw ~clock router =
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/package-preview" get_package_preview
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_updates" }) "/api/v1/lane-addons/subscriptions"
        (fun state caller request reqd ->
+         let access = source_access caller in
+         let keeper_caller = http_keeper_caller () in
          Http.Request.read_body_async reqd (fun body ->
-           let access = source_access caller in
              let result = let* args=decode_body body in
                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                 Lane_addon_subscription.handle ~access ~config:(Mcp_server.workspace_config state) ~caller args) in
+                 Lane_addon_subscription.handle ~access ~keeper_caller ~config:(Mcp_server.workspace_config state) ~caller args) in
              respond request reqd result))
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/declaration" read_declaration
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/declaration" save_declaration

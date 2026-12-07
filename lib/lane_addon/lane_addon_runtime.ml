@@ -380,6 +380,74 @@ let can_read access = function
       | Keeper keeper -> String.equal owner keeper | Unauthenticated -> false)
 let require_read access visibility =
   if can_read access visibility then Ok () else Error "Lane instance is unavailable to this caller"
+let resolve_effective_keeper_caller ~access = function
+  | Some c -> c
+  | None ->
+    (match Runtime_account_access.keeper_access_environment () with
+     | Runtime_account_access.Test_operator_access ->
+       (match access with
+        | Lane_addon_sources.Operator_configuration | Lane_addon_sources.Keeper _ ->
+          Keeper_access.Operator_keeper_turn
+        | Lane_addon_sources.Unauthenticated -> Keeper_access.Unresolved_turn)
+     | Runtime_account_access.Multi_account_zone _
+     | Runtime_account_access.No_keeper_access -> Keeper_access.Unresolved_turn)
+let judge_keeper_visibility ~caller ~scope ~keeper =
+  match Keeper_id.Keeper_name.of_string keeper with
+  | Error _ -> Error "caller is not authorized for this Keeper"
+  | Ok keeper_name ->
+    (match
+       Keeper_access.judge_named_keeper
+         ~caller
+         ~scope
+         ~allow_unregistered_for_admin:false
+         ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
+     with
+     | Keeper_access.Allowed -> Ok ()
+     | Keeper_access.Denied_access -> Error "caller is not authorized for this Keeper"
+     | Keeper_access.Denied_pat_lacks_own_keeper ->
+       Error (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper))
+let judge_operator_only_visibility ~caller ~scope =
+  match caller with
+  | Keeper_access.Operator_keeper_turn -> Ok ()
+  | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
+  | Keeper_access.Unresolved_turn ->
+    Error "caller is not authorized for this Keeper"
+  | Keeper_access.Caller authenticated ->
+    let operates =
+      Keeper_access.is_admin_session authenticated
+      ||
+      (match authenticated.Auth_gate.role, authenticated.Auth_gate.pat_binding with
+       | ( Masc_domain.Admin
+         , Authz_types.Pat_binding.Pat { Authz_types.Pat_scope.scope = pat_scope; expires_at = _ } ) ->
+         Authz_types.Effect_scope.names
+           Authz_types.Effect.Manage_operator_keeper
+           pat_scope.Authz_types.Authorization_scope.allowed_effects
+       | Masc_domain.Admin, Authz_types.Pat_binding.Not_pat
+       | ( (Masc_domain.Worker | Masc_domain.Player)
+         , (Authz_types.Pat_binding.Not_pat | Authz_types.Pat_binding.Pat (_ : Authz_types.Pat_scope.t)) ) ->
+         false)
+    in
+    if not operates
+    then Error "caller is not authorized for this Keeper"
+    else (
+      match scope with
+      | Keeper_access_scope.Private_read -> Ok ()
+      | Keeper_access_scope.Private_mutate
+      | Keeper_access_scope.Sandbox_or_stop
+      | Keeper_access_scope.Operator_admin ->
+        if Keeper_access.pat_allows_keeper_mutation authenticated
+        then Ok ()
+        else Error (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper))
+let require_visibility_for_caller ~access ~keeper_caller ~scope visibility =
+  match Runtime_account_access.keeper_access_environment () with
+  | Runtime_account_access.Test_operator_access -> require_read access visibility
+  | Runtime_account_access.No_keeper_access ->
+    Error "caller is not authorized for this Keeper"
+  | Runtime_account_access.Multi_account_zone _ ->
+    (match visibility with
+     | Shared -> Ok ()
+     | Operator_only -> judge_operator_only_visibility ~caller:keeper_caller ~scope
+     | Keeper_only keeper -> judge_keeper_visibility ~caller:keeper_caller ~scope ~keeper)
 let rec unique_json = function
   | `Assoc fields ->
       let* () = Json_util.reject_unknown_fields ~surface:"retained binding" ~allowed:(List.map fst fields) fields in
@@ -529,13 +597,19 @@ let split_retained values =
     | Ok binding -> binding :: readable, faults
     | Error fault -> readable, fault :: faults) ([], []) values in
   { readable = List.rev readable; faults = List.rev faults }
-let authorize_retained_read ~bindings ~access json =
+let authorize_retained_read ?keeper_caller ~bindings ~access json =
   let* fields = object_ json in
   let* id = text fields "instance_id" in
   match List.filter (function `Assoc f -> List.assoc_opt "instance_id" f = Some (`String id) | _ -> false) bindings with
   | [`Assoc stored] ->
       (match read_authority stored with
-       | Ok visibility -> require_read access visibility
+       | Ok visibility ->
+           let effective_keeper_caller = resolve_effective_keeper_caller ~access keeper_caller in
+           require_visibility_for_caller
+             ~access
+             ~keeper_caller:effective_keeper_caller
+             ~scope:Keeper_access_scope.Private_read
+             visibility
        | Error reason -> Error (retained_fault_message reason))
   | _ -> Error "retained instance identity is ambiguous or absent"
 (* [persist] writes the binding a commit proposes; every other reader sees the
@@ -4429,7 +4503,7 @@ let recover_fleet ~config ~sw = Eio_context.run_on_owner_domain (fun () ->
             Ok ())) names;
   Ok ())
 
-let prepare_broadcast m ~base_path ~caller ~access ~instance_id ~request_id ~row_ids ~freeze =
+let prepare_broadcast m ~base_path ~caller ~access ~keeper_caller ~instance_id ~request_id ~row_ids ~freeze =
   let* () = match access with
     | Lane_addon_sources.Operator_configuration -> Ok ()
     | Keeper keeper when String.equal keeper caller -> Ok ()
@@ -4447,7 +4521,10 @@ let prepare_broadcast m ~base_path ~caller ~access ~instance_id ~request_id ~row
     | Some previous ->
         let* fields = object_ previous in
         let* visibility = visibility_of_fields fields in
-        let* () = require_read access visibility in
+        let* () =
+          require_visibility_for_caller
+            ~access ~keeper_caller ~scope:Keeper_access_scope.Private_read visibility
+        in
         let* digest = text fields "input_digest" in
         let* saved_request = text fields "request_id" in
         if not (String.equal digest input_digest && String.equal saved_request request_id
@@ -4466,7 +4543,116 @@ let prepare_broadcast m ~base_path ~caller ~access ~instance_id ~request_id ~row
           ~instance_id ~request_id:broadcast_id record) in
         Ok (broadcast_id, evidence))
 
+let owner_from_retained_bindings ~installation_id records =
+  let pick_unique owners =
+    match List.sort_uniq String.compare owners with
+    | [] -> Ok None
+    | [ keeper ] -> Ok (Some keeper)
+    | _ :: _ :: _ -> Error "lane installation keeper ownership is ambiguous"
+  in
+  let rec scan has_active active detached detached_err = function
+    | [] ->
+      if has_active
+      then pick_unique active
+      else
+        (match detached_err with
+         | Some detail -> Error detail
+         | None -> pick_unique detached)
+    | `Assoc fields :: rest ->
+      (match configuration_of_fields fields with
+       | Error detail ->
+         if record_is_detached fields
+         then scan has_active active detached detached_err rest
+         else Error detail
+       | Ok None -> scan has_active active detached detached_err rest
+       | Ok (Some owner) ->
+         if not (String.equal owner.id installation_id)
+         then scan has_active active detached detached_err rest
+         else if record_is_detached fields
+         then
+           (match visibility_of_fields fields with
+            | Error detail ->
+              let next_err = match detached_err with Some _ -> detached_err | None -> Some detail in
+              scan has_active active detached next_err rest
+            | Ok (Keeper_only keeper) -> scan has_active active (keeper :: detached) detached_err rest
+            | Ok (Shared | Operator_only) -> scan has_active active detached detached_err rest)
+         else
+           (match visibility_of_fields fields with
+            | Error detail -> Error detail
+            | Ok (Keeper_only keeper) -> scan true (keeper :: active) detached detached_err rest
+            | Ok (Shared | Operator_only) -> scan true active detached detached_err rest))
+    | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) :: _ ->
+      Error "retained binding must be an object"
+  in
+  scan false [] [] None records
+
+let installation_keeper_owner ~config ~installation_id =
+  if not (Eio_guard.is_ready ())
+  then
+    let* records = Lane_addon_store.bindings (Lane_addon_store.of_config config) in
+    owner_from_retained_bindings ~installation_id records
+  else
+    Eio_context.run_on_owner_domain (fun () ->
+      let m = manager config in
+      Eio.Mutex.use_ro m.configuration_mutex (fun () ->
+        match
+          entries m
+          |> List.filter (fun e ->
+            match e.configuration with
+            | Some owner -> String.equal owner.id installation_id
+            | None -> false)
+        with
+        | [ producer ] ->
+          (match producer.visibility with
+           | Keeper_only keeper -> Ok (Some keeper)
+           | Shared | Operator_only -> Ok None)
+        | _ :: _ :: _ -> Error "lane installation identity is ambiguous"
+        | [] ->
+          (match List.assoc_opt installation_id m.configuration_visibility with
+           | Some (Keeper_only keeper) -> Ok (Some keeper)
+           | Some (Shared | Operator_only) -> Ok None
+           | None ->
+             let* records = offload (fun () -> Lane_addon_store.bindings m.store) in
+             owner_from_retained_bindings ~installation_id records)))
+
+let attach_visibility_multi_account m ~access ~keeper_caller binding =
+  let* sources = Lane_addon_sources.parse binding in
+  let merge left right = match left, right with
+    | Shared, value | value, Shared -> value
+    | Keeper_only a, Keeper_only b when String.equal a b -> Keeper_only a
+    | Operator_only, _ | _, Operator_only | Keeper_only _, Keeper_only _ -> Operator_only in
+  List.fold_left (fun result source ->
+    let* current = result in
+    let* restriction = match source with
+      | Lane_addon_sources.Fusion_run { run_id; _ } ->
+          let* keeper = Lane_addon_sources.fusion_run_keeper ~run_id in
+          let* () =
+            judge_keeper_visibility
+              ~caller:keeper_caller ~scope:Keeper_access_scope.Private_mutate ~keeper
+          in
+          Ok (Keeper_only keeper)
+      | Lane_output { installation_id; _ } ->
+          let* visibility =
+            match entries m |> List.filter (fun e -> match e.configuration with
+                | Some owner -> String.equal owner.id installation_id | None -> false) with
+              | [ producer ] -> Ok producer.visibility
+              | [] ->
+                (match List.assoc_opt installation_id m.configuration_visibility with
+                 | Some visibility -> Ok visibility
+                 | None -> Error "upstream installation is unavailable to this caller")
+              | _ -> Error "upstream installation identity is ambiguous"
+          in
+          let* () =
+            require_visibility_for_caller
+              ~access ~keeper_caller ~scope:Keeper_access_scope.Private_mutate visibility
+          in
+          Ok visibility
+      | Snapshot_file _ | Msx_capture _ | Dos_capture _ | Browser_document _ -> Ok Shared
+    in
+    Ok (merge current restriction)) (Ok Shared) sources
+
 let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_caller ?judged_keeper ~config ~operation json = Eio_context.run_on_owner_domain (fun () ->
+  let effective_keeper_caller = resolve_effective_keeper_caller ~access keeper_caller in
   let* args = request_result (object_ json) in
   let allowed = match operation with
     | Attach -> ["manifest_path"; "run_id"; "binding"]
@@ -4488,14 +4674,23 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
   let m = manager config in
   (* A durable delivery retry must authorize its saved caller before this
      lookup: its original source binding may already be gone. *)
-  let* () = match operation with
-    | Inspect | Slice | Attach | Evidence -> Ok ()
-    | Observe | Detach | Retain | Act | Action_status ->
+  let* () =
+    match
+      match operation with
+      | Inspect | Slice | Attach | Evidence -> None
+      | Observe | Action_status -> Some Keeper_access_scope.Private_read
+      | Detach | Act -> Some Keeper_access_scope.Private_mutate
+      | Retain -> Some Keeper_access_scope.Operator_admin
+    with
+    | None -> Ok ()
+    | Some scope ->
         let* id = request_result (text args "instance_id") in
         let* visibility = match Hashtbl.find_opt m.entries id with
           | Some e -> Ok e.visibility
           | None -> let* fields = persisted_binding m id in runtime_result (visibility_of_fields fields) in
-        request_result (require_read access visibility) in
+        request_result
+          (require_visibility_for_caller
+             ~access ~keeper_caller:effective_keeper_caller ~scope visibility) in
   match operation with
   | Act -> enqueue_action ?caller m args
   | Action_status -> action_status m args
@@ -4534,19 +4729,6 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
             List.fold_left (fun acc -> function `String id -> let* ids = acc in Ok (id :: ids)
               | _ -> Error (Request_rejected "row_ids must contain strings")) (Ok []) values
         | _ -> Error (Request_rejected "row_ids requires an array") in
-      let effective_keeper_caller =
-        match keeper_caller with
-        | Some c -> c
-        | None ->
-          (match Runtime_account_access.keeper_access_environment () with
-           | Runtime_account_access.Test_operator_access ->
-             (match access with
-              | Lane_addon_sources.Operator_configuration | Lane_addon_sources.Keeper _ ->
-                Keeper_access.Operator_keeper_turn
-              | Lane_addon_sources.Unauthenticated -> Keeper_access.Unresolved_turn)
-           | Runtime_account_access.Multi_account_zone _
-           | Runtime_account_access.No_keeper_access -> Keeper_access.Unresolved_turn)
-      in
       let* () =
         match destination with
         | To_keeper keeper_name ->
@@ -4572,7 +4754,14 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
           | None -> Result.map (fun fields -> `Assoc fields) (persisted_binding m id) in
         let* fields = runtime_result (object_ binding) in
         let* visibility = runtime_result (visibility_of_fields fields) in
-        let* () = request_result (require_read access visibility) in
+        let* () =
+          request_result
+            (require_visibility_for_caller
+               ~access
+               ~keeper_caller:effective_keeper_caller
+               ~scope:Keeper_access_scope.Private_read
+               visibility)
+        in
         let* frozen = runtime_result (offload (fun () -> Lane_addon_store.freeze m.store
           ~instance_id:id ~binding ~row_ids:ids)) in
         Ok (frozen, visibility) in
@@ -4590,6 +4779,7 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
                | To_broadcast ->
                    let* request_id = Option.to_result ~none:"Broadcast request identity is missing" broadcast_request_id in
                    prepare_broadcast m ~base_path:config.base_path ~caller ~access
+                     ~keeper_caller:effective_keeper_caller
                      ~instance_id:id ~request_id ~row_ids:ids
                      ~freeze:(fun () -> freeze_with_visibility () |> Result.map_error error_to_string)
                    |> Result.map (fun (id,evidence) -> Some id,evidence)
@@ -4675,8 +4865,17 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
       let* sw = match Eio_context.get_root_switch_opt () with
         | Some sw -> Ok sw | None -> Error (Runtime_failed "server background owner unavailable") in
       Eio.Mutex.use_ro m.configuration_mutex (fun () ->
-      let* () = request_result (Lane_addon_sources.authorize ~workspace:config.Workspace.base_path ~access:source_access binding) in
-      let* visibility = request_result (binding_visibility m ~access:source_access binding) in
+      let* visibility =
+        match Runtime_account_access.keeper_access_environment () with
+        | Runtime_account_access.Test_operator_access ->
+          let* () = request_result (Lane_addon_sources.authorize ~workspace:config.Workspace.base_path ~access:source_access binding) in
+          request_result (binding_visibility m ~access:source_access binding)
+        | Runtime_account_access.Multi_account_zone _
+        | Runtime_account_access.No_keeper_access ->
+          request_result
+            (attach_visibility_multi_account
+               m ~access:source_access ~keeper_caller:effective_keeper_caller binding)
+      in
       (* A private attachment keeps its source owner for every later wake.
          Operator authority may discover the binding, but must not remain the
          worker's acquisition authority after its Fusion owner changes. *)

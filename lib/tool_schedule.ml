@@ -93,7 +93,43 @@ let judge_keeper_access ~caller ~scope ~allow_unregistered_for_admin ~keeper =
          (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper))
 ;;
 
+let authorize_raw_keeper_name ~caller ~scope ~allow_unregistered_for_admin raw_keeper =
+  match Runtime_account_access.keeper_access_environment () with
+  | Runtime_account_access.Test_operator_access ->
+    judge_keeper_access
+      ~caller
+      ~scope
+      ~allow_unregistered_for_admin
+      ~keeper:raw_keeper
+  | Runtime_account_access.Multi_account_zone _
+  | Runtime_account_access.No_keeper_access ->
+    (match Keeper_id.Keeper_name.of_string raw_keeper with
+     | Error _ -> Error (Policy_refusal "caller is not authorized for this Keeper")
+     | Ok keeper_name ->
+       judge_keeper_access
+         ~caller
+         ~scope
+         ~allow_unregistered_for_admin
+         ~keeper:(Keeper_id.Keeper_name.to_string keeper_name))
+;;
+
+let authorize_lane_installation_keeper ~config ~caller ~scope ~installation_id =
+  match Lane_addon_runtime.installation_keeper_owner ~config ~installation_id with
+  | Error detail ->
+    Error
+      (Policy_refusal
+         (Printf.sprintf
+            "cannot verify Keeper authorization for lane installation %s: %s"
+            installation_id
+            detail))
+  | Ok None -> Ok ()
+  | Ok (Some raw_keeper) ->
+    authorize_raw_keeper_name
+      ~caller ~scope ~allow_unregistered_for_admin:false raw_keeper
+;;
+
 let authorize_schedule_row_keeper
+      ~config
       ~caller
       ~scope
       ~allow_unregistered_for_admin
@@ -107,30 +143,27 @@ let authorize_schedule_row_keeper
             "cannot verify Keeper authorization for schedule %s: %s"
             request.Schedule_domain.schedule_id
             detail))
-  | Ok None -> Ok ()
   | Ok (Some raw_keeper) ->
-    (match Runtime_account_access.keeper_access_environment () with
-     | Runtime_account_access.Test_operator_access ->
-       judge_keeper_access
-         ~caller
-         ~scope
-         ~allow_unregistered_for_admin
-         ~keeper:raw_keeper
-     | Runtime_account_access.Multi_account_zone _
-     | Runtime_account_access.No_keeper_access ->
-       (match Keeper_id.Keeper_name.of_string raw_keeper with
-        | Error _ -> Error (Policy_refusal "caller is not authorized for this Keeper")
-        | Ok keeper_name ->
-          judge_keeper_access
-            ~caller
-            ~scope
-            ~allow_unregistered_for_admin
-            ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)))
+    authorize_raw_keeper_name
+      ~caller ~scope ~allow_unregistered_for_admin raw_keeper
+  | Ok None ->
+    (match Schedule_payload_projection.lane_act_installation_id_result request with
+     | Error detail ->
+       Error
+         (Policy_refusal
+            (Printf.sprintf
+               "cannot verify Keeper authorization for schedule %s: %s"
+               request.Schedule_domain.schedule_id
+               detail))
+     | Ok None -> Ok ()
+     | Ok (Some installation_id) ->
+       authorize_lane_installation_keeper ~config ~caller ~scope ~installation_id)
 ;;
 
-let schedule_readable_by ~caller (request : Schedule_domain.schedule_request) =
+let schedule_readable_by ~config ~caller (request : Schedule_domain.schedule_request) =
   Result.is_ok
     (authorize_schedule_row_keeper
+       ~config
        ~caller
        ~scope:Keeper_access_scope.Private_read
        ~allow_unregistered_for_admin:false
@@ -899,11 +932,11 @@ let schedule_summary_json state (request : Schedule_domain.schedule_request) =
    whole id, so the sentence leaves it to the caller whether the one id that
    begins with the given id is the schedule it meant. Call this only after the
    exact lookup found nothing. *)
-let id_begins_others_refusal ~caller state ~schedule_id =
+let id_begins_others_refusal ~config ~caller state ~schedule_id =
   let visible_state =
     { state with
       Schedule_store.schedules =
-        List.filter (schedule_readable_by ~caller) state.Schedule_store.schedules
+        List.filter (schedule_readable_by ~config ~caller) state.Schedule_store.schedules
     }
   in
   match Schedule_store.schedules_beginning_with visible_state ~prefix:schedule_id with
@@ -941,8 +974,8 @@ let id_begins_others_refusal ~caller state ~schedule_id =
             schedule_id))
 ;;
 
-let absent_schedule_refusal ~caller state ~schedule_id =
-  match id_begins_others_refusal ~caller state ~schedule_id with
+let absent_schedule_refusal ~config ~caller state ~schedule_id =
+  match id_begins_others_refusal ~config ~caller state ~schedule_id with
   | Some refusal -> refusal
   | None ->
     Refusal
@@ -1119,10 +1152,12 @@ let authorize_row_change ~keeper_caller ~allow_unregistered_for_admin ctx ~sched
          ("schedule store read failed: " ^ Schedule_store.read_error_to_string err))
   | Ok state ->
     (match Schedule_store.find_schedule state ~schedule_id with
-     | None -> Error (absent_schedule_refusal ~caller:keeper_caller state ~schedule_id)
+     | None ->
+       Error (absent_schedule_refusal ~config:ctx.config ~caller:keeper_caller state ~schedule_id)
      | Some request ->
        let* () =
          authorize_schedule_row_keeper
+           ~config:ctx.config
            ~caller:keeper_caller
            ~scope:Keeper_access_scope.Private_mutate
            ~allow_unregistered_for_admin
@@ -1213,13 +1248,19 @@ let handle_write
         else if has_duplicate_field "allow_unregistered_keeper" args
         then Error (Refusal "duplicate argument \"allow_unregistered_keeper\"")
         else Ok ()
-      | Schedule_payload_projection.Lane_act -> Ok ()
+      | Schedule_payload_projection.Lane_act ->
+        if has_duplicate_field "installation_id" args
+        then Error (Refusal "duplicate argument \"installation_id\"")
+        else Ok ()
     in
     let* payload = plain (payload_from_args ?judged_keeper ~kind args) in
     let* payload = plain (ctx.stamp_keeper_wake_result_delivery ~payload) in
     let* () = plain (validate_known_payload_request ~payload) in
     let* keeper_wake_target =
       plain (Schedule_payload_projection.creation_keeper_wake_target ~payload)
+    in
+    let* lane_act_installation_id =
+      plain (Schedule_payload_projection.creation_lane_act_installation_id ~payload)
     in
     let* target =
       match action with
@@ -1236,19 +1277,27 @@ let handle_write
         Ok (Stored_row { schedule_id; stored })
     in
     let* () =
-      match action, kind, keeper_wake_target with
-      | Update_schedule, Schedule_payload_projection.Keeper_wake, Some new_keeper ->
+      match action, kind, keeper_wake_target, lane_act_installation_id with
+      | Update_schedule, Schedule_payload_projection.Keeper_wake, Some new_keeper, (Some _ | None) ->
         let* allow_unreg = plain (allow_unregistered_keeper_of_args args) in
         judge_keeper_access
           ~caller:effective_caller
           ~scope:Keeper_access_scope.Private_mutate
           ~allow_unregistered_for_admin:allow_unreg
           ~keeper:new_keeper
-      | Update_schedule, Schedule_payload_projection.Keeper_wake, None
-      | Update_schedule, Schedule_payload_projection.Lane_act, (Some _ | None)
-      | ( Create_schedule
-        , (Schedule_payload_projection.Keeper_wake | Schedule_payload_projection.Lane_act)
-        , (Some _ | None) ) -> Ok ()
+      | ( (Create_schedule | Update_schedule)
+        , Schedule_payload_projection.Lane_act
+        , (Some _ | None)
+        , Some installation_id ) ->
+        authorize_lane_installation_keeper
+          ~config:ctx.config
+          ~caller:effective_caller
+          ~scope:Keeper_access_scope.Private_mutate
+          ~installation_id
+      | Update_schedule, Schedule_payload_projection.Keeper_wake, None, (Some _ | None)
+      | (Create_schedule | Update_schedule), Schedule_payload_projection.Lane_act, (Some _ | None), None
+      | Create_schedule, Schedule_payload_projection.Keeper_wake, (Some _ | None), (Some _ | None) ->
+        Ok ()
     in
     (* The validation above ran before the stored row was read, so it could not
        ask for the key. The key is stamped here and the projection insists on
@@ -1759,10 +1808,11 @@ let handle_get ?keeper_caller ~tool_name ~start_time ctx args =
        refusal_result
          ~tool_name
          ~start_time
-         (absent_schedule_refusal ~caller:effective_caller state ~schedule_id)
+         (absent_schedule_refusal ~config:ctx.config ~caller:effective_caller state ~schedule_id)
      | Some request ->
        (match
           authorize_schedule_row_keeper
+            ~config:ctx.config
             ~caller:effective_caller
             ~scope:Keeper_access_scope.Private_read
             ~allow_unregistered_for_admin:false
@@ -1860,10 +1910,11 @@ let handle_note_add ?keeper_caller ~tool_name ~start_time ctx args =
           refusal_result
             ~tool_name
             ~start_time
-            (absent_schedule_refusal ~caller:effective_caller state ~schedule_id)
+            (absent_schedule_refusal ~config:ctx.config ~caller:effective_caller state ~schedule_id)
         | Some stored ->
           (match
              authorize_schedule_row_keeper
+               ~config:ctx.config
                ~caller:effective_caller
                ~scope:Keeper_access_scope.Private_mutate
                ~allow_unregistered_for_admin:false
@@ -1901,6 +1952,7 @@ let handle_note_add ?keeper_caller ~tool_name ~start_time ctx args =
                     | Some concurrent ->
                       (match
                          authorize_schedule_row_keeper
+                           ~config:ctx.config
                            ~caller:effective_caller
                            ~scope:Keeper_access_scope.Private_mutate
                            ~allow_unregistered_for_admin:false
@@ -1921,7 +1973,7 @@ let handle_note_add ?keeper_caller ~tool_name ~start_time ctx args =
                       refusal_result
                         ~tool_name
                         ~start_time
-                        (absent_schedule_refusal ~caller:effective_caller state ~schedule_id)))
+                        (absent_schedule_refusal ~config:ctx.config ~caller:effective_caller state ~schedule_id)))
               | Error
                   ((Schedule_store.Schedule_already_exists
                    | Schedule_store.Not_schedule_owner _
@@ -2094,10 +2146,11 @@ let handle_notes_list ?keeper_caller ~tool_name ~start_time ctx args =
           refusal_result
             ~tool_name
             ~start_time
-            (absent_schedule_refusal ~caller:effective_caller state ~schedule_id)
+            (absent_schedule_refusal ~config:ctx.config ~caller:effective_caller state ~schedule_id)
         | Some request ->
           (match
              authorize_schedule_row_keeper
+               ~config:ctx.config
                ~caller:effective_caller
                ~scope:Keeper_access_scope.Private_read
                ~allow_unregistered_for_admin:false

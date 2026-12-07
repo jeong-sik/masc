@@ -254,7 +254,11 @@ let handle_schedule_write_request
         else if Tool_schedule.has_duplicate_field "allow_unregistered_keeper" raw_args
         then Error (Bad_request_detail "duplicate argument \"allow_unregistered_keeper\"")
         else Ok ()
-      | Schedule_create | Schedule_lane_act_create | Schedule_lane_act_update -> Ok ()
+      | Schedule_lane_act_create | Schedule_lane_act_update ->
+        if Tool_schedule.has_duplicate_field "installation_id" raw_args
+        then Error (Bad_request_detail "duplicate argument \"installation_id\"")
+        else Ok ()
+      | Schedule_create -> Ok ()
     in
     let keeper_refusal =
       match schedule_tool with

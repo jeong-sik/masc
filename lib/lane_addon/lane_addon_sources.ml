@@ -292,6 +292,10 @@ let authorized_fusion_run ~access ~run_id =
       Ok run
 let fusion_owner ~access ~run_id =
   Result.map (fun run -> run.Fusion_run_registry.keeper) (authorized_fusion_run ~access ~run_id)
+let fusion_run_keeper ~run_id =
+  match Fusion_run_registry.get_for_observer (Fusion_run_registry.global ()) ~run_id with
+  | Error _ | Ok None -> Error "Fusion run is unavailable to this caller"
+  | Ok (Some run) -> Ok run.Fusion_run_registry.keeper
 let snapshot_outside_workspace = "snapshot_file path must name a file inside the workspace"
 
 let resolve_snapshot_in_workspace ~workspace path =

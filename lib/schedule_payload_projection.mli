@@ -57,6 +57,13 @@ val creation_keeper_wake_target
   :  payload:Yojson.Safe.t
   -> (string option, string) result
 
+(** Extract the target Lane Add-on [installation_id] from a creation payload.
+    [Ok (Some id)] for a structurally complete [masc.lane_act] payload,
+    [Ok None] for any other kind. *)
+val creation_lane_act_installation_id
+  :  payload:Yojson.Safe.t
+  -> (string option, string) result
+
 val delivery_of_payload
   :  Yojson.Safe.t
   -> (Schedule_supported_kinds.keeper_wake_delivery, string) result
@@ -125,6 +132,13 @@ val wake_keeper_name : Schedule_domain.schedule_request -> string option
 (** Like {!wake_keeper_name}, returning [Error] when the stored payload envelope
     cannot be decoded so authorization callers fail closed. *)
 val wake_keeper_name_result
+  :  Schedule_domain.schedule_request
+  -> (string option, string) result
+
+(** Bare [installation_id] a stored [masc.lane_act] payload targets, returning
+    [Ok None] for other payload kinds and [Error] when the payload envelope
+    cannot be decoded so authorization callers fail closed. *)
+val lane_act_installation_id_result
   :  Schedule_domain.schedule_request
   -> (string option, string) result
 val result_delivery :

@@ -91,12 +91,31 @@ val notify_activity : config:Workspace.config -> activity:Lane_addon_sources.act
 val notify_fusion_run : run_id:string -> unit
 (** Capture hints for exact-run bindings against the process-wide Fusion registry.
     No I/O or package callback; work is carried to the owner domain. *)
-val authorize_retained_read : bindings:Yojson.Safe.t list -> access:Lane_addon_sources.access -> Yojson.Safe.t -> (unit, string) result
+val authorize_retained_read
+  :  ?keeper_caller:Keeper_access.caller
+  -> bindings:Yojson.Safe.t list
+  -> access:Lane_addon_sources.access
+  -> Yojson.Safe.t
+  -> (unit, string) result
 (** Pure read authorization of one retained record against the full binding
     snapshot. The record's own durable [visibility] and [source_access] decide;
     a record that carries neither, or an incarnation that is absent or ambiguous
-    in the snapshot, is refused. The supplied access is host-owned; no request
+    in the snapshot, is refused. Under [Multi_account_zone], a [Keeper_only]
+    record is judged with [?keeper_caller] via {!Keeper_access} instead of the
+    single-user [access] gate. The supplied access is host-owned; no request
     field can set it. No stored bytes are changed. *)
+
+val installation_keeper_owner
+  :  config:Workspace.config
+  -> installation_id:string
+  -> (string option, string) result
+(** Resolve the [Keeper_only] owner of a declared Lane Add-on [installation_id]
+    from live entries, current configuration visibility, active retained
+    bindings, and (when no active binding remains) detached retained bindings so
+    detaching an instance does not drop the Keeper guard on surviving schedules.
+    Returns [Ok None] when the installation is shared, operator-only, or not yet
+    attached; returns [Error] when bindings are unreadable or name conflicting
+    Keeper owners. *)
 
 val register_tool_change_handler : (unit -> unit) -> unit
 (** Server notification bridge. Callbacks signal clients to refresh their

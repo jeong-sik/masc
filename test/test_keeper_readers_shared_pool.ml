@@ -1973,6 +1973,461 @@ let test_schedule_keeper_wake_resolves_keeper () =
        check bool "pruned schedule notes_list is refused" true (mcp_is_error pruned_notes))
 ;;
 
+(* RFC keeper-events-reach-their-readers D7 layer 9d-2: Resolves_keeper Lane
+   Add-on tools (observe, action_status, detach, act, attach, updates + HTTP)
+   and masc_schedule_lane_act_{create,update} + Lane_act schedule rows. *)
+let persist_keeper_lane_binding config ~instance_id ~installation_id ~run_id ~keeper =
+  let store = Masc.Lane_addon_store.of_config config in
+  let binding =
+    `Assoc
+      [ "instance_id", `String instance_id
+      ; "incarnation", `String instance_id
+      ; "run_id", `String run_id
+      ; "observation_seq", `Int 1
+      ; "phase", Masc.Lane_addon_types.phase_to_json Masc.Lane_addon_types.Attached
+      ; ( "lifecycle"
+        , Masc.Lane_addon_lifecycle.state_to_json Masc.Lane_addon_lifecycle.Attached )
+      ; "execution_authority", `Null
+      ; "visibility", `Assoc [ "kind", `String "keeper"; "keeper", `String keeper ]
+      ; ( "source_access"
+        , Masc.Lane_addon_sources.access_to_json (Masc.Lane_addon_sources.Keeper keeper) )
+      ; ( "configuration"
+        , `Assoc
+            [ "id", `String installation_id
+            ; "source_path", `String (installation_id ^ ".toml")
+            ; "revision", `String "r1"
+            ] )
+      ; ( "package"
+        , `Assoc
+            [ "id", `String "pkg-fixture"
+            ; "outputs", `Assoc [ "out-1", `Assoc [ "all_lanes", `Bool true ] ]
+            ; "resources", `Assoc [ "max_reply_bytes", `Int 4096 ]
+            ] )
+      ]
+  in
+  (match Masc.Lane_addon_store.save_binding store ~instance_id binding with
+   | Ok () -> ()
+   | Error detail -> failf "save_binding %s: %s" instance_id detail);
+  let output : Masc.Lane_addon_types.output =
+    { rows =
+        [ { id = "row-1"
+          ; lane_id = "fixture/obs"
+          ; kind = Masc.Lane_addon_types.Event
+          ; title = "Private lane row for " ^ keeper
+          ; observed_at = 1.0
+          ; subject_id = "target"
+          ; clock = None
+          ; actor = None
+          ; fields = []
+          ; evidence = []
+          ; related_ids = []
+          }
+        ]
+    ; coverage =
+        [ { source_id = "fixture"
+          ; incarnation = run_id
+          ; cursor = Some "1"
+          ; complete = true
+          ; detail = None
+          }
+        ]
+    }
+  in
+  match
+    Masc.Lane_addon_store.append_observation
+      store ~instance_id ~seq:1 ~sources:(`List []) output
+  with
+  | Ok () -> ()
+  | Error err ->
+    failf
+      "append_observation %s: %s"
+      instance_id
+      (Masc.Lane_addon_store.observation_write_error_to_string err)
+;;
+
+let test_lane_instance_and_attach_resolves_keeper () =
+  with_mcp_workspace (Published (keeper_readers "admins"))
+    (fun ~env:_ ~sw ~clock ~config ~state ~router ~member_keeper ~admin_keeper:_ fx ->
+       Fun.protect ~finally:Masc.Lane_addon_runtime.For_testing.reset @@ fun () ->
+       let module E = Authz_types.Effect in
+       let router = router |> Server_routes_http_routes_lane_addons.add_routes ~sw ~clock in
+       let call = call_mcp ~clock ~sw ~state fx in
+       let member_session = Masc_test_rbac_fixture.worker_headers ~unsafe:true fx in
+       let admin_session = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+       let member_no_own_pat =
+         Masc_test_rbac_fixture.pat_headers
+           (issue_pat fx ~owner:fx.worker_user_id E.[ Read_state; Use_tool ])
+       in
+       let post hdrs path json =
+         send_json
+           ~router
+           ~headers:(("Content-Type", "application/json") :: hdrs)
+           ~meth:"POST"
+           ~body:(Yojson.Safe.to_string json)
+           path
+       in
+       let call_op_turn ~name ~args =
+         Masc.Keeper_tag_dispatch.dispatch
+           ~config
+           ~keeper_name:operator_keeper
+           ~agent_name:("keeper-" ^ operator_keeper ^ "-agent")
+           ~tag:Tool_dispatch.Mod_misc
+           ~name
+           ~args
+       in
+       let inst_id = "inst-rec-member-1" in
+       persist_keeper_lane_binding
+         config ~instance_id:inst_id ~installation_id:"inst-member"
+         ~run_id:"lane-run-m" ~keeper:member_keeper;
+       let observe_args = `Assoc [ "instance_id", `String inst_id ] in
+       let detach_args = `Assoc [ "instance_id", `String inst_id ] in
+       let status_args =
+         `Assoc [ "instance_id", `String inst_id; "request_id", `String "req-1" ]
+       in
+       let act_args =
+         `Assoc
+           [ "instance_id", `String inst_id
+           ; "expected_incarnation", `String inst_id
+           ; "request_id", `String "req-1"
+           ; "action", `Assoc [ "kind", `String "noop" ]
+           ]
+       in
+       (* Admin session & Operator_keeper_turn refused on unpooled member instance. *)
+       List.iter
+         (fun (tool, args) ->
+            let r = call admin_session (jsonrpc_tool_call tool args) in
+            check bool ("admin refused MCP " ^ tool) true
+              (mcp_is_error r && mcp_has_text r denied_keeper_text);
+            check bool ("operator turn refused " ^ tool) true
+              (tool_result_denied (call_op_turn ~name:tool ~args)))
+         [ "masc_lane_observe", observe_args
+         ; "masc_lane_action_status", status_args
+         ; "masc_lane_detach", detach_args
+         ; "masc_lane_act", act_args
+         ];
+       let get_status, _ =
+         send_json
+           ~router
+           ~headers:admin_session
+           ("/api/v1/lane-addons/actions?instance_id=" ^ inst_id ^ "&request_id=req-1")
+       in
+       check int "admin refused HTTP GET /api/v1/lane-addons/actions with 403" 403 get_status;
+       check int "admin refused HTTP observe with 403" 403
+         (fst (post admin_session "/api/v1/lane-addons/observe" observe_args));
+       check int "admin refused HTTP detach with 403" 403
+         (fst (post admin_session "/api/v1/lane-addons/detach" detach_args));
+       check int "admin refused HTTP act with 403" 403
+         (fst (post admin_session "/api/v1/lane-addons/actions" act_args));
+       (* Member owner passes Keeper auth over MCP & HTTP. *)
+       List.iter
+         (fun (tool, args) ->
+            let r = call member_session (jsonrpc_tool_call tool args) in
+            check bool ("member passes Keeper auth on " ^ tool) false
+              (mcp_has_text r denied_keeper_text || mcp_has_text r lacks_own_keeper_text))
+         [ "masc_lane_observe", observe_args
+         ; "masc_lane_action_status", status_args
+         ; "masc_lane_act", act_args
+         ];
+       let member_get_status, _ =
+         send_json
+           ~router
+           ~headers:member_session
+           ("/api/v1/lane-addons/actions?instance_id=" ^ inst_id ^ "&request_id=req-1")
+       in
+       check bool "member GET action status is not 403" true (member_get_status <> 403);
+       (* Owner PAT without Manage_own_keeper: read allowed, mutate refused with Pat_scope_lacks_own_keeper. *)
+       let pat_status = call member_no_own_pat (jsonrpc_tool_call "masc_lane_action_status" status_args) in
+       check bool "owner PAT without Manage_own_keeper passes action_status" false
+         (mcp_has_text pat_status denied_keeper_text || mcp_has_text pat_status lacks_own_keeper_text);
+       List.iter
+         (fun (tool, args) ->
+            let r = call member_no_own_pat (jsonrpc_tool_call tool args) in
+            check bool ("owner PAT without Manage_own_keeper refused " ^ tool) true
+              (mcp_is_error r && mcp_has_text r lacks_own_keeper_text))
+         [ "masc_lane_detach", detach_args; "masc_lane_act", act_args ];
+       (* Attach: Admin, Operator_keeper_turn, and Owner PAT without Manage_own_keeper
+          refused on unpooled member_keeper's fusion_run before worker spawn. *)
+       let fusion_run_id = "fusion-lane-member-1" in
+       Fusion_run_registry.register_running
+         (Fusion_run_registry.global ())
+         ~run_id:fusion_run_id
+         ~keeper:member_keeper
+         ~preset:"test"
+         ~roster:Fusion_types.preset_roster
+         ~topology:Fusion_types.Simple
+         ~started_at:2.0;
+       let manifest_path = Filename.concat config.Masc.Workspace.base_path "lane-fixture.toml" in
+       write
+         manifest_path
+         {|id = "lane-fixture"
+revision = "fixture-1"
+title = "Lane auth fixture"
+image = "fixture/image"
+command = ["observer"]
+contributions = ["observe"]
+[resources]
+cpus = 0.5
+memory_bytes = 67108864
+pids = 16
+max_reply_bytes = 4096
+|};
+       let attach_args =
+         `Assoc
+           [ "manifest_path", `String manifest_path
+           ; "run_id", `String "attach-run-1"
+           ; ( "binding"
+             , `Assoc
+                 [ ( "sources"
+                   , `List
+                       [ `Assoc
+                           [ "id", `String "s1"
+                           ; "kind", `String "fusion_run"
+                           ; "run_id", `String fusion_run_id
+                           ]
+                       ] )
+                 ] )
+           ]
+       in
+       let r_admin_attach = call admin_session (jsonrpc_tool_call "masc_lane_attach" attach_args) in
+       check bool "admin refused MCP masc_lane_attach on unpooled member fusion run" true
+         (mcp_is_error r_admin_attach && mcp_has_text r_admin_attach denied_keeper_text);
+       check int "admin refused HTTP attach with 403" 403
+         (fst (post admin_session "/api/v1/lane-addons/attach" attach_args));
+       check bool "operator turn refused masc_lane_attach on member fusion run" true
+         (tool_result_denied (call_op_turn ~name:"masc_lane_attach" ~args:attach_args));
+       let r_pat_attach = call member_no_own_pat (jsonrpc_tool_call "masc_lane_attach" attach_args) in
+       check bool "owner PAT without Manage_own_keeper refused masc_lane_attach" true
+         (mcp_is_error r_pat_attach && mcp_has_text r_pat_attach lacks_own_keeper_text);
+       (* Shared pool: Admin gets Private_read (observe, action_status), still refused Private_mutate. *)
+       check int "member shares own keeper into pool" 200
+         (fst (set_readers fx ~by:fx.worker_user_id "member-own" "shared_pool"));
+       check bool "admin passes Keeper auth on pooled observe" false
+         (mcp_has_text (call admin_session (jsonrpc_tool_call "masc_lane_observe" observe_args)) denied_keeper_text);
+       check bool "admin passes Keeper auth on pooled GET action status" true
+         (fst
+            (send_json
+               ~router
+               ~headers:admin_session
+               ("/api/v1/lane-addons/actions?instance_id=" ^ inst_id ^ "&request_id=req-1"))
+          <> 403);
+       check int "admin still refused 403 on pooled HTTP detach" 403
+         (fst (post admin_session "/api/v1/lane-addons/detach" detach_args));
+       check int "admin still refused 403 on pooled HTTP act" 403
+         (fst (post admin_session "/api/v1/lane-addons/actions" act_args)))
+;;
+
+let test_lane_updates_and_lane_act_schedule_resolves_keeper () =
+  with_mcp_workspace (Published (keeper_readers "admins"))
+    (fun ~env:_ ~sw ~clock ~config ~state ~router ~member_keeper ~admin_keeper fx ->
+       Fun.protect ~finally:Masc.Lane_addon_runtime.For_testing.reset @@ fun () ->
+       let module E = Authz_types.Effect in
+       let router =
+         router
+         |> Server_routes_http_routes_lane_addons.add_routes ~sw ~clock
+         |> Server_routes_http_routes_activity.add_routes ~sw ~clock
+       in
+       let call = call_mcp ~clock ~sw ~state fx in
+       let member_session = Masc_test_rbac_fixture.worker_headers ~unsafe:true fx in
+       let admin_session = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+       let member_no_own_pat =
+         Masc_test_rbac_fixture.pat_headers
+           (issue_pat fx ~owner:fx.worker_user_id E.[ Read_state; Use_tool ])
+       in
+       let post hdrs path json =
+         send_json
+           ~router
+           ~headers:(("Content-Type", "application/json") :: hdrs)
+           ~meth:"POST"
+           ~body:(Yojson.Safe.to_string json)
+           path
+       in
+       persist_keeper_lane_binding
+         config ~instance_id:"inst-rec-member-sub" ~installation_id:"inst-member"
+         ~run_id:"lane-run-m" ~keeper:member_keeper;
+       persist_keeper_lane_binding
+         config ~instance_id:"inst-rec-admin-sub" ~installation_id:"inst-admin"
+         ~run_id:"lane-run-a" ~keeper:admin_keeper;
+       (* 1. masc_lane_updates + HTTP /api/v1/lane-addons/subscriptions *)
+       let sub_json ~keeper ~run_id ~installation_id =
+         `Assoc
+           [ "keeper_name", `String keeper
+           ; "run_id", `String run_id
+           ; "installation_id", `String installation_id
+           ; "output_id", `String "out-1"
+           ]
+       in
+       let op_sub = sub_json ~keeper:operator_keeper ~run_id:"lane-run-op" ~installation_id:"inst-op" in
+       let mem_sub = sub_json ~keeper:member_keeper ~run_id:"lane-run-m" ~installation_id:"inst-member" in
+       let st_op_save, body_op_save =
+         post admin_session "/api/v1/lane-addons/subscriptions"
+           (`Assoc
+               [ "operation", `String "save"
+               ; "expected_source_revision", `Null
+               ; "subscriptions", `List [ op_sub ]
+               ])
+       in
+       check int "admin saves operator keeper subscription" 200 st_op_save;
+       let rev1 = Yojson.Safe.Util.(body_op_save |> member "source_revision") in
+       let st_m_insp, body_m_insp =
+         post member_session "/api/v1/lane-addons/subscriptions"
+           (`Assoc [ "operation", `String "inspect" ])
+       in
+       check int "member inspects subscriptions" 200 st_m_insp;
+       check bool "member inspect hides operator keeper subscription" false
+         (String_util.contains_substring (Yojson.Safe.to_string body_m_insp) operator_keeper);
+       (* Guessing Admin's hidden subscription verbatim in Save must return 403 (no existence oracle). *)
+       check int "member refused 403 echoing hidden operator subscription in save" 403
+         (fst
+            (post member_session "/api/v1/lane-addons/subscriptions"
+               (`Assoc
+                   [ "operation", `String "save"
+                   ; "expected_source_revision", rev1
+                   ; "subscriptions", `List [ op_sub ]
+                   ])));
+       let st_m_save, body_m_save =
+         post member_session "/api/v1/lane-addons/subscriptions"
+           (`Assoc
+               [ "operation", `String "save"
+               ; "expected_source_revision", rev1
+               ; "subscriptions", `List [ mem_sub ]
+               ])
+       in
+       check int "member saves own subscription" 200 st_m_save;
+       let rev2 = Yojson.Safe.Util.(body_m_save |> member "source_revision") in
+       let st_a_insp, body_a_insp =
+         post admin_session "/api/v1/lane-addons/subscriptions"
+           (`Assoc [ "operation", `String "inspect" ])
+       in
+       check int "admin inspects subscriptions after member save" 200 st_a_insp;
+       check bool "member save preserved admin hidden operator subscription" true
+         (String_util.contains_substring (Yojson.Safe.to_string body_a_insp) operator_keeper);
+       check bool "admin inspect hides unpooled member subscription" false
+         (String_util.contains_substring (Yojson.Safe.to_string body_a_insp) member_keeper);
+       let read_req =
+         `Assoc
+           [ "operation", `String "read"
+           ; "run_id", `String "lane-run-m"
+           ; "installation_id", `String "inst-member"
+           ; "output_id", `String "out-1"
+           ]
+       in
+       check int "admin refused 403 reading unpooled member subscription" 403
+         (fst (post admin_session "/api/v1/lane-addons/subscriptions" read_req));
+       let r_admin_save_mem =
+         post admin_session "/api/v1/lane-addons/subscriptions"
+           (`Assoc
+               [ "operation", `String "save"
+               ; "expected_source_revision", rev2
+               ; "subscriptions", `List [ op_sub; sub_json ~keeper:member_keeper ~run_id:"other" ~installation_id:"inst-member" ]
+               ])
+       in
+       check int "admin refused 403 adding subscription for unpooled member keeper" 403
+         (fst r_admin_save_mem);
+       (* Owner PAT without Manage_own_keeper: read ok, save & acknowledge refused 403. *)
+       let st_pat_read, body_pat_read =
+         post member_no_own_pat "/api/v1/lane-addons/subscriptions" read_req
+       in
+       check int "owner PAT without Manage_own_keeper reads own subscription" 200 st_pat_read;
+       let receipt = Yojson.Safe.Util.(body_pat_read |> member "receipt") in
+       let ack_req =
+         `Assoc
+           [ "operation", `String "acknowledge"
+           ; "run_id", `String "lane-run-m"
+           ; "installation_id", `String "inst-member"
+           ; "output_id", `String "out-1"
+           ; "receipt", receipt
+           ]
+       in
+       let st_pat_ack, body_pat_ack =
+         post member_no_own_pat "/api/v1/lane-addons/subscriptions" ack_req
+       in
+       check int "owner PAT without Manage_own_keeper refused 403 on acknowledge" 403 st_pat_ack;
+       check bool "ack refusal names Pat_scope_lacks_own_keeper" true
+         (String_util.contains_substring (Yojson.Safe.to_string body_pat_ack) lacks_own_keeper_text);
+       check int "owner PAT without Manage_own_keeper refused 403 on save" 403
+         (fst
+            (post member_no_own_pat "/api/v1/lane-addons/subscriptions"
+               (`Assoc
+                   [ "operation", `String "save"
+                   ; "expected_source_revision", rev2
+                   ; "subscriptions", `List [ mem_sub ]
+                   ])));
+       (* Shared pool: Admin reads, still refused acknowledge & removal save. *)
+       check int "member shares own keeper into pool" 200
+         (fst (set_readers fx ~by:fx.worker_user_id "member-own" "shared_pool"));
+       check int "admin reads pooled member subscription" 200
+         (fst (post admin_session "/api/v1/lane-addons/subscriptions" read_req));
+       check int "admin still refused 403 acknowledging pooled subscription" 403
+         (fst (post admin_session "/api/v1/lane-addons/subscriptions" ack_req));
+       check int "admin still refused 403 removing pooled subscription" 403
+         (fst
+            (post admin_session "/api/v1/lane-addons/subscriptions"
+               (`Assoc
+                   [ "operation", `String "save"
+                   ; "expected_source_revision", rev2
+                   ; "subscriptions", `List [ op_sub ]
+                   ])));
+       (* Member owner acknowledges with receipt successfully. *)
+       check int "member owner acknowledges own subscription" 200
+         (fst (post member_session "/api/v1/lane-addons/subscriptions" ack_req));
+       (* Restore owner_only before Lane_act schedule checks. *)
+       check int "member returns keeper to owner_only" 200
+         (fst (set_readers fx ~by:fx.worker_user_id "member-own" "owner_only"));
+       (* 2. masc_schedule_lane_act_{create,update} + get/cancel on Lane_act row *)
+       let lane_sched_id = "sched-lane-m-1" in
+       let lane_create_args installation_id =
+         `Assoc
+           [ "schedule_id", `String lane_sched_id
+           ; "installation_id", `String installation_id
+           ; "action", `Assoc [ "kind", `String "ping" ]
+           ; "due_in_sec", `Int 600
+           ; "recurrence_kind", `String "one_shot"
+           ]
+       in
+       let r_admin_lc =
+         call admin_session
+           (jsonrpc_tool_call "masc_schedule_lane_act_create" (lane_create_args "inst-member"))
+       in
+       check bool "admin refused MCP masc_schedule_lane_act_create on unpooled member installation" true
+         (mcp_is_error r_admin_lc && mcp_has_text r_admin_lc denied_keeper_text);
+       check int "admin refused HTTP masc_schedule_lane_act_create with 403" 403
+         (fst (post admin_session "/api/v1/tools/masc_schedule_lane_act_create" (lane_create_args "inst-member")));
+       let r_member_lc =
+         call member_session
+           (jsonrpc_tool_call "masc_schedule_lane_act_create" (lane_create_args "inst-member"))
+       in
+       check bool "member creates Lane_act schedule for own installation" false
+         (mcp_is_error r_member_lc);
+       check bool "admin refused get on unpooled Lane_act schedule" true
+         (mcp_has_text
+            (call admin_session
+               (jsonrpc_tool_call "masc_schedule_get" (`Assoc [ "schedule_id", `String lane_sched_id ])))
+            denied_keeper_text);
+       check int "admin refused HTTP cancel on unpooled Lane_act schedule with 403" 403
+         (fst
+            (post admin_session "/api/v1/tools/masc_schedule_cancel"
+               (`Assoc [ "schedule_id", `String lane_sched_id; "reason", `String "stop" ])));
+       let lane_update_args installation_id =
+         `Assoc
+           [ "schedule_id", `String lane_sched_id
+           ; "installation_id", `String installation_id
+           ; "action", `Assoc [ "kind", `String "pong" ]
+           ; "due_in_sec", `Int 900
+           ; "recurrence_kind", `String "one_shot"
+           ]
+       in
+       check int "admin refused HTTP lane_act_update on unpooled schedule with 403" 403
+         (fst (post admin_session "/api/v1/tools/masc_schedule_lane_act_update" (lane_update_args "inst-member")));
+       let r_retarget =
+         call member_session
+           (jsonrpc_tool_call "masc_schedule_lane_act_update" (lane_update_args "inst-admin"))
+       in
+       check bool "member refused retargeting Lane_act schedule to admin installation" true
+         (mcp_is_error r_retarget && mcp_has_text r_retarget denied_keeper_text);
+       check int "member refused HTTP retargeting Lane_act schedule with 403" 403
+         (fst (post member_session "/api/v1/tools/masc_schedule_lane_act_update" (lane_update_args "inst-admin"))))
+;;
+
 let () =
   run
     "keeper_readers_shared_pool"
@@ -2029,6 +2484,12 @@ let () =
             test_operator_confirm_mcp_and_http_auth
         ; test_case "schedule Keeper_wake get/notes/cancel/update and prefix probing" `Quick
             test_schedule_keeper_wake_resolves_keeper
+        ] )
+    ; ( "resolves_keeper_lane"
+      , [ test_case "lane instance observe/action_status/detach/act and attach auth" `Quick
+            test_lane_instance_and_attach_resolves_keeper
+        ; test_case "lane updates subscriptions and lane_act schedule auth" `Quick
+            test_lane_updates_and_lane_act_schedule_resolves_keeper
         ] )
     ]
 ;;

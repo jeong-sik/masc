@@ -132,19 +132,20 @@ let test_shipped_ego_binding_schema_accepts_all_targets () =
       check bool (label ^ ": actual shipped schema accepts the target") true
         (Result.is_ok (validate value)))
       ["shared", binding [];
-       "name and profile", binding ["spaces", `List [`Assoc ["name", `String "Owned fixture"; "profile", `String "p1"]]];
-       "agent Space", binding ["spaces", `List [`Assoc ["agent_space_id", `Int 51]]];
-       "operator Space", binding ["spaces", `List [`Assoc ["operator_space_id", `Int 6]]]];
+       "name and profile", binding ["space", `Assoc ["name", `String "Owned fixture"; "profile", `String "p1"]];
+       "agent Space", binding ["space", `Assoc ["agent_space_id", `Int 51]];
+       "operator Space", binding ["space", `Assoc ["operator_space_id", `Int 6]]];
     List.iter (fun value ->
       check bool "the shipped binding contract stays strict" true
         (Result.is_error (validate value)))
-      [binding ["spaces", `Null]; binding ["spaces", `Bool true];
-       binding ["spaces", `Float 51.5]; binding ["spaces", `Assoc []];
-       binding ["spaces", `List [`Null]];
-       binding ["spaces", `List [`Assoc ["name", `String "no profile"]]];
-       binding ["spaces", `List [`Assoc ["agent_space_id", `Int 1; "operator_space_id", `Int 1]]];
-       binding ["space", `String "first"]; binding ["unknown", `String "value"];
-       binding ["spaces", `List []; "spaces", `List []];
+      [binding ["space", `Null]; binding ["space", `Bool true];
+       binding ["space", `Float 51.5]; binding ["space", `Assoc []];
+       binding ["space", `Int 51]; binding ["space", `String "first"];
+       binding ["space", `List [`Assoc ["agent_space_id", `Int 51]]];
+       binding ["space", `Assoc ["name", `String "no profile"]];
+       binding ["space", `Assoc ["agent_space_id", `Int 1; "operator_space_id", `Int 1]];
+       binding ["unknown", `String "value"];
+       binding ["space", `Assoc ["agent_space_id", `Int 1]; "space", `Assoc ["agent_space_id", `Int 1]];
        `Assoc []; `Assoc ["sources", `List [`Assoc []]]])
 
 (* A second copy of [backend]'s package somewhere else, as an operator's own

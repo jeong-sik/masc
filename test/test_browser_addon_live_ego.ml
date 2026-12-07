@@ -12,76 +12,77 @@ let lines path = if Sys.file_exists path then List.filter ((<>) "") (String.spli
 
 let configuration text = Browser_configuration.parse (Otoml.Parser.from_string text)
 let profiled name profile_id = Browser_configuration.Profiled_space {name; profile_id}
-let test_the_table_declares_spaces () =
-  (match configuration "[browser.live.ego]\ncommand = \"/opt/ego-browser\"\n\n[[browser.live.ego.spaces]]\nname = \"masc\"\nprofile = \"p0\"\n\n[[browser.live.ego.spaces]]\nagent_space_id = 9\n\n[[browser.live.ego.spaces]]\noperator_space_id = 0\n" with
-   | Ok {Browser_configuration.live_ego = Some {command; spaces}; _} ->
-     check string "command" "/opt/ego-browser" command;
-     check bool "the three forms, in order" true
-       (spaces=[profiled "masc" "p0"; Browser_configuration.Agent_space 9; Claim_operator_space 0])
-   | Ok _ -> fail "the ego table was not read"
-   | Error detail -> fail detail);
-  (match configuration "[browser.live.ego]\ncommand = \"/opt/ego-browser\"\n" with
-   | Ok {Browser_configuration.live_ego = Some {spaces; _}; _} -> check bool "a table without spaces declares none" true (spaces=[])
-   | Ok _ -> fail "the ego table was not read"
-   | Error detail -> fail detail);
+let test_the_table_declares_a_space () =
+  let table space = "[browser.live.ego]\ncommand = \"/opt/ego-browser\"\n" ^ space in
+  List.iter (fun (name, text, declared) ->
+    match configuration (table text) with
+    | Ok {Browser_configuration.live_ego = Some {command; space}; _} ->
+      check string (name ^ ": command") "/opt/ego-browser" command;
+      check bool name true (space=declared)
+    | Ok _ -> fail "the ego table was not read"
+    | Error detail -> fail detail)
+    [ "name and profile", "\n[browser.live.ego.space]\nname = \"masc\"\nprofile = \"p0\"\n", Some (profiled "masc" "p0");
+      "an agent Space by number", "\n[browser.live.ego.space]\nagent_space_id = 9\n", Some (Browser_configuration.Agent_space 9);
+      "the operator's Space, inline", "space = { operator_space_id = 0 }\n", Some (Browser_configuration.Claim_operator_space 0);
+      "a table without a Space declares none", "", None ];
   (match configuration "[browser.live]\n" with
    | Ok {Browser_configuration.live_ego = None; _} -> ()
    | Ok _ -> fail "no table configured an ego connection"
    | Error detail -> fail detail);
-  let table spaces = "[browser.live.ego]\ncommand = \"/opt/ego-browser\"\n" ^ spaces in
+  let forms = "name with profile, or agent_space_id, or operator_space_id" in
   List.iter (fun (name, text, refusal) ->
     check (result reject string) name (Error refusal) (Result.map ignore (configuration text)))
-    [ "no command", "[browser.live.ego]\n[[browser.live.ego.spaces]]\nagent_space_id = 9\n",
+    [ "no command", "[browser.live.ego]\n[browser.live.ego.space]\nagent_space_id = 9\n",
       "browser.live.ego.command is required when the table is configured";
       "a relative command", "[browser.live.ego]\ncommand = \"ego-browser\"\n",
       "browser.live.ego.command must be a non-empty absolute path";
-      "the old single space key", table "space = \"masc\"\n",
-      "browser.live.ego.space is not a supported setting";
-      "a name without its Profile", table "[[browser.live.ego.spaces]]\nname = \"masc\"\n",
-      "browser.live.ego.spaces[0] must declare name with profile, or agent_space_id, or operator_space_id, and nothing else";
-      "a mix of forms", table "[[browser.live.ego.spaces]]\nname = \"masc\"\nprofile = \"p0\"\nagent_space_id = 9\n",
-      "browser.live.ego.spaces[0] must declare name with profile, or agent_space_id, or operator_space_id, and nothing else";
-      "a blank Profile", table "[[browser.live.ego.spaces]]\nname = \"masc\"\nprofile = \" \"\n",
-      "browser.live.ego.spaces[0] must name a non-empty task space and a non-empty Profile id";
-      "the second declaration fails by position", table "[[browser.live.ego.spaces]]\nagent_space_id = 9\n[[browser.live.ego.spaces]]\noperator_space_id = -1\n",
-      "browser.live.ego.spaces[1] must be a nonnegative JavaScript-safe Space ID";
-      "a number that is text", table "[[browser.live.ego.spaces]]\nagent_space_id = \"9\"\n",
-      "browser.live.ego.spaces[0] agent_space_id must be an integer";
-      "a Space beyond the JavaScript-safe range", table "[[browser.live.ego.spaces]]\nagent_space_id = 9007199254740992\n",
-      "browser.live.ego.spaces[0] must be a nonnegative JavaScript-safe Space ID" ];
-  let declared=[profiled "masc" "p0"; Browser_configuration.Agent_space 9; Claim_operator_space 0] in
-  check (list string) "the worker's arguments carry every declaration as one JSON array"
-    ["--live-ego-command";"/opt/ego-browser";"--live-ego-spaces";
-     {|[{"name":"masc","profile":"p0"},{"agent_space_id":9},{"operator_space_id":0}]|}]
-    (Ego.arguments {command="/opt/ego-browser";spaces=declared});
-  check bool "the worker reads back what the supervisor passes" true
-    (Browser_configuration.admissions_of_json (Browser_configuration.admissions_to_json declared)=Ok declared);
+      "a name alone, the way a Space was once named", table "space = \"masc\"\n",
+      "browser.live.ego.space must be a table that declares " ^ forms;
+      "several Spaces in one table", table "[[browser.live.ego.space]]\nagent_space_id = 9\n",
+      "browser.live.ego.space must be a table that declares " ^ forms;
+      "a name without its Profile", table "[browser.live.ego.space]\nname = \"masc\"\n",
+      "browser.live.ego.space must declare " ^ forms ^ ", and nothing else";
+      "a mix of forms", table "[browser.live.ego.space]\nname = \"masc\"\nprofile = \"p0\"\nagent_space_id = 9\n",
+      "browser.live.ego.space must declare " ^ forms ^ ", and nothing else";
+      "a blank Profile", table "[browser.live.ego.space]\nname = \"masc\"\nprofile = \" \"\n",
+      "browser.live.ego.space must name a non-empty task space and a non-empty Profile id";
+      "a number that is text", table "[browser.live.ego.space]\nagent_space_id = \"9\"\n",
+      "browser.live.ego.space agent_space_id must be an integer";
+      "a negative Space", table "[browser.live.ego.space]\noperator_space_id = -1\n",
+      "browser.live.ego.space must be a nonnegative JavaScript-safe Space ID";
+      "a Space beyond the JavaScript-safe range", table "[browser.live.ego.space]\nagent_space_id = 9007199254740992\n",
+      "browser.live.ego.space must be a nonnegative JavaScript-safe Space ID" ];
+  check (list string) "the worker's arguments carry the declaration as one JSON object"
+    ["--live-ego-command";"/opt/ego-browser";"--live-ego-space";{|{"name":"masc","profile":"p0"}|}]
+    (Ego.arguments {Browser_configuration.executable="/opt/ego-browser";admission=profiled "masc" "p0"});
+  List.iter (fun admission -> check bool "the worker reads back what the supervisor passes" true
+    (Browser_configuration.admission_of_json (Browser_configuration.admission_to_json admission)=Ok admission))
+    [profiled "masc" "p0"; Browser_configuration.Agent_space 9; Claim_operator_space 0];
   List.iter (fun text -> check bool ("a repeated key is refused: " ^ text) true
-    (Result.is_error (Browser_configuration.admissions_of_json (Yojson.Safe.from_string text))))
-    [{|[{"name":"masc","name":"other"}]|};{|[{"agent_space_id":1,"agent_space_id":1}]|};
-     {|[{"operator_space_id":0,"operator_space_id":0}]|}]
+    (Result.is_error (Browser_configuration.admission_of_json (Yojson.Safe.from_string text))))
+    [{|{"name":"masc","name":"other"}|};{|{"agent_space_id":1,"agent_space_id":1}|};
+     {|{"operator_space_id":0,"operator_space_id":0}|}]
 
-let test_installations_declare_their_own_spaces () =
+let test_an_installation_declares_its_own_space () =
   let module I=Masc.Browser_ego_installation in
-  let default={Browser_configuration.command="/opt/ego-browser";spaces=[profiled "workspace" "p0"]} in
+  let default={Browser_configuration.command="/opt/ego-browser";space=Some (profiled "workspace" "p0")} in
+  let served admission=Ok {Browser_configuration.executable="/opt/ego-browser";admission} in
   let resolve ?(default=default) fields=Result.bind (I.target (`Assoc fields)) (I.resolve ~default) in
-  check bool "omission alone keeps the workspace default" true (resolve []=Ok default);
-  check bool "an installation's list replaces the whole default" true
-    (resolve ["spaces",`List [`Assoc ["name",`String "first Goal";"profile",`String "p1"]]]
-     =Ok {default with spaces=[profiled "first Goal" "p1"]});
-  check bool "a workspace default without a Space starts no worker" true
-    (Result.is_error (resolve ~default:{default with spaces=[]} []));
-  List.iter (fun value -> check bool "an invalid explicit list never resolves to the default" true
-    (Result.is_error (resolve ["spaces",value])))
-    [`Null;`String "masc";`Int 52;`Assoc [];`List [];`List [`Null];`List [`Assoc ["name",`String "masc"]];
-     `List [`Assoc ["agent_space_id",`Float 52.]];`List [`Assoc ["agent_space_id",`Int (-1)]];
-     `List [`Assoc ["agent_space_id",`Int 1];`Assoc ["agent_space_id",`Int 2]]];
-  check bool "the retired space key is refused, not read" true
-    (Result.is_error (resolve ["space",`String "masc"])
-     && Result.is_error (resolve ["space",`Int 52;"spaces",`List [`Assoc ["agent_space_id",`Int 52]]]));
-  check bool "duplicate spaces fields are refused" true
-    (Result.is_error (resolve ["spaces",`List [`Assoc ["agent_space_id",`Int 1]];"spaces",`List [`Assoc ["agent_space_id",`Int 2]]]));
-  check bool "caller does not mutate configured default" true (default.spaces=[profiled "workspace" "p0"])
+  check bool "omission alone serves the workspace Space" true (resolve []=served (profiled "workspace" "p0"));
+  check bool "an installation's Space replaces the workspace one" true
+    (resolve ["space",`Assoc ["name",`String "first Goal";"profile",`String "p1"]]=served (profiled "first Goal" "p1"));
+  check bool "an installation's Space needs no workspace one" true
+    (resolve ~default:{default with space=None} ["space",`Assoc ["agent_space_id",`Int 52]]
+     =served (Browser_configuration.Agent_space 52));
+  check bool "with no Space declared in either place no worker starts" true
+    (Result.is_error (resolve ~default:{default with space=None} []));
+  List.iter (fun value -> check bool "an invalid explicit Space never resolves to the workspace one" true
+    (Result.is_error (resolve ["space",value])))
+    [`Null;`String "masc";`Int 52;`Assoc [];`List [`Assoc ["agent_space_id",`Int 52]];`Assoc ["name",`String "masc"];
+     `Assoc ["agent_space_id",`Float 52.];`Assoc ["agent_space_id",`Int (-1)];
+     `Assoc ["agent_space_id",`Int 1;"operator_space_id",`Int 1]];
+  check bool "a duplicate space field is refused" true
+    (Result.is_error (resolve ["space",`Assoc ["agent_space_id",`Int 1];"space",`Assoc ["agent_space_id",`Int 2]]))
 
 let failure_name = function
   | Peer.Exited {code; _} -> Printf.sprintf "exited %d" code
@@ -423,11 +424,11 @@ let answered = function
 (* The declaration the worker is started with: the operator's own Space
    (number 36, claimed back through take_over) in one scenario, a named
    Space in a declared Profile in every other. *)
-let declared_spaces = function
-  | "operator-claim" -> [Browser_configuration.Claim_operator_space 36]
-  | "inspect-fails-by-number" -> [Browser_configuration.Agent_space 36]
-  | "inspect-fails-operator" -> [Browser_configuration.Claim_operator_space 36]
-  | _ -> [Browser_configuration.Profiled_space {name="masc"; profile_id="p0"}]
+let declared_space = function
+  | "operator-claim" -> Browser_configuration.Claim_operator_space 36
+  | "inspect-fails-by-number" -> Browser_configuration.Agent_space 36
+  | "inspect-fails-operator" -> Browser_configuration.Claim_operator_space 36
+  | _ -> Browser_configuration.Profiled_space {name="masc"; profile_id="p0"}
 
 let scenario mode =
   let root = Unix.realpath (Filename.temp_dir ~perms:0o700 "owned-live-ego-" "") in
@@ -721,7 +722,7 @@ let scenario mode =
           check bool "explicit completion ran" true (finished ());
           check bool "retirement cleans a confirmed closed Space" true (dispatch W.Retire = W.Receipt));
         check bool "no client is left" true (B.connected_clients () = []))) in
-      let failure = try Ego.run ~env ~owner ~downloads:(Broker.downloads_directory ~directory:root) {command; spaces=declared_spaces mode} work; None with
+      let failure = try Ego.run ~env ~owner ~downloads:(Broker.downloads_directory ~directory:root) {Browser_configuration.executable=command; admission=declared_space mode} work; None with
         | Invalid_argument detail | Sys_error detail -> Some detail in
       (match mode, failure with
        | ("normal" | "retained" | "late" | "retire" | "recovery" | "operator-claim" | "missing"), None -> ()
@@ -811,8 +812,8 @@ let () =
   if Array.length Sys.argv = 3 && Sys.argv.(1) = "--case" then scenario Sys.argv.(2)
   else run "browser_addon_live_ego" [
     "ego", [
-      test_case "the table declares spaces" `Quick test_the_table_declares_spaces;
-      test_case "an installation's Space list replaces the workspace default" `Quick test_installations_declare_their_own_spaces;
+      test_case "the table declares a Space" `Quick test_the_table_declares_a_space;
+      test_case "an installation's Space replaces the workspace one" `Quick test_an_installation_declares_its_own_space;
       test_case "a run answers both streams, or why not" `Quick test_a_run_answers_both_streams_or_why_not;
       test_case "a stopped run answers within the peer's window" `Quick test_a_stopped_run_answers_within_the_peers_window;
       test_case "one process runs the connection's commands" `Quick test_one_process_runs_the_connections_commands;

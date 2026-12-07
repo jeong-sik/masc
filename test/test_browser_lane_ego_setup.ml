@@ -77,20 +77,17 @@ let versions_answer =
 let operator_table ~command =
   Printf.sprintf
     {|
-# 2026-10-23: the ego lite spaces the Keepers work in.
+# 2026-10-23: the ego lite space the Keepers work in.
 [browser.live.ego]
 command   =   "%s"   # the operator's own link
 
-[[browser.live.ego.spaces]]
+[browser.live.ego.space]
 name = "slack"
 profile = "p0"
-
-[[browser.live.ego.spaces]]
-operator_space_id = 6
 |}
     command
 
-let declared_spaces = [ C.Profiled_space { name = "slack"; profile_id = "p0" }; C.Claim_operator_space 6 ]
+let declared_space = Some (C.Profiled_space { name = "slack"; profile_id = "p0" })
 
 let with_fixture ?(with_table = false) ?config f =
   with_directory (fun root ->
@@ -150,9 +147,9 @@ let test_the_ego_found_and_no_space_written () =
     apply_ok plan;
     let table = configured fixture in
     check string "the command found" fixture.ego table.command;
-    check bool "no Space is declared for the operator" true (table.spaces = []);
+    check bool "no Space is declared for the operator" true (table.space = None);
     let text = read fixture.runtime in
-    check bool "no Space table is written" false (contains text "spaces");
+    check bool "no Space table is written" false (contains text "browser.live.ego.space");
     check bool "the operator's notes stay" true (contains text "# Operator notes: kept as they are.");
     check bool "the default stays" true (contains text "default = \"deepseek.chat\" # the default stays");
     let once = read fixture.runtime in
@@ -175,8 +172,8 @@ let test_a_table_that_is_there_keeps_its_values () =
     check (list string) "its command is not asked its versions" [] (runs fixture);
     apply_ok plan;
     check string "the file is not rewritten" before (read fixture.runtime);
-    check bool "the Spaces the operator declared are read as declared" true
-      ((configured fixture).spaces = declared_spaces))
+    check bool "the Space the operator declared is read as declared" true
+      ((configured fixture).space = declared_space))
 
 let test_a_named_command_changes_the_command_and_no_declared_space () =
   with_fixture ~with_table:true (fun fixture ->
@@ -188,9 +185,9 @@ let test_a_named_command_changes_the_command_and_no_declared_space () =
     apply_ok plan;
     let table = configured fixture in
     check string "the command changed" other table.command;
-    check bool "the Spaces the operator declared are kept" true (table.spaces = declared_spaces);
+    check bool "the Space the operator declared is kept" true (table.space = declared_space);
     check bool "the operator's note above the table stays" true
-      (contains (read fixture.runtime) "# 2026-10-23: the ego lite spaces the Keepers work in."))
+      (contains (read fixture.runtime) "# 2026-10-23: the ego lite space the Keepers work in."))
 
 (* --- refused before any write ------------------------------------------ *)
 
@@ -262,7 +259,7 @@ let () =
       , [ test_case "the ego found and no space written" `Quick test_the_ego_found_and_no_space_written
         ; test_case "a named command" `Quick test_a_named_command ] )
     ; ( "a table that is there"
-      , [ test_case "keeps its values and its declared Spaces" `Quick test_a_table_that_is_there_keeps_its_values
+      , [ test_case "keeps its values and its declared Space" `Quick test_a_table_that_is_there_keeps_its_values
         ; test_case "a named command changes that key and no declared Space" `Quick
             test_a_named_command_changes_the_command_and_no_declared_space ] )
     ; ( "refused"

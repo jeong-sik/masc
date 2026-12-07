@@ -61,7 +61,7 @@ EGO_TABLE = """
 [browser.live.ego]
 command = "/fixture/ego-browser"
 
-[[browser.live.ego.spaces]]
+[browser.live.ego.space]
 name = "masc-keepers"
 profile = "fixture-profile"
 """
@@ -197,7 +197,7 @@ class BrowserLaneSetupCommand(unittest.TestCase):
         self.assertTrue(text.startswith(RUNTIME_TOML), "what was there is kept, then the table follows")
         self.assertIn("[browser.live.ego]", text.splitlines())
         self.assertIn('command = "' + str(ego) + '"', text)
-        self.assertNotIn("spaces", text, "no Space is written: the operator declares them")
+        self.assertNotIn("browser.live.ego.space", text, "no Space is written: the operator declares it")
         self.assertIn("none declared", first.stdout)
         self.assertIn("answered ego lite 0.6.0.16, Chromium 154.0.8037.44", first.stdout)
         self.assertIn("Restart the MASC server", first.stdout)
@@ -211,7 +211,7 @@ class BrowserLaneSetupCommand(unittest.TestCase):
         base = workspace(root)
         ego = fake_ego(root / "ego")
         table = (f'\n# the spaces the Keepers work in\n[browser.live.ego]\n'
-                 f'command = "{ego}"\n\n[[browser.live.ego.spaces]]\nname = "work"\nprofile = "p0"\n')
+                 f'command = "{ego}"\n\n[browser.live.ego.space]\nname = "work"\nprofile = "p0"\n')
         runtime_toml(base).write_text(RUNTIME_TOML + table)
         before = runtime_toml(base).read_text()
         arguments = ("--mode", "ego", "--base-path", str(base))

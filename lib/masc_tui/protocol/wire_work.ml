@@ -4,9 +4,8 @@ open Wire_common
 
 let ( let* ) = Result.bind
 
-let planning_path = "/api/v1/dashboard/planning?view=work"
+let planning_path = Planning_graphql_query.get_path
 let execution_tasks_path = "/api/v1/dashboard/execution?light=true&view=planning"
-let goals_path = "/api/v1/dashboard/goals"
 let goal_confirmation_path = "/api/v1/goals/confirmation"
 
 let goal_confirmation_get_path ~goal_id =
@@ -171,178 +170,156 @@ let goal_action_to_string = function
   | Block -> "block"
   | Unblock -> "unblock"
 
-let resumable_of_string = function
-  | "executing" -> Some Resume_executing
-  | "verifying" -> Some Resume_verifying
-  | "awaiting_confirmation" -> Some Resume_awaiting_confirmation
-  | _ -> None
-
-let decode_goal_phase json =
-  let* () = reject_forbidden_field json "status" ~context:"goal" in
-  let* raw_phase = required_nonblank_string json "phase" in
-  let resume_val = member "resume_phase" json in
-  match (String.lowercase_ascii raw_phase, resume_val) with
-  | ("paused" | "blocked") as kind, `String target -> (
-      match resumable_of_string (String.lowercase_ascii (String.trim target)) with
-      | None ->
-          Error
-            (Printf.sprintf "suspended goal requires live resume_phase, got %S"
-               target)
-      | Some r ->
-          Ok (if String.equal kind "paused" then Paused r else Blocked r))
-  | ("paused" | "blocked"), _ ->
-      Error "suspended goal requires string resume_phase"
-  | "executing", `Null -> Ok Executing
-  | "verifying", `Null -> Ok Verifying
-  | "awaiting_confirmation", `Null -> Ok Awaiting_confirmation
-  | "completed", `Null -> Ok Completed
-  | "dropped", `Null -> Ok Dropped
-  | ("executing" | "verifying" | "awaiting_confirmation" | "completed" | "dropped"), _ ->
-      Error "only paused or blocked goals may carry resume_phase"
-  | other, _ -> Error (Printf.sprintf "unknown goal phase %S" other)
-
-let decode_criterion_review json =
-  match member "criterion_review" json with
-  | `Null -> Ok Criterion_pending
-  | `Assoc _ as cr -> (
-      let* state_str =
-        if has_field cr "state" then required_nonblank_string cr "state"
-        else required_nonblank_string cr "status"
-      in
-      let first_note keys fallback =
-        let rec pick = function
-          | [] -> Ok fallback
-          | key :: rest -> (
-              match optional_nonblank_string cr key with
-              | Ok (Some s) -> Ok s
-              | Ok None -> pick rest
-              | Error _ as err -> err)
-        in
-        pick keys
-      in
-      match String.lowercase_ascii state_str with
-      | "unchecked"
-      | "pending"
-      | "reviewing"
-      | "execution_pending"
-      | "judgment_pending"
-      | "deferred"
-      | "superseded" ->
-          Ok Criterion_pending
-      | "viable" | "valid" | "approved" | "pass" | "passed" ->
-          Ok Criterion_valid
-      | "needs_revision" | "invalid" | "rejected" | "fail" | "failed" ->
-          let* reason = first_note [ "reason"; "detail" ] "criterion rejected" in
-          Ok (Criterion_invalid reason)
-      | "unavailable" | "execution_unknown" ->
-          let* detail = first_note [ "detail"; "reason" ] "unavailable" in
-          Ok (Criterion_unavailable detail)
-      | other ->
-          Error (Printf.sprintf "unknown criterion_review state %S" other))
-  | bad -> field_type_error "criterion_review" "an object or null" bad
-
 let format_measure_float f =
   if Float.is_integer f && Float.abs f < 1e15 then
     Printf.sprintf "%.0f" f
   else Printf.sprintf "%.6g" f
 
-let decode_measure json =
-  match required_member json "measure" with
-  | Error _ as err -> err
-  | Ok (`String s) ->
-      if String.equal (String.trim s) "" then
-        Error "goal measure must not be empty"
-      else Ok s
-  | Ok (`Assoc _ as obj) -> (
-      match optional_nonblank_string obj "description" with
-      | Ok (Some d) -> Ok d
-      | Error _ as err -> err
-      | Ok None -> (
-          match optional_nonblank_string obj "kind" with
-          | Error _ as err -> err
-          | Ok (Some kind) -> (
-              match String.lowercase_ascii kind with
-              | "count" -> (
-                  let* noun = optional_nonblank_string obj "noun" in
-                  let total =
-                    match member "total" obj with
-                    | `Int n -> Some n
-                    | `Float f when Float.is_finite f -> Some (int_of_float f)
-                    | `Null | `Bool _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _ ->
-                        None
-                  in
-                  match total, noun with
-                  | Some n, Some u -> Ok (Printf.sprintf "%d %s" n u)
-                  | Some n, None -> Ok (Printf.sprintf "%d count" n)
-                  | None, Some u -> Ok u
-                  | None, None -> Ok kind)
-              | "quantity" -> (
-                  let* unit_opt = optional_nonblank_string obj "unit" in
-                  let* dir_opt = optional_nonblank_string obj "direction" in
-                  let* target_opt = optional_finite_float obj "target" in
-                  let dir_sym =
-                    match Option.map String.lowercase_ascii dir_opt with
-                    | Some "at_least" -> ">="
-                    | Some "at_most" -> "<="
-                    | Some d -> d
-                    | None -> ""
-                  in
-                  match target_opt, unit_opt with
-                  | Some t, Some u ->
-                      let num = format_measure_float t in
-                      if String.equal dir_sym "" then
-                        Ok (Printf.sprintf "%s %s" num u)
-                      else Ok (Printf.sprintf "%s %s %s" dir_sym num u)
-                  | Some t, None ->
-                      let num = format_measure_float t in
-                      if String.equal dir_sym "" then Ok num
-                      else Ok (Printf.sprintf "%s %s" dir_sym num)
-                  | None, Some u -> Ok u
-                  | None, None -> Ok kind)
-              | "done_when" -> (
-                  match optional_nonblank_string obj "condition" with
-                  | Ok (Some cond) -> Ok cond
-                  | Ok None -> Ok kind
-                  | Error _ as err -> err)
-              | _ -> Ok kind)
-          | Ok None -> Ok (Yojson.Safe.to_string obj)))
-  | Ok bad -> field_type_error "measure" "a string or measure object" bad
+let nonblank_opt = function
+  | None -> None
+  | Some s ->
+      let trimmed = String.trim s in
+      if String.equal trimmed "" then None else Some trimmed
 
-let decode_goal ~observed_at json =
-  let* () = reject_forbidden_field json "status" ~context:"goal" in
-  let* id = required_nonblank_string json "id" in
-  let* title = required_nonblank_string json "title" in
-  let* phase = decode_goal_phase json in
-  let* priority = required_int_field json "priority" in
-  let* due_date = optional_nonblank_string json "due_date" in
-  let* measure = decode_measure json in
-  let* procedure = required_nonblank_string json "procedure" in
-  let* criterion_revision = optional_nonblank_string json "criterion_revision" in
-  let* criterion_verdict = decode_criterion_review json in
-  let* last_review_note = optional_nonblank_string json "last_review_note" in
-  let* last_review_at = optional_nonblank_string json "last_review_at" in
-  let* created_at = optional_nonblank_string json "created_at" in
-  let* updated_at = optional_nonblank_string json "updated_at" in
-  let* linked_task_count =
-    observed_int ~observed_at json "linked_task_count"
+let require_nonblank_str field s =
+  let trimmed = String.trim s in
+  if String.equal trimmed "" then
+    Error (Printf.sprintf "goal.%s must not be blank" field)
+  else Ok trimmed
+
+let map_graphql_resumable : Planning_graphql_t.goal_resumable_phase -> goal_resumable =
+  function
+  | Planning_graphql_t.Resume_executing -> Resume_executing
+  | Planning_graphql_t.Resume_verifying -> Resume_verifying
+  | Planning_graphql_t.Resume_awaiting_confirmation ->
+      Resume_awaiting_confirmation
+
+let map_graphql_goal_phase (p : Planning_graphql_t.goal_phase) =
+  match (p.Planning_graphql_t.kind, p.Planning_graphql_t.resume_phase) with
+  | Planning_graphql_t.PAUSED, Some r -> Ok (Paused (map_graphql_resumable r))
+  | Planning_graphql_t.BLOCKED, Some r -> Ok (Blocked (map_graphql_resumable r))
+  | (Planning_graphql_t.PAUSED | Planning_graphql_t.BLOCKED), None ->
+      Error "suspended goal requires non-null resumePhase"
+  | Planning_graphql_t.EXECUTING, None -> Ok Executing
+  | Planning_graphql_t.VERIFYING, None -> Ok Verifying
+  | Planning_graphql_t.AWAITING_CONFIRMATION, None -> Ok Awaiting_confirmation
+  | Planning_graphql_t.COMPLETED, None -> Ok Completed
+  | Planning_graphql_t.DROPPED, None -> Ok Dropped
+  | ( ( Planning_graphql_t.EXECUTING
+      | Planning_graphql_t.VERIFYING
+      | Planning_graphql_t.AWAITING_CONFIRMATION
+      | Planning_graphql_t.COMPLETED
+      | Planning_graphql_t.DROPPED ),
+      Some _ ) ->
+      Error "only PAUSED or BLOCKED goals may carry resumePhase"
+
+let map_graphql_measure : Planning_graphql_t.goal_measure -> (string, string) result =
+  function
+  | Planning_graphql_t.GoalCountMeasure m ->
+      let noun = String.trim m.Planning_graphql_t.noun in
+      if String.equal noun "" then
+        Error "goal.measure.noun must not be blank"
+      else Ok (Printf.sprintf "%d %s" m.Planning_graphql_t.total noun)
+  | Planning_graphql_t.GoalQuantityMeasure m ->
+      if not (Float.is_finite m.Planning_graphql_t.target) then
+        Error "goal.measure.target must be finite"
+      else
+        let unit_s = String.trim m.Planning_graphql_t.unit in
+        if String.equal unit_s "" then
+          Error "goal.measure.unit must not be blank"
+        else
+          let dir_sym =
+            match m.Planning_graphql_t.direction with
+            | Planning_graphql_t.At_least -> ">="
+            | Planning_graphql_t.At_most -> "<="
+          in
+          Ok
+            (Printf.sprintf "%s %s %s" dir_sym
+               (format_measure_float m.Planning_graphql_t.target)
+               unit_s)
+  | Planning_graphql_t.GoalDoneWhenMeasure m ->
+      let cond = String.trim m.Planning_graphql_t.condition in
+      if String.equal cond "" then
+        Error "goal.measure.condition must not be blank"
+      else Ok cond
+
+let map_graphql_criterion_review (cr : Planning_graphql_t.goal_criterion_review) =
+  let first_note primary secondary fallback =
+    match nonblank_opt primary with
+    | Some s -> s
+    | None -> (
+        match nonblank_opt secondary with
+        | Some s -> s
+        | None -> fallback)
+  in
+  match cr.Planning_graphql_t.state with
+  | Planning_graphql_t.UNCHECKED
+  | Planning_graphql_t.PENDING
+  | Planning_graphql_t.DISPATCHING
+  | Planning_graphql_t.JUDGMENT_PENDING
+  | Planning_graphql_t.DEFERRED
+  | Planning_graphql_t.SUPERSEDED ->
+      Criterion_pending
+  | Planning_graphql_t.VIABLE -> Criterion_valid
+  | Planning_graphql_t.NEEDS_REVISION ->
+      Criterion_invalid
+        (first_note cr.Planning_graphql_t.reason cr.Planning_graphql_t.detail
+           "criterion rejected")
+  | Planning_graphql_t.UNAVAILABLE | Planning_graphql_t.EXECUTION_UNKNOWN ->
+      Criterion_unavailable
+        (first_note cr.Planning_graphql_t.detail cr.Planning_graphql_t.reason
+           "unavailable")
+
+let map_graphql_goal (g : Planning_graphql_t.goal) : (goal, string) result =
+  let* id = require_nonblank_str "goalId" g.Planning_graphql_t.goal_id in
+  let* title = require_nonblank_str "title" g.Planning_graphql_t.title in
+  let* phase = map_graphql_goal_phase g.Planning_graphql_t.phase in
+  let* measure = map_graphql_measure g.Planning_graphql_t.measure in
+  let* procedure =
+    require_nonblank_str "procedure" g.Planning_graphql_t.procedure
   in
   Ok
     {
       id;
       title;
       phase;
-      priority;
-      due_date;
+      priority = g.Planning_graphql_t.priority;
+      due_date = nonblank_opt g.Planning_graphql_t.due_date;
       measure;
       procedure;
-      criterion_revision;
-      criterion_verdict;
-      last_review_note;
-      last_review_at;
-      created_at;
-      updated_at;
-      linked_task_count;
+      criterion_revision =
+        nonblank_opt (Some g.Planning_graphql_t.criterion_revision);
+      criterion_verdict =
+        map_graphql_criterion_review g.Planning_graphql_t.criterion_review;
+      last_review_note = nonblank_opt g.Planning_graphql_t.last_review_note;
+      last_review_at = nonblank_opt g.Planning_graphql_t.last_review_at;
+      created_at = nonblank_opt (Some g.Planning_graphql_t.created_at);
+      updated_at = nonblank_opt (Some g.Planning_graphql_t.updated_at);
+      linked_task_count = Observed.unreported;
     }
+
+let string_of_unavailable_reason :
+    Planning_graphql_t.goal_unavailable_reason_kind -> string = function
+  | Planning_graphql_t.MISSING_AFTER_INIT -> "MISSING_AFTER_INIT"
+  | Planning_graphql_t.UNREADABLE -> "UNREADABLE"
+  | Planning_graphql_t.NONREGULAR -> "NONREGULAR"
+  | Planning_graphql_t.NOT_JSON -> "NOT_JSON"
+  | Planning_graphql_t.SCHEMA_REJECTED -> "SCHEMA_REJECTED"
+
+let string_of_mirror_status :
+    Planning_graphql_t.goal_mirror_status_kind -> string = function
+  | Planning_graphql_t.MIRROR_ABSENT -> "MIRROR_ABSENT"
+  | Planning_graphql_t.MIRROR_UNREADABLE -> "MIRROR_UNREADABLE"
+  | Planning_graphql_t.MIRROR_NONREGULAR -> "MIRROR_NONREGULAR"
+  | Planning_graphql_t.MIRROR_DECODES -> "MIRROR_DECODES"
+  | Planning_graphql_t.MIRROR_REJECTED -> "MIRROR_REJECTED"
+
+let string_of_reset_step : Planning_graphql_t.goal_reset_step_kind -> string =
+  function
+  | Planning_graphql_t.REPAIR_FIELD -> "REPAIR_FIELD"
+  | Planning_graphql_t.RESET_GOAL_STORE -> "RESET_GOAL_STORE"
+  | Planning_graphql_t.RESTORE_PERMISSION -> "RESTORE_PERMISSION"
+  | Planning_graphql_t.INSPECT_PATH -> "INSPECT_PATH"
 
 let encode_expected_workspace (ws : expected_workspace) =
   `Assoc
@@ -1097,70 +1074,68 @@ let enrich_planning_with_tasks ~observed_at (snap : planning_snapshot) tasks =
     in
     { goals; tasks }
 
-let decode_planning_snapshot ~observed_at json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* goal_items = required_list_field body "goals" in
-  let* goals = decode_list "goals" (decode_goal ~observed_at) goal_items in
-  let* task_items =
-    if has_field body "tasks" then required_list_field body "tasks"
-    else if has_field body "task_backlog" then (
-      match member "task_backlog" body with
-      | `List items -> Ok items
-      | `Assoc _ as tb when has_field tb "tasks" -> required_list_field tb "tasks"
-      | `Assoc _ | `Null ->
-          (* Live /api/v1/dashboard/planning returns task_backlog as a counts
-             summary object ({todo, claimed, in_progress, ...}). Individual
-             task rows come from the execution planning view. *)
-          Ok []
-      | bad ->
-          field_type_error "task_backlog"
-            "a task list or backlog summary object" bad)
-    else
-      match optional_object_field body "backlog" with
-      | Ok (Some b) -> required_list_field b "tasks"
-      | Ok None -> Ok []
-      | Error _ as err -> err
+let map_graphql_backlog_counts (tb : Planning_graphql_t.task_backlog_counts) :
+    (task_backlog_counts, string) result =
+  let check_nonneg name n =
+    if n >= 0 then Ok n
+    else Error (Printf.sprintf "taskBacklog.%s must be >= 0, got %d" name n)
   in
-  let* tasks = decode_list "tasks" decode_task task_items in
-  let snap = { goals; tasks } in
-  if tasks = [] then Ok snap
-  else Ok (enrich_planning_with_tasks ~observed_at snap tasks)
+  let* todo = check_nonneg "todo" tb.Planning_graphql_t.todo in
+  let* claimed = check_nonneg "claimed" tb.Planning_graphql_t.claimed in
+  let* in_progress =
+    check_nonneg "inProgress" tb.Planning_graphql_t.in_progress
+  in
+  let* awaiting_verification =
+    check_nonneg "awaitingVerification"
+      tb.Planning_graphql_t.awaiting_verification
+  in
+  let* done_total = check_nonneg "done" tb.Planning_graphql_t.done_count in
+  let* cancelled = check_nonneg "cancelled" tb.Planning_graphql_t.cancelled in
+  Ok { todo; claimed; in_progress; awaiting_verification; done_total; cancelled }
 
-let decode_planning_backlog_counts json =
-  let* _, body = unwrap_v2_or_raw json in
-  if not (has_field body "task_backlog") then Ok None
-  else
-    match member "task_backlog" body with
-    | `Assoc _ as tb ->
-        let opt_nonneg key =
-          match optional_int_field tb key with
-          | Error _ as err -> err
-          | Ok None -> Ok 0
-          | Ok (Some n) when n >= 0 -> Ok n
-          | Ok (Some n) ->
-              Error
-                (Printf.sprintf "task_backlog.%s must be >= 0, got %d" key n)
-        in
-        let* todo = opt_nonneg "todo" in
-        let* claimed = opt_nonneg "claimed" in
-        let* in_progress = opt_nonneg "in_progress" in
-        let* awaiting_verification = opt_nonneg "awaiting_verification" in
-        let* done_total = opt_nonneg "done" in
-        let* cancelled = opt_nonneg "cancelled" in
-        Ok
-          (Some
-             {
-               todo;
-               claimed;
-               in_progress;
-               awaiting_verification;
-               done_total;
-               cancelled;
-             })
-    | `List _ | `Null -> Ok None
-    | bad ->
-        field_type_error "task_backlog" "a task list or backlog summary object"
-          bad
+let decode_planning_graphql ~observed_at:_ json =
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Planning_graphql_t.query_root) =
+    try
+      Ok
+        (Planning_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string normalized))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("planning GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("planning GraphQL JSON error: " ^ msg)
+  in
+  match root.Planning_graphql_t.planning with
+  | Planning_graphql_t.GoalStoreUnavailable u ->
+      let reason_s =
+        string_of_unavailable_reason u.Planning_graphql_t.reason
+      in
+      let field_s =
+        match nonblank_opt u.Planning_graphql_t.field with
+        | Some f -> Printf.sprintf ", field=%s" f
+        | None -> ""
+      in
+      let mirror = u.Planning_graphql_t.mirror in
+      let mirror_base = string_of_mirror_status mirror.Planning_graphql_t.status in
+      let mirror_s =
+        match mirror.Planning_graphql_t.goal_count with
+        | Some n -> Printf.sprintf "%s(%d)" mirror_base n
+        | None -> mirror_base
+      in
+      let reset_s = string_of_reset_step u.Planning_graphql_t.reset_step in
+      Error
+        (Printf.sprintf "goal store unavailable (%s%s) at %s [mirror=%s, reset=%s]"
+           reason_s field_s u.Planning_graphql_t.file mirror_s reset_s)
+  | Planning_graphql_t.PlanningSnapshot snap ->
+      let* goals =
+        decode_list "planning.goals" map_graphql_goal
+          snap.Planning_graphql_t.goals
+      in
+      let* counts =
+        map_graphql_backlog_counts snap.Planning_graphql_t.task_backlog
+      in
+      Ok ({ goals; tasks = [] }, counts)
 
 let decode_execution_tasks json =
   let* _, body = unwrap_v2_or_raw json in

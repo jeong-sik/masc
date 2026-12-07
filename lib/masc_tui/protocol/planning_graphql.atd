@@ -1,0 +1,152 @@
+(* TUI read model for GraphQL [Query.planning] (RFC #57418 §3.4, Stage 4).
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [planning_graphql_query.ml] and [planning_graphql_query.mli].
+
+   Do NOT attach an [adapter.ocaml] to union types here: atdgen's type-field
+   adapter also wraps payload-less enums and changes writers. Instead,
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC §3.4). *)
+
+type goal_phase_kind = [
+  | EXECUTING <json name="EXECUTING">
+  | VERIFYING <json name="VERIFYING">
+  | AWAITING_CONFIRMATION <json name="AWAITING_CONFIRMATION">
+  | COMPLETED <json name="COMPLETED">
+  | DROPPED <json name="DROPPED">
+  | PAUSED <json name="PAUSED">
+  | BLOCKED <json name="BLOCKED">
+] <ocaml repr="classic">
+
+type goal_resumable_phase = [
+  | Resume_executing <json name="EXECUTING">
+  | Resume_verifying <json name="VERIFYING">
+  | Resume_awaiting_confirmation <json name="AWAITING_CONFIRMATION">
+] <ocaml repr="classic">
+
+type goal_measure_direction = [
+  | At_least <json name="AT_LEAST">
+  | At_most <json name="AT_MOST">
+] <ocaml repr="classic">
+
+type goal_criterion_review_state = [
+  | UNCHECKED <json name="UNCHECKED">
+  | PENDING <json name="PENDING">
+  | DISPATCHING <json name="DISPATCHING">
+  | JUDGMENT_PENDING <json name="JUDGMENT_PENDING">
+  | VIABLE <json name="VIABLE">
+  | NEEDS_REVISION <json name="NEEDS_REVISION">
+  | DEFERRED <json name="DEFERRED">
+  | EXECUTION_UNKNOWN <json name="EXECUTION_UNKNOWN">
+  | SUPERSEDED <json name="SUPERSEDED">
+  | UNAVAILABLE <json name="UNAVAILABLE">
+] <ocaml repr="classic">
+
+type goal_unavailable_reason_kind = [
+  | MISSING_AFTER_INIT <json name="MISSING_AFTER_INIT">
+  | UNREADABLE <json name="UNREADABLE">
+  | NONREGULAR <json name="NONREGULAR">
+  | NOT_JSON <json name="NOT_JSON">
+  | SCHEMA_REJECTED <json name="SCHEMA_REJECTED">
+] <ocaml repr="classic">
+
+type goal_mirror_status_kind = [
+  | MIRROR_ABSENT <json name="MIRROR_ABSENT">
+  | MIRROR_UNREADABLE <json name="MIRROR_UNREADABLE">
+  | MIRROR_NONREGULAR <json name="MIRROR_NONREGULAR">
+  | MIRROR_DECODES <json name="MIRROR_DECODES">
+  | MIRROR_REJECTED <json name="MIRROR_REJECTED">
+] <ocaml repr="classic">
+
+type goal_reset_step_kind = [
+  | REPAIR_FIELD <json name="REPAIR_FIELD">
+  | RESET_GOAL_STORE <json name="RESET_GOAL_STORE">
+  | RESTORE_PERMISSION <json name="RESTORE_PERMISSION">
+  | INSPECT_PATH <json name="INSPECT_PATH">
+] <ocaml repr="classic">
+
+type goal_count_measure = {
+  noun : string;
+  total : int;
+}
+
+type goal_quantity_measure = {
+  unit : string;
+  direction : goal_measure_direction;
+  target : float;
+}
+
+type goal_done_when_measure = {
+  condition : string;
+}
+
+type goal_measure = [
+  | GoalCountMeasure <json name="GoalCountMeasure"> of goal_count_measure
+  | GoalQuantityMeasure <json name="GoalQuantityMeasure"> of goal_quantity_measure
+  | GoalDoneWhenMeasure <json name="GoalDoneWhenMeasure"> of goal_done_when_measure
+] <ocaml repr="classic">
+
+type goal_phase = {
+  kind : goal_phase_kind;
+  resume_phase <json name="resumePhase"> : goal_resumable_phase nullable;
+}
+
+type goal_criterion_review = {
+  state : goal_criterion_review_state;
+  reason : string nullable;
+  detail : string nullable;
+}
+
+type goal = {
+  goal_id <json name="goalId"> : string;
+  criterion_revision <json name="criterionRevision"> : string;
+  title : string;
+  measure : goal_measure;
+  procedure : string;
+  due_date <json name="dueDate"> : string nullable;
+  priority : int;
+  phase : goal_phase;
+  last_review_note <json name="lastReviewNote"> : string nullable;
+  last_review_at <json name="lastReviewAt"> : string nullable;
+  created_at <json name="createdAt"> : string;
+  updated_at <json name="updatedAt"> : string;
+  criterion_review <json name="criterionReview"> : goal_criterion_review;
+}
+
+type task_backlog_counts = {
+  todo : int;
+  claimed : int;
+  in_progress <json name="inProgress"> : int;
+  awaiting_verification <json name="awaitingVerification"> : int;
+  done_count <json name="done"> : int;
+  cancelled : int;
+}
+
+type planning_snapshot = {
+  goals : goal list;
+  task_backlog <json name="taskBacklog"> : task_backlog_counts;
+}
+
+type goal_mirror_summary = {
+  status : goal_mirror_status_kind;
+  goal_count <json name="goalCount"> : int nullable;
+}
+
+type goal_store_unavailable = {
+  reason : goal_unavailable_reason_kind;
+  field : string nullable;
+  file : string;
+  mirror : goal_mirror_summary;
+  reset_step <json name="resetStep"> : goal_reset_step_kind;
+}
+
+type planning_result = [
+  | PlanningSnapshot <json name="PlanningSnapshot"> of planning_snapshot
+  | GoalStoreUnavailable <json name="GoalStoreUnavailable"> of goal_store_unavailable
+] <ocaml repr="classic">
+
+type query_root = {
+  planning : planning_result;
+}

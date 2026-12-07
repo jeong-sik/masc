@@ -1,0 +1,347 @@
+#!/usr/bin/env python3
+"""Generate TUI GraphQL query OCaml modules from an ATD read specification.
+
+Reads [lib/masc_tui/protocol/planning_graphql.atd], walks from [query_root],
+and writes [lib/masc_tui/protocol/planning_graphql_query.mli] and
+[lib/masc_tui/protocol/planning_graphql_query.ml].
+
+Usage:
+  python3 scripts/gen_tui_graphql_query.py          # regenerate in place
+  python3 scripts/gen_tui_graphql_query.py --check  # exit 1 on any drift
+"""
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import pathlib
+import re
+import sys
+import urllib.parse
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEFAULT_ATD = REPO_ROOT / "lib/masc_tui/protocol/planning_graphql.atd"
+DEFAULT_MLI = REPO_ROOT / "lib/masc_tui/protocol/planning_graphql_query.mli"
+DEFAULT_ML = REPO_ROOT / "lib/masc_tui/protocol/planning_graphql_query.ml"
+OPERATION_NAME = "TuiPlanningQuery"
+ROOT_TYPE = "query_root"
+
+SCALARS = frozenset({"string", "int", "float", "bool", "unit"})
+
+
+@dataclasses.dataclass(frozen=True)
+class Field:
+    ocaml_name: str
+    wire_name: str
+    base_type: str
+
+
+@dataclasses.dataclass(frozen=True)
+class Variant:
+    ocaml_name: str
+    wire_name: str
+    payload_type: str | None
+
+
+@dataclasses.dataclass(frozen=True)
+class RecordDef:
+    name: str
+    fields: tuple[Field, ...]
+
+
+@dataclasses.dataclass(frozen=True)
+class SumDef:
+    name: str
+    variants: tuple[Variant, ...]
+
+    @property
+    def is_union(self) -> bool:
+        has_payload = [v.payload_type is not None for v in self.variants]
+        if any(has_payload) and not all(has_payload):
+            raise ValueError(
+                f"ATD sum type '{self.name}' mixes payload and enum variants; "
+                "GraphQL distinguishes enum from union."
+            )
+        return any(has_payload)
+
+
+def strip_atd_comments(source: str) -> str:
+    """Remove possibly nested (* ... *) ATD comments, keeping string literals."""
+    out: list[str] = []
+    i = 0
+    n = len(source)
+    depth = 0
+    in_string = False
+    while i < n:
+        if in_string:
+            ch = source[i]
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(source[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if depth == 0 and source[i] == '"':
+            in_string = True
+            out.append('"')
+            i += 1
+            continue
+        if source[i : i + 2] == "(*":
+            depth += 1
+            i += 2
+            continue
+        if depth > 0 and source[i : i + 2] == "*)":
+            depth -= 1
+            i += 2
+            continue
+        if depth == 0:
+            out.append(source[i])
+        i += 1
+    if depth != 0:
+        raise ValueError("Unterminated (* ... *) comment in ATD file")
+    return "".join(out)
+
+
+JSON_NAME_RE = re.compile(r'<json\s+name="([^"]+)"\s*>')
+ANNOT_RE = re.compile(r"<[^>]*>")
+TYPE_HEAD_RE = re.compile(r"\btype\s+([a-z_][a-zA-Z0-9_]*)\s*=\s*([{\[])")
+
+
+def extract_json_name(segment: str, default: str) -> str:
+    m = JSON_NAME_RE.search(segment)
+    return m.group(1) if m else default
+
+
+def unwrap_base_type(raw_type: str) -> str:
+    cleaned = ANNOT_RE.sub(" ", raw_type).strip()
+    tokens = cleaned.split()
+    while len(tokens) > 1 and tokens[-1] in {"list", "nullable", "option"}:
+        tokens.pop()
+    if len(tokens) != 1:
+        raise ValueError(f"Unsupported ATD field type expression: {raw_type!r}")
+    return tokens[0]
+
+
+def parse_record_body(name: str, body: str) -> RecordDef:
+    fields: list[Field] = []
+    for raw_entry in body.split(";"):
+        entry = raw_entry.strip()
+        if not entry:
+            continue
+        if entry.startswith("inherit "):
+            raise ValueError(
+                f"ATD record '{name}': 'inherit' is not supported by gen_tui_graphql_query.py"
+            )
+        if ":" not in entry:
+            raise ValueError(f"ATD record '{name}': malformed field {entry!r}")
+        lhs, rhs = entry.split(":", 1)
+        lhs = lhs.strip().lstrip("?~")
+        ocaml_name = ANNOT_RE.sub(" ", lhs).strip().split()[0]
+        wire_name = extract_json_name(lhs, ocaml_name)
+        base_type = unwrap_base_type(rhs)
+        fields.append(Field(ocaml_name=ocaml_name, wire_name=wire_name, base_type=base_type))
+    if not fields:
+        raise ValueError(f"ATD record '{name}' has no fields")
+    return RecordDef(name=name, fields=tuple(fields))
+
+
+def parse_sum_body(name: str, body: str) -> SumDef:
+    variants: list[Variant] = []
+    for raw_arm in body.split("|"):
+        arm = raw_arm.strip()
+        if not arm:
+            continue
+        of_match = re.search(r"\bof\b", arm)
+        if of_match:
+            lhs = arm[: of_match.start()].strip()
+            rhs = arm[of_match.end() :].strip()
+            payload_type: str | None = unwrap_base_type(rhs)
+        else:
+            lhs = arm
+            payload_type = None
+        ocaml_name = ANNOT_RE.sub(" ", lhs).strip().split()[0]
+        wire_name = extract_json_name(lhs, ocaml_name)
+        variants.append(Variant(ocaml_name=ocaml_name, wire_name=wire_name, payload_type=payload_type))
+    if not variants:
+        raise ValueError(f"ATD sum type '{name}' has no variants")
+    return SumDef(name=name, variants=tuple(variants))
+
+
+def parse_atd(source: str) -> dict[str, RecordDef | SumDef]:
+    text = strip_atd_comments(source)
+    defs: dict[str, RecordDef | SumDef] = {}
+    pos = 0
+    n = len(text)
+    while pos < n:
+        m = TYPE_HEAD_RE.search(text, pos)
+        if not m:
+            break
+        name = m.group(1)
+        opener = m.group(2)
+        closer = "}" if opener == "{" else "]"
+        start = m.end()
+        depth = 1
+        i = start
+        in_string = False
+        while i < n and depth > 0:
+            ch = text[i]
+            if in_string:
+                if ch == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if ch == '"':
+                    in_string = False
+            else:
+                if ch == '"':
+                    in_string = True
+                elif ch == opener:
+                    depth += 1
+                elif ch == closer:
+                    depth -= 1
+            i += 1
+        if depth != 0:
+            raise ValueError(f"Unterminated definition for type '{name}'")
+        body = text[start : i - 1]
+        if name in defs:
+            raise ValueError(f"Duplicate ATD type '{name}'")
+        defs[name] = (
+            parse_record_body(name, body)
+            if opener == "{"
+            else parse_sum_body(name, body)
+        )
+        pos = i
+    return defs
+
+
+def render_selection(
+    defs: dict[str, RecordDef | SumDef],
+    type_name: str,
+    indent: int,
+    stack: tuple[str, ...],
+) -> list[str]:
+    if type_name in stack:
+        raise ValueError(f"Cyclic ATD type reference: {' -> '.join(stack + (type_name,))}")
+    tdef = defs.get(type_name)
+    if tdef is None:
+        raise ValueError(f"Unknown ATD type '{type_name}'")
+    pad = "  " * indent
+    lines: list[str] = []
+    next_stack = stack + (type_name,)
+    if isinstance(tdef, RecordDef):
+        for field in tdef.fields:
+            if field.base_type in SCALARS:
+                lines.append(f"{pad}{field.wire_name}")
+            else:
+                child = defs.get(field.base_type)
+                if child is None:
+                    raise ValueError(
+                        f"Unknown ATD type '{field.base_type}' on field '{type_name}.{field.ocaml_name}'"
+                    )
+                if isinstance(child, SumDef) and not child.is_union:
+                    lines.append(f"{pad}{field.wire_name}")
+                else:
+                    lines.append(f"{pad}{field.wire_name} {{")
+                    lines.extend(render_selection(defs, field.base_type, indent + 1, next_stack))
+                    lines.append(f"{pad}}}")
+    else:
+        if not tdef.is_union:
+            raise ValueError(f"Cannot render selection set for enum '{type_name}'")
+        lines.append(f"{pad}__typename")
+        for variant in tdef.variants:
+            assert variant.payload_type is not None
+            lines.append(f"{pad}... on {variant.wire_name} {{")
+            lines.extend(render_selection(defs, variant.payload_type, indent + 1, next_stack))
+            lines.append(f"{pad}}}")
+    return lines
+
+
+def compact_graphql(query: str) -> str:
+    collapsed = re.sub(r"\s+", " ", query).strip()
+    return re.sub(r"\s*([{}():,])\s*", r"\1", collapsed)
+
+
+def ocaml_string_literal(value: str) -> str:
+    escaped = (
+        value.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\n", "\\n")
+    )
+    return f'"{escaped}"'
+
+
+def generate_modules(atd_path: pathlib.Path) -> tuple[str, str]:
+    defs = parse_atd(atd_path.read_text(encoding="utf-8"))
+    if ROOT_TYPE not in defs or not isinstance(defs[ROOT_TYPE], RecordDef):
+        raise ValueError(f"Expected record type '{ROOT_TYPE}' in {atd_path}")
+    body_lines = render_selection(defs, ROOT_TYPE, indent=1, stack=())
+    query = f"query {OPERATION_NAME} {{\n" + "\n".join(body_lines) + "\n}\n"
+    compact = compact_graphql(query)
+    get_path = "/graphql?query=" + urllib.parse.quote(compact, safe="")
+
+    header = (
+        "(* Generated by scripts/gen_tui_graphql_query.py from\n"
+        "   lib/masc_tui/protocol/planning_graphql.atd — do not edit by hand.\n"
+        "   Regenerate with: python3 scripts/gen_tui_graphql_query.py *)\n\n"
+    )
+    mli = (
+        header
+        + "val operation_name : string\n"
+        + "(** GraphQL operation name for TUI planning reads. *)\n\n"
+        + "val query : string\n"
+        + "(** Formatted GraphQL query derived from [planning_graphql.atd]. *)\n\n"
+        + "val compact_query : string\n"
+        + "(** Single-line whitespace-compacted query used on [GET /graphql]. *)\n\n"
+        + "val get_path : string\n"
+        + "(** Percent-encoded [GET /graphql?query=...] path for ETag/304 revalidation. *)\n"
+    )
+    ml = (
+        header
+        + f"let operation_name = {ocaml_string_literal(OPERATION_NAME)}\n\n"
+        + f"let query =\n  {ocaml_string_literal(query)}\n\n"
+        + f"let compact_query =\n  {ocaml_string_literal(compact)}\n\n"
+        + f"let get_path =\n  {ocaml_string_literal(get_path)}\n"
+    )
+    return mli, ml
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--atd", type=pathlib.Path, default=DEFAULT_ATD)
+    parser.add_argument("--mli", type=pathlib.Path, default=DEFAULT_MLI)
+    parser.add_argument("--ml", type=pathlib.Path, default=DEFAULT_ML)
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Verify committed .mli/.ml match planning_graphql.atd without writing.",
+    )
+    args = parser.parse_args(argv)
+
+    mli, ml = generate_modules(args.atd)
+    if args.check:
+        mismatches: list[str] = []
+        for path, expected in ((args.mli, mli), (args.ml, ml)):
+            if not path.exists() or path.read_text(encoding="utf-8") != expected:
+                mismatches.append(str(path))
+        if mismatches:
+            print(
+                "TUI GraphQL query artifacts are out of date: " + ", ".join(mismatches),
+                file=sys.stderr,
+            )
+            print(
+                "Run: python3 scripts/gen_tui_graphql_query.py",
+                file=sys.stderr,
+            )
+            return 1
+        print(f"OK: {args.mli.name} and {args.ml.name} match {args.atd.name}")
+        return 0
+
+    args.mli.write_text(mli, encoding="utf-8")
+    args.ml.write_text(ml, encoding="utf-8")
+    print(f"Wrote {args.mli.name} and {args.ml.name} from {args.atd.name}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

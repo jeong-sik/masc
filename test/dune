@@ -3408,6 +3408,12 @@
  (libraries masc_test_deps masc.goal_measure graphql_parser))
 
 (test
+ (name test_tui_graphql_planning)
+ (modules test_tui_graphql_planning)
+ (deps %{workspace_root}/lib/masc_tui/protocol/planning_graphql.atd)
+ (libraries masc_test_deps masc.goal_measure masc_tui_core masc_tui_protocol yojson))
+
+(test
  (name test_misc_coverage)
  (modules test_misc_coverage)
  (libraries masc_test_deps))

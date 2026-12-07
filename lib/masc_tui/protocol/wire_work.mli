@@ -6,7 +6,6 @@ open Masc_tui_core
 
 val planning_path : string
 val execution_tasks_path : string
-val goals_path : string
 val goal_confirmation_path : string
 val goal_confirmation_get_path : goal_id:string -> string
 val task_link_goal_path : task_id:string -> string
@@ -124,12 +123,6 @@ type goal_confirmation_proof = {
 
 val goal_phase_to_string : goal_phase -> string
 val goal_action_to_string : goal_action -> string
-val decode_goal_phase : Yojson.Safe.t -> (goal_phase, string) result
-(** Decode [phase] + [resume_phase] from a Goal object. Strictly rejects any
-    object carrying a legacy [status] field. *)
-
-val decode_goal :
-  observed_at:Clock.Mono.t -> Yojson.Safe.t -> (goal, string) result
 
 val encode_goal_transition :
   goal_id:string ->
@@ -304,14 +297,16 @@ val encode_task_link_goal :
   goal_id:string -> expected_workspace:expected_workspace -> Yojson.Safe.t
 (** Strict 2-field allowlist body for [POST /api/v1/tasks/:task_id/link-goal]. *)
 
-val decode_planning_snapshot :
-  observed_at:Clock.Mono.t -> Yojson.Safe.t -> (planning_snapshot, string) result
-
-val decode_planning_backlog_counts :
-  Yojson.Safe.t -> (task_backlog_counts option, string) result
-(** Extract aggregate [task_backlog] counts summary from
-    [GET /api/v1/dashboard/planning] (used to populate Pulse completed/active
-    counts on servers omitting [counts.tasks_done_24h]). *)
+val decode_planning_graphql :
+  observed_at:Clock.Mono.t ->
+  Yojson.Safe.t ->
+  (planning_snapshot * task_backlog_counts, string) result
+(** Decode a [GET /graphql?query=...] response for {!Planning_graphql_query.query}
+    via {!Planning_graphql_normalize} and the [atdgen] reader generated from
+    [planning_graphql.atd]. Returns the snapshot (with [tasks = []] and
+    [linked_task_count = Observed.Unreported], enriched from execution tasks)
+    alongside aggregate [taskBacklog] counts, or an explicit error on GraphQL
+    errors or [GoalStoreUnavailable]. *)
 
 val decode_execution_tasks : Yojson.Safe.t -> (task list, string) result
 (** Decode the [tasks] array from the execution planning view. *)

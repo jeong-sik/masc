@@ -2680,8 +2680,9 @@ let test_planning_retains_completed_tasks_across_refresh () =
       incr planning_calls;
       let id = Printf.sprintf "g-%d" !planning_calls in
       200, Yojson.Safe.from_string
-        (Printf.sprintf {|{"goals":[{"id":"%s","title":"Goal","phase":"executing",
-          "priority":1,"measure":"One task","procedure":"Read the task"}]}|} id)
+        (Printf.sprintf
+           {|{"data":{"planning":{"__typename":"PlanningSnapshot","goals":[{"goalId":"%s","criterionRevision":"rev-1","title":"Goal","measure":{"__typename":"GoalDoneWhenMeasure","condition":"One task"},"procedure":"Read the task","dueDate":null,"priority":1,"phase":{"kind":"EXECUTING","resumePhase":null},"lastReviewNote":null,"lastReviewAt":null,"createdAt":"2026-11-20T00:00:00Z","updatedAt":"2026-11-20T00:00:00Z","criterionReview":{"state":"UNCHECKED","reason":null,"detail":null}}],"taskBacklog":{"todo":1,"claimed":0,"inProgress":0,"awaitingVerification":0,"done":0,"cancelled":0}}}}|}
+           id)
     end
     else if String.equal path W.execution_tasks_path then begin
       incr execution_calls;

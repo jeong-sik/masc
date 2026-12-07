@@ -98,16 +98,56 @@ type live_ego = { command : string; space : admission option }
   binding 은 `space = { name, profile }` 이다. host 에서 도는 명령은 운영자가 설치한 그대로이고, Keeper 가 주는 것은 이름과 Profile 뿐이다.
 - 그래서 Keeper 에게 host 프로세스 설치를 붙이는 권한을 주지 않는다. `authorize_execution` 은 바꾸지 않는다.
   넓어지는 것은 Keeper 가 닿는 로그인 Profile 이고, 이는 결정 4 다.
-- 같은 이름의 Space 를 이미 worker 가 맡고 있으면 그 연결을 답한다. worker 를 하나 더 띄우지 않는다.
-  같은 이름을 user 소유 Space 가 쥐고 있으면 거절한다. claim 하지 않는다.
 - masc 는 Space 목록을 저장하지 않는다. Space 의 존재와 소유는 ego 가 가진다.
   Keeper 가 연 Space 는 `finish_space` 로 닫는다. 닫지 않은 Space 는 ego 에 남고, 같은 이름으로 `open_space` 하면 이어 연다.
 
+이 절에서 "Space"는 두 가지를 가리킨다. 섞어 쓰지 않는다.
+
+| 말 | 누가 가진 것 | 식별자 | 서버를 다시 시작하면 |
+|---|---|---|---|
+| ego Space | ego | 번호(`id`)와 이름 | ego 에 그대로 남는다 |
+| 설치(와 그 연결) | masc runtime | 설치 `instance_id`, 연결 `clientId` | Keeper 가 연 것은 다시 뜬다고 기대하지 않는다 |
+
+**같은 이름이 두 번 오면**
+
+- 중복을 가르는 키는 Space 이름이다. ego 가 이미 있는 Space 를 이름으로 찾고 Profile 은 보지 않기 때문이다(E8).
+- `open_space` 는 runtime 의 Attach 와 Detach 가 잡는 잠금 안에서 "이 이름을 선언한 설치가 있는지 찾고, 없으면 붙인다"를 한 번에 한다.
+  잠금은 worker 가 뜨기를 기다리기 전에 놓는다. 예약 표는 없다. 그래서 따로 풀 것도 없다.
+- 두 호출이 같은 이름으로 동시에 오면 둘째는 첫째가 붙인 설치를 찾아 같은 시작을 기다린다.
+  둘 다 같은 `clientId` 를 받고, 둘째의 답에는 `alreadyOpen: true` 가 붙는다.
+- 같은 이름을 다른 Profile 로 부르면 붙이기 전에 거절한다. Space 는 만든 Profile 에 남는다(E8).
+- 번호로 선언한 설치(`agent_space_id`, `operator_space_id`)는 runtime 이 그 이름을 모른다.
+  그 Space 를 이름으로 열면 연결 둘이 같은 Space 번호를 올린다. host 가 이를 보고 새로 붙인 설치를 뗀 뒤 거절한다.
+
+**닫은 이름을 다시 열면**
+
+- `finish_space` 로 닫은 Space 의 설치는 연결 없이 남는다. worker 가 Space 를 스스로 다시 만들지 않는다.
+- 같은 이름으로 `open_space` 를 부르면 host 가 "이 이름을 선언했는데 연결이 없는 설치"를 보고 runtime 에 한 번 갈아 달라고 한다.
+  선언 없는 설치는 떼고 새 설치로 연다. 선언이 있는 설치는 떼지 않고, 그 worker 가 다시 여는 길(`take_over`, lane=live)을 답한다.
+
+**열지 못하면**
+
+- worker 는 Space 를 연 뒤에야 준비됐다고 답한다. 운영자가 만든 Space 가 그 이름을 쥐고 있거나,
+  그 이름의 Space 가 다른 Profile 에 있거나, 없는 Profile id 면 worker 가 끝난다. claim 하지 않는다.
+- 그러면 붙인 설치를 떼고 나서 오류를 답한다. 그 시작을 같이 기다리던 호출도 오류를 받는다.
+- 뜬 뒤에 실패한 설치도 그때 뗀다. Keeper 가 연 설치는 선언이 없어서 설정 적용이 바꿔 주지 않는다.
+  실패한 채 남으면 "누가 제어하는지 모르는 ego 설치"로 세어져서 다른 설치의 ego 명령까지 거절된다.
+- 실패 응답은 셋으로 가른다. 요청 거절과 "붙이지 못함"은 아무것도 시작하지 않았다.
+  "시작했지만 쓰지 못함"은 ego 에 Space 가 생겼을 수 있어서 결과를 모른다고 답한다.
+
+**서버를 다시 시작하면**
+
+- Keeper 는 같은 이름으로 `open_space` 를 다시 부른다. 설치가 떠 있으면 그 연결을, 없으면 ego 에 남은 Space 를 이어 연 새 연결을 받는다.
+  `clientId` 는 바뀔 수 있다.
+
 ### 4.4 Keeper 가 판단할 재료
 
-- 연결 목록(`BrowserTabs` 의 `mode=connections`)에 ego 의 Profile 목록과 Space 목록을 싣는다.
+- Keeper 가 ego 의 Profile 목록과 Space 목록을 읽는 요청을 하나 더한다.
   Profile 은 `id` 와 이름, Space 는 `id`, 이름, `profileId`, `ownership` 이다. 연결되지 않은 Space 도 보인다.
   Keeper 는 운영자가 붙인 Space 이름과 그 Profile 을 보고 어느 Profile 에 열지 판단한다.
+- 이 목록을 연결 목록(`BrowserTabs` 의 `mode=connections`)에 싣지 않는다. 연결 목록은 worker 가 기억한 상태를 읽고 ego 를 부르지 않는다.
+  Profile 과 Space 목록은 ego SDK 를 불러야 나오고, worker 마다 같은 답을 낸다. 그래서 물을 때 worker 하나가 한 번 읽는다.
+  운영자가 Space 를 쥐고 있어도 읽힌다. 읽기만 하고 Space 를 건드리지 않는다(`space_status` 와 같다).
 - 운영자가 Space 를 쥐고 있을 때의 거절 문구가 나갈 길 둘을 말한다. 운영자를 기다리거나, 자기 Space 를 열어 계속한다.
 - `skills/browser-lanes` 와 `addons/browser/ego/skills/browser-ego` 에 같은 내용을 적는다.
 - 코드는 문자열을 비교해 Space 를 고르지 않는다. 고르는 것은 Keeper 다.
@@ -141,8 +181,9 @@ native stack 으로 올린다. PR 하나는 출력 20k token 이하다.
 |---|---|
 | 0 | 이 RFC 와 실측 기록(E1~E9, U1~U2) |
 | 1 | 선언 타입, 설정, CLI, peer 의 열기 규칙. `default_space` 삭제 |
-| 2 | `open_space`, 연결 목록의 Profile 과 Space, 운영자가 쥔 Space 의 거절 문구, 스킬 문서 |
-| 3 | 못 연 운영자 Space 가 여럿일 때 `take_over` 가 되찾을 Space 를 번호로 받는다 |
+| 2 | `open_space`, 운영자가 쥔 Space 의 거절 문구, 스킬 문서 |
+| 3 | Profile 과 Space 목록 읽기 |
+| 4 | 못 연 운영자 Space 가 여럿일 때 `take_over` 가 되찾을 Space 를 번호로 받는다. `operator_space_id` 선언이 둘 이상일 때만 생기는 일이라, 그런 구성이 생기면 한다 |
 
 운영 `runtime.toml` 의 `space = "..."` 는 새 빌드가 거절한다. PR 1 이 병합되면 운영자가 백업한 뒤 `[browser.live.ego.space]` 표로 바꾼다.
 
@@ -150,7 +191,12 @@ PR 1 을 설치한 뒤 실제 ego 로 worker 둘 이상을 동시에 돌려 본�
 
 ## 7. 열린 질문
 
-- 수동으로 붙인 설치가 서버를 다시 시작한 뒤 다시 뜨는지 읽지 않았다. 뜨지 않으면 Keeper 가 같은 이름으로 다시 연다.
+- 선언 없이 붙인 설치가 서버를 다시 시작한 뒤 다시 뜨는지 읽지 않았다. 어느 쪽이든 Keeper 는 같은 이름으로 다시 연다(§4.3).
+- Keeper 가 연 worker 가 뜨는 동안에는 다른 설치의 ego 명령도 잠깐 거절된다. "뜨는 중인 ego 설치가 있으면 누가 제어하는지 모른다"는 기존 규칙이다.
+  실제로 얼마나 걸리는지 PR 2 를 설치한 뒤 잰다.
+- worker 가 Space 를 열지 못한 이유는 서버 로그에만 남는다. Keeper 가 받는 문구는 열리지 않는 세 경우를 나열한다.
+- 없는 Profile id 로 열 때 ego 에 Space 가 남는지 재지 않았다.
+- 닫은 Space 의 worker 는 같은 이름을 다시 열거나 운영자가 뗄 때까지 연결 없이 떠 있다. 닫을 때 바로 뗄지는 worker 가 얼마나 쌓이는지 보고 정한다.
 - ego 가 worker 몇 개까지 버티는지 모른다. `nodejs` 프로세스 셋까지 돌려 봤다(E6).
 - Keeper 가 `open_space` 로 운영자 Space 를 claim 하게 할지. 지금은 운영자가 `operator_space_id` 로 선언한 Space 만 claim 한다.
   같은 Profile 에 자기 Space 를 열면 로그인은 이미 쓴다(E5). claim 은 운영자가 쓰던 탭의 소유를 가져온다.

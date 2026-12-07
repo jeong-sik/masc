@@ -381,6 +381,13 @@ export type InputChange =
   | { readonly kind: 'replace_record'; readonly sourceId: string; readonly record: RecordSpec; readonly shown: string }
   | { readonly kind: 'remove_record'; readonly sourceId: string; readonly shown: string }
 
+/** Root-table key edits handled by `Lane_addon_binding_edit` without requiring `[binding]` array forms. */
+export type RootFieldChange =
+  | { readonly kind: 'set_enabled'; readonly enabled: boolean }
+  | { readonly kind: 'set_run_id'; readonly runId: string }
+
+export type DeclarationEditChange = InputChange | RootFieldChange
+
 export const isRecordChange = (change: InputChange): boolean =>
   change.kind === 'add_record' || change.kind === 'replace_record' || change.kind === 'remove_record'
 
@@ -434,7 +441,13 @@ function sourceFields(spec: SourceSpec): Record<string, string | number> {
   }
 }
 
-export function changeBody(change: InputChange): Record<string, unknown> {
+export function changeBody(change: DeclarationEditChange): Record<string, unknown> {
+  if (change.kind === 'set_enabled') {
+    return { kind: 'set_enabled', enabled: change.enabled }
+  }
+  if (change.kind === 'set_run_id') {
+    return { kind: 'set_run_id', run_id: change.runId }
+  }
   if (change.kind === 'remove_source' || change.kind === 'remove_record') {
     return { kind: change.kind, source_id: change.sourceId }
   }
@@ -455,7 +468,7 @@ export interface EditRefusal {
 }
 
 /** The declaration text with the change applied. The server reads no file for this and writes none. */
-export async function requestEditedText(sourceText: string, change: InputChange): Promise<Result<string, EditRefusal>> {
+export async function requestEditedText(sourceText: string, change: DeclarationEditChange): Promise<Result<string, EditRefusal>> {
   const res = await apiMutate<string>('POST', DECLARATION_EDIT_PATH, { source_text: sourceText, change: changeBody(change) }, {
     decode: (raw) => expectRequiredStringField(expectWireRecord(raw, `POST ${DECLARATION_EDIT_PATH}`), 'source_text', `POST ${DECLARATION_EDIT_PATH}`),
   })

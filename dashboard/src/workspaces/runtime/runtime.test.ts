@@ -2053,7 +2053,7 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/lane-addons/declaration')) return jsonResponse({
         file_name: 'documents.toml', source_path: '/cfg/lane-addons/documents.toml', source_text: server.declaration.text,
         source_revision: server.declaration.revision, desired_revision: null, validation: { valid: true, messages: [] },
-        run_id: null, binding: null,
+        enabled: true, run_id: /^run_id = "([^"]+)"$/m.exec(server.declaration.text)?.[1] ?? null, binding: null,
       })
       if (url === '/api/v1/lane-addons') return jsonResponse({
         configuration: {
@@ -2202,10 +2202,17 @@ describe('workspaces/runtime', () => {
       for (const char of text) sum = (sum * 31 + char.charCodeAt(0)) >>> 0
       return sum.toString(16).padStart(8, '0').repeat(8)
     }
-    const documentOf = (path: string, text: string) => ({
-      file_name: path.slice(path.lastIndexOf('/') + 1), source_path: path, source_text: text, source_revision: revisionOf(text),
-      desired_revision: 'rev', validation: { valid: true, messages: [] }, run_id: null, binding: null,
-    })
+    const documentOf = (path: string, text: string) => {
+      const enabledMatch = /^(?:enabled|"enabled") = (true|false)$/m.exec(text)
+      const runMatch = /^(?:run_id|"run_id") = "([^"]+)"$/m.exec(text)
+      return {
+        file_name: path.slice(path.lastIndexOf('/') + 1), source_path: path, source_text: text, source_revision: revisionOf(text),
+        desired_revision: 'rev', validation: { valid: true, messages: [] },
+        enabled: enabledMatch === null ? true : enabledMatch[1] === 'true',
+        run_id: runMatch === null ? null : runMatch[1],
+        binding: null,
+      }
+    }
     const server = {
       text: initialText,
       applied: initialText,
@@ -2227,6 +2234,29 @@ describe('workspaces/runtime', () => {
     const saves: Record<string, unknown>[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (url === '/api/v1/lane-addons/declaration/edit') {
+        const body = JSON.parse(String(init?.body)) as { source_text: string; change: { kind: string; enabled?: boolean; run_id?: string } }
+        if (body.change.kind === 'set_enabled') {
+          if (/^"enabled" =/m.test(body.source_text)) {
+            return jsonResponse({ error: 'enabled is written in a form the line editor does not change', code: 'uneditable_form' }, 422)
+          }
+          const flag = String(body.change.enabled === true)
+          const next = /^enabled = (true|false)$/m.test(body.source_text)
+            ? body.source_text.replace(/^enabled = (true|false)$/m, `enabled = ${flag}`)
+            : body.change.enabled === true ? body.source_text : `enabled = false\n${body.source_text}`
+          return jsonResponse({ source_text: next })
+        }
+        if (body.change.kind === 'set_run_id') {
+          if (typeof body.change.run_id !== 'string' || body.change.run_id.trim() === '') {
+            return jsonResponse({ error: 'run_id requires a non-blank string', code: 'invalid_request' }, 400)
+          }
+          if (!/^run_id = "[^"]+"$/m.test(body.source_text)) {
+            return jsonResponse({ error: 'run_id is written in a form the line editor does not change', code: 'uneditable_form' }, 422)
+          }
+          return jsonResponse({ source_text: body.source_text.replace(/^run_id = "[^"]+"$/m, `run_id = ${JSON.stringify(body.change.run_id)}`) })
+        }
+        return jsonResponse({ error: 'unsupported edit', code: 'invalid_request' }, 400)
+      }
       if (url.startsWith('/api/v1/lane-addons/declaration')) {
         if (init?.method !== 'POST') {
           reads.push(url)
@@ -2442,7 +2472,7 @@ describe('workspaces/runtime', () => {
     const file = (id: string, run: string, revision: string) => ({
       file_name: `${id}.toml`, source_path: path(id), source_text: `id = "${id}"\nrun_id = "${run}"\n`,
       source_revision: revision, desired_revision: null, validation: { valid: true, messages: [] },
-      run_id: run, binding: { sources: [] },
+      enabled: id !== 'source', run_id: run, binding: { sources: [] },
     })
     let releaseReader = () => {}
     const readerHeld = new Promise<void>((resolve) => { releaseReader = resolve })
@@ -2653,7 +2683,7 @@ describe('workspaces/runtime', () => {
       return {
         file_name: 'consumer.toml', source_path: path('consumer'), source_text: text, source_revision: revisionOf(text),
         desired_revision: sources === undefined ? null : 'rev-consumer', validation: { valid: sources !== undefined, messages: [] },
-        run_id: sources === undefined ? null : server.runId, binding: sources === undefined ? null : { sources },
+        enabled: sources === undefined ? null : true, run_id: sources === undefined ? null : server.runId, binding: sources === undefined ? null : { sources },
       }
     }
     const workerOf = (id: string, sources: readonly Source[], outputs: Record<string, unknown>) => ({

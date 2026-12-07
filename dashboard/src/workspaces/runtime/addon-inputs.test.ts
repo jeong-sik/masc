@@ -667,6 +667,7 @@ describe('AddonDeclarationCard (binding.records CAS & runId independence)', () =
       file_name: 'consumer.toml',
       source_path: `${dir}/consumer.toml`,
       source_revision: `rev-${runId}-${JSON.stringify(records)}`,
+      enabled: true,
       run_id: runId,
       binding: { sources: [], records },
       source_text: `id = "consumer"\nrun_id = "${runId}"\nenabled = true\n[binding]\nsources = []\n`,
@@ -741,5 +742,108 @@ describe('AddonDeclarationCard (binding.records CAS & runId independence)', () =
     await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="addon-record-submit"]')!.click() })
     await vi.waitFor(() => expect(saveCalls).toHaveLength(2))
     expect(editCalls.at(-1)).toEqual({ kind: 'add_record', source_id: 'board', fields: { kind: 'board', visibilities: ['public'] } })
+  })
+
+  it('encodes and routes set_enabled and set_run_id through POST /declaration/edit with 422 and non-422 handling', async () => {
+    expect(changeBody({ kind: 'set_enabled', enabled: false })).toEqual({ kind: 'set_enabled', enabled: false })
+    expect(changeBody({ kind: 'set_enabled', enabled: true })).toEqual({ kind: 'set_enabled', enabled: true })
+    expect(changeBody({ kind: 'set_run_id', runId: 'study' })).toEqual({ kind: 'set_run_id', run_id: 'study' })
+
+    let enabled = true
+    let runId = 'run-a'
+    let mode: 'ok' | 'uneditable' | 'bad_request' = 'ok'
+    const editCalls: unknown[] = []
+    const saveCalls: unknown[] = []
+    const doc = () => ({
+      file_name: 'consumer.toml',
+      source_path: `${dir}/consumer.toml`,
+      source_revision: `rev-${enabled}-${runId}`,
+      enabled,
+      run_id: runId,
+      binding: { sources: [] },
+      source_text: `id = "consumer"\nenabled = ${enabled}\nrun_id = "${runId}"\n[binding]\nsources = []\n`,
+      validation: { messages: [] },
+    })
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons/declaration?')) return jsonRes(doc())
+      if (url === '/api/v1/lane-addons/declaration/edit') {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as { source_text: string; change: Record<string, unknown> }
+        editCalls.push(parsed.change)
+        if (mode === 'uneditable') {
+          return jsonRes({ error: 'key written in uneditable form', code: 'uneditable_form' }, 422)
+        }
+        if (mode === 'bad_request') {
+          return jsonRes({ error: 'run_id is blank', code: 'invalid_request' }, 400)
+        }
+        if (parsed.change.kind === 'set_enabled') {
+          return jsonRes({ source_text: parsed.source_text.replace(/enabled = (true|false)/, `enabled = ${String(parsed.change.enabled)}`) })
+        }
+        return jsonRes({ source_text: parsed.source_text.replace(/run_id = "[^"]+"/, `run_id = ${JSON.stringify(parsed.change.run_id)}`) })
+      }
+      if (url === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as { source_text: string }
+        saveCalls.push(body)
+        enabled = !body.source_text.includes('enabled = false')
+        runId = /run_id = "([^"]+)"/.exec(body.source_text)?.[1] ?? runId
+        return jsonRes({ document: doc(), write: { state: 'saved', durability: 'durable' } })
+      }
+      return jsonRes({})
+    }) as typeof fetch
+
+    const { container } = render(html`
+      <${AddonDeclarationCard}
+        sourcePath=${`${dir}/consumer.toml`}
+        enabled=${true}
+        listedRevision="rev-0"
+        lateSaves=${0}
+        run=${{
+          applied: 'run-a',
+          known: ['run-a', 'study'],
+          moveOf: () => ({ joins: [], restarts: false, inputsLost: [], inputsGained: [], readersLost: [], readersGained: [], unknown: [] }),
+          onRead: () => {},
+          subscribers: [],
+        }}
+        inputs=${{ workerBinding: { sources: [] }, candidatesOf: () => [] }}
+        onSaved=${() => {}}
+      />
+    `)
+
+    const powerBtn = () => container.querySelector<HTMLButtonElement>('[data-testid="addon-declaration-power"]')!
+    const runInput = () => container.querySelector<HTMLInputElement>('input[aria-label="옮길 묶음"]')!
+    const moveBtn = () => container.querySelector<HTMLButtonElement>('[data-testid="addon-declaration-move"]')!
+
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-declaration-run"]')?.textContent).toContain('run-a'))
+
+    // Non-422 refusal shows error notice without opening raw TOML editor.
+    mode = 'bad_request'
+    await act(async () => { powerBtn().click() })
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('enabled 를 바꾸지 못했어요'))
+    expect(container.querySelector('textarea[aria-label="선언 TOML"]')).toBeNull()
+    expect(editCalls.at(-1)).toEqual({ kind: 'set_enabled', enabled: false })
+    expect(saveCalls).toHaveLength(0)
+
+    // 422 uneditable_form opens raw TOML editor for set_run_id and preserves runTarget.
+    mode = 'uneditable'
+    fireEvent.input(runInput(), { target: { value: 'study' } })
+    await act(async () => { moveBtn().click() })
+    await vi.waitFor(() => expect(container.querySelector('textarea[aria-label="선언 TOML"]')).not.toBeNull())
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('run_id 를 대신 바꾸지 못했어요')
+    expect(runInput().value).toBe('study')
+    expect(editCalls.at(-1)).toEqual({ kind: 'set_run_id', run_id: 'study' })
+    expect(saveCalls).toHaveLength(0)
+
+    // 200 edits succeed for both set_enabled and set_run_id.
+    fireEvent.click(Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent?.trim() === '닫기')!)
+    mode = 'ok'
+    await act(async () => { powerBtn().click() })
+    await vi.waitFor(() => expect(saveCalls).toHaveLength(1))
+    expect(powerBtn().textContent?.trim()).toBe('켜기')
+
+    await act(async () => { moveBtn().click() })
+    await vi.waitFor(() => expect(saveCalls).toHaveLength(2))
+    expect(runInput().value).toBe('')
+    expect(container.querySelector('[data-testid="addon-declaration-run"]')?.textContent).toContain('study')
   })
 })

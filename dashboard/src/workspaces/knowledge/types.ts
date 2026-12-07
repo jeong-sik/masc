@@ -4,7 +4,7 @@
  * Covers:
  * - Board: Signal-only classifier, Succession Chain folding, Zero-count emoji reaction collapse (`#29` V2).
  * - Librarian Wiki: V2Envelope types + sanitized Markdown (`marked` + `dompurify`) + CAS 409 diff helper (`diff`).
- * - Lean Artifacts: Strict HTML (`sandbox=""`) & Markdown types — ZERO Office/HWP/PDF/Yjs bloat.
+ * - Artifacts: Sandboxed HTML (`sandbox=""`), Markdown, and supported document previews.
  * - World Memory & Librarian: Handles both MVCC DB & legacy ledger shapes (`#36`), enforces `scope=world`
  *   on `/api/v1/memory/diff`, Memory Flow `uPlot` series builder, and all 5 Librarian Recovery Acts.
  */
@@ -327,7 +327,7 @@ export function decodeBoardPost(raw: unknown): BoardPostItem | null {
   const id = asNonEmptyString(raw.id)
   const author = asNonEmptyString(raw.author)
   if (!id || !author) return null
-  const body = asString(raw.body, asString(raw.content, ''))
+  const body = asString(raw.body, '')
   const title = asNonEmptyString(raw.title) ?? firstLineTitleFallback(body)
   const rawKind = asString(raw.post_kind, '').toLowerCase()
   const postKind =
@@ -404,7 +404,7 @@ export function decodeBoardComment(raw: unknown): BoardCommentItem | null {
   if (!id || !author) return null
   const votesUp = asFiniteNumber(raw.votes_up) ?? 0
   const votesDown = asFiniteNumber(raw.votes_down) ?? 0
-  const votes = asFiniteNumber(raw.votes) ?? asFiniteNumber(raw.score) ?? (votesUp - votesDown)
+  const votes = asFiniteNumber(raw.votes) ?? (votesUp - votesDown)
   const reactions: BoardReactionSummary[] = []
   if (Array.isArray(raw.reactions)) {
     for (const r of raw.reactions) {
@@ -429,7 +429,7 @@ export function decodeBoardComment(raw: unknown): BoardCommentItem | null {
     postId: asString(raw.post_id, ''),
     parentId: asNonEmptyString(raw.parent_id),
     author,
-    content: asString(raw.content, asString(raw.body, '')),
+    content: asString(raw.content, ''),
     createdAt,
     votes,
     currentVote: raw.current_vote === 'up' || raw.current_vote === 'down' ? raw.current_vote : null,
@@ -779,7 +779,7 @@ export interface WorldMvccSummary {
 }
 
 export interface WorldMemoryViewModel {
-  readonly sourceKind: 'world_memory_db' | 'legacy_ledger' | 'workspace_inventory_fallback'
+  readonly sourceKind: 'world_memory_db' | 'legacy_ledger'
   readonly ledgerState: 'available' | 'missing'
   readonly ledgerSha256: string | null
   readonly claimsCount: number
@@ -935,40 +935,6 @@ export function decodeWorldMemory(raw: unknown): Result<WorldMemoryViewModel, st
     writersErrorCount: asSafeInt(lw.error) ?? 0,
     writersWarnCount: asSafeInt(lw.warn) ?? 0,
     writers,
-  })
-}
-
-export function decodeWorkspaceInventoryFallback(raw: unknown): Result<WorldMemoryViewModel, string> {
-  if (!isRecord(raw)) return err('workspace-memory-inventory 응답이 객체가 아닙니다.')
-  const ledgerState = raw.status === 'available' ? 'available' : raw.status === 'missing' ? 'missing' : null
-  if (!ledgerState) return err(`알 수 없는 workspace-memory-inventory status: ${String(raw.status)}`)
-  const oa = isRecord(raw.ordinary_absence) ? raw.ordinary_absence : {}
-  const br = isRecord(raw.briefing) ? raw.briefing : {}
-  const bp = isRecord(br.building) ? br.building : null
-  return ok({
-    sourceKind: 'workspace_inventory_fallback',
-    ledgerState,
-    ledgerSha256: asNonEmptyString(raw.ledger_sha256),
-    claimsCount: asSafeInt(raw.claim_count) ?? 0,
-    factsCount: asSafeInt(oa.facts) ?? 0,
-    classifiedCount: null,
-    conflictsCount: asSafeInt(raw.conflict_count) ?? 0,
-    excludedCount: asSafeInt(raw.excluded_count) ?? 0,
-    worldMvcc: null,
-    claims: [],
-    activeConflicts: [],
-    briefing: {
-      status: asString(br.status, 'missing'),
-      text: null,
-      sourceIdsCount: asSafeInt(raw.claim_count) ?? 0,
-      error: null,
-      buildingTarget: bp ? asSafeInt(bp.target) : null,
-      buildingRemaining: bp ? asSafeInt(bp.remaining) : null,
-    },
-    writersMode: 'none_in_process',
-    writersErrorCount: 0,
-    writersWarnCount: 0,
-    writers: [],
   })
 }
 

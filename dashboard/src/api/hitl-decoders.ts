@@ -160,8 +160,8 @@ export function decodeKeeperAsksWire(raw: unknown): DecodedKeeperAsksResult {
   for (const row of raw.asks) {
     if (!isRecord(row)) continue
     if (!isOpenKeeperAskRow(row)) continue
-    const askId = asNonEmptyString(row.ask_id) ?? asNonEmptyString(row.id)
-    const keeper = asNonEmptyString(row.keeper) ?? asNonEmptyString(row.keeper_name)
+    const askId = asNonEmptyString(row.ask_id)
+    const keeper = asNonEmptyString(row.keeper)
     if (!askId || !keeper) continue
 
     const rawQuestions = Array.isArray(row.questions) ? row.questions : []
@@ -169,7 +169,7 @@ export function decodeKeeperAsksWire(raw: unknown): DecodedKeeperAsksResult {
     let fallbackQuestionPrompt: string | null = null
     for (const q of rawQuestions) {
       if (!isRecord(q)) continue
-      const qPrompt = asNonEmptyString(q.prompt) ?? asNonEmptyString(q.question) ?? asNonEmptyString(q.text)
+      const qPrompt = asNonEmptyString(q.prompt)
       if (!fallbackQuestionPrompt && qPrompt) fallbackQuestionPrompt = qPrompt
       const qid = asNonEmptyString(q.question_id)
       const prompt = asNonEmptyString(q.prompt)
@@ -197,7 +197,7 @@ export function decodeKeeperAsksWire(raw: unknown): DecodedKeeperAsksResult {
       })
     }
 
-    const askedAt = asFiniteNumber(row.asked_at) ?? asFiniteNumber(row.created_at)
+    const askedAt = asFiniteNumber(row.asked_at)
     const revision =
       asNonEmptyString(row.revision)
       ?? (typeof row.revision === 'number' && Number.isFinite(row.revision)
@@ -206,7 +206,6 @@ export function decodeKeeperAsksWire(raw: unknown): DecodedKeeperAsksResult {
     const promptSummary =
       asNonEmptyString(row.summary)
       ?? asNonEmptyString(row.title)
-      ?? asNonEmptyString(row.question)
       ?? asNonEmptyString(row.prompt)
       ?? questions[0]?.prompt
       ?? fallbackQuestionPrompt

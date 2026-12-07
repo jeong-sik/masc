@@ -1453,7 +1453,7 @@ describe('PulseWorkspace DOM Integration', () => {
         question: 'Run the step?', asked_at: nowSec - 20, timeout_sec: 300,
       }],
       // Older than the Goal's last change: between the held calls and the Goal.
-      asks: [{ ask_id: 'ask-1', keeper: 'sample-keeper', question: 'Which branch?', created_at: nowSec - 5400 }],
+      asks: [{ ask_id: 'ask-1', keeper: 'sample-keeper', asked_at: nowSec - 5400, questions: [{ question_id: 'q1', prompt: 'Which branch?' }] }],
     }))
     const onNavigate = vi.fn()
     const view = render(

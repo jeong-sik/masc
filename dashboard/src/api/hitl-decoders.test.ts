@@ -141,7 +141,7 @@ describe('Shared HITL wire decoders (SSOT)', () => {
       parseGateQueuePayload({ approval_queue: [{ id: 'g1', keeper_name: 'k', tool_name: 'bash', sequence: 2 }] }, 'default')[0]?.requestedAt,
     ).toBeNull()
 
-    expect(decodeKeeperAsksWire({ asks: [{ ask_id: 'a1', keeper: 'k1', question: 'ok?' }, { ask_id: 'a2' }] })).toMatchObject({
+    expect(decodeKeeperAsksWire({ asks: [{ ask_id: 'a1', keeper: 'k1', questions: [{ question_id: 'q1', prompt: 'ok?' }] }, { ask_id: 'a2' }] })).toMatchObject({
       ok: true,
       asks: [{ askId: 'a1', keeper: 'k1', promptSummary: 'ok?' }],
     })

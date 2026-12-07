@@ -7,7 +7,7 @@ import { html } from '../../lib/html'
 import { useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { formatTimeHms } from '../../lib/format-time'
 import { DECLARATION_STATE_LABEL } from './addon-configuration'
-import { effectsOf, modulesOf, type Rack, type RackCable, type RackContribution, type RackEffect, type RackLamp, type RackModule, type RackRecordKind, type RackSourceKind, type RackTrigger, type RackWiring } from './addon-rack'
+import { effectsOf, modulesOf, type Rack, type RackCable, type RackContribution, type RackEffect, type RackLamp, type RackModule, type RackRecordKind, type RackSourceKind, type RackTrigger, type RackVisibility, type RackWiring } from './addon-rack'
 import {
   reachesKeeper, subscribedKeepers, subscriptionState, type LaneSubscription, type SubscriptionPatch, type SubscriptionState,
 } from './addon-subscriptions'
@@ -110,7 +110,7 @@ const JOIN_LABEL: Readonly<Record<JoinState, string>> = {
   producer_ambiguous: '같은 이름으로 도는 worker 가 여럿이라 받지 못함',
 }
 const REFRESH_LABEL: Readonly<Record<RackWiring['refreshPolicy'], string>> = { every_hint: '신호가 올 때마다', source_changes: '소스가 바뀐 때만' }
-const VISIBILITY_LABEL: Readonly<Record<RackWiring['visibility']['kind'], string>> = { shared: '모두', operator: '운영자만', keeper: 'Keeper 하나만' }
+const VISIBILITY_LABEL: Readonly<Record<RackVisibility['kind'], string>> = { shared: '모두', operator: '운영자만', keeper: 'Keeper 하나만' }
 
 const TRIGGER_LABEL: Readonly<Record<RackTrigger, string>> = {
   keeper_tool: 'Keeper 도구가 끝나거나 Machine·Browser 가 바뀔 때마다',
@@ -144,6 +144,8 @@ function toolsLine(effect: Extract<RackEffect, { kind: 'tools_offered' }>): stri
       return `도구 이름 ${effect.count}개 · 운영자만 읽는 설치라 Keeper 의 도구 찾기에는 나오지 않음`
     case 'browser_host':
       return `도구 이름 ${effect.count}개 · Browser host 만 부르고 Keeper 의 도구 찾기에는 나오지 않음`
+    case 'unknown':
+      return `도구 이름 ${effect.count}개 · 읽기 범위가 아직 정해지지 않았음`
   }
 }
 
@@ -580,7 +582,7 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
           <dt>모델에 묻는 것</dt>
           <dd>${wiring.exactOutputs.length === 0 ? '없음' : html`<span className="mono">${wiring.exactOutputs.join(' ')}</span>`}</dd>
           <dt>다시 읽는 때</dt><dd>${REFRESH_LABEL[wiring.refreshPolicy]}</dd>
-          <dt>읽을 수 있는 사람</dt><dd>${VISIBILITY_LABEL[wiring.visibility.kind]}${wiring.visibility.kind === 'keeper' ? html` <span className="mono">${wiring.visibility.keeper}</span>` : ''}</dd>
+          <dt>읽을 수 있는 사람</dt><dd>${wiring.visibility === null ? '아직 정해지지 않음 (상위 모듈 미확인)' : html`${VISIBILITY_LABEL[wiring.visibility.kind]}${wiring.visibility.kind === 'keeper' ? html` <span className="mono">${wiring.visibility.keeper}</span>` : ''}`}</dd>
         `}
         ${module.pastRecords > 0 && html`<dt>지난 기록</dt><dd>${module.pastRecords}건</dd>`}
       </dl>

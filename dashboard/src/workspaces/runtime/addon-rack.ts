@@ -6,11 +6,12 @@
  * inside one run (`Lane_addon_runtime.depends_on`), so a group is exactly the
  * set of modules that can be patched to each other.
  *
- * A module's run and wiring are read from a worker record, never guessed: the
+ * A module's run and wiring come from its worker record when one matches: the
  * live worker, or for a stopped declaration a retained record whose
- * configuration revision equals the declaration's `desired_revision`. That
- * revision covers id, run, package and binding, so such a record states what
- * the declaration says today. Without one the module is `unplaced`.
+ * configuration revision equals the declaration's `desired_revision`. When no
+ * worker record exists, the server's declaration summary (`run_id`, `package`,
+ * `visibility`, `binding` — sanitized to connection-only fields for non-admins,
+ * #57822) places and wires it; without those fields the module is `unplaced`.
  */
 
 import { err, ok, type Result } from '../../lib/result'
@@ -58,7 +59,8 @@ export interface RackWiring {
   readonly contributions: readonly RackContribution[]
   readonly exactOutputs: readonly string[]
   readonly refreshPolicy: (typeof REFRESH_POLICIES)[number]
-  readonly visibility: RackVisibility
+  /** Read visibility, or `null` for a worker-less declaration whose upstream producer is unresolved. */
+  readonly visibility: RackVisibility | null
   /** The worker may ask the host's model on its own, apart from the model answers the package names. */
   readonly hostSampling: boolean
   /** The worker may ask the host to search the web. */
@@ -204,12 +206,15 @@ function decodeVisibility(raw: unknown): RackVisibility | null {
   return typeof raw.keeper === 'string' ? { kind, keeper: raw.keeper } : null
 }
 
-/** The connections one worker record states. An unknown kind is an error, not an empty list. */
-export function decodeWiring(instance: LaneAddonInstanceRow): Result<RackWiring, string> {
-  const binding = instance.binding
-  const pkg = instance.package
+function decodeWiringFields(
+  subject: 'record' | 'declaration',
+  binding: unknown,
+  pkg: LaneAddonInstanceRow['package'],
+  rawVisibility: unknown,
+  allowNullVisibility: boolean,
+): Result<RackWiring, string> {
   if (!isJsonRecord(binding)) return err(`binding is ${describeWireType(binding)}`)
-  if (pkg === undefined) return err('the record carries no package')
+  if (pkg === undefined) return err(`the ${subject} carries no package`)
   if (!Array.isArray(binding.sources)) return err('binding.sources is not a list')
   const inputs = each(binding.sources, decodeInput)
   if (!inputs.ok) return inputs
@@ -228,8 +233,13 @@ export function decodeWiring(instance: LaneAddonInstanceRow): Result<RackWiring,
   if (!isJsonRecord(exact)) return err('package.exact_outputs is not an object')
   const refreshPolicy = oneOf(REFRESH_POLICIES, pkg.refresh_policy)
   if (refreshPolicy === null) return err(`refresh policy ${JSON.stringify(pkg.refresh_policy)} is not one this dashboard knows`)
-  const visibility = decodeVisibility(instance.visibility)
-  if (visibility === null) return err('the read visibility is not one this dashboard knows')
+  let visibility: RackVisibility | null
+  if (allowNullVisibility && rawVisibility === null) {
+    visibility = null
+  } else {
+    visibility = decodeVisibility(rawVisibility)
+    if (visibility === null) return err('the read visibility is not one this dashboard knows')
+  }
   const modelAccess = oneOf(MODEL_ACCESS, pkg.model_access)
   if (modelAccess === null) return err(`model access ${JSON.stringify(pkg.model_access)} is not one this dashboard knows`)
   // The server writes `web_search` only when it is on, and `service` only for a browser service.
@@ -248,6 +258,24 @@ export function decodeWiring(instance: LaneAddonInstanceRow): Result<RackWiring,
     webSearch: pkg.web_search === true,
     browserService: pkg.service === 'browser',
   })
+}
+
+/** The connections one worker record states. An unknown kind is an error, not an empty list. */
+export function decodeWiring(instance: LaneAddonInstanceRow): Result<RackWiring, string> {
+  return decodeWiringFields('record', instance.binding, instance.package, instance.visibility, false)
+}
+
+/**
+ * The connections a worker-less declaration states (`#57822`).
+ * Returns `null` when all optional declaration wiring fields are omitted (legacy fixtures),
+ * accepts `visibility: null` for unresolved upstream producers, and returns `err(...)` on `binding: null`
+ * or unknown field shapes.
+ */
+export function decodeDeclarationWiring(declaration: LaneAddonDeclaration): Result<RackWiring, string> | null {
+  if (declaration.package === undefined && declaration.binding === undefined && declaration.visibility === undefined) {
+    return null
+  }
+  return decodeWiringFields('declaration', declaration.binding, declaration.package, declaration.visibility, true)
 }
 
 /** The declaration a worker record was started from. */
@@ -309,8 +337,8 @@ function moduleOf(
     instance: record,
     live: live !== null,
     workerHidden,
-    runId: record?.run_id ?? null,
-    wiring: record === null ? null : decodeWiring(record),
+    runId: record?.run_id ?? declaration?.run_id ?? null,
+    wiring: record !== null ? decodeWiring(record) : declaration !== null ? decodeDeclarationWiring(declaration) : null,
     uiCategory: declaration?.ui_category ?? null,
     openAsks: installationId === null ? 0 : asks.filter((ask) => ask.declaration_id === installationId).length,
     pastRecords: installationId === null
@@ -337,8 +365,10 @@ function joinOf(consumer: RackModule, installationId: string, modules: readonly 
   // in the order the server checks them.
   const reads = consumer.wiring
   const offers = producer.wiring
-  const refused = reads !== null && reads.ok && offers !== null && offers.ok
-    && !visibilityCovers(reads.value.visibility, offers.value.visibility)
+  const consumerVisibility = reads !== null && reads.ok ? reads.value.visibility : null
+  const producerVisibility = offers !== null && offers.ok ? offers.value.visibility : null
+  const refused = consumerVisibility !== null && producerVisibility !== null
+    && !visibilityCovers(consumerVisibility, producerVisibility)
   const state = refused ? 'visibility_refused'
     : producer.runId !== null && producer.runId !== consumer.runId ? 'other_run'
       : producer.live ? 'connected'
@@ -476,7 +506,7 @@ export function runMoveOf(module: RackModule, targetRun: string, rack: Rack, dec
 export type RackTrigger = 'keeper_tool' | 'msx_change' | 'dos_change' | 'browser_change' | 'fusion_change'
 export type RackJoin = Extract<RackCable, { kind: 'lane_output' }>['state']
 /** Who finds a module's exported tool names: the server decides it by read visibility and by the kind of service. */
-export type RackToolReaders = 'every_keeper' | 'one_keeper' | 'operator_only' | 'browser_host'
+export type RackToolReaders = 'every_keeper' | 'one_keeper' | 'operator_only' | 'browser_host' | 'unknown'
 
 /** What a module's wiring sets in motion while its worker runs, by the server's refresh, wake and export rules. */
 export type RackEffect =
@@ -527,7 +557,7 @@ function dependsOn(consumer: RackModule, reads: RackWiring, producer: RackModule
   const laneChanged = names !== null && consumer.runId === producer.runId
     && reads.inputs.some((input) => input.kind === 'lane_output' && input.installationId === names)
   // A machine change is told to its captures and to every snapshot file, in any run.
-  const machineChanged = offers.visibility.kind === 'shared' && MACHINE_EXPORTS.some(([tool, capture]) =>
+  const machineChanged = offers.visibility?.kind === 'shared' && MACHINE_EXPORTS.some(([tool, capture]) =>
     offers.exportedTools.includes(tool) && reads.inputs.some((input) => input.kind === capture || input.kind === 'snapshot_file'))
   const browserChanged = offers.browserService && names !== null
     && reads.inputs.some((input) => input.kind === 'browser_document' && input.installationId === names)
@@ -537,6 +567,7 @@ function dependsOn(consumer: RackModule, reads: RackWiring, producer: RackModule
 /** Mirrors `can_read` and `serves_public_tools`: whose tool list the exported names are offered to. */
 function toolReaders(wiring: RackWiring): RackToolReaders {
   if (wiring.browserService) return 'browser_host'
+  if (wiring.visibility === null) return 'unknown'
   switch (wiring.visibility.kind) {
     case 'shared':
       return 'every_keeper'
@@ -558,7 +589,7 @@ function clashingTools(module: RackModule, wiring: RackWiring, modules: readonly
   const taken = new Set(modules.flatMap((other) => {
     if (other.id === module.id || !isRunning(other) || other.wiring === null || !other.wiring.ok) return []
     const theirs = other.wiring.value
-    const sameKeeper = wiring.visibility.kind === 'keeper' && theirs.visibility.kind === 'keeper'
+    const sameKeeper = wiring.visibility?.kind === 'keeper' && theirs.visibility?.kind === 'keeper'
       && wiring.visibility.keeper === theirs.visibility.keeper
     const reachesSameReaders = toolReaders(theirs) === 'every_keeper' || (toolReaders(theirs) === 'one_keeper' && sameKeeper)
     return reachesSameReaders ? theirs.exportedTools : []

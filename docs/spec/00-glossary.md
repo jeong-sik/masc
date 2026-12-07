@@ -466,7 +466,7 @@ status: reference
   [tools/alphatex/native/MidiTransport.swift](../../tools/alphatex/native/MidiTransport.swift)
 
 **Dashboard Goals**
-: Goal 트리(`/api/v1/dashboard/goals`)가 Goal의 기록된 측정값과 연결된 Task 완료 수를 따로 싣는다.
+: Goal 읽기(`GET /graphql` `Query.goals`)가 Goal의 기록된 측정값과 연결된 Task 완료 수를 따로 싣는다.
   Goal의 실제 값은 동일한 Goal ID·기준 개정·지표·목표를 가진 관측 기록에서만 읽는다.
   Task 개수나 제목을 Goal의 실제 값으로 환산하지 않는다. 각 Goal의 자세한 근거는
   Work에서 연다.

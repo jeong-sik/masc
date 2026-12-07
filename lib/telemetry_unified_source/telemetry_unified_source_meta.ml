@@ -97,7 +97,7 @@ let source_dashboard_surface = function
   | Tool_usage -> "/api/v1/dashboard/tools"
   | Agent_core_event -> "/api/v1/dashboard/telemetry"
   | Execution_receipt -> "/api/v1/dashboard/execution-trust"
-  | Goal_event -> "/api/v1/dashboard/goals"
+  | Goal_event -> "/graphql"
   | Tool_metric -> "/api/v1/tool-metrics"
 
 let source_durable_store ~masc_root = function

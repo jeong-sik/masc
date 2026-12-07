@@ -4593,9 +4593,7 @@ let test_cached_dashboard_reads_send_the_kept_bytes () =
           check (option string) (target ^ " keeps one validator")
             (List.assoc_opt "etag" first_headers)
             (List.assoc_opt "etag" second_headers))
-          [ "/api/v1/dashboard/goals"
-          ; "/api/v1/dashboard/goals/detail?goal_id=goal-absent"
-          ; "/api/v1/dashboard/tool-quality?window_hours=1"
+          [ "/api/v1/dashboard/tool-quality?window_hours=1"
           ; "/api/v1/keepers/fixture-keeper/tool-stats"
           ; "/api/v1/workspace/tree"
           ; "/api/v1/workspace/children?path=fixture-dir"

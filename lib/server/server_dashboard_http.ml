@@ -657,129 +657,9 @@ let install_goal_projection_observer () =
     Goal_projection_broadcast.changed ())
 ;;
 
-let goals_view_scope scope = function
-  | Dashboard_goals.Full_tree -> scope
-  | Work_tree -> "work:" ^ scope
-  | Pulse_summary -> "pulse:" ^ scope
-;;
-
-let direct_goals_tree_reads = Dashboard_fresh_read.create ()
-
-let direct_goals_view_payload ~(scope : Mcp_server.workspace_scope) ~accept_encoding view =
-  let encoding = match Http_response_payload.negotiate_encoding accept_encoding with
-    | Http_response_payload.Prefer_zstd -> "zstd"
-    | Http_response_payload.Prefer_gzip -> "gzip"
-    | Http_response_payload.Identity_only -> "identity" in
-  let key = "goals_tree_direct:" ^ goals_view_scope (Mcp_server.Workspace_scope_epoch.to_string scope.epoch) view ^ ":" ^ encoding in
-  let work = Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-    let json = Dashboard_goals.dashboard_goals_tree_for_view ~config:scope.config view in
-    let body, headers = Http_response_payload.compress_body ~accept_encoding (Yojson.Safe.to_string json) in
-    json, body, headers) in
-  match Dashboard_cache.within_default_compute_window ~key (fun () ->
-    Dashboard_fresh_read.run direct_goals_tree_reads ~key work) with
-  | Ok payload -> Ok payload
-  | Error json -> Error json
-;;
-
-let direct_goals_tree_payload ~scope ~accept_encoding = direct_goals_view_payload ~scope ~accept_encoding Full_tree
-let direct_work_goals_payload ~scope ~accept_encoding = direct_goals_view_payload ~scope ~accept_encoding Work_tree
-let direct_pulse_goals_payload ~scope ~accept_encoding = direct_goals_view_payload ~scope ~accept_encoding Pulse_summary
-
-let goal_tree_scope_current state (scope : Mcp_server.workspace_scope) =
-  Mcp_server.Workspace_scope_epoch.equal scope.epoch (Mcp_server.workspace_scope state).epoch
-;;
-
-(* The tree's key names the goal projection generation, so the
-   read after any goal or measurement write found no entry and computed the
-   tree in the read. On 2026-10-28 one such read took 9.3 s, and
-   [/api/v1/dashboard/goals] was the second read that timed out most often in
-   the TUIs' logs (30 of 126 after 06:00 KST, against their 10 s budget).
-
-   The read now carries the newest tree it filled into the new generation's key
-   as a stale entry: it answers with that tree at once and the new one is
-   computed in the background. The first read after boot still computes.
-
-   What it carries from is the highest generation filled per workspace, not the
-   last fill to finish: two computes that finish out of order (generation 2
-   before 1) would otherwise make the next read answer with generation 1's
-   tree after generation 2's had been served. *)
-let goals_tree_filled = High_water_marks.create ()
-
-let goal_cache_namespace = "goal_projection:"
-let indirect_goal_cache_prefix = goal_cache_namespace ^ "indirect:"
-
-(* Cache keys can reach HTTP timeout diagnostics. An aliased task directory
-   can be outside the workspace whose path the reader already knows. *)
-let goal_cache_prefix tasks_dir = goal_cache_namespace ^ Auth.sha256_hash tasks_dir ^ ":"
-
-let invalidate_task_linked_goals ~base_path:_ ~committed_tasks_dir =
-  match committed_tasks_dir with
-  | None -> Dashboard_cache.invalidate_prefix goal_cache_namespace
-  | Some dir ->
-    Dashboard_cache.invalidate_prefix (goal_cache_prefix ("resolved:" ^ dir));
-    Dashboard_cache.invalidate_prefix indirect_goal_cache_prefix
-
-let goal_source_path path =
-  try "resolved:" ^ Unix.realpath path
-  with Unix.Unix_error _ -> "unresolved:" ^ path
-
-let indirect_backlog_file path =
-  match Unix.lstat path with
-  | stats -> stats.st_kind <> Unix.S_REG
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false
-  | exception Unix.Unix_error _ -> true
-
-let goal_cache_scope ~(config : Workspace.config) =
-  (* A backlog can also be read through a symlink at the primary or recovery
-     filename. Its writer can live outside this reader's task directory. *)
-  let primary = Workspace_backlog.backlog_path config in
-  let recovery = Workspace_backlog.backlog_recovery_path config in
-  let tasks =
-    if indirect_backlog_file primary || indirect_backlog_file recovery then
-      let paths = Printf.sprintf "%S:%S" (goal_source_path primary) (goal_source_path recovery) in
-      indirect_goal_cache_prefix ^ Auth.sha256_hash paths ^ ":"
-    else goal_cache_prefix (goal_source_path (Workspace.tasks_dir config)) in
-  Printf.sprintf "%s%S:%S" tasks config.base_path (goal_source_path (Workspace.masc_dir config))
-
-let goal_detail_cache_key ~config ~goal_id =
-  Printf.sprintf "%s:detail:%S:%d" (goal_cache_scope ~config) goal_id
-    (Goal_projection_generation.current ())
-
-let cached_goals_view_payload ~(config : Workspace.config) view =
-  let scope = goal_cache_scope ~config ^ ":" ^ goals_view_scope "tree" view in
-  let generation = Goal_projection_generation.current () in
-  let key_for generation = Printf.sprintf "%s:%d" scope generation in
-  let key = key_for generation in
-  (match High_water_marks.find goals_tree_filled scope with
-   | Some filled when filled <> generation ->
-     Dashboard_cache.seed_stale_from_if_missing key
-       ~from:(key_for filled)
-       ~stale_for:Server_dashboard_http_core_cache.standard_cache_ttl_s
-   | Some _ | None -> ());
-  Dashboard_cache.get_or_compute_payload
-    ~preparation:Dashboard_cache.Http_encodings
-    key
-    ~ttl:Server_dashboard_http_core_cache.standard_cache_ttl_s
-    (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-       let json = Dashboard_goals.dashboard_goals_tree_for_view ~config view in
-       High_water_marks.raise_to goals_tree_filled scope generation;
-       json))
-;;
-
-let cached_goals_tree_payload ~config = cached_goals_view_payload ~config Full_tree
-let cached_work_goals_payload ~config = cached_goals_view_payload ~config Work_tree
-let cached_pulse_goals_payload ~config = cached_goals_view_payload ~config Pulse_summary
-
 (* Composite keeper JSON, goal collect_* helpers, and error taxonomy are
    extracted to [Server_dashboard_http_composite_enrich] (godfile decomp). *)
 include Server_dashboard_http_composite_enrich
-
-let dashboard_goal_detail_http_json ~(config : Workspace.config) ~goal_id : Yojson.Safe.t =
-  match Dashboard_goals.goal_detail_json ~config ~goal_id with
-  | Ok json -> json
-  | Error message ->
-    `Assoc [ "ok", `Bool false; "error", `String message; "goal_id", `String goal_id ]
-;;
 
 let explicit_operator_actor ~authorized_actor request =
   match Server_auth_context.current () with
@@ -928,8 +808,8 @@ let operator_error_json message =
    server warn log for ops debugging.
 
    The full goals tree is intentionally omitted from this startup payload:
-   [/api/v1/dashboard/goals] owns that heavier route-specific read, and
-   clients read planning snapshots through [GET /graphql] ([Query.planning]).
+   clients read planning and goal snapshots through [GET /graphql]
+   ([Query.planning], [Query.goals]).
 
    Both the HTTP/1.1 router (server_routes_http_routes_dashboard) and
    the HTTP/2 gateway (server_h2_gateway) call this single SSOT so the

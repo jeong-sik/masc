@@ -1,11 +1,7 @@
 import type { KeeperGroupName } from '../lib/keeper-group'
-import type { GoalCriterionReviewProjection } from './goal-criterion-review'
 import type { KeeperActivationMode } from '../lib/keeper-activation-mode'
-import type { GoalProof, StopCause, TrustDisposition } from './core'
-import type {
-  KeeperApprovalQueueState,
-  PendingConfirmSummary,
-} from './gate'
+import type { StopCause, TrustDisposition } from './core'
+import type { PendingConfirmSummary } from './gate'
 
 // --- Dashboard projection responses ---
 
@@ -260,7 +256,6 @@ export interface DashboardBootstrapResponse {
   shell?: DashboardBootstrapSlice<DashboardShellResponse>
   execution?: DashboardBootstrapSlice<DashboardExecutionResponse>
   namespace_truth?: DashboardBootstrapSlice<DashboardNamespaceTruthResponse>
-  goals?: DashboardBootstrapSlice<DashboardGoalsTreeResponse>
 }
 
 export interface DashboardNamespaceTruthFocus {
@@ -434,46 +429,6 @@ export interface DashboardExecutionResponse {
   keepers?: unknown[]
 }
 
-// --- Flat Goal projection (`children` is an always-empty wire compatibility field) ---
-
-export interface GoalTreeTask {
-  id: string
-  title: string
-  status: string
-  status_color: string
-  priority: number
-  assignee: string | null
-  goal_id: string | null
-  is_terminal: boolean
-  /** Present only for status=cancelled. A cancellation that has aged out of
-   *  the execution payload reaches Work through this tree alone, so the card
-   *  has no other source for the actor or the reason. `reason` is absent when
-   *  the canceller gave none. */
-  cancelled_by?: string | null
-  reason?: string | null
-  created_at: string
-  updated_at: string
-}
-
-export interface GoalTaskSummary {
-  total: number
-  done: number
-  open: number
-  terminal: number
-  awaiting_verification: number
-  cancelled: number
-  unassigned: number
-  completion_pct: number | null
-  by_status: Record<string, number>
-}
-
-export interface GoalFsmProjection {
-  state: string
-  source: 'goal.phase' | string
-  next_actions: string[]
-  activity_observation: 'runtime' | 'approval' | 'task' | 'goal_metadata' | string
-}
-
 export interface GoalKeeperTrustLatestEvent {
   kind: string
   ts: string
@@ -540,112 +495,6 @@ export interface GoalKeeperTrustSummary {
   latest_terminal_reason?: GoalKeeperTrustTerminalReason | null
   latest_next_action?: string | null
   latest_causal_event?: GoalKeeperTrustLatestEvent | null
-}
-
-export interface GoalTreeStatusProjection {
-  phase: string
-  resume_phase?: import("../api/goal-lifecycle").GoalResumePhase | null
-  phase_color: string
-  goal_fsm: GoalFsmProjection
-  priority: number
-}
-
-export interface GoalTreeMetricProjection {
-  /** null when the row's measure is not one of the three server shapes. */
-  measure: import("../api/goal-measure").GoalMeasure | null
-  procedure: string | null
-  due_date: string | null
-  criterion_revision: string
-  measurement: GoalMeasurementProjection
-}
-
-export interface GoalMeasurementRecord {
-  id: string
-  goal_id: string
-  criterion_revision: string
-  observed_value: string
-  evidence: string
-  actor: string
-  recorded_at: string
-}
-
-// Goal_measurement.projection is a current-criterion observation, not a
-// verifier verdict. Keep absence, load failure, and a reported value distinct.
-export type GoalMeasurementProjection =
-  | { state: 'reported'; record: GoalMeasurementRecord }
-  | { state: 'not_recorded' }
-  | { state: 'unavailable'; reason: string }
-  | { state: 'not_loaded' }
-
-export interface GoalTreeTaskProjection {
-  tasks: GoalTreeTask[]
-  task_count: number
-  task_done_count: number
-  task_summary?: GoalTaskSummary
-}
-
-export interface GoalTreeActivityProjection {
-  timeline_events: GoalDetailTimelineEvent[]
-  last_activity_at: string
-  stagnation_seconds: number | null
-  activity_observation: GoalFsmProjection['activity_observation']
-  linked_keeper_names: string[]
-  pending_approval_count: number
-}
-
-export interface GoalTreeLinkageProjection {
-  latest_keeper_ref?: string | null
-  latest_turn_ref?: number | null
-}
-
-export interface GoalTreeTimestamps {
-  created_at: string
-  updated_at: string
-}
-
-export interface GoalTreeNode extends
-  GoalTreeStatusProjection,
-  GoalTreeMetricProjection,
-  GoalTreeTaskProjection,
-  GoalTreeActivityProjection,
-  GoalTreeLinkageProjection,
-  GoalTreeTimestamps {
-  id: string
-  title: string
-  last_review_note?: string | null
-  verification?: GoalProof
-  criterion_review?: GoalCriterionReviewProjection
-  children: GoalTreeNode[]
-  child_count: number
-}
-
-export interface GoalTreeSummary {
-  total_goals: number
-  active_goals: number
-  phase_counts: Record<string, number>
-  total_tasks: number
-  done_tasks: number
-  pending_approvals: number
-}
-
-export interface DashboardGoalsTreeResponse {
-  generated_at?: string
-  approval_queue_state?: KeeperApprovalQueueState
-  tree: GoalTreeNode[]
-  summary: GoalTreeSummary
-  /** Client-side ID evidence captured before the display decoder drops rows. */
-  identity_observation?: { readonly ids: readonly string[]; readonly complete: boolean }
-  /** Raw task identities and counts, for decisions requiring an unambiguous tree. */
-  task_identity_observation?: { readonly ids: readonly string[]; readonly complete: boolean }
-}
-
-export interface GoalDetailTimelineEvent {
-  ts: string
-  kind: string
-  lane: string
-  title: string
-  summary: string
-  severity: 'ok' | 'warn' | 'bad' | string
 }
 
 export interface ServerStatus {

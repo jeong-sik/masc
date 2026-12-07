@@ -1712,70 +1712,6 @@ let test_transition_refuses_a_different_workspace () =
   check string "the Goal has not changed" "executing" (stored_phase config goal_id)
 ;;
 
-let test_goal_cache_scope_tracks_the_resolved_store () =
-  let base = temp_dir () in
-  let first = Filename.concat base "first" and second = Filename.concat base "second" in
-  let link = Filename.concat base ".masc" in
-  (* [rm_rf] classifies with [lstat], so the link is removed as a link and the
-     [first]/[second] targets it points at stay inside [base] too. Nothing here
-     has to unlink it first, and no leftover depends on that ordering. *)
-  Fun.protect ~finally:(fun () -> rm_rf base)
-    (fun () ->
-      Unix.mkdir first 0o755;
-      Unix.mkdir second 0o755;
-      let first_tasks = Filename.concat first "tasks" in
-      Unix.mkdir first_tasks 0o755;
-      Unix.mkdir (Filename.concat second "tasks") 0o755;
-      Unix.symlink first link;
-      let config = Workspace.default_config base in
-      let old_scope = Server_dashboard_http.goal_cache_scope ~config in
-      let detail_key config = Server_dashboard_http.goal_detail_cache_key ~config ~goal_id:"goal:alias" in
-      let old_key = detail_key config in
-      let alias = Filename.concat base "alias" in
-      Unix.mkdir alias 0o755;
-      Unix.symlink first (Filename.concat alias ".masc");
-      let alias_key = detail_key { config with base_path = alias } in
-      let shared = Filename.concat base "shared-tasks" in
-      let shared_root = Filename.concat shared ".masc" in
-      Unix.mkdir shared 0o755;
-      Unix.mkdir shared_root 0o755;
-      Unix.symlink first_tasks (Filename.concat shared_root "tasks");
-      let shared_key = detail_key { config with base_path = shared } in
-      let leaf_key name select_file =
-        let base_path = Filename.concat base name in
-        let local = {config with base_path} in
-        Unix.mkdir base_path 0o755;
-        Unix.mkdir (Workspace.masc_dir local) 0o755;
-        Unix.mkdir (Workspace.tasks_dir local) 0o755;
-        let target = select_file config in
-        Out_channel.with_open_bin target (fun out -> output_string out "{}");
-        Unix.symlink (Unix.realpath target) (select_file local);
-        detail_key local in
-      let primary_alias = leaf_key "primary-leaf" Workspace_backlog.backlog_path in
-      let recovery_alias = leaf_key "recovery-leaf" Workspace_backlog.backlog_recovery_path in
-      check bool "distinct Goal stores keep distinct response keys" false (old_key = shared_key);
-      check bool "diagnostic key does not disclose the shared Task directory" false
-        (String_util.contains_substring shared_key (Unix.realpath first_tasks));
-      Unix.unlink link;
-      Unix.symlink second link;
-      let new_scope = Server_dashboard_http.goal_cache_scope ~config in
-      check bool "changing the store root changes the cache scope" false (String.equal old_scope new_scope);
-      let new_key = detail_key config in
-      let unrelated = "cache-scope-control:" ^ base in
-      let affected = [old_key; alias_key; shared_key; primary_alias; recovery_alias] in
-      let keys = new_key :: unrelated :: affected in
-      Fun.protect ~finally:(fun () -> List.iter Dashboard_cache.invalidate keys) (fun () ->
-        List.iter (fun key -> Dashboard_cache.seed_stale_if_missing key ~stale_for:60.0 (`String "page")) keys;
-        Server_dashboard_http.invalidate_task_linked_goals ~base_path:alias
-          ~committed_tasks_dir:(Some (Unix.realpath first_tasks));
-        check bool "commit expires all directory and file aliases" true
-          (List.for_all (fun key -> Option.is_none (Dashboard_cache.peek key)) affected);
-        check bool "retargeted workspace retains its page" true (Option.is_some (Dashboard_cache.peek new_key));
-        Server_dashboard_http.invalidate_task_linked_goals ~base_path:alias ~committed_tasks_dir:None;
-        check bool "unverified commit expires other possible Goal pages" true (Option.is_none (Dashboard_cache.peek new_key));
-        check bool "other cache families retain their pages" true (Option.is_some (Dashboard_cache.peek unrelated))))
-;;
-
 let test_verifying_repeat_wakes_an_existing_proof_request () =
   with_workspace
   @@ fun config ->
@@ -3008,8 +2944,6 @@ let () =
             test_recovery_reconciles_a_verdict_committed_after_the_scan
         ; Alcotest.test_case "workspace binding refuses another workspace" `Quick
             test_transition_refuses_a_different_workspace
-        ; Alcotest.test_case "Goal cache follows the resolved store root" `Quick
-            test_goal_cache_scope_tracks_the_resolved_store
         ; test_case "verifying repeat wakes an existing proof request" `Quick
             test_verifying_repeat_wakes_an_existing_proof_request
         ; test_case "verifying repeat reconciles a committed proof" `Quick

@@ -27,21 +27,6 @@ let exact_lane_run_page_default = 50
 let exact_lane_run_page_max = 200
 let exact_lane_run_detail_prefix = "/api/v1/dashboard/exact-lane-runs/"
 
-let respond_goal_tree_workspace_refusal req reqd error =
-  let json, status = Server_auth.read_workspace_precondition_error_response error in
-  (* This bounded refusal must not queue behind a busy read pool. *)
-  let body, headers = Http_response_payload.compress_body
-    ~accept_encoding:(Http_response_payload.accept_encoding_fields
-      (Httpun.Headers.get_multi req.Httpun.Request.headers "accept-encoding"))
-    (Yojson.Safe.to_string json) in
-  let admitted_name = fst Workspace.read_precondition_admission_header in
-  let other_headers = Http.Response.scoped_headers () |> List.filter (fun (name, _) ->
-    not (String.equal (String.lowercase_ascii name) admitted_name)) in
-  Http.Response.with_scoped_headers other_headers (fun () ->
-    Http.Response.bytes ~status ~headers:(headers @ public_read_cors_headers req)
-      ~content_type:"application/json; charset=utf-8" body reqd)
-;;
-
 let fusion_run_list_response ~reader ~reads_keeper ~registry =
   Server_dashboard_fusion_run_projection.list_response
     ~reader
@@ -957,40 +942,6 @@ let add_routes ~sw ~clock router =
          let json = dashboard_bootstrap_http_json ~include_request_auth:false ~state ~sw ~clock req in
          Http.Response.json_value_on_cpu ~compress:true ~request:req json reqd
        )
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/goals" (fun state req reqd ->
-         let scope = Mcp_server.workspace_scope state in
-         let config = scope.config in
-         let cached, fresh = match Server_utils.query_param req "view" with
-           | Some "pulse" -> cached_pulse_goals_payload, direct_pulse_goals_payload
-           | Some "work" -> cached_work_goals_payload, direct_work_goals_payload
-           | Some _ | None -> cached_goals_tree_payload, direct_goals_tree_payload in
-         match Server_auth.validate_read_workspace_precondition ~config req with
-         | Ok Server_auth.Workspace_read_unbound ->
-           Server_cached_read_http.respond ~request:req reqd (cached ~config)
-         | Ok Server_auth.Workspace_read_matched ->
-           let accept_encoding = Http_response_payload.accept_encoding_fields
-             (Httpun.Headers.get_multi req.headers "accept-encoding") in
-           let json, body, encoding_headers = match fresh ~scope ~accept_encoding with
-             | Ok (json, body, headers) -> json, body, headers
-             | Error json ->
-               let body, headers = Http_response_payload.compress_body ~accept_encoding (Yojson.Safe.to_string json) in
-               json, body, headers in
-           let status = Http.Response.timeout_envelope_status_override ~status:`OK json in
-           let respond_changed_scope () =
-             respond_goal_tree_workspace_refusal req reqd Workspace.Workspace_precondition_failed in
-           let still_matched () = goal_tree_scope_current state scope &&
-             match Server_auth.validate_read_workspace_precondition ~config req with
-             | Ok Server_auth.Workspace_read_matched -> true
-             | Ok Server_auth.Workspace_read_unbound | Error _ -> false in
-           if still_matched () then
-             Http.Response.bytes ~status
-               ~headers:(encoding_headers @ ("cache-control", "private, no-store") ::
-                 Server_utils.goal_tree_direct_read_header :: public_read_cors_headers req)
-               ~content_type:"application/json; charset=utf-8" body reqd
-           else respond_changed_scope ()
-         | Error error ->
-           respond_goal_tree_workspace_refusal req reqd error
-       )
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/goals/candle" (fun state _actor req reqd ->
          let config = Mcp_server.workspace_config state in
          let status, json = Server_dashboard_goal_candle.response ~config req in
@@ -1064,26 +1015,6 @@ let add_routes ~sw ~clock router =
            | Ok (Candle_hold_release.Superseded { goal_id }) ->
              respond_json_value_with_cors ~status:`Conflict req reqd
                (`Assoc ["ok", `Bool false; "outcome", `String "superseded"; "goal_id", `String goal_id])))
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/goals/detail" (fun state req reqd ->
-         let config = Mcp_server.workspace_config state in
-         match Server_auth.validate_read_workspace_precondition ~config req with
-         | Error error ->
-           let body, status = Server_auth.read_workspace_precondition_error_response error in
-           respond_json_value_with_cors ~status req reqd body
-         | Ok (Server_auth.Workspace_read_unbound | Server_auth.Workspace_read_matched) ->
-         let goal_id =
-           Server_utils.query_param req "goal_id"
-           |> Option.map String.trim
-           |> Option.value ~default:""
-         in
-         if goal_id = "" then
-           respond_public_read_json_value ~status:`Bad_request req reqd
-             (Keeper_api_types.error_json ~ok:false "goal_id query param is required")
-         else
-           let cache_key = goal_detail_cache_key ~config ~goal_id in
-           respond_cached_read ~request:req ~reqd ~cache_key ~ttl:standard_cache_ttl_s
-             (Pool_work.cpu ~name:__FUNCTION__ (fun () -> dashboard_goal_detail_http_json ~config ~goal_id))
-       )
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/tasks/search-text" (fun state req reqd ->
          let config = Mcp_server.workspace_config state in
          let status, json = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->

@@ -1,6 +1,5 @@
 
 (** Parse query param from request target *)
-let goal_tree_direct_read_header = "x-masc-goal-tree-read", "direct-v1"
 
 let plus_to_space s =
   if String.contains s '+' then

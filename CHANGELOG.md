@@ -91,6 +91,11 @@
 - A Space declared by `operator_space_id` is not opened while the operator owns it; the Keeper's take_over claims it. A Space declared by `name` and `profile` or by `agent_space_id` that the operator owns is refused instead of claimed, and a number-declared Space is not opened when ego's task space listing cannot be read. A Space declared by `name` and `profile` is refused when it already lives in another Profile (#57657).
 - A step refused because the operator holds the ego task space now also names `open_space` as the way to continue in another space (#57714).
 - The pull request reader no longer names a Keeper. `GET /api/v1/repositories/pulls` reports `reader.state` as `not_declared`, `declaration_invalid` (with `reason`), `token_unreadable` (with `error`, the credential file check that failed) or `ready`; `keeper_missing`, `token_unavailable` and the `keeper` field are gone. Dashboard Repos and the TUI Infra screen show the failed check (#57727).
+- Validate Relay compiler artifacts (`pnpm relay:check`) in `pr-type-check.yml` (including `schema.graphql`-only PRs) and `full-check.yml`, and run dashboard verification and production build (`relay:check`, `typecheck`, `check:unreached`, `vite build`) in `main-minimal-build.yml` before saving the main build receipt (#57754).
+- When the browser services cannot be read after an ego Space opened, what the worker answered goes to the server log and the caller reads a fixed sentence. The refusal for a failed ego installation the operator attached no longer says it lasts until the operator acts (#57758).
+- Migrate the MASC TUI `Get_planning` read from REST `/api/v1/dashboard/planning?view=work` to `GET /graphql?query=...` (weak ETag `304`, epoch-scoped cache in `Cmd_executor`), driven by `lib/masc_tui/protocol/planning_graphql.atd` (`atdgen -t/-j`), committed generated query `planning_graphql_query.ml` (`scripts/gen_tui_graphql_query.py`), union normalizer `planning_graphql_normalize.ml`, and live `Graphql_api` parity suite `test_tui_graphql_planning` registered in `config/release-behavior.json`, deleting legacy hand decoders in `Wire_work` (#57759).
+- Delete the retired REST `GET /api/v1/dashboard/planning` route, `planning_json`, REST planning cache keys, and the unused `dashboard_bootstrap_http_json` `planning` slice and pre-warm step now that both Dashboard (Relay) and TUI (`atdgen` + generated query) read `Query.planning` via `GET /graphql?query=...` (#57760).
+- Redesign `1 Lanes → Workflows` (`#/lanes`) as a live connected Flow Cockpit with a top Spotlight radar (`지금 누가 · 어디서 · 무엇을`), filter lenses and inline search, left-to-right per-actor swimlanes (`Trigger/Queue → Actor → Task → Goal`), cross-Keeper directive links, non-collapsing team group joining, and upstream-only filtering of undeclared detached Add-on instances (#57771).
 
 ### Removed
 
@@ -119,6 +124,8 @@
 - `[board] moderators` and the moderator entry the shipped `runtime.toml` carried. A Board post is closed and reopened by its author alone; any other caller is refused as not its author. No setting names another agent for the job, and no operator close path exists. A `[board]` table left in a workspace `runtime.toml` is not read, and `board` is no longer a reserved provider id (#57732).
 - Final zero-caller non-PPX internal `.mli`/`.ml` exports and cascading private helpers across 6 backend module pairs (`Artifact_draft`, `Artifact_draft_store`, `Draft_block`, `Draft_block_diff3`, `Draft_block_markdown`, `Types_core.agent_status_of_string_r`) (#57751).
 - Unused core entity declarations in `dashboard/src/types/core.ts`, orphaned `keeper-turn-pulse` and `keeper-cost-coverage` helper modules (with tests), dead `formatCompactCount` in `workspaces/work/types.ts`, 14 unused dashboard schema/wire type aliases, and stale `not_initialized_response` comment citations (#57755)
+- Six zero-caller shell functions in harness scripts, unused Python helper `merged_squashes`, five unused Python imports, and stale `status_of_wire_name` / `Unrecognised_repository_status` citations in `docs/spec/00-glossary.md` (#57764)
+- Remaining 28 unreferenced legacy Keeper types and helpers in `dashboard/src/types/core.ts` along with the orphaned `dashboard/src/lib/keeper-runtime-walk.{ts,test.ts}` module (#57768)
 
 ### Fixed
 
@@ -198,6 +205,13 @@
 - Blocked duplicate automatic same-sequence `lane-sub-wake:` generations after terminal `Failed` dispatches (`Schedule_rejected`, `Unsupported_payload`, non-finite timestamps, or `Occurrence_rejected` without a strictly newer `Meta_present` Keeper snapshot), while allowing one fresh generation once a deleted Keeper is re-created after `Occurrence_rejected` (#57746).
 - Expand `dashboard/tsconfig.json` to cover `design-system`, `dev`, `fixtures`, and root Vite/Vitest TypeScript files, fixing the missing `vi` import in `use-focus-scope.test.ts` and the `Storage | undefined` annotation in `vitest-setup.ts` (#57753).
 - A Keeper memory digest whose line did not render hashes the reason that line gives, where it hashed the unrendered wording, so the hash follows what the Keeper is sent. A digest of an epoch without facts leaves its empty-state sentence out when the sentence does not fit the byte bound beside the header. The digest cache format version is 4, so each Keeper's digest hash changes once. (#57752)
+- A Keeper turn that failed with no provider stream open no longer records an `sse_stream_incomplete` stream error in its turn events. The error is recorded when a stream had opened and its message had not stopped; a request the provider refused before streaming, or a failure after the last response had stopped, leaves only the turn's failure. (#57756)
+- An `open_space` call that ends in an exception detaches the installation it attached, also when its caller was cancelled just as the worker came up and only the answer was lost. Before, that installation stayed attached and serving with nobody to confirm or use it (#57758).
+- The watcher of an installation a caller opened keeps watching when the installation served again while its detach waited, and an installation found to be a second controller of its Space is detached even when the caller is cancelled during the detach (#57758).
+- `open_space` answers what the open returned when the 60 second window runs out in the same step, instead of saying the Space did not open (#57758).
+- An installation that carries its own Space in its binding is found by that Space while the `[browser.live.ego]` table of `runtime.toml` cannot be read (#57758).
+- The warning a Keeper memory digest logs when it leaves out the empty-state line names the fragment, and carries the failure line with its reason when that is what was left out. The digest's interface describes what a bound smaller than the header and the overflow reserve gives. The empty-epoch test checks the line at the bound and one byte under it. (#57767)
+- `masc runtime-verify` and the model check of `masc setup` load the managed prompts from the binary before verifying, so an installed binary no longer reports `invalid_configuration` with "Prompt 'runtime_verification.challenge' is missing" (#57775).
 
 ### Upgrade notes
 
@@ -234,6 +248,11 @@
   and a `dos_capture` or `msx_capture` source kind. Observations that named
   them keep the reference, and a read of that reference fails (#57688).
 - `runtime.toml` refuses a name or a number as the `space` of `[browser.live.ego]`. Declare the Space the browser Add-on serves as the `[browser.live.ego.space]` table: `name` with `profile` (the id `profiles()` lists, not its name), `agent_space_id`, or `operator_space_id` for a Space the operator made and a Keeper may claim. An installation binding takes the same table as `space`. One installation serves one Space; with no Space declared in either place it does not start, and the message says why (#57657).
+
+### Internal
+
+- Remove 17 zero-caller backend exports and unpaired dead definitions across 15 OCaml modules, along with unused `previous_messages` state in `Keeper_official_client_text_stream` (#57769).
+- Remove orphaned `Durable_file_identity` module and 22 zero-caller homonym exports across 19 backend OCaml modules (#57770).
 
 ## [0.83.49] - 2026-12-06
 

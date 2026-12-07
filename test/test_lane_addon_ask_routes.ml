@@ -247,6 +247,36 @@ let test_the_declaration_edit_answers_a_text () =
     let status, body = post (request granted "remove_record" []) in
     check int "the grant is taken out again" 200 status;
     check bool "and the grant is gone" false (contains "[[binding.records]]" (text "source_text" body));
+    check bool "emptied records is written on one line" true
+      (contains "records = []\n" (text "source_text" body));
+    let root_request source_text change =
+      `Assoc [ "source_text", `String source_text; "change", `Assoc change ] in
+    let status, body = post (root_request declaration [ "kind", `String "set_enabled"; "enabled", `Bool true ]) in
+    check int "absent enabled set to true is a no-op" 200 status;
+    check string "and leaves the declaration bytes alone" declaration (text "source_text" body);
+    let status, body = post (root_request declaration [ "kind", `String "set_enabled"; "enabled", `Bool false ]) in
+    check int "absent enabled set to false inserts the key" 200 status;
+    let disabled = text "source_text" body in
+    check bool "enabled = false is written" true (contains "enabled = false\n" disabled);
+    let status, body = post (root_request disabled [ "kind", `String "set_enabled"; "enabled", `Bool true ]) in
+    check int "present enabled is flipped back to true" 200 status;
+    check bool "enabled = true is written" true (contains "enabled = true\n" (text "source_text" body));
+    let status, body = post (root_request "id = \"consumer\"\nenabled = \"yes\"\nrun_id = \"world\"\n"
+      [ "kind", `String "set_enabled"; "enabled", `Bool false ]) in
+    check int "non-boolean enabled is uneditable" 422 status;
+    check string "and carries uneditable_form" "uneditable_form" (text "code" body);
+    let status, body = post (root_request declaration [ "kind", `String "set_enabled"; "enabled", `String "false" ]) in
+    check int "non-boolean request enabled is rejected" 400 status;
+    check string "as invalid_request" "invalid_request" (text "code" body);
+    let status, body = post (root_request declaration [ "kind", `String "set_run_id"; "run_id", `String "next" ]) in
+    check int "run_id is replaced in place" 200 status;
+    check bool "run_id = \"next\" is written" true (contains "run_id = \"next\"\n" (text "source_text" body));
+    let status, body = post (root_request declaration [ "kind", `String "set_run_id"; "run_id", `String "   " ]) in
+    check int "blank run_id is rejected" 400 status;
+    check string "as invalid_request" "invalid_request" (text "code" body);
+    let status, body = post (root_request "id = \"consumer\"\n" [ "kind", `String "set_run_id"; "run_id", `String "next" ]) in
+    check int "missing run_id is uneditable" 422 status;
+    check string "and carries uneditable_form" "uneditable_form" (text "code" body);
     check string "the declaration file is as it was" declaration (In_channel.with_open_bin file In_channel.input_all);
     check (list string) "and nothing else was written beside it" [ "consumer.toml" ] (Array.to_list (Sys.readdir directory)))
 

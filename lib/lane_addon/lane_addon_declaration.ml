@@ -1,7 +1,8 @@
 type document = {
   file_name : string; source_path : string; source_text : string;
   source_revision : string; desired_revision : string option;
-  run_id : string option; binding : Yojson.Safe.t option; messages : string list;
+  enabled : bool option; run_id : string option; binding : Yojson.Safe.t option;
+  messages : string list;
 }
 type error_code = Invalid_request | Not_found | Revision_conflict | Invalid_declaration | Io_error
 type error = { code : error_code; message : string; current : document option }
@@ -19,6 +20,7 @@ let nullable = function None -> `Null | Some text -> `String text
 let document_to_json (d : document) = `Assoc ["file_name",`String d.file_name;
   "source_path",`String d.source_path; "source_text",`String d.source_text;
   "source_revision",`String d.source_revision; "desired_revision",nullable d.desired_revision;
+  "enabled",(match d.enabled with None -> `Null | Some flag -> `Bool flag);
   "run_id",nullable d.run_id; "binding",Option.value d.binding ~default:`Null;
   "validation",`Assoc ["valid",`Bool (d.messages=[]);
     "messages",`List (List.map (fun text -> `String text) d.messages)]]
@@ -95,11 +97,11 @@ let describe ~packages ~workspace ~snapshot ~path source_text =
         (if collision then "another declaration has the same installation id" :: messages else messages) in
   let messages = if snapshot.complete then messages
     else "configuration inventory is incomplete" :: messages in
-  let run_id, binding = match parsed with
-    | Error _ -> None, None
-    | Ok declaration -> Some declaration.run_id, Some declaration.binding in
+  let enabled, run_id, binding = match parsed with
+    | Error _ -> None, None, None
+    | Ok declaration -> Some declaration.enabled, Some declaration.run_id, Some declaration.binding in
   {file_name=Filename.basename path;source_path=path;source_text;source_revision=digest source_text;
-   desired_revision;run_id;binding;messages}
+   desired_revision;enabled;run_id;binding;messages}
 
 let read ~packages ~workspace ~directory ~source_path =
   let* name = file_name (Filename.basename source_path) in

@@ -173,6 +173,13 @@ val value_line : key:string -> value:value -> string
     holds a multi-line array takes every line of that array, and the comment
     after its closing bracket stays on the new line. *)
 
+val edit_table_value :
+  string -> path:string -> key:string -> value:value option ->
+  (string, refusal) result
+(** Set or remove a typed key inside [[path]], appending [[path]] when absent
+    and [value] is [Some _]. Same placement, trailing-comment, and
+    [Key_held_as_table] rules as {!edit_table_scalar}. *)
+
 type nested_edit_error =
   | Invalid_document
   | Unclosed_nested_value of unclosed_value

@@ -762,7 +762,11 @@ let test_a_value_line_renders_each_type () =
   Alcotest.(check string) "an empty string array" "paths = []"
     (render "paths" (Toml_line_editor.String_list []));
   Alcotest.(check string) "a string array on one line, each element escaped" {|paths = ["lib/", "a\"b"]|}
-    (render "paths" (Toml_line_editor.String_list [ "lib/"; {|a"b|} ]))
+    (render "paths" (Toml_line_editor.String_list [ "lib/"; {|a"b|} ]));
+  Alcotest.(check string) "edit_table_value writes a one-line empty array"
+    "[binding]\nsources = []\n"
+    (edited (Toml_line_editor.edit_table_value "[binding]\n" ~path:"binding" ~key:"sources"
+       ~value:(Some (Toml_line_editor.String_list []))))
 
 let test_a_header_comment_is_read_by_the_grammar () =
   let comment = Toml_line_editor.header_trailing_comment in

@@ -688,7 +688,7 @@ describe('KeeperChatStreamEventSchema', () => {
     const event = (usage: unknown) => ({
       type: 'CUSTOM',
       name: 'masc.KEEPER_STREAM_MESSAGE_DELTA',
-      value: { stream_scope: 4, stop_reason: 'end_turn', usage },
+      value: { content_generation: 1, stream_scope: 4, stop_reason: 'end_turn', usage },
       timestamp: 1_712_000_000,
       metadata: { masc: { threadId: 'keeper-consumer:sangsu', runId: 'run-1' } },
     })
@@ -729,7 +729,7 @@ describe('KeeperChatStreamEventSchema', () => {
     const parsed = KeeperChatStreamEventSchema.safeParse(event(7))
     expect(parsed.success).toBe(true)
     if (parsed.success) expect(parsed.data).toMatchObject({ value: { content_generation: 7 } })
-    for (const generation of [null, -1, 0.5, '7', Number.NaN, Number.POSITIVE_INFINITY]) {
+    for (const generation of [undefined, null, -1, 0.5, '7', Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(KeeperChatStreamEventSchema.safeParse(event(generation)).success).toBe(false)
     }
   })
@@ -740,8 +740,8 @@ describe('KeeperChatStreamEventSchema', () => {
         type: 'CUSTOM',
         name,
         value: name === 'masc.KEEPER_STREAM_MESSAGE_START'
-          ? { stream_scope, provider_message_id: 'pm-1', model: 'observed-model' }
-          : { stream_scope, stop_reason: 'end_turn' },
+          ? { content_generation: 1, stream_scope, provider_message_id: 'pm-1', model: 'observed-model' }
+          : { content_generation: 1, stream_scope, stop_reason: 'end_turn' },
         timestamp: 1_712_000_000,
         metadata: { masc: { threadId: 'keeper-consumer:sangsu', runId: 'run-1' } },
       })
@@ -860,7 +860,7 @@ describe('AG-UI 1.0 metadata.masc', () => {
   })
 
   it('refuses a field metadata.masc does not hold for the kind', () => {
-    const masc = { ...start.metadata.masc, textStreamScope: 0 }
+    const masc = { ...start.metadata.masc, textResponse: { content_generation: 0, stream_scope: 0 } }
     expect(KeeperChatStreamEventSchema.safeParse({ ...start, metadata: { masc } }).success).toBe(false)
   })
 })
@@ -874,7 +874,7 @@ describe('Keeper response stop ownership protocol', () => {
     expect(KeeperChatStreamEventSchema.safeParse(event({ content_generation: 7, stream_scope: 2 })).success).toBe(true)
   })
   it.each([
-    {}, { content_generation: 7 }, { content_generation: 7, stream_scope: -1 },
+    null, {}, { content_generation: 7 }, { content_generation: 7, stream_scope: -1 },
     { content_generation: 7, stream_scope: 0.5 },
     { content_generation: '7', stream_scope: 2 },
     { content_generation: 7, stream_scope: 2, extra: true },
@@ -892,6 +892,7 @@ describe('Keeper response details generation protocol', () => {
     expect(KeeperChatStreamEventSchema.safeParse(event({ content_generation: 7, stream_scope: 0 })).success).toBe(true)
   })
   it.each([
+    { stream_scope: 0 },
     { content_generation: null, stream_scope: 0 },
     { content_generation: -1, stream_scope: 0 },
     { content_generation: 7 },
@@ -941,10 +942,12 @@ describe('Keeper text response ownership protocol', () => {
   it('retains complete text response identity', () => {
     expect(KeeperChatStreamEventSchema.safeParse(event({ textResponse: { content_generation: 7, stream_scope: 0 } })).success).toBe(true)
   })
+  it('reads a delta without textResponse as the server text', () => {
+    expect(KeeperChatStreamEventSchema.safeParse(event({})).success).toBe(true)
+  })
   it.each([
     { textResponse: null }, { textResponse: { content_generation: 7 } },
     { textResponse: { content_generation: 7, stream_scope: -1 } },
-    { textResponse: { content_generation: 7, stream_scope: 0 }, textStreamScope: 0 },
   ])('rejects ambiguous text ownership %j', value => {
     expect(KeeperChatStreamEventSchema.safeParse(event(value)).success).toBe(false)
   })

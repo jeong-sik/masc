@@ -253,8 +253,34 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
     })
   })
 
+  it('reads a journal text row by its response, and one without as server text', () => {
+    const page = decodeChatJournalPage(
+      {
+        has_more: false,
+        events: [
+          { event: { type: 'text_delta', delta: 'observed', response: { content_generation: 2, stream_scope: 1 } } },
+          { event: { type: 'text_delta', delta: 'server' } },
+        ],
+      },
+      'op-owner',
+    )
+    expect(page.events).toEqual([
+      { kind: 'text_delta', text: 'observed', owner: { kind: 'observed_response', contentGeneration: 2, streamScope: 1 } },
+      { kind: 'text_delta', text: 'server', owner: { kind: 'server_text' } },
+    ])
+    // A bare stream_scope is the older journal format, and a response that
+    // does not read is no owner: the page is refused, not read as server text.
+    for (const event of [
+      { type: 'text_delta', delta: 'older', stream_scope: 3 },
+      { type: 'text_delta', delta: 'broken', response: { content_generation: 2 } },
+      { type: 'text_delta', delta: 'negative', response: { content_generation: -1, stream_scope: 0 } },
+    ]) {
+      expect(() => decodeChatJournalPage({ has_more: false, events: [{ event }] }, 'op-owner')).toThrow()
+    }
+  })
+
   it('recovers the last continuation after a checkpoint turn ends', () => {
-    const owner = { kind: 'unobserved_scope' as const, streamScope: null }
+    const owner = { kind: 'server_text' as const }
     expect(reconstructJournalReply([
       { kind: 'run_started' },
       { kind: 'text_delta', text: 'checkpoint', owner },
@@ -5311,14 +5337,14 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     dispatcher.dispatch({
       type: 'TEXT_MESSAGE_CONTENT',
       delta: 'attempt1',
-      response: { content_generation: 0, stream_scope: 1 },
+      metadata: { masc: { textResponse: { content_generation: 0, stream_scope: 1 } } },
     })
     dispatcher.dispatch({ type: 'CUSTOM', name: 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED', value: { attempt: 2 } })
     // Late frames from retired generation 0 must be dropped
     dispatcher.dispatch({
       type: 'TEXT_MESSAGE_CONTENT',
       delta: 'stale-text',
-      response: { content_generation: 0, stream_scope: 1 },
+      metadata: { masc: { textResponse: { content_generation: 0, stream_scope: 1 } } },
     })
     dispatcher.dispatch({
       type: 'REASONING_MESSAGE_CONTENT',
@@ -5330,7 +5356,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     dispatcher.dispatch({
       type: 'TEXT_MESSAGE_CONTENT',
       delta: 'attempt2',
-      response: { content_generation: 1, stream_scope: 0 },
+      metadata: { masc: { textResponse: { content_generation: 1, stream_scope: 0 } } },
     })
     expect(seenText).toEqual(['attempt1', 'attempt2'])
     expect(seenThinking).toEqual([])

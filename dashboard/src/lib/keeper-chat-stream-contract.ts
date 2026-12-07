@@ -231,7 +231,7 @@ type KeeperChatCustomEvent =
       type: 'CUSTOM'
       name: 'masc.KEEPER_STREAM_MESSAGE_START'
       value: {
-        content_generation?: number
+        content_generation: number
         stream_scope: number
         provider_message_id?: string
         model?: string
@@ -241,9 +241,9 @@ type KeeperChatCustomEvent =
   | {
       type: 'CUSTOM'
       name: 'masc.KEEPER_STREAM_MESSAGE_DELTA'
-      value: { content_generation?: number; stream_scope: number; stop_reason?: string; usage?: KeeperStreamDeltaUsage }
+      value: { content_generation: number; stream_scope: number; stop_reason?: string; usage?: KeeperStreamDeltaUsage }
     }
-  | { type: 'CUSTOM'; name: 'masc.KEEPER_STREAM_MESSAGE_STOP'; value: null | { content_generation: number; stream_scope: number } }
+  | { type: 'CUSTOM'; name: 'masc.KEEPER_STREAM_MESSAGE_STOP'; value: { content_generation: number; stream_scope: number } }
   | { type: 'CUSTOM'; name: 'masc.KEEPER_STREAM_PING'; value: null }
   | { type: 'CUSTOM'; name: 'masc.KEEPER_NATIVE_TOOL_START'; value: KeeperNativeToolObservation }
   | {
@@ -402,10 +402,13 @@ export type KeeperChatStreamEvent = KeeperChatStreamEventBase & (
   | { type: 'RUN_FINISHED'; outcome: KeeperRunOutcome }
   | { type: 'RUN_ERROR'; message?: string; code?: string }
   | { type: 'TEXT_MESSAGE_START'; messageId?: string; role?: 'assistant' | 'user' }
-  | ({ type: 'TEXT_MESSAGE_CONTENT'; messageId?: string; delta?: string } & (
-      | { textResponse: { content_generation: number; stream_scope: number }; textStreamScope?: never }
-      | { textStreamScope?: number; textResponse?: never }
-    ))
+  // A delta without textResponse is text the server wrote itself.
+  | {
+      type: 'TEXT_MESSAGE_CONTENT'
+      messageId?: string
+      delta?: string
+      textResponse?: { content_generation: number; stream_scope: number }
+    }
   | { type: 'TEXT_MESSAGE_END'; messageId?: string }
   | (KeeperReasoningFields & { type: 'REASONING_START' | 'REASONING_MESSAGE_END' | 'REASONING_END' })
   | (KeeperReasoningFields & { type: 'REASONING_MESSAGE_START'; role: 'reasoning' })

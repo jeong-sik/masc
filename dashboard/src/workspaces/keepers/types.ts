@@ -396,11 +396,11 @@ export interface ChatJournalCursor {
   readonly nextOffset: number
 }
 
-export interface ChatJournalTextOwner {
-  readonly kind: 'observed_response' | 'unobserved_scope'
-  readonly contentGeneration?: number
-  readonly streamScope?: number | null
-}
+// The provider response a journal text delta belongs to, or text the server
+// wrote itself.
+export type ChatJournalTextOwner =
+  | { readonly kind: 'observed_response'; readonly contentGeneration: number; readonly streamScope: number }
+  | { readonly kind: 'server_text' }
 
 export type ChatJournalEvent =
   | { readonly kind: 'run_started' }

@@ -119,3 +119,9 @@ val notify_molt_if_recommended :
 (** Invoke the registered molt callback if [outcome] is [Molt_recommended _]
     (or log [Log.Keeper.warn] if the receiver is uninstalled). Callers must
     invoke this ONLY after all Memory OS locks have unwound. *)
+
+(** [fragment key vars] renders a Recall sentence kept under [config/prompts].
+    When the fragment cannot be read or rendered, the result is one line with
+    [key], the reason and each [name=value] of [vars], and a warning is
+    logged. *)
+val fragment : string -> (string * string) list -> string

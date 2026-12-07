@@ -87,8 +87,25 @@ let content_sha256 ~max_bytes ~keeper_id ~revision facts =
   Sha256.get ctx |> Sha256.to_hex
 ;;
 
+(* The digest's own lines -- the header, the overflow pointer and the empty
+   state -- are fragments under config/prompts. *)
+let fragment = Keeper_memory_os_render.fragment
+
+(* What the default overflow pointer and its newline have always been given.
+   Keeping it keeps the listed facts the same. *)
+let minimum_footer_reserve = 96
+
 let render_bounded_lines ~header ~max_bytes facts =
-  let footer_reserve = 96 in
+  let overflow_line omitted =
+    fragment
+      Prompt_names.keeper_context_memory_os_recall_digest_more
+      [ "omitted", string_of_int omitted ]
+  in
+  (* A longer wording, or the line a missing fragment leaves, reserves its own
+     length. An omitted count has no more digits than the number of facts. *)
+  let footer_reserve =
+    max minimum_footer_reserve (1 + String.length (overflow_line (List.length facts)))
+  in
   let budget = max (String.length header + footer_reserve) max_bytes in
   let rec loop acc rows used remaining =
     match remaining with
@@ -107,12 +124,7 @@ let render_bounded_lines ~header ~max_bytes facts =
       then loop (line :: acc) (row :: rows) next_used rest
       else
         let omitted = 1 + List.length rest in
-        let overflow_line =
-          Printf.sprintf
-            "- ... (+%d more fact(s) in this epoch; query with keeper_memory_search)"
-            omitted
-        in
-        List.rev (overflow_line :: acc), List.rev rows
+        List.rev (overflow_line omitted :: acc), List.rev rows
   in
   let lines, rows = loop [] [] (String.length header) facts in
   header ^ "\n" ^ String.concat "\n" lines, rows
@@ -133,15 +145,18 @@ let compile_canonical ~max_bytes ~keeper_id ~revision ~digest_sha256 sorted =
     if String.length digest_sha256 >= 12 then String.sub digest_sha256 0 12 else digest_sha256
   in
   let header =
-    Printf.sprintf
-      "Current ordinary memory digest (epoch revision=%d; %d stored facts; %d derived; sha256=%s; frozen until next Librarian commit):"
-      revision fact_count derived_count short_hash
+    fragment
+      Prompt_names.keeper_context_memory_os_recall_digest_header
+      [ "revision", string_of_int revision
+      ; "fact_count", string_of_int fact_count
+      ; "derived_count", string_of_int derived_count
+      ; "sha256", short_hash
+      ]
   in
   let rendered, emitted =
     match sorted with
     | [] ->
-      header
-      ^ "\nNo ordinary facts are current; earlier ordinary Recall facts are historical.", []
+      header ^ "\n" ^ fragment Prompt_names.keeper_context_memory_os_recall_ordinary_empty [], []
     | facts -> render_bounded_lines ~header ~max_bytes facts
   in
   ( { keeper_id

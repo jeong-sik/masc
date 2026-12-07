@@ -219,3 +219,18 @@ let notify_molt_if_recommended ~keeper_id = function
             "memory os structural molt notification failed: %s"
             (Printexc.to_string exn)))
 ;;
+
+(* A Recall sentence kept under config/prompts (the context.memory_os_recall
+   slots of keeper.md). When the fragment cannot be read or rendered, its line
+   carries the key, the reason and the values it was given: the wording can be
+   restored later, a count the keeper never saw cannot, and a dropped line
+   would read as an absent condition. *)
+let fragment key vars =
+  match Prompt_registry.render_prompt_template key vars with
+  | Ok text -> text
+  | Error detail ->
+    Log.Keeper.warn "memory recall fragment %s did not render: %s" key detail;
+    String.concat
+      " "
+      ((key ^ ": " ^ detail) :: List.map (fun (name, value) -> name ^ "=" ^ value) vars)
+;;

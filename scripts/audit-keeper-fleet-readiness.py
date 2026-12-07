@@ -186,7 +186,7 @@ def load_keeper_config(path: Path) -> dict[str, Any]:
 
     Keeper TOMLs are self-contained: there is no cross-file inheritance, so the
     file's own [keeper] table is the whole effective config. This mirrors
-    lib/keeper/keeper_types_profile_toml_io.ml inspect_keeper_toml.
+    lib/keeper/keeper_types_profile_toml.ml inspect_keeper_toml.
     """
     raw = load_toml(path)
     keeper = raw.get("keeper")
@@ -1152,7 +1152,7 @@ def build_report(args: argparse.Namespace) -> dict[str, Any]:
         raise SystemExit(f"keeper config dir not found: {config_dir}")
 
     # Every *.toml in the keepers dir is a keeper, matching discover_keepers_toml
-    # in lib/keeper/keeper_types_profile_toml_io.ml. No filename is reserved.
+    # in lib/keeper/keeper_types_profile_toml.ml. No filename is reserved.
     config_paths = sorted(config_dir.glob("*.toml"))
     keepers = [
         audit_keeper(

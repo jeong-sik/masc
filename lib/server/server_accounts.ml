@@ -220,7 +220,7 @@ let keeper_definition_paths folder =
   | exception Unix.Unix_error (error, (_ : string), (_ : string)) ->
     not_read (Unix.error_message error)
   | (_ : Unix.stats) ->
-    (match Keeper_types_profile_toml_io.keeper_toml_files folder with
+    (match Keeper_types_profile_toml.keeper_toml_files folder with
      | exception Sys_error detail -> not_read detail
      | Some files -> Ok files
      | None -> not_read "expected a directory")

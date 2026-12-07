@@ -1,7 +1,7 @@
 module Strings = Set.Make (String)
 module Profile = Keeper_types_profile_sandbox
 module Backend = Keeper_microvm_backend
-module Loader = Keeper_types_profile_toml_io
+module Loader = Keeper_types_profile_toml
 module Names = Keeper_sandbox_container_name
 
 type unavailable =

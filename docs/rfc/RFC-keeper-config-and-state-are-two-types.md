@@ -171,7 +171,7 @@ runtime 배정은 이미 이렇게 나뉘어 있다.
   - microvm 인데 선언한 backend 도 host 기본도 없으면 거절한다(RFC-0405).
   - remote_ssh 인데 endpoint 가 없으면 거절한다.
 - 읽는 함수는 둘이다. `read : base_path:string -> string -> (t, error) result` 과 `of_snapshot : keeper_profile_snapshot -> string -> (t, error) result` 이다.
-- 둘 다 지금의 TOML 읽기와 내용 키 캐시를 쓴다(`keeper_types_profile.ml:684-730`, `keeper_types_profile_toml_io.ml:117-147`). 읽을 때마다 TOML 바이트를 읽고, 바이트가 같으면 해석을 다시 하지 않는다.
+- 둘 다 지금의 TOML 읽기와 내용 키 캐시를 쓴다(`keeper_types_profile.ml:684-730`, `keeper_types_profile_toml.ml:117-147`). 읽을 때마다 TOML 바이트를 읽고, 바이트가 같으면 해석을 다시 하지 않는다.
 - `t` 는 어디에도 저장하지 않는다. 출처는 TOML 하나다.
 
 ```ocaml

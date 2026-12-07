@@ -303,7 +303,7 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
   Alcotest.(check (option (list string)))
     "the folder of Keeper definitions holds none after the engine made the config root"
     (Some [])
-    (Keeper_types_profile_toml_io.keeper_toml_files
+    (Keeper_types_profile_toml.keeper_toml_files
        (Config_dir_resolver.keepers_dir_for_base_path ~base_path:base));
   Alcotest.(check bool)
     "Runtime.source_config retains parsed configuration after boot"

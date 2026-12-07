@@ -6,8 +6,7 @@
  (wrapped false)
  (private_modules
   account_page_css
-  auth_credential_base
-  auth_metric_store)
+  auth_credential_base)
  (libraries
   yojson
   base64

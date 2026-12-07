@@ -585,7 +585,7 @@ let test_sorts_by_snapshot_bytes_and_handles_empty_store () =
 ;;
 
 (* Canonical identity comes from [keeper.name] with a file-basename fallback
-   (keeper_types_profile_toml_io.inspect_keeper_toml). [name] defaults to the
+   (Keeper_types_profile_toml.inspect_keeper_toml). [name] defaults to the
    basename because that is the fleet norm;
    [test_toml_name_override_uses_canonical_identity] exercises the split. *)
 let write_keeper_config ?name ~keepers_dir ~keeper_id () =

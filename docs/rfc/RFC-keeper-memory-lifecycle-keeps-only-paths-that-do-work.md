@@ -162,9 +162,16 @@ main 에서 native stack 으로 올린다.
 2. L2: §4.2 읽기 질문의 molt 허용을 지운다. §1 의 상태도와 표를 `docs/spec/12-memory-systems.md` 「Librarian disposition」에 옮긴다.
 3. L3: §5.1 에 따라 모델 고르기 길을 지운다. #57662 가 이 스위치의 값을 `config/runtime.toml` 로 옮기므로, L3 는 그 PR 뒤에 올리고 그 줄도 지운다.
 
+세 층 모두 hard cut 이다(2026-12-07 운영자 결정).
+옛 데이터와 옛 설정을 읽는 호환 코드를 두지 않는다.
+L1·L2 는 저장된 데이터를 바꾸지 않는다.
+L3 뒤에는 `[typesafeai]` 에 `workspace_memory_selection_enabled` 가 남은 `runtime.toml` 을 거절한다. `[typesafeai]` 는 모르는 키를 거부하기 때문이다.
+그래서 L3 의 changelog 에 설치 전에 그 줄을 지우라고 적는다.
+
 PR 이 아닌 운영 정리도 있다.
 운영 작업공간의 `memory-recall-evaluations.jsonl*` 와 `memory-selection-evaluations.jsonl*` 를 지운다.
 두 파일의 기록은 모두 지금은 없는 recall 길이 남긴 것이고, 마지막 기록은 11-22 이다.
+2026-12-07 에 28개, 158 MB 를 지웠다.
 
 ## 8. 확인
 

@@ -1507,6 +1507,35 @@ type durable_append_error =
   ; rollback_failures : durable_append_failure list
   }
 
+module Private_jsonl_content : sig
+  (** The bytes a private JSONL file must hold, kept as the pieces they
+      arrived in. Reading gives one piece; appending a row adds one piece and
+      leaves earlier pieces as the same physical strings. No function joins
+      the pieces into one string. *)
+  type t
+
+  val of_read : string -> t
+  (** One piece holding the read bytes, without copying them. *)
+
+  val append : t -> string -> t
+  (** Add one piece after the last byte in O(log pieces). An empty piece
+      returns [t]. *)
+
+  val length : t -> int
+
+  val equal : t -> t -> bool
+  (** Same bytes, wherever either side was split. Physically equal values are
+      equal without reading a byte. *)
+
+  val fold_pieces : t -> init:'a -> f:('a -> offset:int -> string -> 'a) -> 'a
+  (** Non-empty pieces in file order; [offset] is where the piece starts. *)
+
+  val blit : t -> src_offset:int -> Bytes.t -> dst_offset:int -> len:int -> unit
+  (** Copy file bytes [[src_offset, src_offset + len)] into the buffer, across
+      piece boundaries. Raises [Invalid_argument] on an out-of-range request,
+      as [Bytes.blit_string] does. *)
+end
+
 module Private_jsonl_cursor : sig
   (** Durable identity of a private JSONL store. The file identity is part of
       the cursor so an atomic rewrite cannot be mistaken for an append-only

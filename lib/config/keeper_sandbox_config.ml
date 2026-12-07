@@ -26,16 +26,6 @@ let sandbox_profile_of_string raw =
 let valid_sandbox_profile_strings =
   List.map sandbox_profile_to_string [ Docker; Micro_vm; Remote_ssh ]
 
-let keeper_toml_path ~base_path ~agent_name =
-  let keeper_name = Playground_paths.sanitize_keeper_name agent_name in
-  Filename.concat
-    (Filename.concat
-       (Filename.concat
-          (Common.masc_dir_from_base_path ~base_path)
-          "config")
-       "keepers")
-    (keeper_name ^ ".toml")
-
 (* No default.  A keeper whose profile is absent has no profile under which
    it may run, so the absence is an error. *)
 let undeclared_message ~path ~what =
@@ -74,9 +64,6 @@ let declared_profile ~path =
   | Ok profile -> profile
   | Error e -> raise (Invalid_keeper_sandbox_config e)
 
-let sandbox_profile_of_agent ~base_path ~agent_name =
-  declared_profile ~path:(keeper_toml_path ~base_path ~agent_name)
-
 let host_root_rel_of_profile profile name =
   match profile with
   | Docker ->
@@ -89,15 +76,6 @@ let host_root_rel_of_profile profile name =
      never sit under this path; [Keeper_remote_path] translates between the
      bundle and the endpoint's spelling. *)
   | Micro_vm | Remote_ssh -> Playground_paths.bundle_root name
-
-let host_root_rel_of_agent ~base_path ~agent_name =
-  sandbox_profile_of_agent ~base_path ~agent_name
-  |> fun profile -> host_root_rel_of_profile profile agent_name
-
-let host_root_abs_of_agent ~base_path ~agent_name =
-  Filename.concat
-    base_path
-    (host_root_rel_of_agent ~base_path ~agent_name)
 
 (* A producer is whoever submits evidence: a Keeper, whose declared profile
    places its tree, or a workspace agent that joined over MCP and declares

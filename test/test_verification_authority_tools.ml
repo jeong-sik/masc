@@ -242,10 +242,9 @@ let require_layout result =
 (* Create the producer playground used to resolve relative tool paths. *)
 let producer_playground (config : Workspace_core.config) producer_name =
   let path =
-    Keeper_sandbox_config.host_root_abs_of_agent
-      ~base_path:
-        (Workspace_verification_store.project_root_of_base_path config.base_path)
-      ~agent_name:producer_name
+    Workspace_verification_store.producer_host_root
+      ~base_path:config.base_path
+      ~producer:producer_name
   in
   let rec mkdir_p dir =
     if not (Sys.file_exists dir)

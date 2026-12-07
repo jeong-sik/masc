@@ -17,29 +17,9 @@ val sandbox_profile_to_string : sandbox_profile -> string
 val sandbox_profile_of_string : string -> sandbox_profile option
 val valid_sandbox_profile_strings : string list
 
-val keeper_toml_path :
-  base_path:string ->
-  agent_name:string ->
-  string
-
-val sandbox_profile_of_agent :
-  base_path:string ->
-  agent_name:string ->
-  sandbox_profile
-
 val host_root_rel_of_profile :
   sandbox_profile ->
   string ->
-  string
-
-val host_root_rel_of_agent :
-  base_path:string ->
-  agent_name:string ->
-  string
-
-val host_root_abs_of_agent :
-  base_path:string ->
-  agent_name:string ->
   string
 
 val host_root_abs_of_producer :

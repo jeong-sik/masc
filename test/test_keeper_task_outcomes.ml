@@ -1537,11 +1537,9 @@ let test_done_submits_three_rendered_pages () =
        Out_channel.with_open_text (Filename.concat keepers_dir (agent_name ^ ".toml"))
          (fun channel -> output_string channel "[keeper]\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n");
        let producer_root =
-         Keeper_sandbox_config.host_root_abs_of_agent
-           ~base_path:
-             (Workspace_verification_store.project_root_of_base_path
-                config.base_path)
-           ~agent_name
+         Workspace_verification_store.producer_host_root
+           ~base_path:config.base_path
+           ~producer:agent_name
        in
        let rec mkdir_p dir =
          if not (Sys.file_exists dir)

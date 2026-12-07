@@ -132,10 +132,9 @@ let ensure_keeper_meta (config : Workspace_core.config) name =
 
 let ensure_producer_playground (config : Workspace_core.config) producer =
   let path =
-    Keeper_sandbox_config.host_root_abs_of_agent
-      ~base_path:
-        (Workspace_verification_store.project_root_of_base_path config.base_path)
-      ~agent_name:producer
+    VS.producer_host_root
+      ~base_path:config.base_path
+      ~producer
   in
   let rec mkdir_p dir =
     if not (Sys.file_exists dir)
@@ -1707,9 +1706,9 @@ let test_system_llm_agent_uses_persisted_request_contract_snapshot () =
           ensure_keeper_meta config "snapshot-test-worker";
           ensure_producer_playground config "snapshot-test-worker";
           let producer_root =
-            Keeper_sandbox_config.host_root_abs_of_agent
-              ~base_path:(VS.project_root_of_base_path base_path)
-              ~agent_name:"snapshot-test-worker"
+            VS.producer_host_root
+              ~base_path
+              ~producer:"snapshot-test-worker"
           in
           let stored_marker = "STORED_WHOLE_7d1e" in
           let aggregate_marker = "OMITTED_COMPLETE_8f2a" in
@@ -2386,8 +2385,8 @@ let test_rejected_submission_captures_current_handoff_on_first_retry () =
   ignore (W.init config ~agent_name:(Some producer));
   ensure_keeper_meta config producer;
   ensure_producer_playground config producer;
-  let producer_root = Keeper_sandbox_config.host_root_abs_of_agent
-    ~base_path:(VS.project_root_of_base_path base_path) ~agent_name:producer in
+  let producer_root = VS.producer_host_root
+    ~base_path ~producer in
   let artifact = Filename.concat producer_root "workspace/acceptance.json" in
   Fs_compat.mkdir_p (Filename.dirname artifact);
   let original_body = "{\"alpha\":true,\"beta\":true,\"gamma\":true}\n" in
@@ -3037,9 +3036,9 @@ let test_submit_snapshot_resolves_docker_relative_artifact_and_explicit_note () 
       ~sandbox_profile:"docker";
     let artifact_dir =
       Filename.concat
-        (Keeper_sandbox_config.host_root_abs_of_agent
+        (VS.producer_host_root
            ~base_path
-           ~agent_name:"omega")
+           ~producer:"omega")
         "artifacts"
     in
     Fs_compat.mkdir_p artifact_dir;
@@ -3107,9 +3106,9 @@ let test_submit_snapshot_survives_mutation_deletion_and_authority_cwd () =
       ~sandbox_profile:"docker";
     let artifact_dir =
       Filename.concat
-        (Keeper_sandbox_config.host_root_abs_of_agent
+        (VS.producer_host_root
            ~base_path
-           ~agent_name:"omega")
+           ~producer:"omega")
         "artifacts"
     in
     Fs_compat.mkdir_p artifact_dir;
@@ -3179,9 +3178,9 @@ let test_submit_snapshot_rejects_relative_traversal_and_symlink_escape () =
       ~keeper_name:"omega"
       ~sandbox_profile:"docker";
     let producer_root =
-      Keeper_sandbox_config.host_root_abs_of_agent
+      VS.producer_host_root
         ~base_path
-        ~agent_name:"omega"
+        ~producer:"omega"
     in
     let artifact_dir = Filename.concat producer_root "artifacts" in
     Fs_compat.mkdir_p artifact_dir;
@@ -3232,9 +3231,9 @@ let test_submit_snapshot_rejects_bare_and_absolute_references () =
       ~keeper_name:"omega"
       ~sandbox_profile:"docker";
     let producer_root =
-      Keeper_sandbox_config.host_root_abs_of_agent
+      VS.producer_host_root
         ~base_path
-        ~agent_name:"omega"
+        ~producer:"omega"
     in
     Fs_compat.mkdir_p producer_root;
     let absolute_path = Filename.concat producer_root "absolute.txt" in
@@ -4455,8 +4454,8 @@ let test_complete_large_binary_snapshots () =
     let worker = "large-binary-owner" in
     write_keeper_profile ~base_path ~keeper_name:worker ~sandbox_profile:"docker";
     ensure_producer_playground config worker;
-    let root = Keeper_sandbox_config.host_root_abs_of_agent
-        ~base_path:(VS.project_root_of_base_path base_path) ~agent_name:worker in
+    let root = VS.producer_host_root
+        ~base_path ~producer:worker in
     List.iteri (fun index (extension, bytes) ->
       let name = "complete." ^ extension in
       let source = Filename.concat root name in
@@ -4801,9 +4800,9 @@ let test_checkout_relative_artifact_is_not_guessed () =
     ensure_keeper_meta config "checkout-worker";
     ensure_producer_playground config "checkout-worker";
     let root =
-      Keeper_sandbox_config.host_root_abs_of_agent
-        ~base_path:(VS.project_root_of_base_path config.base_path)
-        ~agent_name:"checkout-worker"
+      VS.producer_host_root
+        ~base_path:config.base_path
+        ~producer:"checkout-worker"
     in
     let write relative contents =
       let path = Filename.concat root relative in

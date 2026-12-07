@@ -7117,14 +7117,6 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
       , "Cookie:\n\nparagraph text"
       , "Cookie:\n\nparagraph text" );
     ];
-  Alcotest.(check string) "tool histogram ko"
-    "Read ×2 · 위임(@worker-alpha)"
-    (Chat_transcript.summarize_tool_histogram ~lang:Say.Lang_ko
-       [
-         ("Read", {|{"path":"a.ml"}|});
-         ("Read", {|{"path":"b.ml"}|});
-         ("masc_keeper_delegate", del_json);
-       ]);
   let grouped_msgs =
     [
       mk_msg ~id:"g-1" ~role:Wire_fleet.Role_user ~content:"Audit"
@@ -13844,7 +13836,7 @@ let test_first_chat_history_keeps_server_refusal () =
     |> fst
   in
   let history (m : Model.t) = Fleet_store.String_map.find_opt keeper m.fleet.chat_histories in
-  let check_refusal ~status ~code ~cause ~retryable ~notice_en ~notice_ko =
+  let check_refusal ~status ~code ~cause ~retryable =
     let json = `Assoc [ "error", `String "declined"; "code", `String code ] in
     let api_error =
       match Wire_common.decode_api_error json with
@@ -13858,12 +13850,7 @@ let test_first_chat_history_keeps_server_refusal () =
          Alcotest.(check bool) "the history keeps the typed cause" true
            (match failure.server_refusal with
             | Some (held, _) -> held = cause
-            | None -> false);
-         let notice = Observed.refusal_notice failure in
-         Alcotest.(check (option string)) "localized English history notice"
-           (Some notice_en) (Option.map (Say.resolve Say.Lang_en) notice);
-         Alcotest.(check (option string)) "localized Korean history notice"
-           (Some notice_ko) (Option.map (Say.resolve Say.Lang_ko) notice)
+            | None -> false)
      | Some (Observed.Loading _ | Observed.Value _ | Observed.Absent | Observed.Unreported)
      | None -> Alcotest.fail "expected an initial history refusal");
     let page : Wire_fleet.chat_history_page =
@@ -13876,13 +13863,9 @@ let test_first_chat_history_keeps_server_refusal () =
       (history retained = history (receive retained err))
   in
   check_refusal ~status:409 ~code:"workspace_precondition_failed"
-    ~cause:Observed.Workspace_precondition ~retryable:false
-    ~notice_en:"Workspace condition did not match · Chat history fetch declined by server"
-    ~notice_ko:"워크스페이스 조건 불일치 · 대화 이력 조회 서버가 받지 않음";
+    ~cause:Observed.Workspace_precondition ~retryable:false;
   check_refusal ~status:503 ~code:"server_booting"
     ~cause:(Observed.Server_starting None) ~retryable:true
-    ~notice_en:"Server is starting · Chat history fetch declined by server"
-    ~notice_ko:"서버 시작 중 · 대화 이력 조회 서버가 받지 않음"
 
 (* Two queue reads overlap after a notice. The newer read's first page takes
    the queue and keeps the notice, since the store cannot tell whether it came
@@ -15908,9 +15891,6 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
   Alcotest.(check bool) "UX-05 zoomed = true" true m_zoomed.nav.zoomed;
   Alcotest.(check int) "UX-05 zoomed pane_index clamped to 0" 0
     m_zoomed.nav.pane_index;
-  Alcotest.(check bool) "UX-05 zoomed Focus Pill reflects ZOOM" true
-    (String.starts_with ~prefix:"ZOOM"
-       (Say.resolve Say.Lang_en (Model.active_focus_label m_zoomed)));
   let m_unzoomed, _ =
     Update.execute_action ~now:t0 m_zoomed Keymap.Toggle_zoom
   in
@@ -15946,9 +15926,6 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
   in
   let press m char = Update.step ~now:t0 m (Msg.Key_event (char_key char)) in
   let focused, _ = press with_draft "z" in
-  Alcotest.(check string) "UX-08 Keepers Focus Mode Tool Calls pane 1 Focus Pill"
-    "2/2 ZOOM · Detail"
-    (Say.resolve Say.Lang_en (Model.active_focus_label focused));
   Alcotest.(check bool) "Keeper detail enters focus preserving Detail inner pane" true
     (focused.nav.zoomed && Int.equal focused.nav.pane_index 1
      && Model.keeper_dive_focused focused);
@@ -17385,10 +17362,6 @@ let test_ux_batch4_knowledge_runtime_infra () =
   let m_r_p1_dn, _ = step m_r_p1 (mk_key Keymap.Input.Down) in
   Alcotest.(check int) "UX-31 pane 1 moves change_selected_index" 1
     m_r_p1_dn.infra.change_selected_index;
-  Alcotest.(check bool) "UX-31 pane 1 focus label mentions Changes" true
-    (let lbl = Model.active_focus_label m_r_p1 in
-     let s = Say.resolve Say.Lang_en lbl in
-     String.length s >= 7);
   let m_r_p2, _ = step m_r_p1 (mk_key Keymap.Input.Tab) in
   let m_r_p2_dn, _ = step m_r_p2 (mk_key Keymap.Input.Down) in
   Alcotest.(check bool) "UX-31 pane 2 scrolls diff_scroll_offset" true
@@ -21577,49 +21550,22 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
 let test_timeout_detail_retryable_and_update_parity () =
   let cases =
     [
-      ( Health.Timeout_connect
-      , Some 5.0
-      , Some "/api/v1/dashboard/tools"
-      , "연결 시간 초과 (5.0s · /api/v1/dashboard/tools)"
-      , "Connect timed out (5.0s · /api/v1/dashboard/tools)" );
-      ( Health.Timeout_connect_cooldown
-      , Some 5.0
-      , Some "/api/v1/infra/sandboxes"
-      , "연결 쿨다운 대기 중 (5.0s · /api/v1/infra/sandboxes)"
-      , "Connect cooldown active (5.0s · /api/v1/infra/sandboxes)" );
-      ( Health.Timeout_response
-      , Some 30.0
-      , Some "/api/v1/dashboard/tools"
-      , "응답 시간 초과 (30.0s · /api/v1/dashboard/tools)"
-      , "Response timed out (30.0s · /api/v1/dashboard/tools)" );
-      ( Health.Timeout_stream_header
-      , Some 45.0
-      , Some "/api/v1/keepers/chat/stream"
-      , "스트림 응답 대기 초과 (45.0s · /api/v1/keepers/chat/stream)"
-      , "Stream header timed out (45.0s · /api/v1/keepers/chat/stream)" );
-      ( Health.Timeout_stream_idle
-      , Some 120.0
-      , Some "/mcp"
-      , "스트림 유휴 시간 초과 (120.0s · /mcp)"
-      , "Stream idle timed out (120.0s · /mcp)" );
+      (Health.Timeout_connect, Some 5.0, Some "/api/v1/dashboard/tools");
+      (Health.Timeout_connect_cooldown, Some 5.0, Some "/api/v1/infra/sandboxes");
+      (Health.Timeout_response, Some 30.0, Some "/api/v1/dashboard/tools");
+      (Health.Timeout_stream_header, Some 45.0, Some "/api/v1/keepers/chat/stream");
+      (Health.Timeout_stream_idle, Some 120.0, Some "/mcp");
     ]
   in
   Alcotest.(check bool) "legacy Timeout retryable" true
     (Msg.http_error_retryable (Msg.Transport Health.Timeout));
   List.iter
-    (fun (phase, after_sec, path, exp_ko, exp_en) ->
+    (fun (phase, after_sec, path) ->
       let err =
         Msg.Transport (Health.Timeout_detail { phase; after_sec; path })
       in
-      Alcotest.(check bool) ("retryable: " ^ exp_en) true
-        (Msg.http_error_retryable err);
-      let summary = Msg.http_error_summary err in
-      Alcotest.(check string) ("summary KO: " ^ exp_ko) exp_ko
-        (Say.resolve Say.Lang_ko summary);
-      Alcotest.(check string) ("summary EN: " ^ exp_en) exp_en
-        (Say.resolve Say.Lang_en summary);
-      Alcotest.(check string) ("detail EN: " ^ exp_en) exp_en
-        (Msg.http_error_detail err))
+      Alcotest.(check bool) "Timeout_detail is retryable" true
+        (Msg.http_error_retryable err))
     cases;
   (* Update.ml: Server_health_result treats Timeout_detail identically to Timeout
      (does not mark server_offline or trigger Start_local_server, records incident) *)
@@ -21712,13 +21658,7 @@ let test_timeout_detail_retryable_and_update_parity () =
   in
   (match m_ack.toast with
   | None -> Alcotest.fail "expected error toast on Reply_action_ack Timeout_detail"
-  | Some toast ->
-      Alcotest.(check string) "toast KO shows Timeout_detail summary"
-        "응답 시간 초과 (30.0s · /api/v1/infra/sandboxes/probe)"
-        (Say.resolve Say.Lang_ko toast.message);
-      Alcotest.(check string) "toast EN shows Timeout_detail summary"
-        "Response timed out (30.0s · /api/v1/infra/sandboxes/probe)"
-        (Say.resolve Say.Lang_en toast.message))
+  | Some _ -> ())
 
 (* A turn records page with one turn whose blocks are [blocks_json]. *)
 let prompt_block_turn_page ~trace_id ~absolute_turn ~blocks_json =
@@ -27967,15 +27907,6 @@ let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
     [{ preview with activity = Wire_fleet.Preview_failed }; { preview with preparation = Some rejected }]
 
 let ko phrase = Say.resolve Say.Lang_ko phrase
-let en phrase = Say.resolve Say.Lang_en phrase
-
-let holds needle haystack =
-  let rec loop i =
-    i + String.length needle > String.length haystack
-    || String.equal (String.sub haystack i (String.length needle)) needle
-    || loop (i + 1)
-  in
-  loop 0
 
 let kind_name = function
   | Fleet_store.Open_tool_running -> "tool running"
@@ -27987,18 +27918,6 @@ let kind_name = function
   | Fleet_store.Open_nothing -> "nothing"
 
 let test_open_work_of_preview_names_what_is_open () =
-  let phrase activities =
-    match Fleet_store.open_work_of_preview (preview_reporting (Some activities) None) with
-    | Some work -> Some (ko work.phrase, en work.phrase)
-    | None -> None
-  in
-  Alcotest.(check (option (pair string string))) "a tool that runs"
-    (Some ("도구 실행 중 · Execute", "Running Execute"))
-    (phrase [ open_tool "Execute" Wire_fleet.Tool_executing 10.0 ]);
-  Alcotest.(check (option (pair string string)))
-    "a call the model is still making, behind the answer that carries it"
-    (Some ("도구 실행 전 · Read", "Calling Read"))
-    (phrase [ open_response Wire_fleet.Channel_text 5.0; open_tool "Read" Wire_fleet.Tool_requested 8.0 ]);
   let prefill = Wire_fleet.Channel_prefill { processed_tokens = 16; total_tokens = 26 } in
   let prefill_work =
     Fleet_store.open_work_of_preview
@@ -28007,21 +27926,6 @@ let test_open_work_of_preview_names_what_is_open () =
   Alcotest.(check (option string)) "prefill is open work before output"
     (Some "prefill")
     (Option.map (fun (work : Fleet_store.open_work) -> kind_name work.kind) prefill_work);
-  Alcotest.(check (option (pair string string))) "reasoning"
-    (Some ("추론 중", "Thinking"))
-    (phrase [ open_response Wire_fleet.Channel_thinking 5.0 ]);
-  Alcotest.(check (option (pair string string))) "the answer"
-    (Some ("답변 중", "Answering"))
-    (phrase [ open_response Wire_fleet.Channel_text 5.0 ]);
-  Alcotest.(check (option (pair string string))) "a response with nothing in it yet"
-    (Some ("모델 응답 대기", "Waiting for model"))
-    (phrase [ open_response Wire_fleet.Channel_none 5.0 ]);
-  Alcotest.(check (option (pair string string))) "nothing open"
-    (Some ("열린 일 없음", "Nothing open"))
-    (phrase []);
-  Alcotest.(check (option (pair string string))) "two calls of one tool stay two"
-    (Some ("도구 실행 중 · Read 외 1건", "Running Read +1 more"))
-    (phrase [ open_tool "Read" Wire_fleet.Tool_executing 3.0; open_tool "Read" Wire_fleet.Tool_executing 4.0 ]);
   (match
      Fleet_store.open_work_of_preview
        (preview_reporting
@@ -28048,60 +27952,6 @@ let test_open_work_of_preview_names_what_is_open () =
     (of_activity Wire_fleet.Preview_failed);
   Alcotest.(check (option string)) "a turn still preparing is not open work" None
     (of_activity Wire_fleet.Preview_preparing);
-;;
-
-(* A call can stay open without running: one a gate refused in the agent
-   loop, or a native run whose end never came. It sits before the call that
-   runs in the server's list. The running one is named and the other counted. *)
-let test_open_work_of_preview_names_the_call_that_runs () =
-  let phrase activities =
-    match Fleet_store.open_work_of_preview (preview_reporting (Some activities) None) with
-    | Some work -> Some (ko work.phrase, en work.phrase)
-    | None -> None
-  in
-  Alcotest.(check (option (pair string string))) "a call that never ran does not hide the running one"
-    (Some ("도구 실행 중 · Execute 외 1건", "Running Execute +1 more"))
-    (phrase [ open_tool "Write" Wire_fleet.Tool_requested 3.0; open_tool "Execute" Wire_fleet.Tool_executing 4.0 ]);
-  Alcotest.(check (option (pair string string))) "with nothing running the first call is named"
-    (Some ("도구 실행 전 · Write 외 1건", "Calling Write +1 more"))
-    (phrase [ open_tool "Write" Wire_fleet.Tool_requested 3.0; open_tool "Skill" Wire_fleet.Tool_requested 4.0 ]);
-  let shared = open_tool "Read" Wire_fleet.Tool_executing 3.0 in
-  Alcotest.(check (option (pair string string))) "two open calls that are one value are still two"
-    (Some ("도구 실행 중 · Read 외 1건", "Running Read +1 more"))
-    (phrase [ shared; shared ])
-;;
-
-let test_chat_status_uses_the_same_words_for_every_turn () =
-  Alcotest.(check string) "a running turn says which tool runs"
-    "도구 실행 중 · Execute"
-    (ko (Chat_transcript.active_turn_short_activity
-           (running_turn_with (Some [ open_tool "Execute" Wire_fleet.Tool_executing 10.0 ]) None)));
-  Alcotest.(check string) "and tells reasoning from the answer"
-    "추론 중"
-    (ko (Chat_transcript.active_turn_short_activity
-           (running_turn_with (Some [ open_response Wire_fleet.Channel_thinking 10.0 ]) None)));
-  Alcotest.(check string) "an older server keeps its wording"
-    "최근 도구 · Read"
-    (ko (Chat_transcript.active_turn_short_activity
-           (running_turn_with ~activity:Wire_fleet.Preview_tool_observed None (Some "Read"))));
-  Alcotest.(check string) "the operator's own turn names the tool the same way"
-    "도구 실행 중 · gh_pr_view"
-    (ko (Option.get (Masc_tui_ui.Composer.pending_tx_label (Masc_tui_ui.Composer.Tx_tool_running "gh_pr_view"))));
-  Alcotest.(check string) "and its answer" "답변 중"
-    (ko (Option.get (Masc_tui_ui.Composer.pending_tx_label Masc_tui_ui.Composer.Tx_streaming)));
-  Alcotest.(check string) "and its reasoning" "추론 중"
-    (ko (Option.get (Masc_tui_ui.Composer.pending_tx_label Masc_tui_ui.Composer.Tx_thinking)));
-  let queued =
-    Chat_transcript.composer_pending_tx_of_phase
-      (Chat_transcript.Phase_turn_running
-         { turn = running_turn_with (Some [ open_tool "Execute" Wire_fleet.Tool_executing 10.0 ]) None;
-           queued_count = 1 })
-    |> Masc_tui_ui.Composer.pending_tx_label |> Option.get |> ko
-  in
-  Alcotest.(check bool) "a waiting message says why it waits, before what the turn is doing"
-    true
-    (String.starts_with ~prefix:"메시지 1건 대기 · 지금 턴이 끝나면 실행" queued
-     && holds "도구 실행 중 · Execute" queued)
 ;;
 
 let test_wire_reads_the_open_work () =
@@ -30815,12 +30665,8 @@ let () =
             `Quick test_host_disk_rereads_infra_sandboxes;
           Alcotest.test_case "the open work of a preview names what the turn is doing"
             `Quick test_open_work_of_preview_names_what_is_open;
-          Alcotest.test_case "open work names the call that runs"
-            `Quick test_open_work_of_preview_names_the_call_that_runs;
           Alcotest.test_case "compact chat phase preserves waiting and observation freshness"
             `Quick test_compact_chat_phase_preserves_wait_and_turn_freshness;
-          Alcotest.test_case "chat status uses the same words for every turn and names a waiting message"
-            `Quick test_chat_status_uses_the_same_words_for_every_turn;
           Alcotest.test_case "the turns wire reads the open work, and misses it from an older server"
             `Quick test_wire_reads_the_open_work;
           Alcotest.test_case

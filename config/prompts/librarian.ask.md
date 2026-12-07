@@ -38,7 +38,7 @@ template_variables: []
        - `"tool_observation"`: `tool_name`, `outcome`(`"succeeded"` | `"failed"` | `"unknown"`); `"untagged"`.
      - `Read_item_alone`(단일 항목 초과 시)에는 앞 Memory·`working_state`·`world_index` 없이 `u1` 한 항목만 실립니다.
    - **`Make_room`**: `units:` 줄 대신 `make_room: "..."` 줄이 실립니다. 값은 방금 읽은 항목이 이 Memory 와 함께는 어느 slot 에도 들어가지 않아 그 항목만 따로 읽었다는 문장 하나입니다. 몇 개로, 몇 바이트로 줄이라는 목표는 없습니다.
-   - **`Molt_and_synthesize`**: `units:` / `make_room:` 줄 대신 `molt_trigger: {"kind": ...}` 줄이 실립니다(`"compaction_epoch_advanced"` | `"synthesis_cycle_completed"` | `"memory_growth_molt_requested"`). 구조적 생애주기 경계에서 대체·일시 잡음 기억을 `molt`로 차가운 아카이브로 탈피하고, 교차 카테고리 통찰은 `synthesize`, 공유 가치가 검증된 지식은 `promote_to_world`로 정리하세요.
+   - **`Molt_and_synthesize`**: `units:` / `make_room:` 줄 대신 `molt_trigger: {"kind": ...}` 줄이 실립니다(`"compaction_epoch_advanced"` | `"memory_growth_molt_requested"`). 구조적 생애주기 경계에서 대체·일시 잡음 기억을 `molt`로 차가운 아카이브로 탈피하고, 교차 카테고리 통찰은 `synthesize`, 공유 가치가 검증된 지식은 `promote_to_world`로 정리하세요.
 6. `question-end: <뒤 절반>` — 질문 ID의 32자 소문자 hex 뒤 절반(`units:` / `make_room:` / `molt_trigger:` 줄 해시)
 
 ### 모드별 허용 범위
@@ -107,7 +107,7 @@ template_variables: []
    {"op": "synthesize", "refs": ["m1", "m3"], "claim": "...", "category": "lesson", "rule_id": "cross_category_synthesis", "from": ["u1"]}
    ```
    - `merge`와 달리 전제 기억(`m1`, `m3`)을 삭제하지 않고 보존하며, 새 fact의 `basis`를 `Derived` 증명 경로로 자동 연결합니다.
-7. **`molt`** — **구조적 생애주기 경계(압축 에포크 전진 또는 합성 주기 완료)에서 대체되었거나 일시적 잡음인 기억을 능동적으로 차가운 아카이브로 탈피(Ship-of-Theseus Molting)** (필드: `op`, `refs`, `reason`)
+7. **`molt`** — **정리 라운드(압축 에포크 전진, 또는 커밋이 기억 크기를 기준 너머로 키움)에서 대체되었거나 일시적 잡음인 기억을 능동적으로 차가운 아카이브로 탈피(Ship-of-Theseus Molting)** (필드: `op`, `refs`, `reason`)
    ```json
    {"op": "molt", "refs": ["m6", "m7"], "reason": "압축 에포크 전진 시 이미 통합 완료된 일시적 작업 상태 정리"}
    ```

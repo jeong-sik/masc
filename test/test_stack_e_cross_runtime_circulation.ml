@@ -584,7 +584,7 @@ let test_live_librarian_writers_molt_latch_and_wire_protocol () =
         ]
       | 2 ->
         (* Second molt (Compaction_epoch_advanced): pause on gate so a concurrent
-           Molt_requested arrives while machine is in Asking _, then return ops = []
+           Molts_requested arrives while machine is in Asking _, then return ops = []
            (Unchanged) to prove both Asking-state latching AND zero spin! *)
         ignore (Eio.Promise.try_resolve resolve_latch_entered () : bool);
         Eio.Promise.await latch_gate;
@@ -669,13 +669,13 @@ let test_live_librarian_writers_molt_latch_and_wire_protocol () =
   Masc.Librarian_writers.compaction_epoch_advanced writers keeper_id ~epoch_id:7;
   Eio.Promise.await latch_entered;
   (* While call #2 is actively paused in Asking _, fire a 101-call burst:
-     50 rapid Memory_growth_molt_requested calls, then Synthesis_cycle_completed,
+     50 rapid Memory_growth_molt_requested calls, then compaction epoch 8,
      then 50 more rapid Memory_growth_molt_requested calls!
      1. All 101 rapid calls must coalesce into AT MOST 1 mailbox delivery.
-     2. Synthesis_cycle_completed must latch in pending_molt (NOT silently dropped).
+     2. Compaction epoch 8 must latch in pending_molt (NOT silently dropped).
      3. The 50 trailing Memory_growth_molt_requested calls must NEVER overwrite
-        the already-latched unconditional Synthesis_cycle_completed trigger (even
-        though current Memory is below 400 bytes!). *)
+        the already-latched unconditional compaction trigger (even though
+        current Memory is below 400 bytes!). *)
   for i = 1 to 50 do
     Masc.Librarian_writers.request_molt
       writers
@@ -684,10 +684,7 @@ let test_live_librarian_writers_molt_latch_and_wire_protocol () =
         (Lifecycle.Memory_growth_molt_requested
            { current_bytes = 410 + i; threshold_bytes = 400 })
   done;
-  Masc.Librarian_writers.request_molt
-    writers
-    keeper_id
-    ~trigger:Lifecycle.Synthesis_cycle_completed;
+  Masc.Librarian_writers.compaction_epoch_advanced writers keeper_id ~epoch_id:8;
   for i = 1 to 50 do
     Masc.Librarian_writers.request_molt
       writers
@@ -706,12 +703,12 @@ let test_live_librarian_writers_molt_latch_and_wire_protocol () =
   (match List.rev !room_calls with
    | [ (1, Some (Lifecycle.Memory_growth_molt_requested _), _)
      ; (2, Some (Lifecycle.Compaction_epoch_advanced { epoch_id = 7 }), text2)
-     ; (3, Some Lifecycle.Synthesis_cycle_completed, text3)
+     ; (3, Some (Lifecycle.Compaction_epoch_advanced { epoch_id = 8 }), text3)
      ] ->
      check bool "call #2 wire carries compaction_epoch_advanced" true
        (contains ~needle:{|"kind":"compaction_epoch_advanced","epoch_id":7|} text2);
-     check bool "call #3 wire carries synthesis_cycle_completed" true
-       (contains ~needle:{|"kind":"synthesis_cycle_completed"|} text3)
+     check bool "call #3 wire carries the latched compaction epoch" true
+       (contains ~needle:{|"kind":"compaction_epoch_advanced","epoch_id":8|} text3)
    | _ -> fail "unexpected sequence of molt triggers")
 ;;
 
@@ -1058,7 +1055,7 @@ let test_backstop_when_stopped_or_uninstalled_and_stopped_resume_latch () =
         | Render.Within_threshold _ -> ()
         | Render.Molt_recommended _ | Render.Backstop_exceeded _ ->
           fail "retraction must never be blocked by Stopped backstop"));
-  (* (d) Librarian_machine: Stopped _, Molt_requested preserves pending_molt across resume! *)
+  (* (d) Librarian_machine: Stopped _, Molts_requested preserves pending_molt across resume! *)
   let stopped_kid = "keeper-stopped-resume" in
   let place : Masc.Librarian_machine.place =
     { memory_dir = keepers_dir; turns_dir; keeper_id = stopped_kid }
@@ -1101,29 +1098,34 @@ let test_backstop_when_stopped_or_uninstalled_and_stopped_resume_latch () =
       place
       m0
       ~at:10.0
-      (Masc.Librarian_machine.Molt_requested
-         (Lifecycle.Memory_growth_molt_requested { current_bytes = 900; threshold_bytes = 200 }))
+      (Masc.Librarian_machine.Molts_requested
+         (Masc.Pending_molt_lattice.of_trigger
+            (Lifecycle.Memory_growth_molt_requested { current_bytes = 900; threshold_bytes = 200 })))
   in
   let m2 =
     Masc.Librarian_machine.decide
       place
       m1
       ~at:11.0
-      (Masc.Librarian_machine.Molt_requested Lifecycle.Synthesis_cycle_completed)
+      (Masc.Librarian_machine.Molts_requested
+         (Masc.Pending_molt_lattice.of_trigger
+            (Lifecycle.Compaction_epoch_advanced { epoch_id = 5 })))
   in
   let m3 =
     Masc.Librarian_machine.decide
       place
       m2
       ~at:12.0
-      (Masc.Librarian_machine.Molt_requested
-         (Lifecycle.Memory_growth_molt_requested { current_bytes = 950; threshold_bytes = 200 }))
+      (Masc.Librarian_machine.Molts_requested
+         (Masc.Pending_molt_lattice.of_trigger
+            (Lifecycle.Memory_growth_molt_requested { current_bytes = 950; threshold_bytes = 200 })))
   in
-  check bool "Stopped state latched Synthesis_cycle_completed with precedence over growth molt" true
-    (Masc.Pending_molt_lattice.primary m3.pending_molt = Some Lifecycle.Synthesis_cycle_completed);
-  check bool "Stopped state kept the largest growth request beside the synthesis" true
+  check bool "Stopped state latched the compaction with precedence over growth molt" true
+    (Masc.Pending_molt_lattice.primary m3.pending_molt
+     = Some (Lifecycle.Compaction_epoch_advanced { epoch_id = 5 }));
+  check bool "Stopped state kept the largest growth request beside the compaction" true
     (Masc.Pending_molt_lattice.triggers m3.pending_molt
-     = [ Lifecycle.Synthesis_cycle_completed
+     = [ Lifecycle.Compaction_epoch_advanced { epoch_id = 5 }
        ; Lifecycle.Memory_growth_molt_requested { current_bytes = 950; threshold_bytes = 200 }
        ]);
   let resumed, ans =
@@ -1137,9 +1139,16 @@ let test_backstop_when_stopped_or_uninstalled_and_stopped_resume_latch () =
   check bool "pending_molt cleared once dispatched on resume" true (Masc.Pending_molt_lattice.is_bottom resumed.pending_molt);
   match resumed.state with
   | Masc.Librarian_machine.Asking
-      { asking = { asked = Masc.Librarian_machine.Room { molt_trigger = Some Lifecycle.Synthesis_cycle_completed; _ }; _ }; _ } ->
+      { asking =
+          { asked =
+              Masc.Librarian_machine.Room
+                { molt_trigger = Some (Lifecycle.Compaction_epoch_advanced { epoch_id = 5 }); _ }
+          ; _
+          }
+      ; _
+      } ->
     ()
-  | _ -> fail "expected resume to preserve and immediately dispatch latched Synthesis_cycle_completed molt"
+  | _ -> fail "expected resume to preserve and immediately dispatch the latched compaction molt"
 ;;
 
 let () =

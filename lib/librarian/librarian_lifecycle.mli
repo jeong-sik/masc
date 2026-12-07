@@ -1,9 +1,10 @@
 (** Declarative Ship-of-Theseus lifecycle state machine, structural molt
     triggers, and world-memory promotion proposals for the v2 Librarian.
 
-    All lifecycle transitions are pure, closed algebraic sum types driven by
-    structural boundaries (compaction epoch advances, completed synthesis
-    cycles) — NEVER wall-clock TTL expiry or numeric importance scoring. *)
+    All lifecycle transitions are pure, closed algebraic sum types. Molt
+    rounds are asked by a committed compaction epoch or by memory growth past
+    [memory_os.facts_max_bytes], never by wall-clock TTL expiry or a priority
+    score. *)
 
 open Keeper_memory_os_types
 
@@ -33,11 +34,11 @@ val invalid_transition_to_string : invalid_transition -> string
 val lifecycle_to_string : lifecycle -> string
 val lifecycle_of_string : string -> lifecycle option
 
-(** Structural boundary that triggers proactive declarative molting and
-    cross-category synthesis. Never wall-clock time or numeric score thresholds. *)
+(** What asks the Librarian for a molt round: a Keeper compaction epoch was
+    committed, or a commit grew the rendered current facts past
+    [memory_os.facts_max_bytes]. Never wall-clock time or a priority score. *)
 type molt_trigger =
   | Compaction_epoch_advanced of { epoch_id : int }
-  | Synthesis_cycle_completed
   | Memory_growth_molt_requested of
       { current_bytes : int
       ; threshold_bytes : int

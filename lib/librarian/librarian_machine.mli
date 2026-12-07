@@ -95,8 +95,8 @@ type asked =
   | Room of Librarian_room_result.asked
   (** Memory and the working state, with no unit: asked right after an item
       read alone was committed (§7.4) with [molt_trigger = None], or on a
-      structural lifecycle boundary ([Compaction_epoch_advanced]) with
-      [molt_trigger = Some _] to commit via {!Librarian_store.commit_molt}
+      {!Librarian_lifecycle.molt_trigger} with [molt_trigger = Some _] to
+      commit via {!Librarian_store.commit_molt}
       followed by {!Librarian_store.compact_log}. *)
 
 (** The ask that is out. *)
@@ -178,11 +178,9 @@ type t =
   }
 
 (** [Pending_molt_lattice.latch]: the join of the held requests with one
-    more. Unconditional triggers ([Compaction_epoch_advanced _],
-    [Synthesis_cycle_completed]) are never overwritten by a conditional
-    [Memory_growth_molt_requested _], and two structural triggers are both
-    kept. Shared by the machine state latch and the writer's coalescing molt
-    mailbox. *)
+    more. The unconditional [Compaction_epoch_advanced _] is never
+    overwritten by a conditional [Memory_growth_molt_requested _]. Shared by
+    the machine state latch and the writer's coalescing molt mailbox. *)
 val latch_pending_molt
   :  Pending_molt_lattice.t
   -> Librarian_lifecycle.molt_trigger
@@ -238,16 +236,11 @@ type event =
       ; result : ended
       }
   | Declaration_changed of declared option
-  | Compaction_epoch_advanced of { epoch_id : int }
-  (** Structural lifecycle boundary: the Keeper's anchored compaction epoch
-      advanced, triggering proactive declarative molting and cross-category
-      synthesis when the store is open and idle/resting. *)
-  | Molt_requested of Librarian_lifecycle.molt_trigger
   | Molts_requested of Pending_molt_lattice.t
-      (** Every request the writer's mailbox coalesced since its last wake,
-          delivered as one event so one molt ask discharges them all. *)
-  (** Non-blocking structural molt request (e.g., Memory OS growth crossing
-      the soft consolidation threshold or completed synthesis cycle). *)
+      (** Every molt request the writer's mailbox coalesced since its last
+          wake: a committed compaction epoch, or a commit that grew the
+          rendered current facts past [memory_os.facts_max_bytes]. Delivered
+          as one event so one molt ask discharges them all. *)
 
 (** One event (§9.3). A [Declaration_changed] whose lane value is the one
     held does not reach the table: the registry and the runtime table send

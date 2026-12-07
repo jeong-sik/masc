@@ -164,9 +164,10 @@ val commit_room
   -> Librarian_plan.t
   -> committed
 
-(** Commits a proactive declarative [Molt_and_synthesize] pass triggered at a
-    structural lifecycle boundary (compaction epoch advance or completed
-    synthesis cycle). Does not move turn-log reading position. *)
+(** Commits a [Molt_and_synthesize] pass asked by a
+    {!Librarian_lifecycle.molt_trigger}: a committed compaction epoch or
+    memory growth past [memory_os.facts_max_bytes]. Does not move turn-log
+    reading position. *)
 val commit_molt
   :  t
   -> at:float

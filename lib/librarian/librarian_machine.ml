@@ -135,11 +135,9 @@ let turns_path { turns_dir; keeper_id; memory_dir = (_ : string) } =
   Keeper_turn_log_store.path_for_keepers_dir ~keepers_dir:turns_dir ~keeper_id
 ;;
 
-let molt_trace ~ask = function
+let molt_trace = function
   | Librarian_lifecycle.Compaction_epoch_advanced { epoch_id } ->
     Printf.sprintf "compaction-epoch-%d" epoch_id
-  | Librarian_lifecycle.Synthesis_cycle_completed ->
-    Printf.sprintf "synthesis-cycle-%d" ask
   | Librarian_lifecycle.Memory_growth_molt_requested { current_bytes; threshold_bytes } ->
     Printf.sprintf "memory-growth-molt-%d-of-%d" current_bytes threshold_bytes
 ;;
@@ -153,7 +151,7 @@ let start_molt t ~at store ~(declared : declared) trigger =
     ; removed_since = []
     ; asked =
         Room
-          { trace = molt_trace ~ask trigger
+          { trace = molt_trace trigger
           ; molt_trigger = Some trigger
           ; category_filter = None
           }
@@ -173,7 +171,7 @@ let start_chunked_room t ~at store ~(declared : declared) ~molt_trigger ~trace ~
   let cat_token = Keeper_memory_os_types.category_to_string category in
   let chunk_trace =
     match molt_trigger with
-    | Some trigger -> Printf.sprintf "%s-cat-%s" (molt_trace ~ask trigger) cat_token
+    | Some trigger -> Printf.sprintf "%s-cat-%s" (molt_trace trigger) cat_token
     | None -> Printf.sprintf "%s-cat-%s" trace cat_token
   in
   let asking : asking =
@@ -217,9 +215,8 @@ let growth_molt_trigger ~keeper_id ~before_facts ~after_facts =
 ;;
 
 (* Held molt requests join in a semilattice (#54391 review): a growth request
-   never displaces a structural trigger, and two structural triggers are both
-   kept instead of the newer overwriting the older. The writer's coalescing
-   mailbox merges with the same join. *)
+   never displaces a held compaction, and a later epoch keeps the larger id.
+   The writer's coalescing mailbox merges with the same join. *)
 let latch_pending_molt = Pending_molt_lattice.latch
 
 let pending_molt_still_needed place store = function
@@ -240,8 +237,7 @@ let pending_molt_still_needed place store = function
            ~source_lines
        in
        current_bytes > threshold_bytes)
-  | Librarian_lifecycle.Compaction_epoch_advanced _
-  | Librarian_lifecycle.Synthesis_cycle_completed -> true
+  | Librarian_lifecycle.Compaction_epoch_advanced _ -> true
 ;;
 
 (* §9.2 "the next ask". The length is read before the turn log: read after,
@@ -401,8 +397,6 @@ type event =
       ; result : ended
       }
   | Declaration_changed of declared option
-  | Compaction_epoch_advanced of { epoch_id : int }
-  | Molt_requested of Librarian_lifecycle.molt_trigger
   | Molts_requested of Pending_molt_lattice.t
 
 (* The answer of an ask that is not the current one is dropped; only one
@@ -1013,45 +1007,15 @@ let table place t ~at event =
      | (Some _ | None), (Some _ | None) -> next_ask place { t with lane } ~at store)
   (* Stopped, Declaration_changed: held for the boot that opens the store. *)
   | Stopped (_ : Store.stop), Declaration_changed lane -> { t with lane }
-  (* Structural boundaries (compaction epoch advance / memory growth / synthesis
-     cycle): proactively schedule a declarative consolidation / synthesis /
+  (* Molt triggers (compaction epoch advance / memory growth): proactively
+     schedule a declarative consolidation / synthesis /
      molting ask when open and idle/resting; latch [pending_molt] if an ask is
      currently in flight or no lane is declared yet so requests are never
      silently dropped. Never driven by wall-clock TTL or numeric score weights. *)
   | ( (Idle { store; seen_length = (_ : int option) } | Resting store | Refused_at_bottom store)
-    , Compaction_epoch_advanced { epoch_id } ) ->
-    let trigger = Librarian_lifecycle.Compaction_epoch_advanced { epoch_id } in
-    molts_requested_open t ~at store (Pending_molt_lattice.of_trigger trigger)
-  | Asking _, Compaction_epoch_advanced { epoch_id } ->
-    let trigger = Librarian_lifecycle.Compaction_epoch_advanced { epoch_id } in
-    { t with pending_molt = latch_pending_molt t.pending_molt trigger }
-  | Stopped stop, Compaction_epoch_advanced { epoch_id } ->
-    let trigger = Librarian_lifecycle.Compaction_epoch_advanced { epoch_id } in
-    let stop_kind =
-      match stop with
-      | Store.Log_diverged _ -> "log_diverged"
-      | Store.Memory_unreadable -> "memory_unreadable"
-      | Store.Log_unreadable -> "log_unreadable"
-      | Store.Store_unwritable -> "store_unwritable"
-      | Store.Raised _ -> "raised"
-    in
-    Log.Keeper.warn
-      ~keeper_name:place.keeper_id
-      "librarian memory writer is stopped (%s); latching compaction molt trigger epoch=%d until resume"
-      stop_kind
-      epoch_id;
-    { t with pending_molt = latch_pending_molt t.pending_molt trigger }
-  | ( (Idle { store; seen_length = (_ : int option) } | Resting store | Refused_at_bottom store)
-    , Molt_requested trigger ) ->
-    molts_requested_open t ~at store (Pending_molt_lattice.of_trigger trigger)
-  | ( (Idle { store; seen_length = (_ : int option) } | Resting store | Refused_at_bottom store)
     , Molts_requested incoming ) -> molts_requested_open t ~at store incoming
-  | Asking _, Molt_requested trigger ->
-    { t with pending_molt = latch_pending_molt t.pending_molt trigger }
   | Asking _, Molts_requested incoming ->
     { t with pending_molt = Pending_molt_lattice.join t.pending_molt incoming }
-  | Stopped stop, Molt_requested trigger ->
-    molts_requested_stopped place t stop (Pending_molt_lattice.of_trigger trigger)
   | Stopped stop, Molts_requested incoming -> molts_requested_stopped place t stop incoming
 
 ;;
@@ -1066,8 +1030,7 @@ let decide place t ~at event =
   | Declaration_changed lane when same_lane t.lane lane -> { t with lane }
   | Declaration_changed (_ : declared option) ->
     table place { t with narrowing = Librarian_width.empty } ~at event
-  | Turn_closed | Pulse | Ask_ended _ | Compaction_epoch_advanced _ | Molt_requested _
-  | Molts_requested _ ->
+  | Turn_closed | Pulse | Ask_ended _ | Molts_requested _ ->
     table place t ~at event
 ;;
 

@@ -69,7 +69,6 @@ let transition ~from ~to_ =
 
 type molt_trigger =
   | Compaction_epoch_advanced of { epoch_id : int }
-  | Synthesis_cycle_completed
   | Memory_growth_molt_requested of
       { current_bytes : int
       ; threshold_bytes : int
@@ -83,8 +82,6 @@ let f_threshold_bytes = "threshold_bytes"
 let molt_trigger_to_json = function
   | Compaction_epoch_advanced { epoch_id } ->
     `Assoc [ f_kind, `String "compaction_epoch_advanced"; f_epoch_id, `Int epoch_id ]
-  | Synthesis_cycle_completed ->
-    `Assoc [ f_kind, `String "synthesis_cycle_completed" ]
   | Memory_growth_molt_requested { current_bytes; threshold_bytes } ->
     `Assoc
       [ f_kind, `String "memory_growth_molt_requested"
@@ -105,9 +102,6 @@ let molt_trigger_of_json = function
        if epoch_id < 0
        then wire_fail [ Wire_field f_epoch_id ] Negative
        else Ok (Compaction_epoch_advanced { epoch_id })
-     | "synthesis_cycle_completed" ->
-       let* () = exact_field_names_result [ f_kind ] fields in
-       Ok Synthesis_cycle_completed
      | "memory_growth_molt_requested" ->
        let* () =
          exact_field_names_result [ f_kind; f_current_bytes; f_threshold_bytes ] fields

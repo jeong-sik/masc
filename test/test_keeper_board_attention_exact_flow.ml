@@ -1580,7 +1580,7 @@ let with_jev
   =
   Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" (Some "test-typesafeai-key") (fun () ->
     Masc_test_deps.with_typesafeai_policy
-      { Runtime_schema.default_typesafeai with
+      { (Masc_test_deps.shipped_typesafeai ()) with
         excluded_keepers;
         destinations =
           ( { Runtime_schema.endpoint; model = "requested-model"; api_key_env = "TYPESAFEAI_API_KEY" }
@@ -1910,7 +1910,7 @@ let test_jev_confident_not_relevant_is_kept () =
 ;;
 
 let settle_floor =
-  Runtime_schema.default_typesafeai.Runtime_schema.board_attention_confidence_floor
+  (Masc_test_deps.shipped_typesafeai ()).Runtime_schema.board_attention_confidence_floor
 ;;
 
 let below_the_settle_floor = settle_floor /. 2.0

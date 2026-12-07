@@ -75,7 +75,7 @@ let with_fixture ?(enabled=true) ?(excluded=false) test =
   let key="MASC_TEST_MEMORY_SELECT_KEY" in
   Masc_test_deps.with_process_env key (Some "synthetic-local-key") @@ fun () ->
   Masc_test_deps.with_typesafeai_policy
-    {Runtime_schema.default_typesafeai with lane_enabled=true;workspace_memory_selection_enabled=enabled;
+    {(Masc_test_deps.shipped_typesafeai ()) with lane_enabled=true;workspace_memory_selection_enabled=enabled;
       excluded_keepers=(if excluded then [keeper_id] else []);
       destinations=({Runtime_schema.endpoint=server.base_url;model="fixture";api_key_env=key},[])} @@ fun () ->
   let context : Dispatch.context =
@@ -406,7 +406,7 @@ let test_stalled_endpoint_ends_at_the_turn_clock () =
   let key="MASC_TEST_MEMORY_SELECT_STALLED_KEY" in
   Masc_test_deps.with_process_env key (Some "synthetic-stalled-key") @@ fun () ->
   Masc_test_deps.with_typesafeai_policy
-    {Runtime_schema.default_typesafeai with lane_enabled=true;workspace_memory_selection_enabled=true;
+    {(Masc_test_deps.shipped_typesafeai ()) with lane_enabled=true;workspace_memory_selection_enabled=true;
       excluded_keepers=[];
       destinations=({Runtime_schema.endpoint=Printf.sprintf "http://127.0.0.1:%d/evaluate" port;
                      model="fixture";api_key_env=key},[])} @@ fun () ->

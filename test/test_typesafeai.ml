@@ -391,22 +391,22 @@ let test_choice_set_rejects_no_options_and_shared_labels () =
   | Ok _ -> Alcotest.fail "two options sharing a label were accepted"
 ;;
 
-let test_config_defaults () =
-  let first, rest = Runtime_schema.default_typesafeai.Runtime_schema.destinations in
-  Alcotest.(check string) "default endpoint"
-    "https://api.typesafe.ai/v1/systemone" first.Runtime_schema.endpoint;
-  Alcotest.(check string) "default model" "jev-latest" first.Runtime_schema.model;
-  Alcotest.(check string) "default key variable" "TYPESAFEAI_API_KEY" first.Runtime_schema.api_key_env;
-  Alcotest.(check int) "the vendor's own server alone" 0 (List.length rest)
+(* Before any load the lane reads the [typesafeai] table of the runtime.toml
+   this build carries: the code holds no table of its own. *)
+let test_config_before_any_load_is_the_shipped_table () =
+  Alcotest.(check bool) "the table of this build's runtime.toml" true
+    (Runtime_schema.equal_typesafeai
+       (Runtime_typesafeai_policy.current ())
+       (Masc_test_deps.shipped_typesafeai ()))
 ;;
 
 
 let policy
       ?(enabled = true)
-      ?(destinations = Runtime_schema.default_typesafeai.Runtime_schema.destinations)
+      ?(destinations = (Masc_test_deps.shipped_typesafeai ()).Runtime_schema.destinations)
       ?(board_attention = true)
       ?(board_attention_confidence_floor =
-        Runtime_schema.default_typesafeai.Runtime_schema.board_attention_confidence_floor)
+        (Masc_test_deps.shipped_typesafeai ()).Runtime_schema.board_attention_confidence_floor)
       ?(context_review = false)
       ?(skill_applicability = false)
       ?(workspace_memory_selection_enabled = false)
@@ -438,13 +438,13 @@ let destination
   { Runtime_schema.endpoint; model; api_key_env }
 ;;
 
-(* The lane reads the published [typesafeai] table; before any load that is
-   the default, and the key alone comes from the environment. *)
+(* The lane reads the published [typesafeai] table, and the key alone comes
+   from the environment. *)
 let test_config_reads_the_published_policy () =
   with_policy (policy ()) (fun () ->
-    Alcotest.(check bool) "the default table names the vendor's own server alone" true
+    Alcotest.(check bool) "the shipped table's destinations" true
       (C.configured_destinations ()
-       = Runtime_schema.default_typesafeai.Runtime_schema.destinations));
+       = (Masc_test_deps.shipped_typesafeai ()).Runtime_schema.destinations));
   let named = destination (), [] in
   with_policy (policy ~destinations:named ()) (fun () ->
     Alcotest.(check bool) "the table's destinations" true (C.configured_destinations () = named))
@@ -708,7 +708,8 @@ let () =
             test_choice_set_rejects_no_options_and_shared_labels
         ] )
     ; ( "config"
-      , [ Alcotest.test_case "defaults" `Quick test_config_defaults
+      , [ Alcotest.test_case "before any load, the shipped table" `Quick
+            test_config_before_any_load_is_the_shipped_table
         ; Alcotest.test_case "typed credential-free readiness" `Quick
             test_config_readiness_is_typed_and_credential_free
         ; Alcotest.test_case "reads the published policy" `Quick

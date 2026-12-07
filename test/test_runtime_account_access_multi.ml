@@ -991,12 +991,17 @@ let test_multi_account () =
              registered Operator Keepers are admitted via host_access_for. *)
           let jev_key_variable = "MASC_TEST_D4C_JEV_KEY" in
           let found_policy = Runtime_typesafeai_policy.current () in
+          let shipped_policy =
+            match Runtime_toml.shipped_typesafeai () with
+            | Ok policy -> policy
+            | Error _ -> Alcotest.fail "this build's runtime.toml cannot supply [typesafeai]"
+          in
           let lane, operator_lane, person_gates, health, op_gate =
             with_env jev_key_variable "jev-key" (fun () ->
               Runtime_typesafeai_policy.publish
-                { Runtime_schema.default_typesafeai with
+                { shipped_policy with
                   destinations =
-                    ( { Runtime_schema.typesafe_destination with
+                    ( { (fst shipped_policy.Runtime_schema.destinations) with
                         endpoint = Printf.sprintf "http://127.0.0.1:%d/v1/systemone" port
                       ; api_key_env = jev_key_variable
                       }

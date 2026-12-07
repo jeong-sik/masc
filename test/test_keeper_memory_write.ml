@@ -965,7 +965,7 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
   let with_policy ~enabled ~excluded f =
     Masc_test_deps.with_process_env key (Some "synthetic-notice-key") @@ fun () ->
     Masc_test_deps.with_typesafeai_policy
-      {Runtime_schema.default_typesafeai with
+      {(Masc_test_deps.shipped_typesafeai ()) with
        lane_enabled=true; workspace_memory_selection_enabled=enabled;
        excluded_keepers=(if excluded then [meta.name] else []);
        destinations=({Runtime_schema.endpoint="http://127.0.0.1:1";

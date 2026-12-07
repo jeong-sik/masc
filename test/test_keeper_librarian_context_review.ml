@@ -149,7 +149,7 @@ let test_case ~base_path ~registry scenario () =
    | Ok _ -> () | Error error -> Alcotest.fail (Runtime_exact_output_registry.publication_error_to_string error));
   Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" (Some "synthetic-context-key") @@ fun () ->
   Masc_test_deps.with_typesafeai_policy
-    { Runtime_schema.default_typesafeai with lane_enabled = true
+    { (Masc_test_deps.shipped_typesafeai ()) with lane_enabled = true
     ; destinations =
         ( { Runtime_schema.endpoint = Printf.sprintf "http://127.0.0.1:%d/evaluate" port
           ; model = "requested-context-fixture"

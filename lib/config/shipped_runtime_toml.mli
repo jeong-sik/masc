@@ -5,6 +5,11 @@
     runtime.toml. A fresh workspace starts from the same file, so a workspace
     made before such a key existed gets the value a fresh one writes down. *)
 
+val document : unit -> (Otoml.t, string) result
+(** This build's file, parsed on first use and kept. [Error] names why the
+    build cannot supply it: the file is not embedded, or it does not parse. A
+    reader that takes a whole table rather than one value starts here. *)
+
 val string : string -> string
 (** [string key] is the string at the dotted [key], such as
     ["otel.endpoint"]. Raises {!Env_config_core.Config_error} when this

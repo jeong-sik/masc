@@ -337,6 +337,39 @@ timeout_sec = 15
 # expired before a Keeper research loop could repeat a query inside one turn.
 cache_ttl_sec = 900.0
 
+[typesafeai]
+# TypeSafe AI (System One Jev): the Board attention judgment and the opt-in
+# reviews below ask these servers. Keys stay in the environment; each
+# destination names the variable holding its own, and the lane stays off until
+# one of them holds a key. A workspace runtime.toml without this table, or
+# without one of its keys, uses the value in the runtime.toml the server
+# binary carries. Read when the runtime config loads.
+enabled = true
+# The System One servers asked in order until one answers. OpenRouter's
+# /api/v1/systemone speaks the same protocol, so it can follow as a reserve.
+destinations = [
+  { endpoint = "https://api.typesafe.ai/v1/systemone", model = "jev-latest", api_key_env = "TYPESAFEAI_API_KEY" },
+]
+board_attention = true
+# Jev's relevant or not-relevant answer settles a Board attention candidate
+# when its confidence is at least this value (0 to 1); below it the
+# board_attention_exact lane judges the candidate. This follows TypeSafe's
+# confidence-gated routing (https://docs.typesafe.ai/confidence.md: act when
+# confidence is high, fall back to a different system when it is low). With
+# the three relevance choices, confidence = (3 x top probability - 1) / 2, so
+# 0.3 means Jev's top choice holds about 53% of the probability. Measured on
+# the 2026-09-23..30 logs: of 36,807 not-relevant Jev answers the LLM lane
+# judged again, it overturned 1,304. Below 0.3 were 7.3% of those answers and
+# 41% of the overturns; at or above it the LLM overturned 2.3%.
+board_attention_confidence_floor = 0.3
+# Each of these sends content to the vendor that turning on the Board gate did
+# not choose, so each is its own opt-in.
+context_review = false
+skill_applicability = false
+workspace_memory_selection_enabled = false
+# Keepers whose content never reaches the vendor, whichever gate asks.
+excluded_keepers = []
+
 [skills]
 # The Skill resource read bound is not configured here: it is the Skill file
 # cap (1 MiB, Skill_source_config.skill_file_max_bytes). keeper_skill returns
@@ -392,10 +425,6 @@ default = "ollama_cloud.ollama-cloud-glm-5-3-flash"
 # this explicit smart lane. The judgement call resolves the verifier_exact
 # exact-output lane below — [runtime] carries no scalar
 # binding for it.
-
-# TypeSafe AI (System One Jev) opt-in integration: configure under [typesafeai]
-# with destinations (endpoint, model, api_key_env) and per-gate flags.
-# See docs/ for full [typesafeai] schema and privacy boundaries.
 
 # Optional exact-output lane knobs: max_output_tokens (positive int), thinking (bool).
 [runtime.exact_output_lanes.librarian_exact]

@@ -613,14 +613,6 @@ type typesafeai =
   }
 [@@deriving show, eq]
 
-val typesafe_destination : typesafeai_destination
-(** TypeSafe's own server, its latest model, and [TYPESAFEAI_API_KEY]. *)
-
-val default_typesafeai : typesafeai
-(** What an absent [\[typesafeai\]] table means: the lane on when a key is
-    set, {!typesafe_destination} alone, and Board attention on with a 0.3
-    confidence floor. *)
-
 type media_reader_adapter = Markitdown_mcp
 [@@deriving show, eq]
 
@@ -697,7 +689,9 @@ type config =
   ; machines : Machine_configuration.t
     (** MSX and DOS activity from the same TOML snapshot. *)
   ; typesafeai : typesafeai
-    (** [\[typesafeai\]] -- see {!typesafeai}. Absent is {!default_typesafeai}. *)
+    (** [\[typesafeai\]] -- see {!typesafeai}. A key the table leaves out, or
+        the whole table, is the value of the runtime.toml the binary carries
+        (see {!Runtime_toml.parse_typesafeai}). *)
   ; operator_keeper_readers : Runtime_keeper_readers.operator_keepers
     (** [\[keeper_readers\] operator_keepers] -- who reads an Operator Keeper
         besides an Admin session. Absent is the value of the runtime.toml the

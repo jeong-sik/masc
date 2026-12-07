@@ -661,8 +661,8 @@ let test_jev_unavailable_clock_sends_no_request_and_preserves_policy_precedence 
   let server = Exact_output_fixture.start_server ~sw ~net ~clock
       (Exact_output_fixture.Reply
          {|{"model":"fixture-jev","answers":{"applicability":{"type":"choice","choice":"applicable","confidence":1,"probabilities":{"applicable":1,"not_applicable":0,"insufficient_context":0}}}}|}) in
-  let policy = { Runtime_schema.default_typesafeai with skill_applicability = true;
-      destinations = ({ Runtime_schema.typesafe_destination with endpoint = server.base_url }, []) } in
+  let policy = { (Masc_test_deps.shipped_typesafeai ()) with skill_applicability = true;
+      destinations = ({ (fst (Masc_test_deps.shipped_typesafeai ()).Runtime_schema.destinations) with endpoint = server.base_url }, []) } in
   Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" (Some "synthetic-skill-key") @@ fun () ->
   let assess context = Typesafeai_skill_applicability.assess ~keeper_id:"skill-fixture"
       ~context ~reference ~body () in
@@ -733,9 +733,9 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
         ; response "not-an-offered-choice"
         ; response ~extra_answers:[ "surplus", `Assoc [ "type", `String "noul"; "noul", `Float 1.0 ] ] "applicable"
         ; "not-json"; response "applicable" ]) in
-  let policy = { Runtime_schema.default_typesafeai with
+  let policy = { (Masc_test_deps.shipped_typesafeai ()) with
       skill_applicability = true;
-      destinations = ({ Runtime_schema.typesafe_destination with endpoint = server.base_url }, []) } in
+      destinations = ({ (fst (Masc_test_deps.shipped_typesafeai ()).Runtime_schema.destinations) with endpoint = server.base_url }, []) } in
   Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" (Some "synthetic-skill-key") @@ fun () ->
   Masc_test_deps.with_typesafeai_policy policy @@ fun () ->
   let captured = ref None in
@@ -881,7 +881,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
   let near_server = Exact_output_fixture.start_server ~sw ~net ~clock
       (Exact_output_fixture.Reply (response "applicable")) in
   Masc_test_deps.with_typesafeai_policy { policy with
-      destinations = ({ Runtime_schema.typesafe_destination with endpoint = near_server.base_url }, []) }
+      destinations = ({ (fst (Masc_test_deps.shipped_typesafeai ()).Runtime_schema.destinations) with endpoint = near_server.base_url }, []) }
     (fun () ->
       let received_assessment = ref None in
       let near_tool = Masc.Keeper_instruction_skill.make_instruction_skill_tool
@@ -933,7 +933,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
       ~on_request_before_reply:(fun () -> Eio.Fiber.await_cancel ())
       (Exact_output_fixture.Reply (response "applicable")) in
   Masc_test_deps.with_typesafeai_policy { policy with
-      destinations = ({ Runtime_schema.typesafe_destination with endpoint = blocked.base_url }, []) } @@ fun () ->
+      destinations = ({ (fst (Masc_test_deps.shipped_typesafeai ()).Runtime_schema.destinations) with endpoint = blocked.base_url }, []) } @@ fun () ->
   captured := None;
   let cancellation, resolve_cancellation = Eio.Promise.create () in
   let pending = Eio.Fiber.fork_promise ~sw (fun () ->

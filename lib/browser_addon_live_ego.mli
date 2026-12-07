@@ -52,10 +52,12 @@ val end_session : session -> unit
     preserve browser-backed files and report unconfirmed backend cleanup. The
     caller's work starts once that client is attached. A configured ego that
     cannot start fails this worker's start, except when a read-only listing
-    confirms that the declared Space, by its name or by [operator_space_id], is
-    user-owned. Then the space is untouched and Ego is published as
-    unavailable, and a clientId-less take_over claims it. A declared
-    [agent_space_id] the operator owns fails the start. A connection whose
+    confirms that a Space declared with [operator_space_id] is user-owned.
+    Then the space is untouched and Ego is published as unavailable, and a
+    clientId-less take_over claims it. A Space declared by name or with
+    [agent_space_id] that the operator owns fails the start: only
+    [operator_space_id] says the operator lets the Keeper claim it. A
+    connection whose
     bound Space ego no longer lists ends after that answer and is published as
     missing; a clientId-less take_over then opens a Space declared by name
     again, never one declared by number. A Space declared by number is not

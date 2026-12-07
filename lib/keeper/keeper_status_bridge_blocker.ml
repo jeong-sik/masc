@@ -61,7 +61,10 @@ type runtime_blocker_surface =
    body whose truncation left it unreadable and unparseable. A reader that
    wants one short line previews at its own edge (the operator digest does).
    The upper bound is the receipt writer's own: the largest message in that
-   sample was 3.3 kB.
+   sample was 3.3 kB. The candidate clause below adds one line per candidate
+   the walk called, so a lane of N candidates can add up to N - 1 more of
+   those; the candidate the turn ended on is named by its failure kind only,
+   because the cause already carries its message.
 
    Only a newest receipt the failure path wrote is presented as the cause:
    [`Error], and [`Cancelled], which the same path writes for a provider
@@ -71,12 +74,71 @@ type runtime_blocker_surface =
    writing a receipt, or a later [`Ok]/[`Skipped] receipt that did not reset
    the streak, would otherwise put a stale or unrelated cause next to this
    count. *)
+(* The cause above is the error the walk ended on. A walk that tried
+   several candidates, or left some uncalled because each was inside a time
+   its provider stated (RFC-provider-path-rest 6.1, K5), had more to say:
+   with the cause alone the streak read as the lane stopping at one failure
+   while it had nowhere left to go (#57730). The same receipt row names the
+   candidates the walk called and the ones it left waiting, so the sentence
+   ends with them, in walk order. A candidate the walk never reached because
+   it stopped for another reason (a refusal that does not move on, an effect
+   fence) is in neither list, and the clause's lead says which two it holds.
+
+   The candidate the turn ended on is matched by its position in the walk
+   ([runtime_id] and [attempt] together; one id may sit at two positions),
+   and named by its failure kind, since the cause already gives its
+   message. *)
+let walk_candidates_clause (lane : Keeper_execution_receipt.runtime_lane_observation) =
+  match lane with
+  | Keeper_execution_receipt.Runtime_lane_not_observed _ -> None
+  | Keeper_execution_receipt.Runtime_lane_unreadable { field; turn = _ } ->
+    Some (Printf.sprintf "the receipt's candidate walk is unreadable (%s)" field)
+  | Keeper_execution_receipt.Runtime_lane_observed { evidence; turn = _ } ->
+    let ended_on, held =
+      match evidence.terminal with
+      | Keeper_runtime_walk_evidence.Terminal_not_observed -> None, []
+      | Keeper_runtime_walk_evidence.Candidate_terminal
+          { runtime_id; attempt; held; failure = _ } -> Some (runtime_id, attempt), held
+    in
+    let called =
+      List.map
+        (fun (tried : Keeper_runtime_walk_evidence.failure) ->
+           match ended_on with
+           | Some (runtime_id, attempt)
+             when String.equal runtime_id tried.runtime_id && Int.equal attempt tried.attempt ->
+             Printf.sprintf
+               "%s ended the turn (%s)"
+               tried.runtime_id
+               (Keeper_request_failure.Failure_kind.to_wire
+                  (Keeper_request_failure.failure_kind tried.failure))
+           | Some _ | None ->
+             Printf.sprintf
+               "%s failed: %s"
+               tried.runtime_id
+               (Keeper_request_failure.summary tried.failure))
+        evidence.failures
+    in
+    let waiting =
+      List.map
+        (fun (left : Keeper_runtime_walk_evidence.held) ->
+           Printf.sprintf
+             "%s not called: its provider stated it waits until %s"
+             left.runtime_id
+             (Runtime_candidate_standing.provider_hold_until_text left.until))
+        held
+    in
+    (match called @ waiting with
+     | [] -> None
+     | clauses ->
+       Some ("candidates the walk called or left waiting: " ^ String.concat "; " clauses))
+;;
+
 let turn_failures_summary ~count (latest_receipt : Keeper_execution_receipt.latest_receipt_reading)
   =
   let streak = Printf.sprintf "Keeper turn failed %d consecutive cycle(s)" count in
   let named_cause ~ended (receipt : Keeper_execution_receipt.latest_receipt_summary) =
     Printf.sprintf
-      "%s; %s %s with %s%s"
+      "%s; %s %s with %s%s%s"
       streak
       ended
       receipt.latest_ended_at
@@ -84,6 +146,9 @@ let turn_failures_summary ~count (latest_receipt : Keeper_execution_receipt.late
       (match receipt.latest_error_message with
        | Some message -> ": " ^ message
        | None -> " (the receipt has no error.message)")
+      (match walk_candidates_clause receipt.latest_runtime_lane with
+       | Some clause -> "; " ^ clause
+       | None -> "")
   in
   match latest_receipt with
   | Keeper_execution_receipt.Latest_receipt
@@ -97,6 +162,7 @@ let turn_failures_summary ~count (latest_receipt : Keeper_execution_receipt.late
       ; latest_terminal_reason_code
       ; latest_ended_at
       ; latest_error_message = _
+      ; latest_runtime_lane = _
       } ->
     Printf.sprintf
       "%s; the newest execution receipt (%s %s, ended %s) is not a failed turn, so no \

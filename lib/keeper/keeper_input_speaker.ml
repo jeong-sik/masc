@@ -8,6 +8,7 @@ type person =
   | Owner
   | Keeper of Keeper_identity.Keeper_id.t
   | External of external_speaker
+  | Agent_session of string
 
 type host_prompt =
   | Autonomous_wake of { answered_asks : person list }
@@ -31,9 +32,11 @@ let equal_person left right =
     String.equal left.channel right.channel
     && Option.equal String.equal left.user_id right.user_id
     && Option.equal String.equal left.user_name right.user_name
-  | Owner, (Keeper _ | External _)
-  | Keeper _, (Owner | External _)
-  | External _, (Owner | Keeper _) -> false
+  | Agent_session left, Agent_session right -> String.equal left right
+  | Owner, (Keeper _ | External _ | Agent_session _)
+  | Keeper _, (Owner | External _ | Agent_session _)
+  | External _, (Owner | Keeper _ | Agent_session _)
+  | Agent_session _, (Owner | Keeper _ | External _) -> false
 ;;
 
 let equal left right =
@@ -67,6 +70,8 @@ let person_to_json = function
       ; "user_id", string_option_to_json user_id
       ; "user_name", string_option_to_json user_name
       ]
+  | Agent_session name ->
+    `Assoc [ "kind", `String "agent_session"; "name", `String name ]
 ;;
 
 let to_json = function
@@ -159,6 +164,10 @@ let person_of_json json =
     let* user_id = string_option_field "user_id" fields in
     let* user_name = string_option_field "user_name" fields in
     Ok (External { channel; user_id; user_name })
+  | "agent_session" ->
+    let* fields = fields_exactly [ "kind"; "name" ] json in
+    let* name = string_field "name" fields in
+    Ok (Agent_session name)
   | other -> Error (Printf.sprintf "input speaker person kind %S is unknown" other)
 ;;
 
@@ -190,7 +199,7 @@ let of_json json =
        in
        Ok (Host_prompt (Autonomous_wake { answered_asks }))
      | other -> Error (Printf.sprintf "input speaker host prompt %S is unknown" other))
-  | "owner" | "keeper" | "external" ->
+  | "owner" | "keeper" | "external" | "agent_session" ->
     let* person = person_of_json json in
     Ok (Person person)
   | other -> Error (Printf.sprintf "input speaker kind %S is unknown" other)
@@ -239,6 +248,7 @@ let person_header_value = function
          ","
          ((Printf.sprintf "channel=%S" channel :: optional "user_id" user_id)
           @ optional "user_name" user_name))
+  | Agent_session name -> Printf.sprintf "agent_session:%S" name
 ;;
 
 let header_value = function

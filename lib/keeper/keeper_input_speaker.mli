@@ -22,13 +22,16 @@ type external_speaker =
 
 (** A person or agent outside the host. [Keeper] is only for a sender that
     was matched exactly against the Keeper registry where the message was
-    created; the shape of an id proves nothing. [Owner] is
-    what a request without a connector speaker or a sender Keeper is, not an
-    authentication fact. *)
+    created; the shape of an id proves nothing. [Agent_session] is a tool
+    call on the agent channel that is not a Keeper's own turn (an MCP client,
+    an HTTP tool route); it carries the name the caller gave, which nothing
+    verified. [Owner] is what a request without a connector speaker, a sender
+    Keeper or an agent session is, not an authentication fact. *)
 type person =
   | Owner
   | Keeper of Keeper_identity.Keeper_id.t
   | External of external_speaker
+  | Agent_session of string
 
 (** Text the host wrote. The kind is fixed where the host creates the message,
     never recovered from the wording, which an operator can change. *)
@@ -68,9 +71,9 @@ val classify : Agent_core.Types.metadata -> classification
 val of_ask_responder : Keeper_ask.responder -> person
 
 (** The value of a Librarian conversation header's [speaker=] field, e.g.
-    [host:autonomous_wake], [owner], [keeper:"beta"]. Free text is quoted with
-    OCaml string syntax so the header stays one line of space-separated
-    fields. [Absent] renders [unknown]. [Invalid] renders [invalid("<reason>")]
+    [host:autonomous_wake], [owner], [keeper:"beta"],
+    [agent_session:"codex"]. Free text is quoted with OCaml string syntax so
+    the header stays one line of space-separated fields. [Absent] renders [unknown]. [Invalid] renders [invalid("<reason>")]
     and [Duplicate] renders [duplicate]: the entry is shown as broken rather
     than guessed or dropped, and the Librarian keeps reading the conversation
     instead of stopping on one message. *)

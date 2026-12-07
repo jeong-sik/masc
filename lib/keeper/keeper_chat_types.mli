@@ -89,12 +89,17 @@ type user_row_origin =
     message content: the authenticated dashboard route is [Owner];
     anything carrying connector context is [External]; a sender that the
     producing site matched exactly against the Keeper registry is [Keeper],
-    with the Keeper's id in [speaker_id]. Persisted as
-    ["owner"] / ["external"] / ["keeper"] in [speaker_authority]. *)
+    with the Keeper's id in [speaker_id]; a tool call on the agent channel
+    that is not a Keeper's own turn (an MCP client, an HTTP tool route) is
+    [Agent_session], with the name the caller gave in [speaker_id]. That
+    name is a claim nothing verified. Persisted as
+    ["owner"] / ["external"] / ["keeper"] / ["agent_session"] in
+    [speaker_authority]. *)
 type speaker_authority =
   | Owner
   | External
   | Keeper
+  | Agent_session
 
 val authority_label : speaker_authority -> string
 val authority_of_label : string -> speaker_authority option
@@ -137,6 +142,13 @@ val keeper_speaker : Keeper_identity.Keeper_id.t -> speaker
     read back from the shape of any string here. [speaker_id] and
     [speaker_name] both carry the Keeper id, since a Keeper has exactly one
     name. *)
+
+val agent_session_speaker : string -> speaker
+(** The speaker of a line an agent session sent through a Keeper tool
+    without being a Keeper's own turn. [name] is the name the caller gave or
+    its route resolved; [speaker_id] and [speaker_name] both carry it. It is
+    not matched against any registry, so it names no Keeper even when it
+    equals a Keeper's name. *)
 
 (** A reaction someone put on a Discord message. The row that records it is
     not that message: it has no [external_message_id], so nothing replies to or

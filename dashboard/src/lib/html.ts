@@ -33,11 +33,12 @@ function followsSignals<P>(component: FunctionComponent<P>): FunctionComponent<P
   }
   follower.displayName = component.displayName ?? component.name
   followers.set(component, follower)
+  followers.set(follower, follower)
   return follower
 }
 
 function isFunctionComponent<P>(type: ComponentType<P>): type is FunctionComponent<P> {
-  return !(type.prototype instanceof Component)
+  return typeof type === 'function' && !(type.prototype instanceof Component)
 }
 
 /** A class component renders in its own method, where this module cannot open a tracking scope. */

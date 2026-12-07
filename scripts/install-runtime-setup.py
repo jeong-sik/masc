@@ -25,8 +25,7 @@ import time
 import tty
 from typing import Optional
 from urllib.parse import urlsplit
-from urllib.request import Request, build_opener, HTTPRedirectHandler
-from urllib.error import HTTPError, URLError
+from urllib.error import URLError
 
 CHOICES = {
     'ollama': ('ollama-http', None),

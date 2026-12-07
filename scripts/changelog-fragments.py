@@ -532,11 +532,6 @@ def merged_squashes_with_sha(base: str, head: str) -> list[tuple[int, str, str]]
     return merged
 
 
-def merged_squashes(base: str, head: str) -> list[tuple[int, str]]:
-    """[(PR number, subject)] of squash commits merged into `head` since `base`."""
-    return [(num, subj) for num, _sha, subj in merged_squashes_with_sha(base, head)]
-
-
 def resolve_release_commit(ref: str) -> str:
     resolved = subprocess.run(
         ["git", "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"],

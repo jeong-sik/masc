@@ -163,23 +163,6 @@ status_code() {
   awk 'toupper($1) ~ /^HTTP\/[0-9.]+$/ { code=$2 } END { print code }' "$header_file"
 }
 
-require_header_contains() {
-  local header_file="$1"
-  local key="$2"
-  local needle="$3"
-  if ! awk -v k="$key" -v n="$needle" '
-    BEGIN { found=0 }
-    tolower($0) ~ "^" tolower(k) ":" {
-      if (index(tolower($0), tolower(n)) > 0) found=1
-    }
-    END { exit(found ? 0 : 1) }
-  ' "$header_file"; then
-    echo "FAIL: missing header '$key' containing '$needle'"
-    cat "$header_file"
-    exit 1
-  fi
-}
-
 require_auth_rejected() {
   local label="$1"
   local header_file="$2"

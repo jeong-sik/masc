@@ -3,7 +3,7 @@
 #
 # Extracted from scripts/harness_tool_call_quality.sh so that
 # harness_coding_eval.sh does not carry a second copy. Depends on
-# call_tool / extract_result / extract_text / extract_error and
+# call_tool / extract_result / extract_error and
 # CURL_TIMEOUT_SEC from scripts/harness/lib/test_framework.sh, which callers
 # source first.
 #
@@ -44,20 +44,6 @@ call_mcp_tool() {
 
 tool_result_json() {
   printf '%s' "${LAST_TOOL_RAW}" | extract_result
-}
-
-tool_result_payload_json() {
-  printf '%s' "${LAST_TOOL_RAW}" | jq -c '
-    if ._harness_error? then
-      empty
-    else
-      try (.result.content[0].text | fromjson) catch empty
-    end
-  '
-}
-
-tool_result_text() {
-  printf '%s' "${LAST_TOOL_RAW}" | extract_text
 }
 
 tool_error_text() {

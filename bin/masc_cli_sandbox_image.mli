@@ -3,10 +3,13 @@
     starts from on this host. *)
 
 val sandbox_image_ensure_exit :
-  base_path:string -> Masc.Keeper_microvm_backend.t option -> int
+  config_root:string -> Masc.Keeper_microvm_backend.t option -> int
 (** What [masc setup] runs as its prepare-image step; returns an exit code.
-    The argument names the image store: [None] is Docker's, [Some backend] is
-    that microVM runtime's. A runtime that builds no images (microsandbox) is
+    [config_root] is the configuration setup initialized and starts its
+    server with; the catalog is read and written there, not where the
+    terminal's [MASC_CONFIG_DIR] points. The other argument names the image
+    store: [None] is Docker's, [Some backend] is that microVM runtime's. A
+    runtime that builds no images (microsandbox) is
     an error before the catalog is read, whatever the catalog names. For the
     others: when the catalog has no [base] build for the store, a new tag is
     promoted, after building it unless the store already holds that tag. A

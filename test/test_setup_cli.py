@@ -10,6 +10,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import socket
 import subprocess
@@ -705,7 +706,7 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
 
     def scenario(self, foreign=False, missing_key=False, stale_token=False, linked_root=False, unsupported_sandbox=False, reject_resume=False, imp_without_image=False,
                  holder_kind='account', withdraw_at=None, while_waiting=None, own_server=False,
-                 keeper_directory='workspace', stall_resume=False):
+                 keeper_directory='workspace', stall_resume=False, terminal_config_dir=False):
         # holder_kind: what the lease holder behind the stand-in announces.
         # withdraw_at: 'ready' or 'resume', the answer before which that
         # holder withdraws its announcement, as a server that shuts down does.
@@ -714,6 +715,8 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
         # announcement, or ends.
         # own_server: nothing holds the workspace and the port is free, so
         # setup starts the real server and waits for the kernel to name it.
+        # terminal_config_dir: the terminal that runs setup exports
+        # MASC_CONFIG_DIR naming another configuration directory.
         with tempfile.TemporaryDirectory(prefix='masc-setup-') as tmp:
             root = Path(tmp).resolve()
             base = root / 'workspace'
@@ -730,14 +733,16 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
             env['HOME'] = str(home_dir)
             env['XDG_CONFIG_HOME'] = str(root / 'user-config')
             env['PATH'] = str(commands) + os.pathsep + env['PATH']
-            def run(*args, timeout=30):
+            def run(*args, timeout=30, extra_env=None):
                 return subprocess.run([BINARY, *args, '--base-path', str(base)],
-                                      env=env, text=True, capture_output=True, timeout=timeout)
+                                      env=env if extra_env is None else {**env, **extra_env},
+                                      text=True, capture_output=True, timeout=timeout)
             initialized = run('init')
             self.assertEqual(initialized.returncode, 0, initialized.stderr)
             # `masc init` on its own still names every file it writes.
             self.assertIn('wrote  ', initialized.stdout)
             config = base / '.masc/config'
+            terminal_config = root / 'terminal-config'
             runtime = config / 'runtime.toml'
             runtime.write_bytes(_swap_fixture(
                 (ROOT / 'scripts/fixtures/release-evidence/runtime.toml').read_bytes(),
@@ -995,7 +1000,16 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                                     self.assertTrue(freed_within(15), 'the server setup left did not end')
                     else:
                         left = None
-                        result = run('setup', '--no-tui', '--port', str(server.server_port), *sandbox_args)
+                        setup_env = None
+                        if terminal_config_dir:
+                            # A copy of the workspace's configuration, so a
+                            # step that reads through MASC_CONFIG_DIR reads
+                            # the same files. Only where setup writes tells
+                            # the two directories apart.
+                            shutil.copytree(config, terminal_config)
+                            setup_env = {'MASC_CONFIG_DIR': str(terminal_config)}
+                        result = run('setup', '--no-tui', '--port', str(server.server_port), *sandbox_args,
+                                     extra_env=setup_env)
                     holder_alive = held['holder'].alive() if 'holder' in held else None
                 finally:
                     release_resume.set()
@@ -1106,6 +1120,11 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 self.assertTrue(all(request['model']=='setup-fixture-owned-model' for request in model_requests))
                 self.assertTrue(any(message['role']=='tool' for message in model_requests[-1]['messages']))
                 self.assertNotIn(persisted, result.stdout)
+                # The image is promoted in the configuration setup initialized
+                # and starts its server with, whatever the terminal exports.
+                self.assertIn('[images.base.docker]', (config / 'sandbox-image-builds.toml').read_text())
+                self.assertFalse((terminal_config / 'sandbox-image-builds.toml').exists(),
+                                 'setup promoted the image where its server does not read')
 
     def test_reused_server_must_confirm_the_wizard_keeper_directory(self):
         for directory in ('different', 'unreported'):
@@ -1144,6 +1163,9 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
 
     def test_preserves_default_imp_and_starts_by_name(self):
         self.scenario()
+
+    def test_promotes_the_image_in_its_own_configuration_under_a_terminal_masc_config_dir(self):
+        self.scenario(terminal_config_dir=True)
 
     def test_refuses_another_workspace_before_minting_or_starting(self):
         self.scenario(foreign=True)

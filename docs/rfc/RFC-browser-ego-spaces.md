@@ -88,8 +88,8 @@ type live_ego = { command : string; space : admission option }
 - 새 Space 는 항상 `Profiled_space` 로 만든다. `profileId` 를 생략하면 운영자가 `isDefault` 를 옮길 때 다른 Profile 에 생긴다(E8).
 - `Profiled_space` 는 열기 전에 `listTaskSpaces()` 에서 그 이름을 찾는다(E10).
   이름이 있고 `profileId` 가 선언과 같으면 목록의 그 행을 번호로 이어 연다. `profileId` 가 다르면 열지 않고 거절한다.
-  이름만으로 열지 않는 이유는 목록을 읽은 뒤 그 Space 가 닫혔을 때다. 이름만으로 부르면 ego 가 그 이름을 기본 Profile 에 새로 만들고(E8), 그 Space 가 이름을 쥔다.
-  그 이름의 Space 가 운영자 소유면 열지 않는다. 번호로 열면 `nodejs` 프로세스가 끝난다(E1).
+  이름만으로 열지 않는 이유는 목록을 읽은 뒤 그 Space 가 닫혔을 때다. 이름만으로 부르면 ego 가 그 이름을 기본 Profile 에 새로 만들고(E11), 그 Space 가 이름을 쥔다. 번호로 부르면 사라진 Space 는 열리지 않고 아무것도 만들어지지 않는다(E11).
+  그 이름의 Space 가 운영자 소유면 열지 않는다. 운영자가 만든 Space 를 번호로 열면 `nodejs` 프로세스가 끝났다(E1). agent 가 만들고 끝내서 운영자 소유가 된 Space(E7)를 번호로 여는 경우는 재지 않았고, 같은 것으로 보고 부르지 않는다.
   이름이 없을 때만 `profileId` 를 줘서 만든다. 목록을 못 읽으면 열지 않는다. `profileId` 없이 열면 없는 Space 가 그 시점의 `isDefault` Profile 에 생기기 때문이다.
   연 뒤에도 `profileId` 를 다시 읽어 선언과 다르면 거절한다.
 - Space 를 열기 전에 `listTaskSpaces()` 로 `ownership` 을 읽는다(E1). 번호로 선언한 Space 는 목록을 못 읽으면 열지 않는다.
@@ -241,7 +241,7 @@ native stack 으로 올린다. PR 하나는 출력 20k token 이하다.
 
 | PR | 내용 |
 |---|---|
-| 0 | 이 RFC 와 실측 기록(E1~E9, U1~U2) |
+| 0 | 이 RFC 와 실측 기록(E1~E11, U1~U2) |
 | 1 | 선언 타입, 설정, CLI, peer 의 열기 규칙. `default_space` 삭제 |
 | 2 | `open_space`, 운영자가 쥔 Space 의 거절 문구, 스킬 문서 |
 | 3 | Profile 과 Space 목록 읽기 |

@@ -2345,16 +2345,21 @@ let browser_observations ~config ~access = Eio_context.run_on_owner_domain (fun 
         {backend; observation=observation_of_entries (List.filter_map (fun (served,e) ->
           if served=backend && installation_name e=installation then Some e else None) browsers)}) installations)
 
-(* Ends a call that raised [exn]: runs [undo] shielded from the caller's
-   cancellation, then raises [exn] with the backtrace it had. What [undo]
-   raises is logged and goes no further, so it does not replace the exception
-   the caller is owed, a cancellation above all. It is called first in a
-   handler: the backtrace read is that of the last raise. *)
+(* Runs [undo] for a call that ended in [exn], shielded from the caller's
+   cancellation. What [undo] raises is logged and goes no further, so it
+   does not replace the exception the caller is owed, a cancellation above
+   all. *)
+let undo_for ~undo exn =
+  try Eio.Cancel.protect undo with undo_failure ->
+    Log.Misc.error "Lane Add-on: the undo of a call that ended in %s raised %s"
+      (Printexc.to_string exn) (Printexc.to_string undo_failure)
+
+(* Ends a call that raised [exn]: runs [undo], then raises [exn] with the
+   backtrace it had. It is called first in a handler: the backtrace read is
+   that of the last raise. *)
 let raise_after ~undo exn =
   let backtrace = Printexc.get_raw_backtrace () in
-  (try Eio.Cancel.protect undo with undo_failure ->
-     Log.Misc.error "Lane Add-on: the undo of a call that ended in %s raised %s"
-       (Printexc.to_string exn) (Printexc.to_string undo_failure));
+  undo_for ~undo exn;
   Printexc.raise_with_backtrace exn backtrace
 
 (* [abandoned] runs on the owner domain when the work ends in an exception,
@@ -2379,7 +2384,8 @@ let with_tool_call_owner ?(abandoned = fun () -> ()) work =
                nowhere to go, and the caller's own undo may have looked
                before there was anything to undo. *)
             (match Eio.Promise.peek cancelled with
-             | Some exn -> raise_after ~undo:abandoned exn
+             (* Not in a handler: there is no backtrace of this exception to keep. *)
+             | Some exn -> undo_for ~undo:abandoned exn; raise exn
              | None -> answer)
         | exception exn -> raise_after ~undo:abandoned exn)
   with Eio.Cancel.Cancelled _ as exn ->

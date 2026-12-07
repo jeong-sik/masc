@@ -4059,9 +4059,11 @@ let not_removed (e : entry) ~doing detail =
    serves or may serve again. A failure is logged here; the error is what
    any caller may read.
    An entry another path is already stopping ([Stopping], a cleanup that
-   runs) is detached here once more. That is harmless: [retire_admission]
-   only sets a flag again, [stop_entry] does nothing while a cleanup runs,
-   and a stop that runs twice announces its release once. *)
+   runs) is detached here once more, as the operator's Detach does for a
+   worker that ended on its own. That is harmless: [retire_admission] sets
+   the flag that is set and cancels again only calls it already cancelled,
+   [stop_entry] does nothing while a cleanup runs, and a stop that runs
+   twice announces its release once. *)
 let retire ~sw m (e : entry) ~ended_only =
   let detach () = match detach_entry ~sw m e with
     | Ok (_ : Yojson.Safe.t) -> Ok true

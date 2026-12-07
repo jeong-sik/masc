@@ -336,6 +336,8 @@ let test_codex_starts_with_the_keepers_own_home () =
   Fs_compat.mkdir_p skill;
   write (Filename.concat skill "SKILL.md") "---\nname: operator-skill\n---\n";
   Masc_test_deps.with_process_env "HOME" (Some operator_home) @@ fun () ->
+  (* The account home is the one HOME selects, [<HOME>/.codex]. *)
+  Masc_test_deps.with_process_env "CODEX_HOME" None @@ fun () ->
   with_fixture @@ fun ~run ~capture ~reports:_ ->
   successful (run ~instructions:"Follow the current context." ~world:"First turn" ());
   let root = Unix.realpath (Filename.dirname capture) in

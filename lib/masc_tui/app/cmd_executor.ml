@@ -381,12 +381,9 @@ let is_health_body_ready body =
 
 let editor_file_path ~base_path = function
   | Cmd.Edit_keeper_toml keeper ->
-      let keepers_dir =
-        Filename.concat
-          (Filename.concat (Common.masc_dir_from_base_path ~base_path) "config")
-          "keepers"
-      in
-      Some (Filename.concat keepers_dir (Common.safe_filename keeper ^ ".toml"))
+      Some
+        (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path
+           (Common.safe_filename keeper))
   | Cmd.Edit_runtime_toml | Cmd.Edit_wiki_page _ -> None
 
 type editor_handoff = {

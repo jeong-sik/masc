@@ -183,9 +183,9 @@ let with_surface ?(sandbox_profile = "remote_ssh") ?ssh_script f =
   ignore (Workspace_core.init config ~agent_name:(Some "test"));
   let remote = String.equal sandbox_profile "remote_ssh" in
   let profile_path =
-    Keeper_sandbox_config.keeper_toml_path
+    Config_dir_resolver.keeper_toml_path_for_base_path
       ~base_path:config.base_path
-      ~agent_name:producer
+      producer
   in
   Fs_compat.mkdir_p (Filename.dirname profile_path);
   Out_channel.with_open_text profile_path (fun channel ->
@@ -242,10 +242,9 @@ let require_layout result =
 (* Create the producer playground used to resolve relative tool paths. *)
 let producer_playground (config : Workspace_core.config) producer_name =
   let path =
-    Keeper_sandbox_config.host_root_abs_of_agent
-      ~base_path:
-        (Workspace_verification_store.project_root_of_base_path config.base_path)
-      ~agent_name:producer_name
+    Workspace_verification_store.producer_host_root
+      ~base_path:config.base_path
+      ~producer:producer_name
   in
   let rec mkdir_p dir =
     if not (Sys.file_exists dir)
@@ -624,8 +623,11 @@ let test_producer_evidence_uses_the_selected_keeper_declaration () =
   let override_root = Filename.concat dir "selected-config" in
   let selected = Filename.concat override_root "keepers/workspace-producer.toml" in
   let decoy =
-    Keeper_sandbox_config.keeper_toml_path
-      ~base_path:config.base_path ~agent_name:producer
+    Config_dir_resolver.keeper_toml_path_in_config_root
+      ~config_root:
+        (Config_dir_resolver.base_path_config_root ~cwd:config.base_path
+           config.base_path)
+      producer
   in
   let write path contents =
     Fs_compat.mkdir_p (Filename.dirname path);

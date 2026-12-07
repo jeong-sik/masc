@@ -75,22 +75,12 @@ end
    translation ([Keeper_remote_path]) owns the endpoint spelling. *)
 let tree_location_of_backend = Keeper_types_profile_sandbox.tree_location_of_profile
 
-let backend_of_config_agent ~(config : Workspace.config) ~(agent_name : string) =
-  Keeper_sandbox_config.sandbox_profile_of_agent
-    ~base_path:config.Workspace.base_path
-    ~agent_name
-
 let sandbox_id_of_name name =
   "keeper:" ^ Playground_paths.sanitize_keeper_name name
 
 (* The playground root of each profile is spelled once, in
    [Keeper_sandbox_config] (#21837). *)
 let host_root_rel_of_profile = Keeper_sandbox_config.host_root_rel_of_profile
-
-let host_root_rel_of_config_agent ~config ~agent_name =
-  Keeper_sandbox_config.host_root_rel_of_agent
-    ~base_path:config.Workspace.base_path
-    ~agent_name
 
 let host_root_rel_of_meta ~(meta : Keeper_meta_contract.keeper_meta) =
   host_root_rel_of_profile meta.sandbox_profile meta.name

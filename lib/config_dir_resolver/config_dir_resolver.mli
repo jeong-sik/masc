@@ -127,9 +127,16 @@ val resolve_for_base_path : base_path:string -> resolution
     workspace. A relative override is anchored to that workspace, matching
     global resolution when MASC_BASE_PATH is configured. *)
 
+val keepers_dir_in_config_root : config_root:string -> string
+(** [keepers_dir_in_config_root ~config_root] is the Keeper declaration
+    directory under a config root the caller already chose. Setup chooses the
+    workspace's own root ({!base_path_config_root}) because it starts its
+    server with that root ({!environment_for_workspace}). *)
+
 val keepers_dir_for_base_path : base_path:string -> string
 (** [keepers_dir_for_base_path ~base_path] returns the keepers directory for an
-    explicit workspace base path. *)
+    explicit workspace base path. [MASC_CONFIG_DIR] moves it, as it moves the
+    rest of the config root. *)
 
 val prompts_dir_for_base_path : base_path:string -> string
 (** [prompts_dir_for_base_path ~base_path] returns the prompt markdown
@@ -147,6 +154,10 @@ val candle_toml_path_for_base_path : base_path:string -> string
 (** Canonical [candle.toml] path for an explicit workspace, under the same
     config root as {!runtime_toml_path_for_base_path}. The file need not exist:
     no file means the Candle reward currency is off. *)
+
+val keeper_toml_path_in_config_root : config_root:string -> string -> string
+(** [keeper_toml_path_in_config_root ~config_root name] is [keepers/<name>.toml]
+    under {!keepers_dir_in_config_root}, whether or not the file exists. *)
 
 val keeper_toml_path_for_base_path : base_path:string -> string -> string
 (** [keeper_toml_path_for_base_path ~base_path name] is [keepers/<name>.toml]

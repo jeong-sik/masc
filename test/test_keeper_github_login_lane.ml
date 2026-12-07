@@ -251,7 +251,7 @@ let write_runtime_toml ~base_path =
 ;;
 
 let write_keeper_toml ~base_path =
-  let path = Keeper_sandbox_config.keeper_toml_path ~base_path ~agent_name:keeper_name in
+  let path = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper_name in
   Fs_compat.mkdir_p (Filename.dirname path);
   save
     path

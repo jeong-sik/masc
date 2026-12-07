@@ -76,22 +76,6 @@ val tree_location_of_backend : backend -> Keeper_types_profile_sandbox.tree_loca
 
 (** {1 Path resolution} *)
 
-(** [backend_of_config_agent ~config ~agent_name] resolves the keeper's
-    declared backend from persisted keeper configuration. Callers that
-    need sandbox shape should depend on this contract instead of reading
-    keeper TOML or Docker path details directly. *)
-val backend_of_config_agent :
-  config:Workspace.config ->
-  agent_name:string ->
-  backend
-
-(** [host_root_rel_of_config_agent ~config ~agent_name] returns the
-    backend-scoped relative sandbox root for [agent_name]. *)
-val host_root_rel_of_config_agent :
-  config:Workspace.config ->
-  agent_name:string ->
-  string
-
 (** [host_root_rel_of_profile sandbox_profile name] returns the
     backend-scoped relative sandbox root for the given profile/name. *)
 val host_root_rel_of_profile :

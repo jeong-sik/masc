@@ -70,63 +70,35 @@ let write_file path content =
     ~finally:(fun () -> close_out_noerr oc)
     (fun () -> output_string oc content)
 
+(* The declaration the server reads: the resolver's path, which follows
+   MASC_CONFIG_DIR when one is set. *)
+let declaration_path ~config name =
+  Config_dir_resolver.keeper_toml_path_for_base_path
+    ~base_path:config.Workspace.base_path name
+
 let write_keeper_toml ~config ~name ~sandbox_profile =
-  let dir =
-    Filename.concat
-      (Filename.concat
-         (Filename.concat config.Workspace.base_path ".masc")
-         "config")
-      "keepers"
-  in
-  mkdir_p dir;
+  let path = declaration_path ~config name in
+  mkdir_p (Filename.dirname path);
   write_file
-    (Filename.concat dir (name ^ ".toml"))
+    path
     (Printf.sprintf "[keeper]\nsandbox_profile = %S\n%s" sandbox_profile
        (if String.equal sandbox_profile "remote_ssh" then "" else "sandbox_image = \"base\"\n"))
 
-(* One spelling. The keeper name is the only name a path lookup takes,
-   so a fixture that files the TOML under [alpha] and then asks
-   about [keeper-alpha-agent] is asking about a keeper that does not exist --
-   which is what the raise said: "no keeper TOML, so no sandbox profile". The
-   expected paths below have always been the [alpha] ones. *)
+let declared_root ~config name =
+  Keeper_sandbox_config.host_root_abs_of_producer
+    ~base_path:config.Workspace.base_path
+    ~agent_name:name
+    ~declaration_path:(declaration_path ~config name)
+
+(* One spelling. The keeper name is the only name a path lookup takes, so
+   the TOML is filed under [alpha] and the root is asked for [alpha]. *)
 let test_config_agent_projection_docker () =
   let config = make_config () in
   write_keeper_toml ~config ~name:"alpha" ~sandbox_profile:"docker";
-  let agent_name = "alpha" in
   Alcotest.(check string)
-    "config-backed backend"
-    "docker"
-    (Keeper_sandbox.backend_of_config_agent ~config ~agent_name
-     |> Masc.Keeper_types_profile.sandbox_profile_to_string);
-  Alcotest.(check string)
-    "config-backed host root rel"
-    ".masc/playground/docker/alpha/"
-    (Keeper_sandbox.host_root_rel_of_config_agent ~config ~agent_name)
-
-(* A keeper with no TOML has no profile, and that is the answer. It used to
-   become the Local backend rooted at .masc/playground/<name>/, which was
-   host execution reached by omission; #32078 removed the arm, so there is
-   nothing left to default to. The projection now refuses, and refusing is
-   what this case pins. *)
-let test_config_agent_projection_without_a_toml_refuses () =
-  let config = make_config () in
-  let agent_name = "alpha" in
-  let expected =
-    Keeper_sandbox_config.Invalid_keeper_sandbox_config
-      (Printf.sprintf
-         "%s: no keeper TOML, so no sandbox profile. Set keeper.sandbox_profile \
-          to one of: docker, microvm, remote_ssh"
-         (Keeper_sandbox_config.keeper_toml_path
-            ~base_path:config.Workspace.base_path
-            ~agent_name))
-  in
-  Alcotest.check_raises "no TOML is refused, not defaulted" expected (fun () ->
-    ignore (Keeper_sandbox.backend_of_config_agent ~config ~agent_name));
-  Alcotest.check_raises
-    "the host root has no answer either"
-    expected
-    (fun () ->
-       ignore (Keeper_sandbox.host_root_rel_of_config_agent ~config ~agent_name))
+    "a declared Docker keeper's root"
+    (Filename.concat config.Workspace.base_path ".masc/playground/docker/alpha/")
+    (declared_root ~config "alpha")
 
 (* ── Invariant: one projection, and it is fail-closed ─────────────────
 
@@ -300,15 +272,9 @@ let test_config_agent_projection_rejects_legacy_alias () =
     (Keeper_sandbox_config.Invalid_keeper_sandbox_config
        (Printf.sprintf
           "%s: invalid sandbox_profile %S (allowed: docker, microvm, remote_ssh)"
-          (Keeper_sandbox_config.keeper_toml_path
-             ~base_path:config.Workspace.base_path
-             ~agent_name:"alpha")
+          (declaration_path ~config "alpha")
           "docker_hardened"))
-    (fun () ->
-       ignore
-         (Keeper_sandbox_config.sandbox_profile_of_agent
-            ~base_path:config.Workspace.base_path
-            ~agent_name:"alpha"))
+    (fun () -> ignore (declared_root ~config "alpha"))
 
 let () =
   Alcotest.run "Keeper Path SSOT" [
@@ -316,8 +282,6 @@ let () =
       [
         Alcotest.test_case "docker projection" `Quick
           test_config_agent_projection_docker;
-        Alcotest.test_case "no TOML is refused, not defaulted" `Quick
-          test_config_agent_projection_without_a_toml_refuses;
         Alcotest.test_case "legacy profile rejected" `Quick
           test_config_agent_projection_rejects_legacy_alias;
       ] );

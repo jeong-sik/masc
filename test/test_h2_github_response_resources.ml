@@ -86,8 +86,8 @@ let with_gateway capacity run =
               let config = Masc.Mcp_server.workspace_config state in
               ignore (Masc.Workspace.init config ~agent_name:None);
               let keeper_name = "github-response-fixture" in
-              let keeper_toml = Keeper_sandbox_config.keeper_toml_path
-                ~base_path ~agent_name:keeper_name in
+              let keeper_toml = Config_dir_resolver.keeper_toml_path_for_base_path
+                ~base_path keeper_name in
               Fs_compat.mkdir_p (Filename.dirname keeper_toml);
               Out_channel.with_open_bin keeper_toml (fun out ->
                 output_string out

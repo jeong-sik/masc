@@ -154,16 +154,6 @@ let same_provenance
   && String.equal durable.request_body_sha256 projected.request_body_sha256
 ;;
 
-let same_candidate_provenance
-      (durable : A.attempt_provenance)
-      (projected : P.exact_provenance)
-  =
-  String.equal durable.slot_id projected.slot_id
-  && String.equal durable.call_id projected.call_id
-  && String.equal durable.plan_fingerprint projected.plan_fingerprint
-  && String.equal durable.request_body_sha256 projected.request_body_sha256
-;;
-
 let record ~base_path candidate =
   match A.record ~base_path candidate with
   | A.Recorded candidate -> candidate

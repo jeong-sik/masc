@@ -12,6 +12,7 @@ import {
   musicCapability,
   refreshMusicInstallation,
   useMusicInstallation,
+  type CompanionRevision,
 } from '../../api/music'
 import { sanitizeHtml } from '../../lib/dompurify'
 import {
@@ -29,6 +30,31 @@ import { lastMusicProject, recallMusicDraft, rememberMusicDraft } from './music-
 import { studioNotePreview, type NoteTiming } from './music-preview'
 
 /**
+ * What the studio says when the companion on the server's PATH is not the one
+ * the server was built from (#57537). Studio still opens. A companion missing
+ * from PATH already has the install message, so it gets no second one.
+ */
+export function companionNotice(companion: CompanionRevision): string | null {
+  const built = (expected: string) => `서버가 기대하는 리비전은 ${expected.slice(0, 12)}입니다.`
+  switch (companion.state) {
+    case 'matches':
+      return null
+    case 'differs':
+      return `설치된 Music 동반 프로그램은 ${companion.actual.slice(0, 12)}이고, ${built(companion.expected)} `
+        + 'Studio는 설치된 쪽 코드로 열립니다. 서버와 같은 버전에서 scripts/install-alphatex.sh 를 다시 실행하세요.'
+    case 'unknown':
+      switch (companion.reason.kind) {
+        case 'not_on_path':
+          return null
+        case 'unresolved':
+          return `Music 동반 프로그램의 리비전을 읽지 못했습니다(${companion.reason.detail}). ${built(companion.expected)}`
+        case 'not_revisioned':
+          return `Music 동반 프로그램 폴더에 리비전 이름이 없습니다(${companion.reason.detail}). ${built(companion.expected)}`
+      }
+  }
+}
+
+/**
  * The Music Studio of one Add-on installation, at
  * `#/runtime/addons/<installation_id>/studio`. The companion serves the studio
  * module; this view loads it into the host node and hands it the active Music
@@ -43,6 +69,7 @@ export function MusicStudio({ installationId }: { installationId: string }) {
   const epoch = sessionEpoch.value
   const capability = activeMusicCapability()
   const latestCapability = musicCapability()
+  const notice = latestCapability ? companionNotice(latestCapability.companion) : null
   const revision = capability?.revision
   const incarnation = capability?.lane.incarnation
   const instance = capability?.lane.instance_id
@@ -141,6 +168,7 @@ export function MusicStudio({ installationId }: { installationId: string }) {
         다시 확인
       </button>
     </p>`}
+    ${notice && html`<p role="status" data-testid="music-companion-revision">${notice}</p>`}
     ${error &&
     html`<p role="alert">
       ${error}

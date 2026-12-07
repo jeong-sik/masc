@@ -15,6 +15,7 @@ it('sends only to the captured private Lane port and requires a confirmed receip
     const json = (body: unknown) => Response.json(body)
     if (url === '/health?full=1') return json({ paths: workspace })
     if (url === '/api/v1/music/capabilities') return json({ protocol: 1, installed: true, revision: 'a'.repeat(64),
+      companion_revision: { state: 'matches', revision: 'a'.repeat(64) },
       workspace, lanes: [{ instance_id: 'music', incarnation }] })
     if (url !== '/api/v1/lane-addons/operator') throw new Error('Unexpected URL ' + url)
     expect(init.credentials).toBe('same-origin')

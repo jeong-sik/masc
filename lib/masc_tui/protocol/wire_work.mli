@@ -794,12 +794,9 @@ val decode_candle_ledger : Yojson.Safe.t -> (candle_ledger, string) result
 
 (** {1 Wave 3: Harness Health & Verification Evidence / Summary / Specs / TLC} *)
 
-type harness_verdict_kind =
-  | Verdict_approve
-  | Verdict_reject
-  | Verdict_other of string
-
-val classify_harness_verdict : string -> harness_verdict_kind
+type harness_verdict_decision =
+  | Harness_approve
+  | Harness_reject
 
 type harness_verdict_row = {
   timestamp : float;
@@ -807,6 +804,8 @@ type harness_verdict_row = {
   task_title : string;
   agent_name : string;
   gate : string;
+  decision : harness_verdict_decision;
+  reason : string;
   verdict : string;
   evaluator_runtime : string;
   fallback_reason : string option;

@@ -46,6 +46,22 @@ let ok_or_fail label = function
   | Ok v -> v
   | Error msg -> Alcotest.failf "%s: %s" label msg
 
+let harness_decision_testable =
+  let pp fmt = function
+    | Wire_work.Harness_approve -> Format.pp_print_string fmt "Harness_approve"
+    | Wire_work.Harness_reject -> Format.pp_print_string fmt "Harness_reject"
+  in
+  let equal a b =
+    match (a, b) with
+    | Wire_work.Harness_approve, Wire_work.Harness_approve
+    | Wire_work.Harness_reject, Wire_work.Harness_reject ->
+        true
+    | Wire_work.Harness_approve, Wire_work.Harness_reject
+    | Wire_work.Harness_reject, Wire_work.Harness_approve ->
+        false
+  in
+  Alcotest.testable pp equal
+
 let contains_substring ~needle haystack =
   let nlen = String.length needle in
   let hlen = String.length haystack in
@@ -111,6 +127,31 @@ let test_live_harness_health_roundtrip () =
   in
   Calibration.record_verdict ~base_path ~task_id:"task-hh-ok" ~req:req_ok
     ~result:res_ok ();
+  let req_ok_reason : Review.review_request =
+    {
+      task_title = "Ship verified patch";
+      task_description = "desc";
+      task_id = "task-hh-ok-reason";
+      completion_notes = "verified";
+      agent_name = "gamma";
+      evidence_refs = [];
+      evidence_images = [];
+    }
+  in
+  let res_ok_reason : Review.review_result =
+    {
+      verdict = Some (Review.Approve "all checks green");
+      evaluator_runtime = "judge-1";
+      generator_runtime = Some "prod-2";
+      evaluator_execution = None;
+      gate = Review.Structured_tool;
+      fallback_reason = None;
+      retryable_runtimes = [];
+      model_absent_runtimes = [];
+    }
+  in
+  Calibration.record_verdict ~base_path ~task_id:"task-hh-ok-reason"
+    ~req:req_ok_reason ~result:res_ok_reason ();
   let req_rej : Review.review_request =
     {
       task_title = "Missing evidence";
@@ -152,9 +193,10 @@ let test_live_harness_health_roundtrip () =
           (Wire_work.decode_harness_health (Yojson.Safe.from_string resp.body))
       in
       Alcotest.(check string) "status healthy" "healthy" snap.evaluator_status;
-      Alcotest.(check (float 1e-6)) "fallback_ratio" 0.5 snap.fallback_ratio;
-      Alcotest.(check int) "total_verdicts" 2 snap.calibration.total_verdicts;
-      Alcotest.(check int) "approve_count" 1 snap.calibration.approve_count;
+      Alcotest.(check (float 1e-6)) "fallback_ratio" (1.0 /. 3.0)
+        snap.fallback_ratio;
+      Alcotest.(check int) "total_verdicts" 3 snap.calibration.total_verdicts;
+      Alcotest.(check int) "approve_count" 2 snap.calibration.approve_count;
       Alcotest.(check int) "reject_count" 1 snap.calibration.reject_count;
       Alcotest.(check int) "fallback_count" 1 snap.calibration.fallback_count;
       Alcotest.(check (list string))
@@ -172,11 +214,29 @@ let test_live_harness_health_roundtrip () =
       in
       let r_ok = find_row "task-hh-ok" in
       Alcotest.(check string) "ok gate" "structured_tool" r_ok.gate;
+      Alcotest.(check harness_decision_testable) "ok decision"
+        Wire_work.Harness_approve r_ok.decision;
+      Alcotest.(check string) "ok reason empty" "" r_ok.reason;
       Alcotest.(check string) "ok verdict empty reason" "approve" r_ok.verdict;
       Alcotest.(check (option string)) "ok fallback_reason" None
         r_ok.fallback_reason;
+      let r_ok_reason = find_row "task-hh-ok-reason" in
+      Alcotest.(check string) "ok-reason gate" "structured_tool"
+        r_ok_reason.gate;
+      Alcotest.(check harness_decision_testable) "ok-reason decision"
+        Wire_work.Harness_approve r_ok_reason.decision;
+      Alcotest.(check string) "ok-reason reason" "all checks green"
+        r_ok_reason.reason;
+      Alcotest.(check string) "ok-reason verdict" "approve:all checks green"
+        r_ok_reason.verdict;
+      Alcotest.(check (option string)) "ok-reason fallback_reason" None
+        r_ok_reason.fallback_reason;
       let r_rej = find_row "task-hh-rej" in
       Alcotest.(check string) "rej gate" "evaluator_unavailable" r_rej.gate;
+      Alcotest.(check harness_decision_testable) "rej decision"
+        Wire_work.Harness_reject r_rej.decision;
+      Alcotest.(check string) "rej reason preserves colon" "missing:proof"
+        r_rej.reason;
       Alcotest.(check string)
         "rej verdict preserves colon in reason" "reject:missing:proof"
         r_rej.verdict;

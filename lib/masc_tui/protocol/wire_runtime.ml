@@ -4436,6 +4436,11 @@ type mcp_client_row = {
   capabilities : string list;
 }
 
+type mcp_clients_snapshot = {
+  clients : mcp_client_row list;
+  read_failures : string list;
+}
+
 let nonblank_opt_str = function
   | None -> None
   | Some s ->
@@ -4501,9 +4506,18 @@ let decode_mcp_clients json =
         Error ("mcpClients GraphQL JSON error: " ^ msg)
   in
   let snap = root.Mcp_clients_graphql_t.mcp_clients in
-  let _read_failures : string list = snap.Mcp_clients_graphql_t.read_failures in
-  decode_list "mcpClients.clients" map_graphql_mcp_client
-    snap.Mcp_clients_graphql_t.clients
+  let read_failures =
+    List.filter_map
+      (fun raw ->
+        let trimmed = String.trim raw in
+        if String.equal trimmed "" then None else Some trimmed)
+      snap.Mcp_clients_graphql_t.read_failures
+  in
+  let* clients =
+    decode_list "mcpClients.clients" map_graphql_mcp_client
+      snap.Mcp_clients_graphql_t.clients
+  in
+  Ok { clients; read_failures }
 
 type runtime_config_raw_meta = {
   source_revision : string;

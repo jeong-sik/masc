@@ -131,10 +131,9 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             List.mapi
               (fun i (v : Wire_work.harness_verdict_row) ->
                 let tone =
-                  match Wire_work.classify_harness_verdict v.verdict with
-                  | Wire_work.Verdict_approve -> Theme.Status_ok
-                  | Wire_work.Verdict_reject -> Theme.Status_critical
-                  | Wire_work.Verdict_other _ -> Theme.Status_attention
+                  match v.decision with
+                  | Wire_work.Harness_approve -> Theme.Status_ok
+                  | Wire_work.Harness_reject -> Theme.Status_critical
                 in
                 {
                   Table.id = Printf.sprintf "%d:%s:%s" i v.task_id v.notes_hash;

@@ -270,7 +270,7 @@ type t = {
   addon_catalog_scroll_offset : int;
   addon_package_preview :
     (string * Wire_runtime.addon_package_preview) Observed.t;
-  mcp_clients : Wire_runtime.mcp_client_row list Observed.t;
+  mcp_clients : Wire_runtime.mcp_clients_snapshot Observed.t;
   keeper_companies : string String_map.t;
   show_outside_lane_probes : bool;
   show_unreported_accounts : bool;
@@ -423,7 +423,11 @@ val apply_lane_addon_asks :
 val lane_addon_asks_list : t -> Wire_runtime.lane_addon_ask_row list
 val open_lane_addon_asks : t -> Wire_runtime.lane_addon_ask_row list
 val apply_mcp_clients :
-  observed_at:Clock.Mono.t -> Wire_runtime.mcp_client_row list -> t -> t
+  ?read_failures:string list ->
+  observed_at:Clock.Mono.t ->
+  Wire_runtime.mcp_client_row list ->
+  t ->
+  t
 val toggle_browser_right_focus : t -> t
 
 val active_and_outside_probes :
@@ -601,6 +605,7 @@ val filtered_fusion_runs : t -> Wire_runtime.fusion_run list
 val selected_fusion_run : t -> Wire_runtime.fusion_run option
 val filtered_connectors : t -> Wire_runtime.connector_row list
 val filtered_mcp_clients : t -> Wire_runtime.mcp_client_row list
+val mcp_client_read_failures : t -> string list
 val filtered_addon_instances : t -> Wire_runtime.addon_instance list
 val declaration_for_addon :
   Wire_runtime.addon_instance -> t -> Wire_runtime.addon_declaration option

@@ -1189,10 +1189,17 @@ type mcp_client_row = {
   capabilities : string list;
 }
 
-val decode_mcp_clients : Yojson.Safe.t -> (mcp_client_row list, string) result
+type mcp_clients_snapshot = {
+  clients : mcp_client_row list;
+  read_failures : string list;
+}
+
+val decode_mcp_clients :
+  Yojson.Safe.t -> (mcp_clients_snapshot, string) result
 (** Decode a [GET /graphql?query=...] response for
     {!Mcp_clients_graphql_query.query} via the [atdgen] reader generated from
-    [mcp_clients_graphql.atd]. Fails closed on GraphQL errors, blank
+    [mcp_clients_graphql.atd], preserving trimmed non-blank [readFailures]
+    entries alongside [clients]. Fails closed on GraphQL errors, blank
     [name]/[agentType], unknown [AgentStatus] values, or invalid non-null
     RFC 3339 timestamps. *)
 

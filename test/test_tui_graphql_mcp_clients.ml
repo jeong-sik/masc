@@ -143,11 +143,13 @@ let test_live_graphql_roundtrip_via_atdgen () =
    | `Bad_request ->
        Alcotest.failf "expected HTTP 200 OK, got 400: %s" resp.body);
   let json = Yojson.Safe.from_string resp.body in
-  let rows =
+  let snap =
     match Wire_runtime.decode_mcp_clients json with
     | Ok r -> r
     | Error msg -> Alcotest.failf "decode_mcp_clients failed: %s" msg
   in
+  Alcotest.(check (list string)) "no read failures" [] snap.read_failures;
+  let rows = snap.clients in
   Alcotest.(check int) "2 client rows" 2 (List.length rows);
   let r0 = List.nth rows 0 in
   Alcotest.(check string) "sorted first" "alpha-state" r0.name;

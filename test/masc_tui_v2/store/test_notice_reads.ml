@@ -914,7 +914,14 @@ let test_harness_verdicts_notice_during_a_read () =
 
 let on_connectors_tab (m : Model.t) =
   let m = with_runtime_tab Nav.Runtime_connectors m in
-  { m with runtime = { m.runtime with mcp_clients = fresh [] } }
+  {
+    m with
+    runtime =
+      {
+        m.runtime with
+        mcp_clients = fresh { Wire_runtime.clients = []; read_failures = [] };
+      };
+  }
 
 let test_clients_notice_rereads_the_open_tab () =
   let next, cmds = notice `Clients (on_connectors_tab (on_workspace Nav.Runtime)) in
@@ -925,7 +932,16 @@ let test_clients_notice_rereads_the_open_tab () =
 
 let test_clients_notice_on_another_tab_waits () =
   let m = with_runtime_tab Nav.Runtime_quotas_credits (on_workspace Nav.Runtime) in
-  let m = { m with runtime = { m.runtime with mcp_clients = fresh [] } } in
+  let m =
+    {
+      m with
+      runtime =
+        {
+          m.runtime with
+          mcp_clients = fresh { Wire_runtime.clients = []; read_failures = [] };
+        };
+    }
+  in
   let next, cmds = notice `Clients m in
   Alcotest.(check int) "another Runtime tab reads nothing" 0
     (get_count is_mcp_clients cmds);

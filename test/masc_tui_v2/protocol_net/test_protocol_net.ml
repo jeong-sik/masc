@@ -1505,7 +1505,7 @@ let test_wire_runtime () =
   Alcotest.(check bool)
     "mcp_clients_path uses GET /graphql?query=" true
     (String.starts_with ~prefix:"/graphql?query=" Wire_runtime.mcp_clients_path);
-  let clients =
+  let snap =
     expect_ok "graphql mcpClients"
       (Wire_runtime.decode_mcp_clients
          (parse_json
@@ -1528,9 +1528,27 @@ let test_wire_runtime () =
               }
             }|}))
   in
-  let first_client = List.hd clients in
+  Alcotest.(check (list string)) "no readFailures" [] snap.read_failures;
+  let first_client = List.hd snap.clients in
   Alcotest.(check string) "client name" "claude-desktop" first_client.name;
   Alcotest.(check string) "client status" "active" first_client.status;
+  let partial_snap =
+    expect_ok "graphql mcpClients partial readFailures"
+      (Wire_runtime.decode_mcp_clients
+         (parse_json
+            {|{
+              "data": {
+                "mcpClients": {
+                  "readFailures": ["  keeper_registry: timeout  ", "", "   "],
+                  "clients": []
+                }
+              }
+            }|}))
+  in
+  Alcotest.(check int) "partial empty clients" 0
+    (List.length partial_snap.clients);
+  Alcotest.(check (list string)) "readFailures trimmed and non-blank"
+    [ "keeper_registry: timeout" ] partial_snap.read_failures;
   (match
      Wire_runtime.decode_mcp_clients
        (parse_json {|{ "errors": [{ "message": "forbidden" }] }|})
@@ -7556,6 +7574,12 @@ let test_wave3_live_wire_codecs () =
   Alcotest.(check string) "harness evaluator_status" "healthy" hh.evaluator_status;
   Alcotest.(check string) "harness gate" "structured_tool"
     (List.hd hh.recent_verdicts).gate;
+  Alcotest.(check bool) "harness decision approve" true
+    (match (List.hd hh.recent_verdicts).decision with
+     | Wire_work.Harness_approve -> true
+     | Wire_work.Harness_reject -> false);
+  Alcotest.(check string) "harness reason empty" ""
+    (List.hd hh.recent_verdicts).reason;
   Alcotest.(check string) "harness verdict" "approve"
     (List.hd hh.recent_verdicts).verdict;
   Alcotest.(check string) "harness notes_hash exact" valid_hash

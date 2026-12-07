@@ -51,15 +51,6 @@ let with_subpath_keeper_or_admin ~scope ~path ~permission handler request reqd =
 let add_routes ~sw ~clock router =
   let direct_request_index = Server_keeper_direct_request_index.create ~sw in
   router
-  (* Bulk keeper directive — operator can pause/resume/wakeup N keepers in
-     one round-trip with a single batch cache invalidate at the end. The
-     URL prefix is intentionally outside [/api/v1/keepers/] so it does not
-     collide with the per-name [prefix_post] catch-all below. *)
-  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers_bulk/directive" (fun state agent_name req reqd ->
-           Http.Request.read_body_async reqd (fun body_str ->
-             Keeper_api.handle_keeper_bulk_directive_post
-               ~sw ~clock state agent_name req reqd body_str))
-
   (* Fleet-wide event-queue bulk cancel — dry-run by default, explicit confirm
      to execute, backup before mutation. The URL prefix is intentionally
      outside [/api/v1/keepers/] so it does not collide with the per-name

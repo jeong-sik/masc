@@ -171,18 +171,6 @@ val handle_keeper_directive_post :
 (** A resume body requires a stable [operator_operation_id]; raw
     action-only resume is rejected. *)
 
-val handle_keeper_bulk_directive_post :
-  sw:Eio.Switch.t ->
-  clock:[> float Eio.Time.clock_ty ] Eio.Time.clock ->
-  Mcp_server.server_state ->
-  string ->
-  Httpun.Request.t ->
-  Http_reqd.t ->
-  string ->
-  unit
-(** Pause/wakeup accept a [names] list. Resume accepts a [targets] list whose
-    entries carry [name] and [operator_operation_id]. *)
-
 module For_testing : sig
   val respond_config_refusal :
     request:Httpun.Request.t ->
@@ -198,6 +186,4 @@ module For_testing : sig
   val parse_resume_request :
     Yojson.Safe.t -> (string, string) result
 
-  val parse_bulk_resume_requests :
-    Yojson.Safe.t -> ((string * string) list, string) result
 end

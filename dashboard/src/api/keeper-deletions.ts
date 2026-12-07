@@ -2,7 +2,8 @@
 // their cleanup.
 
 import { isRecord } from '../components/common/normalize'
-import { fetchControlPlane, jsonHeaders } from './core'
+import { apiGet, apiMutate, type ApiError } from '../core/transport'
+import type { Result } from '../lib/result'
 
 // Both retry routes accept with the receipt the purge route returns: the
 // Keeper name and the id of the deletion operation.
@@ -98,18 +99,22 @@ function decodeKeeperPurgeStatus(value: unknown): KeeperPurgeStatus {
     description: value.failure ? `${label}: ${value.failure}` : label }
 }
 
-export async function retryKeeperDeletion(name: string, operationId: string, kind: KeeperPurgeStatus['kind']): Promise<KeeperPurgeResponse> {
-  const path = kind === 'configuration_removal'
+export function retryKeeperDeletion(
+  operation: Pick<KeeperPurgeStatus, 'kind' | 'keeperName' | 'operationId'>,
+): Promise<Result<KeeperPurgeResponse, ApiError>> {
+  const path = operation.kind === 'configuration_removal'
     ? '/api/v1/dashboard/keepers/configuration-deletions/retry'
     : '/api/v1/dashboard/keepers/deletions/retry'
-  const response = await fetchControlPlane(path, {
-    method: 'POST', headers: jsonHeaders(),
-    body: JSON.stringify({ keeper_name: name, operation_id: operationId }),
+  return apiMutate<KeeperPurgeResponse>('POST', path, {
+    keeper_name: operation.keeperName,
+    operation_id: operation.operationId,
+  }, {
+    decode: (raw) => {
+      const receipt = decodeKeeperPurgeResponse(raw, operation.keeperName)
+      if (receipt.operation_id !== operation.operationId) throw new Error('재시도 응답의 삭제 작업 ID가 다릅니다')
+      return receipt
+    },
   })
-  if (!response.ok) throw new Error(`삭제 정리 재시도 실패 (HTTP ${response.status}): ${await response.text()}`)
-  const receipt = decodeKeeperPurgeResponse(await response.json(), name)
-  if (receipt.operation_id !== operationId) throw new Error('재시도 응답의 삭제 작업 ID가 다릅니다')
-  return receipt
 }
 
 export interface KeeperDeletionInventory {
@@ -118,12 +123,14 @@ export interface KeeperDeletionInventory {
   errors: { keeperName: string; operationId: string; error: string }[]
 }
 
-export async function fetchKeeperDeletions(): Promise<KeeperDeletionInventory> {
-  const response = await fetchControlPlane('/api/v1/dashboard/keepers/deletions', {
-    method: 'GET', headers: jsonHeaders(),
+export function fetchKeeperDeletions(signal?: AbortSignal): Promise<Result<KeeperDeletionInventory, ApiError>> {
+  return apiGet<KeeperDeletionInventory>('/api/v1/dashboard/keepers/deletions', {
+    signal,
+    decode: decodeKeeperDeletionInventory,
   })
-  if (!response.ok) throw new Error(`삭제 기록 조회 실패 (HTTP ${response.status}): ${await response.text()}`)
-  const value: unknown = await response.json()
+}
+
+function decodeKeeperDeletionInventory(value: unknown): KeeperDeletionInventory {
   if (!isRecord(value) || !Array.isArray(value.operations) || !Array.isArray(value.errors)
     || !Array.isArray(value.configuration_removals) || !Array.isArray(value.configuration_errors)) {
     throw new Error('삭제 기록 응답 형식이 올바르지 않습니다')

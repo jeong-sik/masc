@@ -211,17 +211,6 @@ val handle_keeper_paused_work_post :
 (** Handle authenticated [POST /paused-work] for exact Resume, Transfer,
     Cancel, or source-terminal disposition. *)
 
-val handle_keeper_bulk_directive_post :
-  sw:Eio.Switch.t ->
-  clock:[> float Eio.Time.clock_ty ] Eio.Time.clock ->
-  Mcp_server.server_state ->
-  string -> Httpun.Request.t -> Http_reqd.t -> string -> unit
-(** Handle [POST /api/v1/keepers_bulk/directive]. Pause and wakeup use
-    [{"names": [...]}]. Resume uses exact per-owner
-    [{"targets": [{"name", "operator_operation_id"}, ...]}]
-    fences and commits each target through the typed paused-work disposition
-    transaction. Cache invalidation runs once for the whole batch. *)
-
 val handle_keeper_get_subroutes :
   Mcp_server.server_state ->
   Httpun.Request.t -> Httpun.Request.t -> Http_reqd.t -> unit

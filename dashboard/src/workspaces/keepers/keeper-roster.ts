@@ -46,6 +46,8 @@ const LazyCreateKeeperModal = lazy(async () => ({
 }))
 export interface KeeperRosterProps {
   readonly scopeSlot?: ComponentChildren
+  /** Drawn under the list, inside the roster. */
+  readonly footerSlot?: ComponentChildren
   readonly roster: Observed<readonly KeeperRosterItem[]>
   readonly turnsObservation: KeeperTurnsObservation | null
   /** What each Keeper's turn has sent since the turns snapshot. A row lays it
@@ -351,6 +353,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
                 }}
               />
             `}
+      ${props.footerSlot}
     </aside>
 
       ${!adminLocked && createOpen && html`

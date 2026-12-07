@@ -12,8 +12,8 @@ type prepared_file =
   | Prepared_edit of Keeper_tool_filesystem_runtime.prepared_edit
   | Prepared_write of Keeper_tool_filesystem_runtime.prepared_write
 
-let make_keeper_tool_handler_with_authority
-      ~capability_authority
+let make_keeper_tool_handler
+      ~capability_surface
       ~(name : string)
       ?descriptor
       ?model_name
@@ -66,12 +66,11 @@ let make_keeper_tool_handler_with_authority
     match descriptor with
     | None -> input_schema
     | Some supplied ->
-      let canonical = match capability_authority with
-        | Keeper_tool_runtime.Frozen_surface surface ->
-            Keeper_capability_surface.find_descriptor_by_id surface supplied.Keeper_tool_descriptor.id
-        | Keeper_tool_runtime.Compatibility_meta ->
-            Keeper_tool_descriptor.find_id supplied.Keeper_tool_descriptor.id in
-      (match canonical with
+      (match
+         Keeper_capability_surface.find_descriptor_by_id
+           capability_surface
+           supplied.Keeper_tool_descriptor.id
+       with
        | Some canonical
          when canonical == supplied
               && String.equal name canonical.Keeper_tool_descriptor.internal_name ->
@@ -262,15 +261,8 @@ let make_keeper_tool_handler_with_authority
               | Error _ -> None
             in
             let execution =
-              let execute =
-                match capability_authority with
-                | Keeper_tool_runtime.Frozen_surface capability_surface ->
-                  Keeper_tools_agent_core_handler_exec.execute_with_observers
-                    ~capability_surface
-                | Keeper_tool_runtime.Compatibility_meta ->
-                  Keeper_tools_agent_core_handler_exec.execute_with_observers_from_meta
-              in
-              execute
+              Keeper_tools_agent_core_handler_exec.execute_with_observers
+                ~capability_surface
                 ~name
                 ?descriptor
                 ~config
@@ -314,15 +306,4 @@ let make_keeper_tool_handler_with_authority
              as [tool <name>] in the trace. *)
           Eio_guard.with_named_switch ("tool " ^ name) (fun () ->
             run_with_current_eio_context ?clock:current_clock ())
-;;
-
-let make_keeper_tool_handler ~capability_surface =
-  make_keeper_tool_handler_with_authority
-    ~capability_authority:
-      (Keeper_tool_runtime.Frozen_surface capability_surface)
-;;
-
-let make_keeper_tool_handler_from_meta =
-  make_keeper_tool_handler_with_authority
-    ~capability_authority:Keeper_tool_runtime.Compatibility_meta
 ;;

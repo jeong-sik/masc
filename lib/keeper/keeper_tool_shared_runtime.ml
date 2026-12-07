@@ -1,7 +1,6 @@
 open Keeper_meta_contract
 open Keeper_types_profile
 module StringMap = Set_util.StringMap
-module StringSet = Set_util.StringSet
 
 let error_json ?(fields = []) (message : string) =
   Yojson.Safe.to_string (`Assoc (("error", `String message) :: fields))
@@ -424,58 +423,6 @@ let tag_dispatch_fn
       ~name:_
       ~args:_ ->
       None)
-;;
-
-let descriptor_active_names active_name_set descriptor =
-  Keeper_tool_descriptor.keeper_model_names descriptor
-  |> List.filter (fun name -> StringSet.mem name active_name_set)
-;;
-
-let descriptor_discovery_json active_name_set descriptor =
-  `Assoc
-    (Keeper_tool_descriptor.discovery_fields descriptor
-     @ [ ( "active_names"
-         , Json_util.json_string_list
-             (descriptor_active_names active_name_set descriptor) )
-       ])
-;;
-
-let active_descriptor_names_for_descriptors descriptors =
-  let active_name_set =
-    descriptors
-    |> List.concat_map Keeper_tool_descriptor.keeper_model_names
-    |> List.fold_left (fun names name -> StringSet.add name names) StringSet.empty
-  in
-  let descriptor_names =
-    descriptors
-    |> List.concat_map (fun descriptor ->
-      Keeper_tool_descriptor.keeper_model_names descriptor
-      |> List.map (fun name -> name, descriptor))
-  in
-  active_name_set, descriptor_names
-;;
-
-let active_descriptor_names ~(meta : keeper_meta) =
-  let descriptors = Keeper_tool_descriptor.model_visible_descriptors () in
-  active_descriptor_names_for_descriptors descriptors
-;;
-
-let keeper_tools_list_json ~(meta : keeper_meta) =
-  let active_name_set, active_descriptor_names = active_descriptor_names ~meta in
-  let descriptor_surface =
-    active_descriptor_names
-    |> List.map snd
-    |> List.sort_uniq
-         (fun (left : Keeper_tool_descriptor.t)
-              (right : Keeper_tool_descriptor.t) ->
-            String.compare left.id right.id)
-    |> List.map (descriptor_discovery_json active_name_set)
-  in
-  Yojson.Safe.to_string
-    (`Assoc
-       [ "descriptor_surface", `List descriptor_surface
-       ; "search_scope", `String "active_tools_only"
-       ])
 ;;
 
 (* The full rows of a 203 Tool and 52 Skill surface were 292,804 bytes, above

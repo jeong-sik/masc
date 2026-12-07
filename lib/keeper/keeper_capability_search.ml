@@ -12,7 +12,6 @@ type 'a hit =
 
 type error =
   | Empty_query
-  | Frozen_surface_required
   | Index_unavailable of string
   | Invalid_query of string
 
@@ -22,8 +21,6 @@ open Result.Syntax
 
 let error_to_yojson = function
   | Empty_query -> `Assoc [ "kind", `String "empty_query" ]
-  | Frozen_surface_required ->
-    `Assoc [ "kind", `String "frozen_surface_required" ]
   | Index_unavailable detail ->
     `Assoc
       [ "kind", `String "index_unavailable"; "detail", `String detail ]

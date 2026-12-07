@@ -580,7 +580,8 @@ let test_keeper_model_publication_receipt () = with_base (fun base_path ->
         | Some descriptor -> descriptor | None -> Alcotest.fail "publication descriptor missing" in
       let publication_recovery = Masc.Keeper_publication_recovery_availability.
           {provider=non_runtime_provider; keeper_name=author} in
-      let handler = Masc.Keeper_tools_agent_core_handler.make_keeper_tool_handler_from_meta
+      let handler = Masc.Keeper_tools_agent_core_handler.make_keeper_tool_handler
+          ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
           ~name:descriptor.internal_name ~descriptor ~model_name:"keeper_artifact_publish"
           ~input_schema:descriptor.input_schema ~config:(Masc.Workspace.default_config base_path)
           ~meta ~publication_recovery

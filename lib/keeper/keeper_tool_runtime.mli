@@ -9,10 +9,6 @@
    descriptor handlers (masc_keeper_msg, masc_keeper_up, etc.) check
    for [Some] and return a typed "Eio context not provided" failure
    when unset. *)
-type capability_authority =
-  | Frozen_surface of Keeper_capability_surface.t
-  | Compatibility_meta
-
 type context =
   { config : Workspace.config
   ; meta : Keeper_meta_contract.keeper_meta
@@ -56,9 +52,10 @@ type context =
         not resolve a lane (composition sub-calls, tests); a handler that
         sizes its output then uses its descriptor's own projection, the
         narrower one. *)
-  ; capability_authority : capability_authority
-    (** Production Keeper turns carry [Frozen_surface]. [Compatibility_meta]
-        is explicit and reserved for direct callers without a turn. *)
+  ; capability_surface : Keeper_capability_surface.t
+    (** The Tool and Skill authority frozen for this turn. Tool listing,
+        capability search, Skill validation and publication, and Lane Add-on
+        calls read it instead of the Keeper's metadata. *)
   }
 
 val descriptor_for_internal : string -> Keeper_tool_descriptor.t option

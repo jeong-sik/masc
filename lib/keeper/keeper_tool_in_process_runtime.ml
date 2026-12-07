@@ -39,14 +39,6 @@ let handle_tools_list ~capability_surface ~args () =
          ~capability_surface)
 ;;
 
-let handle_tools_list_from_meta ~meta ~args () =
-  match unexpected_tools_list_arguments args with
-  | Some failure -> failure
-  | None ->
-    Keeper_tool_execution.success
-      (Keeper_tool_shared_runtime.keeper_tools_list_json ~meta)
-;;
-
 let capability_search_failure error =
   let data =
     `Assoc [ "error", Keeper_capability_search.error_to_yojson error ]
@@ -55,7 +47,6 @@ let capability_search_failure error =
     match error with
     | Keeper_capability_search.Index_unavailable _ -> Tool_result.Runtime_failure
     | Keeper_capability_search.Empty_query
-    | Keeper_capability_search.Frozen_surface_required
     | Keeper_capability_search.Invalid_query _ -> Tool_result.Policy_rejection
   in
   Keeper_tool_execution.failure_data
@@ -109,10 +100,6 @@ let handle_capability_search ~capability_surface ~args () =
      with
      | Ok data -> Keeper_tool_execution.success_data data
      | Error error -> capability_search_failure error)
-;;
-
-let handle_capability_search_from_meta ~args:_ () =
-  capability_search_failure Keeper_capability_search.Frozen_surface_required
 ;;
 
 type external_gate_block =

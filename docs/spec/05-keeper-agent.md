@@ -163,7 +163,7 @@ stateDiagram-v2
 1. **Observe**: `keeper_world_observation.observe`로 workspace 상태, 멘션, board 이벤트, idle 시간, 경제 압력 등을 수집
 2. **BuildPrompt**: `Keeper_run_context.prepare_run_context`와 `keeper_unified_prompt.build_prompt`가 keeper identity (`config/prompts/keeper.md` + `<base-path>/.masc/config/keepers/<name>.toml` `keeper.instructions`), world observation, dynamic context layers를 조립
 3. **AgentRun**: `keeper_agent_run.run_turn`이 agent core `Agent.run`에 위임. tools + hooks를 전달하며 memory object는 전달하지 않는다
-4. **ToolExecution**: Agent가 tool을 호출하면 `keeper_tools_agent_core`가 `keeper_tool_dispatch_runtime.execute_keeper_tool_call`로 디스패치
+4. **ToolExecution**: Agent가 tool을 호출하면 `keeper_tools_agent_core`가 `keeper_tool_dispatch_runtime.execute_keeper_tool_call_for_capability_surface_with_outcome`로 디스패치
 5. **UpdateMetrics**: `keeper_unified_metrics_result.update_metrics_from_result`가 turn count, token 사용량, cost 등을 keeper_meta에 반영하고 `observation.idle_seconds`를 `masc_keeper_idle_seconds{keeper_name}` OTel metric-store gauge로 노출
 6. **PostTurnLifecycle / Checkpoint**: `keeper_post_turn.apply_post_turn_lifecycle`이 checkpoint를 보존하고 그 결과를 keeper meta와 대시보드 표면에 반영한다. keeper 자율성은 heartbeat/turn lane이 계속 쥔다
 7. **MemoryWrite**: `keeper_turn_log_recorder`가 turn log에 턴을 닫는 줄을 쓰면 그 Keeper의 Memory writer에 알린다(`Librarian_writers.turn_closed`). writer가 turn log를 읽고 Librarian에게 묻는다

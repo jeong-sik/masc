@@ -310,7 +310,8 @@ let run_descriptor ~config ~meta ~publication_recovery ~id ~tool_use_id input =
     | None -> Alcotest.failf "%s descriptor is absent" id
   in
   let handler =
-    Masc.Keeper_tools_agent_core_handler.make_keeper_tool_handler_from_meta
+    Masc.Keeper_tools_agent_core_handler.make_keeper_tool_handler
+      ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
       ~name:descriptor.internal_name
       ~descriptor
       ~model_name:descriptor.public_name

@@ -15,8 +15,8 @@ let producer_payload ~raw = function
   | None -> `String raw
 ;;
 
-let execute_with_observers_with_authority
-      ~capability_authority
+let execute_with_observers
+      ~capability_surface
       ~(name : string)
       ?descriptor
       ~(config : Workspace.config)
@@ -75,8 +75,8 @@ let execute_with_observers_with_authority
   try
     let result, duration_ms =
       Inference_utils.timed (fun () ->
-        match descriptor, capability_authority with
-        | None, Keeper_tool_runtime.Frozen_surface capability_surface ->
+        match descriptor with
+        | None ->
           Keeper_tool_dispatch_runtime.execute_keeper_tool_call_for_capability_surface_with_outcome
             ~capability_surface
             ~config
@@ -102,59 +102,9 @@ let execute_with_observers_with_authority
             ~name
             ~input
             ()
-        | Some descriptor, Keeper_tool_runtime.Frozen_surface capability_surface ->
+        | Some descriptor ->
           Keeper_tool_dispatch_runtime.execute_keeper_tool_descriptor_for_capability_surface_with_outcome
             ~capability_surface
-            ~config
-            ~meta
-            ~publication_recovery
-            ~ctx_work:ctx_snapshot
-            ?source_context
-            ?prepared_edit
-            ?prepared_write
-            ?turn_sandbox_factory
-            ?sw
-            ?clock
-            ?proc_mgr
-            ?net
-            ?mcp_session_id
-            ?continuation_channel
-            ?gate_context
-            ?turn_ref
-            ?gate_grant
-            ?tool_use_id:parent_tool_use_id
-            ?result_projection
-            ?execution_scope
-            ~descriptor
-            ~input
-            ()
-        | None, Keeper_tool_runtime.Compatibility_meta ->
-          Keeper_tool_dispatch_runtime.Compatibility.execute_keeper_tool_call_with_outcome
-            ~config
-            ~meta
-            ~publication_recovery
-            ~ctx_work:ctx_snapshot
-            ?source_context
-            ?prepared_edit
-            ?prepared_write
-            ?turn_sandbox_factory
-            ?sw
-            ?clock
-            ?proc_mgr
-            ?net
-            ?mcp_session_id
-            ?continuation_channel
-            ?gate_context
-            ?turn_ref
-            ?gate_grant
-            ?tool_use_id:parent_tool_use_id
-            ?result_projection
-            ?execution_scope
-            ~name
-            ~input
-            ()
-        | Some descriptor, Keeper_tool_runtime.Compatibility_meta ->
-          Keeper_tool_dispatch_runtime.Compatibility.execute_keeper_tool_descriptor_with_outcome
             ~config
             ~meta
             ~publication_recovery
@@ -505,15 +455,4 @@ let execute_with_observers_with_authority
     ; deferred_kind = None
     ; terminal_effect_receipt = None
     }
-;;
-
-let execute_with_observers ~capability_surface =
-  execute_with_observers_with_authority
-    ~capability_authority:
-      (Keeper_tool_runtime.Frozen_surface capability_surface)
-;;
-
-let execute_with_observers_from_meta =
-  execute_with_observers_with_authority
-    ~capability_authority:Keeper_tool_runtime.Compatibility_meta
 ;;

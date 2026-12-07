@@ -68,7 +68,7 @@ module For_testing : sig
     -> ?gate_context:Keeper_gate_causal_context.t
     -> ?hitl_resolutions:Keeper_hitl_resolution_batch.t
     -> ?on_gate_deferred:(string -> unit)
-    -> ?capability_surface:Keeper_capability_surface.t
+    -> capability_surface:Keeper_capability_surface.t
     -> ?turn_ctx_cell:Keeper_tool_call_log.turn_ctx_cell
     -> ?execution_scope:Keeper_execution_scope_id.t
     -> unit
@@ -82,6 +82,7 @@ module For_testing : sig
     -> ctx_snapshot:Keeper_types.working_context
     -> ?clock:float Eio.Time.clock_ty Eio.Resource.t
     -> ?turn_ctx_cell:Keeper_tool_call_log.turn_ctx_cell
+    -> capability_surface:Keeper_capability_surface.t
     -> unit
     -> Agent_core.Tool.t list
 

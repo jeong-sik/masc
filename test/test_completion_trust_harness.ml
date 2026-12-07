@@ -7,10 +7,7 @@
 
 open Alcotest
 
-module KET = struct
-  include Masc.Keeper_tool_dispatch_runtime
-  include Masc.Keeper_tool_dispatch_runtime.Compatibility
-end
+module KET = Masc.Keeper_tool_dispatch_runtime
 module KTE = Masc.Keeper_tool_execution
 module Workspace = Masc.Workspace
 module AR = Masc.Task.Anti_rationalization
@@ -236,7 +233,8 @@ let attempt_done
       ~result
       ()
   =
-  KET.execute_keeper_tool_call_with_outcome
+  KET.execute_keeper_tool_call_for_capability_surface_with_outcome
+    ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
     ~config
     ~meta
     ~publication_recovery
@@ -258,7 +256,8 @@ let claim_via_dispatch
       ~ctx_work
       ~task_id
   =
-  KET.execute_keeper_tool_call_with_outcome
+  KET.execute_keeper_tool_call_for_capability_surface_with_outcome
+    ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
     ~config
     ~meta
     ~publication_recovery

@@ -27,7 +27,7 @@ let scenario () =
         mcp_session_id = None; continuation_channel = None; gate_context = None;
         turn_ref = Some frozen; gate_grant = None; tool_use_id = None; trace_id = None;
         source_context = None; execution_scope = None; result_projection = None;
-        capability_authority = Runtime.Compatibility_meta }
+        capability_surface = Masc_test_deps.keeper_capability_surface () }
     in
     let descriptor = match Runtime.descriptor_for_internal "keeper_surface_post" with
       | Some descriptor -> descriptor | None -> fail "surface post descriptor missing" in

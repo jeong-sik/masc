@@ -493,6 +493,7 @@ let test_goal_survives_read_then_task_creation ~peer () =
       (`Assoc ["name", `String "goal-loop-wire"; "trace_id", `String "trace-goal-loop-wire"]) with
     | Ok meta -> meta | Error detail -> fail detail in
   let bundle = Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle ~config ~meta
+      ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
       ~publication_recovery:{provider=Keeper_publication_recovery_availability.non_runtime_provider;
                              keeper_name=meta.name}
       ~ctx_snapshot:(Keeper_context_runtime.create ~eio:false ~system_prompt:"") () in

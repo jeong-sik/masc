@@ -6,10 +6,7 @@
 open Alcotest
 
 module KR = Masc.Keeper_registry
-module KET = struct
-  include Masc.Keeper_tool_dispatch_runtime
-  include Masc.Keeper_tool_dispatch_runtime.Compatibility
-end
+module KET = Masc.Keeper_tool_dispatch_runtime
 module Keeper_lifecycle_admission = Masc.Keeper_lifecycle_admission
 module Reservation = Masc.Keeper_lifecycle_reservation
 module KSM = Keeper_state_machine
@@ -1330,7 +1327,8 @@ let test_tool_dispatch_preserves_exact_meta_after_replacement () =
                   ^ KR.registry_entry_validation_error_to_string health)
              | None -> fail "replacement entry not found");
             let result =
-              KET.execute_keeper_tool_call_with_outcome
+              KET.execute_keeper_tool_call_for_capability_surface_with_outcome
+                ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
                 ~config
                 ~meta:exact_resources.entry.meta
                 ~publication_recovery:exact_resources.publication_recovery

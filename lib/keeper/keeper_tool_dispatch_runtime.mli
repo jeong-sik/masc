@@ -9,7 +9,6 @@ module For_testing : sig
   type descriptor_route_kind =
     | Output
     | Invariant
-    | Registered_only
 
   val descriptor_route_invariant_payload
     :  tool_name:string
@@ -86,79 +85,6 @@ val execute_keeper_tool_call_for_capability_surface_with_outcome
   -> unit
   -> executed_tool_result
 
-module Compatibility : sig
-  val execute_keeper_tool_descriptor_with_outcome
-    :  config:Workspace.config
-    -> meta:keeper_meta
-    -> publication_recovery:
-         Keeper_publication_recovery_availability.turn_context
-    -> ctx_work:working_context
-    -> ?source_context:Keeper_tool_call_log_context.turn_context
-    -> ?prepared_edit:Keeper_tool_filesystem_runtime.prepared_edit
-    -> ?prepared_write:Keeper_tool_filesystem_runtime.prepared_write
-    -> ?turn_sandbox_factory:Keeper_sandbox_factory.t
-    -> ?sw:Eio.Switch.t
-    -> ?clock:float Eio.Time.clock_ty Eio.Resource.t
-    -> ?proc_mgr:Eio_unix.Process.mgr_ty Eio.Resource.t
-    -> ?net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
-    -> ?mcp_session_id:string
-    -> ?continuation_channel:Keeper_continuation_channel.t
-    -> ?gate_context:(unit -> Keeper_gate.causal_context)
-    -> ?turn_ref:Ids.Turn_ref.t
-    -> ?gate_grant:Keeper_gate.cycle_grant
-    -> ?tool_use_id:string
-    -> ?trace_id:string
-    -> ?result_projection:Tool_output.model_projection
-    -> ?execution_scope:Keeper_execution_scope_id.t
-    -> descriptor:Keeper_tool_descriptor.t
-    -> input:Yojson.Safe.t
-    -> unit
-    -> executed_tool_result
-
-  val execute_keeper_tool_call_with_outcome
-    :  config:Workspace.config
-    -> meta:keeper_meta
-    -> publication_recovery:
-         Keeper_publication_recovery_availability.turn_context
-    -> ctx_work:working_context
-    -> ?source_context:Keeper_tool_call_log_context.turn_context
-    -> ?prepared_edit:Keeper_tool_filesystem_runtime.prepared_edit
-    -> ?prepared_write:Keeper_tool_filesystem_runtime.prepared_write
-    -> ?turn_sandbox_factory:Keeper_sandbox_factory.t
-    -> ?sw:Eio.Switch.t
-    -> ?clock:float Eio.Time.clock_ty Eio.Resource.t
-    -> ?proc_mgr:Eio_unix.Process.mgr_ty Eio.Resource.t
-    -> ?net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
-    -> ?mcp_session_id:string
-    -> ?continuation_channel:Keeper_continuation_channel.t
-    -> ?gate_context:(unit -> Keeper_gate.causal_context)
-    -> ?turn_ref:Ids.Turn_ref.t
-    -> ?gate_grant:Keeper_gate.cycle_grant
-    -> ?tool_use_id:string
-    -> ?trace_id:string
-    -> ?result_projection:Tool_output.model_projection
-    -> ?execution_scope:Keeper_execution_scope_id.t
-    -> name:string
-    -> input:Yojson.Safe.t
-    -> unit
-    -> executed_tool_result
-
-  val execute_keeper_tool_call
-    :  config:Workspace.config
-    -> meta:keeper_meta
-    -> publication_recovery:
-         Keeper_publication_recovery_availability.turn_context
-    -> ctx_work:working_context
-    -> ?source_context:Keeper_tool_call_log_context.turn_context
-    -> ?turn_sandbox_factory:Keeper_sandbox_factory.t
-    -> name:string
-    -> input:Yojson.Safe.t
-    -> unit
-    -> string
-end
-(** Explicit metadata compatibility boundary for tests and callers without a
-    Keeper turn. Production Keeper handlers cannot enter this module without
-    naming the compatibility choice. *)
 (** [meta] is the immutable metadata of the exact registry entry admitted at
     the turn-resource boundary. Dispatch never resolves the Keeper name again;
     [publication_recovery] preserves that entry's exact owner identity while

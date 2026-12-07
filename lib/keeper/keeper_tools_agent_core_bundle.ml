@@ -234,7 +234,7 @@ let receipt_wait_on_completed
   | Keeper_tool_descriptor.Tool_music_render -> None
 ;;
 
-let make_tool_bundle_for_descriptors_with_policy
+let make_tool_bundle_for_capability_surface
       ~(config : Workspace.config)
       ~(meta : Keeper_meta_contract.keeper_meta)
       ~(publication_recovery :
@@ -248,11 +248,10 @@ let make_tool_bundle_for_descriptors_with_policy
       ?(identity_surface : Keeper_tools_agent_core.attached_surface option)
       ?on_inline_receipt_committed
       ?turn_ctx_cell
-      ?capability_surface
-      ?execution_scope
       ?(checkpoint_owner = fun () -> None)
       ?(tool_result_inline_ceiling_bytes = fun () -> Common.max_tool_result_wire_bytes)
-      ~(descriptors : Keeper_tool_descriptor.t list)
+      ?execution_scope
+      ~capability_surface
       ()
   : (tool_bundle, Tool_bridge.schema_error) result
   =
@@ -288,21 +287,7 @@ let make_tool_bundle_for_descriptors_with_policy
     Option.bind (source_context ()) (fun context ->
       context.Keeper_tool_call_log_context.keeper_turn_id)
   in
-  let descriptors =
-    List.map
-      (fun (descriptor : Keeper_tool_descriptor.t) ->
-         let canonical = match capability_surface with
-           | Some surface -> Keeper_capability_surface.find_descriptor_by_id surface descriptor.id
-           | None -> Keeper_tool_descriptor.find_id descriptor.id in
-         match canonical with
-         | Some canonical when canonical == descriptor -> canonical
-         | Some _ | None ->
-           invalid_arg
-             (Printf.sprintf
-                "Keeper tool bundle received unknown descriptor id %S"
-                descriptor.id))
-      descriptors
-  in
+  let descriptors = Keeper_capability_surface.descriptors capability_surface in
   (* Validate the immutable schemas before replaying any approved effect. *)
   let rec validate_descriptors = function
     | [] -> Ok []
@@ -319,11 +304,7 @@ let make_tool_bundle_for_descriptors_with_policy
   in
   let* validated_descriptors = validate_descriptors descriptors in
   (* The Skill catalog and the list setting come from the same frozen surface. *)
-  let skill_catalog =
-    match capability_surface with
-    | Some surface -> Keeper_capability_surface.skill_catalog surface
-    | None -> Keeper_skill_catalog.empty
-  in
+  let skill_catalog = Keeper_capability_surface.skill_catalog capability_surface in
   let instruction_skills =
     Keeper_instruction_skill.instruction_skills_of_catalog skill_catalog
   in
@@ -332,7 +313,7 @@ let make_tool_bundle_for_descriptors_with_policy
   let* listed_instruction_skills =
     Keeper_instruction_skill.listing
       ~available_list:
-        (Option.bind capability_surface Keeper_capability_surface.skill_available_list)
+        (Keeper_capability_surface.skill_available_list capability_surface)
       instruction_skills
   in
   let* () =
@@ -410,10 +391,7 @@ let make_tool_bundle_for_descriptors_with_policy
   in
   let masc_tools_enabled =
     Keeper_meta_contract.effective_masc_tools_enabled meta
-    &&
-    match capability_surface with
-    | Some surface -> Keeper_capability_surface.masc_enabled surface
-    | None -> true
+    && Keeper_capability_surface.masc_enabled capability_surface
   in
   let mark_deferred_tool_result () =
     ignore
@@ -566,58 +544,31 @@ let make_tool_bundle_for_descriptors_with_policy
                  ?(call_source_context = source_context)
                  ?(call_gate_context = gate_context_provider)
                  ?(call_record_gate_result = record_gate_result) () =
-               match capability_surface with
-               | Some capability_surface ->
-                 Keeper_tools_agent_core_handler.make_keeper_tool_handler
-                   ~capability_surface
-                   ~name:internal
-                   ~descriptor
-                   ~model_name
-                   ~input_schema:descriptor.input_schema
-                   ~config
-                   ~meta
-                   ~publication_recovery
-                   ~ctx_snapshot
-                   ~keeper_turn_id
-                   ~source_context:call_source_context
-                   ?prepared_file
-                   ?turn_sandbox_factory
-                   ?clock
-                   ?continuation_channel
-                   ?gate_context:call_gate_context
-                   ?gate_grant
-                   ?execution_scope
-                   ?record_gate_result:call_record_gate_result
-                   ?on_completed
-                   ~on_deferred:mark_deferred_tool_result
-                   ~on_external_effect_deferred:mark_external_effect_deferred
-                   ?on_failed
-                   ()
-               | None ->
-                 Keeper_tools_agent_core_handler.make_keeper_tool_handler_from_meta
-                   ~name:internal
-                   ~descriptor
-                   ~model_name
-                   ~input_schema:descriptor.input_schema
-                   ~config
-                   ~meta
-                   ~publication_recovery
-                   ~ctx_snapshot
-                   ~keeper_turn_id
-                   ~source_context:call_source_context
-                   ?prepared_file
-                   ?turn_sandbox_factory
-                   ?clock
-                   ?continuation_channel
-                   ?gate_context:call_gate_context
-                   ?gate_grant
-                   ?execution_scope
-                   ?record_gate_result:call_record_gate_result
-                   ?on_completed
-                   ~on_deferred:mark_deferred_tool_result
-                   ~on_external_effect_deferred:mark_external_effect_deferred
-                   ?on_failed
-                   ()
+               Keeper_tools_agent_core_handler.make_keeper_tool_handler
+                 ~capability_surface
+                 ~name:internal
+                 ~descriptor
+                 ~model_name
+                 ~input_schema:descriptor.input_schema
+                 ~config
+                 ~meta
+                 ~publication_recovery
+                 ~ctx_snapshot
+                 ~keeper_turn_id
+                 ~source_context:call_source_context
+                 ?prepared_file
+                 ?turn_sandbox_factory
+                 ?clock
+                 ?continuation_channel
+                 ?gate_context:call_gate_context
+                 ?gate_grant
+                 ?execution_scope
+                 ?record_gate_result:call_record_gate_result
+                 ?on_completed
+                 ~on_deferred:mark_deferred_tool_result
+                 ~on_external_effect_deferred:mark_external_effect_deferred
+                 ?on_failed
+                 ()
              in
              let bridge h =
                Tool_bridge.agent_core_tool_of_schema_with_execution_env
@@ -646,8 +597,8 @@ let make_tool_bundle_for_descriptors_with_policy
                  then Some `Write
                  else None
                in
-               match capability_surface, scoped_file_kind with
-               | Some _, Some file_kind ->
+               match scoped_file_kind with
+               | Some file_kind ->
                  let prepare ~sw input =
                    let original_source = source_context () in
                    let source_matches = match original_source with
@@ -705,7 +656,7 @@ let make_tool_bundle_for_descriptors_with_policy
                  in
                  Some (Agent_core.Tool.ordinary_descriptor_scoped
                    ~call_effect:(Agent_core.Tool.call_effect ordinary) ~prepare)
-               | None, _ | Some _, None -> agent_core_descriptor
+               | None -> agent_core_descriptor
              in
              ( Agent_core.Tool.of_schema ?descriptor:agent_core_descriptor
                  ordinary.schema ordinary.handler
@@ -1108,46 +1059,6 @@ let make_tool_bundle_for_descriptors_with_policy
   }
 ;;
 
-let make_tool_bundle_for_capability_surface
-      ~config
-      ~meta
-      ~publication_recovery
-      ~ctx_snapshot
-      ?clock
-      ?continuation_channel
-      ?gate_context
-      ?hitl_resolutions
-      ?on_gate_deferred
-      ?identity_surface
-      ?on_inline_receipt_committed
-      ?turn_ctx_cell
-      ?checkpoint_owner
-      ?tool_result_inline_ceiling_bytes
-      ?execution_scope
-      ~capability_surface
-      ()
-  =
-  make_tool_bundle_for_descriptors_with_policy
-    ~config
-    ~meta
-    ~publication_recovery
-    ~ctx_snapshot
-    ?clock
-    ?continuation_channel
-    ?gate_context
-    ?hitl_resolutions
-    ?on_gate_deferred
-    ?identity_surface
-    ?on_inline_receipt_committed
-    ?turn_ctx_cell
-    ?checkpoint_owner
-    ?tool_result_inline_ceiling_bytes
-    ?execution_scope
-    ~descriptors:(Keeper_capability_surface.descriptors capability_surface)
-    ~capability_surface
-    ()
-;;
-
 module For_testing = struct
   let make_tool_bundle
         ~config
@@ -1159,16 +1070,12 @@ module For_testing = struct
         ?gate_context
         ?hitl_resolutions
         ?on_gate_deferred
-        ?capability_surface
+        ~capability_surface
         ?turn_ctx_cell
         ?execution_scope
         ()
     =
-    let descriptors = match capability_surface with
-      | Some surface -> Keeper_capability_surface.descriptors surface
-      | None -> Keeper_tool_descriptor.model_visible_descriptors () in
-    make_tool_bundle_for_descriptors_with_policy
-      ?capability_surface ~descriptors
+    make_tool_bundle_for_capability_surface
       ~config
       ~meta
       ~publication_recovery
@@ -1180,6 +1087,7 @@ module For_testing = struct
       ?on_gate_deferred
       ?turn_ctx_cell
       ?execution_scope
+      ~capability_surface
       ()
     |> Result.get_ok
   ;;
@@ -1191,6 +1099,7 @@ module For_testing = struct
         ~ctx_snapshot
         ?clock
         ?turn_ctx_cell
+        ~capability_surface
         ()
     =
     (make_tool_bundle
@@ -1200,6 +1109,7 @@ module For_testing = struct
        ~ctx_snapshot
        ?clock
        ?turn_ctx_cell
+       ~capability_surface
        ())
       .tools
   ;;

@@ -70,6 +70,7 @@ let test_web_tools_are_bundle_visible () =
       in
       let bundle =
         Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+          ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
           ~config ~meta ~publication_recovery ~ctx_snapshot ()
       in
       Fun.protect
@@ -117,6 +118,7 @@ let test_fusion_default_descriptor_is_bundle_visible () =
       in
       let bundle =
         Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+          ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
           ~config ~meta ~publication_recovery ~ctx_snapshot ()
       in
       Fun.protect
@@ -154,6 +156,7 @@ let test_bundle_exactly_matches_model_visible_descriptors () =
       in
       let bundle =
         Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+          ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
           ~config ~meta ~publication_recovery ~ctx_snapshot ()
       in
       Fun.protect
@@ -263,6 +266,7 @@ let test_explicit_concurrent_tools_enter_one_agent_core_batch () =
        in
        let bundle =
          Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+           ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
            ~config
            ~meta
            ~publication_recovery
@@ -417,6 +421,7 @@ let test_memory_write_runs_beside_another_tool_in_one_provider_turn () =
        in
        let bundle =
          Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+           ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
            ~config
            ~meta
            ~publication_recovery
@@ -534,6 +539,7 @@ let test_missing_current_task_reconciled_before_transition_hint () =
       in
       let bundle =
         Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+          ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
           ~config ~meta ~publication_recovery ~ctx_snapshot ()
       in
       Fun.protect
@@ -617,6 +623,7 @@ let test_tool_bundle_does_not_emit_full_universe_assignment () =
       in
       let bundle =
         Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+          ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
           ~config ~meta ~publication_recovery ~ctx_snapshot ()
       in
       Fun.protect
@@ -715,6 +722,7 @@ let with_bundle ~name f =
       in
       let bundle =
         Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+          ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
           ~config ~meta ~publication_recovery ~ctx_snapshot ()
       in
       Fun.protect ~finally:bundle.cleanup (fun () -> f bundle))

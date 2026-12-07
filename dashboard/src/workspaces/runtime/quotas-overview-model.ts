@@ -1,13 +1,23 @@
 /**
- * What the Quotas screen answers first, computed from the reads it already
- * holds (RFC runtime-and-infra-screens-lead-with-counts-and-spend D4): how
- * many runtimes can answer, how much each limiting window has left, and how
- * many requests run now. The tokens part is quotas-tokens-model.ts. The
- * clock is an argument, so every function here is pure.
+ * Pure projections for Runtime · Quotas overview:
+ * - Fleet & Keeper work readiness (`computeFleetReadiness`)
+ * - Provider-pool grouped quota availability (`buildProviderPoolView`), trusting
+ *   `EnrichedQuotaScope.isUsable` (from `classifyQuotaScope` & runtime standing),
+ *   keeping each account's windows together, and collapsing multi-account official
+ *   client logins without raw connection-hash spam.
+ * - Live admission slot pools (`poolView`).
+ *
+ * The clock is passed explicitly (`nowUnix`), so every function here is pure.
  */
 
 import type { ProviderAdmissionPool } from '../../api/schemas/runtime-resolved'
-import { utilizationToPct } from './quota-scope-view'
+import { formatReleaseSummary } from './quota-rest-groups'
+import {
+  unusableReasonLabel,
+  utilizationToPct,
+  windowDurationSec,
+  type EnrichedQuotaScope,
+} from './quota-scope-view'
 import { runtimeLivenessBlock } from './runtime-liveness'
 import {
   formatCreditBalance,
@@ -20,9 +30,13 @@ import {
   type RuntimeAssignment,
   type RuntimeLaneSnapshot,
   type RuntimeResolution,
+  type RuntimeResolvedPayload,
+  type SetupAccountEmail,
 } from './types'
 
-// ── 지금 쓸 수 있는 런타임 ──
+const UNMETERED_SORT_SENTINEL = 101
+
+// ── 지금 쓸 수 있는 런타임 & Keeper 가동 상태 ──
 
 /** Whether a runtime can answer now, and if not, the first reason in this
  *  order: no key, a refused key, a quota rest in force, a live rate limit. */
@@ -115,7 +129,368 @@ export function keeperRuntimeIds(
   return ids
 }
 
-// ── 남은 한도 ──
+export type ReadinessVerdict = 'ready' | 'degraded' | 'blocked' | 'empty'
+
+export interface BlockedKeeperInfo {
+  readonly keeper: string
+  readonly reason: RuntimeStanding
+  readonly soonestRecoveryAt: number | null
+}
+
+export interface FleetReadinessSummary {
+  readonly verdict: ReadinessVerdict
+  readonly keeperSplit: StandingSplit
+  readonly allSplit: StandingSplit
+  readonly keeperIds: ReadonlySet<string>
+  readonly totalKeepers: number
+  readonly runnableKeepers: readonly string[]
+  readonly blockedKeepers: readonly BlockedKeeperInfo[]
+  readonly unassignedKeepers: readonly string[]
+  readonly soonestBlockedRecoveryAt: number | null
+}
+
+/** When a single blocked runtime is expected to accept calls again.
+ *  Auth/config blocks do not auto-recover on a timer (`null`).
+ *  Conjunctive active blocks on the SAME runtime require `Math.max`. */
+function runtimeRecoveryAt(rt: RuntimeResolution, nowUnix: number): number | null {
+  if (rt.credential_state === 'missing' || rt.credential_state === 'unconfigured') return null
+  const block = runtimeLivenessBlock(rt, nowUnix)
+  if (block?.kind === 'credential_refused') return null
+
+  let latest: number | null = null
+  if (rt.quota_rest !== null && Number.isFinite(rt.quota_rest.until) && rt.quota_rest.until > nowUnix) {
+    if (rt.quota_rest.cause === 'payment_refused') return null
+    latest = rt.quota_rest.until
+  }
+  if (block?.kind === 'rate_limited') {
+    if (block.resetsAt === null || !Number.isFinite(block.resetsAt)) return null
+    if (block.resetsAt > nowUnix) {
+      latest = latest === null ? block.resetsAt : Math.max(latest, block.resetsAt)
+    }
+  }
+  return latest
+}
+
+export function computeFleetReadiness(
+  resolved: RuntimeResolvedPayload,
+  nowUnix: number,
+): FleetReadinessSummary {
+  const runtimes = resolved.runtimes
+  const runtimeById = new Map(runtimes.map((rt) => [rt.id, rt]))
+  const laneById = new Map(resolved.lanes.map((lane) => [lane.id, lane]))
+  const keeperIds = keeperRuntimeIds(resolved.lanes, resolved.assignments)
+  const allSplit = splitStandings(runtimes, nowUnix)
+  const keeperSplit = splitStandings(
+    runtimes.filter((rt) => keeperIds.has(rt.id)),
+    nowUnix,
+  )
+
+  const runnableKeepers: string[] = []
+  const blockedKeepers: BlockedKeeperInfo[] = []
+  const unassignedKeepers: string[] = []
+  let soonestBlockedRecoveryAt: number | null = null
+
+  for (const assignment of resolved.assignments) {
+    const target = assignment.resolved
+    if (target.kind !== 'lane' || target.id === null) {
+      unassignedKeepers.push(assignment.keeper)
+      continue
+    }
+    const lane = laneById.get(target.id)
+    const candidateIds = lane !== undefined ? lane.runtime_ids : []
+    const candidates = candidateIds
+      .map((id) => runtimeById.get(id))
+      .filter((rt): rt is RuntimeResolution => rt !== undefined)
+    if (candidates.length === 0) {
+      unassignedKeepers.push(assignment.keeper)
+      continue
+    }
+    const standings = candidates.map((rt) => runtimeStanding(rt, nowUnix))
+    if (standings.includes('usable')) {
+      runnableKeepers.push(assignment.keeper)
+      continue
+    }
+    // Disjunctive across distinct lane candidates: lane recovers once the earliest candidate lifts.
+    let soonest: number | null = null
+    for (const rt of candidates) {
+      const rec = runtimeRecoveryAt(rt, nowUnix)
+      if (rec !== null && (soonest === null || rec < soonest)) soonest = rec
+    }
+    if (soonest !== null && (soonestBlockedRecoveryAt === null || soonest < soonestBlockedRecoveryAt)) {
+      soonestBlockedRecoveryAt = soonest
+    }
+    const primaryReason =
+      standings.includes('resting')
+        ? 'resting'
+        : standings.includes('rate_limited')
+          ? 'rate_limited'
+          : standings.includes('credential_refused')
+            ? 'credential_refused'
+            : 'no_key'
+    blockedKeepers.push({ keeper: assignment.keeper, reason: primaryReason, soonestRecoveryAt: soonest })
+  }
+
+  runnableKeepers.sort((a, b) => a.localeCompare(b))
+  blockedKeepers.sort((a, b) => a.keeper.localeCompare(b.keeper))
+  unassignedKeepers.sort((a, b) => a.localeCompare(b))
+
+  const totalKeepers = resolved.assignments.length
+  let verdict: ReadinessVerdict
+  if (runtimes.length === 0 && totalKeepers === 0) {
+    verdict = 'empty'
+  } else if (totalKeepers > 0) {
+    if (runnableKeepers.length === 0) {
+      verdict = 'blocked'
+    } else if (blockedKeepers.length > 0 || unassignedKeepers.length > 0) {
+      verdict = 'degraded'
+    } else {
+      verdict = 'ready'
+    }
+  } else {
+    verdict = standingCount(allSplit, 'usable') > 0 ? 'ready' : 'blocked'
+  }
+
+  return {
+    verdict,
+    keeperSplit,
+    allSplit,
+    keeperIds,
+    totalKeepers,
+    runnableKeepers,
+    blockedKeepers,
+    unassignedKeepers,
+    soonestBlockedRecoveryAt,
+  }
+}
+
+// ── 공식 클라이언트 / 제공사 풀 식별 (닫힌 합타입, 문자열 휴리스틱 없음) ──
+
+export type OfficialClientFamily =
+  | { readonly kind: 'claude_code'; readonly poolId: 'client:claude_code'; readonly title: 'Claude Code' }
+  | { readonly kind: 'codex'; readonly poolId: 'client:codex'; readonly title: 'Codex' }
+  | { readonly kind: 'acp_antigravity'; readonly poolId: 'client:acp:antigravity'; readonly title: 'Antigravity ACP' }
+  | { readonly kind: 'acp_kimi_code'; readonly poolId: 'client:acp:kimi_code'; readonly title: 'Kimi Code ACP' }
+  | { readonly kind: 'acp_mistral_vibe'; readonly poolId: 'client:acp:mistral_vibe'; readonly title: 'Mistral Vibe' }
+  | { readonly kind: 'other_client'; readonly poolId: string; readonly title: string }
+
+/** Exact wire decoding of `Runtime_quota_window.Source_official_client_home.client`.
+ *  `claude_code` / `codex` aliases are kept strictly for legacy fixture compatibility. */
+export function parseOfficialClient(rawClient: string): OfficialClientFamily {
+  const trimmed = rawClient.trim()
+  switch (trimmed) {
+    case 'claude-code':
+    case 'claude_code':
+      return { kind: 'claude_code', poolId: 'client:claude_code', title: 'Claude Code' }
+    case 'codex-app-server':
+    case 'codex':
+      return { kind: 'codex', poolId: 'client:codex', title: 'Codex' }
+    case 'acp:antigravity':
+      return { kind: 'acp_antigravity', poolId: 'client:acp:antigravity', title: 'Antigravity ACP' }
+    case 'acp:kimi_code':
+      return { kind: 'acp_kimi_code', poolId: 'client:acp:kimi_code', title: 'Kimi Code ACP' }
+    case 'acp:mistral_vibe':
+      return { kind: 'acp_mistral_vibe', poolId: 'client:acp:mistral_vibe', title: 'Mistral Vibe' }
+    default:
+      return trimmed.length > 0
+        ? { kind: 'other_client', poolId: `client:${trimmed}`, title: trimmed }
+        : { kind: 'other_client', poolId: 'client:unknown', title: '클라이언트 로그인' }
+  }
+}
+
+interface ProviderPoolIdentity {
+  readonly poolId: string
+  readonly title: string
+  readonly isOfficialClient: boolean
+}
+
+function credentialKindLabel(source: ProviderCredentialSource): string {
+  switch (source.kind) {
+    case 'env':
+      return 'API 키'
+    case 'file':
+      return 'API 키 파일'
+    case 'official_client_home':
+      return '로그인'
+    case 'provider_row':
+      return 'runtime.toml 키'
+  }
+}
+
+function resolveScopePoolIdentity(scope: ProviderUsageScope): ProviderPoolIdentity {
+  if (scope.credential_source.kind === 'official_client_home') {
+    const family = parseOfficialClient(scope.credential_source.client)
+    return { poolId: family.poolId, title: family.title, isOfficialClient: true }
+  }
+  const primary = scope.providers[0]
+  if (primary !== undefined) {
+    const trimmedDisplay = primary.display_name.trim()
+    const name = trimmedDisplay.length > 0 ? trimmedDisplay : primary.id
+    return { poolId: `provider:${name}`, title: name, isOfficialClient: false }
+  }
+  return {
+    poolId: `unconfigured:${scope.scope_id}`,
+    title: credentialKindLabel(scope.credential_source),
+    isOfficialClient: false,
+  }
+}
+
+/** Explicit operator-written display name (exact field distinction `display_name !== id`). */
+function explicitProviderDisplayName(scope: ProviderUsageScope): string | null {
+  const names: string[] = []
+  for (const p of scope.providers) {
+    const display = p.display_name.trim()
+    const id = p.id.trim()
+    if (display.length > 0 && display !== id && !names.includes(display)) {
+      names.push(display)
+    }
+  }
+  return names.length > 0 ? names.join(' · ') : null
+}
+
+function readEmailLabel(
+  scope: ProviderUsageScope,
+  accountEmails: ReadonlyMap<string, SetupAccountEmail>,
+): string | null {
+  for (const p of scope.providers) {
+    const entry = accountEmails.get(p.id)
+    if (entry?.state === 'read') {
+      const email = entry.email.trim()
+      if (email.length > 0) {
+        const parts = [email, ...(entry.plan ?? []).filter((tag) => tag.trim().length > 0)]
+        return parts.join(' · ')
+      }
+    }
+  }
+  return null
+}
+
+function assignAccountLabels(
+  scopes: readonly ProviderUsageScope[],
+  accountEmails: ReadonlyMap<string, SetupAccountEmail>,
+  poolTitle: string,
+  includePoolPrefix: boolean,
+): readonly string[] {
+  const poolSize = scopes.length
+  const baseLabels: string[] = []
+  let unnamedOrdinal = 0
+
+  for (const scope of scopes) {
+    const kind = credentialKindLabel(scope.credential_source)
+    const email = readEmailLabel(scope, accountEmails)
+    if (email !== null) {
+      baseLabels.push(includePoolPrefix && poolSize > 1 ? `${poolTitle} · ${email}` : email)
+      continue
+    }
+    const explicit = explicitProviderDisplayName(scope)
+    if (explicit !== null) {
+      if (poolSize === 1) {
+        baseLabels.push(`${explicit} · ${kind}`)
+        continue
+      }
+      if (explicit !== poolTitle) {
+        baseLabels.push(includePoolPrefix ? `${poolTitle} · ${explicit}` : explicit)
+        continue
+      }
+    }
+    if (poolSize === 1) {
+      baseLabels.push(scope.providers.length > 0 ? `${poolTitle} · ${kind}` : kind)
+      continue
+    }
+    unnamedOrdinal += 1
+    baseLabels.push(
+      includePoolPrefix
+        ? `${poolTitle} · 계정 #${unnamedOrdinal} · ${kind}`
+        : `계정 #${unnamedOrdinal} · ${kind}`,
+    )
+  }
+
+  // Disambiguate any colliding explicit labels or identical emails inside the same pool.
+  const totals = new Map<string, number>()
+  for (const label of baseLabels) totals.set(label, (totals.get(label) ?? 0) + 1)
+  const seen = new Map<string, number>()
+  return baseLabels.map((label) => {
+    if ((totals.get(label) ?? 0) < 2) return label
+    const n = (seen.get(label) ?? 0) + 1
+    seen.set(label, n)
+    return `${label} #${n}`
+  })
+}
+
+/** Map each configured provider_id to a distinct human title for token & request tables. */
+export function buildProviderTitleMap(
+  scopes: readonly EnrichedQuotaScope[],
+): ReadonlyMap<string, string> {
+  const activeScopes = scopes.filter((item) => !(item.scope.windows.length === 0 && item.isUsable))
+  const byPool = new Map<string, { identity: ProviderPoolIdentity; items: EnrichedQuotaScope[] }>()
+  for (const item of scopes) {
+    const identity = resolveScopePoolIdentity(item.scope)
+    const bucket = byPool.get(identity.poolId)
+    if (bucket !== undefined) bucket.items.push(item)
+    else byPool.set(identity.poolId, { identity, items: [item] })
+  }
+  const activeCounts = new Map<string, number>()
+  for (const item of activeScopes) {
+    const id = resolveScopePoolIdentity(item.scope)
+    activeCounts.set(id.poolId, (activeCounts.get(id.poolId) ?? 0) + 1)
+  }
+
+  const map = new Map<string, string>()
+  for (const [poolId, { identity, items }] of byPool.entries()) {
+    const activeSize = activeCounts.get(poolId) ?? items.length
+    if (items.length === 1) {
+      const explicit = explicitProviderDisplayName(items[0]!.scope)
+      const title = identity.isOfficialClient && activeSize === 1 && explicit !== null ? explicit : identity.title
+      for (const p of items[0]!.scope.providers) map.set(p.id, title)
+      continue
+    }
+    const baseTitles = items.map((item, idx) => {
+      const explicit = explicitProviderDisplayName(item.scope)
+      if (explicit !== null && explicit !== identity.title) return explicit
+      return `${identity.title} #${idx + 1}`
+    })
+    const totals = new Map<string, number>()
+    for (const t of baseTitles) totals.set(t, (totals.get(t) ?? 0) + 1)
+    const seen = new Map<string, number>()
+    items.forEach((item, idx) => {
+      const base = baseTitles[idx]!
+      const resolved =
+        (totals.get(base) ?? 0) >= 2
+          ? (() => {
+              const n = (seen.get(base) ?? 0) + 1
+              seen.set(base, n)
+              return `${base} #${n}`
+            })()
+          : base
+      for (const p of item.scope.providers) map.set(p.id, resolved)
+    })
+  }
+  return map
+}
+
+export function humanRuntimeLabel(
+  runtimeId: string,
+  runtimeById: ReadonlyMap<string, RuntimeResolution>,
+  providerTitleById: ReadonlyMap<string, string>,
+): string {
+  const rt = runtimeById.get(runtimeId)
+  if (rt === undefined) return runtimeId
+  const poolTitle = providerTitleById.get(rt.provider_id)
+  const provider =
+    poolTitle !== undefined
+      ? poolTitle
+      : rt.provider.trim().length > 0 && rt.provider.trim() !== rt.provider_id.trim()
+        ? rt.provider.trim()
+        : rt.provider_id
+  return rt.model.trim().length > 0 ? `${provider} · ${rt.model.trim()}` : provider
+}
+
+/** Avoid showing `'0%'` for a usable non-zero fraction (`0 < pct < 0.5`). */
+export function formatRemainingPct(pct: number): string {
+  if (pct > 0 && pct < 0.5) return '<1%'
+  return `${Math.round(pct)}%`
+}
+
+// ── 남은 한도 (제공사 풀 + 개별 계정 단위) ──
 
 /** A window's length in words: 5시간, 7일, 90분, or the provider's label. */
 export function windowLengthLabel(kind: ProviderUsageWindowKind): string {
@@ -143,160 +518,548 @@ function windowLabel(window: ProviderUsageWindow, accountWindows: readonly Provi
   return window.limit_id === null || sameLength < 2 ? length : `${length} (${window.limit_id})`
 }
 
-/** The kind of credential, without where it lives: the place is in the
- *  account's detail drawer. */
-function credentialKindLabel(source: ProviderCredentialSource): string {
-  switch (source.kind) {
-    case 'env':
-      return 'API 키'
-    case 'file':
-      return 'API 키 파일'
-    case 'official_client_home':
-      return '로그인'
-    case 'provider_row':
-      return 'runtime.toml 키'
-  }
-}
-
-/** Each account's name on the screen: its providers and the kind of its
- *  credential, numbered in response order when two accounts read the same. */
-export function accountNames(scopes: readonly ProviderUsageScope[]): ReadonlyMap<string, string> {
-  const named = scopes.map((scope) => {
-    const providers = scope.providers.map((p) => p.display_name || p.id).join(' · ')
-    const kind = credentialKindLabel(scope.credential_source)
-    return { id: scope.scope_id, name: providers.length > 0 ? `${providers} · ${kind}` : kind }
-  })
-  const totals = new Map<string, number>()
-  for (const { name } of named) totals.set(name, (totals.get(name) ?? 0) + 1)
-  const seen = new Map<string, number>()
-  const names = new Map<string, string>()
-  for (const { id, name } of named) {
-    if ((totals.get(name) ?? 0) < 2) {
-      names.set(id, name)
-      continue
+export type AccountWindowChip =
+  | {
+      readonly kind: 'gating_pct'
+      readonly label: string
+      readonly isProviderLabel: boolean
+      readonly remainingPct: number
+      readonly spent: boolean
+      readonly resetsAt: number | null
+      readonly durationSec: number | null
+      readonly isBottleneck: boolean
     }
-    const ordinal = (seen.get(name) ?? 0) + 1
-    seen.set(name, ordinal)
-    names.set(id, `${name} ${ordinal}`)
-  }
-  return names
-}
+  | {
+      readonly kind: 'reset_elapsed'
+      readonly label: string
+      readonly text: string
+    }
+  | {
+      readonly kind: 'credit_or_note'
+      readonly label: string
+      readonly text: string
+      readonly isCredit: boolean
+    }
 
-/** A window that can refuse model calls, as the share it has left. */
-export interface LimitBar {
+export type AccountEffectiveStatus = 'usable' | 'credit' | 'reset_ready' | 'note_only' | 'unusable'
+
+export interface AccountQuotaRow {
   readonly scopeId: string
-  readonly account: string
-  readonly window: string
-  /** 100 minus the used share, 0 to 100. */
-  readonly remainingPct: number
-  readonly resetsAt: number | null
+  readonly poolId: string
+  readonly label: string
+  readonly credentialKind: string
+  readonly isUsable: boolean
+  readonly status: AccountEffectiveStatus
+  readonly statusLabel: string
+  /** Effective remaining share: `0` when `!isUsable` with a `%` gating window,
+   *  `null` for credit/note/reset-ready/0-window rows so non-percentage rows never draw a `0%` bar. */
+  readonly effectiveRemainingPct: number | null
+  readonly bottleneckLabel: string | null
+  readonly bottleneckResetAt: number | null
+  readonly soonestRecoveryAt: number | null
+  readonly windows: readonly AccountWindowChip[]
+  readonly summaryText: string
+  readonly keeperCount: number
+  readonly enriched: EnrichedQuotaScope
 }
 
-/** A window that is not drawn as a bar, said in words. */
-export interface LimitNote {
+export type ProviderPoolStatus = 'usable' | 'partial' | 'exhausted'
+
+export interface ProviderPoolRow {
+  readonly poolId: string
+  readonly title: string
+  readonly status: ProviderPoolStatus
+  readonly statusLabel: string
+  readonly usableCount: number
+  readonly totalCount: number
+  readonly accounts: readonly AccountQuotaRow[]
+  /** For single-account pools: its bottleneck %. For multi-account: share of usable accounts (%). */
+  readonly effectivePct: number | null
+  readonly primarySummary: string
+  readonly timingLabel: string
+  readonly timingResetAt: number | null
+  readonly keeperCount: number
+}
+
+export interface SilentAccountRow {
   readonly scopeId: string
-  readonly account: string
-  readonly window: string
-  readonly text: string
+  readonly label: string
 }
 
-export interface LimitView {
-  /** Least left first. */
-  readonly bars: readonly LimitBar[]
-  readonly notes: readonly LimitNote[]
-  /** Accounts with no window to show. */
-  readonly silent: readonly { readonly scopeId: string; readonly account: string }[]
+export interface ProviderPoolQuotaView {
+  readonly pools: readonly ProviderPoolRow[]
+  readonly usablePoolCount: number
+  readonly totalPoolCount: number
+  readonly silent: readonly SilentAccountRow[]
+  readonly silentScopes: readonly EnrichedQuotaScope[]
 }
 
 function pctLabel(pct: number): string {
   return `${Math.round(pct)}%`
 }
 
-function roleSuffix(role: ProviderUsageWindow['role']): string {
+function roleNoteSuffix(role: ProviderUsageWindow['role']): string {
   switch (role) {
     case 'gates_model_calls':
       return ''
     case 'counts_other_use':
-      return ' · 모델 호출은 막지 않아요'
+      return ' (비차단)'
     case 'unclassified_limit':
-      return ' · 모델 호출을 막는지 몰라요'
+      return ' (차단 여부 미확인)'
   }
 }
 
-function noteText(window: ProviderUsageWindow, nowUnix: number): string {
+function noteChip(
+  window: ProviderUsageWindow,
+  label: string,
+  nowUnix: number,
+): AccountWindowChip {
   const u = window.utilization
   switch (u.unit) {
     case 'fraction':
     case 'percent':
-      return isWindowResetElapsed(window, nowUnix)
-        ? '리셋 시각이 지났어요 · 새 사용량을 기다려요'
-        : `${pctLabel(utilizationToPct(u) ?? 0)} 사용${roleSuffix(window.role)}`
+      if (isWindowResetElapsed(window, nowUnix)) {
+        return { kind: 'reset_elapsed', label, text: '리셋 경과 · 대기' }
+      }
+      return {
+        kind: 'credit_or_note',
+        label,
+        text: `${pctLabel(utilizationToPct(u) ?? 0)} 사용${roleNoteSuffix(window.role)}`,
+        isCredit: false,
+      }
     case 'usd':
-      return u.limit !== null ? `${formatUsd(u.value)} / ${formatUsd(u.limit)} 사용` : `${formatUsd(u.value)} 사용`
+      return {
+        kind: 'credit_or_note',
+        label,
+        text: u.limit !== null ? `${formatUsd(u.value)} / ${formatUsd(u.limit)} 사용` : `${formatUsd(u.value)} 사용`,
+        isCredit: true,
+      }
     case 'credit_balance':
-      return `잔액 ${formatCreditBalance(u.remaining, u.total, u.currency)}`
+      return {
+        kind: 'credit_or_note',
+        label,
+        text: `잔액 ${formatCreditBalance(u.remaining, u.total, u.currency)}`,
+        isCredit: true,
+      }
     case 'credit_unlimited':
-      return '무제한 크레딧'
+      return { kind: 'credit_or_note', label, text: '무제한 크레딧', isCredit: true }
     case 'credit_overage':
-      return u.in_use ? '추가 크레딧 사용 중' : '추가 크레딧 켜짐'
+      return {
+        kind: 'credit_or_note',
+        label,
+        text: u.in_use ? '추가 크레딧 사용 중' : '추가 크레딧 활성',
+        isCredit: true,
+      }
     case 'credit_retracted':
-      return '크레딧 잔액 보고가 철회됐어요'
+      return { kind: 'credit_or_note', label, text: '잔액 보고 철회', isCredit: false }
   }
 }
 
-/** The bar of a window that gates model calls and reports a used share whose
- *  reset is still ahead, or null when the window is said in words. */
-function limitBarOf(window: ProviderUsageWindow, nowUnix: number): { remainingPct: number } | null {
-  if (window.role !== 'gates_model_calls') return null
-  const u = window.utilization
-  switch (u.unit) {
-    case 'fraction':
-    case 'percent': {
-      // The number from before a passed reset says nothing about now.
-      if (isWindowResetElapsed(window, nowUnix)) return null
-      const used = utilizationToPct(u)
-      return used === null ? null : { remainingPct: 100 - used }
+/** Conjunctive recovery time for an unusable account:
+ *  - Auth/config/payment refusals never auto-recover on a timer (`null`).
+ *  - Across multiple spent gating windows on the same account, ALL must reset (`Math.max`).
+ *  - Across distinct runtimes sharing the account, the earliest runtime lifting unblocks (`Math.min`). */
+function accountRecoveryAt(
+  item: EnrichedQuotaScope,
+  gatingChips: readonly Extract<AccountWindowChip, { kind: 'gating_pct' }>[],
+  nowUnix: number,
+): number | null {
+  if (item.usability.kind === 'unusable' && item.usability.reason !== 'exhausted_resting') {
+    return null
+  }
+
+  let runtimeEarliest: number | null = null
+  for (const rt of item.scopeRuntimes) {
+    const rec = runtimeRecoveryAt(rt, nowUnix)
+    if (rec !== null && (runtimeEarliest === null || rec < runtimeEarliest)) {
+      runtimeEarliest = rec
     }
-    case 'usd':
-    case 'credit_balance':
-    case 'credit_unlimited':
-    case 'credit_overage':
-    case 'credit_retracted':
-      return null
   }
+
+  let spentLatest: number | null = null
+  for (const chip of gatingChips) {
+    if (!chip.spent) continue
+    if (chip.resetsAt !== null && Number.isFinite(chip.resetsAt) && chip.resetsAt > nowUnix) {
+      spentLatest = spentLatest === null ? chip.resetsAt : Math.max(spentLatest, chip.resetsAt)
+    }
+  }
+
+  if (runtimeEarliest !== null && spentLatest !== null) {
+    return Math.max(runtimeEarliest, spentLatest)
+  }
+  return spentLatest ?? runtimeEarliest
 }
 
-export function limitView(scopes: readonly ProviderUsageScope[], nowUnix: number): LimitView {
-  const names = accountNames(scopes)
-  const bars: LimitBar[] = []
-  const notes: LimitNote[] = []
-  const silent: { scopeId: string; account: string }[] = []
-  for (const scope of scopes) {
-    const account = names.get(scope.scope_id) ?? scope.scope_id
-    if (scope.windows.length === 0) {
-      silent.push({ scopeId: scope.scope_id, account })
+function buildAccountRow(
+  item: EnrichedQuotaScope,
+  poolId: string,
+  label: string,
+  nowUnix: number,
+): AccountQuotaRow {
+  const { scope } = item
+  const rawChips: AccountWindowChip[] = scope.windows.map((window) => {
+    const chipLabel = windowLabel(window, scope.windows)
+    const u = window.utilization
+    if (
+      window.role === 'gates_model_calls'
+      && (u.unit === 'fraction' || u.unit === 'percent')
+      && !isWindowResetElapsed(window, nowUnix)
+    ) {
+      const used = utilizationToPct(u)
+      if (used !== null) {
+        const remainingPct = Math.max(0, Math.min(100, 100 - used))
+        return {
+          kind: 'gating_pct',
+          label: chipLabel,
+          isProviderLabel: window.window.kind === 'provider_label',
+          remainingPct,
+          spent: remainingPct <= 0,
+          resetsAt: window.resets_at,
+          durationSec: windowDurationSec(window.window),
+          isBottleneck: false,
+        }
+      }
+    }
+    return noteChip(window, chipLabel, nowUnix)
+  })
+
+  const gatingChips = rawChips.filter(
+    (chip): chip is Extract<AccountWindowChip, { kind: 'gating_pct' }> => chip.kind === 'gating_pct',
+  )
+  // Trust authoritative `item.isUsable` from `computeScopeUsability` + `classifyQuotaScope`
+  // so hybrid credits, overage, unlimited credits, and per-model sources (`antigravity.usage`)
+  // stay aligned with the backend and account detail drawer.
+  const isUsable = item.isUsable
+
+  const bottleneckCandidates = isUsable
+    ? gatingChips.filter((chip) => !chip.spent)
+    : gatingChips
+
+  let bottleneckChip: Extract<AccountWindowChip, { kind: 'gating_pct' }> | null = null
+  for (const chip of bottleneckCandidates) {
+    if (bottleneckChip === null) {
+      bottleneckChip = chip
       continue
     }
-    for (const window of scope.windows) {
-      const bar = limitBarOf(window, nowUnix)
-      if (bar !== null) {
-        bars.push({
-          scopeId: scope.scope_id,
-          account,
-          window: windowLabel(window, scope.windows),
-          remainingPct: bar.remainingPct,
-          resetsAt: window.resets_at,
-        })
+    if (chip.remainingPct < bottleneckChip.remainingPct) {
+      bottleneckChip = chip
+    } else if (chip.remainingPct === bottleneckChip.remainingPct) {
+      const aDur = chip.durationSec ?? 0
+      const bDur = bottleneckChip.durationSec ?? 0
+      if (chip.spent && aDur !== bDur) {
+        if (aDur > bDur) bottleneckChip = chip
       } else {
-        notes.push({ scopeId: scope.scope_id, account, window: windowLabel(window, scope.windows), text: noteText(window, nowUnix) })
+        const aReset = chip.resetsAt ?? Number.POSITIVE_INFINITY
+        const bReset = bottleneckChip.resetsAt ?? Number.POSITIVE_INFINITY
+        if (aReset < bReset) bottleneckChip = chip
       }
     }
   }
-  bars.sort((a, b) =>
-    a.remainingPct - b.remainingPct
-    || (a.resetsAt ?? Number.POSITIVE_INFINITY) - (b.resetsAt ?? Number.POSITIVE_INFINITY)
-    || a.account.localeCompare(b.account))
-  return { bars, notes, silent }
+
+  const windows: readonly AccountWindowChip[] = rawChips
+    .map((chip) => (chip === bottleneckChip ? { ...chip, isBottleneck: true } : chip))
+    .sort((a, b) => {
+      if (a.kind === 'gating_pct' && b.kind === 'gating_pct') {
+        if (a.isBottleneck !== b.isBottleneck) return a.isBottleneck ? -1 : 1
+        return a.remainingPct - b.remainingPct
+      }
+      if (a.kind === 'gating_pct') return -1
+      if (b.kind === 'gating_pct') return 1
+      if (a.kind === 'credit_or_note' && b.kind === 'credit_or_note') {
+        return Number(b.isCredit) - Number(a.isCredit)
+      }
+      if (a.kind === 'credit_or_note') return -1
+      if (b.kind === 'credit_or_note') return 1
+      return 0
+    })
+
+  const creditChips = windows.filter(
+    (chip): chip is Extract<AccountWindowChip, { kind: 'credit_or_note' }> =>
+      chip.kind === 'credit_or_note' && chip.isCredit,
+  )
+  const hasResetElapsed = windows.some((chip) => chip.kind === 'reset_elapsed')
+  const soonestRecoveryAt = isUsable ? null : accountRecoveryAt(item, gatingChips, nowUnix)
+
+  let status: AccountEffectiveStatus
+  let statusLabel: string
+  let effectiveRemainingPct: number | null
+  let summaryText: string
+
+  if (!isUsable) {
+    status = 'unusable'
+    effectiveRemainingPct = bottleneckChip !== null ? 0 : null
+    if (item.usability.kind === 'unusable' && item.usability.reason !== 'exhausted_resting') {
+      statusLabel = unusableReasonLabel(item.usability.reason)
+      summaryText = creditChips.length > 0
+        ? `${statusLabel} · ${creditChips.map((chip) => chip.text).join(' · ')}`
+        : statusLabel
+    } else if (bottleneckChip !== null && bottleneckChip.spent) {
+      statusLabel = bottleneckChip.isProviderLabel ? '한도 소진' : `${bottleneckChip.label} 소진`
+      summaryText = `${bottleneckChip.label} 0% 남음`
+    } else if (bottleneckChip === null && creditChips.length > 0) {
+      statusLabel = '잔액 소진'
+      summaryText = creditChips.map((chip) => chip.text).join(' · ')
+    } else {
+      statusLabel = '휴식 중'
+      summaryText = '일시 중지 · 휴식 중'
+    }
+  } else if (bottleneckChip !== null) {
+    status = 'usable'
+    statusLabel = '가용'
+    effectiveRemainingPct = bottleneckChip.remainingPct
+    summaryText = `${bottleneckChip.label} ${formatRemainingPct(bottleneckChip.remainingPct)} 남음`
+  } else if (creditChips.length > 0) {
+    status = 'credit'
+    statusLabel = item.usability.kind === 'usable_overage' ? '추가 크레딧' : '크레딧'
+    effectiveRemainingPct = null
+    summaryText = creditChips.map((chip) => chip.text).join(' · ')
+  } else if (hasResetElapsed) {
+    status = 'reset_ready'
+    statusLabel = '리셋 대기'
+    effectiveRemainingPct = null
+    summaryText = '리셋 경과 · 다음 호출 대기'
+  } else {
+    status = 'note_only'
+    statusLabel = '가용'
+    effectiveRemainingPct = null
+    summaryText = windows
+      .map((chip) => (chip.kind === 'credit_or_note' || chip.kind === 'reset_elapsed' ? chip.text : ''))
+      .filter((t) => t.length > 0)
+      .join(' · ') || '가용'
+  }
+
+  return {
+    scopeId: scope.scope_id,
+    poolId,
+    label,
+    credentialKind: credentialKindLabel(scope.credential_source),
+    isUsable,
+    status,
+    statusLabel,
+    effectiveRemainingPct,
+    bottleneckLabel: bottleneckChip?.label ?? null,
+    bottleneckResetAt: bottleneckChip?.resetsAt ?? null,
+    soonestRecoveryAt,
+    windows,
+    summaryText,
+    keeperCount: item.impact.keepers.length,
+    enriched: item,
+  }
+}
+
+function compareAccountRows(a: AccountQuotaRow, b: AccountQuotaRow): number {
+  if (a.isUsable !== b.isUsable) return a.isUsable ? -1 : 1
+  if (a.isUsable) {
+    const aPct = a.effectiveRemainingPct ?? UNMETERED_SORT_SENTINEL
+    const bPct = b.effectiveRemainingPct ?? UNMETERED_SORT_SENTINEL
+    return aPct - bPct || a.label.localeCompare(b.label)
+  }
+  const aRec = a.soonestRecoveryAt ?? Number.POSITIVE_INFINITY
+  const bRec = b.soonestRecoveryAt ?? Number.POSITIVE_INFINITY
+  return aRec - bRec || a.label.localeCompare(b.label)
+}
+
+function formatCountdownShort(ts: number | null, nowUnix: number): string {
+  if (ts === null || !Number.isFinite(ts)) return '시각 미정'
+  return formatReleaseSummary(ts, true, nowUnix).countdown
+}
+
+function buildMultiAccountSummary(accounts: readonly AccountQuotaRow[]): string {
+  const usableGating = accounts
+    .filter((acc) => acc.isUsable && acc.effectiveRemainingPct !== null)
+    .map((acc) => acc.effectiveRemainingPct!)
+    .sort((a, b) => a - b)
+  const usableCredits = accounts
+    .filter((acc) => acc.isUsable && acc.status === 'credit')
+    .map((acc) => acc.summaryText)
+  const resetReadyCount = accounts.filter((acc) => acc.status === 'reset_ready').length
+  const parts: string[] = []
+  if (usableGating.length === 1) {
+    parts.push(`가용 잔여 ${formatRemainingPct(usableGating[0]!)}`)
+  } else if (usableGating.length > 1) {
+    const min = formatRemainingPct(usableGating[0]!)
+    const max = formatRemainingPct(usableGating[usableGating.length - 1]!)
+    parts.push(min === max ? `가용 잔여 ${min}` : `가용 잔여 ${min}–${max}`)
+  }
+  if (usableCredits.length > 0) {
+    parts.push(usableCredits.slice(0, 2).join(' · '))
+  }
+  if (resetReadyCount > 0) {
+    parts.push(`리셋 완료 ${resetReadyCount}`)
+  }
+  if (parts.length > 0) return parts.join(' · ')
+  const firstUnusable = accounts.find((acc) => !acc.isUsable)
+  return firstUnusable !== undefined ? firstUnusable.summaryText : '가용'
+}
+
+export function buildProviderPoolView(
+  enrichedScopes: readonly EnrichedQuotaScope[],
+  accountEmails: ReadonlyMap<string, SetupAccountEmail>,
+  nowUnix: number,
+): ProviderPoolQuotaView {
+  const grouped = new Map<string, { identity: ProviderPoolIdentity; items: EnrichedQuotaScope[] }>()
+  const silentItems: EnrichedQuotaScope[] = []
+
+  for (const item of enrichedScopes) {
+    if (item.scope.windows.length === 0 && item.isUsable) {
+      silentItems.push(item)
+      continue
+    }
+    const identity = resolveScopePoolIdentity(item.scope)
+    const bucket = grouped.get(identity.poolId)
+    if (bucket !== undefined) {
+      bucket.items.push(item)
+    } else {
+      grouped.set(identity.poolId, { identity, items: [item] })
+    }
+  }
+
+  const pools: ProviderPoolRow[] = []
+  for (const [poolId, { identity, items }] of grouped.entries()) {
+    const singleExplicit =
+      identity.isOfficialClient && items.length === 1
+        ? explicitProviderDisplayName(items[0]!.scope)
+        : null
+    const title = singleExplicit ?? identity.title
+
+    const labels = assignAccountLabels(
+      items.map((item) => item.scope),
+      accountEmails,
+      title,
+      false,
+    )
+    const accounts = items
+      .map((item, idx) => buildAccountRow(item, poolId, labels[idx]!, nowUnix))
+      .sort(compareAccountRows)
+
+    const usableCount = accounts.filter((acc) => acc.isUsable).length
+    const totalCount = accounts.length
+    const status: ProviderPoolStatus =
+      usableCount === 0 ? 'exhausted' : usableCount < totalCount ? 'partial' : 'usable'
+
+    const keeperSet = new Set<string>()
+    for (const acc of accounts) {
+      for (const k of acc.enriched.impact.keepers) keeperSet.add(k)
+    }
+
+    let soonestRecovery: number | null = null
+    let soonestActiveReset: number | null = null
+    for (const acc of accounts) {
+      if (!acc.isUsable && acc.soonestRecoveryAt !== null && acc.soonestRecoveryAt > nowUnix) {
+        soonestRecovery = soonestRecovery === null
+          ? acc.soonestRecoveryAt
+          : Math.min(soonestRecovery, acc.soonestRecoveryAt)
+      }
+      if (acc.isUsable && acc.bottleneckResetAt !== null && acc.bottleneckResetAt > nowUnix) {
+        soonestActiveReset = soonestActiveReset === null
+          ? acc.bottleneckResetAt
+          : Math.min(soonestActiveReset, acc.bottleneckResetAt)
+      }
+    }
+
+    const isSingle = totalCount === 1
+    const sole = isSingle ? accounts[0]! : null
+    const allAuthOrConfigBlocked =
+      status === 'exhausted'
+      && accounts.every(
+        (acc) => acc.enriched.usability.kind === 'unusable' && acc.enriched.usability.reason !== 'exhausted_resting',
+      )
+
+    const statusLabel = isSingle
+      ? sole!.statusLabel
+      : status === 'exhausted'
+        ? allAuthOrConfigBlocked
+          ? `0 / ${totalCount} 차단`
+          : `0 / ${totalCount} 소진`
+        : `${usableCount} / ${totalCount} 가용`
+
+    const effectivePct = isSingle
+      ? sole!.effectiveRemainingPct
+      : (usableCount / totalCount) * 100
+
+    const primarySummary = isSingle
+      ? sole!.summaryText
+      : buildMultiAccountSummary(accounts)
+
+    let timingLabel = ''
+    let timingResetAt: number | null = null
+    if (status === 'exhausted') {
+      timingResetAt = soonestRecovery
+      timingLabel = soonestRecovery !== null ? `복구 ${formatCountdownShort(soonestRecovery, nowUnix)}` : ''
+    } else if (status === 'partial') {
+      timingResetAt = soonestRecovery
+      timingLabel = soonestRecovery !== null ? `다음 충원 ${formatCountdownShort(soonestRecovery, nowUnix)}` : ''
+    } else if (soonestActiveReset !== null) {
+      timingResetAt = soonestActiveReset
+      timingLabel = `리셋 ${formatCountdownShort(soonestActiveReset, nowUnix)}`
+    }
+
+    pools.push({
+      poolId,
+      title,
+      status,
+      statusLabel,
+      usableCount,
+      totalCount,
+      accounts,
+      effectivePct,
+      primarySummary,
+      timingLabel,
+      timingResetAt,
+      keeperCount: keeperSet.size,
+    })
+  }
+
+  // Actionable ordering: usable & partial pools FIRST (what can take work now,
+  // lowest headroom first), then exhausted pools sorted by soonest recovery.
+  pools.sort((a, b) => {
+    const aAvail = a.status === 'exhausted' ? 1 : 0
+    const bAvail = b.status === 'exhausted' ? 1 : 0
+    if (aAvail !== bAvail) return aAvail - bAvail
+    if (aAvail === 0) {
+      const aMetered = a.effectivePct !== null ? 0 : 1
+      const bMetered = b.effectivePct !== null ? 0 : 1
+      if (aMetered !== bMetered) return aMetered - bMetered
+      if (a.effectivePct !== null && b.effectivePct !== null && a.effectivePct !== b.effectivePct) {
+        return a.effectivePct - b.effectivePct
+      }
+      return b.keeperCount - a.keeperCount || a.title.localeCompare(b.title)
+    }
+    const aRec = a.timingResetAt ?? Number.POSITIVE_INFINITY
+    const bRec = b.timingResetAt ?? Number.POSITIVE_INFINITY
+    return aRec - bRec || a.title.localeCompare(b.title)
+  })
+
+  // Prefix poolTitle inside the flat `silent` list whenever a provider has multiple silent accounts.
+  const silentByPool = new Map<string, { identity: ProviderPoolIdentity; items: EnrichedQuotaScope[] }>()
+  for (const item of silentItems) {
+    const identity = resolveScopePoolIdentity(item.scope)
+    const bucket = silentByPool.get(identity.poolId)
+    if (bucket !== undefined) bucket.items.push(item)
+    else silentByPool.set(identity.poolId, { identity, items: [item] })
+  }
+  const silent: SilentAccountRow[] = []
+  for (const { identity, items } of silentByPool.values()) {
+    const explicit = identity.isOfficialClient && items.length === 1 ? explicitProviderDisplayName(items[0]!.scope) : null
+    const poolTitle = explicit ?? identity.title
+    const labels = assignAccountLabels(
+      items.map((item) => item.scope),
+      accountEmails,
+      poolTitle,
+      true,
+    )
+    items.forEach((item, idx) => {
+      silent.push({ scopeId: item.scope.scope_id, label: labels[idx]! })
+    })
+  }
+
+  return {
+    pools,
+    usablePoolCount: pools.filter((pool) => pool.status !== 'exhausted').length,
+    totalPoolCount: pools.length,
+    silent,
+    silentScopes: silentItems,
+  }
 }
 
 // ── 지금 도는 요청 ──

@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { ProviderAdmissionPool } from '../../api/schemas/runtime-resolved'
+import { enrichQuotaScopes } from './quota-scope-view'
 import {
-  accountNames,
+  buildProviderPoolView,
+  buildProviderTitleMap,
+  computeFleetReadiness,
+  formatRemainingPct,
+  humanRuntimeLabel,
   keeperRuntimeIds,
-  limitView,
+  parseOfficialClient,
   poolView,
   runtimeStanding,
   splitStandings,
@@ -16,10 +21,13 @@ import type {
   RuntimeAssignment,
   RuntimeLaneSnapshot,
   RuntimeResolution,
+  RuntimeResolvedPayload,
+  SetupAccountEmail,
 } from './types'
 
 const NOW = 1_794_500_000
 const HOUR = 3600
+const DAY = 86_400
 
 function runtime(id: string, extra: Partial<RuntimeResolution> = {}): RuntimeResolution {
   return {
@@ -64,7 +72,27 @@ function scope(id: string, extra: Partial<ProviderUsageScope> = {}): ProviderUsa
   }
 }
 
-describe('runtime standing', () => {
+function enrich(
+  scopes: readonly ProviderUsageScope[],
+  opts: {
+    runtimes?: readonly RuntimeResolution[]
+    lanes?: readonly RuntimeLaneSnapshot[]
+    assignments?: readonly RuntimeAssignment[]
+    accountEmails?: ReadonlyMap<string, SetupAccountEmail>
+  } = {},
+) {
+  return enrichQuotaScopes({
+    scopes,
+    accountEmails: opts.accountEmails ?? new Map(),
+    runtimes: opts.runtimes ?? [],
+    lanes: opts.lanes ?? [],
+    assignments: opts.assignments ?? [],
+    history: null,
+    nowUnix: NOW,
+  })
+}
+
+describe('runtime standing and fleet readiness', () => {
   it('names the first reason a runtime cannot answer', () => {
     const resting = { cause: 'provider_quota_refused', reset_stated: true, until: NOW + 600 } as const
     expect(runtimeStanding(runtime('a'), NOW)).toBe('usable')
@@ -116,9 +144,35 @@ describe('runtime standing', () => {
     ]
     expect([...keeperRuntimeIds(lanes, assignments)].sort()).toEqual(['rt-1', 'rt-2', 'rt-3'])
   })
+
+  it('computes per-Keeper work readiness and soonest recovery when a lane is fully blocked', () => {
+    const payload: RuntimeResolvedPayload = {
+      config_path: null,
+      default_route: 'lane-ok',
+      default_runtime: null,
+      runtimes: [
+        runtime('rt-ok'),
+        runtime('rt-rest-1', { quota_rest: { cause: 'usage_read', reset_stated: true, until: NOW + 1800 } }),
+        runtime('rt-rest-2', { quota_rest: { cause: 'usage_read', reset_stated: true, until: NOW + 7200 } }),
+      ],
+      lanes: [
+        { id: 'lane-ok', declared: true, runtime_ids: ['rt-rest-1', 'rt-ok'] },
+        { id: 'lane-blocked', declared: true, runtime_ids: ['rt-rest-1', 'rt-rest-2'] },
+      ],
+      assignments: [
+        { keeper: 'alice', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'lane-ok' } },
+        { keeper: 'bob', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'lane-blocked' } },
+      ],
+    }
+    const summary = computeFleetReadiness(payload, NOW)
+    expect(summary.verdict).toBe('degraded')
+    expect(summary.runnableKeepers).toEqual(['alice'])
+    expect(summary.blockedKeepers).toEqual([{ keeper: 'bob', reason: 'resting', soonestRecoveryAt: NOW + 1800 }])
+    expect(summary.soonestBlockedRecoveryAt).toBe(NOW + 1800)
+  })
 })
 
-describe('remaining limits', () => {
+describe('provider pool grouping and human naming', () => {
   it('says a window length in words', () => {
     expect(windowLengthLabel({ kind: 'five_hour' })).toBe('5시간')
     expect(windowLengthLabel({ kind: 'seven_day' })).toBe('7일')
@@ -128,75 +182,221 @@ describe('remaining limits', () => {
     expect(windowLengthLabel({ kind: 'provider_label', label: 'monthly' })).toBe('monthly')
   })
 
-  it('names an account by its providers and credential kind, numbering names that repeat', () => {
-    const names = accountNames([
-      scope('a', { credential_source: { kind: 'official_client_home', client: 'claude-code', home: '/h/1' } }),
-      scope('b', { credential_source: { kind: 'official_client_home', client: 'claude-code', home: '/h/2' },
-        providers: [{ id: 'provider-a', display_name: 'Provider a' }] }),
-      scope('c', { credential_source: { kind: 'file', path: '/keys/c' } }),
-      scope('d', { providers: [], credential_source: { kind: 'provider_row', provider: 'd' } }),
+  it('decodes official client wire names into closed family variants', () => {
+    expect(parseOfficialClient('claude-code')).toMatchObject({ kind: 'claude_code', title: 'Claude Code' })
+    expect(parseOfficialClient('claude_code')).toMatchObject({ kind: 'claude_code', title: 'Claude Code' })
+    expect(parseOfficialClient('codex-app-server')).toMatchObject({ kind: 'codex', title: 'Codex' })
+    expect(parseOfficialClient('acp:antigravity')).toMatchObject({ kind: 'acp_antigravity', title: 'Antigravity ACP' })
+    expect(parseOfficialClient('custom-client')).toMatchObject({ kind: 'other_client', title: 'custom-client' })
+  })
+
+  it('groups multi-account claude-code logins into one pool without raw hex hashes and prefers emails', () => {
+    const scopes = [
+      scope('s1', {
+        credential_source: { kind: 'official_client_home', client: 'claude-code', home: '/home/op/.claude-1' },
+        providers: [{ id: 'claude_code_f2458adc', display_name: 'claude_code_f2458adc' }],
+        windows: [window({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + 5 * HOUR })],
+      }),
+      scope('s2', {
+        credential_source: { kind: 'official_client_home', client: 'claude-code', home: '/home/op/.claude-2' },
+        providers: [{ id: 'claude_code_ac22c1f2', display_name: 'claude_code_ac22c1f2' }],
+        windows: [window({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 11 }, resets_at: NOW + 6 * DAY })],
+      }),
+      scope('s3', {
+        credential_source: { kind: 'official_client_home', client: 'claude-code', home: '/home/op/.claude-3' },
+        providers: [{ id: 'claude_code_56b2b1e8', display_name: 'claude_code_56b2b1e8' }],
+        windows: [window({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 8 }, resets_at: NOW + 6 * DAY + 2 * HOUR })],
+      }),
+    ]
+    const emails = new Map<string, SetupAccountEmail>([
+      ['claude_code_ac22c1f2', { integration_id: 'claude_code_ac22c1f2', state: 'read', email: 'alice@example.com', plan: ['max'] }],
+      ['claude_code_56b2b1e8', { integration_id: 'claude_code_56b2b1e8', state: 'not_read', cause: 'unavailable' }],
     ])
-    expect(names.get('a')).toBe('Provider a · 로그인 1')
-    expect(names.get('b')).toBe('Provider a · 로그인 2')
-    expect(names.get('c')).toBe('Provider c · API 키 파일')
-    expect(names.get('d')).toBe('runtime.toml 키')
-    for (const name of names.values()) {
-      expect(name).not.toMatch(/\/h\/|\/keys\//)
+    const enriched = enrich(scopes, { accountEmails: emails })
+    const view = buildProviderPoolView(enriched, emails, NOW)
+
+    expect(view.pools).toHaveLength(1)
+    const cc = view.pools[0]!
+    expect(cc.title).toBe('Claude Code')
+    expect(cc.status).toBe('partial')
+    expect(cc.statusLabel).toBe('2 / 3 가용')
+    expect(cc.primarySummary).toBe('가용 잔여 89%–92%')
+    expect(cc.timingLabel).toContain('다음 충원')
+
+    // Usable accounts first (89%, then 92%), exhausted account last; unnamed accounts number sequentially.
+    expect(cc.accounts.map((a) => a.scopeId)).toEqual(['s2', 's3', 's1'])
+    expect(cc.accounts[0]!.label).toBe('alice@example.com · max')
+    expect(cc.accounts[1]!.label).toBe('계정 #2 · 로그인')
+    expect(cc.accounts[2]!.label).toBe('계정 #1 · 로그인')
+    for (const acc of cc.accounts) {
+      expect(acc.label).not.toMatch(/claude_code_|\/home\//)
     }
-  })
 
-  it('draws a bar for each window that gates model calls, least left first', () => {
-    const view = limitView([
-      scope('a', { windows: [
-        window({ utilization: { unit: 'percent', value: 40 } }),
-        window({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 90 }, resets_at: NOW + 3 * 86_400 }),
-        window({ window: { kind: 'duration_minutes', minutes: 60 }, utilization: { unit: 'fraction', value: 0.5 } }),
-      ] }),
-      scope('b', { windows: [window({ utilization: { unit: 'percent', value: 90 }, resets_at: NOW + HOUR })] }),
-    ], NOW)
-    // Equal shares left: the window that resets first comes first.
-    expect(view.bars.map((b) => [b.account, b.window, b.remainingPct])).toEqual([
-      ['Provider b · API 키', '5시간', 10],
-      ['Provider a · API 키', '7일', 10],
-      ['Provider a · API 키', '1시간', 50],
-      ['Provider a · API 키', '5시간', 60],
+    // humanRuntimeLabel hides raw connection hash and disambiguates multi-account runtimes.
+    const titleMap = buildProviderTitleMap(enriched)
+    const rtMap = new Map([
+      ['claude_code_f2458adc.claude-opus', runtime('claude_code_f2458adc.claude-opus', {
+        provider: 'claude_code_f2458adc',
+        provider_id: 'claude_code_f2458adc',
+        model: 'claude-opus',
+      })],
     ])
-    expect(view.notes).toEqual([])
+    expect(humanRuntimeLabel('claude_code_f2458adc.claude-opus', rtMap, titleMap)).toBe('Claude Code #1 · claude-opus')
   })
 
-  it('names a window by its length, and adds its limit id only beside a window of the same length', () => {
-    const view = limitView([
-      scope('a', { windows: [
-        window({ limit_id: '5h' }),
-        window({ window: { kind: 'seven_day' }, limit_id: '7d', utilization: { unit: 'percent', value: 10 } }),
-        window({ window: { kind: 'seven_day' }, limit_id: '7d_opus', utilization: { unit: 'percent', value: 20 } }),
-        window({ window: { kind: 'provider_label', label: 'balance' }, limit_id: 'balance', utilization: { unit: 'credit_balance', currency: 'USD', total: null, remaining: 3 } }),
-      ] }),
-    ], NOW)
-    expect(view.bars.map((b) => b.window)).toEqual(['5시간', '7일 (7d_opus)', '7일 (7d)'])
-    expect(view.notes.map((n) => n.window)).toEqual(['balance'])
+  it('marks an account with 7d = 0% and 5h = 100% as exhausted (0% effective) and keeps both windows together', () => {
+    const scopes = [
+      scope('codex-b', {
+        credential_source: { kind: 'official_client_home', client: 'codex-app-server', home: '/h/b' },
+        providers: [{ id: 'codex_b', display_name: 'codex / account-b' }],
+        windows: [
+          window({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + 3 * DAY }),
+          window({ window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 0 }, resets_at: NOW + 2 * HOUR }),
+        ],
+      }),
+      scope('zai', {
+        providers: [{ id: 'zai', display_name: 'Z.AI Coding' }],
+        windows: [window({ window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 44 }, resets_at: NOW + 2 * HOUR })],
+      }),
+    ]
+    const view = buildProviderPoolView(enrich(scopes), new Map(), NOW)
+    // Usable pools sort ahead of exhausted pools.
+    expect(view.pools.map((p) => p.title)).toEqual(['Z.AI Coding', 'codex / account-b'])
+    const codex = view.pools[1]!
+    expect(codex.status).toBe('exhausted')
+    expect(codex.accounts[0]!.isUsable).toBe(false)
+    expect(codex.accounts[0]!.effectiveRemainingPct).toBe(0)
+    expect(codex.accounts[0]!.bottleneckLabel).toBe('7일')
+    expect(codex.accounts[0]!.windows).toHaveLength(2)
   })
 
-  it('says in words every window it does not draw as a bar', () => {
-    const view = limitView([
-      scope('a', { windows: [
-        window({ role: 'counts_other_use', utilization: { unit: 'percent', value: 30 } }),
-        window({ role: 'unclassified_limit', utilization: { unit: 'percent', value: 70 }, limit_id: 'opus' }),
-        window({ utilization: { unit: 'percent', value: 100 }, resets_at: NOW - 10 }),
-        window({ utilization: { unit: 'credit_balance', currency: 'USD', total: null, remaining: 12.5 } }),
-        window({ utilization: { unit: 'credit_overage', in_use: true } }),
-      ] }),
-      scope('silent', { state: 'not_reported_since_start' }),
-    ], NOW)
-    expect(view.bars).toEqual([])
-    expect(view.notes.map((n) => [n.window, n.text])).toEqual([
-      ['5시간', '30% 사용 · 모델 호출은 막지 않아요'],
-      ['5시간 (opus)', '70% 사용 · 모델 호출을 막는지 몰라요'],
-      ['5시간', '리셋 시각이 지났어요 · 새 사용량을 기다려요'],
-      ['5시간', expect.stringMatching(/^잔액 /)],
-      ['5시간', '추가 크레딧 사용 중'],
+  it('does not borrow an unspent 5h window reset as recovery when a spent 7d window has no future reset', () => {
+    const scopes = [
+      scope('anomalous', {
+        windows: [
+          window({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW - 3600, observed_at: NOW - 60 }),
+          window({ window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 10 }, resets_at: NOW + 2 * HOUR }),
+        ],
+      }),
+    ]
+    const view = buildProviderPoolView(enrich(scopes), new Map(), NOW)
+    const acc = view.pools[0]!.accounts[0]!
+    expect(acc.isUsable).toBe(false)
+    expect(acc.soonestRecoveryAt).toBeNull()
+    expect(view.pools[0]!.timingLabel).toBe('')
+  })
+
+  it('keeps long provider_label spent pill text concise', () => {
+    const scopes = [
+      scope('kimi', {
+        providers: [{ id: 'kimi', display_name: 'Kimi Coding' }],
+        windows: [
+          window({ window: { kind: 'provider_label', label: 'usage (provider)' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + DAY }),
+        ],
+      }),
+    ]
+    const view = buildProviderPoolView(enrich(scopes), new Map(), NOW)
+    expect(view.pools[0]!.statusLabel).toBe('한도 소진')
+  })
+
+  it('shows exact credit balance instead of a 0% bar for exhausted credit_balance accounts', () => {
+    const scopes = [
+      scope('ollama-cloud', {
+        providers: [{ id: 'ollama_cloud', display_name: 'Ollama Cloud' }],
+        windows: [
+          window({
+            window: { kind: 'provider_label', label: 'included credit period' },
+            utilization: { unit: 'credit_balance', currency: 'USD', total: 300, remaining: 0 },
+            resets_at: null,
+          }),
+        ],
+      }),
+    ]
+    const view = buildProviderPoolView(enrich(scopes), new Map(), NOW)
+    const pool = view.pools[0]!
+    expect(pool.status).toBe('exhausted')
+    expect(pool.statusLabel).toBe('잔액 소진')
+    expect(pool.accounts[0]!.isUsable).toBe(false)
+    expect(pool.accounts[0]!.effectiveRemainingPct).toBeNull()
+    expect(pool.primarySummary).toContain('잔액')
+  })
+
+  it('uses Math.max across conjunctive spent windows and omits recovery timer on credential refusal', () => {
+    const scopes = [
+      scope('both-spent', {
+        windows: [
+          window({ window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + 2 * HOUR }),
+          window({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + 5 * DAY }),
+        ],
+      }),
+      scope('refused', {
+        runtime_ids: ['ref.one'],
+        windows: [
+          window({ window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + HOUR }),
+        ],
+      }),
+    ]
+    const refusedRt = runtime('ref.one', {
+      credential_refused_at: NOW - 60,
+      quota_rest: { cause: 'usage_read', reset_stated: true, until: NOW + HOUR },
+    })
+    const view = buildProviderPoolView(enrich(scopes, { runtimes: [refusedRt] }), new Map(), NOW)
+    const both = view.pools.find((p) => p.accounts[0]!.scopeId === 'both-spent')!
+    const ref = view.pools.find((p) => p.accounts[0]!.scopeId === 'refused')!
+    expect(both.accounts[0]!.soonestRecoveryAt).toBe(NOW + 5 * DAY)
+    expect(ref.accounts[0]!.soonestRecoveryAt).toBeNull()
+    expect(formatRemainingPct(0.2)).toBe('<1%')
+  })
+
+  it('keeps provider prefix on multi-account silent entries', () => {
+    const scopes = [
+      scope('sc-1', {
+        credential_source: { kind: 'official_client_home', client: 'claude-code', home: '/h/1' },
+        providers: [{ id: 'claude_code_11111111', display_name: 'claude_code_11111111' }],
+        state: 'not_reported_since_start',
+      }),
+      scope('sc-2', {
+        credential_source: { kind: 'official_client_home', client: 'claude-code', home: '/h/2' },
+        providers: [{ id: 'claude_code_22222222', display_name: 'claude_code_22222222' }],
+        state: 'not_reported_since_start',
+      }),
+    ]
+    const view = buildProviderPoolView(enrich(scopes), new Map(), NOW)
+    expect(view.silent.map((s) => s.label)).toEqual([
+      'Claude Code · 계정 #1 · 로그인',
+      'Claude Code · 계정 #2 · 로그인',
     ])
-    expect(view.silent).toEqual([{ scopeId: 'silent', account: 'Provider silent · API 키' }])
+  })
+
+  it('keeps resting 0-window accounts visible in pools and folds only usable 0-window accounts into silent', () => {
+    const restingRt = runtime('quota.one', {
+      provider: 'Quota Plan',
+      provider_id: 'quota_plan',
+      quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: NOW + 600 },
+    })
+    const okRt = runtime('local.one', {
+      provider: 'Ollama Local',
+      provider_id: 'ollama',
+      is_local: true,
+    })
+    const scopes = [
+      scope('resting-silent', {
+        runtime_ids: ['quota.one'],
+        providers: [{ id: 'quota_plan', display_name: 'Quota Plan' }],
+        state: 'not_reported_since_start',
+        windows: [],
+      }),
+      scope('ok-silent', {
+        runtime_ids: ['local.one'],
+        providers: [{ id: 'ollama', display_name: 'Ollama Local' }],
+        state: 'not_reported_since_start',
+        windows: [],
+      }),
+    ]
+    const view = buildProviderPoolView(enrich(scopes, { runtimes: [restingRt, okRt] }), new Map(), NOW)
+    expect(view.pools.map((p) => p.title)).toEqual(['Quota Plan'])
+    expect(view.pools[0]!.status).toBe('exhausted')
+    expect(view.silent).toEqual([{ scopeId: 'ok-silent', label: 'Ollama Local · API 키' }])
   })
 })
 

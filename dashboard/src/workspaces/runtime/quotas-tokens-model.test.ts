@@ -148,11 +148,14 @@ describe('tokens by hour', () => {
   it('totals the day, the cache hit over paired rows only', () => {
     const totals = tokenTotals(metricsFixture().runtimes)
     expect(totals).toMatchObject({ input: 10_000, output: 350, turns: 3, readings: 7 })
+    expect(totals.avgInputPerTurn).toBeCloseTo(10_000 / 3, 6)
     expect(totals.cacheHitPct).toBeCloseTo((5_000 / 7_000) * 100, 6)
     const [rtA, rtB] = rankRuntimesByInput(metricsFixture().runtimes).top
     expect(rtA?.parts).toEqual({ cacheRead: 5_000, fresh: 2_000, unsplit: 2_000, inconsistent: false })
+    expect(rtA?.avgInputPerTurn).toBeCloseTo(4_500, 6)
     expect(rtB?.parts).toEqual({ cacheRead: 0, fresh: 0, unsplit: 1_000, inconsistent: false })
-    expect(tokenTotals([])).toEqual({ input: null, output: null, cacheHitPct: null, turns: 0, readings: 0 })
+    expect(rtB?.avgInputPerTurn).toBeCloseTo(1_000, 6)
+    expect(tokenTotals([])).toEqual({ input: null, output: null, cacheHitPct: null, turns: 0, readings: 0, avgInputPerTurn: null })
   })
 
   it('ranks runtimes by input, folds the rest, and puts unreported input last', () => {

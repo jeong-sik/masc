@@ -531,19 +531,18 @@ describe('workspaces/runtime', () => {
     expect(unavail).not.toBeNull()
     expect(unavail!.textContent).toContain('usage history sqlite store disabled')
 
-    // A window that gates model calls is a bar of what it has left; a balance
-    // is said in words; an account that reports nothing folds into one line.
+    // Each reported provider renders one grouped pool row; credit balances stay inline
+    // instead of spilling into a separate note dump; silent usable accounts fold once.
     const limits = container.querySelector('[data-testid="qo-limits"]')!
     const rows = Array.from(limits.querySelectorAll('[data-testid="qo-limit-row"]'))
-    expect(rows).toHaveLength(1)
+    expect(rows).toHaveLength(2)
     expect(rows[0]!.textContent).toContain('Claude Max')
     expect(rows[0]!.textContent).toContain('58% 남음')
     // A window name stays on one line; the whole name is in its tooltip.
     const windowName = rows[0]!.querySelector('.qo-limit-window')!
     expect(windowName.getAttribute('title')).toBe(windowName.textContent)
-    const notes = limits.querySelector('[data-testid="qo-limit-notes"]')!.textContent ?? ''
-    expect(notes).toContain('OpenAI API')
-    expect(notes).toContain('잔액')
+    expect(rows[1]!.textContent).toContain('OpenAI API')
+    expect(rows[1]!.textContent).toContain('잔액')
     expect(limits.querySelector('[data-testid="qo-limits-silent"]')!.textContent).toContain('Ollama Local')
 
     // Config Key remediation lives in the account's drawer, not on the screen.
@@ -733,13 +732,13 @@ describe('workspaces/runtime', () => {
     expect(standingDrawer.textContent).toContain('claude_sub.sonnet')
     expect(standingDrawer.textContent).toContain('사용량 100% 도달')
 
-    // What each gating window has left, least first. The names carry no path or variable.
+    // Usable provider pools appear first, exhausted pools follow. The names carry no path or variable.
     const rows = Array.from(container.querySelectorAll('[data-testid="qo-limit-row"]')).map((row) => row.textContent ?? '')
     expect(rows).toHaveLength(2)
-    expect(rows[0]).toContain('Claude Sub · 로그인')
-    expect(rows[0]).toContain('0% 남음')
-    expect(rows[1]).toContain('Codex Account B · API 키')
-    expect(rows[1]).toContain('80% 남음')
+    expect(rows[0]).toContain('Codex Account B')
+    expect(rows[0]).toContain('80% 남음')
+    expect(rows[1]).toContain('Claude Sub')
+    expect(rows[1]).toContain('0% 남음')
     expect(container.querySelector('[data-testid="qo-limits-silent"]')!.textContent).toContain('Mistral Vibe')
     const overview = container.querySelector('[data-testid="quotas-overview"]')!.textContent ?? ''
     expect(overview).not.toContain('/home/op/.claude-sub')

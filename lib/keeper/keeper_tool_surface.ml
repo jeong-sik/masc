@@ -80,11 +80,38 @@ let keeper_list_body ?observer_instance ?candle ~(config : Workspace.config) arg
           Keeper_registry.all ~base_path:config.base_path ()
           |> List.map (fun (entry : Keeper_registry.registry_entry) -> entry.name)
         in
-        let listed_names =
+        let runtime_names =
           registry_names
           @ persisted_names
           |> List.map String.trim
           |> List.filter (fun name -> not (String.equal name ""))
+          |> List.sort_uniq String.compare
+        in
+        (* A Keeper declared in config that has never started has no
+           registry entry and no metadata, so the runtime names above miss
+           it (#55725). A whole-row read lists it by name like the rest, and
+           its row says it has not started and what it still needs. A short
+           roster row is a runtime reading (health, runtime_path_rest) that
+           native clients decode field by field (keeper_chat_wire.atd
+           keeper_roster_row); a declaration has no runtime reading to put in
+           it, so the short roster does not list it. *)
+        let declarations =
+          match row_shape with
+          | Roster_row -> []
+          | Detail_row ->
+            Keeper_declared_roster.missing ~base_path:config.base_path
+              ~persisted_names:runtime_names
+        in
+        let declaration_of name =
+          List.find_opt
+            (fun (declaration : Keeper_declared_roster.t) ->
+               String.equal declaration.name name)
+            declarations
+        in
+        let listed_names =
+          runtime_names
+          @ List.map (fun (declaration : Keeper_declared_roster.t) -> declaration.name)
+              declarations
           |> List.sort_uniq String.compare
         in
         let all_names = match named with
@@ -109,7 +136,11 @@ let keeper_list_body ?observer_instance ?candle ~(config : Workspace.config) arg
         let rows =
           names
           |> List.filter_map (fun name ->
-               keeper_list_row_json_of_shape ~shape:row_shape ~runtime_class:"keeper" config name)
+               match declaration_of name with
+               | Some declaration -> Some (Keeper_declared_roster.to_json declaration)
+               | None ->
+                 keeper_list_row_json_of_shape ~shape:row_shape ~runtime_class:"keeper"
+                   config name)
         in
         (* [truncated] answers "did [limit] drop names", nothing else. [count]
            can still be below [min total limit] in the detailed shape when a

@@ -1,6 +1,7 @@
 name = "masc_keeper_list"
 description = """
-List known keepers from persisted keeper metadata. The response carries \
+List known keepers from persisted keeper metadata; whole rows (detailed or \
+name) also list keepers only declared in config. The response carries \
 total (keepers known before limit), limit (the value applied) and truncated, \
 so a short answer is distinguishable from a complete one."""
 defer_loading = true
@@ -22,7 +23,10 @@ runtime_path_rest says whether the next dispatch waits on a resting path \
 (status resting, with release_at) or a path serves (status serving); a \
 healthy, running keeper can still be resting. With true, keepers carries \
 each keeper's whole row: meta, last failure, runtime blocker and lane, \
-recent turns. A name argument returns that keeper's whole row either way."""
+recent turns. Whole rows also list keepers declared in config that have \
+never started: such a row has declaration_only=true and \
+preparation_requirements instead of runtime fields. A name argument returns \
+that keeper's whole row either way."""
 
 [[params]]
 name = "fresh"

@@ -542,6 +542,70 @@ let test_roster_keeps_the_error_row_of_an_unreadable_keeper () =
         (Yojson.Safe.Util.member "effective_meta_error" (item_row "broken" json) <> `Null))
 ;;
 
+(* A Keeper declared in config that has never started has no metadata and no
+   registry entry, so the Keepers screen and the TUI, which read whole rows,
+   did not list it (#55725). *)
+let write_declaration ~base_path name contents =
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  mkdir_p keepers_dir;
+  Out_channel.with_open_bin (Filename.concat keepers_dir (name ^ ".toml")) (fun oc ->
+    output_string oc contents)
+;;
+
+let requirements row =
+  match Yojson.Safe.Util.member "preparation_requirements" row with
+  | `List codes -> List.map Yojson.Safe.Util.to_string codes
+  | other -> failf "expected a requirement list, got %s" (Yojson.Safe.to_string other)
+;;
+
+let test_whole_rows_list_a_keeper_declared_but_never_started () =
+  keeper_list ~names:[ "alpha" ] ~args:(`Assoc [ "detailed", `Bool true ])
+    ~before_list:(fun config ->
+      let base_path = config.Workspace.base_path in
+      write_declaration ~base_path "imp"
+        "[keeper]\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\ninstructions = \"declared only\"\ngroup = \"ops\"\n";
+      (* Not TOML: the declaration does not load. *)
+      write_declaration ~base_path "zed" "[keeper\n")
+    ~after_list_with_args:(fun _config read ->
+      (* A named read keeps the whole row even in the compact shape, where the
+         rows are [items] and [keepers] holds names. *)
+      let named = read (named_args ~detailed:false "imp") in
+      check (list string) "a named read answers the declared Keeper" [ "imp" ]
+        Yojson.Safe.Util.(named |> member "keepers" |> to_list |> List.map to_string);
+      (match items named with
+       | [ row ] ->
+         check bool "the named row is a declaration row" true
+           (Yojson.Safe.Util.member "declaration_only" row = `Bool true)
+       | rows -> failf "expected one named row, got %d" (List.length rows));
+      let short = read (`Assoc [ "detailed", `Bool false ]) in
+      check (list string) "the short roster lists only Keepers with a runtime reading"
+        [ "alpha" ]
+        Yojson.Safe.Util.(short |> member "keepers" |> to_list |> List.map to_string);
+      check int "the short roster counts only them" 1 (int_field short "total"))
+    (fun json ->
+      check (list string) "whole rows list every Keeper in name order"
+        [ "alpha"; "imp"; "zed" ] (row_names json);
+      check int "total counts the declarations" 3 (int_field json "total");
+      let imp = roster_row "imp" json in
+      check bool "a declaration row says it was only declared" true
+        (Yojson.Safe.Util.member "declaration_only" imp = `Bool true);
+      check string "a declaration row says it has not started" "unbooted"
+        (string_field imp "status");
+      check bool "a declaration row carries no metadata" true
+        (Yojson.Safe.Util.member "meta" imp = `Null);
+      check string "a declaration row carries its declared group" "ops"
+        (string_field imp "group");
+      check bool "the group of a declaration that does not parse is left unread" true
+        (Json_util.assoc_member_opt "group" (roster_row "zed" json) = None);
+      check (list string) "a loadable declaration still needs its model and sandbox checked"
+        [ "runtime_check_required"; "sandbox_check_required" ] (requirements imp);
+      check (list string) "a declaration that does not load needs fixing first"
+        [ "declaration_invalid"; "runtime_check_required"; "sandbox_check_required" ]
+        (requirements (roster_row "zed" json));
+      check bool "the runtime Keeper keeps its runtime row" true
+        (Yojson.Safe.Util.member "declaration_only" (roster_row "alpha" json) = `Null))
+;;
+
 let test_detailed_row_carries_lifecycle_phase () =
   keeper_list
     ~names:[ "alpha" ]
@@ -1162,6 +1226,8 @@ let () =
             test_named_compact_read_keeps_the_whole_row
         ; test_case "a roster keeps the error row of an unreadable Keeper" `Quick
             test_roster_keeps_the_error_row_of_an_unreadable_keeper
+        ; test_case "whole rows list a Keeper declared but never started" `Quick
+            test_whole_rows_list_a_keeper_declared_but_never_started
         ] )
     ; ( "one Keeper"
       , [ test_case "a named read answers the roster's row" `Quick

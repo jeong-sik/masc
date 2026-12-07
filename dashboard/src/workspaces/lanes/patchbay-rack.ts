@@ -28,6 +28,8 @@ import {
   extractJackModuleKey,
   FILTER_PRESETS,
   filterPatchByGoal,
+  hasAddonActCable,
+  isPatchOperatorProtected,
   nextUniqueSlug,
   parseInJack,
   parseOutJack,
@@ -372,9 +374,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const cables = draft?.cables ?? []
   const inserts = draft?.inserts ?? []
 
-  const isLocked = Boolean(
-    draft !== null && (draft.operatorAuthority || draft.inserts.length > 0) && !props.isAdmin,
-  )
+  const isLocked = draft !== null && isPatchOperatorProtected(draft) && !props.isAdmin
   const isReadOnly = !props.canWrite || isLocked || draft === null
 
   const goalPhases = useMemo(() => {
@@ -806,7 +806,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   const handleClickInJack = (toJack: string) => {
     if (isReadOnly || armedOutJack === null || draft === null) return
-    const check = canConnectJacks(armedOutJack, toJack, utilities, cables)
+    const check = canConnectJacks(armedOutJack, toJack, utilities, cables, 'any', props.isAdmin)
     if (!check.ok) {
       setOpError(`${rejectReasonCode(check.reason)}: ${shortJackLabel(armedOutJack)} → ${shortJackLabel(toJack)}`)
       return
@@ -822,8 +822,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
       gate: null,
       lastDigest: null,
     }
+    const promotesAuthority = props.isAdmin && hasAddonActCable([newCable])
     const nextCables = [...cables, newCable]
-    mutateDraft((prev) => ({ ...prev, cables: [...prev.cables, newCable] }))
+    mutateDraft((prev) => ({
+      ...prev,
+      operatorAuthority: prev.operatorAuthority || promotesAuthority,
+      cables: [...prev.cables, newCable],
+    }))
     setArmedOutJack(null)
     setHoveredInJack(null)
     setPointer(null)
@@ -863,7 +868,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const ghostWire = useMemo<GhostWireState | null>(() => {
     if (armedOutJack === null) return null
     const compat = hoveredInJack !== null
-      ? canConnectJacks(armedOutJack, hoveredInJack, utilities, cables).ok
+      ? canConnectJacks(armedOutJack, hoveredInJack, utilities, cables, 'any', props.isAdmin).ok
       : true
     return {
       fromJack: armedOutJack,
@@ -871,7 +876,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       snappedInJack: hoveredInJack !== null && compat ? hoveredInJack : null,
       compatible: compat,
     }
-  }, [armedOutJack, hoveredInJack, pointer, utilities, cables])
+  }, [armedOutJack, hoveredInJack, pointer, utilities, cables, props.isAdmin])
 
   const moduleDimmed = (moduleKey: string): boolean => {
     if (goalScope.activeModuleKeys !== null && !goalScope.activeModuleKeys.has(moduleKey)) {
@@ -955,7 +960,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     const isWired = wiredJacks.has(jack)
     const isFlashing = reachedJacks.has(jack)
     const compatResult = armedOutJack !== null
-      ? canConnectJacks(armedOutJack, jack, utilities, cables)
+      ? canConnectJacks(armedOutJack, jack, utilities, cables, 'any', props.isAdmin)
       : null
     const compatAttr = compatResult === null ? 'idle' : compatResult.ok ? 'yes' : 'no'
     const reasonHint = compatResult !== null && !compatResult.ok
@@ -1305,7 +1310,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               `}
               ${patches.map((p) => html`
                 <option key=${p.id} value=${p.id}>
-                  ${p.id}${p.operatorAuthority ? ' [OP]' : ''}
+                  ${p.id}${isPatchOperatorProtected(p) ? ' [OP]' : ''}
                 </option>
               `)}
             </select>
@@ -1393,7 +1398,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             <span
               className="pb-lock-badge mono"
               data-testid="patchbay-lock-badge"
-              title="operator_authority = true (Admin only)"
+              title="Operator-protected patch: operator_authority, inserts, or in.act cables (Admin only)"
             >
               LOCK
             </span>

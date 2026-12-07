@@ -9,6 +9,9 @@ import {
   classifyCableSignal,
   evaluateGateState,
   filterPatchByGoal,
+  hasAddonActCable,
+  isPatchOperatorProtected,
+  rejectReasonCode,
   renderPatchToml,
   validatePatchSlug,
   type PatchbayCable,
@@ -283,7 +286,8 @@ describe('patchbay-model', () => {
       canConnectJacks('utility:verdict-switch.out.branch:ok', 'utility:review-gate.in.trigger', utils, existing),
     ).toEqual({ ok: false, reason: 'combinational_cycle' })
 
-    // Async runtime boundary feedback cycles ARE allowed (group, keeper, addon)
+    // Feedback cycles crossing turn-bearing actor boundaries (group, keeper) ARE allowed;
+    // turnless cycles composed solely of addon/utility nodes are rejected.
     const asyncLoop: PatchbayCable[] = [
       {
         id: 'g1',
@@ -311,7 +315,7 @@ describe('patchbay-model', () => {
     ).toEqual({ ok: true })
     expect(
       canConnectJacks('utility:review-gate.out.fire', 'addon:run1/wkbl.in.refresh', utils, asyncLoop),
-    ).toEqual({ ok: true })
+    ).toEqual({ ok: false, reason: 'turnless_addon_cycle' })
 
     // Disjoint payload_ref filter rejected, while Goal_ref on task_submitted is allowed
     expect(
@@ -327,6 +331,134 @@ describe('patchbay-model', () => {
     expect(
       canConnectJacks('domain:tasks.out.verdict_approved', 'keeper:k1.in.inbox', utils),
     ).toEqual({ ok: false, reason: 'invalid_from_jack' })
+  })
+
+  it('enforces operator protection on in.act cables, turnless addon cycle rules, and conflicting tool filters', () => {
+    const mkCable = (id: string, fromJack: string, toJack: string): PatchbayCable => ({
+      id,
+      fromJack,
+      toJack,
+      wake: 'NOW',
+      whenFilter: 'any',
+      excludeActor: false,
+      gate: null,
+      lastDigest: null,
+    })
+
+    // Non-admin rejected on in.act, allowed on in.refresh; admin allowed on in.act.
+    expect(
+      canConnectJacks('tool:masc_lane_act.out.failed', 'addon:run1/wkbl.in.act:publish_card', utils, [], 'any', false),
+    ).toEqual({ ok: false, reason: 'operator_authority_required' })
+    expect(rejectReasonCode('operator_authority_required')).toBe('ADMIN ONLY')
+    expect(
+      canConnectJacks('tool:masc_lane_act.out.failed', 'addon:run1/wkbl.in.refresh', utils, [], 'any', false),
+    ).toEqual({ ok: true })
+    expect(
+      canConnectJacks('tool:masc_lane_act.out.failed', 'addon:run1/wkbl.in.act:publish_card', utils, [], 'any', true),
+    ).toEqual({ ok: true })
+
+    // hasAddonActCable / isPatchOperatorProtected / renderPatchToml parity with Patchbay_toml.
+    const refreshOnly = [mkCable('c-r', 'tool:masc_transition.out.succeeded', 'addon:run1/wkbl.in.refresh')]
+    const actOnly = [mkCable('c-a', 'tool:masc_lane_act.out.failed', 'addon:run1/wkbl.in.act:publish_card')]
+    expect(hasAddonActCable(refreshOnly)).toBe(false)
+    expect(hasAddonActCable(actOnly)).toBe(true)
+    expect(hasAddonActCable([mkCable('c-bad', 'domain:tasks.out.all', 'keeper:k1.in.act:nope')])).toBe(false)
+
+    const basePatch: PatchbayPatch = {
+      id: 'act-check',
+      name: 'Act Check',
+      description: '',
+      enabled: true,
+      operatorAuthority: false,
+      toml: '',
+      utilities: [],
+      cables: refreshOnly,
+      inserts: [],
+    }
+    expect(isPatchOperatorProtected(basePatch)).toBe(false)
+    expect(isPatchOperatorProtected({ ...basePatch, operatorAuthority: true })).toBe(true)
+    expect(isPatchOperatorProtected({
+      ...basePatch,
+      inserts: [{ id: 'i1', scope: 'all', point: 'before_turn', addon: null, gate: null }],
+    })).toBe(true)
+    const actPatch: PatchbayPatch = { ...basePatch, cables: actOnly }
+    expect(isPatchOperatorProtected(actPatch)).toBe(true)
+    expect(renderPatchToml(actPatch)).toContain('operator_authority = true')
+
+    // Turnless addon cycles: self-loop, addon -> addon -> addon, addon -> utility -> addon,
+    // and closing utility -> utility over an addon bridge.
+    expect(rejectReasonCode('turnless_addon_cycle')).toBe('NO TURN')
+    expect(
+      canConnectJacks('addon:run1/a.out.summary', 'addon:run1/a.in.act:notify', utils, [], 'any', true),
+    ).toEqual({ ok: false, reason: 'turnless_addon_cycle' })
+
+    const addonPair = [mkCable('ab', 'addon:run1/a.out.summary', 'addon:run1/b.in.act:notify')]
+    expect(
+      canConnectJacks('addon:run1/b.out.action_completed:notify', 'addon:run1/a.in.refresh', utils, addonPair, 'any', true),
+    ).toEqual({ ok: false, reason: 'turnless_addon_cycle' })
+
+    const addonViaUtil = [
+      mkCable('au', 'addon:run1/a.out.summary', 'utility:review-gate.in.trigger'),
+      mkCable('ub', 'utility:review-gate.out.fire', 'addon:run1/b.in.refresh'),
+    ]
+    expect(
+      canConnectJacks('addon:run1/b.out.summary', 'addon:run1/a.in.act:sync', utils, addonViaUtil, 'any', true),
+    ).toEqual({ ok: false, reason: 'turnless_addon_cycle' })
+
+    const utilBridgedByAddon = [
+      mkCable('u1a', 'utility:review-gate.out.fire', 'addon:run1/a.in.refresh'),
+      mkCable('au2', 'addon:run1/a.out.summary', 'utility:verdict-switch.in.trigger'),
+    ]
+    expect(
+      canConnectJacks('utility:verdict-switch.out.branch:ok', 'utility:review-gate.in.trigger', utils, utilBridgedByAddon),
+    ).toEqual({ ok: false, reason: 'turnless_addon_cycle' })
+
+    // When both a pure-utility path and an addon-bridged path exist, classify deterministically as combinational_cycle.
+    const bothPaths = [
+      ...utilBridgedByAddon,
+      mkCable('u1u2', 'utility:review-gate.out.fire', 'utility:verdict-switch.in.trigger'),
+    ]
+    expect(
+      canConnectJacks('utility:verdict-switch.out.branch:ok', 'utility:review-gate.in.trigger', utils, bothPaths),
+    ).toEqual({ ok: false, reason: 'combinational_cycle' })
+
+    // Turn-bearing boundaries (group / keeper) break the turnless cycle and pass.
+    const addonViaGroup = [
+      mkCable('ag', 'addon:run1/a.out.action_completed:publish', 'group:reviewers.in.dispatch_one'),
+      mkCable('ga', 'group:reviewers.out.verdict_approved', 'addon:run1/b.in.act:publish'),
+    ]
+    expect(
+      canConnectJacks('addon:run1/b.out.action_completed:publish', 'addon:run1/a.in.act:publish', utils, addonViaGroup, 'any', true),
+    ).toEqual({ ok: true })
+
+    const addonViaKeeper = [
+      mkCable('ak', 'addon:run1/a.out.summary', 'keeper:k1.in.inbox'),
+    ]
+    expect(
+      canConnectJacks('keeper:k1.out.turn_closed', 'addon:run1/a.in.refresh', utils, addonViaKeeper),
+    ).toEqual({ ok: true })
+
+    // Tagged cycle keys prevent utility ID collisions with encoded addon keys.
+    const collidingUtils: readonly PatchbayUtility[] = [
+      ...utils,
+      { id: 'a:4:run1:wkbl', kind: 'GATE', slots: [], gate: 'true', branches: [], joinProgress: [] },
+    ]
+    const collidingEdge = [mkCable('col', 'utility:a:4:run1:wkbl.out.fire', 'utility:review-gate.in.trigger')]
+    expect(
+      canConnectJacks('utility:review-gate.out.fire', 'addon:run1/wkbl.in.refresh', collidingUtils, collidingEdge),
+    ).toEqual({ ok: true })
+
+    // Conflicting tool:<x> filter on tool:<y>.out.* rejected; matching or non-tool sources pass.
+    expect(rejectReasonCode('conflicting_tool_filter')).toBe('TOOL MATCH')
+    expect(
+      canConnectJacks('tool:masc_transition.out.succeeded', 'keeper:k1.in.inbox', utils, [], 'tool:masc_lane_act'),
+    ).toEqual({ ok: false, reason: 'conflicting_tool_filter' })
+    expect(
+      canConnectJacks('tool:masc_transition.out.succeeded', 'keeper:k1.in.inbox', utils, [], 'tool:masc_transition'),
+    ).toEqual({ ok: true })
+    expect(
+      canConnectJacks('group:builders.out.all', 'keeper:k1.in.inbox', utils, [], 'tool:masc_transition'),
+    ).toEqual({ ok: true })
   })
 
   it('renders canonical TOML supporting tool:, addon in.refresh/in.act:, escaping, and forcing operator_authority = true on inserts', () => {
@@ -607,6 +739,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(savedCalls).toHaveLength(1)
     })
     expect(savedCalls[0]!.id).toBe('build-review-loop')
+    expect(savedCalls[0]!.toml).toContain('operator_authority = true')
     expect(savedCalls[0]!.toml).toContain('from = "tool:masc_lane_act.out.failed"')
     expect(savedCalls[0]!.toml).toContain('to = "addon:run1/wkbl.in.act:publish_card"')
     expect(savedCalls[0]!.toml).toContain('wake = "at_tick"')
@@ -805,6 +938,168 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="patchbay-cable-c-kpr-stall"]')).not.toBeNull()
     // Monochrome inline SVG bolt icons replace emoji.
     expect(container.querySelectorAll('.pb-pulse-btn .pb-bolt-icon').length).toBeGreaterThan(0)
+  })
+
+  it('blocks non-admins from wiring in.act jacks, locks patches containing in.act cables, and auto-promotes admin draft operatorAuthority', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    const transport = makeMockTransport(savedCalls)
+    const snap = makeFixtureSnapshot()
+
+    // 1) Non-admin on an unlocked patch: in.act jack is marked incompatible [ADMIN ONLY] and click is refused.
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: false,
+          canWrite: true,
+          initialSnapshot: snap,
+          transport,
+        }),
+        { container },
+      )
+    })
+
+    expect(container.querySelector('[data-testid="patchbay-lock-badge"]')).toBeNull()
+    const outJack = container.querySelector('[data-testid="pb-jack-tool:masc_lane_act.out.failed"]') as HTMLButtonElement
+    const inActJack = container.querySelector('[data-testid="pb-jack-addon:run1/wkbl.in.act:publish_card"]') as HTMLButtonElement
+    const inRefreshJack = container.querySelector('[data-testid="pb-jack-addon:run1/wkbl.in.refresh"]') as HTMLButtonElement
+    await act(async () => {
+      fireEvent.click(outJack)
+    })
+    expect(inRefreshJack.dataset.compat).toBe('yes')
+    expect(inActJack.dataset.compat).toBe('no')
+    expect(inActJack.getAttribute('aria-label')).toContain('[ADMIN ONLY]')
+
+    const beforeCables = container.querySelectorAll('[data-cable-id]').length
+    await act(async () => {
+      fireEvent.click(inActJack)
+    })
+    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(beforeCables)
+    expect(container.querySelector('[data-testid="patchbay-error"]')?.textContent).toContain('ADMIN ONLY')
+    expect((container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement).disabled).toBe(true)
+
+    // 2) Non-admin on a patch carrying an in.act cable (even if operatorAuthority=false & inserts=[]): LOCK enforced.
+    const actSnap: PatchbaySnapshot = {
+      ...snap,
+      patches: [{
+        ...snap.patches[0]!,
+        operatorAuthority: false,
+        inserts: [],
+        cables: [
+          ...snap.patches[0]!.cables,
+          {
+            id: 'existing-act',
+            fromJack: 'tool:masc_lane_act.out.failed',
+            toJack: 'addon:run1/wkbl.in.act:publish_card',
+            wake: 'NOW',
+            whenFilter: 'any',
+            excludeActor: false,
+            gate: null,
+            lastDigest: null,
+          },
+        ],
+      }],
+    }
+    await act(async () => {
+      render(null, { container })
+    })
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: false,
+          canWrite: true,
+          initialSnapshot: actSnap,
+          transport,
+        }),
+        { container },
+      )
+    })
+    expect(container.querySelector('[data-testid="patchbay-lock-badge"]')?.textContent?.trim()).toBe('LOCK')
+    expect((container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement).disabled).toBe(true)
+    expect(container.querySelector('[data-testid="patchbay-delete-btn"]')).toBeNull()
+    expect((container.querySelector('[data-testid="pb-jack-tool:masc_transition.out.succeeded"]') as HTMLButtonElement).disabled).toBe(true)
+    expect(container.querySelector('[data-testid="patchbay-patch-select"] option')?.textContent).toContain('[OP]')
+
+    // 3) Admin wiring an in.act cable auto-promotes draft.operatorAuthority to true (persisting after unplug).
+    await act(async () => {
+      render(null, { container })
+    })
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: snap,
+          transport,
+        }),
+        { container },
+      )
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="patchbay-toml-btn"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="patchbay-toml-preview"]')?.textContent).toContain('operator_authority = false')
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-jack-tool:masc_lane_act.out.failed"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-jack-addon:run1/wkbl.in.act:publish_card"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="patchbay-toml-preview"]')?.textContent).toContain('operator_authority = true')
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-cable-unplug"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="patchbay-toml-preview"]')?.textContent).toContain('operator_authority = true')
+  })
+
+  it('preserves unsaved draft and SAVE * dirty state and renders role="alert" when savePatch returns authority_denied', async () => {
+    const refusalReason = 'operator_authority_required: wiring in.act requires CanAdmin'
+    const savePatchSpy = vi.fn(async () => ok({ kind: 'authority_denied' as const, reason: refusalReason }))
+    const transport: PatchbayTransport = {
+      ...makeMockTransport([]),
+      savePatch: savePatchSpy,
+    }
+    const snap = makeFixtureSnapshot()
+
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: false,
+          canWrite: true,
+          initialSnapshot: snap,
+          transport,
+        }),
+        { container },
+      )
+    })
+
+    // Add a draft cable (allowed in.refresh) so the patch becomes dirty with SAVE *.
+    const initialCount = container.querySelectorAll('[data-cable-id]').length
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-jack-tool:masc_lane_act.out.failed"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-jack-addon:run1/wkbl.in.refresh"]') as HTMLButtonElement)
+    })
+    const saveBtn = container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement
+    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(initialCount + 1)
+    expect(saveBtn.textContent?.trim()).toBe('SAVE *')
+    expect(saveBtn.disabled).toBe(false)
+
+    // Attempt save -> server refuses with authority_denied.
+    await act(async () => {
+      fireEvent.click(saveBtn)
+    })
+    await waitFor(() => {
+      expect(savePatchSpy).toHaveBeenCalledTimes(1)
+    })
+
+    // Draft cable & SAVE * dirty state remain intact; alert displays refusal reason.
+    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(initialCount + 1)
+    expect(saveBtn.textContent?.trim()).toBe('SAVE *')
+    expect(saveBtn.disabled).toBe(false)
+    const alert = container.querySelector('[role="alert"][data-testid="patchbay-error"]')
+    expect(alert).not.toBeNull()
+    expect(alert?.textContent).toContain(refusalReason)
   })
 })
 

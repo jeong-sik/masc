@@ -225,12 +225,15 @@ export type JackRejectReason =
   | 'invalid_to_jack'
   | 'output_only_target'
   | 'incompatible_module_port'
+  | 'operator_authority_required'
   | 'invalid_quorum'
   | 'undeclared_utility'
   | 'undeclared_join_slot'
   | 'undeclared_switch_branch'
   | 'duplicate_cable'
   | 'combinational_cycle'
+  | 'turnless_addon_cycle'
+  | 'conflicting_tool_filter'
   | 'incompatible_payload_ref'
 
 export type JackCompatibility =
@@ -550,28 +553,59 @@ export function parseSwitchBranches(utility: PatchbayUtility): readonly { readon
   })
 }
 
-function wouldCreateUtilityCycle(
-  fromUtilityId: string,
-  toUtilityId: string,
-  existingCables: readonly PatchbayCable[],
+/**
+ * Return true when any cable targets an add-on actuator (`addon:<run>/<inst>.in.act:<action_id>`).
+ * Mirrors `Patchbay_toml.has_addon_act_cable`.
+ */
+export function hasAddonActCable(cables: readonly Pick<PatchbayCable, 'toJack'>[]): boolean {
+  return cables.some((cable) => {
+    const parsed = parseInJack(cable.toJack)
+    return parsed !== null && parsed.target.kind === 'addon' && parsed.port.kind === 'addon_act'
+  })
+}
+
+/**
+ * Return true when editing/deleting `patch` requires Operator (`CanAdmin`) authority.
+ * Mirrors `Patchbay_toml.is_protected`.
+ */
+export function isPatchOperatorProtected(
+  patch: Pick<PatchbayPatch, 'operatorAuthority' | 'inserts' | 'cables'>,
 ): boolean {
-  if (fromUtilityId === toUtilityId) return true
-  const adj = new Map<string, string[]>()
-  for (const cable of existingCables) {
-    const src = parseOutJack(cable.fromJack)
-    const dst = parseInJack(cable.toJack)
-    if (src?.owner.kind === 'utility' && dst?.target.kind === 'utility') {
-      const list = adj.get(src.owner.id) ?? []
-      list.push(dst.target.id)
-      adj.set(src.owner.id, list)
-    }
+  return patch.operatorAuthority || patch.inserts.length > 0 || hasAddonActCable(patch.cables)
+}
+
+type TurnlessNodeKind = 'utility' | 'addon'
+
+interface TurnlessNode {
+  readonly kind: TurnlessNodeKind
+  readonly key: string
+}
+
+function turnlessNodeOf(addr: ParsedModuleAddr): TurnlessNode | null {
+  switch (addr.kind) {
+    case 'utility':
+      return { kind: 'utility', key: `u:${addr.id}` }
+    case 'addon':
+      // Length-prefix runId so arbitrary characters (including `/`) never collide or need re-splitting.
+      return { kind: 'addon', key: `a:${addr.runId.length}:${addr.runId}:${addr.installationId}` }
+    case 'keeper':
+    case 'group':
+    case 'tool':
+    case 'domain':
+      return null
   }
-  // Check whether `toUtilityId` can already reach `fromUtilityId` via 0-delay utility edges.
+}
+
+function canReach(
+  startKey: string,
+  targetKey: string,
+  adj: ReadonlyMap<string, readonly string[]>,
+): boolean {
   const visited = new Set<string>()
-  const stack: string[] = [toUtilityId]
+  const stack: string[] = [startKey]
   while (stack.length > 0) {
     const cur = stack.pop()!
-    if (cur === fromUtilityId) return true
+    if (cur === targetKey) return true
     if (visited.has(cur)) continue
     visited.add(cur)
     for (const next of adj.get(cur) ?? []) {
@@ -581,12 +615,57 @@ function wouldCreateUtilityCycle(
   return false
 }
 
+function detectTurnlessCycle(
+  fromAddr: ParsedModuleAddr,
+  toAddr: ParsedModuleAddr,
+  existingCables: readonly PatchbayCable[],
+): 'combinational_cycle' | 'turnless_addon_cycle' | null {
+  const fromNode = turnlessNodeOf(fromAddr)
+  const toNode = turnlessNodeOf(toAddr)
+  if (fromNode === null || toNode === null) return null
+
+  const candidateHasAddon = fromNode.kind === 'addon' || toNode.kind === 'addon'
+  if (fromNode.key === toNode.key) {
+    return candidateHasAddon ? 'turnless_addon_cycle' : 'combinational_cycle'
+  }
+
+  const allAdj = new Map<string, string[]>()
+  const utilAdj = candidateHasAddon ? null : new Map<string, string[]>()
+  for (const cable of existingCables) {
+    const src = parseOutJack(cable.fromJack)
+    const dst = parseInJack(cable.toJack)
+    if (src === null || dst === null) continue
+    const srcNode = turnlessNodeOf(src.owner)
+    const dstNode = turnlessNodeOf(dst.target)
+    if (srcNode === null || dstNode === null) continue
+    const allList = allAdj.get(srcNode.key) ?? []
+    allList.push(dstNode.key)
+    allAdj.set(srcNode.key, allList)
+    if (utilAdj !== null && srcNode.kind === 'utility' && dstNode.kind === 'utility') {
+      const utilList = utilAdj.get(srcNode.key) ?? []
+      utilList.push(dstNode.key)
+      utilAdj.set(srcNode.key, utilList)
+    }
+  }
+
+  // Prefer classifying pure utility loops as `combinational_cycle` when both exist.
+  if (utilAdj !== null && canReach(toNode.key, fromNode.key, utilAdj)) {
+    return 'combinational_cycle'
+  }
+  if (canReach(toNode.key, fromNode.key, allAdj)) {
+    return 'turnless_addon_cycle'
+  }
+  return null
+}
+
 /**
- * Pure closed-sum jack compatibility checker mirroring `Patchbay_signal.validate_graph`.
+ * Pure closed-sum jack compatibility checker mirroring `Patchbay_signal.validate_graph`
+ * and `Patchbay_toml.authorize_write` (`in.act:<action_id>` requires Operator authority).
  *
- * Feedback cycles crossing async runtime boundaries (`keeper:`, `group:`, `addon:`)
+ * Feedback cycles crossing turn-bearing actor boundaries (`keeper:`, `group:`)
  * are explicitly allowed (governed by runtime Sample & Hold), while 0-delay
- * `utility: -> ... -> utility:` combinational cycles are rejected.
+ * `utility: -> ... -> utility:` combinational cycles and turnless cycles composed
+ * solely of `addon:` / `utility:` nodes are rejected.
  */
 export function canConnectJacks(
   fromJack: string,
@@ -594,6 +673,7 @@ export function canConnectJacks(
   utilities: readonly PatchbayUtility[] = [],
   existingCables: readonly PatchbayCable[] = [],
   whenFilter = 'any',
+  isAdmin = true,
 ): JackCompatibility {
   const from = parseOutJack(fromJack)
   if (from === null) {
@@ -657,6 +737,9 @@ export function canConnectJacks(
       if (to.port.kind !== 'addon_refresh' && to.port.kind !== 'addon_act') {
         return { ok: false, reason: 'incompatible_module_port' }
       }
+      if (to.port.kind === 'addon_act' && !isAdmin) {
+        return { ok: false, reason: 'operator_authority_required' }
+      }
       break
     case 'utility': {
       const util = utilById.get(to.target.id)
@@ -682,12 +765,9 @@ export function canConnectJacks(
     return { ok: false, reason: 'duplicate_cable' }
   }
 
-  if (
-    from.owner.kind === 'utility'
-    && to.target.kind === 'utility'
-    && wouldCreateUtilityCycle(from.owner.id, to.target.id, existingCables)
-  ) {
-    return { ok: false, reason: 'combinational_cycle' }
+  const cycleReason = detectTurnlessCycle(from.owner, to.target, existingCables)
+  if (cycleReason !== null) {
+    return { ok: false, reason: cycleReason }
   }
 
   const produced = producedRefKinds(from.port)
@@ -698,6 +778,12 @@ export function canConnectJacks(
     }
   }
   const trimmedFilter = whenFilter.trim()
+  if (from.owner.kind === 'tool' && trimmedFilter.startsWith('tool:')) {
+    const filterTool = trimmedFilter.slice('tool:'.length)
+    if (!isBlank(filterTool) && filterTool !== from.owner.name) {
+      return { ok: false, reason: 'conflicting_tool_filter' }
+    }
+  }
   if (trimmedFilter.startsWith('has_ref:')) {
     const refKind = parsePayloadRefKind(trimmedFilter.slice('has_ref:'.length))
     if (refKind !== null && !produced.includes(refKind)) {
@@ -718,6 +804,8 @@ export function rejectReasonCode(reason: JackRejectReason): string {
       return 'OUT-ONLY'
     case 'incompatible_module_port':
       return 'PORT MISMATCH'
+    case 'operator_authority_required':
+      return 'ADMIN ONLY'
     case 'invalid_quorum':
       return 'Q >= 1'
     case 'undeclared_utility':
@@ -730,6 +818,10 @@ export function rejectReasonCode(reason: JackRejectReason): string {
       return 'WIRED'
     case 'combinational_cycle':
       return '0-DELAY LOOP'
+    case 'turnless_addon_cycle':
+      return 'NO TURN'
+    case 'conflicting_tool_filter':
+      return 'TOOL MATCH'
     case 'incompatible_payload_ref':
       return 'REF DISJOINT'
   }
@@ -904,11 +996,12 @@ function renderTomlStringArray(items: readonly string[]): string {
  *
  * Invariants preserved:
  * - Never emits `id` inside `[patch]` (id comes from filename / mutation arg).
- * - Forces `operator_authority = true` whenever `patch.inserts` is non-empty.
+ * - Forces `operator_authority = true` whenever `patch.inserts` is non-empty
+ *   or any cable targets `addon:<run>/<inst>.in.act:<action_id>`.
  * - Emits strictly allowed keys per utility kind (`join` -> `slots`, `gate` -> `gate`, `switch` -> `branches`).
  */
 export function renderPatchToml(patch: PatchbayPatch): string {
-  const effectiveAuthority = patch.operatorAuthority || patch.inserts.length > 0
+  const effectiveAuthority = isPatchOperatorProtected(patch)
   const lines: string[] = [
     '[patch]',
     `name = ${quoteTomlString(patch.name.trim() || patch.id)}`,

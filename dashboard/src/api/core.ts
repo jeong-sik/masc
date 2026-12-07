@@ -511,7 +511,6 @@ const DASHBOARD_BOOTSTRAP_WARM_PATHS = new Set([
   '/api/v1/dashboard/shell',
   '/api/v1/dashboard/project-snapshot',
   '/api/v1/dashboard/execution',
-  '/api/v1/dashboard/planning',
 ])
 
 /**
@@ -557,6 +556,7 @@ const BROWSER_REVALIDATED_PATHS = new Set([
   '/api/v1/dashboard/workspace',
   '/api/v1/dashboard/planning',
   '/api/v1/tool-metrics',
+  '/graphql',
 ])
 
 /**
@@ -795,20 +795,6 @@ function bootstrapInitializingPayload(path: string): unknown | null {
         tasks: [],
         messages: [],
         keepers: [],
-      }
-    case '/api/v1/dashboard/planning':
-      return {
-        generated_at: generatedAt,
-        goals: [],
-        rollup: {},
-        task_backlog: {
-          todo: 0,
-          claimed: 0,
-          in_progress: 0,
-          awaiting_verification: 0,
-          done: 0,
-          cancelled: 0,
-        },
       }
     default:
       return null

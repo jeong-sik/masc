@@ -25,7 +25,13 @@ import {
   isEpochCurrent,
   sessionEpoch,
 } from '../core/auth'
+import { graphql, readInlineData } from 'relay-runtime'
+import { fetchRelayQuery } from '../core/relay-environment'
 import { apiGet, apiMutate } from '../core/transport'
+import { goalStoreUnavailableSummary } from '../lib/goal-store-unavailable-labels'
+import { mapRelayGoalStoreUnavailable, mapRelayPhaseKind } from '../workspaces/work/planning-relay'
+import type { ShellAwaitingGoal_goal$key } from '../__generated__/ShellAwaitingGoal_goal.graphql'
+import type { ShellPlanningAwaitingGoalsQuery } from '../__generated__/ShellPlanningAwaitingGoalsQuery.graphql'
 import { resourceCache } from '../core/resource-cache'
 import {
   extractObserverTopics,
@@ -35,17 +41,75 @@ import {
 } from '../core/observer'
 import { activeContrast, activeTheme, updateUserPrefs } from '../lib/user-prefs'
 import { readCode, type CodeRead, type SentCode } from '../lib/wire-decode'
-import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS, WORK_PLANNING_PATH } from '../config/constants'
+import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS } from '../config/constants'
 import type { ReviewObservation } from '../lib/review-observation'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
 
 export {
-  parseAwaitingGoalsPayload,
   parseGateQueuePayload,
   parseKeeperAsksPayload,
   parsePendingVerificationsPayload,
   parseToolApprovalsPayload,
 } from './hitl-parsers'
+
+const shellAwaitingGoalFragment = graphql`
+  fragment ShellAwaitingGoal_goal on Goal @inline {
+    goalId
+    title
+    updatedAt
+    phase {
+      kind
+    }
+  }
+`
+
+const shellPlanningAwaitingGoalsQuery = graphql`
+  query ShellPlanningAwaitingGoalsQuery {
+    planning {
+      __typename
+      ... on PlanningSnapshot {
+        goals {
+          ...ShellAwaitingGoal_goal
+        }
+      }
+      ... on GoalStoreUnavailable {
+        reason
+        field
+        file
+        mirror {
+          status
+          goalCount
+        }
+        resetStep
+      }
+    }
+  }
+`
+
+export function mapShellAwaitingGoals(
+  refs: readonly ShellAwaitingGoal_goal$key[],
+  workspaceId: string,
+): readonly PendingGoalConfirmItem[] {
+  const items: PendingGoalConfirmItem[] = []
+  for (const ref of refs) {
+    const goal = readInlineData<ShellAwaitingGoal_goal$key>(shellAwaitingGoalFragment, ref)
+    if (!goal || !goal.phase) {
+      throw new Error('목표 확인 큐 항목에 phase 정보가 없습니다')
+    }
+    const phase = mapRelayPhaseKind(goal.phase.kind)
+    if (phase !== 'Awaiting_confirmation') continue
+    const goalId = typeof goal.goalId === 'string' ? goal.goalId.trim() : ''
+    const title = typeof goal.title === 'string' ? goal.title.trim() : ''
+    if (!goalId || !title) continue
+    items.push({
+      goalId,
+      title,
+      updatedAt: typeof goal.updatedAt === 'string' ? goal.updatedAt.trim() || null : null,
+      workspaceId,
+    })
+  }
+  return items
+}
 
 const RAIL_STORAGE_KEY = 'masc.shell.rail_expanded'
 const MAX_INCIDENTS = 100
@@ -1078,34 +1142,44 @@ export async function refreshPendingHitl(
       if (isCurrent()) inflightHitlSources.delete('gate')
     })
 
-    const planningJob = !wantsSource('planning') ? Promise.resolve() : apiGet<unknown>(WORK_PLANNING_PATH, reqOpts).then(async (planRes) => {
-      if (!isCurrent()) return
-      const parsersRes = planRes.ok ? await parsersJob : null
+    const planningJob = !wantsSource('planning') ? Promise.resolve() : fetchRelayQuery<ShellPlanningAwaitingGoalsQuery>(shellPlanningAwaitingGoalsQuery, {}, reqOpts).then((planRes) => {
       if (!isCurrent()) return
       batch(() => {
-        if (planRes.ok && parsersRes) {
+        if (planRes.ok) {
           rejectedHitlSources.delete('planning')
-          if (!parsersRes.ok) {
-            setHitlSourceState('planning', { kind: 'failed', message: parsersRes.message })
-            recordHitlIncidentOnce('planning', 'Goal confirmation decoder unavailable', parsersRes.message)
-            return
-          }
-          const raw = planRes.value
-          if (!isRecord(raw) || raw.ok === false || !Array.isArray(raw.goals)) {
-            const message =
-              isRecord(raw) && typeof raw.error === 'string' && raw.error.trim()
-                ? raw.error.trim()
-                : '목표 확인 큐 응답 형식이 올바르지 않습니다'
+          try {
+            const planning = planRes.value?.planning
+            if (!planning) {
+              const message = '목표 확인 큐 응답 형식이 올바르지 않습니다'
+              setHitlSourceState('planning', { kind: 'failed', message })
+              recordHitlIncidentOnce('planning', 'Goal confirmation queue response invalid', message)
+              return
+            }
+            if (planning.__typename === 'GoalStoreUnavailable') {
+              const message = goalStoreUnavailableSummary(mapRelayGoalStoreUnavailable(planning))
+              setHitlSourceState('planning', { kind: 'failed', message })
+              recordHitlIncidentOnce('planning', 'Goal confirmation queue unavailable (store)', message)
+              return
+            }
+            if (planning.__typename !== 'PlanningSnapshot' || !Array.isArray(planning.goals)) {
+              const message = '목표 확인 큐 응답 형식이 올바르지 않습니다'
+              setHitlSourceState('planning', { kind: 'failed', message })
+              recordHitlIncidentOnce('planning', 'Goal confirmation queue response invalid', message)
+              return
+            }
+            const nextGoals = mapShellAwaitingGoals(planning.goals, workspaceId)
+            clearHitlIncident('planning')
+            pendingGoalConfirmations.value = nextGoals
+            setHitlSourceState('planning', { kind: 'ok' })
+          } catch (cause) {
+            const message = cause instanceof Error && cause.message.trim()
+              ? cause.message.trim()
+              : '목표 확인 큐 응답을 해석하지 못했습니다'
             setHitlSourceState('planning', { kind: 'failed', message })
             recordHitlIncidentOnce('planning', 'Goal confirmation queue response invalid', message)
-            return
           }
-          clearHitlIncident('planning')
-          pendingGoalConfirmations.value = parsersRes.parsers.parseAwaitingGoalsPayload(raw, workspaceId)
-          setHitlSourceState('planning', { kind: 'ok' })
         } else if (
-          !planRes.ok
-          && planRes.error.kind !== 'epoch_stale'
+          planRes.error.kind !== 'epoch_stale'
           && planRes.error.kind !== 'aborted'
         ) {
           if (planRes.error.kind === 'unauthorized') rejectedHitlSources.set('planning', startEpoch)

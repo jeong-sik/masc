@@ -82,11 +82,12 @@ it.each([
   const initial: [number, number] = [planning, execution]
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
-    const index = url === '/api/v1/dashboard/planning?view=work' ? 0 : url.startsWith('/api/v1/dashboard/execution?') ? 1 : null
+    const index = url.startsWith('/graphql') ? 0 : url.startsWith('/api/v1/dashboard/execution?') ? 1 : null
     if (index === null) return Response.json({ items: [], schedules: [] })
     reads[index]++
     const status = reads[index] === 1 ? initial[index] : onRetry
-    return Response.json(status === 200 ? { tasks: [], goals: [] } : { error: 'Fixture failure' }, { status })
+    const okBody = index === 0 ? { data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } } : { tasks: [] }
+    return Response.json(status === 200 ? okBody : { error: 'Fixture failure' }, { status })
   }))
   await loadTaskSources('mount')
   expect(reads).toEqual([1, 1])

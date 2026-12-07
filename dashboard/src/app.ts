@@ -9,6 +9,8 @@
  */
 
 import { html, lazy } from './lib/html'
+import { RelayEnvironmentProvider } from 'react-relay'
+import { getRelayEnvironment } from './core/relay-environment'
 import { loadFailureShown } from './lib/lazy-component'
 import {
   Component,
@@ -651,35 +653,40 @@ export function App(): ReactElement {
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [])
 
+  void sessionEpoch.value
+  const relayEnvironment = getRelayEnvironment()
+
   return html`
-    <div
-      className="ap-shell"
-      data-workspace=${route.workspace}
-      data-mobile=${mobile ? 'true' : 'false'}
-      data-authenticated=${isAuthenticated.value ? 'true' : 'false'}
-      data-window-focused=${windowFocused ? 'true' : 'false'}
-    >
-      <${SkipLink} />
-      <${TopBar} />
-      <${FastApprovalHost} />
+    <${RelayEnvironmentProvider} environment=${relayEnvironment}>
+      <div
+        className="ap-shell"
+        data-workspace=${route.workspace}
+        data-mobile=${mobile ? 'true' : 'false'}
+        data-authenticated=${isAuthenticated.value ? 'true' : 'false'}
+        data-window-focused=${windowFocused ? 'true' : 'false'}
+      >
+        <${SkipLink} />
+        <${TopBar} />
+        <${FastApprovalHost} />
 
-      <div className="ap-stage">
-        ${!mobile && html`<${NavRail} />`}
-        <main ref=${mainRef} id="main-content" tabIndex=${-1} className="ap-main">
-          <${WorkspaceHost} />
-        </main>
-        <${QuickPeekHost} />
+        <div className="ap-stage">
+          ${!mobile && html`<${NavRail} />`}
+          <main ref=${mainRef} id="main-content" tabIndex=${-1} className="ap-main">
+            <${WorkspaceHost} />
+          </main>
+          <${QuickPeekHost} />
+        </div>
+
+        ${mobile && html`<${MobileNav} />`}
+        <${ShellToastHost} />
+        <${DocumentPageViewerHost} />
+
+        ${paletteMounted && html`
+          <${Suspense} fallback=${null}>
+            <${LazyCommandPalette} />
+          <//>
+        `}
       </div>
-
-      ${mobile && html`<${MobileNav} />`}
-      <${ShellToastHost} />
-      <${DocumentPageViewerHost} />
-
-      ${paletteMounted && html`
-        <${Suspense} fallback=${null}>
-          <${LazyCommandPalette} />
-        <//>
-      `}
-    </div>
+    <//>
   `
 }

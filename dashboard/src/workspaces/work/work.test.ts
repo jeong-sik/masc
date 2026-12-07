@@ -57,6 +57,47 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
+function gqlGoal(opts: {
+  id: string
+  title: string
+  phase?: 'EXECUTING' | 'VERIFYING' | 'AWAITING_CONFIRMATION' | 'COMPLETED' | 'DROPPED' | 'PAUSED' | 'BLOCKED'
+  priority?: number
+  condition?: string
+  procedure?: string
+}) {
+  return {
+    id: btoa(`Goal:${opts.id}`),
+    goalId: opts.id,
+    criterionRevision: `rev-${opts.id}`,
+    title: opts.title,
+    measure: { __typename: 'GoalDoneWhenMeasure', condition: opts.condition ?? 'Ready' },
+    procedure: opts.procedure ?? 'Check',
+    dueDate: null,
+    priority: opts.priority ?? 1,
+    phase: { kind: opts.phase ?? 'EXECUTING', resumePhase: null },
+    lastReviewNote: null,
+    createdAt: '2026-12-07T00:00:00Z',
+    updatedAt: '2026-12-07T00:00:00Z',
+    criterionReview: { state: 'UNCHECKED', reason: null, detail: null },
+    verification: {
+      __typename: 'GoalVerificationRecord',
+      goalId: opts.id,
+      completion: { __typename: 'GoalCompletionIdle', idle: true },
+    },
+  }
+}
+
+function gqlPlanning(goals: unknown[] = []): Response {
+  return jsonResponse({
+    data: {
+      planning: {
+        __typename: 'PlanningSnapshot',
+        goals,
+      },
+    },
+  })
+}
+
 async function flushUi(rounds = 6): Promise<void> {
   for (let i = 0; i < rounds; i++) {
     await new Promise((r) => setTimeout(r, 0))
@@ -842,7 +883,7 @@ describe('workspaces/work', () => {
             }],
           })
         }
-        if (url.startsWith('/api/v1/dashboard/planning')) return jsonResponse({ goals: [], tasks: [] })
+        if (url.startsWith('/graphql')) return gqlPlanning()
         if (url.startsWith('/api/v1/dashboard/execution')) {
           return jsonResponse({ tasks: [{ id: 'task-observed', title: 'Observed Task', status: 'todo' }] })
         }
@@ -888,7 +929,7 @@ describe('workspaces/work', () => {
     })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/dashboard/planning')) return (await planning).clone()
+      if (url.startsWith('/graphql')) return (await planning).clone()
       if (url === '/api/v1/dashboard/execution?light=true&view=tasks') return execution.clone()
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
         return jsonResponse({
@@ -918,7 +959,7 @@ describe('workspaces/work', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('계획 목록 조회 불가')
     expect(container.querySelector('[aria-label="태스크 목록"]')?.textContent).toContain('Observed execution task')
 
-    planning = Promise.resolve(jsonResponse({ goals: [] }))
+    planning = Promise.resolve(gqlPlanning())
     execution = jsonResponse({ tasks: [] })
     const refresh = [...container.querySelectorAll<HTMLButtonElement>('button')]
       .find((el) => el.textContent?.trim() === '새로고침')!
@@ -954,17 +995,16 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       requestedUrls.push(url)
-      if (url.startsWith('/api/v1/dashboard/planning')) {
+      if (url.startsWith('/graphql')) {
+        return Promise.resolve(gqlPlanning())
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) {
         return Promise.resolve(jsonResponse({
-          goals: [],
           tasks: [
             { id: 'task-99', title: 'Audit history cursor', status: 'in_progress', assignee: 'sangsu', priority: 1, goal_id: null },
             { id: 'task-100', title: 'Second task fast', status: 'claimed', assignee: 'sangsu', priority: 2, goal_id: null },
           ],
         }))
-      }
-      if (url.startsWith('/api/v1/dashboard/execution')) {
-        return Promise.resolve(jsonResponse({ tasks: [] }))
       }
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
         return Promise.resolve(jsonResponse({ status: 'ok', schedule_store_known: true, schedule_store_read_error: null, request_count: 0, requests: [], truncated: false }))
@@ -1267,7 +1307,7 @@ describe('workspaces/work', () => {
         return jsonResponse(approvalBody)
       }
       if (url.startsWith('/api/v1/keepers/asks')) return jsonResponse({ asks: [] })
-      if (url.startsWith('/api/v1/dashboard/planning')) return jsonResponse({ goals: [] })
+      if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.startsWith('/api/v1/dashboard/gate')) return (await gateRead).clone()
       return jsonResponse({})
     }) as typeof fetch
@@ -1350,7 +1390,7 @@ describe('workspaces/work', () => {
       const url = String(input)
       if (url.startsWith('/api/v1/keepers/tool-approvals')) return jsonResponse({ pending: [] })
       if (url.startsWith('/api/v1/keepers/asks')) return jsonResponse({ asks: [] })
-      if (url.startsWith('/api/v1/dashboard/planning')) return jsonResponse({ goals: [] })
+      if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.startsWith('/api/v1/dashboard/gate')) {
         return jsonResponse({
           approval_queue_state: { state: 'ready' },
@@ -1560,8 +1600,8 @@ describe('workspaces/work', () => {
           ],
         })
       }
-      if (url.startsWith('/api/v1/dashboard/planning')) {
-        return jsonResponse({ goals: [] })
+      if (url.startsWith('/graphql')) {
+        return gqlPlanning()
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -1666,21 +1706,17 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       fetchedUrls.push(url)
-      if (url.startsWith('/api/v1/dashboard/planning')) {
-        return jsonResponse({
-          goals: [
-            {
-              id: 'goal-await-1',
-              title: 'Awaiting Confirmation Goal',
-              phase: 'Awaiting_confirmation',
-              priority: 1,
-              measure: { kind: 'done_when', condition: 'Ready' },
-              procedure: 'Check',
-              linked_task_count: 0,
-            },
-          ],
-          tasks: [],
-        })
+      if (url.startsWith('/graphql')) {
+        return gqlPlanning([
+          gqlGoal({
+            id: 'goal-await-1',
+            title: 'Awaiting Confirmation Goal',
+            phase: 'AWAITING_CONFIRMATION',
+            priority: 1,
+            condition: 'Ready',
+            procedure: 'Check',
+          }),
+        ])
       }
       if (url.startsWith('/api/v1/keepers/tool-approvals')) return jsonResponse({ pending: [] })
       if (url.startsWith('/api/v1/keepers/asks')) return jsonResponse({ asks: [] })
@@ -1888,15 +1924,14 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       requestedUrls.push(url)
-      if (url.startsWith('/api/v1/dashboard/planning')) {
+      if (url.startsWith('/graphql')) return gqlPlanning()
+      if (url.startsWith('/api/v1/dashboard/execution')) {
         return jsonResponse({
-          goals: [],
           tasks: [
             { id: 'task-unlinked-1', title: 'Standalone fix', status: 'awaiting_verification', assignee: 'sangsu', priority: 1, goal_id: null },
           ],
         })
       }
-      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
       if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
         return jsonResponse({ schema: 'masc.task-history.page/v2', task_id: 'task-unlinked-1', events: [], next_cursor: null })
       }
@@ -1998,7 +2033,8 @@ describe('workspaces/work', () => {
     })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/dashboard/planning')) {
+      if (url.startsWith('/graphql')) return gqlPlanning()
+      if (url.startsWith('/api/v1/dashboard/execution')) {
         return workspace === 'first' ? planning('First Workspace Task') : nextPlanning
       }
       if (url.startsWith('/api/v1/verification/requests')) {
@@ -2047,7 +2083,7 @@ describe('workspaces/work', () => {
           ],
         }))
       }
-      if (url.startsWith('/api/v1/dashboard/planning')) return Promise.resolve(jsonResponse({ goals: [], tasks: [] }))
+      if (url.startsWith('/graphql')) return Promise.resolve(gqlPlanning())
       return Promise.resolve(jsonResponse({}))
     })
 
@@ -2092,7 +2128,7 @@ describe('workspaces/work', () => {
       if (url.startsWith('/api/v1/dashboard/gate')) {
         return Promise.resolve(jsonResponse({ approval_queue: [], recent_resolved: [] }))
       }
-      if (url.startsWith('/api/v1/dashboard/planning')) return Promise.resolve(jsonResponse({ goals: [], tasks: [] }))
+      if (url.startsWith('/graphql')) return Promise.resolve(gqlPlanning())
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
         scheduleReads.push(url)
         const secondPage = url.includes('cursor=page-2')
@@ -2138,7 +2174,7 @@ describe('workspaces/work', () => {
       if (url.startsWith('/api/v1/dashboard/gate')) {
         return jsonResponse({ approval_queue: [], recent_resolved: [] })
       }
-      if (url.startsWith('/api/v1/dashboard/planning')) return jsonResponse({ goals: [], tasks: [] })
+      if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.startsWith('/api/v1/dashboard/scheduled-automation?active_only=false')) {
         scheduleReads += 1
         return jsonResponse({
@@ -2218,10 +2254,10 @@ describe('workspaces/work', () => {
       if (url.startsWith('/api/v1/dashboard/gate')) {
         return Promise.resolve(jsonResponse({ approval_queue: [], recent_resolved: [] }))
       }
-      if (url.endsWith('/api/v1/dashboard/planning?view=work')) {
-        return Promise.resolve(jsonResponse({
-          goals: [{ id: 'g-confirm-1', title: 'Confirm goal stability', phase: 'Awaiting_confirmation', priority: 1 }],
-        }))
+      if (url.startsWith('/graphql')) {
+        return Promise.resolve(gqlPlanning([
+          gqlGoal({ id: 'g-confirm-1', title: 'Confirm goal stability', phase: 'AWAITING_CONFIRMATION', priority: 1 }),
+        ]))
       }
       return Promise.resolve(jsonResponse({}))
     })
@@ -2259,13 +2295,10 @@ describe('workspaces/work', () => {
       if (url.startsWith('/api/v1/dashboard/gate')) {
         return Promise.resolve(jsonResponse({ approval_queue: [], recent_resolved: [] }))
       }
-      if (url.startsWith('/api/v1/dashboard/planning')) {
-        return Promise.resolve(jsonResponse({
-          goals: [
-            { id: 'g-confirm-1', title: 'Confirm goal stability', phase: 'Awaiting_confirmation', priority: 1 },
-          ],
-          tasks: [],
-        }))
+      if (url.startsWith('/graphql')) {
+        return Promise.resolve(gqlPlanning([
+          gqlGoal({ id: 'g-confirm-1', title: 'Confirm goal stability', phase: 'AWAITING_CONFIRMATION', priority: 1 }),
+        ]))
       }
       return Promise.resolve(jsonResponse({}))
     })
@@ -2864,13 +2897,12 @@ describe('workspaces/work', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/dashboard/planning')) {
+      if (url.startsWith('/graphql')) return gqlPlanning()
+      if (url.startsWith('/api/v1/dashboard/execution')) {
         return jsonResponse({
-          goals: [],
           tasks: [{ id: 'task-1', title: 'First task', status: 'awaiting_verification', assignee: 'sangsu', priority: 1, goal_id: null }],
         })
       }
-      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
       if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
         return jsonResponse({ schema: 'masc.task-history.page/v2', task_id: 'task-1', events: [], next_cursor: null })
       }
@@ -2923,13 +2955,13 @@ describe('workspaces/work', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/dashboard/planning')) {
-        return jsonResponse({ goals: [], tasks: [
+      if (url.startsWith('/graphql')) return gqlPlanning()
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({ tasks: [
           { id: 'task-done', title: 'Finished task', status: 'done', priority: 1, goal_id: null },
           { id: 'task-cancelled', title: 'Stopped task', status: 'cancelled', priority: 1, goal_id: null },
         ] })
       }
-      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
       if (url.includes('/api/v1/dashboard/scheduled-automation')) {
         return jsonResponse({ status: 'ok', schedule_store_known: true, schedule_store_read_error: null, request_count: 0, truncated: false, requests: [] })
       }
@@ -2957,8 +2989,9 @@ describe('workspaces/work', () => {
     const minutesAgo = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString()
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/dashboard/planning')) {
-        return jsonResponse({ goals: [], tasks: [
+      if (url.startsWith('/graphql')) return gqlPlanning()
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({ tasks: [
           { id: 'task-untimed', title: 'Claimed with no time', status: 'claimed', priority: 1, goal_id: null },
           { id: 'task-recent', title: 'Started five minutes ago', status: 'in_progress', priority: 1, goal_id: null, updated_at: minutesAgo(5) },
           { id: 'task-todo', title: 'Not in flight', status: 'todo', priority: 1, goal_id: null, updated_at: minutesAgo(900) },
@@ -2966,7 +2999,6 @@ describe('workspaces/work', () => {
           { id: 'task-middle', title: 'Claimed forty minutes ago', status: 'claimed', priority: 1, goal_id: null, updated_at: minutesAgo(40) },
         ] })
       }
-      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
       if (url.includes('/api/v1/dashboard/scheduled-automation')) {
         return jsonResponse({ status: 'ok', schedule_store_known: true, schedule_store_read_error: null, request_count: 0, truncated: false, requests: [] })
       }
@@ -3028,7 +3060,7 @@ describe('workspaces/work', () => {
     }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/dashboard/planning')) return jsonResponse({ goals: [], tasks: planningRows })
+      if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.startsWith('/api/v1/dashboard/execution')) {
         return jsonResponse({ tasks: planningRows.map((row) => ({ ...row, unanswered_rejection: rejections[row.id] })) })
       }
@@ -3071,13 +3103,12 @@ describe('workspaces/work', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/dashboard/planning')) {
+      if (url.startsWith('/graphql')) return gqlPlanning()
+      if (url.startsWith('/api/v1/dashboard/execution')) {
         return jsonResponse({
-          goals: [],
           tasks: [{ id: 'task-1', title: 'First task', status: 'awaiting_verification', assignee: 'sangsu', priority: 1, goal_id: null }],
         })
       }
-      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
       if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
         return jsonResponse({ schema: 'masc.task-history.page/v2', task_id: 'task-1', events: [], next_cursor: null })
       }
@@ -3124,7 +3155,7 @@ describe('workspaces/work', () => {
     const answered = new Promise<void>((resolve) => { answer = resolve })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/dashboard/planning') || url.startsWith('/api/v1/dashboard/execution')) {
+      if (url.startsWith('/graphql') || url.startsWith('/api/v1/dashboard/execution')) {
         await answered
         return jsonResponse({ error: 'task store unavailable' }, 500)
       }
@@ -3153,16 +3184,15 @@ describe('workspaces/work', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/dashboard/planning')) {
+      if (url.startsWith('/graphql')) return gqlPlanning()
+      if (url.startsWith('/api/v1/dashboard/execution')) {
         return jsonResponse({
-          goals: [],
           tasks: [
             { id: 'task-1', title: 'First task', status: 'awaiting_verification', assignee: 'sangsu', priority: 1, goal_id: null },
             { id: 'task-2', title: 'Linked task', status: 'awaiting_verification', assignee: 'sangsu', priority: 2, goal_id: null },
           ],
         })
       }
-      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
       if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
         return jsonResponse({ schema: 'masc.task-history.page/v2', task_id: 'task-2', events: [], next_cursor: null })
       }
@@ -3219,13 +3249,12 @@ describe('workspaces/work', () => {
       const answered = other?.(url)
       if (answered) return answered
       if (url.startsWith('/api/v1/dashboard/tasks/inspection')) return inspection()
-      if (url.startsWith('/api/v1/dashboard/planning')) {
+      if (url.startsWith('/graphql')) return gqlPlanning()
+      if (url.startsWith('/api/v1/dashboard/execution')) {
         return jsonResponse({
-          goals: [],
           tasks: [{ id: 'task-1', title: 'First task', status: 'awaiting_verification', assignee: 'sangsu', priority: 1, goal_id: null }],
         })
       }
-      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
       if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       return jsonResponse({})
     })
@@ -3608,7 +3637,7 @@ describe('workspaces/work', () => {
         })
       }
       if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
-      if (url.startsWith('/api/v1/dashboard/planning')) return jsonResponse({ tasks: [], goals: [] })
+      if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) return jsonResponse({ schedules: [] })
       if (url.startsWith('/api/v1/candle/ledger')) {
@@ -3755,11 +3784,10 @@ describe('workspaces/work', () => {
           recent_resolved: [],
         })
       }
-      if (url.startsWith('/api/v1/dashboard/planning')) {
-        return jsonResponse({
-          tasks: [],
-          goals: [{ id: 'goal-local-1', title: 'Local Goal', phase: 'Awaiting_confirmation', priority: 1 }],
-        })
+      if (url.startsWith('/graphql')) {
+        return gqlPlanning([
+          gqlGoal({ id: 'goal-local-1', title: 'Local Goal', phase: 'AWAITING_CONFIRMATION', priority: 1 }),
+        ])
       }
       if (url.startsWith('/api/v1/goals/confirmation')) {
         return jsonResponse({ goal_id: 'goal-local-1', verification: { completion: { verdict: 'pass' } } })
@@ -3842,7 +3870,7 @@ describe('workspaces/work', () => {
       let pruneCalls = 0
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
-        if (url.startsWith('/api/v1/dashboard/planning')) return jsonResponse({ goals: [], tasks: [] })
+        if (url.startsWith('/graphql')) return gqlPlanning()
         if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
         if (url.includes('/api/v1/dashboard/scheduled-automation')) {
           scheduleFetches += 1
@@ -3914,13 +3942,12 @@ describe('workspaces/work', () => {
           pruneCalls += 1
           return jsonResponse({ error: 'forbidden' }, 403)
         }
-        if (url.startsWith('/api/v1/dashboard/planning')) {
+        if (url.startsWith('/graphql')) return gqlPlanning()
+        if (url.startsWith('/api/v1/dashboard/execution')) {
           return jsonResponse({
-            goals: [],
             tasks: [{ id: 'task-1', title: 'Sample task', status: 'todo', priority: 2, goal_id: null }],
           })
         }
-        if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
         if (url.includes('/api/v1/dashboard/scheduled-automation')) {
           return jsonResponse({
             status: 'ok',
@@ -3961,7 +3988,7 @@ describe('workspaces/work', () => {
     let resolveReload!: () => void
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/dashboard/planning')) return jsonResponse({ goals: [], tasks: [] })
+      if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
       if (url.includes('/api/v1/dashboard/scheduled-automation')) {
         if (deferReload && url.includes('active_only=')) {

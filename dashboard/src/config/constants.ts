@@ -1,9 +1,6 @@
 // Centralized dashboard constants.
 // Change a value here to adjust behavior across the entire dashboard.
 
-// Shared by task and confirmation lists so transport can revalidate the same representation.
-export const WORK_PLANNING_PATH = '/api/v1/dashboard/planning?view=work'
-
 // --- HTTP timeouts (milliseconds) ---
 // Backend dashboard timeout is 30s; frontend must wait slightly longer.
 export const DEFAULT_GET_TIMEOUT_MS = 35_000

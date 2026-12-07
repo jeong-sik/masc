@@ -23,7 +23,13 @@ import {
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { WorkMaterials } from './work-materials'
 import { copyToClipboard } from '../../components/common/copyable-code'
+import { graphql, readInlineData } from 'relay-runtime'
 import { GoalSourceUnavailableError, goalSourceUnavailable } from '../../api/dashboard-goals'
+import { fetchRelayQuery } from '../../core/relay-environment'
+import { err, ok, type Result } from '../../lib/result'
+import type { GoalsTabFallbackGoal_goal$key } from '../../__generated__/GoalsTabFallbackGoal_goal.graphql'
+import type { GoalsTabPlanningFallbackQuery } from '../../__generated__/GoalsTabPlanningFallbackQuery.graphql'
+import { mapRelayGoalToItem, relayGoalStoreUnavailableError } from './planning-relay'
 import {
   fetchGoalVerificationRuns,
   type GoalVerificationRunRecord,
@@ -35,7 +41,7 @@ import {
 import { extractObserverTopics, markViewSynced, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { useLateRead } from '../../core/late-read'
 import { formatObserved, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
-import { apiGet, apiMutate } from '../../core/transport'
+import { apiGet, apiMutate, type ApiError } from '../../core/transport'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { TimeAgo } from '../../components/common/time-ago'
@@ -159,14 +165,309 @@ function flattenGoalTree(nodes: unknown[], read: {
   }
 }
 
-function decodeGoalList(raw: unknown, field: 'tree' | 'goals'): GoalListRead {
+const goalsTabFallbackGoalFragment = graphql`
+  fragment GoalsTabFallbackGoal_goal on Goal @inline {
+    goalId
+    criterionRevision
+    title
+    measure {
+      __typename
+      ... on GoalCountMeasure {
+        noun
+        total
+      }
+      ... on GoalQuantityMeasure {
+        unit
+        direction
+        target
+      }
+      ... on GoalDoneWhenMeasure {
+        condition
+      }
+    }
+    procedure
+    dueDate
+    priority
+    phase {
+      kind
+      resumePhase
+    }
+    lastReviewNote
+    createdAt
+    updatedAt
+    criterionReview {
+      state
+      reason
+      detail
+    }
+    verification {
+      __typename
+      ... on GoalVerificationLedgerError {
+        detail
+      }
+      ... on GoalVerificationRecord {
+        goalId
+        completion {
+          __typename
+          ... on GoalCompletionIdle {
+            idle
+          }
+          ... on GoalProofPending {
+            requestId
+            requestedAt
+            criterion {
+              revision
+              title
+              procedure
+              measure {
+                __typename
+                ... on GoalCountMeasure { noun total }
+                ... on GoalQuantityMeasure { unit direction target }
+                ... on GoalDoneWhenMeasure { condition }
+              }
+            }
+          }
+          ... on GoalProofProven {
+            verdict {
+              requestId
+              verificationRunId
+              actor
+              evidence
+              recordedAt
+              criterion {
+                revision
+                title
+                procedure
+                measure {
+                  __typename
+                  ... on GoalCountMeasure { noun total }
+                  ... on GoalQuantityMeasure { unit direction target }
+                  ... on GoalDoneWhenMeasure { condition }
+                }
+              }
+            }
+            timing {
+              stage
+              creationToProofSeconds
+              proofToConfirmationSeconds
+              provenAt
+            }
+          }
+          ... on GoalProofRefuted {
+            reason
+            verdict {
+              requestId
+              verificationRunId
+              actor
+              evidence
+              recordedAt
+              criterion {
+                revision
+                title
+                procedure
+                measure {
+                  __typename
+                  ... on GoalCountMeasure { noun total }
+                  ... on GoalQuantityMeasure { unit direction target }
+                  ... on GoalDoneWhenMeasure { condition }
+                }
+              }
+            }
+          }
+          ... on GoalHumanConfirmed {
+            operatorId
+            confirmedAt
+            verdict {
+              requestId
+              verificationRunId
+              actor
+              evidence
+              recordedAt
+              criterion {
+                revision
+                title
+                procedure
+                measure {
+                  __typename
+                  ... on GoalCountMeasure { noun total }
+                  ... on GoalQuantityMeasure { unit direction target }
+                  ... on GoalDoneWhenMeasure { condition }
+                }
+              }
+            }
+            timing {
+              stage
+              creationToProofSeconds
+              proofToConfirmationSeconds
+              provenAt
+            }
+          }
+          ... on GoalStaleCriterion {
+            historicalCompletion {
+              __typename
+              ... on GoalProofPending {
+                requestId
+                requestedAt
+                criterion {
+                  revision
+                  title
+                  procedure
+                  measure {
+                    __typename
+                    ... on GoalCountMeasure { noun total }
+                    ... on GoalQuantityMeasure { unit direction target }
+                    ... on GoalDoneWhenMeasure { condition }
+                  }
+                }
+              }
+              ... on GoalProofProven {
+                verdict {
+                  requestId
+                  verificationRunId
+                  actor
+                  evidence
+                  recordedAt
+                  criterion {
+                    revision
+                    title
+                    procedure
+                    measure {
+                      __typename
+                      ... on GoalCountMeasure { noun total }
+                      ... on GoalQuantityMeasure { unit direction target }
+                      ... on GoalDoneWhenMeasure { condition }
+                    }
+                  }
+                }
+              }
+              ... on GoalProofRefuted {
+                reason
+                verdict {
+                  requestId
+                  verificationRunId
+                  actor
+                  evidence
+                  recordedAt
+                  criterion {
+                    revision
+                    title
+                    procedure
+                    measure {
+                      __typename
+                      ... on GoalCountMeasure { noun total }
+                      ... on GoalQuantityMeasure { unit direction target }
+                      ... on GoalDoneWhenMeasure { condition }
+                    }
+                  }
+                }
+              }
+              ... on GoalHumanConfirmed {
+                operatorId
+                confirmedAt
+                verdict {
+                  requestId
+                  verificationRunId
+                  actor
+                  evidence
+                  recordedAt
+                  criterion {
+                    revision
+                    title
+                    procedure
+                    measure {
+                      __typename
+                      ... on GoalCountMeasure { noun total }
+                      ... on GoalQuantityMeasure { unit direction target }
+                      ... on GoalDoneWhenMeasure { condition }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+`
+
+const goalsTabPlanningFallbackQuery = graphql`
+  query GoalsTabPlanningFallbackQuery {
+    planning {
+      __typename
+      ... on PlanningSnapshot {
+        goals {
+          ...GoalsTabFallbackGoal_goal
+        }
+      }
+      ... on GoalStoreUnavailable {
+        reason
+        field
+        file
+        mirror {
+          status
+          goalCount
+        }
+        resetStep
+      }
+    }
+  }
+`
+
+function decodeGoalList(raw: unknown): GoalListRead {
   const unavailable = goalSourceUnavailable(raw)
   if (unavailable) throw new GoalSourceUnavailableError(unavailable)
-  const nodes = isRecord(raw) ? raw[field] : null
+  const nodes = isRecord(raw) ? raw.tree : null
   if (!Array.isArray(nodes)) throw new Error('응답에서 목표 목록을 확인할 수 없습니다.')
   const read = { goals: [], rejectedCount: 0, incompleteTaskLinks: new Set<string>() }
   flattenGoalTree(nodes, read)
   return read
+}
+
+async function fetchPlanningFallbackGoals(signal: AbortSignal): Promise<Result<GoalListRead, ApiError>> {
+  const res = await fetchRelayQuery<GoalsTabPlanningFallbackQuery>(goalsTabPlanningFallbackQuery, {}, { signal })
+  if (!res.ok) return res
+  const planning = res.value.planning
+  try {
+    if (planning.__typename === 'GoalStoreUnavailable') {
+      const cause = relayGoalStoreUnavailableError(planning)
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'goal_store_unavailable',
+        message: cause.message,
+        retryable: false,
+        cause,
+      })
+    }
+    if (planning.__typename !== 'PlanningSnapshot') {
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'invalid_planning_union',
+        message: '응답에서 목표 목록을 확인할 수 없습니다.',
+        retryable: false,
+      })
+    }
+    const goals = planning.goals.map((ref) =>
+      mapRelayGoalToItem(readInlineData<GoalsTabFallbackGoal_goal$key>(goalsTabFallbackGoalFragment, ref)),
+    )
+    return ok({
+      goals,
+      rejectedCount: 0,
+      incompleteTaskLinks: new Set(goals.map((goal) => goal.id)),
+    })
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : '응답에서 목표 목록을 확인할 수 없습니다.'
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'decode_failed',
+      message,
+      retryable: false,
+      cause,
+    })
+  }
 }
 
 function decodeVerificationList(raw: unknown): VerificationListRead {
@@ -190,9 +491,9 @@ function decodeVerificationList(raw: unknown): VerificationListRead {
 
 function refreshGoalList(reason: FetchReason) {
   return resourceCache.fetch<GoalListRead>(goalListKey, async (signal) => {
-    const tree = await apiGet('/api/v1/dashboard/goals?view=work', { signal, decode: (raw) => decodeGoalList(raw, 'tree') })
+    const tree = await apiGet('/api/v1/dashboard/goals?view=work', { signal, decode: decodeGoalList })
     if (tree.ok || signal.aborted || tree.error.kind === 'epoch_stale') return tree
-    return apiGet('/api/v1/dashboard/planning', { signal, decode: (raw) => decodeGoalList(raw, 'goals') })
+    return fetchPlanningFallbackGoals(signal)
   }, { ttlMs: 10_000, topics: goalTopics, reason })
 }
 

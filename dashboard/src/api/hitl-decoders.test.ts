@@ -165,7 +165,7 @@ describe('Shared HITL wire decoders (SSOT)', () => {
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [{ id: 'g1', keeper_name: 'k', tool_name: 'bash' }] })
       if (url.includes('/api/v1/keepers/tool-approvals')) return json({ pending: [] })
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
-      if (url.includes('/api/v1/dashboard/planning')) return json({ goals: [] })
+      if (url.startsWith('/graphql')) return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
       if (url.includes('/api/v1/verification/requests')) return json({ requests: [] })
       return json({})
     })

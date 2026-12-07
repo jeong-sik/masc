@@ -368,7 +368,12 @@ let test_full_living_memory_circulation () =
   in
   let plan_b =
     Plan.of_answer
-      ~shown:(Molt { memory = mem_b; trigger = Synthesis_cycle_completed })
+      ~shown:
+        (Molt
+           { memory = mem_b
+           ; trigger =
+               Memory_growth_molt_requested { current_bytes = 600_000; threshold_bytes = 524_288 }
+           })
       ~facts:facts_b ~removed_since:[] ~at:150.0 ~trace_id:"synth-beta-1" molt_answer_b
   in
 

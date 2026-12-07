@@ -29,7 +29,6 @@ let samples =
     List.map Lattice.of_trigger
       [ compaction 3
       ; compaction 7
-      ; Lifecycle.Synthesis_cycle_completed
       ; growth 900 200
       ; growth 950 200
       ; growth 950 300
@@ -61,20 +60,18 @@ let test_join_laws () =
     samples
 ;;
 
-let test_structural_triggers_are_both_kept () =
-  (* The case the #54391 review confirmed: a compaction followed by a
-     synthesis before the ask settled kept only the synthesis. *)
-  let held = Lattice.latch (Lattice.latch Lattice.bottom (compaction 7)) Lifecycle.Synthesis_cycle_completed in
-  check bool "both structural reasons are held" true
-    (Lattice.triggers held = [ compaction 7; Lifecycle.Synthesis_cycle_completed ]);
+let test_compaction_and_growth_are_both_kept () =
+  (* #54391 review: a later request must not replace a held one. *)
+  let held = Lattice.latch (Lattice.latch Lattice.bottom (compaction 7)) (growth 900 200) in
+  check bool "both reasons are held" true
+    (Lattice.triggers held = [ compaction 7; growth 900 200 ]);
   check bool "the compaction labels the molt ask" true (Lattice.primary held = Some (compaction 7));
-  let reversed = Lattice.latch (Lattice.latch Lattice.bottom Lifecycle.Synthesis_cycle_completed) (compaction 7) in
+  let reversed = Lattice.latch (Lattice.latch Lattice.bottom (growth 900 200)) (compaction 7) in
   check lattice_testable "arrival order does not matter" held reversed;
-  let with_growth = Lattice.latch held (growth 900 200) in
-  check bool "a growth request does not displace a structural one" true
-    (Lattice.primary with_growth = Some (compaction 7));
-  check bool "dropping a lapsed growth request keeps the structural reasons" true
-    (Lattice.equal (Lattice.without_growth with_growth) held)
+  check bool "a later epoch replaces the held epoch" true
+    (Lattice.triggers (Lattice.latch held (compaction 9)) = [ compaction 9; growth 900 200 ]);
+  check bool "dropping a lapsed growth request keeps the compaction" true
+    (Lattice.equal (Lattice.without_growth held) (Lattice.of_trigger (compaction 7)))
 ;;
 
 let test_stopped_machine_keeps_both_reasons () =
@@ -87,15 +84,15 @@ let test_stopped_machine_keeps_both_reasons () =
   in
   let m0 = Machine.stopped ~lane:None ~last_ask:2 Masc.Librarian_store.Store_unwritable in
   let m1 = Machine.decide place m0 ~at:10.0 (Machine.Compaction_epoch_advanced { epoch_id = 7 }) in
-  let m2 = Machine.decide place m1 ~at:11.0 (Machine.Molt_requested Lifecycle.Synthesis_cycle_completed) in
-  check bool "Stopped after epoch 7 and a synthesis keeps both" true
-    (Lattice.triggers m2.pending_molt = [ compaction 7; Lifecycle.Synthesis_cycle_completed ]);
+  let m2 = Machine.decide place m1 ~at:11.0 (Machine.Molt_requested (growth 900 200)) in
+  check bool "Stopped after epoch 7 and a growth request keeps both" true
+    (Lattice.triggers m2.pending_molt = [ compaction 7; growth 900 200 ]);
   let m3 =
     Machine.decide place m2 ~at:12.0
       (Machine.Molts_requested (Lattice.of_trigger (compaction 5)))
   in
   check bool "an older epoch from the mailbox does not lower the held one" true
-    (Lattice.triggers m3.pending_molt = [ compaction 7; Lifecycle.Synthesis_cycle_completed ])
+    (Lattice.triggers m3.pending_molt = [ compaction 7; growth 900 200 ])
 ;;
 
 (* ===== 2. Uninstalled-receiver warning once per budget ===== *)
@@ -270,7 +267,7 @@ let () =
   run "memory_convergence_invariants"
     [ ( "pending_molt_lattice"
       , [ test_case "join laws" `Quick test_join_laws
-        ; test_case "structural triggers are both kept" `Quick test_structural_triggers_are_both_kept
+        ; test_case "compaction and growth are both kept" `Quick test_compaction_and_growth_are_both_kept
         ; test_case "stopped machine keeps both reasons" `Quick test_stopped_machine_keeps_both_reasons
         ] )
     ; ( "molt_warning_once"

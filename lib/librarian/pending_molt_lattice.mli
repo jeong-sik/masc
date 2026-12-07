@@ -3,14 +3,12 @@
 
     A molt request arrives while an ask is in flight, while no lane is
     declared or while the writer is stopped, and is held until the Librarian
-    can ask. The holder used to be one [molt_trigger option] that the newest
-    structural trigger overwrote: a [Compaction_epoch_advanced] followed by a
-    [Synthesis_cycle_completed] before the ask settled kept only the
-    synthesis (#54391 review). This value keeps every reason instead.
+    can ask. This value keeps every held reason, so a later request never
+    replaces an earlier one (#54391 review).
 
     {b Components.} The latest compaction epoch (the larger [epoch_id]
-    wins), whether a synthesis cycle completed, and the largest growth
-    measurement (by [current_bytes], then [threshold_bytes]).
+    wins) and the largest growth measurement (by [current_bytes], then
+    [threshold_bytes]).
 
     {b Laws.} {!join} is commutative, associative and idempotent, and
     {!bottom} is its identity. So any arrival order and any duplication of
@@ -19,9 +17,8 @@
 
     {b Dispatch.} One molt ask discharges every held reason: the reasons
     fire the same consolidation, and the trigger names only the ask's label.
-    {!primary} picks that label. A structural trigger always ranks above the
-    conditional growth request, and a compaction ranks above a synthesis
-    because it carries the epoch. *)
+    {!primary} picks that label. The compaction trigger always ranks above
+    the conditional growth request. *)
 
 type growth =
   { current_bytes : int
@@ -30,7 +27,6 @@ type growth =
 
 type t = private
   { compaction_epoch : int option
-  ; synthesis_completed : bool
   ; growth : growth option
   }
 
@@ -47,7 +43,7 @@ val join : t -> t -> t
 (** [latch held trigger] is [join held (of_trigger trigger)]. *)
 val latch : t -> Librarian_lifecycle.molt_trigger -> t
 
-(** Every held reason, compaction first, then synthesis, then growth. Empty
+(** Every held reason, compaction first, then growth. Empty
     exactly when the value is {!bottom}. *)
 val triggers : t -> Librarian_lifecycle.molt_trigger list
 
@@ -60,7 +56,7 @@ val primary : t -> Librarian_lifecycle.molt_trigger option
     shrank below its threshold. *)
 val without_growth : t -> t
 
-(** Whether a structural reason (compaction or synthesis) is held. *)
+(** Whether a structural reason (a compaction) is held. *)
 val has_structural : t -> bool
 
 (** The held reasons as a JSON list of {!Librarian_lifecycle.molt_trigger_to_json}

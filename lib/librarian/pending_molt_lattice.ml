@@ -5,18 +5,16 @@ type growth =
 
 type t =
   { compaction_epoch : int option
-  ; synthesis_completed : bool
   ; growth : growth option
   }
 
-let bottom = { compaction_epoch = None; synthesis_completed = false; growth = None }
+let bottom = { compaction_epoch = None; growth = None }
 
 let is_bottom t =
-  match t.compaction_epoch, t.synthesis_completed, t.growth with
-  | None, false, None -> true
-  | Some _, (true | false), (Some _ | None)
-  | None, true, (Some _ | None)
-  | None, false, Some _ -> false
+  match t.compaction_epoch, t.growth with
+  | None, None -> true
+  | Some _, (Some _ | None)
+  | None, Some _ -> false
 ;;
 
 let equal_growth a b =
@@ -25,7 +23,6 @@ let equal_growth a b =
 
 let equal a b =
   Option.equal Int.equal a.compaction_epoch b.compaction_epoch
-  && Bool.equal a.synthesis_completed b.synthesis_completed
   && Option.equal equal_growth a.growth b.growth
 ;;
 
@@ -51,7 +48,6 @@ let join_growth a b =
 
 let join a b =
   { compaction_epoch = join_epoch a.compaction_epoch b.compaction_epoch
-  ; synthesis_completed = a.synthesis_completed || b.synthesis_completed
   ; growth = join_growth a.growth b.growth
   }
 ;;
@@ -61,7 +57,6 @@ let leq a b = equal (join a b) b
 let of_trigger = function
   | Librarian_lifecycle.Compaction_epoch_advanced { epoch_id } ->
     { bottom with compaction_epoch = Some epoch_id }
-  | Librarian_lifecycle.Synthesis_cycle_completed -> { bottom with synthesis_completed = true }
   | Librarian_lifecycle.Memory_growth_molt_requested { current_bytes; threshold_bytes } ->
     { bottom with growth = Some { current_bytes; threshold_bytes } }
 ;;
@@ -74,16 +69,13 @@ let triggers t =
     | Some epoch_id -> [ Librarian_lifecycle.Compaction_epoch_advanced { epoch_id } ]
     | None -> []
   in
-  let synthesis =
-    if t.synthesis_completed then [ Librarian_lifecycle.Synthesis_cycle_completed ] else []
-  in
   let growth =
     match t.growth with
     | Some { current_bytes; threshold_bytes } ->
       [ Librarian_lifecycle.Memory_growth_molt_requested { current_bytes; threshold_bytes } ]
     | None -> []
   in
-  compaction @ synthesis @ growth
+  compaction @ growth
 ;;
 
 let primary t =
@@ -97,7 +89,7 @@ let without_growth t = { t with growth = None }
 let has_structural t =
   match t.compaction_epoch with
   | Some (_ : int) -> true
-  | None -> t.synthesis_completed
+  | None -> false
 ;;
 
 let to_json t = `List (List.map Librarian_lifecycle.molt_trigger_to_json (triggers t))

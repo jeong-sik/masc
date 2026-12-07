@@ -135,11 +135,9 @@ let turns_path { turns_dir; keeper_id; memory_dir = (_ : string) } =
   Keeper_turn_log_store.path_for_keepers_dir ~keepers_dir:turns_dir ~keeper_id
 ;;
 
-let molt_trace ~ask = function
+let molt_trace = function
   | Librarian_lifecycle.Compaction_epoch_advanced { epoch_id } ->
     Printf.sprintf "compaction-epoch-%d" epoch_id
-  | Librarian_lifecycle.Synthesis_cycle_completed ->
-    Printf.sprintf "synthesis-cycle-%d" ask
   | Librarian_lifecycle.Memory_growth_molt_requested { current_bytes; threshold_bytes } ->
     Printf.sprintf "memory-growth-molt-%d-of-%d" current_bytes threshold_bytes
 ;;
@@ -153,7 +151,7 @@ let start_molt t ~at store ~(declared : declared) trigger =
     ; removed_since = []
     ; asked =
         Room
-          { trace = molt_trace ~ask trigger
+          { trace = molt_trace trigger
           ; molt_trigger = Some trigger
           ; category_filter = None
           }
@@ -173,7 +171,7 @@ let start_chunked_room t ~at store ~(declared : declared) ~molt_trigger ~trace ~
   let cat_token = Keeper_memory_os_types.category_to_string category in
   let chunk_trace =
     match molt_trigger with
-    | Some trigger -> Printf.sprintf "%s-cat-%s" (molt_trace ~ask trigger) cat_token
+    | Some trigger -> Printf.sprintf "%s-cat-%s" (molt_trace trigger) cat_token
     | None -> Printf.sprintf "%s-cat-%s" trace cat_token
   in
   let asking : asking =
@@ -240,8 +238,7 @@ let pending_molt_still_needed place store = function
            ~source_lines
        in
        current_bytes > threshold_bytes)
-  | Librarian_lifecycle.Compaction_epoch_advanced _
-  | Librarian_lifecycle.Synthesis_cycle_completed -> true
+  | Librarian_lifecycle.Compaction_epoch_advanced _ -> true
 ;;
 
 (* §9.2 "the next ask". The length is read before the turn log: read after,

@@ -322,6 +322,7 @@ let test_free_text_line_breaks_read_back () =
      | Ok 1 -> ()
      | Ok seq -> Alcotest.fail (Printf.sprintf "expected final_seq 1, got %d" seq)
      | Error err -> Alcotest.fail (Log.error_to_string err));
+    let reason = "every slot refused\r\nthe tick asks again" in
     let aborted : Log.batch_header =
       { header with batch_id = "b-aborted"; expected_changes = 0 }
     in
@@ -333,10 +334,21 @@ let test_free_text_line_breaks_read_back () =
          ~path
          ~batch_id:"b-aborted"
          ~aborted_at:"2026-12-07T03:00:02Z"
-         ~reason:"every slot refused\nthe tick asks again"
+         ~reason
      with
      | Ok () -> ()
      | Error err -> Alcotest.fail (Log.error_to_string err));
+    (match Log.load_log ~path with
+     | Error err -> Alcotest.fail (Log.error_to_string err)
+     | Ok records ->
+       Alcotest.(check (list string))
+         "the abort reason reads back whole"
+         [ reason ]
+         (List.filter_map
+            (function
+              | Log.Aborted { reason; _ } -> Some reason
+              | Log.Prepared _ | Log.Change _ | Log.Committed _ -> None)
+            records));
     match Log.recover_file ~path with
     | Error err -> Alcotest.fail (Log.error_to_string err)
     | Ok report ->

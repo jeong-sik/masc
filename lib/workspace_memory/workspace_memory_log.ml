@@ -227,12 +227,21 @@ let record_of_yojson json =
   | Kind_committed -> decode_committed fields
   | Kind_aborted -> decode_aborted fields
 
-(* The line is written only when [record_of_yojson] reads it back: a line the
-   reader refuses would stop every later [recover_file] of the log. *)
+let record_of_json_line line =
+  let* json =
+    try Ok (Yojson.Safe.from_string line) with
+    | Yojson.Json_error detail -> Error (Malformed_json detail)
+  in
+  record_of_yojson json
+
+(* The line is written only when [record_of_json_line] reads it back: a line
+   the reader refuses would stop every later [recover_file] of the log. The
+   check reads the encoded string, so a payload that encodes to text the JSON
+   parser refuses is caught too. *)
 let record_to_json_line record =
-  let json = record_to_yojson record in
-  let* (_ : log_record) = record_of_yojson json in
-  Ok (Yojson.Safe.to_string json)
+  let line = Yojson.Safe.to_string (record_to_yojson record) in
+  let* (_ : log_record) = record_of_json_line line in
+  Ok line
 
 let payload_of_records records =
   let* rev_lines =
@@ -245,13 +254,6 @@ let payload_of_records records =
       records
   in
   Ok (String.concat "\n" (List.rev rev_lines) ^ "\n")
-
-let record_of_json_line line =
-  let* json =
-    try Ok (Yojson.Safe.from_string line) with
-    | Yojson.Json_error detail -> Error (Malformed_json detail)
-  in
-  record_of_yojson json
 
 module String_map = Map.Make (String)
 

@@ -1034,8 +1034,59 @@ let test_projection_waits_for_the_mention_transcript () =
   check bool "deferred: the retry still owes a stamped row" false
     (settled
        (Workspace_broadcast.Deferred Workspace_broadcast.Target_state_unavailable));
-  check bool "rejected: the transcript is not the projection's to claim" false
+  (* A rejection is stored as [Mention_rejected] and never redelivered, so
+     waiting on it kept the message out of every window (#53069). *)
+  check bool "rejected: no stamped row will ever be written" true
+    (settled (Workspace_broadcast.Rejected Workspace_broadcast.Target_not_configured));
+  check bool "rejected target identity: no stamped row will ever be written" true
     (settled (Workspace_broadcast.Rejected Workspace_broadcast.Invalid_target))
+;;
+
+(* The first [@name] of a broadcast can be a commit hash, a GitHub login or an
+   external session: nothing a Keeper answers to. The mention is rejected and
+   nobody is woken, but the message is still conversation, and every Keeper's
+   window gets it as if the [@] were not there. Driven through the handler the
+   server installs, because the defect was the handler holding the projection
+   back for a rejection that no retry ever revisits (#53069). *)
+let test_broadcast_naming_no_keeper_reaches_every_keeper () =
+  with_workspace @@ fun config ->
+  let listeners = [ "alpha"; "beta" ] in
+  List.iter (persist_meta config) listeners;
+  let handler =
+    Broadcast_wakeup.deliver_workspace_message
+      ~config
+      ~is_running:(fun _ -> true)
+      ~is_registered_keeper:(fun _ -> false)
+      ~wakeup:(fun keeper -> failf "no Keeper answers to the name, yet %s was woken" keeper)
+      ~registered_keepers:(fun () -> List.map (fun name -> name, name) listeners)
+  in
+  let previous = Workspace_broadcast.For_testing.replace_on_broadcast_mention handler in
+  Fun.protect
+    ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention previous)
+    (fun () ->
+      match
+        Workspace.broadcast
+          ~audience:Workspace_broadcast.Fleet_conversation
+          config
+          ~from_agent:"external-agent"
+          ~content:"@4f2a9c1 main is green again"
+      with
+      | Error error -> fail (Workspace.broadcast_error_to_string error)
+      | Ok receipt ->
+        check (option string) "the name written first is the mention" (Some "4f2a9c1")
+          receipt.mention;
+        check bool "no Keeper answers to the name" true
+          (receipt.mention_delivery
+           = Workspace_broadcast.Rejected Workspace_broadcast.Target_not_configured);
+        List.iter
+          (fun keeper_name ->
+             check int (keeper_name ^ " sees the broadcast") 1
+               (count_delivery_rows ~base_path:config.base_path ~keeper_name
+                  ~request_id:receipt.request_id);
+             check int (keeper_name ^ " gets no queue entry") 0
+               (List.length
+                  (queued_workspace_messages ~base_path:config.base_path ~keeper_name)))
+          listeners)
 ;;
 
 let test_workspace_message_mutation_invalidates_workspace_and_health () =
@@ -1256,6 +1307,8 @@ let () =
             test_hyphenated_names_do_not_collide_on_the_author
         ; test_case "projection waits for the mention transcript" `Quick
             test_projection_waits_for_the_mention_transcript
+        ; test_case "a broadcast naming no Keeper reaches every Keeper" `Quick
+            test_broadcast_naming_no_keeper_reaches_every_keeper
         ; test_case "message mutation invalidates workspace and health" `Quick
             test_workspace_message_mutation_invalidates_workspace_and_health
         ] )

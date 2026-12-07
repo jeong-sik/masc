@@ -91,3 +91,18 @@ val start_global_cleanup_loop : sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> uni
     [sw] must be ended by cancellation (e.g. server shutdown), never by
     drain — a caller that returns normally from [Switch.run] with this
     loop forked will hang until the CI wall-clock cutoff. *)
+
+(** {1 Testing} *)
+
+module For_testing : sig
+  type stored_bucket = { tokens : float; last_update : float }
+  (** The bucket exactly as [check] last wrote it, before any refill.
+      [remaining] never writes, so this record changes only when [check]
+      runs for the key. *)
+
+  val stored_bucket : t -> key:string -> stored_bucket option
+  (** [None] when [key] has no bucket. Reading it does not refill. *)
+
+  val stored_agent_global_bucket : key:string -> stored_bucket option
+  (** [stored_bucket] for the per-agent global limiter. *)
+end

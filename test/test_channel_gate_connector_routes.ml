@@ -588,7 +588,13 @@ let test_keeper_status_http_200_valid_keeper () =
           ["/api/v1/gate/keeper-sandbox-status"; "/api/v1/gate/keeper-kata-name"];
         let quota_key = match Masc.Rate_limit.agent_key_of_token_or_name ~token:pat_token () with
           | Some key -> key | None -> fail "route bearer has no agent quota key" in
-        let quota_before = Masc.Rate_limit.remaining_agent_global ~key:quota_key in
+        (* [remaining] refills with time (agent rate 20/s), so comparing two
+           readings fails when a refill crosses an integer between them. The
+           stored bucket only changes when [check] runs for the key, so equal
+           records mean neither route consumed or even checked the quota. *)
+        let quota_before = match Masc.Rate_limit.For_testing.stored_agent_global_bucket ~key:quota_key with
+          | Some bucket -> bucket
+          | None -> fail "the status route did not charge the bearer's agent bucket" in
         let response = dispatch_gate_route ~sw ~clock state ~headers
             ("/api/v1/gate/keeper-sandbox-status?name=valid_keeper&" ^ binding) in
         let status, sandbox = parse_http_response response in
@@ -617,8 +623,8 @@ let test_keeper_status_http_200_valid_keeper () =
         check string "non-Kata name observation" "not_applicable" (name |> U.member "state" |> U.to_string);
         check bool "non-Kata observation has no Kata selector verdict" true
           (name |> U.member "host_environment_alignment" = `Null);
-        check int "both independent routes preserve the operation bucket" quota_before
-          (Masc.Rate_limit.remaining_agent_global ~key:quota_key);
+        check bool "both independent routes preserve the operation bucket" true
+          (Masc.Rate_limit.For_testing.stored_agent_global_bucket ~key:quota_key = Some quota_before);
         let status_unknown_name, unknown_name_json =
           parse_http_response
             (dispatch_gate_route ~sw ~clock state ~headers

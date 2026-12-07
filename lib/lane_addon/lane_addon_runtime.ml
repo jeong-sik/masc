@@ -2373,7 +2373,14 @@ let with_tool_call_owner ?(abandoned = fun () -> ()) work =
     | Some exn -> raise exn
     | None ->
         match Eio.Fiber.first work (fun () -> raise (Eio.Promise.await cancelled)) with
-        | answer -> answer
+        | answer ->
+            (* A caller on another domain can be gone while the work runs on
+               to its answer without stopping anywhere. That answer has
+               nowhere to go, and the caller's own undo may have looked
+               before there was anything to undo. *)
+            (match Eio.Promise.peek cancelled with
+             | Some exn -> raise_after ~undo:abandoned exn
+             | None -> answer)
         | exception exn -> raise_after ~undo:abandoned exn)
   with Eio.Cancel.Cancelled _ as exn ->
     ignore (Eio.Promise.try_resolve signal_cancelled exn);

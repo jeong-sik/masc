@@ -58,6 +58,9 @@ describe('Relay schema, artifacts, and transport contract', () => {
     expect(schema.getType('GoalStoreUnavailable')).toBeDefined()
     expect(schema.getType('KeeperGroup')).toBeDefined()
     expect(schema.getType('KeeperGroupsSnapshot')).toBeDefined()
+    expect(schema.getType('VerificationRunsSnapshot')).toBeDefined()
+    expect(schema.getType('GoalVerificationRunsSnapshot')).toBeDefined()
+    expect(schema.getType('RuntimeObservablesSnapshot')).toBeDefined()
     expect(schema.getType('Node')).toBeDefined()
 
     const bin = resolve(dashboardRoot, 'node_modules/.bin/relay-compiler')
@@ -369,6 +372,16 @@ describe('Relay schema, artifacts, and transport contract', () => {
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
         fetched.push({ url, method: init?.method ?? 'GET' })
+        if (url.startsWith('/graphql') && url.includes('DashboardGoalVerificationRunsQuery')) {
+          return jsonResponse({
+            data: {
+              goalVerificationRuns: {
+                generatedAt: '2026-12-07T07:00:00Z',
+                rows: [],
+              },
+            },
+          })
+        }
         if (url.startsWith('/graphql')) {
           return jsonResponse({
             data: {
@@ -417,7 +430,6 @@ describe('Relay schema, artifacts, and transport contract', () => {
     expect(gqlCalls).toHaveLength(1)
     expect(gqlCalls[0]?.method).toBe('GET')
     const allowedPrefixes = [
-      '/api/v1/dashboard/goal-verification-runs',
       '/api/v1/goals/confirmation',
       '/api/v1/published-artifacts',
       '/api/v1/verification/requests',

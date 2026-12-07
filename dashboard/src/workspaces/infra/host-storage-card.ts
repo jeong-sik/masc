@@ -9,9 +9,13 @@
 
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { decodeHostStorageObservables, type RuntimeObservablesStoreEntry } from '../../api/host-storage-observables'
+import { graphql } from 'relay-runtime'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
-import { apiGet } from '../../core/transport'
+import { fetchRelayQuery, RelayTransportError } from '../../core/relay-environment'
+import type {
+  HostStorageCardRuntimeObservablesQuery,
+  HostStorageCardRuntimeObservablesQuery$data,
+} from '../../__generated__/HostStorageCardRuntimeObservablesQuery.graphql'
 import {
   classifyDiskPressure,
   decodeDiskObservation,
@@ -28,6 +32,160 @@ export interface HostStorageCardProps {
   readonly hostStorage: Record<string, unknown> | null
   readonly onInspect?: (payload: WorkspaceInspectPayload) => void
   readonly fetchObservables?: boolean
+}
+
+type PartialReason = 'depth_limit' | 'entry_limit' | 'scan_read_failed'
+type UnavailableReason = 'not_a_directory' | 'root_read_failed'
+
+interface StoreObservation {
+  readonly store: string
+  readonly observed_at: number
+}
+
+export type RuntimeObservablesStoreEntry = StoreObservation & (
+  | { readonly status: 'complete'; readonly bytes: number; readonly files: number }
+  | { readonly status: 'partial'; readonly observed_bytes: number; readonly observed_files: number; readonly reasons: readonly PartialReason[] }
+  | { readonly status: 'missing' }
+  | { readonly status: 'unavailable'; readonly reason: UnavailableReason }
+)
+
+const hostStorageCardRuntimeObservablesQuery = graphql`
+  query HostStorageCardRuntimeObservablesQuery {
+    runtimeObservables {
+      stores {
+        store
+        observedAt
+        read {
+          __typename
+          ... on RuntimeStoreComplete {
+            bytes
+            files
+          }
+          ... on RuntimeStorePartial {
+            observedBytes
+            observedFiles
+            reasons
+          }
+          ... on RuntimeStoreMissing {
+            missing
+          }
+          ... on RuntimeStoreUnavailable {
+            reason
+          }
+        }
+      }
+    }
+  }
+`
+
+type RelayStoreObservation =
+  HostStorageCardRuntimeObservablesQuery$data['runtimeObservables']['stores'][number]
+
+function storeDecodeError(message: string): never {
+  throw new RelayTransportError({
+    kind: 'decode',
+    status: 200,
+    code: 'invalid_runtime_observables',
+    message: `Invalid runtime observables response: ${message}`,
+    retryable: false,
+  })
+}
+
+function parseUnsignedByteString(value: string, context: string): number {
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) {
+    storeDecodeError(`${context} must be a non-negative decimal integer string`)
+  }
+  const parsed = Number(value)
+  if (!Number.isSafeInteger(parsed)) {
+    storeDecodeError(`${context} exceeds safe integer range`)
+  }
+  return parsed
+}
+
+function requireNonNegativeCount(value: number, context: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    storeDecodeError(`${context} must be a non-negative integer`)
+  }
+  return value
+}
+
+function mapPartialReason(
+  raw: 'DEPTH_LIMIT' | 'ENTRY_LIMIT' | 'SCAN_READ_FAILED' | '%future added value',
+  context: string,
+): PartialReason {
+  switch (raw) {
+    case 'DEPTH_LIMIT':
+      return 'depth_limit'
+    case 'ENTRY_LIMIT':
+      return 'entry_limit'
+    case 'SCAN_READ_FAILED':
+      return 'scan_read_failed'
+    default:
+      storeDecodeError(`${context} has unknown partial reason ${JSON.stringify(raw)}`)
+  }
+}
+
+function mapUnavailableReason(
+  raw: 'NOT_A_DIRECTORY' | 'ROOT_READ_FAILED' | '%future added value',
+  context: string,
+): UnavailableReason {
+  switch (raw) {
+    case 'NOT_A_DIRECTORY':
+      return 'not_a_directory'
+    case 'ROOT_READ_FAILED':
+      return 'root_read_failed'
+    default:
+      storeDecodeError(`${context} has unknown unavailable reason ${JSON.stringify(raw)}`)
+  }
+}
+
+export function mapRelayRuntimeObservablesStores(
+  stores: readonly RelayStoreObservation[],
+): RuntimeObservablesStoreEntry[] {
+  return stores.map((entry, index) => {
+    const context = `stores[${index}]`
+    if (typeof entry.store !== 'string' || entry.store.length === 0) {
+      storeDecodeError(`${context}.store must be a non-empty string`)
+    }
+    if (typeof entry.observedAt !== 'number' || !Number.isFinite(entry.observedAt)) {
+      storeDecodeError(`${context}.observedAt must be a finite number`)
+    }
+    const base = { store: entry.store, observed_at: entry.observedAt }
+    const read = entry.read
+    switch (read.__typename) {
+      case 'RuntimeStoreComplete':
+        return {
+          ...base,
+          status: 'complete',
+          bytes: parseUnsignedByteString(read.bytes, `${context}.read.bytes`),
+          files: requireNonNegativeCount(read.files, `${context}.read.files`),
+        }
+      case 'RuntimeStorePartial': {
+        if (read.reasons.length === 0) {
+          storeDecodeError(`${context}.read.reasons must be non-empty`)
+        }
+        return {
+          ...base,
+          status: 'partial',
+          observed_bytes: parseUnsignedByteString(read.observedBytes, `${context}.read.observedBytes`),
+          observed_files: requireNonNegativeCount(read.observedFiles, `${context}.read.observedFiles`),
+          reasons: read.reasons.map((reason, reasonIndex) =>
+            mapPartialReason(reason, `${context}.read.reasons[${reasonIndex}]`),
+          ),
+        }
+      }
+      case 'RuntimeStoreMissing':
+        return { ...base, status: 'missing' }
+      case 'RuntimeStoreUnavailable':
+        return {
+          ...base,
+          status: 'unavailable',
+          reason: mapUnavailableReason(read.reason, `${context}.read.reason`),
+        }
+      default:
+        storeDecodeError(`${context}.read has unknown typename ${JSON.stringify(read.__typename)}`)
+    }
+  })
 }
 
 const GIB = 1024 * 1024 * 1024
@@ -130,15 +288,24 @@ export function HostStorageCard(props: HostStorageCardProps) {
     abortRef.current = ctrl
     const startEpoch = currentSessionEpoch()
     setStoresState({ kind: 'loading' })
-    const res = await apiGet<unknown>('/api/v1/dashboard/runtime-observables', { signal: ctrl.signal })
+    const res = await fetchRelayQuery<HostStorageCardRuntimeObservablesQuery>(
+      hostStorageCardRuntimeObservablesQuery,
+      {},
+      { signal: ctrl.signal },
+    )
     if (ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
     if (!res.ok) {
       setStoresState({ kind: 'unavailable', reason: res.error.message })
       return
     }
-    const parsed = decodeHostStorageObservables(res.value)
-    if (!parsed) {
-      setStoresState({ kind: 'unavailable', reason: 'runtime-observables 미보고' })
+    let parsed: RuntimeObservablesStoreEntry[]
+    try {
+      parsed = mapRelayRuntimeObservablesStores(res.value.runtimeObservables.stores)
+    } catch (error) {
+      setStoresState({
+        kind: 'unavailable',
+        reason: error instanceof Error ? error.message : 'runtime-observables 미보고',
+      })
       return
     }
     const sorted = parsed.sort((a, b) => (measuredBytes(b) ?? -1) - (measuredBytes(a) ?? -1))

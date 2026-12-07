@@ -4154,19 +4154,22 @@ describe('workspaces/work', () => {
       if (url === '/api/v1/verification/verdict' && method === 'POST') {
         return jsonResponse({ ok: true })
       }
-      if (url === '/api/v1/dashboard/verification-runs') {
+      if (url.startsWith('/graphql') && url.includes('DashboardVerificationRunsQuery')) {
         return jsonResponse({
-          runs: [{
-            verification_id: 'vr-100',
-            task_id: 'task-goalless-1',
-            producer: 'sangsu',
-            authority_kind: 'verifier',
-            authority_actor: 'verifier-bot',
-            started_at: 1700000000,
-            status: 'running',
-          }],
-          count: 1,
-          generated_at: '2026-12-07T00:00:00Z',
+          data: {
+            verificationRuns: {
+              generatedAt: '2026-12-07T00:00:00Z',
+              runs: [{
+                verificationId: 'vr-100',
+                taskId: 'task-goalless-1',
+                producer: 'sangsu',
+                authorityKind: 'verifier',
+                authorityActor: 'verifier-bot',
+                startedAt: 1700000000,
+                state: { __typename: 'VerificationRunRunning', running: true },
+              }],
+            },
+          },
         })
       }
       if (url.startsWith('/api/v1/keepers/tool-approvals')) return jsonResponse({ pending: [] })
@@ -4242,7 +4245,7 @@ describe('workspaces/work', () => {
     await flushUi(12)
 
     // Evidence + Runs are strictly on-demand (not fetched on mount)
-    expect(calls.some((c) => c.url === '/api/v1/dashboard/verification-runs')).toBe(false)
+    expect(calls.some((c) => c.url.includes('DashboardVerificationRunsQuery'))).toBe(false)
     const runsBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('검증기 실행 기록 조회'))!
     runsBtn.click()
     await flushUi(8)

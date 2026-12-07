@@ -1,15 +1,88 @@
-// MASC Dashboard — completion-authority review registry fetcher + decoder.
+// MASC Dashboard — completion-authority review registry Relay fetcher + mapper.
 //
-// Backend: lib/verification_run_registry.ml
-// Route:   GET /api/v1/dashboard/verification-runs
+// Backend: lib/verification_run_registry.ml -> lib/graphql_api.ml (Query.verificationRuns)
 //
-// Sibling of dashboard-fusion.ts and deliberately shaped the same way. Distinct
-// from the verification *requests* surface: a request is
-// what a Keeper submitted, a run is what the completion authority did with it.
-// Only the registry shows a review that produced no verdict at all.
+// Distinct from the verification *requests* surface: a request is what a Keeper
+// submitted, a run is what the completion authority did with it. Only the
+// registry shows a review that produced no verdict at all.
 
-import { isRecord } from '../components/common/normalize'
-import { get, type AbortableRequestOptions } from './core'
+import { graphql } from 'relay-runtime'
+import { fetchRelayQuery, RelayTransportError } from '../core/relay-environment'
+import type { AbortableRequestOptions } from './core'
+import type {
+  DashboardVerificationRunsQuery,
+  DashboardVerificationRunsQuery$data,
+} from '../__generated__/DashboardVerificationRunsQuery.graphql'
+
+const dashboardVerificationRunsQuery = graphql`
+  query DashboardVerificationRunsQuery {
+    verificationRuns {
+      generatedAt
+      runs {
+        verificationId
+        taskId
+        producer
+        authorityKind
+        authorityActor
+        startedAt
+        state {
+          __typename
+          ... on VerificationRunRunning {
+            running
+          }
+          ... on VerificationRunCompleted {
+            evaluatorRuntime
+            elapsedSeconds
+            tools {
+              toolName
+              inputJson
+              disposition
+              outputExcerpt
+              outputTruncated
+              durationMs
+              finishedAt
+            }
+            outcome {
+              __typename
+              ... on VerificationOutcomeApproved {
+                reason
+              }
+              ... on VerificationOutcomeRejected {
+                reason
+              }
+              ... on VerificationOutcomeInfrastructureUnavailable {
+                stage
+                detail
+              }
+              ... on VerificationOutcomeNotReviewed {
+                gate
+                detail
+              }
+              ... on VerificationOutcomeCommitFailed {
+                detail
+              }
+              ... on VerificationOutcomeExecutionPending {
+                detail
+              }
+              ... on VerificationOutcomeExecutionRepairRequired {
+                detail
+              }
+              ... on VerificationOutcomeRaised {
+                detail
+              }
+              ... on VerificationOutcomeReviewCancelled {
+                detail
+              }
+              ... on VerificationOutcomeSuperseded {
+                authority
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+`
 
 /** How a completion-authority review ended, mirroring the closed backend
     Verification_run_registry.status_label vocabulary. */
@@ -37,20 +110,6 @@ export interface VerificationToolObservation {
   durationMs: number
   finishedAt: number
 }
-
-const BACKEND_STATUSES: readonly string[] = [
-  'running',
-  'approved',
-  'rejected',
-  'infrastructure_unavailable',
-  'not_reviewed',
-  'execution_pending',
-  'execution_repair_required',
-  'commit_failed',
-  'raised',
-  'review_cancelled',
-  'superseded_by',
-]
 
 /** One tracked review from the registry.
 
@@ -83,22 +142,24 @@ export interface DashboardVerificationRunsResponse {
   generatedAt: string
 }
 
-function protocolError(message: string): never {
-  throw new Error(`Invalid verification runs response: ${message}`)
+export interface RelayVerificationToolObservationShape {
+  readonly toolName: string
+  readonly inputJson: string
+  readonly disposition: 'COMPLETED' | 'DEFERRED' | 'FAILED' | '%future added value'
+  readonly outputExcerpt: string
+  readonly outputTruncated: boolean
+  readonly durationMs: number
+  readonly finishedAt: number
 }
 
-function exactFields(
-  value: Record<string, unknown>,
-  required: readonly string[],
-  optional: readonly string[] = [],
-  context: string,
-): void {
-  const expected = new Set([...required, ...optional])
-  const missing = required.filter(field => !(field in value))
-  const unknown = Object.keys(value).filter(field => !expected.has(field))
-  if (missing.length > 0 || unknown.length > 0) {
-    protocolError(`${context} fields mismatch (missing=[${missing.join(',')}], unknown=[${unknown.join(',')}])`)
-  }
+function protocolError(message: string): never {
+  throw new RelayTransportError({
+    kind: 'decode',
+    status: 200,
+    code: 'invalid_verification_runs',
+    message: `Invalid verification runs response: ${message}`,
+    retryable: false,
+  })
 }
 
 function nonEmptyString(value: unknown, context: string): string {
@@ -108,17 +169,6 @@ function nonEmptyString(value: unknown, context: string): string {
   return value
 }
 
-function finiteNumber(value: unknown, context: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    protocolError(`${context} must be a finite number`)
-  }
-  return value
-}
-
-function optionalNonEmptyString(value: unknown, context: string): string | undefined {
-  return value === undefined ? undefined : nonEmptyString(value, context)
-}
-
 function stringValue(value: unknown, context: string): string {
   if (typeof value !== 'string') {
     protocolError(`${context} must be a string`)
@@ -126,163 +176,247 @@ function stringValue(value: unknown, context: string): string {
   return value
 }
 
-function verificationStatus(value: unknown, context: string): VerificationRunStatusLabel {
-  if (typeof value !== 'string' || !BACKEND_STATUSES.includes(value)) {
-    protocolError(`${context} has unknown status ${JSON.stringify(value)}`)
+function finiteNonNegative(value: unknown, context: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    protocolError(`${context} must be a finite non-negative number`)
   }
-  return value as VerificationRunStatusLabel
+  return value
 }
 
-export function parseVerificationToolObservation(
-  raw: unknown,
+function mapToolDisposition(
+  raw: RelayVerificationToolObservationShape['disposition'],
+  context: string,
+): VerificationToolDisposition {
+  switch (raw) {
+    case 'COMPLETED':
+      return 'completed'
+    case 'DEFERRED':
+      return 'deferred'
+    case 'FAILED':
+      return 'failed'
+    default:
+      protocolError(`${context}.disposition has unknown value ${JSON.stringify(raw)}`)
+  }
+}
+
+function mapInfrastructureStage(
+  raw: 'REVIEW_PREPARATION' | 'LOOKUP_SURFACE' | '%future added value',
+  context: string,
+): 'review_preparation' | 'lookup_surface' {
+  switch (raw) {
+    case 'REVIEW_PREPARATION':
+      return 'review_preparation'
+    case 'LOOKUP_SURFACE':
+      return 'lookup_surface'
+    default:
+      protocolError(`${context}.stage has unknown value ${JSON.stringify(raw)}`)
+  }
+}
+
+export function mapRelayVerificationToolObservation(
+  raw: RelayVerificationToolObservationShape,
   context: string,
 ): VerificationToolObservation {
-  if (!isRecord(raw)) protocolError(`${context} must be an object`)
-  exactFields(raw, [
-    'tool_name',
-    'input',
-    'disposition',
-    'output_excerpt',
-    'output_truncated',
-    'duration_ms',
-    'finished_at',
-  ], [], context)
-  if (raw.disposition !== 'completed' && raw.disposition !== 'deferred' && raw.disposition !== 'failed') {
-    protocolError(`${context}.disposition has unknown value ${JSON.stringify(raw.disposition)}`)
+  if (typeof raw.inputJson !== 'string') {
+    protocolError(`${context}.inputJson must be a string`)
   }
-  if (typeof raw.output_truncated !== 'boolean') {
-    protocolError(`${context}.output_truncated must be a boolean`)
+  let input: unknown
+  try {
+    input = JSON.parse(raw.inputJson)
+  } catch {
+    protocolError(`${context}.inputJson is not valid JSON`)
   }
-  const durationMs = finiteNumber(raw.duration_ms, `${context}.duration_ms`)
-  if (durationMs < 0) protocolError(`${context}.duration_ms must be non-negative`)
-  const finishedAt = finiteNumber(raw.finished_at, `${context}.finished_at`)
-  if (finishedAt < 0) protocolError(`${context}.finished_at must be non-negative`)
+  if (typeof raw.outputTruncated !== 'boolean') {
+    protocolError(`${context}.outputTruncated must be a boolean`)
+  }
   return {
-    toolName: nonEmptyString(raw.tool_name, `${context}.tool_name`),
-    input: raw.input,
-    disposition: raw.disposition,
-    outputExcerpt: typeof raw.output_excerpt === 'string'
-      ? raw.output_excerpt
-      : protocolError(`${context}.output_excerpt must be a string`),
-    outputTruncated: raw.output_truncated,
-    durationMs,
-    finishedAt,
+    toolName: nonEmptyString(raw.toolName, `${context}.toolName`),
+    input,
+    disposition: mapToolDisposition(raw.disposition, context),
+    outputExcerpt: stringValue(raw.outputExcerpt, `${context}.outputExcerpt`),
+    outputTruncated: raw.outputTruncated,
+    durationMs: finiteNonNegative(raw.durationMs, `${context}.durationMs`),
+    finishedAt: finiteNonNegative(raw.finishedAt, `${context}.finishedAt`),
   }
 }
 
-const RUN_BASE_FIELDS = [
-  'verification_id',
-  'task_id',
-  'producer',
-  'authority_kind',
-  'authority_actor',
-  'started_at',
-  'status',
-] as const
+type RelayVerificationRun = DashboardVerificationRunsQuery$data['verificationRuns']['runs'][number]
 
-function parseRun(raw: unknown, index: number): VerificationRunRecord {
+function mapRun(raw: RelayVerificationRun, index: number): VerificationRunRecord {
   const context = `runs[${index}]`
-  if (!isRecord(raw)) protocolError(`${context} must be an object`)
-  const status = verificationStatus(raw.status, `${context}.status`)
-  let requiredOutcomeFields: readonly string[] = []
-  let optionalFields: readonly string[] = []
-  switch (status) {
-    case 'running':
-      break
-    case 'approved':
-    case 'rejected':
-      requiredOutcomeFields = ['elapsed_s', 'reason', 'tools']
-      optionalFields = ['evaluator_runtime']
-      break
-    case 'not_reviewed':
-      requiredOutcomeFields = ['elapsed_s', 'gate', 'detail', 'tools']
-      optionalFields = ['evaluator_runtime']
-      break
-    case 'infrastructure_unavailable':
-      requiredOutcomeFields = ['elapsed_s', 'stage', 'detail', 'tools']
-      optionalFields = ['evaluator_runtime']
-      break
-    case 'execution_pending':
-    case 'execution_repair_required':
-    case 'commit_failed':
-    case 'raised':
-    case 'review_cancelled':
-      requiredOutcomeFields = ['elapsed_s', 'detail', 'tools']
-      optionalFields = ['evaluator_runtime']
-      break
-    case 'superseded_by':
-      requiredOutcomeFields = ['elapsed_s', 'authority', 'tools']
-      optionalFields = ['evaluator_runtime']
-      break
-  }
-  exactFields(raw, [...RUN_BASE_FIELDS, ...requiredOutcomeFields], optionalFields, context)
-  const startedAt = finiteNumber(raw.started_at, `${context}.started_at`)
-  if (startedAt < 0) protocolError(`${context}.started_at must be non-negative`)
-  const elapsedSeconds = status === 'running'
-    ? undefined
-    : finiteNumber(raw.elapsed_s, `${context}.elapsed_s`)
-  if (elapsedSeconds != null && elapsedSeconds < 0) {
-    protocolError(`${context}.elapsed_s must be non-negative`)
-  }
-  const tools = status === 'running'
-    ? undefined
-    : Array.isArray(raw.tools)
-      ? raw.tools.map((tool, toolIndex) => parseVerificationToolObservation(tool, `${context}.tools[${toolIndex}]`))
-      : protocolError(`${context}.tools must be an array`)
-  return {
-    verificationId: nonEmptyString(raw.verification_id, `${context}.verification_id`),
-    taskId: nonEmptyString(raw.task_id, `${context}.task_id`),
+  const base = {
+    verificationId: nonEmptyString(raw.verificationId, `${context}.verificationId`),
+    taskId: nonEmptyString(raw.taskId, `${context}.taskId`),
     producer: nonEmptyString(raw.producer, `${context}.producer`),
-    authorityKind: nonEmptyString(raw.authority_kind, `${context}.authority_kind`),
-    authorityActor: nonEmptyString(raw.authority_actor, `${context}.authority_actor`),
-    startedAt,
-    status,
-    elapsedSeconds,
-    evaluatorRuntime: optionalNonEmptyString(raw.evaluator_runtime, `${context}.evaluator_runtime`),
-    cause: status === 'rejected'
-      ? nonEmptyString(raw.reason, `${context}.reason`)
-      : status === 'approved'
-      ? stringValue(raw.reason, `${context}.reason`)
-      : status === 'infrastructure_unavailable' || status === 'not_reviewed'
-        || status === 'execution_pending' || status === 'execution_repair_required'
-        || status === 'commit_failed' || status === 'raised' || status === 'review_cancelled'
-        ? nonEmptyString(raw.detail, `${context}.detail`)
-        : status === 'superseded_by'
-        ? nonEmptyString(raw.authority, `${context}.authority`)
-        : undefined,
-    gate: status === 'not_reviewed'
-      ? nonEmptyString(raw.gate, `${context}.gate`)
-      : undefined,
-    infrastructureStage: status === 'infrastructure_unavailable'
-      ? raw.stage === 'review_preparation' || raw.stage === 'lookup_surface'
-        ? raw.stage
-        : protocolError(`${context}.stage has unknown value ${JSON.stringify(raw.stage)}`)
-      : undefined,
-    tools,
+    authorityKind: nonEmptyString(raw.authorityKind, `${context}.authorityKind`),
+    authorityActor: nonEmptyString(raw.authorityActor, `${context}.authorityActor`),
+    startedAt: finiteNonNegative(raw.startedAt, `${context}.startedAt`),
+  }
+  const state = raw.state
+  switch (state.__typename) {
+    case 'VerificationRunRunning':
+      return {
+        ...base,
+        status: 'running',
+        elapsedSeconds: undefined,
+        evaluatorRuntime: undefined,
+        cause: undefined,
+        gate: undefined,
+        infrastructureStage: undefined,
+        tools: undefined,
+      }
+    case 'VerificationRunCompleted': {
+      const elapsedSeconds = finiteNonNegative(state.elapsedSeconds, `${context}.state.elapsedSeconds`)
+      const evaluatorRuntime =
+        state.evaluatorRuntime == null
+          ? undefined
+          : nonEmptyString(state.evaluatorRuntime, `${context}.state.evaluatorRuntime`)
+      const tools = state.tools.map((tool, toolIndex) =>
+        mapRelayVerificationToolObservation(tool, `${context}.state.tools[${toolIndex}]`),
+      )
+      const outcome = state.outcome
+      switch (outcome.__typename) {
+        case 'VerificationOutcomeApproved':
+          return {
+            ...base,
+            status: 'approved',
+            elapsedSeconds,
+            evaluatorRuntime,
+            cause: stringValue(outcome.reason, `${context}.state.outcome.reason`),
+            gate: undefined,
+            infrastructureStage: undefined,
+            tools,
+          }
+        case 'VerificationOutcomeRejected':
+          return {
+            ...base,
+            status: 'rejected',
+            elapsedSeconds,
+            evaluatorRuntime,
+            cause: nonEmptyString(outcome.reason, `${context}.state.outcome.reason`),
+            gate: undefined,
+            infrastructureStage: undefined,
+            tools,
+          }
+        case 'VerificationOutcomeInfrastructureUnavailable':
+          return {
+            ...base,
+            status: 'infrastructure_unavailable',
+            elapsedSeconds,
+            evaluatorRuntime,
+            cause: nonEmptyString(outcome.detail, `${context}.state.outcome.detail`),
+            gate: undefined,
+            infrastructureStage: mapInfrastructureStage(outcome.stage, `${context}.state.outcome`),
+            tools,
+          }
+        case 'VerificationOutcomeNotReviewed':
+          return {
+            ...base,
+            status: 'not_reviewed',
+            elapsedSeconds,
+            evaluatorRuntime,
+            cause: nonEmptyString(outcome.detail, `${context}.state.outcome.detail`),
+            gate: nonEmptyString(outcome.gate, `${context}.state.outcome.gate`),
+            infrastructureStage: undefined,
+            tools,
+          }
+        case 'VerificationOutcomeCommitFailed':
+          return {
+            ...base,
+            status: 'commit_failed',
+            elapsedSeconds,
+            evaluatorRuntime,
+            cause: nonEmptyString(outcome.detail, `${context}.state.outcome.detail`),
+            gate: undefined,
+            infrastructureStage: undefined,
+            tools,
+          }
+        case 'VerificationOutcomeExecutionPending':
+          return {
+            ...base,
+            status: 'execution_pending',
+            elapsedSeconds,
+            evaluatorRuntime,
+            cause: nonEmptyString(outcome.detail, `${context}.state.outcome.detail`),
+            gate: undefined,
+            infrastructureStage: undefined,
+            tools,
+          }
+        case 'VerificationOutcomeExecutionRepairRequired':
+          return {
+            ...base,
+            status: 'execution_repair_required',
+            elapsedSeconds,
+            evaluatorRuntime,
+            cause: nonEmptyString(outcome.detail, `${context}.state.outcome.detail`),
+            gate: undefined,
+            infrastructureStage: undefined,
+            tools,
+          }
+        case 'VerificationOutcomeRaised':
+          return {
+            ...base,
+            status: 'raised',
+            elapsedSeconds,
+            evaluatorRuntime,
+            cause: nonEmptyString(outcome.detail, `${context}.state.outcome.detail`),
+            gate: undefined,
+            infrastructureStage: undefined,
+            tools,
+          }
+        case 'VerificationOutcomeReviewCancelled':
+          return {
+            ...base,
+            status: 'review_cancelled',
+            elapsedSeconds,
+            evaluatorRuntime,
+            cause: nonEmptyString(outcome.detail, `${context}.state.outcome.detail`),
+            gate: undefined,
+            infrastructureStage: undefined,
+            tools,
+          }
+        case 'VerificationOutcomeSuperseded':
+          return {
+            ...base,
+            status: 'superseded_by',
+            elapsedSeconds,
+            evaluatorRuntime,
+            cause: nonEmptyString(outcome.authority, `${context}.state.outcome.authority`),
+            gate: undefined,
+            infrastructureStage: undefined,
+            tools,
+          }
+        default:
+          protocolError(`${context}.state.outcome has unknown typename ${JSON.stringify(outcome.__typename)}`)
+      }
+    }
+    default:
+      protocolError(`${context}.state has unknown typename ${JSON.stringify(state.__typename)}`)
   }
 }
 
-export function parseVerificationRunsResponse(raw: unknown): DashboardVerificationRunsResponse {
-  if (!isRecord(raw)) protocolError('root must be an object')
-  exactFields(raw, ['runs', 'count', 'generated_at'], [], 'root')
-  if (!Array.isArray(raw.runs)) protocolError('root.runs must be an array')
-  if (!Number.isSafeInteger(raw.count) || (raw.count as number) < 0) {
-    protocolError('root.count must be a non-negative safe integer')
-  }
-  const runs = raw.runs.map(parseRun)
-  if (raw.count !== runs.length) {
-    protocolError(`root.count=${String(raw.count)} does not match runs.length=${runs.length}`)
-  }
+export function mapRelayVerificationRunsResponse(
+  data: DashboardVerificationRunsQuery$data,
+): DashboardVerificationRunsResponse {
+  const snapshot = data.verificationRuns
+  const runs = snapshot.runs.map(mapRun)
   return {
     runs,
-    count: raw.count as number,
-    generatedAt: nonEmptyString(raw.generated_at, 'root.generated_at'),
+    count: runs.length,
+    generatedAt: nonEmptyString(snapshot.generatedAt, 'verificationRuns.generatedAt'),
   }
 }
 
 export async function fetchVerificationRuns(
   opts?: AbortableRequestOptions,
 ): Promise<DashboardVerificationRunsResponse> {
-  const raw = await get<unknown>('/api/v1/dashboard/verification-runs', { signal: opts?.signal })
-  return parseVerificationRunsResponse(raw)
+  const res = await fetchRelayQuery<DashboardVerificationRunsQuery>(
+    dashboardVerificationRunsQuery,
+    {},
+    opts?.signal ? { signal: opts.signal } : {},
+  )
+  if (!res.ok) {
+    throw new RelayTransportError(res.error)
+  }
+  return mapRelayVerificationRunsResponse(res.value)
 }

@@ -61,17 +61,16 @@ val serve_playground_asset :
   string -> Httpun.Request.t -> Http_reqd.t -> unit
 (** Serves a GraphQL Playground static asset by name. *)
 
-val handle_graphql : Httpun.Request.t -> Http_reqd.t -> unit
-(** Dispatches [GET /graphql] (Playground HTML) and
-    [POST /graphql] (query execution) to their
-    respective internal handlers. *)
+val handle_graphql :
+  Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
+(** Dispatches [GET /graphql] (read query execution with weak ETag / 304 when
+    [?query=...] is present, or Playground HTML otherwise) and
+    [POST /graphql] (query execution) under {!Server_route.Ready_read_signed_in}. *)
 
-val handle_post_graphql : Httpun.Request.t -> Http_reqd.t -> unit
-(** Handles [POST /graphql] body — invokes the GraphQL
-    schema, threads {!get_server_state_result} for
-    request context, and surfaces 503 with
-    {!server_state_error_json} when the runtime state
-    has not been wired yet. *)
+val handle_post_graphql :
+  Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
+(** Handles [POST /graphql] body — captures the authenticated caller before
+    reading the body asynchronously and invokes {!Graphql_api.handle_request}. *)
 
 (** {1 Asset / file utilities} *)
 

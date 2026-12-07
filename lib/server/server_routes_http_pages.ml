@@ -545,34 +545,105 @@ let server_state_error_json message =
 
 (* The nonce lets the playground's boot script run, so
    it comes from the CSPRNG draw every server page uses ({!Csp_nonce}). *)
-let handle_get_graphql _request reqd =
+let handle_get_graphql_playground _request reqd =
   let nonce = Csp_nonce.draw () in
   let headers = Csp_nonce.html_headers ~policy:(graphql_csp_header nonce) in
   let body = graphql_playground_html ~nonce in
   Http.Response.html ~headers body reqd
 
-let handle_post_graphql request reqd =
+let current_graphql_caller () =
+  Server_auth_context.current ()
+  |> Option.map (fun (ctx : Server_auth_context.caller_context) -> ctx.caller)
+
+let graphql_response_has_errors body =
+  match Safe_ops.parse_json_safe ~context:"graphql_response" body with
+  | Ok (`Assoc fields) ->
+      (match List.assoc_opt "errors" fields with
+       | Some (`List (_ :: _)) -> true
+       | Some (`List []) | Some _ | None -> false)
+  | Ok _ | Error _ -> true
+
+let respond_graphql_no_store request reqd status body =
+  let headers =
+    Httpun.Headers.of_list
+      (("content-length", string_of_int (String.length body))
+       :: ("cache-control", "no-store")
+       :: graphql_headers request)
+  in
+  let http_response = Httpun.Response.create ~headers status in
+  Http_reqd.respond_with_string reqd http_response body
+
+let handle_get_graphql state request reqd =
+  match Server_utils.query_param request "query" with
+  | None -> handle_get_graphql_playground request reqd
+  | Some query ->
+      let caller = current_graphql_caller () in
+      let operation_name =
+        match Server_utils.query_param request "operationName" with
+        | None | Some "" -> None
+        | Some name -> Some name
+      in
+      let variables_res =
+        match Server_utils.query_param request "variables" with
+        | None | Some "" -> Ok None
+        | Some raw ->
+            (match Safe_ops.parse_json_safe ~context:"graphql_variables" raw with
+             | Error msg -> Error msg
+             | Ok (`Assoc _ as obj) -> Ok (Some obj)
+             | Ok `Null -> Ok None
+             | Ok _ -> Error "variables must be a JSON object")
+      in
+      (match variables_res with
+       | Error msg ->
+           let body =
+             Yojson.Basic.to_string
+               (`Assoc
+                  [ ("errors", `List [ `Assoc [ ("message", `String msg) ] ]) ])
+           in
+           respond_graphql_no_store request reqd `Bad_request body
+       | Ok variables_json ->
+           let response =
+             Graphql_api.handle_query
+               ~config:(Mcp_server.workspace_config state)
+               ?caller
+               ~allow_mutations:false
+               ?variables_json
+               ?operation_name
+               ~query
+               ()
+           in
+           (match response.status with
+            | `Bad_request ->
+                respond_graphql_no_store request reqd `Bad_request response.body
+            | `OK ->
+                if graphql_response_has_errors response.body then
+                  respond_graphql_no_store request reqd `OK response.body
+                else
+                  let prepared =
+                    Server_cached_read_http.prepare_json_string response.body
+                  in
+                  Server_cached_read_http.respond_prepared
+                    ~extra_headers:(admitted_cors_headers request)
+                    ~request reqd prepared))
+
+let handle_post_graphql state request reqd =
   let cors = graphql_headers request in
+  let caller = current_graphql_caller () in
+  let config = Mcp_server.workspace_config state in
   Http.Request.read_body_async reqd (fun body_str ->
-    match get_server_state_result () with
-    | Error message ->
-        respond_json_with_cors
-          ~status:(not_initialized_status :> Httpun.Status.t)
-          request reqd (server_state_error_json message)
-    | Ok state ->
-        let response = Graphql_api.handle_request ~config:(Mcp_server.workspace_config state) body_str in
-        let status = http_status_of_graphql response.status in
-        let headers = Httpun.Headers.of_list (
-          ("content-length", string_of_int (String.length response.body))
-          :: cors
-        ) in
-        let http_response = Httpun.Response.create ~headers status in
-        Http_reqd.respond_with_string reqd http_response response.body
+    let response = Graphql_api.handle_request ~config ?caller body_str in
+    let status = http_status_of_graphql response.status in
+    let headers = Httpun.Headers.of_list (
+      ("content-length", string_of_int (String.length response.body))
+      :: cors
+    ) in
+    let http_response = Httpun.Response.create ~headers status in
+    Http_reqd.respond_with_string reqd http_response response.body
   )
 
-let handle_graphql request reqd =
+let handle_graphql state request reqd =
   match Http.Request.method_ request with
-  | `GET | `HEAD -> handle_get_graphql request reqd
-  | `POST -> handle_post_graphql request reqd
+  | `GET | `HEAD -> handle_get_graphql state request reqd
+  | `POST -> handle_post_graphql state request reqd
   | `PUT | `DELETE | `CONNECT | `OPTIONS | `TRACE | `Other _ ->
     Http.Response.method_not_allowed ~allow:[ `GET; `HEAD; `POST ] reqd

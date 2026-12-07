@@ -22,6 +22,7 @@ source "${SCRIPT_DIR}/../lib/test_framework.sh"
 BASE_URL="${MCP_URL%/mcp}"
 GRAPHQL_URL="${BASE_URL}/graphql"
 QUERY='{"query":"{ __typename }"}'
+GET_QUERY_URL="${GRAPHQL_URL}?query=%7B__typename%7D"
 CURL_COMMAND="$(mcp_curl_command)"
 
 if ! grep -qi 'HTTP2' <<<"$(curl --version)"; then
@@ -30,9 +31,8 @@ if ! grep -qi 'HTTP2' <<<"$(curl --version)"; then
 fi
 
 # Issues exactly one unauthenticated POST on the named transport and echoes
-# "<http_code> <body>". Each transport is probed once: re-probing to compare
-# statuses would double the request count and let a rate limiter answer a later
-# probe instead of the auth gate.
+# the HTTP status code. Kept self-contained because
+# scripts/tests/test_coding_eval_boundary.py extracts `unauthenticated_post()`.
 unauthenticated_post() {
   local transport="$1"
   local body_file="$2"
@@ -62,36 +62,84 @@ unauthenticated_post() {
   exit 1
 }
 
-H1_BODY="$(mcp_mktemp_file "masc-graphql-parity-h1" ".json")"
-H2_BODY="$(mcp_mktemp_file "masc-graphql-parity-h2" ".json")"
-
-echo "[1/3] HTTP/1.1 answers an unauthenticated POST /graphql"
-H1_STATUS="$(unauthenticated_post h1 "$H1_BODY")"
-echo "  h1 status=${H1_STATUS}"
-
-echo "[2/3] HTTP/2 answers an unauthenticated POST /graphql"
-H2_STATUS="$(unauthenticated_post h2 "$H2_BODY")"
-echo "  h2 status=${H2_STATUS}"
-
-echo "[3/3] neither transport executes the query, and both answer alike"
-for probe in "h1 ${H1_STATUS} ${H1_BODY}" "h2 ${H2_STATUS} ${H2_BODY}"; do
-  read -r transport status body_file <<<"$probe"
-  # 2xx means the query ran for a caller that presented no credential.
-  if [[ "$status" == 2* ]]; then
-    mcp_fail_with_context \
-      "unauthenticated POST /graphql was accepted over ${transport}" \
-      "$(jq -cn --arg transport "$transport" --arg status "$status" \
-        --arg body "$(head -c 400 "$body_file")" \
-        '{transport:$transport,status:$status,body:$body}')"
+unauthenticated_get() {
+  local transport="$1"
+  local body_file="$2"
+  local -a curl_args=( --http1.1 )
+  if [[ "$transport" == "h2" ]]; then
+    curl_args=( --http2-prior-knowledge )
   fi
-done
+  local status attempt
+  for attempt in 1 2; do
+    if status="$("$CURL_COMMAND" -s -o "$body_file" -w '%{http_code}' \
+        --max-time "${CURL_TIMEOUT_SEC:-25}" "${curl_args[@]}" \
+        -X GET "$GET_QUERY_URL")"; then
+      echo "$status"
+      return 0
+    fi
+    if [[ "$attempt" == 1 ]]; then
+      echo "  note: GET /graphql over ${transport} failed to connect; retrying once" >&2
+      sleep 1
+    fi
+  done
+  echo "FAIL: GET /graphql over ${transport} did not complete (curl error, 2 attempts)" >&2
+  exit 1
+}
 
-# Parity, not merely "both non-2xx": a transport that 404s while the other 401s
-# would clear the loop above while proving nothing about the gate.
-if [[ "$H1_STATUS" != "$H2_STATUS" ]]; then
-  mcp_fail_with_context \
-    "POST /graphql answered unauthenticated callers differently per transport" \
-    "$(jq -cn --arg h1 "$H1_STATUS" --arg h2 "$H2_STATUS" '{h1:$h1,h2:$h2}')"
-fi
+check_method_parity() {
+  local method="$1"
+  local h1_body="$2"
+  local h2_body="$3"
+  local h1_status h2_status transport status body_file
 
-echo "PASS: graphql transport auth parity (h1=${H1_STATUS} h2=${H2_STATUS})"
+  echo "  HTTP/1.1 unauthenticated ${method} /graphql"
+  if [[ "$method" == "GET" ]]; then
+    h1_status="$(unauthenticated_get h1 "$h1_body")"
+  else
+    h1_status="$(unauthenticated_post h1 "$h1_body")"
+  fi
+  echo "    h1 status=${h1_status}"
+
+  echo "  HTTP/2 unauthenticated ${method} /graphql"
+  if [[ "$method" == "GET" ]]; then
+    h2_status="$(unauthenticated_get h2 "$h2_body")"
+  else
+    h2_status="$(unauthenticated_post h2 "$h2_body")"
+  fi
+  echo "    h2 status=${h2_status}"
+
+  for probe in "h1 ${h1_status} ${h1_body}" "h2 ${h2_status} ${h2_body}"; do
+    read -r transport status body_file <<<"$probe"
+    # 2xx means the query ran for a caller that presented no credential.
+    if [[ "$status" == 2* ]]; then
+      mcp_fail_with_context \
+        "unauthenticated ${method} /graphql was accepted over ${transport}" \
+        "$(jq -cn --arg method "$method" --arg transport "$transport" --arg status "$status" \
+          --arg body "$(head -c 400 "$body_file")" \
+          '{method:$method,transport:$transport,status:$status,body:$body}')"
+    fi
+  done
+
+  # Parity, not merely "both non-2xx": a transport that 404s while the other 401s
+  # would clear the loop above while proving nothing about the gate.
+  if [[ "$h1_status" != "$h2_status" ]]; then
+    mcp_fail_with_context \
+      "${method} /graphql answered unauthenticated callers differently per transport" \
+      "$(jq -cn --arg method "$method" --arg h1 "$h1_status" --arg h2 "$h2_status" '{method:$method,h1:$h1,h2:$h2}')"
+  fi
+
+  echo "  parity ok (${method}: h1=${h1_status} h2=${h2_status})"
+}
+
+H1_POST_BODY="$(mcp_mktemp_file "masc-graphql-parity-post-h1" ".json")"
+H2_POST_BODY="$(mcp_mktemp_file "masc-graphql-parity-post-h2" ".json")"
+H1_GET_BODY="$(mcp_mktemp_file "masc-graphql-parity-get-h1" ".json")"
+H2_GET_BODY="$(mcp_mktemp_file "masc-graphql-parity-get-h2" ".json")"
+
+echo "[1/2] POST /graphql transport auth parity"
+check_method_parity POST "$H1_POST_BODY" "$H2_POST_BODY"
+
+echo "[2/2] GET /graphql?query=... transport auth parity"
+check_method_parity GET "$H1_GET_BODY" "$H2_GET_BODY"
+
+echo "PASS: graphql transport auth parity (POST and GET)"

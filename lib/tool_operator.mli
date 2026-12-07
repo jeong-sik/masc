@@ -13,7 +13,6 @@ type 'a context = {
 type tool_result = Tool_result.result
 
 val dispatch :
-  ?judged_keeper:Keeper_id.Keeper_name.t ->
   ?keeper_caller:Keeper_access.caller ->
   float Eio.Time.clock_ty context ->
   name:string ->
@@ -24,6 +23,6 @@ val remote_schemas : unit -> Masc_domain.tool_schema list
 val remote_tool_names : unit -> string list
 
 val register_operator_tools :
-  dispatch:(?judged_keeper:Keeper_id.Keeper_name.t -> ?keeper_caller:Keeper_access.caller -> float Eio.Time.clock_ty context -> name:string -> args:Yojson.Safe.t -> Tool_result.result option) ->
+  dispatch:(?keeper_caller:Keeper_access.caller -> float Eio.Time.clock_ty context -> name:string -> args:Yojson.Safe.t -> Tool_result.result option) ->
   remote_schemas:Masc_domain.tool_schema list ->
   unit

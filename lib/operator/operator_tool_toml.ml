@@ -37,7 +37,6 @@ let dual_of_name name =
 let snapshot = dual_of_name "masc_operator_snapshot"
 let digest = dual_of_name "masc_operator_digest"
 let action = dual_of_name "masc_operator_action"
-let quarantine_requeue = schema_of_name "masc_operator_board_attention_quarantine_requeue"
 let task_recovery_resolve = schema_of_name "masc_operator_task_recovery_resolve"
 let confirm = schema_of_name "masc_operator_confirm"
 let judgment_write = schema_of_name "masc_operator_judgment_write"

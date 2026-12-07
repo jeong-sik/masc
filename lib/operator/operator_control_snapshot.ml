@@ -706,9 +706,6 @@ let snapshot_read
       then Keeper_meta_store.keeper_names_result config
       else Ok []
     in
-    (* The quarantine inventory reads per named Keeper. With no list it has
-       no name to read; the listing failure is reported once, in the
-       [keepers] section. *)
     let keeper_names = Result.value keeper_names_listing ~default:[] in
     let profile_snapshot, (persistent_keeper_names, persistent_unread) =
       if initialized && include_keepers
@@ -723,32 +720,6 @@ let snapshot_read
     completeness := Dashboard_projection_read.combine_completeness !completeness
       (Dashboard_projection_read.keeper_completeness
         ~listing:Keeper_snapshot_unread.Listed ~unread:persistent_unread);
-  let board_attention_quarantines =
-    timed "board_attention_quarantines" (fun () ->
-      if initialized && include_keepers
-      then
-        let read_inventory () =
-             Keeper_board_attention_quarantine_command.inventory
-               ~base_path:config.base_path
-               ~keeper_names in
-        (match read_policy with
-         | Dashboard_projection_read.Current ->
-             let inventory = read_inventory () in
-             List.iter (fun (error : Keeper_board_attention_quarantine_command.inventory_error) ->
-               let detail = match error.kind with
-                 | Inventory_candidate_ledger_unavailable -> "candidate ledger unavailable"
-                 | Inventory_partition_ledger_unavailable -> "partition ledger unavailable" in
-               completeness := Dashboard_projection_read.combine_completeness !completeness
-                 (Partial (Printf.sprintf "Keeper %s quarantine inventory: %s" error.keeper_name detail)))
-               inventory.errors;
-             Keeper_board_attention_quarantine_command.inventory_to_json inventory
-         | Reuse ->
-             let cache_key = "operator:board-quarantines:" ^ config.base_path in
-             Dashboard_cache.get_or_compute cache_key ~ttl:10.0
-               (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-                 Keeper_board_attention_quarantine_command.inventory_to_json (read_inventory ()))))
-      else `Assoc [ "count", `Int 0; "items", `List []; "errors", `List [] ])
-  in
   let workspace = workspace_observation config in
   completeness := Dashboard_projection_read.combine_completeness !completeness workspace.completeness;
   let result =
@@ -759,7 +730,6 @@ let snapshot_read
          ; "authoritative_judgment_available", `Bool false
          ; "inference_inflight", Inference_inflight_observation.snapshot_json ()
          ; "workspace", workspace.json
-         ; "board_attention_quarantines", board_attention_quarantines
          ]
          @ (let empty_section = `Assoc [ "count", `Int 0; "items", `List [] ] in
             let keepers_observation =

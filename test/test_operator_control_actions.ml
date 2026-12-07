@@ -487,35 +487,6 @@ let test_operator_task_recovery_tool_is_strict_and_executes_exact_cas () =
   Alcotest.(check string) "task recovered to todo" "todo"
     (Masc_domain.task_status_to_string task.task_status)
 
-let test_quarantine_tool_rejects_retired_schema_field () =
-  let module Command = Keeper_board_attention_quarantine_command in
-  let command extra_fields =
-    `Assoc
-      ([ "keeper_name", `String "keeper-a"
-       ; "partition_id", `String "partition-a"
-       ; "candidate_id", `String "candidate-a"
-       ; "expected_quarantine_id", `String "quarantine-a"
-       ; "decision", `String "acknowledge_and_requeue"
-       ]
-       @ extra_fields)
-  in
-  (match Command.parse_tool_command ~requested_by:"operator-test" (command []) with
-   | Ok _ -> ()
-   | Error error -> Alcotest.fail (Command.input_error_to_string error));
-  match
-    Command.parse_tool_command
-      ~requested_by:"operator-test"
-      (command
-         [ ( "schema"
-           , `String "keeper.board_attention.quarantine.recovery.command.v1" ) ])
-  with
-  | Error (Command.Unsupported_fields [ "schema" ]) -> ()
-  | Error error ->
-    Alcotest.failf
-      "retired schema field returned the wrong error: %s"
-      (Command.input_error_to_string error)
-  | Ok _ -> Alcotest.fail "retired schema field was accepted"
-
 (* review_queue / deferred_queue / review_summary fields were emitted for
    a retired dashboard surface; the producers (split_review_items,
    *_review_item) were also removed. Review decisions still reach the UI
@@ -606,10 +577,6 @@ let () =
             "task recovery tool is strict and exact"
             `Quick
             test_operator_task_recovery_tool_is_strict_and_executes_exact_cas
-        ; Alcotest.test_case
-            "quarantine tool rejects retired schema field"
-            `Quick
-            test_quarantine_tool_rejects_retired_schema_field
         ] )
     ; ( "confirmation"
       , [ Alcotest.test_case

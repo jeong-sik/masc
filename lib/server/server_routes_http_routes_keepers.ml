@@ -471,22 +471,6 @@ let add_routes ~sw ~clock router =
            request reqd
        | None ->
        match Keeper_api.classify_keeper_post_route path with
-       | Keeper_api.Keeper_post_board_attention_quarantine_recovery
-           { keeper_name; partition_id } ->
-           Server_auth_gate_wrappers.with_keeper_subpath_auth
-             ~scope:Server_auth_context.Operator_admin
-             ~keeper:keeper_name
-             (fun state agent_name req reqd ->
-               Http.Request.read_body_async reqd (fun body_str ->
-                 Keeper_api.handle_keeper_board_attention_quarantine_recovery_post
-                   state
-                   agent_name
-                   req
-                   reqd
-                   ~keeper_name
-                   ~raw_partition_id:partition_id
-                   body_str))
-             request reqd
        | Keeper_api.Keeper_post_config ->
            with_subpath_keeper_or_admin
              ~scope:Server_auth_context.Operator_admin

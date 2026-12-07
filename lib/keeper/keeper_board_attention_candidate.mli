@@ -223,8 +223,8 @@ exception Candidate_unavailable of string
    read and write the ledger's shape beside the operations that own it. The
    functions stay; only the interface stops advertising them.
    The [quarantine_failure_category] pair is the exception and is kept:
-   [Keeper_board_attention_quarantine_command] renders the category into the
-   operator inventory and reads it back from that inventory for the TUI. *)
+   [Keeper_board_attention_partition_wire] writes the category into a restored
+   Blocked row and reads it back, and the worker names it in its log. *)
 
 val judgment_to_yojson : judgment -> Yojson.Safe.t
 val judgment_of_yojson : Yojson.Safe.t -> (judgment, string) result

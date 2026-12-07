@@ -1860,7 +1860,7 @@ let test_handle_request_initialize_operator_profile () =
               | _ -> ""
             in
             Alcotest.(check bool) "mentions operator profile" true
-              (String_util.contains_substring instructions "six operator tools");
+              (String_util.contains_substring instructions "five operator tools");
             Alcotest.(check bool) "does not mention surface audit" false
               (String_util.contains_substring instructions "surface audit");
             Alcotest.(check bool) "mentions confirm workflow" true
@@ -1901,7 +1901,6 @@ let test_handle_request_tools_list_operator_profile () =
                  Alcotest.(check (list string)) "operator-only tools"
                    [
                      "masc_operator_action";
-                     "masc_operator_board_attention_quarantine_requeue";
                      "masc_operator_confirm";
                      "masc_operator_digest";
                      "masc_operator_snapshot";

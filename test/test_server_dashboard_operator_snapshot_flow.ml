@@ -269,82 +269,6 @@ let test_actual_default_request_wins_held_source_and_is_published () =
     Eio.Fiber.yield ();
     check bool "settled request handoff leaves no healthy timer" false (Eio_mock.Clock.try_advance mock_clock))
 
-(* Production workers space change-driven reads by their declared interval.
-   A second change inside that spacing is read when the worker's clock passes
-   it; the first try waits for the worker to take the change. *)
-let pass_change_read_spacing ~env clock =
-  let rec go tries =
-    Eio.Fiber.yield ();
-    if not (Eio_mock.Clock.try_advance clock) then
-      if tries = 0 then fail "a change inside the spacing left no owed read"
-      else (
-        Eio.Time.sleep (Eio.Stdenv.clock env) 0.005;
-        go (tries - 1))
-  in
-  go 400
-;;
-
-let test_actual_board_attention_commit_updates_quarantine_without_get () =
-  with_runtime (fun ~env ~sw ~clock ~mock_clock ~state ~scope ->
-    let module Candidate = Keeper_board_attention_candidate in
-    let meta = match Masc_test_deps.meta_of_json_fixture (`Assoc [
-        "name", `String "snapshot-ledger-keeper"; "trace_id", `String "snapshot-ledger-trace";
-        "total_turns", `Int 1; "activation_mode", `String "autonomous"]) with
-      | Ok meta -> {meta with paused = true} | Error detail -> fail detail in
-    (match Keeper_meta_store.replace_snapshot scope.config meta with
-     | Ok () -> () | Error detail -> fail detail);
-    let signal : Board_dispatch.board_signal = {
-      kind = Board_dispatch.Board_post_created; post_id = "snapshot-ledger-post";
-      author = "snapshot-ledger-author"; title = "Snapshot source fixture";
-      content = "Durable source only"; hearth = None; updated_at = Some 42.0} in
-    let candidate : Candidate.candidate = {
-      candidate_id = Candidate.candidate_id_of_signal ~keeper_name:meta.name signal;
-      keeper_name = meta.name; signal; audience = Board.Discoverable;
-      keeper_context = `Assoc ["lane_keeper_name", `String meta.name;
-        "board_interests", `List [`String "runtime"]];
-      recorded_at = 1.0; status = Pending {last_delivery_failure = None}} in
-    (match Candidate.record ~base_path:scope.config.base_path candidate with
-     | Recorded _ -> () | Duplicate _ -> fail "isolated ledger already had the candidate"
-     | Record_error detail -> fail detail);
-    let cold = read ~state ~sw ~clock "" in
-    let frames = frames ~sw ~scope "actual-snapshot-ledger-input" in
-    Worker.start_operator_snapshot_refresh_loop ~state ~sw ~clock ~mono_clock:(Eio.Stdenv.mono_clock env);
-    let initial = frame_after frames cold ready in
-    let inventory payload = Yojson.Safe.Util.(payload |> member "board_attention_quarantines") in
-    check int "initial source read has no quarantine" 0
-      Yojson.Safe.Util.(inventory initial |> member "count" |> to_int);
-    let foreign_base = Filename.concat scope.config.base_path "foreign-attention-owner" in
-    (match Candidate.record ~base_path:foreign_base candidate with
-     | Recorded _ -> () | Duplicate _ -> fail "isolated foreign ledger had the candidate"
-     | Record_error detail -> fail detail);
-    let owner = Owner.owner_for_scope ~state scope in
-    check bool "foreign ledger attempts do not owe this workspace a read" true
-      (Owner.publication_is_current owner (Owner.publication owner));
-    let quarantined = match Candidate.quarantine ~base_path:scope.config.base_path ~candidate
-        ~partition_id:"snapshot-ledger-partition"
-        ~partition_generation:Keeper_board_attention_partition_generation.initial
-        ~failure_category:Unexpected_worker_failure ~attempt_provenance:None ~quarantined_at:3.0 with
-      | Ok candidate -> candidate | Error detail -> fail detail in
-    let quarantine_id = match quarantined.status with
-      | Quarantine state -> state.quarantine.quarantine_id
-      | Pending _ | Judged _ | Consumed _ -> fail "actual quarantine commit lost its state" in
-    (* No Board broadcast, phase transition, later input, GET or clock advance:
-       the exact Candidate mutation must alone wake the actual source reader. *)
-    let changed = frame_after frames initial (fun payload -> ready payload
-      && Yojson.Safe.Util.(inventory payload |> member "count" |> to_int) = 1) in
-    check string "canonical source carries the committed quarantine incarnation" quarantine_id
-      Yojson.Safe.Util.(inventory changed |> member "items" |> to_list |> List.hd
-        |> member "quarantine_id" |> to_string);
-    (match Candidate.purge ~base_path:scope.config.base_path ~keeper_name:meta.name with
-     | Ok () -> () | Error detail -> fail detail);
-    pass_change_read_spacing ~env mock_clock;
-    let removed = frame_after frames changed (fun payload -> ready payload
-      && Yojson.Safe.Util.(inventory payload |> member "count" |> to_int) = 0) in
-    check bool "actual purge also preserves complete read authority" true
-      Yojson.Safe.Util.(removed |> member "projection_diagnostics" |> member "read_completeness" = `String "complete");
-    Eio.Fiber.yield ();
-    check bool "settled ledgers leave no healthy timer" false (Eio_mock.Clock.try_advance mock_clock))
-
 let test_actual_no_result_failure_does_not_repeat_cold_reads () =
   with_runtime (fun ~env ~sw ~clock ~mock_clock ~state ~scope ->
     let calls = Atomic.make 0 in
@@ -573,8 +497,6 @@ let () = Alcotest.run "operator_snapshot_feature_flow" ["production", [
     test_actual_completed_read_survives_continuous_original_inputs;
   test_case "actual default request owns completion while source is held" `Quick
     test_actual_default_request_wins_held_source_and_is_published;
-  test_case "actual Board attention commit reaches scoped quarantine output" `Quick
-    test_actual_board_attention_commit_updates_quarantine_without_get;
   test_case "actual no-result failure remains owed only to failure retry" `Quick
     test_actual_no_result_failure_does_not_repeat_cold_reads;
   test_case "actual context-tail failure repairs through failure-only retry" `Quick

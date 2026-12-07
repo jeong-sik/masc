@@ -615,13 +615,6 @@ let test_keeper_sensitive_get_permissions_are_exact () =
     ; "github-identity"; "paused-work" ];
   check bool "safe chat history stays on its ordinary read route" true
     (permission "/api/v1/keepers/fixture-keeper/chat/history" = None);
-  (* The operator snapshot serves the same inventory rows under public read;
-     a per-Keeper door onto them keeps that gate rather than inventing one. *)
-  check bool "board quarantine rows share the operator snapshot's read gate" true
-    (permission
-       ("/api/v1/keepers/fixture-keeper"
-        ^ Server_dashboard_http_keeper_api.keeper_suffix_board_attention_quarantines)
-     = None);
   check bool "checkpoint permission" true
     (permission "/api/v1/keepers/fixture-keeper/checkpoints" = Some Masc_domain.CanAdmin);
   check bool "turn records require authenticated state read" true
@@ -720,22 +713,7 @@ let test_event_queue_operator_routes_are_exact () =
       selections
   in
   check int "duplicate post ids retain two exact source refs" 2
-    (List.sort_uniq String.compare refs |> List.length);
-  let quarantine_path =
-    "/api/v1/keepers/fixture-keeper/board-attention/quarantines/ba-root-123/recovery"
-  in
-  (match
-     Server_dashboard_http_keeper_api.classify_keeper_post_route quarantine_path
-   with
-   | Server_dashboard_http_keeper_api
-     .Keeper_post_board_attention_quarantine_recovery route ->
-     check string "quarantine route keeper" "fixture-keeper" route.keeper_name;
-     check string "quarantine route partition" "ba-root-123" route.partition_id
-   | _ -> fail "exact Board quarantine recovery route was not classified");
-  check bool "quarantine route rejects extra segments" true
-    (Server_dashboard_http_keeper_api.classify_keeper_post_route
-       (quarantine_path ^ "/bulk")
-     = Server_dashboard_http_keeper_api.Keeper_post_unknown)
+    (List.sort_uniq String.compare refs |> List.length)
 
 let with_test_env f =
   let dir = test_dir () in

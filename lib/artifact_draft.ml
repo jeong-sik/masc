@@ -823,24 +823,6 @@ let save_result_to_json = function
       ]
   | Commit_uncertain -> `Assoc [ "status", `String "commit_uncertain" ]
 
-let delta_to_json (d : delta) =
-  `Assoc
-    [ "mode", `String "delta"
-    ; "from_rev", `Int d.from_rev
-    ; "rev", `Int d.rev
-    ; "changed_blocks", `List (List.map block_to_json d.changed_blocks)
-    ; "deleted_blocks",
-      `List
-        (List.map
-           (fun id -> `String (Draft_block.Block_id.to_string id))
-           d.deleted_blocks)
-    ; "block_order",
-      `List
-        (List.map
-           (fun id -> `String (Draft_block.Block_id.to_string id))
-           d.block_order)
-    ]
-
 let export_record_to_json (r : export_record) =
   `Assoc
     [ "format", `String (Export_format.to_string r.format)
@@ -848,40 +830,6 @@ let export_record_to_json (r : export_record) =
     ; "draft_revision", `Int r.draft_revision
     ; "actor", `String r.actor
     ; "at", `String r.at
-    ]
-
-let export_record_of_json json =
-  let* fields =
-    exact_object [ "format"; "attachment"; "draft_revision"; "actor"; "at" ] json
-  in
-  let* format_raw = req_string "format" fields in
-  let* format =
-    match Export_format.of_string format_raw with
-    | Some f -> Ok f
-    | None -> Error ("unsupported export format: " ^ format_raw)
-  in
-  let* attachment_raw = req_string "attachment" fields in
-  let* attachment = Draft_block.Attachment_id.of_string attachment_raw in
-  let* draft_revision = req_int "draft_revision" fields in
-  let* () =
-    if draft_revision >= 0 then Ok ()
-    else Error "export draft_revision must be non-negative"
-  in
-  let* actor = req_string "actor" fields in
-  let* at = req_string "at" fields in
-  let* () = valid_nonblank "actor" actor in
-  let* () = valid_nonblank "at" at in
-  Ok { format; attachment; draft_revision; actor; at }
-
-let draft_to_json (d : t) =
-  `Assoc
-    [ "schema", `String schema
-    ; "target", target_to_json d.target
-    ; "base_publication", `Int d.base_publication
-    ; "base_sha256", `String d.base_sha256
-    ; "rev", `Int d.rev
-    ; "blocks", `List (List.map block_to_json d.blocks)
-    ; "exports", `List (List.map export_record_to_json d.exports)
     ]
 
 (* Journal entry JSON codec and replay *)

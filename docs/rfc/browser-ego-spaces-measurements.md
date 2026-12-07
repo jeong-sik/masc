@@ -21,7 +21,7 @@ Space 이름, Profile 이름, 탭 제목은 개인 정보라서 적지 않는다
 | `pinned` | 불리언 |
 | `recentTabTitles` | 문자열 배열 |
 
-`profiles()` 의 행은 `{id, isDefault, name}` 이다. 이 장비에는 Profile 이 셋 있고 `isDefault` 는 하나뿐이다.
+`profiles()` 의 행은 `{id, isDefault, name}` 이다. 이 장비에는 Profile 이 셋 있었고 `isDefault` 는 하나뿐이었다.
 
 관찰한 Space 다섯 개:
 
@@ -33,8 +33,7 @@ Space 이름, Profile 이름, 탭 제목은 개인 정보라서 적지 않는다
 | 9 | agent | agent | `Default` |
 | 13 | agent | agent | `Default` |
 
-- masc 가 `taskSpace(name)` 으로 만든 Space(9)의 `profileId` 는 기본 Profile 이다. masc 는 `profileId` 를 넘긴 적이 없다.
-- 그래서 masc 가 만든 Space 는 기본 Profile 의 로그인만 이어받는다. 다른 Profile 의 로그인은 Space 를 새로 만들 때 `profileId` 를 주어야 한다.
+- masc 가 `taskSpace(name)` 으로 만든 Space(9)의 `profileId` 는 그 시점의 기본 Profile 이었다. masc 는 `profileId` 를 넘긴 적이 없다.
 - 행에 `profileId` 가 있으므로, Space 를 연 뒤 선언한 Profile 과 같은지 masc 가 확인할 수 있다.
 
 ### R2. SDK 도움말 (`help(...)`) 원문
@@ -56,24 +55,40 @@ listTaskSpaces()
   List Agent-owned and user-owned spaces available to reuse or claim.
 ```
 
-- `taskSpace` 는 이름이나 숫자 ID 를 받는다. 이름이 user 소유 Space 에 있으면 `EGO_TASK_SPACE_NAME_IN_USE` 로 실패한다.
-- `profileId` 는 새 Space 에만 적용된다. 이미 있는 Space 에는 무시되는지 거절되는지 문서에 없다.
-- `claimTaskSpace` 와 `takeOverTaskSpace` 의 "after user approval" 이 SDK 가 확인하는 조건인지, 호출하는 쪽이 지킬 약속인지 도움말만으로는 알 수 없다. E2 가 답한다.
+- `taskSpace` 는 이름이나 숫자 ID 를 받는다.
+- `profileId` 는 새 Space 에만 적용된다.
+- "after user approval" 이 SDK 가 확인하는 조건인지는 아래 E2, E3 이 답한다.
 
-## 상태를 바꾸는 실측 (미실측)
+### R3. 기본 Profile 은 바뀐다 (2026-12-07)
 
-일회용 Space 에서만 한다. 운영자가 ego 에서 직접 만든다. 이미 있는 운영자 Space 에는 하지 않는다.
-결과는 이 문서의 해당 항목 아래에 날짜·버전과 함께 적는다.
+운영자가 Profile 을 둘 새로 만든 뒤 `profiles()` 를 다시 읽으니 `isDefault: true` 가 기존 `Default` Profile 에서 새 Profile 로 옮겨져 있었다.
+`Default` 의 `id` 와 `name` 은 그대로였다. 기본 Profile 은 `id` 의 이름이 아니라 운영자가 정하는 상태다.
 
-| 항목 | 알아낼 것 | 결과가 바꾸는 것 |
+## 상태를 바꾸는 실측 (2026-12-07, 0.6.4.31)
+
+운영자가 Profile 둘(`Profile 3`, `Profile 4`)을 새로 만들었다. Profile 마다 이름 없는 user 소유 Space 가 하나씩 생겼다(id 15, 16).
+실험 스크립트는 15, 16 과 `probe-x-` 로 시작하는 이름의 Space 에만 바꾸는 호출을 하도록 가드를 두었다.
+운영자가 쓰는 Space 와 `Default` Profile 의 Space 는 건드리지 않았다.
+
+| 항목 | 호출 | 관찰 |
 |---|---|---|
-| E1 | user 소유 Space 에 `taskSpace(id)` 를 하면 핸들이 오는가, 어떤 오류 코드인가 | claim 없이 열 길이 있는가 |
-| E2 | `claimTaskSpace` 가 승인 대화상자를 요구하는가. 부른 뒤 `ownership` 과 열린 탭이 어떻게 되는가 | `Claim_operator_space` 를 둘지, 선언만으로 충분한지 |
-| E3 | claim 한 Space 에서 새 탭 열기, `handOff`, `takeOverTaskSpace` | claim 뒤 Keeper 가 할 수 있는 일 |
-| E4 | claim 한 Space 에 `finish({keep:'all'})` 와 `finish({keep:[]})` 를 했을 때 소유와 탭 | `finish_allowed` 의 모양 |
-| E5 | 같은 Profile 에 새로 만든 agent Space 가 운영자 Space 의 쿠키로 로그인된 화면을 보는가. 다른 Profile 에서는 어떤가 | `Profiled_space` 가 필요한가 |
-| E6 | Space 셋에 `ego-browser nodejs` 프로세스 셋을 동시에 띄웠을 때 대화상자가 섞이는가. `takeOverTaskSpace` 가 자기 프로세스만 죽이는가 | slot 마다 프로세스를 따로 둔 설계가 유효한가 |
-| E7 | user 소유 Space 와 같은 이름으로 `taskSpace(name)` 를 했을 때, 그리고 agent Space 를 이름으로 이어 열 때 | `open_space` 의 거절·재개 규칙 |
+| E1 | user 소유 15 에 `taskSpace(15)` | 오류가 아니라 SDK 가 `nodejs` 프로세스를 끝내고 안내문을 출력했다. 종료 코드 0, 답 JSON 없음, 오류 코드 없음. 안내문은 "task 가 끝났다. 사용자가 이어서 하자고 한 뒤에 `claimTaskSpace` 로 되찾으라"는 내용이다 |
+| E2 | `claimTaskSpace(15)` | 10ms 만에 돌아왔다. 승인 대기나 대화상자가 없었다. `ownership` 이 `user` 에서 `agent` 로 바뀌었고 `createdBy` 는 `user` 로 남았다. 원래 탭 1개가 그대로 있고 라벨이 없다(`openedBy: "unknown"`) |
+| E3 | claim 뒤 `taskSpace(15)`, `newPage()`, `goto`, `evaluate`, `handOff()`, `takeOverTaskSpace(15)` | `taskSpace(15)` 가 열리고 `ownership` 이 `agent` 였다. `newPage()` 의 라벨은 `p1`, `goto` 와 `evaluate` 가 됐다. `handOff()` 뒤 같은 프로세스의 다음 호출에서 SDK 가 프로세스를 끝냈다(안내문 출력). 새 프로세스의 `takeOverTaskSpace(15)` 는 9ms 만에 돌아왔고 승인 대기가 없었다. 탭 둘(라벨 없는 원래 탭, `p1`)이 모두 남았다 |
+| E4 | 15 에 `finish({keep: "all"})`. 16 을 claim 한 뒤 `finish({keep: []})` | `keep: "all"`: `closedSpace: false`, `keptManagedLabels: ["p1"]`, `preservedUnmanagedCount: 1`, `ownership` 은 `user` 로 돌아갔다. `keep: []`: SDK 가 "user 나 unknown 출처의 탭 1개가 남아서 Space 를 닫지 않았고 Space 는 사용자 소유가 됐다"고 출력했다. `closedSpace: false`, `preservedUnmanagedCount: 1` |
+| E5 | `Profile 3` 에 새로 만든 agent Space 와 `Profile 4` 에 새로 만든 agent Space 에서 `example.com` 의 `document.cookie` 읽기 | claim 한 15 가 `Profile 3` 에서 쓴 쿠키를 `Profile 3` 의 새 Space 가 읽었다. `Profile 4` 의 새 Space 는 빈 쿠키였다. 쿠키는 Space 가 아니라 Profile 단위로 공유된다 |
+| E6 | Space 셋에 `nodejs` 프로세스 셋을 동시에 띄움. 그중 하나는 JS 대화상자를 열어 둠. 별도 프로세스가 user 소유 16 에 `takeOverTaskSpace(16)` | 대화상자가 열린 Space 의 프로세스도 14초 동안 살아 있었고, 다른 두 프로세스의 `evaluate` 는 계속 됐다. `takeOverTaskSpace(16)` 을 부른 프로세스만 SDK 안내문과 함께 끝났고 나머지 셋은 정상 종료했다 |
+| E7 | agent Space 를 `finish({keep: ["p1"]})` 한 뒤 같은 이름으로 `taskSpace(name)`. 그 id 에 `claimTaskSpace` | 끝낸 Space 는 이름이 남은 user 소유가 됐다. `taskSpace(name)` 은 `EGO_TASK_SPACE_NAME_IN_USE` 를 던졌고 오류 객체의 `code` 필드에 들어 있었다. 프로세스는 살아 있었다. 메시지는 "사용자에게 물어보고, 동의하면 `claimTaskSpace(id)` 를 부르고, 아니면 다른 이름을 쓰라"는 내용이다. 이어서 claim 하면 탭은 `openedBy: "agent"` 인데 라벨이 없다 |
+| E8 | 프로필 없이 `taskSpace(name)` 으로 새 Space 만들기 | 그 시점의 `isDefault` Profile(R3 의 새 Profile)에 만들어졌다 |
+| E9 | claim 한 Space 에서 라벨 없는 탭을 `adopt` 한 뒤 `finish({keep: []})` | 미실측. adopt 한 탭이 닫히는지 알아야 claim 한 Space 의 finish 규칙을 정할 수 있다 |
+
+관찰에서 읽은 것:
+
+- `claimTaskSpace`, `takeOverTaskSpace`, `handOff` 는 SDK 가 승인 대화상자로 막지 않는다. "after user approval" 은 호출하는 쪽이 지킬 약속이다.
+- user 소유 Space 에 `taskSpace(id)` 나 `takeOverTaskSpace(id)` 를 부르면 그 `nodejs` 프로세스가 끝난다. 이름으로 부르면 `EGO_TASK_SPACE_NAME_IN_USE` 오류로 끝나고 프로세스는 산다. masc 는 user 소유 Space 를 `taskSpace(id)` 로 열기 전에 `listTaskSpaces()` 로 `ownership` 을 읽어야 한다.
+- claim 한 Space 의 원래 탭과 operator 가 연 탭은 `finish` 가 닫지 않는다. 닫히는 것은 agent 가 연 라벨 있는 탭이다.
+- 시험 Space 셋(`probe-x-` 이름)은 `finish({keep: []})` 로 닫았다(`closedSpace: true`). 15, 16 은 user 소유 빈 Space 로 남아 있다.
+- 15, 16 은 이름이 비어 있다. masc 의 `Browser_lane.ego_space_of_json` 은 빈 이름을 거절한다(`String.trim name <> ""`).
 
 이미 측정된 관련 사실(원문은 [RFC-browser-live-ego](RFC-browser-live-ego.md)):
 

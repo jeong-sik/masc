@@ -24,41 +24,6 @@ let test_single_resume_requires_exact_fences () =
   check string "exact fences" "dashboard-resume-7" parsed
 ;;
 
-let test_bulk_resume_requires_per_owner_targets () =
-  let names_only =
-    `Assoc
-      [ "action", `String "resume"
-      ; "names", `List [ `String "beta"; `String "mu-king" ]
-      ]
-  in
-  (match Surface.parse_bulk_resume_requests names_only with
-   | Error _ -> ()
-   | Ok _ -> fail "names-only bulk resume was accepted");
-  let parsed =
-    Surface.parse_bulk_resume_requests
-      (`Assoc
-         [ "action", `String "resume"
-         ; ( "targets"
-           , `List
-               [ `Assoc
-                   [ "name", `String "beta"
-                   ; "operator_operation_id", `String "resume-beta-1"
-                   ]
-               ; `Assoc
-                   [ "name", `String "mu-king"
-                   ; "operator_operation_id", `String "resume-qa-1"
-                   ]
-               ] )
-         ])
-    |> require_ok "parse bulk Resume_owner"
-  in
-  check
-    (list (pair string string))
-    "per-owner fences"
-    [ "beta", "resume-beta-1"; "mu-king", "resume-qa-1" ]
-    parsed
-;;
-
 let () =
   run
     "keeper paused-work resume surface"
@@ -67,10 +32,6 @@ let () =
             "single requires the operation id"
             `Quick
             test_single_resume_requires_exact_fences
-        ; test_case
-            "bulk requires per-owner targets"
-            `Quick
-            test_bulk_resume_requires_per_owner_targets
         ] )
     ]
 ;;

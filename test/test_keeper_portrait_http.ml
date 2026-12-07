@@ -1084,37 +1084,30 @@ let test_directives_bind_full_workspace_before_effects () =
     let base = Unix.realpath config.base_path
     and root = Unix.realpath (Workspace.masc_dir config) in
     let expected base root = `Assoc ["base_path", `String base; "masc_root", `String root] in
-    let single = "/api/v1/keepers/" ^ keeper ^ "/directive"
-    and bulk = "/api/v1/keepers_bulk/directive" in
-    let body ~bulk action fields = `Assoc
+    let directive = "/api/v1/keepers/" ^ keeper ^ "/directive" in
+    let body action fields = `Assoc
       (["action", `String action]
-       @ (if bulk then
-           if action = "resume" then ["targets", `List [`Assoc
-             ["name", `String keeper; "operator_operation_id", `String "workspace-bound-resume"]]]
-           else ["names", `List [`String keeper]]
-          else if action = "resume" then ["operator_operation_id", `String "workspace-bound-resume"]
+       @ (if action = "resume" then ["operator_operation_id", `String "workspace-bound-resume"]
           else []) @ fields) in
     let meta_path = Keeper_types_profile.keeper_meta_path config keeper in
     let before = file_state meta_path in
-    (* These requests must be refused before owner messages, durable pause,
-       resume receipts, or a partial bulk mutation can happen. *)
+    (* These requests must be refused before owner messages, durable pause
+       or resume receipts can happen. *)
     let before_files = Sys.readdir (Filename.dirname meta_path) |> Array.to_list |> List.sort String.compare in
-    List.iter (fun (url, is_bulk) ->
-      check int "non-object directive request refused" 400
-        (post ~router ~headers url (`List [])).status;
-      List.iter (fun action ->
-        List.iter (fun (label, status, fields) ->
-          let response = post ~router ~headers url (body ~bulk:is_bulk action fields) in
-          check int (label ^ " " ^ url ^ " " ^ action) status response.status;
-          check bool "workspace refusal leaves metadata unchanged" true
-            (before = file_state meta_path))
-          [ "changed root", 409, ["expected_workspace", expected base (root ^ "/other-store")]
-          ; "changed base", 409, ["expected_workspace", expected (base ^ "/other") root]
-          ; "partial identity", 400, ["expected_workspace", `Assoc ["base_path", `String base]]
-          ; "duplicate identity", 400, ["expected_workspace", expected base root; "expected_workspace", expected base root]
-          ; "non-object identity", 400, ["expected_workspace", `Null] ])
-        ["pause"; "resume"; "wakeup"])
-      [single, false; bulk, true];
+    check int "non-object directive request refused" 400
+      (post ~router ~headers directive (`List [])).status;
+    List.iter (fun action ->
+      List.iter (fun (label, status, fields) ->
+        let response = post ~router ~headers directive (body action fields) in
+        check int (label ^ " " ^ action) status response.status;
+        check bool "workspace refusal leaves metadata unchanged" true
+          (before = file_state meta_path))
+        [ "changed root", 409, ["expected_workspace", expected base (root ^ "/other-store")]
+        ; "changed base", 409, ["expected_workspace", expected (base ^ "/other") root]
+        ; "partial identity", 400, ["expected_workspace", `Assoc ["base_path", `String base]]
+        ; "duplicate identity", 400, ["expected_workspace", expected base root; "expected_workspace", expected base root]
+        ; "non-object identity", 400, ["expected_workspace", `Null] ])
+      ["pause"; "resume"; "wakeup"];
     check (list string) "workspace refusals create no Keeper files" before_files
       (Sys.readdir (Filename.dirname meta_path) |> Array.to_list |> List.sort String.compare);
     check bool "refused directives never wake a same-name foreign lane" false
@@ -1122,7 +1115,7 @@ let test_directives_bind_full_workspace_before_effects () =
     (* The matching pair still reaches the existing pause/resume owner path. *)
     let matching = ["expected_workspace", expected base root] in
     check int "matching pause applies" 200
-      (post ~router ~headers single (body ~bulk:false "pause" matching)).status;
+      (post ~router ~headers directive (body "pause" matching)).status;
     let paused () =
       match require_ok Fun.id (Keeper_meta_store.read_meta config keeper) with
       | Some meta -> meta.paused
@@ -1131,21 +1124,19 @@ let test_directives_bind_full_workspace_before_effects () =
     let foreign_paused = match Keeper_registry.get ~base_path:foreign_base keeper with
       | Some entry -> entry.meta.paused | None -> fail "foreign Keeper disappeared" in
     check bool "same-name foreign lane was not paused" false foreign_paused;
-    check int "matching bulk resume applies" 200
-      (post ~router ~headers bulk (body ~bulk:true "resume" matching)).status;
+    check int "matching resume applies" 200
+      (post ~router ~headers directive (body "resume" matching)).status;
     check bool "owner resumed" false (paused ());
     let local = match Keeper_registry.get ~base_path:config.base_path keeper with
       | Some entry -> entry | None -> fail "local Keeper registry entry disappeared" in
-    List.iter (fun (url, is_bulk) ->
-      Atomic.set local.fiber_wakeup false;
-      Atomic.set foreign.fiber_wakeup false;
-      check int "matching wakeup applies" 200
-        (post ~router ~headers url (body ~bulk:is_bulk "wakeup" matching)).status;
-      check bool "wake signal reaches the requested workspace" true
-        (Atomic.get local.fiber_wakeup);
-      check bool "same-name foreign lane is never signalled" false
-        (Atomic.get foreign.fiber_wakeup))
-      [single, false; bulk, true]))
+    Atomic.set local.fiber_wakeup false;
+    Atomic.set foreign.fiber_wakeup false;
+    check int "matching wakeup applies" 200
+      (post ~router ~headers directive (body "wakeup" matching)).status;
+    check bool "wake signal reaches the requested workspace" true
+      (Atomic.get local.fiber_wakeup);
+    check bool "same-name foreign lane is never signalled" false
+      (Atomic.get foreign.fiber_wakeup)))
 
 let test_purchase_equip_and_remote_portrait () =
   with_router (fun ~config ~fx router ->

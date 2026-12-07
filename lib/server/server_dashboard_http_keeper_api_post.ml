@@ -1467,18 +1467,6 @@ type parsed_keeper_directive =
   | Plain_directive of plain_keeper_directive
   | Resume_owner of Keeper_paused_work_resume_transaction.request
 
-type bulk_resume_target =
-  { name : string
-  ; request : Keeper_paused_work_resume_transaction.request
-  }
-
-type parsed_bulk_directive =
-  | Bulk_plain of
-      { names : string list
-      ; directive : plain_keeper_directive
-      }
-  | Bulk_resume_owner of bulk_resume_target list
-
 let required_resume_owner_request json =
   match Safe_ops.json_string_opt "operator_operation_id" json with
   | Some operator_operation_id ->
@@ -1502,75 +1490,6 @@ let parse_keeper_directive_json json =
          action)
   | None -> Error "missing \"action\" field"
 
-let parse_bulk_resume_target = function
-  | `Assoc _ as json ->
-    (match Safe_ops.json_string_opt "name" json with
-     | Some name when is_valid_keeper_name name ->
-       Result.map
-         (fun request -> { name; request })
-         (required_resume_owner_request json)
-     | Some _ -> Error "resume target has an invalid keeper name"
-     | None -> Error "resume target requires string \"name\"")
-  | _ -> Error "resume targets must be JSON objects"
-
-let parse_bulk_resume_targets json =
-  match Json_util.assoc_member_opt "targets" json with
-  | Some (`List targets) when targets <> [] ->
-    let rec collect seen parsed = function
-      | [] -> Ok (List.rev parsed)
-      | target :: rest ->
-        (match parse_bulk_resume_target target with
-         | Ok target when List.mem target.name seen ->
-           Error (Printf.sprintf "duplicate resume target %S" target.name)
-         | Ok target -> collect (target.name :: seen) (target :: parsed) rest
-         | Error _ as error -> error)
-    in
-    collect [] [] targets
-  | Some (`List []) -> Error "resume targets must be a non-empty list"
-  | Some _ -> Error "resume requires array \"targets\""
-  | None -> Error "resume requires array \"targets\""
-
-let parse_bulk_plain_names json =
-  match Json_util.assoc_member_opt "names" json with
-  | Some (`List items) ->
-    let rec collect seen parsed = function
-      | [] -> Ok (List.rev parsed)
-      | `String name :: rest when is_valid_keeper_name name ->
-        if List.mem name seen
-        then Error (Printf.sprintf "duplicate keeper name %S" name)
-        else collect (name :: seen) (name :: parsed) rest
-      | `String name :: _ ->
-        Error (Printf.sprintf "invalid keeper name %S" name)
-      | _ :: _ -> Error "names must contain only valid keeper-name strings"
-    in
-    (match items with
-     | [] -> Error "names must be a non-empty list of valid keeper names"
-     | _ -> collect [] [] items)
-  | Some _ | None -> Error "names must be a non-empty list of valid keeper names"
-
-let parse_bulk_directive_json json =
-  (* STR-OK: HTTP boundary parse of the untrusted wire "action" field into a
-     typed directive; any unknown value becomes a typed Error. *)
-  match Safe_ops.json_string_opt "action" json with
-  | Some "resume" ->
-    Result.map
-      (fun targets -> Bulk_resume_owner targets)
-      (parse_bulk_resume_targets json)
-  | Some "pause" ->
-    Result.map
-      (fun names -> Bulk_plain { names; directive = Plain_pause })
-      (parse_bulk_plain_names json)
-  | Some "wakeup" ->
-    Result.map
-      (fun names -> Bulk_plain { names; directive = Plain_wakeup })
-      (parse_bulk_plain_names json)
-  | Some action ->
-    Error
-      (Printf.sprintf
-         "invalid action %S: expected pause, resume, or wakeup"
-         action)
-  | None -> Error "missing \"action\" field"
-
 module For_testing = struct
   let github_login_stream_request_headers = github_login_stream_request_headers
   let github_login_stream_frame = github_login_stream_frame
@@ -1581,18 +1500,6 @@ module For_testing = struct
     | Ok (Resume_owner request) ->
       Ok request.operator_operation_id
     | Ok (Plain_directive _) -> Error "request is not Resume_owner"
-    | Error _ as error -> error
-  ;;
-
-  let parse_bulk_resume_requests json =
-    match parse_bulk_directive_json json with
-    | Ok (Bulk_resume_owner targets) ->
-      Ok
-        (List.map
-           (fun target ->
-              (target.name, target.request.operator_operation_id))
-           targets)
-    | Ok (Bulk_plain _) -> Error "request is not bulk Resume_owner"
     | Error _ as error -> error
   ;;
 end
@@ -1883,122 +1790,6 @@ let handle_keeper_directive_post ~sw ~clock state _agent_name req reqd body_str 
          proceed None
        | Ok None, false -> proceed None
        | Ok (Some meta), _ -> proceed (Some meta))
-
-(** Bulk variant of [handle_keeper_directive_post]. Pause and wakeup accept
-    [{names: [name, ...]}]. Resume accepts exact per-owner
-    [{targets: [{name, operator_operation_id}, ...]}] fences.
-    Cache invalidation still runs once for the whole batch. *)
-let handle_keeper_bulk_directive_post ~sw ~clock state _agent_name req reqd body_str =
-  let config = Mcp_server.workspace_config state in
-  match parse_workspace_directive ~config parse_bulk_directive_json body_str with
-  | Error error -> respond_directive_request_error ~request:req reqd error
-  | Ok parsed ->
-      let action_str, requested_count, results =
-        match parsed with
-        | Bulk_resume_owner targets ->
-          let process_target target =
-            match run_resume_owner ~sw ~clock state config ~name:target.name target.request with
-            | Error error ->
-              `Assoc
-                [ "name", `String target.name
-                ; "ok", `Bool false
-                ; "committed", `Bool false
-                ; "error", `String (Keeper_paused_work_resume_transaction.error_to_string error)
-                ]
-            | Ok success -> resume_result_json ~name:target.name success
-          in
-          "resume", List.length targets, List.map process_target targets
-        | Bulk_plain { names; directive = plain_directive } ->
-          let action_str = plain_directive_action plain_directive in
-          let directive = plain_directive_to_keeper_directive plain_directive in
-          let needs_meta =
-            match plain_directive with
-            | Plain_pause -> true
-            | Plain_wakeup -> false
-          in
-          let process_name name =
-            let read_result = Keeper_meta_store.read_meta config name in
-            match read_result, needs_meta with
-            | Error error, true ->
-              `Assoc
-                [ "name", `String name
-                ; "ok", `Bool false
-                ; "error", `String (Printf.sprintf "read_meta failed: %s" error)
-                ]
-            | Ok None, true ->
-              `Assoc
-                [ "name", `String name
-                ; "ok", `Bool false
-                ; "error", `String "keeper meta not found"
-                ]
-            | Error _, false | Ok None, false | Ok (Some _), _ ->
-              let meta_opt =
-                match read_result with
-                | Ok meta -> meta
-                | Error _ -> None
-              in
-              let persist_result =
-                match plain_directive, meta_opt with
-                | Plain_pause, Some _ -> persist_directive_pause ~config ~name
-                | Plain_pause, None | Plain_wakeup, _ -> Ok ()
-              in
-              (match persist_result with
-               | Error error ->
-                 `Assoc
-                   [ "name", `String name
-                   ; "ok", `Bool false
-                   ; ( "error"
-                     , `String error )
-                   ]
-               | Ok () ->
-                 let resolved_agent_name = name
-                 in
-                 Keeper_keepalive.process_directive ~base_path:config.base_path
-                   ~agent_name:resolved_agent_name
-                   directive;
-                 `Assoc [ "name", `String name; "ok", `Bool true ])
-          in
-          action_str, List.length names, List.map process_name names
-      in
-      let ok_count =
-        List.fold_left
-          (fun acc r ->
-            match Json_util.assoc_member_opt "ok" r with
-            | Some (`Bool true) -> acc + 1
-            | _ -> acc)
-          0 results
-      in
-      let failed_count = requested_count - ok_count in
-      let committed_count =
-        List.fold_left
-          (fun acc result ->
-             match Json_util.assoc_member_opt "committed" result with
-             | Some (`Bool true) -> acc + 1
-             | _ -> acc)
-          0
-          results
-      in
-      if ok_count > 0 || committed_count > 0
-      then invalidate_keeper_execution_surfaces ~config ();
-      let response =
-        `Assoc
-          [
-            ("ok", `Bool (failed_count = 0));
-            ("action", `String action_str);
-            ("requested", `Int requested_count);
-            ("succeeded", `Int ok_count);
-            ("failed", `Int failed_count);
-            ("results", `List results);
-          ]
-      in
-      if failed_count = 0 then
-        Http.Response.json_value ~compress:true ~request:req response reqd
-      else if committed_count > 0 then
-        Http.Response.json_value ~status:`Accepted ~compress:true
-          ~request:req response reqd
-      else
-        Http.Response.json_value ~status:`Internal_server_error ~compress:true
-          ~request:req response reqd
 
 (* One sentence for one turn. The store rejects an oversized note
    rather than truncating it, and this boundary passes that refusal through

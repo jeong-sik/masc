@@ -28,9 +28,7 @@ const TEST_SUPPORT_SUFFIX = '.test-fixture.ts'
 // imports it from a live screen. The check fails when an entry becomes
 // reachable or is deleted, so the entry leaves with its reason; the PR that
 // wires a module in removes its line here.
-const PENDING = new Map([
-  ['src/api/keeper-deletions.ts', 'https://github.com/jeong-sik/masc/issues/55575 wires it into the Keepers screen'],
-])
+const PENDING = new Map([])
 
 const fromDashboard = path => relative(dashboard, resolve(path)).split(sep).join('/')
 const message = diagnostic => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')

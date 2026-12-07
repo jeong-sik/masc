@@ -46,6 +46,7 @@ import {
   type FleetTurnPreviews,
 } from './fleet-turn-previews'
 import { KeeperRoster, type KeeperRosterProps } from './keeper-roster'
+import { KeeperDeletionRecords } from './keeper-deletion-records'
 import { KeeperHeader, type KeeperHeaderProps } from './keeper-header'
 import { KeeperChatTab } from './keeper-chat-tab'
 import { prepareWardrobeRequest, keeperChatDraftScope, useKeeperChatDraft } from './keeper-chat-draft'
@@ -221,6 +222,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   const [localSelectedName, setLocalSelectedName] = useState<string | null>(props.entityId ?? null)
   const [selectedGroup, setSelectedGroup] = useState<KeeperGroupFilter>(null)
   const [groupsRevision, setGroupsRevision] = useState(0)
+  const [deletionsRevision, setDeletionsRevision] = useState(0)
   const kpRootRef = useRef<HTMLDivElement>(null)
   const { size: rosterWidth, setSize: setRosterWidth } = useSplitSize({
     id: 'keepers-roster',
@@ -445,6 +447,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
 
   const handleDeletedKeeper = useCallback(() => {
     setLocalSelectedName(null)
+    setDeletionsRevision((revision) => revision + 1)
     refreshGroupMembership()
     props.onNavigate(ROUTE.keepers)
   }, [props, refreshGroupMembership])
@@ -545,6 +548,9 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
       >
         <${ObservedKeeperRoster}
           scopeSlot=${scopeSwitcher}
+          footerSlot=${canAccessAdmin(session) && html`
+            <${KeeperDeletionRecords} key=${`deletions:${epoch}`} revision=${deletionsRevision} />
+          `}
           turnPreviews=${fleetTurnPreviews}
           roster=${filteredRoster}
           turnsObservation=${turnsObservation}

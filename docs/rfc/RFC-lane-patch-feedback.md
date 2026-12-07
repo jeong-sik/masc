@@ -3,11 +3,11 @@ rfc: "lane-patch-feedback"
 title: "Lane 패치의 포트, 시간, 피드백"
 status: Draft
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-07
 author: codex
 supersedes: []
 superseded_by: null
-related: ["lane-row-offers-actions-filled-from-its-own-fields"]
+related: ["lane-row-offers-actions-filled-from-its-own-fields", "a-patch-cable-connects-named-jacks-across-modules"]
 ---
 
 # Lane 패치의 포트, 시간, 피드백

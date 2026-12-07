@@ -295,6 +295,43 @@ let test_selected_account_home_reaches_claude_child () =
       | Error error -> fail (Runtime_claude_code.error_to_string error)))
 ;;
 
+(* The client reads an [@path] of the prompt itself, so the turn turns those
+   mentions off exactly where a native read is refused. On an operator's
+   account that is while a runtime root of a person remains under the base
+   path. The check skips [auth status], which takes no prompt. *)
+let test_file_mentions_follow_the_native_read_decision () =
+  let base_path = Filename.temp_dir "masc-claude-mentions-" "" in
+  let masc_dir = Common.masc_dir_from_base_path ~base_path in
+  let accounts = Filename.concat masc_dir Runtime_account_home_layout.accounts_dir in
+  let turn_with check =
+    with_fixture [ Emit assistant; Emit result ] (fun fixture ->
+      let wrapper = Filename.temp_file "masc-claude-mentions-" ".sh" in
+      Fun.protect ~finally:(fun () -> Sys.remove wrapper) (fun () ->
+        let output = open_out_bin wrapper in
+        output_string output "#!/bin/sh\nset -eu\n";
+        output_string output ("case \" $* \" in *\" auth \"*) ;; *) " ^ check ^ " ;; esac\n");
+        output_string output ("exec " ^ shell_quote fixture ^ " \"$@\"\n");
+        close_out output;
+        Unix.chmod wrapper 0o700;
+        Runtime_account_access.For_testing.with_published
+          (Runtime_account_access.Host_tool { base_path })
+          (fun () ->
+             match run_fixture wrapper with
+             | Ok _ -> ()
+             | Error error -> fail (Runtime_claude_code.error_to_string error))))
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      List.iter
+        (fun dir -> if Sys.file_exists dir then Unix.rmdir dir)
+        [ accounts; masc_dir; base_path ])
+    (fun () ->
+       turn_with "[ -z \"${CLAUDE_CODE_DISABLE_FILE_MENTIONS+x}\" ] || exit 74";
+       Unix.mkdir masc_dir 0o700;
+       Unix.mkdir accounts 0o700;
+       turn_with "[ \"${CLAUDE_CODE_DISABLE_FILE_MENTIONS-}\" = 1 ] || exit 73")
+;;
+
 let test_relative_inherited_home_keeps_auth_environment () =
   Masc_test_deps.with_process_env "CLAUDE_CONFIG_DIR" (Some "relative-claude-account") (fun () ->
     Masc_test_deps.with_process_env "ANTHROPIC_API_KEY" (Some "fixture-inherited-key") (fun () ->
@@ -5326,6 +5363,8 @@ let () =
             test_subscription_turn_and_env_scrub
         ; test_case "selected account home reaches CLI" `Quick
             test_selected_account_home_reaches_claude_child
+        ; test_case "file mentions follow the native read decision" `Quick
+            test_file_mentions_follow_the_native_read_decision
         ; test_case "relative inherited home keeps authentication environment" `Quick
             test_relative_inherited_home_keeps_auth_environment
         ; test_case "Keeper names the git author of the turn" `Quick

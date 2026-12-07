@@ -682,7 +682,13 @@ val run_turn :
 
     Supported API-key, token and routing environment variables are preserved.
     Preflight uses the same settings isolation as the turn; credential validity
-    and selected-model access are established by the actual turn. *)
+    and selected-model access are established by the actual turn.
+
+    The client reads an [@path] of [prompt] itself, whatever [config.native]
+    grants. On an account where
+    {!Runtime_account_access.authorize_native_for_account} refuses
+    [Native_read], the client starts with those mentions off, and the model
+    gets the path, not the file or the listing. *)
 
 (** Whether a status a child of [account] reported says the provider refused
     the API key of the account (RFC

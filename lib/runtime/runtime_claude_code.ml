@@ -666,6 +666,29 @@ let login_environment ~account_home =
   |> Result.map_error (fun detail -> Invalid_config detail)
 ;;
 
+(* An [@path] in the prompt is read by the client itself before the request
+   is made, whatever [--tools] grants: it attaches the file, or the listing of
+   a directory, as the user of the server process can read it. Measured on
+   2026-12-07 with Claude Code 2.1.337 in the argv [command] builds for
+   [Native_none]: an absolute path, a [../] path and a directory outside the
+   working directory all reached the request. So the mention is a native read,
+   and it follows the decision for [Native_read] on the account: a person's
+   account, and an operator's while runtime roots of persons remain, start the
+   client with mentions off, and the model gets the path and a note instead
+   (measured the same day: none of the three reached the request). A client
+   older than 2.1.299 does not read the switch and still attaches
+   (https://code.claude.com/docs/en/common-workflows, "Reference files and
+   directories"). *)
+let file_mentions_switch = "CLAUDE_CODE_DISABLE_FILE_MENTIONS"
+
+let file_mention_environment account =
+  match
+    Runtime_account_access.authorize_native_for_account account Runtime_native_tools.Native_read
+  with
+  | Ok () -> []
+  | Error (_ : Runtime_account_access.native_refusal) -> [ file_mentions_switch, "1" ]
+;;
+
 (* What signs the CLI in depends on where its account came from.
    [Runtime_claude_environment_projection.inherited_names] gives a declared
    account home none of the credential or routing variables, so exporting one
@@ -3403,7 +3426,9 @@ let run_spawned ?on_spawned ~mgr ~clock ~cwd ~account config ~dynamic_tools
     with_system_prompt_file config.system_prompt (fun system_prompt_file ->
     let* argv = command ~system_prompt_file config ~dynamic_tools ~reasoning_effort ~session_mode ~session_id in
     let environment =
-      Runtime_child_environment.set config.git_author_environment (client_environment account)
+      Runtime_child_environment.set
+        (config.git_author_environment @ file_mention_environment account)
+        (client_environment account)
     in
     Eio.Switch.run (fun sw ->
     let stderr_tail = Stderr.create ~limit:stderr_tail_bytes in

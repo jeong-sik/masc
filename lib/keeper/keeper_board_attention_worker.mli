@@ -1,8 +1,18 @@
 (** Per-Keeper Board-attention judgment worker.
 
-    MASC owns candidate membership, domain judgment state, and durable exact
-    callbacks. AGENT_CORE owns opaque-runtime flow admission, dispatch, and
-    advancement. Process-local wakes only request another durable inspection. *)
+    MASC owns candidate membership, domain judgment state, and the durable
+    records of each walk: the bind before a slot is called and the move to the
+    next slot. The shared walk ({!Exact_lane_walk}) chooses and calls the
+    slots. Process-local wakes only request another durable inspection. *)
+
+(** Why the worker did not record the bind or the move a walk asked for. *)
+type record_failure =
+  | Record_refused of string
+      (** The ledger refused the row: the durable progress is what it was
+          before the call. The root is blocked as a durable invariant. *)
+  | Record_unconfirmed of string
+      (** The row is visible, and its fsync is not confirmed. The root is
+          blocked as a quarantined execution with that row's progress. *)
 
 type contention =
   { keeper_name : string
@@ -149,7 +159,7 @@ val run :
   keeper_name:string ->
   (unit, fatal_error) result
 (** Register and run the wake-driven worker until [sw] is cancelled. The clock
-    is forwarded to AGENT_CORE execution. MASC owns no execution-target policy.
+    is forwarded to the walk. MASC owns no execution-target policy.
     Pre-claim exact setup refusals defer and rearm at the maintenance pulse
     interval; durability errors end this lifecycle instead of awaiting another
     wake. Exact claim contention schedules one generation-keyed delayed wake on
@@ -193,7 +203,7 @@ val settle_completed_snapshot :
     Production passes no hooks. *)
 
 module For_testing : sig
-  type exact_callback = Before_dispatch | Before_advance
+  type exact_callback = Bind_visit | Record_advance
 
   val process_next_exact_with_write_outcome :
     map_write_outcome:
@@ -209,7 +219,7 @@ module For_testing : sig
   (** Runs the production worker and exact flow. Only the successful partition
       write's durability outcome at the named callback boundary is replaced;
       partition selection, validation, persistence, error classification and
-      AGENT_CORE dispatch remain real. This is semantic fault injection, not a
+      the walk's dispatch remain real. This is semantic fault injection, not a
       physical fsync failure. Production leaves write outcomes unchanged. *)
 
   type rearm_scheduler
@@ -299,16 +309,15 @@ module For_testing : sig
        , Keeper_board_attention_exact_flow.setup_error )
        result) ->
     execute:
-      (before_dispatch:
-         (Keeper_board_attention_exact_flow.attempt_provenance ->
-          (unit, string) result) ->
-       before_advance:
-         (failed:Keeper_board_attention_exact_flow.advance_source ->
-          next:Keeper_board_attention_exact_flow.candidate_visit ->
-          (unit, string) result) ->
+      (before_visit:
+         (Keeper_board_attention_partition.visit -> (unit, record_failure) result) ->
+       on_advance:
+         (left:Keeper_board_attention_partition.slot ->
+          next:Keeper_board_attention_partition.slot ->
+          (unit, record_failure) result) ->
        'prepared ->
        ( Keeper_board_attention_candidate.judgment
-       , string Keeper_board_attention_exact_flow.execution_error )
+       , record_failure Keeper_board_attention_exact_flow.execution_error )
        result) ->
     (step, string) result
   (** Test seam for deterministic exact-claim conflicts. Production always uses
@@ -325,23 +334,24 @@ module For_testing : sig
        , Keeper_board_attention_exact_flow.setup_error )
        result) ->
     execute:
-      (before_dispatch:
-         (Keeper_board_attention_exact_flow.attempt_provenance ->
-          (unit, string) result) ->
-       before_advance:
-         (failed:Keeper_board_attention_exact_flow.advance_source ->
-          next:Keeper_board_attention_exact_flow.candidate_visit ->
-          (unit, string) result) ->
+      (before_visit:
+         (Keeper_board_attention_partition.visit -> (unit, record_failure) result) ->
+       on_advance:
+         (left:Keeper_board_attention_partition.slot ->
+          next:Keeper_board_attention_partition.slot ->
+          (unit, record_failure) result) ->
        'prepared ->
        ( Keeper_board_attention_candidate.judgment
-       , string Keeper_board_attention_exact_flow.execution_error )
+       , record_failure Keeper_board_attention_exact_flow.execution_error )
        result) ->
     (step, string) result
   (** Inject one opaque-runtime exact-flow preparation and execution. The
       next Pending candidate is prepared before it is claimed; setup failure
       returns an error with the candidate still Pending and its partition Ready.
       The execution seam must invoke the supplied callbacks at the same boundaries
-      as AGENT_CORE. It exposes no target cause, receipt phase, or dispatch count. *)
+      as the walk: [before_visit] before a slot is called, [on_advance] before
+      the next slot after a failed one. It exposes no target cause, receipt
+      phase, or dispatch count. *)
 
   val drain_available :
     yield:(unit -> unit) ->
@@ -355,16 +365,15 @@ module For_testing : sig
        , Keeper_board_attention_exact_flow.setup_error )
        result) ->
     execute:
-      (before_dispatch:
-         (Keeper_board_attention_exact_flow.attempt_provenance ->
-          (unit, string) result) ->
-       before_advance:
-         (failed:Keeper_board_attention_exact_flow.advance_source ->
-          next:Keeper_board_attention_exact_flow.candidate_visit ->
-          (unit, string) result) ->
+      (before_visit:
+         (Keeper_board_attention_partition.visit -> (unit, record_failure) result) ->
+       on_advance:
+         (left:Keeper_board_attention_partition.slot ->
+          next:Keeper_board_attention_partition.slot ->
+          (unit, record_failure) result) ->
        'prepared ->
        ( Keeper_board_attention_candidate.judgment
-       , string Keeper_board_attention_exact_flow.execution_error )
+       , record_failure Keeper_board_attention_exact_flow.execution_error )
        result) ->
     (drain_outcome, string) result
   (** Drain every currently claimable root. Terminal failures remain Blocked and
@@ -450,16 +459,15 @@ module For_testing : sig
        , Keeper_board_attention_exact_flow.setup_error )
        result) ->
     execute:
-      (before_dispatch:
-         (Keeper_board_attention_exact_flow.attempt_provenance ->
-          (unit, string) result) ->
-       before_advance:
-         (failed:Keeper_board_attention_exact_flow.advance_source ->
-          next:Keeper_board_attention_exact_flow.candidate_visit ->
-          (unit, string) result) ->
+      (before_visit:
+         (Keeper_board_attention_partition.visit -> (unit, record_failure) result) ->
+       on_advance:
+         (left:Keeper_board_attention_partition.slot ->
+          next:Keeper_board_attention_partition.slot ->
+          (unit, record_failure) result) ->
        'prepared ->
        ( Keeper_board_attention_candidate.judgment
-       , string Keeper_board_attention_exact_flow.execution_error )
+       , record_failure Keeper_board_attention_exact_flow.execution_error )
        result) ->
     (drain_outcome, drain_error) result
 end

@@ -92,24 +92,12 @@ let provenance
   { slot_id; call_id; plan_fingerprint; request_body_sha256 }
 ;;
 
-let candidate_visit
-      ?(flow_id = "flow-1")
-      ?(ordinal = 1)
-      ?(slot_id = "slot-next")
-      ?(catalog_generation_fingerprint = "generation-1")
-      ?(catalog_evidence_sha256 = "evidence-1")
-      ?(target_identity_fingerprint = "target-1")
-      ()
-  : P.candidate_visit
-  =
-  { flow_id
-  ; ordinal
-  ; slot_id
-  ; catalog_generation_fingerprint
-  ; catalog_evidence_sha256
-  ; target_identity_fingerprint
-  }
+let cli_visit ?(runtime_id = "cli-runtime-1") ?(call_id = "cli-call-1") () : P.visit =
+  P.Cli_visit { runtime_id; call_id; prompt_sha256 = "prompt-1" }
 ;;
+
+let http_slot slot_id = P.Http_slot { slot_id }
+let cli_slot runtime_id = P.Cli_slot { runtime_id }
 
 let judgment ?(judged_at = 101.0) (proof : P.exact_provenance) : A.judgment =
   { verdict = { J.decision = J.Relevant; rationale = "react to this Board event" }
@@ -296,11 +284,11 @@ let test_a_reconstructed_candidate_reuses_its_settled_root () =
   let claimed = claim ~base_path ~worker_epoch:owner ~now:2.0 in
   let proof = provenance () in
   let bound =
-    P.bind_before_dispatch
+    P.bind_visit
       ~worker_epoch:owner
       ~base_path
       ~partition:claimed
-      ~provenance:proof
+      (P.Http_visit proof)
     |> ok "bind reconstructed candidate"
     |> fsynced "bind reconstructed candidate"
   in
@@ -356,11 +344,11 @@ let test_a_still_pending_candidate_keeps_its_settled_root_closed () =
   let claimed = claim ~base_path ~worker_epoch:owner ~now:2.0 in
   let proof = provenance () in
   let bound =
-    P.bind_before_dispatch
+    P.bind_visit
       ~worker_epoch:owner
       ~base_path
       ~partition:claimed
-      ~provenance:proof
+      (P.Http_visit proof)
     |> ok "bind still-pending candidate"
     |> fsynced "bind still-pending candidate"
   in
@@ -505,11 +493,11 @@ let test_generation_advances_only_for_state_transition () =
        running.generation);
   let proof = provenance () in
   let bound =
-    P.bind_before_dispatch
+    P.bind_visit
       ~worker_epoch:owner
       ~base_path
       ~partition:running
-      ~provenance:proof
+      (P.Http_visit proof)
     |> ok "bind generation fixture"
     |> fsynced "bind generation fixture"
   in
@@ -522,11 +510,11 @@ let test_generation_advances_only_for_state_transition () =
   let replay =
     ok
       "reappend unchanged Bound generation"
-      (P.bind_before_dispatch
+      (P.bind_visit
          ~worker_epoch:owner
          ~base_path
          ~partition:bound
-         ~provenance:proof)
+         (P.Http_visit proof))
   in
   Alcotest.(check bool) "unchanged reappend reports no change" false replay.changed;
   Alcotest.(check bool)
@@ -543,29 +531,53 @@ let cli_judgment ?(judged_at = 101.0) ~slot_id () : A.judgment =
   }
 ;;
 
-(* A CLI judgment has no HTTP receipt. Its durable candidate claim owns
-   completion, including when no HTTP slot was configured. *)
-let test_cli_slot_completion_uses_its_durable_claim () =
-  with_temp_base "board-attention-partition-cli-tail" @@ fun base_path ->
-  let pending = candidate ~id:"candidate-cli-tail" ~recorded_at:1.0 () in
+(* A CLI judgment has no HTTP receipt. The CLI visit the walk bound before
+   the client ran owns completion, and only that runtime's answer completes
+   it. *)
+let test_cli_slot_completion_uses_its_bound_visit () =
+  with_temp_base "board-attention-partition-cli-visit" @@ fun base_path ->
+  let pending = candidate ~id:"candidate-cli-visit" ~recorded_at:1.0 () in
   ignore (roots ~base_path [ pending ] : P.t list);
   let owner = P.Worker_epoch.generate () in
   let claimed = claim ~base_path ~worker_epoch:owner ~now:10.0 in
+  let runtime_id = "claude_code.claude-sonnet-5" in
   let item : P.completed_item =
-    { candidate_id = claimed.candidate_id
-    ; judgment = cli_judgment ~slot_id:"claude_code.claude-sonnet-5" ()
-    }
+    { candidate_id = claimed.candidate_id; judgment = cli_judgment ~slot_id:runtime_id () }
   in
+  expect_error
+    "a CLI answer does not complete a claim with no bound visit"
+    (P.complete ~now:11.0 ~worker_epoch:owner ~base_path ~partition:claimed ~item);
+  let bound =
+    P.bind_visit ~worker_epoch:owner ~base_path ~partition:claimed (cli_visit ~runtime_id ())
+    |> ok "bind the CLI visit"
+    |> fsynced "bind the CLI visit"
+  in
+  expect_error
+    "another runtime's answer does not complete the bound CLI visit"
+    (P.complete
+       ~now:11.0
+       ~worker_epoch:owner
+       ~base_path
+       ~partition:bound
+       ~item:{ item with judgment = cli_judgment ~slot_id:"codex.gpt-6" () });
+  expect_error
+    "an HTTP answer does not complete a bound CLI visit"
+    (P.complete
+       ~now:11.0
+       ~worker_epoch:owner
+       ~base_path
+       ~partition:bound
+       ~item:{ item with judgment = judgment (provenance ~slot_id:runtime_id ()) });
   let completed =
-    P.complete ~now:11.0 ~worker_epoch:owner ~base_path ~partition:claimed ~item
-    |> ok "CLI-only completion uses its durable candidate claim"
-    |> fsynced "CLI-only completion"
+    P.complete ~now:11.0 ~worker_epoch:owner ~base_path ~partition:bound ~item
+    |> ok "the bound runtime's answer completes"
+    |> fsynced "CLI completion"
   in
   match completed.state with
   | P.Completed { item = persisted; _ } ->
     Alcotest.(check string)
       "the answering client is the persisted slot"
-      "claude_code.claude-sonnet-5"
+      runtime_id
       persisted.judgment.slot_id;
     (match persisted.judgment.source with
      | A.Cli_lane_slot -> ()
@@ -589,41 +601,41 @@ let test_binding_owns_completion_and_settlement () =
   let proof = provenance () in
   expect_error
     "foreign worker bind"
-    (P.bind_before_dispatch
+    (P.bind_visit
        ~worker_epoch:stranger
        ~base_path
        ~partition:claimed
-       ~provenance:proof);
+       (P.Http_visit proof));
   let bound =
-    P.bind_before_dispatch
+    P.bind_visit
       ~worker_epoch:owner
       ~base_path
       ~partition:claimed
-      ~provenance:proof
+      (P.Http_visit proof)
     |> ok "bind before dispatch"
     |> fsynced "bind before dispatch"
   in
   (match bound.state with
-   | P.Running { progress = P.Bound durable; _ } ->
+   | P.Running { progress = P.Bound (P.Http_visit durable); _ } ->
      Alcotest.(check bool) "opaque proof persisted exactly" true (durable = proof)
    | _ -> Alcotest.fail "partition was not Bound");
   let repeated =
-    P.bind_before_dispatch
+    P.bind_visit
       ~worker_epoch:owner
       ~base_path
       ~partition:bound
-      ~provenance:proof
+      (P.Http_visit proof)
     |> ok "repeat exact bind"
   in
   Alcotest.(check bool) "idempotent bind reports no state change" false repeated.changed;
   ignore (fsynced "repeat exact bind" repeated : P.t);
   expect_error
     "conflicting bound provenance"
-    (P.bind_before_dispatch
+    (P.bind_visit
        ~worker_epoch:owner
        ~base_path
        ~partition:bound
-       ~provenance:(provenance ~call_id:"call-conflict" ()));
+       (P.Http_visit (provenance ~call_id:"call-conflict" ())));
   let item : P.completed_item =
     { candidate_id = claimed.candidate_id; judgment = judgment proof }
   in
@@ -783,11 +795,11 @@ let test_existing_judgment_completion_is_atomic_and_restart_safe () =
     provenance ~slot_id:"bound-existing-slot" ~call_id:"bound-existing-call" ()
   in
   let bound =
-    P.bind_before_dispatch
+    P.bind_visit
       ~worker_epoch:owner
       ~base_path
       ~partition:bound_claim
-      ~provenance:bound_proof
+      (P.Http_visit bound_proof)
     |> ok "bind existing-judgment rejection fixture"
     |> fsynced "bind existing-judgment rejection fixture"
   in
@@ -807,27 +819,26 @@ let test_existing_judgment_completion_is_atomic_and_restart_safe () =
     provenance ~slot_id:"failed-existing-slot" ~call_id:"failed-existing-call" ()
   in
   let released_bound =
-    P.bind_before_dispatch
+    P.bind_visit
       ~worker_epoch:owner
       ~base_path
       ~partition:released_claim
-      ~provenance:failed
+      (P.Http_visit failed)
     |> ok "bind released existing-judgment rejection fixture"
     |> fsynced "bind released existing-judgment rejection fixture"
   in
-  let next = candidate_visit ~slot_id:"next-existing-slot" () in
   let advancing =
-    P.record_before_advance
+    P.record_advance
       ~worker_epoch:owner
       ~base_path
       ~partition:released_bound
-      ~source:(P.Executed_failure failed)
-      ~next
+      ~left:(http_slot failed.slot_id)
+      ~next:(http_slot "next-existing-slot")
     |> ok "record existing-judgment advancement fixture"
     |> fsynced "record existing-judgment advancement fixture"
   in
   expect_error
-    "existing judgment cannot bypass AGENT_CORE-selected advancement"
+    "existing judgment cannot bypass the walk's recorded move"
     (P.complete_existing_judgment
        ~now:16.0
        ~worker_epoch:owner
@@ -840,65 +851,87 @@ let test_existing_judgment_completion_is_atomic_and_restart_safe () =
   ignore (completed : P.t)
 ;;
 
-let test_before_advance_record_is_atomic_and_exact () =
+let test_advance_record_is_atomic_and_exact () =
   with_temp_base "board-attention-partition-advance" @@ fun base_path ->
   let pending = candidate ~id:"candidate-advance" ~recorded_at:1.0 () in
   ignore (roots ~base_path [ pending ] : P.t list);
   let owner = P.Worker_epoch.generate () in
   let claimed = claim ~base_path ~worker_epoch:owner ~now:10.0 in
   let failed = provenance ~slot_id:"slot-failed" ~call_id:"call-failed" () in
-  let next_visit = candidate_visit ~slot_id:"slot-next" () in
-  let next = provenance ~slot_id:next_visit.slot_id ~call_id:"call-next" () in
+  let next = provenance ~slot_id:"slot-next" ~call_id:"call-next" () in
   let bound =
-    P.bind_before_dispatch
+    P.bind_visit
       ~worker_epoch:owner
       ~base_path
       ~partition:claimed
-      ~provenance:failed
+      (P.Http_visit failed)
     |> ok "bind failed attempt"
     |> fsynced "bind failed attempt"
   in
   expect_error
-    "before advance requires exact failed binding"
-    (P.record_before_advance
+    "a move must leave the bound slot"
+    (P.record_advance
        ~worker_epoch:owner
        ~base_path
        ~partition:bound
-       ~source:
-         (P.Executed_failure (provenance ~call_id:"other-call" ()))
-       ~next:next_visit);
+       ~left:(http_slot "slot-other")
+       ~next:(http_slot next.slot_id));
+  expect_error
+    "a move must name another slot than the one it left"
+    (P.record_advance
+       ~worker_epoch:owner
+       ~base_path
+       ~partition:bound
+       ~left:(http_slot failed.slot_id)
+       ~next:(http_slot failed.slot_id));
+  expect_error
+    "a bound walk records its move before the next bind"
+    (P.bind_visit ~worker_epoch:owner ~base_path ~partition:bound (P.Http_visit next));
   let advance_transition =
     ok
-      "record before advance"
-      (P.record_before_advance
+      "record the move"
+      (P.record_advance
          ~worker_epoch:owner
          ~base_path
          ~partition:bound
-         ~source:(P.Executed_failure failed)
-         ~next:next_visit)
+         ~left:(http_slot failed.slot_id)
+         ~next:(http_slot next.slot_id))
   in
   Alcotest.(check bool)
     "advance record changes durable state"
     true
     advance_transition.changed;
-  let advancing = fsynced "record before advance" advance_transition in
+  let advancing = fsynced "record the move" advance_transition in
   (match advancing.state with
    | P.Running { progress = P.Advancing durable; _ } ->
      Alcotest.(check bool)
-       "failed receipt and selected visit persist exactly"
+       "the failed visit and the named slot persist exactly"
        true
-       (durable.execution_anchor = Some failed
-        && durable.last_from = None
-        && durable.next = next_visit)
+       (durable.last_bound = Some (P.Http_visit failed)
+        && durable.next = http_slot next.slot_id)
    | _ -> Alcotest.fail "partition did not retain Advancing evidence");
+  expect_error
+    "a bind of another slot than the move named"
+    (P.bind_visit
+       ~worker_epoch:owner
+       ~base_path
+       ~partition:advancing
+       (P.Http_visit (provenance ~slot_id:"slot-other" ())));
+  expect_error
+    "a CLI bind of a slot the move named as HTTP"
+    (P.bind_visit
+       ~worker_epoch:owner
+       ~base_path
+       ~partition:advancing
+       (cli_visit ~runtime_id:next.slot_id ()));
   let rebound =
-    P.bind_before_dispatch
+    P.bind_visit
       ~worker_epoch:owner
       ~base_path
       ~partition:advancing
-      ~provenance:next
-    |> ok "bind AGENT_CORE-selected successor"
-    |> fsynced "bind AGENT_CORE-selected successor"
+      (P.Http_visit next)
+    |> ok "bind the named slot"
+    |> fsynced "bind the named slot"
   in
   expect_error
     "completion cannot use prior attempt provenance"
@@ -937,11 +970,11 @@ let test_runtime_transitions_append_then_startup_compacts () =
   let claimed = claim ~base_path ~worker_epoch:owner ~now:10.0 in
   let proof = provenance () in
   let bound =
-    P.bind_before_dispatch
+    P.bind_visit
       ~worker_epoch:owner
       ~base_path
       ~partition:claimed
-      ~provenance:proof
+      (P.Http_visit proof)
     |> ok "bind append"
     |> fsynced "bind append"
   in
@@ -1001,11 +1034,11 @@ let settle_root ~base_path ~id ~recorded_at ~consume_candidate =
   let claimed = claim ~base_path ~worker_epoch:owner ~now:2.0 in
   let proof = provenance () in
   let bound =
-    P.bind_before_dispatch
+    P.bind_visit
       ~worker_epoch:owner
       ~base_path
       ~partition:claimed
-      ~provenance:proof
+      (P.Http_visit proof)
     |> ok ("bind " ^ id)
     |> fsynced ("bind " ^ id)
   in
@@ -1418,11 +1451,11 @@ let test_restart_returns_every_running_root_to_ready () =
   let bound_claim = claim ~base_path ~worker_epoch:owner ~now:11.0 in
   let bound_proof = provenance ~slot_id:"bound-slot" ~call_id:"bound-call" () in
   let bound =
-    P.bind_before_dispatch
+    P.bind_visit
       ~worker_epoch:owner
       ~base_path
       ~partition:bound_claim
-      ~provenance:bound_proof
+      (P.Http_visit bound_proof)
     |> ok "bind restart fixture"
     |> fsynced "bind restart fixture"
   in
@@ -1461,27 +1494,39 @@ let test_provider_neutral_blocked_reason_codec () =
   let reasons : (string * P.blocked_reason) list =
     [ "setup", P.Exact_setup_unavailable "lane admission unavailable"
     ; "replay", P.Exact_flow_replayed None
-    ; "replay-bound", P.Exact_flow_replayed (Some (P.Bound (provenance ())))
+    ; "replay-bound", P.Exact_flow_replayed (Some (P.Bound (P.Http_visit (provenance ()))))
     ; ( "lane-exhausted"
       , P.Exact_lane_exhausted
-          { detail = "payment refused"; progress = Some (P.Bound (provenance ())) } )
+          { detail = "payment refused"; progress = Some (P.Bound (P.Http_visit (provenance ()))) } )
     ; ( "bookkeeping"
       , P.Exact_flow_bookkeeping_failed
           { detail = "receipt not durable"; progress = None } )
     ; ( "completion"
       , P.Exact_completion_failed
-          { detail = "completion write failed"; progress = Some (P.Bound (provenance ())) } )
+          { detail = "completion write failed"; progress = Some (P.Bound (P.Http_visit (provenance ()))) } )
     ; ( "domain"
       , P.Domain_output_invalid
           { detail = "judgment schema rejected"; progress = None } )
     ; ( "provenance"
       , P.Execution_provenance_mismatch
           { detail = "opaque identity mismatch"
-          ; progress = Some (P.Bound (provenance ()))
+          ; progress = Some (P.Bound (P.Http_visit (provenance ())))
           } )
     ; ( "worker"
       , P.Unexpected_worker_failure
           { detail = "worker terminated unexpectedly"; progress = None } )
+    ; ( "lane-exhausted-cli"
+      , P.Exact_lane_exhausted
+          { detail = "cli refused"; progress = Some (P.Bound (cli_visit ())) } )
+    ; ( "quarantined-advancing-to-cli"
+      , P.Exact_execution_quarantined
+          (P.Advancing
+             { last_bound = Some (P.Http_visit (provenance ()))
+             ; next = P.Cli_slot { runtime_id = "cli-runtime-1" }
+             }) )
+    ; ( "quarantined-advancing-unbound"
+      , P.Exact_execution_quarantined
+          (P.Advancing { last_bound = None; next = P.Http_slot { slot_id = "slot-2" } }) )
     ; ( "restored-quarantine"
       , P.Restored_candidate_quarantine
           { failure_category = A.Exact_execution_interrupted
@@ -1563,7 +1608,10 @@ let test_strict_current_schema_rejects_old_json () =
     true
     (ok "decode" (P.of_yojson encoded) = created);
   expect_error
-    "immediate prior schema v6 is rejected without migration"
+    "immediate prior schema v7 is rejected without migration"
+    (P.of_yojson (replace_field "schema_version" (`Int 7) encoded));
+  expect_error
+    "schema v6 is rejected without migration"
     (P.of_yojson (replace_field "schema_version" (`Int 6) encoded));
   expect_error
     "schema v5 is rejected without migration"
@@ -1581,6 +1629,27 @@ let test_strict_current_schema_rejects_old_json () =
   expect_error
     "old Running shape is rejected"
     (P.of_yojson (replace_field "state" old_running encoded));
+  let schema_7_bound =
+    `Assoc
+      [ "kind", `String "running"
+      ; "worker_epoch", `String (P.Worker_epoch.generate () |> P.Worker_epoch.to_string)
+      ; "started_at", `Float 2.0
+      ; ( "progress"
+        , `Assoc
+            [ "kind", `String "bound"
+            ; ( "provenance"
+              , `Assoc
+                  [ "slot_id", `String "slot-1"
+                  ; "call_id", `String "call-1"
+                  ; "plan_fingerprint", `String "plan-1"
+                  ; "request_body_sha256", `String "body-1"
+                  ] )
+            ] )
+      ]
+  in
+  expect_error
+    "schema 7 Bound progress without a visit is rejected"
+    (P.of_yojson (replace_field "state" schema_7_bound encoded));
   let retired_blocked =
     `Assoc
       [ "kind", `String "blocked"
@@ -1601,7 +1670,7 @@ let test_strict_current_schema_rejects_old_json () =
 
 let inject_torn_tail ledger_path =
   let output = open_out_gen [ Open_wronly; Open_append; Open_binary ] 0o600 ledger_path in
-  output_string output "{\"schema_version\":7,\"partition_id\":\"torn-partial";
+  output_string output "{\"schema_version\":8,\"partition_id\":\"torn-partial";
   close_out output
 ;;
 
@@ -1654,18 +1723,18 @@ let test_invalid_or_mismatched_provenance_never_rewrites () =
   let claimed = claim ~base_path ~worker_epoch:owner ~now:2.0 in
   expect_error
     "empty opaque provenance"
-    (P.bind_before_dispatch
+    (P.bind_visit
        ~worker_epoch:owner
        ~base_path
        ~partition:claimed
-       ~provenance:(provenance ~plan_fingerprint:"" ()));
+       (P.Http_visit (provenance ~plan_fingerprint:"" ())));
   let proof = provenance () in
   let bound =
-    P.bind_before_dispatch
+    P.bind_visit
       ~worker_epoch:owner
       ~base_path
       ~partition:claimed
-      ~provenance:proof
+      (P.Http_visit proof)
     |> ok "bind valid proof"
     |> fsynced "bind valid proof"
   in
@@ -1689,7 +1758,7 @@ let test_invalid_or_mismatched_provenance_never_rewrites () =
          ; judgment = judgment (provenance ~request_body_sha256:"other-body" ())
          });
   match ok "load Bound after rejected completion" (P.load ~base_path ~keeper_name:"alpha") with
-  | [ { P.state = P.Running { progress = P.Bound durable; _ }; _ } ] ->
+  | [ { P.state = P.Running { progress = P.Bound (P.Http_visit durable); _ }; _ } ] ->
     Alcotest.(check bool) "durable binding remains intact" true (durable = proof)
   | _ -> Alcotest.fail "rejected completion mutated the durable binding"
 ;;
@@ -1731,71 +1800,211 @@ let test_current_root_restore_rejects_a_purged_candidate () =
        (ok "load after rejected restoration" (P.load ~base_path ~keeper_name:"alpha")))
 ;;
 
-let test_predispatch_rejection_chain_binds_agent_core_selected_third_slot () =
-  with_temp_base "board-attention-partition-predispatch-chain" @@ fun base_path ->
-  let pending = candidate ~id:"candidate-predispatch-chain" ~recorded_at:1.0 () in
+(* RFC exact-lane-walks-one-slot-list 8: an HTTP slot rejected before
+   dispatch, an HTTP slot that fails after dispatch, a CLI slot that fails,
+   then the next HTTP slot binds and answers. *)
+let test_walk_moves_between_http_and_cli_slots () =
+  with_temp_base "board-attention-partition-walk-chain" @@ fun base_path ->
+  let pending = candidate ~id:"candidate-walk-chain" ~recorded_at:1.0 () in
   ignore (roots ~base_path [ pending ] : P.t list);
   let owner = P.Worker_epoch.generate () in
   let claimed = claim ~base_path ~worker_epoch:owner ~now:10.0 in
-  let first = candidate_visit ~slot_id:"slot-a" () in
-  let second =
-    { (candidate_visit ~slot_id:"slot-b" ()) with ordinal = first.ordinal + 1 }
+  let step label result = result |> ok label |> fsynced label in
+  let http_b = provenance ~slot_id:"slot-b" ~call_id:"call-b" () in
+  let cli_c = cli_visit ~runtime_id:"cli-c" () in
+  let http_d = provenance ~slot_id:"slot-d" ~call_id:"call-d" () in
+  let rejected_a =
+    step
+      "HTTP slot a rejected before dispatch"
+      (P.record_advance
+         ~worker_epoch:owner
+         ~base_path
+         ~partition:claimed
+         ~left:(http_slot "slot-a")
+         ~next:(http_slot "slot-b"))
   in
-  let third =
-    { (candidate_visit ~slot_id:"slot-c" ()) with ordinal = second.ordinal + 1 }
+  let bound_b =
+    step "bind HTTP slot b" (P.bind_visit ~worker_epoch:owner ~base_path ~partition:rejected_a (P.Http_visit http_b))
   in
-  let after_first =
-    P.record_before_advance
-      ~worker_epoch:owner
-      ~base_path
-      ~partition:claimed
-      ~source:(P.Predispatch_rejection first)
-      ~next:second
-    |> ok "record first predispatch rejection"
-    |> fsynced "record first predispatch rejection"
+  let failed_b =
+    step
+      "HTTP slot b failed after dispatch"
+      (P.record_advance
+         ~worker_epoch:owner
+         ~base_path
+         ~partition:bound_b
+         ~left:(http_slot "slot-b")
+         ~next:(cli_slot "cli-c"))
   in
-  let after_second =
-    P.record_before_advance
-      ~worker_epoch:owner
-      ~base_path
-      ~partition:after_first
-      ~source:(P.Predispatch_rejection second)
-      ~next:third
-    |> ok "record second predispatch rejection"
-    |> fsynced "record second predispatch rejection"
+  let bound_c = step "bind CLI slot c" (P.bind_visit ~worker_epoch:owner ~base_path ~partition:failed_b cli_c) in
+  let failed_c =
+    step
+      "CLI slot c failed"
+      (P.record_advance
+         ~worker_epoch:owner
+         ~base_path
+         ~partition:bound_c
+         ~left:(cli_slot "cli-c")
+         ~next:(http_slot "slot-d"))
   in
-  (match after_second.state with
-   | P.Running
-       { progress =
-           P.Advancing
-             { execution_anchor = None
-             ; last_from = Some durable
-             ; next = durable_next
-             }
-       ; _
-       } ->
+  (match failed_c.state with
+   | P.Running { progress = P.Advancing { last_bound; next }; _ } ->
      Alcotest.(check bool)
-       "latest rejected visit and AGENT_CORE successor are durable"
+       "the move keeps the CLI visit and names the next HTTP slot"
        true
-       (durable = second && durable_next = third)
-   | _ -> Alcotest.fail "predispatch chain did not retain latest advancement");
-  let third_provenance = provenance ~slot_id:third.slot_id ~call_id:"call-c" () in
-  let rebound =
-    P.bind_before_dispatch
-      ~worker_epoch:owner
-      ~base_path
-      ~partition:after_second
-      ~provenance:third_provenance
-    |> ok "bind AGENT_CORE-selected third slot"
-    |> fsynced "bind AGENT_CORE-selected third slot"
+       (last_bound = Some cli_c && next = http_slot "slot-d")
+   | _ -> Alcotest.fail "the CLI failure did not record a move");
+  let bound_d =
+    step "bind HTTP slot d" (P.bind_visit ~worker_epoch:owner ~base_path ~partition:failed_c (P.Http_visit http_d))
   in
-  match rebound.state with
-  | P.Running { progress = P.Bound durable; _ } ->
-    Alcotest.(check bool)
-      "third slot exact provenance is bound"
-      true
-      (durable = third_provenance)
-  | _ -> Alcotest.fail "third AGENT_CORE-selected slot was not bindable"
+  let completed =
+    step
+      "HTTP slot d answers"
+      (P.complete
+         ~now:11.0
+         ~worker_epoch:owner
+         ~base_path
+         ~partition:bound_d
+         ~item:{ candidate_id = pending.candidate_id; judgment = judgment http_d })
+  in
+  (match completed.state with
+   | P.Completed { item; _ } ->
+     Alcotest.(check string) "slot d answered" "slot-d" item.judgment.slot_id
+   | _ -> Alcotest.fail "the walk did not complete");
+  let history =
+    ledger_lines (P.ledger_path ~base_path ~keeper_name:"alpha")
+    |> List.filter_map (fun line ->
+      match P.of_yojson (Yojson.Safe.from_string line) with
+      | Ok { P.state = P.Running { progress; _ }; _ } -> Some progress
+      | Ok _ -> None
+      | Error detail -> Alcotest.failf "history decode failed: %s" detail)
+  in
+  Alcotest.(check bool)
+    "the ledger holds each step of the walk in order"
+    true
+    (history
+     = [ P.Unbound
+       ; P.Advancing { last_bound = None; next = http_slot "slot-b" }
+       ; P.Bound (P.Http_visit http_b)
+       ; P.Advancing { last_bound = Some (P.Http_visit http_b); next = cli_slot "cli-c" }
+       ; P.Bound cli_c
+       ; P.Advancing { last_bound = Some cli_c; next = http_slot "slot-d" }
+       ; P.Bound (P.Http_visit http_d)
+       ])
+;;
+
+(* RFC exact-lane-walks-one-slot-list 3.8: every pair of progress shapes is
+   replayed from a two-row ledger, the way a process start reads one, and
+   compared with the table written here. The shapes are rows the public
+   transitions wrote, so the table reads the stored form. *)
+let test_progress_transition_table_names_every_pair () =
+  with_temp_base "board-attention-partition-progress-table" @@ fun base_path ->
+  let candidates =
+    List.map
+      (fun index ->
+         candidate
+           ~id:(Printf.sprintf "candidate-progress-table-%d" index)
+           ~recorded_at:(float_of_int index)
+           ())
+      [ 1; 2; 3 ]
+  in
+  ignore (roots ~base_path candidates : P.t list);
+  let owner = P.Worker_epoch.generate () in
+  let step label result = result |> ok label |> fsynced label in
+  let state_json (partition : P.t) =
+    match P.to_yojson partition with
+    | `Assoc fields -> List.assoc "state" fields
+    | _ -> Alcotest.fail "partition row was not an object"
+  in
+  let http_a = provenance ~slot_id:"slot-a" ~call_id:"call-a" () in
+  let http_b = provenance ~slot_id:"slot-b" ~call_id:"call-b" () in
+  let cli_c = cli_visit ~runtime_id:"cli-c" () in
+  let bind partition visit = step "bind" (P.bind_visit ~worker_epoch:owner ~base_path ~partition visit) in
+  let advance partition ~left ~next =
+    step "advance" (P.record_advance ~worker_epoch:owner ~base_path ~partition ~left ~next)
+  in
+  let first = claim ~base_path ~worker_epoch:owner ~now:10.0 in
+  let bound_a = bind first (P.Http_visit http_a) in
+  let a_to_c = advance bound_a ~left:(http_slot "slot-a") ~next:(cli_slot "cli-c") in
+  let bound_c = bind a_to_c cli_c in
+  let c_to_b = advance bound_c ~left:(cli_slot "cli-c") ~next:(http_slot "slot-b") in
+  let bound_b = bind c_to_b (P.Http_visit http_b) in
+  let second = claim ~base_path ~worker_epoch:owner ~now:10.0 in
+  let none_to_b = advance second ~left:(http_slot "slot-a") ~next:(http_slot "slot-b") in
+  let third = claim ~base_path ~worker_epoch:owner ~now:10.0 in
+  let a_to_b = advance (bind third (P.Http_visit http_a)) ~left:(http_slot "slot-a") ~next:(http_slot "slot-b") in
+  let shapes =
+    [ "unbound", first
+    ; "bound http a", bound_a
+    ; "bound cli c", bound_c
+    ; "bound http b", bound_b
+    ; "advancing none to http b", none_to_b
+    ; "advancing http a to cli c", a_to_c
+    ; "advancing http a to http b", a_to_b
+    ; "advancing cli c to http b", c_to_b
+    ]
+  in
+  (* Every legal pair and the path that writes it; every other pair is
+     refused. *)
+  let legal =
+    [ "unbound", "bound http a" (* bind of the first slot, HTTP *)
+    ; "unbound", "bound cli c" (* bind of the first slot, CLI *)
+    ; "unbound", "bound http b" (* bind of the first slot, HTTP *)
+    ; "unbound", "advancing none to http b" (* the first slot failed before a call *)
+    ; "bound http a", "advancing http a to cli c" (* HTTP failed, the next slot is CLI *)
+    ; "bound http a", "advancing http a to http b" (* HTTP failed, the next slot is HTTP *)
+    ; "bound cli c", "advancing cli c to http b" (* CLI failed, the next slot is HTTP *)
+    ; "advancing none to http b", "bound http b" (* bind of the named HTTP slot *)
+    ; "advancing http a to cli c", "bound cli c" (* bind of the named CLI slot *)
+    ; "advancing http a to cli c", "advancing http a to http b" (* the named slot failed before a call *)
+    ; "advancing http a to http b", "bound http b" (* bind of the named HTTP slot *)
+    ; "advancing http a to http b", "advancing http a to cli c" (* the named slot failed before a call *)
+    ; "advancing cli c to http b", "bound http b" (* bind of the named HTTP slot *)
+    ]
+  in
+  let base =
+    match P.to_yojson first with
+    | `Assoc fields -> fields
+    | _ -> Alcotest.fail "partition row was not an object"
+  in
+  let generation = first.generation in
+  let next_generation = ok "next generation" (P.Generation.next generation) in
+  let row state generation =
+    `Assoc
+      (List.map
+         (fun (key, value) ->
+            match key with
+            | "state" -> key, state
+            | "generation" -> key, P.Generation.to_yojson generation
+            | _ -> key, value)
+         base)
+    |> Yojson.Safe.to_string
+  in
+  let ledger_path = P.ledger_path ~base_path ~keeper_name:"alpha" in
+  List.iter
+    (fun (previous_label, previous) ->
+       List.iter
+         (fun (next_label, next) ->
+            let contents =
+              row (state_json previous) generation
+              ^ "\n"
+              ^ row (state_json next) next_generation
+              ^ "\n"
+            in
+            let expected =
+              List.exists
+                (fun (from, into) ->
+                   String.equal from previous_label && String.equal into next_label)
+                legal
+            in
+            let observed =
+              match P.validate_serialized ~base_path ~ledger_path contents with
+              | Ok () -> true
+              | Error (_ : string) -> false
+            in
+            Alcotest.(check bool) (previous_label ^ " -> " ^ next_label) expected observed)
+         shapes)
+    shapes
 ;;
 
 (* task-1676: the give-up recorded by [reconcile_quarantines] is [Abandoned],
@@ -1808,7 +2017,7 @@ let test_abandon_records_a_give_up_not_a_judgment () =
   let claimed = claim ~base_path ~worker_epoch:owner ~now:10.0 in
   let proof = provenance ~slot_id:"abandon-slot" ~call_id:"abandon-call" () in
   let bound =
-    P.bind_before_dispatch ~worker_epoch:owner ~base_path ~partition:claimed ~provenance:proof
+    P.bind_visit ~worker_epoch:owner ~base_path ~partition:claimed (P.Http_visit proof)
     |> ok "bind before abandoning"
     |> fsynced "bind before abandoning"
   in
@@ -1818,7 +2027,7 @@ let test_abandon_records_a_give_up_not_a_judgment () =
       ~worker_epoch:owner
       ~base_path
       ~partition:bound
-      (P.Exact_execution_quarantined (P.Bound proof))
+      (P.Exact_execution_quarantined (P.Bound (P.Http_visit proof)))
     |> ok "block the abandoned candidate"
     |> fsynced "block the abandoned candidate"
   in
@@ -1848,7 +2057,7 @@ let test_a_still_pending_candidate_reopens_its_abandoned_root () =
   let claimed = claim ~base_path ~worker_epoch:owner ~now:10.0 in
   let proof = provenance ~slot_id:"reopen-slot" ~call_id:"reopen-call" () in
   let bound =
-    P.bind_before_dispatch ~worker_epoch:owner ~base_path ~partition:claimed ~provenance:proof
+    P.bind_visit ~worker_epoch:owner ~base_path ~partition:claimed (P.Http_visit proof)
     |> ok "bind before abandoning"
     |> fsynced "bind before abandoning"
   in
@@ -1858,7 +2067,7 @@ let test_a_still_pending_candidate_reopens_its_abandoned_root () =
       ~worker_epoch:owner
       ~base_path
       ~partition:bound
-      (P.Exact_execution_quarantined (P.Bound proof))
+      (P.Exact_execution_quarantined (P.Bound (P.Http_visit proof)))
     |> ok "block the reopen candidate"
     |> fsynced "block the reopen candidate"
   in
@@ -1917,7 +2126,7 @@ let test_a_judged_candidate_keeps_its_abandoned_root_closed () =
   let claimed = claim ~base_path ~worker_epoch:owner ~now:10.0 in
   let proof = provenance ~slot_id:"gate-slot" ~call_id:"gate-call" () in
   let bound =
-    P.bind_before_dispatch ~worker_epoch:owner ~base_path ~partition:claimed ~provenance:proof
+    P.bind_visit ~worker_epoch:owner ~base_path ~partition:claimed (P.Http_visit proof)
     |> ok "bind before gate block"
     |> fsynced "bind before gate block"
   in
@@ -1927,7 +2136,7 @@ let test_a_judged_candidate_keeps_its_abandoned_root_closed () =
       ~worker_epoch:owner
       ~base_path
       ~partition:bound
-      (P.Exact_execution_quarantined (P.Bound proof))
+      (P.Exact_execution_quarantined (P.Bound (P.Http_visit proof)))
     |> ok "block the gate candidate"
     |> fsynced "block the gate candidate"
   in
@@ -2026,21 +2235,25 @@ let () =
             `Quick
             test_binding_owns_completion_and_settlement
         ; Alcotest.test_case
-            "CLI-only completion uses its durable candidate claim"
+            "CLI completion uses its bound visit"
             `Quick
-            test_cli_slot_completion_uses_its_durable_claim
+            test_cli_slot_completion_uses_its_bound_visit
         ; Alcotest.test_case
             "existing judgment completion is atomic and restart safe"
             `Quick
             test_existing_judgment_completion_is_atomic_and_restart_safe
         ; Alcotest.test_case
-            "before advance record is atomic and exact"
+            "advance record is atomic and exact"
             `Quick
-            test_before_advance_record_is_atomic_and_exact
+            test_advance_record_is_atomic_and_exact
         ; Alcotest.test_case
-            "predispatch rejection chain binds AGENT_CORE-selected third slot"
+            "a walk moves between HTTP and CLI slots"
             `Quick
-            test_predispatch_rejection_chain_binds_agent_core_selected_third_slot
+            test_walk_moves_between_http_and_cli_slots
+        ; Alcotest.test_case
+            "the progress transition table names every pair"
+            `Quick
+            test_progress_transition_table_names_every_pair
         ; Alcotest.test_case
             "runtime transitions append then startup compacts"
             `Quick

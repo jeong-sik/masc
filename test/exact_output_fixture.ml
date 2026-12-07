@@ -379,7 +379,10 @@ let catalog_generation_fingerprint snapshot =
 (* Official-client runtime table for cli lane-slot tests: enough for
    [Fusion_official_client.is_official_client] to admit the two claude ids
    without executing a client (command is /usr/bin/true). Same shape as the
-   fusion panel fixture. *)
+   fusion panel fixture. Each binding declares [max-concurrent], as a binding
+   in an exact lane must (#53025), so the account publishes seats and a walk
+   over [Exact_lane_slots] runs the client instead of passing the slot as
+   unservable. *)
 let official_client_runtime_fixture =
   {|
 [runtime]
@@ -411,6 +414,7 @@ streaming = true
 turn-timeout-s = 0
 
 [claude_code."claude-sonnet-5"]
+max-concurrent = 4
 
 [models."claude-opus-5-5"]
 api-name = "claude-opus-5-5"
@@ -420,6 +424,7 @@ streaming = true
 turn-timeout-s = 0
 
 [claude_code."claude-opus-5-5"]
+max-concurrent = 4
 |}
 ;;
 

@@ -33,26 +33,24 @@ type exact_provenance =
   ; request_body_sha256 : string
   }
 
-type candidate_visit =
-  { flow_id : string
-  ; ordinal : int
-  ; slot_id : string
-  ; catalog_generation_fingerprint : string
-  ; catalog_evidence_sha256 : string
-  ; target_identity_fingerprint : string
-  }
+type visit =
+  | Http_visit of exact_provenance
+  | Cli_visit of
+      { runtime_id : string
+      ; call_id : string
+      ; prompt_sha256 : string
+      }
 
-type advance_source =
-  | Executed_failure of exact_provenance
-  | Predispatch_rejection of candidate_visit
+type slot =
+  | Http_slot of { slot_id : string }
+  | Cli_slot of { runtime_id : string }
 
 type running_progress =
   | Unbound
-  | Bound of exact_provenance
+  | Bound of visit
   | Advancing of
-      { execution_anchor : exact_provenance option
-      ; last_from : candidate_visit option
-      ; next : candidate_visit
+      { last_bound : visit option
+      ; next : slot
       }
 
 type blocked_reason =

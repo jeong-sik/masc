@@ -2,7 +2,7 @@
 open Keeper_board_attention_partition_types
 
 open Result.Syntax
-let schema_version = 7
+let schema_version = 8
 
 let state_to_string = function
   | Ready -> "ready"
@@ -33,37 +33,45 @@ let candidate_attempt_provenance_to_yojson
     }
 ;;
 
-let candidate_visit_to_yojson visit =
-  `Assoc
-    [ "flow_id", `String visit.flow_id
-    ; "ordinal", `Int visit.ordinal
-    ; "slot_id", `String visit.slot_id
-    ; ( "catalog_generation_fingerprint"
-      , `String visit.catalog_generation_fingerprint )
-    ; "catalog_evidence_sha256", `String visit.catalog_evidence_sha256
-    ; "target_identity_fingerprint", `String visit.target_identity_fingerprint
-    ]
+let visit_to_yojson = function
+  | Http_visit (provenance : exact_provenance) ->
+    `Assoc
+      [ "kind", `String "http"
+      ; "slot_id", `String provenance.slot_id
+      ; "call_id", `String provenance.call_id
+      ; "plan_fingerprint", `String provenance.plan_fingerprint
+      ; "request_body_sha256", `String provenance.request_body_sha256
+      ]
+  | Cli_visit { runtime_id; call_id; prompt_sha256 } ->
+    `Assoc
+      [ "kind", `String "cli"
+      ; "runtime_id", `String runtime_id
+      ; "call_id", `String call_id
+      ; "prompt_sha256", `String prompt_sha256
+      ]
+;;
+
+let slot_to_yojson = function
+  | Http_slot { slot_id } -> `Assoc [ "kind", `String "http"; "slot_id", `String slot_id ]
+  | Cli_slot { runtime_id } ->
+    `Assoc [ "kind", `String "cli"; "runtime_id", `String runtime_id ]
 ;;
 
 let running_progress_to_yojson = function
   | Unbound -> `Assoc [ "kind", `String "unbound" ]
-  | Bound provenance ->
+  | Bound visit ->
     `Assoc
       [ "kind", `String "bound"
-      ; "provenance", exact_provenance_to_yojson provenance
+      ; "visit", visit_to_yojson visit
       ]
-  | Advancing { execution_anchor; last_from; next } ->
+  | Advancing { last_bound; next } ->
     `Assoc
       [ "kind", `String "advancing"
-      ; ( "execution_anchor"
-        , match execution_anchor with
-          | Some provenance -> exact_provenance_to_yojson provenance
+      ; ( "last_bound"
+        , match last_bound with
+          | Some visit -> visit_to_yojson visit
           | None -> `Null )
-      ; ( "last_from"
-        , match last_from with
-          | Some visit -> candidate_visit_to_yojson visit
-          | None -> `Null )
-      ; "next", candidate_visit_to_yojson next
+      ; "next", slot_to_yojson next
       ]
 ;;
 
@@ -218,12 +226,6 @@ let float_json ~context = function
   | _ -> Error (context ^ " must be a number")
 ;;
 
-let nonnegative_int_json ~context = function
-  | `Int value when value >= 0 -> Ok value
-  | `Int _ -> Error (context ^ " must be nonnegative")
-  | _ -> Error (context ^ " must be an integer")
-;;
-
 let ready_confirmation_of_yojson json =
   let context = "Board attention Ready confirmation" in
   let* fields = assoc ~context json in
@@ -298,57 +300,61 @@ let candidate_attempt_provenance_of_yojson json =
      } : Candidate.attempt_provenance)
 ;;
 
-let candidate_visit_of_yojson json =
-  let context = "Board attention exact candidate visit" in
+let visit_of_yojson json =
+  let context = "Board attention visit" in
   let* fields = assoc ~context json in
-  let* () =
-    exact_fields
-      ~context
-      [ "flow_id"
-      ; "ordinal"
-      ; "slot_id"
-      ; "catalog_generation_fingerprint"
-      ; "catalog_evidence_sha256"
-      ; "target_identity_fingerprint"
-      ]
-      fields
-  in
-  let* flow_id_json = field ~context "flow_id" fields in
-  let* flow_id = string_json ~context:(context ^ ".flow_id") flow_id_json in
-  let* ordinal_json = field ~context "ordinal" fields in
-  let* ordinal =
-    nonnegative_int_json ~context:(context ^ ".ordinal") ordinal_json
-  in
-  let* slot_json = field ~context "slot_id" fields in
-  let* slot_id = string_json ~context:(context ^ ".slot_id") slot_json in
-  let* generation_json =
-    field ~context "catalog_generation_fingerprint" fields
-  in
-  let* catalog_generation_fingerprint =
-    string_json
-      ~context:(context ^ ".catalog_generation_fingerprint")
-      generation_json
-  in
-  let* evidence_json = field ~context "catalog_evidence_sha256" fields in
-  let* catalog_evidence_sha256 =
-    string_json
-      ~context:(context ^ ".catalog_evidence_sha256")
-      evidence_json
-  in
-  let* target_json = field ~context "target_identity_fingerprint" fields in
-  let* target_identity_fingerprint =
-    string_json
-      ~context:(context ^ ".target_identity_fingerprint")
-      target_json
-  in
-  Ok
-    { flow_id
-    ; ordinal
-    ; slot_id
-    ; catalog_generation_fingerprint
-    ; catalog_evidence_sha256
-    ; target_identity_fingerprint
-    }
+  let* kind_json = field ~context "kind" fields in
+  let* kind = string_json ~context:(context ^ ".kind") kind_json in
+  match kind with
+  | "http" ->
+    let* () =
+      exact_fields
+        ~context
+        [ "kind"; "slot_id"; "call_id"; "plan_fingerprint"; "request_body_sha256" ]
+        fields
+    in
+    let* slot_json = field ~context "slot_id" fields in
+    let* slot_id = string_json ~context:(context ^ ".slot_id") slot_json in
+    let* call_json = field ~context "call_id" fields in
+    let* call_id = string_json ~context:(context ^ ".call_id") call_json in
+    let* fingerprint_json = field ~context "plan_fingerprint" fields in
+    let* plan_fingerprint =
+      string_json ~context:(context ^ ".plan_fingerprint") fingerprint_json
+    in
+    let* body_json = field ~context "request_body_sha256" fields in
+    let* request_body_sha256 =
+      string_json ~context:(context ^ ".request_body_sha256") body_json
+    in
+    Ok (Http_visit { slot_id; call_id; plan_fingerprint; request_body_sha256 })
+  | "cli" ->
+    let* () = exact_fields ~context [ "kind"; "runtime_id"; "call_id"; "prompt_sha256" ] fields in
+    let* runtime_json = field ~context "runtime_id" fields in
+    let* runtime_id = string_json ~context:(context ^ ".runtime_id") runtime_json in
+    let* call_json = field ~context "call_id" fields in
+    let* call_id = string_json ~context:(context ^ ".call_id") call_json in
+    let* prompt_json = field ~context "prompt_sha256" fields in
+    let* prompt_sha256 = string_json ~context:(context ^ ".prompt_sha256") prompt_json in
+    Ok (Cli_visit { runtime_id; call_id; prompt_sha256 })
+  | value -> Error (Printf.sprintf "unknown Board attention visit kind %S" value)
+;;
+
+let slot_of_yojson json =
+  let context = "Board attention slot" in
+  let* fields = assoc ~context json in
+  let* kind_json = field ~context "kind" fields in
+  let* kind = string_json ~context:(context ^ ".kind") kind_json in
+  match kind with
+  | "http" ->
+    let* () = exact_fields ~context [ "kind"; "slot_id" ] fields in
+    let* slot_json = field ~context "slot_id" fields in
+    let* slot_id = string_json ~context:(context ^ ".slot_id") slot_json in
+    Ok (Http_slot { slot_id })
+  | "cli" ->
+    let* () = exact_fields ~context [ "kind"; "runtime_id" ] fields in
+    let* runtime_json = field ~context "runtime_id" fields in
+    let* runtime_id = string_json ~context:(context ^ ".runtime_id") runtime_json in
+    Ok (Cli_slot { runtime_id })
+  | value -> Error (Printf.sprintf "unknown Board attention slot kind %S" value)
 ;;
 
 let running_progress_of_yojson json =
@@ -361,35 +367,21 @@ let running_progress_of_yojson json =
     let* () = exact_fields ~context [ "kind" ] fields in
     Ok Unbound
   | "bound" ->
-    let* () = exact_fields ~context [ "kind"; "provenance" ] fields in
-    let* provenance_json = field ~context "provenance" fields in
-    let* provenance = exact_provenance_of_yojson provenance_json in
-    Ok (Bound provenance)
+    let* () = exact_fields ~context [ "kind"; "visit" ] fields in
+    let* visit_json = field ~context "visit" fields in
+    let* visit = visit_of_yojson visit_json in
+    Ok (Bound visit)
   | "advancing" ->
-    let* () =
-      exact_fields
-        ~context
-        [ "kind"; "execution_anchor"; "last_from"; "next" ]
-        fields
-    in
-    let* execution_anchor_json = field ~context "execution_anchor" fields in
-    let* execution_anchor =
-      match execution_anchor_json with
+    let* () = exact_fields ~context [ "kind"; "last_bound"; "next" ] fields in
+    let* last_bound_json = field ~context "last_bound" fields in
+    let* last_bound =
+      match last_bound_json with
       | `Null -> Ok None
-      | json -> exact_provenance_of_yojson json |> Result.map Option.some
-    in
-    let* last_from_json = field ~context "last_from" fields in
-    let* last_from =
-      match last_from_json with
-      | `Null -> Ok None
-      | json -> candidate_visit_of_yojson json |> Result.map Option.some
+      | json -> visit_of_yojson json |> Result.map Option.some
     in
     let* next_json = field ~context "next" fields in
-    let* next = candidate_visit_of_yojson next_json in
-    (match execution_anchor, last_from with
-     | None, None ->
-       Error "advancing progress requires an execution anchor or rejected visit"
-     | _ -> Ok (Advancing { execution_anchor; last_from; next }))
+    let* next = slot_of_yojson next_json in
+    Ok (Advancing { last_bound; next })
   | value -> Error (Printf.sprintf "unknown Board attention exact progress %S" value)
 ;;
 

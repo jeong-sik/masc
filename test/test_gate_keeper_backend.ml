@@ -2254,6 +2254,96 @@ let test_keeper_stream_bridge_reports_an_incomplete_stream_only_when_one_was_ope
                ~previous_scope:Keeper_chat_events.Abandon_previous_scope
                (run [ Connected; message_start ])).bridge_state))
 
+let test_keeper_stream_bridge_reports_a_stream_left_open_at_an_attempt_boundary () =
+  let open Agent_core.Types in
+  let base_dir = temp_base_path "gate-keeper-stream-left-open" in
+  Fun.protect
+    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    (fun () ->
+       let redact_text text = text in
+       let run events =
+         List.fold_left
+           (fun state event ->
+              (Keeper_chat_agent_core_stream_bridge.translate ~redact_text
+                 ~base_dir ~stream_scope:0 state event).bridge_state)
+           (Keeper_chat_agent_core_stream_bridge.empty_state ())
+           events
+       in
+       (* What the boundary records before the new attempt starts: each stream
+          error's kind and whether it names a tool occurrence. *)
+       let boundary previous_scope state =
+         let started =
+           Keeper_chat_agent_core_stream_bridge.start_runtime_attempt ~previous_scope state
+         in
+         (match List.rev started.chat_events with
+          | Keeper_chat_events.Agent_core_runtime_attempt_started _ :: _ -> ()
+          | _ -> fail "the attempt start is not the last event of its boundary");
+         List.filter_map
+           (function
+             | Keeper_chat_events.Agent_core_stream_protocol_error error ->
+               Some
+                 ( Keeper_chat_events.stream_protocol_error_kind_to_string error.kind
+                 , Option.is_some error.quarantined_occurrence )
+             | _ -> None)
+           started.chat_events
+       in
+       let abandoned = boundary Keeper_chat_events.Abandon_previous_scope in
+       let errors = list (pair string bool) in
+       let message_start = MessageStart { id = "message"; model = "m"; usage = None } in
+       let tool_block =
+         [ ContentBlockStart
+             { index = 0
+             ; content_type = "tool_use"
+             ; tool_id = Some "tool"
+             ; tool_name = Some "Read"
+             }
+         ; ContentBlockStop { index = 0 }
+         ]
+       in
+       let committed state =
+         Keeper_chat_agent_core_stream_bridge.record_tool_result state
+           { stream_scope = 0; provider_message_id = Some "message"; block_index = 0 }
+       in
+       check errors "a stream left open is reported, with no tool named"
+         [ "sse_stream_incomplete", false ]
+         (abandoned (run [ Connected; message_start ]));
+       check errors "connected and never started" [ "sse_stream_incomplete", false ]
+         (abandoned (run [ Connected ]));
+       check errors "an attempt that opened no stream" [] (abandoned (run []));
+       check errors "a response that stopped" []
+         (abandoned
+            (run
+               [ Connected
+               ; message_start
+               ; MessageDelta { stop_reason = Some EndTurn; usage = None }
+               ; MessageStop
+               ]));
+       (* The attempt reported its own failure: one diagnosis is enough. *)
+       check errors "a stream that timed out" []
+         (abandoned (run [ Connected; message_start; Timeout "no bytes" ]));
+       check errors "a stream the provider declared incomplete" []
+         (abandoned (run [ Connected; message_start; StreamIncomplete { reason = "cut" } ]));
+       (* The accumulator sealed the scope: nothing of it is abandoned. *)
+       check errors "a preserved scope" []
+         (boundary Keeper_chat_events.Preserve_previous_scope (run [ Connected; message_start ]));
+       (* A tool without a result is superseded and names its occurrence. *)
+       check errors "an open stream with a tool that has no result"
+         [ "tool_attempt_superseded", true ]
+         (abandoned (run ([ Connected; message_start ] @ tool_block)));
+       (* A tool that has its result stays: only the stream is reported. *)
+       check errors "an open stream whose tool has its result"
+         [ "sse_stream_incomplete", false ]
+         (abandoned (committed (run ([ Connected; message_start ] @ tool_block))));
+       check errors "a stopped response whose tool has its result" []
+         (abandoned
+            (committed
+               (run
+                  ([ Connected; message_start ]
+                   @ tool_block
+                   @ [ MessageDelta { stop_reason = Some StopToolUse; usage = None }
+                     ; MessageStop
+                     ])))))
+
 let test_keeper_stream_bridge_terminalizes_conflicting_message_tool () =
   let open Agent_core.Types in
   let events =
@@ -4771,6 +4861,8 @@ let () =
             test_keeper_stream_bridge_quarantines_transport_failed_scope;
           test_case "stream bridge reports an incomplete stream only when one was open" `Quick
             test_keeper_stream_bridge_reports_an_incomplete_stream_only_when_one_was_open;
+          test_case "stream bridge reports a stream left open at an attempt boundary" `Quick
+            test_keeper_stream_bridge_reports_a_stream_left_open_at_an_attempt_boundary;
           test_case "stream bridge terminalizes conflicting message tool" `Quick
             test_keeper_stream_bridge_terminalizes_conflicting_message_tool;
           test_case "stream bridge rejects replayed tool name drift" `Quick

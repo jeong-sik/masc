@@ -455,28 +455,6 @@ let cut_tool_scope state ~reason =
   }
 ;;
 
-let start_runtime_attempt ?runtime_id ?attempt_index ~previous_scope state =
-  let reason = "tool occurrence superseded by a new runtime attempt" in
-  let terminalized =
-    match previous_scope with
-    | Keeper_chat_events.Preserve_previous_scope ->
-      { bridge_state = state; chat_events = [] }
-    | Keeper_chat_events.Abandon_previous_scope ->
-      if tools_in_current_scope state = []
-      then { bridge_state = state; chat_events = [] }
-      else
-        poison_scope ~preserve_committed:true state ~kind:Keeper_chat_events.Tool_attempt_superseded
-          ~reason
-  in
-  { bridge_state = reset_runtime_attempt_state terminalized.bridge_state
-  ; chat_events =
-      terminalized.chat_events
-      @ [ Keeper_chat_events.Agent_core_runtime_attempt_started
-            { runtime_id; attempt_index }
-        ]
-  }
-;;
-
 (* Whether a provider stream is open and still owes its end: an event of the
    current scope arrived and its message has not stopped. A request the
    provider refused before streaming leaves no scope when it was the first of
@@ -489,6 +467,52 @@ let stream_is_unfinished state =
   | Some _, Keeper_stream_phase.(Accepting_content | Stop_reason_seen _) -> true
 ;;
 
+(* A tool occurrence of the current scope that will get no result: it has none
+   recorded and no failure has quarantined it. *)
+let owes_a_tool_result state =
+  List.exists (fun tool -> not (is_committed state tool)) (tools_in_current_scope state)
+;;
+
+(* What an attempt that is being replaced still owes the record. A tool
+   occurrence without a result is superseded. With none of those, a stream
+   that was open and never stopped is reported here: [fail_stream] reads only
+   the last attempt of a turn, and the state it would read is reset at this
+   boundary. An attempt that reported its own failure, cut or poisoned, has
+   been diagnosed once. *)
+let abandon_previous_scope state =
+  if owes_a_tool_result state
+  then
+    poison_scope ~preserve_committed:true state
+      ~kind:Keeper_chat_events.Tool_attempt_superseded
+      ~reason:"tool occurrence superseded by a new runtime attempt"
+  else (
+    match state.scope_disposition with
+    | Scope_cut | Scope_poisoned -> { bridge_state = state; chat_events = [] }
+    | Scope_live ->
+      if stream_is_unfinished state
+      then
+        poison_scope ~preserve_committed:true state
+          ~kind:Keeper_chat_events.Sse_stream_incomplete
+          ~reason:"stream left unfinished when a new runtime attempt started"
+      else { bridge_state = state; chat_events = [] })
+;;
+
+let start_runtime_attempt ?runtime_id ?attempt_index ~previous_scope state =
+  let terminalized =
+    match previous_scope with
+    | Keeper_chat_events.Preserve_previous_scope ->
+      { bridge_state = state; chat_events = [] }
+    | Keeper_chat_events.Abandon_previous_scope -> abandon_previous_scope state
+  in
+  { bridge_state = reset_runtime_attempt_state terminalized.bridge_state
+  ; chat_events =
+      terminalized.chat_events
+      @ [ Keeper_chat_events.Agent_core_runtime_attempt_started
+            { runtime_id; attempt_index }
+        ]
+  }
+;;
+
 (* The Completion path calls this when the last attempt ended in error, and
    the cancellation path when the stream was cancelled. An attempt that
    already reported its own failure, cut or poisoned, has been diagnosed once.
@@ -499,10 +523,7 @@ let fail_stream state ~reason =
   match state.scope_disposition with
   | Scope_cut | Scope_poisoned -> { bridge_state = state; chat_events = [] }
   | Scope_live ->
-    let owes_a_tool_result =
-      List.exists (fun tool -> not (is_committed state tool)) (tools_in_current_scope state)
-    in
-    if stream_is_unfinished state || owes_a_tool_result
+    if stream_is_unfinished state || owes_a_tool_result state
     then
       poison_scope ~preserve_committed:true state ~kind:Keeper_chat_events.Sse_stream_incomplete ~reason
     else { bridge_state = state; chat_events = [] }

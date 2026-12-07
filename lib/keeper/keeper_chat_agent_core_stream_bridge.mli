@@ -43,7 +43,10 @@ val start_runtime_attempt
     boundary. When [previous_scope] is [Abandon_previous_scope], terminalize
     every tool occurrence in that unsealed scope as superseded. The durable tool
     accumulator computes this disposition before advancing, so a sealed or
-    result-ready occurrence remains intact on both live and persisted surfaces. *)
+    result-ready occurrence remains intact on both live and persisted surfaces.
+    When the abandoned scope holds no occurrence to supersede, report an
+    incomplete stream if one was open and the attempt had reported no failure
+    of its own: {!fail_stream} reads only the last attempt of a turn. *)
 
 val record_tool_result : state -> Keeper_chat_events.tool_stream_occurrence -> state
 (** Preserve this committed result against outer cancellation/fallback, without

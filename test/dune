@@ -1179,6 +1179,9 @@
  ;; test_observability_redact calls the shared JSON redaction pass of the
  ;; unwrapped secret-pattern library directly.
  masc.secret_patterns
+ ;; test_artifacts_endpoint reads generated media at the media path the
+ ;; server registers its route under.
+ masc.media_ref_scan
  masc.agent_core))
 
 

@@ -299,6 +299,20 @@ let test_artifact_route_enforces_admin_token () =
                (Astring.String.is_infix ~affix:"maximum_bytes" oversized_response)))))
 ;;
 
+(* Generated media is kept in the attachment store, which records the media
+   type only when the bytes carry its signature, so each payload starts with a
+   RIFF/WAVE header. [persist_result] returns the attachment URL; published
+   artifacts and wiki pages embed the same bytes at the media path, which the
+   voice router serves and these tests read. *)
+let wav_header = "RIFF\x24\x00\x00\x00WAVEfmt "
+
+let persist_generated_audio ~base_path payload =
+  match Masc.Keeper_chat_media_store.persist_result
+    ~base_dir:base_path ~media_type:"audio/wav" ~data:payload with
+  | Ok (sha256, _) -> Media_ref_scan.media_path sha256
+  | Error detail -> Alcotest.fail detail
+;;
+
 let test_generated_audio_workspace_receipt () =
   with_temp_base_path (fun base_path ->
     Eio_main.run (fun _env ->
@@ -310,10 +324,8 @@ let test_generated_audio_workspace_receipt () =
           (fun () ->
             let state = Masc.Mcp_server.For_testing.create_state ~base_path in
             Server_auth.For_testing.restore_server_state (Some state);
-            let payload = "RIFF\000\255audio\128bytes" in
-            let path = match Masc.Keeper_chat_media_store.persist_result
-              ~base_dir:base_path ~media_type:"audio/wav" ~data:payload with
-              | Ok (_, path) -> path | Error detail -> Alcotest.fail detail in
+            let payload = wav_header ^ "\000\255audio\128bytes" in
+            let path = persist_generated_audio ~base_path payload in
             let router = Server_routes_http_routes_voice.add_routes (Http.Router.create ()) in
             let encode = Uri.pct_encode ~component:`Query_value in
             let base = Unix.realpath base_path in
@@ -350,13 +362,8 @@ let test_generated_media_cors_and_read_authority () =
           (fun () ->
             let state = Masc.Mcp_server.For_testing.create_state ~base_path in
             Server_auth.For_testing.restore_server_state (Some state);
-            let payload = "RIFF\000\255media\128bytes" in
-            let path =
-              match Masc.Keeper_chat_media_store.persist_result
-                ~base_dir:base_path ~media_type:"audio/wav" ~data:payload with
-              | Ok (_, path) -> path
-              | Error detail -> Alcotest.fail detail
-            in
+            let payload = wav_header ^ "\000\255media\128bytes" in
+            let path = persist_generated_audio ~base_path payload in
             let router = Server_routes_http_routes_voice.add_routes (Http.Router.create ()) in
             List.iter (fun (origin, expected_origin) ->
               let response = dispatch router (http_request ~path ~headers:worker ?origin ()) in

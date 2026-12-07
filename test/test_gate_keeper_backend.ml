@@ -2342,7 +2342,83 @@ let test_keeper_stream_bridge_reports_a_stream_left_open_at_an_attempt_boundary 
                    @ tool_block
                    @ [ MessageDelta { stop_reason = Some StopToolUse; usage = None }
                      ; MessageStop
-                     ])))))
+                     ]))));
+       (* The provider named its stop reason and the message never stopped. *)
+       check errors "a stop reason and no stop" [ "sse_stream_incomplete", false ]
+         (abandoned
+            (run
+               [ Connected
+               ; message_start
+               ; MessageDelta { stop_reason = Some EndTurn; usage = None }
+               ]));
+       (* Two tools, the first with its result: only the second is superseded. *)
+       let second_tool_block =
+         [ ContentBlockStart
+             { index = 1
+             ; content_type = "tool_use"
+             ; tool_id = Some "second"
+             ; tool_name = Some "Read"
+             }
+         ; ContentBlockStop { index = 1 }
+         ]
+       in
+       let mixed =
+         Keeper_chat_agent_core_stream_bridge.start_runtime_attempt
+           ~previous_scope:Keeper_chat_events.Abandon_previous_scope
+           (committed (run ([ Connected; message_start ] @ tool_block @ second_tool_block)))
+       in
+       check (list int) "only the tool without a result is superseded" [ 1 ]
+         (List.filter_map
+            (function
+              | Keeper_chat_events.Agent_core_stream_protocol_error
+                  { kind = Keeper_chat_events.Tool_attempt_superseded
+                  ; quarantined_occurrence = Some occurrence
+                  ; _
+                  } -> Some occurrence.block_index
+              | _ -> None)
+            mixed.chat_events);
+       (* Text that was still streaming is ended before the next attempt
+          starts, after the stream error. *)
+       let left_open =
+         Keeper_chat_agent_core_stream_bridge.start_runtime_attempt
+           ~previous_scope:Keeper_chat_events.Abandon_previous_scope
+           (run
+              [ Connected
+              ; message_start
+              ; ContentBlockStart
+                  { index = 0; content_type = "text"; tool_id = None; tool_name = None }
+              ; ContentBlockDelta { index = 0; delta = TextDelta "partial" }
+              ])
+       in
+       check (list string) "open text is ended between the error and the attempt start"
+         [ "stream error"; "content ended"; "attempt started" ]
+         (List.filter_map
+            (function
+              | Keeper_chat_events.Agent_core_stream_protocol_error _ -> Some "stream error"
+              | Keeper_chat_events.Model_content_activity
+                  { state = Keeper_chat_events.Content_ended; _ } -> Some "content ended"
+              | Keeper_chat_events.Agent_core_runtime_attempt_started _ -> Some "attempt started"
+              | _ -> None)
+            left_open.chat_events);
+       (* The accumulator, not the caller, decides that the scope is abandoned:
+          its second attempt finds the first one's scope unsealed. *)
+       let accum = Keeper_stream_tool_accum.create () in
+       let first_disposition = Keeper_stream_tool_accum.start_runtime_attempt accum in
+       let streamed =
+         List.fold_left
+           (fun state event ->
+              Keeper_stream_tool_accum.on_event accum event;
+              (Keeper_chat_agent_core_stream_bridge.translate ~redact_text ~base_dir
+                 ~stream_scope:(Keeper_stream_tool_accum.current_stream_scope accum)
+                 state event).bridge_state)
+           (Keeper_chat_agent_core_stream_bridge.start_runtime_attempt
+              ~previous_scope:first_disposition
+              (Keeper_chat_agent_core_stream_bridge.empty_state ())).bridge_state
+           [ Connected; message_start ]
+       in
+       check errors "the accumulator's own disposition for an unsealed open stream"
+         [ "sse_stream_incomplete", false ]
+         (boundary (Keeper_stream_tool_accum.start_runtime_attempt accum) streamed))
 
 let test_keeper_stream_bridge_terminalizes_conflicting_message_tool () =
   let open Agent_core.Types in

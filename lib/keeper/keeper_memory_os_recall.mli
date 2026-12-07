@@ -4,7 +4,9 @@
 
     Search-capable surfaces receive the cache-stable frozen-epoch ordinary
     memory digest (byte-identical across turns until the next Librarian commit
-    or molt advances the revision — never ["bodies omitted"]), plus source-bound
+    or molt advances the revision, or a wording change of one of its line
+    fragments under [config/prompts] gives it a new hash — never
+    ["bodies omitted"]), plus source-bound
     availability and lookup guidance. Authoritative demand recall retires the
     superseded current artifact pin, preserving dated history. *)
 

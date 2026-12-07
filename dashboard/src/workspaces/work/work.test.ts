@@ -884,7 +884,7 @@ describe('workspaces/work', () => {
     })
     let planning = pendingPlanning
     let execution = jsonResponse({
-      tasks: [{ id: 'task-observed', title: 'Observed execution task', status: 'todo' }],
+      tasks: [{ id: 'task-observed', title: 'Observed execution task', status: 'in_progress' }],
     })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -959,7 +959,7 @@ describe('workspaces/work', () => {
           goals: [],
           tasks: [
             { id: 'task-99', title: 'Audit history cursor', status: 'in_progress', assignee: 'sangsu', priority: 1, goal_id: null },
-            { id: 'task-100', title: 'Second task fast', status: 'todo', assignee: null, priority: 2, goal_id: null },
+            { id: 'task-100', title: 'Second task fast', status: 'claimed', assignee: 'sangsu', priority: 2, goal_id: null },
           ],
         }))
       }
@@ -2480,7 +2480,7 @@ describe('workspaces/work', () => {
 
     // Phase filter uses PopoverMenu with menuitemradio options
     const phaseTrigger = container.querySelector<HTMLButtonElement>('[data-testid="goals-phase-filter"]')!
-    expect(phaseTrigger.textContent).toContain('단계: 전체 (1)')
+    expect(phaseTrigger.textContent).toContain('단계: 끝나지 않음 (1)')
     phaseTrigger.click()
     await flushUi()
     const execItem = container.querySelector<HTMLButtonElement>('[data-testid="goals-phase-Executing"]')!
@@ -2641,6 +2641,19 @@ describe('workspaces/work', () => {
 
     render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await flushUi(4)
+
+    // The tab opens on the Goals not finished yet: the Completed one is out of
+    // the list until All is chosen.
+    const goalRow = (title: string) => [...container.querySelectorAll<HTMLButtonElement>('button.wk-goal-row')]
+      .find((b) => b.textContent?.includes(title))
+    expect(goalRow('Current Proven Goal')).toBeUndefined()
+    expect(goalRow('Stale Proof Goal')).toBeDefined()
+    container.querySelector<HTMLButtonElement>('[data-testid="goals-phase-filter"]')!.click()
+    await flushUi()
+    container.querySelector<HTMLButtonElement>('[data-testid="goals-phase-ALL"]')!.click()
+    await flushUi(3)
+    goalRow('Current Proven Goal')!.click()
+    await flushUi(3)
 
     // 1. Current proven: uses "검증 증거" (not "이전") and stays collapsed by default
     const provenDisclosure = container.querySelector<HTMLDetailsElement>('[data-testid="goal-verification-evidence-disclosure"]')
@@ -2903,6 +2916,8 @@ describe('workspaces/work', () => {
       container,
     )
     await flushUi(4)
+    // The tab opens on Active; the first view checked here is All.
+    await pickTasksFilter('all')
     const rows = () => [...container.querySelectorAll('[aria-label="태스크 목록"] .wk-row-btn')]
     const titles = () => rows().map((row) => row.querySelector('.wk-row-title')?.textContent)
     const ages = () => rows().map((row) => row.querySelector('[data-testid="task-row-state-age"]')?.textContent ?? null)
@@ -3187,7 +3202,9 @@ describe('workspaces/work', () => {
     expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/inspection'))
       .toEqual(['/api/v1/dashboard/tasks/inspection?task_id=task-gone'])
 
-    // The list is still the reader's: a row picked from it is shown.
+    // The list is still the reader's: a row picked from it is shown. The row
+    // awaits verification, which the Active chip the tab opens on leaves out.
+    await pickTasksFilter('all')
     ;[...container.querySelectorAll<HTMLButtonElement>('button.wk-row-btn')]
       .find((button) => button.textContent?.includes('First task'))!.click()
     await flushUi(4)
@@ -3344,6 +3361,8 @@ describe('workspaces/work', () => {
       container,
     )
     await flushUi(6)
+    // The row awaits verification, which the Active chip leaves out.
+    await pickTasksFilter('all')
     ;[...container.querySelectorAll<HTMLButtonElement>('button.wk-row-btn')]
       .find((button) => button.textContent?.includes('First task'))!.click()
     await flushUi(4)

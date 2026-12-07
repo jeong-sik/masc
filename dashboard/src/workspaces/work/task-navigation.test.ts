@@ -41,7 +41,7 @@ it('loads the selected Task rows before the tab, and never adopts a retired sess
       return new Promise<Response>(resolve => calls.push({
         url,
         signal: init?.signal ?? null,
-        answer: title => resolve(Response.json({ tasks: [{ id: 'task-1', title, status: 'Todo' }] })),
+        answer: title => resolve(Response.json({ tasks: [{ id: 'task-1', title, status: 'in_progress' }] })),
       }))
     }
     return Response.json({ tasks: [], goals: [], items: [], schedules: [] })
@@ -93,6 +93,30 @@ it.each([
   render(h(TasksTab, { subroute: 'tasks', onNavigate: vi.fn(), onInspect: vi.fn(), readsOwnedByWorkspace: true }))
   await waitFor(() => expect([resourceCache.peek(planningKey)?.kind, resourceCache.peek(executionKey)?.kind]).toEqual(final))
   expect(reads).toEqual(expected)
+})
+
+// The tab opens on Active. With nothing chosen, the detail shows a row the
+// list shows: the first task of the read is one the chip leaves out.
+it('opens on the tasks in progress, and the detail shows a row the list shows', async () => {
+  tab.open()
+  resetRouterForTests('/work/tasks')
+  authSession.value = makeSignedInSession({ role: 'worker', workspaceId: 'first' })
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    if (url === '/api/v1/auth/events') return new Response(new ReadableStream(), { headers: observerHeaders })
+    if (url.startsWith('/api/v1/dashboard/execution?')) {
+      return Response.json({ tasks: [
+        { id: 'task-1', title: 'Row nobody took', status: 'todo' },
+        { id: 'task-2', title: 'Row in progress', status: 'in_progress' },
+      ] })
+    }
+    return Response.json({ tasks: [], goals: [], items: [], schedules: [] })
+  }))
+  void startObserverStream()
+  await waitFor(() => expect(observerConnected.peek()).toBe(true))
+  const view = render(h(WorkWorkspace, { subroute: 'tasks', onNavigate: vi.fn(), onInspect: vi.fn() }))
+  await waitFor(() => expect(view.container.textContent).toContain('Row in progress'))
+  expect(view.container.textContent).not.toContain('Row nobody took')
 })
 
 it('keeps a read still running when the tab opens and leaves a later failure visible', async () => {

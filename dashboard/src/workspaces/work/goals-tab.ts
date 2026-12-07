@@ -46,6 +46,7 @@ import {
   decodeGoalItem,
   decodeVerificationRequestItem,
   goalActivitySourceLabel,
+  goalPhaseIsOpen,
   goalPhaseLabel,
   goalPhaseTone,
   isRecord,
@@ -237,6 +238,22 @@ function useLastRead<T>(observation: Observed<T>): T | null {
   return observation.kind === 'value' ? observation.data : last.current
 }
 
+// The tab opens on the Goals not finished yet; the menu also names one
+// phase, or every Goal.
+type GoalPhaseFilter = GoalPhase | 'OPEN' | 'ALL'
+
+function goalInPhaseFilter(phase: GoalPhase, filter: GoalPhaseFilter): boolean {
+  if (filter === 'ALL') return true
+  if (filter === 'OPEN') return goalPhaseIsOpen(phase)
+  return phase === filter
+}
+
+function phaseFilterLabel(filter: GoalPhaseFilter): string {
+  if (filter === 'ALL') return '전체'
+  if (filter === 'OPEN') return '끝나지 않음'
+  return goalPhaseLabel(filter)
+}
+
 interface SyncPillState {
   readonly tone: 'info' | 'warn'
   readonly text: string
@@ -311,7 +328,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
   const goalCountsKnown = goalsCurrent && goalRead?.rejectedCount === 0
   const verificationsCurrent = canReadVerificationList && verificationObservation.kind === 'value'
     && !verificationObservation.stale && verificationObservation.data.recovery === null
-  const [phaseFilter, setPhaseFilter] = useState<GoalPhase | 'ALL'>('ALL')
+  const [phaseFilter, setPhaseFilter] = useState<GoalPhaseFilter>('OPEN')
   const [query, setQuery] = useState('')
   const [selectedGoalId, setSelectedGoalId] = useState<string | null>(props.entityId ?? null)
   const selectedGoalRef = useRef<string | null>(null)
@@ -395,7 +412,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
   const filteredGoals = useMemo(() => {
     const q = query.trim().toLowerCase()
     return goals.filter((g) => {
-      if (phaseFilter !== 'ALL' && g.phase !== phaseFilter) return false
+      if (!goalInPhaseFilter(g.phase, phaseFilter)) return false
       if (q && !g.title.toLowerCase().includes(q) && !g.id.toLowerCase().includes(q) && !g.measureText.toLowerCase().includes(q)) {
         return false
       }
@@ -404,17 +421,23 @@ export function GoalsTab(props: WorkspaceViewProps) {
   }, [goals, phaseFilter, query])
 
   const phaseCounts = useMemo(() => {
-    const counts: Record<string, number> = { ALL: goals.length }
+    const counts: Record<string, number> = { ALL: goals.length, OPEN: 0 }
     for (const p of GOAL_PHASES) counts[p] = 0
-    for (const g of goals) counts[g.phase] = (counts[g.phase] ?? 0) + 1
+    for (const g of goals) {
+      counts[g.phase] = (counts[g.phase] ?? 0) + 1
+      if (goalPhaseIsOpen(g.phase)) counts.OPEN = (counts.OPEN ?? 0) + 1
+    }
     return counts
   }, [goals])
 
+  // With nothing chosen the detail shows the first row the list shows. A
+  // chosen goal is looked up among all goals, so a link opens it even when
+  // the filter leaves it out of the list.
   const selectedGoal = useMemo(
     () => selectedGoalId === null
-      ? goals[0] ?? null
+      ? filteredGoals[0] ?? null
       : goals.find((g) => g.id === selectedGoalId) ?? null,
-    [goals, selectedGoalId],
+    [goals, filteredGoals, selectedGoalId],
   )
   useLayoutEffect(() => {
     selectedGoalRef.current = selectedGoal?.id ?? null
@@ -738,16 +761,23 @@ export function GoalsTab(props: WorkspaceViewProps) {
       <div class="wk-filter-bar">
         <div class="wk-filter-row">
           <${PopoverMenu}
-            triggerLabel=${`단계: ${phaseFilter === 'ALL' ? '전체' : goalPhaseLabel(phaseFilter)} (${goalCountsKnown ? phaseCounts[phaseFilter] : '—'}) ▾`}
+            triggerLabel=${`단계: ${phaseFilterLabel(phaseFilter)} (${goalCountsKnown ? phaseCounts[phaseFilter] : '—'}) ▾`}
             triggerClassName="btn-ghost"
             triggerTestId="goals-phase-filter"
             popoverTestId="goals-phase-filter-menu"
             ariaLabel="목표 단계 필터"
             items=${[
               {
+                id: 'OPEN',
+                testId: 'goals-phase-OPEN',
+                label: `${phaseFilterLabel('OPEN')} (${goalCountsKnown ? phaseCounts.OPEN : '—'})`,
+                active: phaseFilter === 'OPEN',
+                onSelect: () => setPhaseFilter('OPEN'),
+              },
+              {
                 id: 'ALL',
                 testId: 'goals-phase-ALL',
-                label: `전체 (${goalCountsKnown ? phaseCounts.ALL : '—'})`,
+                label: `${phaseFilterLabel('ALL')} (${goalCountsKnown ? phaseCounts.ALL : '—'})`,
                 active: phaseFilter === 'ALL',
                 onSelect: () => setPhaseFilter('ALL'),
               },

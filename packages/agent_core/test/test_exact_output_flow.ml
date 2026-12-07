@@ -4826,8 +4826,21 @@ let test_guarded_flow_holds_nonfinal_success_status () =
       check bool "completed JSON observation was not discarded" true
         (EO.generation_receipt_snapshot_responses_lifecycle unresolved.observation
          = Some (Backend_openai_responses.Observed_status Responses_stop_reason.Completed));
-      check bool "normalized success did not invent an execution error" true
-        (Option.is_none unresolved.execution_error);
+      (* The foreground Responses parser refuses a completed body under 202
+         or 206 as unfinished. The held visit keeps that refusal; no HTTP
+         refusal is made up for a success status. *)
+      (match unresolved.execution_error with
+       | Some
+           { cause =
+               EO.Completion_failed
+                 { error =
+                     Http_client.ProviderFailure
+                       { kind = Http_client.Provider_interrupted; _ }
+                 ; dispatch = EO.Generation_dispatch_started
+                 }
+           ; _
+           } -> ()
+       | None | Some _ -> fail "nonfinal success lost the foreground refusal");
       check_guarded_observation "nonfinal success" unresolved.candidate unresolved.observation unresolved.evidence
     | EO.Guarded_finished _ -> fail "nonfinal success was treated as complete")
     [202, EO.Response_accepted_for_processing; 206, EO.Response_partial_content]

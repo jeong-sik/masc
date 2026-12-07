@@ -3,9 +3,9 @@ rfc: "keeper-group-is-a-config-file-that-names-its-goals"
 title: "Keeper 그룹을 이름표에서 설정 파일로 올리고, 그룹 파일이 Goal 을 가리킨다"
 status: Draft
 created: 2026-11-28
-updated: 2026-11-28
+updated: 2026-12-07
 author: claude
-related: ["config-field-kind-is-a-closed-type"]
+related: ["config-field-kind-is-a-closed-type", "a-patch-cable-connects-named-jacks-across-modules"]
 ---
 
 # RFC keeper-group-is-a-config-file-that-names-its-goals: Keeper 그룹을 이름표에서 설정 파일로 올리고, 그룹 파일이 Goal 을 가리킨다
@@ -25,7 +25,7 @@ related: ["config-field-kind-is-a-closed-type"]
   3. 「그룹 없음」은 어디서나 값이 없는 것 하나로 다룬다(D3).
   4. 그룹 파일이 Goal id 를 가리킨다. Goal 은 그룹을 모른다. 구성원의 프롬프트는 그 Goal 에 「우리 그룹」 표시를 붙인다(D4).
   5. 그룹 지시문은 구성원 프롬프트의 블록 하나가 된다(D5).
-- 권한, Board 멘션 대상, 실행 순서는 그룹이 정하지 않는다(D7).
+- 그룹은 자체 권한(RBAC)이나 단일 Keeper 의 다중 그룹 소속을 주지 않는다. 그룹 In/Out 잭, 폴리포닉 work-stealing 분배, 그룹 간 트리거는 `RFC-a-patch-cable-connects-named-jacks-across-modules.md` 가 정한다(D7, 2026-12-07 개정).
 
 ## 1. 2026-11-28 기준 동작
 
@@ -151,10 +151,11 @@ goals = ["goal-0193...", "goal-0194..."]
 - 이름을 바꿔도 id 는 그대로다. 구성원 파일은 바뀌지 않는다.
 - 구성원이 있는 그룹은 지울 수 없다. 서버는 409 와 구성원 목록을 돌려준다. 구성원을 함께 바꾸는 일괄 지우기는 두지 않는다.
 
-### D7. 그룹이 하지 않는 것
+### D7. 그룹이 하지 않는 것 (2026-12-07 개정)
 
-- 권한을 주지 않는다. Board 멘션 대상을 정하지 않는다. 실행 순서나 대기를 정하지 않는다.
+- 그룹은 자체 권한(RBAC)을 주지 않고, 단일 Keeper 의 다중 그룹 소속을 허용하지 않는다. Board 멘션 대상도 그룹 설정 파일이 직접 정하지 않는다.
 - 그룹 단위 runtime·sandbox 기본값은 이 RFC 에 넣지 않는다. 필요해지면 따로 올린다.
+- **(2026-12-07 개정)** 기존 「실행 순서나 대기를 정하지 않는다」는 `RFC-a-patch-cable-connects-named-jacks-across-modules.md` 로 개정되었다. 그룹 자체는 여전히 하드 게이트 권한을 갖지 않되, 패치베이의 1급 모듈로서 `In`/`Out` 잭(`in.dispatch_one`, `in.route_owner`, `in.broadcast`, `in.quorum:<k>`, `out.all_idle`, `out.stalled`), 영속 work-stealing 분배, 그룹 간 `Trigger` 케이블 연결은 해당 RFC 를 따른다.
 - 헌법의 「하드 게이팅을 기본으로 고려하지 않는다」(`docs/constitution.xml:428`)에 맞춘다.
 
 ## 4. 다른 방법과 고르지 않은 이유
@@ -187,6 +188,6 @@ goals = ["goal-0193...", "goal-0194..."]
 
 ## 7. 범위 밖
 
-- 한 Keeper 가 여러 그룹에 속하는 것
+- 한 Keeper 가 여러 그룹에 속하는 것 (다중 팀 전달은 `RFC-a-patch-cable-connects-named-jacks-across-modules.md` 의 Y-분배 케이블로 처리한다)
 - 그룹 단위 비용·한도
-- 그룹 사이의 메시지 경로
+- 그룹 설정 파일 안에 직접 배선 규칙을 넣는 것 (그룹 `In`/`Out` 잭과 그룹 간 트리거·work-stealing 분배는 `RFC-a-patch-cable-connects-named-jacks-across-modules.md` 의 `<config_root>/patches/<id>.toml` 이 맡는다)

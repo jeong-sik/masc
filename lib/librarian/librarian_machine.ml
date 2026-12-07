@@ -1010,8 +1010,8 @@ let table place t ~at event =
      | (Some _ | None), (Some _ | None) -> next_ask place { t with lane } ~at store)
   (* Stopped, Declaration_changed: held for the boot that opens the store. *)
   | Stopped (_ : Store.stop), Declaration_changed lane -> { t with lane }
-  (* Structural boundaries (compaction epoch advance / memory growth / synthesis
-     cycle): proactively schedule a declarative consolidation / synthesis /
+  (* Molt triggers (compaction epoch advance / memory growth): proactively
+     schedule a declarative consolidation / synthesis /
      molting ask when open and idle/resting; latch [pending_molt] if an ask is
      currently in flight or no lane is declared yet so requests are never
      silently dropped. Never driven by wall-clock TTL or numeric score weights. *)

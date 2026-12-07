@@ -1,9 +1,10 @@
 (** Declarative Ship-of-Theseus lifecycle state machine, structural molt
     triggers, and world-memory promotion proposals for the v2 Librarian.
 
-    All lifecycle transitions are pure, closed algebraic sum types driven by
-    structural boundaries (compaction epoch advances, completed synthesis
-    cycles) — NEVER wall-clock TTL expiry or numeric importance scoring. *)
+    All lifecycle transitions are pure, closed algebraic sum types. Molt
+    rounds are asked by a committed compaction epoch or by memory growth past
+    [memory_os.facts_max_bytes], never by wall-clock TTL expiry or a priority
+    score. *)
 
 open Keeper_memory_os_types
 

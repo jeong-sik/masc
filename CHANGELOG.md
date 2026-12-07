@@ -1,5 +1,34 @@
 ## [Unreleased]
 
+## [0.83.50] - 2026-12-07
+
+### Added
+
+- Keeper 슬롯 교대·보존 도구 결과 carrier 전환·비차단 HITL 지연 전달·백로그 비선점·반응 큐 깨우기/나이 상한 불변식을 Rocq 13번째 스위트(`proofs/keeper_scheduling/`, 닫힌 정리 24개)로 증명하고, 무의존 OCaml 추출 모듈(`masc.keeper_scheduling_laws`)과 단독 Alcotest 스위트(`test/keeper_scheduling_laws/`)를 추가했어요 (#57607).
+- A login client of `config.json` can name its secret with `client_secret_file`, the absolute path of a file that holds the secret alone, instead of `client_secret_env`; the server reads it at boot with the check every credential file goes through (a regular file of the server's user with no group or other permission), so the login no longer depends on the shell that starts or restarts the server. A member names exactly one of the two (#57611).
+
+### Changed
+
+- Enforce caller-scoped `Keeper_access` authorization (`D7` layer `9d-1`, `Resolves_keeper`) across `masc_keeper_delegate_status_many` (per-element `operation_forbidden`), `masc_keeper_sandbox_stop` (named canonical parsing and all-or-nothing pre-removal checks on stop-all), `masc_operator_confirm` and `POST /api/v1/operator/confirm` (per-action scope before consuming pending confirmations), and `Keeper_wake` schedule tools and HTTP routes (`get`, `notes_list` refusing pruned rows, `note_add`, `cancel`, `update` on both old and new targets, and `Private_read`-filtered ID prefix refusals with typed `Tool_result.failure_class` HTTP statuses) (#57604).
+- Enforce caller-scoped `Keeper_access` authorization (`D7` layer `9d-2`, `Resolves_keeper`) across Lane Add-on instance tools and HTTP routes (`observe`, `action_status` including `GET /api/v1/lane-addons/actions`, `detach`, `act`, `attach`, `evidence` freeze/broadcast retry, and `masc_lane_updates` / `POST /api/v1/lane-addons/subscriptions` preserving unreadable rows without existence oracles) as well as `masc_schedule_lane_act_create`, `masc_schedule_lane_act_update`, and stored `Lane_act` schedule rows via `Lane_addon_runtime.installation_keeper_owner` (#57605).
+- `Keeper_owner`, `Keeper_official_client_retained_results`, `Keeper_client_tool_outbox`의 슬롯 선택·carrier 전환 판정을 Rocq 추출 모듈(`masc.keeper_scheduling_laws`)에 위임하고, 대응 TLA+ 명세 5종(39파일, `specs/keeper-state-machine/` 전체 포함)을 제거하며 문서와 `specs/INDEX.md`를 갱신했어요 (#57608).
+- Dashboard 공통 Shell·`TargetLockedAction`·`2 Work / Unified Inbox`의 과밀 부연설명, 중복 상태 문구, 내부 식별자를 정리하고 미잠금 메타데이터를 툴팁·속성으로 이동 (#57620).
+- Dashboard `1 Pulse`에서 플릿·대기열·활성 목표를 `Available Runtimes` 위로 배치하고 런타임·스파크라인·판정 세부 지표를 기본 접힘 및 간결 표기로 압축 (#57621).
+- Dashboard `4 Keepers`의 범위 전환기·그룹 바·채팅 피드 배지/진행 카드·하위 탭 내부 진단 노출을 점진적 공개 방식으로 정리하고 캐시 적중률 표시 토글을 추가 (#57622).
+
+### Removed
+
+- Dashboard: the `Keeper` type and `normalizeKeepers` no longer carry ten keeper row fields that no server code writes (`metrics_series`, `metrics_window`, `blocked_task_count`, `goal_progress`, `last_activity_source`, `live_activity`, `current_gate`, `addressed_message_count`, `conversation_tail_count`, `supervisor_diagnostics`), nor the types only they used; `deriveLifecycleState` and `keeperActivityDisplay`, which no screen called and which took their result from those fields, are deleted with their tests. Only `deriveLifecycleState` linked `lib/keeper-runtime-display.ts`, `lib/keeper-predicates.ts` and `lib/fleet-tone.ts` to `src/main.ts`, so they are deleted with their tests, as is `firstNonEmptyString`, which only `keeper-runtime-display.ts` called. Every read of these fields returned an empty value, so no screen changes (#57618).
+- Keeper tool dispatch no longer has the `Compatibility_meta` path that re-read Keeper metadata on every call; every call is admitted by the turn's frozen capability surface (#57637).
+
+### Fixed
+
+- `masc restart` builds the login clients of `config.json` with its own environment before it asks the running server to stop, and leaves that server running when a client is refused, with a line that says whether to export the secret variable or edit `config.json`; before, a restart from a shell without the `client_secret_env` variable stopped the server and the replacement refused to boot (#57610).
+- Wiki: `masc_wiki_lint` reports an unreadable wiki root or `log.md` as a runtime failure, like the other wiki readers, instead of a workflow rejection (#57613).
+- The workspace memory curator reads its log again after it records a claim, conflict description, exclusion reason or abort reason that spans lines. Such a record used to stop log recovery at server start and every later classification, briefing and reconciliation; every append now refuses a record the reader would refuse before writing it (#57638).
+- `masc restart` loads the settings the replacement will load (runtime.toml and the environment of the command) with the function the boot uses, and judges the login clients as the boot does, comparing their redirects with the base URL. A shell that set another workspace's `MASC_HTTP_BASE_URL`, or a malformed setting, no longer stops the running server before the replacement refuses to boot; restart leaves it running and names the redirect and the base URL settings to fix (#57647).
+- A credential file that holds a control character after trimming, such as a second line, is refused: the secret file of a login client and the credential file a provider declares. The newline that ends the line is still taken off. An empty secret read from a `client_secret_file` is reported against the file (#57647).
+
 ## [0.83.49] - 2026-12-06
 
 ### Upgrade notes

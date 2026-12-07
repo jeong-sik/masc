@@ -488,7 +488,8 @@ let an_operators_installation_is_left_to_the_operator () =
 let a_space_opens_in_the_operators_profile_when_none_is_named () =
   let declared=opened_client 6 "Declared space" and mine=opened_client 7 "Keeper space" in
   run_opening ~opened:[{F.name="Declared space";profile="Default";client=declared};
-      {F.name="Keeper space";profile="Default";client=mine}] [one Ego [ego]]
+      {F.name="Keeper space";profile="Default";client=mine};
+      {F.name="Other space";profile="Profile 1";client=opened_client 8 "Other space"}] [one Ego [ego]]
     (fun ~config ~own ~attached ->
       (* The fixture's own ego installation serves a Space by its number. *)
       refused_saying "no Profile is declared to open it in" "needs a profile"
@@ -502,7 +503,17 @@ let a_space_opens_in_the_operators_profile_when_none_is_named () =
         (opened.client.client_id=mine.client_id && not opened.already_open && opened.profile=Some "Default");
       let again=opened_or_fail (open_space_in_declared_profile ~config ~name:"Keeper space") in
       check bool "asked for again with no Profile, it is answered as already open" true
-        (again.client.client_id=mine.client_id && again.already_open && again.profile=Some "Default"))
+        (again.client.client_id=mine.client_id && again.already_open && again.profile=Some "Default");
+      let operators=opened_or_fail (open_space_in_declared_profile ~config ~name:"Declared space") in
+      check bool "the name the operator declared is answered too, with its Profile" true
+        (operators.client.client_id=declared.client_id && operators.already_open && operators.profile=Some "Default");
+      (* With Spaces declared in two Profiles there is none to choose for the caller. *)
+      let elsewhere=source.F.declare_space ~name:"Other space" ~profile:"Profile 1" in
+      eventually "the operator's second installation serves" (fun () -> List.mem elsewhere (serving ~config));
+      let before=installations ~config in
+      refused_saying "two Profiles are declared" "\"Default\", \"Profile 1\""
+        (open_space_in_declared_profile ~config ~name:"Third space");
+      check (list string) "and nothing was started for it" before (installations ~config))
 
 (* An installation told to serve a Space by its number is not known by the
    Space's name, and a caller that does not read it sees no second

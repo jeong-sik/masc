@@ -4250,16 +4250,17 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
           failed)
       | None, [] -> refused
           "no ego browser installation the operator attached is running, so there is no ego package to open a Space with"
-      | None, (source : entry) :: _ ->
+      | None, ((source : entry) :: _ as operators) ->
           (* A caller that names no Profile gets the one the operator's own
              ego Space is declared in: the sign-ins its Keepers already use.
-             Where the operator declared Spaces in several Profiles, or none
-             by name, the caller says which. *)
+             It is read from the installations the package may come from,
+             so one the operator is detaching no longer counts. Where the
+             operator declared Spaces in several Profiles, or none by name,
+             the caller says which. *)
           let* profile_id = match profile with
             | Some profile_id -> Ok profile_id
             | None ->
-              (match List.sort_uniq String.compare (List.filter_map (fun (e : entry) ->
-                  if e.caller_opened || not (can_read access e.visibility) then None else declared_profile e) egos) with
+              (match List.sort_uniq String.compare (List.filter_map declared_profile operators) with
                | [declared] -> Ok declared
                | [] -> refused
                    "open_space needs a profile here: no ego Space the operator declared names a browser Profile to open another Space in; give the id of a browser Profile, such as Default"

@@ -418,7 +418,11 @@ let%test "a choice-level 429 is a rate limit classified from its error object al
         | Retry.PaymentRequired _ | Retry.InvalidRequest _ | Retry.NotFound _
         | Retry.ContextOverflow _ | Retry.InputCapacity _ | Retry.NetworkError _ | Retry.Connect_failed _ | Retry.Timeout _ -> false)
      | Http_client.HttpError
-         { body = Http_client.Received _ | Http_client.Not_received_in_window; _ }
+         { body =
+             ( Http_client.Received _ | Http_client.Received_not_json _
+             | Http_client.Not_received_in_window )
+         ; _
+         }
      | Http_client.NetworkError _ | Http_client.Connect_failed _
      | Http_client.TimeoutError _
      | Http_client.AcceptRejected _
@@ -487,7 +491,11 @@ let%test "a top-level 502 is a server error and a 4xx code stays provider-owned"
    | None
    | Some
        ( Http_client.HttpError
-           { body = Http_client.Received _ | Http_client.Not_received_in_window; _ }
+           { body =
+               ( Http_client.Received _ | Http_client.Received_not_json _
+               | Http_client.Not_received_in_window )
+           ; _
+           }
        | Http_client.NetworkError _ | Http_client.Connect_failed _
        | Http_client.TimeoutError _
        | Http_client.AcceptRejected _

@@ -3191,6 +3191,14 @@ let dispatch_incoming_message t msg =
   | _ -> ()
 ;;
 
+(* The server log is the one place a host's error message is kept whole. A
+   host relays whatever its upstream answered, an HTML error page that names
+   the caller's address included, so a Keeper row keeps only the error's code
+   and the message's length (#57370). *)
+let log_host_error t err =
+  Log.Runtime_agent.warn "ACP %s: %s" (driver_to_string t.driver) (error_to_string err)
+;;
+
 let rpc_call_with_wait
       (type a)
       t
@@ -3250,7 +3258,9 @@ let rpc_call_with_wait
          decoder.decode json
          |> Result.map_error (fun detail -> Protocol_error { stage = method_name; detail })
        | Rpc_err (code, message, data) ->
-         Error (rpc_error ~method_name ~code ~message ~data)
+         let err = rpc_error ~method_name ~code ~message ~data in
+         log_host_error t err;
+         Error err
        | Rpc_closed reason -> ended_without_answer ~detail:reason ~stderr_tail:(stderr_tail t)))
 ;;
 
@@ -4856,7 +4866,9 @@ let prompt
         ~fallback_message:message
         (`Assoc [ "code", `String code; "message", `String message ])
     in
-    Error (Host_turn_failed { code; message; refusal })
+    let err = Host_turn_failed { code; message; refusal } in
+    log_host_error t err;
+    Error err
   | Ok (stop_reason, acp_usage), Host_record_counted host_count ->
     (* Without its journal a Muse prompt has no count of the session: the
        [used] its frames carried is the host's estimate. *)

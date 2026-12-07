@@ -135,13 +135,59 @@ type provider_failure_kind =
   | Context_overflow of { limit : int option }
   | Unknown_provider_failure of { reason : string option }
 
+type declared_media =
+  | Json_media
+  | Other_media of string
+  | Undeclared_media
+
+let json_media_type = "application/json"
+
+(* RFC 6839 §3.1: a [+json] structured syntax suffix names a JSON body. *)
+let json_structured_syntax_suffix = "+json"
+
+let declared_media_of_content_type = function
+  | None -> Undeclared_media
+  | Some raw ->
+    let media_type =
+      (match String.index_opt raw ';' with
+       | Some idx -> String.sub raw 0 idx
+       | None -> raw)
+      |> String.trim
+      |> String.lowercase_ascii
+    in
+    if String.equal media_type ""
+    then Undeclared_media
+    else if
+      String.equal media_type json_media_type
+      || String.ends_with ~suffix:json_structured_syntax_suffix media_type
+    then Json_media
+    else Other_media media_type
+;;
+
 type refusal_body =
   | Received of string
+  | Received_not_json of
+      { media_type : string
+      ; bytes : int
+      }
   | Not_received_in_window
 
 let refusal_body_text = function
   | Received body -> body
+  | Received_not_json { media_type; bytes } ->
+    Printf.sprintf "%s body of %d bytes, not kept because it is not JSON" media_type bytes
   | Not_received_in_window -> ""
+;;
+
+let refusal_body_of_response ~content_type body =
+  match body with
+  | Received text when String.length text > 0 ->
+    (match declared_media_of_content_type content_type with
+     | Other_media media_type ->
+       Received_not_json { media_type; bytes = String.length text }
+     | Json_media | Undeclared_media -> body)
+  | Received _ | Received_not_json _ | Not_received_in_window -> body
+;;
 
 type http_error =
   | HttpError of
@@ -2454,7 +2500,15 @@ let with_post_stream
            empty, the reason it carried being unread. A refusal's connection
            ends through the same verdict as an answer's (RFC-0492 §3.2): a
            refusal read to its end on a persistent connection is parked. *)
-        let refusal body = Error (HttpError { code; body; retry_after_header }) in
+        let content_type = content_type_of_response_headers resp_headers in
+        let refusal body =
+          Error
+            (HttpError
+               { code
+               ; body = refusal_body_of_response ~content_type body
+               ; retry_after_header
+               })
+        in
         let body_state = ref `Failed in
         Fun.protect
           ~finally:(fun () ->

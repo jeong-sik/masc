@@ -463,7 +463,10 @@ let generate
              Error
                (Http_client.HttpError
                   { code = resp.status
-                  ; body = Http_client.Received resp.body
+                  ; body =
+                      Http_client.refusal_body_of_response
+                        ~content_type:resp.content_type
+                        (Http_client.Received resp.body)
                   ; retry_after_header = resp.retry_after_header
                   })
          | Ok resp when Http_client.is_success_status resp.status ->
@@ -479,7 +482,10 @@ let generate
            Error
              (Http_client.HttpError
                 { code = resp.status
-                ; body = Http_client.Received resp.body
+                ; body =
+                    Http_client.refusal_body_of_response
+                      ~content_type:resp.content_type
+                      (Http_client.Received resp.body)
                 ; retry_after_header = resp.retry_after_header
                 }))
     in

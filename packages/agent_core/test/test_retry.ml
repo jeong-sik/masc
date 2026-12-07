@@ -391,6 +391,100 @@ let test_a_refusal_body_that_never_arrived_is_not_an_empty_body () =
   | other -> failf "a 429 that arrived classified as %s" (Retry.error_message other)
 ;;
 
+(* #57370: a CDN in front of a provider answered HTTP 520 with its HTML error
+   page, and the whole page -- markup and the caller's own address -- became
+   the failure on the Keeper row. A refusal body is read by the media type
+   its Content-Type declares. *)
+let caller_address = "203.0.113.7"
+
+let cdn_error_page =
+  Printf.sprintf
+    {|<!DOCTYPE html><html><head><style>.cf-error{color:#404040}</style></head><body><h1>Web server is returning an unknown error</h1><span>Your IP: %s</span></body></html>|}
+    caller_address
+;;
+
+let contains ~needle haystack = Agent_core_strings.contains_substring ~haystack ~needle
+
+let refusal ~content_type body =
+  Http_client.refusal_body_of_response ~content_type (Http_client.Received body)
+;;
+
+let test_a_content_type_is_read_as_json_or_not () =
+  let show = function
+    | Http_client.Json_media -> "json"
+    | Http_client.Other_media media_type -> "other " ^ media_type
+    | Http_client.Undeclared_media -> "undeclared"
+  in
+  List.iter
+    (fun (raw, expected) ->
+       check
+         string
+         (Printf.sprintf "Content-Type %s" (Option.value raw ~default:"absent"))
+         expected
+         (show (Http_client.declared_media_of_content_type raw)))
+    [ None, "undeclared"
+    ; Some "", "undeclared"
+    ; Some "; charset=utf-8", "undeclared"
+    ; Some "Application/JSON; charset=utf-8", "json"
+    ; Some "application/problem+json", "json"
+    ; Some " text/html ; charset=UTF-8", "other text/html"
+    ; Some "text/plain", "other text/plain"
+    ]
+;;
+
+let test_a_refusal_body_keeps_its_text_only_when_json_or_undeclared () =
+  (* JSON: the provider's own message is the record. *)
+  let json = {|{"error":{"message":"upstream overloaded"}}|} in
+  let json_body = refusal ~content_type:(Some "application/json; charset=utf-8") json in
+  (match json_body with
+   | Http_client.Received kept -> check string "a JSON body is kept" json kept
+   | Http_client.Received_not_json _ | Http_client.Not_received_in_window ->
+     fail "a JSON body was not kept");
+  (match Retry.classify_refusal ~retry_after_header:None ~status:503 ~body:json_body with
+   | Retry.ServerError { status = 503; message } ->
+     check string "a JSON body keeps its message" "upstream overloaded" message
+   | other -> failf "a JSON 503 classified as %s" (Retry.error_message other));
+  (* HTML: the record names the status and the media type, not the page. *)
+  let html_body = refusal ~content_type:(Some "text/html; charset=UTF-8") cdn_error_page in
+  (match html_body with
+   | Http_client.Received_not_json { media_type; bytes } ->
+     check string "declared media type" "text/html" media_type;
+     check int "length of the page that arrived" (String.length cdn_error_page) bytes
+   | Http_client.Received _ | Http_client.Not_received_in_window ->
+     fail "an HTML error page was kept as the refusal body");
+  (match Retry.classify_refusal ~retry_after_header:None ~status:520 ~body:html_body with
+   | Retry.ServerError { status = 520; message } ->
+     check bool "the record names the status" true (contains ~needle:"520" message);
+     check bool "the record names the media type" true (contains ~needle:"text/html" message);
+     check bool "no markup in the record" false (contains ~needle:"<" message);
+     check bool "no caller address in the record" false (contains ~needle:caller_address message)
+   | other -> failf "an HTML 520 classified as %s" (Retry.error_message other));
+  (* text/plain is not JSON either: the same rule. *)
+  let plain = "upstream connect error or disconnect/reset before headers" in
+  let plain_body = refusal ~content_type:(Some "text/plain") plain in
+  (match Retry.classify_refusal ~retry_after_header:None ~status:503 ~body:plain_body with
+   | Retry.ServerError { status = 503; message } ->
+     check bool "the record names the media type" true (contains ~needle:"text/plain" message);
+     check bool "the plain text is not kept" false (contains ~needle:plain message)
+   | other -> failf "a text/plain 503 classified as %s" (Retry.error_message other));
+  (* The status alone still classifies it, with the transport's Retry-After. *)
+  (match Retry.classify_refusal ~retry_after_header:(Some 30.0) ~status:429 ~body:html_body with
+   | Retry.RateLimited { retry_after = Some seconds; _ } ->
+     check (float 0.001) "the header's wait is kept" 30.0 seconds
+   | other -> failf "an HTML 429 classified as %s" (Retry.error_message other));
+  (* No Content-Type: nothing says the body is not JSON, so it is read as before. *)
+  let undeclared = {|{"error":{"message":"slow down"}}|} in
+  (match refusal ~content_type:None undeclared with
+   | Http_client.Received kept -> check string "an undeclared body is kept" undeclared kept
+   | Http_client.Received_not_json _ | Http_client.Not_received_in_window ->
+     fail "a body with no Content-Type was not kept");
+  (* An empty body has nothing to withhold. *)
+  match refusal ~content_type:(Some "text/html") "" with
+  | Http_client.Received "" -> ()
+  | Http_client.Received _ | Http_client.Received_not_json _
+  | Http_client.Not_received_in_window -> fail "an empty HTML body changed shape"
+;;
+
 let test_error_message_all_variants () =
   let cases =
     [ ( Retry.RateLimited { retry_after = None; message = "slow" }
@@ -1121,6 +1215,14 @@ let () =
             "a refusal body that never arrived is not an empty body"
             `Quick
             test_a_refusal_body_that_never_arrived_is_not_an_empty_body
+        ; test_case
+            "a Content-Type is read as JSON or not"
+            `Quick
+            test_a_content_type_is_read_as_json_or_not
+        ; test_case
+            "a refusal body keeps its text only when JSON or undeclared"
+            `Quick
+            test_a_refusal_body_keeps_its_text_only_when_json_or_undeclared
         ; test_case "402 payment required" `Quick test_classify_error_402_payment_required
         ; test_case
             "403 authorization denied"

@@ -828,6 +828,11 @@ type error =
           host, and the account is not at fault. *)
 
 val error_to_string : error -> string
+(** The whole error, the host's message and data included. The client
+    writes this text to the server log when an [Rpc_error] answer arrives
+    and when {!prompt} reads a [Host_turn_failed] from the host's record.
+    A Keeper row keeps only such an error's code and the message's length
+    (#57370). *)
 
 val rpc_error
   :  method_name:string

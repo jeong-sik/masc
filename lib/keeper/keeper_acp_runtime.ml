@@ -214,6 +214,14 @@ let core_error_of_refusal ~detail ~overflow_message ~unclassified = function
   | None -> unclassified
 ;;
 
+(* A Keeper row keeps the host's error code and how long its message was, not
+   the message: a host relays whatever its upstream answered, an HTML error
+   page that names the caller's address included (#57370). [Acp] writes the
+   whole message to the server log where the error arrives. *)
+let host_message_length message =
+  Printf.sprintf "message of %d bytes in the server log" (String.length message)
+;;
+
 let acp_error_to_core_error = function
   | Acp.Invalid_config detail -> config_error ~field:"acp" detail
   | Acp.Spawn_refused refusal ->
@@ -233,19 +241,34 @@ let acp_error_to_core_error = function
     Agent_core.Error.Provider
       (Llm_provider.Error.ParseError
          { detail = Printf.sprintf "ACP protocol error (%s): %s" stage detail })
-  | Acp.Rpc_error { method_name; code; message; refusal; _ } as rpc_err ->
-    let detail = Acp.error_to_string rpc_err in
+  | Acp.Rpc_error { method_name; code; message; refusal; _ } ->
+    let detail =
+      Printf.sprintf
+        "ACP RPC error in %s (code %d): %s"
+        method_name
+        code
+        (host_message_length message)
+    in
     core_error_of_refusal
       ~detail
       ~overflow_message:
-        (Printf.sprintf "ACP RPC %s context overflow (%d): %s" method_name code message)
+        (Printf.sprintf
+           "ACP RPC %s context overflow (%d): %s"
+           method_name
+           code
+           (host_message_length message))
       ~unclassified:
         (Agent_core.Error.Provider
            (Llm_provider.Error.ProviderReportedError
               { provider = "acp"; error_type = Some (Printf.sprintf "rpc_%d" code); detail }))
       refusal
-  | Acp.Host_turn_failed { code; refusal; _ } as failed ->
-    let detail = Acp.error_to_string failed in
+  | Acp.Host_turn_failed { code; message; refusal } ->
+    let detail =
+      Printf.sprintf
+        "ACP host recorded the prompt as failed (%s): %s"
+        code
+        (host_message_length message)
+    in
     core_error_of_refusal
       ~detail
       ~overflow_message:detail
@@ -398,13 +421,13 @@ let classify_prompt_error ~is_gate_continuation ~activity_observed = function
            "ACP Gate continuation session full in %s (%d): %s"
            method_name
            code
-           message)
+           (host_message_length message))
       ~after_activity_detail:
         (Printf.sprintf
            "ACP RPC %s context overflow after observed activity (%d): %s"
            method_name
            code
-           message)
+           (host_message_length message))
       ~before_activity_error:(acp_error_to_core_error rpc_err)
   | Acp.Host_turn_failed
       { code; message; refusal = Some (Llm_provider.Retry.Signal_context_overflow _) } as
@@ -418,12 +441,12 @@ let classify_prompt_error ~is_gate_continuation ~activity_observed = function
            "ACP Gate continuation session full; the host recorded the prompt as failed \
             (%s): %s"
            code
-           message)
+           (host_message_length message))
       ~after_activity_detail:
         (Printf.sprintf
            "ACP host recorded a context overflow after observed activity (%s): %s"
            code
-           message)
+           (host_message_length message))
       ~before_activity_error:(acp_error_to_core_error failed)
   | ( Acp.Invalid_config _
     | Acp.Spawn_refused _

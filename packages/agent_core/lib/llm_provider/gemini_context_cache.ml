@@ -741,7 +741,9 @@ let is_cached_content_error (err : Http_client.http_error) : bool =
      | None -> mentions_cached_content body)
   | Http_client.HttpError
       { code = _
-      ; body = Http_client.Received _ | Http_client.Not_received_in_window
+      ; body =
+          ( Http_client.Received _ | Http_client.Received_not_json _
+          | Http_client.Not_received_in_window )
       ; retry_after_header = _
       }
   | Http_client.NetworkError _

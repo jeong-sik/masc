@@ -721,9 +721,9 @@ let classify_text ?http_status ?retry_after (text : string) : signal_refusal opt
     | None -> merge_statusless ())
 ;;
 
-(** Classify HTTP status + body into structured api_error *)
-let classify_error ~retry_after_header ~status ~body : api_error =
-  let message = extract_error_message body in
+(* [body] is read only for its JSON fields; [message] is what the record
+   shows. *)
+let classify_status ~retry_after_header ~status ~body ~message : api_error =
   match status with
   | 401 -> AuthError { message }
   | 402 -> PaymentRequired { message }
@@ -761,14 +761,28 @@ let classify_error ~retry_after_header ~status ~body : api_error =
        InvalidRequest { message; reason = Unclassified_status { status } })
 ;;
 
+(** Classify HTTP status + body into structured api_error *)
+let classify_error ~retry_after_header ~status ~body : api_error =
+  classify_status ~retry_after_header ~status ~body ~message:(extract_error_message body)
+;;
+
 (* The refusal a transport reports, classified. A body that arrived is
    classified from what it says; a body the caller's own window closed on
    before it arrived is classified from the status alone, as a refusal whose
    cause is unread -- reading an absent body as an empty one would file it
-   as a cause the provider named. *)
+   as a cause the provider named. A body that arrived as a media type other
+   than JSON was not kept: it is classified from the status alone, as any
+   body with no JSON fields is, and the record names its media type and
+   length instead of its text. *)
 let classify_refusal ~retry_after_header ~status ~(body : Http_client.refusal_body) : api_error =
   match body with
   | Http_client.Received body -> classify_error ~retry_after_header ~status ~body
+  | Http_client.Received_not_json _ ->
+    classify_status
+      ~retry_after_header
+      ~status
+      ~body:""
+      ~message:(Printf.sprintf "HTTP %d: %s" status (Http_client.refusal_body_text body))
   | Http_client.Not_received_in_window ->
     InvalidRequest
       { message =

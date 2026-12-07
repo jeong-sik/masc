@@ -335,8 +335,10 @@ val classify_error
   -> api_error
 
 (** {!classify_error} over a transport's refusal. A [Received] body is
-    classified from what it says; [Not_received_in_window] is classified
-    from the status alone, as {!Refusal_body_not_received}. *)
+    classified from what it says; [Received_not_json] is classified from the
+    status alone, with a message naming the status, the declared media type
+    and the length, never the body text; [Not_received_in_window] is
+    classified from the status alone, as {!Refusal_body_not_received}. *)
 val classify_refusal
   :  retry_after_header:float option
   -> status:int

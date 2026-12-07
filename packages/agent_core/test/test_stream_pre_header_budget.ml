@@ -270,8 +270,10 @@ let test_a_refusal_whose_body_never_arrives_is_still_the_refusal () =
   | Ended (Error (Http_client.HttpError { code = 429; body; retry_after_header })), elapsed ->
     (match body with
      | Http_client.Not_received_in_window -> ()
-     | Http_client.Received body ->
-       Alcotest.failf "no body arrived, yet one is reported: %S" body);
+     | (Http_client.Received _ | Http_client.Received_not_json _) as body ->
+       Alcotest.failf
+         "no body arrived, yet one is reported: %S"
+         (Http_client.refusal_body_text body));
     (* And the classification says the cause is unread, not that the
        provider named none. *)
     (match
@@ -310,6 +312,8 @@ let test_a_complete_refusal_is_still_the_typed_http_error () =
     (match body with
      | Http_client.Received body ->
        Alcotest.(check string) "the refusal body is the one the peer sent" refusal_body body
+     | Http_client.Received_not_json { media_type; _ } ->
+       Alcotest.failf "the peer's body was not kept, as a %s body" media_type
      | Http_client.Not_received_in_window ->
        Alcotest.fail "the peer sent a body; it is not reported as one that never arrived");
     if elapsed >= slack_s

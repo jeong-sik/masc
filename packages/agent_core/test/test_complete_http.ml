@@ -846,6 +846,88 @@ let test_glm_throttle_and_unknown_codes_keep_the_status () =
     both_seams
 ;;
 
+(* The failure one refusal of [status] with [body] ends in on [seam]. *)
+let refusal_failure_on ~seam ~status ?response_headers body =
+  Eio_main.run
+  @@ fun env ->
+  let seen = ref None in
+  (try
+     Eio.Switch.run
+     @@ fun sw ->
+     let url = start_mock_server ~sw ~net:env#net ~status ?response_headers body in
+     let config = make_config url in
+     let result =
+       match seam with
+       | Sync_seam ->
+         (Complete.complete ~sw ~net:env#net ~config ~messages ()).Completion_outcome.result
+       | Stream_seam ->
+         (Complete.complete_stream ~sw ~net:env#net ~config ~messages ~on_event:(fun _ -> ()) ())
+           .Completion_outcome.result
+     in
+     seen
+     := (match result with
+         | Error failure -> Some failure
+         | Ok _ -> None);
+     Eio.Switch.fail sw Exit
+   with
+   | Exit -> ());
+  !seen
+;;
+
+(* #57370: a CDN in front of the provider answered HTTP 520 with its HTML
+   error page, and the page -- markup and the caller's own address -- became
+   the failure message. Both seams keep the page's media type and length and
+   drop its text. *)
+let test_an_html_error_page_is_not_kept_on_both_seams () =
+  let caller_address = "203.0.113.7" in
+  let page =
+    Printf.sprintf
+      {|<!DOCTYPE html><html><head><style>.cf-error{color:#404040}</style></head><body><span>Your IP: %s</span></body></html>|}
+      caller_address
+  in
+  List.iter
+    (fun seam ->
+       let label what = Printf.sprintf "%s: %s" (seam_label seam) what in
+       match
+         refusal_failure_on
+           ~seam
+           ~status:(Cohttp.Code.status_of_code 520)
+           ~response_headers:[ "content-type", "text/html; charset=UTF-8" ]
+           page
+       with
+       | Some
+           (Http_client.HttpError
+              { code = 520; body = Http_client.Received_not_json { media_type; bytes }; _ } as
+            failure) ->
+         check string (label "declared media type") "text/html" media_type;
+         check int (label "length of the page") (String.length page) bytes;
+         let record = Llm_provider.Error.to_string (Llm_provider.Error.of_http_error failure) in
+         check
+           bool
+           (label "no caller address in the record")
+           false
+           (Agent_core_strings.contains_substring ~haystack:record ~needle:caller_address);
+         check
+           bool
+           (label "no markup in the record")
+           false
+           (Agent_core_strings.contains_substring ~haystack:record ~needle:"<")
+       | Some
+           (Http_client.HttpError
+              { body = Http_client.Received _ | Http_client.Not_received_in_window; _ }) ->
+         fail (label "the HTML page was kept as the refusal body")
+       | Some
+           (Http_client.HttpError { code; body = Http_client.Received_not_json _; _ }) ->
+         failf "%s: HTTP %d instead of 520" (seam_label seam) code
+       | Some
+           ( Http_client.NetworkError _ | Http_client.Connect_failed _
+           | Http_client.TimeoutError _ | Http_client.AcceptRejected _
+           | Http_client.ProviderTerminal _ | Http_client.ProviderFailure _ ) ->
+         fail (label "the refusal became another failure")
+       | None -> fail (label "an HTML 520 completed"))
+    both_seams
+;;
+
 (* ── complete: Openai compat ─────────────────────────── *)
 
 let test_complete_openai_ok () =
@@ -6767,6 +6849,10 @@ let () =
             "glm throttle and unknown codes keep the status"
             `Quick
             test_glm_throttle_and_unknown_codes_keep_the_status
+        ; test_case
+            "an HTML error page is not kept on both seams"
+            `Quick
+            test_an_html_error_page_is_not_kept_on_both_seams
         ; test_case "openai ok" `Quick test_complete_openai_ok
         ; test_case
             "openai responses sync ok"

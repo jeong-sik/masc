@@ -196,7 +196,7 @@ let execute_once_with_evidence ~net ~clock ?on_phase plan =
      let raw = receipt.response in
      let raw_response =
        match receipt.body_receipt with
-       | Http_client.Received _ ->
+       | Http_client.Received _ | Http_client.Received_not_json _ ->
          Some (raw_response_evidence raw receipt.response_header_evidence)
        | Http_client.Not_received_in_window -> None
      in
@@ -204,7 +204,10 @@ let execute_once_with_evidence ~net ~clock ?on_phase plan =
        Complete_common.provider_refusal
          ~http_codec:(Exact_output_plan.response_codec plan)
          (Http_client.HttpError
-            { code = raw.status; body = receipt.body_receipt;
+            { code = raw.status;
+              body =
+                Http_client.refusal_body_of_response
+                  ~content_type:raw.content_type receipt.body_receipt;
               retry_after_header = raw.retry_after_header })
      in
      error ?raw_response (response_received_receipt raw.status)
@@ -213,7 +216,9 @@ let execute_once_with_evidence ~net ~clock ?on_phase plan =
      (* A successful status without its complete body cannot produce raw-body
         evidence or a parsed lifecycle, even if a transport returned it. *)
      error (response_received_receipt raw.status) Response_body_deadline_exceeded
-   | Ok ({ body_receipt = Http_client.Received _; _ } as receipt) ->
+   | Ok
+       ({ body_receipt = Http_client.Received _ | Http_client.Received_not_json _; _ }
+        as receipt) ->
      let raw = receipt.response in
      let raw_response =
        raw_response_evidence raw receipt.response_header_evidence

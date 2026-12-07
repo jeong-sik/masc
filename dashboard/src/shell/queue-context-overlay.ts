@@ -307,10 +307,6 @@ export function QueueContextOverlayBody(): VNode {
 
   return html`
     <div class="ap-qpeek-stack" data-testid="queue-context-overlay">
-      <div class="ap-qpeek-banner">
-        Read-Only Queue & Context Quick-Peek — mutations live in Unified Inbox & Keepers.
-      </div>
-
       ${!canAccess
         ? html`<p class="ap-muted">${session.kind === 'signed_in' && session.role === 'player'
             ? '플레이어 세션에서는 작업 공간 큐와 컨텍스트 요약을 조회할 수 없습니다.'
@@ -368,15 +364,12 @@ export function QueueContextOverlayBody(): VNode {
                 : html`
                     <ul class="ap-qpeek-list">
                       ${approvals.slice(0, MAX_QPEEK_PREVIEW).map((item) => html`
-                        <li key=${item.approvalId} class="ap-qpeek-card">
+                        <li key=${item.approvalId} class="ap-qpeek-card" title=${`req=${item.approvalId} · rev=${item.revision}`}>
                           <div class="ap-qpeek-card-top">
                             <strong>${item.keeper}</strong>
                             <code class="mono">${item.tool || item.toolCallId}</code>
                           </div>
                           ${item.question && html`<${MarkdownContent} class="ap-qpeek-card-text" text=${item.question} />`}
-                          <div class="ap-qpeek-card-meta mono">
-                            req=${item.approvalId} · rev=${item.revision}
-                          </div>
                         </li>
                       `)}
                     </ul>
@@ -407,10 +400,9 @@ export function QueueContextOverlayBody(): VNode {
                 : html`
                     <ul class="ap-qpeek-list">
                       ${asks.slice(0, MAX_QPEEK_PREVIEW).map((ask) => html`
-                        <li key=${ask.askId} class="ap-qpeek-card">
+                        <li key=${ask.askId} class="ap-qpeek-card" title=${ask.askId}>
                           <div class="ap-qpeek-card-top">
                             <strong>${ask.keeper}</strong>
-                            <span class="mono ap-muted">${ask.askId}</span>
                           </div>
                           <${MarkdownContent} class="ap-qpeek-card-text" text=${ask.prompt} />
                         </li>
@@ -440,14 +432,16 @@ export function QueueContextOverlayBody(): VNode {
                 ${gates.length > 0 && html`
                   <ul class="ap-qpeek-list">
                     ${gates.slice(0, MAX_QPEEK_PREVIEW).map((gate) => html`
-                      <li key=${gate.id} class="ap-qpeek-card">
+                      <li key=${gate.id} class="ap-qpeek-card" title=${`phase=${gate.phase}`}>
                         <div class="ap-qpeek-card-top">
                           <strong>${gate.keeper}</strong>
                           <code class="mono">${gate.toolName}</code>
                         </div>
-                        <div class="ap-qpeek-card-meta mono">
-                          phase=${gate.phase}${gate.waitingSec !== null ? ` · wait ${Math.round(gate.waitingSec)}s` : ''}
-                        </div>
+                        ${gate.waitingSec !== null && html`
+                          <div class="ap-qpeek-card-meta tnum">
+                            대기 ${Math.round(gate.waitingSec)}s
+                          </div>
+                        `}
                       </li>
                     `)}
                   </ul>

@@ -1206,7 +1206,9 @@ export function InboxTab(props: WorkspaceViewProps) {
             <div class="wk-section-head">
               <div class="wk-min-w-0">
                 <span class="wk-badge wk-badge--info">Keeper Ask</span>
-                <h2 ref=${askHeading} tabIndex=${-1} class="wk-heading">${selectedEntry.item.askId}</h2>
+                <h2 ref=${askHeading} tabIndex=${-1} class="wk-heading" title=${selectedEntry.item.askId}>
+                  ${selectedEntry.item.questions[0]?.header || '질문 응답'}
+                </h2>
               </div>
               <${KeeperBadge} id=${selectedEntry.item.keeper} portrait=${true} />
             </div>
@@ -1340,15 +1342,25 @@ export function InboxTab(props: WorkspaceViewProps) {
                 <span class="wk-kv-k">상태</span>
                 <span class="wk-kv-v">${selectedEntry.item.phase === null ? '서버 응답에서 단계를 읽을 수 없음' : approvalPhaseView(selectedEntry.item.phase).detail}</span>
               </div>
-              <div class="wk-kv">
-                <span class="wk-kv-k">Auto Judge</span>
-                <span class="wk-kv-v mono">${gateDispositionText(selectedEntry.item.disposition)}</span>
-              </div>
-              <div class="wk-kv">
-                <span class="wk-kv-k">판정 lane</span>
-                <span class="wk-kv-v mono">${gate?.judgeLane ? judgeLaneText(gate.judgeLane) : '판정 lane 확인 불가'}</span>
-              </div>
             </div>
+            <details class="ap-disclosure">
+              <summary class="ap-disclosure-trigger">
+                <span>판정 세부 정보</span>
+                <span aria-hidden="true">▸</span>
+              </summary>
+              <div class="ap-disclosure-body">
+                <div class="wk-kv-grid">
+                  <div class="wk-kv">
+                    <span class="wk-kv-k">Auto Judge</span>
+                    <span class="wk-kv-v mono">${gateDispositionText(selectedEntry.item.disposition)}</span>
+                  </div>
+                  <div class="wk-kv">
+                    <span class="wk-kv-k">판정 lane</span>
+                    <span class="wk-kv-v mono">${gate?.judgeLane ? judgeLaneText(gate.judgeLane) : '판정 lane 확인 불가'}</span>
+                  </div>
+                </div>
+              </div>
+            </details>
             ${selectedEntry.item.summaryText && html`<${MarkdownContent} class="wk-notice" text=${selectedEntry.item.summaryText} />`}
             ${selectedEntry.item.keyQuestions.length > 0 && html`
               <ul class="wk-prose">
@@ -1381,7 +1393,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                 checked=${gateRememberRule}
                 onChange=${(e: Event) => setGateRememberRule((e.target as HTMLInputElement).checked)}
               />
-              동일 요청 규칙 기억하기 (remember_rule)
+              동일 요청 규칙 기억하기
             </label>
             <${TargetLockedAction}
               target=${{
@@ -1508,7 +1520,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           onDetailVisibilityChange=${setDetailVisible}
           masterLabel="HITL 대기열"
           detailLabel="HITL 승인 상세"
-          emptyDetail=${html`<div class="wk-detail-pad">${decisionErrorNotice}<span class="dtable-absent">승인할 항목을 선택하세요. 모든 결정은 TargetLockedAction으로 보호됩니다.</span></div>`}
+          emptyDetail=${html`<div class="wk-detail-pad">${decisionErrorNotice}<span class="dtable-absent">처리할 항목을 선택하세요.</span></div>`}
         />
       </div>
     </div>

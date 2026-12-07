@@ -708,23 +708,6 @@ export function GoalsTab(props: WorkspaceViewProps) {
   const relatedVerificationsKnown = verificationsCurrent && goalsCurrent
     && !verificationRead?.incomplete && !taskLinksIncomplete
 
-  const linkedTaskSummary = useMemo(() => {
-    if (!selectedGoal) return '—'
-    const tasks = selectedGoal.linkedTasks
-    const total = tasks.length
-    let done = 0
-    let awaiting = 0
-    let cancelled = 0
-    for (let i = 0; i < total; i++) {
-      const status = tasks[i]!.status
-      if (status === 'Done') done += 1
-      else if (status === 'AwaitingVerification') awaiting += 1
-      else if (status === 'Cancelled') cancelled += 1
-    }
-    const rest = total - done - awaiting - cancelled
-    return `태스크 ${total}개 · 완료 ${done} · 검증 대기 ${awaiting} · 취소 ${cancelled} · 그 외 ${rest}`
-  }, [selectedGoal])
-
   const goalSyncPill = readSyncPill('목표 목록', goalObservation, goalsLate)
   const verifSyncPill = canReadVerificationList ? readSyncPill('검증 목록', verificationObservation, verificationsLate) : null
   const confirmationSyncPill: SyncPillState | null = canReadMember && currentConfirmation !== null
@@ -795,7 +778,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
 
       ${canWriteGoals && showCreate && html`
         <form class="wk-form wk-inset" onSubmit=${handleCreateGoal}>
-          <div class="wk-section-title">새 목표 생성 (measure + procedure 필수)</div>
+          <div class="wk-section-title">새 목표 생성</div>
           <div class="wk-field">
             <label for="goal-title">제목</label>
             <input
@@ -809,16 +792,16 @@ export function GoalsTab(props: WorkspaceViewProps) {
           </div>
           <div class="wk-form-grid">
             <div class="wk-field">
-              <label for="goal-measure-kind">성공 조건 유형 (measure)</label>
+              <label for="goal-measure-kind">성공 조건 유형</label>
               <select
                 id="goal-measure-kind"
                 class="wk-select"
                 value=${measureKind}
                 onChange=${(e: Event) => setMeasureKind((e.target as HTMLSelectElement).value as 'done_when' | 'count' | 'quantity')}
               >
-                <option value="done_when">완료 조건 (done_when)</option>
-                <option value="count">개수 달성 (count)</option>
-                <option value="quantity">수량 기준 (quantity)</option>
+                <option value="done_when">완료 조건</option>
+                <option value="count">개수 달성</option>
+                <option value="quantity">수량 기준</option>
               </select>
             </div>
             <div class="wk-field">
@@ -850,11 +833,11 @@ export function GoalsTab(props: WorkspaceViewProps) {
           ${measureKind === 'count' && html`
             <div class="wk-form-grid">
               <div class="wk-field">
-                <label for="goal-measure-noun">단위 명사 (noun)</label>
+                <label for="goal-measure-noun">단위 명사</label>
                 <input id="goal-measure-noun" class="wk-input" value=${noun} onInput=${(e: Event) => setNoun((e.target as HTMLInputElement).value)} placeholder="예: PR" />
               </div>
               <div class="wk-field">
-                <label for="goal-measure-total">목표 개수 (total)</label>
+                <label for="goal-measure-total">목표 개수</label>
                 <input id="goal-measure-total" type="number" min="1" class="wk-input tnum" value=${total} onInput=${(e: Event) => setTotal((e.target as HTMLInputElement).value)} />
               </div>
             </div>
@@ -873,14 +856,14 @@ export function GoalsTab(props: WorkspaceViewProps) {
                 <input id="goal-measure-target" type="number" step="any" class="wk-input tnum" value=${target} onInput=${(e: Event) => setTarget((e.target as HTMLInputElement).value)} />
               </div>
               <div class="wk-field">
-                <label for="goal-measure-unit">단위 (unit)</label>
+                <label for="goal-measure-unit">단위</label>
                 <input id="goal-measure-unit" class="wk-input" value=${unit} onInput=${(e: Event) => setUnit((e.target as HTMLInputElement).value)} placeholder="예: ms, KB" />
               </div>
             </div>
           `}
 
           <div class="wk-field">
-            <label for="goal-procedure">측정 절차 (procedure — 필수)</label>
+            <label for="goal-procedure">측정 절차 (필수)</label>
             <textarea
               id="goal-procedure"
               class="wk-textarea"
@@ -1012,7 +995,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
 
           <div class="wk-kv-grid">
             <div class="wk-kv">
-              <span class="wk-kv-k">성공 조건 (measure)</span>
+              <span class="wk-kv-k">성공 조건</span>
               <span class="wk-kv-v">${selectedGoal.measureText}</span>
             </div>
             <div class="wk-kv">
@@ -1022,10 +1005,6 @@ export function GoalsTab(props: WorkspaceViewProps) {
             <div class="wk-kv">
               <span class="wk-kv-k">연결 태스크</span>
               <span class="wk-kv-v tnum">${formatObserved(selectedGoal.linkedTaskCount)}</span>
-            </div>
-            <div class="wk-kv">
-              <span class="wk-kv-k">기준 리비전</span>
-              <span class="wk-kv-v mono">${selectedGoal.criterionRevision ?? '없음'}</span>
             </div>
             ${observedTiming && html`
               <div class="wk-kv">
@@ -1050,17 +1029,9 @@ export function GoalsTab(props: WorkspaceViewProps) {
             </div>
           </div>
 
-          <div class="wk-notice" role="status">
-            ${taskLinksIncomplete || !goalsCurrent
-              ? '태스크 목록 확인 중 — 아래 연결된 태스크와 검증 목록을 함께 보세요.'
-              : relatedVerificationsKnown
-                ? `${linkedTaskSummary} · 검증 제출 ${relatedVerifications.length}건${relatedVerifications.length > 0 ? ' (아래 목록)' : ''}`
-                : `${linkedTaskSummary} · 검증 제출 —`}
-          </div>
-
           <section class="wk-section" aria-label="측정 절차 및 기준 심사">
             <div class="wk-section-head">
-              <h3 class="wk-section-title">측정 절차 (procedure) & Criterion Review</h3>
+              <h3 class="wk-section-title">측정 절차 및 기준 심사</h3>
               ${selectedGoal.criterionVerdict.kind === 'viable' && html`<span class="wk-badge wk-badge--ok">Viable</span>`}
               ${selectedGoal.criterionVerdict.kind === 'needs_revision' && html`<span class="wk-badge wk-badge--err">Needs Revision</span>`}
               ${selectedGoal.criterionVerdict.kind === 'pending' && html`<span class="wk-badge wk-badge--idle">${selectedGoal.criterionVerdict.state}</span>`}
@@ -1075,11 +1046,6 @@ export function GoalsTab(props: WorkspaceViewProps) {
               >
                 복사
               </button>
-              ${selectedGoal.phase === 'Awaiting_confirmation' && currentConfirmation && html`
-                <span class="wk-muted-sm">
-                  ${confirmationCurrent ? '최신 증거' : '마지막 조회 증거'}는 아래 Goal Completion Confirmation 참조 (기준 ${currentConfirmation.criterionRevision})
-                </span>
-              `}
             </div>
             <${MarkdownContent} class="wk-prose" text=${selectedGoal.procedure || '측정 절차 없음'} document onNavigate=${props.onNavigate} />
             <${MarkdownContent} class="wk-muted-sm" text=${
@@ -1098,11 +1064,11 @@ export function GoalsTab(props: WorkspaceViewProps) {
             target=${{ kind: 'goal', id: selectedGoal.id }} onNavigate=${props.onNavigate} />
 
           ${canWriteGoals && html`<section class="wk-section" aria-label="목표 단계 전환">
-            <h3 class="wk-section-title">Phase Transition (POST /api/v1/tools/masc_goal_transition)</h3>
+            <h3 class="wk-section-title">단계 전환</h3>
             <input
               type="text"
               class="wk-input"
-              placeholder="전환 사유/메모 (선택, Drop 등 취소 사유는 last_review_note에 기록)"
+              placeholder="전환 사유/메모 (선택)"
               value=${transitionNote}
               onInput=${(e: Event) => setTransitionNote((e.target as HTMLInputElement).value)}
               aria-label="단계 전환 메모"

@@ -282,7 +282,7 @@ export function CandleTab(props: WorkspaceViewProps) {
         <div>
           <span class="wk-badge wk-badge--brass">Candle Economy</span>
           <span class="wk-caption-inline">
-            Goal 완료 보상 화폐 · 초상화 장신구 전용 (constitution.xml)
+            Goal 완료 보상 화폐 · 초상화 장신구 전용
           </span>
         </div>
         <${RefreshButton} onRefresh=${() => loadLedger('manual')} />
@@ -419,7 +419,7 @@ export function CandleTab(props: WorkspaceViewProps) {
                     <input
                       type="text"
                       class="wk-input wk-flex-input"
-                      placeholder="Goal ID로 지급 상태 조회 (GET /api/v1/dashboard/goals/candle)…"
+                      placeholder="Goal ID로 지급 상태 조회…"
                       value=${inspectGoalId}
                       disabled=${releaseBusy !== null}
                       onInput=${(e: Event) => {

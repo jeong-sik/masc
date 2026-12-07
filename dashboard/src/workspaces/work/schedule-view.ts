@@ -35,14 +35,6 @@ export function ScheduleScopeSummary({ page }: {
   readonly page: Extract<ScheduleProjection, { state: 'available' }>
 }) {
   const { active, due, delivered, terminalWithoutSuccess } = page.counts
-  const recent = page.rows.map(row => row.lastWake?.reaction)
-  const completed = recent.filter(reaction =>
-    reaction?.outcome === 'completed' &&
-    (reaction.status === 'matched_turn_finished' || reaction.status === 'matched_consumed_ack')).length
-  const started = recent.filter(reaction => reaction?.status === 'matched_turn_started').length
-  const failed = recent.filter(reaction =>
-    reaction?.outcome === 'failed' &&
-    (reaction.status === 'matched_turn_finished' || reaction.status === 'matched_consumed_ack')).length
   return html`
     <div class="wk-schedule-summary">
       <dl class="wk-schedule-metrics">
@@ -51,9 +43,6 @@ export function ScheduleScopeSummary({ page }: {
         <div data-tone="ok"><dt>보존된 전달 성공</dt><dd>${delivered ?? '—'}</dd></div>
         <div data-tone="idle"><dt>보존된 실패·취소·정리</dt><dd>${terminalWithoutSuccess ?? '—'}</dd></div>
       </dl>
-      ${page.rows.length > 0 && html`
-        <p>이 페이지의 예약 ${page.rows.length}건 · 턴 시작만 관측 ${started} · 턴 완료 ${completed} · 턴 실패 ${failed}</p>
-      `}
     </div>
   `
 }

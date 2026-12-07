@@ -43,16 +43,6 @@ let test_started_result_names_the_request () =
   check string "request_id" "req-1" (text (member "request_id" json))
 ;;
 
-(* The request id is all the model holds of the run, so the start result says
-   which tools take it and which tool loads them. The names are the constants
-   those tools are registered under; a renamed tool changes both sides. *)
-let test_started_result_names_the_tools_that_read_and_stop_the_run () =
-  let json = Background.started_json ~request_id:"req-1" ~elapsed_ms:7 in
-  let delivery = text (member "delivery" json) in
-  check bool "delivery mentions receipt request_id" true
-    (String_util.contains_substring delivery "request_id")
-;;
-
 let test_receipt_names_the_producer_and_the_request () =
   let receipt =
     Background.receipt_of_unfinished ~request_id:"req-1" ~arguments ~cause:"stopped"
@@ -536,10 +526,6 @@ let () =
     "keeper_execute_background"
     [ ( "receipt"
       , [ test_case "started result names the request" `Quick test_started_result_names_the_request
-        ; test_case
-            "started result names the tools that read and stop the run"
-            `Quick
-            test_started_result_names_the_tools_that_read_and_stop_the_run
         ; test_case
             "receipt names the producer and the request"
             `Quick

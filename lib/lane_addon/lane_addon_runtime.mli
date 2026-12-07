@@ -430,9 +430,9 @@ val ego_space_declared_by_number : config:Workspace.config -> except:string -> i
 val abandon_ego_space : config:Workspace.config -> opened_ego_space -> (bool, error) result
 (** Detaches the installation when a caller opened it, waits for its cleanup
     and answers [true]. An installation the operator attached, and one that
-    is gone, is left alone and answers [false]. A caller cancelled while
-    this waits leaves the detach to the server, as {!discard_ego_space}
-    does. *)
+    is gone, is left alone and answers [false]. A caller cancelled before
+    the detach began or while this waits leaves the detach to the server, as
+    {!discard_ego_space} does. *)
 
 val discard_ego_space : config:Workspace.config -> opened_ego_space -> unit
 (** {!abandon_ego_space} for a caller that is leaving: the detach runs on

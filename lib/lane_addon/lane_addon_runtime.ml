@@ -2345,14 +2345,24 @@ let browser_observations ~config ~access = Eio_context.run_on_owner_domain (fun 
         {backend; observation=observation_of_entries (List.filter_map (fun (served,e) ->
           if served=backend && installation_name e=installation then Some e else None) browsers)}) installations)
 
-let with_tool_call_owner work =
+(* [abandoned] runs on the owner domain when the work ends in an exception,
+   after it has stopped: its wait was cut short, or it returned and its
+   caller's cancellation took the answer. A caller on another domain is
+   cancelled before the work here has stopped, so what the work must undo is
+   undone here. An answer the work returned can still be lost on its way to
+   a caller on another domain; that caller sees the exception and the work
+   does not, so a call that must undo then as well does it at the caller. *)
+let with_tool_call_owner ?(abandoned = fun () -> ()) work =
   let cancelled, signal_cancelled = Eio.Promise.create () in
   try Eio_context.run_on_owner_domain (fun () ->
     (* The general owner dispatcher deliberately outlives its waiter. Tool
        invocations explicitly carry their caller's cancellation across domains. *)
     match Eio.Promise.peek cancelled with
     | Some exn -> raise exn
-    | None -> Eio.Fiber.first work (fun () -> raise (Eio.Promise.await cancelled)))
+    | None ->
+        match Eio.Fiber.first work (fun () -> raise (Eio.Promise.await cancelled)) with
+        | answer -> answer
+        | exception exn -> Eio.Cancel.protect abandoned; raise exn)
   with Eio.Cancel.Cancelled _ as exn ->
     ignore (Eio.Promise.try_resolve signal_cancelled exn);
     raise exn
@@ -4125,18 +4135,19 @@ let retire_when_ended ~sw m (e : entry) =
         watch () in
   for_caller_opened ~sw e ~doing:"the detach after it ended" watch
 
-(* Detaches the installation a caller opened once that caller no longer
-   answers for it. [which] is read on the owner domain. The detach runs on
-   the server's switch and is not waited for. *)
-let discard_caller_opened ~sw ~config which =
+(* Detaches an installation a caller opened once that caller no longer
+   answers for it. The detach runs on the server's switch and is not waited
+   for. *)
+let detach_for_leaving_caller ~sw m (e : entry) =
+  for_caller_opened ~sw e ~doing:"the detach after its caller left" (fun () ->
+    retire ~sw m e ~ended_only:false)
+let discard_caller_opened ~sw ~config instance_id =
   Eio.Cancel.protect (fun () -> Eio_context.run_on_owner_domain (fun () ->
-    match Hashtbl.find_opt managers (store_directory config), which () with
-    | None, (Some _ | None) | Some _, None -> ()
-    | Some m, Some instance_id ->
+    match Hashtbl.find_opt managers (store_directory config) with
+    | None -> ()
+    | Some m ->
         (match Hashtbl.find_opt m.entries instance_id with
-         | Some e when e.caller_opened ->
-             for_caller_opened ~sw e ~doing:"the detach after its caller left" (fun () ->
-               retire ~sw m e ~ended_only:false)
+         | Some e when e.caller_opened -> detach_for_leaving_caller ~sw m e
          | Some _ | None -> ())))
 
 (* What the lock decided for a name: an installation to wait for, or one a
@@ -4164,8 +4175,19 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
   (* The installation this call attached. It is read and written on the
      owner domain only. *)
   let attached_here = ref None in
+  (* A caller that leaves while its worker comes up leaves an installation
+     nobody waits for, and a worker that never answers its start would stand
+     as a controller nobody can observe. The wrapper also takes the answer of
+     a wait that was woken before the cancellation arrived. Either way nobody
+     answers for the installation, so what this call attached is detached
+     whenever the call ends in an exception. Another caller that was answered
+     the same installation meanwhile loses it and opens the name again, as
+     when the caller that attached it leaves during the host's reading. *)
+  let abandoned () =
+    Option.iter (fun (m, e) -> detach_for_leaving_caller ~sw m e) !attached_here;
+    attached_here := None in
   (* A tool call: its caller's cancellation reaches the waits below. *)
-  match with_tool_call_owner (fun () ->
+  match with_tool_call_owner ~abandoned (fun () ->
   let m = manager config in
   (* The mutex every Attach and Detach holds. Two callers that ask for one
      name at once are served one after the other: the second finds the
@@ -4207,7 +4229,7 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
             let* e = attach_live_entry ~sw m ~run_id:source.run_id ~package:source.package ~binding
                 ~configuration:None ~source_access:access ~visibility:source.visibility
                 ~max_exact_in_flight:source.max_exact_in_flight ~caller_opened:true in
-            attached_here := Some e.instance_id;
+            attached_here := Some (m, e);
             retire_when_ended ~sw m e;
             Ok e)
             |> Result.map_error (fun detail ->
@@ -4326,16 +4348,12 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
           name profile cause removal e.instance_id)) in
   answer ()) with
   | answer -> answer
-  (* A caller that leaves while its worker comes up leaves an installation
-     nobody waits for, and a worker that never answers its start would stand
-     as a controller nobody can observe. The wrapper also raises its caller's
-     cancellation after the work returned: a wait that was woken before the
-     cancellation arrived runs on to its answer without another place to be
-     cancelled at, and that answer is dropped. Either way nobody confirms the
-     installation or uses it, so what this call attached is detached whenever
-     the call ends in an exception. *)
+  (* On the owner domain the work has undone it already and this finds
+     nothing. A caller on another domain may have lost an answer the work
+     returned, or be ahead of work that has not stopped yet: the first is
+     undone here, the second where the work stops. *)
   | exception exn ->
-      discard_caller_opened ~sw ~config (fun () -> !attached_here);
+      Eio.Cancel.protect (fun () -> Eio_context.run_on_owner_domain abandoned);
       raise exn
 
 (* Returns once no ego installation is coming up, observing again after a
@@ -4384,29 +4402,31 @@ let ego_space_declared_by_number ~config ~except id = Eio_context.run_on_owner_d
 let abandon_ego_space ~config (opened : opened_ego_space) =
   match Eio_context.get_root_switch_opt () with
   | None -> Error (Runtime_failed "server background owner unavailable")
-  | Some sw -> with_tool_call_owner (fun () ->
-      match Hashtbl.find_opt managers (store_directory config) with
-      | None -> Ok false
-      | Some m ->
-          (match Hashtbl.find_opt m.entries opened.ego_service.instance_id with
-           | None -> Ok false
-           | Some e when not e.caller_opened -> Ok false
-           | Some e ->
-               (* The host found this installation to be a second controller
-                  of its Space. A caller cancelled before the detach began
-                  would leave it, so the detach is then begun for it. *)
-               (match retire ~sw m e ~ended_only:false with
-                | removal -> let* () = runtime_result removal in Ok true
-                | exception exn ->
-                    Eio.Cancel.protect (fun () ->
-                      for_caller_opened ~sw e ~doing:"the detach after its caller left" (fun () ->
-                        retire ~sw m e ~ended_only:false));
-                    raise exn)))
+  | Some sw ->
+      (match with_tool_call_owner (fun () ->
+        match Hashtbl.find_opt managers (store_directory config) with
+        | None -> Ok false
+        | Some m ->
+            (match Hashtbl.find_opt m.entries opened.ego_service.instance_id with
+             | None -> Ok false
+             | Some e when not e.caller_opened -> Ok false
+             | Some e ->
+                 let* () = runtime_result (retire ~sw m e ~ended_only:false) in
+                 Ok true)) with
+       | answer -> answer
+       (* The host found this installation to be a second controller of its
+          Space, or could not answer for it. A caller cancelled before the
+          detach began, or while it ran, would leave it, so the server then
+          detaches it. The installation is known before the work starts, so
+          this does not wait for the work to stop. *)
+       | exception exn ->
+           discard_caller_opened ~sw ~config opened.ego_service.instance_id;
+           raise exn)
 
 let discard_ego_space ~config (opened : opened_ego_space) =
   match Eio_context.get_root_switch_opt () with
   | None -> ()
-  | Some sw -> discard_caller_opened ~sw ~config (fun () -> Some opened.ego_service.instance_id)
+  | Some sw -> discard_caller_opened ~sw ~config opened.ego_service.instance_id
 
 let configuration_directory config =
   let resolution = Config_dir_resolver.resolve_for_base_path ~base_path:config.Workspace.base_path in

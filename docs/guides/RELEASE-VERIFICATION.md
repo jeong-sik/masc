@@ -58,7 +58,7 @@ in the release does not become untested merely because its tests are expensive.
 | Test class | Appropriate lane |
 | --- | --- |
 | Source wording, occurrence counts or ordering of source fragments | Remove or replace with actual behavior/protocol evidence; do not use as release behavior proof. |
-| Log-analysis script and benchmark-tool implementation tests | Run when those tools change, separately from product readiness. Example: `test_tool_call_sequence_miner.py`. |
+| Log-analysis script and benchmark-tool implementation tests | Run when those tools change, separately from product readiness. |
 | TUI screen text, layout, width sweeps and row order | Not tested. Check what the TUI sends, stores and decides instead. |
 | Quantitative Keeper fleet, performance SLO and generic Agent Core boundary review | Dedicated production-readiness lanes; all remain mandatory for a production-ready claim. The artifact gate separately requires full Agent Core compilation/types and affected runtime protocol behavior. |
 | Extended live-provider/model comparisons | Dedicated measurement when the changed contract or explicit runtime claim depends on them; representative supported-route behavior remains required on each candidate. |

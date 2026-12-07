@@ -177,7 +177,7 @@ references after acknowledgement, under `consumed-tool-results`. Only the pendin
 directory is delivered to later requests. Publication must be durable before
 pending removal. This preserves the original result's blobs, not the transient
 `By_address` carrier blob or the separate H5 reading cache. See
-[retained result ownership](design/retained-result-ownership.md) for the ordering,
+[retained result ownership](guides/retained-result-ownership.md) for the ordering,
 storage cost and remaining lifetime limits.
 
 ## Retained host attachment readings

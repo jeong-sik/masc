@@ -14,7 +14,7 @@ related: ["official-client-conversation-in-masc", "context-overflow-semantic-rec
 
 줄 번호는 `6581d43773c` 기준이다.
 
-후속 [원본 보관 계약](../design/retained-result-ownership.md)은 ACK 뒤의 원본 receipt와
+후속 [원본 보관 계약](../guides/retained-result-ownership.md)은 ACK 뒤의 원본 receipt와
 개별 artifact 보관을 추가한다. 여기서 receipt를 지운다는 말은 pending 전달 목록에서
 제거한다는 뜻이다. `By_address` 묶음 blob 자체의 보관은 그 후속 변경에도 포함되지 않는다.
 

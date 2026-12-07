@@ -2314,16 +2314,6 @@ let test_handle_request_tools_call_transition_claim_requires_action () =
   let base_path = temp_dir () in
   let state = Mcp_eio.For_testing.create_state ~base_path () in
   let sid = "mcp-deprecated-claim-alias" in
-  let init_result =
-    Mcp_eio.execute_tool_eio ~sw ~clock
-      ~workspace_scope:(Mcp_server.workspace_scope state)
-      ~bearer:Masc_test_deps.operator_principal
-      ~mcp_session_id:sid state
-      ~name:"masc_init" ~arguments:(`Assoc [])
-  in
-  (* masc_init and setup join are not under test here; initialise the workspace
-     fixture directly so transition guidance assertions are isolated. *)
-  Alcotest.(check bool) "init returns failure (tool pruned)" false (Tool_result.is_success init_result);
   let _ = Masc.Workspace.init (Mcp_server.workspace_config state) ~agent_name:None in
   let _bound =
     Masc.Workspace.bind_session (Mcp_server.workspace_config state) ~agent_name:"codex" ~capabilities:[] ()

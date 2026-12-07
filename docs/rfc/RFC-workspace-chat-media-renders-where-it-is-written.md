@@ -19,7 +19,7 @@ Dashboard 는 두 자리 모두 카드로 그린다(§1).
 이 RFC 는 채팅에서 미디어가 실린 자리(첨부·Markdown 본문)와 상관없이 종류대로 그려지게 한다.
 종류는 이미지·동영상·오디오·MIDI·YouTube·코드·수식이다.
 새 저장소나 업로드 경로는 만들지 않는다. `Attachment_store`(`/api/v1/attachments`)와
-[workspace-media-and-rich-embed](RFC-workspace-media-and-rich-embed.md) §5.1 의 embed 문법 위에 얹는다.
+`RFC-workspace-media-and-rich-embed` (landed) §5.1 의 embed 문법 위에 얹는다.
 
 ## 1. 지금 (TUI 열은 `899cb2033e5fa`, Dashboard 열은 `910ccd5c19b`)
 

@@ -17,8 +17,8 @@ when `keeper_remote_workspace_cleanup_enabled` (default true) is on, with
 `keeper_remote_workspace_cleanup_retention_sec` (two days). Each Keeper's run
 on the endpoint stops after `keeper_remote_workspace_cleanup_timeout_sec`
 (five minutes); entries removed before then stay removed. The payload is
-`config/scripts/keeper-remote-workspace-cleanup.py`; its keep rules are in
-`docs/rfc/RFC-remote-keeper-workspace-entries-are-swept-on-their-endpoint.md`.
+`config/scripts/keeper-remote-workspace-cleanup.py` (with keep rules enforced
+directly in that script and `lib/keeper/keeper_remote_workspace_cleanup.ml`).
 This step does not take the Maintenance admission below: it runs beside the
 Keeper's turns, and the payload leaves alone entries a live process is inside
 or that were touched within the retention.

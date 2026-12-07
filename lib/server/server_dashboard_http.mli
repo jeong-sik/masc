@@ -9,7 +9,7 @@
     - {!Server_dashboard_http_composite_enrich}
 
     Plus its own helpers and types — board / memory /
-    Gate / verification / goals /
+    Gate / verification /
     keeper composite / operator
     action+confirm HTTP route entries.
 
@@ -139,39 +139,6 @@ val install_goal_projection_observer : unit -> unit
 (** After Goal rows, audit events, the verification ledger or the measurement
     store commit: drop the workspace's planning projection, then announce
     {!Goal_projection_broadcast.changed_event} to its observers. *)
-
-val direct_pulse_goals_payload : scope:Mcp_server.workspace_scope -> accept_encoding:string option ->
-  (Yojson.Safe.t * string * (string * string) list, Yojson.Safe.t) result
-val direct_work_goals_payload : scope:Mcp_server.workspace_scope -> accept_encoding:string option ->
-  (Yojson.Safe.t * string * (string * string) list, Yojson.Safe.t) result
-val direct_goals_tree_payload : scope:Mcp_server.workspace_scope -> accept_encoding:string option ->
-  (Yojson.Safe.t * string * (string * string) list, Yojson.Safe.t) result
-(** Generate, serialize and encode a fresh Goal tree on the CPU pool. Concurrent
-    callers share only work that starts after they arrive. This is not an
-    atomic snapshot across stores. *)
-val goal_tree_scope_current : Mcp_server.server_state -> Mcp_server.workspace_scope -> bool
-
-val goal_cache_scope : config:Workspace.config -> string
-(** Cache scope including the current canonical Goal store root. *)
-
-val goal_detail_cache_key : config:Workspace.config -> goal_id:string -> string
-
-val invalidate_task_linked_goals : base_path:string -> committed_tasks_dir:string option -> unit
-(** Drop the Goal trees and details read from the committed task directory
-    or an indirect backlog file. Without a verified directory, drop all
-    Goal projections. *)
-
-val cached_pulse_goals_payload : config:Workspace.config -> Dashboard_cache.cached_payload
-val cached_work_goals_payload : config:Workspace.config -> Dashboard_cache.cached_payload
-val cached_goals_tree_payload :
-  config:Workspace.config -> Dashboard_cache.cached_payload
-(** The goals tree as a cached read. Its key names the goal projection
-    generation; when the current generation has no entry yet, the tree of the
-    highest generation this function filled for the workspace answers at once
-    and the new one is computed in the background. *)
-
-val dashboard_goal_detail_http_json :
-  config:Workspace.config -> goal_id:string -> Yojson.Safe.t
 
 (** {1 Keeper composite} *)
 

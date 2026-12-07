@@ -547,7 +547,6 @@ const BROWSER_REVALIDATED_PATHS = new Set([
   '/api/v1/board',
   '/api/v1/dashboard/harness-health',
   '/api/v1/agent-activity',
-  '/api/v1/dashboard/goals',
   '/api/v1/dashboard/gate',
   '/api/v1/dashboard/execution',
   '/api/v1/dashboard/config',

@@ -61,7 +61,7 @@ describe('browser loopback authority', () => {
 describe('scoped JSON response evidence', () => {
   it('rejects duplicate members when the caller requests an unambiguous response', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{"tasks":[{"id":"other","id":"task-1"}]}', { status: 200 })))
-    await expect(getWithResponse('/api/v1/dashboard/goals?scope=fixture', {
+    await expect(getWithResponse('/api/v1/dashboard/gate?scope=fixture', {
       consumeWithinTimeout: true,
       rejectDuplicateJsonMembers: true,
     })).rejects.toMatchObject({ detail: 'invalid JSON response' })
@@ -69,14 +69,14 @@ describe('scoped JSON response evidence', () => {
 
   it('accepts a unique JSON response while preserving its headers', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{"tasks":[{"id":"task-1"}]}', {
-      status: 200, headers: { 'x-masc-goal-tree-read': 'direct-v1' },
+      status: 200, headers: { 'x-masc-workspace-read': 'matched-v1' },
     })))
-    const result = await getWithResponse('/api/v1/dashboard/goals?scope=fixture', {
+    const result = await getWithResponse('/api/v1/dashboard/gate?scope=fixture', {
       consumeWithinTimeout: true,
       rejectDuplicateJsonMembers: true,
     })
     expect(result.data).toEqual({ tasks: [{ id: 'task-1' }] })
-    expect(result.headers.get('x-masc-goal-tree-read')).toBe('direct-v1')
+    expect(result.headers.get('x-masc-workspace-read')).toBe('matched-v1')
   })
 })
 
@@ -881,7 +881,7 @@ describe('get bootstrap warm-up mapping', () => {
     expect(data.agents).toEqual([])
   })
 
-  it('passes through goals not-initialized 2xx without fabricating an empty payload', async () => {
+  it('passes through gate not-initialized 2xx without fabricating an empty payload', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response('{"error":"not initialized"}', {
         status: 200,
@@ -892,7 +892,7 @@ describe('get bootstrap warm-up mapping', () => {
 
     const data = await get<{
       error?: string
-    }>('/api/v1/dashboard/goals')
+    }>('/api/v1/dashboard/gate')
 
     expect(data).toEqual({ error: 'not initialized' })
   })
@@ -964,7 +964,7 @@ describe('get bootstrap warm-up mapping', () => {
       await expect(p1).rejects.toMatchObject({ name: 'AbortError' })
 
       // Unsafe mutation invalidates coalescing so post-mutation GET starts a fresh flight
-      await post('/api/v1/dashboard/goals', { title: 'fresh' })
+      await post('/api/v1/dashboard/gate', { title: 'fresh' })
       const postGet = await get<{ rev: number }>('/api/v1/dashboard/execution')
       expect(getCalls).toBe(2)
       expect(postGet).toEqual({ rev: 2 })
@@ -984,8 +984,8 @@ describe('get bootstrap warm-up mapping', () => {
       )
       vi.stubGlobal('fetch', fetchMock)
 
-      const pLenient = getWithResponse<{ a: number }>('/api/v1/dashboard/goals', { rejectDuplicateJsonMembers: false })
-      const pStrict = getWithResponse<{ a: number }>('/api/v1/dashboard/goals', { rejectDuplicateJsonMembers: true })
+      const pLenient = getWithResponse<{ a: number }>('/api/v1/dashboard/gate', { rejectDuplicateJsonMembers: false })
+      const pStrict = getWithResponse<{ a: number }>('/api/v1/dashboard/gate', { rejectDuplicateJsonMembers: true })
       expect(fetchMock).toHaveBeenCalledTimes(2)
       expect((await pLenient).data).toEqual({ a: 2 })
       await expect(pStrict).rejects.toMatchObject({ name: 'ApiRequestError', detail: 'invalid JSON response' })

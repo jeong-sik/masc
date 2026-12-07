@@ -20,7 +20,7 @@ let with_loopback_identity run =
   Masc_test_deps.with_process_env Env_config_core.http_base_url_env_key None (fun () ->
     Masc_test_deps.with_process_env Env_config_core.host_env_key None run)
 
-let with_gateway ?https_port ?(on_routes = fun _ -> ()) ?(with_runtime = fun ~env:_ ~sw:_ run -> run ()) ~make_routes run =
+let with_gateway ?https_port ?(on_routes = fun _ -> ()) ~make_routes run =
   with_loopback_identity @@ fun () ->
   let base_path = Filename.temp_dir "h2-gateway-" "" in
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
@@ -73,7 +73,7 @@ let with_gateway ?https_port ?(on_routes = fun _ -> ()) ?(with_runtime = fun ~en
           ~error_handler:(fun _ -> if not !closing then fail "H2 connection error") client_flow in
         Fun.protect ~finally:(fun () ->
           closing := true;
-          Eio.Flow.shutdown client_flow `All) (fun () -> with_runtime ~env ~sw (fun () -> run ~player ~reader client));
+          Eio.Flow.shutdown client_flow `All) (fun () -> run ~player ~reader client);
         Eio.Promise.await_exn server)))
 
 let request_with_headers ?token ?(extra_headers = []) ?(scheme = "http")
@@ -680,314 +680,62 @@ let test_goal_reads_follow_task_commits () =
     let task = match Masc.Workspace.add_task_with_result config ~goal_id:goal.id
         ~title:"Observe cancellation" ~description:"HTTP cache fixture" ~priority:3 with
       | Ok result -> result | Error error -> fail (Masc.Workspace.add_task_error_to_string error) in
-    let work = "/api/v1/dashboard/goals?view=work" in
-    let full = "/api/v1/dashboard/goals" in
-    let pulse = "/api/v1/dashboard/goals?view=pulse" in
-    let detail = "/api/v1/dashboard/goals/detail?goal_id=" ^ goal.id in
+    let retired_goals_code, _, _ =
+      request_with_headers ~token:reader ~meth:`GET client "/api/v1/dashboard/goals" in
+    check int "retired /api/v1/dashboard/goals returns 404" 404 retired_goals_code;
+    let retired_detail_code, _, _ =
+      request_with_headers ~token:reader ~meth:`GET client
+        ("/api/v1/dashboard/goals/detail?goal_id=" ^ goal.id) in
+    check int "retired /api/v1/dashboard/goals/detail returns 404" 404 retired_detail_code;
+    let gql_path query =
+      Uri.with_query (Uri.of_string "/graphql") [ "query", [ query ] ] |> Uri.to_string in
+    let goals_path =
+      gql_path "{ goals { ... on GoalsSnapshot { goals { goalId linkedTaskCount linkedTasks { taskId status } } } } }" in
+    let planning_path =
+      gql_path "{ planning { ... on PlanningSnapshot { taskBacklog { todo cancelled } } } }" in
     let get ?(headers = []) path =
       let code, response, body = request_with_headers ~token:reader ~extra_headers:headers ~meth:`GET client path in
       check int ("read " ^ path) 200 code;
       List.assoc "etag" response, Yojson.Safe.from_string body in
     let open Yojson.Safe.Util in
-    let goal_row tree = tree |> member "tree" |> to_list |>
-      List.find (fun row -> member "id" row = `String goal.id) in
-    let task_status rows =
-      List.find (fun row -> member "id" row = `String task.task_id) (to_list rows)
+    let goal_row body =
+      body |> member "data" |> member "goals" |> member "goals" |> to_list
+      |> List.find (fun row -> member "goalId" row = `String goal.id) in
+    let linked_task_status body =
+      goal_row body |> member "linkedTasks" |> to_list
+      |> List.find (fun row -> member "taskId" row = `String task.task_id)
       |> member "status" |> to_string in
-    let tree_status tree = goal_row tree |> member "tasks" |> task_status in
-    let detail_status body = member "linked_tasks" body |> task_status in
-    let pulse_count body = goal_row body |> member "task_summary" |> member "total" |> to_int in
+    let linked_task_count body = goal_row body |> member "linkedTaskCount" |> to_int in
+    let backlog_field name body =
+      body |> member "data" |> member "planning" |> member "taskBacklog" |> member name |> to_int in
     Masc.Workspace_dataset_event.install_store_observers
-      ~before_backlog_announce:Server_dashboard_http.invalidate_task_linked_goals ();
+      ~before_backlog_announce:(fun ~base_path:_ ~committed_tasks_dir:_ ->
+        Masc.Graphql_api.invalidate_planning_cache ()) ();
     Fun.protect ~finally:(fun () ->
+      Masc.Graphql_api.invalidate_planning_cache ~base_path:config.base_path ();
       Workspace_backlog.install_committed_observer (fun ~base_path:_ -> ())) @@ fun () ->
-    let before = List.map (fun (path, status) ->
-      let tag, body = get path in
-      check string "linked Task starts todo" "todo" (status body);
-      path, status, tag) [work, tree_status; full, tree_status; detail, detail_status] in
-    let pulse_tag, pulse_body = get pulse in
-    check int "Pulse starts with one link" 1 (pulse_count pulse_body);
+    Masc.Graphql_api.invalidate_planning_cache ~base_path:config.base_path ();
+    let goals_tag, goals_body = get goals_path in
+    check string "linked Task starts TODO" "TODO" (linked_task_status goals_body);
+    check int "goals starts with one link" 1 (linked_task_count goals_body);
+    let planning_tag, planning_body = get planning_path in
+    check int "planning starts with one todo" 1 (backlog_field "todo" planning_body);
+    check int "planning starts with zero cancelled" 0 (backlog_field "cancelled" planning_body);
     (match Masc.Workspace.cancel_task_as_operator_r config ~operator_id:"operator" ~task_id:task.task_id
              ~reason:"fixture" () with Ok _ -> () | Error _ -> fail "Task cancel failed");
-    List.iter (fun (path, status, tag) ->
-      let _, body = get ~headers:["if-none-match", tag] path in
-      check string "first conditional read observes the commit" "cancelled" (status body)) before;
+    let goals_tag_after_cancel, cancelled_goals = get ~headers:["if-none-match", goals_tag] goals_path in
+    check string "first conditional Query.goals read observes cancellation" "CANCELLED"
+      (linked_task_status cancelled_goals);
+    let _, cancelled_planning = get ~headers:["if-none-match", planning_tag] planning_path in
+    check int "first conditional Query.planning read observes cancellation" 1
+      (backlog_field "cancelled" cancelled_planning);
     (match Workspace_goal_index.unlink_task_from_goal_result config ~goal_id:goal.id ~task_id:task.task_id
      with Ok () -> () | Error _ -> fail "Goal link removal failed");
-    let _, body = get ~headers:["if-none-match", pulse_tag] pulse in
-    check int "first Pulse read observes the link commit" 0 (pulse_count body);
-    check (list string) "Work no longer includes the unlinked Task" []
-      (goal_row (snd (get work)) |> member "tasks" |> to_list |> List.map (fun t -> t |> member "id" |> to_string)))
-
-let test_goal_tree_bound_read_bypasses_stale_cache () =
-  let captured_routes = ref None in
-  with_gateway ~on_routes:(fun routes -> captured_routes := Some routes) ~make_routes:production (fun ~player ~reader client ->
-      let state = match Server_auth.For_testing.snapshot_server_state () with
-        | Some state -> state | None -> fail "fixture server has no workspace" in
-      let config = Masc.Mcp_server.workspace_config state in
-      let base = Unix.realpath config.base_path in
-      let root = Unix.realpath (Masc.Workspace.masc_dir config) in
-      let target base_path = Uri.with_query (Uri.of_string "/api/v1/dashboard/goals")
-          [ "expected_base_path", [ base_path ]; "expected_masc_root", [ root ] ] |> Uri.to_string in
-      let code, _, _ = request_with_headers ~token:player ~meth:`GET client "/api/v1/dashboard/goals" in
-      check int "Player is denied on Goal tree" 403 code;
-      let code, headers, _ = request_with_headers ~token:reader ~meth:`GET client "/api/v1/dashboard/goals" in
-      check int "unbound cache can be primed" 200 code;
-      check bool "unbound read does not claim a direct observation" false
-        (List.mem Masc.Server_utils.goal_tree_direct_read_header headers);
-      let goal = match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"after cached tree"
-          ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"measurement" () with
-        | Ok (goal, `created, _) -> goal
-        | Ok (_, `updated _, _) -> fail "fixture unexpectedly updated a Goal"
-        | Error error -> fail (Goal_store.write_error_to_string error) in
-      let routes = match !captured_routes with Some routes -> routes | None -> fail "missing H1 routes" in
-      let authority = match Server_request_authority.of_host_port ~host:"localhost" ~port:8935 with
-        | Ok authority -> authority | Error `Malformed -> fail "invalid fixture authority" in
-      let check_view path ~has_history =
-        let code, _, body = request_with_headers ~token:reader ~meth:`GET client path in
-        check int "Goal view accepted" 200 code;
-        let fields = Yojson.Safe.from_string body |> Yojson.Safe.Util.to_assoc in
-        check bool "Goal view keeps its own representation" has_history (List.mem_assoc "goal_history" fields)
-      in
-      check_view "/api/v1/dashboard/goals?view=pulse" ~has_history:false;
-      check_view "/api/v1/dashboard/goals" ~has_history:true;
-      check_view (target base ^ "&view=pulse") ~has_history:false;
-      let check_work path =
-        let code, _, body = request_with_headers ~token:reader ~meth:`GET client path in
-        check int "Work tree accepted" 200 code;
-        let open Yojson.Safe.Util in
-        let json = Yojson.Safe.from_string body in
-        let row = List.find (fun r -> member "id" r = `String goal.id) (to_list (member "tree" json)) in
-        check bool "Work tree returns the selected Goal's proof" true (List.mem_assoc "verification" (to_assoc row));
-        check bool "Work tree omits lifecycle history" false (List.mem_assoc "goal_history" (to_assoc json))
-      in
-      check_work "/api/v1/dashboard/goals?view=work";
-      check_work (target base ^ "&view=work");
-      let wrong_workspace, _, _ = request_with_headers ~token:reader ~meth:`GET client
-        (target (base ^ "-elsewhere") ^ "&view=work") in
-      check int "Work tree refuses a foreign workspace" 409 wrong_workspace;
-      let foreign, _, _ = request_with_headers ~token:reader ~meth:`GET client
-        (target (base ^ "-elsewhere") ^ "&view=pulse") in
-      check int "summary refuses a foreign workspace" 409 foreign;
-      let h1_read ?(accept_encoding = "") path =
-        let response = Buffer.create 1024 in
-        let conn = Httpun.Server_connection.create (fun reqd ->
-          Server_request_authority.with_current authority (fun () ->
-            Masc.Http_server_eio.Router.dispatch routes (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd))) in
-        let request = Printf.sprintf
-            "GET %s HTTP/1.0\r\nHost: localhost:8935\r\nAuthorization: Bearer %s\r\nIf-None-Match: *\r\n%s\r\n"
-            path reader accept_encoding in
-        let bytes = Bigstringaf.of_string ~off:0 ~len:(String.length request) request in
-        ignore (Httpun.Server_connection.read_eof conn bytes ~off:0 ~len:(Bigstringaf.length bytes));
-        let rec drain () = match Httpun.Server_connection.next_write_operation conn with
-          | `Write iovecs ->
-            let count = List.fold_left (fun count (iov : Bigstringaf.t Httpun.IOVec.t) ->
-              Buffer.add_string response (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
-              count + iov.len) 0 iovecs in
-            Httpun.Server_connection.report_write_result conn (`Ok count);
-            drain ()
-          | `Yield ->
-            let ready, resolve = Eio.Promise.create () in
-            Httpun.Server_connection.yield_writer conn (fun () -> Eio.Promise.resolve resolve ());
-            Eio.Promise.await ready;
-            drain ()
-          | `Close _ -> Buffer.contents response in
-        drain () in
-      let h1 = h1_read (target base) in
-      let h1_headers = String.lowercase_ascii h1 in
-      check bool "H1 conditional bound read returns a full body" true
-        (String_util.contains_substring h1 " 200 " && String_util.contains_substring h1 goal.id);
-      check bool "H1 attests its workspace and direct generation" true
-        (String_util.contains_substring h1_headers "x-masc-workspace-read: matched-v1"
-         && String_util.contains_substring h1_headers "x-masc-goal-tree-read: direct-v1"
-         && String_util.contains_substring h1_headers "cache-control: private, no-store");
-      let h1_gzip = h1_read ~accept_encoding:"Accept-Encoding: gzip\r\n" (target base) |> String.lowercase_ascii in
-      check bool "H1 negotiates compression without a 304" true
-        (String_util.contains_substring h1_gzip " 200 "
-         && String_util.contains_substring h1_gzip "content-encoding: gzip"
-         && String_util.contains_substring h1_gzip "cache-control: private, no-store");
-      let h1_wildcard = h1_read ~accept_encoding:"Accept-Encoding: zstd;q=0, *;q=1\r\n" (target base) |> String.lowercase_ascii in
-      check bool "H1 wildcard does not re-enable forbidden zstd" true
-        (String_util.contains_substring h1_wildcard " 200 "
-         && String_util.contains_substring h1_wildcard "content-encoding: gzip"
-         && not (String_util.contains_substring h1_wildcard "content-encoding: zstd"));
-      List.iter (fun fields ->
-        let h1 = h1_read ~accept_encoding:fields (target base) |> String.lowercase_ascii in
-        check bool "H1 combines repeated encoding fields" true
-          (String_util.contains_substring h1 " 200 "
-           && String_util.contains_substring h1 "content-encoding: gzip"
-           && not (String_util.contains_substring h1 "content-encoding: zstd")))
-        [ "Accept-Encoding: zstd;q=0\r\nAccept-Encoding: *;q=1\r\n";
-          "Accept-Encoding: *;q=1\r\nAccept-Encoding: zstd;q=0\r\n" ];
-      let h1_foreign = h1_read ~accept_encoding:"Accept-Encoding: zstd;q=0\r\nAccept-Encoding: *;q=1\r\n"
-          (target (base ^ "/foreign")) |> String.lowercase_ascii in
-      check bool "H1 refuses foreign workspace before direct generation" true
-        (String_util.contains_substring h1_foreign " 409 "
-         && not (String_util.contains_substring h1_foreign "x-masc-goal-tree-read: direct-v1")
-         && not (String_util.contains_substring h1_foreign "content-encoding: zstd"));
-      let code, headers, body = request_with_headers ~token:reader
-          ~extra_headers:[ "if-none-match", "*"; "origin", "http://localhost:8935" ]
-          ~meth:`GET client (target base) in
-      check int "bound read succeeds" 200 code;
-      check bool "bound read attests the workspace" true
-        (List.mem Masc.Workspace.read_precondition_admission_header headers);
-      check bool "bound read attests direct generation" true
-        (List.mem Masc.Server_utils.goal_tree_direct_read_header headers);
-      check bool "bound response is not cacheable" true (List.mem ("cache-control", "private, no-store") headers);
-      check bool "CORS exposes the direct-read receipt" true
-        (List.exists (fun (name, value) -> String.equal name "access-control-expose-headers"
-          && String_util.contains_substring (String.lowercase_ascii value) "x-masc-goal-tree-read") headers);
-      let tree = Yojson.Safe.Util.(body |> Yojson.Safe.from_string |> member "tree" |> to_list) in
-      check bool "bound response reads the committed Goal" true
-        (List.exists (fun row -> Yojson.Safe.Util.(row |> member "id" |> to_string) = goal.id) tree);
-      let code, headers, compressed = request_with_headers ~token:reader
-          ~extra_headers:[ "accept-encoding", "gzip" ] ~meth:`GET client (target base) in
-      check int "compressed bound read succeeds" 200 code;
-      check bool "H2 negotiates gzip" true (List.mem ("content-encoding", "gzip") headers);
-      check bool "gzip body is smaller than the identity representation" true
-        (String.length compressed < String.length body);
-      let code, headers, _ = request_with_headers ~token:reader
-          ~extra_headers:[ "accept-encoding", "zstd;q=0, *;q=1" ] ~meth:`GET client (target base) in
-      check int "wildcard bound read succeeds" 200 code;
-      check bool "H2 wildcard does not re-enable forbidden zstd" true
-        (List.mem ("content-encoding", "gzip") headers && not (List.mem ("content-encoding", "zstd") headers));
-      List.iter (fun extra_headers ->
-        let code, headers, _ = request_with_headers ~token:reader ~extra_headers ~meth:`GET client (target base) in
-        check int "repeated-field bound read succeeds" 200 code;
-        check bool "H2 combines repeated encoding fields" true
-          (List.mem ("content-encoding", "gzip") headers && not (List.mem ("content-encoding", "zstd") headers)))
-        [ [ "accept-encoding", "zstd;q=0"; "accept-encoding", "*;q=1" ];
-          [ "accept-encoding", "*;q=1"; "accept-encoding", "zstd;q=0" ] ];
-      let code, headers, _ = request_with_headers ~token:reader
-          ~extra_headers:[ "accept-encoding", "zstd;q=0"; "accept-encoding", "*;q=1" ]
-          ~meth:`GET client (target (base ^ "/foreign")) in
-      check int "foreign workspace is refused" 409 code;
-      check bool "refusal does not attest a direct read" false
-        (List.mem Masc.Server_utils.goal_tree_direct_read_header headers);
-      check bool "H2 refusal honors repeated encoding fields" false
-        (List.mem ("content-encoding", "zstd") headers);
-      let code, headers, _ = request_with_headers ~meth:`GET client (target base) in
-      check int "authentication is required" 401 code;
-      check bool "authentication refusal has no direct-read receipt" false
-        (List.mem Masc.Server_utils.goal_tree_direct_read_header headers);
-      let old_scope = Masc.Mcp_server.workspace_scope state in
-      Masc.Mcp_server.set_workspace_config state config |> Result.get_ok;
-      check bool "same-path replacement invalidates the captured scope" false
-        (Server_dashboard_http.goal_tree_scope_current state old_scope))
-
-let test_bound_goal_timeout_answers_while_read_pool_is_busy () =
-  let routes = ref None in
-  let runtime = ref None in
-  let with_runtime ~env ~sw run =
-    let was_ready = Eio_guard.is_ready () in
-    Eio_guard.enable ();
-    let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
-    let clock = Eio_mock.Clock.make () in
-    Domain_pool_ref.set pool;
-    Domain_pool_ref.set_read pool;
-    Fun.protect ~finally:(fun () ->
-      Domain_pool_ref.clear_for_tests ();
-      if not was_ready then Eio_guard.disable ()) (fun () ->
-      Executor_pool_ref.For_testing.with_pool (Domain_pool.executor_pool pool) (fun () ->
-        Executor_pool_ref.For_testing.with_read_pool (Domain_pool.executor_pool pool) (fun () ->
-          Dashboard_cache.For_testing.with_default_clock clock (fun () ->
-            let occupied, mark_occupied = Eio.Promise.create () in
-            let release, release_worker = Eio.Promise.create () in
-            let blocker = Eio.Fiber.fork_promise ~sw (fun () ->
-              Pool_lane.with_read (fun () ->
-                Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
-                  Eio.Promise.resolve mark_occupied (); Eio.Promise.await release))) in
-            Eio.Promise.await occupied;
-            runtime := Some (env, sw, clock);
-            Fun.protect ~finally:(fun () -> Eio.Cancel.protect (fun () ->
-              Eio.Promise.resolve release_worker ();
-              Eio.Promise.await_exn blocker)) run)))) in
-  with_gateway ~on_routes:(fun value -> routes := Some value) ~with_runtime ~make_routes:production
-    (fun ~player:_ ~reader client ->
-      let env, sw, clock = match !runtime with
-        | Some runtime -> runtime | None -> fail "fixture runtime missing" in
-      let routes = match !routes with Some routes -> routes | None -> fail "fixture routes missing" in
-      let state = match Server_auth.For_testing.snapshot_server_state () with
-        | Some state -> state | None -> fail "fixture server missing" in
-      let config = Masc.Mcp_server.workspace_config state in
-      let target_for base = Uri.with_query (Uri.of_string "/api/v1/dashboard/goals")
-        [ "expected_base_path", [base];
-          "expected_masc_root", [Unix.realpath (Masc.Workspace.masc_dir config)] ] |> Uri.to_string in
-      let target = target_for (Unix.realpath config.base_path) in
-      let read_with_timeout ?(after_expiry = fun () -> ()) request =
-        let pending = Eio.Fiber.fork_promise ~sw request in
-        let rec expire_when_armed () =
-          if not (Eio_mock.Clock.try_advance clock) then begin
-            Eio.Time.sleep (Eio.Stdenv.clock env) 0.001;
-            expire_when_armed ()
-          end in
-        expire_when_armed ();
-        after_expiry ();
-        Eio.Promise.await_exn pending in
-      let status, headers, _ = read_with_timeout (fun () ->
-        request_with_headers ~token:reader
-          ~extra_headers:["accept-encoding", "zstd;q=0"; "accept-encoding", "*;q=1"] ~meth:`GET client target) in
-      check int "H2 sends timeout before the worker is released" 504 status;
-      check bool "H2 timeout uses the negotiated encoding" true
-        (List.mem ("content-encoding", "gzip") headers && not (List.mem ("content-encoding", "zstd") headers));
-      let authority = match Server_request_authority.of_host_port ~host:"localhost" ~port:8935 with
-        | Ok authority -> authority | Error `Malformed -> fail "invalid fixture authority" in
-      let h1_request ?(origin = "") ?(path = target) () =
-        let output = Buffer.create 256 in
-        let conn = Httpun.Server_connection.create (fun reqd ->
-          Server_request_authority.with_current authority (fun () ->
-            Masc.Http_server_eio.Router.dispatch routes (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd))) in
-        let request = Printf.sprintf
-          "GET %s HTTP/1.0\r\nHost: localhost:8935\r\nAuthorization: Bearer %s\r\nAccept-Encoding: zstd;q=0\r\nAccept-Encoding: *;q=1\r\n%s\r\n"
-          path reader origin in
-        let bytes = Bigstringaf.of_string ~off:0 ~len:(String.length request) request in
-        ignore (Httpun.Server_connection.read_eof conn bytes ~off:0 ~len:(Bigstringaf.length bytes));
-        let rec drain () = match Httpun.Server_connection.next_write_operation conn with
-          | `Write iovecs ->
-            let count = List.fold_left (fun count (iov : Bigstringaf.t Httpun.IOVec.t) ->
-              Buffer.add_string output (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
-              count + iov.len) 0 iovecs in
-            Httpun.Server_connection.report_write_result conn (`Ok count);
-            drain ()
-          | `Yield ->
-            let ready, resolve = Eio.Promise.create () in
-            Httpun.Server_connection.yield_writer conn (fun () -> Eio.Promise.resolve resolve ());
-            Eio.Promise.await ready;
-            drain ()
-          | `Close _ -> Buffer.contents output in
-        drain () in
-      let h1 = read_with_timeout (fun () -> h1_request ()) |> String.lowercase_ascii in
-      check bool "H1 sends timeout before the worker is released" true (String_util.contains_substring h1 " 504 ");
-      check bool "H1 timeout uses the negotiated encoding" true
-        (String_util.contains_substring h1 "content-encoding: gzip"
-         && not (String_util.contains_substring h1 "content-encoding: zstd"));
-      let foreign = Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 2. (fun () ->
-        h1_request ~path:(target_for (Unix.realpath config.base_path ^ "/foreign")) ())
-        |> String.lowercase_ascii in
-      check bool "H1 initial refusal does not queue behind the busy pool" true
-        (String_util.contains_substring foreign " 409 "
-         && not (String_util.contains_substring foreign "content-encoding: zstd"));
-      let replace_scope () = Masc.Mcp_server.set_workspace_config state config |> Result.get_ok in
-      let status, headers, _ = read_with_timeout ~after_expiry:replace_scope (fun () ->
-        request_with_headers ~token:reader ~extra_headers:["accept-encoding", "zstd;q=0";
-          "accept-encoding", "*;q=1"; "origin", "https://attacker.invalid"]
-          ~meth:`GET client target) in
-      check int "H2 refuses a scope changed during a read" 409 status;
-      check bool "H2 refusal carries no admission receipt" false
-        (List.mem Masc.Workspace.read_precondition_admission_header headers);
-      check bool "H2 changed-scope refusal honors repeated encoding fields" false
-        (List.mem ("content-encoding", "zstd") headers);
-      check bool "H2 refusal does not reflect an untrusted origin" false
-        (List.exists (fun (name, _) -> String.equal name "access-control-allow-origin") headers);
-      let h1 = read_with_timeout ~after_expiry:replace_scope
-        (fun () -> h1_request ~origin:"Origin: https://attacker.invalid\r\n" ()) |> String.lowercase_ascii in
-      check bool "H1 refuses a scope changed during a read" true (String_util.contains_substring h1 " 409 ");
-      check bool "H1 refusal carries no admission receipt" false
-        (String_util.contains_substring h1 "x-masc-workspace-read: matched-v1");
-      check bool "H1 changed-scope refusal honors repeated encoding fields" false
-        (String_util.contains_substring h1 "content-encoding: zstd");
-      check bool "H1 refusal does not reflect an untrusted origin" false
-        (String_util.contains_substring h1 "access-control-allow-origin:"))
+    let _, unlinked_goals = get ~headers:["if-none-match", goals_tag_after_cancel] goals_path in
+    check int "first conditional Query.goals read observes unlink" 0 (linked_task_count unlinked_goals);
+    check (list string) "Query.goals no longer includes the unlinked Task" []
+      (goal_row unlinked_goals |> member "linkedTasks" |> to_list
+       |> List.map (fun t -> t |> member "taskId" |> to_string)))
 
 (* The listener a health body names is the protocol the request came on.
    This exchange is HTTP/2, so the body says so; the table's handler once
@@ -1121,9 +869,7 @@ let () =
         ; test_case "a cut request body reaches no route" `Quick
             test_a_cut_request_body_reaches_no_route
         ; test_case "Fusion workspace admission" `Quick test_fusion_workspace_admission
-        ; test_case "bound Goal tree bypasses stale cache" `Quick test_goal_tree_bound_read_bypasses_stale_cache
         ; test_case "Goal reads reflect committed linked Tasks" `Quick test_goal_reads_follow_task_commits
-        ; test_case "bound Goal timeout answers while read pool is busy" `Quick test_bound_goal_timeout_answers_while_read_pool_is_busy
         ; test_case "a request without a credential opens a path by its kind" `Quick
             test_a_credential_free_request_opens_a_path_by_its_kind
         

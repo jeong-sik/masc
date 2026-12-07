@@ -19,7 +19,7 @@ let test_assets_have_their_own_handler () =
 
 let test_other_prefixes_are_not_deep_links () =
   check_deep_link "dashboard index has its own route" false "/dashboard";
-  check_deep_link "api path" false "/api/v1/dashboard/goals"
+  check_deep_link "api path" false "/api/v1/dashboard/gate"
 ;;
 
 let () =

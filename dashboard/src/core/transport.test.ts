@@ -367,23 +367,23 @@ describe('core/transport', () => {
       })
     })
 
-    const first = await apiGet<{ seq: number }>('/api/v1/dashboard/goals', {
+    const first = await apiGet<{ seq: number }>('/api/v1/dashboard/gate', {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
     expect(first.ok).toBe(true)
     if (first.ok) expect(first.value.seq).toBe(1)
 
-    const second = await apiGet<{ seq: number }>('/api/v1/dashboard/goals', {
+    const second = await apiGet<{ seq: number }>('/api/v1/dashboard/gate', {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
     expect(seenIfNoneMatch).toBe('W/"v1"')
     expect(second.ok).toBe(true)
     if (second.ok) expect(second.value.seq).toBe(1)
 
-    await apiMutate('POST', '/api/v1/dashboard/goals/mutate', {}, {
+    await apiMutate('POST', '/api/v1/dashboard/gate/mutate', {}, {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
-    const third = await apiGet<{ seq: number }>('/api/v1/dashboard/goals', {
+    const third = await apiGet<{ seq: number }>('/api/v1/dashboard/gate', {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
     expect(seenIfNoneMatch).toBeNull()
@@ -413,19 +413,19 @@ describe('core/transport', () => {
       }))
     })
 
-    const preGet = apiGet<{ rev: number }>('/api/v1/dashboard/goals', {
+    const preGet = apiGet<{ rev: number }>('/api/v1/dashboard/gate', {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
     expect(getCalls).toBe(1)
 
     // Unsafe mutation completes while preGet is still in flight
-    const mutRes = await apiMutate('POST', '/api/v1/dashboard/goals/mutate', {}, {
+    const mutRes = await apiMutate('POST', '/api/v1/dashboard/gate/mutate', {}, {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
     expect(mutRes.ok).toBe(true)
 
     // Post-mutation GET must start a fresh flight (must NOT coalesce onto preGet)
-    const postGet = await apiGet<{ rev: number }>('/api/v1/dashboard/goals', {
+    const postGet = await apiGet<{ rev: number }>('/api/v1/dashboard/gate', {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
     expect(getCalls).toBe(2)
@@ -439,7 +439,7 @@ describe('core/transport', () => {
     }))
     await preGet
 
-    await apiGet<{ rev: number }>('/api/v1/dashboard/goals', {
+    await apiGet<{ rev: number }>('/api/v1/dashboard/gate', {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
     expect(seenIfNoneMatch[2]).toBe('W/"r2"')
@@ -460,14 +460,14 @@ describe('core/transport', () => {
     })
 
     const ac = new AbortController()
-    const p1 = apiGet<{ fresh: boolean }>('/api/v1/dashboard/goals', {
+    const p1 = apiGet<{ fresh: boolean }>('/api/v1/dashboard/gate', {
       fetchImpl: fetchMock as unknown as typeof fetch,
       signal: ac.signal,
     })
     // Abort and immediately issue replacement GET in the same synchronous turn (no await between)
     ac.abort()
     expect(signals[0]?.aborted).toBe(true)
-    const p2 = apiGet<{ fresh: boolean }>('/api/v1/dashboard/goals', {
+    const p2 = apiGet<{ fresh: boolean }>('/api/v1/dashboard/gate', {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
     expect(calls).toBe(2)

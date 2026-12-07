@@ -1188,7 +1188,7 @@ let test_goal_event_source_and_summary () =
   Alcotest.(check string) "goal event health" "ok"
     (json_string_field "health" goal_summary);
   Alcotest.(check string) "goal dashboard surface"
-    "/api/v1/dashboard/goals"
+    "/graphql"
     (json_string_field "dashboard_surface" goal_summary)
 
 let test_goal_event_summary_cache_tracks_append_rewrite_and_removal () =

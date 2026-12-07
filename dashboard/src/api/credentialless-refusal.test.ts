@@ -124,10 +124,10 @@ describe('a request without a credential that the server refused', () => {
       .mockImplementation(async () => ok())
     vi.stubGlobal('fetch', fetchMock)
 
-    await expect(get('/api/v1/dashboard/goals')).rejects.toMatchObject({ status: 401 })
+    await expect(get('/api/v1/dashboard/gate')).rejects.toMatchObject({ status: 401 })
     setStoredToken('manual-token')
     clearStoredToken()
-    await expect(get('/api/v1/dashboard/goals')).resolves.toEqual({ status: 'ok' })
+    await expect(get('/api/v1/dashboard/gate')).resolves.toEqual({ status: 'ok' })
 
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(sentAuthorization(fetchMock, 1)).toBeNull()

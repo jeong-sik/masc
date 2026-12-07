@@ -243,7 +243,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     expect(requestedUrls.some((u) => u.includes('/api/v1/auth/events'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/tool-approvals'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/goals'))).toBe(false)
+    expect(requestedUrls.some((u) => u.includes('/graphql'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/board'))).toBe(false)
   })
 
